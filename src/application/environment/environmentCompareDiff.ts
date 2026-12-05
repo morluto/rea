@@ -143,6 +143,12 @@ const generatedPair = (
   );
 };
 
+interface ComparisonPosition {
+  readonly key?: string;
+  readonly own?: boolean;
+  readonly clockKey?: string | undefined;
+}
+
 class Differ {
   readonly #rules: ReadonlyMap<string, FieldRule>;
   readonly #composedRules: readonly Extract<FieldRule, { rule: "composed" }>[];
@@ -178,6 +184,15 @@ class Differ {
     this.differences.push(difference);
   }
 
+  addValues(
+    pointer: string,
+    live: JsonValue | undefined,
+    env: JsonValue | undefined,
+    category: "value" | "clock-format" = "value",
+  ): void {
+    this.add({ category, pointer, live: shown(live), env: shown(env) });
+  }
+
   /** One answer's generated identities must rename consistently in both directions. */
   #pairGenerated(
     live: string | number,
@@ -211,7 +226,7 @@ class Differ {
   /** Whether a value compares within the call's collection, as an entity's own identity or a create's bare id does; other ids compare by the probe's mapping. */
   #inCollection(
     pointer: string,
-    at: { readonly key?: string; readonly own?: boolean },
+    at: Pick<ComparisonPosition, "key" | "own">,
   ): boolean {
     return (
       (this.entity.identity && pointer === this.entity.at) ||
@@ -223,7 +238,7 @@ class Differ {
   #reassigned(
     value: JsonValue,
     pointer: string,
-    at: { readonly key?: string; readonly own?: boolean },
+    at: Pick<ComparisonPosition, "key" | "own">,
   ): boolean {
     if (typeof value !== "string" && typeof value !== "number") return false;
     if (!this.#inCollection(pointer, at)) return false;
@@ -235,11 +250,7 @@ class Differ {
     live: JsonValue,
     env: JsonValue,
     pointer: string,
-    at: {
-      readonly key?: string;
-      readonly own?: boolean;
-      readonly clockKey?: string | undefined;
-    } = {},
+    at: ComparisonPosition = {},
     generation?: Generation,
   ): void {
     const key = at.clockKey ?? at.key;
@@ -258,12 +269,7 @@ class Differ {
         : undefined;
     if (live === env) {
       if (generatedMatch === false || this.#reassigned(live, pointer, at))
-        this.add({
-          category: "value",
-          pointer,
-          live: shown(live),
-          env: shown(env),
-        });
+        this.addValues(pointer, live, env);
       return;
     }
     const field = at.key;
@@ -299,13 +305,7 @@ class Differ {
               matchesClockFormat(format, envClock)
             : formatKey(liveClock.format) === formatKey(envClock.format);
         if (matches) this.normalised.clocks += 1;
-        else
-          this.add({
-            category: "clock-format",
-            pointer,
-            live: shown(live),
-            env: shown(env),
-          });
+        else this.addValues(pointer, live, env, "clock-format");
         return;
       }
       if (generatedMatch === true) {
@@ -313,23 +313,14 @@ class Differ {
         return;
       }
     }
-    this.add({
-      category: "value",
-      pointer,
-      live: shown(live),
-      env: shown(env),
-    });
+    this.addValues(pointer, live, env);
   }
 
   array(
     live: JsonValue[],
     env: JsonValue[],
     pointer: string,
-    at: {
-      readonly key?: string;
-      readonly own?: boolean;
-      readonly clockKey?: string | undefined;
-    },
+    at: ComparisonPosition,
     generation: Generation | undefined,
   ): void {
     const own = pointer === this.entity.at;
@@ -385,12 +376,7 @@ class Differ {
         continue;
       }
       if (ids?.replacements.has(left) && ids.hasMapping.has(left)) {
-        this.add({
-          category: "value",
-          pointer: atItem,
-          live: shown(liveValue),
-          env: shown(envValue),
-        });
+        this.addValues(atItem, liveValue, envValue);
         continue;
       }
       this.value(
@@ -522,12 +508,11 @@ class Differ {
           composed.agreed.add(rule.field);
           if (live[rule.field] !== env[other]) this.normalised.generated += 1;
         } else
-          this.add({
-            category: "value",
-            pointer: `${pointer}/${escapeJsonPointerToken(rule.field)}`,
-            live: shown(live[rule.field]),
-            env: shown(env[other]),
-          });
+          this.addValues(
+            `${pointer}/${escapeJsonPointerToken(rule.field)}`,
+            live[rule.field],
+            env[other],
+          );
       }
     }
     for (const [key, value] of Object.entries(env))
@@ -544,12 +529,7 @@ class Differ {
     live: JsonValue,
     env: JsonValue,
     pointer: string,
-    at: {
-      readonly key?: string;
-      readonly own?: boolean;
-      readonly keyed?: boolean;
-      readonly clockKey?: string | undefined;
-    } = {},
+    at: ComparisonPosition & { readonly keyed?: boolean } = {},
     generation?: Generation,
   ): void {
     if (Array.isArray(live) && Array.isArray(env))
@@ -568,12 +548,7 @@ class Differ {
       isRecord(live) ||
       isRecord(env)
     )
-      this.add({
-        category: "value",
-        pointer,
-        live: shown(live),
-        env: shown(env),
-      });
+      this.addValues(pointer, live, env);
     else this.scalar(live, env, pointer, at, generation);
   }
 }
@@ -640,19 +615,9 @@ export const compareAnswers = (
       envBytes === undefined ||
       !liveBytes.equals(envBytes)
     )
-      differ.add({
-        category: "value",
-        pointer: "",
-        live: shown(live.body),
-        env: shown(env.body),
-      });
+      differ.addValues("", live.body, env.body);
   } else if (live.body.kind !== env.body.kind)
-    differ.add({
-      category: "value",
-      pointer: "",
-      live: shown(live.body),
-      env: shown(env.body),
-    });
+    differ.addValues("", live.body, env.body);
   else if (live.body.kind === "json" && env.body.kind === "json")
     differ.value(live.body.value, env.body.value, "");
   else if (live.body.kind === "text" && env.body.kind === "text")

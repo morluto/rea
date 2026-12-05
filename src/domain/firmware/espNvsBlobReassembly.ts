@@ -20,6 +20,22 @@ interface ReassembledBlobSummary {
   readonly chunksCrcValid: boolean;
 }
 
+const entrySource = ({
+  page_index,
+  entry_index,
+  file_offset,
+  namespace_id,
+  key,
+  keyId,
+}: RawBlobChunk | RawBlobIndex) => ({
+  page_index,
+  entry_index,
+  file_offset,
+  namespace_id,
+  key,
+  keyId,
+});
+
 /** Reassemble v2 multi-chunk `BLOB_IDX` + `BLOB_DATA` items and surface orphan chunks. */
 export const reassembleNvsV2Blobs = async (
   indices: readonly RawBlobIndex[],
@@ -36,10 +52,10 @@ export const reassembleNvsV2Blobs = async (
       onCheckpoint?.();
     }
     const ch = chunks[i]!;
-    let byKey = bestByNsKey.get(ch.nsIndex);
+    let byKey = bestByNsKey.get(ch.namespace_id);
     if (byKey === undefined) {
       byKey = new Map<string, Map<number, RawBlobChunk>>();
-      bestByNsKey.set(ch.nsIndex, byKey);
+      bestByNsKey.set(ch.namespace_id, byKey);
     }
     let byChunkIndex = byKey.get(ch.keyId);
     if (byChunkIndex === undefined) {
@@ -51,7 +67,7 @@ export const reassembleNvsV2Blobs = async (
       existing === undefined ||
       ch.pageSeqNo > existing.pageSeqNo ||
       (ch.pageSeqNo === existing.pageSeqNo &&
-        ch.entryIndex > existing.entryIndex)
+        ch.entry_index > existing.entry_index)
     ) {
       byChunkIndex.set(ch.chunkIndex, ch);
     }
@@ -83,10 +99,10 @@ export const reassembleNvsV2Blobs = async (
     }
     const idx = indices[i]!;
     const rangeKey = ((idx.chunkStart & 0xff) << 8) | (idx.chunkCount & 0xff);
-    let cacheByKey = reassemblyCache.get(idx.nsIndex);
+    let cacheByKey = reassemblyCache.get(idx.namespace_id);
     if (cacheByKey === undefined) {
       cacheByKey = new Map<string, Map<number, ReassembledBlobSummary>>();
-      reassemblyCache.set(idx.nsIndex, cacheByKey);
+      reassemblyCache.set(idx.namespace_id, cacheByKey);
     }
     let cacheByRange = cacheByKey.get(idx.keyId);
     if (cacheByRange === undefined) {
@@ -95,7 +111,7 @@ export const reassembleNvsV2Blobs = async (
     }
     let summary = cacheByRange.get(rangeKey);
     if (summary === undefined) {
-      const seriesChunks = sortedByNsKey.get(idx.nsIndex)?.get(idx.keyId);
+      const seriesChunks = sortedByNsKey.get(idx.namespace_id)?.get(idx.keyId);
       if (seriesChunks === undefined || idx.chunkCount === 0) {
         summary = {
           joinedLength: 0,
@@ -153,12 +169,7 @@ export const reassembleNvsV2Blobs = async (
       512 + idx.key.length * 2 + summary.previewHex.length * 2,
     );
     out.push({
-      page_index: idx.pageIndex,
-      entry_index: idx.entryIndex,
-      file_offset: idx.fileOffset,
-      namespace_id: idx.nsIndex,
-      key: idx.key,
-      keyId: idx.keyId,
+      ...entrySource(idx),
       data_type: "blob_v2",
       raw_type_code: ITEM_TYPE.BLOB_IDX,
       span: 1,
@@ -181,7 +192,7 @@ export const reassembleNvsV2Blobs = async (
     }
     const ch = chunks[i]!;
     const winner = bestByNsKey
-      .get(ch.nsIndex)
+      .get(ch.namespace_id)
       ?.get(ch.keyId)
       ?.get(ch.chunkIndex);
     const claimed = winner !== undefined && claimedChunks.has(winner);
@@ -195,12 +206,7 @@ export const reassembleNvsV2Blobs = async (
         Math.min(ch.payload.length, MAX_BLOB_PREVIEW_BYTES) * 4,
     );
     out.push({
-      page_index: ch.pageIndex,
-      entry_index: ch.entryIndex,
-      file_offset: ch.fileOffset,
-      namespace_id: ch.nsIndex,
-      key: ch.key,
-      keyId: ch.keyId,
+      ...entrySource(ch),
       data_type: claimed ? "blob_data_copy" : "blob_data_orphan",
       raw_type_code: ITEM_TYPE.BLOB_DATA,
       span: ch.span,

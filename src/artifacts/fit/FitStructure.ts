@@ -7,7 +7,6 @@ import {
   type Keyed,
 } from "../../domain/keyedCollection.js";
 
-import { artifactExpansionBudgetBytes } from "../../domain/artifactExpansionBudget.js";
 import type {
   FitImageMetadata,
   FitMetadata,
@@ -57,6 +56,10 @@ export interface FitStructure {
   readonly metadata: FitMetadata;
   readonly images: FitImageDeclaration[];
   readonly limitations: string[];
+  /** The first byte after the devicetree and every external image range. */
+  readonly extent: number;
+  /** Exact padding lengths supported by mkimage's default alignment rules. */
+  readonly trailingPaddingLengths: readonly number[];
 }
 
 interface FitLayout {
@@ -458,11 +461,11 @@ const assertImageDataLinks = (
   }
 };
 
-/** External ranges may not overlap the devicetree or each other, except linked shares. */
-const assertDisjoint = (
+/** Establish the external extent while rejecting overlaps outside linked shares. */
+const checkedFitExtent = (
   images: readonly FitImageDeclaration[],
   totalsize: number,
-): void => {
+): Pick<FitStructure, "extent" | "trailingPaddingLengths"> => {
   const owner = (image: FitImageDeclaration): string =>
     image.metadata.image_data ?? image.name;
   const ranges = images
@@ -479,8 +482,11 @@ const assertDisjoint = (
         previous.start === image.start &&
         previous.size === image.size &&
         owner(previous) === owner(image)
-      )
+      ) {
+        // Alignment belongs to the image that owns the stored bytes.
+        if (image.metadata.image_data === null) previous = image;
         continue;
+      }
       throw formatFailure(
         `image data overlaps: /images/${image.name} and ${previous === undefined ? "the FIT devicetree" : `/images/${previous.name}`}`,
       );
@@ -488,6 +494,17 @@ const assertDisjoint = (
     previous = image;
     end = image.start + image.size;
   }
+  // Older mkimage versions align all external images to four bytes. Newer
+  // versions use eight for flat_dt. The FIT header records no writer version.
+  const size = previous?.size ?? 0;
+  const padding4 = align4(size) - size;
+  return {
+    extent: end,
+    trailingPaddingLengths:
+      previous?.metadata.type === "flat_dt"
+        ? [padding4, Math.ceil(size / 8) * 8 - size]
+        : [padding4],
+  };
 };
 
 const fitConfiguration = (
@@ -627,15 +644,7 @@ export const readFitStructure = (
     imageDeclaration(layout, node, index),
   );
   assertImageDataLinks(images, fdt);
-  assertDisjoint(images, totalsize);
-  const declared = images.reduce((sum, image) => sum + image.size, 0);
-  const budget = artifactExpansionBudgetBytes(fileSize);
-  if (declared > budget)
-    throw new ArtifactReaderFailure(
-      "limit",
-      `FIT images declare ${String(declared)} bytes, exceeding this file's ${String(budget)}-byte expansion budget`,
-      { boundary: "memory" },
-    );
+  const extent = checkedFitExtent(images, totalsize);
   const facts: FitFacts = {
     fdt,
     reader,
@@ -644,6 +653,7 @@ export const readFitStructure = (
   return {
     images,
     limitations: facts.limitations,
+    ...extent,
     metadata: {
       kind: "fit",
       fdt_version: tree.header.version,

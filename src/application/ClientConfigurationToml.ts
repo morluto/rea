@@ -36,7 +36,7 @@ export const parseClientToml = (text: string): Record<string, unknown> => {
 const TOML_HEX4_PATTERN = /^[0-9A-Fa-f]{4}$/u;
 const TOML_HEX8_PATTERN = /^[0-9A-Fa-f]{8}$/u;
 
-type TomlStringMode = "none" | "ml-basic" | "ml-literal";
+export type TomlStringMode = "none" | "ml-basic" | "ml-literal";
 
 const TOML_BASIC_ESCAPES: Readonly<Record<string, string>> = {
   b: "\b",
@@ -50,8 +50,9 @@ const TOML_BASIC_ESCAPES: Readonly<Record<string, string>> = {
 };
 
 /** A `[table]` or `[[array]]` header outside strings, with decoded key segments. */
-interface TomlTableHeader {
+export interface TomlTableHeader {
   readonly path: readonly string[];
+  readonly array: boolean;
 }
 
 const skipHorizontalSpace = (line: string, index: number): number => {
@@ -136,7 +137,9 @@ const parseBareKey = (
  * Parse a table header. Quoted segments stay one key, so `mcp_servers."rea.env"`
  * is not the dotted path `mcp_servers.rea.env`.
  */
-const parseTomlTableHeader = (line: string): TomlTableHeader | undefined => {
+export const parseTomlTableHeader = (
+  line: string,
+): TomlTableHeader | undefined => {
   let index = skipHorizontalSpace(line, 0);
   const array = line.startsWith("[[", index);
   if (!array && line[index] !== "[") return undefined;
@@ -158,14 +161,14 @@ const parseTomlTableHeader = (line: string): TomlTableHeader | undefined => {
   if (!line.startsWith(close, index)) return undefined;
   index = skipHorizontalSpace(line, index + close.length);
   if (index < line.length && line[index] !== "#") return undefined;
-  return { path };
+  return { path, array };
 };
 
 /**
  * String state after one physical line, starting at `start`. A multiline
  * closer does not end the scan: `""", """` closes one string and opens another.
  */
-const tomlStringModeAfter = (
+export const tomlStringModeAfter = (
   line: string,
   mode: TomlStringMode,
   start = 0,
@@ -233,7 +236,7 @@ const closeMultiline = (
   return undefined;
 };
 
-const isBlankOrComment = (line: string): boolean => {
+export const isBlankOrComment = (line: string): boolean => {
   const trimmed = line.trimStart();
   return trimmed === "" || trimmed.startsWith("#");
 };
@@ -272,7 +275,7 @@ const parseKeyPath = (
   }
 };
 
-const parseAssignment = (
+export const parseAssignment = (
   line: string,
 ):
   | { readonly segments: readonly string[]; readonly equals: number }
@@ -284,7 +287,7 @@ const parseAssignment = (
   return { segments: key.segments, equals };
 };
 
-const skipWsAndComments = (text: string, start: number): number => {
+export const skipWsAndComments = (text: string, start: number): number => {
   let index = start;
   while (index < text.length) {
     const char = text[index];
@@ -302,7 +305,7 @@ const skipWsAndComments = (text: string, start: number): number => {
 };
 
 /** Index after one TOML value. Containers and multiline strings may cross lines. */
-const endOfTomlValue = (text: string, start: number): number => {
+export const endOfTomlValue = (text: string, start: number): number => {
   const index = skipWsAndComments(text, start);
   if (index >= text.length) return index;
   if (text.startsWith('"""', index)) {
@@ -335,7 +338,7 @@ const endOfTomlValue = (text: string, start: number): number => {
   return cursor;
 };
 
-const endOfContainer = (text: string, open: number): number => {
+export const endOfContainer = (text: string, open: number): number => {
   const closers: string[] = [text[open] === "{" ? "}" : "]"];
   let index = open + 1;
   while (index < text.length && closers.length > 0) {
@@ -381,10 +384,10 @@ const endOfContainer = (text: string, open: number): number => {
 const tomlBasicString = (value: string): string =>
   JSON.stringify(value).replaceAll("\u007f", "\\u007f");
 
-const tomlInlineKey = (key: string): string =>
+export const tomlInlineKey = (key: string): string =>
   /^[A-Za-z0-9_-]+$/u.test(key) ? key : tomlBasicString(key);
 
-const tomlInlineValue = (value: unknown): string => {
+export const tomlInlineValue = (value: unknown): string => {
   if (typeof value === "string") return tomlBasicString(value);
   if (typeof value === "boolean") return value ? "true" : "false";
   if (typeof value === "number") {
@@ -412,7 +415,7 @@ const tomlInlineValue = (value: unknown): string => {
 
 /** Emit table headers separately so every assigned value uses the same TOML
  * scalar writer, including signed zero in nested arrays and inline tables. */
-const stringifyToml = (table: object, path = ""): string => {
+export const stringifyToml = (table: object, path = ""): string => {
   const fields: string[] = [];
   const sections: string[] = [];
   for (const [name, value] of Object.entries(table) as [string, unknown][]) {
@@ -434,13 +437,13 @@ const stringifyToml = (table: object, path = ""): string => {
   return sections.join("\n");
 };
 
-interface InlinePair {
+export interface InlinePair {
   readonly leading: string;
   readonly text: string;
   readonly drop: boolean;
 }
 
-const readTrivia = (
+export const readTrivia = (
   text: string,
   start: number,
   limit: number,
@@ -488,7 +491,7 @@ const hasSeparatorComma = (trivia: string): boolean =>
  * Rebuild `{ ... }` or `[ ... ]` after dropping entries. An empty container
  * keeps comment trivia; a table with no comments stays `{}`.
  */
-const rebuildDelimitedEntries = (
+export const rebuildDelimitedEntries = (
   pairs: readonly InlinePair[],
   trailing: string,
   insertion: string | undefined,
@@ -680,14 +683,14 @@ const disabledServerListLines = (
 };
 
 /** Strip terminal LF without rescanning internal blank-line runs. */
-const withoutTrailingLineFeeds = (text: string): string => {
+export const withoutTrailingLineFeeds = (text: string): string => {
   let end = text.length;
   while (end > 0 && text.charCodeAt(end - 1) === 10) end -= 1;
   return text.slice(0, end);
 };
 
 /** Retain comment trivia from removed code without promoting string contents. */
-const tomlCommentLines = (text: string): readonly string[] => {
+export const tomlCommentLines = (text: string): readonly string[] => {
   const comments: string[] = [];
   let index = 0;
   while (index < text.length) {

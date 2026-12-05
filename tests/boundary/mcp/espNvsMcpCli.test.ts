@@ -108,6 +108,7 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
           namespace: string | null;
           key: string;
           value_integer: string | null;
+          file_offset: number;
         }[];
       };
     };
@@ -117,7 +118,12 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
       partition_bytes: 4096,
     });
     expect(mcpStructured.normalized_result.entries).toMatchObject([
-      { namespace: "cfg", key: "baud", value_integer: "115200" },
+      {
+        namespace: "cfg",
+        key: "baud",
+        value_integer: "115200",
+        file_offset: prefix.length + 64 + 32,
+      },
     ]);
 
     let cliStdout = "";

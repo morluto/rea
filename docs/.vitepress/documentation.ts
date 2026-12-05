@@ -1,8 +1,8 @@
 // Authored guide ownership: physical sources and stable public routes.
 const markdownPathForRoute = (route: string) => `${route.slice(1)}.md`;
-const guideAtRoute = (text: string, route: string) => ({
+const guideAtRoute = (text: string, route: string, sourcePrefix = "") => ({
   text,
-  source: markdownPathForRoute(route),
+  source: sourcePrefix + markdownPathForRoute(route),
   route,
 });
 
@@ -10,31 +10,27 @@ export const documentationSections = [
   {
     text: "Getting started",
     items: [
-      {
-        text: "Installation and setup",
-        source: "getting-started/installation.md",
-        route: "/installation",
-      },
-      {
-        text: "Supported targets and requirements",
-        source: "reference/supported-targets.md",
-        route: "/supported-targets",
-      },
-      {
-        text: "Client configuration and troubleshooting",
-        source: "getting-started/client-configuration.md",
-        route: "/client-configuration",
-      },
-      {
-        text: "CLI and Evidence",
-        source: "getting-started/cli.md",
-        route: "/cli",
-      },
-      {
-        text: "Guided MCP prompts and completion",
-        source: "getting-started/mcp-prompts.md",
-        route: "/mcp-prompts",
-      },
+      guideAtRoute(
+        "Installation and setup",
+        "/installation",
+        "getting-started/",
+      ),
+      guideAtRoute(
+        "Supported targets and requirements",
+        "/supported-targets",
+        "reference/",
+      ),
+      guideAtRoute(
+        "Client configuration and troubleshooting",
+        "/client-configuration",
+        "getting-started/",
+      ),
+      guideAtRoute("CLI and Evidence", "/cli", "getting-started/"),
+      guideAtRoute(
+        "Guided MCP prompts and completion",
+        "/mcp-prompts",
+        "getting-started/",
+      ),
     ],
   },
   {
@@ -82,6 +78,11 @@ export const documentationSections = [
         text: "DWARF compile units",
         source: "guides/native/dwarf-units.md",
         route: "/dwarf-units",
+      },
+      {
+        text: "Native toolchain identification",
+        source: "guides/native/native-toolchain.md",
+        route: "/native-toolchain",
       },
       {
         text: "Offline binary diagnostics",
@@ -322,6 +323,16 @@ export const documentationSections = [
         route: "/vsix-package",
       },
       guideAtRoute(".NET single-file bundles", "/dotnet-bundles"),
+      {
+        text: ".NET resource sets",
+        source: "guides/managed/dotnet-resources.md",
+        route: "/dotnet-resources",
+      },
+      {
+        text: "WPF BAML documents",
+        source: "guides/managed/baml.md",
+        route: "/baml",
+      },
       guideAtRoute("IL2CPP metadata", "/il2cpp-metadata"),
     ],
   },
@@ -337,6 +348,21 @@ export const documentationSections = [
         text: "Firmware interrupt and trap vector tables",
         source: "guides/firmware/firmware-vector-tables.md",
         route: "/firmware-vector-tables",
+      },
+      {
+        text: "Firmware CPU and load-base candidates",
+        source: "guides/firmware/firmware-architecture-candidates.md",
+        route: "/firmware-architecture-candidates",
+      },
+      {
+        text: "Firmware MMIO access disassembly",
+        source: "guides/firmware/firmware-mmio.md",
+        route: "/firmware-mmio",
+      },
+      {
+        text: "Non-MMIO hardware instruction channels",
+        source: "guides/firmware/hardware-instruction-channels.md",
+        route: "/hardware-instruction-channels",
       },
       {
         text: "Android OTA update payloads",
@@ -376,6 +402,11 @@ export const documentationSections = [
         text: "Image4 containers",
         source: "guides/apple/image4-containers.md",
         route: "/image4-containers",
+      },
+      {
+        text: "MCUboot images",
+        source: "guides/firmware/mcuboot-images.md",
+        route: "/mcuboot-images",
       },
       guideAtRoute("Intel HEX and S-record images", "/hex-records"),
       guideAtRoute("UF2 and DfuSe images", "/uf2-dfuse"),
@@ -439,6 +470,16 @@ export const documentationSections = [
       guideAtRoute("UnityFS AssetBundle archives", "/unityfs"),
       guideAtRoute("iNES containers", "/ines-containers"),
       {
+        text: "Game Boy ROMs",
+        source: "guides/firmware/game-boy-roms.md",
+        route: "/game-boy-roms",
+      },
+      {
+        text: "Game Boy Advance ROMs",
+        source: "guides/firmware/gba-roms.md",
+        route: "/gba-roms",
+      },
+      {
         text: "Nintendo DS ROMs",
         source: "guides/firmware/nds-roms.md",
         route: "/nds-roms",
@@ -454,6 +495,11 @@ export const documentationSections = [
         route: "/n64-roms",
       },
       {
+        text: "PlayStation executables",
+        source: "guides/firmware/psx-exe.md",
+        route: "/psx-exe",
+      },
+      {
         text: "Flash SWF files",
         source: "guides/artifacts/swf-artifacts.md",
         route: "/swf-artifacts",
@@ -462,6 +508,11 @@ export const documentationSections = [
         text: "Unix ar archives",
         source: "guides/artifacts/ar-archives.md",
         route: "/ar-archives",
+      },
+      {
+        text: "MetaTrader compiled programs (EX4 and EX5)",
+        source: "guides/artifacts/mql-programs.md",
+        route: "/mql-programs",
       },
       guideAtRoute("WeChat mini-program wxapkg archives", "/wxapkg"),
       guideAtRoute("macOS flat installer packages", "/macos-pkg"),
@@ -611,26 +662,14 @@ export const documentationSections = [
   {
     text: "Contracts and evidence",
     items: [
-      {
-        text: "MCP runtime contracts",
-        source: "reference/mcp-contracts.md",
-        route: "/mcp-contracts",
-      },
-      {
-        text: "Target failures",
-        source: "reference/target-failures.md",
-        route: "/target-failures",
-      },
-      {
-        text: "Directory identity",
-        source: "reference/directory-identity.md",
-        route: "/directory-identity",
-      },
-      {
-        text: "Reconstruction obligation ledgers",
-        source: "reference/reconstruction-obligation-ledgers.md",
-        route: "/reconstruction-obligation-ledgers",
-      },
+      guideAtRoute("MCP runtime contracts", "/mcp-contracts", "reference/"),
+      guideAtRoute("Target failures", "/target-failures", "reference/"),
+      guideAtRoute("Directory identity", "/directory-identity", "reference/"),
+      guideAtRoute(
+        "Reconstruction obligation ledgers",
+        "/reconstruction-obligation-ledgers",
+        "reference/",
+      ),
       guideAtRoute("Reconstruction coverage", "/reconstruction-coverage"),
     ],
   },
@@ -655,6 +694,11 @@ export const documentationSections = [
         text: "MCP tool design",
         source: "development/tool-design.md",
         route: "/tool-design",
+      },
+      {
+        text: "Adding an artifact format",
+        source: "development/artifact-formats.md",
+        route: "/artifact-formats",
       },
       {
         text: "Testing REA",

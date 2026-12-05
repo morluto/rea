@@ -484,17 +484,14 @@ const jsonStringBytes = (value: string): number =>
 const detached = (value: string): string =>
   Buffer.from(value, "utf16le").toString("utf16le");
 
-const EMPTY_ENV_BINDING_BYTES = jsonByteLength({ name: "", value: null });
-const envBindingBytes = (name: string, value: string | null): number =>
-  EMPTY_ENV_BINDING_BYTES +
-  (jsonStringBytes(name) - EMPTY_STRING_JSON_BYTES) +
-  (value === null ? 0 : jsonStringBytes(value) - NULL_JSON_BYTES);
+const nullableStringBytesDelta = (value: string | null): number =>
+  value === null ? 0 : jsonStringBytes(value) - NULL_JSON_BYTES;
 
-const EMPTY_STRING_RECORD_BYTES = jsonByteLength({ name: "", value: "" });
-const stringRecordBytes = (name: string, value: string): number =>
+const EMPTY_STRING_RECORD_BYTES = jsonByteLength({ name: "", value: null });
+const stringRecordBytes = (name: string, value: string | null): number =>
   EMPTY_STRING_RECORD_BYTES +
   (jsonStringBytes(name) - EMPTY_STRING_JSON_BYTES) +
-  (jsonStringBytes(value) - EMPTY_STRING_JSON_BYTES);
+  nullableStringBytesDelta(value);
 
 const envBindings = (
   value: unknown,
@@ -525,7 +522,7 @@ const envBindings = (
     }
     const envValue =
       includeValues && separator !== -1 ? item.slice(separator + 1) : null;
-    chargeArrayItem(charge, bindings.length, envBindingBytes(name, envValue));
+    chargeArrayItem(charge, bindings.length, stringRecordBytes(name, envValue));
     // A V8 slice keeps the whole NAME=value string alive, so a redacted
     // binding keeps a standalone copy of its name.
     bindings.push({
@@ -573,16 +570,10 @@ const historyRecordBytes = (
   record: OciImageLayoutImage["history"][number],
 ): number =>
   EMPTY_HISTORY_RECORD_BYTES +
-  (record.created === null
-    ? 0
-    : jsonStringBytes(record.created) - NULL_JSON_BYTES) +
-  (record.created_by === null
-    ? 0
-    : jsonStringBytes(record.created_by) - NULL_JSON_BYTES) +
+  nullableStringBytesDelta(record.created) +
+  nullableStringBytesDelta(record.created_by) +
   (record.empty_layer === false ? 1 : 0) +
-  (record.comment === null
-    ? 0
-    : jsonStringBytes(record.comment) - NULL_JSON_BYTES);
+  nullableStringBytesDelta(record.comment);
 
 const historyOf = (
   value: unknown,
@@ -866,6 +857,17 @@ const parseConfig = (
     "rootfs is not a JSON object; its diff IDs are not modeled",
     defects,
   );
+  const configField = <Field>(
+    key: string,
+    alternate: string,
+    read: (
+      value: unknown,
+      label: string,
+      defects: string[],
+      charge: ChargeConfigBytes,
+    ) => Field,
+  ): Field =>
+    read(config[key] ?? config[alternate], `config.${key}`, defects, charge);
   return {
     facts: {
       architecture: stringField(
@@ -878,55 +880,20 @@ const parseConfig = (
       variant: stringField(value.variant, "variant", defects, charge),
       created: stringField(value.created, "created", defects, charge),
       author: stringField(value.author, "author", defects, charge),
-      user: stringField(
-        config.User ?? config.user,
-        "config.User",
-        defects,
-        charge,
-      ),
+      user: configField("User", "user", stringField),
       env: envBindings(
         config.Env ?? config.env,
         includeEnvValues,
         defects,
         charge,
       ),
-      entrypoint: stringArrayField(
-        config.Entrypoint ?? config.entrypoint,
-        "config.Entrypoint",
-        defects,
-        charge,
-      ),
-      cmd: stringArrayField(
-        config.Cmd ?? config.cmd,
-        "config.Cmd",
-        defects,
-        charge,
-      ),
-      working_dir: stringField(
-        config.WorkingDir ?? config.workingDir,
-        "config.WorkingDir",
-        defects,
-        charge,
-      ),
-      exposed_ports: configKeys(
-        config.ExposedPorts ?? config.exposedPorts,
-        "config.ExposedPorts",
-        defects,
-        charge,
-      ),
-      volumes: configKeys(
-        config.Volumes ?? config.volumes,
-        "config.Volumes",
-        defects,
-        charge,
-      ),
+      entrypoint: configField("Entrypoint", "entrypoint", stringArrayField),
+      cmd: configField("Cmd", "cmd", stringArrayField),
+      working_dir: configField("WorkingDir", "workingDir", stringField),
+      exposed_ports: configField("ExposedPorts", "exposedPorts", configKeys),
+      volumes: configField("Volumes", "volumes", configKeys),
       labels: labelsField(config.Labels ?? config.labels, defects, charge),
-      stop_signal: stringField(
-        config.StopSignal ?? config.stopSignal,
-        "config.StopSignal",
-        defects,
-        charge,
-      ),
+      stop_signal: configField("StopSignal", "stopSignal", stringField),
       rootfs_diff_ids: diffIdsOf(rootfs, defects, charge),
       history: historyOf(value.history, defects, charge),
     },
@@ -938,8 +905,12 @@ const parseConfig = (
 const OCI_DIGEST_GRAMMAR =
   /^([a-z0-9]+(?:[+._-][a-z0-9]+)*):([a-zA-Z0-9=_-]+)$/u;
 
-/** Where the layout stores a blob whose digest algorithm is unsupported. */
-const unverifiedBlobPath = (digest: string): string | undefined => {
+/** Resolve presence at the layout path even when the digest cannot be verified. */
+const blobLayoutPath = (
+  digest: string,
+  parsed: ReturnType<typeof parseOciDigest>,
+): string | undefined => {
+  if (parsed !== undefined) return ociBlobPath(parsed);
   const match = OCI_DIGEST_GRAMMAR.exec(digest);
   return match === null ? undefined : `blobs/${match[1]!}/${match[2]!}`;
 };
@@ -1529,10 +1500,7 @@ const inventoryOciImageLayout = async (
       annotationDefect,
     );
     const parsed = parseOciDigest(descriptor.digest);
-    const path =
-      parsed === undefined
-        ? unverifiedBlobPath(descriptor.digest)
-        : ociBlobPath(parsed);
+    const path = blobLayoutPath(descriptor.digest, parsed);
     if (path === undefined) {
       // A malformed subject reference cannot be resolved, so the walk can no
       // longer prove which blobs nothing references.
@@ -1924,10 +1892,7 @@ const inventoryOciImageLayout = async (
       // Presence is observed at the layout path even when the digest
       // algorithm cannot be verified, matching the blob inventory.
       const parsed = parseOciDigest(descriptor.digest);
-      const path =
-        parsed === undefined
-          ? unverifiedBlobPath(descriptor.digest)
-          : ociBlobPath(parsed);
+      const path = blobLayoutPath(descriptor.digest, parsed);
       const lookup = path === undefined ? undefined : lookupBlob(path);
       layers.push({
         media_type: descriptor.media_type,
@@ -2119,92 +2084,24 @@ const inventoryOciImageLayout = async (
   >();
   for (const [digest, reference] of referenced) {
     const parsed = parseOciDigest(digest);
-    if (parsed === undefined) {
-      // The blob cannot be hashed, but its presence and file size are still
-      // observable at the path the layout gives every digest.
+    if (parsed === undefined)
       recordFindingOnce(
         "unsupported_digest_algorithm",
         `Digest ${digest} uses an unsupported algorithm.`,
         digest,
       );
-      const path = unverifiedBlobPath(digest);
-      if (path !== undefined) referencedPaths.add(path);
-      const lookup = path === undefined ? undefined : lookupBlob(path);
-      const entry = lookup?.state === "listed" ? lookup.entry : undefined;
-      if (path !== undefined) {
-        // Presence defects are independent of whether the digest can be
-        // verified, so they get the same findings a supported digest gets.
-        if (lookup?.state === "unexamined")
-          recordFindingOnce(
-            "symlink_blob",
-            unexaminedMessage(digest, lookup.via),
-            digest,
-            path,
-          );
-        else if (lookup?.state === "omitted")
-          recordFindingOnce(
-            "missing_blob",
-            `Referenced blob ${digest} is not a regular file.`,
-            digest,
-            path,
-          );
-        else if (entry === undefined)
-          recordFindingOnce(
-            "missing_blob",
-            `Referenced blob ${digest} is missing.`,
-            digest,
-            path,
-          );
-        else if (entry.kind === "symlink")
-          recordFindingOnce(
-            "symlink_blob",
-            `Blob ${digest} is a symlink and was not followed.`,
-            digest,
-            path,
-          );
-        else if (entry.kind !== "file")
-          recordFindingOnce(
-            "missing_blob",
-            `Referenced blob ${digest} is not a regular file.`,
-            digest,
-            path,
-          );
-        else checkDeclaredSizes(digest, path, entry, reference.declaredSizes);
-      }
-      blobs.push(
-        blobRecord(
-          digest,
-          path ?? digest,
-          reference.mediaType,
-          reference.declaredSize,
-          true,
-          lookup?.state === "unexamined"
-            ? "symlink"
-            : lookup?.state === "omitted"
-              ? "other"
-              : entry === undefined
-                ? "missing"
-                : entry.kind === "file"
-                  ? "file"
-                  : entry.kind === "symlink"
-                    ? "symlink"
-                    : "other",
-          {
-            present: entry?.kind === "file",
-            observed_size: entry?.kind === "file" ? entry.declaredSize : null,
-          },
-        ),
-      );
-      continue;
-    }
-    const path = ociBlobPath(parsed);
+    const path = blobLayoutPath(digest, parsed);
     const rowIdentity = [
       digest,
-      path,
+      path ?? digest,
       reference.mediaType,
       reference.declaredSize,
       true,
     ] as const;
+    if (path === undefined) {
+      blobs.push(blobRecord(...rowIdentity, "missing"));
+      continue;
+    }
     referencedPaths.add(path);
     const lookup = lookupBlob(path);
     if (lookup.state === "unexamined") {
@@ -2260,6 +2157,14 @@ const inventoryOciImageLayout = async (
     }
     // Each reference's declaration is checked against the one file.
     checkDeclaredSizes(digest, path, entry, reference.declaredSizes);
+    if (parsed === undefined) {
+      blobs.push(
+        blobRecord(...rowIdentity, "file", {
+          observed_size: entry.declaredSize,
+        }),
+      );
+      continue;
+    }
     try {
       let hashed = hashedByPath.get(path);
       if (hashed === undefined) {

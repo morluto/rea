@@ -106,20 +106,6 @@ const diagnose = (
   state.diagnostics.push({ chunk_number: chunkNumber, ordinal, code, message });
 };
 
-interface ChunkInventory {
-  readonly chunk_number: number;
-  readonly ordinal: number;
-  readonly bytes: number;
-  readonly events: number;
-  readonly first_event_record_id: string | null;
-  readonly last_event_record_id: string | null;
-  readonly first_timestamp_ms: number | null;
-  readonly last_timestamp_ms: number | null;
-  readonly checksum: "matched" | "mismatched";
-  /** True when a damaged record ended the walk before the chunk's last one. */
-  readonly damaged: boolean;
-}
-
 /**
  * Walks one chunk's record list. A chunk whose record region has been consumed
  * still reports the events it produced: the unread tail is not an error, and a
@@ -130,14 +116,13 @@ const readChunk = (
   chunkNumber: number,
   ordinal: number,
   state: DecodeState,
-): ChunkInventory => {
+): EvtxArchive["chunks"][number] => {
   let cursor = CHUNK_HEADER_BYTES;
   let first: string | null = null;
   let last: string | null = null;
   let firstTs: number | null = null;
-  let lastTs: number | null = null;
   let events = 0;
-  let damaged = false;
+  let truncation: string | null = null;
   const startOrdinal = state.records;
   let lastCursor = 0;
   // 0x30 is the chunk's free-space offset: bytes from there to the end are
@@ -177,14 +162,7 @@ const readChunk = (
       cursor + RECORD_HEADER_BYTES > recordLimit ||
       reading.u32(cursor) !== RECORD_MAGIC
     ) {
-      diagnose(
-        state,
-        chunkNumber,
-        startOrdinal + events,
-        "truncated-record",
-        `Unexpected bytes at byte ${cursor} before the chunk's free space.`,
-      );
-      damaged = true;
+      truncation = `Unexpected bytes at byte ${cursor} before the chunk's free space.`;
       break;
     }
     const size = reading.u32(cursor + 4);
@@ -193,25 +171,11 @@ const readChunk = (
       cursor + size > recordLimit ||
       (cursor < lastRecordOffset && cursor + size > lastRecordOffset)
     ) {
-      diagnose(
-        state,
-        chunkNumber,
-        startOrdinal + events,
-        "truncated-record",
-        `Record at byte ${cursor} declares ${size} bytes, inconsistent with the declared last-record or free-space offset.`,
-      );
-      damaged = true;
+      truncation = `Record at byte ${cursor} declares ${size} bytes, inconsistent with the declared last-record or free-space offset.`;
       break;
     }
     if (reading.u32(cursor + size - 4) !== size) {
-      diagnose(
-        state,
-        chunkNumber,
-        startOrdinal + events,
-        "truncated-record",
-        `Record at byte ${cursor} has a trailing size that disagrees with its ${size}-byte header extent.`,
-      );
-      damaged = true;
+      truncation = `Record at byte ${cursor} has a trailing size that disagrees with its ${size}-byte header extent.`;
       break;
     }
     const recordOrdinal = startOrdinal + events;
@@ -252,19 +216,30 @@ const readChunk = (
     events += 1;
     cursor += size;
   }
+  if (truncation !== null)
+    diagnose(
+      state,
+      chunkNumber,
+      startOrdinal + events,
+      "truncated-record",
+      truncation,
+    );
   state.records += events;
-  if (events > 0) lastTs = timestamp(chunk, lastCursor + 16).milliseconds;
+  // A damaged tail leaves the chunk's true final record unobserved.
+  const lastTs =
+    truncation === null && events > 0
+      ? timestamp(chunk, lastCursor + 16).milliseconds
+      : null;
   return {
     chunk_number: chunkNumber,
     ordinal,
     bytes: chunk.length,
-    events,
     first_event_record_id: first,
-    last_event_record_id: last,
+    last_event_record_id: truncation === null ? last : null,
     first_timestamp_ms: firstTs,
     last_timestamp_ms: lastTs,
+    events,
     checksum: chunkChecksumMatches(chunk, reading) ? "matched" : "mismatched",
-    damaged,
   };
 };
 
@@ -296,33 +271,6 @@ const recordPage = (state: DecodeState): EvtxArchive["page"] => {
   };
 };
 
-const emptyArchive = (
-  artifact: EvtxArchiveArtifact,
-  state: DecodeState,
-): EvtxArchive => ({
-  archive_id: digest("evtx_archive", artifact.sha256),
-  format: "evtx",
-  artifact,
-  file_version: {
-    major: 0,
-    minor: 0,
-    header_block_bytes: 0,
-    chunk_count: 0,
-    physical_chunk_count: 0,
-  },
-  chunks: [],
-  events: [],
-  page: recordPage(state),
-  diagnostics: withIds(state.diagnostics, artifact.sha256),
-  summary: {
-    chunks: 0,
-    events: 0,
-    diagnostics: state.diagnostics.length,
-  },
-  source_coverage: coverage(false),
-  limitations: LIMITATIONS,
-});
-
 const withIds = (diagnostics: readonly Diagnostic[], artifactDigest: string) =>
   diagnostics.map((entry, index) => ({
     ...entry,
@@ -343,6 +291,35 @@ export const parseEvtxArchive = (
     records: 0,
     diagnosticsSuppressed: false,
   };
+  const finish = (
+    fileVersion: EvtxArchive["file_version"] = {
+      major: 0,
+      minor: 0,
+      header_block_bytes: 0,
+      chunk_count: 0,
+      physical_chunk_count: 0,
+    },
+    chunks: EvtxArchive["chunks"] = [],
+    page = recordPage(state),
+    complete = false,
+  ): Result<EvtxArchive, never> =>
+    ok({
+      archive_id: digest("evtx_archive", artifact.sha256),
+      format: "evtx",
+      artifact,
+      file_version: fileVersion,
+      chunks,
+      events: state.events,
+      page,
+      diagnostics: withIds(state.diagnostics, artifact.sha256),
+      summary: {
+        chunks: chunks.length,
+        events: state.events.length,
+        diagnostics: state.diagnostics.length,
+      },
+      source_coverage: coverage(complete),
+      limitations: LIMITATIONS,
+    });
   if (!hasEvtxHeader(bytes)) {
     diagnose(
       state,
@@ -351,7 +328,7 @@ export const parseEvtxArchive = (
       "not-an-evtx-file",
       "The file does not start with the ElfFile signature.",
     );
-    return ok(emptyArchive(artifact, state));
+    return finish();
   }
   if (bytes.length < FILE_HEADER_BYTES) {
     diagnose(
@@ -361,7 +338,7 @@ export const parseEvtxArchive = (
       "invalid-header",
       "The EVTX file header is truncated before its 128-byte extent.",
     );
-    return ok(emptyArchive(artifact, state));
+    return finish();
   }
   const headerBlockBytes = reader(bytes).u16(0x28);
   if (headerBlockBytes < FILE_HEADER_BYTES) {
@@ -372,7 +349,7 @@ export const parseEvtxArchive = (
       "invalid-header",
       `The file header states a ${headerBlockBytes}-byte header block, which is smaller than its own 128-byte header.`,
     );
-    return ok(emptyArchive(artifact, state));
+    return finish();
   }
   const chunkCount = Math.max(
     0,
@@ -445,7 +422,6 @@ export const parseEvtxArchive = (
         `Chunk at position ${index} states its first record identifier is ${statedFirstRecordId}, but the first record reads ${inventory.first_event_record_id}.`,
       );
     if (
-      !inventory.damaged &&
       inventory.last_event_record_id !== null &&
       statedLastRecordId !== inventory.last_event_record_id
     )
@@ -468,23 +444,7 @@ export const parseEvtxArchive = (
         "chunk-checksum-mismatch",
         `Chunk at position ${index} stores a header checksum that does not match its bytes.`,
       );
-    // A damaged record ends the walk where the list is malformed, so the
-    // records after it were never examined. Their chunk's ending facts are
-    // unknown, and publishing the last good record there would claim the chunk
-    // ends on it.
-    chunks.push({
-      chunk_number: inventory.chunk_number,
-      ordinal: inventory.ordinal,
-      bytes: inventory.bytes,
-      first_event_record_id: inventory.first_event_record_id,
-      last_event_record_id: inventory.damaged
-        ? null
-        : inventory.last_event_record_id,
-      first_timestamp_ms: inventory.first_timestamp_ms,
-      last_timestamp_ms: inventory.damaged ? null : inventory.last_timestamp_ms,
-      events: inventory.events,
-      checksum: inventory.checksum,
-    });
+    chunks.push(inventory);
   }
   if (state.diagnosticsSuppressed)
     state.diagnostics.push({
@@ -507,11 +467,8 @@ export const parseEvtxArchive = (
       code: "record-limit-reached",
       message: `Listed ${page.returned} of ${page.total} records at max_records=${page.limit}; repeat with offset=${page.next_offset} for the next records.`,
     });
-  return ok({
-    archive_id: digest("evtx_archive", artifact.sha256),
-    format: "evtx",
-    artifact,
-    file_version: {
+  return finish(
+    {
       // `0x18` is the next-record identifier, not a version field; EVTX
       // stores the minor version at `0x24` and the major at `0x26`.
       major: reader(bytes).u16(0x26),
@@ -521,15 +478,7 @@ export const parseEvtxArchive = (
       physical_chunk_count: chunkCount,
     },
     chunks,
-    events: state.events,
     page,
-    diagnostics: withIds(state.diagnostics, artifact.sha256),
-    summary: {
-      chunks: chunks.length,
-      events: state.events.length,
-      diagnostics: state.diagnostics.length,
-    },
-    source_coverage: coverage(complete),
-    limitations: LIMITATIONS,
-  });
+    complete,
+  );
 };

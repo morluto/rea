@@ -1284,17 +1284,8 @@ const discoverTables = (
     }
   });
   truncated ||= budget.truncationReason !== undefined;
-  if (objectCount !== 1 || objectRoot < 0 || truncated)
-    return {
-      tables: candidates,
-      pointerCount,
-      pointerSlotsExamined,
-      scanBytesExamined,
-      scanBytesOmitted: Math.max(0, totalScanBytes - scanBytesExamined),
-      methodTableValidationItemsExamined: validation.itemsExamined,
-      truncated,
-    };
-  truncated = !candidates.includeReachable(objectRoot, image);
+  if (objectCount === 1 && objectRoot >= 0 && !truncated)
+    truncated = !candidates.includeReachable(objectRoot, image);
   return {
     tables: candidates,
     pointerCount,
@@ -1736,41 +1727,33 @@ export const parseNativeAotPe = (
       ? {}
       : { truncation_reason: truncationReason }),
   };
-  const summary: NativeAotReport = partial
-    ? truncated
+  const complete = {
+    ...reportFacts,
+    status: "complete",
+    reason: null,
+    types,
+    frozen_strings: frozenStrings,
+    truncated: false,
+    types_omitted: 0,
+    frozen_strings_omitted: 0,
+    coverage: examinedCoverage,
+  } as const satisfies NativeAotReport;
+  let summary: NativeAotReport = complete;
+  if (partial) {
+    const incomplete = {
+      ...complete,
+      status: "partial",
+      reason: publishedReason,
+    } as const;
+    summary = truncated
       ? {
-          ...reportFacts,
-          status: "partial",
-          reason: publishedReason,
-          types,
-          frozen_strings: frozenStrings,
+          ...incomplete,
           truncated: true,
           types_omitted: typesOmitted,
           frozen_strings_omitted: frozenStringsOmitted,
-          coverage: examinedCoverage,
         }
-      : {
-          ...reportFacts,
-          status: "partial",
-          reason: publishedReason,
-          types,
-          frozen_strings: frozenStrings,
-          truncated: false,
-          types_omitted: 0,
-          frozen_strings_omitted: 0,
-          coverage: examinedCoverage,
-        }
-    : {
-        ...reportFacts,
-        status: "complete",
-        reason: null,
-        types,
-        frozen_strings: frozenStrings,
-        truncated: false,
-        types_omitted: 0,
-        frozen_strings_omitted: 0,
-        coverage: examinedCoverage,
-      };
+      : incomplete;
+  }
   if (Buffer.byteLength(JSON.stringify(summary)) > maximumSummaryBytes)
     throw reportBudgetRefusal(
       "summary_exceeded_after_serialization",
