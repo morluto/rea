@@ -342,6 +342,8 @@ section[id] {
   background: var(--soft);
   color: var(--ink);
 }
+/* The switch needs the theme script, which marks the root element. */
+:root:not([data-theme]) .theme-toggle,
 .theme-toggle[hidden],
 .theme-toggle .theme-sun,
 :root[data-theme="dark"] .theme-toggle .theme-moon {
