@@ -1,9 +1,11 @@
 import { open, readFile, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
-import { readXtensaElfInfo } from "../../../src/application/XtensaElfMetadata.js";
+import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import type { XtensaAbiDeclaration } from "../../../src/domain/binaryTargetTypes.js";
+import type { ElfDeclarationRead } from "../../../src/domain/elfDeclaredRanges.js";
+import { readXtensaElfDeclarations } from "../../../src/domain/xtensaElfDeclarations.js";
 import {
   ghidraXtensaLimitations,
   ghidraXtensaUnsupportedReason,
@@ -84,6 +86,53 @@ const resolveFixture = async (bytes: Buffer) => {
 
 type XtensaTarget = Awaited<ReturnType<typeof resolveFixture>>;
 
+/** Serve a declaration reader from `bytes`, recording its largest request. */
+const drive = <T>(
+  steps: Generator<ElfDeclarationRead, T, Buffer>,
+  bytes: Buffer,
+): { readonly value: T; readonly largest: number } => {
+  let largest = 0;
+  let next = steps.next();
+  while (!next.done) {
+    const { offset, size } = next.value;
+    largest = Math.max(largest, size);
+    next = steps.next(bytes.subarray(offset, offset + size));
+  }
+  return { value: next.value, largest };
+};
+
+/**
+ * Move the three section headers behind 60,000 null sections (a 2.4 MB
+ * table), then the name table, padded past one 64 KiB request, and the note
+ * payload, so each lies outside the resolver's header prefix.
+ */
+const movedTables = (base: Buffer): Buffer => {
+  const count = 60_000;
+  const table = Buffer.alloc(count * 40);
+  base.copy(table, 0, 52, 52 + 3 * 40);
+  const section = (header: number, field: number) =>
+    base.readUInt32LE(header + field);
+  const names = Buffer.concat([
+    base.subarray(
+      section(NAMES_SECTION, 16),
+      section(NAMES_SECTION, 16) + section(NAMES_SECTION, 20),
+    ),
+    Buffer.alloc(100_000),
+  ]);
+  const note = base.subarray(
+    section(NOTE_SECTION, 16),
+    section(NOTE_SECTION, 16) + section(NOTE_SECTION, 20),
+  );
+  const namesOffset = base.length + table.length;
+  table.writeUInt32LE(namesOffset, 2 * 40 + 16);
+  table.writeUInt32LE(names.length, 2 * 40 + 20);
+  table.writeUInt32LE(namesOffset + names.length, 40 + 16);
+  const bytes = Buffer.concat([base, table, names, note]);
+  bytes.writeUInt32LE(base.length, 32);
+  bytes.writeUInt16LE(count, 48);
+  return bytes;
+};
+
 /**
  * The lane refuses an unreadable declaration with the reader's own diagnostic;
  * the lane's surrounding wording is not part of the contract.
@@ -157,43 +206,19 @@ describe("Xtensa ELF target resolution", () => {
     });
   });
 
-  it("reads a large section table in bounded batches without materializing it", async () => {
-    // Move the three headers to the end and follow them with 60,000 null
-    // sections: a 2.4 MB table that the lookup must not read or keep at once.
+  it("reads a large section table and name table in bounded requests", async () => {
     const base = xtensaElf();
-    const count = 60_000;
-    const table = Buffer.alloc(count * 40);
-    base.copy(table, 0, 52, 52 + 3 * 40);
-    const bytes = Buffer.concat([base, table]);
-    bytes.writeUInt32LE(base.length, 32);
-    bytes.writeUInt16LE(count, 48);
-    const read = async (fixture: Buffer) => {
-      const handle = await open(await writeFixture(fixture), "r");
-      const sizes: number[] = [];
-      const recording = {
-        read: (
-          buffer: Buffer,
-          offset: number,
-          length: number,
-          position: number,
-        ) => {
-          sizes.push(length);
-          return handle.read(buffer, offset, length, position);
-        },
-      } as unknown as FileHandle;
-      try {
-        return {
-          info: await readXtensaElfInfo(recording, fixture.length, () => {}),
-          largest: Math.max(...sizes),
-        };
-      } finally {
-        await handle.close();
-      }
-    };
-    const [moved, original] = await Promise.all([read(bytes), read(base)]);
-    expect(moved.info).toEqual(original.info);
-    expect(moved.info.abi).toMatchObject({ status: "declared" });
+    const bytes = movedTables(base);
+    const read = (fixture: Buffer) =>
+      drive(
+        readXtensaElfDeclarations(fixture.subarray(0, 52), fixture.length),
+        fixture,
+      );
+    const [moved, original] = [read(bytes), read(base)];
+    expect(moved.value).toEqual(original.value);
+    expect(moved.value.abi).toMatchObject({ status: "declared" });
     expect(moved.largest).toBeLessThanOrEqual(64 * 1024);
+    expect((await resolveFixture(bytes)).xtensa).toMatchObject(original.value);
   });
 });
 
@@ -331,20 +356,40 @@ describe("Xtensa .xtensa.info inspection without a declaration", () => {
     expectRefusalWithReaderReason(target);
   });
 
-  it("propagates the caller's cancellation instead of reporting unknown declarations", async () => {
-    const bytes = xtensaElf();
-    const handle = await open(await writeFixture(bytes), "r");
-    const cancelled = new Error("cancelled during .xtensa.info inspection");
-    let checks = 0;
+  it("propagates cancellation during .xtensa.info inspection instead of reporting unknown declarations", async () => {
+    const bytes = movedTables(xtensaElf());
+    const path = await writeFixture(bytes);
+    const sample = await open(path, "r");
+    const prototype = Object.getPrototypeOf(sample) as Pick<FileHandle, "read">;
+    await sample.close();
+    const original = prototype.read;
+    // The note header's sh_offset, in the moved section table.
+    const note = bytes.readUInt32LE(bytes.readUInt32LE(32) + 40 + 16);
+    const controller = new AbortController();
+    let reachedNote = false;
+    // Range validation reads only headers, so the note payload read belongs
+    // to the .xtensa.info reader, after its section walk.
+    const read = vi.spyOn(prototype, "read").mockImplementation(function (
+      this: FileHandle,
+      ...args: unknown[]
+    ) {
+      if (args[3] === note) {
+        reachedNote = true;
+        controller.abort();
+      }
+      return Reflect.apply(original, this, args) as ReturnType<
+        FileHandle["read"]
+      >;
+    });
     try {
-      await expect(
-        readXtensaElfInfo(handle, bytes.length, () => {
-          checks += 1;
-          if (checks > 3) throw cancelled;
-        }),
-      ).rejects.toBe(cancelled);
+      const result = await parseBinaryTarget(path, {
+        signal: controller.signal,
+      });
+      expect(reachedNote).toBe(true);
+      if (result.ok) throw new Error("Cancelled target resolution succeeded");
+      expect(result.error).toBeInstanceOf(AnalysisCancelledError);
     } finally {
-      await handle.close();
+      read.mockRestore();
     }
   });
 });

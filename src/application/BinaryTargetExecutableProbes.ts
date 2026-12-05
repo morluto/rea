@@ -52,10 +52,10 @@ import { readPeCoffHeader } from "../domain/peCoffHeader.js";
 import { peOptionalHeaderReadBytes } from "../domain/peOptionalHeader.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { readRiscvElfDeclarations } from "../domain/riscvIsaDeclaration.js";
+import { readXtensaElfDeclarations } from "../domain/xtensaElfDeclarations.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { readMipsElfMetadata } from "./MipsElfMetadata.js";
-import { readXtensaElfInfo } from "./XtensaElfMetadata.js";
 
 export type ExecutableMetadataFailure =
   | string
@@ -255,8 +255,11 @@ const readElfMetadata = async (
       ...parsed.value,
       xtensa: {
         ...parsed.value.xtensa,
-        ...(await readXtensaElfInfo(handle, fileSize, () =>
-          throwIfTargetResolutionCancelled(signal),
+        ...(await readElfDeclarations(
+          handle,
+          bytes,
+          readXtensaElfDeclarations(bytes, fileSize),
+          signal,
         )),
       },
     });
