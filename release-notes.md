@@ -1415,6 +1415,7 @@
 * **runtime:** assert exact device effects, limitations and cleanup resources ([#15380](https://github.com/morluto/rea/issues/15380)) ([44d3658](https://github.com/morluto/rea/commit/44d3658e4aad9322e5ab592e137cff6c32b8e5e4))
 * **rust:** reuse the package paging fixture ([#16079](https://github.com/morluto/rea/issues/16079)) ([be815bb](https://github.com/morluto/rea/commit/be815bbd4da44e43947c1f3ed9020ad53e87a1cc))
 * **rust:** share binary service fixture setup ([#16241](https://github.com/morluto/rea/issues/16241)) ([28dcb84](https://github.com/morluto/rea/commit/28dcb8478a5772fbb2870b4590f058e0743dc97a))
+* **schema:** share advertised-budget fixtures ([#16891](https://github.com/morluto/rea/issues/16891)) ([9f8a563](https://github.com/morluto/rea/commit/9f8a5633b06376c5a9b9437eab1c5ce93c447fc5))
 * **search:** share predicate input fixtures ([#16275](https://github.com/morluto/rea/issues/16275)) ([8038e8e](https://github.com/morluto/rea/commit/8038e8e0efabdec9914b81170d27b6d05b3dd913))
 * **server:** share tool catalog message fixtures ([#16492](https://github.com/morluto/rea/issues/16492)) ([5bf3586](https://github.com/morluto/rea/commit/5bf3586b8a3fa8293f09b020d6037a564290eb62))
 * **settings:** fail analysis settings setup steps with the refusal ([#15704](https://github.com/morluto/rea/issues/15704)) ([7547407](https://github.com/morluto/rea/commit/75474075c46a7b6d9529265eb4ed5986fd796825))
