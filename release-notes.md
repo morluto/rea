@@ -625,6 +625,7 @@
 * **evidence:** simplify function comparison IDs ([#16800](https://github.com/morluto/rea/issues/16800)) ([8c92c75](https://github.com/morluto/rea/commit/8c92c75dacdfac4c572e734eb23ced73e6fdcb4c))
 * **evidence:** slice retained byte entropy pages directly ([#16564](https://github.com/morluto/rea/issues/16564)) ([1de34cb](https://github.com/morluto/rea/commit/1de34cb530419683fe26a1f64f2efea89ab6dd4b))
 * **evidence:** tally changed-behavior findings once ([#16491](https://github.com/morluto/rea/issues/16491)) ([5305166](https://github.com/morluto/rea/commit/53051663d3c5e262be112692d6f52444d034e8e5))
+* **evm:** reuse interface observation fields ([#17046](https://github.com/morluto/rea/issues/17046)) ([ebe2feb](https://github.com/morluto/rea/commit/ebe2feb908674dfa9d1043efb79d60fd55b1c74f))
 * **evtx:** return the published chunk row from the reader ([#16158](https://github.com/morluto/rea/issues/16158)) ([1cfca6c](https://github.com/morluto/rea/commit/1cfca6c987c1b08f288ee8804187135496184ee7))
 * **evtx:** share archive result construction ([#16264](https://github.com/morluto/rea/issues/16264)) ([7c7cd6b](https://github.com/morluto/rea/commit/7c7cd6bc4accd664658f38f3c9d9e7e21739215b))
 * **evtx:** share artifact summary projection helpers ([#15783](https://github.com/morluto/rea/issues/15783)) ([11ff41d](https://github.com/morluto/rea/commit/11ff41ddbbe0830972dc0b292751a89f463b1948))
