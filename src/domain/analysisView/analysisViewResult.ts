@@ -325,6 +325,7 @@ import {
 } from "./summarySchemas/sourceToBundleSummarySchemas.js";
 import { vsixPackageSummaryViewResultSchema } from "./summarySchemas/vsixPackageSummarySchema.js";
 import { bamlDocumentSummaryViewResultSchema } from "./summarySchemas/bamlDocumentSummarySchema.js";
+import { uniffiLibrarySummaryViewResultSchema } from "./summarySchemas/uniffiLibrarySummarySchema.js";
 import { wasmArtifactSummaryViewResultSchema } from "./summarySchemas/wasmArtifactSummarySchema.js";
 import {
   webBundlePageViewResultSchema,
@@ -438,6 +439,7 @@ export {
   uefiFirmwareSummaryViewResultSchema,
   vsixPackageSummaryViewResultSchema,
   bamlDocumentSummaryViewResultSchema,
+  uniffiLibrarySummaryViewResultSchema,
   wasmArtifactSummaryViewResultSchema,
   webBundlePageViewResultSchema,
   webBundleSummaryViewResultSchema,
@@ -464,6 +466,7 @@ const viewResultBase = {
     "inspect_nuget_nupkg",
     "inspect_vsix_package",
     "inspect_baml",
+    "inspect_uniffi_library",
     "inspect_oci_image_layout",
     "inspect_erlang_beam",
     "inspect_devicetree",
@@ -912,6 +915,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     nugetNupkgSummaryViewResultSchema,
     vsixPackageSummaryViewResultSchema,
     bamlDocumentSummaryViewResultSchema,
+    uniffiLibrarySummaryViewResultSchema,
     ociImageLayoutSummaryViewResultSchema,
   ]),
   z.strictObject({
