@@ -17,6 +17,8 @@ import {
   resourceTimeSpan,
   resourceUInt64,
 } from "../../../tests/fixtures/dotnetResources.js";
+import { BinaryReader } from "../binaryContainer.js";
+import { ParseFailureError } from "../parseFailure.js";
 import {
   DOTNET_RESOURCE_VALUE_HEAD_BYTES,
   decodeDotnetResourceName,
@@ -51,7 +53,12 @@ const value = (
       : 0x40 + typeNames.indexOf(entry.type.userType);
   const bytes = Buffer.concat([Buffer.of(code), entry.payload]);
   return readDotnetResourceValue(
-    bytes.subarray(0, DOTNET_RESOURCE_VALUE_HEAD_BYTES),
+    new BinaryReader(
+      bytes.subarray(0, DOTNET_RESOURCE_VALUE_HEAD_BYTES),
+      true,
+      "dotnet-resources",
+    ),
+    0,
     bytes.length,
     2,
     typeNames,
@@ -110,6 +117,24 @@ describe("hasDotnetResourcesHeader", () => {
   });
 });
 
+/** The ParseFailureError a header parse throws, as its failure facts. */
+const headerFailure = (
+  bytes: Buffer,
+  limits = LIMITS,
+  fileSize = bytes.length,
+) => {
+  try {
+    readDotnetResourceSetHeader(bytes, fileSize, limits);
+  } catch (cause: unknown) {
+    if (cause instanceof ParseFailureError) return cause.failure;
+    throw cause;
+  }
+  throw new Error("The header parsed");
+};
+
+const littleEndian = (bytes: Buffer) =>
+  new BinaryReader(bytes, true, "dotnet-resources");
+
 describe("readDotnetResourceSetHeader", () => {
   it("reads the manager and set headers through the name section bounds", () => {
     const bytes = dotnetResourcesFile({
@@ -117,9 +142,7 @@ describe("readDotnetResourceSetHeader", () => {
       a: resourceSerialized("Contoso.Point, Contoso", Buffer.of(1, 2)),
     });
     const parsed = header(bytes);
-    expect(parsed.ok).toBe(true);
-    if (!parsed.ok) return;
-    expect(parsed.value).toMatchObject({
+    expect(parsed).toMatchObject({
       managerHeaderVersion: 1,
       readerType: expect.stringContaining("System.Resources.ResourceReader"),
       resourceSetType: "System.Resources.RuntimeResourceSet",
@@ -128,12 +151,11 @@ describe("readDotnetResourceSetHeader", () => {
       typeNames: ["Contoso.Point, Contoso"],
     });
     // The hash table is 8-byte aligned after the type names.
-    expect((parsed.value.nameSectionOffset - 4 - 2 * 8) % 8).toBe(0);
-    const nameSection = bytes.subarray(
-      parsed.value.nameSectionOffset,
-      parsed.value.dataSectionOffset,
+    expect((parsed.nameSectionOffset - 4 - 2 * 8) % 8).toBe(0);
+    const nameSection = littleEndian(
+      bytes.subarray(parsed.nameSectionOffset, parsed.dataSectionOffset),
     );
-    const names = parsed.value.namePositions.map((position) => {
+    const names = parsed.namePositions.map((position) => {
       const record = readDotnetResourceName(nameSection, position);
       return record.ok
         ? decodeDotnetResourceName(record.value.nameBytes)
@@ -142,103 +164,119 @@ describe("readDotnetResourceSetHeader", () => {
     expect(names.sort()).toEqual(["a", "b"]);
   });
 
-  it("asks for more bytes when the header continues past the prefix", () => {
+  it("names the bytes it needs when the header continues past the prefix", () => {
     const bytes = dotnetResourcesFile({
       a: resourceSerialized("T".repeat(300), Buffer.alloc(0)),
     });
-    const short = readDotnetResourceSetHeader(
-      bytes.subarray(0, 200),
-      bytes.length,
-      LIMITS,
-    );
-    expect(short).toEqual({
-      ok: false,
-      error: { kind: "truncated", required: expect.any(Number) },
+    const short = headerFailure(bytes.subarray(0, 200), LIMITS, bytes.length);
+    expect(short).toMatchObject({
+      kind: "truncated",
+      format: "dotnet-resources",
+      field: "Type name 0",
+      extent: { availableBytes: 200 },
     });
-    if (short.ok || short.error.kind !== "truncated") return;
-    expect(short.error.required).toBeGreaterThan(200);
-    expect(header(bytes).ok).toBe(true);
+    expect(
+      short.kind === "truncated" ? short.extent?.requiredBytes : 0,
+    ).toBeGreaterThan(200);
+    expect(header(bytes).typeNames).toEqual(["T".repeat(300)]);
+  });
+
+  it("reports a header that ends with the file as truncated past the set", () => {
+    const bytes = dotnetResourcesFile({ a: resourceInt32(1) });
+    const cut = bytes.subarray(0, 40);
+    expect(headerFailure(cut)).toMatchObject({
+      kind: "truncated",
+      detail: expect.stringContaining("past the end of the resource set"),
+    });
   });
 
   it("skips a newer ResourceManager header without naming its types", () => {
     const bytes = dotnetResourcesFile({ a: resourceInt32(1) });
     bytes.writeInt32LE(2, 4);
     expect(header(bytes)).toMatchObject({
-      ok: true,
-      value: {
-        managerHeaderVersion: 2,
-        readerType: null,
-        resourceSetType: null,
-      },
+      managerHeaderVersion: 2,
+      readerType: null,
+      resourceSetType: null,
+    });
+  });
+
+  it("reports an unsupported set version as unsupported", () => {
+    const bytes = dotnetResourcesFile({ a: resourceInt32(1) });
+    const set = 12 + bytes.readInt32LE(8);
+    bytes.writeInt32LE(3, set);
+    expect(headerFailure(bytes)).toMatchObject({
+      kind: "unsupported",
+      detail: "RuntimeResourceSet version 3 is not supported",
+      field: "RuntimeResourceSet version",
+      offset: set,
     });
   });
 
   it.each([
-    [
-      "unsupported set version",
-      (bytes: Buffer, set: number) => bytes.writeInt32LE(3, set),
-      "RuntimeResourceSet version 3 is not supported",
-    ],
-    [
-      "negative resource count",
-      (bytes: Buffer, set: number) => bytes.writeInt32LE(-1, set + 4),
-      "The resource count is negative",
-    ],
-    [
-      "negative type count",
-      (bytes: Buffer, set: number) => bytes.writeInt32LE(-1, set + 8),
-      "The type count is negative",
-    ],
-  ])("rejects a %s", (_label, corrupt, reason) => {
+    ["resource count", 4, "The resource count is negative", "Resource count"],
+    ["type count", 8, "The type count is negative", "Type count"],
+  ])("rejects a negative %s", (_label, at, detail, field) => {
     const bytes = dotnetResourcesFile({ a: resourceInt32(1) });
-    corrupt(bytes, 12 + bytes.readInt32LE(8));
-    expect(header(bytes)).toEqual({
-      ok: false,
-      error: { kind: "malformed", reason },
+    const set = 12 + bytes.readInt32LE(8);
+    bytes.writeInt32LE(-1, set + at);
+    expect(headerFailure(bytes)).toMatchObject({
+      kind: "malformed",
+      detail,
+      field,
+      offset: set + at,
     });
   });
 
   it("rejects a data section offset outside the set and stray name positions", () => {
     const bytes = dotnetResourcesFile({ a: resourceInt32(1) });
-    const parsed = header(bytes);
-    if (!parsed.ok) throw new Error("fixture header must parse");
-    const dataField = parsed.value.nameSectionOffset - 4;
+    const dataField = header(bytes).nameSectionOffset - 4;
     const outside = Buffer.from(bytes);
     outside.writeInt32LE(bytes.length + 1, dataField);
-    expect(header(outside)).toMatchObject({
-      ok: false,
-      error: { kind: "malformed" },
+    expect(headerFailure(outside)).toMatchObject({
+      kind: "malformed",
+      field: "Data section offset",
+      offset: dataField,
     });
     const stray = Buffer.from(bytes);
     stray.writeInt32LE(1000, dataField - 4);
-    expect(header(stray)).toEqual({
-      ok: false,
-      error: {
-        kind: "malformed",
-        reason: "A name position lies outside the name section",
-      },
+    expect(headerFailure(stray)).toMatchObject({
+      kind: "malformed",
+      detail: "A name position lies outside the name section",
+      offset: dataField - 4,
     });
   });
 
-  it("reports the limit a header exceeds", () => {
+  it("names the allowance a header exceeds", () => {
     const bytes = dotnetResourcesFile({
       a: resourceInt32(1),
       b: resourceInt32(2),
       c: resourceSerialized("One", Buffer.alloc(0)),
       d: resourceSerialized("Two", Buffer.alloc(0)),
     });
-    expect(header(bytes, { ...LIMITS, resource_count: 3 })).toEqual({
-      ok: false,
-      error: { kind: "limit", field: "resource_count", required: 4 },
+    expect(
+      headerFailure(bytes, { ...LIMITS, resource_count: 3 }),
+    ).toMatchObject({
+      kind: "limit",
+      limit: {
+        name: "artifact_limits.dotnet_resources.resource_count",
+        maximum: 3,
+        required: 4,
+      },
     });
-    expect(header(bytes, { ...LIMITS, type_count: 1 })).toEqual({
-      ok: false,
-      error: { kind: "limit", field: "type_count", required: 2 },
+    expect(headerFailure(bytes, { ...LIMITS, type_count: 1 })).toMatchObject({
+      kind: "limit",
+      limit: {
+        name: "artifact_limits.dotnet_resources.type_count",
+        maximum: 1,
+        required: 2,
+      },
     });
-    expect(header(bytes, { ...LIMITS, header_bytes: 64 })).toMatchObject({
-      ok: false,
-      error: { kind: "limit", field: "header_bytes" },
-    });
+    expect(headerFailure(bytes, { ...LIMITS, header_bytes: 64 })).toMatchObject(
+      {
+        kind: "limit",
+        limit: { name: "artifact_limits.dotnet_resources.header_bytes" },
+      },
+    );
   });
 });
 
@@ -249,7 +287,7 @@ describe("readDotnetResourceName", () => {
       Buffer.of(0x00, 0xd8),
       Buffer.of(7, 0, 0, 0),
     ]);
-    const record = readDotnetResourceName(lone, 0);
+    const record = readDotnetResourceName(littleEndian(lone), 0);
     expect(record).toMatchObject({ ok: true, value: { dataOffset: 7 } });
     if (!record.ok) return;
     expect(record.value.nameBytes.equals(Buffer.of(0x00, 0xd8))).toBe(true);
@@ -258,11 +296,14 @@ describe("readDotnetResourceName", () => {
       "名前",
     );
     expect(
-      readDotnetResourceName(Buffer.concat([Buffer.of(3), Buffer.alloc(7)]), 0),
+      readDotnetResourceName(
+        littleEndian(Buffer.concat([Buffer.of(3), Buffer.alloc(7)])),
+        0,
+      ),
     ).toMatchObject({ ok: false });
-    expect(readDotnetResourceName(Buffer.of(4, 0x61, 0), 0)).toMatchObject({
-      ok: false,
-    });
+    expect(
+      readDotnetResourceName(littleEndian(Buffer.of(4, 0x61, 0)), 0),
+    ).toMatchObject({ ok: false });
   });
 });
 
@@ -376,7 +417,9 @@ describe("readDotnetResourceValue", () => {
 
   it("rejects a negative version 2 type code", () => {
     const negative = Buffer.of(0xff, 0xff, 0xff, 0xff, 0x0f);
-    expect(readDotnetResourceValue(negative, 5, 2, [])).toEqual({
+    expect(
+      readDotnetResourceValue(littleEndian(negative), 0, 5, 2, []),
+    ).toEqual({
       ok: false,
       error: "The entry's type code is negative",
     });
@@ -388,22 +431,34 @@ describe("readDotnetResourceValue", () => {
       value: { valueKind: "unknown", typeCodeName: null, payloadLength: 2 },
     });
     const overrun = Buffer.concat([Buffer.of(0x20), Buffer.of(10, 0, 0, 0, 1)]);
-    expect(readDotnetResourceValue(overrun, overrun.length, 2, [])).toEqual({
+    expect(
+      readDotnetResourceValue(littleEndian(overrun), 0, overrun.length, 2, []),
+    ).toEqual({
       ok: false,
       error: "The byte payload overruns the entry",
     });
-    expect(readDotnetResourceValue(Buffer.of(0x08, 1, 2), 3, 2, [])).toEqual({
+    expect(
+      readDotnetResourceValue(littleEndian(Buffer.of(0x08, 1, 2)), 0, 3, 2, []),
+    ).toEqual({
       ok: false,
       error: "The Int32 value is truncated",
     });
-    expect(readDotnetResourceValue(Buffer.of(0x01, 9, 0x61), 3, 2, [])).toEqual(
-      { ok: false, error: "The string overruns the entry" },
-    );
+    expect(
+      readDotnetResourceValue(
+        littleEndian(Buffer.of(0x01, 9, 0x61)),
+        0,
+        3,
+        2,
+        [],
+      ),
+    ).toEqual({ ok: false, error: "The string overruns the entry" });
   });
 
   it("lists version 1 values by type name and reads -1 as null", () => {
     expect(
-      readDotnetResourceValue(Buffer.of(0x00, 7, 7), 3, 1, ["System.String"]),
+      readDotnetResourceValue(littleEndian(Buffer.of(0x00, 7, 7)), 0, 3, 1, [
+        "System.String",
+      ]),
     ).toMatchObject({
       ok: true,
       value: {
@@ -416,7 +471,8 @@ describe("readDotnetResourceValue", () => {
     });
     expect(
       readDotnetResourceValue(
-        Buffer.of(0xff, 0xff, 0xff, 0xff, 0x0f),
+        littleEndian(Buffer.of(0xff, 0xff, 0xff, 0xff, 0x0f)),
+        0,
         5,
         1,
         [],

@@ -3,7 +3,7 @@ import { arEntryMetadataSchema, arMetadataSchema } from "./arFormat.js";
 import {
   dotnetResourcesEntryMetadataSchema,
   dotnetResourcesMetadataSchema,
-} from "./managed/dotnetResources.js";
+} from "./formatMetadata/dotnetResourcesMetadata.js";
 import {
   androidSuperImageMetadataSchema,
   androidSuperPartitionMetadataSchema,

@@ -1,5 +1,10 @@
-import { z } from "zod";
 import { BinaryReader } from "../binaryContainer.js";
+import {
+  decodeLimit,
+  malformedInput,
+  truncatedInput,
+  unsupportedInput,
+} from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 
@@ -59,10 +64,9 @@ type PrimitiveTypeCode = keyof typeof PRIMITIVE_TYPE_CODES;
 export type DotnetResourceTypeCodeName =
   (typeof PRIMITIVE_TYPE_CODES)[PrimitiveTypeCode];
 
-const TYPE_CODE_NAMES = Object.values(PRIMITIVE_TYPE_CODES) as [
-  DotnetResourceTypeCodeName,
-  ...DotnetResourceTypeCodeName[],
-];
+export const DOTNET_RESOURCE_TYPE_CODE_NAMES = Object.values(
+  PRIMITIVE_TYPE_CODES,
+) as [DotnetResourceTypeCodeName, ...DotnetResourceTypeCodeName[]];
 
 const typeCodeName = (code: number): DotnetResourceTypeCodeName | undefined =>
   Object.hasOwn(PRIMITIVE_TYPE_CODES, code)
@@ -81,7 +85,8 @@ export const DOTNET_RESOURCE_VALUE_KINDS = [
 export type DotnetResourceValueKind =
   (typeof DOTNET_RESOURCE_VALUE_KINDS)[number];
 
-const DATE_TIME_KINDS = ["unspecified", "utc", "local"] as const;
+export const DOTNET_DATE_TIME_KINDS = ["unspecified", "utc", "local"] as const;
+const DATE_TIME_KINDS = DOTNET_DATE_TIME_KINDS;
 
 const FORMAT = "dotnet-resources";
 
@@ -110,15 +115,12 @@ export interface DotnetResourcesLimits {
   readonly header_bytes: number;
 }
 
-export type DotnetResourcesFailure =
-  /** The header continues past the bytes supplied; supply at least `required`. */
-  | { readonly kind: "truncated"; readonly required: number }
-  | { readonly kind: "malformed"; readonly reason: string }
-  | {
-      readonly kind: "limit";
-      readonly field: keyof DotnetResourcesLimits;
-      readonly required: number;
-    };
+/** The allowance named in a header `limit` failure. */
+export const dotnetResourcesLimitName = <
+  Field extends keyof DotnetResourcesLimits | "retained_name_bytes",
+>(
+  field: Field,
+) => `artifact_limits.dotnet_resources.${field}` as const;
 
 export interface DotnetResourceSetHeader {
   readonly managerHeaderVersion: number;
@@ -137,33 +139,36 @@ export interface DotnetResourceSetHeader {
   readonly dataSectionOffset: number;
 }
 
-class Truncated {
-  constructor(readonly required: number) {}
-}
-
-class Malformed {
-  constructor(readonly reason: string) {}
-}
-
-/** Sequential little-endian reads that report how many bytes were missing. */
+/**
+ * Sequential little-endian header reads. A field that continues past the
+ * supplied bytes is `truncated`, with the bytes required in its extent, so a
+ * caller holding only a prefix can read more and parse again.
+ */
 class HeaderCursor {
-  offset: number;
+  offset = 0;
   readonly #reader: BinaryReader;
 
   constructor(
     private readonly bytes: Buffer,
-    offset: number,
     private readonly fileSize: number,
   ) {
-    this.offset = offset;
     this.#reader = littleEndian(bytes);
   }
 
   #need(size: number, field: string): void {
     const end = this.offset + size;
-    if (end > this.fileSize)
-      throw new Malformed(`${field} extends past the end of the resource set`);
-    if (end > this.bytes.length) throw new Truncated(end);
+    if (end > this.bytes.length)
+      throw truncatedInput(
+        FORMAT,
+        end > this.fileSize
+          ? `${field} extends past the end of the resource set`
+          : `${field} extends past the bytes read`,
+        {
+          offset: this.offset,
+          field,
+          extent: { availableBytes: this.bytes.length, requiredBytes: end },
+        },
+      );
   }
 
   i32(field: string): number {
@@ -179,22 +184,50 @@ class HeaderCursor {
       this.offset += decoded.value.size;
       return decoded.value.value;
     }
-    if (decoded.error === "malformed" || this.bytes.length >= this.fileSize)
-      throw new Malformed(`${field} is not a valid 7-bit encoded Int32`);
-    throw new Truncated(
-      Math.min(this.fileSize, this.offset + MAX_7BIT_INT32_BYTES),
+    if (decoded.error === "malformed")
+      throw malformedInput(
+        FORMAT,
+        `${field} is not a valid 7-bit encoded Int32`,
+        {
+          offset: this.offset,
+          field,
+        },
+      );
+    this.#need(
+      Math.min(
+        MAX_7BIT_INT32_BYTES,
+        Math.max(this.bytes.length, this.fileSize) - this.offset + 1,
+      ),
+      field,
     );
+    throw truncatedInput(FORMAT, `${field} extends past the bytes read`, {
+      offset: this.offset,
+      field,
+      extent: {
+        availableBytes: this.bytes.length,
+        requiredBytes: this.offset + MAX_7BIT_INT32_BYTES,
+      },
+    });
   }
 
   /** A BinaryReader string: 7-bit byte length, then UTF-8. */
   utf8(field: string): string {
+    const start = this.offset;
     const length = this.int7(`${field} length`);
-    if (length < 0) throw new Malformed(`${field} has a negative length`);
+    if (length < 0)
+      throw malformedInput(FORMAT, `${field} has a negative length`, {
+        offset: start,
+        field,
+      });
     this.#need(length, field);
     const text = decodeUtf8PreservingBomOrNull(
       this.bytes.subarray(this.offset, this.offset + length),
     );
-    if (text === null) throw new Malformed(`${field} is not valid UTF-8`);
+    if (text === null)
+      throw malformedInput(FORMAT, `${field} is not valid UTF-8`, {
+        offset: this.offset,
+        field,
+      });
     this.offset += length;
     return text;
   }
@@ -223,128 +256,173 @@ export const readInt7 = (
   return err("malformed");
 };
 
+const overLimit = (
+  field: keyof DotnetResourcesLimits,
+  limits: DotnetResourcesLimits,
+  required: number,
+  detail: string,
+) =>
+  decodeLimit(FORMAT, detail, {
+    name: dotnetResourcesLimitName(field),
+    maximum: limits[field],
+    required,
+  });
+
 /**
  * Parse the ResourceManager and RuntimeResourceSet headers through the end of
- * the name-position table. `prefix` holds the first bytes of the set; when the
- * header continues past it, the failure names how many bytes are required.
+ * the name-position table. `prefix` holds the first bytes of a set of
+ * `fileSize` bytes. Throws `ParseFailureError`: `truncated` with the required
+ * bytes when the header continues past `prefix`, `unsupported` for a set
+ * version ResourceReader does not read, `limit` naming the exceeded
+ * `artifact_limits.dotnet_resources` field, and `malformed` otherwise.
  */
 export const readDotnetResourceSetHeader = (
   prefix: Buffer,
   fileSize: number,
   limits: DotnetResourcesLimits,
-): Result<DotnetResourceSetHeader, DotnetResourcesFailure> => {
-  try {
-    const cursor = new HeaderCursor(prefix, 0, fileSize);
-    if (cursor.i32("magic") >>> 0 !== DOTNET_RESOURCES_MAGIC)
-      throw new Malformed("The resource set magic is not 0xBEEFCACE");
-    const managerHeaderVersion = cursor.i32("ResourceManager header version");
-    const skip = cursor.i32("ResourceManager header length");
-    if (managerHeaderVersion < NAMED_MANAGER_HEADER_VERSION || skip < 0)
-      throw new Malformed("The ResourceManager header is invalid");
-    const managerBody = cursor.offset;
-    if (managerBody + skip > fileSize)
-      throw new Malformed(
-        "The ResourceManager header extends past the end of the resource set",
+): DotnetResourceSetHeader => {
+  const cursor = new HeaderCursor(prefix, fileSize);
+  const malformed = (detail: string, field: string, offset: number) =>
+    malformedInput(FORMAT, detail, { offset, field });
+  if (cursor.i32("magic") >>> 0 !== DOTNET_RESOURCES_MAGIC)
+    throw malformed("The resource set magic is not 0xBEEFCACE", "magic", 0);
+  const managerHeaderVersion = cursor.i32("ResourceManager header version");
+  const skip = cursor.i32("ResourceManager header length");
+  if (managerHeaderVersion < NAMED_MANAGER_HEADER_VERSION || skip < 0)
+    throw malformed(
+      "The ResourceManager header is invalid",
+      "ResourceManager header",
+      4,
+    );
+  const managerBody = cursor.offset;
+  if (managerBody + skip > fileSize)
+    throw truncatedInput(
+      FORMAT,
+      "The ResourceManager header extends past the end of the resource set",
+      {
+        offset: managerBody,
+        field: "ResourceManager header",
+        extent: { availableBytes: fileSize, requiredBytes: managerBody + skip },
+      },
+    );
+  if (managerBody + skip > limits.header_bytes)
+    throw overLimit(
+      "header_bytes",
+      limits,
+      managerBody + skip,
+      "The ResourceManager header exceeds the header byte allowance",
+    );
+  let readerType: string | null = null;
+  let resourceSetType: string | null = null;
+  if (managerHeaderVersion === NAMED_MANAGER_HEADER_VERSION) {
+    readerType = cursor.utf8("Resource reader type");
+    resourceSetType = cursor.utf8("Resource set type");
+    if (cursor.offset > managerBody + skip)
+      throw malformed(
+        "The ResourceManager type names exceed the declared header length",
+        "ResourceManager header length",
+        8,
       );
-    if (managerBody + skip > limits.header_bytes)
-      return err({
-        kind: "limit",
-        field: "header_bytes",
-        required: managerBody + skip,
-      });
-    let readerType: string | null = null;
-    let resourceSetType: string | null = null;
-    if (managerHeaderVersion === NAMED_MANAGER_HEADER_VERSION) {
-      readerType = cursor.utf8("Resource reader type");
-      resourceSetType = cursor.utf8("Resource set type");
-      if (cursor.offset > managerBody + skip)
-        throw new Malformed(
-          "The ResourceManager type names exceed the declared header length",
-        );
-    }
-    cursor.offset = managerBody + skip;
-
-    const version = cursor.i32("RuntimeResourceSet version");
-    if (!RESOURCE_SET_VERSIONS.some((known) => known === version))
-      throw new Malformed(
-        `RuntimeResourceSet version ${String(version)} is not supported`,
-      );
-    const resourceCount = cursor.i32("Resource count");
-    if (resourceCount < 0)
-      throw new Malformed("The resource count is negative");
-    if (resourceCount > limits.resource_count)
-      return err({
-        kind: "limit",
-        field: "resource_count",
-        required: resourceCount,
-      });
-    const typeCount = cursor.i32("Type count");
-    if (typeCount < 0) throw new Malformed("The type count is negative");
-    if (typeCount > limits.type_count)
-      return err({ kind: "limit", field: "type_count", required: typeCount });
-    const typeNames: string[] = [];
-    for (let index = 0; index < typeCount; index += 1) {
-      typeNames.push(cursor.utf8(`Type name ${String(index)}`));
-      if (cursor.offset > limits.header_bytes)
-        return err({
-          kind: "limit",
-          field: "header_bytes",
-          required: cursor.offset,
-        });
-    }
-    // ResourceWriter pads with "PAD" so the hash table is 8-byte aligned.
-    cursor.offset += (8 - (cursor.offset % 8)) % 8;
-    const tableBytes = cursor.offset + resourceCount * 8 + 4;
-    if (tableBytes > limits.header_bytes)
-      return err({
-        kind: "limit",
-        field: "header_bytes",
-        required: tableBytes,
-      });
-    const nameHashes: number[] = [];
-    for (let index = 0; index < resourceCount; index += 1)
-      nameHashes.push(cursor.i32("Name hash"));
-    const namePositions: number[] = [];
-    for (let index = 0; index < resourceCount; index += 1)
-      namePositions.push(cursor.i32("Name position"));
-    const dataSectionOffset = cursor.i32("Data section offset");
-    const nameSectionOffset = cursor.offset;
-    if (dataSectionOffset < nameSectionOffset || dataSectionOffset > fileSize)
-      throw new Malformed(
-        "The data section offset lies outside the resource set",
-      );
-    if (dataSectionOffset > limits.header_bytes)
-      return err({
-        kind: "limit",
-        field: "header_bytes",
-        required: dataSectionOffset,
-      });
-    const nameSectionBytes = dataSectionOffset - nameSectionOffset;
-    if (
-      namePositions.some(
-        (position) => position < 0 || position >= nameSectionBytes,
-      )
-    )
-      throw new Malformed("A name position lies outside the name section");
-    return ok({
-      managerHeaderVersion,
-      readerType,
-      resourceSetType,
-      version: version as DotnetResourceSetHeader["version"],
-      resourceCount,
-      typeNames,
-      nameHashes,
-      namePositions,
-      nameSectionOffset,
-      dataSectionOffset,
-    });
-  } catch (cause: unknown) {
-    if (cause instanceof Truncated)
-      return err({ kind: "truncated", required: cause.required });
-    if (cause instanceof Malformed)
-      return err({ kind: "malformed", reason: cause.reason });
-    throw cause;
   }
+  cursor.offset = managerBody + skip;
+
+  const setStart = cursor.offset;
+  const version = cursor.i32("RuntimeResourceSet version");
+  if (!RESOURCE_SET_VERSIONS.some((known) => known === version))
+    throw unsupportedInput(
+      FORMAT,
+      `RuntimeResourceSet version ${String(version)} is not supported`,
+      { offset: setStart, field: "RuntimeResourceSet version" },
+    );
+  const resourceCount = cursor.i32("Resource count");
+  if (resourceCount < 0)
+    throw malformed(
+      "The resource count is negative",
+      "Resource count",
+      setStart + 4,
+    );
+  if (resourceCount > limits.resource_count)
+    throw overLimit(
+      "resource_count",
+      limits,
+      resourceCount,
+      "The resource set declares more resources than the allowance",
+    );
+  const typeCount = cursor.i32("Type count");
+  if (typeCount < 0)
+    throw malformed("The type count is negative", "Type count", setStart + 8);
+  if (typeCount > limits.type_count)
+    throw overLimit(
+      "type_count",
+      limits,
+      typeCount,
+      "The resource set declares more types than the allowance",
+    );
+  const typeNames: string[] = [];
+  for (let index = 0; index < typeCount; index += 1) {
+    typeNames.push(cursor.utf8(`Type name ${String(index)}`));
+    if (cursor.offset > limits.header_bytes)
+      throw overLimit(
+        "header_bytes",
+        limits,
+        cursor.offset,
+        "The type table exceeds the header byte allowance",
+      );
+  }
+  // ResourceWriter pads with "PAD" so the hash table is 8-byte aligned.
+  cursor.offset += (8 - (cursor.offset % 8)) % 8;
+  const tableBytes = cursor.offset + resourceCount * 8 + 4;
+  if (tableBytes > limits.header_bytes)
+    throw overLimit(
+      "header_bytes",
+      limits,
+      tableBytes,
+      "The hash and position tables exceed the header byte allowance",
+    );
+  const nameHashes: number[] = [];
+  for (let index = 0; index < resourceCount; index += 1)
+    nameHashes.push(cursor.i32("Name hash"));
+  const positionsStart = cursor.offset;
+  const namePositions: number[] = [];
+  for (let index = 0; index < resourceCount; index += 1)
+    namePositions.push(cursor.i32("Name position"));
+  const dataSectionOffset = cursor.i32("Data section offset");
+  const nameSectionOffset = cursor.offset;
+  if (dataSectionOffset < nameSectionOffset || dataSectionOffset > fileSize)
+    throw malformed(
+      "The data section offset lies outside the resource set",
+      "Data section offset",
+      nameSectionOffset - 4,
+    );
+  if (dataSectionOffset > limits.header_bytes)
+    throw overLimit(
+      "header_bytes",
+      limits,
+      dataSectionOffset,
+      "The name section exceeds the header byte allowance",
+    );
+  const nameSectionBytes = dataSectionOffset - nameSectionOffset;
+  const stray = namePositions.findIndex(
+    (position) => position < 0 || position >= nameSectionBytes,
+  );
+  if (stray !== -1)
+    throw malformed(
+      "A name position lies outside the name section",
+      "Name position",
+      positionsStart + stray * 4,
+    );
+  return {
+    managerHeaderVersion,
+    readerType,
+    resourceSetType,
+    version: version as DotnetResourceSetHeader["version"],
+    resourceCount,
+    typeNames,
+    nameHashes,
+    namePositions,
+    nameSectionOffset,
+    dataSectionOffset,
+  };
 };
 
 const UTF16LE = new TextDecoder("utf-16le", { fatal: true, ignoreBOM: true });
@@ -362,21 +440,22 @@ export interface DotnetResourceNameRecord {
  * can bound what they retain before decoding.
  */
 export const readDotnetResourceName = (
-  nameSection: Buffer,
+  nameSection: BinaryReader,
   position: number,
 ): Result<DotnetResourceNameRecord, string> => {
-  const length = readInt7(nameSection, position);
+  const bytes = nameSection.bytes;
+  const length = readInt7(bytes, position);
   if (!length.ok) return err("The resource name length is malformed");
   const start = position + length.value.size;
   const byteLength = length.value.value;
   if (byteLength < 0 || byteLength % 2 !== 0)
     return err("The resource name length is not a UTF-16 byte count");
   const end = start + byteLength;
-  if (end + 4 > nameSection.length)
+  if (end + 4 > bytes.length)
     return err("The resource name extends past the name section");
   return ok({
-    nameBytes: nameSection.subarray(start, end),
-    dataOffset: littleEndian(nameSection).i32(end),
+    nameBytes: bytes.subarray(start, end),
+    dataOffset: nameSection.i32(end),
   });
 };
 
@@ -538,17 +617,20 @@ const primitiveValue = (
 };
 
 /**
- * Decode one entry from the start of its data. `head` holds at least
- * DOTNET_RESOURCE_VALUE_HEAD_BYTES of it, or all of it when shorter; `extent`
- * is the entry's full length, to the next entry or the end of the set.
+ * Decode one entry from the start of its data at `entry` in the reader's
+ * bytes, which hold at least DOTNET_RESOURCE_VALUE_HEAD_BYTES of it, or all of
+ * it when shorter. `extent` is the entry's full length, to the next entry or
+ * the end of the set. Payload offsets are relative to the entry.
  */
 export const readDotnetResourceValue = (
-  head: Buffer,
+  reader: BinaryReader,
+  entry: number,
   extent: number,
   version: DotnetResourceSetHeader["version"],
   typeNames: readonly string[],
 ): Result<DotnetResourceValue, string> => {
-  const code = readInt7(head, 0);
+  const bytes = reader.bytes;
+  const code = readInt7(bytes, entry);
   if (!code.ok) return err("The entry's type code is malformed");
   const start = code.value.size;
   if (start > extent) return err("The entry's type code overruns its data");
@@ -616,7 +698,7 @@ export const readDotnetResourceValue = (
       value: null,
     });
   if (raw === 0x01) {
-    const length = readInt7(head, start);
+    const length = readInt7(bytes, entry + start);
     if (!length.ok || length.value.value < 0)
       return err("The string length is malformed");
     const payloadStart = start + length.value.size;
@@ -631,9 +713,9 @@ export const readDotnetResourceValue = (
     });
   }
   if (raw === 0x20 || raw === 0x21) {
-    if (remaining < 4 || head.length < start + 4)
+    if (remaining < 4 || bytes.length < entry + start + 4)
       return err("The byte length is truncated");
-    const length = littleEndian(head).i32(start);
+    const length = reader.i32(entry + start);
     if (length < 0 || length > remaining - 4)
       return err("The byte payload overruns the entry");
     return ok({
@@ -645,48 +727,17 @@ export const readDotnetResourceValue = (
     });
   }
   const size = FIXED_SIZES[raw];
-  if (size === undefined || size > remaining || head.length < start + size)
+  if (
+    size === undefined ||
+    size > remaining ||
+    bytes.length < entry + start + size
+  )
     return err(`The ${codeName} value is truncated`);
   return ok({
     ...base,
     valueKind: "scalar",
     payloadStart: start,
     payloadLength: size,
-    ...primitiveValue(raw, littleEndian(head), start),
+    ...primitiveValue(raw, reader, entry + start),
   });
 };
-
-export const dotnetResourcesMetadataSchema = z.strictObject({
-  kind: z.literal("dotnet-resources"),
-  manager_header_version: z.int().min(1),
-  reader_type: z.string().nullable(),
-  resource_set_type: z.string().nullable(),
-  set_version: z.int().min(1).max(2),
-  resource_count: z.int().nonnegative(),
-  type_names: z.array(z.string()),
-  /** Names whose stored hash differs from ResourceReader's hash of the name. */
-  name_hash_mismatches: z.int().nonnegative(),
-  /** ResourceReader binary-searches the hash table; unsorted tables miss lookups. */
-  name_hashes_sorted: z.boolean(),
-});
-
-export const dotnetResourcesEntryMetadataSchema = z.strictObject({
-  kind: z.literal("dotnet-resources-entry"),
-  resource_name: z.string(),
-  /** Absolute offset of the entry's data. */
-  data_offset: z.int().nonnegative(),
-  value_kind: z.enum(DOTNET_RESOURCE_VALUE_KINDS),
-  type_code: z.int().nonnegative().nullable(),
-  type_code_name: z.enum(TYPE_CODE_NAMES).nullable(),
-  user_type_name: z.string().nullable(),
-  value: z.union([z.string(), z.number(), z.boolean()]).nullable(),
-  date_time_kind: z.enum(DATE_TIME_KINDS).exactOptional(),
-  name_hash_matches: z.boolean(),
-});
-
-export type DotnetResourcesMetadata = z.infer<
-  typeof dotnetResourcesMetadataSchema
->;
-export type DotnetResourcesEntryMetadata = z.infer<
-  typeof dotnetResourcesEntryMetadataSchema
->;
