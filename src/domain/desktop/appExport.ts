@@ -425,20 +425,20 @@ export const capturedHomePlan = (capture: DesktopApplicationCapture) => {
   return { homePath, launchPath, stateAliases };
 };
 
+type CapturedStateAlias = NonNullable<
+  DesktopAppExportPlan["stateAliases"]
+>[number];
+
 /** Selected links to an app state root must keep both the app's name and the selected name. */
 const capturedStateAliases = (
   selections: NonNullable<DesktopApplicationCapture["state"]["selected_paths"]>,
   stateTargets: ReadonlyMap<string, string>,
   portable: (path: string) => string | null,
-): {
-  readonly alias: string;
-  readonly target: string;
-  readonly kind: "file" | "directory" | "unknown";
-}[] => {
+) => {
   const aliases = selections.flatMap(({ path, physical, kind }) => {
     const alias = portable(path);
     const target = stateTargets.get(physical) ?? null;
-    const recorded: "file" | "directory" | "unknown" =
+    const recorded: CapturedStateAlias["kind"] =
       kind === "directory" ? "directory" : kind === "file" ? "file" : "unknown";
     return alias === null ||
       alias === "" ||
@@ -448,11 +448,7 @@ const capturedStateAliases = (
       ? []
       : [{ alias, target, kind: recorded }];
   });
-  const retained: {
-    alias: string;
-    target: string;
-    kind: "file" | "directory" | "unknown";
-  }[] = [];
+  const retained: CapturedStateAlias[] = [];
   for (const entry of aliases.toSorted(
     (left, right) => left.alias.length - right.alias.length,
   )) {
