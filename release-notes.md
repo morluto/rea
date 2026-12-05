@@ -678,6 +678,7 @@
 * **javascript:** reuse authenticated comparison source projection ([#16024](https://github.com/morluto/rea/issues/16024)) ([880d032](https://github.com/morluto/rea/commit/880d0325597297e50caf63bebdc76e0fe9e71747))
 * **javascript:** reuse invalid source-map projection ([#16265](https://github.com/morluto/rea/issues/16265)) ([100dcab](https://github.com/morluto/rea/commit/100dcabeb615dda73d0034e473bd89fcfc9a3938))
 * **javascript:** reuse projected runtime entities for edges ([#16658](https://github.com/morluto/rea/issues/16658)) ([944a998](https://github.com/morluto/rea/commit/944a998caf1a5e9d841297b0d560ff028cd2ab80))
+* **javascript:** reuse registered limit provenance types ([#16913](https://github.com/morluto/rea/issues/16913)) ([c1494f5](https://github.com/morluto/rea/commit/c1494f5aa8b307f8d65c3b8e3e3df0a988900229))
 * **javascript:** reuse source-map original evidence ([#15989](https://github.com/morluto/rea/issues/15989)) ([1ef8442](https://github.com/morluto/rea/commit/1ef8442117690d928e580c4857bb0f6108c1cec5))
 * **javascript:** share application Evidence example counts ([#16655](https://github.com/morluto/rea/issues/16655)) ([efeba59](https://github.com/morluto/rea/commit/efeba59fdadbdb1185777542334e615332704540))
 * **javascript:** share artifact graph evidence construction ([#16109](https://github.com/morluto/rea/issues/16109)) ([40dda21](https://github.com/morluto/rea/commit/40dda21d9091bf49a55344270d7f331d4b16da9d))
