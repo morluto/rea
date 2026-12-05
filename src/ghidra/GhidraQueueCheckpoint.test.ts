@@ -46,6 +46,8 @@ it.skipIf(process.platform === "win32")(
       for (const [time, queue] of [
         ["1000000000000", "original queue"],
         ["1000000000001", "corrupt queue"],
+        ["1000000000002", "oversized checksum"],
+        ["1000000000003", "invalid queue file"],
       ] as const) {
         const generation = join(
           attempt!.snapshots,
@@ -53,10 +55,14 @@ it.skipIf(process.platform === "win32")(
         );
         await mkdir(generation);
         await writeFile(join(generation, "target.bin.gzf"), "packed");
-        await writeFile(join(generation, "queue.gz"), queue);
+        if (queue === "invalid queue file")
+          await mkdir(join(generation, "queue.gz"));
+        else await writeFile(join(generation, "queue.gz"), queue);
         await writeFile(
           join(generation, "sha256"),
-          sha("packed") + "\n" + sha("original queue") + "\n",
+          queue === "oversized checksum"
+            ? "x".repeat(257)
+            : sha("packed") + "\n" + sha("original queue") + "\n",
         );
       }
     } finally {
@@ -101,10 +107,15 @@ it("asks Ghidra to analyze a restored queue and preserves packed-only restore se
     ghidraLogPath: "/tmp/ghidra.log",
     scriptLogPath: "/tmp/script.log",
   };
-  expect(
-    ghidraHeadlessArguments({ ...opts, restoringAnalysisQueue: true }),
-  ).not.toContain("-noanalysis");
-  expect(ghidraHeadlessArguments(opts)).toContain("-noanalysis");
+  const resumed = ghidraHeadlessArguments({
+    ...opts,
+    restoringAnalysisQueue: true,
+  });
+  expect(resumed).not.toContain("-noanalysis");
+  expect(resumed).toContain("/tmp/ReaGhidraNoReturnFix.java");
+  const completed = ghidraHeadlessArguments(opts);
+  expect(completed).toContain("-noanalysis");
+  expect(completed).not.toContain("/tmp/ReaGhidraNoReturnFix.java");
 });
 
 it("reports real phase counts without interpreting heartbeats as forward progress", () => {
@@ -152,6 +163,16 @@ it("requires the installed protocol and binds generation identity to installed a
     await mkdir(join(root, file, ".."), { recursive: true });
     await writeFile(join(root, file), file);
   }
+  await expect(
+    resolveGhidraQueueBuild(
+      root,
+      resources,
+      AbortSignal.abort("stop queue admission"),
+    ),
+  ).rejects.toMatchObject({
+    _tag: "AnalysisCancelledError",
+    cause: "stop queue admission",
+  });
   const old = await resolveGhidraQueueBuild(root, resources);
   for (const file of paths.slice(3)) {
     await writeFile(join(root, file), "changed only " + file);

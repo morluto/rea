@@ -3,11 +3,16 @@ import { join } from "node:path";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import {
   assertArtifactReadActive,
+  ArtifactReaderFailure,
   type ArtifactResourceScope,
 } from "../resources/index.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { hashGhidraPackedProgram } from "./GhidraCheckpoint.js";
-import { readGhidraProfileArtifact } from "./GhidraFileArtifacts.js";
+import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
+import {
+  ghidraFileDialect,
+  readGhidraProfileArtifact,
+} from "./GhidraFileArtifacts.js";
 
 const checkpointModules = [
   "Ghidra/Framework/Generic/lib/Generic.jar",
@@ -95,6 +100,11 @@ export async function resolveGhidraQueueBuild(
       ]),
     );
   } catch (cause: unknown) {
+    if (
+      resources.hasPending ||
+      (cause instanceof ArtifactReaderFailure && cause.reason === "cancelled")
+    )
+      throw classifyProviderFailure(cause, ghidraFileDialect("open_binary"));
     throw new ConfigurationError(
       "REA_GHIDRA_CHECKPOINT_MODE=queue requires Ghidra with queue checkpoint protocol 1 and readable installed analysis modules.",
       {
