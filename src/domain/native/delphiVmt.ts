@@ -1,7 +1,13 @@
 import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
-import { BinaryReader } from "../binaryContainer.js";
+import {
+  BinaryMappingFailure,
+  BinaryReader,
+  createFileMappingIndex,
+  type FileMappingIndex,
+} from "../binaryContainer.js";
+import type { FileMapping } from "../virtualFileMapping.js";
 
 const le = (bytes: Buffer) => new BinaryReader(bytes, true, "pe");
 
@@ -161,9 +167,17 @@ export interface DelphiVmtScan {
   readonly stopReason: "max_classes" | "max_published_members" | null;
 }
 
-/** Reads from the scanned sections by RVA. */
+/**
+ * Reads from the scanned sections by RVA through the shared mapping index, so
+ * a hostile section count cannot multiply the cost of every table row, and an
+ * RVA that sections map to conflicting bytes is unreadable rather than read
+ * from whichever section comes first.
+ */
 class ImageView {
   readonly #segments: readonly DelphiImageSegment[];
+  /** Start of each segment in a joined space with a one-byte gap after each. */
+  readonly #starts: readonly number[];
+  readonly #index: FileMappingIndex;
 
   constructor(
     segments: readonly DelphiImageSegment[],
@@ -171,15 +185,54 @@ class ImageView {
     readonly pointerBytes: 4 | 8,
   ) {
     this.#segments = segments;
+    const starts: number[] = [];
+    const mappings: FileMapping[] = [];
+    let joined = 0;
+    for (const segment of segments) {
+      starts.push(joined);
+      mappings.push({
+        address: BigInt(segment.rva),
+        offset: joined,
+        size: segment.bytes.length,
+      });
+      // The gap keeps adjacent sections apart, so no span joins two buffers.
+      joined += segment.bytes.length + 1;
+    }
+    this.#starts = starts;
+    this.#index = createFileMappingIndex(mappings);
+  }
+
+  /** The segment and position an RVA span resolves to, if exactly one does. */
+  #locate(
+    rva: number,
+    length: number,
+  ): { readonly segment: DelphiImageSegment; readonly at: number } | undefined {
+    if (!Number.isSafeInteger(rva) || rva < 0) return undefined;
+    let joined: number | undefined;
+    try {
+      joined = this.#index.tryOffset(BigInt(rva), length);
+    } catch (cause: unknown) {
+      if (cause instanceof BinaryMappingFailure) return undefined;
+      throw cause;
+    }
+    if (joined === undefined) return undefined;
+    let low = 0;
+    let high = this.#starts.length - 1;
+    while (low < high) {
+      const middle = (low + high + 1) >>> 1;
+      if ((this.#starts[middle] ?? 0) <= joined) low = middle;
+      else high = middle - 1;
+    }
+    const segment = this.#segments[low];
+    return segment === undefined
+      ? undefined
+      : { segment, at: joined - (this.#starts[low] ?? 0) };
   }
 
   bytes(rva: number, length: number): Buffer | undefined {
-    for (const segment of this.#segments) {
-      const at = rva - segment.rva;
-      if (at >= 0 && at + length <= segment.bytes.length)
-        return segment.bytes.subarray(at, at + length);
-    }
-    return undefined;
+    if (length === 0) return this.#locate(rva, 1) && Buffer.alloc(0);
+    const found = this.#locate(rva, length);
+    return found?.segment.bytes.subarray(found.at, found.at + length);
   }
 
   u16(rva: number): number | undefined {
@@ -193,11 +246,10 @@ class ImageView {
   }
 
   fileOffset(rva: number): number | undefined {
-    for (const segment of this.#segments) {
-      const at = rva - segment.rva;
-      if (at >= 0 && at < segment.bytes.length) return segment.fileOffset + at;
-    }
-    return undefined;
+    const found = this.#locate(rva, 1);
+    return found === undefined
+      ? undefined
+      : found.segment.fileOffset + found.at;
   }
 
   /** The VA in a pointer slot; undefined when unreadable or not a safe integer. */
