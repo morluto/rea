@@ -1525,6 +1525,7 @@
 * **macho:** share chained fixup parser fixtures ([#16612](https://github.com/morluto/rea/issues/16612)) ([26bbb44](https://github.com/morluto/rea/commit/26bbb443b1be7c7eb4d3983dbaf3a1a278f2b4a4))
 * **macho:** share dylib platform fixtures ([#16254](https://github.com/morluto/rea/issues/16254)) ([8eabbd1](https://github.com/morluto/rea/commit/8eabbd1ca4b8489aa6c4a5a36b29d14ffa8ccf68))
 * **macho:** share fixed-width UTF-8 name fixtures ([#16961](https://github.com/morluto/rea/issues/16961)) ([963d1c5](https://github.com/morluto/rea/commit/963d1c505d9ca3d78854bda14a0520e796572abb))
+* **macho:** share load-command failure expectations ([#17193](https://github.com/morluto/rea/issues/17193)) ([dc9603c](https://github.com/morluto/rea/commit/dc9603ce828e069ca15e1d5f9c57f0432ded22ed))
 * **macos-pkg:** reuse gzip CPIO fixture ([#15489](https://github.com/morluto/rea/issues/15489)) ([a260cac](https://github.com/morluto/rea/commit/a260cac0205fb303a8e9d7897ad5b84168dbeb63))
 * **macos:** share package resource fork fixtures ([#16315](https://github.com/morluto/rea/issues/16315)) ([c41d023](https://github.com/morluto/rea/commit/c41d02309795eb895e1bdbfa546777092fdcecea))
 * **managed:** ask for one managed Evidence source when none is supplied ([ac9561d](https://github.com/morluto/rea/commit/ac9561d264e76fb3f0fc44310638790961407be4))
