@@ -92,10 +92,7 @@ export interface BunGraphData {
 }
 
 /** One located graph payload. Pointers are relative to `data`. */
-export interface LocatedBunGraph {
-  readonly carrier: BunCarrier;
-  readonly payloadOffset: number;
-  readonly payloadLength: number;
+export interface LocatedBunGraph extends BunGraphClaim {
   readonly data: BunGraphData;
   readonly modules: BunStringPointer;
   readonly entryPointId: number;
@@ -110,33 +107,21 @@ export interface BunGraphClaim {
   readonly payloadLength: number;
 }
 
-export type BunStandaloneProbe =
+type BunStandaloneResult<Payload> =
   | { readonly status: "absent" }
   | { readonly status: "limited"; readonly failure: ArtifactReaderFailure }
-  | {
-      readonly status: "present";
-      readonly claim: BunGraphClaim;
-      readonly failure?: never;
-    }
-  | {
-      readonly status: "present";
-      readonly failure: ArtifactReaderFailure;
-      readonly claim?: never;
-    };
+  | ({ readonly status: "present"; readonly failure?: never } & Payload)
+  | ({ readonly status: "present"; readonly failure: ArtifactReaderFailure } & {
+      readonly [K in keyof Payload]?: never;
+    });
 
-export type BunStandaloneRecognition =
-  | { readonly status: "absent" }
-  | { readonly status: "limited"; readonly failure: ArtifactReaderFailure }
-  | {
-      readonly status: "present";
-      readonly graph: LocatedBunGraph;
-      readonly failure?: never;
-    }
-  | {
-      readonly status: "present";
-      readonly failure: ArtifactReaderFailure;
-      readonly graph?: never;
-    };
+export type BunStandaloneProbe = BunStandaloneResult<{
+  readonly claim: BunGraphClaim;
+}>;
+
+export type BunStandaloneRecognition = BunStandaloneResult<{
+  readonly graph: LocatedBunGraph;
+}>;
 
 interface BunProbeSource {
   readonly handle: FileHandle;
