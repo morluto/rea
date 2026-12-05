@@ -22,7 +22,11 @@ import {
   completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
-import { pickFields, selectViewRows, filterSet } from "./selectViewRows.js";
+import {
+  pickFields,
+  selectViewRows,
+  matchingViewFields,
+} from "./selectViewRows.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { ok } from "../result.js";
 
@@ -83,32 +87,15 @@ const selectComparisonRows = (
   view: z.output<typeof endpointComparisonViewRequestSchema>,
 ) => {
   const { static_endpoints, observed_groups, matches } = report;
-  const endpointIds = filterSet<string | undefined>(
-    "endpoint_ids" in view ? view.endpoint_ids : undefined,
-  );
-  const groupIds = filterSet<string | undefined>(
-    "group_ids" in view ? view.group_ids : undefined,
-  );
-  const statuses = filterSet<string | undefined>(
-    "statuses" in view ? view.statuses : undefined,
-  );
-  const filter =
-    endpointIds === undefined &&
-    groupIds === undefined &&
-    statuses === undefined
-      ? undefined
-      : ({
-          endpoint_id,
-          group_id,
-          status,
-        }: {
-          endpoint_id?: string;
-          group_id?: string;
-          status?: string;
-        }) =>
-          (endpointIds === undefined || endpointIds.has(endpoint_id)) &&
-          (groupIds === undefined || groupIds.has(group_id)) &&
-          (statuses === undefined || statuses.has(status));
+  const filter = matchingViewFields<{
+    endpoint_id?: string;
+    group_id?: string;
+    status?: string;
+  }>([
+    ["endpoint_id", "endpoint_ids" in view ? view.endpoint_ids : undefined],
+    ["group_id", "group_ids" in view ? view.group_ids : undefined],
+    ["status", "statuses" in view ? view.statuses : undefined],
+  ]);
   if (view.collection === "static-endpoints") {
     const fields = view.fields ?? [
       "method",
