@@ -441,16 +441,28 @@ export const scanDelphiVmts = async (
   if (imageBase > BigInt(Number.MAX_SAFE_INTEGER - 0xffffffff)) return empty;
   const view = new ImageView(segments, Number(imageBase), pointerBytes);
   const found: ValidatedVmt[] = [];
-  // Sections that map the same RVAs to the same bytes repeat a self-pointer;
-  // each layout examines a class reference once.
-  const examined = new Map(
-    layouts.map((layout) => [layout.id, new Set<number>()] as const),
-  );
+  // Sections are scanned in RVA order, and a slot an earlier section already
+  // covered is skipped: overlapping headers would repeat its self-pointer, and
+  // the mapping index refuses it if they disagree. This needs no per-candidate
+  // state.
+  const ordered = [...segments].sort((left, right) => left.rva - right.rva);
+  let scannedTo = 0;
   let candidates = 0;
   let stopped = false;
-  scan: for (const segment of segments) {
+  scan: for (const segment of ordered) {
     const { bytes } = segment;
-    for (let at = 0; at + pointerBytes <= bytes.length; at += pointerBytes) {
+    // The first slot at or past what earlier sections scanned, on this
+    // section's pointer grid.
+    const first =
+      scannedTo <= segment.rva
+        ? 0
+        : Math.ceil((scannedTo - segment.rva) / pointerBytes) * pointerBytes;
+    scannedTo = Math.max(scannedTo, segment.rva + bytes.length);
+    for (
+      let at = first;
+      at + pointerBytes <= bytes.length;
+      at += pointerBytes
+    ) {
       if (at % SCAN_YIELD_BYTES === 0) {
         await setImmediate();
         signal?.throwIfAborted();
@@ -461,9 +473,6 @@ export const scanDelphiVmts = async (
       for (const layout of layouts) {
         if (distance !== -layout.selfPtr) continue;
         const classRva = segment.rva + at + distance;
-        const seen = examined.get(layout.id);
-        if (seen === undefined || seen.has(classRva)) continue;
-        seen.add(classRva);
         candidates += 1;
         const vmt = validateVmt(view, layout, classRva);
         if (vmt === undefined) continue;
