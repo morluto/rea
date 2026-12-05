@@ -87,13 +87,15 @@ export const nibCollectionMembers = (
   return object.repeated_values?.[key] ?? [object.values[key]!];
 };
 
+const malformedNib = (detail: string, site?: { cause: unknown }) =>
+  malformedInput("nib-archive", `NIBArchive ${detail}`, site);
+
 /** Decode Apple's length-prefixed NIBArchive representation without loading UI classes. */
 export const decodeNibArchive = (
   bytes: Buffer,
   budget = new InterfaceBuilderDecodeBudget(DEFAULT_DECODE_BUDGET_BYTES),
 ): NibArchiveDocument => {
-  if (!hasNibArchiveSignature(bytes))
-    throw malformedInput("nib-archive", "NIBArchive magic is invalid");
+  if (!hasNibArchiveSignature(bytes)) throw malformedNib("magic is invalid");
   if (bytes.length < 50)
     throw truncatedInput("nib-archive", "NIBArchive header is truncated");
 
@@ -186,10 +188,7 @@ export const decodeNibArchive = (
   for (const { value } of values.values()) {
     const reference = nibObjectReference(value);
     if (reference !== null && reference >= objectCount)
-      throw malformedInput(
-        "nib-archive",
-        "NIBArchive object reference is outside the object table",
-      );
+      throw malformedNib("object reference is outside the object table");
   }
   const objects = objectRecords.flatMap((object, id) => {
     const className = classes[object.class_index];
@@ -282,10 +281,7 @@ const visitObjectRecords = (
       valueStart > valueCount ||
       fieldCount > valueCount - valueStart
     )
-      throw malformedInput(
-        "nib-archive",
-        `NIBArchive object ${index} references an invalid table range`,
-      );
+      throw malformedNib(`object ${index} references an invalid table range`);
     visit(classIndex, valueStart, fieldCount);
   }
 };
@@ -373,10 +369,7 @@ const parseNames = (
     if (classNames) {
       const extraCount = readVarint(bytes, cursor, rowEnd);
       if (extraCount > 16)
-        throw malformedInput(
-          "nib-archive",
-          `NIBArchive class ${index} has too many extension values`,
-        );
+        throw malformedNib(`class ${index} has too many extension values`);
       ensureRange(
         cursor.offset,
         extraCount * 4,
@@ -416,10 +409,7 @@ const parseValues = (
     const rowEnd = tableRowEnd(end, count, index, MINIMUM_VALUE_ROW_BYTES);
     const keyIndex = readVarint(bytes, cursor, rowEnd);
     if (keyIndex >= keyCount)
-      throw malformedInput(
-        "nib-archive",
-        `NIBArchive value ${index} references an invalid key`,
-      );
+      throw malformedNib(`value ${index} references an invalid key`);
     ensureRange(cursor.offset, 1, rowEnd, `value ${index} type`);
     const type = bytes[cursor.offset++]!;
     const layout = nibValueLayouts[type];
@@ -505,10 +495,7 @@ const valueIndexes = (
     )
       indexes.add(index);
   if (indexes.size > total)
-    throw malformedInput(
-      "nib-archive",
-      "NIBArchive object value ranges exceed the value table",
-    );
+    throw malformedNib("object value ranges exceed the value table");
   return indexes;
 };
 
@@ -539,10 +526,7 @@ const readCount = (
 ): number => {
   const count = header.u32(offset);
   if (count > header.bytes.length)
-    throw malformedInput(
-      "nib-archive",
-      `NIBArchive ${label} count exceeds the archive length`,
-    );
+    throw malformedNib(`${label} count exceeds the archive length`);
   return count;
 };
 
@@ -553,10 +537,7 @@ const readOffset = (
 ): number => {
   const value = header.u32(offset);
   if (value < 50 || value > header.bytes.length)
-    throw malformedInput(
-      "nib-archive",
-      `NIBArchive ${label} table offset is invalid`,
-    );
+    throw malformedNib(`${label} table offset is invalid`);
   return value;
 };
 
@@ -570,11 +551,7 @@ const decodeUtf8 = (
     // These are length-prefixed names, not standalone text documents.
     return decodeStrictUtf8(bytes.subarray(start, end), "preserve");
   } catch (cause: unknown) {
-    throw malformedInput(
-      "nib-archive",
-      `NIBArchive ${label} is not valid UTF-8`,
-      { cause },
-    );
+    throw malformedNib(`${label} is not valid UTF-8`, { cause });
   }
 };
 
@@ -591,18 +568,12 @@ const readVarint = (
     value += (byte & 0x7f) * 2 ** shift;
     if ((byte & 0x80) !== 0) {
       if (value > 0x7fff_ffff)
-        throw malformedInput(
-          "nib-archive",
-          "NIBArchive variable integer is out of range",
-        );
+        throw malformedNib("variable integer is out of range");
       return value;
     }
     shift += 7;
   }
-  throw malformedInput(
-    "nib-archive",
-    "NIBArchive variable integer is too long",
-  );
+  throw malformedNib("variable integer is too long");
 };
 
 const checkedEnd = (
@@ -632,10 +603,7 @@ const assertOrderedOffsets = (length: number, offsets: readonly number[]) => {
   let previous = 50;
   for (const offset of offsets) {
     if (offset < previous || offset > length)
-      throw malformedInput(
-        "nib-archive",
-        "NIBArchive table offsets are out of order",
-      );
+      throw malformedNib("table offsets are out of order");
     previous = offset;
   }
 };
