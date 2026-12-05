@@ -1,3 +1,5 @@
+import { jsonStringByteLength } from "../domain/jsonStringByteLength.js";
+import { NATIVE_COMMAND_OUTPUT_BUDGET_BYTES } from "../domain/native/nativeCommandOutput.js";
 import { expectedAppleMetadataReadFailure } from "./AppleMetadataReadFailure.js";
 import { malformedInput, unsupportedInput } from "../domain/parseFailure.js";
 import { err, ok, type Result } from "../domain/result.js";
@@ -119,18 +121,8 @@ export const decodeObjcDispatchFacets = (input: {
   const failures: string[] = [];
   const categoryIssues: DecodeIssue[] = [];
   let classObjectsExamined = 0;
-  const instanceImplementationsByClass = new Map<
-    string,
-    ObjcSwiftMetadata["objc_dispatch_implementations"][number][]
-  >();
-  const classImplementationsByClass = new Map<
-    string,
-    ObjcSwiftMetadata["objc_dispatch_implementations"][number][]
-  >();
-  const ownerIndex = (methodType: "instance" | "class") =>
-    methodType === "class"
-      ? classImplementationsByClass
-      : instanceImplementationsByClass;
+  const maximumProjectedMethodBytes = NATIVE_COMMAND_OUTPUT_BUDGET_BYTES / 4;
+  let projectedMethodBytes = 0;
   const methods = (
     list: bigint,
     className: string,
@@ -220,7 +212,7 @@ export const decodeObjcDispatchFacets = (input: {
           "Objective-C method has an empty selector",
         );
       selectors.push(selector);
-      const implementationRecord = {
+      result.objc_dispatch_implementations.push({
         class_name: className,
         selector,
         method_type: methodType,
@@ -240,15 +232,7 @@ export const decodeObjcDispatchFacets = (input: {
             ? "Encoded relative Objective-C method entry"
             : "Encoded absolute Objective-C method entry",
         ),
-      };
-      result.objc_dispatch_implementations.push(implementationRecord);
-      const byClass = ownerIndex(methodType);
-      let bucket = byClass.get(className);
-      if (bucket === undefined) {
-        bucket = [];
-        byClass.set(className, bucket);
-      }
-      bucket.push(implementationRecord);
+      });
     }
     return selectors;
   };
@@ -411,12 +395,39 @@ export const decodeObjcDispatchFacets = (input: {
         });
       }
     }
+    const implementations = result.objc_dispatch_implementations;
+    const firstMethod = implementations.length;
     methods(
       read.pointer(ro + 32n),
       name,
       meta ? "class" : "instance",
       undefined,
       onTruncated,
+    );
+    // This synchronous method-list decode appends only this object’s entries.
+    // Iterate that address-owned range without copying the accumulating list.
+    const afterLastMethod = implementations.length;
+    function* ownImplementations() {
+      for (let index = firstMethod; index < afterLastMethod; index++)
+        yield implementations[index]!;
+    }
+    let methodProjectionLimited = false;
+    const classMethods = projectObjcClassMethods(
+      ownImplementations(),
+      (selector) => {
+        // Reserve the actual escaped selector plus an upper bound for this
+        // row’s fixed keys, address, method kind, flags and array separator.
+        const overhead = 128;
+        const remaining = maximumProjectedMethodBytes - projectedMethodBytes;
+        const bytes =
+          overhead + jsonStringByteLength(selector, remaining - overhead);
+        if (bytes > remaining) {
+          methodProjectionLimited = true;
+          return false;
+        }
+        projectedMethodBytes += bytes;
+        return true;
+      },
     );
     const properties = readObjcPropertiesOf(read, ro + 64n, {
       owner: name,
@@ -437,6 +448,11 @@ export const decodeObjcDispatchFacets = (input: {
         ? ["superclass_binding_unresolved"]
         : []),
       ...(classListTruncated ? ["max_records_reached"] : []),
+      ...(methodProjectionLimited
+        ? [
+            `class_method_projection_byte_budget_exhausted (${maximumProjectedMethodBytes} bytes)`,
+          ]
+        : []),
       ...(adoptedProtocols.ok ? [] : ["protocol_list_unreadable"]),
     ];
     result.objc_classes.push({
@@ -444,9 +460,7 @@ export const decodeObjcDispatchFacets = (input: {
       super_class: superclass.name,
       is_meta_class: meta,
       is_root_class: root,
-      methods: projectObjcClassMethods(
-        ownerIndex(meta ? "class" : "instance").get(name) ?? [],
-      ),
+      methods: classMethods,
       properties,
       protocols,
       ivar_count: ivarCount,

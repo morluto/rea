@@ -297,6 +297,7 @@ export class EnhancedTools {
     {
       pattern,
       max_input_bytes,
+      max_records = MAX_DISPATCH_METADATA_RECORDS,
     }: z.output<typeof enhancedInputSchemas.get_objc_classes>,
     signal?: AbortSignal,
   ): EnhancedResult {
@@ -333,11 +334,11 @@ export class EnhancedTools {
       );
 
     const addresses = [...new Set(candidates.map(({ address }) => address))];
-    const scanned = boundedList(addresses, MAX_DISPATCH_METADATA_RECORDS);
+    const scanned = boundedList(addresses, max_records);
     const bindingsExecution = await this.#observe(
       "inspect_native_dispatch_metadata",
       {
-        max_records: MAX_DISPATCH_METADATA_RECORDS,
+        max_records,
         objc_class_identities_only: true,
         objc_class_import_addresses: [...scanned.items],
         objc_class_import_addresses_complete: scanned.omitted === 0,

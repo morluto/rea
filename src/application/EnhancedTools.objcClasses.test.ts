@@ -1,3 +1,4 @@
+import { enhancedInputSchemas } from "../contracts/enhancedInputs.js";
 import type { z } from "zod";
 import { describe, expect, it, vi } from "vitest";
 
@@ -59,6 +60,7 @@ const createPort = (
     sha256: string;
     names: Array<{ address: string; value: string }>;
     nameLimitations: string[];
+    maxRecords: number;
     metadataFailure: AnalysisError;
     bindings: MachoImportBinding[];
     imageClasses: z.infer<typeof objcSwiftMetadataSchema>["objc_classes"];
@@ -94,7 +96,7 @@ const createPort = (
       );
 
     expect(parameters).toMatchObject({
-      max_records: 20_000,
+      max_records: nativeOverrides.maxRecords ?? 20_000,
       objc_class_identities_only: true,
     });
     if (nativeOverrides.metadataFailure !== undefined)
@@ -589,16 +591,17 @@ it.each([true, false])(
   },
 );
 
-it("forwards the caller-selected whole-file byte bound to the metadata reader", async () => {
-  const port = createPort({ names: [] });
+it("forwards caller-selected byte and record allowances to the metadata reader", async () => {
+  const port = createPort({ names: [], maxRecords: 128 });
   const execute = vi.fn(port.execute);
   await new EnhancedTools({ execute }).executeValidated({
     name: "get_objc_classes",
-    input: { pattern: "", max_input_bytes: 402653184 },
+    input: { pattern: "", max_input_bytes: 402653184, max_records: 128 },
   });
   expect(execute.mock.calls[1]?.[0]).toBe("inspect_native_dispatch_metadata");
   expect(execute.mock.calls[1]?.[1]).toMatchObject({
     max_input_bytes: 402653184,
+    max_records: 128,
   });
 });
 
@@ -675,4 +678,12 @@ it("withholds joined FAT inventory without exact selection and preserves native 
   expect(JSON.stringify(response)).toContain(
     "Retry with max_input_bytes of at least 512",
   );
+});
+
+it("admits the public class-list record allowance from 1 through 20000", () => {
+  const schema = enhancedInputSchemas.get_objc_classes;
+  for (const max_records of [0, 20_001, 1.5])
+    expect(schema.safeParse({ max_records }).success).toBe(false);
+  for (const max_records of [1, 20_000])
+    expect(schema.parse({ max_records }).max_records).toBe(max_records);
 });

@@ -228,29 +228,38 @@ const parseObjcMethodSymbol = (symbol: string) => {
 
 /** Project class declarations without selecting an ambiguous or unrepresentable address. */
 export const projectObjcClassMethods = (
-  implementations: readonly ObjcDispatchImplementation[],
+  implementations: Iterable<ObjcDispatchImplementation>,
+  admit?: (selector: string) => boolean,
 ): ObjcMethod[] => {
-  const methods = new Map<string, ObjcMethod>();
+  const methods: ObjcMethod[] = [];
+  const bySelector = new Map<
+    string,
+    Map<ObjcMethod["method_type"], ObjcMethod>
+  >();
   for (const implementation of implementations) {
-    const key = compositeKey([
-      implementation.selector,
-      implementation.method_type,
-    ]);
+    let kinds = bySelector.get(implementation.selector);
     const address = parseMetadataAddress(implementation.implementation_address);
-    const previous = methods.get(key);
+    const previous = kinds?.get(implementation.method_type);
     if (previous !== undefined) {
       if (previous.address !== address) previous.address = null;
       continue;
     }
-    methods.set(key, {
+    if (admit !== undefined && !admit(implementation.selector)) break;
+    if (kinds === undefined) {
+      kinds = new Map();
+      bySelector.set(implementation.selector, kinds);
+    }
+    const method = {
       selector: implementation.selector,
       method_type: implementation.method_type,
       address,
       is_required: null,
       is_optional: null,
-    });
+    };
+    kinds.set(implementation.method_type, method);
+    methods.push(method);
   }
-  return [...methods.values()];
+  return methods;
 };
 
 /** Objective-C category: methods, protocols and properties added to a class. */
