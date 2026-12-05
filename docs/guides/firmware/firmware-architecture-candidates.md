@@ -23,7 +23,7 @@ rea inspect-firmware-architecture-candidates /artifacts/flash.bin --max-scan-byt
 
 ## Detectors and confidence classes
 
-Every call runs five static byte detectors over the examined prefix
+Every call runs six static byte detectors over the examined prefix
 (`min(file_size, max_scan_bytes)`) and records each detector's coverage in
 `detectors`:
 
@@ -34,6 +34,7 @@ Every call runs five static byte detectors over the examined prefix
 | `esp-image-header`             | `derived`  | Recognizes an ESP-IDF image header at offset 0 or a ROM bootloader offset and maps its `chip_id` to Xtensa or RISC-V through the ESP-IDF chip table                        |
 | `cortex-m-vector-table`        | `inferred` | Checks 128-byte aligned M-profile vector tables (`initial_sp` in SRAM, odd Thumb Reset and exception handlers, reserved slots zero or a Thumb handler in the Reset region) |
 | `instruction-signature-census` | `inferred` | Counts aligned prologue and return encodings across `arm64`, `arm` (A32 and Thumb), `mips` (LE/BE), `powerpc` (BE), `riscv`, `x86_64`, and `x86`                           |
+| `elf-dynamic-table`            | `derived`  | Finds an ELF dynamic table left in a headerless image and the load base under which its symbol and string tables decode; it does not name a CPU                            |
 
 - **ESP-IDF images**: the header names the chip and entry point. Segments
   load at their own addresses, so the candidate proposes no single base;
@@ -65,6 +66,45 @@ Every call runs five static byte detectors over the examined prefix
   MIPS32/MIPS64 MIPS, and PPC32/PPC64 PowerPC prologue/return signatures
   preserve `word_size: "unknown"` unless container headers establish 32-bit or
   64-bit width.
+
+## Leftover ELF dynamic tables
+
+`objcopy -O binary` from a PIE link keeps `.dynamic`, `.dynsym`, `.dynstr` and
+`.rela.dyn` because they are in loadable segments. The `elf-dynamic-table`
+detector looks for such a table at 4-byte file alignment in ELF32 and ELF64,
+little- and big-endian, and reports it in `elf_dynamic_tables`. A table must be
+terminated by `DT_NULL` within 512 entries, name `DT_SYMTAB`, `DT_STRTAB` and
+`DT_STRSZ`, and declare the `DT_SYMENT` of its class.
+
+For each table, `load_base_candidates` lists the addresses of file offset 0
+under which symbol 0 is all zero, the string table starts and ends with NUL,
+and every symbol names a printable string in it. The symbol count comes from
+`DT_HASH` when its table is in the file, else from the gap to a following
+string table, else from the run of symbols that decode. `checks` records more
+support for each base:
+
+- `pointers-in-file`: every address-valued `DT_*` entry falls inside the file.
+- `dynamic-address-referenced`: an aligned word holds the table's own address,
+  as a GOT `_DYNAMIC` slot does.
+- `dynamic-symbol`: a `_DYNAMIC` dynamic symbol equals the table's address.
+- `relocations-not-before-start`: no relocation target is below the base.
+
+Each candidate lists the dynamic symbols with `address`, `size`, `type`,
+`binding` and `location`: `in-file` with its `file_offset`, `past-end` (such
+as `.bss`), `before-start`, `undefined` or `absolute`. It also lists the
+`rela`, `rel` and `jmprel` relocations with their raw machine-specific `type`,
+and names any relocation table it could not read in `unread_tables`. Up to 8
+tables, 4 bases per table, and 1,024 symbols and relocations per base are
+retained, and the rest are counted.
+
+The base is the address of file offset 0, which for `objcopy -O binary` is the
+lowest section address. It need not be page-aligned: a file offset is an
+address minus the base. The table does not name a CPU, so `status` and
+`candidates` still come from the other detectors. `open_binary` accepts a
+separate `base_address` only for Cortex-M `raw-binary` images; for other
+architectures, use the base to convert symbol and relocation addresses to file
+offsets. A file that keeps its ELF header is read better by the ELF tools,
+because its segments need not map file offset 0 at one base.
 
 ## Explicit unknowns and `open_binary` handoff
 
