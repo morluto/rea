@@ -23,7 +23,7 @@ import {
   type ApiContractDiagnostic,
   type ApiContractOperation,
 } from "./apiContract.js";
-import { isRecord } from "../../kernel/isRecord.js";
+import { asRecord } from "../../kernel/isRecord.js";
 
 const methods = [
   "get",
@@ -48,8 +48,6 @@ const pathMetadata = new Set([
 ]);
 // HTTP methods are case-sensitive tokens; additionalOperations preserves that spelling.
 const httpToken = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u;
-const record = (value: unknown): Record<string, unknown> | undefined =>
-  isRecord(value) ? (value as Record<string, unknown>) : undefined;
 const identity = (prefix: string, facts: unknown) =>
   `${prefix}_${digestCanonicalValue(facts)}`;
 
@@ -61,6 +59,8 @@ interface OperationSlot {
   readonly referenced: boolean;
   readonly seenMethods: Set<string> | undefined;
 }
+
+type PathOperationContext = Omit<OperationSlot, "method">;
 
 type ReferenceReason = NonNullable<
   ApiContract["path_item_references"][number]["reason"]
@@ -197,7 +197,7 @@ class ContractInventory {
   }
 
   operation(value: unknown, slot: OperationSlot): Result<void, AnalysisError> {
-    const object = record(value);
+    const object = asRecord(value);
     const declaredId =
       typeof object?.operationId === "string" ? object.operationId : null;
     if (!slot.seenMethods?.has(slot.method)) {
@@ -252,7 +252,7 @@ const infoFacts = (
   root: Record<string, unknown>,
   inventory: ContractInventory,
 ): Result<ApiContract["info"], AnalysisError> => {
-  const info = record(root.info);
+  const info = asRecord(root.info);
   const title = typeof info?.title === "string" ? info.title : null;
   const version = typeof info?.version === "string" ? info.version : null;
   const admitted = inventory.reserve(
@@ -275,24 +275,11 @@ const infoFacts = (
 
 function* additionalOperations(
   value: unknown,
-  context: {
-    inventory: ContractInventory;
-    path: string;
-    pointer: string;
-    unresolvedReference: boolean;
-    referenced: boolean;
-    seenMethods: Set<string> | undefined;
-  },
+  context: PathOperationContext,
+  inventory: ContractInventory,
 ): Generator<void, Result<void, AnalysisError>> {
-  const {
-    inventory,
-    path,
-    pointer,
-    unresolvedReference,
-    referenced,
-    seenMethods,
-  } = context;
-  const operations = record(value);
+  const { pointer } = context;
+  const operations = asRecord(value);
   if (operations === undefined)
     return inventory.diagnostic(
       "invalid-additional-operations",
@@ -315,12 +302,9 @@ function* additionalOperations(
             "The additional HTTP method is not a token or duplicates a fixed method; it is not treated as a valid operation.",
           )
         : inventory.operation(operations[method], {
-            path,
+            ...context,
             method,
             pointer: source,
-            unresolvedReference,
-            referenced,
-            seenMethods,
           });
     if (!added.ok) return added;
   }
@@ -347,7 +331,7 @@ const pointerTarget = (
   let value: unknown = root;
   for (const token of jsonPointerTokens(pointer)) {
     const container =
-      record(value) ?? (Array.isArray(value) ? value : undefined);
+      asRecord(value) ?? (Array.isArray(value) ? value : undefined);
     if (container === undefined || !Object.hasOwn(container, token))
       return undefined;
     if (Array.isArray(container) && !ARRAY_INDEX_TOKEN.test(token))
@@ -392,7 +376,7 @@ function* resolvePathItem(
       return ok({ reason: "invalid-fragment", sources });
     const target = pointerTarget(root, pointer);
     if (target === undefined) return ok({ reason: "missing-target", sources });
-    const item = record(target);
+    const item = asRecord(target);
     if (item === undefined) return ok({ reason: "invalid-target", sources });
     if (seen.has(item)) return ok({ reason: "cyclic-reference", sources });
     seen.add(item);
@@ -412,7 +396,7 @@ function* pathItem(
   },
 ): Generator<void, Result<void, AnalysisError>> {
   const { inventory, root, path, pointer, modern } = context;
-  const item = record(value);
+  const item = asRecord(value);
   if (item === undefined)
     return inventory.diagnostic(
       "invalid-path-item",
@@ -454,15 +438,18 @@ function* pathItem(
       );
       if (!diagnostic.ok) return diagnostic;
     }
-    const added = yield* pathItemFields(source.item, {
+    const added = yield* pathItemFields(
+      source.item,
+      {
+        path,
+        pointer: source.pointer,
+        unresolvedReference,
+        referenced,
+        seenMethods,
+      },
       inventory,
-      path,
-      pointer: source.pointer,
       modern,
-      unresolvedReference,
-      referenced,
-      seenMethods,
-    });
+    );
     if (!added.ok) return added;
   }
   return ok(undefined);
@@ -470,25 +457,11 @@ function* pathItem(
 
 function* pathItemFields(
   item: Record<string, unknown>,
-  context: {
-    inventory: ContractInventory;
-    path: string;
-    pointer: string;
-    modern: boolean;
-    unresolvedReference: boolean;
-    referenced: boolean;
-    seenMethods: Set<string> | undefined;
-  },
+  context: PathOperationContext,
+  inventory: ContractInventory,
+  modern: boolean,
 ): Generator<void, Result<void, AnalysisError>> {
-  const {
-    inventory,
-    path,
-    pointer,
-    modern,
-    unresolvedReference,
-    referenced,
-    seenMethods,
-  } = context;
+  const { pointer } = context;
   const fixedMethods: readonly string[] = modern ? modernMethods : methods;
   let examined = 0;
   for (const key in item) {
@@ -496,23 +469,17 @@ function* pathItemFields(
     if (examined++ % 128 === 0) yield;
     if (fixedMethods.includes(key)) {
       const added = inventory.operation(item[key], {
-        path,
+        ...context,
         method: key.toUpperCase(),
         pointer: `${pointer}/${key}`,
-        unresolvedReference,
-        referenced,
-        seenMethods,
       });
       if (!added.ok) return added;
     } else if (key === "additionalOperations" && modern) {
-      const added = yield* additionalOperations(item[key], {
+      const added = yield* additionalOperations(
+        item[key],
+        { ...context, pointer: `${pointer}/${key}` },
         inventory,
-        path,
-        pointer: `${pointer}/${key}`,
-        unresolvedReference,
-        referenced,
-        seenMethods,
-      });
+      );
       if (!added.ok) return added;
     } else if (!pathMetadata.has(key) && !key.startsWith("x-")) {
       const admitted = inventory.reserve(512 + key.length * 24);
@@ -629,7 +596,7 @@ export function* parseApiContractSteps(
   value: unknown,
   artifact: ApiContractArtifact,
 ): Generator<void, Result<ApiContract, AnalysisError>> {
-  const root = record(value);
+  const root = asRecord(value);
   if (root === undefined || typeof root.openapi !== "string")
     return err(
       new AnalysisInputError(API_CONTRACT_OPERATION, undefined, [
@@ -656,7 +623,7 @@ export function* parseApiContractSteps(
   if (!versionAdmitted.ok) return versionAdmitted;
   const info = infoFacts(root, inventory);
   if (!info.ok) return info;
-  const paths = record(root.paths);
+  const paths = asRecord(root.paths);
   const pathsState =
     paths !== undefined
       ? "object"

@@ -78,6 +78,13 @@ export const xmlFirstChildNamed = (
 ): Element | undefined =>
   iterateXmlChildElements(element, local, namespace).next().value;
 
+/** Trim the first matching child's subtree text, treating blank text as absent. */
+export const xmlFirstChildTrimmedText = (
+  element: Element,
+  local: string,
+): string | null =>
+  xmlFirstChildNamed(element, local)?.textContent?.trim() || null;
+
 /**
  * Read a qualified attribute. Trims its value and treats blank text as absent
  * unless `trim` is false, which keeps the source text and only maps an absent

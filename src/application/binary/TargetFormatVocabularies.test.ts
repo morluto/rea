@@ -34,14 +34,26 @@ const identity = { path: "/fixture/target", sha256: "a".repeat(64) } as const;
 const archive = { ...identity, kind: "archive" } as const;
 const artifact = { ...identity, kind: "artifact" } as const;
 
-const TARGETS: TargetFixtures = {
-  "mach-o": {
+const singleArchitectureTarget = <
+  Format extends TargetFormat,
+  Architecture extends Extract<
+    BinaryTarget,
+    { kind: "executable" }
+  >["architecture"],
+>(
+  format: Format,
+  architecture: Architecture,
+) =>
+  ({
     ...identity,
     kind: "executable",
-    format: "mach-o",
-    architecture: "arm64",
-    availableArchitectures: ["arm64"],
-  },
+    format,
+    architecture,
+    availableArchitectures: [architecture],
+  }) as const;
+
+const TARGETS: TargetFixtures = {
+  "mach-o": singleArchitectureTarget("mach-o", "arm64"),
   "mach-o-universal": {
     ...identity,
     kind: "executable",
@@ -50,51 +62,21 @@ const TARGETS: TargetFixtures = {
     availableArchitectures: ["x86_64", "arm64"],
     universalSlice: { offset: 0x4000, size: 0x4000 },
   },
-  elf: {
-    ...identity,
-    kind: "executable",
-    format: "elf",
-    architecture: "x86_64",
-    availableArchitectures: ["x86_64"],
-  },
+  elf: singleArchitectureTarget("elf", "x86_64"),
   pe: {
-    ...identity,
-    kind: "executable",
-    format: "pe",
-    architecture: "x86_64",
-    availableArchitectures: ["x86_64"],
+    ...singleArchitectureTarget("pe", "x86_64"),
     executableRole: "application",
     managed: false,
   },
-  "dos-mz": {
-    ...identity,
-    kind: "executable",
-    format: "dos-mz",
-    architecture: "x86",
-    availableArchitectures: ["x86"],
-  },
-  "dos-com": {
-    ...identity,
-    kind: "executable",
-    format: "dos-com",
-    architecture: "x86",
-    availableArchitectures: ["x86"],
-  },
+  "dos-mz": singleArchitectureTarget("dos-mz", "x86"),
+  "dos-com": singleArchitectureTarget("dos-com", "x86"),
   // A raw-only family: detected formats must not admit it.
   "raw-binary": {
-    ...identity,
-    kind: "executable",
-    format: "raw-binary",
-    architecture: "m68k",
-    availableArchitectures: ["m68k"],
+    ...singleArchitectureTarget("raw-binary", "m68k"),
     rawLoad: rawLoadAtEntry("0x1000"),
   },
   "gamecube-dol": {
-    ...identity,
-    kind: "executable",
-    format: "gamecube-dol",
-    architecture: "powerpc",
-    availableArchitectures: ["powerpc"],
+    ...singleArchitectureTarget("gamecube-dol", "powerpc"),
     byteOrder: "big",
     bits: 32,
     entryPoint: "0x80003100",
@@ -123,9 +105,12 @@ const TARGETS: TargetFixtures = {
   "app-pack": { ...archive, format: "app-pack" },
   asar: { ...archive, format: "asar" },
   ines: { ...archive, format: "ines" },
+  "game-boy-rom": { ...archive, format: "game-boy-rom" },
+  "gba-rom": { ...archive, format: "gba-rom" },
   nds: { ...archive, format: "nds" },
   "mega-drive-rom": { ...archive, format: "mega-drive-rom" },
   "n64-rom": { ...archive, format: "n64-rom" },
+  "psx-exe": { ...archive, format: "psx-exe" },
   "godot-pck": { ...archive, format: "godot-pck" },
   unityfs: { ...archive, format: "unityfs" },
   wxapkg: { ...archive, format: "wxapkg" },
@@ -147,6 +132,7 @@ const TARGETS: TargetFixtures = {
   iso9660: { ...archive, format: "iso9660" },
   "qualcomm-mbn": { ...archive, format: "qualcomm-mbn" },
   "apple-img4": { ...archive, format: "apple-img4" },
+  "mql-program": { ...archive, format: "mql-program" },
   "android-ota-payload": { ...archive, format: "android-ota-payload" },
   "android-vbmeta": { ...archive, format: "android-vbmeta" },
   "android-sparse-image": { ...archive, format: "android-sparse-image" },
@@ -160,6 +146,7 @@ const TARGETS: TargetFixtures = {
   "intel-hex": { ...archive, format: "intel-hex" },
   srec: { ...archive, format: "srec" },
   "esp-image": { ...archive, format: "esp-image" },
+  "esp8266-image": { ...archive, format: "esp8266-image" },
   "esp-flash-image": {
     ...archive,
     format: "esp-flash-image",
@@ -235,10 +222,14 @@ describe("target format vocabularies", () => {
   it.each(openBinaryInputSchema.shape.format.unwrap().options)(
     "admits the caller-selected %s hint only as its own target format",
     (hint) => {
-      // An ESP flash dump is the one caller-selected format read as an archive.
+      // ESP flash dumps and ESP8266 images are the caller-selected formats
+      // read as archives.
       expect(TARGETS[hint]).toMatchObject({
         format: hint,
-        kind: hint === "esp-flash-image" ? "archive" : "executable",
+        kind:
+          hint === "esp-flash-image" || hint === "esp8266-image"
+            ? "archive"
+            : "executable",
       });
     },
   );

@@ -5,7 +5,11 @@ import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { SUPPORTED_NODE_VERSION_PROSE } from "../domain/runtimeVersion.js";
-import { FakeSetupHost, options } from "./Setup.fixture.js";
+import {
+  createSupportedUbuntu,
+  FakeSetupHost,
+  options,
+} from "./Setup.fixture.js";
 import { runSetup } from "./Setup.js";
 import { discoverSetupState } from "./SetupPlan.js";
 import { macHopperInstallDisclosure } from "./MacHopper.js";
@@ -621,12 +625,7 @@ const unsupportedDebian = {
   packageFamily: "deb",
   hopperSetupSupported: false,
 } as const;
-const supportedUbuntu = {
-  id: "ubuntu",
-  versionId: "24.04",
-  packageFamily: "deb",
-  hopperSetupSupported: true,
-} as const;
+const supportedUbuntu = createSupportedUbuntu();
 const ubuntuArm64 = parseLinuxDistribution(
   'ID=ubuntu\nVERSION_ID="24.04"',
   "arm64",

@@ -10,8 +10,8 @@ import {
   viewPageBytesWithDigest,
   WIDEST_VIEW_PAGE_COVERAGE,
 } from "./analysisViewPageBudget.js";
-import { pageViewCoverage } from "./analysisViewCoverage.js";
-import { orderedViewRowIndices } from "./selectViewRows.js";
+import { pageViewCoverage, selectedViewPage } from "./analysisViewCoverage.js";
+import { orderedViewRowIndices, selectViewRows } from "./selectViewRows.js";
 
 /** These row pages reserve only the page status and full-width counters. */
 export const PLACEHOLDER_COVERAGE = {
@@ -50,6 +50,12 @@ export const byteBoundedItemsPageOwner = (
   facet,
 });
 
+type ByteBoundedRowSelection<Source, Row> = {
+  readonly matches: ((row: Source, index: number) => boolean) | undefined;
+  readonly project: (row: Source, index: number) => Row;
+  readonly candidateIndices?: ReadonlySet<number> | undefined;
+};
+
 /**
  * Select rows from `offset` up to `limit` that fit the analysis-view page
  * bytes beside `owner.envelope`. A row that does not fit ends the page with
@@ -61,15 +67,7 @@ export const byteBoundedItemsPageOwner = (
 export const selectByteBoundedViewRows = <Source, Row>(
   rows: readonly Source[],
   view: { readonly offset: number; readonly limit: number },
-  {
-    matches,
-    project,
-    candidateIndices,
-  }: {
-    readonly matches: ((row: Source, index: number) => boolean) | undefined;
-    readonly project: (row: Source, index: number) => Row;
-    readonly candidateIndices?: ReadonlySet<number> | undefined;
-  },
+  { matches, project, candidateIndices }: ByteBoundedRowSelection<Source, Row>,
   owner: ByteBoundedPageOwner,
 ): Result<ByteBoundedRows<Row>, AnalysisResourceConstraintError> => {
   const tooLarge = () =>
@@ -126,45 +124,69 @@ export const selectByteBoundedViewRows = <Source, Row>(
   return ok({ rows: selected, total, byte_limited: byteLimited });
 };
 
-/** Page one named facet with the enclosing result included in its byte budget. */
-export const selectByteBoundedFacetPage = <
-  Envelope extends { readonly parent_evidence_id: string },
-  Facet extends string,
-  Source,
-  Row,
->(
+/**
+ * When the first row exceeds the view allowance, leave its delivery to the
+ * transport. Preserve the original match total and source indices.
+ */
+export const selectViewPageWithSingleRowFallback = <Source, Row>(
   rows: readonly Source[],
   view: { readonly offset: number; readonly limit: number },
-  envelope: Envelope,
-  {
-    facet,
-    label,
-    project,
-  }: {
-    readonly facet: Facet;
-    readonly label: string;
-    readonly project: (row: Source) => Row;
-  },
+  selection: ByteBoundedRowSelection<Source, Row>,
+  context: { readonly parent_evidence_id: string },
+  facet: string,
 ) => {
-  const selected = selectByteBoundedViewRows(
-    rows,
-    view,
-    { matches: undefined, project },
-    {
-      parentEvidenceId: envelope.parent_evidence_id,
-      envelope: {
-        ...envelope,
-        page: { facet, items: [] },
-        coverage: PLACEHOLDER_COVERAGE,
-      } as unknown as JsonValue,
-      facet: label,
-    },
-  );
-  if (!selected.ok) return selected;
-  const { rows: items, total } = selected.value;
-  return ok({
-    ...envelope,
-    page: { facet, items },
-    coverage: pageViewCoverage(view.offset, items.length, total),
+  const page = selectByteBoundedViewRows(rows, view, selection, {
+    parentEvidenceId: context.parent_evidence_id,
+    envelope: {
+      ...context,
+      items: [],
+      coverage: PLACEHOLDER_COVERAGE,
+    } as unknown as JsonValue,
+    facet,
   });
+  const selected = page.ok
+    ? page.value
+    : selectViewRows(
+        rows,
+        { ...view, limit: 1 },
+        selection.matches,
+        selection.project,
+        selection.candidateIndices,
+      );
+  return selectedViewPage(view.offset, selected);
 };
+
+/** Page one named facet with the enclosing result included in its byte budget. */
+export const createByteBoundedFacetSelector =
+  <Envelope extends { readonly parent_evidence_id: string }>(
+    view: { readonly offset: number; readonly limit: number },
+    envelope: Envelope,
+    label: string,
+  ) =>
+  <Facet extends string, Source, Row>(
+    facet: Facet,
+    rows: readonly Source[],
+    project: (row: Source) => Row,
+  ) => {
+    const selected = selectByteBoundedViewRows(
+      rows,
+      view,
+      { matches: undefined, project },
+      {
+        parentEvidenceId: envelope.parent_evidence_id,
+        envelope: {
+          ...envelope,
+          page: { facet, items: [] },
+          coverage: PLACEHOLDER_COVERAGE,
+        } as unknown as JsonValue,
+        facet: `${label} ${facet}`,
+      },
+    );
+    if (!selected.ok) return selected;
+    const { rows: items, total } = selected.value;
+    return ok({
+      ...envelope,
+      page: { facet, items },
+      coverage: pageViewCoverage(view.offset, items.length, total),
+    });
+  };

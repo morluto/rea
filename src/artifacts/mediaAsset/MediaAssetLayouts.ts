@@ -358,10 +358,11 @@ export const oggOpusLayout = async (
       "the first Ogg packet is not OpusHead",
       headPage.offset,
     );
-  if (headPacket[8] !== 1)
+  // RFC 7845 section 5.1 reserves the upper four version bits for incompatible changes.
+  if ((headPacket[8]! & 0xf0) !== 0)
     throw malformed(
       "ogg-opus",
-      "OpusHead version is not 1",
+      "OpusHead version is not supported",
       headPage.offset + 8,
     );
 
@@ -437,6 +438,8 @@ export const oggOpusLayout = async (
     limitations.push(
       `OpusTags still continues at offset ${String(pageEnd)}; later bytes were not classified as audio.`,
     );
+  } else if (!tagsComplete) {
+    regionsExamined = "unknown";
   } else if (pageEnd < fileSize) {
     // Bytes after the identification/comment pages are the opaque audio stream.
     regions.push({
@@ -606,14 +609,15 @@ export const riffXma2Layout = async (
       `${String(laterFmt.length)} further fmt chunk(s) follow the first; only the first was interpreted.`,
     );
   const fmtRead = Math.min(fmt.length, XMA2_FMT_READ_BYTES);
-  if (fmt.offset + fmtRead > fileSize)
-    throw truncatedInput("riff-xma2", "WAVE fmt chunk is cut off", {
+  const fmtCutOff = () =>
+    truncatedInput("riff-xma2", "WAVE fmt chunk is cut off", {
       offset: fmt.offset,
       extent: {
         availableBytes: Math.max(0, fileSize - fmt.offset),
         requiredBytes: fmtRead,
       },
     });
+  if (fmt.offset + fmtRead > fileSize) throw fmtCutOff();
   if (fmt.offset + fmtRead > declaredEnd)
     throw malformed(
       "riff-xma2",
@@ -621,14 +625,7 @@ export const riffXma2Layout = async (
       fmt.offset,
     );
   const fmtBytes = await readRange(fmt.offset, fmtRead);
-  if (fmtBytes === "truncated")
-    throw truncatedInput("riff-xma2", "WAVE fmt chunk is cut off", {
-      offset: fmt.offset,
-      extent: {
-        availableBytes: Math.max(0, fileSize - fmt.offset),
-        requiredBytes: fmtRead,
-      },
-    });
+  if (fmtBytes === "truncated") throw fmtCutOff();
   if (fmtBytes.length < 16)
     throw malformed(
       "riff-xma2",

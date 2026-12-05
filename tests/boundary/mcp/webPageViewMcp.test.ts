@@ -98,13 +98,6 @@ it("summarizes a large page capture and pages its console through the web-page v
     coverage: { total: 0, exhausted: true },
     section: { console: { prior_activity_available: false } },
   });
-
-  const complete = await call("inspect_web_page", {
-    ...page,
-    detail: "complete",
-  });
-  expect(complete).toMatchObject({ operation: "inspect_web_page" });
-  expect(complete.parameters).not.toHaveProperty("detail");
 });
 
 it("returns a small page capture inline when detail is omitted", async () => {

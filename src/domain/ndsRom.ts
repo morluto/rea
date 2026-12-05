@@ -421,18 +421,16 @@ export const parseNdsLayout = (
     limits?.maxDirectoryDepth ?? NDS_MAX_DIRECTORY_DEPTH;
   const maxPathBytes = limits?.maxPathBytes ?? NDS_MAX_PATH_BYTES;
   const pathBudget = new Budget(maxPathBytes);
+  const pathLimitFailure = (required: number) =>
+    decodeLimit(
+      NDS_FORMAT,
+      `DS ROM expanded member paths exceed the ${String(maxPathBytes)}-byte allowance.`,
+      { name: NDS_PATH_BYTES_LIMIT, maximum: maxPathBytes, required },
+      { field: "fnt" },
+    );
   const chargePath = (pathBytes: number): void => {
     pathBudget.charge(pathBytes, () =>
-      decodeLimit(
-        NDS_FORMAT,
-        `DS ROM expanded member paths exceed the ${String(maxPathBytes)}-byte allowance.`,
-        {
-          name: NDS_PATH_BYTES_LIMIT,
-          maximum: maxPathBytes,
-          required: pathBudget.used + pathBytes,
-        },
-        { field: "fnt" },
-      ),
+      pathLimitFailure(pathBudget.used + pathBytes),
     );
   };
   const limitations = [...header.limitations, ...tableLimitations];
@@ -716,16 +714,7 @@ export const parseNdsLayout = (
                 );
               // Bound a single directory prefix before allocating it.
               if (5 + childBytes > maxPathBytes)
-                throw decodeLimit(
-                  NDS_FORMAT,
-                  `DS ROM expanded member paths exceed the ${String(maxPathBytes)}-byte allowance.`,
-                  {
-                    name: NDS_PATH_BYTES_LIMIT,
-                    maximum: maxPathBytes,
-                    required: 5 + childBytes,
-                  },
-                  { field: "fnt" },
-                );
+                throw pathLimitFailure(5 + childBytes);
               pending.push({
                 id: childId,
                 path: path === "" ? name : `${path}/${name}`,

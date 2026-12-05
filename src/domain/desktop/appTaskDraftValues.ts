@@ -12,7 +12,7 @@ import type { DesktopStateDifference } from "./stateChanges.js";
 import { alternativePointers } from "./appTaskDraftAlternatives.js";
 import { isIdReference } from "./appTaskDraftMirrors.js";
 import { recordListsOf } from "./appTaskDraftNested.js";
-import { holdsFields, isRecordAt } from "./appTaskDraftText.js";
+import { isFieldRecordList, isRecordAt } from "./appTaskDraftText.js";
 import { attributesOf, compactValue, previewWriter } from "./compactValue.js";
 import { pairMembers, pairedAtSeed } from "./memberPairing.js";
 import { isXmlElement, locatePointer, resolvePointer } from "./viewPointer.js";
@@ -329,8 +329,8 @@ const referencesOf = (
   resolve: ReturnType<typeof referencesFrom>,
   view: JsonValue | null,
   pointer: string,
+  value: JsonValue | undefined,
 ): ValueReference[] => {
-  const value = resolvePointer(view, pointer, "xml");
   if (isXmlElement(value))
     return uniqueReferences([
       ...attributeReferences(resolve, value),
@@ -358,19 +358,15 @@ const referencesOf = (
 };
 
 /** What a pointer names at the seed; an attribute of a member keyed by its new name, as a renamed layer, read from the member it pairs with there. */
-const seedValue = ({ ends, format }: ValueContext, pointer: string) => {
+const seedValue = (
+  { ends, format }: ValueContext,
+  pointer: string,
+  seen: JsonValue | undefined,
+) => {
+  if (seen !== undefined) return seen;
   const key = attributeKeyOf(pointer);
-  const seen = resolvePointer(
-    ends.baseline,
-    pointer,
-    format(ends.baseline, pointer),
-  );
-  if (
-    seen !== undefined ||
-    key === undefined ||
-    format(ends.final, pointer) !== "xml"
-  )
-    return seen;
+  if (key === undefined || format(ends.final, pointer) !== "xml")
+    return undefined;
   const member = pairedAtSeed(ends, pointer.split("/").slice(0, -2).join("/"));
   return isXmlElement(member) ? member.attributes[key] : undefined;
 };
@@ -384,13 +380,15 @@ const entryOf = (
 ): DraftValue => {
   const { baseline, final } = context.ends;
   const view = kind === "removed" ? baseline : final;
-  const located = locatePointer(view, pointer, context.format(view, pointer));
+  const format = context.format(view, pointer);
+  const located = locatePointer(view, pointer, format);
   const found = located.kind === "value";
+  const value = found ? located.value : undefined;
   // A text node added or removed is reached only by its index among its element's children.
   const listPointer = pointer.replace(/\/\d+$/u, "");
   const indexedText =
     found &&
-    context.format(view, pointer) === "xml" &&
+    format === "xml" &&
     kind !== "changed" &&
     /\/children\/\d+$/u.test(pointer) &&
     Array.isArray(resolvePointer(view, listPointer, "xml")) &&
@@ -402,37 +400,38 @@ const entryOf = (
       ? "by_position"
       : (context.noise(pointer) ?? (indexedText ? "by_position" : undefined));
   const refers =
-    context.format(view, pointer) === "xml"
-      ? referencesOf(references(view), view, pointer).slice(
+    format === "xml"
+      ? referencesOf(references(view), view, pointer, value).slice(
           0,
           VALUE_LIMITS.references,
         )
       : [];
   const alternatives =
-    kind === "changed" &&
-    note === undefined &&
-    context.format(view, pointer) === "xml"
+    kind === "changed" && note === undefined && format === "xml"
       ? alternativePointers(view, pointer)
       : [];
+  let before: JsonValue = null;
+  if (kind !== "added") {
+    const seedFormat =
+      kind === "removed" ? format : context.format(baseline, pointer);
+    const seed =
+      kind === "removed"
+        ? value
+        : resolvePointer(baseline, pointer, seedFormat);
+    before = compactValue(
+      seedValue(context, pointer, seed),
+      VALUE_LIMITS.chars,
+      seedFormat,
+    );
+  }
   return {
     pointer,
     kind,
-    before:
-      kind === "added"
-        ? null
-        : compactValue(
-            seedValue(context, pointer),
-            VALUE_LIMITS.chars,
-            context.format(baseline, pointer),
-          ),
+    before,
     after:
       kind === "removed"
         ? null
-        : compactValue(
-            resolvePointer(final, pointer, context.format(final, pointer)),
-            VALUE_LIMITS.chars,
-            context.format(final, pointer),
-          ),
+        : compactValue(value, VALUE_LIMITS.chars, format),
     ...(note === undefined ? {} : { note }),
     ...(refers.length === 0 ? {} : { refers_to: refers }),
     ...(alternatives.length === 0 ? {} : { alternatives }),
@@ -459,34 +458,18 @@ const fieldsOf = (view: JsonValue | null, pointer: string): string[] => {
     !value.children.some((child) => leafText(child) !== undefined)
   )
     return [pointer];
-  const members = (element: JsonValue) => {
-    const { keys } = pairMembers(
-      isXmlElement(element) ? element.children : [],
-      [],
-      undefined,
-      "xml",
-    ).newer;
-    return (isXmlElement(element) ? element.children : []).flatMap(
-      (child, index) =>
-        isXmlElement(child)
-          ? [
-              {
-                child,
-                key: escapeJsonPointerToken(keys[index] ?? String(index)),
-              },
-            ]
-          : [],
+  const members = (children: readonly JsonValue[]) => {
+    const { keys } = pairMembers(children, [], undefined, "xml").newer;
+    return children.flatMap((child, index) =>
+      isXmlElement(child)
+        ? [{ child, key: escapeJsonPointerToken(keys[index] ?? String(index)) }]
+        : [],
     );
   };
-  return members(value).flatMap(({ child, key }) => {
+  return members(value.children).flatMap(({ child, key }) => {
     const at = `${pointer}/children/${key}`;
-    const records = members(child);
-    return records.length > 0 &&
-      records.every(
-        ({ child: record }) =>
-          record.name === records[0]?.child.name && holdsFields(record),
-      )
-      ? records.map((record) => `${at}/children/${record.key}`)
+    return isFieldRecordList(child.children)
+      ? members(child.children).map((record) => `${at}/children/${record.key}`)
       : [at];
   });
 };

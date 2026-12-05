@@ -38,5 +38,6 @@ export default targetFailureReaders(
     "inspect_rust_binary",
     "inspect_native_initializers",
     "inspect_dwarf_units",
+    "identify_native_toolchain",
   ].map((operation) => ({ operation, cases: [truncatedSlice] })),
 );

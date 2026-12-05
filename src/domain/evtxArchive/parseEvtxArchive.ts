@@ -131,7 +131,7 @@ const readChunk = (
   let last: string | null = null;
   let firstTs: number | null = null;
   let events = 0;
-  let damaged = false;
+  let truncation: string | null = null;
   let withoutXml = 0;
   let nodeLimitRefused = 0;
   const startOrdinal = state.records;
@@ -173,14 +173,7 @@ const readChunk = (
       cursor + RECORD_HEADER_BYTES > recordLimit ||
       reading.u32(cursor) !== RECORD_MAGIC
     ) {
-      diagnose(
-        state,
-        chunkNumber,
-        startOrdinal + events,
-        "truncated-record",
-        `Unexpected bytes at byte ${cursor} before the chunk's free space.`,
-      );
-      damaged = true;
+      truncation = `Unexpected bytes at byte ${cursor} before the chunk's free space.`;
       break;
     }
     const size = reading.u32(cursor + 4);
@@ -189,25 +182,11 @@ const readChunk = (
       cursor + size > recordLimit ||
       (cursor < lastRecordOffset && cursor + size > lastRecordOffset)
     ) {
-      diagnose(
-        state,
-        chunkNumber,
-        startOrdinal + events,
-        "truncated-record",
-        `Record at byte ${cursor} declares ${size} bytes, inconsistent with the declared last-record or free-space offset.`,
-      );
-      damaged = true;
+      truncation = `Record at byte ${cursor} declares ${size} bytes, inconsistent with the declared last-record or free-space offset.`;
       break;
     }
     if (reading.u32(cursor + size - 4) !== size) {
-      diagnose(
-        state,
-        chunkNumber,
-        startOrdinal + events,
-        "truncated-record",
-        `Record at byte ${cursor} has a trailing size that disagrees with its ${size}-byte header extent.`,
-      );
-      damaged = true;
+      truncation = `Record at byte ${cursor} has a trailing size that disagrees with its ${size}-byte header extent.`;
       break;
     }
     const recordId = readRecordId(reading, cursor + 8);
@@ -292,10 +271,18 @@ const readChunk = (
     events += 1;
     cursor += size;
   }
+  if (truncation !== null)
+    diagnose(
+      state,
+      chunkNumber,
+      startOrdinal + events,
+      "truncated-record",
+      truncation,
+    );
   state.records += events;
   // A damaged tail leaves the chunk's true final record unobserved.
   const lastTs =
-    !damaged && events > 0
+    truncation === null && events > 0
       ? timestamp(chunk, lastCursor + 16).milliseconds
       : null;
   return {
@@ -303,7 +290,7 @@ const readChunk = (
     ordinal,
     bytes: chunk.length,
     first_event_record_id: first,
-    last_event_record_id: damaged ? null : last,
+    last_event_record_id: truncation === null ? last : null,
     first_timestamp_ms: firstTs,
     last_timestamp_ms: lastTs,
     events,

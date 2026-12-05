@@ -822,7 +822,7 @@ type VolumeTableCopy =
 
 const decodeVolumeName = (
   bytes: Uint8Array,
-): { readonly name: string; readonly nameBytesHex: string | null } => {
+): Pick<UbiVolumeRecord, "name" | "nameBytesHex"> => {
   const stored = Buffer.from(bytes);
   return {
     name: stored.toString("utf8"),
@@ -965,17 +965,8 @@ export interface UbiLebRange {
   readonly length: number;
 }
 
-export interface UbiVolume {
-  readonly id: number;
-  readonly name: string;
-  readonly nameBytesHex: string | null;
+export interface UbiVolume extends UbiVolumeRecord {
   readonly path: string;
-  readonly type: "dynamic" | "static";
-  readonly reservedPebs: number;
-  readonly alignment: number;
-  readonly dataPad: number;
-  readonly updateMarker: boolean;
-  readonly flags: number;
   readonly autoresize: boolean;
   readonly usableLebSize: number;
   /** used_ebs from a static volume's VID headers; null for dynamic volumes. */

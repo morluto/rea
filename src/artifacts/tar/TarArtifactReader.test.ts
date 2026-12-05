@@ -33,6 +33,13 @@ import {
   type TarFixtureMember,
 } from "./tar.fixture.js";
 
+const gnuLongNameMember = (path: string): TarFixtureMember => ({
+  name: "././@LongLink",
+  type: "L",
+  data: `${path}\u0000`,
+  dialect: "gnu",
+});
+
 const write = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-tar-", name, bytes);
 
@@ -167,12 +174,7 @@ describe.each([
     const members: TarFixtureMember[] = [
       { name: "ignored", data: "pax", pax: { path: "pax/ünïcode.txt" } },
       { name: "short", data: "prefixed", prefix: "deep/prefix" },
-      {
-        name: "././@LongLink",
-        type: "L",
-        data: `${long}\u0000`,
-        dialect: "gnu",
-      },
+      gnuLongNameMember(long),
       { name: long.slice(0, 99), data: "gnu-long", dialect: "gnu" },
     ];
     const result = await read(build(members));
@@ -325,12 +327,7 @@ describe.each([
           pax: { size: "512" },
         },
         { name: "a.txt", data: "a" },
-        {
-          name: "././@LongLink",
-          type: "L",
-          data: `${longDir}\u0000`,
-          dialect: "gnu",
-        },
+        gnuLongNameMember(longDir),
         // A NUL typeflag is a directory only through its resolved name.
         { name: "truncated", type: "\u0000", dialect: "gnu", size: 512 },
         { name: "b.txt", data: "b" },
@@ -1096,19 +1093,9 @@ describe("tar header edge cases", () => {
     const longDir = `${"d/".repeat(60)}dir/`;
     const result = await read(
       tarFixture([
-        {
-          name: "././@LongLink",
-          type: "L",
-          data: `${longDir}\u0000`,
-          dialect: "gnu",
-        },
+        gnuLongNameMember(longDir),
         { name: "./", type: "5", dialect: "gnu" },
-        {
-          name: "././@LongLink",
-          type: "L",
-          data: `${longDir}historic/\u0000`,
-          dialect: "gnu",
-        },
+        gnuLongNameMember(`${longDir}historic/`),
         { name: "truncated", type: "\u0000", dialect: "gnu" },
       ]),
     );
