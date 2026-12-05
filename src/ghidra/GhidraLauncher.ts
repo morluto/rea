@@ -331,6 +331,10 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
     if (isAborted(options.signal))
       return err(cancelledBy("open_binary", options.signal));
     const previousPaths = ghidraRuntimePaths(session.runtimeRoot);
+    const capturesQueue =
+      session.queueAttempt !== undefined &&
+      (session.packedProgram === undefined ||
+        session.packedProgram.queue !== undefined);
     const paths =
       session.queueAttempt === undefined
         ? previousPaths
@@ -619,7 +623,7 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         argumentFileRoot: session.runtimeRoot,
         resourceScope: options.resourceScope,
         arguments: headlessArguments,
-        ...(session.queueAttempt === undefined
+        ...(!capturesQueue
           ? {}
           : {
               applicationJvmOptions: [
@@ -655,7 +659,7 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
       delete javaEnvironment.GHIDRA_CHECKPOINT_SNAPSHOTS;
       delete javaEnvironment.GHIDRA_CHECKPOINT_JOURNAL;
       delete javaEnvironment.GHIDRA_CHECKPOINT_RESTORE;
-      if (session.queueAttempt !== undefined) {
+      if (capturesQueue && session.queueAttempt !== undefined) {
         if (platform === "win32")
           throw new GhidraLaunchError(
             "Queue checkpoints require a POSIX Ghidra host.",
