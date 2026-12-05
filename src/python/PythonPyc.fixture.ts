@@ -53,7 +53,7 @@ const marshalShortAscii = (value: string, interned = false): Buffer =>
     u8(Buffer.byteLength(value, "utf8")),
     Buffer.from(value, "utf8"),
   );
-const marshalSmallTuple = (items: Buffer[]): Buffer =>
+export const marshalSmallTuple = (items: readonly Buffer[]): Buffer =>
   concat(u8(0x29), u8(items.length), ...items);
 
 export type FixtureCodeFields = {
