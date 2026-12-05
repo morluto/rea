@@ -424,23 +424,7 @@ const place = (
   return cursor;
 };
 
-const bootParse = (
-  fields: Pick<
-    AndroidBootParse,
-    | "imageKind"
-    | "magic"
-    | "headerVersion"
-    | "pageSize"
-    | "headerSize"
-    | "headerOccupied"
-    | "cmdlineBytesHex"
-    | "components"
-    | "dataEnd"
-    | "imageEnd"
-    | "limitations"
-  > &
-    Partial<AndroidBootParse>,
-): AndroidBootParse => ({
+const BOOT_PARSE_DEFAULTS = {
   osVersionRaw: null,
   osVersion: null,
   securityPatchLevel: null,
@@ -470,8 +454,12 @@ const bootParse = (
   unexposedLayoutBytes: false,
   tableRange: null,
   vendorRamdiskSection: null,
-  ...fields,
-});
+} satisfies Partial<AndroidBootParse>;
+
+const bootParse = (
+  fields: Omit<AndroidBootParse, keyof typeof BOOT_PARSE_DEFAULTS> &
+    Partial<AndroidBootParse>,
+): AndroidBootParse => ({ ...BOOT_PARSE_DEFAULTS, ...fields });
 
 const RAMDISK_TYPE_NAMES: Readonly<Record<number, string>> = {
   0: "none",
