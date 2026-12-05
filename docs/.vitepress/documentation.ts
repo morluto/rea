@@ -571,6 +571,11 @@ export const documentationSections = [
         route: "/pcap-analysis",
       },
       {
+        text: "Offline OTLP traces",
+        source: "guides/data/otlp-traces.md",
+        route: "/otlp-traces",
+      },
+      {
         text: "Offline Windows event logs",
         source: "guides/data/evtx-archives.md",
         route: "/evtx-archives",

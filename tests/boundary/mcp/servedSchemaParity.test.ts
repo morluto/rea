@@ -779,6 +779,9 @@ const REFINEMENT_GAPS: Readonly<Record<string, string>> = {
   "measure_build_task task": "0",
   "start_build_capture state_paths.[]": "~5 ",
   "verify_reconstruction specification.name": " ",
+  // Windows accepts this rooted path. Only POSIX hosts expose the gap
+  // between the portable served schema and the host's absolute-path check.
+  ...(process.platform === "win32" ? {} : { "inspect_apple_ips path": "\\\\" }),
 };
 
 it("keeps the refinement gaps current", async () => {
