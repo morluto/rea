@@ -226,28 +226,17 @@ export abstract class MarshalReader<V extends { readonly kind: string }> {
       case TYPE_SHORT_ASCII:
       case TYPE_SHORT_ASCII_INTERNED:
         return this.wrap(this.string(this.u8(), "latin1"));
-      case TYPE_TUPLE:
-        return this.sequenceValue(
-          "tuple",
-          this.nonNegativeInt32(
-            "Marshal tuple length",
-            "negative-sequence-length",
-          ),
-          depth,
-          slot,
-        );
       case TYPE_SMALL_TUPLE:
         return this.sequenceValue("tuple", this.u8(), depth, slot);
-      case TYPE_LIST:
-        return this.sequenceValue(
-          "list",
-          this.nonNegativeInt32(
-            "Marshal list length",
-            "negative-sequence-length",
-          ),
-          depth,
-          slot,
+      case TYPE_TUPLE:
+      case TYPE_LIST: {
+        const tuple = type === TYPE_TUPLE;
+        const count = this.nonNegativeInt32(
+          tuple ? "Marshal tuple length" : "Marshal list length",
+          "negative-sequence-length",
         );
+        return this.sequenceValue(tuple ? "tuple" : "list", count, depth, slot);
+      }
       default:
         return this.readExtended(type, depth, slot);
     }
