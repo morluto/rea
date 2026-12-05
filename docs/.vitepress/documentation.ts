@@ -605,6 +605,11 @@ export const documentationSections = [
         "providers/",
       ),
       guideAtRoute(
+        "LoongArch ELF analysis through Ghidra",
+        "/ghidra-loongarch",
+        "providers/",
+      ),
+      guideAtRoute(
         "MIPS ELF analysis through Ghidra",
         "/ghidra-mips",
         "providers/",
