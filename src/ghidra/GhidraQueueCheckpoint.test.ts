@@ -150,6 +150,7 @@ it("requires the installed protocol and binds generation identity to installed a
     "Ghidra/Features/Swift/lib/Swift.jar",
     "Ghidra/Extensions/Example/lib/Example.jar",
     "Ghidra/Processors/ARM/data/languages/ARM.pspec",
+    "Ghidra/Processors/ARM/data/languages/ARM.sla",
   ];
   await expect(resolveGhidraQueueBuild(root, resources)).rejects.toThrow(
     /protocol 1/u,
@@ -174,6 +175,11 @@ it("requires the installed protocol and binds generation identity to installed a
     cause: "stop queue admission",
   });
   const old = await resolveGhidraQueueBuild(root, resources);
+  await writeFile(
+    join(root, "Ghidra/Processors/ARM/data/languages/ARM.sla.lock"),
+    "",
+  );
+  expect(await resolveGhidraQueueBuild(root, resources)).toBe(old);
   for (const file of paths.slice(3)) {
     await writeFile(join(root, file), "changed only " + file);
     expect(await resolveGhidraQueueBuild(root, resources)).not.toBe(old);
