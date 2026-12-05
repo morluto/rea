@@ -12,6 +12,7 @@ import {
 } from "./ModelFormat.js";
 import {
   calleeName,
+  exactInt,
   pickleOpcodeName,
   type PickleCall,
   type PickleNode,
@@ -175,9 +176,6 @@ export const pickleFacts = (
     limitations,
   };
 };
-
-const exactInt = (node: PickleNode | undefined): bigint | undefined =>
-  node?.kind === "int" && node.value !== null ? node.value : undefined;
 
 const text = (node: PickleNode | undefined): string | undefined =>
   node?.kind === "str" ? node.value : undefined;

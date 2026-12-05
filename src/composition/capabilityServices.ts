@@ -49,6 +49,7 @@ import { createLabviewArtifactService } from "./labview.js";
 import { createElectronFuseService } from "./electronFuses.js";
 import { createReleaseExposureService } from "./releaseExposure.js";
 import { createPythonPycService } from "./pythonPyc.js";
+import { createBamlService } from "./baml.js";
 import { createDebPackageService } from "./debPackage.js";
 import { createNugetNupkgService } from "./nugetNupkg.js";
 import { createVsixPackageService } from "./vsixPackage.js";
@@ -123,6 +124,7 @@ import type { GoBinaryService } from "../application/go/GoBinaryService.js";
 import type { ElectronFuseService } from "../application/electron/ElectronFuseService.js";
 import type { RustBinaryService } from "../application/rust/RustBinaryService.js";
 import type { PythonPycService } from "../application/python/PythonPycService.js";
+import type { BamlService } from "../application/managed/BamlService.js";
 import type { DebPackageService } from "../application/deb/DebPackageService.js";
 import type { NugetNupkgService } from "../application/nuget/NugetNupkgService.js";
 import type { VsixPackageService } from "../application/vsix/VsixPackageService.js";
@@ -164,6 +166,7 @@ export interface CapabilityServiceOptions {
   readonly il2cppMetadata?: Il2cppMetadataService;
   readonly rustBinary?: RustBinaryService;
   readonly pythonPyc?: PythonPycService;
+  readonly baml?: BamlService;
   readonly debPackage?: DebPackageService;
   readonly nugetNupkg?: NugetNupkgService;
   readonly vsixPackage?: VsixPackageService;
@@ -452,6 +455,7 @@ const modules = {
   pythonPyc: service(
     ({ options }) => options.pythonPyc ?? createPythonPycService(),
   ),
+  baml: service(({ options }) => options.baml ?? createBamlService()),
   debPackage: service(
     ({ options }) => options.debPackage ?? createDebPackageService(),
   ),

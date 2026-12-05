@@ -393,6 +393,7 @@ export const projectArtifactInventoryView = (
     inventory.manifest.root_format === "iso9660" ||
     inventory.manifest.root_format === "tar" ||
     inventory.manifest.root_format === "ar" ||
+    inventory.manifest.root_format === "dotnet-resources" ||
     inventory.manifest.root_format === "nso" ||
     inventory.manifest.root_format === "nro" ||
     inventory.manifest.root_format === "pyinstaller" ||
@@ -416,6 +417,7 @@ export const projectArtifactInventoryView = (
     inventory.manifest.root_format === "qualcomm-mbn" ||
     inventory.manifest.root_format === "apple-img4" ||
     inventory.manifest.root_format === "mql-program" ||
+    inventory.manifest.root_format === "esp8266-image" ||
     inventory.manifest.root_format === "android-ota-payload" ||
     inventory.manifest.root_format === "android-vbmeta" ||
     inventory.manifest.root_format === "android-dtbo" ||

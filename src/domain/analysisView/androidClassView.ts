@@ -6,7 +6,7 @@ import { androidClassViewRequestSchema } from "../android/androidClassQuery.js";
 import { evidenceSubjectTarget } from "../evidence.js";
 import { boundedList } from "../boundedList.js";
 import { ok } from "../result.js";
-import { filterSet } from "./selectViewRows.js";
+import { nameFilter } from "./namePrefixFilter.js";
 import {
   invalidAnalysisViewSubject,
   invalidAnalysisView,
@@ -128,19 +128,6 @@ const summarize = (
           }))(mapping),
         }),
   };
-};
-
-/** A name filter over exact names and prefixes; undefined when unfiltered. */
-const nameFilter = (
-  names: readonly string[] | undefined,
-  prefixes: readonly string[] | undefined,
-) => {
-  if (names === undefined && prefixes === undefined) return undefined;
-  const exact = filterSet(names);
-  return (name: string) =>
-    (exact === undefined || exact.has(name)) &&
-    (prefixes === undefined ||
-      prefixes.some((prefix) => name.startsWith(prefix)));
 };
 
 const selectMemberPage = <View extends ClassView, Source, Row>(

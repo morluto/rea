@@ -20,8 +20,10 @@ export const inventoryEvidence = (inspection: unknown): Evidence => {
 };
 
 /** Inspect artifact files and compare their inventories through MCP. */
-export async function connectArtifactComparisonMcp() {
-  const { call } = await connectLocalToolsMcp();
+export async function connectArtifactComparisonMcp(
+  environment?: Readonly<Record<string, string>>,
+) {
+  const { call } = await connectLocalToolsMcp(environment);
   const inspect = async (path: string): Promise<Evidence> => {
     const opened = await call("open_binary", { path });
     expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
@@ -53,5 +55,9 @@ export async function connectArtifactFixtureComparison<Input>(
       return inspect(path);
     },
     compare,
+    memberChanges: async (left: Evidence, right: Evidence) =>
+      (await compare(left, right)).changes.filter(
+        ({ logical_path }) => logical_path !== ".",
+      ),
   };
 }

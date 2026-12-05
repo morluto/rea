@@ -46,6 +46,7 @@ export const positionalRegionEntry = (
   },
   keyPrefix: string,
   formatMetadata: ArtifactFormatMetadata,
+  limitations: readonly string[] = [],
 ): PositionalArtifactEntry => ({
   path: region.path,
   kind: "file",
@@ -56,7 +57,7 @@ export const positionalRegionEntry = (
   byteOffset: region.offset,
   declaredIntegrity: null,
   unpacked: false,
-  limitations: [],
+  limitations,
   adapterKey: `${keyPrefix}:${region.path}`,
   formatMetadata,
 });
@@ -178,8 +179,11 @@ export abstract class PositionalArtifactReader<
   ): Promise<PositionalArtifactEntries<Metadata, Entry>>;
 
   /** Metadata from the same validated preparation that established entries and coverage. */
-  protected get preparedFormatMetadata(): Metadata | undefined {
-    return this.#prepared?.formatMetadata;
+  protected snapshotMetadata(
+    copy: (metadata: Metadata) => Metadata,
+  ): Metadata | undefined {
+    const metadata = this.#prepared?.formatMetadata;
+    return metadata === undefined ? undefined : copy(metadata);
   }
 
   containerIntegrity(): ArtifactContainerIntegrityPair | undefined {

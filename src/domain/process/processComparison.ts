@@ -405,14 +405,14 @@ const hasKnownFilesystemDifference = (
     return false;
   });
 
-type DivergenceDimension = Exclude<
+type FoundDivergence = Extract<
   ProcessCaptureComparison["first_divergence"],
-  { readonly status: "none" | "unknown" }
->["dimension"];
+  { readonly status: "found" }
+>;
 
 // Interactions record when their outcome was observed as the dispatch time;
 // every other timed observation uses at_ms.
-const EVENT_TIME_FIELD: Readonly<Record<DivergenceDimension, string>> = {
+const EVENT_TIME_FIELD: Readonly<Record<ProcessComparisonDimension, string>> = {
   terminal: "at_ms",
   interaction: "dispatched_at_ms",
   exit: "at_ms",
@@ -421,7 +421,7 @@ const EVENT_TIME_FIELD: Readonly<Record<DivergenceDimension, string>> = {
 };
 
 const eventTime = (
-  dimension: DivergenceDimension,
+  dimension: ProcessComparisonDimension,
   value: unknown,
 ): number | null => {
   if (typeof value !== "object" || value === null) return null;
@@ -432,15 +432,12 @@ const eventTime = (
 };
 
 const firstCollectionDivergence = (
-  dimension: DivergenceDimension,
+  dimension: ProcessComparisonDimension,
   leftComparable: readonly unknown[],
   rightComparable: readonly unknown[],
   leftObserved: readonly unknown[],
   rightObserved: readonly unknown[],
-): Extract<
-  ProcessCaptureComparison["first_divergence"],
-  { readonly status: "found" }
-> | null => {
+): FoundDivergence | null => {
   const length = Math.max(leftComparable.length, rightComparable.length);
   for (let index = 0; index < length; index += 1) {
     const leftComparisonValue = leftComparable[index] ?? null;
@@ -468,10 +465,7 @@ const firstTerminalDivergence = (
   left: ProcessCapture,
   right: ProcessCapture,
   timedSources: TimedSources | null,
-): Extract<
-  ProcessCaptureComparison["first_divergence"],
-  { readonly status: "found" }
-> | null => {
+): FoundDivergence | null => {
   const leftRaw = rawTerminalObservations(left);
   const rightRaw = rawTerminalObservations(right);
   const leftRendered = renderedTerminalObservations(left);
@@ -513,10 +507,7 @@ const firstTerminalDivergence = (
 };
 
 const chooseFirstDivergence = (
-  candidates: ReadonlyArray<Extract<
-    ProcessCaptureComparison["first_divergence"],
-    { readonly status: "found" }
-  > | null>,
+  candidates: ReadonlyArray<FoundDivergence | null>,
 ): ProcessCaptureComparison["first_divergence"] => {
   const found = candidates.filter(
     (candidate): candidate is NonNullable<typeof candidate> =>
