@@ -702,6 +702,7 @@ const NON_ZIP_FORMATS = {
   sqlite: described("sqlite", plain),
   "windows-shortcut": described("windows-shortcut", plain),
   "python-pyc": described("python-pyc", plain),
+  baml: described("baml", plain),
   devicetree: described("devicetree", plain),
   "esp-nvs": described("esp-nvs", plain),
   deb: described("deb", plain),
