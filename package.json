@@ -424,7 +424,7 @@
     "stream-json": "3.9.0",
     "tokenx": "2.2.2",
     "write-file-atomic": "8.0.0",
-    "ws": "8.23.0",
+    "ws": "8.23.1",
     "yaml": "2.9.1",
     "zod": "4.6.7"
   },
@@ -433,7 +433,7 @@
       "glob": "14.0.6"
     },
     "@stryker-mutator/core": {
-      "minimatch": "11.0.9"
+      "minimatch": "11.0.10"
     },
     "typed-rest-client": {
       "qs": "6.17.1"
@@ -456,7 +456,7 @@
     "@vitest/coverage-v8": "5.1.2",
     "husky": "9.1.7",
     "jscpd": "5.4.3",
-    "knip": "6.48.0",
+    "knip": "6.49.0",
     "lint-staged": "17.6.2",
     "markdown-it": "15.0.3",
     "oxfmt": "0.80.0",
