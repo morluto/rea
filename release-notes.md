@@ -693,6 +693,7 @@
 * **image4:** derive reader facts from metadata schema ([#16657](https://github.com/morluto/rea/issues/16657)) ([5dd4efa](https://github.com/morluto/rea/commit/5dd4efa5accb24b1ebd7bd74a53695a28ca044f3))
 * **image4:** share DER entry projection ([#16185](https://github.com/morluto/rea/issues/16185)) ([1018091](https://github.com/morluto/rea/commit/101809195508b9a98ac5bf4cd0871512f652cd10))
 * **image4:** share fixed-limit failure projection ([#15484](https://github.com/morluto/rea/issues/15484)) ([16b91f3](https://github.com/morluto/rea/commit/16b91f3e67ac0a1b98e53dea20592d926f40cfb5))
+* **image4:** share header result construction ([#17053](https://github.com/morluto/rea/issues/17053)) ([01f4bf7](https://github.com/morluto/rea/commit/01f4bf79c029a1fccea6089cb43f7253d3cf707f))
 * **ines:** construct failures at their factory ([#16970](https://github.com/morluto/rea/issues/16970)) ([89455ae](https://github.com/morluto/rea/commit/89455aecbc3f6c1309a3cfe1a8fba2ea2a26fa47))
 * **ines:** share region offset construction ([#16104](https://github.com/morluto/rea/issues/16104)) ([33790f4](https://github.com/morluto/rea/commit/33790f479f8aa45f189e295f748b9aa8f2b39478))
 * **inventory:** forward reader-owned snapshot facts ([#15846](https://github.com/morluto/rea/issues/15846)) ([d70e3c0](https://github.com/morluto/rea/commit/d70e3c0afe11a9d3f6428d217d5429bded978c5e))
