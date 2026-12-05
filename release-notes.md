@@ -557,6 +557,7 @@
 * **dotnet:** share managed signature decode issue classification ([#15689](https://github.com/morluto/rea/issues/15689)) ([c7cb5b1](https://github.com/morluto/rea/commit/c7cb5b15058f903081aeff5338fc6765efbdde3b))
 * **dotnet:** share partial metadata failure projection ([#15723](https://github.com/morluto/rea/issues/15723)) ([3c79efe](https://github.com/morluto/rea/commit/3c79efe7197365cb477d431caf6d4f953b1b878d))
 * **dtbo:** consolidate header diagnostics ([#15774](https://github.com/morluto/rea/issues/15774)) ([a4c5180](https://github.com/morluto/rea/commit/a4c51800280b7a4f4c915422c9576107b12808e9))
+* **dtbo:** share malformed field failures ([#17063](https://github.com/morluto/rea/issues/17063)) ([5a48a94](https://github.com/morluto/rea/commit/5a48a94961146801e70b52fee6e7ce6b0b962989))
 * **dwarf:** derive the compile-unit draft from its schema ([#16690](https://github.com/morluto/rea/issues/16690)) ([64f2e3e](https://github.com/morluto/rea/commit/64f2e3e93204371b8a85c8ad9c3b1ed7d6b81135))
 * **dwarf:** reuse file inspection evidence ([#15585](https://github.com/morluto/rea/issues/15585)) ([1497102](https://github.com/morluto/rea/commit/14971020db80a68cb21f7ee4a11a8768d4e8c776))
 * **dwarf:** share section and image metadata types ([#16985](https://github.com/morluto/rea/issues/16985)) ([27d1f06](https://github.com/morluto/rea/commit/27d1f06a8f788a6423e12268fc1559b788d7b908))
