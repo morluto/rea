@@ -349,21 +349,22 @@ export const readDotnetResourceSetHeader = (
 
 const UTF16LE = new TextDecoder("utf-16le", { fatal: true, ignoreBOM: true });
 
-export interface DotnetResourceName {
-  /** Null when the stored UTF-16 is not well formed. */
-  readonly name: string | null;
+export interface DotnetResourceNameRecord {
+  /** The stored UTF-16LE name, a view of the name section. */
+  readonly nameBytes: Buffer;
   /** The entry's offset from the data section. */
   readonly dataOffset: number;
 }
 
 /**
  * Read the name-table record at `position`: a 7-bit byte length, UTF-16LE
- * name and the Int32 data offset.
+ * name and the Int32 data offset. The name is not decoded here, so callers
+ * can bound what they retain before decoding.
  */
 export const readDotnetResourceName = (
   nameSection: Buffer,
   position: number,
-): Result<DotnetResourceName, string> => {
+): Result<DotnetResourceNameRecord, string> => {
   const length = readInt7(nameSection, position);
   if (!length.ok) return err("The resource name length is malformed");
   const start = position + length.value.size;
@@ -373,13 +374,19 @@ export const readDotnetResourceName = (
   const end = start + byteLength;
   if (end + 4 > nameSection.length)
     return err("The resource name extends past the name section");
-  let name: string | null;
+  return ok({
+    nameBytes: nameSection.subarray(start, end),
+    dataOffset: littleEndian(nameSection).i32(end),
+  });
+};
+
+/** A stored name as text, or null when it is not well-formed UTF-16. */
+export const decodeDotnetResourceName = (nameBytes: Buffer): string | null => {
   try {
-    name = UTF16LE.decode(nameSection.subarray(start, end));
+    return UTF16LE.decode(nameBytes);
   } catch {
-    name = null;
+    return null;
   }
-  return ok({ name, dataOffset: littleEndian(nameSection).i32(end) });
 };
 
 /** ResourceReader's name hash: djb2 with XOR over UTF-16 code units. */
@@ -475,7 +482,9 @@ const dateTimeValue = (
   const subMillisecond = (ticks % TICKS_PER_MILLISECOND)
     .toString()
     .padStart(4, "0");
-  const text = `${iso.slice(0, 23)}${subMillisecond}${kind === "utc" ? "Z" : ""}`;
+  // ToBinary stores a Local value's UTC instant, so it is shown as UTC too;
+  // only an Unspecified value has no instant.
+  const text = `${iso.slice(0, 23)}${subMillisecond}${kind === "unspecified" ? "" : "Z"}`;
   return { text, kind };
 };
 
@@ -573,6 +582,7 @@ export const readDotnetResourceValue = (
     });
   }
 
+  if (raw < 0) return err("The entry's type code is negative");
   if (raw >= FIRST_USER_TYPE_CODE) {
     const userTypeName = typeNames[raw - FIRST_USER_TYPE_CODE];
     if (userTypeName === undefined)

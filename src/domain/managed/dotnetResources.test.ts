@@ -19,6 +19,7 @@ import {
 } from "../../../tests/fixtures/dotnetResources.js";
 import {
   DOTNET_RESOURCE_VALUE_HEAD_BYTES,
+  decodeDotnetResourceName,
   dotnetResourceNameHash,
   hasDotnetResourcesHeader,
   readDotnetResourceName,
@@ -134,7 +135,9 @@ describe("readDotnetResourceSetHeader", () => {
     );
     const names = parsed.value.namePositions.map((position) => {
       const record = readDotnetResourceName(nameSection, position);
-      return record.ok ? record.value.name : null;
+      return record.ok
+        ? decodeDotnetResourceName(record.value.nameBytes)
+        : null;
     });
     expect(names.sort()).toEqual(["a", "b"]);
   });
@@ -240,16 +243,20 @@ describe("readDotnetResourceSetHeader", () => {
 });
 
 describe("readDotnetResourceName", () => {
-  it("returns null for ill-formed UTF-16 and refuses odd lengths", () => {
+  it("reads a record without decoding, and decodes ill-formed UTF-16 as null", () => {
     const lone = Buffer.concat([
       Buffer.of(2),
       Buffer.of(0x00, 0xd8),
-      Buffer.alloc(4),
+      Buffer.of(7, 0, 0, 0),
     ]);
-    expect(readDotnetResourceName(lone, 0)).toEqual({
-      ok: true,
-      value: { name: null, dataOffset: 0 },
-    });
+    const record = readDotnetResourceName(lone, 0);
+    expect(record).toMatchObject({ ok: true, value: { dataOffset: 7 } });
+    if (!record.ok) return;
+    expect(record.value.nameBytes.equals(Buffer.of(0x00, 0xd8))).toBe(true);
+    expect(decodeDotnetResourceName(record.value.nameBytes)).toBeNull();
+    expect(decodeDotnetResourceName(Buffer.from("名前", "utf16le"))).toBe(
+      "名前",
+    );
     expect(
       readDotnetResourceName(Buffer.concat([Buffer.of(3), Buffer.alloc(7)]), 0),
     ).toMatchObject({ ok: false });
@@ -314,9 +321,10 @@ describe("readDotnetResourceValue", () => {
         dateTimeKind: "unspecified",
       },
     });
+    // ToBinary stores a Local value as its UTC instant.
     expect(value(resourceDateTime(ticks, 2))).toMatchObject({
       ok: true,
-      value: { dateTimeKind: "local" },
+      value: { value: "2026-12-05T13:14:15.0001234Z", dateTimeKind: "local" },
     });
     // Past DateTime.MaxValue.
     expect(
@@ -363,6 +371,14 @@ describe("readDotnetResourceValue", () => {
     expect(value({ type: 0x41, payload: Buffer.alloc(0) }, ["One"])).toEqual({
       ok: false,
       error: "The entry names a type outside the type table",
+    });
+  });
+
+  it("rejects a negative version 2 type code", () => {
+    const negative = Buffer.of(0xff, 0xff, 0xff, 0xff, 0x0f);
+    expect(readDotnetResourceValue(negative, 5, 2, [])).toEqual({
+      ok: false,
+      error: "The entry's type code is negative",
     });
   });
 
