@@ -1,9 +1,5 @@
 import type { Logger } from "pino";
 
-import {
-  ArtifactResourceScope,
-  projectArtifactCloseFailure,
-} from "../resources/index.js";
 import { PERF_DATA_TOOL_CONTRACTS } from "../contracts/perfDataToolContracts.js";
 import {
   PERF_DATA_OPERATION as operation,
@@ -13,7 +9,7 @@ import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import {
   inspectWithService,
-  type EvidenceInspectionService,
+  createArtifactInspectionService,
 } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
@@ -35,10 +31,11 @@ export const registerPerfDataCommand = (
   );
 
 /** One-shot recording inspection that owns the file it opens. */
-const createPerfDataService = (): EvidenceInspectionService => {
-  const resources = new ArtifactResourceScope();
-  return {
-    inspect: async (input, { signal }) => {
+const createPerfDataService = () =>
+  createArtifactInspectionService(
+    PERF_DATA_PROVIDER,
+    operation,
+    async (input, resources, signal) => {
       const { inspectPerfDataEvidence } =
         await import("../application/perfData/PerfDataService.js");
       const inspected = await inspectPerfDataEvidence(input, resources, {
@@ -48,13 +45,4 @@ const createPerfDataService = (): EvidenceInspectionService => {
         ? { ok: true, value: inspected.value.evidence }
         : inspected;
     },
-    close: () =>
-      resources.close().catch((cause: unknown) => {
-        throw projectArtifactCloseFailure(
-          cause,
-          PERF_DATA_PROVIDER.id,
-          operation,
-        );
-      }),
-  };
-};
+  );
