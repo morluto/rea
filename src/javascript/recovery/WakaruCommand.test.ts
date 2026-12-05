@@ -5,6 +5,7 @@ import {
   ProcessOwnershipIdentityBatchFailure,
 } from "../../process/ProcessInspectionCancellation.js";
 import { EventEmitter } from "node:events";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
@@ -47,24 +48,35 @@ it("names the Wakaru configuration requirement when it is not configured", async
   });
 });
 
-it("refuses an unsupported host before reading the Wakaru configuration", async () => {
-  const refusal: unknown = await resolveWakaruCommand(
-    { REA_WAKARU_COMMAND: "/opt/wakaru" },
+it("admits a configured Wakaru binary on darwin-arm64 without prlimit", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "rea-wakaru-darwin-"));
+  const binary = join(directory, "wakaru");
+  await writeFile(binary, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const resolved = await resolveWakaruCommand(
+    {
+      REA_WAKARU_COMMAND: binary,
+      REA_JAVASCRIPT_PRLIMIT_COMMAND: "/nonexistent/prlimit",
+    },
     { platform: "darwin", architecture: "arm64" },
-  ).catch((cause: unknown) => cause);
+  );
+  expect(resolved.limiter).toBeNull();
+  expect(resolved.command.resolvedPath).toBe(binary);
+});
 
+it("still requires prlimit on Linux when the limiter is missing", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "rea-wakaru-linux-"));
+  const binary = join(directory, "wakaru");
+  await writeFile(binary, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const refusal: unknown = await resolveWakaruCommand(
+    {
+      REA_WAKARU_COMMAND: binary,
+      REA_JAVASCRIPT_PRLIMIT_COMMAND: "/nonexistent/prlimit",
+    },
+    SIMULATED_LINUX_X64,
+  ).catch((cause: unknown) => cause);
   if (!(refusal instanceof AnalysisCapabilityUnavailableError))
     throw new Error("Expected a capability refusal");
-  // Setting REA_WAKARU_COMMAND cannot help on this host.
-  expect(projectAnalysisError(refusal)).toMatchObject({
-    code: "capability_unavailable",
-    message:
-      "Wakaru recovery runs only on Linux x64; this host is darwin arm64.",
-    remediation: {
-      action:
-        "Run recover_javascript_sources on a Linux x64 host with REA_WAKARU_COMMAND set; no setting enables it on this host.",
-    },
-  });
+  expect(refusal.reason).toContain("prlimit");
 });
 
 it("projects the fixed Wakaru deadline without an editable setting", async () => {
@@ -486,6 +498,46 @@ it("launches Wakaru with fixed memory, file and CPU ceilings", async () => {
     command,
     "--version",
   ]);
+});
+
+it("runs Wakaru directly without prlimit when the limiter is null", async () => {
+  let observedCommand: string | undefined;
+  let observedArguments: readonly string[] | undefined;
+  const producer = createProducer();
+  const command = "/selected/wakaru";
+  await expect(
+    runWakaruCommand({
+      resources: createTestArtifactResourceScope(),
+      command,
+      limiter: null,
+      arguments: ["--version"],
+      cwd: "/tmp/unused",
+      environment: {},
+      deadline: performance.now() + 5_000,
+      launcher: async (options) => {
+        observedCommand = options.command;
+        observedArguments = options.arguments;
+        setImmediate(() => {
+          producer.stdout.end();
+          producer.stderr.end();
+          producer.emit("exit", 0, null);
+          producer.emit("close", 0, null);
+        });
+        return {
+          process: producer,
+          ownership: {
+            runId: options.runId,
+            leaderPid: 12345,
+            processGroupId: 12345,
+            expectedParentPid: process.pid,
+          },
+          cleanup: async () => ({ cleaned: true, signaled: false }),
+        };
+      },
+    }),
+  ).resolves.toMatchObject({ exit_code: 0 });
+  expect(observedCommand).toBe(command);
+  expect(observedArguments).toEqual(["--version"]);
 });
 
 it("honors cancellation while waiting for output after exit", async () => {
