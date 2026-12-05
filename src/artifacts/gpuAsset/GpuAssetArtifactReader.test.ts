@@ -643,6 +643,63 @@ describe("KTX headers", () => {
   });
 
   it.each([
+    [163, 1, 2, 0],
+    [166, 1, 1, 1],
+    [237, 191, 211, 128],
+  ])(
+    "preserves the KTX2 basic color declarations for model %i",
+    async (model, primaries, transfer, flags) => {
+      const bytes = ktx2Fixture();
+      const start = bytes.readUInt32LE(48);
+      bytes.writeUInt32LE(0, 12); // VK_FORMAT_UNDEFINED
+      bytes.writeUInt32LE(44, start);
+      bytes.writeUInt32LE(0, start + 4);
+      bytes.writeUInt16LE(2, start + 8);
+      bytes.writeUInt16LE(40, start + 10);
+      bytes.set([model, primaries, transfer, flags], start + 12);
+      const result = await read("ktx2", bytes);
+      expect(result.metadata).toMatchObject({
+        vk_format: 0,
+        basic_descriptor: {
+          color_model: model,
+          color_primaries: primaries,
+          transfer_function: transfer,
+          flags,
+        },
+      });
+      expect(result.contents.get("dfd.bin")).toEqual(
+        bytes.subarray(start, start + 44),
+      );
+    },
+  );
+
+  it.each([
+    ["total size", 0, 28],
+    ["vendor", 4, 1],
+    ["descriptor type", 6, 2],
+    ["version", 8, 3],
+    ["short block", 10, 20],
+    ["overlong block", 10, 56],
+    ["partial sample", 10, 32],
+  ] as const)(
+    "omits color facts for an unknown or inconsistent KTX2 %s",
+    async (_field, offset, value) => {
+      const bytes = ktx2Fixture();
+      const start = bytes.readUInt32LE(48);
+      bytes.writeUInt32LE(44, start);
+      bytes.writeUInt32LE(0, start + 4);
+      bytes.writeUInt16LE(2, start + 8);
+      bytes.writeUInt16LE(40, start + 10);
+      bytes.writeUInt16LE(value, start + offset);
+      const result = await read("ktx2", bytes);
+      expect(result.metadata).not.toHaveProperty("basic_descriptor");
+      expect(result.contents.get("dfd.bin")).toEqual(
+        bytes.subarray(start, start + 44),
+      );
+    },
+  );
+
+  it.each([
     ["first level byteOffset", 80],
     ["first level byteLength", 88],
     ["sgdByteOffset", 64],
