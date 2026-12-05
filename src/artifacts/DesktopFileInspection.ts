@@ -1,3 +1,4 @@
+import { parseDotnetDepsJson } from "../domain/desktop/depsManifest.js";
 import { hasDosMzMagic, observeMzWindowsHeader } from "../domain/dosMz.js";
 import { hasElfMagic, BinaryReader } from "../domain/binaryContainer.js";
 import { readPeCoffHeader } from "../domain/peCoffHeader.js";
@@ -266,6 +267,60 @@ export const inspectDesktopFile = async (
     );
   if ((native || mz) && size >= 12)
     await observe(() => inspectPckTrailer(size, read, fact));
+  if (row.path.toLowerCase().endsWith(".deps.json") && size > 0)
+    await observe(() => inspectDepsJson(prefix, size, row, budget, read, fact));
+};
+
+const inspectDepsJson = async (
+  prefix: Buffer,
+  size: number,
+  row: DesktopFile,
+  budget: DesktopReadBudget,
+  read: DesktopByteRead,
+  fact: RecordDesktopFact,
+): Promise<void> => {
+  const full =
+    size <= prefix.length
+      ? prefix.subarray(0, size)
+      : Buffer.concat([
+          prefix,
+          await read(prefix.length, size - prefix.length),
+        ]);
+  const factReservation =
+    RETAINED_FACT_BYTES + retainedFactReferenceBytes(row.local_path);
+  const availableRetained = Math.max(
+    0,
+    budget.maximumRetainedBytes - budget.retainedBytes - factReservation,
+  );
+  const parsed = parseDotnetDepsJson(full.toString("utf8"), availableRetained);
+  if (!parsed.ok) {
+    if (parsed.error.kind === "limit") throw retainedFactsLimit();
+    row.issues.push(parsed.error.message);
+    return;
+  }
+  if (
+    budget.retainedBytes + parsed.value.diagnosticsBytes + factReservation >
+    budget.maximumRetainedBytes
+  )
+    throw retainedFactsLimit();
+  budget.retainedBytes += parsed.value.diagnosticsBytes;
+  for (const diagnostic of parsed.value.diagnostics)
+    row.issues.push(diagnostic);
+  fact({
+    kind: "dotnet-deps-manifest",
+    offset: 0,
+    value: {
+      runtime_target: parsed.value.manifest.runtime_target,
+      targets: parsed.value.manifest.targets as string[],
+      assets: parsed.value.manifest.assets as {
+        target: string;
+        library: string;
+        asset_path: string;
+        file_name: string;
+        asset_kind: "runtime" | "native" | "resource";
+      }[],
+    },
+  });
 };
 
 type DesktopByteRead = (offset: number, bytes: number) => Promise<Buffer>;
