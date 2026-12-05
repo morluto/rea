@@ -252,7 +252,7 @@ export const DEFAULT_DEBUGGER_MAX_COMMAND_OUTPUT_BYTES = 16 * 1024 * 1024;
  * Node's single-string ceiling, in UTF-16 code units. This is the same V8
  * bound `MAXIMUM_BRIDGE_MAX_REQUEST_BYTES` leaves room under.
  */
-const NODE_MAX_STRING_LENGTH = 536_870_888;
+export const NODE_MAX_STRING_LENGTH = 536_870_888;
 
 /**
  * `JSON.stringify` encodes U+0000–U+001F as `\uXXXX` (6 code units). Evidence
@@ -295,6 +295,7 @@ export const MAXIMUM_BRIDGE_MAX_REQUEST_BYTES = 536_870_888 - 1;
  */
 export const DEFAULT_BRIDGE_MAX_REPLY_BYTES = 256 * 1024 * 1024;
 export const MINIMUM_BRIDGE_MAX_REPLY_BYTES = 1024 * 1024;
+/** @alias The setting maximum names Node's string ceiling for limit consumers. */
 export const MAXIMUM_BRIDGE_MAX_REPLY_BYTES = NODE_MAX_STRING_LENGTH;
 
 /** MCP client SDK default request timeout. JEB uses it when the setting is unset. */
