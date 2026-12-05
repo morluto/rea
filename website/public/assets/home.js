@@ -197,22 +197,26 @@ function initializeShowcaseTabs() {
       select(index, false);
     });
     tab.addEventListener("keydown", (event) => {
-      const step =
-        { ArrowRight: 1, ArrowLeft: -1 }[event.key] ??
-        (event.key === "Home"
-          ? -current
-          : event.key === "End"
-            ? tabs.length - 1 - current
-            : 0);
-      if (step === 0) return;
+      const target = {
+        ArrowRight: current + 1,
+        ArrowLeft: current - 1,
+        Home: 0,
+        End: tabs.length - 1,
+      }[event.key];
+      if (target === undefined) return;
       event.preventDefault();
       stop();
-      select(current + step, true);
+      select(target, true);
     });
   });
   root.addEventListener("pointerenter", () => animation?.pause());
   root.addEventListener("pointerleave", () => animation?.play());
   root.addEventListener("focusin", stop);
+  still.addEventListener("change", () => {
+    if (still.matches) stop();
+  });
+  // Without this script only the first picture shows, with no dead tabs.
+  root.querySelector('[role="tablist"]').hidden = false;
   play();
 }
 
