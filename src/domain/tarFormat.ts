@@ -288,7 +288,6 @@ export const hasGzipTarPrefix = (prefix: Uint8Array): boolean => {
   }
 };
 
-
 /** Plain or gzip-wrapped tar, from a file's leading bytes. */
 export const recognizeTarPrefix = (
   prefix: Uint8Array,
