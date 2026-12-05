@@ -1502,6 +1502,7 @@
 * **zip:** share descriptor directory record setup ([#16223](https://github.com/morluto/rea/issues/16223)) ([49c4a91](https://github.com/morluto/rea/commit/49c4a91540f419fd844aa7288c34b3d6e9820cca))
 * **zip:** share member name rewrite fixture ([#15552](https://github.com/morluto/rea/issues/15552)) ([787fa92](https://github.com/morluto/rea/commit/787fa92757804e31df6cb02ec8330a4817633f11))
 * **zip:** share member-region fixture reader ([#16809](https://github.com/morluto/rea/issues/16809)) ([04a628c](https://github.com/morluto/rea/commit/04a628c8f36ee4195e4d46556cd7d2ec3798c58d))
+* **zstd:** share the single-byte frame fixture ([#16934](https://github.com/morluto/rea/issues/16934)) ([311b73f](https://github.com/morluto/rea/commit/311b73f1fffece7ce7ace6be33fbb6aaf924108e))
 
 
 ### Continuous Integration
