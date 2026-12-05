@@ -381,6 +381,20 @@ describe("MIPS real-verifier carved-copy expectations", () => {
     };
     const refusal = { code: "target_unavailable", details };
     assertMipsCarvedTargetRefusal(refusal, path, carve);
+    // A failed open_binary adds its session state beside the target's facts.
+    assertMipsCarvedTargetRefusal(
+      {
+        ...refusal,
+        details: {
+          ...details,
+          selection_at_failure: { kind: "none" },
+          target_at_open_completion: null,
+          provider_id_at_open_completion: null,
+        },
+      },
+      path,
+      carve,
+    );
     const otherReason = reason.replace("2619", "2620");
     const { file_bytes: _size, ...withoutSize } = details;
     const { leading_bytes: _lead, ...withoutLead } = details;
