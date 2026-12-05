@@ -827,6 +827,7 @@ describe("Ghidra Mach-O slice support", () => {
         "6502",
         "m68k",
         "8051",
+        "loongarch",
       ]),
     );
   });
