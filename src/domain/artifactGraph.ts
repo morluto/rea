@@ -65,6 +65,7 @@ const artifactKindSchema = z.enum([
 /** Recognized storage or application formats; unknown bytes remain explicit. */
 export const ARTIFACT_FORMAT_IDS = [
   "dotnet-bundle",
+  "dotnet-assembly",
   "bun-standalone",
   "deno-standalone",
   "dmg",

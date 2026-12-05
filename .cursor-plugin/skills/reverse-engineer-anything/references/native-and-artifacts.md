@@ -872,7 +872,13 @@ objects keep `value_kind: "serialized"` and `user_type_name` and are never
 deserialized; do not claim their contents. `name_hash_matches` false or root
 `name_hashes_sorted` false means runtime lookups by name fail. Use
 `extract_artifact` with occurrence IDs to write selected members; names that
-collide as paths extract one at a time. See
+collide as paths extract one at a time.
+
+A managed assembly whose CLI header declares a Resources directory
+inventories as `dotnet-assembly`: each embedded ManifestResource is a member
+holding its stored bytes, and linked resources are named in root metadata only.
+Extract `<Assembly>.g.resources` from it, then inspect that file as a resource
+set. See
 [.NET resource sets](https://github.com/morluto/rea/blob/main/docs/guides/managed/dotnet-resources.md).
 
 ### .NET NativeAOT

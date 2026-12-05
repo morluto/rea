@@ -495,13 +495,26 @@ interface ReadResourceContext {
   readonly issues: ManagedParseIssue[];
 }
 
-export const readResource = ({
-  bytes,
-  layout,
-  row,
-  directory,
-  issues,
-}: ReadResourceContext): ManagedResource => {
+/** One ManifestResource row's columns, without its data. */
+export interface ManifestResourceRow {
+  readonly token: string;
+  readonly rowOffset: number;
+  /** Offset of an embedded resource's length prefix in the Resources directory. */
+  readonly declaredOffset: number;
+  readonly flags: number;
+  readonly name: string;
+  readonly visibility: "public" | "private" | "unknown";
+  /** Null for a resource embedded in this module; invalid indexes add an issue. */
+  readonly implementation: ReturnType<typeof decodeMetadataCodedIndex>;
+}
+
+/** Read ManifestResource row `row`; an invalid implementation index adds an issue. */
+export const readManifestResourceRow = (
+  bytes: Buffer,
+  layout: ManagedMetadataLayout,
+  row: number,
+  issues: ManagedParseIssue[],
+): ManifestResourceRow => {
   const cursor = metadataRowCursor(bytes, layout, 40, row);
   const declaredOffset = cursor.u32();
   const flags = cursor.u32();
@@ -523,6 +536,34 @@ export const readResource = ({
       offset: implementationOffset,
       detail: `ManifestResource implementation coded index 0x${implementationRaw.toString(16)} is invalid: ${implementation.reason}`,
     });
+  return {
+    token: metadataToken(40, row),
+    rowOffset: cursor.start,
+    declaredOffset,
+    flags,
+    name,
+    visibility:
+      (flags & 7) === 1 ? "public" : (flags & 7) === 2 ? "private" : "unknown",
+    implementation,
+  };
+};
+
+export const readResource = ({
+  bytes,
+  layout,
+  row,
+  directory,
+  issues,
+}: ReadResourceContext): ManagedResource => {
+  const {
+    declaredOffset,
+    flags,
+    name,
+    visibility,
+    implementation,
+    token,
+    rowOffset,
+  } = readManifestResourceRow(bytes, layout, row, issues);
   let dataLength: number | null = null;
   let dataSha256: string | null = null;
   if (implementation.kind === "null") {
@@ -554,15 +595,14 @@ export const readResource = ({
   return {
     name,
     flags,
-    visibility:
-      (flags & 7) === 1 ? "public" : (flags & 7) === 2 ? "private" : "unknown",
+    visibility,
     implementation_token:
       implementation.kind === "valid" ? implementation.token : null,
     embedded: implementation.kind === "null",
     declared_offset: declaredOffset,
     data_length: dataLength,
     data_sha256: dataSha256,
-    token: metadataToken(40, row),
-    row_offset: cursor.start,
+    token,
+    row_offset: rowOffset,
   };
 };
