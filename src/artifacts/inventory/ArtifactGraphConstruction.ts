@@ -43,11 +43,36 @@ import {
   readNativeHeaderFormat,
 } from "../../domain/binaryTarget.js";
 
+/** Mutable internal occurrence used until root-bound IDs are known. */
+export interface MutableOccurrence {
+  occurrence_id: string;
+  artifact_id: string | null;
+  parent_occurrence_id: string | null;
+  relationship_coverage?: NonNullable<
+    ArtifactOccurrence["relationship_coverage"]
+  >;
+  logical_path: string;
+  entry_kind: ArtifactOccurrence["entry_kind"];
+  artifact_kind: ArtifactOccurrence["artifact_kind"];
+  artifact_format: ArtifactOccurrence["artifact_format"];
+  declared_size: number | null;
+  compressed_size: number | null;
+  executable: ArtifactOccurrence["executable"];
+  encrypted: boolean;
+  unpacked?: boolean;
+  hash_status: ArtifactOccurrence["hash_status"];
+  source_location: ArtifactOccurrence["source_location"];
+  source_path?: string;
+  declared_integrity?: NonNullable<ArtifactOccurrence["declared_integrity"]>;
+  format_metadata?: NonNullable<ArtifactOccurrence["format_metadata"]>;
+  limitations: string[];
+}
+
 /** Index destination paths without mixing in declaration query names or choosing an owner. */
 export const indexDestinationOccurrencesByPath = (
-  occurrences: readonly ArtifactOccurrence[],
-): ReadonlyMap<string, readonly ArtifactOccurrence[]> => {
-  const byPath = new Map<string, ArtifactOccurrence[]>();
+  occurrences: readonly MutableOccurrence[],
+): ReadonlyMap<string, readonly MutableOccurrence[]> => {
+  const byPath = new Map<string, MutableOccurrence[]>();
   for (const occurrence of occurrences) {
     if (!hasDestinationPath(occurrence.entry_kind)) continue;
     appendToMapList(byPath, occurrence.logical_path, occurrence);
@@ -68,7 +93,7 @@ export const createOccurrence = (
     readonly duplicateOrdinal?: number;
     readonly sourceFormat?: ArtifactReader["format"];
   } = {},
-): ArtifactOccurrence => {
+): MutableOccurrence => {
   const duplicateOrdinal = options.duplicateOrdinal ?? 0;
   const role =
     entry.kind === "metadata"
@@ -133,7 +158,7 @@ export const createOccurrence = (
 
 /** Record that an unread member's container suffix was not checked against bytes. */
 export const noteUnreadContainerSuffix = (
-  occurrence: ArtifactOccurrence,
+  occurrence: MutableOccurrence,
 ): void => {
   if (occurrence.entry_kind === "directory") return;
   const family = containerSuffixFamily(occurrence.logical_path);
@@ -152,19 +177,23 @@ const containerSuffixFamily = (
 
 /** Compare exact child names independently of host locale and traversal order. */
 export const materializeDirectoryNodes = (
-  occurrences: ArtifactOccurrence[],
+  occurrences: MutableOccurrence[],
   nodes: Map<string, ArtifactNode>,
 ): void => {
-  const directories = occurrences
-    .filter(
-      ({ entry_kind: kind, hash_status }) =>
-        kind === "directory" && hash_status !== "unavailable",
-    )
-    .sort(
-      (left, right) => depth(right.logical_path) - depth(left.logical_path),
-    );
-  const childrenByParent = new Map<string, ArtifactOccurrence[]>();
+  const directories = new Map<
+    string,
+    { occurrence: MutableOccurrence; pendingChildren: number }
+  >();
+  const childrenByParent = new Map<string, MutableOccurrence[]>();
   for (const occurrence of occurrences) {
+    if (
+      occurrence.entry_kind === "directory" &&
+      occurrence.hash_status !== "unavailable"
+    )
+      directories.set(occurrence.occurrence_id, {
+        occurrence,
+        pendingChildren: 0,
+      });
     if (occurrence.parent_occurrence_id === null) continue;
     appendToMapList(
       childrenByParent,
@@ -172,11 +201,28 @@ export const materializeDirectoryNodes = (
       occurrence,
     );
   }
-  for (const directory of directories) {
+  // A reader can observe containment even when a child's path is a flat
+  // ordinal. The parent edge, not path depth, requires the child's hash first.
+  for (const { occurrence } of directories.values()) {
+    if (occurrence.parent_occurrence_id === null) continue;
+    const parent = directories.get(occurrence.parent_occurrence_id);
+    if (parent !== undefined) parent.pendingChildren += 1;
+  }
+  const ready = [...directories.values()].filter(
+    (entry) => entry.pendingChildren === 0,
+  );
+  for (;;) {
+    const next = ready.pop();
+    if (next === undefined) break;
+    const directory = next.occurrence;
+    const prefix = `${directory.logical_path}/`;
     const children = (childrenByParent.get(directory.occurrence_id) ?? [])
       .map(({ logical_path, artifact_id, entry_kind }) => ({
         // Intermediate directory entries may be absent from an archive.
-        name: logical_path.slice(directory.logical_path.length + 1),
+        // A member with an explicit parent can have a projected ordinal name.
+        name: logical_path.startsWith(prefix)
+          ? logical_path.slice(prefix.length)
+          : logical_path.slice(logical_path.lastIndexOf("/") + 1),
         artifact_id,
         entry_kind,
       }))
@@ -191,6 +237,20 @@ export const materializeDirectoryNodes = (
     nodes.set(node.artifact_id, node);
     directory.artifact_id = node.artifact_id;
     directory.hash_status = "verified";
+    directories.delete(directory.occurrence_id);
+    if (directory.parent_occurrence_id === null) continue;
+    const parent = directories.get(directory.parent_occurrence_id);
+    if (parent !== undefined) {
+      parent.pendingChildren -= 1;
+      if (parent.pendingChildren === 0) ready.push(parent);
+    }
+  }
+  for (const { occurrence } of directories.values()) {
+    occurrence.artifact_id = null;
+    occurrence.hash_status = "unavailable";
+    occurrence.limitations.push(
+      "A cycle in the directory relationships prevents materializing this directory identity.",
+    );
   }
 };
 
@@ -201,7 +261,7 @@ export const createRootNode = (input: {
         readonly bytes: number;
       } & ArtifactClassificationEvidence)
     | null;
-  readonly occurrences: readonly ArtifactOccurrence[];
+  readonly occurrences: readonly MutableOccurrence[];
   /** A directory root's tree digest, which names it when complete. */
   readonly treeDigest?: DirectoryRootDigest | undefined;
 }): ArtifactNode =>
@@ -263,7 +323,7 @@ export const rootOccurrenceFor = (
     readonly path: string;
     readonly formatMetadata?: ArtifactOccurrence["format_metadata"];
   },
-): ArtifactOccurrence => ({
+): MutableOccurrence => ({
   occurrence_id: occurrenceIdForLocation({
     rootArtifactId: node.artifact_id,
     logicalPath: ".",
@@ -296,7 +356,7 @@ export const rootOccurrenceFor = (
 
 export const rekeyOccurrences = (
   rootArtifactId: string,
-  occurrences: ArtifactOccurrence[],
+  occurrences: MutableOccurrence[],
 ): void => {
   const replacements = new Map<string, string>();
   const ordinalByPath = new Map<string, number>();
@@ -325,7 +385,7 @@ export const rekeyOccurrences = (
 
 export const createArtifactEdges = (
   rootArtifactId: string,
-  occurrences: ArtifactOccurrence[],
+  occurrences: MutableOccurrence[],
   traversalStatus: ArtifactReaderTraversal["status"],
   producer?: ArtifactCommand,
 ): { readonly edges: ArtifactEdge[]; readonly limitations: string[] } => {
@@ -414,19 +474,20 @@ export const createArtifactEdges = (
 
 interface ArtifactParentIndex {
   readonly children: Map<string, ArtifactParentIndex>;
-  occurrences?: readonly ArtifactOccurrence[];
+  occurrences?: readonly MutableOccurrence[];
 }
 
 export interface ArtifactParentResolution {
   readonly limitations: readonly string[];
-  readonly unknownParentOccurrences: ReadonlySet<ArtifactOccurrence>;
+  readonly unknownParentOccurrences: ReadonlySet<MutableOccurrence>;
 }
 
 /** Resolve strict observed ancestors without rebuilding every path prefix. */
 export const resolveOccurrenceParents = (
-  occurrences: readonly ArtifactOccurrence[],
-  byPath: ReadonlyMap<string, readonly ArtifactOccurrence[]>,
+  occurrences: readonly MutableOccurrence[],
+  byPath: ReadonlyMap<string, readonly MutableOccurrence[]>,
   expandedContainerIds: ReadonlySet<string>,
+  observedParentPaths?: ReadonlyMap<MutableOccurrence, string>,
 ): ArtifactParentResolution => {
   const root: ArtifactParentIndex = { children: new Map() };
   for (const matches of byPath.values()) {
@@ -459,14 +520,29 @@ export const resolveOccurrenceParents = (
     branch.occurrences = parents;
   }
   const limitations = new Set<string>();
-  const unknownParentOccurrences = new Set<ArtifactOccurrence>();
+  const unknownParentOccurrences = new Set<MutableOccurrence>();
   for (const occurrence of occurrences) {
-    // Query paths do not imply filesystem containment. The scanner records
-    // the declaring container for metadata instead.
+    const observedParent = observedParentPaths?.get(occurrence);
+    if (observedParent !== undefined) {
+      const parents = byPath
+        .get(observedParent)
+        ?.filter((candidate) => candidate.entry_kind === "directory");
+      if (parents?.length === 1) {
+        occurrence.parent_occurrence_id = parents[0]!.occurrence_id;
+      } else {
+        occurrence.parent_occurrence_id = null;
+        unknownParentOccurrences.add(occurrence);
+        const limitation = `The parent occurrence for ${JSON.stringify(occurrence.logical_path)} is unknown because the declared directory ${JSON.stringify(observedParent)} does not identify one observed occurrence.`;
+        occurrence.limitations.push(limitation);
+        limitations.add(limitation);
+      }
+      continue;
+    }
+    // A metadata query name alone does not imply containment.
     if (occurrence.entry_kind === "metadata") continue;
     const path = occurrence.logical_path;
     let branch = root;
-    let parent: ArtifactOccurrence | undefined;
+    let parent: MutableOccurrence | undefined;
     let ambiguousParentPath: string | undefined;
     let prefix = "";
     // Walk parent segments only. Stop scanning the path once no observed
@@ -712,5 +788,3 @@ const classifyFatArtifact = (
 /** Relation of a non-source-map occurrence to its parent. */
 const relationFor = (path: string): ArtifactEdge["relation"] =>
   path.toLowerCase().includes(".framework/") ? "embeds" : "contains";
-
-const depth = (path: string): number => path.split("/").length;

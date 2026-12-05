@@ -35,10 +35,7 @@ import {
   InesArtifactReader,
   type InesRegionScan,
 } from "../InesArtifactReader.js";
-import type {
-  ArtifactNode,
-  ArtifactOccurrence,
-} from "../../domain/artifactGraph.js";
+import type { ArtifactNode } from "../../domain/artifactGraph.js";
 import {
   classifyArtifactContent,
   classifyArtifactHeader,
@@ -48,6 +45,7 @@ import {
   indexDestinationOccurrencesByPath,
   resolveOccurrenceParents,
   type ArtifactParentResolution,
+  type MutableOccurrence,
 } from "./ArtifactGraphConstruction.js";
 import { invariantViolation } from "../../domain/internalInvariant.js";
 import type { ArtifactIntegrityPolicyName } from "../../domain/artifactIntegrityPolicy.js";
@@ -63,7 +61,7 @@ import {
 } from "../../native/pe/PeUnsignedDigest.js";
 
 export interface PendingIntegrityContradiction {
-  readonly occurrence: ArtifactOccurrence;
+  readonly occurrence: MutableOccurrence;
   readonly integrity: ArtifactIntegrityPair;
   readonly entryKind: "file" | "slice";
   readonly unpacked: boolean;
@@ -72,7 +70,7 @@ export interface PendingIntegrityContradiction {
 
 const emptyScan = (): {
   readonly nodes: Map<string, ArtifactNode>;
-  readonly occurrences: ArtifactOccurrence[];
+  readonly occurrences: MutableOccurrence[];
   readonly pendingContradictions: PendingIntegrityContradiction[];
 } => ({ nodes: new Map(), occurrences: [], pendingContradictions: [] });
 
@@ -89,6 +87,7 @@ interface ScanContext extends ScanEntries {
   readonly occurrenceCountByPath: Map<string, number>;
   readonly registry: ArtifactPathRegistry;
   readonly expandedContainerIds: Set<string>;
+  readonly observedParentPaths: Map<MutableOccurrence, string>;
   readonly ownedReaders: ArtifactReader[];
   readonly reconstruction:
     | {
@@ -165,6 +164,7 @@ export const scanReader = async (
     occurrenceCountByPath: new Map<string, number>(),
     registry: new ArtifactPathRegistry(),
     expandedContainerIds: new Set<string>(),
+    observedParentPaths: new Map(),
     ownedReaders,
     reconstruction:
       reader instanceof InesArtifactReader
@@ -186,6 +186,7 @@ export const scanReader = async (
     occurrences,
     byPath,
     context.expandedContainerIds,
+    context.observedParentPaths,
   );
   return {
     ...entries,
@@ -298,6 +299,7 @@ const visitArtifactEntries = async (
     readonly prefix: string;
     readonly containerId: string | null;
     readonly iterator: AsyncIterator<ArtifactEntry>;
+    observedParentKeys?: Map<string, string>;
   }> = [
     {
       reader: currentReader,
@@ -351,6 +353,19 @@ const visitArtifactEntries = async (
         entry.kind === "metadata" ? frame.containerId : null,
         { duplicateOrdinal, sourceFormat: frame.reader.format },
       );
+      if (entry.observedParentPath !== undefined) {
+        const keys = (frame.observedParentKeys ??= new Map());
+        let key = keys.get(entry.observedParentPath);
+        if (key === undefined) {
+          key = normalizeArtifactPath(
+            frame.prefix.length === 0
+              ? entry.observedParentPath
+              : `${frame.prefix}/${entry.observedParentPath}`,
+          );
+          keys.set(entry.observedParentPath, key);
+        }
+        context.observedParentPaths.set(occurrence, key);
+      }
       let digested:
         | {
             readonly node: ArtifactNode;
@@ -496,7 +511,7 @@ const digestArtifactEntry = async (
   currentReader: ArtifactReader,
   entry: ArtifactEntry,
   logicalPath: string,
-  occurrence: ArtifactOccurrence,
+  occurrence: MutableOccurrence,
 ): Promise<
   | {
       readonly node: ArtifactNode;

@@ -896,6 +896,16 @@ encoded-size-derived default. The
 .NET bundle group's own `expanded_bytes` controls its independently enforced
 bundle expansion.
 
+OLE compound file inventory refuses two fixed ceilings before allocating. A
+container larger than 512 MiB (536,870,912 bytes) is refused as "The compound
+file whole-file allowance" (`file-size`). A directory declaring more than
+1,048,576 entries is refused as "The compound file directory-entry allowance"
+(`capacity`). The whole-file ceiling bounds reading the directory and
+allocation tables whole; stream contents are read as bytes but never
+interpreted. Neither ceiling can be
+raised by an `artifact_limits` field or a runtime setting. See
+[OLE compound file containers](../guides/artifacts/compound-files.md).
+
 Mega Drive and Genesis ROM inventory admits a linear image of at most 8 MiB
 (`The Mega Drive ROM byte ceiling`, 8388608 bytes) and an SMD copier dump of
 at most 512 blocks of 16 KiB plus the 512-byte copier header (`The Mega Drive

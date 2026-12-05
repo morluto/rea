@@ -63,6 +63,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   bflt: "archive",
   "esp-flash-image": "archive",
   fit: "archive",
+  "compound-file": "archive",
   swf: "archive",
   mcuboot: "archive",
   "esp8266-image": "archive",

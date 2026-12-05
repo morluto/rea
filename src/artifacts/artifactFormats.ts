@@ -33,6 +33,7 @@ import { BunStandaloneArtifactReader } from "./BunStandaloneArtifactReader.js";
 import type { DenoStandaloneAdmission } from "./deno/DenoStandaloneAdmission.js";
 import { DenoStandaloneArtifactReader } from "./DenoStandaloneArtifactReader.js";
 import { DfuSeArtifactReader } from "./DfuSeArtifactReader.js";
+import { CompoundFileArtifactReader } from "./CompoundFileArtifactReader.js";
 import type { DotnetBundleAdmission } from "./dotnet/DotnetBundleAdmission.js";
 import { DotnetBundleArtifactReader } from "./DotnetBundleArtifactReader.js";
 import {
@@ -825,6 +826,13 @@ const NON_ZIP_FORMATS = {
     createReader: (path, options) =>
       new Image4ArtifactReader(path, sourceOf(options)),
   }),
+  "compound-file": container("compound-file", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "Compound file inventory lists each directory entry's name, type, declared size and allocation location. Stream contents are not interpreted: a Jump List's DestList, a shell link's target and thumbnail or document bytes stay opaque, mini-stream contents are not resolved, and a non-contiguous chain is reported without a byte range.",
+    createReader: (path, options) =>
+      new CompoundFileArtifactReader(path, sourceOf(options)),
+  }),
   "mql-program": container("mql-program", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
@@ -837,10 +845,7 @@ const NON_ZIP_FORMATS = {
       ),
   }),
   mcuboot: container("mcuboot", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation: MCUBOOT_INVENTORY_SCOPE,
     createReader: (path, options) =>
       new McubootArtifactReader(path, sourceOf(options), options.integrity),
