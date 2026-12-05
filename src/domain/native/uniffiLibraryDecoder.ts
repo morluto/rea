@@ -124,52 +124,77 @@ const metadataBuffer = (
   return { kind_code: code, kind: known.kind, fields, failed: false };
 };
 
+/** A prime modulus for the two polynomial hashes below; products stay safe integers. */
+const HASH_MODULUS = 1_000_000_007;
+const HASH_BASES = [131, 257] as const;
+
+/** Two polynomial hashes of a text span, as one safe-integer key. */
+const hashKey = (first: number, second: number): number =>
+  first * 0x200000 + (second % 0x200000);
+
 /**
- * Words stored character by character, so the words that start a text at a
- * given position are found in one pass over the text: the cost grows with the
- * text's length, not with the number or length of stored words.
+ * Known words indexed by their hashes, so the words that start a text at a
+ * given position are found in one pass over the text: the cost grows with
+ * the text's length, and the index holds one entry per word.
  */
-class PrefixTrie {
-  readonly #root: TrieNode = { children: new Map(), word: null };
+class PrefixIndex {
+  readonly #words = new Map<number, string[]>();
 
   constructor(words: Iterable<string> = []) {
     for (const word of words) this.add(word);
   }
 
   add(word: string): void {
-    let node = this.#root;
-    for (const character of word) {
-      let child = node.children.get(character);
-      if (child === undefined) {
-        child = { children: new Map(), word: null };
-        node.children.set(character, child);
-      }
-      node = child;
+    let first = 0;
+    let second = 0;
+    for (let at = 0; at < word.length; at += 1) {
+      const code = word.charCodeAt(at);
+      first = (first * HASH_BASES[0] + code) % HASH_MODULUS;
+      second = (second * HASH_BASES[1] + code) % HASH_MODULUS;
     }
-    node.word = word;
+    const key = hashKey(first, second);
+    const bucket = this.#words.get(key);
+    if (bucket === undefined) this.#words.set(key, [word]);
+    else if (!bucket.includes(word)) bucket.push(word);
   }
 
   /**
-   * The stored words that `text` spells from `start` and that `text` follows
+   * Up to `limit` stored words that `text` spells from `start` and follows
    * with an underscore, or ends after when `atEnd` allows; longest first.
    */
-  wordsAt(text: string, start: number, atEnd = false): string[] {
-    const found: string[] = [];
-    let node: TrieNode | undefined = this.#root;
-    for (let at = start; node !== undefined; at += 1) {
-      const next = text[at];
-      if (node.word !== null && (next === "_" || (atEnd && next === undefined)))
-        found.push(node.word);
-      if (next === undefined) break;
-      node = node.children.get(next);
+  wordsAt(text: string, start: number, atEnd = false, limit = 2): string[] {
+    const hits: { readonly end: number; readonly key: number }[] = [];
+    let first = 0;
+    let second = 0;
+    for (let at = start; ; at += 1) {
+      const end = at === text.length;
+      if (at > start && (end ? atEnd : text[at] === "_")) {
+        const key = hashKey(first, second);
+        if (this.#words.has(key)) hits.push({ end: at, key });
+      }
+      if (end) break;
+      const code = text.charCodeAt(at);
+      first = (first * HASH_BASES[0] + code) % HASH_MODULUS;
+      second = (second * HASH_BASES[1] + code) % HASH_MODULUS;
     }
-    return found.reverse();
+    // Only the longest few matches are confirmed, so a long text with many
+    // short known prefixes is still compared once per reported word.
+    const found: string[] = [];
+    for (let index = hits.length - 1; index >= 0; index -= 1) {
+      const { end, key } = hits[index]!;
+      const word = this.#words
+        .get(key)!
+        .find(
+          (candidate) =>
+            candidate.length === end - start &&
+            text.startsWith(candidate, start),
+        );
+      if (word === undefined) continue;
+      found.push(word);
+      if (found.length >= limit) break;
+    }
+    return found;
   }
-}
-
-interface TrieNode {
-  readonly children: Map<string, TrieNode>;
-  word: string | null;
 }
 
 const CALLABLE =
@@ -207,10 +232,10 @@ export const decodeUniffiLibrary = (
   // Namespaces come from their contract-version function, else from the
   // first `_fn_` or `_checksum_` scaffolding name.
   const names = new Set<string>();
-  const namespaceTrie = new PrefixTrie();
+  const namespaceIndex = new PrefixIndex();
   const addNamespace = (name: string): void => {
     names.add(name);
-    namespaceTrie.add(name);
+    namespaceIndex.add(name);
   };
   for (const { name } of exports) {
     const contract = /^ffi_(.+)_uniffi_contract_version$/u.exec(name);
@@ -219,7 +244,7 @@ export const decodeUniffiLibrary = (
   /** The longest known namespace `name` starts with after `prefix`. */
   const namespaceAfter = (name: string, prefix: string): string | undefined =>
     name.startsWith(prefix)
-      ? namespaceTrie.wordsAt(name, prefix.length)[0]
+      ? namespaceIndex.wordsAt(name, prefix.length)[0]
       : undefined;
   for (const { name } of exports) {
     const scaffolding = /^uniffi_(.+?)_(?:fn|checksum)_/u.exec(name);
@@ -232,7 +257,7 @@ export const decodeUniffiLibrary = (
   const ordered = [...names];
   /** Upper-cased namespaces, as UNIFFI_META symbol names spell them. */
   const upperNames = new Map(ordered.map((name) => [name.toUpperCase(), name]));
-  const upperNamespaces = new PrefixTrie(upperNames.keys());
+  const upperNamespaces = new PrefixIndex(upperNames.keys());
 
   interface Draft {
     contract: number | null;
@@ -372,7 +397,7 @@ export const decodeUniffiLibrary = (
         },
       ]),
     );
-    const objectTrie = new PrefixTrie(objectNames);
+    const objectIndex = new PrefixIndex(objectNames);
     const functions: UniffiNamespace["functions"] = [];
     const callbacks: UniffiNamespace["callback_interfaces"] = [];
     for (const { kind, rest, symbol } of draft.callables) {
@@ -397,7 +422,7 @@ export const decodeUniffiLibrary = (
       }
       // Names alone cannot tell `a_b_c` apart as object `a` method `b_c`
       // or object `a_b` method `c`; the longest object is chosen and counted.
-      const owners = objectTrie.wordsAt(rest, 0);
+      const owners = objectIndex.wordsAt(rest, 0);
       if (owners.length > 1) ambiguousOwners += 1;
       const owner = owners[0];
       if (owner === undefined) {
