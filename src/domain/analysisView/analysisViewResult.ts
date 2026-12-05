@@ -208,6 +208,7 @@ import {
 } from "./webNetworkCaptureView.js";
 
 import {
+  androidAppFunctionsViewResultSchema,
   androidClassPageViewResultSchema,
   androidClassSummaryViewResultSchema,
   androidComponentSummaryViewResultSchema,
@@ -353,6 +354,7 @@ import {
 } from "./summarySchemas/webSourceLocationSummarySchemas.js";
 
 export {
+  androidAppFunctionsViewResultSchema,
   androidClassPageViewResultSchema,
   androidClassSummaryViewResultSchema,
   androidComponentSummaryViewResultSchema,
@@ -608,6 +610,7 @@ const androidPackageViewResultSchema = z.discriminatedUnion("facet", [
   androidManifestViewResultSchema,
   androidComponentsViewResultSchema,
   androidComponentSummaryViewResultSchema,
+  androidAppFunctionsViewResultSchema,
 ]);
 
 const nativeFeatureTracePage = <
