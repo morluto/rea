@@ -17,6 +17,7 @@ import {
 } from "./pngHeader.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { fixedAllowanceOptions } from "./fixedAllowanceRemediation.js";
+import { nodeCodecResult } from "../kernel/nodeCodecResult.js";
 
 interface DecodedPng {
   readonly width: number;
@@ -243,7 +244,7 @@ const decodePng = (
   lifetime: "retained" | "temporary",
 ): DecodedPng => {
   const expected = Number(plan.expectedRawBytes);
-  const raw = inflatePng(Buffer.concat(plan.compressed), expected + 1);
+  const raw = inflatePng(plan.compressed, expected + 1);
   if (raw.byteLength !== expected) throw new TypeError("Unexpected PNG size");
   // Keep the first RGBA frame in exactly sized storage while the second
   // inflates. RGB already gets a separate RGBA buffer during expansion.
@@ -357,12 +358,26 @@ const pngWorkingMemoryError = (
     ),
   );
 
-const inflatePng = (compressed: Buffer, maxOutputLength: number): Buffer => {
+const inflatePng = (
+  parts: readonly Buffer[],
+  maxOutputLength: number,
+): Buffer => {
+  const finalChunk = parts.at(-1);
+  if (finalChunk === undefined) throw new TypeError("Incomplete PNG");
+  const compressed = Buffer.concat(parts);
+  const finalChunkStart = compressed.length - finalChunk.length;
   try {
-    return inflateSync(compressed, {
-      maxOutputLength,
-      chunkSize: PNG_INFLATE_CHUNK_BYTES,
-    });
+    const result = nodeCodecResult(
+      inflateSync(compressed, {
+        info: true,
+        maxOutputLength,
+        chunkSize: PNG_INFLATE_CHUNK_BYTES,
+      }),
+    );
+    // PNG permits unused trailing bytes in the final IDAT only.
+    if (result.consumedBytes < finalChunkStart)
+      throw new TypeError("PNG zlib stream ends before the final IDAT chunk");
+    return result.buffer;
   } catch (cause: unknown) {
     if (
       cause instanceof Error &&
