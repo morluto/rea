@@ -238,6 +238,12 @@ const browserParameters = (
     ...("observation_ms" in input
       ? { observation_ms: input.observation_ms }
       : {}),
+    ...("full_page" in input
+      ? {
+          full_page: input.full_page,
+          ...(input.viewport === undefined ? {} : { viewport: input.viewport }),
+        }
+      : {}),
     ...("timeline_retained_bytes" in input &&
     input.timeline_retained_bytes !== undefined
       ? { timeline_retained_bytes: input.timeline_retained_bytes }

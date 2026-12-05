@@ -39,7 +39,17 @@ interface ScreenshotContext {
 
 const screenshotOperation = "capture_web_screenshot";
 
-/** Capture the current viewport without navigation, evaluation, or page mutation. */
+/**
+ * Chromium renders a capture into one GPU texture, whose size is commonly
+ * limited to 16,384 device pixels per side; taller full-page captures come
+ * back blank or cut. Full-page clips stay within it and report the rest.
+ */
+const FULL_PAGE_MAX_DEVICE_PIXELS = 16_384;
+
+/**
+ * Capture the current viewport, or the whole page layout, without navigation
+ * or evaluation. A caller-selected viewport is emulated for the capture only.
+ */
 export const captureCdpScreenshot = async (
   context: ScreenshotContext,
 ): Promise<WebScreenshot> => {
@@ -101,16 +111,50 @@ export const captureCdpScreenshot = async (
       throw new BrowserObservationError(screenshotOperation, "target_changed");
   };
   let screenshot: Awaited<ReturnType<typeof captureScreenshotImage>>;
+  let page: FullPageClip | undefined;
   let after: CdpFrameTree;
+  const emulated = context.input.viewport;
+  let overridden = false;
+  let overrideCleared = true;
   try {
+    if (emulated !== undefined) {
+      overrideCleared = false;
+      overridden = true;
+      await context.connection.send(
+        "Emulation.setDeviceMetricsOverride",
+        {
+          width: emulated.width,
+          height: emulated.height,
+          deviceScaleFactor: emulated.device_scale_factor,
+          mobile: false,
+        },
+        context.sessionId,
+        context.signal,
+      );
+    }
     const viewport = await readScreenshotViewport(context);
     assertCurrentDocument();
-    screenshot = await captureScreenshotImage(context);
+    if (context.input.full_page) {
+      page = fullPageClip(viewport);
+      screenshot = await captureScreenshotImage(context, page.clip);
+      if (!coversClip(screenshot, page.clip))
+        throw new BrowserObservationError(
+          screenshotOperation,
+          "protocol_error",
+          {
+            detail: "The screenshot does not cover the requested page area.",
+          },
+        );
+      if (page.cut) navigation.completeness.truncate("screenshot");
+    } else screenshot = await captureScreenshotImage(context);
     assertCurrentDocument();
     const currentViewport = await readScreenshotViewport(context);
     assertCurrentDocument();
-    assertSameViewport(viewport, currentViewport);
-    if (!coversViewport(screenshot, currentViewport)) {
+    // A capture beyond the viewport can itself change the viewport: headless
+    // Chrome hides the page's scrollbars afterwards. The full-page clip is in
+    // page coordinates, so only the document checks apply to it.
+    if (page === undefined) assertSameViewport(viewport, currentViewport);
+    if (page === undefined && !coversViewport(screenshot, currentViewport)) {
       // Refresh geometry before clipping, and reject a moving viewport rather
       // than capture a region that is no longer visible.
       screenshot = await captureScreenshotImage(context, currentViewport.clip);
@@ -150,6 +194,18 @@ export const captureCdpScreenshot = async (
     throw cause;
   } finally {
     navigation.document.close();
+    if (overridden)
+      overrideCleared = await context.connection
+        .send(
+          "Emulation.clearDeviceMetricsOverride",
+          {},
+          context.sessionId,
+          // Clear the override even after caller cancellation.
+        )
+        .then(
+          () => true,
+          () => false,
+        );
   }
   assertCurrentDocument();
   const final = cdpRootDocument(after);
@@ -188,23 +244,57 @@ export const captureCdpScreenshot = async (
     captured_at: new Date().toISOString(),
     viewport: screenshot.dimensions,
     artifact: createWebScreenshotArtifact(screenshot.bytes),
+    settings: {
+      full_page: context.input.full_page,
+      viewport: emulated ?? null,
+    },
+    page:
+      page === undefined
+        ? null
+        : {
+            content: page.content,
+            captured: { width: page.clip.width, height: page.clip.height },
+          },
     completeness: navigation.completeness.snapshot(),
     limitations: [
       ...(unverified ? [unverifiedDocumentLimitation(selected)] : []),
-      "The screenshot contains the visible viewport, including on-screen content.",
-      "REA does not scroll, evaluate JavaScript, or capture beyond the current viewport.",
+      ...(page === undefined
+        ? [
+            "The screenshot contains the visible viewport, including on-screen content.",
+            "REA does not scroll, evaluate JavaScript, or capture beyond the current viewport.",
+          ]
+        : [
+            "The screenshot contains the page layout beyond the viewport as the browser renders it for one capture. REA does not scroll or evaluate JavaScript, so content loaded on scroll is missing and fixed-position elements appear once.",
+            "Headless Chrome can hide the page's scrollbars after a capture beyond the viewport, so the layout of later captures can be wider than the first.",
+            ...(page.cut
+              ? [
+                  `The page layout is ${page.content.width} x ${page.content.height} CSS pixels; the capture covers ${page.clip.width} x ${page.clip.height} from its top left, within ${FULL_PAGE_MAX_DEVICE_PIXELS} device pixels per side.`,
+                ]
+              : []),
+          ]),
+      ...(emulated === undefined
+        ? []
+        : [
+            "The viewport override resizes the page layout during capture, and page scripts can observe the resize. Clearing it afterwards also clears any device metrics override set before the capture.",
+          ]),
+      ...(overrideCleared
+        ? []
+        : [
+            "REA could not clear its viewport override; the page keeps the emulated size until another override replaces it or the target closes.",
+          ]),
     ],
   };
 };
 
 /** Parse CSS clip geometry and device-pixel coverage at their owning boundary. */
 const readScreenshotViewport = async (context: ScreenshotContext) => {
-  const { visualViewport, cssVisualViewport } = await context.connection.send(
-    "Page.getLayoutMetrics",
-    {},
-    context.sessionId,
-    context.signal,
-  );
+  const { visualViewport, cssVisualViewport, cssContentSize } =
+    await context.connection.send(
+      "Page.getLayoutMetrics",
+      {},
+      context.sessionId,
+      context.signal,
+    );
   const {
     pageX,
     pageY,
@@ -232,8 +322,54 @@ const readScreenshotViewport = async (context: ScreenshotContext) => {
     pixelHeight,
     minimumWidth,
     minimumHeight,
+    content: cssContentSize,
   };
 };
+
+interface FullPageClip {
+  readonly clip: ScreenshotClip;
+  readonly content: { readonly width: number; readonly height: number };
+  readonly cut: boolean;
+}
+
+/**
+ * The page's CSS content box, cut to what one capture can render. Device
+ * pixels per CSS pixel come from the visual viewport, which already includes
+ * the device scale factor and page zoom.
+ */
+const fullPageClip = (viewport: ScreenshotViewport): FullPageClip => {
+  const content = viewport.content;
+  if (content === undefined || content.width <= 0 || content.height <= 0)
+    throw new BrowserObservationError(screenshotOperation, "protocol_error", {
+      detail: "The browser did not report the page's content size.",
+    });
+  const devicePerCss = Math.max(
+    viewport.minimumWidth / viewport.clip.width,
+    viewport.minimumHeight / viewport.clip.height,
+  );
+  const maximumCss = Math.max(
+    1,
+    Math.floor(FULL_PAGE_MAX_DEVICE_PIXELS / devicePerCss),
+  );
+  const width = Math.min(content.width, maximumCss);
+  const height = Math.min(content.height, maximumCss);
+  return {
+    clip: { x: content.x, y: content.y, width, height, scale: 1 },
+    content: { width: content.width, height: content.height },
+    cut: width < content.width || height < content.height,
+  };
+};
+
+/**
+ * A full-page image must keep the clip's proportions; a short image means
+ * the browser stopped rendering part of the page.
+ */
+const coversClip = (
+  image: Awaited<ReturnType<typeof captureScreenshotImage>>,
+  clip: ScreenshotClip,
+) =>
+  image.dimensions.height + 1 >=
+  Math.floor((clip.height * image.dimensions.width) / clip.width);
 
 type ScreenshotViewport = Awaited<ReturnType<typeof readScreenshotViewport>>;
 
