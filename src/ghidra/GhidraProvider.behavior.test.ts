@@ -96,7 +96,10 @@ import {
 import { parseConfig } from "../config/parseConfig.js";
 import { runtimeAnalysisConfig } from "../config/runtimeAnalysisSettings.js";
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
-import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
+import type {
+  BinaryTarget,
+  XtensaElfMetadata,
+} from "../domain/binaryTargetTypes.js";
 import { parseExecutableHeader } from "../domain/binaryTarget.js";
 import { elf, thinMach } from "../domain/binaryTarget.fixture.js";
 import { GhidraProvider } from "./GhidraProvider.js";
@@ -637,6 +640,8 @@ describe("Ghidra Xtensa ELF support", () => {
     if (!parsed.ok || parsed.value.architecture !== "xtensa")
       throw new Error("Expected valid Xtensa ELF target");
     // Target resolution adds what `.xtensa.info` declares to the header facts.
+    // The spread supplies `architecture`, which TypeScript cannot use to select
+    // the Xtensa variant as the contextual type, so the facts name their type.
     const target: BinaryTarget = {
       path: "/tmp/esp32s3.elf",
       sha256: "a".repeat(64),
@@ -646,7 +651,7 @@ describe("Ghidra Xtensa ELF support", () => {
         ...parsed.value.xtensa,
         abi: { status: "declared", abi: "windowed" },
         literals: { status: "declared", literals: "pc-relative" },
-      },
+      } satisfies XtensaElfMetadata,
     };
     const ghidra = provider();
     expect(ghidra.inspectTargetSupport(target)).toMatchObject({
