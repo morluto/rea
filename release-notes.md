@@ -755,6 +755,7 @@
 * **json:** reuse API and capture record projection ([#16866](https://github.com/morluto/rea/issues/16866)) ([90acab8](https://github.com/morluto/rea/commit/90acab8e2deb18fc189ff81ff58a533e81df99a6))
 * **json:** reuse reader failure type in public signatures ([#16294](https://github.com/morluto/rea/issues/16294)) ([37365a3](https://github.com/morluto/rea/commit/37365a363e45cf7e769a24887b4b92f9f46fc632))
 * **json:** share optional record projection ([#16851](https://github.com/morluto/rea/issues/16851)) ([f3e5e20](https://github.com/morluto/rea/commit/f3e5e20a0a182b35c676c5ab21526c23435a50c8))
+* **json:** share parse failure construction ([#17044](https://github.com/morluto/rea/issues/17044)) ([2529109](https://github.com/morluto/rea/commit/252910967a3012a7ae70d93cda0ac45fea418b13))
 * **json:** share surrogate-safe string chunk boundaries ([#16884](https://github.com/morluto/rea/issues/16884)) ([0026fbf](https://github.com/morluto/rea/commit/0026fbfe94b6d1777f196236d112227fc5964f4e))
 * **js:** share final with-scope property scan ([#16192](https://github.com/morluto/rea/issues/16192)) ([c9affa1](https://github.com/morluto/rea/commit/c9affa1316d7524103d7c00116caf5c4b36e3be4))
 * **js:** share returned-reference child enqueueing ([#16186](https://github.com/morluto/rea/issues/16186)) ([bfde1a4](https://github.com/morluto/rea/commit/bfde1a4b9d75ca0d9178437df01bfc740921fb05))
