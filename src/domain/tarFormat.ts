@@ -23,7 +23,7 @@ export const hasGzipMagic = (prefix: Uint8Array): boolean =>
   prefix[2] === 0x08;
 
 /** Header dialect, from the `magic` and `version` fields. */
-export type TarHeaderDialect = "ustar" | "gnu";
+export type TarHeaderDialect = "ustar" | "gnu" | "v7";
 
 export const tarHeaderDialect = (
   block: Uint8Array,
@@ -38,7 +38,9 @@ export const tarHeaderDialect = (
   // Some ustar writers leave the version field as spaces or NULs.
   if (magic.startsWith("ustar\u0000")) return "ustar";
   if (magic === "ustar  \u0000") return "gnu";
-  return undefined;
+  // V7 has no magic. Require its header checksum before claiming an otherwise
+  // unmarked block; the numeric fields are checked by parseTarHeaderBlock.
+  return tarHeaderChecksumMatches(block) ? "v7" : undefined;
 };
 
 /** Whether every byte is zero, as in the end-of-archive blocks. */
@@ -140,8 +142,7 @@ export const parseTarHeaderBlock = (block: Uint8Array): TarHeaderParse => {
   if (dialect === undefined)
     return {
       state: "invalid",
-      reason:
-        "header has no ustar magic (pre-POSIX v7 headers are unsupported)",
+      reason: "header has neither recognized tar magic nor a valid v7 checksum",
     };
   if (!tarHeaderChecksumMatches(block))
     return { state: "invalid", reason: "header checksum does not match" };
@@ -184,13 +185,13 @@ export const parseTarHeaderBlock = (block: Uint8Array): TarHeaderParse => {
       mtime,
       typeflag: block[156]!,
       linkname: fieldBytes(block, 157, 100),
-      uname: fieldBytes(block, 265, 32),
-      gname: fieldBytes(block, 297, 32),
+      uname: dialect === "v7" ? Buffer.alloc(0) : fieldBytes(block, 265, 32),
+      gname: dialect === "v7" ? Buffer.alloc(0) : fieldBytes(block, 297, 32),
     },
   };
 };
 
-/** Whether a block is a checksum-valid ustar or GNU header. */
+/** Whether a block is a checksum-valid ustar, GNU or v7 header. */
 export const hasTarHeader = (prefix: Uint8Array): boolean =>
   prefix.length >= TAR_BLOCK_BYTES &&
   parseTarHeaderBlock(prefix.subarray(0, TAR_BLOCK_BYTES)).state === "header";
@@ -331,8 +332,8 @@ export const hasXzStreamHeader = (bytes: Uint8Array): boolean => {
 };
 
 /**
- * Why a first block that carries the ustar or GNU magic is not a header REA
- * reads, or `undefined` when it has no such magic or is a valid header.
+ * Why a first block that carries tar magic or a valid v7 checksum is not a
+ * header REA reads, or `undefined` when it has no such evidence.
  */
 export const tarHeaderRefusal = (prefix: Uint8Array): string | undefined => {
   if (prefix.length < TAR_BLOCK_BYTES) return undefined;

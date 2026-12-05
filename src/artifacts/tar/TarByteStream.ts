@@ -45,11 +45,11 @@ export class TarStreamEnded extends ParseFailureError<
 }
 
 /**
- * The tar byte stream: the carrier itself, or its gzip decompression. Reads
+ * The tar byte stream: the carrier itself, or its gzip/xz decompression. Reads
  * return fewer bytes only at the end of the stream.
  */
 export interface TarByteStream {
-  /** Offset in the tar stream (the decompressed stream for gzip). */
+  /** Offset in the tar stream (the decompressed stream for gzip or xz). */
   readonly position: number;
   read(length: number, signal?: AbortSignal): Promise<Buffer>;
   /** Advance up to `length` bytes; returns the bytes skipped. */

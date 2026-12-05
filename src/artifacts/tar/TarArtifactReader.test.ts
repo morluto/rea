@@ -80,11 +80,14 @@ const read = async (bytes: Buffer, options: { expanded?: number } = {}) => {
 };
 
 describe("tar recognition", () => {
-  it("claims ustar, GNU and gzip-wrapped tar but not plain gzip", () => {
+  it("claims ustar, GNU, v7 and compressed tar but not plain gzip", () => {
     expect(recognizeTarPrefix(tarFixture(RELEASE_TAR_MEMBERS))).toBe("none");
     expect(
       recognizeTarPrefix(tarFixture([{ name: "a", dialect: "gnu" }])),
     ).toBe("none");
+    expect(recognizeTarPrefix(tarFixture([{ name: "a", dialect: "v7" }]))).toBe(
+      "none",
+    );
     expect(recognizeTarPrefix(gzipTarFixture(RELEASE_TAR_MEMBERS))).toBe(
       "gzip",
     );
@@ -105,6 +108,28 @@ describe("tar recognition", () => {
     const bytes = tarFixture([{ name: "a.txt", data: "a" }]);
     bytes[0] = (bytes[0] ?? 0) ^ 1;
     expect(recognizeTarPrefix(bytes)).toBeUndefined();
+    const v7 = tarFixture([{ name: "a.txt", data: "a", dialect: "v7" }]);
+    v7[0] = (v7[0] ?? 0) ^ 1;
+    expect(recognizeTarPrefix(v7)).toBeUndefined();
+  });
+});
+
+it("inventories v7 headers from an xz carrier", async () => {
+  const result = await read(
+    xzTarFixture([
+      { name: "release/", type: "5", dialect: "v7" },
+      { name: "release/notes.txt", data: "v7 data", dialect: "v7" },
+    ]),
+  );
+  expect(result.entries.map((entry) => entry.path)).toEqual([
+    "release/",
+    "release/notes.txt",
+  ]);
+  expect(result.contents.get("release/notes.txt")).toBe("v7 data");
+  expect(result.metadata).toMatchObject({
+    compression: "xz",
+    dialects: ["v7"],
+    end_state: "end-marker",
   });
 });
 
@@ -538,31 +563,63 @@ describe("tar root inventory", () => {
       format_metadata: { kind: "tar-entry", mode: 0o644 },
     });
   });
+
+  it("keeps member hashes equal across gzip and xz while preserving each carrier identity", async () => {
+    const members = [{ name: "notes.txt", data: "the same tar member" }];
+    const gzip = await inventoryArtifact(
+      await write("notes.tar.gz", gzipTarFixture(members)),
+    );
+    const xz = await inventoryArtifact(
+      await write("notes.tar.xz", xzTarFixture(members)),
+    );
+    const memberFacts = (graph: typeof gzip) => {
+      const occurrence = graph.occurrences.find(
+        (row) => row.logical_path === "notes.txt",
+      );
+      const node = graph.nodes.find(
+        (row) => row.artifact_id === occurrence?.artifact_id,
+      );
+      return { path: occurrence?.logical_path, sha256: node?.sha256 };
+    };
+    expect(gzip.coverage.status).toBe("complete");
+    expect(xz.coverage.status).toBe("complete");
+    expect(memberFacts(xz)).toEqual(memberFacts(gzip));
+    expect(memberFacts(xz).sha256).toBe(
+      createHash("sha256").update("the same tar member").digest("hex"),
+    );
+    expect(xz.manifest.root_sha256).not.toBe(gzip.manifest.root_sha256);
+    expect(xz.manifest.root_artifact_id).not.toBe(
+      gzip.manifest.root_artifact_id,
+    );
+  });
 });
 
 describe("tar extraction", () => {
-  it("materializes gzip tar members under a fresh output root", async () => {
-    const path = await write(
-      "release.tar.gz",
-      gzipTarFixture(RELEASE_TAR_MEMBERS),
-    );
-    const snapshot = await scanArtifactInventory(path);
-    const result = await materializeArtifactInventory(
-      {
-        inputPath: path,
-        inputFormat: "tar",
-        outputRoot: join(dirname(path), "out"),
-        environment: process.env,
-        integrityPolicy: "fail",
-      },
-      path,
-      snapshot,
-    );
-    expect(result.containment_verified).toBe(true);
-    expect(
-      await readFile(join(result.output_root, "app/data.pck"), "utf8"),
-    ).toBe("GDPC-not-really");
-  });
+  it.each([
+    ["gzip", "release.tar.gz", gzipTarFixture],
+    ["xz", "release.tar.xz", xzTarFixture],
+  ] as const)(
+    "materializes %s tar members under a fresh output root",
+    async (_compression, name, build) => {
+      const path = await write(name, build(RELEASE_TAR_MEMBERS));
+      const snapshot = await scanArtifactInventory(path);
+      const result = await materializeArtifactInventory(
+        {
+          inputPath: path,
+          inputFormat: "tar",
+          outputRoot: join(dirname(path), "out"),
+          environment: process.env,
+          integrityPolicy: "fail",
+        },
+        path,
+        snapshot,
+      );
+      expect(result.containment_verified).toBe(true);
+      expect(
+        await readFile(join(result.output_root, "app/data.pck"), "utf8"),
+      ).toBe("GDPC-not-really");
+    },
+  );
 });
 
 /** Rewrite a header's checksum after editing its fields. */

@@ -327,7 +327,7 @@ export const tarMetadataSchema = z.strictObject({
   /** `gzip` or `xz` when the tar stream is that decompression of the file. */
   compression: z.enum(["none", "gzip", "xz"]),
   /** Header dialects seen, from each header's magic: POSIX ustar or GNU. */
-  dialects: z.array(z.enum(["gnu", "ustar"])),
+  dialects: z.array(z.enum(["gnu", "ustar", "v7"])),
   pax_headers: offset,
   member_count: offset,
   /** Bytes of the tar stream examined; for gzip, the decompressed bytes. */

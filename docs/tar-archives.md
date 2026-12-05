@@ -1,14 +1,16 @@
-# tar and gzip-compressed tar archives
+# tar, gzip and xz archives
 
-`inspect-artifact` and `extract-artifact` read POSIX tar archives, stored or
-wrapped in gzip, without running `tar` or any other tool. This covers Linux
-release tarballs (`.tar`, `.tar.gz`, `.tgz`) and Unity `.unitypackage` files,
+`inspect-artifact` and `extract-artifact` read tar archives, stored or
+wrapped in gzip or xz, without running `tar` or any other tool. This covers Linux
+release tarballs (`.tar`, `.tar.gz`, `.tgz`, `.tar.xz`) and Unity `.unitypackage` files,
 which are gzip-compressed tar archives of `<guid>/asset`, `<guid>/asset.meta`
 and `<guid>/pathname` members.
 
 Detection uses the bytes, not the file name. A file is `tar` when its first
-512-byte block is a ustar or GNU header with a valid checksum, or when it is
-a gzip member (RFC 1952) whose first decompressed block is one. A first block
+512-byte block is a ustar, GNU or v7 header with a valid checksum, or when it is
+a gzip member (RFC 1952) whose first decompressed block is one, or a valid xz
+stream header. The xz decoder checks the compressed stream and the tar reader
+checks its first tar header. A first block
 that carries the ustar magic but fails its checksum is refused with that
 reason. A gzip stream that does not hold tar is not claimed.
 
@@ -33,19 +35,19 @@ pax archive may store a body for it.
 
 The root occurrence's `format_metadata` (`kind: "tar"`) records:
 
-- `compression`: `none` or `gzip`.
-- `dialects`: the header magics seen (`ustar`, `gnu`).
+- `compression`: `none`, `gzip` or `xz`.
+- `dialects`: the header layouts seen (`ustar`, `gnu`, `v7`).
 - `pax_headers` and `member_count`.
-- `tar_stream_bytes`: tar bytes examined, which is the decompressed size for gzip.
+- `tar_stream_bytes`: tar bytes examined, which is the decompressed size for gzip and xz.
 - `end_state` and `end_offset`: where the walk stopped. `end-marker` means two consecutive 512-byte zero blocks. `eof` means the stream ended at a header boundary without reaching a zero block. When the walk encounters a zero block at a header boundary, `end_offset` identifies the first block of that marker attempt. `malformed` and `truncated` are described below.
-- `trailing_nonzero_bytes`: non-zero bytes after the first zero block, or trailing non-zero bytes after the gzip stream.
+- `trailing_nonzero_bytes`: non-zero bytes after the first zero block, or trailing non-zero bytes after the compressed stream.
 
 Each member's `format_metadata` (`kind: "tar-entry"`) records its header and
 data offsets in the tar stream, typeflag, permission bits, uid, gid, user and
 group names, mtime and link target. `compare-artifacts` compares the
 typeflag, mode and link target. Owners and times vary between otherwise
 equal builds, so it does not compare them. For stored tar,
-`source_location` is the member's byte range in the file. For gzip, offsets
+`source_location` is the member's byte range in the file. For compressed tar, offsets
 are positions in the decompressed stream, so `source_location` is null.
 
 Coverage is `complete` only when the walk reached the end-of-archive marker
@@ -58,7 +60,7 @@ that, the reader keeps what it has read and reports `unknown` coverage
 instead of refusing:
 
 - A later header that fails its checksum, has no ustar magic, or holds a malformed pax record sets `end_state: "malformed"` at that header's offset.
-- A member whose data runs past the end of the stream is not listed. A header cut off by the end of the stream, or a gzip stream that ends early, sets `end_state: "truncated"`.
+- A member whose data runs past the end of the stream is not listed. A header cut off by the end of the stream, or a gzip stream that ends early, sets `end_state: "truncated"`. A cut xz stream can fail before yielding any tar bytes, in which case the archive is refused as truncated.
 - Corrupt deflate data or a gzip CRC mismatch sets `end_state: "malformed"`. Members whose bytes were fully decompressed before that point are kept.
 - A missing or short second zero block sets `end_state: "truncated"`. A full second block containing non-zero bytes sets `end_state: "malformed"`. Both preserve the members already read and report `unknown` coverage.
 - Non-zero bytes after the first zero block are counted and named in a limitation, including any in an invalid second block.
@@ -68,8 +70,8 @@ instead of refusing:
 Hard links, character and block devices, FIFOs, GNU sparse members (typeflag
 `S` or pax `GNU.sparse.*`) and vendor typeflags are reported as traversal
 omissions, which make coverage `unknown`. A GNU volume label and the
-archive's own `./` root carry no occurrence. Pre-POSIX (v7) headers without
-the ustar magic are unsupported.
+archive's own `./` root carry no occurrence. V7 headers have no magic; REA
+requires a valid header checksum and numeric fields before reading them.
 
 Unsafe member paths are handled as they are for ZIP. An absolute path, a
 `..` component or a NUL refuses inventory with a path error, and
@@ -80,7 +82,7 @@ extraction never writes outside its fresh output root.
 - Recognition looks past gzip extra fields, names and comments within the
   same prefix bound used for a maximal RFC 1952 extra field and the compressed
   tar header probe. The inflated probe remains bounded.
-- Gzip decompression, including the preparation pass, is charged to the archive plaintext-work allowance `artifact_limits.expanded_bytes`. Its default is the larger of 256 MiB and 500 times the file size.
+- Gzip and xz decompression, including the preparation pass, is charged to the archive plaintext-work allowance `artifact_limits.expanded_bytes`. Its default is the larger of 256 MiB and 500 times the file size.
 - Members opened in archive order share one forward decompression. A member opened out of order starts a new decompression, which is charged again.
 - `artifact_limits.tar.extended_header_bytes` (default 1 MiB) bounds one pax or GNU long-name record.
 - `artifact_limits.tar.metadata_bytes` (default 64 MiB) bounds retained member metadata: a fixed 512 bytes per member plus its path, link, and extended PAX owner names. A refusal reports either field in `details.reader_limit`.
@@ -100,12 +102,13 @@ without reading the whole inventory inline.
 ## Verification scope
 
 Synthetic fixtures, built in the tests from the POSIX ustar layout, cover
-stored and gzip archives, pax paths, GNU long names, ustar prefixes,
+stored, gzip and xz archives, pax paths, GNU long names, ustar prefixes,
 symbolic links, omitted devices, FIFOs and hard links, header-only members
 that declare a size, a corrupt later header, trailing data, a truncated
-member, a cut gzip stream, a corrupt first header and the expansion
+member, cut gzip and xz streams, a corrupt first header and the expansion
 allowance. Public release files checked: the
 Pixelorama v1.2.4 Linux tarball (39 members, including an ELF executable and
 a Godot PCK) and the UniVRM 0.131.4 `.unitypackage` (3,091 members). Both
-reported complete coverage. xz, bzip2 and zstd wrappers are not read. The
+reported complete coverage. The GNU M4 1.4.19 `.tar.xz` uses v7 headers and
+is included in the public CLI check. bzip2 and zstd wrappers are not read. The
 `.unitypackage` `pathname` mapping is not projected.

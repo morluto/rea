@@ -9,8 +9,8 @@ export interface TarFixtureMember {
   readonly type?: string;
   readonly mode?: number;
   readonly linkname?: string;
-  /** `ustar` (POSIX, default) or `gnu` magic. */
-  readonly dialect?: "ustar" | "gnu";
+  /** `ustar` (POSIX, default), `gnu`, or pre-POSIX `v7` without magic. */
+  readonly dialect?: "ustar" | "gnu" | "v7";
   /** Split a long name into the ustar prefix field. */
   readonly prefix?: string;
   /** Pax records written as a preceding `x` header. */
@@ -35,10 +35,13 @@ export const tarHeader = (member: TarFixtureMember, size: number): Buffer => {
   if (member.linkname !== undefined)
     block.write(member.linkname, 157, 100, "utf8");
   if (member.dialect === "gnu") block.write("ustar  \u0000", 257, "latin1");
-  else block.write("ustar\u000000", 257, "latin1");
-  block.write("builder", 265, "latin1");
-  block.write("staff", 297, "latin1");
-  if (member.prefix !== undefined) block.write(member.prefix, 345, 155, "utf8");
+  else if (member.dialect !== "v7") block.write("ustar\u000000", 257, "latin1");
+  if (member.dialect !== "v7") {
+    block.write("builder", 265, "latin1");
+    block.write("staff", 297, "latin1");
+    if (member.prefix !== undefined)
+      block.write(member.prefix, 345, 155, "utf8");
+  }
   block.fill(0x20, 148, 156);
   let sum = 0;
   for (const byte of block) sum += byte;
