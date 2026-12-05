@@ -259,6 +259,19 @@ export const espBootloaderDescriptorSchema = z.strictObject({
 });
 
 /**
+ * XOR of the segment data seeded with 0xEF, in the last byte of a 16-byte
+ * block. Each image kind takes its own instance, so the advertised JSON
+ * Schema keeps it inline rather than as a shared reference.
+ */
+const espImageChecksumSchema = () =>
+  z.strictObject({
+    offset: offset.nullable(),
+    stored: uint8.nullable(),
+    computed: uint8.nullable(),
+    status: z.enum(["valid", "invalid", "unavailable"]),
+  });
+
+/**
  * ESP32-family image facts. `header` and the descriptor fields are observed;
  * the descriptor kind, `chip`, the integrity statuses and the trailing-byte
  * ranges are derived.
@@ -283,12 +296,7 @@ export const espImageMetadataSchema = z.strictObject({
   }),
   /** Derived from `chip_id` through the cited table; null for unknown IDs. */
   chip: espChipFactsSchema.nullable(),
-  checksum: z.strictObject({
-    offset: offset.nullable(),
-    stored: uint8.nullable(),
-    computed: uint8.nullable(),
-    status: z.enum(["valid", "invalid", "unavailable"]),
-  }),
+  checksum: espImageChecksumSchema(),
   /** The SHA-256 the header's `hash_appended` adds after the checksum. */
   appended_sha256: z.strictObject({
     offset: offset.nullable(),
@@ -322,6 +330,34 @@ export const espImageMetadataSchema = z.strictObject({
 });
 export type EspImageMetadata = z.infer<typeof espImageMetadataSchema>;
 
+/**
+ * Facts of an image the caller named an ESP8266 image, read in esptool's v1
+ * layout, which has no extended header, digest, descriptor or signature;
+ * later bytes, such as the SHA-256 esptool appends to a version 3 image, are
+ * undescribed. `header` is observed; the checksum status and the
+ * trailing-byte ranges are derived.
+ */
+export const esp8266ImageMetadataSchema = z.strictObject({
+  kind: z.literal("esp8266-image"),
+  /**
+   * The common header with `esp_image_header_t` field names. ESP8266 codes
+   * `spi_size` differently from ESP32-family chips (esptool `FLASH_SIZES`).
+   */
+  header: z.strictObject({
+    segment_count: uint8,
+    spi_mode: uint8,
+    spi_speed: uint8,
+    spi_size: uint8,
+    entry_addr: uint32,
+  }),
+  checksum: espImageChecksumSchema(),
+  /** End of the checksum block; null when truncated before it. */
+  image_end: offset.nullable(),
+  /** Bytes after the image that no padding or erased flash describes. */
+  undescribed_trailing: z.array(byteRange),
+});
+export type Esp8266ImageMetadata = z.infer<typeof esp8266ImageMetadataSchema>;
+
 /** One header-declared segment; `data_len` is declared, not available. */
 export const espImageSegmentMetadataSchema = z.strictObject({
   kind: z.literal("esp-image-segment"),
@@ -329,7 +365,10 @@ export const espImageSegmentMetadataSchema = z.strictObject({
   load_addr: uint32,
   data_len: uint32,
   header_offset: offset,
-  /** ESP-IDF's cold-boot `should_map` and `should_load`; derived. */
+  /**
+   * ESP-IDF's cold-boot `should_map` and `should_load`; derived. Always
+   * unknown in an ESP8266 image, whose loaders those rules do not describe.
+   */
   classification: z.enum(["mapped", "loaded", "not-loaded", "unknown"]),
 });
 export type EspImageSegmentMetadata = z.infer<
@@ -418,6 +457,7 @@ const espOtaRecordSchema = z.strictObject({
   crc: uint32,
   /** CRC-32 of `ota_seq` seeded with 0xFFFFFFFF, as the bootloader checks it. */
   crc_matches: z.boolean(),
+  /** A set sequence, usable state, and matching CRC. */
   valid: z.boolean(),
 });
 
@@ -511,9 +551,12 @@ export const espFlashImageMetadataSchema = z.strictObject({
       "none",
       "unknown",
     ]),
+    /** The record the bootloader reads as active, with the higher valid sequence. */
     active_record: z.union([z.literal(0), z.literal(1)]).nullable(),
+    /** OTA slot computed as (ota_seq - 1) % ota_app_count. */
     slot: uint8.nullable(),
     partition_index: uint8.nullable(),
+    /** What the derivation leaves out, empty when nothing is selected. */
     assumptions: z.array(z.string()),
     /** Rollback, anti-rollback and load fallback decide it at boot. */
     running_partition: z.literal("unknown"),
@@ -797,6 +840,7 @@ const image4ObjectSchema = z.strictObject({
 
 const image4PayloadSchema = z.strictObject({
   type: z.string().min(1).max(IMAGE4_MAX_STRING_BYTES),
+  // Null when the field is absent or its text could not be decoded.
   description: z.string().max(IMAGE4_MAX_STRING_BYTES).nullable(),
   offset,
   length: offset,
@@ -804,11 +848,14 @@ const image4PayloadSchema = z.strictObject({
   uncompressed_size: offset.nullable(),
   payload_magic: z.enum(IMAGE4_PAYLOAD_MAGICS).nullable(),
   encrypted: z.boolean(),
+  // Keybag entries, or null when a present keybag could not be decoded.
   keybag_count: z.number().int().min(0).max(IMAGE4_MAX_ELEMENTS).nullable(),
+  // Types that fit in 32 bits, or null when the keybag was not decoded.
   keybag_types: z.array(uint32).max(IMAGE4_MAX_ELEMENTS).nullable(),
 });
 
 const image4ManifestSchema = z.strictObject({
+  // Unsigned decimal, or null when the version element was not one.
   version: image4UnsignedDecimal.nullable(),
   properties: z.array(image4PropertySchema).max(IMAGE4_MAX_PROPERTIES),
   objects: z.array(image4ObjectSchema).max(IMAGE4_MAX_ELEMENTS),

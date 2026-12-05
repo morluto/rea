@@ -1307,6 +1307,19 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     typedFailures("tests/boundary/filesystem/dwarfUnits.test.ts"),
   ),
+  "rea-native-toolchain": inProcess(
+    covered(
+      test(
+        "tests/acceptance/nativeToolchainCli.test.ts",
+        "identifies a toolchain through the public CLI",
+      ),
+      test(
+        "tests/boundary/mcp/nativeToolchainMcp.test.ts",
+        "advertises identify_native_toolchain and identifies a toolchain",
+      ),
+    ),
+    typedFailures("tests/boundary/filesystem/nativeToolchain.test.ts"),
+  ),
   "rea-elf-debug-link": inProcess(
     covered(
       test(
@@ -1375,35 +1388,29 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     ),
   ),
-  "rea-firmware-literal-pools": inProcess(
+  "rea-firmware-mmio": inProcess(
     covered(
       test(
-        "tests/boundary/mcp/firmwareLiteralPoolsMcpCli.test.ts",
+        "tests/boundary/mcp/firmwareMmioLiteralPoolMcpCli.test.ts",
         "disassembles Thumb literal-pool MMIO loads with CLI and advertised MCP parity",
       ),
-    ),
-    covered(
       test(
-        "src/firmware/literalPools/FirmwareLiteralPoolsProvider.test.ts",
-        "honors cancellation during literal-pool scanning and returns typed failures",
-      ),
-    ),
-  ),
-  "rea-firmware-mmio-synthesis": inProcess(
-    covered(
-      test(
-        "tests/boundary/mcp/firmwareMmioSynthesisMcpCli.test.ts",
+        "tests/boundary/mcp/firmwareMmioSplitImmediateMcpCli.test.ts",
         "disassembles RISC-V split-immediate MMIO accesses with CLI and advertised MCP parity and enforces max_file_bytes",
       ),
     ),
     covered(
       test(
-        "src/firmware/mmioSynthesis/FirmwareMmioSynthesisProvider.test.ts",
+        "src/firmware/mmio/FirmwareMmioLiteralPoolProvider.test.ts",
+        "honors cancellation during literal-pool scanning and returns typed failures",
+      ),
+      test(
+        "src/firmware/mmio/FirmwareMmioProvider.test.ts",
         "returns typed resource, integrity, and cancellation failures",
       ),
       test(
-        "src/application/binaryDiagnostics/FirmwareMmioSynthesisService.test.ts",
-        "retains completed Evidence and caller selections on late cancellation",
+        "src/application/binaryDiagnostics/FirmwareMmioService.test.ts",
+        "retains the validated report on late cancellation",
       ),
     ),
   ),

@@ -1,10 +1,11 @@
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   checkOnly,
   ensureGeneratedFile,
+  readNormalizedText,
   regularFilePaths,
 } from "./lib/generated-file.mjs";
 import { importVerifierSource } from "./lib/verifier-source-loader.mjs";
@@ -19,9 +20,7 @@ const check = checkOnly("skill metadata");
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const sourceRoot = join(root, ".agents/skills/reverse-engineer-anything");
 const outputRoot = join(root, "skills/reverse-engineer-anything");
-const current = (
-  await readFile(join(sourceRoot, "SKILL.md"), "utf8")
-).replaceAll("\r\n", "\n");
+const current = await readNormalizedText(join(sourceRoot, "SKILL.md"));
 const cacheBust = String(Date.now());
 const { DEFAULT_CATALOG_IDENTITY } = await import(
   `${pathToFileURL(join(root, "dist/contracts/catalog/catalogIdentity.js")).href}?${cacheBust}`
@@ -51,10 +50,7 @@ for (const relativePath of paths) {
     source:
       relativePath === "SKILL.md"
         ? source
-        : (await readFile(join(sourceRoot, relativePath), "utf8")).replaceAll(
-            "\r\n",
-            "\n",
-          ),
+        : await readNormalizedText(join(sourceRoot, relativePath)),
     check,
     generateCommand: "npm run docs:generate",
   });

@@ -159,7 +159,6 @@ for (const [directory, fails] of ${JSON.stringify([
     },
     window: {
       localStorage: { getItem: () => null, setItem: (...values) => writes.push(values) },
-      matchMedia: () => ({ matches: true, addEventListener() {} }),
       addEventListener(type, callback) { listeners.set(type, callback); },
       dispatchEvent(event) { listeners.get(event.type)?.(event); },
     },
@@ -167,7 +166,7 @@ for (const [directory, fails] of ${JSON.stringify([
     console: { error: (...arguments_) => { errors.push(arguments_); finish(); } },
   });
   assert.equal(root.dataset.theme, "dark");
-  assert.equal(meta.content, "#1e1e2e");
+  assert.equal(meta.content, "#0b0e11");
   assert.equal(hidden, true);
   ready(); // No event dispatcher awaits this return value.
   await settled;
@@ -175,7 +174,7 @@ for (const [directory, fails] of ${JSON.stringify([
     assert.deepEqual(errors, [["Theme toggle initialization failed", globalThis.translationFailure]]);
     assert.equal(hidden, true);
     assert.equal(root.dataset.theme, "dark");
-    assert.equal(meta.content, "#1e1e2e");
+    assert.equal(meta.content, "#0b0e11");
     assert.equal(clicks.size, 0);
   } else {
     assert.deepEqual(errors, []);

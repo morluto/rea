@@ -34,6 +34,14 @@ const encodedDotSpecifiers = ["\t", "\n", "\r"].flatMap((control) => [
   `legacy/child/.%2${control}E/feature.js`,
 ]);
 
+const rejectedDirectoryImport = (specifier: string) => ({
+  specifier,
+  target: null,
+  status: "rejected" as const,
+  value: null,
+  error: "ERR_UNSUPPORTED_DIR_IMPORT",
+});
+
 const requests = [
   {
     specifier: "rea-self-fixture",
@@ -91,34 +99,10 @@ const requests = [
     value: "literal",
     error: null,
   },
-  {
-    specifier: "legacy/?cache=1",
-    target: null,
-    status: "rejected",
-    value: null,
-    error: "ERR_UNSUPPORTED_DIR_IMPORT",
-  },
-  {
-    specifier: "legacy/#entry",
-    target: null,
-    status: "rejected",
-    value: null,
-    error: "ERR_UNSUPPORTED_DIR_IMPORT",
-  },
-  {
-    specifier: "legacy/nested/?cache=1",
-    target: null,
-    status: "rejected",
-    value: null,
-    error: "ERR_UNSUPPORTED_DIR_IMPORT",
-  },
-  {
-    specifier: "legacy/nested/#entry",
-    target: null,
-    status: "rejected",
-    value: null,
-    error: "ERR_UNSUPPORTED_DIR_IMPORT",
-  },
+  rejectedDirectoryImport("legacy/?cache=1"),
+  rejectedDirectoryImport("legacy/#entry"),
+  rejectedDirectoryImport("legacy/nested/?cache=1"),
+  rejectedDirectoryImport("legacy/nested/#entry"),
   {
     specifier: "legacy/feature.js",
     target: "node_modules/legacy/feature.js",
@@ -147,13 +131,9 @@ const requests = [
     value: "legacy spaced feature",
     error: null,
   },
-  ...directoryFormSpecifiers.map((specifier) => ({
-    specifier,
-    target: null,
-    status: "rejected" as const,
-    value: null,
-    error: "ERR_UNSUPPORTED_DIR_IMPORT",
-  })),
+  ...directoryFormSpecifiers.map((specifier) =>
+    rejectedDirectoryImport(specifier),
+  ),
   ...encodedDotSpecifiers.map((specifier) => ({
     specifier,
     target: "node_modules/legacy/feature.js",
@@ -161,13 +141,7 @@ const requests = [
     value: "legacy feature",
     error: null,
   })),
-  {
-    specifier: "legacy/feature.js/%2e",
-    target: null,
-    status: "rejected",
-    value: null,
-    error: "ERR_UNSUPPORTED_DIR_IMPORT",
-  },
+  rejectedDirectoryImport("legacy/feature.js/%2e"),
   {
     specifier: "legacy/feature.js/.%09",
     target: null,

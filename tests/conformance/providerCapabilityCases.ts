@@ -61,6 +61,12 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
       "tests/boundary/mcp/dwarfUnitsMcp.test.ts",
     ],
   },
+  nativeToolchain: {
+    cases: [
+      "tests/acceptance/nativeToolchainCli.test.ts",
+      "tests/boundary/mcp/nativeToolchainMcp.test.ts",
+    ],
+  },
   electronActiveObservation: {
     cases: ["tests/acceptance/applications/electronBlankPathCli.test.ts"],
   },
@@ -87,11 +93,11 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   firmwareArchitectureCandidates: {
     cases: ["tests/boundary/mcp/firmwareArchitectureCandidatesMcpCli.test.ts"],
   },
-  firmwareLiteralPools: {
-    cases: ["tests/boundary/mcp/firmwareLiteralPoolsMcpCli.test.ts"],
-  },
-  firmwareMmioSynthesis: {
-    cases: ["tests/boundary/mcp/firmwareMmioSynthesisMcpCli.test.ts"],
+  firmwareMmio: {
+    cases: [
+      "tests/boundary/mcp/firmwareMmioLiteralPoolMcpCli.test.ts",
+      "tests/boundary/mcp/firmwareMmioSplitImmediateMcpCli.test.ts",
+    ],
   },
   firmwareVectorTable: {
     cases: ["tests/boundary/mcp/firmwareVectorTableMcpCli.test.ts"],

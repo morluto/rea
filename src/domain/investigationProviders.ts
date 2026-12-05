@@ -67,6 +67,13 @@ export const DWARF_UNITS_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+/** Provider identity for portable, execution-free native toolchain marker search. */
+export const NATIVE_TOOLCHAIN_PROVIDER = Object.freeze({
+  id: "rea-native-toolchain",
+  name: "REA native toolchain marker search",
+  version: "1",
+} as const);
+
 /** Provider identity for portable, execution-free ELF separate-debug linkage. */
 export const ELF_DEBUG_LINK_PROVIDER = Object.freeze({
   id: "rea-elf-debug-link",
@@ -279,21 +286,15 @@ export const FIRMWARE_ARCHITECTURE_CANDIDATES_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
-/** Provider identity for portable ARM and Xtensa firmware literal-pool MMIO disassembly. */
-export const FIRMWARE_LITERAL_POOLS_PROVIDER = Object.freeze({
-  id: "rea-firmware-literal-pools",
-  name: "REA firmware literal-pool MMIO disassembler",
+/** Provider identity for portable literal-pool and split-immediate firmware MMIO disassembly. */
+export const FIRMWARE_MMIO_PROVIDER = Object.freeze({
+  id: "rea-firmware-mmio",
+  name: "REA firmware MMIO access disassembler",
   version: "1",
 } as const);
 
 export const FIRMWARE_VECTOR_TABLE_PROVIDER = Object.freeze({
   id: "rea-firmware-vector-table",
   name: "REA firmware vector table decoder",
-  version: "1",
-} as const);
-
-export const FIRMWARE_MMIO_SYNTHESIS_PROVIDER = Object.freeze({
-  id: "rea-firmware-mmio-synthesis",
-  name: "REA firmware split-immediate MMIO disassembler",
   version: "1",
 } as const);

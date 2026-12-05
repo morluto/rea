@@ -15,7 +15,7 @@ import {
   completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
-import { indexedRow, selectViewRows } from "./selectViewRows.js";
+import { anomalyRow, indexedRow, selectViewRows } from "./selectViewRows.js";
 
 export const espNvsViewRequestSchema = z.strictObject({
   kind: z.literal("esp-nvs"),
@@ -53,28 +53,21 @@ const {
   undecoded_page_count,
 } = espNvsReportSchema.shape;
 
-const counts = {
+export const espNvsSummarySchema = z.strictObject({
+  artifact,
+  partition_range,
+  coverage,
+  namespaces,
   page_count: z.int().nonnegative(),
   namespace_count: z.int().nonnegative(),
   entry_count: z.int().nonnegative(),
   corrupt_entry_count,
   undecoded_page_count,
   anomaly_count: z.int().nonnegative(),
-};
-
-export const espNvsSummarySchema = z.strictObject({
-  artifact,
-  partition_range,
-  coverage,
-  namespaces,
-  ...counts,
 });
 
-export const espNvsPageContextSchema = z.strictObject({
-  artifact,
-  partition_range,
-  coverage,
-  ...counts,
+export const espNvsPageContextSchema = espNvsSummarySchema.omit({
+  namespaces: true,
 });
 
 const readReport = createAnalysisViewResultReader(espNvsReportSchema);
@@ -140,12 +133,7 @@ export const projectEspNvsView = (
         ? selectViewRows(r.pages, view, undefined, indexedRow)
         : view.collection === "namespaces"
           ? selectViewRows(r.namespaces, view, undefined, indexedRow)
-          : selectViewRows(
-              r.anomalies,
-              view,
-              undefined,
-              (anomaly, source_index) => ({ anomaly, source_index }),
-            );
+          : selectViewRows(r.anomalies, view, undefined, anomalyRow);
 
   return ok({
     ...shared,

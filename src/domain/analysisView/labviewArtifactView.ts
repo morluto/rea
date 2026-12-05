@@ -54,22 +54,15 @@ export const labviewArtifactViewItemsSchema = z.union([
   ),
 ]);
 
-const {
-  artifact,
-  container,
-  labview_version,
-  version_coverage,
-  block_diagram,
-  front_panel,
-} = labviewArtifactSchema.shape;
-
 const context = {
-  artifact,
-  container,
-  labview_version,
-  version_coverage,
-  block_diagram,
-  front_panel,
+  ...labviewArtifactSchema.pick({
+    artifact: true,
+    container: true,
+    labview_version: true,
+    version_coverage: true,
+    block_diagram: true,
+    front_panel: true,
+  }).shape,
   block_count: count,
   section_count: count,
 };

@@ -1,6 +1,8 @@
 import { readUint16At, readUint32At } from "../binaryContainer.js";
-import type { FirmwareLiteralPoolIsa } from "./firmwareLiteralPools.js";
-import { formatHexCompact } from "./firmwareLiteralPoolRegions.js";
+import {
+  formatHexAddress,
+  type FirmwareLiteralPoolArchitecture,
+} from "./firmwareMmio.js";
 
 export interface DecodedPoolLoadInstruction {
   readonly insnOffset: number;
@@ -920,7 +922,7 @@ export function* collectXtensaCandidatesSteps(
 
 /** Materialize formatted disassembly and register facts for an admitted `(insnOffset, insnSize, poolOffset)` entry. */
 export const decodeAdmittedPoolLoad = (options: {
-  readonly isa: FirmwareLiteralPoolIsa;
+  readonly isa: FirmwareLiteralPoolArchitecture;
   readonly fileBytes: Uint8Array;
   readonly baseAddress: number;
   readonly insnOffset: number;
@@ -1005,7 +1007,7 @@ export const decodeAdmittedPoolLoad = (options: {
     insnAddress,
     mnemonic: "l32r",
     targetRegister: reg,
-    disassembly: `l32r ${reg}, ${formatHexCompact(poolAddress)}`,
+    disassembly: `l32r ${reg}, ${formatHexAddress(poolAddress)}`,
     poolOffset,
     poolAddress,
     loadedValue,

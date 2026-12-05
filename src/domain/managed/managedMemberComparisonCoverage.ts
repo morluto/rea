@@ -215,28 +215,18 @@ export const sideManifest = (
   };
 };
 
-export const buildComparisonSummary = (
-  items: readonly (
-    | ManagedMemberComparisonResult["methods"][number]
-    | ManagedMemberComparisonResult["fields"][number]
-  )[],
-): ManagedMemberComparisonResult["summary"] => {
-  const counts = {
+export const buildComparisonCounts = (
+  methodItems: readonly ManagedMemberComparisonResult["methods"][number][],
+  fieldItems: readonly ManagedMemberComparisonResult["fields"][number][],
+): Pick<ManagedMemberComparisonResult, "summary" | "matching"> => {
+  const summary = {
     unchanged: 0,
     changed: 0,
     added: 0,
     removed: 0,
     unknown: 0,
   };
-  for (const { status } of items) counts[status] += 1;
-  return counts;
-};
-
-export const buildComparisonMatching = (
-  methodItems: readonly ManagedMemberComparisonResult["methods"][number][],
-  fieldItems: readonly ManagedMemberComparisonResult["fields"][number][],
-): ManagedMemberComparisonResult["matching"] => {
-  const counts = {
+  const matching = {
     exact_il_signature: 0,
     exact_signature: 0,
     structural_method_shape: 0,
@@ -244,21 +234,27 @@ export const buildComparisonMatching = (
     ambiguous: 0,
     unmatched: 0,
   };
-  for (const { match } of methodItems) {
-    if (match.basis === "exact-il-signature") counts.exact_il_signature += 1;
-    else if (match.basis === "exact-signature") counts.exact_signature += 1;
-    else if (match.basis === "structural-method-shape")
-      counts.structural_method_shape += 1;
-    if (match.status === "ambiguous") counts.ambiguous += 1;
-    else if (match.status === "unmatched") counts.unmatched += 1;
+  const count = ({
+    status,
+    match,
+  }: ManagedMemberComparisonResult["methods" | "fields"][number]): void => {
+    summary[status] += 1;
+    if (match.basis === "exact-signature") matching.exact_signature += 1;
+    if (match.status === "ambiguous") matching.ambiguous += 1;
+    else if (match.status === "unmatched") matching.unmatched += 1;
+  };
+  for (const item of methodItems) {
+    count(item);
+    if (item.match.basis === "exact-il-signature")
+      matching.exact_il_signature += 1;
+    else if (item.match.basis === "structural-method-shape")
+      matching.structural_method_shape += 1;
   }
-  for (const { match } of fieldItems) {
-    if (match.basis === "exact-signature") counts.exact_signature += 1;
-    else if (match.basis === "field-signature") counts.field_signature += 1;
-    if (match.status === "ambiguous") counts.ambiguous += 1;
-    else if (match.status === "unmatched") counts.unmatched += 1;
+  for (const item of fieldItems) {
+    count(item);
+    if (item.match.basis === "field-signature") matching.field_signature += 1;
   }
-  return counts;
+  return { summary, matching };
 };
 
 /** Carry each side's representation-budget diagnostic and its recovery. */

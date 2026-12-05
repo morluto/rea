@@ -1,9 +1,9 @@
 import { readUint16At, readUint32At } from "../binaryContainer.js";
 import {
   formatHexAddress,
-  type FirmwareMmioArchitecture,
-  type MmioAccessKind,
-} from "./firmwareMmioSynthesis.js";
+  type FirmwareSplitImmediateArchitecture,
+  type FirmwareMmioAccessKind,
+} from "./firmwareMmio.js";
 
 export interface RawSynthesizedCandidate {
   readonly highFileOffset: number;
@@ -14,7 +14,7 @@ export interface RawSynthesizedCandidate {
   readonly lowMnemonic: string;
   readonly baseRegister: string;
   readonly pattern: string;
-  readonly accessKind: MmioAccessKind;
+  readonly accessKind: FirmwareMmioAccessKind;
   readonly accessWidthBytes: number | null;
   readonly synthesizedAddress: bigint;
 }
@@ -145,14 +145,17 @@ const RISCV_ABI_NAMES = [
 
 const riscvReg = (r: number): string => RISCV_ABI_NAMES[r] ?? `x${String(r)}`;
 
-const decodeRiscvStream = (options: {
+interface StreamDecoderOptions {
   readonly bytes: Buffer;
   readonly scanOffset: number;
   readonly scanStartAddress: bigint;
-  readonly is64: boolean;
   readonly maxWindow: number;
   readonly emit: (candidate: RawSynthesizedCandidate) => void;
-}): Omit<DisassembledStreamResult, "candidates"> => {
+}
+
+const decodeRiscvStream = (
+  options: StreamDecoderOptions & { readonly is64: boolean },
+): Omit<DisassembledStreamResult, "candidates"> => {
   const { bytes, scanOffset, scanStartAddress, is64, maxWindow, emit } =
     options;
   const maxAddr = is64 ? MASK_64 : MASK_32;
@@ -535,14 +538,9 @@ const MIPS_REG_NAMES = [
 
 const mipsReg = (r: number): string => `$${MIPS_REG_NAMES[r] ?? String(r)}`;
 
-const decodeMips32Stream = (options: {
-  readonly bytes: Buffer;
-  readonly scanOffset: number;
-  readonly scanStartAddress: bigint;
-  readonly littleEndian: boolean;
-  readonly maxWindow: number;
-  readonly emit: (candidate: RawSynthesizedCandidate) => void;
-}): Omit<DisassembledStreamResult, "candidates"> => {
+const decodeMips32Stream = (
+  options: StreamDecoderOptions & { readonly littleEndian: boolean },
+): Omit<DisassembledStreamResult, "candidates"> => {
   const { bytes, scanOffset, scanStartAddress, littleEndian, maxWindow, emit } =
     options;
   const states = new Map<number, TrackedHighState>();
@@ -631,17 +629,19 @@ const decodeMips32Stream = (options: {
       op === 0x29 ||
       op === 0x2b
     ) {
-      const memSpec: Record<number, readonly [string, MmioAccessKind, number]> =
-        {
-          0x20: ["lb", "load", 1],
-          0x21: ["lh", "load", 2],
-          0x23: ["lw", "load", 4],
-          0x24: ["lbu", "load", 1],
-          0x25: ["lhu", "load", 2],
-          0x28: ["sb", "store", 1],
-          0x29: ["sh", "store", 2],
-          0x2b: ["sw", "store", 4],
-        };
+      const memSpec: Record<
+        number,
+        readonly [string, FirmwareMmioAccessKind, number]
+      > = {
+        0x20: ["lb", "load", 1],
+        0x21: ["lh", "load", 2],
+        0x23: ["lw", "load", 4],
+        0x24: ["lbu", "load", 1],
+        0x25: ["lhu", "load", 2],
+        0x28: ["sb", "store", 1],
+        0x29: ["sh", "store", 2],
+        0x2b: ["sw", "store", 4],
+      };
       const spec = memSpec[op]!;
       const tracked = states.get(rs);
       if (tracked !== undefined) {
@@ -761,13 +761,9 @@ const decodeMips32Stream = (options: {
 
 const ppcReg = (r: number): string => `r${String(r)}`;
 
-const decodePpc32Stream = (options: {
-  readonly bytes: Buffer;
-  readonly scanOffset: number;
-  readonly scanStartAddress: bigint;
-  readonly maxWindow: number;
-  readonly emit: (candidate: RawSynthesizedCandidate) => void;
-}): Omit<DisassembledStreamResult, "candidates"> => {
+const decodePpc32Stream = (
+  options: StreamDecoderOptions,
+): Omit<DisassembledStreamResult, "candidates"> => {
   const { bytes, scanOffset, scanStartAddress, maxWindow, emit } = options;
   const states = new Map<number, TrackedHighState>();
   // not-an-allowance: instruction counter over bounded scan slice
@@ -871,7 +867,7 @@ const decodePpc32Stream = (options: {
     } else if (op >= 32 && op <= 45) {
       const ppcMem: Record<
         number,
-        readonly [string, MmioAccessKind, number, boolean] | undefined
+        readonly [string, FirmwareMmioAccessKind, number, boolean] | undefined
       > = {
         32: ["lwz", "load", 4, false],
         33: ["lwzu", "load", 4, true],
@@ -1066,13 +1062,9 @@ const decodePpc32Stream = (options: {
 
 const arm64XReg = (r: number): string => (r === 31 ? "xzr" : `x${String(r)}`);
 
-const decodeArm64Stream = (options: {
-  readonly bytes: Buffer;
-  readonly scanOffset: number;
-  readonly scanStartAddress: bigint;
-  readonly maxWindow: number;
-  readonly emit: (candidate: RawSynthesizedCandidate) => void;
-}): Omit<DisassembledStreamResult, "candidates"> => {
+const decodeArm64Stream = (
+  options: StreamDecoderOptions,
+): Omit<DisassembledStreamResult, "candidates"> => {
   const { bytes, scanOffset, scanStartAddress, maxWindow, emit } = options;
   const states = new Map<number, TrackedHighState>();
   // not-an-allowance: instruction counter over bounded scan slice
@@ -1309,7 +1301,7 @@ const decodeArm64Stream = (options: {
 
 /** Disassemble split-immediate high/low register pairs for the selected `architecture`. */
 export const disassembleSplitImmediateStream = (options: {
-  readonly architecture: FirmwareMmioArchitecture;
+  readonly architecture: FirmwareSplitImmediateArchitecture;
   readonly bytes: Buffer;
   readonly scanOffset: number;
   readonly scanStartAddress: bigint;

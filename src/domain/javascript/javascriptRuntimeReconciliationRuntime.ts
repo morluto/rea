@@ -37,23 +37,16 @@ export interface RuntimeProjection {
 export const projectRuntimeCaptures = (
   captures: readonly ParsedRuntimeCapture[],
 ): RuntimeProjection => {
-  const all = captures.flatMap(projectCapture);
-  const retained = all;
-  const retainedIds = new Set(retained.map(({ node }) => node.node_id));
-  const nodes = retained.map(({ node }) => node);
-  const edges = captures
-    .flatMap((capture) => runtimeEdges(capture, all))
-    .filter(
-      ({ source_node_id: source, target_node_id: target }) =>
-        retainedIds.has(source) && retainedIds.has(target),
-    );
+  const entities = captures.flatMap(projectCapture);
+  const nodes = entities.map(({ node }) => node);
+  const edges = captures.flatMap((capture) => runtimeEdges(capture, entities));
   const targetNodeByEvidenceId = new Map(
-    retained
+    entities
       .filter(({ kind }) => kind === "target")
       .map(({ capture, node }) => [capture.evidence.evidence_id, node]),
   );
   return {
-    entities: retained,
+    entities,
     nodes,
     edges,
     targetNodeByEvidenceId,
