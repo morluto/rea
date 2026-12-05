@@ -12,6 +12,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 // demand; every other export step runs on the real filesystem.
 const fault = vi.hoisted(() => ({
   publication: false,
+  publicationCode: "EACCES",
   stagingRemovalFailures: 0,
   stagingRemovals: 0,
 }));
@@ -23,7 +24,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     link: async (...args: Parameters<typeof filesystem.link>) => {
       if (fault.publication)
         throw Object.assign(new Error("injected publication EACCES"), {
-          code: "EACCES",
+          code: fault.publicationCode,
         });
       return filesystem.link(...args);
     },
@@ -69,6 +70,24 @@ it.each([
     retained: true,
   },
   {
+    name: "retains hard-link refusal facts after cleanup recovers",
+    publication: true,
+    publicationCode: "ENOTSUP",
+    stagingRemovalFailures: 1,
+    stagingRemovals: 2,
+    code: "execution_failure",
+    retained: false,
+  },
+  {
+    name: "retains hard-link refusal facts while cleanup remains incomplete",
+    publication: true,
+    publicationCode: "ENOTSUP",
+    stagingRemovalFailures: 2,
+    stagingRemovals: 2,
+    code: "cleanup_incomplete",
+    retained: true,
+  },
+  {
     name: "returns the published receipt after a confirmed staging retry",
     publication: false,
     stagingRemovalFailures: 1,
@@ -83,6 +102,7 @@ it.each([
   await writeFile(source, emptyBundle);
   Object.assign(fault, {
     publication: scenario.publication,
+    publicationCode: scenario.publicationCode ?? "EACCES",
     stagingRemovalFailures: scenario.stagingRemovalFailures,
     stagingRemovals: 0,
   });
@@ -105,9 +125,12 @@ it.each([
     expect(projected.code).toBe(scenario.code);
     expect(projected.details).toMatchObject({
       operation: "write",
-      reason: "io",
+      reason:
+        scenario.publicationCode === "ENOTSUP" ? "hard-link-refused" : "io",
       path: output,
     });
+    if (scenario.publicationCode === "ENOTSUP")
+      expect(projected.details).toMatchObject({ system_code: "ENOTSUP" });
     if (!scenario.retained) {
       expect(projected.details).not.toHaveProperty("cleanup");
       expect(projected.details).not.toHaveProperty("resources");

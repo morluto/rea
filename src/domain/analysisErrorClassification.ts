@@ -210,6 +210,11 @@ const ARTIFACT_ADMITTED_IDENTITY_STALE = classified(
 );
 
 const EVIDENCE_FILE_CLASSIFICATIONS = {
+  "hard-link-refused": classified(
+    "execution_failure",
+    "execution_failure",
+    "change_first",
+  ),
   // A missing, non-file or already-existing path is the caller's selection.
   "not-file": classified("invalid_request", "invalid_input", "change_first"),
   exists: classified("invalid_request", "invalid_input", "change_first"),

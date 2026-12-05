@@ -331,13 +331,6 @@ export const refuseExistingTarget = async (
   return undefined;
 };
 
-export const hardLinksUnsupported = (cause: unknown): boolean =>
-  cause instanceof Error &&
-  "code" in cause &&
-  ["EPERM", "EOPNOTSUPP", "ENOTSUP", "ENOSYS", "EXDEV"].includes(
-    String(cause.code),
-  );
-
 export interface ScreenPublicationCloseFailure {
   readonly cause: unknown;
   readonly resource: string;
