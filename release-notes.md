@@ -922,6 +922,7 @@
 * **views:** reuse Android reference page assembly ([#16749](https://github.com/morluto/rea/issues/16749)) ([533e503](https://github.com/morluto/rea/commit/533e503827ceed7b3531827853a44536b58c3642))
 * **views:** reuse BEAM source-ordered field selection ([#16745](https://github.com/morluto/rea/issues/16745)) ([d2d8ff7](https://github.com/morluto/rea/commit/d2d8ff7c89be26dd193386e946f3e7da0c0000c4))
 * **views:** reuse decoded ELF version fields ([#16754](https://github.com/morluto/rea/issues/16754)) ([ed1f07b](https://github.com/morluto/rea/commit/ed1f07be1cc3d1b3bea9106971d4b34103744c2f))
+* **views:** reuse endpoint comparison field matching ([#16879](https://github.com/morluto/rea/issues/16879)) ([03bc8ff](https://github.com/morluto/rea/commit/03bc8fff38c407d4975c3b6499035a18aac1de85))
 * **views:** reuse indexed load-image paging ([#15628](https://github.com/morluto/rea/issues/15628)) ([e6edca0](https://github.com/morluto/rea/commit/e6edca0403d44d0167fa59e16c5bec7f43c7d741))
 * **views:** reuse indexed row projection ([#15721](https://github.com/morluto/rea/issues/15721)) ([0cd6f5e](https://github.com/morluto/rea/commit/0cd6f5e0d43fa9a18ac8b0cab532d31025610c20))
 * **views:** reuse native reference page selection ([#15604](https://github.com/morluto/rea/issues/15604)) ([4e07d98](https://github.com/morluto/rea/commit/4e07d9863650bdbb30e8f33fb0e62dbc26dc9268))
