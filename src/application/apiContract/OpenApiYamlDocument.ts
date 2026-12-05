@@ -13,15 +13,42 @@ import {
 
 import {
   AnalysisInputError,
-  AnalysisResourceConstraintError,
+  measuredHeapConstraint,
 } from "../../domain/analysisErrorCore.js";
 import { getHeapStatistics } from "node:v8";
 import { nativeJsonParseRequiredBytes } from "../JsonInputFile.js";
 import { API_CONTRACT_OPERATION } from "../../domain/apiContract/apiContract.js";
 import { apiContractAliasExpansionsLimit } from "../../domain/apiContract/apiContractQuery.js";
+import { decodeLimit } from "../../domain/parseFailure.js";
+import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
+
+/**
+ * The alias budget refusal. Recovery carries the caller-selectable limit, so
+ * `parseLimitConstraint` names the parameter and its bounds rather than
+ * spelling them again here; the `yaml` composer reports no expansion count, so
+ * the refusal cannot state a value that would admit the document.
+ */
+const aliasExpansionConstraint = (cause: unknown, maxAliasExpansions: number) =>
+  parseLimitConstraint(
+    API_CONTRACT_OPERATION,
+    "capacity",
+    decodeLimit(
+      "openapi-yaml",
+      "OpenAPI YAML alias expansion exceeded the per-call budget.",
+      {
+        name: "max_alias_expansions",
+        maximum: maxAliasExpansions,
+      },
+      { cause },
+    ),
+    {
+      retryable: false,
+      limit: apiContractAliasExpansionsLimit(maxAliasExpansions),
+    },
+  );
 
 /**
  * Walk the composed node tree without recursion. `yaml`'s own `visit` helper
@@ -165,23 +192,15 @@ export const decodeOpenApiYaml = (
   const available = getHeapStatistics().total_available_size;
   if (required > available)
     return err(
-      new AnalysisResourceConstraintError(
+      measuredHeapConstraint(
         API_CONTRACT_OPERATION,
-        "memory",
         "Insufficient parser headroom for the admitted YAML representation expansion.",
         {
           input_bytes: bytes.length,
           required_bytes: required,
           available_heap_bytes: available,
         },
-        {
-          // The comparison is against the heap free at this moment, so the
-          // refusal reports an exhaustion this process observed rather than a
-          // bound the caller could select.
-          measuredExhaustion: true,
-          remediationAction:
-            "Select a smaller complete document or free parser memory; paging a reply does not reduce YAML composition work.",
-        },
+        "Select a smaller complete document or free parser memory; paging a reply does not reduce YAML composition work.",
       ),
     );
   let text: string;
@@ -391,20 +410,7 @@ export const decodeOpenApiYaml = (
       cause instanceof ReferenceError &&
       cause.message.includes("Excessive alias count")
     )
-      return err(
-        new AnalysisResourceConstraintError(
-          API_CONTRACT_OPERATION,
-          "capacity",
-          "OpenAPI YAML alias expansion exceeded the per-call budget.",
-          { max_alias_expansions: maxAliasExpansions },
-          {
-            cause,
-            limit: apiContractAliasExpansionsLimit(maxAliasExpansions),
-            retryable: false,
-            remediationAction: `Raise max_alias_expansions above ${String(maxAliasExpansions)} or reduce the document's shared anchors.`,
-          },
-        ),
-      );
+      return err(aliasExpansionConstraint(cause, maxAliasExpansions));
     // An unresolved alias reference and an alias expansion over the count
     // bound both throw out of `toJS`; they are expected refusals of this
     // document, not defects of the process. The thrown message names the alias
