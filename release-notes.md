@@ -922,6 +922,7 @@
 * **views:** build GraphQL filters in the row selector ([#16760](https://github.com/morluto/rea/issues/16760)) ([18715b4](https://github.com/morluto/rea/commit/18715b45acc6b2386538b81e2c5de307ddb6964d))
 * **views:** construct source-location pages once ([#16872](https://github.com/morluto/rea/issues/16872)) ([c38551a](https://github.com/morluto/rea/commit/c38551a79a79d0fc170e284acc953fc07b2cd4f0))
 * **views:** count and page retained references in one pass ([#16869](https://github.com/morluto/rea/issues/16869)) ([bf4b9b0](https://github.com/morluto/rea/commit/bf4b9b0efa4ee641239951d01c09c602eca01308))
+* **views:** derive the NVS page context schema ([#16892](https://github.com/morluto/rea/issues/16892)) ([8dde8c2](https://github.com/morluto/rea/commit/8dde8c2616d149d52a7bfbc7e94acbd6b23ae1f6))
 * **views:** join disjoint Playwright row index buckets directly ([#16740](https://github.com/morluto/rea/issues/16740)) ([ce324d8](https://github.com/morluto/rea/commit/ce324d8e8e0e69b64b12965ed2400698dbe09504))
 * **views:** keep named layout matches as indices ([#16728](https://github.com/morluto/rea/issues/16728)) ([d54bf13](https://github.com/morluto/rea/commit/d54bf139534b32d58f6fab46f5150f4f3a15751a))
 * **views:** read retained native facets directly ([#16863](https://github.com/morluto/rea/issues/16863)) ([a06bccf](https://github.com/morluto/rea/commit/a06bccfe61b307667251b942e3f9d4c0ae160716))
