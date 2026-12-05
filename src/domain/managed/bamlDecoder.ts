@@ -1,4 +1,6 @@
 import { BinaryReader } from "../binaryContainer.js";
+import { CoverageAccumulator } from "../coverageAccumulator.js";
+import { invariantViolation } from "../internalInvariant.js";
 import {
   decodeLimit,
   malformedInput,
@@ -173,7 +175,8 @@ const SERIALIZER_TYPE_VALUE = 0x4000;
 /** A known type's positive ID by full name; the generated table owns the order. */
 const knownTypeId = (fullName: string): number => {
   const index = WPF_BAML_KNOWN_TYPES.findIndex(([name]) => name === fullName);
-  if (index < 0) throw new Error(`WPF known type ${fullName} is missing`);
+  if (index < 0)
+    throw invariantViolation(`WPF known type ${fullName} is missing`);
   return index + 1;
 };
 const KNOWN = {
@@ -992,6 +995,11 @@ export const decodeBaml = (
       },
     );
 
+  // Undeclared IDs and unbalanced scopes leave parts of the tree unattributed.
+  const coverage = new CoverageAccumulator().recordComplete();
+  if (unresolved.size > 0) coverage.recordOmission("undeclared IDs");
+  if (unbalanced > 0) coverage.recordOmission("records outside an element");
+  if (frames.length > 0) coverage.recordOmission("scopes open at DocumentEnd");
   const root = elements[0];
   const rootClass =
     root !== undefined &&
@@ -1050,10 +1058,7 @@ export const decodeBaml = (
     resource_references: references,
     record_counts: recordCounts,
     coverage: {
-      status:
-        unresolved.size === 0 && unbalanced === 0 && frames.length === 0
-          ? "complete"
-          : "partial",
+      status: coverage.finalizeKnown(),
       records,
       elements: elements.length,
     },
