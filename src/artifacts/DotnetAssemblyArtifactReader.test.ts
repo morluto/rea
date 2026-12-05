@@ -189,3 +189,25 @@ it("counts a row whose implementation index is invalid once", async () => {
     },
   ]);
 });
+
+it("lists every embedded resource in its directory range", async () => {
+  const result = await inspect(
+    buildManagedPeFixture({
+      resourceData: Buffer.from("first"),
+      extraResources: [
+        { name: "App.g.resources", data: Buffer.from("second!") },
+        { name: "Strings.resources", data: Buffer.alloc(0) },
+      ],
+    }),
+  );
+  expect(result.coverage[0]?.status).toBe("complete");
+  expect(
+    Object.fromEntries(
+      [...result.contents].map(([path, bytes]) => [path, bytes.toString()]),
+    ),
+  ).toEqual({
+    "Fixture.resources": "first",
+    "App.g.resources": "second!",
+    "Strings.resources": "",
+  });
+});

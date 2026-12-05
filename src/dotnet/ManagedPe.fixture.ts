@@ -72,6 +72,11 @@ interface ManagedPeFixtureOptions {
   readonly references?: readonly string[];
   readonly resourceImplementationRaw?: number;
   readonly resourceData?: Buffer;
+  /** Embedded resources after `Fixture.resources`, in directory order. */
+  readonly extraResources?: readonly {
+    readonly name: string;
+    readonly data: Buffer;
+  }[];
   readonly targetFramework?: string | null;
   readonly typeName?: string;
   readonly typeNamespace?: string;
@@ -413,14 +418,28 @@ const customAttributeRow = ({
     metadataIndex(value, blobSize),
   ]);
 
+const fixtureResourceData = (options: ManagedPeFixtureOptions): Buffer =>
+  options.resourceData ?? Buffer.from("resource-data");
+
+/** Directory offsets of the extra resources, after `Fixture.resources`. */
+const fixtureResourceOffsets = (options: ManagedPeFixtureOptions): number[] => {
+  let offset = 4 + fixtureResourceData(options).length;
+  return (options.extraResources ?? []).map(({ data }) => {
+    const at = offset;
+    offset += 4 + data.length;
+    return at;
+  });
+};
+
 const manifestResourceRow = (
   name: number,
   stringSize: MetadataIndexSize,
   implementationSize: MetadataIndexSize,
   implementationRaw: number,
+  offset = 0,
 ): Buffer =>
   Buffer.concat([
-    u32(0),
+    u32(offset),
     u32(2),
     metadataIndex(name, stringSize),
     metadataIndex(implementationRaw, implementationSize),
@@ -630,6 +649,7 @@ interface FixtureMetadataRowContext {
     readonly pinvokeModuleName: number | null;
     readonly pinvokeImportName: number | null;
     readonly resourceName: number;
+    readonly extraResourceNames: readonly number[];
     readonly exportedTypes: readonly {
       readonly name: number;
       readonly namespace: number;
@@ -1019,6 +1039,15 @@ const fixtureMetadataRows = ({
           widths.implementation,
           options.resourceImplementationRaw ?? 0,
         ),
+        ...fixtureResourceOffsets(options).map((offset, index) =>
+          manifestResourceRow(
+            indexes.extraResourceNames[index]!,
+            heapSizes.strings,
+            widths.implementation,
+            0,
+            offset,
+          ),
+        ),
       ],
     ],
   ]);
@@ -1099,6 +1128,9 @@ const buildManagedFixtureMetadata = (
       ? null
       : strings.add(options.pinvoke.importName ?? "MessageBoxW");
   const resourceName = strings.add("Fixture.resources");
+  const extraResourceNames = (options.extraResources ?? []).map(({ name }) =>
+    strings.add(name),
+  );
   const exportedTypes = (options.exportedTypes ?? []).map(
     ({ namespace, name }) => ({
       name: strings.add(name),
@@ -1159,6 +1191,7 @@ const buildManagedFixtureMetadata = (
       pinvokeModuleName,
       pinvokeImportName,
       resourceName,
+      extraResourceNames,
       exportedTypes,
       typeReferences,
       tokenBlob,
@@ -1198,10 +1231,14 @@ const buildManagedFixtureImage = (
   options: ManagedPeFixtureOptions,
   buildMetadata: (methodRva: number) => Buffer,
 ): Buffer => {
-  const resourceData = options.resourceData ?? Buffer.from("resource-data");
+  const resourceData = fixtureResourceData(options);
   const resourceDirectory = Buffer.concat([
     u32(resourceData.length),
     resourceData,
+    ...(options.extraResources ?? []).flatMap(({ data }) => [
+      u32(data.length),
+      data,
+    ]),
   ]);
   const initialMetadata = buildMetadata(0);
   const resourceOffset = Math.max(
