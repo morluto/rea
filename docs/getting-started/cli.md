@@ -731,6 +731,18 @@ only, and a declared section that could not be decoded is partial coverage. Pass
 opened; pass the DWARF file inside it. See
 [DWARF compile units](../guides/native/dwarf-units.md).
 
+Read the classes and forms of a Delphi or C++Builder executable:
+
+```bash
+rea inspect-delphi-binary /absolute/path/to/app.exe --json
+```
+
+REA decodes the `PACKAGEINFO` resource, finds class VMTs and their published
+methods and fields, and decodes each binary form with its components,
+properties and event handlers. Forms alone do not identify Delphi, because
+Lazarus writes the same form format. See
+[Delphi and C++Builder executables](../guides/native/delphi-binaries.md).
+
 Identify a Nim, Zig, GHC, OCaml or D toolchain, including in a stripped image:
 
 ```bash

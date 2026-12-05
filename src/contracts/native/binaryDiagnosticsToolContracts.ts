@@ -32,6 +32,11 @@ import {
   inspectBinaryHardeningInputSchema,
 } from "../../domain/native/binaryHardening.js";
 import {
+  delphiBinarySchema,
+  inspectDelphiBinaryInputSchema,
+} from "../../domain/native/delphiBinary.js";
+import { delphiBinarySummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/delphiBinarySummarySchema.js";
+import {
   identifyNativeToolchainInputSchema,
   nativeToolchainSchema,
 } from "../../domain/native/nativeToolchain.js";
@@ -285,6 +290,28 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
       {
         title: "Identify the toolchain of a stripped executable",
         input: { path: "/artifacts/program" },
+      },
+    ],
+  },
+  {
+    name: "inspect_delphi_binary",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_delphi_binary", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Identify a Delphi or C++Builder PE executable or DLL and read its classes and forms without executing it. Decodes the PACKAGEINFO resource (module type, producer, required packages and contained units) and reports DVCLAL. Finds class VMTs by their self-pointer under the Delphi 3-2007 and 2009+ Win32 and XE2+ Win64 layouts and reports each validated class with name, VMT RVA and file offset, instance size, parent, RTTI unit, published methods (name and RVA) and published fields; a layout that does not validate is not reported. Decodes each binary TPF0 form in RT_RCDATA into a flat object tree with class and component names, typed property values, collection items and event handlers bound to the form class's published methods. The verdict is identified only from PACKAGEINFO or validated VMTs, because Free Pascal/Lazarus also writes TPF0 forms. max_classes, max_form_objects and max_form_properties stop work and report coverage; max_file_bytes bounds bytes read. Omitted detail returns complete Evidence within the agent result budget and otherwise the retained summary; inspect_analysis_view kind evidence-json pages the complete record.",
+    inputSchema: inspectDelphiBinaryInputSchema.extend({
+      detail: analysisDetailSchema,
+    }),
+    outputSchema: analysisDetailOutputSchemaOf(
+      delphiBinarySchema,
+      delphiBinarySummaryViewResultSchema,
+    ),
+    examples: [
+      {
+        title: "Read the classes and forms of a Delphi executable",
+        input: { path: "/artifacts/app.exe" },
       },
     ],
   },

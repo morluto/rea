@@ -302,6 +302,7 @@ import { nativeValueTraceSummaryViewResultSchema } from "./summarySchemas/native
 import { debPackageSummaryViewResultSchema } from "./summarySchemas/debPackageSummarySchema.js";
 import { peImportsSummaryViewResultSchema } from "./summarySchemas/peImportsSummarySchema.js";
 import { peResourcesSummaryViewResultSchema } from "./summarySchemas/peResourcesSummarySchema.js";
+import { delphiBinarySummaryViewResultSchema } from "./summarySchemas/delphiBinarySummarySchema.js";
 import { nugetNupkgSummaryViewResultSchema } from "./summarySchemas/nugetNupkgSummarySchema.js";
 import { objdumpSummaryViewResultSchema } from "./summarySchemas/objdumpSummarySchema.js";
 import { ociImageLayoutSummaryViewResultSchema } from "./summarySchemas/ociImageLayoutSummarySchema.js";
@@ -420,6 +421,7 @@ export {
   objdumpSummaryViewResultSchema,
   peImportsSummaryViewResultSchema,
   peResourcesSummaryViewResultSchema,
+  delphiBinarySummaryViewResultSchema,
   ociImageLayoutSummaryViewResultSchema,
   pcapCaptureSummaryViewResultSchema,
   playwrightTracePageViewResultSchema,
@@ -859,6 +861,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     nativeExportsSummaryViewResultSchema,
     peImportsSummaryViewResultSchema,
     peResourcesSummaryViewResultSchema,
+    delphiBinarySummaryViewResultSchema,
     elfDependenciesSummaryViewResultSchema,
     byteEntropySummaryViewResultSchema,
     gdbCommandSummaryViewResultSchema,

@@ -1,0 +1,307 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import {
+  delphiBinarySchema,
+  inspectDelphiBinaryInputSchema,
+} from "../../domain/native/delphiBinary.js";
+import {
+  delphiPeFixture,
+  dfmStream,
+  packageInfoPayload,
+  PF_DELPHI_EXE,
+} from "../../domain/native/delphiBinary.fixture.js";
+import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
+import { DelphiBinaryProvider } from "./DelphiBinaryProvider.js";
+
+const inspect = async (bytes: Buffer, input: Record<string, unknown> = {}) => {
+  const root = await createTestTempDirectory("rea-delphi-provider-");
+  const path = join(root, "app.exe");
+  await writeFile(path, bytes);
+  const provider = new DelphiBinaryProvider();
+  try {
+    return await provider.inspect(
+      inspectDelphiBinaryInputSchema.parse({ path, ...input }),
+    );
+  } finally {
+    await provider.close();
+  }
+};
+
+const form = (name: string, handler: string) =>
+  dfmStream({
+    className: "TForm1",
+    name,
+    properties: [
+      ["Caption", "Demo"],
+      ["OnCreate", { ident: handler }],
+    ],
+    children: [
+      {
+        className: "TButton",
+        name: "Button1",
+        properties: [["OnClick", { ident: "Button1Click" }]],
+      },
+    ],
+  });
+
+const application = (plus = false) =>
+  delphiPeFixture({
+    plus,
+    classes: [
+      { name: "TObject", unit: "System" },
+      { name: "TCustomForm", parent: "TObject", methods: ["FormCreate"] },
+      {
+        name: "TForm1",
+        parent: "TCustomForm",
+        unit: "Unit1",
+        methods: ["Button1Click"],
+      },
+    ],
+    resources: [
+      { name: "DVCLAL", payload: Buffer.alloc(16, 0xa5) },
+      {
+        name: "PACKAGEINFO",
+        payload: packageInfoPayload(
+          PF_DELPHI_EXE,
+          [],
+          ["System", "SysInit", "Unit1"],
+        ),
+      },
+      { name: "TFORM1", payload: form("Form1", "FormCreate") },
+      { name: "README", payload: Buffer.from("not a form") },
+    ],
+  });
+
+describe("Delphi binary provider", () => {
+  it.each([false, true])(
+    "identifies the image and binds form events to inherited published methods (PE32+ %s)",
+    async (plus) => {
+      const image = application(plus);
+      const result = await inspect(image.bytes);
+      if (!result.ok) throw new Error(JSON.stringify(result.error));
+      const report = delphiBinarySchema.parse(result.value);
+      expect(report.verdict).toMatchObject({
+        status: "identified",
+        producer: "delphi",
+        markers: [
+          "packageinfo",
+          "dvclal",
+          "tpf0_forms",
+          "vmt_tobject",
+          "vmt_hierarchy",
+        ],
+      });
+      expect(report.format).toBe(plus ? "pe32-plus" : "pe32");
+      expect(report.vmt.coverage).toMatchObject({
+        status: "complete",
+        sections: ["CODE"],
+      });
+      expect(report.vmt.classes.map((entry) => entry.name)).toEqual([
+        "TObject",
+        "TCustomForm",
+        "TForm1",
+      ]);
+      const [decoded] = report.forms.items;
+      expect(report.forms.items).toHaveLength(1);
+      expect(decoded).toMatchObject({
+        resource: { kind: "name", name: "TFORM1" },
+        status: "decoded",
+        root_class: "TForm1",
+        root_class_vmt_rva: image.vmtRva("TForm1"),
+      });
+      expect(
+        decoded?.event_handlers.map((handler) => [
+          handler.owner.index,
+          handler.property,
+          handler.method,
+        ]),
+      ).toEqual([
+        [0, "OnCreate", "FormCreate"],
+        [1, "OnClick", "Button1Click"],
+      ]);
+      expect(
+        image.bytes
+          .subarray(decoded?.offset, (decoded?.offset ?? 0) + 4)
+          .toString("latin1"),
+      ).toBe("TPF0");
+    },
+  );
+
+  it("reports a stopped VMT scan and spent form budgets as partial coverage", async () => {
+    const image = application();
+    const result = await inspect(image.bytes, {
+      max_classes: 1,
+      max_form_objects: 1,
+    });
+    if (!result.ok) throw new Error(JSON.stringify(result.error));
+    expect(result.value.vmt.coverage).toMatchObject({
+      status: "partial",
+      stop_reason: "max_classes",
+    });
+    expect(result.value.forms.coverage).toMatchObject({
+      status: "partial",
+      located: 1,
+      decoded: 0,
+      objects: 1,
+    });
+    expect(result.value.forms.items[0]).toMatchObject({
+      status: "stopped",
+      stop_reason: "max_form_objects",
+      event_handlers: [],
+    });
+  });
+
+  it("fails rather than reporting no forms when the RT_RCDATA branch is unreadable", async () => {
+    const image = application();
+    const bytes = Buffer.from(image.bytes);
+    // Point the RT_RCDATA type entry (the only one, after the 16-byte root
+    // header of the first section) outside the tree.
+    const resourceRoot = bytes.readUInt32LE(
+      bytes.readUInt32LE(60) + 24 + 224 + 20,
+    );
+    bytes.writeUInt32LE(0x8000fff0, resourceRoot + 16 + 4);
+    const result = await inspect(bytes);
+    if (result.ok) throw new Error("Expected a malformed resource tree");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      operation: "inspect_delphi_binary",
+    });
+  });
+
+  it("keeps PACKAGEINFO, classes and earlier forms when a later form read fails", async () => {
+    const large = dfmStream({
+      className: "TForm2",
+      name: "Form2",
+      properties: [["Glyph.Data", { binary: Buffer.alloc(64 * 1024) }]],
+    });
+    const image = delphiPeFixture({
+      classes: [
+        { name: "TObject", unit: "System" },
+        { name: "TForm1", parent: "TObject", methods: ["FormCreate"] },
+      ],
+      resources: [
+        {
+          name: "PACKAGEINFO",
+          payload: packageInfoPayload(PF_DELPHI_EXE, [], ["System"]),
+        },
+        { name: "TFORM1", payload: form("Form1", "FormCreate") },
+        { name: "TFORM2", payload: large },
+      ],
+    });
+    // Everything but the large form fits the read allowance.
+    const result = await inspect(image.bytes, {
+      max_file_bytes: image.bytes.length - 32 * 1024,
+    });
+    if (result.ok)
+      throw new Error("Expected the form read to exceed max_file_bytes");
+    const partial = delphiBinarySchema.parse(result.error.partialObservation);
+    expect(partial.package_info).toMatchObject({ status: "decoded" });
+    expect(partial.verdict.status).toBe("identified");
+    expect(partial.vmt.coverage).toMatchObject({
+      status: "complete",
+      stop_reason: null,
+    });
+    expect(partial.vmt.classes.map((entry) => entry.name)).toEqual([
+      "TObject",
+      "TForm1",
+    ]);
+    expect(
+      partial.forms.items.map((item) => [item.status, item.stop_reason]),
+    ).toEqual([
+      ["decoded", null],
+      ["not_decoded", "inspection_failed"],
+    ]);
+    expect(partial.forms.coverage).toMatchObject({
+      status: "partial",
+      located: 2,
+      decoded: 1,
+    });
+  });
+
+  it("keeps a read-budget refusal primary when closing the file then fails", async () => {
+    const large = dfmStream({
+      className: "TForm2",
+      name: "Form2",
+      properties: [["Glyph.Data", { binary: Buffer.alloc(64 * 1024) }]],
+    });
+    const image = delphiPeFixture({
+      classes: [{ name: "TObject", unit: "System" }],
+      resources: [
+        {
+          name: "PACKAGEINFO",
+          payload: packageInfoPayload(PF_DELPHI_EXE, [], ["System"]),
+        },
+        { name: "TFORM2", payload: large },
+      ],
+    });
+    const root = await createTestTempDirectory("rea-delphi-provider-");
+    const path = join(root, "app.exe");
+    await writeFile(path, image.bytes);
+    const originalClose = OwnedFileHandle.prototype.close;
+    let failClose = true;
+    const close = vi
+      .spyOn(OwnedFileHandle.prototype, "close")
+      .mockImplementation(async function (this: OwnedFileHandle) {
+        if (failClose) throw new Error("Fixture descriptor close unavailable");
+        return originalClose.call(this);
+      });
+    const provider = new DelphiBinaryProvider();
+    try {
+      const result = await provider.inspect(
+        inspectDelphiBinaryInputSchema.parse({
+          path,
+          max_file_bytes: image.bytes.length - 32 * 1024,
+        }),
+      );
+      if (result.ok) throw new Error("Expected the form read to be refused");
+      // The close failure is reported, with the refusal as its primary error.
+      expect(result.error).toMatchObject({
+        cleanupIncomplete: true,
+        diagnostics: {
+          primary_error: {
+            code: "resource_constraint",
+            message: expect.stringContaining("max_file_bytes read allowance"),
+          },
+        },
+      });
+      expect(
+        delphiBinarySchema.parse(result.error.partialObservation).package_info,
+      ).toMatchObject({ status: "decoded" });
+    } finally {
+      failClose = false;
+      await provider.close();
+      close.mockRestore();
+    }
+  });
+
+  it("keeps nothing but the file identity when cancelled", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const root = await createTestTempDirectory("rea-delphi-provider-");
+    const path = join(root, "app.exe");
+    await writeFile(path, application().bytes);
+    const provider = new DelphiBinaryProvider();
+    try {
+      const result = await provider.inspect(
+        inspectDelphiBinaryInputSchema.parse({ path }),
+        { signal: controller.signal },
+      );
+      if (result.ok) throw new Error("Expected cancellation");
+      expect(result.error.partialObservation).toBeUndefined();
+    } finally {
+      await provider.close();
+    }
+  });
+
+  it("reads no classes from a plain PE and reports no markers", async () => {
+    const result = await inspect(delphiPeFixture({}).bytes);
+    if (!result.ok) throw new Error(JSON.stringify(result.error));
+    expect(result.value.verdict).toMatchObject({
+      status: "unknown",
+      unknown_reason: "no_markers",
+      markers: [],
+    });
+  });
+});
