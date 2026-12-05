@@ -1145,6 +1145,7 @@
 * **wasm:** share section-name range reads ([#16752](https://github.com/morluto/rea/issues/16752)) ([944cbd5](https://github.com/morluto/rea/commit/944cbd5c130b043a8e0735b0549f79f6527e37db))
 * **wasm:** share WABT name integer decoding ([#16209](https://github.com/morluto/rea/issues/16209)) ([e3fcd07](https://github.com/morluto/rea/commit/e3fcd07d705d4664fe2c59be8071423e53fb4b48))
 * **wasm:** share WAT whitespace and comment scanning ([#16118](https://github.com/morluto/rea/issues/16118)) ([7a4f094](https://github.com/morluto/rea/commit/7a4f09441f5c030011995afea6f8480584ca7a6a))
+* **web:** reuse the unavailable script analysis type ([#17200](https://github.com/morluto/rea/issues/17200)) ([cf15be7](https://github.com/morluto/rea/commit/cf15be774e39dbfc01f5c1193740778aec1d1286))
 * **web:** share network API surface name accounting ([#16155](https://github.com/morluto/rea/issues/16155)) ([abf09e1](https://github.com/morluto/rea/commit/abf09e1f1d36a3a61c916cea85c728af848cb098))
 * **website:** compare the social preview PNG header directly ([#16072](https://github.com/morluto/rea/issues/16072)) ([88625f0](https://github.com/morluto/rea/commit/88625f0bb356165889fb1a9c12b3d980580cd3f2))
 * **website:** compute Markdown preference once ([#16438](https://github.com/morluto/rea/issues/16438)) ([356b0b2](https://github.com/morluto/rea/commit/356b0b2b474cb905b572899a16aa13d1440e466a))
