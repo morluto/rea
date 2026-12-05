@@ -2865,7 +2865,9 @@ it("exports request-discoverable diagnostics after the runtime is removed", asyn
     `log ${launcher.tokens[0]} end`,
   );
   expect((await client.close()).ok).toBe(true);
-  await expect(access(launcher.runtimeRoots[0]!)).rejects.toThrow();
+  await expect(access(launcher.runtimeRoots[0]!)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
   expect(await readFile(join(path, "ghidra.log"), "utf8")).toBe(
     "log [REDACTED] end",
   );
@@ -2971,7 +2973,9 @@ it("reports export failure after closing the process and removing the runtime", 
     ok: false,
     error: { _tag: "ProviderAdapterError", operation: "diagnostic_export" },
   });
-  await expect(access(launcher.runtimeRoots[0]!)).rejects.toThrow();
+  await expect(access(launcher.runtimeRoots[0]!)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
   expect(launcher.processes[0]?.exitCode).not.toBeNull();
   expect((await client.close()).ok).toBe(true);
 });
@@ -3031,7 +3035,7 @@ it("returns the finalized export path after automatic startup failure cleanup", 
   expect(manifest.files.stdout.status).toBe("complete");
   const runtimeRoot = started.error.diagnostics.runtime_root;
   if (typeof runtimeRoot !== "string") throw new Error("Missing runtime root");
-  await expect(access(runtimeRoot)).rejects.toThrow();
+  await expect(access(runtimeRoot)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 describe("GhidraClient reply ceiling", () => {

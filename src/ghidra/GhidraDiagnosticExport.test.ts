@@ -202,7 +202,9 @@ it("publishes the manifest and reports a log whose descriptor failed to close", 
     expect(resources.cleanupResources).toContain(
       `Ghidra diagnostic output ${join(capture.path, "ghidra.log")}`,
     );
-    await expect(resources.retryCleanup()).rejects.toThrow();
+    await expect(resources.retryCleanup()).rejects.toThrow(
+      "Artifact cleanup remains incomplete",
+    );
     expect(resources.hasPending).toBe(true);
     const manifest = JSON.parse(
       await readFile(join(capture.path, "manifest.json"), "utf8"),
@@ -242,7 +244,9 @@ it("retains an output handle when allocation rollback cannot close it", async ()
     expect(resources.cleanupResources).toContain(
       `Ghidra diagnostic export directory ${path}`,
     );
-    await expect(resources.retryCleanup()).rejects.toThrow();
+    await expect(resources.retryCleanup()).rejects.toThrow(
+      "Artifact cleanup remains incomplete",
+    );
     await expect(access(path)).resolves.toBeUndefined();
   } finally {
     failClose = false;
@@ -272,7 +276,9 @@ it("retries directory removal without reclosing an already released output", asy
     expect(resources.cleanupResources).toEqual([
       expect.stringContaining("Ghidra diagnostic export directory"),
     ]);
-    await expect(resources.retryCleanup()).rejects.toThrow();
+    await expect(resources.retryCleanup()).rejects.toThrow(
+      "Artifact cleanup remains incomplete",
+    );
     expect(allocationCloses).toBe(1);
   } finally {
     failStderrOpen = false;
