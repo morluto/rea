@@ -859,6 +859,7 @@
 * **model:** share GGUF scalar metadata results ([#17022](https://github.com/morluto/rea/issues/17022)) ([0547213](https://github.com/morluto/rea/commit/0547213116e593ce8da31d87e1d4383b473d680c))
 * **model:** share Safetensors digit consumption ([#15811](https://github.com/morluto/rea/issues/15811)) ([80eb15f](https://github.com/morluto/rea/commit/80eb15f70b5499ccd56d4abdd916c63df2472312))
 * **models:** select model view collections in one place ([#15996](https://github.com/morluto/rea/issues/15996)) ([7e06777](https://github.com/morluto/rea/commit/7e067771127a1a4e811c1ba0d6c408e8b781f934))
+* **mql:** reuse positional region entries ([#17104](https://github.com/morluto/rea/issues/17104)) ([67616b2](https://github.com/morluto/rea/commit/67616b255bb48398b93935e4cba0b0d447a111a2))
 * **n64:** reuse cartridge CRC report fields ([#16271](https://github.com/morluto/rea/issues/16271)) ([9192daa](https://github.com/morluto/rea/commit/9192daaf3673285ba346c71addd7f7bb6546c037))
 * **nativeaot:** assemble method-table scan results once ([#16148](https://github.com/morluto/rea/issues/16148)) ([dd46f52](https://github.com/morluto/rea/commit/dd46f5289ed1273e8e57168a596f877ba68dedc1))
 * **nativeaot:** share Ghidra build manifest data ([#16105](https://github.com/morluto/rea/issues/16105)) ([a2d6c71](https://github.com/morluto/rea/commit/a2d6c71c2449ebbf31518cd4a0e9c7693dc8c33b))
