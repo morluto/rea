@@ -1531,6 +1531,7 @@
 * **oci:** share image-layout service fixtures ([#16270](https://github.com/morluto/rea/issues/16270)) ([4f5a01e](https://github.com/morluto/rea/commit/4f5a01e7b4c11ee96d9184fda8b0a24a28e3f0de))
 * **oci:** share index fixture reads ([#16328](https://github.com/morluto/rea/issues/16328)) ([dd20f6d](https://github.com/morluto/rea/commit/dd20f6d42b490c119ec9aa476e7938bce8484e9c))
 * **oci:** share layout fixture parser input ([#16806](https://github.com/morluto/rea/issues/16806)) ([3b5bf2d](https://github.com/morluto/rea/commit/3b5bf2d49356c93617382d003a9b1d60fc124015))
+* **oci:** share malformed config finding fixtures ([#17112](https://github.com/morluto/rea/issues/17112)) ([4de5ac3](https://github.com/morluto/rea/commit/4de5ac3df3b42fd4fed3d2b92a713f63c50cc48d))
 * **oci:** share manifest descriptor fixtures ([#16553](https://github.com/morluto/rea/issues/16553)) ([9b9bc9d](https://github.com/morluto/rea/commit/9b9bc9d08215a3608694b7c24d5e6360d0e7c856))
 * **ogg:** reuse Opus packet fixtures ([#15788](https://github.com/morluto/rea/issues/15788)) ([bdab4b8](https://github.com/morluto/rea/commit/bdab4b8565cbb207bf3f70566e3cfaf81a27b38c))
 * **package:** reuse XZ plugin lock entries ([#16086](https://github.com/morluto/rea/issues/16086)) ([2e49b46](https://github.com/morluto/rea/commit/2e49b469e95b88fa7d0e2e9f1bf54ad0d0f87dcf))
