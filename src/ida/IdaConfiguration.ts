@@ -417,3 +417,7 @@ export const idaConfigurationError = (
     ...(cause === undefined ? {} : { cause }),
     settings: [{ setting: "REA_IDA_MCP_CONFIG", constraint }],
   });
+
+/** Remediation when no IDA registration is selected: what IDA is, then how. */
+export const IDA_NOT_CONFIGURED_REMEDIATION =
+  "IDA is Hex-Rays' reverse-engineering tool that turns compiled programs into readable code; setting it up installs IDA and its MCP server. Set REA_IDA_MCP_CONFIG to your upstream IDA MCP registration JSON; see docs/providers/ida-provider.md.";

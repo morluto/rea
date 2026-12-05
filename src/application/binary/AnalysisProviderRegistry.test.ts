@@ -689,14 +689,27 @@ describe("analysis provider registry: rejection origins", () => {
     const registry = new AnalysisProviderRegistry([
       candidate("alpha", { available: false, unconfigured: true }).provider,
       candidate("gamma", { available: false, unconfigured: true }).provider,
+      candidate("delta", { available: false, unsupportedHost: true }).provider,
     ]);
     const selection = await registry.select(DATABASE_TARGET);
     if (!selection.ok) throw selection.error;
     const projected = projectAnalysisError(
       registry.unboundOperationError("binary_overview", selection.value),
     );
-    expect(projected.message).toContain(
-      "Provider selection failed local readiness checks. No target-support refusal was reported.",
+    expect(projected.message).toBe(
+      "No analysis tool that can open this file is set up on this computer yet.",
+    );
+    // The recovery offers only providers this host can run, and asks first.
+    const action = projected.remediation.action ?? "";
+    expect(action).toContain(
+      "Providers that can run on this host: alpha: Repair the fixture provider. gamma: Repair the fixture provider.",
+    );
+    expect(action).not.toContain("delta");
+    expect(action).toContain(
+      "then ask whether they want one set up; installing software is their decision.",
+    );
+    expect(action).toContain(
+      "Without a provider, open_binary and inspect_artifact still identify the file",
     );
     expect(projected.details).toMatchObject({
       rejections: [
@@ -704,6 +717,11 @@ describe("analysis provider registry: rejection origins", () => {
           provider_id: "alpha",
           origin: "availability",
           code: "not_configured",
+        },
+        {
+          provider_id: "delta",
+          origin: "availability",
+          code: "unsupported_host",
         },
         {
           provider_id: "gamma",
@@ -914,6 +932,7 @@ const candidate = (
   options: {
     readonly available?: boolean;
     readonly unconfigured?: boolean;
+    readonly unsupportedHost?: boolean;
     readonly profile?: "resolved" | "missing" | "error";
   } = {},
 ): CandidateFixture => {
@@ -937,9 +956,15 @@ const candidate = (
           }
         : {
             status: "unavailable",
-            code: options.unconfigured ? "not_configured" : "runtime_missing",
+            code: options.unsupportedHost
+              ? "unsupported_host"
+              : options.unconfigured
+                ? "not_configured"
+                : "runtime_missing",
             reason: `${id} runtime is unavailable`,
-            remediation: "Repair the fixture provider.",
+            remediation: options.unsupportedHost
+              ? "Use another host."
+              : "Repair the fixture provider.",
             diagnostics: { executable_path: `/opt/${id}/bin/analyze` },
           },
     inspectTargetSupport: (target): ProviderTargetSupport =>

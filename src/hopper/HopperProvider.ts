@@ -153,7 +153,7 @@ export class HopperProvider implements AnalysisProviderCandidate {
         code: "executable_missing",
         reason: `Hopper launcher is missing or not executable: ${this.#launcherSpelling}`,
         remediation:
-          "Run rea setup to install Hopper, or set HOPPER_LAUNCHER_PATH to an executable Hopper launcher in the environment that starts REA, then restart REA.",
+          "Hopper Disassembler is a reverse-engineering app for macOS and Linux that turns compiled programs into readable code; REA works with its free demo mode, which has the vendor's demo limits. Setting it up installs the Hopper app. Run rea setup to install Hopper, or set HOPPER_LAUNCHER_PATH to an executable Hopper launcher in the environment that starts REA, then restart REA.",
         diagnostics,
       };
     }

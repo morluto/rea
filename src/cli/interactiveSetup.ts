@@ -318,6 +318,10 @@ const renderReadyCapabilities = (
     writeLine("│  Ask your agent something like:");
     writeLine(`│  "${nextStep.exampleRequest}"`);
   }
+  if (nextStep?.addAnalysisTool !== undefined) {
+    writeLine("│");
+    writeLine(`│  ${nextStep.addAnalysisTool}`);
+  }
 };
 
 /** The terminal's wording of the next step; its picker needs Space. */

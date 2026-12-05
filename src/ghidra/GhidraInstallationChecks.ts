@@ -29,6 +29,7 @@ import {
   ghidraReleaseCompatibility,
   ghidraReleaseLine,
   ghidraVersionDetail,
+  SUPPORTED_GHIDRA_JAVA_MAJOR,
   SUPPORTED_GHIDRA_VERSION,
 } from "./GhidraReleasePolicy.js";
 
@@ -163,7 +164,7 @@ const configurationCheck = (
       passed: installDir !== null,
       code: "not_configured",
       detail: installDir ?? "GHIDRA_INSTALL_DIR is not set",
-      remediation: `Set GHIDRA_INSTALL_DIR to an extracted Ghidra ${ghidraReleaseLine()} release directory.`,
+      remediation: `Ghidra is an open-source reverse-engineering tool that turns compiled programs into readable code; setting it up installs Java and Ghidra. Install a 64-bit JDK ${String(SUPPORTED_GHIDRA_JAVA_MAJOR)} or newer and extract a Ghidra ${ghidraReleaseLine()} release, then set GHIDRA_INSTALL_DIR to that release directory.`,
     });
   const settings = relative.join(" and ");
   return installationCheck({

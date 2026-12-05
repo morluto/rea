@@ -21,6 +21,7 @@ import { providerStartupTimeoutSchema } from "../config/providerStartupTimeout.j
 import { err, ok, type Result } from "../domain/result.js";
 import {
   KUNA_COMMAND_REMEDIATION,
+  KUNA_NOT_CONFIGURED_REMEDIATION,
   KUNA_UNSUPPORTED_HOST_REMEDIATION,
 } from "./KunaRelease.js";
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
@@ -195,9 +196,11 @@ const failure = (
     remediation:
       code === "unsupported_host"
         ? KUNA_UNSUPPORTED_HOST_REMEDIATION
-        : setting === null || setting === "REA_KUNA_COMMAND"
-          ? KUNA_COMMAND_REMEDIATION
-          : `Correct ${setting} to meet the reported constraint, or unset it to use its default. Restart REA after changing the environment.`,
+        : code === "not_configured"
+          ? KUNA_NOT_CONFIGURED_REMEDIATION
+          : setting === null || setting === "REA_KUNA_COMMAND"
+            ? KUNA_COMMAND_REMEDIATION
+            : `Correct ${setting} to meet the reported constraint, or unset it to use its default. Restart REA after changing the environment.`,
   });
 
 /**

@@ -14,6 +14,9 @@ export const KUNA_PROVIDER_ID = "kuna";
 /** Remediation when `REA_KUNA_COMMAND` is missing or not an absolute path. */
 export const KUNA_COMMAND_REMEDIATION = `Set REA_KUNA_COMMAND to the absolute path of a caller-supplied kuna executable (verified with ${KUNA_VERIFIED_VERSION}). REA does not download, install or update Kuna.`;
 
+/** Remediation when no Kuna is selected: what Kuna is, then how to select one. */
+export const KUNA_NOT_CONFIGURED_REMEDIATION = `Kuna is an open-source decompiler, shipped as one kuna executable, that turns compiled programs into readable code; setting it up installs that executable. ${KUNA_COMMAND_REMEDIATION}`;
+
 /** Remediation when the host cannot supervise a Kuna process tree. */
 export const KUNA_UNSUPPORTED_HOST_REMEDIATION =
   "Use Linux or macOS for the Kuna provider. Windows process-tree ownership for Kuna is not verified.";

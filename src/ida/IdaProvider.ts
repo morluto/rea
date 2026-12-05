@@ -39,6 +39,7 @@ import {
   IDA_COMPATIBILITY_PROFILES,
   type IdaConfiguration,
   idaConfigurationError,
+  IDA_NOT_CONFIGURED_REMEDIATION,
 } from "./IdaConfiguration.js";
 import {
   createIdaMcpConnection,
@@ -480,11 +481,7 @@ export class IdaProvider implements AnalysisProviderCandidate {
 }
 
 const readIdaConfigurationNotConfigured = () =>
-  err(
-    idaConfigurationError(
-      "Set REA_IDA_MCP_CONFIG to an upstream IDA MCP JSON registration; see docs/providers/ida-provider.md.",
-    ),
-  );
+  err(idaConfigurationError(IDA_NOT_CONFIGURED_REMEDIATION));
 
 /** Project IDA's admission refusal into provider availability. */
 const idaRefusalAvailability = (
