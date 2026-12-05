@@ -300,7 +300,7 @@ const appendVibeLines = (
     kept.push(crlf && !line.endsWith("\r") ? `${line}\r` : line);
 };
 
-interface VibeBlockContext {
+interface VibeEditContext {
   readonly lines: readonly string[];
   readonly serverKey: string;
   readonly entry: Record<string, unknown> | undefined;
@@ -310,7 +310,7 @@ interface VibeBlockContext {
 
 const handleVibeServerBlock = (
   lineIndex: number,
-  context: VibeBlockContext,
+  context: VibeEditContext,
 ): number => {
   const { lines, serverKey, entry, crlf, state } = context;
   const endIndex = vibeSectionRange(lines, lineIndex);
@@ -340,11 +340,7 @@ const handleVibeServerBlock = (
 
 const handleVibeServerSubtable = (
   lineIndex: number,
-  context: {
-    readonly lines: readonly string[];
-    readonly crlf: boolean;
-    readonly state: VibeEditState;
-  },
+  context: Pick<VibeEditContext, "lines" | "crlf" | "state">,
 ): number => {
   const { lines, crlf, state } = context;
   const endIndex = vibeSectionRange(lines, lineIndex);
@@ -365,15 +361,10 @@ const handleVibeServerSubtable = (
   return endIndex;
 };
 
-interface VibeAssignmentContext {
+interface VibeAssignmentContext extends VibeEditContext {
   readonly source: string;
-  readonly lines: readonly string[];
   readonly lineStarts: readonly number[];
   readonly tablePath: readonly string[];
-  readonly serverKey: string;
-  readonly entry: Record<string, unknown> | undefined;
-  readonly crlf: boolean;
-  readonly state: VibeEditState;
 }
 
 const handleVibeAssignment = (
