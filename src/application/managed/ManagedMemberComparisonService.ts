@@ -50,7 +50,12 @@ export const executeManagedMemberComparison = (
     input,
     compareManagedMembersRequestSchema,
     lookup,
-    options,
+    {
+      ...options,
+      // A detail-summary receipt is inspect_analysis_view Evidence; its
+      // parent_evidence_id is the inspect_managed_members record to compare.
+      completeProducers: ["inspect_managed_members"],
+    },
   );
   if (!request.ok) return request;
   const left = readManagedMemberEvidence(request.value.input.left, "left");

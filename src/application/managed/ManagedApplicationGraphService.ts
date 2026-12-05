@@ -71,7 +71,16 @@ const resolveManagedGraphEvidenceInput = (
     rawInput,
     managedApplicationGraphReferenceInputSchema,
     lookup,
-    options,
+    {
+      ...options,
+      // Summary receipts are inspect_analysis_view Evidence; resolve each to
+      // the parent producer this projection authenticates.
+      completeProducers: [
+        "inspect_managed_artifact",
+        "inspect_managed_members",
+        "inspect_managed_native_boundaries",
+      ],
+    },
   );
   return request.ok ? readManagedGraphProjection(request.value.input) : request;
 };

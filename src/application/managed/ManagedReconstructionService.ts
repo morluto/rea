@@ -30,7 +30,12 @@ const resolveManagedReconstructionEvidenceInput = (
     rawInput,
     managedReconstructionImportRequestSchema,
     lookup,
-    options,
+    {
+      ...options,
+      // A detail-summary receipt is inspect_analysis_view Evidence; its
+      // parent_evidence_id is the inspect_managed_members record to lock.
+      completeProducers: ["inspect_managed_members"],
+    },
   );
   if (!parsed.ok) return parsed;
   return resolveManagedReconstructionImport(parsed.value.input);
