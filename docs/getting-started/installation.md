@@ -1827,6 +1827,45 @@ overrides, analysis seeds and extra analysis extensions are not admitted with
 this setting; unset it to use their existing workflows.
 The checkpoint directory must be private to the current user.
 
+#### Resume an interrupted Ghidra analysis queue
+
+Set `REA_GHIDRA_CHECKPOINT_MODE=queue` with a checkpoint-enabled Ghidra build on
+Linux or macOS. The distribution must include
+`support/checkpoint/capabilities.json` declaring queue checkpoint protocol 1.
+For example, point the CLI at the checkpoint-enabled Ghidra 12.4 DEV distribution.
+
+```bash
+export GHIDRA_INSTALL_DIR=/absolute/ghidra_12.4_DEV
+export REA_GHIDRA_CHECKPOINT_DIR=/absolute/rea-checkpoints
+export REA_GHIDRA_CHECKPOINT_MODE=queue
+rea inspect /absolute/target/app --provider ghidra --json > evidence.json
+```
+
+The CLI writes live `rea_progress` JSON lines on stderr. Progress records can
+include the REA run ID, the current phase, completed and pending units, percentage
+and phase ETA. Unknown phase totals stay unknown. The scheduler's total is work
+known at that point and can grow during discovery. Ghidra application and script
+logs, the run receipt and analyzer range journals remain under the target and
+profile checkpoint directory after interruption. Successful operations keep
+the ordinary REA Evidence format.
+
+Repeat the original command to restore the newest verified database/queue pair
+after an interruption. REA matches the target SHA-256, analysis profile,
+protocol and installed Base, Generic and Decompiler JAR digests before it
+selects a checkpoint. A valid older generation can recover from corruption of
+the newest. A completed Program takes precedence. An interruption during import
+can require reimport, and an interrupted callback starts from its saved
+scheduler boundary. Worker-private state depends on analyzer support in Ghidra.
+An analyzer exception stops the REA open and leaves its journal; use the Ghidra
+checkpoint launcher for continued analysis or targeted range repair. REA's
+interactive decompilation operates on the completed Program and uses its
+existing per-call settings.
+
+Choose `REA_GHIDRA_CHECKPOINT_MODE=completed` for the completed-Program workflow
+above. Each mode has its own checkpoint namespace. Queue recovery can use
+storage proportional to the packed program and range journals. The per-attempt
+logs and published recovery generations are retained for inspection.
+
 REA analysis snapshots remain separate immutable query results. Initial analysis
 has a stable generation bound to the target and analysis profile: publishing its
 first checkpoint neither replaces a live MCP session nor invalidates its initial

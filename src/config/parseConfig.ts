@@ -169,6 +169,9 @@ export const parseConfig = (
     ghidraCheckpointSaveWait: parseGhidraCheckpointSaveWait(
       environment.REA_GHIDRA_CHECKPOINT_SAVE_WAIT_MS,
     ),
+    ...(env.REA_GHIDRA_CHECKPOINT_MODE === undefined
+      ? {}
+      : { ghidraCheckpointMode: env.REA_GHIDRA_CHECKPOINT_MODE }),
     ghidraJavaHome: env.JAVA_HOME,
     ghidraStartupTimeoutMs: ghidraStartup ?? DEFAULT_GHIDRA_STARTUP_TIMEOUT_MS,
     ghidraCancelGrace: parseGhidraCancelGrace(
