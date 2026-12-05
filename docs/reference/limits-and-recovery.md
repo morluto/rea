@@ -472,7 +472,11 @@ does not fit:
   `{kind: "evidence-json", offset, limit}` pages the exact JSON text of the
   retained record in UTF-16 code units. It is the recovery every client can
   follow. Joining every page in offset order
-  reproduces it exactly, and no page splits a surrogate pair. With `limit`
+  reproduces it exactly, and no page splits a surrogate pair. With a retained
+  source, add top-level `retain_page: false` to every paging request to avoid
+  using investigation storage for page records. The response still carries the
+  same page Evidence, parent ID, and next offset. Omit the option when you want
+  to reference the page itself as a retained record. With `limit`
   omitted, each page is the largest whose view Evidence (the page text with
   its identity, subject, source and coverage, measured as delivered) fits
   the effective agent result budget, up to 1,048,576 code units, so `next`
