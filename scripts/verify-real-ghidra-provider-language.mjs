@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 import { SUPPORTED_GHIDRA_VERSION } from "../dist/ghidra/GhidraReleasePolicy.js";
@@ -14,7 +13,6 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -23,11 +21,13 @@ import {
   requireMcpOperationResult,
   requireMcpOutput,
 } from "./lib/mcp-verifier-results.mjs";
+import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import {
   assertVerifierCleanupComplete,
   completeVerifierRun,
   createVerifierRun,
 } from "./lib/verifier-run.mjs";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
 
 if (process.argv.length !== 2)
   throw new Error(
@@ -42,7 +42,6 @@ if (process.env.GHIDRA_INSTALL_DIR === undefined)
   throw new Error(
     "Set GHIDRA_INSTALL_DIR to a bring-your-own Ghidra installation.",
   );
-const exec = promisify(execFile);
 const run = createVerifierRun();
 const root = fileURLToPath(new URL("..", import.meta.url));
 const ghidra = await realpath(process.env.GHIDRA_INSTALL_DIR);
@@ -243,27 +242,38 @@ await withServer(ghidra, async ({ call, refuse, fail }) => {
     decompiled_return: "3",
   };
   await call("close_binary");
-  const { stdout } = await exec(
-    process.execPath,
-    [
-      entrypoint,
-      "inspect-native-load-image",
-      sh4Path,
-      "--target-format",
-      "raw-binary",
-      "--ghidra-language-id",
-      SH4.language_id,
-      "--ghidra-compiler-spec-id",
-      SH4.compiler_spec_id,
-      "--base-address",
-      "0x8c000000",
-      "--entry-point",
-      "0x8c000010",
-      "--provider",
-      "ghidra",
-      "--json",
-    ],
-    { env: environment(ghidra), timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
+  // The command owner confirms cleanup of the CLI's Ghidra children; it closes
+  // here on success and failure, before the run's process lineage is checked.
+  const commands = await createVerifierCommands();
+  const { stdout } = await withVerifierCleanup(
+    () =>
+      commands.exec(
+        process.execPath,
+        [
+          entrypoint,
+          "inspect-native-load-image",
+          sh4Path,
+          "--target-format",
+          "raw-binary",
+          "--ghidra-language-id",
+          SH4.language_id,
+          "--ghidra-compiler-spec-id",
+          SH4.compiler_spec_id,
+          "--base-address",
+          "0x8c000000",
+          "--entry-point",
+          "0x8c000010",
+          "--provider",
+          "ghidra",
+          "--json",
+        ],
+        {
+          env: environment(ghidra),
+          timeout: 240000,
+          maxBuffer: 16 * 1024 * 1024,
+        },
+      ),
+    [() => commands.close()],
   );
   const cli = evidence(JSON.parse(stdout), sh4);
   assert.deepEqual(cli.normalized_result, loaded);
