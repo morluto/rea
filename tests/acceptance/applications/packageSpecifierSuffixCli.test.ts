@@ -1,7 +1,5 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { expect } from "vitest";
@@ -231,15 +229,14 @@ const createPackageSpecifierFixture = async (): Promise<{
   readonly source: string;
 }> => {
   const root = await createTestTempDirectory("rea-package-specifier-suffix-");
-  const packagePath = join(root, "node_modules", "fixture");
-  const legacyPackagePath = join(root, "node_modules", "legacy");
-  await Promise.all([
-    mkdir(packagePath, { recursive: true }),
-    mkdir(join(legacyPackagePath, "nested"), { recursive: true }),
-  ]);
-  await writeFile(
-    join(root, "package.json"),
-    JSON.stringify({
+  const source = requests
+    .map(
+      ({ specifier }, index) =>
+        `import value${index} from ${JSON.stringify(specifier)};`,
+    )
+    .join("\n");
+  await writeFixtureFiles(root, {
+    "package.json": JSON.stringify({
       name: "rea-self-fixture",
       exports: {
         ".": { import: "./root.cjs", require: "./require.cjs" },
@@ -250,23 +247,12 @@ const createPackageSpecifierFixture = async (): Promise<{
         },
       },
     }),
-  );
-  const source = requests
-    .map(
-      ({ specifier }, index) =>
-        `import value${index} from ${JSON.stringify(specifier)};`,
-    )
-    .join("\n");
-  await Promise.all([
-    writeFile(join(root, "main.mjs"), source),
-    writeFile(join(root, "root.cjs"), "module.exports = 11;"),
-    writeFile(join(root, "feature.cjs"), "module.exports = 22;"),
-    writeFile(join(root, "punctuated.cjs"), "module.exports = 33;"),
-    writeFile(join(root, "require.cjs"), "module.exports = -1;"),
-  ]);
-  await writeFile(
-    join(packagePath, "package.json"),
-    JSON.stringify({
+    "main.mjs": source,
+    "root.cjs": "module.exports = 11;",
+    "feature.cjs": "module.exports = 22;",
+    "punctuated.cjs": "module.exports = 33;",
+    "require.cjs": "module.exports = -1;",
+    "node_modules/fixture/package.json": JSON.stringify({
       exports: {
         "./feature": "./feature.cjs",
         "./literal?cache=1": "./literal.cjs",
@@ -275,39 +261,23 @@ const createPackageSpecifierFixture = async (): Promise<{
         "./child/%2\te%2\te/feature": "./literal.cjs",
       },
     }),
-  );
-  await Promise.all([
-    writeFile(join(packagePath, "feature.cjs"), 'module.exports = "feature";'),
-    writeFile(join(packagePath, "literal.cjs"), 'module.exports = "literal";'),
-    writeFile(
-      join(legacyPackagePath, "package.json"),
-      JSON.stringify({ name: "legacy", main: "./main.cjs" }),
-    ),
-    writeFile(
-      join(legacyPackagePath, "main.cjs"),
-      'module.exports = "legacy root";',
-    ),
-    writeFile(
-      join(legacyPackagePath, "feature.js"),
-      'module.exports = "legacy feature";',
-    ),
-    writeFile(
-      join(legacyPackagePath, "with space.js"),
+    "node_modules/fixture/feature.cjs": 'module.exports = "feature";',
+    "node_modules/fixture/literal.cjs": 'module.exports = "literal";',
+    "node_modules/legacy/package.json": JSON.stringify({
+      name: "legacy",
+      main: "./main.cjs",
+    }),
+    "node_modules/legacy/main.cjs": 'module.exports = "legacy root";',
+    "node_modules/legacy/feature.js": 'module.exports = "legacy feature";',
+    "node_modules/legacy/with space.js":
       'module.exports = "legacy spaced feature";',
-    ),
-    writeFile(
-      join(legacyPackagePath, "literal%2e.js"),
+    "node_modules/legacy/literal%2e.js":
       'module.exports = "legacy literal percent";',
-    ),
-    writeFile(
-      join(legacyPackagePath, "nested", "package.json"),
-      JSON.stringify({ main: "./main.cjs" }),
-    ),
-    writeFile(
-      join(legacyPackagePath, "nested", "main.cjs"),
-      'module.exports = "legacy nested";',
-    ),
-  ]);
+    "node_modules/legacy/nested/package.json": JSON.stringify({
+      main: "./main.cjs",
+    }),
+    "node_modules/legacy/nested/main.cjs": 'module.exports = "legacy nested";',
+  });
   return { root, source };
 };
 

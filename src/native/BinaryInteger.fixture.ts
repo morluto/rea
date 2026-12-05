@@ -56,3 +56,16 @@ export const uint64LE = (value: number | bigint): Buffer => {
   bytes.writeBigUInt64LE(BigInt(value));
   return bytes;
 };
+
+/** Encode a nonnegative fixture integer as unsigned LEB128. */
+export const encodeUleb = (value: number | bigint): Buffer => {
+  const bytes: number[] = [];
+  let rest = BigInt(value);
+  do {
+    let byte = Number(rest & 0x7fn);
+    rest >>= 7n;
+    if (rest !== 0n) byte |= 0x80;
+    bytes.push(byte);
+  } while (rest !== 0n);
+  return Buffer.from(bytes);
+};

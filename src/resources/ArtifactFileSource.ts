@@ -15,7 +15,10 @@ import {
 } from "./ArtifactFileOperation.js";
 import { ArtifactReaderFailure } from "./ArtifactReader.js";
 import { ArtifactResourceScope } from "./ArtifactResourceScope.js";
-import { digestReadableToCompletion } from "./StreamDigest.js";
+import {
+  digestReadableToCompletion,
+  type StreamDigestObserver,
+} from "./StreamDigest.js";
 import { artifactFileAdmissionFailure } from "./ArtifactFileAdmission.js";
 
 /** Verify an admitted descriptor against the regular file still named by its path. */
@@ -86,14 +89,21 @@ export class ArtifactFileSource {
     return this.#scope.run(() => this.#verifySelectedPath(signal));
   }
 
-  /** Bind verified bytes to the inventory's expected whole-carrier identity. */
-  bindSha256(expectedSha256: string, signal?: AbortSignal): Promise<void> {
+  /** Bind verified bytes to the inventory's expected whole-carrier identity.
+   * An observer receives provisional bytes. Publish its facts only after binding succeeds.
+   */
+  bindSha256(
+    expectedSha256: string,
+    signal?: AbortSignal,
+    observe?: StreamDigestObserver,
+  ): Promise<void> {
     return this.#scope.run(() =>
       this.#bind(
         expectedSha256,
         signal,
         () => this.#verify(signal),
         () => this.#verify(),
+        observe,
       ),
     );
   }
@@ -126,6 +136,7 @@ export class ArtifactFileSource {
   async #sha256(
     handle: FileHandle,
     signal: AbortSignal | undefined,
+    observe?: StreamDigestObserver,
   ): Promise<string> {
     const { sha256 } = await digestReadableToCompletion(
       readFileHandleChunks(handle, {
@@ -138,6 +149,8 @@ export class ArtifactFileSource {
           ),
       }),
       signal,
+      undefined,
+      observe,
     );
     return sha256;
   }
@@ -147,9 +160,13 @@ export class ArtifactFileSource {
     signal: AbortSignal | undefined,
     verify: () => Promise<StableRegularFileDescriptor>,
     verifyCompletion: () => Promise<StableRegularFileDescriptor>,
+    observe?: StreamDigestObserver,
   ): Promise<void> {
     const { handle } = await verify();
-    const observed = this.#boundSha256 ?? (await this.#sha256(handle, signal));
+    const observed =
+      observe === undefined && this.#boundSha256 !== undefined
+        ? this.#boundSha256
+        : await this.#sha256(handle, signal, observe);
     // A completed digest needs source validation before late cancellation can
     // decide the outcome; unverified bytes must not establish a contradiction.
     await verifyCompletion();

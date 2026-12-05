@@ -1,3 +1,4 @@
+import { noProviderEffects } from "./analysisExecution.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { onTestFinished } from "vitest";
@@ -45,15 +46,7 @@ export const composedWorkflowFixture = async (
           reason: null,
           cachePolicy: options.live === true ? "live" : "snapshot",
           limitations: [],
-          effects: {
-            mutatesArtifact: false,
-            launchesProcess: false,
-            mayShowUi: false,
-            mayAccessNetwork: false,
-            mayWriteFilesystem: false,
-            changesPermissions: false,
-            requiresRoot: false,
-          },
+          effects: noProviderEffects(),
         }),
       ),
     ...(options.profiled === false

@@ -47,8 +47,11 @@ cliTest(
       });
       expect(result.exitCode).toBe(1);
       expect(result.json).toMatchObject({
-        code: moduleCount < 13 ? "partial" : "artifact_operation_failed",
-        retryable: moduleCount < 13,
+        code:
+          moduleCount < 13
+            ? "resource_constraint"
+            : "artifact_operation_failed",
+        retryable: false,
         details:
           moduleCount < 13
             ? {
@@ -90,7 +93,7 @@ cliTest(
       return result.json;
     };
     expect(await inspect()).toMatchObject({
-      retryable: true,
+      retryable: false,
       details: {
         reason: "limit",
         reader_limit: {
@@ -104,7 +107,7 @@ cliTest(
     expect(await inspect()).toMatchObject({
       code: "unsupported_target",
       retryable: false,
-      retry: "none",
+      retry_class: "never",
       details: {
         path: source,
         failure_kind: "truncated",

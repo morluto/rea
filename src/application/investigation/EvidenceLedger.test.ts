@@ -4,6 +4,7 @@ import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import {
   createEvidence,
   withEvidenceCallerInputPath,
+  withEvidenceProviderSelection,
 } from "../../domain/evidence.js";
 import { createEvidenceBundle } from "../../domain/evidenceBundle.js";
 import { recordUnknownInputSchema } from "../../domain/residualUnknown.js";
@@ -20,12 +21,15 @@ const TARGET: BinaryTarget = {
 };
 const PROVIDER = { id: "fixture", name: "Fixture provider", version: "1" };
 
-it("updates caller spellings independently while preserving the semantic record", () => {
-  const evidence = createEvidence(TARGET, PROVIDER, {
+const healthEvidence = (target = TARGET) =>
+  createEvidence(target, PROVIDER, {
     operation: "health",
     parameters: {},
     result: true,
   });
+
+it("updates caller spellings independently while preserving the semantic record", () => {
+  const evidence = healthEvidence();
   const original = withEvidenceCallerInputPath(evidence, undefined, {
     operations_path: "./queries",
     other: "./unchanged",
@@ -93,23 +97,19 @@ it("updates caller spellings independently while preserving the semantic record"
 
 describe("evidence ledger recording", () => {
   it("deduplicates and atomically imports bundles", () => {
-    const evidence = createEvidence(TARGET, PROVIDER, {
-      operation: "health",
-      parameters: {},
-      result: true,
-    });
+    const evidence = healthEvidence();
     const ledger = new EvidenceLedger();
     expect(ledger.record(evidence)).toEqual({ ok: true, value: "added" });
-    const relocated = createEvidence(
-      { ...TARGET, path: "/relocated/different-name" },
-      PROVIDER,
-      { operation: "health", parameters: {}, result: true },
-    );
+    const relocated = healthEvidence({
+      ...TARGET,
+      path: "/relocated/different-name",
+    });
     expect(relocated.evidence_id).toBe(evidence.evidence_id);
     expect(ledger.record(relocated)).toEqual({
       ok: true,
       value: "duplicate",
     });
+    const cached = ledger.immutableBundle();
     expect(ledger.import(createEvidenceBundle([evidence]))).toEqual({
       ok: true,
       value: {
@@ -119,12 +119,12 @@ describe("evidence ledger recording", () => {
         replacements: [],
       },
     });
+    expect(ledger.immutableBundle()).toBe(cached);
     expect(ledger.export().records).toEqual([evidence]);
-    const relocatedBundleRecord = createEvidence(
-      { ...TARGET, path: "/relocated/fixture-renamed" },
-      PROVIDER,
-      { operation: "health", parameters: {}, result: true },
-    );
+    const relocatedBundleRecord = healthEvidence({
+      ...TARGET,
+      path: "/relocated/fixture-renamed",
+    });
     expect(
       ledger.import(createEvidenceBundle([relocatedBundleRecord])),
     ).toEqual({
@@ -143,6 +143,9 @@ describe("evidence ledger recording", () => {
       },
     });
     expect(ledger.get(evidence.evidence_id)).toEqual(relocatedBundleRecord);
+    const updated = ledger.immutableBundle();
+    expect(updated).not.toBe(cached);
+    expect(updated.records).toEqual([relocatedBundleRecord]);
     expect(ledger.export().records).toEqual([relocatedBundleRecord]);
     expect(
       ledger.import(createEvidenceBundle([relocatedBundleRecord])),
@@ -317,11 +320,7 @@ describe("evidence ledger metadata imports", () => {
 
 describe("evidence bundle imports", () => {
   it("classifies an authenticated Evidence record as the wrong import kind", () => {
-    const record = createEvidence(TARGET, PROVIDER, {
-      operation: "health",
-      parameters: {},
-      result: true,
-    });
+    const record = healthEvidence();
     const result = new EvidenceLedger().import(record);
     expect(result).toMatchObject({
       ok: false,
@@ -366,4 +365,84 @@ describe("evidence bundle imports", () => {
     });
     expect(ledger.export().records).toEqual([first]);
   });
+});
+
+it("reports actual duplicate metadata and preserves retained caller choices", () => {
+  const original = withEvidenceCallerInputPath(
+    healthEvidence(),
+    "./original-alias",
+  );
+  const ledger = new EvidenceLedger();
+  expect(ledger.record(original).ok).toBe(true);
+  const supplied = withEvidenceProviderSelection(
+    healthEvidence({ ...TARGET, path: "/relocated/fixture" }),
+    {
+      selection_source: "request",
+      candidates: [
+        {
+          provider: PROVIDER,
+          selected: true,
+          availability: "available",
+          target_support: "supported",
+          rejection_codes: [],
+        },
+      ],
+    },
+  );
+  const changed = ledger.recordWithMetadata(supplied);
+  if (!changed.ok) throw changed.error;
+  const retained = ledger.forAnalysis(original.evidence_id)!;
+  expect(changed.value).toEqual({
+    disposition: "duplicate",
+    replacements: [{ kind: "metadata", previous: original, current: retained }],
+  });
+  expect(retained.evidence_id).toBe(original.evidence_id);
+  expect(retained.caller_input_path).toBe("./original-alias");
+  expect(retained.subject).toMatchObject({ local_path: "/relocated/fixture" });
+  expect(retained.provider_selection).toEqual(supplied.provider_selection);
+  expect(ledger.recordWithMetadata(supplied)).toEqual({
+    ok: true,
+    value: { disposition: "duplicate", replacements: [] },
+  });
+  // Generic duplicate recording does not infer or erase historical provenance.
+  expect(ledger.recordWithMetadata(original)).toEqual({
+    ok: true,
+    value: { disposition: "duplicate", replacements: [] },
+  });
+  expect(ledger.forAnalysis(original.evidence_id)).toBe(retained);
+});
+
+it("retains the original record when duplicate metadata exceeds capacity", () => {
+  const original = healthEvidence();
+  const probe = new EvidenceLedger();
+  expect(probe.record(original).ok).toBe(true);
+  const ledger = new EvidenceLedger({
+    maximumRepresentationBytes: probe.statistics().retainedRepresentationBytes,
+  });
+  expect(ledger.record(original).ok).toBe(true);
+  const supplied = withEvidenceProviderSelection(original, {
+    selection_source: "request",
+    candidates: [
+      {
+        provider: PROVIDER,
+        selected: true,
+        availability: "available",
+        target_support: "supported",
+        rejection_codes: [],
+      },
+    ],
+  });
+  const refused = ledger.recordWithMetadata(supplied);
+  expect(refused.ok).toBe(false);
+  if (refused.ok) return;
+  expect(projectAnalysisError(refused.error)).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      partial_observation: {
+        kind: "retained-evidence",
+        evidence_id: original.evidence_id,
+      },
+    },
+  });
+  expect(ledger.get(original.evidence_id)).toEqual(original);
 });

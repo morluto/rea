@@ -29,7 +29,13 @@ it("retains the source depth limit after a leading comment", () => {
 it.each(["// header only", "/* unterminated", "/* header */ not-a-container"])(
   "does not admit missing or unsupported root values: %s",
   (source) => {
-    expect(() => parseXmlPropertyList(source)).toThrow();
+    expect(() => parseXmlPropertyList(source)).toThrow(
+      expect.objectContaining({
+        _tag: "ParseFailureError",
+        kind: "malformed",
+        message: expect.stringContaining("text data outside of root node"),
+      }),
+    );
   },
 );
 

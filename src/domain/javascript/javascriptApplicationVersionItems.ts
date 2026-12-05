@@ -1,3 +1,5 @@
+import { countValues } from "../valueCounts.js";
+import { appendToMapList } from "../appendToMapList.js";
 import { absenceClaimable, canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
@@ -11,9 +13,10 @@ import type { JavaScriptApplicationGraph } from "./javascriptApplicationGraph.js
 import { javaScriptFileOccurrenceSchema } from "./javascriptArtifactFiles.js";
 import { applicationEndpointCorrespondence } from "./javascriptApplicationEndpointCorrespondence.js";
 import type { ApplicationVersionComparisonItem } from "./javascriptApplicationVersionComparisonSchemas.js";
-import type {
-  ApplicationVersionMatchingProjection,
-  ApplicationVersionNodePair,
+import {
+  uniqueStringProperty,
+  type ApplicationVersionMatchingProjection,
+  type ApplicationVersionNodePair,
 } from "./javascriptApplicationVersionKeys.js";
 
 /** All classified entities and their complete ambiguity candidate sets. */
@@ -63,20 +66,6 @@ interface RelationshipIndex {
   readonly adjacency: ReadonlyMap<string, readonly IndexedRelationship[]>;
 }
 
-type OneSidedNode =
-  | {
-      readonly left: ApplicationNode;
-      readonly right?: never;
-      readonly candidateRightNodeIds: readonly string[];
-      readonly candidateLeftNodeIds?: never;
-    }
-  | {
-      readonly left?: never;
-      readonly right: ApplicationNode;
-      readonly candidateRightNodeIds?: never;
-      readonly candidateLeftNodeIds: readonly string[];
-    };
-
 type ComparisonItemSemantic<
   Item extends ApplicationVersionComparisonItem =
     ApplicationVersionComparisonItem,
@@ -89,18 +78,13 @@ export const classifyJavaScriptApplicationVersions = (
   matching: ApplicationVersionMatchingProjection,
   context: ItemContextInput,
 ): ApplicationVersionItemProjection => {
-  const pairByLeft = new Map(
-    matching.pairs.map(({ left, right }) => [
-      left.node_id,
-      `pair:${left.node_id}:${right.node_id}`,
-    ]),
-  );
-  const pairByRight = new Map(
-    matching.pairs.map(({ left, right }) => [
-      right.node_id,
-      `pair:${left.node_id}:${right.node_id}`,
-    ]),
-  );
+  const pairByLeft = new Map<string, string>();
+  const pairByRight = new Map<string, string>();
+  for (const { left, right } of matching.pairs) {
+    const pair = `pair:${left.node_id}:${right.node_id}`;
+    pairByLeft.set(left.node_id, pair);
+    pairByRight.set(right.node_id, pair);
+  }
   const fullContext: ItemContext = {
     leftGraph: context.leftGraph,
     rightGraph: context.rightGraph,
@@ -117,26 +101,12 @@ export const classifyJavaScriptApplicationVersions = (
     leftUnresolvedEndpointKinds: unresolvedEndpointKinds(context.leftGraph),
     rightUnresolvedEndpointKinds: unresolvedEndpointKinds(context.rightGraph),
   };
-  const leftItems = matching.unmatchedLeft.map((node) => {
-    const candidates = matching.candidatesForLeft.get(node.node_id) ?? [];
-    return unmatchedItem(
-      {
-        left: node,
-        candidateRightNodeIds: candidates,
-      },
-      fullContext,
-    );
-  });
-  const rightItems = matching.unmatchedRight.map((node) => {
-    const candidates = matching.candidatesForRight.get(node.node_id) ?? [];
-    return unmatchedItem(
-      {
-        right: node,
-        candidateLeftNodeIds: candidates,
-      },
-      fullContext,
-    );
-  });
+  const leftItems = matching.unmatchedLeft.map((node) =>
+    unmatchedItem("left", node, matching, fullContext),
+  );
+  const rightItems = matching.unmatchedRight.map((node) =>
+    unmatchedItem("right", node, matching, fullContext),
+  );
   return {
     items: [
       ...matching.pairs.map((pair) => matchedItem(pair, fullContext)),
@@ -152,9 +122,10 @@ const matchedItem = (
   pair: ApplicationVersionNodePair,
   context: ItemContext,
 ): ApplicationVersionComparisonItem => {
+  const { left, right, ...match } = pair;
   const relationships = compareRelationships(pair, context);
   const sourceAnalysisUncertain =
-    hasUnexaminedSourceFile(pair.left) || hasUnexaminedSourceFile(pair.right);
+    hasUnexaminedSourceFile(left) || hasUnexaminedSourceFile(right);
   const dimensions = changedDimensions(
     pair,
     relationships,
@@ -162,9 +133,9 @@ const matchedItem = (
   );
   const complete = graphsComplete(context);
   const ownEvidenceUncertain =
-    ownPresenceUncertain(pair.left) || ownPresenceUncertain(pair.right);
+    ownPresenceUncertain(left) || ownPresenceUncertain(right);
   const endpointTargetUncertain =
-    unresolvedEndpointTarget(pair.left) || unresolvedEndpointTarget(pair.right);
+    unresolvedEndpointTarget(left) || unresolvedEndpointTarget(right);
   const observedChange =
     !ownEvidenceUncertain &&
     (dimensions.includes("content") || dimensions.includes("properties"));
@@ -194,16 +165,21 @@ const matchedItem = (
       : dimensions;
   const semantic: ComparisonItemSemantic = {
     status,
-    node_kind: pair.left.kind,
-    left_node_id: pair.left.node_id,
-    right_node_id: pair.right.node_id,
-    match: matchedMatch(pair),
+    node_kind: left.kind,
+    left_node_id: left.node_id,
+    right_node_id: right.node_id,
+    match: {
+      status: "matched",
+      ...match,
+      candidate_left_node_ids: [],
+      candidate_right_node_ids: [],
+    },
     dimensions: finalDimensions,
-    evidence_links: itemEvidenceLinks(pair.left, pair.right, context),
+    evidence_links: itemEvidenceLinks(left, right, context),
     limitations: [
       ...new Set([
-        ...ownComparisonLimitations(pair.left),
-        ...ownComparisonLimitations(pair.right),
+        ...ownComparisonLimitations(left),
+        ...ownComparisonLimitations(right),
       ]),
       ...matchLimitations(pair),
       ...(sourceAnalysisUncertain
@@ -232,184 +208,104 @@ const matchedItem = (
 };
 
 const unmatchedItem = (
-  member: OneSidedNode,
-  context: ItemContext,
-): ApplicationVersionComparisonItem =>
-  member.left === undefined
-    ? rightOnlyItem(member.right, member.candidateLeftNodeIds, context)
-    : leftOnlyItem(member.left, member.candidateRightNodeIds, context);
-
-const leftOnlyItem = (
+  side: "left" | "right",
   node: ApplicationNode,
-  candidateNodeIds: readonly string[],
+  matching: ApplicationVersionMatchingProjection,
   context: ItemContext,
 ): ApplicationVersionComparisonItem => {
-  const [firstCandidate, ...remainingCandidates] = candidateNodeIds;
+  const onLeft = side === "left";
+  const candidatesForNode = onLeft
+    ? matching.candidatesForLeft
+    : matching.candidatesForRight;
+  const [first, ...rest] = candidatesForNode.get(node.node_id) ?? [];
   const common = {
     node_kind: node.kind,
-    evidence_links: itemEvidenceLinks(node, undefined, context),
+    evidence_links: itemEvidenceLinks(
+      onLeft ? node : undefined,
+      onLeft ? undefined : node,
+      context,
+    ),
   };
-  if (firstCandidate !== undefined)
+  if (first !== undefined) {
+    const candidates: [string, ...string[]] = [first, ...rest];
+    const empty: [] = [];
+    const ambiguous = {
+      status: "ambiguous",
+      basis: "none",
+      confidence: "unknown",
+    } as const;
     return itemWithId({
       ...common,
       status: "unknown",
-      left_node_id: node.node_id,
-      right_node_id: null,
-      match: {
-        status: "ambiguous",
-        basis: "none",
-        confidence: "unknown",
-        candidate_left_node_ids: [],
-        candidate_right_node_ids: [firstCandidate, ...remainingCandidates],
-      },
+      ...(onLeft
+        ? {
+            left_node_id: node.node_id,
+            right_node_id: null,
+            match: {
+              ...ambiguous,
+              candidate_left_node_ids: empty,
+              candidate_right_node_ids: candidates,
+            },
+          }
+        : {
+            left_node_id: null,
+            right_node_id: node.node_id,
+            match: {
+              ...ambiguous,
+              candidate_left_node_ids: candidates,
+              candidate_right_node_ids: empty,
+            },
+          }),
       dimensions: ["availability"],
       limitations: [
         ...ownComparisonLimitations(node),
         AMBIGUOUS_MATCH_LIMITATION,
       ],
     });
-  if (ownPresenceUncertain(node) || unresolvedEndpointTarget(node))
-    return itemWithId({
-      ...common,
-      status: "unknown",
-      left_node_id: node.node_id,
-      right_node_id: null,
-      match: unmatchedMatch(),
-      dimensions: ["availability"],
-      limitations: ownComparisonLimitations(node),
-    });
-  const endpointGap = oppositeEndpointUncertain(
-    node,
-    context.rightUnresolvedEndpointKinds,
-  );
-  const absenceObserved =
-    !endpointGap && absenceClaimable(context.rightGraph.coverage);
-  return itemWithId({
-    ...common,
-    status: absenceObserved ? "removed" : "unknown",
-    left_node_id: node.node_id,
-    right_node_id: null,
-    match: unmatchedMatch(),
-    dimensions:
-      absenceObserved || endpointGap
-        ? ["availability"]
-        : ["availability", "coverage"],
-    limitations: [
-      ...ownComparisonLimitations(node),
-      ...(endpointGap
-        ? [ENDPOINT_ABSENCE_LIMITATION]
-        : absenceObserved
-          ? []
-          : [INCOMPLETE_GRAPH_LIMITATION]),
-    ],
-  });
-};
-
-const rightOnlyItem = (
-  node: ApplicationNode,
-  candidateNodeIds: readonly string[],
-  context: ItemContext,
-): ApplicationVersionComparisonItem => {
-  const [firstCandidate, ...remainingCandidates] = candidateNodeIds;
-  const common = {
-    node_kind: node.kind,
-    evidence_links: itemEvidenceLinks(undefined, node, context),
-  };
-  if (firstCandidate !== undefined)
-    return itemWithId({
-      ...common,
-      status: "unknown",
-      left_node_id: null,
-      right_node_id: node.node_id,
-      match: {
-        status: "ambiguous",
-        basis: "none",
-        confidence: "unknown",
-        candidate_left_node_ids: [firstCandidate, ...remainingCandidates],
-        candidate_right_node_ids: [],
-      },
-      dimensions: ["availability"],
-      limitations: [
-        ...ownComparisonLimitations(node),
-        AMBIGUOUS_MATCH_LIMITATION,
-      ],
-    });
-  if (ownPresenceUncertain(node) || unresolvedEndpointTarget(node))
-    return itemWithId({
-      ...common,
-      status: "unknown",
-      left_node_id: null,
-      right_node_id: node.node_id,
-      match: unmatchedMatch(),
-      dimensions: ["availability"],
-      limitations: ownComparisonLimitations(node),
-    });
-  const endpointGap = oppositeEndpointUncertain(
-    node,
-    context.leftUnresolvedEndpointKinds,
-  );
-  const absenceObserved =
-    !endpointGap && absenceClaimable(context.leftGraph.coverage);
-  return itemWithId({
-    ...common,
-    status: absenceObserved ? "added" : "unknown",
-    left_node_id: null,
-    right_node_id: node.node_id,
-    match: unmatchedMatch(),
-    dimensions:
-      absenceObserved || endpointGap
-        ? ["availability"]
-        : ["availability", "coverage"],
-    limitations: [
-      ...ownComparisonLimitations(node),
-      ...(endpointGap
-        ? [ENDPOINT_ABSENCE_LIMITATION]
-        : absenceObserved
-          ? []
-          : [INCOMPLETE_GRAPH_LIMITATION]),
-    ],
-  });
-};
-
-const matchedMatch = (
-  pair: ApplicationVersionNodePair,
-): Extract<
-  ApplicationVersionComparisonItem["match"],
-  { readonly status: "matched" }
-> => {
-  const candidates: {
-    readonly candidate_left_node_ids: [];
-    readonly candidate_right_node_ids: [];
-  } = {
-    candidate_left_node_ids: [],
-    candidate_right_node_ids: [],
-  };
-  switch (pair.basis) {
-    case "exact-node-identity":
-    case "exact-content-digest":
-    case "exact-module-source-digest":
-      return {
-        status: "matched",
-        basis: pair.basis,
-        confidence: "exact",
-        ...candidates,
-      };
-    case "source-map-identity":
-      return {
-        status: "matched",
-        basis: pair.basis,
-        confidence: "high",
-        ...candidates,
-      };
-    case "structural-fingerprint":
-    case "semantic-key":
-      return {
-        status: "matched",
-        basis: pair.basis,
-        confidence: "medium",
-        ...candidates,
-      };
   }
+  const dimensions: ApplicationVersionComparisonItem["dimensions"] = [
+    "availability",
+  ];
+  let absenceObserved = false;
+  let limitation: string | undefined;
+  if (!ownPresenceUncertain(node) && !unresolvedEndpointTarget(node)) {
+    const endpointGap = oppositeEndpointUncertain(
+      node,
+      onLeft
+        ? context.rightUnresolvedEndpointKinds
+        : context.leftUnresolvedEndpointKinds,
+    );
+    if (endpointGap) limitation = ENDPOINT_ABSENCE_LIMITATION;
+    else if (
+      absenceClaimable(
+        (onLeft ? context.rightGraph : context.leftGraph).coverage,
+      )
+    )
+      absenceObserved = true;
+    else {
+      dimensions.push("coverage");
+      limitation = INCOMPLETE_GRAPH_LIMITATION;
+    }
+  }
+  const limitations = ownComparisonLimitations(node);
+  if (limitation !== undefined) limitations.push(limitation);
+  return itemWithId({
+    ...common,
+    ...(onLeft
+      ? ({
+          status: absenceObserved ? "removed" : "unknown",
+          left_node_id: node.node_id,
+          right_node_id: null,
+        } as const)
+      : ({
+          status: absenceObserved ? "added" : "unknown",
+          left_node_id: null,
+          right_node_id: node.node_id,
+        } as const)),
+    match: unmatchedMatch(),
+    dimensions,
+    limitations,
+  });
 };
 
 const unmatchedMatch = (): Extract<
@@ -509,7 +405,7 @@ const contentIdentity = (node: ApplicationNode): string | null => {
   if (node.identity.strategy === "content-digest")
     return `content:${node.identity.sha256}`;
   if (node.kind === "javascript-module")
-    return stringProperty(node, "source_sha256");
+    return uniqueStringProperty(node, "source_sha256");
   if (
     node.kind === "source-module" &&
     node.identity.strategy === "source-map-original"
@@ -626,22 +522,17 @@ const indexRelationships = (
   graph: JavaScriptApplicationGraph,
 ): RelationshipIndex => {
   const adjacency = new Map<string, IndexedRelationship[]>();
-  const add = (nodeId: string, relationship: IndexedRelationship): void => {
-    const existing = adjacency.get(nodeId);
-    if (existing === undefined) adjacency.set(nodeId, [relationship]);
-    else existing.push(relationship);
-  };
   for (const edge of graph.edges) {
     const coverageLimited =
       edge.properties.pairing_basis === IPC_COVERAGE_LIMITED_PAIRING_BASIS;
-    add(edge.source_node_id, {
+    appendToMapList(adjacency, edge.source_node_id, {
       direction: "out",
       relation: edge.relation,
       neighborId: edge.target_node_id,
       coverageLimited,
     });
     if (edge.target_node_id !== edge.source_node_id)
-      add(edge.target_node_id, {
+      appendToMapList(adjacency, edge.target_node_id, {
         direction: "in",
         relation: edge.relation,
         neighborId: edge.source_node_id,
@@ -693,15 +584,10 @@ const unexplainedRelationshipDifference = (
   leftPossible: readonly string[],
   rightPossible: readonly string[],
 ): boolean => {
-  const counts = (values: readonly string[]) => {
-    const result = new Map<string, number>();
-    for (const value of values) result.set(value, (result.get(value) ?? 0) + 1);
-    return result;
-  };
-  const leftCounts = counts(left);
-  const rightCounts = counts(right);
-  const leftCandidateCounts = counts(leftPossible);
-  const rightCandidateCounts = counts(rightPossible);
+  const leftCounts = countValues(left);
+  const rightCounts = countValues(right);
+  const leftCandidateCounts = countValues(leftPossible);
+  const rightCandidateCounts = countValues(rightPossible);
   for (const key of new Set([...leftCounts.keys(), ...rightCounts.keys()])) {
     const difference = (leftCounts.get(key) ?? 0) - (rightCounts.get(key) ?? 0);
     if (
@@ -793,9 +679,7 @@ const indexNativeEvidence = (
     const id = record.evidence_id;
     const digest = evidenceFileTarget(record)?.sha256;
     if (digest === undefined) continue;
-    const ids = evidenceByDigest.get(digest);
-    if (ids === undefined) evidenceByDigest.set(digest, [id]);
-    else ids.push(id);
+    appendToMapList(evidenceByDigest, digest, id);
   }
   return evidenceByDigest;
 };
@@ -824,17 +708,6 @@ const itemWithId = <Semantic extends ComparisonItemSemantic>(
   ...semantic,
   item_id: `javc_item_${digestCanonicalValue(semantic, "Application version item")}`,
 });
-
-const stringProperty = (node: ApplicationNode, key: string): string | null => {
-  const values = [
-    ...new Set(
-      node.observations
-        .map(({ properties: values }) => values[key])
-        .filter((value): value is string => typeof value === "string"),
-    ),
-  ];
-  return values.length === 1 ? (values[0] ?? null) : null;
-};
 
 const graphsComplete = (context: ItemContext): boolean =>
   absenceClaimable(context.leftGraph.coverage) &&

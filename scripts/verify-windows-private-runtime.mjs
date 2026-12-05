@@ -21,12 +21,24 @@ import { requireOrdinaryWindowsVerifierCaller } from "./lib/windows-ordinary-use
 import {
   privateArtifacts,
   verifyRuntimeAccess,
+  ownWindowsRuntimeAccess,
 } from "./lib/windows-private-runtime-access.mts";
 
-if (process.platform !== "win32" || process.argv.length !== 4)
+const hosted = process.argv.length === 5 && process.argv[4] === "--hosted";
+if (process.platform !== "win32" || (!hosted && process.argv.length !== 4))
   throw new Error(
     "Usage on Windows: npm run verify:windows-private-runtime -- <shared qualification directory> <process-boundary.exe>",
   );
+if (hosted) {
+  let admitted = false;
+  for await (const bytes of process.stdin.iterator({
+    destroyOnReturn: false,
+  })) {
+    admitted = bytes.length === 1 && bytes[0] === 1;
+    break;
+  }
+  assert.ok(admitted, "Owner did not receive Job Object admission");
+}
 await requireOrdinaryWindowsVerifierCaller();
 const { WindowsPrivateRuntime } =
   await import("../dist/windows/WindowsPrivateRuntime.js");
@@ -35,7 +47,7 @@ const probe = resolve(process.argv[3]);
 const commands = await createVerifierCommands();
 const interruption = bindVerifierCommandInterruption(commands);
 
-async function verifyPeers(root) {
+async function verifyPeers(root, access) {
   const script = fileURLToPath(
     new URL("./verify/windows/private-runtime-read.ps1", import.meta.url),
   );
@@ -55,25 +67,22 @@ async function verifyPeers(root) {
   );
   const owner = JSON.parse(stdout);
   assert.equal(verifyRuntimeAccess(root, owner.sid, owner), "owner");
-  const pending = new Set(["SYSTEM", "unrelated user"]);
   const input = createInterface({
     input: process.stdin,
     signal: interruption.signal,
   });
   try {
-    console.error(
-      `Runtime: ${root}\nRun the read probe in each designated session and paste its JSON line here (SYSTEM and unrelated local user).`,
-    );
-    for await (const line of input) {
-      const role = verifyRuntimeAccess(root, owner.sid, JSON.parse(line));
-      assert.ok(
-        pending.delete(role),
-        `Unexpected or repeated ${role} observation`,
-      );
-      if (pending.size === 0) return;
-    }
-    interruption.throwIfInterrupted();
-    throw new Error(`Missing read observations: ${[...pending].join(", ")}`);
+    await access.collect({
+      root,
+      ownerSid: owner.sid,
+      hosted,
+      lines: input,
+      signal: interruption.signal,
+      publish: () =>
+        console.error(
+          `Runtime: ${root}\nRun the read probe in each designated session and paste its JSON line here (SYSTEM and unrelated local user).`,
+        ),
+    });
   } finally {
     input.close();
   }
@@ -81,10 +90,11 @@ async function verifyPeers(root) {
 
 async function qualify(fixture) {
   let runtime;
-  const close = fixture.releaseAfter(async () => {
-    await commands.close();
-    await runtime?.close();
-  });
+  const access = ownWindowsRuntimeAccess(
+    fixture,
+    () => commands.close(),
+    () => runtime?.close(),
+  );
   const parent = join(fixture.path, "parent");
   const moved = join(fixture.path, "renamed");
   const outside = join(fixture.path, "outside");
@@ -136,8 +146,8 @@ async function qualify(fixture) {
   await assert.rejects(rename(parent, moved), (error) =>
     ["EPERM", "EBUSY", "EACCES"].includes(error.code),
   );
-  await verifyPeers(root);
-  await close();
+  await verifyPeers(root, access);
+  await access.close();
   await runtime.close();
   await assert.rejects(lstat(root), { code: "ENOENT" });
   assert.deepEqual(await readdir(parent), ["control.bin"]);

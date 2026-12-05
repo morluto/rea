@@ -290,12 +290,23 @@ describe("source-map section-boundary candidates", () => {
 });
 
 describe("source-map layout admission", () => {
-  it.each(["g", "!", "AA", "D"])(
-    "rejects malformed VLQ/components: %s",
-    (mappings) => {
-      expect(() => trace({ ...leaf, mappings })).toThrow();
-    },
-  );
+  it.each([
+    ["g", "Source-map VLQ ends with an unfinished continuation."],
+    ["!", expect.stringContaining('"mappings"')],
+    ["AA", "Source-map segment requires one, four or five VLQ components."],
+    [
+      "D",
+      "Decoded local or absolute position, source index or name index is invalid.",
+    ],
+  ])("rejects malformed VLQ/components: %s", (mappings, message) => {
+    expect(() => trace({ ...leaf, mappings })).toThrow(
+      expect.objectContaining({
+        _tag: "ParseFailureError",
+        kind: "malformed",
+        message,
+      }),
+    );
+  });
   it.each([",", ",AAAA", "AAAA,,A", "AAAA,", "AAAA,;A"])(
     "rejects empty mapping segments around commas: %s",
     (mappings) => {

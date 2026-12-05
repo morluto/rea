@@ -1,5 +1,8 @@
-param([Parameter(Mandatory)][string] $Root, [Parameter(Mandatory)][string] $Probe)
+param([Parameter(Mandatory)][string] $Root, [Parameter(Mandatory)][string] $Probe, [switch] $WaitForJob)
 $ErrorActionPreference = 'Stop'
+if ($WaitForJob -and [Console]::OpenStandardInput().ReadByte() -ne 1) {
+    throw 'Peer probe did not receive Job Object admission.'
+}
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 if ($Root -notmatch '^[A-Za-z]:\\' -or [IO.Path]::GetFullPath($Root) -cne $Root -or
     [IO.Path]::GetFileName($Root) -notmatch '^private-[0-9a-f]{32}$') {

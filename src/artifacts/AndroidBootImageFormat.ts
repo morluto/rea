@@ -1,19 +1,20 @@
-import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
 import { logicalPathNfc } from "../domain/artifactIdentity.js";
-import { err, ok, type Result } from "../domain/result.js";
+import type { Result } from "../domain/result.js";
 import {
   ANDROID_BOOT_MAGIC,
   VENDOR_BOOT_MAGIC,
 } from "../domain/androidBootImageFormat.js";
 import {
+  captureParseFailure,
   decodeLimit,
   malformedInput,
-  ParseFailureError,
   truncatedInput,
   unsupportedInput,
   type LimitRef,
+  type ParseFailureError,
 } from "../domain/parseFailure.js";
-import { BinaryReader } from "../domain/binaryContainer.js";
+import { createBinaryReaderCache } from "../domain/binaryContainer.js";
 
 /**
  * Android boot (`ANDROID!`, versions 0-4) and vendor boot (`VNDRBOOT`,
@@ -51,7 +52,12 @@ const BOARD_ID_OFFSET = 12 + RAMDISK_NAME_SIZE;
 
 export type AndroidBootCompression = "gzip" | "lz4" | "zstd";
 
-export interface AndroidBootComponentPlan {
+interface BootImageRange {
+  readonly offset: number;
+  readonly size: number;
+}
+
+export interface AndroidBootComponentPlan extends BootImageRange {
   readonly role:
     | "kernel"
     | "ramdisk"
@@ -63,8 +69,6 @@ export interface AndroidBootComponentPlan {
     | "signature";
   readonly path: string;
   readonly index: number;
-  readonly offset: number;
-  readonly size: number;
   readonly loadAddress: number | null;
   readonly ramdiskType: number | null;
   readonly ramdiskTypeName: string | null;
@@ -113,19 +117,17 @@ export interface AndroidBootParse {
   /** Page-aligned end after the last component; trailing padding may be absent. */
   readonly imageEnd: number;
   readonly limitations: readonly string[];
-  readonly tableRange: {
-    readonly offset: number;
-    readonly size: number;
-  } | null;
-  readonly vendorRamdiskSection: {
-    readonly offset: number;
-    readonly size: number;
-  } | null;
+  /** Declared layout bytes before `imageEnd` that no component exposes. */
+  readonly unexposedLayoutBytes: boolean;
+  readonly tableRange: BootImageRange | null;
+  readonly vendorRamdiskSection: BootImageRange | null;
 }
 
 export interface VendorRamdiskTableParse {
   readonly components: readonly AndroidBootComponentPlan[];
   readonly limitations: readonly string[];
+  /** Vendor ramdisk section bytes that no table entry exposes. */
+  readonly unexposedSectionBytes: boolean;
 }
 
 export interface AvbFooterFacts {
@@ -175,15 +177,6 @@ export const ANDROID_BOOT_FIXED_LIMITS: ReadonlyMap<
   [VENDOR_RAMDISK_ENTRY_SIZE_LIMIT.name, VENDOR_RAMDISK_ENTRY_SIZE_LIMIT],
 ]);
 
-const parsed = <T>(read: () => T): Result<T, ParseFailureError> => {
-  try {
-    return ok(read());
-  } catch (cause) {
-    if (!(cause instanceof ParseFailureError)) throw cause;
-    return err(cause);
-  }
-};
-
 const requireBytes = (buffer: Buffer, length: number, what: string): void => {
   if (buffer.length < length)
     throw truncatedInput(
@@ -193,27 +186,20 @@ const requireBytes = (buffer: Buffer, length: number, what: string): void => {
     );
 };
 
-const LE_BOOT_READERS = new WeakMap<Buffer, BinaryReader>();
-const BE_BOOT_READERS = new WeakMap<Buffer, BinaryReader>();
-
-const cachedBootReader = (buffer: Buffer, little: boolean): BinaryReader => {
-  const cache = little ? LE_BOOT_READERS : BE_BOOT_READERS;
-  let reader = cache.get(buffer);
-  if (reader === undefined) {
-    reader = new BinaryReader(buffer, little, ANDROID_BOOT_FORMAT);
-    cache.set(buffer, reader);
-  }
-  return reader;
-};
+const littleEndianBootReader = createBinaryReaderCache(
+  true,
+  ANDROID_BOOT_FORMAT,
+);
+const bigEndianBootReader = createBinaryReaderCache(false, ANDROID_BOOT_FORMAT);
 
 const u32 = (buffer: Buffer, offset: number): number => {
   requireBytes(buffer, offset + 4, "header");
-  return cachedBootReader(buffer, true).u32(offset);
+  return littleEndianBootReader(buffer).u32(offset);
 };
 
 const u64 = (buffer: Buffer, offset: number, what: string): number => {
   requireBytes(buffer, offset + 8, what);
-  const reader = cachedBootReader(buffer, true);
+  const reader = littleEndianBootReader(buffer);
   const low = reader.u32(offset);
   const high = reader.u32(offset + 4);
   if (high > 0x1f_ffff) formatError(`${what} exceeds a safe integer`);
@@ -222,7 +208,7 @@ const u64 = (buffer: Buffer, offset: number, what: string): number => {
 
 const u64be = (buffer: Buffer, offset: number, what: string): number => {
   requireBytes(buffer, offset + 8, what);
-  const reader = cachedBootReader(buffer, false);
+  const reader = bigEndianBootReader(buffer);
   const high = reader.u32(offset);
   const low = reader.u32(offset + 4);
   if (high > 0x1f_ffff) formatError(`${what} exceeds a safe integer`);
@@ -294,10 +280,7 @@ const requireHeaderSize = (
 const requireFileCovers = (
   fileSize: number,
   headerSize: number,
-  ranges: readonly ({
-    readonly offset: number;
-    readonly size: number;
-  } | null)[],
+  ranges: readonly (BootImageRange | null)[],
 ): number => {
   if (!Number.isSafeInteger(fileSize) || fileSize < 0)
     formatError("file size is not a safe nonnegative integer");
@@ -322,18 +305,10 @@ const untilNul = (bytes: Buffer): Buffer => {
   return nul === -1 ? bytes : bytes.subarray(0, nul);
 };
 
-const decodeText = (bytes: Buffer): string | null => {
-  try {
-    return decodeStrictUtf8(bytes, "preserve");
-  } catch {
-    return null;
-  }
-};
-
 const decodeField = (
   bytes: Buffer,
 ): { readonly text: string | null; readonly hex: string } => ({
-  text: decodeText(untilNul(bytes)),
+  text: decodeUtf8PreservingBomOrNull(untilNul(bytes)),
   hex: bytes.toString("hex"),
 });
 
@@ -360,42 +335,38 @@ const commandFields = (
     commandLine:
       extraBytes === null
         ? cmdline.text
-        : decodeText(
+        : decodeUtf8PreservingBomOrNull(
             Buffer.concat([untilNul(cmdlineBytes), untilNul(extraBytes)]),
           ),
   };
 };
 
 const decodeOsVersion = (
-  raw: number,
-): {
-  readonly osVersion: string | null;
-  readonly securityPatchLevel: string | null;
-  readonly limitation: string | null;
-} => {
-  const major = (raw >>> 25) & 0x7f;
-  const minor = (raw >>> 18) & 0x7f;
-  const patch = (raw >>> 11) & 0x7f;
-  const year = (raw >>> 4) & 0x7f;
-  const month = raw & 0xf;
+  osVersionRaw: number,
+  limitations: string[],
+): Pick<
+  AndroidBootParse,
+  "osVersionRaw" | "osVersion" | "securityPatchLevel"
+> => {
+  const major = (osVersionRaw >>> 25) & 0x7f;
+  const minor = (osVersionRaw >>> 18) & 0x7f;
+  const patch = (osVersionRaw >>> 11) & 0x7f;
+  const year = (osVersionRaw >>> 4) & 0x7f;
+  const month = osVersionRaw & 0xf;
   const osVersion =
     major === 0 && minor === 0 && patch === 0
       ? null
       : `${String(major)}.${String(minor)}.${String(patch)}`;
-  if (year === 0 && month === 0)
-    return { osVersion, securityPatchLevel: null, limitation: null };
-  if (month < 1 || month > 12)
-    return {
-      osVersion,
-      securityPatchLevel: null,
-      limitation: `security patch month ${String(month)} is not a calendar month; the raw os_version field is retained`,
-    };
-  const monthText = String(month).padStart(2, "0");
-  return {
-    osVersion,
-    securityPatchLevel: `${String(2000 + year)}-${monthText}`,
-    limitation: null,
-  };
+  let securityPatchLevel: string | null = null;
+  if (year !== 0 || month !== 0) {
+    if (month < 1 || month > 12)
+      limitations.push(
+        `security patch month ${String(month)} is not a calendar month; the raw os_version field is retained`,
+      );
+    else
+      securityPatchLevel = `${String(2000 + year)}-${String(month).padStart(2, "0")}`;
+  }
+  return { osVersionRaw, osVersion, securityPatchLevel };
 };
 
 const baseLimitations = (
@@ -440,13 +411,21 @@ const component = (
 
 const place = (
   components: AndroidBootComponentPlan[],
-  cursor: number,
+  start: number,
   page: number,
-  planned: AndroidBootComponentPlan | null,
+  ...planned: readonly [
+    role: AndroidBootComponentPlan["role"],
+    size: number | null,
+    loadAddress: number | null,
+  ][]
 ): number => {
-  if (planned === null || planned.size === 0) return cursor;
-  components.push(planned);
-  return alignUp(endOf(cursor, planned.size), page);
+  let cursor = start;
+  for (const [role, size, loadAddress] of planned) {
+    if (size === null || size === 0) continue;
+    components.push(component(role, role, cursor, size, loadAddress));
+    cursor = alignUp(endOf(cursor, size), page);
+  }
+  return cursor;
 };
 
 const bootParse = (
@@ -492,6 +471,7 @@ const bootParse = (
   vendorRamdiskTableEntryCount: null,
   vendorRamdiskTableEntrySize: null,
   bootconfigSize: null,
+  unexposedLayoutBytes: false,
   tableRange: null,
   vendorRamdiskSection: null,
   ...fields,
@@ -537,6 +517,7 @@ const layoutLegacyTail = (
   limitations: string[],
 ): {
   readonly cursor: number;
+  readonly unexposedLayoutBytes: boolean;
   readonly recoveryDtboSize: number | null;
   readonly recoveryDtboOffset: number | null;
   readonly dtbSize: number | null;
@@ -545,6 +526,7 @@ const layoutLegacyTail = (
   if (version < 1)
     return {
       cursor,
+      unexposedLayoutBytes: false,
       recoveryDtboSize: null,
       recoveryDtboOffset: null,
       dtbSize: null,
@@ -557,6 +539,7 @@ const layoutLegacyTail = (
     "recovery_dtbo offset",
   );
   let next = cursor;
+  let unexposed = false;
   if (recoveryDtboSize > 0) {
     if (recoveryDtboOffset % page !== 0)
       formatError(
@@ -565,7 +548,8 @@ const layoutLegacyTail = (
     endOf(recoveryDtboOffset, recoveryDtboSize);
     if (recoveryDtboOffset < cursor)
       formatError("recovery_dtbo overlaps an earlier component");
-    if (recoveryDtboOffset > cursor)
+    unexposed = recoveryDtboOffset > cursor;
+    if (unexposed)
       limitations.push(
         "Bytes between the sequential layout and recovery_dtbo were not exposed as entries.",
       );
@@ -583,6 +567,7 @@ const layoutLegacyTail = (
   if (version < 2)
     return {
       cursor: next,
+      unexposedLayoutBytes: unexposed,
       recoveryDtboSize,
       recoveryDtboOffset,
       dtbSize: null,
@@ -591,12 +576,8 @@ const layoutLegacyTail = (
   const dtbSize = u32(prefix, LEGACY_V1_SIZE);
   const dtbAddr = u64(prefix, LEGACY_V1_SIZE + 4, "dtb address");
   return {
-    cursor: place(
-      components,
-      next,
-      page,
-      dtbSize === 0 ? null : component("dtb", "dtb", next, dtbSize, dtbAddr),
-    ),
+    cursor: place(components, next, page, ["dtb", dtbSize, dtbAddr]),
+    unexposedLayoutBytes: unexposed,
     recoveryDtboSize,
     recoveryDtboOffset,
     dtbSize,
@@ -625,9 +606,7 @@ const parseLegacyBoot = (
     limitations.push(
       `Header bytes after the v${String(headerVersion)} structure were not decoded.`,
     );
-  const osRaw = u32(prefix, 44);
-  const os = decodeOsVersion(osRaw);
-  if (os.limitation !== null) limitations.push(os.limitation);
+  const os = decodeOsVersion(u32(prefix, 44), limitations);
   const name = decodeField(prefix.subarray(48, 48 + NAME_SIZE));
   const commands = commandFields(
     prefix.subarray(64, 64 + BOOT_ARGS_SIZE),
@@ -640,31 +619,16 @@ const parseLegacyBoot = (
   const ramdiskAddr = u32(prefix, 20);
   const secondSize = u32(prefix, 24);
   const secondAddr = u32(prefix, 28);
-  let cursor = place(
+  const cursor = place(
     components,
     pageSize,
     pageSize,
-    kernelSize === 0
-      ? null
-      : component("kernel", "kernel", pageSize, kernelSize, kernelAddr),
+    ["kernel", kernelSize, kernelAddr],
+    ["ramdisk", ramdiskSize, ramdiskAddr],
+    ["second", secondSize, secondAddr],
   );
-  cursor = place(
-    components,
-    cursor,
-    pageSize,
-    ramdiskSize === 0
-      ? null
-      : component("ramdisk", "ramdisk", cursor, ramdiskSize, ramdiskAddr),
-  );
-  cursor = place(
-    components,
-    cursor,
-    pageSize,
-    secondSize === 0
-      ? null
-      : component("second", "second", cursor, secondSize, secondAddr),
-  );
-  const tail = layoutLegacyTail(
+  // The tail's facts are named as the parse fields they become.
+  const { cursor: imageEnd, ...tail } = layoutLegacyTail(
     prefix,
     headerVersion,
     pageSize,
@@ -680,9 +644,7 @@ const parseLegacyBoot = (
     pageSize,
     headerSize,
     headerOccupied: pageSize,
-    osVersionRaw: osRaw,
-    osVersion: os.osVersion,
-    securityPatchLevel: os.securityPatchLevel,
+    ...os,
     name: name.text,
     nameBytesHex: name.hex,
     ...commands,
@@ -691,16 +653,13 @@ const parseLegacyBoot = (
     ramdiskAddr,
     secondAddr,
     tagsAddr: u32(prefix, 32),
-    dtbAddr: tail.dtbAddr,
     kernelSize,
     ramdiskSize,
     secondSize,
-    recoveryDtboSize: tail.recoveryDtboSize,
-    recoveryDtboOffset: tail.recoveryDtboOffset,
-    dtbSize: tail.dtbSize,
+    ...tail,
     components,
     dataEnd,
-    imageEnd: tail.cursor,
+    imageEnd,
     limitations,
   });
 };
@@ -722,9 +681,7 @@ const parseModernBoot = (
     limitations.push(
       `Header bytes after the v${String(headerVersion)} structure were not decoded.`,
     );
-  const osRaw = u32(prefix, 16);
-  const os = decodeOsVersion(osRaw);
-  if (os.limitation !== null) limitations.push(os.limitation);
+  const os = decodeOsVersion(u32(prefix, 16), limitations);
   const commands = commandFields(
     prefix.subarray(44, 44 + BOOT_ARGS_SIZE + BOOT_EXTRA_ARGS_SIZE),
     null,
@@ -734,29 +691,13 @@ const parseModernBoot = (
   const signatureSize =
     headerVersion === 4 ? u32(prefix, MODERN_V3_SIZE) : null;
   const components: AndroidBootComponentPlan[] = [];
-  let cursor = place(
+  const cursor = place(
     components,
     BOOT_V3_PAGE_SIZE,
     BOOT_V3_PAGE_SIZE,
-    kernelSize === 0
-      ? null
-      : component("kernel", "kernel", BOOT_V3_PAGE_SIZE, kernelSize, null),
-  );
-  cursor = place(
-    components,
-    cursor,
-    BOOT_V3_PAGE_SIZE,
-    ramdiskSize === 0
-      ? null
-      : component("ramdisk", "ramdisk", cursor, ramdiskSize, null),
-  );
-  cursor = place(
-    components,
-    cursor,
-    BOOT_V3_PAGE_SIZE,
-    signatureSize === null || signatureSize === 0
-      ? null
-      : component("signature", "signature", cursor, signatureSize, null),
+    ["kernel", kernelSize, null],
+    ["ramdisk", ramdiskSize, null],
+    ["signature", signatureSize, null],
   );
   const dataEnd = requireFileCovers(fileSize, headerSize, components);
   return bootParse({
@@ -766,9 +707,7 @@ const parseModernBoot = (
     pageSize: BOOT_V3_PAGE_SIZE,
     headerSize,
     headerOccupied: BOOT_V3_PAGE_SIZE,
-    osVersionRaw: osRaw,
-    osVersion: os.osVersion,
-    securityPatchLevel: os.securityPatchLevel,
+    ...os,
     ...commands,
     kernelSize,
     ramdiskSize,
@@ -884,12 +823,7 @@ const parseVendorHeader = (
         ramdiskAddr,
       ),
     );
-  cursor = place(
-    components,
-    cursor,
-    pageSize,
-    dtbSize === 0 ? null : component("dtb", "dtb", cursor, dtbSize, dtbAddr),
-  );
+  cursor = place(components, cursor, pageSize, ["dtb", dtbSize, dtbAddr]);
   const tableRange =
     table !== null && table.tableSize > 0
       ? { offset: cursor, size: table.tableSize }
@@ -897,15 +831,14 @@ const parseVendorHeader = (
   if (tableRange !== null)
     cursor = alignUp(endOf(tableRange.offset, tableRange.size), pageSize);
   const bootconfigSize = table?.bootconfigSize ?? null;
-  cursor = place(
-    components,
-    cursor,
-    pageSize,
-    bootconfigSize === null || bootconfigSize === 0
-      ? null
-      : component("bootconfig", "bootconfig", cursor, bootconfigSize, null),
-  );
-  if (table !== null && table.entryCount === 0 && vendorRamdiskSize > 0)
+  cursor = place(components, cursor, pageSize, [
+    "bootconfig",
+    bootconfigSize,
+    null,
+  ]);
+  const sectionUnexposed =
+    table !== null && table.entryCount === 0 && vendorRamdiskSize > 0;
+  if (sectionUnexposed)
     limitations.push(
       "Vendor ramdisk section bytes outside the ramdisk table were not exposed as entries.",
     );
@@ -937,6 +870,7 @@ const parseVendorHeader = (
     dataEnd,
     imageEnd: cursor,
     limitations,
+    unexposedLayoutBytes: sectionUnexposed,
     tableRange,
     vendorRamdiskSection: section,
   });
@@ -964,7 +898,7 @@ export const parseAndroidBootHeader = (
   prefix: Buffer,
   fileSize: number,
 ): Result<AndroidBootParse, ParseFailureError> =>
-  parsed(() => {
+  captureParseFailure(() => {
     if (!Number.isSafeInteger(fileSize) || fileSize < 0)
       formatError("file size is not a safe nonnegative integer");
     requireBytes(prefix, 8, "header");
@@ -1004,9 +938,11 @@ const vendorRamdiskPath = (
 };
 
 const sectionCovered = (
-  entries: readonly AndroidBootComponentPlan[],
-  sectionOffset: number,
-  sectionSize: number,
+  entries: readonly BootImageRange[],
+  {
+    sectionOffset,
+    sectionSize,
+  }: { readonly sectionOffset: number; readonly sectionSize: number },
 ): boolean => {
   let covered = 0;
   const spans = entries
@@ -1022,14 +958,16 @@ const sectionCovered = (
   return covered === sectionSize;
 };
 
+interface VendorRamdiskTableLayout {
+  readonly entryCount: number;
+  readonly entrySize: number;
+  readonly sectionOffset: number;
+  readonly sectionSize: number;
+}
+
 const readVendorRamdiskTable = (
   table: Buffer,
-  input: {
-    readonly entryCount: number;
-    readonly entrySize: number;
-    readonly sectionOffset: number;
-    readonly sectionSize: number;
-  },
+  input: VendorRamdiskTableLayout,
 ): VendorRamdiskTableParse => {
   const expected = vendorTableByteLength(input.entryCount, input.entrySize);
   requireBytes(table, expected, "vendor ramdisk table");
@@ -1116,24 +1054,20 @@ const readVendorRamdiskTable = (
     limitations.push(
       `Vendor ramdisk table entries ${empty.join(", ")} declare no bytes and were omitted.`,
     );
-  if (!sectionCovered(components, input.sectionOffset, input.sectionSize))
+  const unexposedSectionBytes = !sectionCovered(components, input);
+  if (unexposedSectionBytes)
     limitations.push(
       "Vendor ramdisk section bytes outside the ramdisk table were not exposed as entries.",
     );
-  return { components, limitations };
+  return { components, limitations, unexposedSectionBytes };
 };
 
 /** Split a v4 vendor ramdisk table into non-overlapping section slices. */
 export const parseVendorRamdiskTable = (
   table: Buffer,
-  input: {
-    readonly entryCount: number;
-    readonly entrySize: number;
-    readonly sectionOffset: number;
-    readonly sectionSize: number;
-  },
+  input: VendorRamdiskTableLayout,
 ): Result<VendorRamdiskTableParse, ParseFailureError> =>
-  parsed(() => readVendorRamdiskTable(table, input));
+  captureParseFailure(() => readVendorRamdiskTable(table, input));
 
 export const absentAvbFooter = (
   limitations: readonly string[] = [],
@@ -1153,10 +1087,10 @@ const avbOverlapError = (message: string): never => {
 };
 
 const rejectVbmetaOverlap = (
-  vbmeta: { readonly offset: number; readonly size: number },
+  vbmeta: BootImageRange,
   fileSize: number,
   headerOccupied: number,
-  components: readonly { readonly offset: number; readonly size: number }[],
+  components: readonly BootImageRange[],
 ): void => {
   if (vbmeta.size === 0) return;
   if (endOf(vbmeta.offset, vbmeta.size) > fileSize - AVB_FOOTER_SIZE)
@@ -1184,17 +1118,16 @@ export const avbFooterOffset = (
   return offset >= dataEnd ? offset : null;
 };
 
-const readAvbFooter = (input: {
+interface AvbFooterInput {
   readonly fileSize: number;
   readonly dataEnd: number;
   readonly imageEnd: number;
   readonly headerOccupied: number;
-  readonly components: readonly {
-    readonly offset: number;
-    readonly size: number;
-  }[];
+  readonly components: readonly BootImageRange[];
   readonly tail: Buffer | null;
-}): AvbFooterFacts => {
+}
+
+const readAvbFooter = (input: AvbFooterInput): AvbFooterFacts => {
   if (input.fileSize < input.dataEnd)
     throw truncatedInput(
       ANDROID_BOOT_FORMAT,
@@ -1235,11 +1168,12 @@ const readAvbFooter = (input: {
     formatError(
       `AVB original image size ${originalImageSize} ends before boot image components at ${input.dataEnd}`,
     );
+  const reader = bigEndianBootReader(tail);
   return {
     present: true,
     footerSize: AVB_FOOTER_SIZE,
-    versionMajor: new BinaryReader(tail, false, ANDROID_BOOT_FORMAT).u32(4),
-    versionMinor: new BinaryReader(tail, false, ANDROID_BOOT_FORMAT).u32(8),
+    versionMajor: reader.u32(4),
+    versionMinor: reader.u32(8),
     originalImageSize,
     vbmetaOffset,
     vbmetaSize,
@@ -1251,15 +1185,7 @@ const readAvbFooter = (input: {
  * Report an AVB footer when the last 64 bytes start with AVBf and sit past
  * the actual boot components. Sizes are recorded; the footer is not verified.
  */
-export const inspectAvbFooter = (input: {
-  readonly fileSize: number;
-  readonly dataEnd: number;
-  readonly imageEnd: number;
-  readonly headerOccupied: number;
-  readonly components: readonly {
-    readonly offset: number;
-    readonly size: number;
-  }[];
-  readonly tail: Buffer | null;
-}): Result<AvbFooterFacts, ParseFailureError> =>
-  parsed(() => readAvbFooter(input));
+export const inspectAvbFooter = (
+  input: AvbFooterInput,
+): Result<AvbFooterFacts, ParseFailureError> =>
+  captureParseFailure(() => readAvbFooter(input));

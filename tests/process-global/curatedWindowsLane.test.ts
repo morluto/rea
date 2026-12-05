@@ -80,6 +80,12 @@ describe("curated Windows test lane", () => {
     );
   });
 
+  it("keeps generated npm CMD shim ownership in the Windows lane", async () => {
+    expect(await explicitPaths("windows")).toContain(
+      "tests/boundary/filesystem/clientCmdShimOwnership.test.ts",
+    );
+  });
+
   it("keeps the adjacent npm fallback regression in the lane", async () => {
     expect(await explicitPaths("windows")).toContain(
       "tests/boundary/process/packageNpmInvocation.test.ts",
@@ -89,6 +95,16 @@ describe("curated Windows test lane", () => {
   it("keeps real Git dependency-patch admission in the Windows lane", async () => {
     expect(await explicitPaths("windows")).toContain(
       "tests/boundary/filesystem/releaseProposal.test.ts",
+    );
+  });
+
+  it("keeps Ghidra transport defaults and MCP byte search in the Windows lane", async () => {
+    const paths = [
+      "tests/boundary/providers/ghidra/ghidraClientTransport.test.ts",
+      "tests/boundary/mcp/ghidraInventoryMcp.test.ts",
+    ];
+    expect(await explicitPaths("windows")).toEqual(
+      expect.arrayContaining(paths),
     );
   });
 
@@ -116,6 +132,9 @@ describe("curated Windows test lane", () => {
         "src/contracts/sessionPathInputs.test.ts",
         "tests/boundary/filesystem/directAnalysisSnapshotReplay.test.ts",
         "tests/boundary/mcp/rawBinaryMcp.test.ts",
+        "tests/boundary/filesystem/windowsTargetSeparators.test.ts",
+        "tests/boundary/mcp/serverIdentity.test.ts",
+        "src/process/WindowsBatchCommand.test.ts",
       ]),
     );
   });
@@ -205,7 +224,9 @@ it("runs the three-account proof and always removes its users in the capability 
     (step) => step.with?.name === "windows-process-boundary-fixture",
   );
   const proof = steps.findIndex((step) =>
-    step.run?.includes("./scripts/verify/windows/hosted-private-runtime.ps1"),
+    step.run?.includes(
+      "node ./scripts/verify/windows/run-hosted-private-runtime.mjs",
+    ),
   );
   const cleanup = steps.findIndex((step) =>
     step.run?.includes("Remove-LocalUser"),
@@ -238,6 +259,7 @@ it("checks the complete source with the fallback compiler before Windows build r
   const built = steps.findIndex((step) => step.run === "npm run build:cached");
   expect(restored).toBeGreaterThan(-1);
   expect(checked).toBeGreaterThan(restored);
+  expect(steps[checked]?.if).toBe("matrix.suite == 'capabilities'");
   expect(built).toBeGreaterThan(checked);
   const vitestRuns = steps
     .map((step) => step.run)

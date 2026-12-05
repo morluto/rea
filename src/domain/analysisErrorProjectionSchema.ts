@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { analysisErrorRecoverySchema } from "./analysisErrorRecovery.js";
+import { signedAfterPackingExplanationSchema } from "./artifactIntegrity.js";
 import { jsonValueSchema } from "./jsonValue.js";
 import type { AnalysisErrorProjection } from "./analysisErrorProjection.js";
 
@@ -25,7 +26,10 @@ const common = {
   category: categorySchema,
   message: z.string().min(1),
   retryable: z.boolean(),
-  retry: z.enum(["none", "backoff", "after_change"]).optional(),
+  // Always produced; optional when reading errors retained by earlier releases.
+  retry_class: z
+    .enum(["same_call", "change_first", "never", "unknown_outcome"])
+    .optional(),
   remediation: remediationSchema,
   recovery: analysisErrorRecoverySchema.optional(),
 };
@@ -69,6 +73,8 @@ export const analysisErrorProjectionSchema = z.discriminatedUnion("code", [
             declared_sha256: z.string().nullable(),
             calculated_sha256: z.string().nullable(),
             unpacked: z.boolean(),
+            signing_explanation:
+              signedAfterPackingExplanationSchema.exactOptional(),
           })
           .catchall(jsonValueSchema),
         z

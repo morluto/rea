@@ -27,6 +27,27 @@ export interface ReferenceSourceImportError {
   readonly secondaryCancellation?: { readonly cause: unknown };
 }
 
+export const referenceSourceImportFailure = (
+  code: ReferenceSourceImportError["code"],
+  message: string,
+): ReferenceSourceImportError => ({
+  tag: "reference-source-import",
+  code,
+  message,
+});
+
+export const cancelledReferenceSourceImport = (
+  cause: unknown,
+  partial?: ReferenceSourceRead,
+): ReferenceSourceImportError => ({
+  ...referenceSourceImportFailure(
+    "cancelled",
+    "Reference source import cancelled",
+  ),
+  cause,
+  ...(partial === undefined ? {} : { partial }),
+});
+
 const IMPORT_FAILURE_GUIDANCE = {
   cancelled:
     "Reference source import was cancelled. Start it again when ready.",

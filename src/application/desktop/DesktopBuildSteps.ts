@@ -7,24 +7,17 @@ import type { JsonValue } from "../../domain/jsonValue.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import type { ProgressReporter } from "../../ports/ProgressReporter.js";
 import type { StoppedCapture } from "./DesktopBuildSummary.js";
-import type {
-  BuildComputerSteps,
-  DesktopBuildComputers,
-  ForwardedResult,
+import {
+  unknownComputer,
+  type BuildComputerSteps,
+  type DesktopBuildComputers,
+  type ForwardedResult,
 } from "./DesktopBuildComputers.js";
 import type { ExportedBuild } from "./DesktopBuildExport.js";
 import type {
   CheckedTask,
   DesktopBuildWitness,
 } from "./DesktopBuildWitness.js";
-
-const unknownComputer = (operation: string) =>
-  new AnalysisInputError(operation, {
-    userMessage:
-      "No build computer has this id in this REA server; start one with start_build_computer.",
-    remediationAction: "Start one with start_build_computer.",
-    conformsToInputContract: true,
-  });
 
 type Identified<Value> = { readonly computer_id: string } & Value;
 

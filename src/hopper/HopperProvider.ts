@@ -23,12 +23,14 @@ import type {
   ProviderAvailability,
   ProviderIdentity,
   ProviderTargetSupport,
-  RetainedResourceScope,
 } from "../ports/AnalysisProvider.js";
 import type { AnalysisProfileCommitment } from "../domain/analysisProfile.js";
 import type { AppConfig } from "../config/types.js";
 import type { LinuxHopperLauncherVerification } from "../ports/LinuxHopperLauncherVerification.js";
-import { selectedHopperLauncherPath } from "../hopperPaths/HopperLauncherDiscovery.js";
+import {
+  hopperHostSupported,
+  selectedHopperLauncherPath,
+} from "../hopperPaths/HopperLauncherDiscovery.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { Logger } from "pino";
@@ -78,15 +80,7 @@ export class HopperProvider implements AnalysisProviderCandidate {
   readonly #launcherSpelling: string;
   readonly #launcherPath: string;
   readonly #ownedResources = new ArtifactResourceScope();
-  readonly #inspectionOwner: RetainedResourceScope = {
-    retain: (owner, resource) =>
-      this.#ownedResources.retain({
-        kind: "lease",
-        resource,
-        lease: AnalysisCleanupLease.forCloseOwner(owner, resource),
-      }),
-    run: (operation) => this.#ownedResources.run(operation),
-  };
+  readonly #inspectionOwner = this.#ownedResources.forCloseOwners();
 
   /**
    * Host platform, injected so availability and launch-mode decisions can be
@@ -131,7 +125,7 @@ export class HopperProvider implements AnalysisProviderCandidate {
       launcher_path: this.#launcherSpelling,
       platform: this.platform,
     };
-    if (this.platform !== "darwin" && this.platform !== "linux")
+    if (!hopperHostSupported(this.platform))
       return {
         status: "unavailable",
         code: "unsupported_host",

@@ -101,10 +101,14 @@ export type ClientConfigurationResult =
 
 /** Read-only state used to block unsafe setup plans before any mutation. */
 export type ClientConfigurationInspection =
-  | { readonly status: "already_current" }
+  | {
+      readonly status: "already_current";
+      readonly targetClient?: SetupClient;
+    }
   | {
       readonly status: "create" | "update";
       readonly backupPath?: string;
+      readonly targetClient?: SetupClient;
     }
   | {
       readonly status: "invalid";

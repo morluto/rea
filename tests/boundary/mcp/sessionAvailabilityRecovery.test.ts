@@ -22,7 +22,11 @@ import { ProviderAdapterError } from "../../../src/domain/providerAdapterError.j
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { err, ok, type Result } from "../../../src/domain/result.js";
 import { silentLogger } from "../../../src/logger.js";
-import { observed } from "../../fixtures/analysisExecution.js";
+import {
+  noProviderEffects,
+  createFixtureProviderIdentity,
+  observed,
+} from "../../fixtures/analysisExecution.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import {
@@ -115,7 +119,10 @@ it("restores MCP tool availability after cancelling a target switch", async () =
       { name: "open_binary", arguments: { path: second } },
       { signal: controller.signal },
     );
-    const cancelled = expect(switching).rejects.toThrow();
+    const cancelled = expect(switching).rejects.toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining("AbortError"),
+    });
     await providerClose.reached(switching, "provider close");
     controller.abort();
     await cancellationObserved.promise;
@@ -326,11 +333,7 @@ it("keeps provider tools available after one request reaches its deadline", asyn
 type Reply = Result<AnalysisExecution, AnalysisError>;
 type Responder = (operation: string) => Promise<Reply>;
 
-const FIXTURE = {
-  id: "fixture",
-  name: "Fixture analysis provider",
-  version: "1",
-} as const satisfies ProviderIdentity;
+const FIXTURE = createFixtureProviderIdentity() satisfies ProviderIdentity;
 const AUXILIARY = {
   id: "fixture-auxiliary",
   name: "Auxiliary fixture provider",
@@ -348,15 +351,7 @@ const liveCapability = (
     ? { available: true as const, reason: null }
     : { available: false as const, reason: declaredRefusal }),
   cachePolicy: "live",
-  effects: {
-    mutatesArtifact: false,
-    launchesProcess: false,
-    mayShowUi: false,
-    mayAccessNetwork: false,
-    mayWriteFilesystem: false,
-    changesPermissions: false,
-    requiresRoot: false,
-  },
+  effects: noProviderEffects(),
   limitations: [],
 });
 

@@ -1,3 +1,4 @@
+import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
 import { expectResultValue } from "../../support/expectResultValue.js";
 import {
   access,
@@ -7,7 +8,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import { expect } from "vitest";
 
@@ -15,6 +16,10 @@ import { MANAGED_SKILL_FILES } from "../../../src/application/SetupSkill.js";
 import { parseClientConfiguration } from "../../../src/application/ClientConfigurationDocument.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+
+const [launcherCommand, ...launcherArgs] = currentClientRegistrationCommand({
+  entrypointPath: resolve("scripts/rea.mjs"),
+});
 
 cliTest.skipIf(process.platform === "win32")(
   "configures Codex in the filesystem-selected CODEX_HOME and shared skills in HOME with backups and repeat setup",
@@ -77,7 +82,17 @@ cliTest.skipIf(process.platform === "win32")(
     );
     expect(registered.document.model).toBe("selected-model");
     expect(registered.servers.other).toMatchObject({ command: "other-server" });
-    expect(registered.servers.rea).toBeDefined();
+    expect(registered.servers.rea).toEqual({
+      command: launcherCommand,
+      args: launcherArgs,
+      env: {
+        HOPPER_LAUNCHER_PATH: join(root, "missing-hopper"),
+        GHIDRA_INSTALL_DIR: join(root, "missing-ghidra"),
+        JAVA_HOME: join(root, "missing-java"),
+      },
+      startup_timeout_sec: 30n,
+      tool_timeout_sec: 450n,
+    });
     const installed = await readFile(manifest, "utf8");
     expect(installed).toContain("name: reverse-engineer-anything");
     expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(original);

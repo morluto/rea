@@ -1,3 +1,4 @@
+import { appendToMapList } from "./appendToMapList.js";
 import { isDeepStrictEqual } from "node:util";
 
 import { evidenceFileTarget, evidenceLocalTarget } from "./evidence.js";
@@ -22,7 +23,10 @@ import {
 } from "./analysisErrorCore.js";
 import { EvidenceIntegrityError } from "./evidenceErrors.js";
 import { analysisInputErrorFromIssues } from "./inputIssueProjection.js";
-import { readEvidencePayload } from "./evidenceValidation.js";
+import {
+  readEvidencePayload,
+  readEvidenceResult,
+} from "./evidenceValidation.js";
 import { functionDossierSchema } from "./native/functionDossier.js";
 import { assessFunctionCallCoverage } from "./functionCallCoverage.js";
 import {
@@ -37,11 +41,11 @@ import {
 import type { ProcessObservationSource } from "./process/processObservation.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import {
-  countReconstructionClaimKinds,
   reconstructionClaimResultSchema,
   reconstructionClaimSelector,
   reconstructionSpecificationSchema,
   reconstructionVerificationResultSchema,
+  summarizeReconstructionClaims,
   type ReconstructionClaim as Claim,
   type ReconstructionClaimResult as ClaimResult,
   type ReconstructionObservedStatus as ObservedStatus,
@@ -143,14 +147,14 @@ export const verifyReconstruction = (
     .sort((left, right) =>
       compareUnicodeCodePoints(left.claim_id, right.claim_id),
     );
-  const failed = count(results, "fail");
-  const unresolved = count(results, "unknown");
+  const summary = summarizeReconstructionClaims(results);
   const probes = reconstructionProbes(results, heads);
   const evidenceLinks = uniqueSorted(
     results.flatMap(({ evidence_links: links }) => links),
   );
   const output = {
-    status: failed > 0 ? "fail" : unresolved > 0 ? "unknown" : "pass",
+    status:
+      summary.failed > 0 ? "fail" : summary.unknown > 0 ? "unknown" : "pass",
     specification_sha256: digestCanonicalValue(
       {
         ...specification,
@@ -160,13 +164,7 @@ export const verifyReconstruction = (
       },
       "Reconstruction specification",
     ),
-    summary: {
-      total: results.length,
-      passed: count(results, "pass"),
-      failed,
-      unknown: unresolved,
-      ...countReconstructionClaimKinds(results),
-    },
+    summary,
     claims: {
       items: results,
     },
@@ -318,20 +316,14 @@ const indexScreenshotCaptures = (records: Iterable<Evidence>) => {
       source.predicate_type !== "rea.web-screenshot"
     )
       continue;
-    const parsed = readEvidencePayload(
-      webScreenshotSchema,
-      source.normalized_result,
-      { within: ["normalized_result"] },
-    );
+    const parsed = readEvidenceResult(webScreenshotSchema, source);
     if (!parsed.ok) throw parsed.error;
     const sha256 = parsed.value.artifact.sha256;
     const capture = {
       evidenceId: source.evidence_id,
       screenshot: parsed.value,
     };
-    const existing = captures.get(sha256);
-    if (existing === undefined) captures.set(sha256, [capture]);
-    else existing.push(capture);
+    appendToMapList(captures, sha256, capture);
   }
   return captures;
 };
@@ -550,22 +542,14 @@ const readValidatedSourceFacts = (
   const processSources: ValidatedSourceFacts["processes"][number][] = [];
   for (const source of sources) {
     if (claim.kind === "behavioral") {
-      const capture = readEvidencePayload(
-        processCaptureSchema,
-        source.normalized_result,
-        { within: ["normalized_result"] },
-      );
+      const capture = readEvidenceResult(processCaptureSchema, source);
       if (!capture.ok) throw capture.error;
       processSources.push({
         evidence_id: source.evidence_id,
         capture: capture.value,
       });
     } else if (claim.kind === "structural-function") {
-      const parsedDossier = readEvidencePayload(
-        functionDossierSchema,
-        source.normalized_result,
-        { within: ["normalized_result"] },
-      );
+      const parsedDossier = readEvidenceResult(functionDossierSchema, source);
       if (!parsedDossier.ok) throw parsedDossier.error;
       const dossier = parsedDossier.value;
       const callCoverage = assessFunctionCallCoverage(
@@ -827,10 +811,6 @@ const classify = (
   return "pass";
 };
 
-const count = (
-  items: readonly ClaimResult[],
-  status: ClaimResult["status"],
-): number => items.filter((item) => item.status === status).length;
 const sameSet = (left: readonly string[], right: readonly string[]): boolean =>
   uniqueSorted(left).length === uniqueSorted(right).length &&
   uniqueSorted(left).every((id, index) => id === uniqueSorted(right)[index]);

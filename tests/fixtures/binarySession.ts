@@ -26,6 +26,8 @@ import { ARTIFACT_TOOL_CONTRACTS } from "../../src/contracts/artifactToolContrac
 
 import { err, ok as resultOk } from "../../src/domain/result.js";
 import {
+  noProviderEffects,
+  createFixtureProviderIdentity,
   availableFixtureProvider,
   supportedFixtureTarget,
   observed,
@@ -42,11 +44,7 @@ type TestBinarySessionOptions = {
 
 type FixtureClientFactory = AnalysisProvider["createClient"];
 
-const FIXTURE_IDENTITY = {
-  id: "fixture",
-  name: "Fixture analysis provider",
-  version: "1",
-} as const;
+const FIXTURE_IDENTITY = createFixtureProviderIdentity();
 
 const FIXTURE_OPERATIONS: readonly Exclude<AnalysisOperation, "health">[] = [
   ...OFFICIAL_TOOL_CONTRACTS,
@@ -72,15 +70,7 @@ export const createTestProviderRouter = (
               available: true,
               reason: null,
               cachePolicy: "live",
-              effects: {
-                mutatesArtifact: false,
-                launchesProcess: false,
-                mayShowUi: false,
-                mayAccessNetwork: false,
-                mayWriteFilesystem: false,
-                changesPermissions: false,
-                requiresRoot: false,
-              },
+              effects: noProviderEffects(),
               limitations: [],
             })),
           createClient: provider,
@@ -132,11 +122,7 @@ export const createCacheProvider = (
   calls: string[],
   mayWriteFilesystem = false,
 ): AnalysisProvider => {
-  const identity = {
-    id: "fixture",
-    name: "Fixture analysis provider",
-    version: "1",
-  } as const;
+  const identity = createFixtureProviderIdentity();
   return {
     identity: () => identity,
     resolveAnalysisProfile: () =>

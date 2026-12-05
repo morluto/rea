@@ -23,6 +23,7 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import type {
   DebuggerCleanupIncomplete,
   DebuggerCleanupIncompleteCode,
+  InferiorDispositionState,
 } from "../domain/debuggerSessionErrors.js";
 import { parseLinuxProcessStat } from "./LinuxProcessStat.js";
 import {
@@ -31,10 +32,30 @@ import {
 } from "./ownedDebuggerCleanupError.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
+/**
+ * What a completed stop established about the inferior. An unknown
+ * disposition carries the provider's reason and is never inferred from a PID
+ * or path.
+ */
+export type InferiorDisposition =
+  | { readonly state: Exclude<InferiorDispositionState, "unknown"> }
+  | { readonly state: "unknown"; readonly reason: string };
+
 /** Result of terminating one debugger process owned by this application. */
 export type OwnedDebuggerStopResult =
-  | { readonly status: "stopped" | "already_exited" }
+  | {
+      readonly status: "stopped" | "already_exited";
+      readonly inferior: InferiorDisposition;
+    }
   | ({ readonly status: "incomplete" } & DebuggerCleanupIncomplete);
+
+/** The reason a completed stop left the inferior's state unknown, if it did. */
+export const inferiorUnknownReason = (
+  stopped: OwnedDebuggerStopResult,
+): string | undefined =>
+  stopped.status !== "incomplete" && stopped.inferior.state === "unknown"
+    ? stopped.inferior.reason
+    : undefined;
 
 /**
  * A provider's refusal or failure to detach its inferior, naming why. Other
@@ -226,7 +247,19 @@ const DETACH_TIMEOUT_MS = 1_000;
 const MAX_LATE_DEBUGGER_OUTPUT_BYTES = 64 * 1024;
 export type OwnedDebuggerDetachResult =
   | { readonly status: "no-inferior" }
-  | { readonly status: "detached"; readonly outputSink: "durable" };
+  | { readonly status: "detached"; readonly outputSink: "durable" }
+  /** Detach was confirmed and every identified inferior process then ended. */
+  | { readonly status: "inferior-ended" }
+  | {
+      /**
+       * Serialized detach cannot be performed or verified because the
+       * provider's command transport did not resynchronize. The provider asks
+       * for the owned debugger to be terminated; the inferior's disposition
+       * stays unknown and is never inferred from a PID or path.
+       */
+      readonly status: "unavailable";
+      readonly reason: string;
+    };
 export interface OwnedInferiorIdentity {
   readonly pid: string;
   readonly startTime: string;
@@ -279,21 +312,59 @@ const detachAttempts = new WeakMap<
   object,
   Promise<OwnedDebuggerDetachResult>
 >();
-const detachOutcomes = new WeakMap<
-  object,
-  "confirmed" | "unconfirmed" | "inferior-ended"
->();
+/** Inferior states an owned debugger can verify before its process stops. */
+export type VerifiedInferiorDisposition = Exclude<
+  InferiorDispositionState,
+  "unknown"
+>;
+
+type DetachOutcome =
+  | {
+      readonly kind: "confirmed";
+      readonly inferior: VerifiedInferiorDisposition;
+    }
+  | { readonly kind: "unconfirmed" }
+  | { readonly kind: "unavailable"; readonly reason: string };
+const detachOutcomes = new WeakMap<object, DetachOutcome>();
+
+type VerifiedDetachResult =
+  | { readonly status: "no-inferior" | "inferior-ended" }
+  | { readonly status: "detached"; readonly outputSink: "durable" };
 
 const isVerifiedDetachResult = (
   result: unknown,
-): result is OwnedDebuggerDetachResult =>
+): result is VerifiedDetachResult =>
   typeof result === "object" &&
   result !== null &&
-  (("status" in result && result.status === "no-inferior") ||
+  (("status" in result &&
+    (result.status === "no-inferior" || result.status === "inferior-ended")) ||
     ("status" in result &&
       result.status === "detached" &&
       "outputSink" in result &&
       result.outputSink === "durable"));
+
+const verifiedDisposition = (
+  result: VerifiedDetachResult,
+): VerifiedInferiorDisposition => {
+  switch (result.status) {
+    case "no-inferior":
+      return "none_observed";
+    case "detached":
+      return "detached";
+    case "inferior-ended":
+      return "exited";
+    default:
+      return result satisfies never;
+  }
+};
+
+/** Preserve a provider's declaration that only termination remains. */
+const detachOutcomeFor = (result: OwnedDebuggerDetachResult): DetachOutcome =>
+  isVerifiedDetachResult(result)
+    ? { kind: "confirmed", inferior: verifiedDisposition(result) }
+    : result.status === "unavailable"
+      ? { kind: "unavailable", reason: result.reason }
+      : { kind: "unconfirmed" };
 
 const waitForInferiorDetach = async (
   session: object,
@@ -306,15 +377,12 @@ const waitForInferiorDetach = async (
     const tracked = pending.then(
       (result) => {
         detachAttempts.delete(session);
-        detachOutcomes.set(
-          session,
-          isVerifiedDetachResult(result) ? "confirmed" : "unconfirmed",
-        );
+        detachOutcomes.set(session, detachOutcomeFor(result));
         return result;
       },
       (cause: unknown) => {
         detachAttempts.delete(session);
-        detachOutcomes.set(session, "unconfirmed");
+        detachOutcomes.set(session, { kind: "unconfirmed" });
         throw cause;
       },
     );
@@ -337,7 +405,12 @@ const waitForInferiorDetach = async (
 interface OwnedDebuggerProcess {
   readonly id: string;
   readonly exited: boolean;
-  readonly inferiorStateUnknown?: () => boolean;
+  /**
+   * The inferior state the provider verified outside an owned detach attempt,
+   * or undefined while it is unverified. A provider that verifies its inferior
+   * only through `detachInferior` omits it.
+   */
+  readonly verifiedInferior?: () => VerifiedInferiorDisposition | undefined;
   readonly verifyInferiorsEndedAfterExit?: () => Promise<boolean>;
   readonly launched: {
     readonly process: { kill(signal: NodeJS.Signals): boolean };
@@ -361,6 +434,7 @@ const finishExitedDebuggerSession = async (
   debuggerName: string,
   platform: NodeJS.Platform,
   status: "stopped" | "already_exited",
+  inferior: InferiorDisposition,
 ): Promise<OwnedDebuggerStopResult> => {
   try {
     session.supervisor.limitAdditionalOutputBytes(
@@ -388,13 +462,33 @@ const finishExitedDebuggerSession = async (
   }
   if (platform !== "win32") session.supervisor.unrefOutputStreams();
   session.supervisor.dispose();
-  return { status };
+  return { status, inferior };
+};
+
+/** The disposition a recorded detach outcome establishes, if it settled one. */
+const recordedDisposition = (
+  outcome: DetachOutcome | undefined,
+): InferiorDisposition | undefined => {
+  switch (outcome?.kind) {
+    case "confirmed":
+      return { state: outcome.inferior };
+    case "unavailable":
+      return { state: "unknown", reason: outcome.reason };
+    case "unconfirmed":
+    case undefined:
+      return undefined;
+    default:
+      return outcome satisfies never;
+  }
 };
 
 /**
  * Stop only the directly owned debugger process, never its process group or target.
- * The caller must permanently close command admission before the first attempt;
- * retries retain completed detach facts while process termination is pending.
+ * A provider may declare detach `unavailable` when its command transport cannot
+ * resynchronize; the owned process is then terminated and the inferior's state
+ * and output route remain unknown. The caller must permanently close command
+ * admission before the first attempt; retries retain completed detach facts
+ * while process termination is pending.
  */
 export const stopOwnedDebuggerProcess = async (
   session: OwnedDebuggerProcess,
@@ -410,10 +504,14 @@ export const stopOwnedDebuggerProcess = async (
         reason: `Owned ${debuggerName} inferior detach is still pending after the process exited.`,
       };
     const detachOutcome = detachOutcomes.get(session);
-    if (
-      detachOutcome === "unconfirmed" ||
-      (detachOutcome === undefined && session.inferiorStateUnknown?.() === true)
-    ) {
+    // A recorded provider declaration that serialized detach is impossible
+    // stays unknown; process exit cannot turn it into a verified one.
+    let inferior = recordedDisposition(detachOutcome);
+    if (inferior === undefined && detachOutcome === undefined) {
+      const verified = session.verifiedInferior?.();
+      if (verified !== undefined) inferior = { state: verified };
+    }
+    if (inferior === undefined) {
       try {
         if ((await session.verifyInferiorsEndedAfterExit?.()) !== true)
           return {
@@ -421,7 +519,8 @@ export const stopOwnedDebuggerProcess = async (
             code: "inferior-disposition-unverified",
             reason: `Owned ${debuggerName} inferior disposition was not verified before the debugger exited, and no owner proof confirms the identified inferior processes have ended.`,
           };
-        detachOutcomes.set(session, "inferior-ended");
+        detachOutcomes.set(session, { kind: "confirmed", inferior: "exited" });
+        inferior = { state: "exited" };
       } catch (cause: unknown) {
         return {
           status: "incomplete",
@@ -435,6 +534,7 @@ export const stopOwnedDebuggerProcess = async (
       debuggerName,
       platform,
       "already_exited",
+      inferior,
     );
   }
   if (platform === "win32")
@@ -447,10 +547,15 @@ export const stopOwnedDebuggerProcess = async (
   // owned completion fact, even when terminating the debugger later fails.
   // Retrying the command transport can no longer improve that fact and may
   // block termination if shutdown already made the transport unavailable.
-  if (detachOutcomes.get(session) !== "confirmed") {
+  // An `unavailable` declaration is equally final: serialized detach cannot
+  // be performed now, so only terminating the owned process completes
+  // cleanup, with the inferior's disposition left unknown.
+  const detachOutcome = detachOutcomes.get(session);
+  let inferior = recordedDisposition(detachOutcome);
+  if (inferior === undefined) {
     try {
       if (session.detachInferior === undefined) {
-        detachOutcomes.set(session, "unconfirmed");
+        detachOutcomes.set(session, { kind: "unconfirmed" });
         return {
           status: "incomplete",
           code: "detach-unsupported",
@@ -467,15 +572,15 @@ export const stopOwnedDebuggerProcess = async (
           code: "detach-timeout",
           reason: `Owned ${debuggerName} inferior detach was not verified within ${String(DETACH_TIMEOUT_MS)} ms. This release has no runtime override.`,
         };
-      if (!isVerifiedDetachResult(detached)) {
-        detachOutcomes.set(session, "unconfirmed");
+      if (detached.status === "unavailable") {
+        inferior = { state: "unknown", reason: detached.reason };
+      } else if (!isVerifiedDetachResult(detached)) {
         return {
           status: "incomplete",
           code: "detach-unconfirmed",
           reason: `Owned ${debuggerName} provider did not confirm no inferior or detachment with a durable output sink.`,
         };
-      }
-      detachOutcomes.set(session, "confirmed");
+      } else inferior = { state: verifiedDisposition(detached) };
     } catch (cause: unknown) {
       return {
         status: "incomplete",
@@ -497,6 +602,7 @@ export const stopOwnedDebuggerProcess = async (
         debuggerName,
         platform,
         "stopped",
+        inferior,
       );
     return {
       status: "incomplete",
@@ -509,6 +615,7 @@ export const stopOwnedDebuggerProcess = async (
     debuggerName,
     platform,
     "stopped",
+    inferior,
   );
 };
 

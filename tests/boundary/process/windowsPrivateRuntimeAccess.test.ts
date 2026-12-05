@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  VerifierFixture,
+  withVerifierFixture,
+} from "../../../scripts/lib/verifier-fixture.mjs";
+import {
   privateArtifacts,
   verifyRuntimeAccess,
+  ownWindowsRuntimeAccess,
 } from "../../../scripts/lib/windows-private-runtime-access.mjs";
 
 const root = String.raw`C:\qualification\private-cafe`;
@@ -27,6 +32,78 @@ describe("Windows private runtime access proof", () => {
       "unrelated user",
     );
   });
+
+  it.each([
+    { name: "hosted EOF", hosted: true, lines: [], released: false, ok: false },
+    {
+      name: "unconfirmed peer output",
+      hosted: true,
+      lines: [JSON.stringify(readback(other, 5))],
+      released: false,
+      ok: false,
+    },
+    {
+      name: "confirmed shutdown before EOF",
+      hosted: true,
+      lines: ["hosted observers stopped"],
+      released: true,
+      ok: false,
+    },
+    { name: "manual EOF", hosted: false, lines: [], released: true, ok: false },
+    {
+      name: "hosted completion",
+      hosted: true,
+      lines: [
+        "hosted observers stopped",
+        JSON.stringify(readback(other, 5)),
+        JSON.stringify(readback(system, 0)),
+      ],
+      released: true,
+      ok: true,
+    },
+  ])(
+    "releases the fixture according to observer ownership on $name",
+    async ({ hosted, lines, released, ok }) => {
+      const calls: string[] = [];
+      const fixture = new VerifierFixture({
+        path: root,
+        close: async () => {
+          calls.push("fixture");
+        },
+      });
+      const access = ownWindowsRuntimeAccess(
+        fixture,
+        async () => {
+          calls.push("commands");
+        },
+        () => {
+          calls.push("runtime");
+        },
+      );
+      const run = withVerifierFixture(fixture, () =>
+        access.collect({
+          root,
+          ownerSid: owner,
+          hosted,
+          lines,
+          publish: () => {
+            calls.push("published");
+          },
+        }),
+      );
+      if (ok) await run;
+      else
+        await expect(run).rejects.toThrow(
+          released ? "Missing read observations" : "Verifier cleanup failed",
+        );
+      expect(fixture.released).toBe(released);
+      expect(calls).toEqual(
+        released
+          ? ["published", "commands", "runtime", "fixture"]
+          : ["published", "commands"],
+      );
+    },
+  );
 
   it.each([0, 2, 32])(
     "rejects a peer file result of %i instead of access denied",

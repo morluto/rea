@@ -751,7 +751,7 @@ cliTest(
           code: "unsupported_target",
           category: "unsupported_target",
           retryable: false,
-          retry: "none",
+          retry_class: "never",
           remediation: {
             action: expect.stringContaining(
               "Choose another operation or provider for this target.",

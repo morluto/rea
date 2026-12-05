@@ -44,6 +44,7 @@ import type { StableRegularFileDescriptor } from "../../filesystem/RegularFile.j
 import type { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 
 import { decodeNodeSeaBlob } from "../nodeSea/NodeSeaBlob.js";
+import { locatesQualcommMbnHashSegment } from "../QualcommMbnLocation.js";
 import { readNodeSeaBlob } from "../nodeSea/NodeSeaLocation.js";
 import { classifyArtifactContent } from "./ArtifactGraphConstruction.js";
 import {
@@ -59,6 +60,8 @@ import {
   zipRootPackageFormat,
 } from "../../domain/zipPackageFormat.js";
 import { artifactFormatDescriptor } from "../artifactFormats.js";
+import { admitEsp8266ImageHeader } from "../../domain/firmware/espImage.js";
+import { espImageReaderFailure } from "../EspImageArtifactReader.js";
 import { BinaryReader, hasXarMagic } from "../../domain/binaryContainer.js";
 import {
   classifyStableRootArtifactHandle,
@@ -111,6 +114,7 @@ export const classifyAndHashRootForInventory = async (
     | "selectedPath"
     | "expectedRootSha256"
     | "espFlashSelection"
+    | "selectedRootFormat"
     | "readerLimits"
   >,
   probeFacts?: ArtifactEmbeddedFormatProbeFacts,
@@ -192,6 +196,7 @@ export const classifyAndHashRootForInventory = async (
       options.asarHeaderAdmission,
       options.selectedPath,
       options.espFlashSelection,
+      options.selectedRootFormat,
       options.readerLimits,
     );
     const format =
@@ -327,6 +332,7 @@ const classifyRootFormat = async (
   asarHeaderAdmission?: AsarHeaderAdmission,
   selectedPath?: string,
   espFlashSelection?: EspFlashSelection,
+  selectedRootFormat?: ArtifactInventoryOptions["selectedRootFormat"],
   readerLimits: ArtifactReaderLimits = resolveArtifactReaderLimits(),
 ): Promise<ArtifactOccurrence["artifact_format"] | ArtifactFormatAdmission> => {
   const { handle } = source;
@@ -382,6 +388,12 @@ const classifyRootFormat = async (
         `ESP flash image layout is not recognized: ${selected.error}`,
       );
     return { kind: "esp-flash-image", source, location: selected.value };
+  }
+  if (selectedRootFormat === "esp8266-image") {
+    const admitted = admitEsp8266ImageHeader(evidence.prefix, archiveBytes);
+    if (!admitted.ok)
+      throw espImageReaderFailure(admitted.error, "esp8266-image");
+    return "esp8266-image";
   }
   if (nesContainerFormat(evidence.prefix) !== undefined) return "ines";
   const classificationPath = artifactNameForClassification(
@@ -523,6 +535,12 @@ const classifyRootFormat = async (
         cookie: embedded.cookie,
         carrierPathDialect: format === "pe" ? "windows" : "posix",
       };
+    if (
+      format === "elf" &&
+      embedded === undefined &&
+      (await locatesQualcommMbnHashSegment(read, archiveBytes))
+    )
+      return "qualcomm-mbn";
   }
   if (
     format === "asar" &&

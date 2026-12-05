@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import * as z from "zod";
+import type { VerifierFixture } from "./verifier-fixture.mjs";
 
 export const privateArtifacts = [
   "descriptor.json",
@@ -59,4 +60,59 @@ export function verifyRuntimeAccess(
     );
   }
   return role;
+}
+
+/** Keep a published fixture until its commands and the hosted observers have stopped. */
+export function ownWindowsRuntimeAccess(
+  fixture: Pick<VerifierFixture, "releaseAfter">,
+  closeCommands: () => Promise<void>,
+  closeRuntime: () => void | Promise<void>,
+) {
+  let awaitingShutdown = false;
+  const close = fixture.releaseAfter(async () => {
+    await closeCommands();
+    assert.ok(
+      !awaitingShutdown,
+      "Retaining the runtime because observer shutdown did not confirm",
+    );
+    await closeRuntime();
+  });
+  return {
+    close,
+    async collect(options: {
+      root: string;
+      ownerSid: string;
+      hosted: boolean;
+      lines: AsyncIterable<string> | Iterable<string>;
+      publish: () => void;
+      signal?: AbortSignal;
+    }) {
+      const pending = new Set(["SYSTEM", "unrelated user"]);
+      awaitingShutdown = options.hosted;
+      options.publish();
+      for await (const line of options.lines) {
+        if (awaitingShutdown) {
+          assert.equal(
+            line,
+            "hosted observers stopped",
+            "Missing observer shutdown confirmation",
+          );
+          awaitingShutdown = false;
+          continue;
+        }
+        const role = verifyRuntimeAccess(
+          options.root,
+          options.ownerSid,
+          JSON.parse(line),
+        );
+        assert.ok(
+          pending.delete(role),
+          `Unexpected or repeated ${role} observation`,
+        );
+        if (pending.size === 0) return;
+      }
+      options.signal?.throwIfAborted();
+      throw new Error(`Missing read observations: ${[...pending].join(", ")}`);
+    },
+  };
 }

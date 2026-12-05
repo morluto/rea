@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, realpath } from "node:fs/promises";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { dirname } from "node:path";
 
@@ -19,7 +19,10 @@ import {
   RegularFileChangedError,
 } from "../filesystem/RegularFile.js";
 import { writeClientRegistrationBackup } from "./ClientRegistrationBackup.js";
-import { resolveClientConfigTransactionPath } from "./ClientConfigPath.js";
+import {
+  isEnoentError,
+  resolveClientConfigTransactionPath,
+} from "./ClientConfigPath.js";
 import {
   ClientPrivateProfileError,
   privateProfilePermissions,
@@ -49,6 +52,8 @@ import {
   readRegularFileTextSnapshot,
 } from "../process/RegularFileRead.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { withinLexicalDirectory } from "../filesystem/cacheDirectory.js";
+import { canonicalCallerPath } from "../filesystem/canonicalCallerPath.js";
 
 export interface McpClientRegistrationReceipt {
   readonly status: "configured" | "unchanged";
@@ -94,6 +99,7 @@ export const registerMcpClients = async (
   resources: ArtifactResourceScope,
   /** The host the clients were resolved for; it decides document semantics. */
   platform: NodeJS.Platform,
+  launcherEnvironment: Readonly<NodeJS.ProcessEnv> = process.env,
 ): Promise<readonly McpClientRegistrationOutcome[]> => {
   const outcomes: McpClientRegistrationOutcome[] = [];
   let cancelled = false;
@@ -113,6 +119,7 @@ export const registerMcpClients = async (
       signal,
       resources,
       platform,
+      launcherEnvironment,
     );
     outcomes.push({ ...labels, status: "completed", result });
     cancelled =
@@ -122,8 +129,49 @@ export const registerMcpClients = async (
   return outcomes;
 };
 
-const isMissing = (cause: unknown): boolean =>
-  cause instanceof Error && "code" in cause && cause.code === "ENOENT";
+/** Project write authority comes from the resolved location, for every client. */
+const projectWriteRefusal = async (
+  client: McpRegistrationClient,
+  path: string,
+  platform: NodeJS.Platform,
+): Promise<ConfigurationError | undefined> => {
+  if (client.scope !== "project") return undefined;
+  let directory: string;
+  try {
+    directory = await realpath(client.projectRoot);
+  } catch (cause: unknown) {
+    return new ConfigurationError(
+      `The selected project directory could not be verified: ${client.projectRoot}.`,
+      { cause },
+    );
+  }
+  if (!withinLexicalDirectory(path, directory, platform))
+    return new ConfigurationError(
+      `Project configuration ${client.configPath} resolves outside the selected project directory. Select a project-only file.`,
+    );
+  for (const source of client.readOnlyConfigPaths) {
+    let physical: string;
+    try {
+      physical = await canonicalCallerPath(source);
+    } catch (cause: unknown) {
+      if (cause instanceof Error && "code" in cause && cause.code === "ENOTDIR")
+        continue;
+      return new ConfigurationError(
+        `Read-only configuration path ${source} could not be verified before writing project settings.`,
+        { cause },
+      );
+    }
+    const aliases =
+      platform === "win32"
+        ? path.toLowerCase() === physical.toLowerCase()
+        : path === physical;
+    if (aliases)
+      return new ConfigurationError(
+        `Project configuration ${client.configPath} aliases the user configuration or another read-only layer at ${source}. Select a project-only file.`,
+      );
+  }
+  return undefined;
+};
 
 /** One selected document owner admits, merges and verifies exact launcher facts. */
 export const registerMcpClient = async (
@@ -132,6 +180,7 @@ export const registerMcpClient = async (
   signal: AbortSignal | undefined,
   resources: ArtifactResourceScope,
   platform: NodeJS.Platform,
+  launcherEnvironment: Readonly<NodeJS.ProcessEnv> = process.env,
 ): Promise<
   Result<McpClientRegistrationReceipt, McpClientRegistrationFailure>
 > => {
@@ -175,11 +224,15 @@ export const registerMcpClient = async (
       );
     return await withClientConfigurationTransaction(path, async () => {
       checkCancellation();
+      const scopeFailure = await projectWriteRefusal(client, path, platform);
+      if (scopeFailure !== undefined) return retainFailure(scopeFailure);
+      checkCancellation();
       const preparation = await prepareRegistration(
         path,
         client,
         launcher,
         platform,
+        launcherEnvironment,
       );
       if (!preparation.ok) return retainFailure(preparation.error);
       const prepared = preparation.value;
@@ -368,7 +421,7 @@ const verifyRegistration = async (
       await publication.assertCurrent(readback);
       verified = await verifyEffectiveRegistration(prepared, readback);
     } catch (cause: unknown) {
-      if (cause instanceof RegularFileChangedError || isMissing(cause))
+      if (cause instanceof RegularFileChangedError || isEnoentError(cause))
         throw cause;
       verified = err(
         await registrationFailure(cause, settingsPath, resources, {

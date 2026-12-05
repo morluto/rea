@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
 import { buffer } from "node:stream/consumers";
 import type { FileHandle } from "node:fs/promises";
-import { open, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { open } from "node:fs/promises";
 
 import { expect, it, vi } from "vitest";
 import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
@@ -18,7 +17,7 @@ import {
 } from "../../domain/native/elfNotes.js";
 import { MAX_INSPECT_PE_FILE_BYTES } from "../../domain/native/peResources.js";
 import { peResourceFixture } from "../../domain/pe/peResources.fixture.js";
-import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
 import { scanCanonicalArtifactInventory } from "../../../tests/fixtures/artifactInventory.js";
 import { artifactFormatDescriptor } from "../artifactFormats.js";
 import {
@@ -37,6 +36,7 @@ import {
   denoMachO,
   denoPe,
   denoUniversal,
+  intelTrailerRecord,
   machOWithSegment,
 } from "./DenoStandalone.fixture.js";
 
@@ -77,12 +77,8 @@ it("keeps a confirmed Deno inventory when another pack recognizer is limited", a
 
 const secret = "super-secret-value";
 
-const writeCarrier = async (name: string, bytes: Buffer): Promise<string> => {
-  const root = await createTestTempDirectory("rea-deno-reader-");
-  const path = join(root, name);
-  await writeFile(path, bytes);
-  return path;
-};
+const writeCarrier = (name: string, bytes: Buffer): Promise<string> =>
+  createTestTempFile("rea-deno-reader-", name, bytes);
 
 const sectionFor = (
   contents: Buffer,
@@ -698,15 +694,10 @@ it("bounds aggregate hashing of overlapping duplicate sections by carrier size",
 
 it("leaves an x64 Mach-O with a libsui sentinel and no d3n0l4nd marker absent", async () => {
   const image = denoMachO([], { architecture: "x64" });
-  const claimed = Buffer.alloc(8);
-  claimed.writeBigUInt64LE(8n);
   const bytes = Buffer.concat([
     image,
     Buffer.from("runtime-padding-before-sentinel"),
-    Buffer.from("<~sui-data~>", "latin1"),
-    Buffer.from([0xef, 0xbe, 0xad, 0xde]),
-    claimed,
-    Buffer.from("notd3n0!"),
+    intelTrailerRecord(Buffer.from("notd3n0!")),
     Buffer.from("tail"),
   ]);
   const probe = await locateDenoStandalone(bytesHandle(bytes), bytes.length);
@@ -987,11 +978,7 @@ it("classifies repeated ELF note headers within the note ceiling's read budget",
 });
 
 const rejectedIntelSentinels = (count: number): Buffer => {
-  const sentinel = Buffer.concat([
-    Buffer.from("<~sui-data~>", "latin1"),
-    Buffer.from([0xef, 0xbe, 0xad, 0xde]),
-    Buffer.alloc(8),
-  ]);
+  const sentinel = intelTrailerRecord(Buffer.alloc(0));
   return Buffer.concat(Array.from({ length: count }, () => sentinel));
 };
 
@@ -1123,7 +1110,7 @@ it("keeps a native Intel host whose __DATA segment stores an Intel Deno executab
 
 it("ignores embedded Intel sentinels in out-of-order overlapping segments and accepts a trailer at their end", async () => {
   const section = buildDenoSection();
-  const trailer = denoIntelTrailer(section).subarray(-section.length - 24);
+  const trailer = intelTrailerRecord(section);
   const segmentSize = 72;
   const header = Buffer.alloc(32 + 3 * segmentSize);
   header.writeUInt32LE(0xfeedfacf, 0);
@@ -1244,17 +1231,6 @@ it("fails closed when the enclosing Intel trailer is truncated around a nested a
     failure: { reason: "malformed" },
   });
 });
-
-const intelTrailerRecord = (section: Buffer): Buffer => {
-  const length = Buffer.alloc(8);
-  length.writeBigUInt64LE(BigInt(section.length));
-  return Buffer.concat([
-    Buffer.from("<~sui-data~>", "latin1"),
-    Buffer.from([0xef, 0xbe, 0xad, 0xde]),
-    length,
-    section,
-  ]);
-};
 
 // The search starts at EOF and walks in 1 MiB chunks.
 const intelTrailerChunkEdge = 2 * 1024 * 1024;

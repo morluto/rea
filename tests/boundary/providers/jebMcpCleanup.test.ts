@@ -314,7 +314,13 @@ it.each(["client", "transport", "both"] as const)(
       });
       if (result.ok) throw new Error("Injected acquisition failure passed");
       expect(result.error.cleanupIncomplete).toBe(true);
-      expect(result.error.cleanupResources.length).toBeGreaterThan(0);
+      // A failed transport close also fails the client close that awaits it.
+      expect(result.error.cleanupResources).toEqual([
+        `${fixture.endpoint} (JEB MCP client)`,
+        ...(failedStage === "client"
+          ? []
+          : [`${fixture.endpoint} (JEB MCP transport)`]),
+      ]);
       expect(containsCause(result.error, primary)).toBe(true);
       await expect(provider.close()).rejects.toMatchObject({
         cleanupIncomplete: true,
