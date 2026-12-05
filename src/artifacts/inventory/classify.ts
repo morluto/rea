@@ -324,6 +324,14 @@ export const classifyEmbeddedExecutablePackage = async (
   return { status: "absent" };
 };
 
+/** A managed PE whose CLI header declares a Resources directory. */
+export const hasEmbeddedManagedResources = async (
+  probes: ArtifactEmbeddedFormatProbes,
+): Promise<boolean> => {
+  const managed = await probes.managedImage();
+  return managed.state === "located" && managed.location.resources !== null;
+};
+
 const classifyRootFormat = async (
   path: string,
   source: RootInventorySource,
@@ -541,6 +549,14 @@ const classifyRootFormat = async (
       (await locatesQualcommMbnHashSegment(read, archiveBytes))
     )
       return "qualcomm-mbn";
+    // An assembly that embeds manifest resources lists them; a carried
+    // package or an unresolved recognition keeps its own classification.
+    if (
+      format === "pe" &&
+      embeddedProbe.status === "absent" &&
+      (await hasEmbeddedManagedResources(embeddedProbes))
+    )
+      return "dotnet-assembly";
   }
   if (
     format === "asar" &&

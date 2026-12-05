@@ -1,6 +1,9 @@
 import { selectArtifactExtractionOccurrences } from "./ArtifactExtractionSelection.js";
 import type { ArtifactReaderLimits } from "../../domain/artifactReaderLimits.js";
-import { assertAdmittedRootDigest } from "../inventory/classify.js";
+import {
+  assertAdmittedRootDigest,
+  hasEmbeddedManagedResources,
+} from "../inventory/classify.js";
 import { InesArtifactReader } from "../InesArtifactReader.js";
 import { locatesQualcommMbnHashSegment } from "../QualcommMbnLocation.js";
 import {
@@ -721,6 +724,7 @@ const requireExtractableFormat = async (
           (await probes.godotPck()) !== undefined ||
           ((format === "elf" || format === "pe" || format === "mach-o") &&
             (await hasExecutablePack(probes))) ||
+          (format === "pe" && (await hasEmbeddedManagedResources(probes))) ||
           (format === "elf" &&
             (await locatesQualcommMbnHashSegment(
               (offset, length) =>

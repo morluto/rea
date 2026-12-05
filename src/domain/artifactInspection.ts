@@ -732,6 +732,17 @@ const probesForFormat = (
           "Extract the stored virtual files into a fresh owned directory, then inspect compatible source separately. Environment-file values and CA certificate bytes remain in local Evidence with their counts and byte lengths, the npm snapshot stays undecoded, and the executable stays unrun.",
       },
     ];
+  // The assembly's metadata stays the lead; its resources follow.
+  if (format === "dotnet-assembly")
+    return [
+      managedProbe("The PE declares a CLI header; read its managed metadata."),
+      {
+        operation: "extract_artifact",
+        rationale:
+          "Extract the embedded manifest resources into a fresh owned directory, then inspect each separately; a .resources member is a .NET resource set that inspect_artifact lists by resource name.",
+        authority: "artifact-bytes",
+      },
+    ];
   if (format === "dotnet-bundle")
     return [
       {
