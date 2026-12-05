@@ -1667,6 +1667,7 @@
 * **reference:** share uncounted source read fixtures ([#17023](https://github.com/morluto/rea/issues/17023)) ([0623b0d](https://github.com/morluto/rea/commit/0623b0dca7e22341b94400043db71b54cffc9437))
 * **release:** share checkpoint migration fixtures ([#16521](https://github.com/morluto/rea/issues/16521)) ([ce43425](https://github.com/morluto/rea/commit/ce43425191b987d54d017ce7dcb7af4b42f11f04))
 * **release:** share manifest check fixtures ([#16505](https://github.com/morluto/rea/issues/16505)) ([76cb7f3](https://github.com/morluto/rea/commit/76cb7f37e751c3ec9ccdb8c7201bb2f253059a62))
+* **release:** share proposal sleep spy setup ([#17209](https://github.com/morluto/rea/issues/17209)) ([5536e04](https://github.com/morluto/rea/commit/5536e0443ab5551f1216ca64b0fd6ac2749f4fb6))
 * **release:** share publication verification fixture calls ([#15954](https://github.com/morluto/rea/issues/15954)) ([e59e558](https://github.com/morluto/rea/commit/e59e5589931a6901cbc477a48d77bfc3d49d2399))
 * **release:** share workflow step command fixtures ([#16618](https://github.com/morluto/rea/issues/16618)) ([98f5910](https://github.com/morluto/rea/commit/98f5910898909755574d8e4f0a25a174e581d3ad))
 * require a matcher for every toThrow assertion ([#15577](https://github.com/morluto/rea/issues/15577)) ([6991e73](https://github.com/morluto/rea/commit/6991e735a27e5c6bcf19483f9968ac2ecd4e308a))
