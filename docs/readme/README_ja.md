@@ -1,263 +1,128 @@
 <div align="center">
 
-[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · **日本語** · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md)
-· [Ελληνικά](README_el.md) · [മലയാളം](README_ml.md) · [Roman Urdu](README_ur-Latn.md) · [Română](README_ro.md) · [Български](README_bg.md)
+<img src="../assets/rea-logo.png" alt="REA：あらゆるものをリバースエンジニアリング ロゴ" width="200">
 
 # REA：あらゆるものをリバースエンジニアリング
 
-<img src="../assets/rea-logo.png" alt="REA：あらゆるものをリバースエンジニアリング" width="240">
-
-### バイナリ、アプリケーション、実行時の動作を、ひとつの MCP でリバースエンジニアリング。
-
 **気に入った機能を見つけたら、その仕組みをバイナリのレベルまで理解する。**
+
+アプリやゲーム、ウェブサイトについて、コーディングエージェントに聞いてみましょう。REA を使うとエージェントが中身を調べ、<br />
+機能の仕組みを説明し、根拠を示したうえで、あなたのプロジェクト向けに同じような機能を作れます。
 
 [![GitHub stars](https://img.shields.io/github/stars/morluto/rea?style=flat-square&logo=github)](https://github.com/morluto/rea/stargazers)
 [![Monthly npm downloads](https://img.shields.io/npm/dm/rea-agents?style=flat-square&label=npm%20downloads)](https://www.npmjs.com/package/rea-agents)
 [![MIT license](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](../../LICENSE)
 [![skills.sh](https://skills.sh/b/morluto/rea?style=flat-square)](https://skills.sh/morluto/rea/reverse-engineer-anything)
 
-[クイックスタート](#クイックスタート) · [事例](https://rea.tools/ja/showcase/)
+<sub>[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · **日本語** · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md) · [Ελληνικά](README_el.md) · [മലയാളം](README_ml.md) · [Roman Urdu](README_ur-Latn.md) · [Română](README_ro.md) · [Български](README_bg.md) · [हिन्दी](README_hi.md) · [Nederlands](README_nl.md) · [বাংলা](README_bn.md)</sub>
 
-<a href="https://rea.tools/ja/"><img alt="REA のウェブサイトを見る" src="https://img.shields.io/badge/Visit%20our%20website-4493F8?style=for-the-badge" height="40"></a> <a href="https://discord.com/invite/GkcryMnJDM"><img alt="DiscordのREAコミュニティに参加" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="X で REA をフォロー" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
-
-[REA の仕組み](#rea-の仕組み) · [分析できる対象](#分析できる対象) · [RL 環境を構築する](#build-rl-environments) · [よくある質問](#よくある質問) · [ドキュメント](#ドキュメント)
-
-<code>npx rea-agents setup</code>
-
-</div>
-
-> [!IMPORTANT]
-> REA の公式配布元： [morluto/rea](https://github.com/morluto/rea), [rea.tools](https://rea.tools/), [rea-agents](https://www.npmjs.com/package/rea-agents) (npm).
-> インストールとリリースのリンクは、これらの公式配布元からたどってください。似たリポジトリ名やコピーされた README だけでは、公式の配布物とは確認できません。
-
-<div align="center">
+<a href="https://rea.tools/ja/get-started/"><img alt="はじめる" src="https://img.shields.io/badge/Get%20started-4493F8?style=for-the-badge" height="40"></a> <a href="https://discord.gg/GkcryMnJDM"><img alt="Discord に参加する" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="X で REA をフォロー" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
 
 <br />
 
-<img src="../assets/rea-hopper-analysis.png" alt="REA が Hopper 内で分析ブリッジを起動し、ネイティブバイナリを調べる様子" width="1200" />
+<img src="../assets/readme/hero.jpg" alt="コーディングエージェントが REA に /usr/bin/true が何をするのかを尋ねます。REA は Hopper でそれを開き、0x100000368 にあるエントリポイントを見つけて、mov w0, #0x0 と ret の 2 つの命令を示します。プログラムは成功を返して終了します。" width="1000" />
 
-<br /><br />
-
-<table aria-label="REA コミュニティ">
-<tr>
-<td align="center" width="360">
-  <a href="https://discord.gg/GkcryMnJDM">
-    <img src="../assets/discord.svg" height="42" alt="Discord" /><br />
-    <strong>リバースエンジニアリングのコミュニティに参加</strong>
-  </a><br />
-  <sub>Discord · 質問と回答 · 成果の共有</sub>
-</td>
-<td align="center" width="360">
-  <a href="https://x.com/intent/follow?screen_name=reatools">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
-      <img src="../assets/x.svg" height="42" alt="X" />
-    </picture><br />
-    <strong>X で REA をフォロー</strong>
-  </a><br />
-  <sub>@reatools · リリース · ショーケース</sub>
-</td>
-</tr>
-</table>
-
-<br />
+<sub>REA がエージェントのために実際のプログラムを Hopper で開いているところ。答えには、その根拠となる命令が添えられています。</sub>
 
 </div>
 
----
+## REA でできること
 
-アプリに、自分の製品にも取り入れたい機能を見つけましたか？エージェントに REA で調査を依頼してください。ソースコードがなくてもアプリを調べ、機能の仕組みを説明し、根拠を示したうえで、あなたのプロジェクト向けに実装できます。
+アプリで見かけた機能を、自分の製品にも取り入れたいと思ったことはありませんか？エージェントに REA で調べてもらいましょう。ソースコードがなくてもアプリを調べ、機能の仕組みを説明し、根拠を示したうえで、あなたのプロジェクト向けに同じような機能を作れます。
 
-REA はエージェントを分析ツールにつなぎ、ネイティブバイナリ、JavaScript や Electron のアプリ、.NET アセンブリ、ウェブサイトを調べられるようにします。同じツールをターミナルからも使えます。分析はローカルで実行され、結果には各結論を裏付ける根拠と制限事項が含まれます。
+REA はエージェントを分析ツールにつなぎ、ネイティブバイナリ、JavaScript や Electron のアプリ、.NET アセンブリ、ウェブサイトを調べられるようにします。同じツールをターミナルからも使えます。分析はあなたのコンピューター上で行われ、結果には各結論を裏付ける根拠と制限事項が含まれます。
 
-セットアップはエージェントに REA を登録し、対応するワークフロー指示をインストールします。ネイティブ解析には既存の Hopper、Ghidra、IDA、Kuna を使用でき、承認すれば Hopper をインストールできます。静的 JavaScript 解析にネイティブ解析エンジンは不要です。
+## はじめる
 
-## クイックスタート
+**[rea.tools のセットアップガイドに沿って進める](https://rea.tools/ja/get-started/)**。お使いのコンピューターとエージェントに合わせて手順を一つずつ案内し、貼り付けるだけでエージェントが REA をセットアップしてくれるプロンプトも用意しています。
 
-**[クイックスタート · rea.tools](https://rea.tools/ja/get-started/)**
-
-### エージェントを設定する (MCP)
-
-[Node.js と npm](../reference/supported-targets.md) をインストールしてから、解析対象のプロジェクト外にある信頼できるディレクトリで次のコマンドを実行します。
+[Node.js](https://rea.tools/ja/get-started/#install-node) をインストールしたら、分析したいプロジェクトの外にある信頼できるフォルダーで次のコマンドを実行します。
 
 ```bash
 npx rea-agents setup
 ```
 
-使うエージェントを選び、予定されている変更を確認して承認してください。セットアップは REA の MCP サーバーと対応するワークフローの手順を追加し、既存の設定をバックアップします。完了後にエージェントを再起動してください。
+エージェントを選び、セットアップの内容を承認してから、エージェントを再起動してください。セットアップは最初に既存の設定をバックアップします。ネイティブ分析には、お持ちの Hopper、Ghidra、IDA、Kuna を使えます。確認のうえで、セットアップが Hopper をインストールすることもできます。準備ができたら、[はじめての調査](https://rea.tools/ja/first-investigation/)を試してみましょう。
 
-[インストールとセットアップ](../getting-started/installation.md)
+あとで更新するときは、もう一度 `npx rea-agents@latest setup` を実行するか、エージェントに REA の更新を頼んでください。REA は、このリポジトリ、[rea.tools](https://rea.tools/ja/)、[rea-agents npm パッケージ](https://www.npmjs.com/package/rea-agents)からのみ入手してください。
 
-エージェントに依頼する：
-
-```text
-Notes アプリの検索機能の仕組みを調べ、根拠を示して、私のプロジェクトにも同様の機能を実装してください。
-```
-
-Notes を対象のアプリに置き換え、理解したい機能を指定してください。
-
-### ターミナルを使う (CLI)
-
-展開済みの JavaScript/Electron アプリのディレクトリ、または ASAR を調べます。
-
-```bash
-npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
-```
-
-結果にはモジュール、インポート、Electron の境界と、それらの根拠が含まれます。パスは対象に合わせて変更してください。Windows では、たとえば `"D:/apps/example"` を指定します。
-
-日常的に使う場合は、`rea` コマンドをインストールできます。
-
-```bash
-npm install --global rea-agents
-rea --help
-```
-
-ネイティブ分析には、先にプロバイダーの設定が必要です。ネイティブ分析のコマンド、プロバイダーの選択、スナップショット、スクリプトでの利用は、[CLI と Evidence のガイド](../getting-started/cli.md)を参照してください。
-
-[Linux の動作要件](../getting-started/installation.md#linux-owned-process-prerequisite)
-
-### REA を更新する
-
-`npm install --global` / `bun add --global` でインストールした CLI の場合：
-
-```bash
-rea update
-```
-
-`npx` を使っている場合は、次のコマンドでエージェントの設定を更新します。
-
-```bash
-npx rea-agents@latest setup
-```
-
-[更新とアンインストール](../getting-started/installation.md#diagnose-update-and-remove)
+セットアップは[対応しているエージェント](../getting-started/installation.md#supported-agents)で使えます。ローカルの MCP サーバーに対応したほかのエージェントでは[手動で登録](../getting-started/installation.md#mcp-registry)できます。更新やトラブルシューティングについては[インストールガイド](../getting-started/installation.md)を参照してください。
 
 ## 事例
 
-<a href="https://rea.tools/ja/showcase/">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/rea-showcases-dark.svg" />
-    <img alt="DX-Ball の音声パン、Notion のクリップボードブリッジ、TH04 の弾幕リングの事例を表すイラスト" src="../assets/rea-showcases.svg" />
-  </picture>
-</a>
+どの事例も、エージェントへのひとつの質問から始まります。事例を読むと、REA がどんな根拠を返し、結果をどのように確かめたかがわかります。
 
-<table>
-<tbody>
-<tr><td>
-<h3>DX-Ball：音声のパン計算を再構築する</h3>
-<p>音声の呼び出しから位置をパンに変換する補助関数をたどり、命令を調べ、不完全な疑似コードを C に書き直します。再構築した実装は、元の x86 に対する 3,205 ケースの検証を通過し、コンパイル後の関数の全 63 バイトを再現しています。</p>
-<p><a href="https://rea.tools/ja/showcase/dx-ball/">事例を読む</a> ·
-<a href="https://github.com/N0zoM1z0/dx-ball">再構築リポジトリ</a></p>
-</td></tr>
-<tr><td>
-<h3>Notion：Electron のクリップボードブリッジを追跡する</h3>
-<p>レンダラーのクリップボード API を見つけ、preload と IPC を経由してメインプロセスまでたどり、リッチなクリップボード形式を調べます。</p>
-<p><a href="https://rea.tools/ja/showcase/notion/">事例を読む</a></p>
-</td></tr>
-<tr><td>
-<h3>TH04：DOS の弾幕リングの計算を復元する</h3>
-<p>元の PC-98 ゲームの 16 ビット命令を調べ、固定角度と自機を狙う角度の計算を復元し、再構築した C++ を当時のコンパイラーの出力と比較します。</p>
-<p><a href="https://rea.tools/ja/showcase/th04/">事例を読む</a> ·
-<a href="https://github.com/N0zoM1z0/th04">再構築リポジトリ</a></p>
-</td></tr>
-</tbody>
-</table>
+### 恐竜ゲーム：走る速さを変える
 
-REA で興味深い対象を調べたら、ぜひ共有してください。[issue](https://github.com/morluto/rea/issues) または [pull request](https://github.com/morluto/rea/pulls) に、対象、調べたかったこと、REA がどう役立ったか、何が分かったかを記載してください。
+<a href="https://rea.tools/ja/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="速度スライダー付きで作り直した恐竜ゲームがジャンプしている画面と、エージェントの答え：速度は 6 から始まり、13 未満のあいだ、更新ごとに 0.001 ずつ上がる。" width="800" /></a>
+
+ゲームが速くなっていくルールを見つけ、速度スライダー付きで作り直します。
+[作り直したゲームで遊ぶ](https://rea.tools/ja/examples/dino-lab/)
+
+### Notion：コピーをページからクリップボードまで追う
+
+<a href="https://rea.tools/ja/showcase/notion/"><img src="../assets/readme/notion.jpg" alt="Notion のコピー操作の流れ。ページから preload とメインプロセスを経て Electron のクリップボードに届き、notion:clipboard:write チャネルでつながっている。" width="800" /></a>
+
+Notion のデスクトップアプリがテキストと HTML をどのようにコピーするのかを、各段階のコードとともに一歩ずつたどります。[事例を読む](https://rea.tools/ja/showcase/notion/)
+
+### Aegis：Android アプリのログインコードを作り直す
+
+<a href="https://rea.tools/ja/showcase/aegis/"><img src="../assets/readme/aegis.jpg" alt="時計の時刻を 30 秒ごとの区切りと 6 桁のコードに変換するデモと、エージェントの答え：アプリは区切りの番号とアカウントの鍵を組み合わせて計算している。" width="800" /></a>
+
+Aegis 認証アプリが 6 桁のログインコードをどう作っているのかを突き止め、時計を動かせる形でその計算を作り直します。[事例を読む](https://rea.tools/ja/showcase/aegis/)
+
+### DX-Ball：ゲームの音の左右の振り分けを取り戻す
+
+<a href="https://rea.tools/ja/showcase/dx-ball/"><img src="../assets/readme/dx-ball.jpg" alt="DX-Ball の音の左右の振り分け計算。0x00406400 にある関数から、元の 3,205 ケースと照合済みの保守できる C コードまで。" width="800" /></a>
+
+ブロックの位置によって、当たった音がどこから聞こえるかが決まる仕組みを取り戻し、作り直した C コードを 3,205 ケースで元のプログラムと照合します。
+[事例を読む](https://rea.tools/ja/showcase/dx-ball/) ·
+[再構築リポジトリ](https://github.com/N0zoM1z0/dx-ball)
+
+### CTF：フラグチェッカーを解く
+
+<a href="https://rea.tools/ja/showcase/ctf/"><img src="../assets/readme/ctf.jpg" alt="フラグチェッカーのマスクのひとつが 1 か所だけを選んでいる様子と、エージェントの答え：26 個のマスクから 26 本の方程式が得られ、それを解くとフラグになる。" width="800" /></a>
+
+DownUnderCTF の masked squares 問題にあるチェックを見つけて方程式にし、元のプログラムでフラグを確認します。
+[事例を読む](https://rea.tools/ja/showcase/ctf/)
+
+### TH04：DOS ゲームの弾の輪を取り戻す
+
+<a href="https://rea.tools/ja/showcase/th04/"><img src="../assets/readme/th04.jpg" alt="16 発の弾でできた 2 つの輪。ひとつは向きが固定され、もうひとつはプレイヤーを狙っていて、弾は 16 角度単位ずつ離れている。" width="800" /></a>
+
+PC-98 のゲームが弾の輪をどう並べ、プレイヤーに向けて狙うのかを突き止めます。
+[事例を読む](https://rea.tools/ja/showcase/th04/) ·
+[再構築リポジトリ](https://github.com/N0zoM1z0/th04)
+
+REA で面白いものを調べましたか？対象、あなたの質問、わかったことを添えて、[issue](https://github.com/morluto/rea/issues) や [pull request](https://github.com/morluto/rea/pulls) で共有してください。
 
 ## REA の仕組み
 
-エージェントは MCP 経由で REA を呼び出し、対象を調べて関連するコードを追跡します。REA は調査結果と根拠を返します。エージェントはそれを使って追加の質問をしたり、動作を説明したり、実装を書いてテストしたりします。CLI コマンドも同じワークフローを使います。
+1. **あなたが質問する**：コンピューター上のアプリ、ゲーム、ウェブサイトについてエージェントに聞きます。
+2. **REA が中身を調べる**：Hopper、Ghidra、IDA などのツールを使ってエージェントの代わりに調べ、機能を支えるコードを見つけます。
+3. **エージェントが根拠を読む**：コード、それが使われている場所、まだわかっていないことを確認します。REA に追加で質問することもできます。
+4. **エージェントが学んだことを活かす**：機能を説明したり、あなたのプロジェクト向けに同じような機能を作ってテストしたりします。
 
-![REA の調査フロー：エージェントがローカルの対象について質問し、REA が分析ツールで調査・追跡します。エージェントは返されたコード、参照、未解明の点を使い、説明、実装、テストを行います。](../../website/public/assets/figures/rea-investigation-flow.svg)
-
-[原寸大の図を開く](../../website/public/assets/figures/rea-investigation-flow.svg)。
+エージェントは MCP を通じて REA につながり、コマンドラインツールも同じ手順を実行します。
 
 <a id="current-status"></a>
 
 ## 分析できる対象
 
-ネイティブバイナリ · JavaScript / Electron · ウェブサイト · .NET アセンブリ · Android APK · ファームウェア · プロセスの動作
-
-[対応形式と動作要件](../reference/supported-targets.md)
+REA は、ネイティブバイナリ、JavaScript や Electron のアプリ、ウェブサイト、.NET アセンブリ、Android アプリ、ファームウェア、記録した実行時やネットワークの動きを扱えます。[対応する対象と要件](../reference/supported-targets.md)と[ガイド](https://rea.tools/ja/guides/)を参照してください。
 
 <a id="choosing-a-deep-analysis-provider"></a>
 
-[解析プロバイダーの選択](../reference/supported-targets.md#choosing-a-deep-analysis-provider)
+ネイティブのデコンパイルには、対象の形式とホスト OS に対応したプロバイダーを選んでください。[詳細分析プロバイダーの選び方](../reference/supported-targets.md#choosing-a-deep-analysis-provider)を参照してください。
 
-<a id="build-rl-environments"></a>
+## そのほかの機能
 
-## RL 環境を構築する
+- **コマンドラインツール。** 同じ分析をターミナルから実行できます。たとえば `npx -y rea-agents@latest analyze-javascript-application /path/to/app --json` のように使います。[CLI と Evidence のガイド](../getting-started/cli.md)を参照してください。
+- **エージェントの練習環境。** 記録したウェブセッションや Linux デスクトップアプリのローカルコピーを作り、エージェントがタスクを練習して結果を確かめられるようにします。[RL 環境を構築する](https://rea.tools/ja/guides/rl-environments/)を参照してください。
 
-記録したウェブセッションや Linux デスクトップアプリからローカル環境を作成し、エージェントにタスクを練習させて結果を確認できます。
+## 質問
 
-[RL 環境を構築する](https://rea.tools/guides/rl-environments/)
-
-## よくある質問
-
-<details>
-<summary><strong>どのエージェントで REA を使えますか？</strong></summary>
-
-ローカル MCP サーバーに対応するエージェントなら使えます。セットアップは[対応エージェント](../getting-started/installation.md#supported-agents)を設定します。その他のクライアントでは、[MCP の手動登録](../getting-started/installation.md#mcp-registry)を利用できます。
-
-</details>
-
-<details>
-<summary><strong>Hopper、Ghidra、IDA、Kuna は必要ですか？</strong></summary>
-
-深いネイティブ分析には、そのいずれかを使います。静的な JavaScript と .NET の検査には、ネイティブ分析エンジンは必要ありません。セットアップは承認後に Hopper をインストールできます。Ghidra、IDA、Kuna は既存のインストールを使います。[プロバイダーのセットアップ](../getting-started/installation.md#hopper)を参照してください。
-
-</details>
-
-<details>
-<summary><strong>先に Hopper を起動する必要はありますか？</strong></summary>
-
-REA は必要な操作の際に Hopper を起動します。macOS では、初回起動時にデモモードを選ぶか、ライセンスを有効化するよう求められることがあります。[Hopper の起動とトラブルシューティング](../getting-started/installation.md#launcher-paths-and-troubleshooting)を参照してください。
-
-</details>
-
-<details>
-<summary><strong>skills.sh からスキルをインストールすると何ができますか？</strong></summary>
-
-スキルはエージェントに調査の手順を提供します。`npx rea-agents setup` で REA の MCP サーバーを登録し、対応する手順をインストールしてから、エージェントを再起動してください。[スキルのみのインストール](../getting-started/installation.md#skill-only-installation)を参照してください。
-
-</details>
-
-<details>
-<summary><strong>REA はどのようなコードを返しますか？</strong></summary>
-
-ネイティブ分析は疑似コードとアセンブリを返します。JavaScript/Electron 分析はモジュールとその関係を復元します。エージェントはその結果を使って実装を書き、テストします。[事例](#事例)に具体的な手順があります。
-
-</details>
-
-<details>
-<summary><strong>REA はアプリをアップロードしますか？</strong></summary>
-
-REA は対象をローカルで分析します。エージェントはツールの結果を受け取り、そのモデルプロバイダーには独自のデータポリシーがあります。
-
-</details>
-
-<details>
-<summary><strong>バグに遭遇したらどうすればよいですか？</strong></summary>
-
-まず更新してください。最近のリリースですでに修正されている可能性があります。
-
-npm でインストールした CLI の場合：
-
-```bash
-rea update
-```
-
-`npx` でエージェントを設定している場合：
-
-```bash
-npx rea-agents@latest setup
-```
-
-エージェントを使っている場合は、[設定の更新](#rea-を更新する)を完了し、再起動してください。同じタスクをもう一度試し、問題が続く場合は [issue を作成](https://github.com/morluto/rea/issues)して、REA のバージョン、対象の種類、再現手順、エラー出力を記載してください。
-
-</details>
+Hopper は必要なのか、アプリがアップロードされるのか、うまくいかないときはどうすればよいのか、気になりますか？[よくある質問](https://rea.tools/ja/faq/)に答えがあります。[Discord](https://discord.gg/GkcryMnJDM) でもいつでも気軽に質問してください。
 
 ## ドキュメント
 
@@ -267,21 +132,21 @@ npx rea-agents@latest setup
 - [準備状況の確認とトラブルシューティング](../getting-started/installation.md#check-readiness-for-your-task)：特定のエージェントや分析エンジンを診断。
 - [CLI と Evidence](../getting-started/cli.md)：コマンド、プロバイダーの選択、スナップショット、インポート／エクスポート、終了ステータス。
 - [MCP 契約](../reference/mcp-contracts.md)と[エージェント向けプロンプト](../getting-started/mcp-prompts.md)：ツールの結果、セッション、ガイド付き調査。
-- [ツールカタログ](../reference/mcp-contracts.md#generated-catalog)：ビルド時に生成されるツール、プロバイダー、CLI コマンドの一覧。
+- [ツールカタログ](../reference/mcp-contracts.md#generated-catalog)：自動生成されるツール、プロバイダー、CLI コマンドの一覧。
 
 脆弱性の報告は [SECURITY.md](../../SECURITY.md) に従ってください。
 
-## コミュニティとサポート
+## コミュニティ
 
-- **Discord** — リバースエンジニアリングやものづくりに情熱を注ぐ5万人以上の仲間と、質問や調査結果を共有しましょう！ [![Discord](https://img.shields.io/badge/Join%20Discord-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/GkcryMnJDM)
-- **Twitter / X** — 最新情報やお知らせは [@reatools](https://x.com/reatools) でご覧ください。
-- **フィードバックと提案** — 新機能やファイル形式の対応を希望する場合は、[GitHub](https://github.com/morluto/rea/issues) または [Discord](https://discord.gg/GkcryMnJDM) でお知らせください。
+- **[Discord](https://discord.gg/GkcryMnJDM)**：質問したり、調べているものを共有したりできます。
+- **[X (@reatools)](https://x.com/reatools)**：リリース情報と新しい事例。
+- **[GitHub issues](https://github.com/morluto/rea/issues)**：バグの報告や、機能・ファイル形式のリクエスト。
 
-## スター履歴
+## 貢献する
 
-🎉 **GitHub スター 400,000 件、ありがとうございます！**
+REA への貢献を歓迎します！[issue を作成](https://github.com/morluto/rea/issues)してバグや機能の提案を報告したり、[pull request を送信](https://github.com/morluto/rea/pulls)してコードやドキュメントを改善したりできます。開発環境とチェックは [CONTRIBUTING.md](../../CONTRIBUTING.md)、検証レーンは[テストガイド](../development/testing.md)を参照してください。
 
-REA の利用、バグ報告、機能の要望、ビルドのテスト、修正への貢献に感謝します。
+REA を使い、バグを報告し、ビルドをテストし、修正に貢献してくださるすべての方に感謝します。
 
 <a href="https://rea.tools/ja/contributors/">
   <img src="../../website/public/contributors/avatars.png" alt="REA のコントリビューター" />
@@ -295,19 +160,13 @@ REA の利用、バグ報告、機能の要望、ビルドのテスト、修正�
   </picture>
 </a>
 
-## 貢献する
-
-REA への貢献を歓迎します！[issue を作成](https://github.com/morluto/rea/issues)してバグや機能の提案を報告したり、[pull request を送信](https://github.com/morluto/rea/pulls)してコードやドキュメントを改善したりできます。
-
-開発環境とチェックは [CONTRIBUTING.md](../../CONTRIBUTING.md)、検証レーンは[テストガイド](../development/testing.md)を参照してください。
-
 ## 免責事項
 
 責任ある利用については [DISCLAIMER.md](../../DISCLAIMER.md) を参照してください。
 
-REA は、法令に従った研究、教育、相互運用性の確保、ソフトウェアの保存、および所有するソフトウェアや調査を許可されたソフトウェアの解析を目的としています。
-
 違法または無許可の利用に関するプロジェクトの立場は、REA のすべてのバージョン、配布チャネル、およびプラットフォームに適用されます。各コピーには、それぞれに適用されるライセンスが引き続き適用されます。
+
+REA は、法令に従った研究、教育、相互運用性の確保、ソフトウェアの保存、および所有するソフトウェアや調査を許可されたソフトウェアの解析を目的としています。
 
 ## ライセンス
 

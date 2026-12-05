@@ -771,6 +771,8 @@ it("refuses a vsixmanifest with more XML nodes than its tree allowance", async (
   });
 });
 
+const missingOutEntryPoint = () => ({ path: "extension/out", present: false });
+
 const packageJsonWithMain = (main: string): string =>
   JSON.stringify({
     name: "hello",
@@ -879,10 +881,7 @@ it("does not parse or use index files when the directory package.json exceeds th
       max_manifest_bytes: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_BYTES,
     }),
   );
-  expect(report.entry_points.main).toEqual({
-    path: "extension/out",
-    present: false,
-  });
+  expect(report.entry_points.main).toEqual(missingOutEntryPoint());
   expect(report.limitations).toContain(
     VSIX_LIMITATIONS.overgrownMainDirectoryPackageJson(
       "extension/out/package.json",
@@ -1416,10 +1415,7 @@ it("keeps a directory package.json main targeting the extension root from matchi
     },
   });
   const withoutIndexReport = await parseFixtureReport(withoutIndex);
-  expect(withoutIndexReport.entry_points.main).toEqual({
-    path: "extension/out",
-    present: false,
-  });
+  expect(withoutIndexReport.entry_points.main).toEqual(missingOutEntryPoint());
 });
 
 it("reports an absolute directory package.json main absent without an index", async () => {
@@ -1433,10 +1429,7 @@ it("reports an absolute directory package.json main absent without an index", as
     },
   });
   const report = await parseFixtureReport(bytes);
-  expect(report.entry_points.main).toEqual({
-    path: "extension/out",
-    present: false,
-  });
+  expect(report.entry_points.main).toEqual(missingOutEntryPoint());
 });
 
 it.each(["{not json", "[]", "null"])(
@@ -1450,10 +1443,7 @@ it.each(["{not json", "[]", "null"])(
       },
     });
     const report = await parseFixtureReport(bytes);
-    expect(report.entry_points.main).toEqual({
-      path: "extension/out",
-      present: false,
-    });
+    expect(report.entry_points.main).toEqual(missingOutEntryPoint());
     expect(report.limitations).toContain(
       VSIX_LIMITATIONS.malformedMainDirectoryPackageJson(
         "extension/out/package.json",
@@ -1498,10 +1488,7 @@ it.each([
       extraBinaryMembers: { "extension/out/package.json": manifest },
     });
     const report = await parseFixtureReport(bytes);
-    expect(report.entry_points.main).toEqual({
-      path: "extension/out",
-      present: false,
-    });
+    expect(report.entry_points.main).toEqual(missingOutEntryPoint());
     expect(report.limitations).toContain(
       VSIX_LIMITATIONS.malformedMainDirectoryPackageJson(
         "extension/out/package.json",
@@ -1545,10 +1532,7 @@ it("does not use index files when the directory package.json is duplicated", asy
     },
   });
   const report = await parseFixtureReport(bytes);
-  expect(report.entry_points.main).toEqual({
-    path: "extension/out",
-    present: false,
-  });
+  expect(report.entry_points.main).toEqual(missingOutEntryPoint());
   expect(report.limitations).toContain(
     VSIX_LIMITATIONS.unreadMainDirectoryPackageJson(
       "extension/out/package.json",
@@ -1578,10 +1562,7 @@ it("does not use index files when the directory package.json exceeds the manifes
       max_manifest_bytes: maxManifestBytes,
     }),
   );
-  expect(report.entry_points.main).toEqual({
-    path: "extension/out",
-    present: false,
-  });
+  expect(report.entry_points.main).toEqual(missingOutEntryPoint());
   expect(report.limitations).toContain(
     VSIX_LIMITATIONS.oversizedMainDirectoryPackageJson(
       "extension/out/package.json",
@@ -1602,10 +1583,7 @@ it("treats a trailing-slash main as directory-only and skips a sibling file", as
     },
   });
   const report = await parseFixtureReport(bytes);
-  expect(report.entry_points.main).toEqual({
-    path: "extension/out",
-    present: false,
-  });
+  expect(report.entry_points.main).toEqual(missingOutEntryPoint());
 });
 
 it("resolves a trailing-slash main to the directory index over a sibling file", async () => {
@@ -1770,10 +1748,7 @@ it("does not blame case when a malformed directory package.json stops main", asy
     },
   });
   const report = await parseFixtureReport(bytes);
-  expect(report.entry_points.main).toEqual({
-    path: "extension/out",
-    present: false,
-  });
+  expect(report.entry_points.main).toEqual(missingOutEntryPoint());
   expect(report.limitations).toContain(
     VSIX_LIMITATIONS.malformedMainDirectoryPackageJson(
       "extension/out/package.json",
@@ -1853,10 +1828,7 @@ it("keeps backslashes literal in a directory main's nested package.json", async 
     },
   });
   const report = await parseFixtureReport(bytes);
-  expect(report.entry_points.main).toEqual({
-    path: "extension/out",
-    present: false,
-  });
+  expect(report.entry_points.main).toEqual(missingOutEntryPoint());
   expect(report.limitations).toContain(
     VSIX_LIMITATIONS.entryPointBackslash("extension/out/sub\\start.js"),
   );

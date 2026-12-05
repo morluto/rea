@@ -1,3 +1,5 @@
+import type { auditdLogMetadataSchema } from "../formatMetadata/androidAndSystemMetadata.js";
+import type { ReadonlySchemaOutput } from "../formatMetadata/primitives.js";
 import { AuditLogLines } from "./auditLogLines.js";
 import { createHash } from "node:crypto";
 
@@ -77,102 +79,15 @@ const RECORD_HEADER =
 /** `msg=audit(...)` can precede or follow `type=`; auditd always emits type first. */
 const AUDIT_REFERENCE = /audit\((\d+)\.(\d{1,3}):(\d+)\)/u;
 
-export interface AuditRecordDiagnostic {
-  /** 1-based source line, as counted by the reader. */
-  readonly line: number;
-  readonly reason: string;
-  /** Bounded excerpt of the offending text, never the whole record. */
-  readonly excerpt: string;
-  /** The excerpt's raw bytes, present only when they are not valid UTF-8. */
-  readonly excerpt_hex?: string;
-}
-
-export interface AuditEventTypeCount {
-  /** The label as UTF-8 text; lossy only when `type_hex` is present. */
-  readonly type: string;
-  /** The label's raw bytes, present only when they are not valid UTF-8. */
-  readonly type_hex?: string;
-  readonly count: number;
-}
-
-export interface AuditEventSummary {
-  /**
-   * `<node> <seconds>.<millis>:<serial>`, the identity records are joined on.
-   * The node part is the node's bytes with `%` and every byte outside printable
-   * ASCII percent-encoded, so distinct raw nodes never share an identity.
-   */
-  readonly event_id: string;
-  /**
-   * The `node=` host as UTF-8 text, or `null` when unqualified. Lossy only when
-   * `node_hex` is present.
-   */
-  readonly node: string | null;
-  /** The node's raw bytes, present only when they are not valid UTF-8. */
-  readonly node_hex?: string;
-  readonly event_seconds: number;
-  readonly event_millis: number;
-  readonly serial: number;
-  readonly record_count: number;
-  readonly record_types: readonly AuditEventTypeCount[];
-  /**
-   * Distinct `type=` labels not in `record_types` because the event held its
-   * per-event type cap, plus the labels the display list dropped. Each label's
-   * records are still counted in `record_count`.
-   */
-  readonly record_types_omitted: number;
-  /**
-   * False when more distinct labels passed the per-event cap than were retained,
-   * so `record_types_omitted` is a lower bound.
-   */
-  readonly record_types_omitted_exact: boolean;
-  readonly first_line: number;
-  readonly last_line: number;
-  /** Record types the event repeats with the same `item=` index. */
-  readonly duplicate_record_count: number;
-  /** A record for this event appeared after a later event started. */
-  readonly interleaved: boolean;
-}
+type AuditdLogMetadata = ReadonlySchemaOutput<typeof auditdLogMetadataSchema>;
+export type AuditRecordDiagnostic =
+  AuditdLogMetadata["malformed_lines"][number];
+export type AuditEventTypeCount =
+  AuditdLogMetadata["event_type_counts"][number];
+export type AuditEventSummary = AuditdLogMetadata["events"][number];
 
 export interface AuditdLogInventory {
-  readonly metadata: {
-    readonly kind: "auditd-log";
-    readonly line_count: number;
-    readonly record_count: number;
-    readonly event_count: number;
-    readonly event_type_counts: readonly AuditEventTypeCount[];
-    readonly malformed_line_count: number;
-    readonly malformed_lines: readonly AuditRecordDiagnostic[];
-    readonly omitted_malformed_lines: number;
-    readonly out_of_order_record_count: number;
-    readonly duplicate_record_count: number;
-    readonly interleaved_event_count: number;
-    readonly events: readonly AuditEventSummary[];
-    /**
-     * Events the sample does not list. Past the retained window events are
-     * counted without joining their records; `event_count_upper_bound` says
-     * whether that count, and therefore this difference, can over-count.
-     */
-    readonly omitted_events: number;
-    /**
-     * True when an event past the retained window was counted once per run of
-     * its records rather than once, so `event_count` (and `omitted_events`) may
-     * include repeats of an event already counted.
-     */
-    readonly event_count_upper_bound: boolean;
-    /**
-     * Always false. A tail run repeats an event whenever it rejoins one already
-     * counted, so no total past the window is a guaranteed minimum; the field
-     * remains in the contract so a caller can read both bounds unconditionally.
-     */
-    readonly event_count_lower_bound: boolean;
-    /**
-     * True when the tail held no identity for some records, so an event the
-     * total counted may have been counted before and the total says nothing
-     * about how many distinct events exist. Both bound flags stay false.
-     */
-    readonly event_count_identity_omitted: boolean;
-    readonly trailing_bytes: number;
-  };
+  readonly metadata: AuditdLogMetadata;
   readonly limitations: readonly string[];
 }
 

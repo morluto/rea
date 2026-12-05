@@ -16,7 +16,10 @@ import { hasUf2Block } from "./firmware/uf2.js";
 import { hasGodotPckHeader } from "./godotPckFormat.js";
 import { nesContainerFormat, parseInesLayout } from "./inesContainer.js";
 import { type MegaDriveLayout, recognizeMegaDriveRom } from "./megaDriveRom.js";
+import { gameBoyRomRecognition } from "./gameBoyRomHeader.js";
+import { gbaRomRecognition } from "./gbaRomHeader.js";
 import { n64RomRecognition } from "./n64Rom.js";
+import { psxExeRecognition } from "./psxExe.js";
 import { hasNdsHeader } from "./ndsRom.js";
 import {
   hasIso9660Signature,
@@ -75,9 +78,12 @@ import { hasZipSignature } from "./zipPackageFormat.js";
 export type RecognizedArtifactFormat = Extract<
   ArtifactFormatId,
   | "ines"
+  | "game-boy-rom"
+  | "gba-rom"
   | "nds"
   | "mega-drive-rom"
   | "n64-rom"
+  | "psx-exe"
   | "zip"
   | "godot-pck"
   | "unityfs"
@@ -252,6 +258,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
         : { state: "refused", format: "ines", reason: layout.error.detail };
     },
     whenClaimed("n64-rom", n64RomRecognition),
+    whenClaimed("psx-exe", psxExeRecognition),
     when("zip", hasZipSignature),
     // A valid ustar or GNU header, or a gzip member whose first block is one.
     // Its magic and checksum outrank the printable magics below, which a tar's
@@ -418,6 +425,12 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
       !claimsExecutableHeader(prefix, fileSize)
         ? { state: "recognized", format: "android-super-image" }
         : undefined,
+    // No magic: the boot logo at 0x104 claims a Game Boy image. Its first 24
+    // bytes, the half every boot ROM compares, must match.
+    whenClaimed("game-boy-rom", gameBoyRomRecognition),
+    // No magic: an ARM branch at 0, the fixed 0x96 at 0xB2, and the boot logo
+    // or a matching complement check claim a GBA image.
+    whenClaimed("gba-rom", gbaRomRecognition),
     // No magic: the stored logo CRC and a matching checksum claim it, after
     // every format with a leading signature.
     when("nds", hasNdsHeader),

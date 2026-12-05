@@ -1,285 +1,206 @@
 <div align="center">
 
-[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · **Tiếng Việt** · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md)
-· [Ελληνικά](README_el.md) · [മലയാളം](README_ml.md) · [Roman Urdu](README_ur-Latn.md) · [Română](README_ro.md) · [Български](README_bg.md)
+<img src="../assets/rea-logo.png" alt="Logo REA: Kỹ thuật dịch ngược cho mọi thứ" width="200">
 
 # REA: Kỹ thuật dịch ngược cho mọi thứ
 
-<img src="../assets/rea-logo.png" alt="REA: Kỹ thuật dịch ngược cho mọi thứ" width="240">
-
-### Một MCP để dịch ngược tệp nhị phân, ứng dụng và hành vi khi chạy.
-
 **Thấy một tính năng bạn thích? Hiểu cách nó hoạt động, đến tận mức mã nhị phân.**
 
-[![GitHub stars](https://img.shields.io/github/stars/morluto/rea?style=flat-square&logo=github)](https://github.com/morluto/rea/stargazers)
-[![Monthly npm downloads](https://img.shields.io/npm/dm/rea-agents?style=flat-square&label=npm%20downloads)](https://www.npmjs.com/package/rea-agents)
-[![MIT license](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](../../LICENSE)
+Hãy hỏi tác nhân lập trình của bạn về một ứng dụng, trò chơi hay trang web. REA giúp nó nhìn vào bên trong,<br />
+giải thích cách một tính năng hoạt động, đưa ra bằng chứng và làm một phiên bản cho dự án của bạn.
+
+[![Số sao GitHub](https://img.shields.io/github/stars/morluto/rea?style=flat-square&logo=github)](https://github.com/morluto/rea/stargazers)
+[![Lượt tải npm hằng tháng](https://img.shields.io/npm/dm/rea-agents?style=flat-square&label=npm%20downloads)](https://www.npmjs.com/package/rea-agents)
+[![Giấy phép MIT](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](../../LICENSE)
 [![skills.sh](https://skills.sh/b/morluto/rea?style=flat-square)](https://skills.sh/morluto/rea/reverse-engineer-anything)
 
-[Bắt đầu nhanh](#bắt-đầu-nhanh) · [Các nghiên cứu điển hình](https://rea.tools/vi/showcase/)
+<sub>[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · **Tiếng Việt** · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md) · [Ελληνικά](README_el.md) · [മലയാളം](README_ml.md) · [Roman Urdu](README_ur-Latn.md) · [Română](README_ro.md) · [Български](README_bg.md) · [हिन्दी](README_hi.md) · [Nederlands](README_nl.md) · [বাংলা](README_bn.md)</sub>
 
-<a href="https://rea.tools/vi/"><img alt="Truy cập trang web REA" src="https://img.shields.io/badge/Visit%20our%20website-4493F8?style=for-the-badge" height="40"></a> <a href="https://discord.com/invite/GkcryMnJDM"><img alt="Tham gia cộng đồng REA trên Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="Theo dõi REA trên X" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
-
-[Cách REA hoạt động](#cách-rea-hoạt-động) · [Những gì bạn có thể phân tích](#những-gì-bạn-có-thể-phân-tích) · [Xây dựng môi trường RL](#build-rl-environments) · [Câu hỏi thường gặp](#câu-hỏi-thường-gặp) · [Tài liệu](#tài-liệu)
-
-<code>npx rea-agents setup</code>
-
-</div>
-
-> [!IMPORTANT]
-> Các nguồn chính thức của REA: [morluto/rea](https://github.com/morluto/rea), [rea.tools](https://rea.tools/), [rea-agents](https://www.npmjs.com/package/rea-agents) (npm).
-> Hãy dùng các liên kết cài đặt và bản phát hành từ những nguồn chính thức này. Tên kho mã tương tự hoặc README được sao chép không chứng minh rằng tệp tải xuống là bản chính thức.
-
-<div align="center">
+<a href="https://rea.tools/vi/get-started/"><img alt="Bắt đầu" src="https://img.shields.io/badge/Get%20started-4493F8?style=for-the-badge" height="40"></a> <a href="https://discord.gg/GkcryMnJDM"><img alt="Tham gia cùng chúng tôi trên Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="Theo dõi REA trên X" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
 
 <br />
 
-<img src="../assets/rea-hopper-analysis.png" alt="REA khởi chạy cầu nối phân tích bên trong Hopper khi kiểm tra tệp nhị phân mã máy" width="1200" />
+<img src="../assets/readme/hero.jpg" alt="Tác nhân lập trình của bạn hỏi REA xem /usr/bin/true làm gì. REA mở chương trình trong Hopper, tìm điểm bắt đầu tại 0x100000368 và cho thấy hai lệnh: mov w0, #0x0 và ret. Chương trình báo thành công rồi thoát." width="1000" />
 
-<br /><br />
-
-<table aria-label="Cộng đồng REA">
-<tr>
-<td align="center" width="360">
-  <a href="https://discord.gg/GkcryMnJDM">
-    <img src="../assets/discord.svg" height="42" alt="Discord" /><br />
-    <strong>Tham gia cộng đồng kỹ thuật dịch ngược</strong>
-  </a><br />
-  <sub>Discord · Hỏi đáp · Chia sẻ kết quả</sub>
-</td>
-<td align="center" width="360">
-  <a href="https://x.com/intent/follow?screen_name=reatools">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
-      <img src="../assets/x.svg" height="42" alt="X" />
-    </picture><br />
-    <strong>Theo dõi REA trên X</strong>
-  </a><br />
-  <sub>@reatools · Bản phát hành · Dự án tiêu biểu</sub>
-</td>
-</tr>
-</table>
-
-<br />
+<sub>REA mở một chương trình thật trong Hopper cho tác nhân. Câu trả lời đi kèm những lệnh làm cơ sở cho nó.</sub>
 
 </div>
 
----
+## REA làm gì
 
-Bạn thấy một tính năng trong ứng dụng và muốn đưa nó vào sản phẩm của mình? Hãy nhờ tác nhân của bạn điều tra bằng REA. Tác nhân có thể kiểm tra ứng dụng mà không cần mã nguồn, giải thích cách tính năng hoạt động, đưa ra bằng chứng và xây dựng một phiên bản cho dự án của bạn.
+Bạn thấy một tính năng trong ứng dụng và muốn có nó trong sản phẩm của mình?
+Hãy nhờ tác nhân của bạn điều tra bằng REA. Tác nhân có thể kiểm tra ứng dụng
+mà không cần mã nguồn, giải thích cách tính năng hoạt động, đưa ra bằng chứng
+và làm một phiên bản cho dự án của bạn.
 
-REA kết nối tác nhân của bạn với các công cụ kiểm tra tệp nhị phân mã máy, ứng dụng JavaScript và Electron, assembly .NET và trang web. Bạn cũng có thể dùng các công cụ đó từ terminal. Việc phân tích chạy cục bộ; kết quả bao gồm bằng chứng và giới hạn làm cơ sở cho từng kết luận.
+REA kết nối tác nhân của bạn với các công cụ kiểm tra tệp nhị phân mã máy, ứng
+dụng JavaScript và Electron, assembly .NET và trang web. Bạn cũng có thể dùng
+các công cụ đó từ terminal. Việc phân tích chạy trên máy tính của bạn, và mỗi
+kết luận đều đi kèm bằng chứng cùng những giới hạn của nó.
 
-Thiết lập đăng ký REA với tác nhân và cài hướng dẫn công việc tương ứng. Phân tích native dùng Hopper, Ghidra, IDA hoặc Kuna có sẵn; có thể cài Hopper sau khi bạn chấp thuận. Phân tích tĩnh JavaScript không cần công cụ phân tích native.
+## Bắt đầu
 
-## Bắt đầu nhanh
+**[Làm theo hướng dẫn thiết lập trên rea.tools](https://rea.tools/vi/get-started/)**.
+Hướng dẫn đi qua từng bước cho máy tính và tác nhân của bạn, và cho bạn một
+đoạn lời nhắn để dán vào, nhờ tác nhân thiết lập REA giúp bạn.
 
-**[Bắt đầu nhanh · rea.tools](https://rea.tools/vi/get-started/)**
-
-### Thiết lập tác nhân (MCP)
-
-Sau khi cài [Node.js và npm](../reference/supported-targets.md), chạy lệnh sau từ một thư mục đáng tin cậy bên ngoài dự án cần phân tích.
+Khi đã cài [Node.js](https://rea.tools/vi/get-started/#install-node), hãy chạy
+lệnh này trong một thư mục đáng tin cậy, nằm ngoài dự án bạn định phân tích:
 
 ```bash
 npx rea-agents setup
 ```
 
-Chọn các tác nhân, xem lại những thay đổi được đề xuất và chấp thuận. Quá trình thiết lập thêm máy chủ MCP của REA cùng hướng dẫn quy trình tương ứng, đồng thời sao lưu cấu hình hiện có. Sau đó khởi động lại tác nhân.
+Chọn tác nhân của bạn, chấp thuận kế hoạch thiết lập, rồi khởi động lại tác
+nhân. Bước thiết lập sẽ sao lưu cấu hình hiện có trước. Phân tích mã máy có thể
+dùng Hopper, Ghidra, IDA hoặc Kuna nếu bạn có sẵn; bước thiết lập có thể cài
+Hopper cho bạn sau khi hỏi ý kiến. Sau đó hãy thử
+[cuộc điều tra đầu tiên của bạn](https://rea.tools/vi/first-investigation/).
 
-[cài đặt và thiết lập](../getting-started/installation.md)
+Để cập nhật về sau, chỉ cần chạy lại `npx rea-agents@latest setup`, hoặc nhờ
+tác nhân cập nhật REA. Chỉ tải REA từ kho mã này, từ
+[rea.tools](https://rea.tools/vi/) hoặc từ
+[gói npm rea-agents](https://www.npmjs.com/package/rea-agents).
 
-Hỏi tác nhân:
+Bước thiết lập hoạt động với các [tác nhân được hỗ trợ](../getting-started/installation.md#supported-agents);
+những tác nhân khác hỗ trợ máy chủ MCP cục bộ có thể dùng
+[đăng ký thủ công](../getting-started/installation.md#mcp-registry).
+[Hướng dẫn cài đặt](../getting-started/installation.md) cũng nói về cập nhật và
+khắc phục sự cố.
 
-```text
-Tìm hiểu cách tính năng tìm kiếm trong ứng dụng Notes hoạt động, cho tôi xem bằng chứng và xây dựng tính năng tương tự cho dự án của tôi.
-```
+## Các ví dụ tiêu biểu
 
-Thay Notes bằng ứng dụng mục tiêu và chỉ rõ tính năng bạn muốn hiểu.
+Mỗi ví dụ bắt đầu bằng một câu hỏi gửi tác nhân. Hãy đọc bài nghiên cứu để xem
+bằng chứng REA đưa ra và cách kết quả được kiểm chứng.
 
-### Sử dụng terminal (CLI)
+### Trò chơi khủng long: thay đổi tốc độ chạy
 
-Kiểm tra thư mục ứng dụng JavaScript/Electron đã giải nén hoặc tệp ASAR:
+<a href="https://rea.tools/vi/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Trò chơi khủng long được làm lại, đang giữa cú nhảy, có thanh trượt tốc độ, bên cạnh câu trả lời của tác nhân: tốc độ bắt đầu ở 6 và tăng thêm 0,001 sau mỗi lần cập nhật, miễn là vẫn dưới 13." width="800" /></a>
 
-```bash
-npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
-```
+Tìm quy tắc khiến trò chơi nhanh dần, rồi làm lại trò chơi với một thanh trượt
+tốc độ. [Chơi bản làm lại](https://rea.tools/vi/examples/dino-lab/)
 
-Kết quả bao gồm mô-đun, các khai báo import, ranh giới Electron và bằng chứng tương ứng. Thay đường dẫn bằng mục tiêu của bạn, chẳng hạn `"D:/apps/example"` trên Windows.
+### Notion: lần theo thao tác sao chép từ trang đến bộ nhớ tạm
 
-Để cài lệnh `rea` cho việc sử dụng thường xuyên:
+<a href="https://rea.tools/vi/showcase/notion/"><img src="../assets/readme/notion.jpg" alt="Đường đi của thao tác sao chép trong Notion, từ trang qua preload và tiến trình chính đến bộ nhớ tạm của Electron, nối với nhau qua kênh notion:clipboard:write." width="800" /></a>
 
-```bash
-npm install --global rea-agents
-rea --help
-```
+Lần theo từng bước cách ứng dụng Notion trên máy tính sao chép văn bản và HTML,
+kèm mã ở mỗi bước. [Đọc bài nghiên cứu](https://rea.tools/vi/showcase/notion/)
 
-Để phân tích mã máy, trước tiên hãy cấu hình trình phân tích. Xem [hướng dẫn CLI và Evidence](../getting-started/cli.md) về các lệnh phân tích mã máy, lựa chọn trình phân tích, ảnh chụp trạng thái và sử dụng trong script.
+### Aegis: làm lại mã đăng nhập của một ứng dụng Android
 
-[Yêu cầu trên Linux](../getting-started/installation.md#linux-owned-process-prerequisite)
+<a href="https://rea.tools/vi/showcase/aegis/"><img src="../assets/readme/aegis.jpg" alt="Bản demo đổi một thời điểm trên đồng hồ thành một khối 30 giây và một mã sáu chữ số, bên cạnh câu trả lời của tác nhân: ứng dụng kết hợp số thứ tự của khối với khóa tài khoản." width="800" /></a>
 
-### Cập nhật REA
+Tìm cách ứng dụng xác thực Aegis tạo mã đăng nhập sáu chữ số, rồi làm lại phép
+tính đó với một chiếc đồng hồ bạn có thể chỉnh.
+[Đọc bài nghiên cứu](https://rea.tools/vi/showcase/aegis/)
 
-Với CLI được cài bằng `npm install --global` / `bun add --global`:
+### DX-Ball: khôi phục cách phân bổ âm thanh trái phải của trò chơi
 
-```bash
-rea update
-```
+<a href="https://rea.tools/vi/showcase/dx-ball/"><img src="../assets/readme/dx-ball.jpg" alt="Phép tính phân bổ âm thanh của DX-Ball, từ hàm tại 0x00406400 đến mã C được duy trì, đã kiểm tra với 3.205 trường hợp từ bản gốc." width="800" /></a>
 
-Nếu dùng `npx`, cập nhật thiết lập tác nhân bằng:
+Khôi phục cách vị trí của viên gạch quyết định bạn nghe tiếng va chạm từ phía
+nào, và kiểm tra mã C làm lại so với bản gốc trong 3.205 trường hợp.
+[Đọc bài nghiên cứu](https://rea.tools/vi/showcase/dx-ball/) ·
+[Kho mã tái dựng](https://github.com/N0zoM1z0/dx-ball)
 
-```bash
-npx rea-agents@latest setup
-```
+### CTF: giải một bài kiểm tra flag
 
-[Cập nhật và gỡ cài đặt](../getting-started/installation.md#diagnose-update-and-remove)
+<a href="https://rea.tools/vi/showcase/ctf/"><img src="../assets/readme/ctf.jpg" alt="Một mặt nạ của chương trình kiểm tra flag chọn ra đúng một vị trí, bên cạnh câu trả lời của tác nhân: 26 mặt nạ cho 26 phương trình, và giải chúng sẽ ra flag." width="800" /></a>
 
-## Các nghiên cứu điển hình
+Tìm các phép kiểm tra trong thử thách masked squares của DownUnderCTF, biến
+chúng thành phương trình và xác nhận flag bằng chương trình gốc.
+[Đọc bài nghiên cứu](https://rea.tools/vi/showcase/ctf/)
 
-<a href="https://rea.tools/vi/showcase/">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/rea-showcases-dark.svg" />
-    <img alt="Minh họa các ví dụ về cân bằng âm thanh DX-Ball, cầu nối bảng nhớ tạm Notion và vòng đạn TH04" src="../assets/rea-showcases.svg" />
-  </picture>
-</a>
+### TH04: khôi phục các vòng đạn của một trò chơi DOS
 
-<table>
-<tbody>
-<tr><td>
-<h3>DX-Ball: tái tạo phép tính phân bố âm thanh trái phải</h3>
-<p>Lần theo lời gọi âm thanh đến hàm hỗ trợ chuyển vị trí thành giá trị phân bố âm thanh, kiểm tra các lệnh và chuyển mã giả chưa đầy đủ sang C. Bản tái tạo vượt qua 3.205 trường hợp kiểm thử với x86 gốc và tái tạo đủ 63 byte của hàm đã biên dịch.</p>
-<p><a href="https://rea.tools/vi/showcase/dx-ball/">Đọc nghiên cứu điển hình</a> · <a href="https://github.com/N0zoM1z0/dx-ball">Kho mã tái tạo</a></p>
-</td></tr>
-<tr><td>
-<h3>Notion: lần theo cầu nối clipboard của Electron</h3>
-<p>Tìm API clipboard trong tiến trình kết xuất, lần theo qua preload và IPC đến tiến trình chính, rồi kiểm tra định dạng clipboard có dữ liệu định dạng phong phú.</p>
-<p><a href="https://rea.tools/vi/showcase/notion/">Đọc nghiên cứu điển hình</a></p>
-</td></tr>
-<tr><td>
-<h3>TH04: khôi phục phép tính vòng đạn trong DOS</h3>
-<p>Kiểm tra các lệnh 16 bit của trò chơi PC-98 gốc, khôi phục phép tính góc cố định và góc nhắm mục tiêu, rồi so sánh C++ được tái tạo với đầu ra của trình biên dịch thời đó.</p>
-<p><a href="https://rea.tools/vi/showcase/th04/">Đọc nghiên cứu điển hình</a> · <a href="https://github.com/N0zoM1z0/th04">Kho mã tái tạo</a></p>
-</td></tr>
-</tbody>
-</table>
+<a href="https://rea.tools/vi/showcase/th04/"><img src="../assets/readme/th04.jpg" alt="Hai vòng 16 viên đạn, một vòng cố định và một vòng nhắm vào người chơi, cách nhau 16 đơn vị góc." width="800" /></a>
 
-Nếu bạn dùng REA cho một mục tiêu thú vị, chúng tôi muốn biết. Chia sẻ trường hợp của bạn qua [issue](https://github.com/morluto/rea/issues) hoặc [pull request](https://github.com/morluto/rea/pulls), nêu mục tiêu, câu hỏi, cách REA giúp bạn và những gì tìm được.
+Tìm cách trò chơi PC-98 này rải một vòng đạn và nhắm nó vào người chơi.
+[Đọc bài nghiên cứu](https://rea.tools/vi/showcase/th04/) ·
+[Kho mã tái dựng](https://github.com/N0zoM1z0/th04)
+
+Bạn đã dùng REA cho điều gì đó thú vị? Hãy chia sẻ trong một
+[issue](https://github.com/morluto/rea/issues) hoặc một
+[pull request](https://github.com/morluto/rea/pulls), kèm đối tượng, câu hỏi của
+bạn và những gì bạn tìm ra.
 
 ## Cách REA hoạt động
 
-Tác nhân gọi REA qua MCP để kiểm tra mục tiêu và lần theo mã liên quan. REA trả về các phát hiện kèm bằng chứng. Tác nhân dùng chúng để đặt câu hỏi tiếp theo, giải thích hành vi hoặc viết và kiểm thử một cách triển khai. Các lệnh CLI sử dụng cùng quy trình.
+1. **Bạn hỏi** tác nhân về một ứng dụng, trò chơi hay trang web trên máy tính
+   của bạn.
+2. **REA nhìn vào bên trong** giúp tác nhân, dùng các công cụ như Hopper, Ghidra
+   hoặc IDA, và tìm ra đoạn mã đứng sau tính năng.
+3. **Tác nhân đọc bằng chứng**: đoạn mã, nơi nó được dùng và những gì vẫn chưa
+   biết. Tác nhân có thể hỏi REA thêm.
+4. **Tác nhân dùng những gì đã học** để giải thích tính năng, hoặc để làm và
+   kiểm thử một phiên bản cho dự án của bạn.
 
-![Quy trình điều tra của REA: tác nhân hỏi về mục tiêu cục bộ, REA kiểm tra và lần theo mục tiêu bằng công cụ phân tích, rồi tác nhân dùng mã, tham chiếu và những điểm chưa biết được trả về để giải thích, triển khai và kiểm thử.](../../website/public/assets/figures/rea-investigation-flow.svg)
-
-[Mở hình ở kích thước đầy đủ](../../website/public/assets/figures/rea-investigation-flow.svg).
+Tác nhân kết nối với REA qua MCP, và công cụ dòng lệnh chạy đúng các bước đó.
 
 <a id="current-status"></a>
 
 ## Những gì bạn có thể phân tích
 
-Tệp nhị phân mã máy · JavaScript / Electron · Trang web · Assembly .NET · APK Android · Phần sụn · Hành vi tiến trình
-
-[Định dạng được hỗ trợ và yêu cầu](../reference/supported-targets.md)
+REA hỗ trợ tệp nhị phân mã máy, ứng dụng JavaScript và Electron, trang web,
+assembly .NET, ứng dụng Android, firmware, cùng hoạt động khi chạy và hoạt động
+mạng đã được ghi lại. Xem
+[các đối tượng được hỗ trợ và yêu cầu](../reference/supported-targets.md) và
+các [hướng dẫn](https://rea.tools/vi/guides/).
 
 <a id="choosing-a-deep-analysis-provider"></a>
 
-[Chọn công cụ phân tích](../reference/supported-targets.md#choosing-a-deep-analysis-provider)
+Để dịch ngược mã máy, hãy chọn một công cụ phân tích hỗ trợ định dạng đối tượng
+và hệ điều hành của bạn. Xem
+[chọn công cụ phân tích chuyên sâu](../reference/supported-targets.md#choosing-a-deep-analysis-provider).
 
-<a id="build-rl-environments"></a>
+## Đi kèm thêm
 
-## Xây dựng môi trường RL
+- **Một công cụ dòng lệnh.** Chạy cùng kiểu phân tích từ terminal, ví dụ
+  `npx -y rea-agents@latest analyze-javascript-application /path/to/app --json`.
+  Xem [hướng dẫn CLI và Evidence](../getting-started/cli.md).
+- **Môi trường luyện tập cho tác nhân.** Tạo một bản sao cục bộ của phiên duyệt
+  web đã ghi lại hoặc của một ứng dụng Linux trên máy tính, để tác nhân luyện
+  tập một nhiệm vụ và tự kiểm tra kết quả. Xem
+  [Xây dựng môi trường RL](https://rea.tools/vi/guides/rl-environments/).
 
-Tạo môi trường cục bộ từ phiên web đã ghi hoặc ứng dụng máy tính Linux để tác tử thực hành một nhiệm vụ và kiểm tra kết quả.
+## Câu hỏi
 
-[Xây dựng môi trường RL](https://rea.tools/guides/rl-environments/)
-
-## Câu hỏi thường gặp
-
-<details>
-<summary><strong>Tác nhân nào có thể dùng REA?</strong></summary>
-
-Bất kỳ tác nhân nào hỗ trợ máy chủ MCP cục bộ. Quá trình thiết lập cấu hình các [tác nhân được hỗ trợ](../getting-started/installation.md#supported-agents); ứng dụng khách khác có thể dùng [đăng ký MCP thủ công](../getting-started/installation.md#mcp-registry).
-
-</details>
-
-<details>
-<summary><strong>Tôi có cần Hopper, Ghidra, IDA hoặc Kuna không?</strong></summary>
-
-Phân tích mã máy chuyên sâu sử dụng một trong những công cụ đó. Kiểm tra tĩnh JavaScript và .NET hoạt động mà không cần bộ máy phân tích mã máy. Quá trình thiết lập có thể cài Hopper sau khi được chấp thuận; Ghidra, IDA và Kuna dùng bản cài đặt sẵn có. Xem [thiết lập trình phân tích](../getting-started/installation.md#hopper).
-
-</details>
-
-<details>
-<summary><strong>Tôi có cần khởi chạy Hopper trước không?</strong></summary>
-
-REA khởi chạy Hopper khi một thao tác cần đến nó. Trên macOS, hộp thoại lần chạy đầu có thể yêu cầu chọn chế độ dùng thử hoặc kích hoạt giấy phép. Xem [khởi động Hopper và khắc phục sự cố](../getting-started/installation.md#launcher-paths-and-troubleshooting).
-
-</details>
-
-<details>
-<summary><strong>Cài skill từ skills.sh có tác dụng gì?</strong></summary>
-
-Skill cung cấp hướng dẫn điều tra cho tác nhân. Dùng `npx rea-agents setup` để đăng ký máy chủ MCP của REA và cài hướng dẫn tương ứng, sau đó khởi động lại tác nhân. Xem [chỉ cài skill](../getting-started/installation.md#skill-only-installation).
-
-</details>
-
-<details>
-<summary><strong>REA trả về mã gì?</strong></summary>
-
-Phân tích mã máy trả về mã giả và hợp ngữ. Phân tích JavaScript/Electron khôi phục mô-đun cùng quan hệ giữa chúng. Tác nhân dùng các phát hiện này để viết và kiểm thử cách triển khai; các [nghiên cứu điển hình](#các-nghiên-cứu-điển-hình) cung cấp ví dụ thực hành.
-
-</details>
-
-<details>
-<summary><strong>REA có tải ứng dụng của tôi lên không?</strong></summary>
-
-REA phân tích mục tiêu cục bộ. Tác nhân nhận kết quả công cụ, và nhà cung cấp mô hình của tác nhân có chính sách dữ liệu riêng.
-
-</details>
-
-<details>
-<summary><strong>Tôi nên làm gì khi gặp lỗi?</strong></summary>
-
-Hãy cập nhật trước; một bản phát hành gần đây có thể đã sửa lỗi.
-
-Với CLI được cài bằng npm:
-
-```bash
-rea update
-```
-
-Với thiết lập tác nhân qua `npx`:
-
-```bash
-npx rea-agents@latest setup
-```
-
-Nếu dùng tác nhân, hãy hoàn tất [làm mới thiết lập](#cập-nhật-rea) và khởi động lại nó. Thử lại cùng tác vụ. Nếu vấn đề vẫn còn, [mở issue](https://github.com/morluto/rea/issues) với phiên bản REA, loại mục tiêu, các bước tái hiện và đầu ra lỗi.
-
-</details>
+Bạn đang băn khoăn có cần Hopper không, ứng dụng của bạn có bị tải lên không,
+hay nên làm gì khi có trục trặc? [Câu hỏi thường gặp](https://rea.tools/vi/faq/)
+có câu trả lời, và bạn luôn được chào đón hỏi trên
+[Discord](https://discord.gg/GkcryMnJDM).
 
 ## Tài liệu
 
-Bắt đầu với [hướng dẫn thực hành](https://rea.tools/vi/guides/) trên trang web. Để biết tùy chọn cụ thể, điều kiện tiên quyết và hợp đồng kết quả:
+Hãy bắt đầu với các [hướng dẫn thực hành](https://rea.tools/vi/guides/) trên
+trang web. Để biết chính xác các tùy chọn, điều kiện cần và hợp đồng kết quả:
 
-- [Cài đặt và thiết lập](../getting-started/installation.md): đăng ký tác nhân, cấu hình trình phân tích, cập nhật và gỡ cài đặt.
-- [Kiểm tra mức sẵn sàng và khắc phục sự cố](../getting-started/installation.md#check-readiness-for-your-task): chẩn đoán một tác nhân hoặc bộ máy phân tích cụ thể.
-- [CLI và Evidence](../getting-started/cli.md): lệnh, lựa chọn trình phân tích, ảnh chụp trạng thái, nhập/xuất và trạng thái thoát.
-- [Hợp đồng MCP](../reference/mcp-contracts.md) và [prompt cho tác nhân](../getting-started/mcp-prompts.md): kết quả công cụ, phiên làm việc và điều tra có hướng dẫn.
-- [Danh mục công cụ](../reference/mcp-contracts.md#generated-catalog): danh sách công cụ, trình phân tích và lệnh CLI được tạo khi dựng dự án.
+- [Cài đặt và thiết lập](../getting-started/installation.md): đăng ký tác nhân, cấu hình công cụ phân tích, cập nhật và gỡ cài đặt.
+- [Kiểm tra sẵn sàng và khắc phục sự cố](../getting-started/installation.md#check-readiness-for-your-task): chẩn đoán một tác nhân hoặc một công cụ phân tích.
+- [CLI và Evidence](../getting-started/cli.md): lệnh, chọn công cụ phân tích, snapshot, nhập/xuất và mã thoát.
+- [Hợp đồng MCP](../reference/mcp-contracts.md) và [lời nhắc cho tác nhân](../getting-started/mcp-prompts.md): kết quả công cụ, phiên làm việc và các cuộc điều tra có hướng dẫn.
+- [Danh mục công cụ](../reference/mcp-contracts.md#generated-catalog): danh sách được tạo tự động gồm công cụ, công cụ phân tích và lệnh CLI.
 
-Báo cáo lỗ hổng theo [SECURITY.md](../../SECURITY.md).
+Báo cáo lỗ hổng bảo mật theo [SECURITY.md](../../SECURITY.md).
 
-## Cộng đồng và hỗ trợ
+## Cộng đồng
 
-- **Discord** — Hãy đặt câu hỏi và chia sẻ những gì bạn đang tìm hiểu với cộng đồng hơn 50.000 người đam mê kỹ thuật đảo ngược và xây dựng các dự án mới! [![Discord](https://img.shields.io/badge/Join%20Discord-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/GkcryMnJDM)
-- **Twitter / X** — Theo dõi [@reatools](https://x.com/reatools) để nhận tin mới.
-- **Góp ý và ý tưởng** — Bạn muốn thêm tính năng hoặc hỗ trợ một định dạng tệp? Hãy cho chúng tôi biết qua [GitHub](https://github.com/morluto/rea/issues) hoặc [Discord](https://discord.gg/GkcryMnJDM).
+- **[Discord](https://discord.gg/GkcryMnJDM)**: đặt câu hỏi và chia sẻ những gì bạn đang điều tra.
+- **[X (@reatools)](https://x.com/reatools)**: bản phát hành và ví dụ tiêu biểu mới.
+- **[GitHub issues](https://github.com/morluto/rea/issues)**: báo lỗi hoặc đề xuất tính năng hay định dạng tệp.
 
-## Lịch sử sao
+## Đóng góp
 
-🎉 **400.000 sao trên GitHub — xin cảm ơn!**
+Chúng tôi rất mong bạn giúp phát triển REA! [Mở issue](https://github.com/morluto/rea/issues)
+để báo lỗi hoặc đề xuất tính năng, hoặc
+[gửi pull request](https://github.com/morluto/rea/pulls) để cải thiện mã hay
+tài liệu. Xem [CONTRIBUTING.md](../../CONTRIBUTING.md) về thiết lập môi trường
+phát triển và các bước kiểm tra, và
+[hướng dẫn kiểm thử](../development/testing.md) về các luồng xác minh.
 
-Cảm ơn mọi người đã sử dụng REA, báo lỗi, đề xuất tính năng, kiểm thử bản dựng và đóng góp bản sửa lỗi.
+Cảm ơn tất cả những ai đang dùng REA, báo lỗi, thử nghiệm bản dựng và đóng góp
+bản sửa lỗi.
 
 <a href="https://rea.tools/vi/contributors/">
   <img src="../../website/public/contributors/avatars.png" alt="Những người đóng góp cho REA" />
@@ -293,34 +214,32 @@ Cảm ơn mọi người đã sử dụng REA, báo lỗi, đề xuất tính n�
   </picture>
 </a>
 
-## Đóng góp
-
-Chúng tôi hoan nghênh bạn giúp phát triển REA! [Mở issue](https://github.com/morluto/rea/issues) để báo lỗi hoặc đề xuất tính năng, hoặc [gửi pull request](https://github.com/morluto/rea/pulls) để cải thiện mã hay tài liệu.
-
-Xem [CONTRIBUTING.md](../../CONTRIBUTING.md) về thiết lập môi trường phát triển và các bước kiểm tra, [hướng dẫn kiểm thử](../development/testing.md) về các luồng xác minh.
-
 ## Miễn trừ trách nhiệm
 
 Xem [DISCLAIMER.md](../../DISCLAIMER.md) để biết hướng dẫn sử dụng có trách nhiệm.
 
-REA dành cho nghiên cứu, giáo dục, khả năng tương tác, bảo tồn phần mềm và phân tích phần mềm bạn sở hữu hoặc được phép kiểm tra, trong khuôn khổ pháp luật.
+Lập trường của dự án về việc sử dụng trái phép hoặc trái pháp luật áp dụng cho
+mọi phiên bản REA, mọi kênh phân phối và mọi nền tảng; mỗi bản sao vẫn giữ các
+giấy phép áp dụng cho nó.
 
-The project's position on illegal or unauthorized use covers all REA
-versions, distribution channels, and platforms; each copy retains its
-applicable licenses.
+REA dành cho nghiên cứu, giáo dục, khả năng tương tác, bảo tồn phần mềm và phân
+tích phần mềm bạn sở hữu hoặc được phép kiểm tra, trong khuôn khổ pháp luật.
 
 ## Giấy phép
 
 [MIT](../../LICENSE)
 
-REA-authored code is licensed under MIT. Third-party material retains its own
-licenses and copyright notices; see [Third-party notices](../../THIRD_PARTY_NOTICES.md)
-for the dependency inventory, preserved license texts, and external-tool terms.
+Mã do REA viết được cấp phép theo MIT. Tài liệu của bên thứ ba vẫn giữ giấy
+phép và thông báo bản quyền riêng; xem
+[Thông báo về bên thứ ba](../../THIRD_PARTY_NOTICES.md) để biết danh sách thành
+phần phụ thuộc, các văn bản giấy phép được giữ nguyên và điều khoản của công cụ
+bên ngoài.
 
-**You must legally obtain and be authorized to use commercial tools**, including
-IDA Pro / Hex-Rays decompilers, Hopper, and JEB, under their applicable licenses.
-REA grants no tool license, key, or activation entitlement. Trials and demos
-remain subject to vendor terms, including user, feature, automation, and output
-sharing restrictions. Cracked copies, stolen keys, unauthorized key sharing,
-and bypassing license restrictions are not authorized. This guidance does not
-amend MIT or third-party licenses.
+**Bạn phải có được hợp pháp và được phép sử dụng các công cụ thương mại**, bao
+gồm IDA Pro / trình dịch ngược Hex-Rays, Hopper và JEB, theo giấy phép áp dụng
+của chúng. REA không cấp giấy phép, khóa hay quyền kích hoạt cho bất kỳ công cụ
+nào. Bản dùng thử và bản demo vẫn tuân theo điều khoản của nhà cung cấp, bao gồm
+các giới hạn về người dùng, tính năng, tự động hóa và chia sẻ kết quả. Không
+được phép dùng bản bẻ khóa, khóa bị đánh cắp, chia sẻ khóa trái phép hoặc vượt
+qua các giới hạn của giấy phép. Hướng dẫn này không sửa đổi giấy phép MIT hay
+giấy phép của bên thứ ba.

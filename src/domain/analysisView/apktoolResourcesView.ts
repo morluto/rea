@@ -15,6 +15,7 @@ import {
   selectByteBoundedViewRows,
 } from "./byteBoundedViewRows.js";
 import { filterSet } from "./selectViewRows.js";
+import { nameFilter } from "./namePrefixFilter.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   createAnalysisViewResultReader,
@@ -142,16 +143,13 @@ const stringsPage = <Shared extends object>(
         "locales",
       );
   }
-  const exact = filterSet(view.names);
-  const prefixes = view.name_prefixes;
+  const name = nameFilter(view.names, view.name_prefixes);
   const matches =
-    locales === undefined && exact === undefined && prefixes === undefined
+    locales === undefined && name === undefined
       ? undefined
       : (row: StringRow) =>
           (locales === undefined || locales.has(row.locale)) &&
-          (exact === undefined || exact.has(row.name)) &&
-          (prefixes === undefined ||
-            prefixes.some((prefix) => row.name.startsWith(prefix)));
+          (name === undefined || name(row.name));
   const context = {
     ...shared,
     kind: "android-resources" as const,

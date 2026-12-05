@@ -1,285 +1,208 @@
 <div align="center">
 
-[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · **Українська** · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md)
-· [Ελληνικά](README_el.md) · [മലയാളം](README_ml.md) · [Roman Urdu](README_ur-Latn.md) · [Română](README_ro.md) · [Български](README_bg.md)
+<img src="../assets/rea-logo.png" alt="Логотип REA: Реверс-інжиніринг будь-чого" width="200">
 
 # REA: Реверс-інжиніринг будь-чого
 
-<img src="../assets/rea-logo.png" alt="REA: Реверс-інжиніринг будь-чого" width="240">
-
-### Один MCP для реверс-інжинірингу бінарних файлів, застосунків і поведінки під час виконання.
-
 **Побачили цікаву функцію? Зрозумійте, як вона працює, аж до рівня двійкового коду.**
 
-[![GitHub stars](https://img.shields.io/github/stars/morluto/rea?style=flat-square&logo=github)](https://github.com/morluto/rea/stargazers)
-[![Monthly npm downloads](https://img.shields.io/npm/dm/rea-agents?style=flat-square&label=npm%20downloads)](https://www.npmjs.com/package/rea-agents)
-[![MIT license](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](../../LICENSE)
+Запитайте свого агента для програмування про застосунок, гру чи сайт. REA дає йому змогу зазирнути всередину,<br />
+пояснити, як працює функція, показати підтвердження й створити її версію для вашого проєкту.
+
+[![Зірки на GitHub](https://img.shields.io/github/stars/morluto/rea?style=flat-square&logo=github)](https://github.com/morluto/rea/stargazers)
+[![Щомісячні завантаження з npm](https://img.shields.io/npm/dm/rea-agents?style=flat-square&label=npm%20downloads)](https://www.npmjs.com/package/rea-agents)
+[![Ліцензія MIT](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](../../LICENSE)
 [![skills.sh](https://skills.sh/b/morluto/rea?style=flat-square)](https://skills.sh/morluto/rea/reverse-engineer-anything)
 
-[Швидкий старт](#швидкий-старт) · [Приклади](https://rea.tools/uk/showcase/)
+<sub>[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · **Українська** · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md) · [Ελληνικά](README_el.md) · [മലയാളം](README_ml.md) · [Roman Urdu](README_ur-Latn.md) · [Română](README_ro.md) · [Български](README_bg.md) · [हिन्दी](README_hi.md) · [Nederlands](README_nl.md) · [বাংলা](README_bn.md)</sub>
 
-<a href="https://rea.tools/uk/"><img alt="Перейти на сайт REA" src="https://img.shields.io/badge/Visit%20our%20website-4493F8?style=for-the-badge" height="40"></a> <a href="https://discord.com/invite/GkcryMnJDM"><img alt="Приєднуйтеся до спільноти REA в Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="Стежте за REA в X" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
-
-[Як працює REA](#як-працює-rea) · [Що можна аналізувати](#що-можна-аналізувати) · [Створення RL-середовищ](#build-rl-environments) · [Поширені запитання](#поширені-запитання) · [Документація](#документація)
-
-<code>npx rea-agents setup</code>
-
-</div>
-
-> [!IMPORTANT]
-> Офіційні джерела REA: [morluto/rea](https://github.com/morluto/rea), [rea.tools](https://rea.tools/), [rea-agents](https://www.npmjs.com/package/rea-agents) (npm).
-> Користуйтеся посиланнями на встановлення та випуски з цих офіційних джерел. Схожа назва репозиторію або скопійований README не підтверджують, що завантажуваний файл є офіційним.
-
-<div align="center">
+<a href="https://rea.tools/uk/get-started/"><img alt="Почати" src="https://img.shields.io/badge/Get%20started-4493F8?style=for-the-badge" height="40"></a> <a href="https://discord.gg/GkcryMnJDM"><img alt="Приєднуйтеся до нас у Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="Стежте за REA в X" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
 
 <br />
 
-<img src="../assets/rea-hopper-analysis.png" alt="REA запускає міст аналізу всередині Hopper під час дослідження нативного бінарного файла" width="1200" />
+<img src="../assets/readme/hero.jpg" alt="Агент для програмування запитує REA, що робить /usr/bin/true. REA відкриває його в Hopper, знаходить точку входу за адресою 0x100000368 і показує дві інструкції: mov w0, #0x0 і ret. Програма повідомляє про успіх і завершується." width="1000" />
 
-<br /><br />
-
-<table aria-label="Спільнота REA">
-<tr>
-<td align="center" width="360">
-  <a href="https://discord.gg/GkcryMnJDM">
-    <img src="../assets/discord.svg" height="42" alt="Discord" /><br />
-    <strong>Приєднуйтеся до спільноти реверс-інжинірингу</strong>
-  </a><br />
-  <sub>Discord · Запитання й відповіді · Обмін результатами</sub>
-</td>
-<td align="center" width="360">
-  <a href="https://x.com/intent/follow?screen_name=reatools">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
-      <img src="../assets/x.svg" height="42" alt="X" />
-    </picture><br />
-    <strong>Стежте за REA в X</strong>
-  </a><br />
-  <sub>@reatools · Релізи · Приклади робіт</sub>
-</td>
-</tr>
-</table>
-
-<br />
+<sub>REA відкриває справжню програму в Hopper для агента. Відповідь надходить разом з інструкціями, на яких вона ґрунтується.</sub>
 
 </div>
 
----
+## Що робить REA
 
-Побачили в застосунку функцію, яку хочете додати до свого продукту? Попросіть агента дослідити її за допомогою REA. Він може перевірити застосунок без вихідного коду, пояснити роботу функції, показати підтвердження та створити реалізацію для вашого проєкту.
+Побачили в застосунку функцію, яку хочете мати у власному продукті? Попросіть
+агента дослідити її за допомогою REA. Він може вивчити застосунок без його
+вихідного коду, пояснити, як працює функція, показати підтвердження й створити
+її версію для вашого проєкту.
 
-REA підключає вашого агента до інструментів дослідження нативних бінарних файлів, застосунків JavaScript і Electron, збірок .NET та сайтів. Ті самі інструменти можна використовувати з термінала. Аналіз виконується локально, а результати містять підтвердження й обмеження, на яких ґрунтується кожен висновок.
+REA під'єднує вашого агента до інструментів для дослідження нативних бінарних
+файлів, застосунків на JavaScript і Electron, збірок .NET і сайтів. Ці самі
+інструменти можна використовувати й у терміналі. Аналіз виконується на вашому
+комп'ютері, а результати містять підтвердження й обмеження кожного висновку.
 
-Налаштування реєструє REA в агенті та встановлює відповідні інструкції. Нативний аналіз використовує наявний Hopper, Ghidra, IDA або Kuna; Hopper можна встановити після схвалення. Статичний аналіз JavaScript не потребує нативного рушія.
+## Початок роботи
 
-## Швидкий старт
+**[Скористайтеся посібником із налаштування на rea.tools](https://rea.tools/uk/get-started/)**.
+Він крок за кроком проведе вас через налаштування для вашого комп'ютера й
+агента та дасть текст, який можна вставити, щоб агент налаштував REA замість
+вас.
 
-**[Швидкий старт · rea.tools](https://rea.tools/uk/get-started/)**
-
-### Налаштуйте агента (MCP)
-
-Установіть [Node.js і npm](../reference/supported-targets.md) і виконайте команду в довіреному каталозі поза досліджуваним проєктом.
+Коли [Node.js](https://rea.tools/uk/get-started/#install-node) встановлено,
+виконайте цю команду з довіреної теки поза проєктом, який плануєте аналізувати:
 
 ```bash
 npx rea-agents setup
 ```
 
-Виберіть агентів, перевірте запропоновані зміни та схваліть їх. Налаштування додає MCP-сервер REA та відповідні інструкції робочих процесів, створюючи резервні копії наявної конфігурації. Після цього перезапустіть агента.
+Виберіть агента, схваліть план налаштування й перезапустіть агента. Спершу
+налаштування створює резервну копію вашої поточної конфігурації. Нативний аналіз
+може використовувати Hopper, Ghidra, IDA або Kuna, якщо один із них у вас є;
+налаштування може встановити Hopper за вас, попередньо запитавши дозволу. Потім
+спробуйте [своє перше дослідження](https://rea.tools/uk/first-investigation/).
 
-[встановлення й налаштування](../getting-started/installation.md)
+Щоб оновити REA згодом, знову виконайте `npx rea-agents@latest setup` або
+попросіть агента оновити REA. Завантажуйте REA лише з цього репозиторію,
+[rea.tools](https://rea.tools/uk/) або
+[npm-пакета rea-agents](https://www.npmjs.com/package/rea-agents).
 
-Запитайте агента:
-
-```text
-Досліди, як працює пошук у застосунку Notes, покажи підтвердження й створи подібну функцію для мого проєкту.
-```
-
-Замініть Notes цільовим застосунком і вкажіть функцію, яку хочете зрозуміти.
-
-### Використовуйте термінал (CLI)
-
-Перевірте розпакований каталог застосунку JavaScript/Electron або файл ASAR:
-
-```bash
-npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
-```
-
-Результат містить модулі, імпорти, межі Electron і підтвердження для них. Замініть шлях своїм, наприклад `"D:/apps/example"` у Windows.
-
-Для регулярного використання встановіть команду `rea`:
-
-```bash
-npm install --global rea-agents
-rea --help
-```
-
-Для нативного аналізу спочатку налаштуйте провайдера. Нативні команди, вибір провайдера, знімки та використання у скриптах описує [посібник CLI та Evidence](../getting-started/cli.md).
-
-[Вимоги для Linux](../getting-started/installation.md#linux-owned-process-prerequisite)
-
-### Оновіть REA
-
-Для CLI, встановленого через `npm install --global` / `bun add --global`:
-
-```bash
-rea update
-```
-
-Якщо використовуєте `npx`, оновіть налаштування агента командою:
-
-```bash
-npx rea-agents@latest setup
-```
-
-[Оновлення й видалення](../getting-started/installation.md#diagnose-update-and-remove)
+Налаштування працює з [підтримуваними агентами](../getting-started/installation.md#supported-agents);
+інші агенти, що підтримують локальні MCP-сервери, можуть скористатися
+[ручною реєстрацією](../getting-started/installation.md#mcp-registry).
+[Посібник зі встановлення](../getting-started/installation.md) також описує
+оновлення й усунення неполадок.
 
 ## Приклади
 
-<a href="https://rea.tools/uk/showcase/">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/rea-showcases-dark.svg" />
-    <img alt="Ілюстрації прикладів панорамування звуку в DX-Ball, мосту буфера обміну Notion та кільця куль у TH04" src="../assets/rea-showcases.svg" />
-  </picture>
-</a>
+Кожен приклад починається з одного запитання до агента. Прочитайте дослідження,
+щоб побачити, які підтвердження повернув REA і як перевіряли результат.
 
-<table>
-<tbody>
-<tr><td>
-<h3>DX-Ball: відновлення розрахунку звукової панорами</h3>
-<p>Простежте звуковий виклик до допоміжної функції, що перетворює координату на панорамування, перевірте інструкції та перетворіть неповний псевдокод на C. Відновлена реалізація проходить 3 205 тестів з оригінальним x86-кодом і відтворює всі 63 байти скомпільованої функції.</p>
-<p><a href="https://rea.tools/uk/showcase/dx-ball/">Прочитати дослідження</a> · <a href="https://github.com/N0zoM1z0/dx-ball">Репозиторій реконструкції</a></p>
-</td></tr>
-<tr><td>
-<h3>Notion: відстеження мосту буфера обміну Electron</h3>
-<p>Знайдіть API буфера обміну в процесі рендерингу, простежте його через preload та IPC до головного процесу й перевірте формат буфера обміну з даними форматування.</p>
-<p><a href="https://rea.tools/uk/showcase/notion/">Прочитати дослідження</a></p>
-</td></tr>
-<tr><td>
-<h3>TH04: відновлення розрахунку кільця куль у DOS</h3>
-<p>Перевірте 16-бітні інструкції оригінальної гри для PC-98, відновіть розрахунки фіксованих і прицільних кутів та порівняйте відновлений C++ із виводом тогочасного компілятора.</p>
-<p><a href="https://rea.tools/uk/showcase/th04/">Прочитати дослідження</a> · <a href="https://github.com/N0zoM1z0/th04">Репозиторій реконструкції</a></p>
-</td></tr>
-</tbody>
-</table>
+### Гра з динозавриком: змінити швидкість
 
-Якщо ви дослідили з REA щось цікаве, поділіться результатом. Створіть [issue](https://github.com/morluto/rea/issues) або [pull request](https://github.com/morluto/rea/pulls) і вкажіть ціль, ваше запитання, як допоміг REA та що ви з'ясували.
+<a href="https://rea.tools/uk/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Відтворена гра з динозавриком у стрибку з повзунком швидкості поруч із відповіддю агента: швидкість починається з 6 і зростає на 0,001 з кожним оновленням, поки вона нижча за 13." width="800" /></a>
+
+Знайдіть правило, через яке гра пришвидшується, а потім відтворіть її з
+повзунком швидкості. [Зіграти у відтворену гру](https://rea.tools/uk/examples/dino-lab/)
+
+### Notion: простежити копіювання від сторінки до буфера обміну
+
+<a href="https://rea.tools/uk/showcase/notion/"><img src="../assets/readme/notion.jpg" alt="Шлях дії копіювання в Notion: від сторінки через preload і головний процес до буфера обміну Electron, з'єднаних каналом notion:clipboard:write." width="800" /></a>
+
+Простежте крок за кроком, як настільний застосунок Notion копіює текст і HTML, з
+кодом для кожного кроку. [Прочитати дослідження](https://rea.tools/uk/showcase/notion/)
+
+### Aegis: відтворити коди входу Android-застосунку
+
+<a href="https://rea.tools/uk/showcase/aegis/"><img src="../assets/readme/aegis.jpg" alt="Демонстрація, що перетворює час на годиннику на 30-секундний блок і шестизначний код, поруч із відповіддю агента: застосунок поєднує номер блоку з ключем облікового запису." width="800" /></a>
+
+З'ясуйте, як автентифікатор Aegis створює шестизначні коди входу, а потім
+відтворіть обчислення з годинником, який можна переводити.
+[Прочитати дослідження](https://rea.tools/uk/showcase/aegis/)
+
+### DX-Ball: відновити панорамування звуку в грі
+
+<a href="https://rea.tools/uk/showcase/dx-ball/"><img src="../assets/readme/dx-ball.jpg" alt="Обчислення панорамування звуку в DX-Ball: від функції за адресою 0x00406400 до підтримуваного коду на C, перевіреного на 3205 оригінальних випадках." width="800" /></a>
+
+Відновіть, як положення цеглини визначає, з якого боку ви чуєте удар, і
+порівняйте відтворений код на C з оригіналом на 3205 випадках.
+[Прочитати дослідження](https://rea.tools/uk/showcase/dx-ball/) ·
+[Репозиторій реконструкції](https://github.com/N0zoM1z0/dx-ball)
+
+### CTF: розв'язати перевірку прапорця
+
+<a href="https://rea.tools/uk/showcase/ctf/"><img src="../assets/readme/ctf.jpg" alt="Одна з масок перевірки прапорця вибирає одну позицію; поруч відповідь агента: 26 масок дають 26 рівнянь, а їхній розв'язок дає прапорець." width="800" /></a>
+
+Знайдіть перевірки в завданні masked squares з DownUnderCTF, перетворіть їх на
+рівняння й підтвердьте прапорець за допомогою оригінальної програми.
+[Прочитати дослідження](https://rea.tools/uk/showcase/ctf/)
+
+### TH04: відновити кільця куль у DOS-грі
+
+<a href="https://rea.tools/uk/showcase/th04/"><img src="../assets/readme/th04.jpg" alt="Два кільця по 16 куль, одне нерухоме, а друге націлене на гравця, з кроком 16 одиниць кута." width="800" /></a>
+
+З'ясуйте, як гра для PC-98 розташовує кільце куль і націлює його на гравця.
+[Прочитати дослідження](https://rea.tools/uk/showcase/th04/) ·
+[Репозиторій реконструкції](https://github.com/N0zoM1z0/th04)
+
+Дослідили з REA щось цікаве? Поділіться цим в
+[issue](https://github.com/morluto/rea/issues) або
+[pull request](https://github.com/morluto/rea/pulls): вкажіть ціль, ваше
+запитання й те, що ви з'ясували.
 
 ## Як працює REA
 
-Агент викликає REA через MCP, щоб перевірити ціль і простежити пов'язаний код. REA повертає знахідки разом із підтвердженнями. Агент використовує їх для уточнювальних запитань, пояснення поведінки або написання й тестування реалізації. Команди CLI використовують ті самі робочі процеси.
+1. **Ви запитуєте** агента про застосунок, гру чи сайт на вашому комп'ютері.
+2. **REA зазирає всередину** замість агента за допомогою таких інструментів, як
+   Hopper, Ghidra або IDA, і знаходить код, що стоїть за функцією.
+3. **Агент читає підтвердження**: код, місця, де він використовується, і те,
+   що досі невідомо. Він може ставити REA уточнювальні запитання.
+4. **Агент використовує здобуті знання**, щоб пояснити функцію або створити й
+   протестувати її версію для вашого проєкту.
 
-![Процес дослідження з REA: агент запитує про локальну ціль, REA перевіряє й простежує її інструментами аналізу, а агент використовує повернений код, посилання та невідомі дані для пояснення, реалізації й тестування.](../../website/public/assets/figures/rea-investigation-flow.svg)
-
-[Відкрити зображення в повному розмірі](../../website/public/assets/figures/rea-investigation-flow.svg).
+Агенти під'єднуються до REA через MCP, а інструмент командного рядка виконує ті
+самі кроки.
 
 <a id="current-status"></a>
 
 ## Що можна аналізувати
 
-Нативні бінарні файли · JavaScript / Electron · Сайти · Збірки .NET · Android APK · Прошивки · Поведінка процесів
-
-[Підтримувані формати й вимоги](../reference/supported-targets.md)
+REA працює з нативними бінарними файлами, застосунками на JavaScript і Electron,
+сайтами, збірками .NET, Android-застосунками, прошивками, а також із записаною
+активністю під час виконання й мережевою активністю. Див.
+[підтримувані цілі й вимоги](../reference/supported-targets.md) і
+[посібники](https://rea.tools/uk/guides/).
 
 <a id="choosing-a-deep-analysis-provider"></a>
 
-[Вибір засобу аналізу](../reference/supported-targets.md#choosing-a-deep-analysis-provider)
+Для нативної декомпіляції виберіть засіб аналізу, який підтримує формат вашої
+цілі й вашу операційну систему. Див.
+[вибір засобу глибокого аналізу](../reference/supported-targets.md#choosing-a-deep-analysis-provider).
 
-<a id="build-rl-environments"></a>
+## Також у комплекті
 
-## Створення RL-середовищ
+- **Інструмент командного рядка.** Запускайте той самий аналіз із термінала,
+  наприклад
+  `npx -y rea-agents@latest analyze-javascript-application /path/to/app --json`.
+  Див. [посібник із CLI та Evidence](../getting-started/cli.md).
+- **Тренувальні середовища для агентів.** Створіть локальну копію записаного
+  вебсеансу або настільного застосунку Linux, щоб агент міг потренуватися у
+  виконанні завдання й перевірити результат. Див.
+  [Створення RL-середовища](https://rea.tools/uk/guides/rl-environments/).
 
-Створіть локальне середовище із записаного вебсеансу або настільного застосунку Linux, щоб агент міг відпрацьовувати завдання й перевіряти результат.
+## Запитання
 
-[Створення RL-середовищ](https://rea.tools/guides/rl-environments/)
-
-## Поширені запитання
-
-<details>
-<summary><strong>Які агенти можуть використовувати REA?</strong></summary>
-
-Будь-який агент, що підтримує локальні MCP-сервери. Налаштування конфігурує [підтримуваних агентів](../getting-started/installation.md#supported-agents); інші клієнти можуть використати [ручну реєстрацію MCP](../getting-started/installation.md#mcp-registry).
-
-</details>
-
-<details>
-<summary><strong>Чи потрібні мені Hopper, Ghidra, IDA або Kuna?</strong></summary>
-
-Поглиблений нативний аналіз використовує один із цих інструментів. Статична перевірка JavaScript і .NET працює без рушія нативного аналізу. Налаштування може встановити Hopper після схвалення; Ghidra, IDA й Kuna використовують наявні встановлення. Дивіться [налаштування провайдерів](../getting-started/installation.md#hopper).
-
-</details>
-
-<details>
-<summary><strong>Чи потрібно спочатку запускати Hopper?</strong></summary>
-
-REA запускає Hopper, коли він потрібен для операції. У macOS під час першого запуску може з'явитися діалог вибору деморежиму або активації ліцензії. Дивіться [запуск Hopper та усунення неполадок](../getting-started/installation.md#launcher-paths-and-troubleshooting).
-
-</details>
-
-<details>
-<summary><strong>Що дає встановлення skill із skills.sh?</strong></summary>
-
-Skill надає агенту інструкції дослідження. Використовуйте `npx rea-agents setup`, щоб зареєструвати MCP-сервер REA та встановити відповідні інструкції, а потім перезапустіть агента. Дивіться [встановлення лише skill](../getting-started/installation.md#skill-only-installation).
-
-</details>
-
-<details>
-<summary><strong>Який код повертає REA?</strong></summary>
-
-Нативний аналіз повертає псевдокод і асемблерний код. Аналіз JavaScript/Electron відновлює модулі та їхні зв'язки. Агент використовує ці результати, щоб написати й протестувати реалізацію; [приклади](#приклади) містять практичні дослідження.
-
-</details>
-
-<details>
-<summary><strong>Чи завантажує REA мій застосунок на сервер?</strong></summary>
-
-REA аналізує цілі локально. Ваш агент отримує результати інструментів, а постачальник його моделі має власну політику даних.
-
-</details>
-
-<details>
-<summary><strong>Що робити, якщо я зіткнувся з помилкою?</strong></summary>
-
-Спочатку оновіться: нещодавній випуск уже міг виправити помилку.
-
-Для CLI, встановленого через npm:
-
-```bash
-rea update
-```
-
-Для налаштування агента через `npx`:
-
-```bash
-npx rea-agents@latest setup
-```
-
-Якщо використовуєте агента, завершіть [оновлення налаштувань](#оновіть-rea) і перезапустіть його. Повторіть те саме завдання. Якщо проблема залишається, [відкрийте issue](https://github.com/morluto/rea/issues) із версією REA, типом цілі, кроками відтворення та виводом помилки.
-
-</details>
+Цікавить, чи потрібен Hopper, чи кудись завантажується ваш застосунок або що
+робити, коли щось не працює? Відповіді є в
+[поширених запитаннях](https://rea.tools/uk/faq/), і ви завжди можете запитати
+в [Discord](https://discord.gg/GkcryMnJDM).
 
 ## Документація
 
-Почніть із [практичних посібників](https://rea.tools/uk/guides/) на сайті. Точні параметри, передумови й контракти результатів описано тут:
+Почніть із [практичних посібників](https://rea.tools/uk/guides/) на сайті.
+Точні параметри, передумови й контракти результатів описано тут:
 
 - [Встановлення й налаштування](../getting-started/installation.md): реєстрація агентів, конфігурація провайдерів, оновлення та видалення.
 - [Готовність та усунення неполадок](../getting-started/installation.md#check-readiness-for-your-task): діагностика конкретного агента або рушія аналізу.
 - [CLI та Evidence](../getting-started/cli.md): команди, вибір провайдера, знімки, імпорт/експорт і статуси завершення.
 - [Контракти MCP](../reference/mcp-contracts.md) і [промпти агентів](../getting-started/mcp-prompts.md): результати інструментів, сеанси й керовані дослідження.
-- [Каталог інструментів](../reference/mcp-contracts.md#generated-catalog): створюваний під час збірки перелік інструментів, провайдерів і команд CLI.
+- [Каталог інструментів](../reference/mcp-contracts.md#generated-catalog): згенерований перелік інструментів, провайдерів і команд CLI.
 
 Повідомляйте про вразливості згідно з [SECURITY.md](../../SECURITY.md).
 
-## Спільнота й підтримка
+## Спільнота
 
-- **Discord** — Ставте запитання й діліться знахідками в нашій спільноті: понад 50 000 учасників захоплюються зворотною інженерією та створюють власні проєкти! [![Discord](https://img.shields.io/badge/Join%20Discord-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/GkcryMnJDM)
-- **Twitter / X** — Стежте за новинами в [@reatools](https://x.com/reatools).
-- **Відгуки та ідеї** — Потрібна нова функція або підтримка формату файлів? Напишіть нам у [GitHub](https://github.com/morluto/rea/issues) або [Discord](https://discord.gg/GkcryMnJDM).
+- **[Discord](https://discord.gg/GkcryMnJDM)**: ставте запитання й діліться тим, що досліджуєте.
+- **[X (@reatools)](https://x.com/reatools)**: нові версії й нові приклади.
+- **[Issues на GitHub](https://github.com/morluto/rea/issues)**: повідомте про помилку або попросіть нову функцію чи підтримку формату файлів.
 
-## Історія зірок
+## Участь у проєкті
 
-🎉 **400 000 зірок на GitHub — дякуємо!**
+Будемо раді вашій допомозі з REA! [Відкрийте issue](https://github.com/morluto/rea/issues),
+щоб повідомити про помилку чи запропонувати функцію, або
+[надішліть pull request](https://github.com/morluto/rea/pulls) з поліпшеннями
+коду чи документації. Налаштування середовища розробки й перевірки описано в
+[CONTRIBUTING.md](../../CONTRIBUTING.md), шляхи верифікації — у
+[посібнику з тестування](../development/testing.md).
 
-Дякуємо всім, хто використовує REA, повідомляє про помилки, пропонує нові функції, тестує збірки й допомагає з виправленнями.
+Дякуємо всім, хто використовує REA, повідомляє про помилки, тестує збірки й
+допомагає з виправленнями.
 
 <a href="https://rea.tools/uk/contributors/">
   <img src="../../website/public/contributors/avatars.png" alt="Учасники проєкту REA" />
@@ -293,34 +216,33 @@ npx rea-agents@latest setup
   </picture>
 </a>
 
-## Участь у проєкті
-
-Будемо раді вашій допомозі з REA! [Відкрийте issue](https://github.com/morluto/rea/issues), щоб повідомити про помилку чи запропонувати функцію, або [надішліть pull request](https://github.com/morluto/rea/pulls) з поліпшеннями коду чи документації.
-
-Налаштування середовища розробки й перевірки описано в [CONTRIBUTING.md](../../CONTRIBUTING.md), шляхи верифікації — у [посібнику тестування](../development/testing.md).
-
 ## Відмова від відповідальності
 
-Рекомендації щодо відповідального використання наведено в [DISCLAIMER.md](../../DISCLAIMER.md).
+Рекомендації щодо відповідального використання наведено в
+[DISCLAIMER.md](../../DISCLAIMER.md).
 
-REA призначений для законних досліджень, навчання, забезпечення сумісності, збереження програмного забезпечення й аналізу програм, якими ви володієте або які маєте дозвіл досліджувати.
+Позиція проєкту щодо незаконного або несанкціонованого використання поширюється
+на всі версії, канали розповсюдження й платформи REA; кожна копія зберігає
+ліцензії, що до неї застосовуються.
 
-The project's position on illegal or unauthorized use covers all REA
-versions, distribution channels, and platforms; each copy retains its
-applicable licenses.
+REA призначений для законних досліджень, навчання, забезпечення сумісності,
+збереження програмного забезпечення й аналізу програм, якими ви володієте або
+які маєте дозвіл досліджувати.
 
 ## Ліцензія
 
 [MIT](../../LICENSE)
 
-REA-authored code is licensed under MIT. Third-party material retains its own
-licenses and copyright notices; see [Third-party notices](../../THIRD_PARTY_NOTICES.md)
-for the dependency inventory, preserved license texts, and external-tool terms.
+Код, створений для REA, поширюється за ліцензією MIT. Матеріали третіх сторін
+зберігають власні ліцензії та повідомлення про авторські права; перелік
+залежностей, збережені тексти ліцензій і умови зовнішніх інструментів наведено
+в [повідомленнях щодо третіх сторін](../../THIRD_PARTY_NOTICES.md).
 
-**You must legally obtain and be authorized to use commercial tools**, including
-IDA Pro / Hex-Rays decompilers, Hopper, and JEB, under their applicable licenses.
-REA grants no tool license, key, or activation entitlement. Trials and demos
-remain subject to vendor terms, including user, feature, automation, and output
-sharing restrictions. Cracked copies, stolen keys, unauthorized key sharing,
-and bypassing license restrictions are not authorized. This guidance does not
-amend MIT or third-party licenses.
+**Ви маєте законно отримати комерційні інструменти й мати право ними
+користуватися**, зокрема IDA Pro / декомпіляторами Hex-Rays, Hopper і JEB,
+згідно з їхніми ліцензіями. REA не надає жодних ліцензій, ключів чи права на
+активацію інструментів. Пробні й демонстраційні версії підпадають під умови
+постачальників, зокрема обмеження щодо користувачів, функцій, автоматизації та
+поширення результатів. Зламані копії, викрадені ключі, несанкціоноване
+поширення ключів та обхід ліцензійних обмежень не дозволені. Ці рекомендації не
+змінюють ліцензію MIT чи ліцензії третіх сторін.

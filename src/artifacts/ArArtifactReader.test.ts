@@ -448,3 +448,24 @@ it("retains malformed-name coverage and replaces cached table facts with each ne
     "512 ar member name(s) could not be decoded or represented as safe paths.",
   );
 });
+
+it("inventories GNU long names containing a newline and reads their payloads", async () => {
+  const first = "a-long-file-name\nline-two.txt";
+  const second = "another-long-file-name.txt";
+  const secondOffset = Buffer.byteLength(first + "/\n");
+  const result = await inspect(
+    Buffer.concat([
+      AR_MAGIC,
+      arMember("//", `${first}/\n${second}/\n`),
+      arMember("/0", "synthetic-content"),
+      arMember(`/${String(secondOffset)}`, "control"),
+    ]),
+  );
+
+  expect(result.failure).toBeUndefined();
+  expect([...result.contents]).toEqual([
+    [first, "synthetic-content"],
+    [second, "control"],
+  ]);
+  expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+});
