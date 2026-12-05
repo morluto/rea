@@ -204,6 +204,11 @@ export const ghidraOperationLimitations = (
           ? "Metadata edits invalidate immutable analysis snapshots. Normal close saves edits to the owned checkpoint; cancellation or process failure can lose edits after the last successful save."
           : "Metadata edits invalidate immutable analysis snapshots and are discarded on close; this is not a saved Ghidra project.",
       ];
+    case "find_native_type_references":
+      return [
+        "The type is selected by exact category path in the Program's data type manager; a field must name a struct or union member or an enum member. Listing rows come from Ghidra's defined-data type search. Code rows come from decompiled C of the examined functions: field tokens whose owning type is the selected type (through pointers, arrays and typedefs), and for enums constant tokens typed as the enum. access classifies the field address's p-code uses; it does not establish runtime behavior.",
+        "Candidates are functions whose applied return type, parameters or variables use the type, in entry order; discover_types adds their callers and functions that hold typed data of the type, following Ghidra's own data type reference finder. max_functions bounds decompilation; skipped and failed candidates leave coverage partial. Decompilations reuse the session's decompiler, its deadline and its cache.",
+      ];
     case "set_address_name":
     case "set_addresses_names":
       return [

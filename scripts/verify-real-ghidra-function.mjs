@@ -596,6 +596,22 @@ export async function verifyNativeTypeLayout(client, typeNames) {
     throw new Error(
       `Native struct layout unavailable: ${JSON.stringify(layout)}`,
     );
+  // Defined data of the type is a listing use without any decompilation.
+  const uses = await functionCall(client, "find_native_type_references", {
+    document: null,
+    type: layout.id,
+  });
+  if (
+    !uses.references.some(
+      (row) =>
+        row.address === layout.address &&
+        row.source === "listing-typed-data" &&
+        row.access === "declaration",
+    )
+  )
+    throw new Error(
+      `Typed data of the layout type was not reported: ${JSON.stringify(uses)}`,
+    );
   const payloadField = layout.fields.find((field) => field.name === "payload");
   const stateField = layout.fields.find((field) => field.name === "state");
   if (payloadField === undefined || stateField === undefined)

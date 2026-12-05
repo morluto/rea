@@ -126,6 +126,7 @@ const asarOperations = [
 const ghidraDecompileOperations = [
   "procedure_pseudo_code",
   "analyze_function",
+  "find_native_type_references",
   "inspect_native_api",
   "decompile_all",
   "trace_native_values",
@@ -199,6 +200,7 @@ const hopperAndGhidraBridgeOperations = [
   "annotate_native_function",
   "define_native_data_types",
   "inspect_native_data_type",
+  "find_native_type_references",
   "inspect_native_instruction",
   "resolve_native_call_targets",
 ] as const;

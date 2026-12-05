@@ -191,6 +191,33 @@ export const registerCoreNativeCommands = (
     },
     run,
   );
+  registerContractCommand(
+    cli,
+    logger,
+    contractNamed(OFFICIAL_TOOL_CONTRACTS, "find_native_type_references"),
+    {
+      description:
+        "Find data, signatures and decompiled code that use one database type or field; coverage reports functions not examined",
+      sessionTarget: nativeApplication,
+      positionals: ["type"],
+      omit: noDocument,
+      fields: {
+        type: { description: "Exact database type category path" },
+        field: { description: "Struct, union or enum member name" },
+        procedure: { description: "Examine only this function" },
+        discover_types: {
+          description:
+            "Also decompile callers of signature users and functions holding typed data",
+        },
+        max_functions: { description: "Maximum functions to decompile" },
+        limit: { description: "Maximum references on this page" },
+        cursor: {
+          description: "Continuation from the same query's next_cursor",
+        },
+      },
+    },
+    run,
+  );
   for (const [command, operation, description] of [
     [
       cliCommandFor("inspect_native_instruction"),

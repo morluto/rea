@@ -59,6 +59,7 @@ import {
   nativeDataTypeDefinitionsSchema,
   nativeDataTypeSchema,
 } from "../domain/native/nativeDataType.js";
+import { nativeDataTypeReferencesSchema } from "../domain/native/nativeDataTypeReferences.js";
 import { nativeCallObservationResultSchema } from "../domain/native/nativeCallObservation.js";
 import {
   nativeInstructionSchema,
@@ -163,6 +164,7 @@ export const officialOutputSchemas = {
   ),
   define_native_data_types: evidenceResultOf(nativeDataTypeDefinitionsSchema),
   inspect_native_data_type: evidenceResultOf(nativeDataTypeSchema),
+  find_native_type_references: evidenceResultOf(nativeDataTypeReferencesSchema),
   inspect_native_instruction: evidenceResultOf(nativeInstructionSchema),
   resolve_native_call_targets: evidenceResultOf(nativeCallTargetsSchema),
   address_name: evidenceResultOf(nullableText),
