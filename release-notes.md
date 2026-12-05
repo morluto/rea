@@ -698,6 +698,7 @@
 * **firmware:** share devicetree phandle declaration rules ([#17165](https://github.com/morluto/rea/issues/17165)) ([f6f3f5c](https://github.com/morluto/rea/commit/f6f3f5cfce48aedf040e146c95b9892592d56d39))
 * **firmware:** share fixed instruction table type ([#17149](https://github.com/morluto/rea/issues/17149)) ([8008507](https://github.com/morluto/rea/commit/8008507fc5f7d6c0fb50b6e68458219c50b1fe8b))
 * **firmware:** share Intel HEX record type metadata ([#17180](https://github.com/morluto/rea/issues/17180)) ([9500b95](https://github.com/morluto/rea/commit/9500b958c4e5fa0cfc1bcf5a2443e2c71a3f4d99))
+* **firmware:** share M68000 vector status rows ([#17238](https://github.com/morluto/rea/issues/17238)) ([dc9d6d3](https://github.com/morluto/rea/commit/dc9d6d3fe95ccce255aafa2b38352e9607a1f962))
 * **firmware:** share malformed hex record results ([#16897](https://github.com/morluto/rea/issues/16897)) ([2d74f95](https://github.com/morluto/rea/commit/2d74f95fe5110278b73e295654d97fba71d8f93a))
 * **firmware:** share missing dependency gap projection ([#16290](https://github.com/morluto/rea/issues/16290)) ([4630d8a](https://github.com/morluto/rea/commit/4630d8a7dca1d5d989c509c90e41ca771412d841))
 * **firmware:** share private stream decoder inputs ([#16927](https://github.com/morluto/rea/issues/16927)) ([9ef5466](https://github.com/morluto/rea/commit/9ef54663005d773bf1e85665734edd73805ddb82))
