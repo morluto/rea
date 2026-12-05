@@ -766,5 +766,19 @@ export const objcClassDiscoveryOutput = evidenceResultOf(
       }),
     ),
     identity_coverage: objcClassDiscoveryCoverageSchema,
+    file_declared_classes: z
+      .array(
+        z.strictObject({
+          name: z.string().min(1),
+          file_declared_address: z.string().min(1),
+        }),
+      )
+      .optional(),
+    class_list_coverage: objcClassDiscoveryCoverageSchema
+      .extend({
+        examined: z.int().nonnegative().optional(),
+        decoded: z.int().nonnegative().optional(),
+      })
+      .optional(),
   }),
 );

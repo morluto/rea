@@ -3792,3 +3792,17 @@ describe("Objective-C class method owner index parity", () => {
     ]);
   });
 });
+
+it.each([true, false])(
+  "tracks class-list coverage for long strings (terminated=%s)",
+  (terminated) => {
+    const result = longStringFixture(terminated);
+    expect(
+      result.coverage.find(({ facet }) => facet === "objc_class_list"),
+    ).toMatchObject({
+      status: terminated ? "complete" : "partial",
+      examined: 1,
+      decoded: terminated ? 1 : 0,
+    });
+  },
+);

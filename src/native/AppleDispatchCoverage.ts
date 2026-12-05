@@ -34,6 +34,7 @@ export const pushDispatchCoverage = (input: {
   readonly truncated: boolean;
   readonly objcListScanTruncated: boolean;
   readonly objcClassListScanTruncated: boolean;
+  readonly classList: { examined: number; unread: number; truncated: boolean };
   readonly fixups: PointerFixups;
   readonly declarations: FacetDecodeFacts;
   readonly vtables: FacetDecodeFacts;
@@ -48,6 +49,7 @@ export const pushDispatchCoverage = (input: {
     truncated,
     objcListScanTruncated,
     objcClassListScanTruncated,
+    classList,
     fixups,
     declarations,
     vtables,
@@ -97,6 +99,20 @@ export const pushDispatchCoverage = (input: {
     reason: classReasons.join("; ") || null,
     examined,
     decoded: decodedClasses,
+  });
+  const classListReasons = [
+    ...(classList.truncated ? ["max_records_reached"] : []),
+    ...(classList.unread > 0 ? ["class_objects_unreadable"] : []),
+  ];
+  result.coverage.push({
+    facet: "objc_class_list",
+    status: classListReasons.length ? "partial" : "complete",
+    reason: classListReasons.join(", ") || null,
+    examined: classList.examined,
+    decoded: result.objc_classes.filter(
+      ({ is_meta_class, decode }) =>
+        is_meta_class === false && decode?.status === "decoded",
+    ).length,
   });
   let decodedRelativePointers = 0;
   for (const item of result.relative_pointers) {
