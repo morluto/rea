@@ -921,6 +921,7 @@
 * **native:** share NativeAOT summary fields ([#16332](https://github.com/morluto/rea/issues/16332)) ([20230a1](https://github.com/morluto/rea/commit/20230a138dd9d3854ffcf9bc3bc5c4968f5c00cd))
 * **native:** share segment schema fields ([#16680](https://github.com/morluto/rea/issues/16680)) ([8fe0e78](https://github.com/morluto/rea/commit/8fe0e785ec4293cb3e753096053b331220dea2f1))
 * **nds:** share the path allowance diagnostic ([#16943](https://github.com/morluto/rea/issues/16943)) ([e929d71](https://github.com/morluto/rea/commit/e929d712d56264eae3c4693751d540307869db2b))
+* **nib:** reuse validated offsets ([#17218](https://github.com/morluto/rea/issues/17218)) ([77e70fa](https://github.com/morluto/rea/commit/77e70fa3c060ac944edfe5c20d32738d10b19b24))
 * **nib:** share hierarchy collection lookup ([#16247](https://github.com/morluto/rea/issues/16247)) ([7f72b78](https://github.com/morluto/rea/commit/7f72b78d4773568bb147390cf367482ee9bfd771))
 * **nib:** share length-prefixed name parsing ([#15758](https://github.com/morluto/rea/issues/15758)) ([fcac9c0](https://github.com/morluto/rea/commit/fcac9c09d73a51a37127f6afb06a746e6f8f2ad8))
 * **nib:** share malformed archive diagnostics ([#17070](https://github.com/morluto/rea/issues/17070)) ([ee740b5](https://github.com/morluto/rea/commit/ee740b5152a77880c9e469cd976d49594fba248b))
