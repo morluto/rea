@@ -523,6 +523,14 @@ export const glbLayout = async (
 };
 
 /** KTX 1.1: header, key/value data and one image-size-prefixed region per mip level. */
+const ktxLevel = (index: number, offset: number, length: number) => ({
+  path: `levels/${String(index)}.bin`,
+  role: "level" as const,
+  index,
+  offset,
+  length,
+});
+
 export const ktxLayout = async (
   header: Buffer,
   fileSize: number,
@@ -575,13 +583,7 @@ export const ktxLayout = async (
     const stored = cube
       ? 6 * (imageSize + ((4 - (imageSize % 4)) % 4))
       : imageSize;
-    regions.push({
-      path: `levels/${String(level)}.bin`,
-      role: "level",
-      index: level,
-      offset: at + 4,
-      length: stored,
-    });
+    regions.push(ktxLevel(level, at + 4, stored));
     levelsRead++;
     at += 4 + stored + ((4 - (stored % 4)) % 4);
   }
@@ -679,13 +681,7 @@ export const ktx2Layout = async (
         ? []
         : [{ path, role, index: 0, ...range } satisfies GpuAssetRegion],
     ),
-    ...levelRows.map((row, level): GpuAssetRegion => ({
-      path: `levels/${String(level)}.bin`,
-      role: "level",
-      index: level,
-      offset: row.offset,
-      length: row.length,
-    })),
+    ...levelRows.map((row, level) => ktxLevel(level, row.offset, row.length)),
   ];
   const declaredEnd = Math.max(
     80 + levels * 24,
