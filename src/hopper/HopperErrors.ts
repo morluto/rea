@@ -412,13 +412,18 @@ export class HopperRemoteError extends HopperError {
 
   override ownPresentation(): AnalysisErrorOwnPresentation {
     const lookupMiss = this.diagnosticType === "selector_not_found";
+    const documentRefusal =
+      this.diagnosticType === "invalid_request" &&
+      /\bdocument\b/iu.test(this.safeMessage);
     return {
       ...hopperRemoteClassification(this.diagnosticType),
       message: `Hopper ${this.operation ?? "analysis"} failed (${String(this.code)}, ${this.diagnosticType}): ${this.safeMessage}`,
       remediation: lookupMiss
         ? hopperSelectorMissRecovery(this.selector).remediation
         : this.diagnosticType === "invalid_request"
-          ? "Correct the reported address, document, or arguments and retry."
+          ? documentRefusal
+            ? "Call list_documents for an observed Hopper document name, set the document field to that name or omit document to use the current document, then retry."
+            : "Correct the reported address or arguments and retry. For an unknown document field, call list_documents and set document to an observed name, or omit document to use the current Hopper document."
           : "Review the Hopper diagnostic details and correct the request or target; run `rea doctor` if the provider itself is failing. Repeating the unchanged request is not expected to succeed.",
       details: {
         stage: "analysis",
@@ -426,6 +431,9 @@ export class HopperRemoteError extends HopperError {
         diagnostic_type: this.diagnosticType,
         ...(lookupMiss && this.selector !== undefined
           ? { selector: { ...this.selector } }
+          : {}),
+        ...(documentRefusal
+          ? { related_operations: ["list_documents"], field: "document" }
           : {}),
         ...(this.operation === undefined ? {} : { operation: this.operation }),
         ...(this.requestId === undefined ? {} : { request_id: this.requestId }),
