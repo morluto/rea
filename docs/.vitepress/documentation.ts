@@ -302,6 +302,11 @@ export const documentationSections = [
         route: "/apple-application-analysis",
       },
       guideAtRoute("Apple IPS crash reports", "/apple-ips"),
+      guideAtRoute(
+        "Classic Mac OS PEF containers",
+        "/pef-containers",
+        "guides/apple/",
+      ),
     ],
   },
   {

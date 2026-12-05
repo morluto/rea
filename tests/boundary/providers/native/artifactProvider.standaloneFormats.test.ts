@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { im4p } from "../../../../src/domain/apple/image4.fixture.js";
+import { applePefContainer } from "../../../../src/domain/apple/pef.fixture.js";
 import { bfltFile } from "../../../../src/domain/bfltExecutable.fixture.js";
 import {
   gameBoyRom,
@@ -242,6 +243,39 @@ it("inventories an Image4 IM4P payload", async () => {
   const inventory = inspection.substeps[0]?.evidence.normalized_result;
   expect(
     inventory?.occurrences.some((row) => row.logical_path === "payload"),
+  ).toBe(true);
+});
+
+it("inventories a Classic Mac OS PEF container and decodes CFM loader tables", async () => {
+  const directory = await createTestTempDirectory("rea-standalone-format-");
+  const path = join(directory, "ClassicApp");
+  await writeFile(path, applePefContainer());
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+  expect(inspection.subject.root_format).toBe("apple-pef");
+  const inventory = inspection.substeps[0]?.evidence.normalized_result;
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "apple-pef",
+    architecture: "pwpc",
+    loader: {
+      imported_library_count: 2,
+      total_imported_symbol_count: 3,
+      exported_symbol_count: 2,
+    },
+  });
+  expect(
+    inventory?.occurrences.some(
+      (row) => row.logical_path === "sections/0-code-text.bin",
+    ),
   ).toBe(true);
 });
 

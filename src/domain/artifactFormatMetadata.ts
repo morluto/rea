@@ -60,6 +60,8 @@ import {
   hexRecordsMetadataSchema,
   image4EntryMetadataSchema,
   image4MetadataSchema,
+  applePefEntryMetadataSchema,
+  applePefMetadataSchema,
   mcubootEntryMetadataSchema,
   mcubootMetadataSchema,
   qualcommMbnMetadataSchema,
@@ -168,6 +170,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   swfBinaryDataMetadataSchema,
   image4EntryMetadataSchema,
   image4MetadataSchema,
+  applePefEntryMetadataSchema,
+  applePefMetadataSchema,
   mqlProgramMetadataSchema,
   mqlProgramEntryMetadataSchema,
   mcubootMetadataSchema,
@@ -503,6 +507,10 @@ const declarationsByKind: {
   },
   "apple-img4-entry":
     "Role, encryption and compression restate the entry path and the root facts; decoded is always false.",
+  "apple-pef":
+    "Its header, section table and loader table facts come from the container's own bytes, which content comparison covers.",
+  "apple-pef-entry":
+    "Role, section index and section kind restate the entry path and root section table; stored bytes are compared by content.",
   /**
    * Payload interpretation and sharing declarations, independent of FIT
    * placement: the image's name, index and data position are layout.

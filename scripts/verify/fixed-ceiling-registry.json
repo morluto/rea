@@ -101,6 +101,16 @@
       "reason": "Forwards each Android boot or sparse parser's own named ceiling and reported maximum."
     }
   },
+  "src/artifacts/ApplePefArtifactReader.ts": {
+    "\"The PEF section count allowance\"": {
+      "class": "representation",
+      "reason": "Bounds retained PEF section headers and positional entries on one container. Real Classic Mac OS PEF binaries carry a handful of sections, well below 256."
+    },
+    "\"The PEF loader section read allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the contiguous loader section buffer read into memory for CFM table decoding (8 MiB) while inline library and symbol arrays are capped separately with explicit omission counts."
+    }
+  },
   "src/artifacts/AuditdLogArtifactReader.ts": {
     "\"The auditd log file-size ceiling\"": {
       "class": "pending",
