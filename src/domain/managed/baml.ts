@@ -31,6 +31,11 @@ export const BAML_READ_BUDGETS = {
   },
   max_records: { minimum: 1, maximum: 4_194_304, default_value: 262_144 },
   max_elements: { minimum: 1, maximum: 262_144, default_value: 16_384 },
+  max_text_bytes: {
+    minimum: 1,
+    maximum: 256 * 1024 * 1024,
+    default_value: 64 * 1024 * 1024,
+  },
 } as const;
 export type BamlReadBudget = keyof typeof BAML_READ_BUDGETS;
 
@@ -42,7 +47,10 @@ export const bamlBudgetLimit = (
   control_kind: "parameter",
   parameter,
   effective_value: effectiveValue,
-  unit: parameter === "max_file_bytes" ? "bytes" : "count",
+  unit:
+    parameter === "max_file_bytes" || parameter === "max_text_bytes"
+      ? "bytes"
+      : "count",
   ...BAML_READ_BUDGETS[parameter],
   applies_at: "next_call",
 });
@@ -66,6 +74,9 @@ export const bamlLimitsSchema = z.strictObject({
   ),
   max_elements: budget("max_elements").describe(
     "Maximum elements to report; exceeding the budget fails without partial success",
+  ),
+  max_text_bytes: budget("max_text_bytes").describe(
+    "Maximum UTF-8 bytes of names and values to report, counting a declared name again for every record that uses it; exceeding the budget fails without partial success",
   ),
 });
 export type BamlLimits = z.infer<typeof bamlLimitsSchema>;

@@ -30,7 +30,9 @@ const OPERATION = "inspect_baml";
 
 /** The decoder's limits are named after the caller's budgets. */
 const isBudget = (name: string): name is BamlReadBudget =>
-  name === "max_records" || name === "max_elements";
+  name === "max_records" ||
+  name === "max_elements" ||
+  name === "max_text_bytes";
 
 const recovery = (
   input: InspectBamlInput,
