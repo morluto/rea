@@ -30,8 +30,8 @@ export const enhancedInputSchemas = {
       .array(
         z.string().min(1).describe("A provider-normalized procedure address"),
       )
-      .max(MAX_ENHANCED_RECORDS)
-      .default([]),
+      .min(1)
+      .max(MAX_ENHANCED_RECORDS),
   }),
   decompile_all: decompileDirectoryInputSchema,
   get_call_graph: z.strictObject({

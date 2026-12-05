@@ -43,6 +43,7 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   set_comment: { address: "0x1000", comment: "validated entry point" },
   set_inline_comment: { address: "0x1000", comment: "calls parser" },
   unset_bookmark: { address: "0x1000" },
+  batch_decompile: { addresses: ["0x1000"] },
   get_call_graph: { address: "0x1000" },
   find_xrefs_to_name: { name: "malloc" },
   analyze_function: { procedure: "main" },
