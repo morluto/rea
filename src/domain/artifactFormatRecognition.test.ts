@@ -49,6 +49,7 @@ import {
 } from "./megaDriveRom.fixture.js";
 import { N64_MAX_ROM_BYTES } from "./n64Rom.js";
 import { n64RomImage } from "./n64Rom.fixture.js";
+import { buildPspPbpFixture } from "./pspPbp.fixture.js";
 
 /** A classic iNES header declaring one 16 KiB PRG bank, with no bank bytes. */
 const headerOnlyInes = (): Buffer => {
@@ -133,6 +134,19 @@ it("recognizes a Nintendo 64 ROM in every byte order", () => {
     const encoded = n64RomImage({ order }).encoded;
     expect(recognize(encoded)).toMatchObject(recognizedFormat("n64-rom"));
   }
+});
+
+it("recognizes a Sony PSP PBP container and refuses a truncated header", () => {
+  const pbp = buildPspPbpFixture();
+  expect(recognize(pbp)).toMatchObject({
+    state: "recognized",
+    format: "psp-pbp",
+  });
+  expect(recognize(pbp.subarray(0, 20))).toMatchObject({
+    state: "refused",
+    format: "psp-pbp",
+    reason: expect.stringContaining("needs 40 bytes"),
+  });
 });
 
 it("refuses an odd or implausible Nintendo 64 image and still names an oversized one", () => {
