@@ -1,3 +1,4 @@
+import { setupNextStep } from "./SetupNextStep.js";
 import type {
   ClientConfigurationResult,
   SetupAction,
@@ -293,7 +294,7 @@ const runSetupWorkflow = async (
     const decision = await confirm(selectionActions.plannedActions, {
       stage: "select",
       clientStates,
-      selectedClientIds: discovery.defaultClientIds,
+      selectedClientIds: discovery.pickerClientIds,
       clientSelectionAllowed,
     });
     assertSetupActive(options.signal);
@@ -551,7 +552,9 @@ const runSetupWorkflow = async (
     clients,
     doctor,
     clientStates,
-    ...(remediation === undefined ? {} : { remediation }),
+    ...(remediation === undefined
+      ? { nextStep: setupNextStep(clients, doctor) }
+      : { remediation }),
     ...(hopperFailure === undefined
       ? {}
       : { code: hopperFailure.code, ...hopperDownload(hopperFailure) }),
