@@ -50,7 +50,9 @@ exists.
 `activation_events` lists each package.json event with `eager` true for `*`
 and `onStartupFinished`. `contributes` lists contribute key names and counts,
 and a capped command list (`commands_total` and `commands_omitted` keep the
-remainder). `extension_dependencies` and `extension_pack` keep both
+remainder). When a command title is a localization key such as `%hello.title%`,
+`title` keeps the key and `default_title` gives the matching message from
+`extension/package.nls.json` when available. `extension_dependencies` and `extension_pack` keep both
 manifests' declared ids and a `disagreement` flag. A side is `null` when its
 manifest was missing or could not be read, and `disagreement` is only true
 when both sides were read. `extension_kind`,

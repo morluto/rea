@@ -301,6 +301,112 @@ it("counts a single contributed command object as one command", async () => {
   expect(report.contributes.keys).toEqual([{ name: "commands", count: 1 }]);
 });
 
+it("keeps the manifest key and reports the default localized command title", async () => {
+  const commands = [
+    "%hello.title%",
+    "Plain",
+    "%untranslated%",
+    "%detailed%",
+  ].map((title, i) => ({ command: `demo.${i}`, title }));
+  const bytes = await vsixPackageFixture({
+    packageJson: JSON.stringify({ contributes: { commands } }),
+    extraMembers: {
+      "extension/package.nls.json": `{
+        // Default translations for the Command Palette.
+        "hello.title": "Say hello", /* translators' note */
+        "detailed": { "message": "Show details", "comment": ["Command Palette",], },
+      }`,
+      "extension/package.nls.fr.json": JSON.stringify({
+        "hello.title": "Bonjour",
+      }),
+    },
+  });
+  const result = vsixPackageSchema.parse(
+    await parseVsixPackage(bytes, artifactOf(bytes), defaults),
+  );
+  expect(result.contributes.commands).toEqual([
+    { command: "demo.0", title: "%hello.title%", default_title: "Say hello" },
+    { command: "demo.1", title: "Plain" },
+    { command: "demo.2", title: "%untranslated%" },
+    { command: "demo.3", title: "%detailed%", default_title: "Show details" },
+  ]);
+});
+
+it("keeps localized keys when the optional default catalog cannot be read", async () => {
+  for (const [catalog, maxManifestBytes] of [
+    ["invalid", 1024],
+    ['{"a":"Run",,}', 1024],
+    ['{"a":"Run"} /* unfinished', 1024],
+    [" ".repeat(2048), 1024],
+  ] as const) {
+    const bytes = await vsixPackageFixture({
+      vsixmanifest: "<PackageManifest/>",
+      packageJson: JSON.stringify({
+        contributes: { commands: { command: "a", title: "%a%" } },
+      }),
+      extraMembers: { "extension/package.nls.json": catalog },
+    });
+    const report = await parseVsixPackage(bytes, artifactOf(bytes), {
+      ...defaults,
+      max_manifest_bytes: maxManifestBytes,
+    });
+    expect(report.contributes.commands).toEqual([
+      { command: "a", title: "%a%" },
+    ]);
+    expect(report.limitations.join(" ")).toContain(
+      "extension/package.nls.json",
+    );
+  }
+});
+
+it("counts catalog values independently of quotes inside comments", async () => {
+  const values = "0,".repeat(MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES);
+  const bytes = await vsixPackageFixture({
+    packageJson: JSON.stringify({
+      contributes: { commands: { command: "a", title: "%a%" } },
+    }),
+    extraMembers: {
+      "extension/package.nls.json": `{/* " */ "a":"Run","padding":[${values}0]}`,
+    },
+  });
+  const report = await parseVsixPackage(bytes, artifactOf(bytes), {
+    ...defaults,
+    max_manifest_bytes: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_BYTES,
+  });
+  expect(report.contributes.commands).toEqual([{ command: "a", title: "%a%" }]);
+  expect(report.limitations.join(" ")).toContain(
+    "manifest JSON value allowance",
+  );
+});
+
+it("retains the command key when only the catalog compression is unsupported", async () => {
+  const catalog = "extension/package.nls.json";
+  const bytes = Buffer.from(
+    await vsixPackageFixture({
+      packageJson: JSON.stringify({
+        contributes: { commands: { command: "a", title: "%a%" } },
+      }),
+      extraMembers: { [catalog]: '{"a":"Run"}' },
+    }),
+  );
+  // The stored filename occurs in both the local header and the central directory.
+  const localHeader = bytes.indexOf(catalog) - 30;
+  const centralHeader = bytes.lastIndexOf(catalog) - 46;
+  expect(bytes.readUInt32LE(localHeader)).toBe(0x04034b50);
+  expect(bytes.readUInt32LE(centralHeader)).toBe(0x02014b50);
+  bytes.writeUInt16LE(98, localHeader + 8);
+  bytes.writeUInt16LE(98, centralHeader + 10);
+  const report = await parseVsixPackage(bytes, artifactOf(bytes), defaults);
+  expect(report.vsix_identity?.id).toBe("demo.hello");
+  expect(report.contents.some((entry) => entry.path === catalog)).toBe(true);
+  expect(report.contributes.commands).toEqual([{ command: "a", title: "%a%" }]);
+  expect(
+    report.limitations.some(
+      (message) => message.includes(catalog) && message.includes("98"),
+    ),
+  ).toBe(true);
+});
+
 it("reports an empty contributes key as a limitation and keeps the report", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
