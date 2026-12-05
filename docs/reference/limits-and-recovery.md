@@ -844,7 +844,7 @@ editable setting or active worker telemetry.
 ## Artifact reader admission
 
 `inspect_artifact` and `extract_artifact` accept `bun`, `dotnet_bundle`,
-`node_sea`, `godot`, `iso9660`, `deno`, `wxapkg`, `ar`, `tar` and
+`node_sea`, `godot`, `iso9660`, `deno`, `wxapkg`, `ar`, `dotnet_resources`, `tar` and
 `android_sparse_image`, `android_super_image`, `android_vbmeta`,
 `media_asset`, `android_dtbo` and `kubernetes_audit_log` groups in
 `artifact_limits`. Their controls apply when
@@ -853,7 +853,8 @@ assert the format is present. Unsupported keys are rejected. Each group follows
 one domain-owned default policy. See [.NET bundles](../dotnet-bundles.md),
 [Node SEA](../node-sea.md), [Godot PCK](../godot-pck.md),
 [Bun standalone](../bun-standalone.md), [Deno compile](../deno-standalone.md),
-[wxapkg](../wxapkg.md), [ar](../guides/artifacts/ar-archives.md), [tar](../tar-archives.md),
+[wxapkg](../wxapkg.md), [ar](../guides/artifacts/ar-archives.md),
+[.NET resource sets](../guides/managed/dotnet-resources.md), [tar](../tar-archives.md),
 [Android sparse images](../guides/firmware/android-sparse-image.md),
 [Android vbmeta](../guides/firmware/android-vbmeta.md),
 [media asset headers](../media-asset-headers.md),
@@ -903,7 +904,8 @@ runtime override. See
 `artifact.member_count` (launch seed `REA_ARTIFACT_MEMBER_COUNT`, default
 100,000, range 1 to 2,147,483,647) is the session default for the per-call
 member counts `bun.module_count`, `dotnet_bundle.entry_count`,
-`node_sea.asset_count`, `deno.vfs_entries`, `zip.member_count`, and `ar.header_count`. An explicit `artifact_limits`
+`node_sea.asset_count`, `deno.vfs_entries`, `zip.member_count`, `ar.header_count`, and
+`dotnet_resources.resource_count`. An explicit `artifact_limits`
 field wins for that call; otherwise the runtime override, then the launch
 seed, then the default applies (see [precedence](#precedence-and-lifetime)).
 A refusal at one of those fields also reports `details.limit` as that

@@ -256,6 +256,22 @@ export const arReaderLimitsSchema = z.strictObject({
 });
 export type ArReaderLimits = z.output<typeof arReaderLimitsSchema>;
 
+export const DEFAULT_DOTNET_RESOURCES_READER_LIMITS = {
+  resource_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
+  type_count: 4096,
+  header_bytes: 16 * 1024 * 1024,
+  retained_name_bytes: 16 * 1024 * 1024,
+};
+export const dotnetResourcesReaderLimitsSchema = z.strictObject({
+  resource_count: count,
+  type_count: count,
+  header_bytes: representedBytes,
+  retained_name_bytes: bytes,
+});
+export type DotnetResourcesReaderLimits = z.output<
+  typeof dotnetResourcesReaderLimitsSchema
+>;
+
 export const DEFAULT_TAR_READER_LIMITS = {
   extended_header_bytes: 1024 * 1024,
   metadata_bytes: 64 * 1024 * 1024,
@@ -488,6 +504,21 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `ar admission; omitted fields use ${JSON.stringify(DEFAULT_AR_READER_LIMITS)}. Header count includes name and symbol tables. Name bytes apply before decoding; retained bytes count source and logical names, including repeated references.`,
     ),
+  dotnet_resources: z
+    .strictObject({
+      resource_count:
+        dotnetResourcesReaderLimitsSchema.shape.resource_count.exactOptional(),
+      type_count:
+        dotnetResourcesReaderLimitsSchema.shape.type_count.exactOptional(),
+      header_bytes:
+        dotnetResourcesReaderLimitsSchema.shape.header_bytes.exactOptional(),
+      retained_name_bytes:
+        dotnetResourcesReaderLimitsSchema.shape.retained_name_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `.NET resource set admission; omitted fields use ${JSON.stringify(DEFAULT_DOTNET_RESOURCES_READER_LIMITS)}. Header bytes bound the headers, type table, hash and position tables and name section read before the data section; retained name bytes count every decoded UTF-16 name, including names several table entries share.`,
+    ),
   tar: z
     .strictObject({
       extended_header_bytes:
@@ -533,6 +564,7 @@ const readerLimitGroups = {
   wxapkg: wxapkgReaderLimitsSchema,
   zip: zipReaderLimitsSchema,
   ar: arReaderLimitsSchema,
+  dotnet_resources: dotnetResourcesReaderLimitsSchema,
   tar: tarReaderLimitsSchema,
   kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema,
 } as const;
@@ -555,6 +587,7 @@ export const artifactReaderLimitsSchema =
     swf: swfReaderLimitsSchema.exactOptional(),
     android_dtbo: androidDtboReaderLimitsSchema.exactOptional(),
     ar: arReaderLimitsSchema.exactOptional(),
+    dotnet_resources: dotnetResourcesReaderLimitsSchema.exactOptional(),
     zip: zipReaderLimitsSchema.exactOptional(),
     kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema.exactOptional(),
   });
@@ -570,6 +603,7 @@ export const ARTIFACT_MEMBER_COUNT_PARAMETERS = [
   "artifact_limits.deno.vfs_entries",
   "artifact_limits.zip.member_count",
   "artifact_limits.ar.header_count",
+  "artifact_limits.dotnet_resources.resource_count",
 ] as const satisfies readonly ArtifactReaderLimitParameter[];
 
 export const resolveArtifactReaderLimits = (
@@ -630,6 +664,11 @@ export const resolveArtifactReaderLimits = (
     header_count: memberCount,
     ...selected?.ar,
   },
+  dotnet_resources: {
+    ...DEFAULT_DOTNET_RESOURCES_READER_LIMITS,
+    resource_count: memberCount,
+    ...selected?.dotnet_resources,
+  },
   tar: { ...DEFAULT_TAR_READER_LIMITS, ...selected?.tar },
   kubernetes_audit_log: {
     ...DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS,
@@ -659,6 +698,8 @@ export const artifactMemberCountSelected = (
       return selected?.deno?.vfs_entries !== undefined;
     case "artifact_limits.ar.header_count":
       return selected?.ar?.header_count !== undefined;
+    case "artifact_limits.dotnet_resources.resource_count":
+      return selected?.dotnet_resources?.resource_count !== undefined;
     case "artifact_limits.zip.member_count":
       return selected?.zip?.member_count !== undefined;
   }
