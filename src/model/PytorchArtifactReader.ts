@@ -575,6 +575,12 @@ const readPytorchArchive = async (
   const prefix = dataEntry.path.slice(0, dataEntry.path.indexOf("/"));
   const limitations: string[] = [];
   const records: PytorchFacts["records"] = [];
+  const addRecord = (
+    entry: ArtifactEntry,
+    role: RecordRole,
+    value: string | null,
+  ) =>
+    records.push({ name: entry.path, role, bytes: entry.declaredSize, value });
   const storageEntries = new Map<string, ArtifactEntry>();
   const values = new Map<RecordRole, string | null>();
   let bytesRead = 0;
@@ -610,12 +616,7 @@ const readPytorchArchive = async (
     }
     // The row and its name were charged at enumeration.
     budget.charge(2 * (value?.length ?? 0));
-    records.push({
-      name: entry.path,
-      role,
-      bytes: entry.declaredSize,
-      value,
-    });
+    addRecord(entry, role, value);
   }
   const pickleBytes = await readMember(
     reader,
@@ -669,13 +670,7 @@ const readPytorchArchive = async (
     budget,
   );
   for (const [key, entry] of storageEntries)
-    if (!referenced.has(key))
-      records.push({
-        name: entry.path,
-        role: "storage",
-        bytes: entry.declaredSize,
-        value: null,
-      });
+    if (!referenced.has(key)) addRecord(entry, "storage", null);
   if (records.some((record) => record.role === "other"))
     limitations.push(
       "Archive records with role other were listed but not interpreted.",

@@ -267,17 +267,16 @@ export const planSetupActions = async (input: {
   };
 };
 
+type ClientInspections = readonly {
+  readonly client: SetupClient;
+  readonly inspection: ClientConfigurationInspection;
+}[];
+
 /** Inspect each selected client's registration; the first invalid one blocks the plan. */
 const inspectSelectedClients = async (
   input: Parameters<typeof planSetupActions>[0],
   selectedClients: readonly SetupClient[],
-): Promise<
-  | readonly {
-      readonly client: SetupClient;
-      readonly inspection: ClientConfigurationInspection;
-    }[]
-  | { readonly blocker: string }
-> => {
+): Promise<ClientInspections | { readonly blocker: string }> => {
   const inspections = await Promise.all(
     selectedClients.map(async (client) => ({
       client,
@@ -314,10 +313,7 @@ export const clientEnvironment = (
 
 /** Selected clients whose registration setup writes, with the disclosed operation. */
 const plannedClientWrites = (
-  inspections: readonly {
-    readonly client: SetupClient;
-    readonly inspection: ClientConfigurationInspection;
-  }[],
+  inspections: ClientInspections,
   installHopper: boolean,
 ) =>
   inspections.flatMap(({ client, inspection }) =>

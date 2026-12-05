@@ -3,6 +3,7 @@ import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { bamlDocumentSchema } from "../managed/baml.js";
 import { ok } from "../result.js";
+import { excerptEnd } from "../excerpt.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -60,13 +61,7 @@ export const projectBamlDocumentView = (
   const bound = (value: string | null): string | null => {
     if (value === null || value.length <= SUMMARY_TEXT_UNITS) return value;
     textTruncated = true;
-    const last = value.charCodeAt(SUMMARY_TEXT_UNITS - 1);
-    return value.slice(
-      0,
-      last >= 0xd800 && last <= 0xdbff
-        ? SUMMARY_TEXT_UNITS - 1
-        : SUMMARY_TEXT_UNITS,
-    );
+    return value.slice(0, excerptEnd(value, SUMMARY_TEXT_UNITS));
   };
   const summary = {
     artifact: report.artifact,
