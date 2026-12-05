@@ -389,7 +389,8 @@ export class GhidraClient {
   ): Promise<GhidraStartResult> {
     if (progress !== undefined)
       return this.#withProgressHeartbeat(this.start(signal), {
-        intervalMs: this.#options.checkpoint?.queue_build === undefined ? 10_000 : 2_000,
+        intervalMs:
+          this.#options.checkpoint?.queue_build === undefined ? 10_000 : 2_000,
         startup: true,
         signal,
         progress,
@@ -524,7 +525,8 @@ export class GhidraClient {
       void Promise.resolve()
         .then(async () => {
           if (!active || signal?.aborted) return;
-          const logPath = options.startup === true ? this.#launch?.ghidraLogPath : undefined;
+          const logPath =
+            options.startup === true ? this.#launch?.ghidraLogPath : undefined;
           const observed =
             logPath === undefined
               ? undefined
