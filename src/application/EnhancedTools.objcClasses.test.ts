@@ -659,7 +659,18 @@ it("withholds joined FAT inventory without exact selection and preserves native 
   });
   expect(response).toMatchObject({
     ok: true,
-    value: { metadata_error: {}, class_list_coverage: { status: "unknown" } },
+    value: {
+      metadata_error: {
+        details: {
+          reported_limits: {
+            input_bytes: 1,
+            observed_input_bytes: 512,
+            maximum_selectable_input_bytes: 4096,
+          },
+        },
+      },
+      class_list_coverage: { status: "unknown" },
+    },
   });
   expect(JSON.stringify(response)).toContain(
     "Retry with max_input_bytes of at least 512",
