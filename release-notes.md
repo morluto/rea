@@ -307,6 +307,7 @@
 
 ### Code Refactoring
 
+* **adb:** share parsed package fields ([#17036](https://github.com/morluto/rea/issues/17036)) ([ca665ed](https://github.com/morluto/rea/commit/ca665ed83fdf512d08b4e486e0803f6af17d0680))
 * **analysis-view:** derive firmware summary from report schema ([#16346](https://github.com/morluto/rea/issues/16346)) ([744ed63](https://github.com/morluto/rea/commit/744ed63c1b30439e695905ed861b05bcffd4091d))
 * **analysis-view:** pick the firmware-mmio page context from the report schema ([78fed40](https://github.com/morluto/rea/commit/78fed40e50749be0f18a18f8178d5fb41dd4f45d))
 * **analysis-view:** project native observation rows directly ([#16351](https://github.com/morluto/rea/issues/16351)) ([f9e3634](https://github.com/morluto/rea/commit/f9e363435f2749c7158d9ffc79d8ffa7c5693639))
@@ -1434,6 +1435,7 @@
 * **mcp:** share full completion page fixtures ([#16668](https://github.com/morluto/rea/issues/16668)) ([f7642e8](https://github.com/morluto/rea/commit/f7642e83634622a9aedefd02c4480c96a01d7ee6))
 * **mcp:** share global registration client fixtures ([#15690](https://github.com/morluto/rea/issues/15690)) ([89fbd96](https://github.com/morluto/rea/commit/89fbd96bb90fa15a9129aaba31696796c1512fc0))
 * **mcp:** share held-prompt completion fixtures ([#16563](https://github.com/morluto/rea/issues/16563)) ([d7431cd](https://github.com/morluto/rea/commit/d7431cd005f36ed2378bf55f321d7103727759a6))
+* **mcp:** share keyless bundle root expectations ([#17038](https://github.com/morluto/rea/issues/17038)) ([cd166fa](https://github.com/morluto/rea/commit/cd166fa5d0c666bc86a6624977d6a032c220a425))
 * **mcp:** share LabVIEW retained page fixtures ([#16362](https://github.com/morluto/rea/issues/16362)) ([6cf887e](https://github.com/morluto/rea/commit/6cf887e72dae692955742908d6d6e78463aad2a0))
 * **mcp:** share listed tool calls across view suites ([#15149](https://github.com/morluto/rea/issues/15149)) ([e72779b](https://github.com/morluto/rea/commit/e72779bb268a75445a3569717ef5a201d2082614))
 * **mcp:** share output-schema client fixtures ([#16903](https://github.com/morluto/rea/issues/16903)) ([e40773b](https://github.com/morluto/rea/commit/e40773bbd397174530dc077c46df755da966884d))
