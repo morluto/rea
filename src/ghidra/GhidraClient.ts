@@ -1,4 +1,7 @@
-import { tailGhidraProgress } from "./GhidraProgress.js";
+import {
+  reportGhidraQueueBoundary,
+  tailGhidraProgress,
+} from "./GhidraProgress.js";
 import {
   ghidraAsciiLiteralCandidate,
   ghidraAsciiLiteralSubstring,
@@ -379,8 +382,12 @@ export class GhidraClient {
     signal?: AbortSignal,
     progress?: ProgressReporter,
   ): Promise<GhidraStartResult> {
-    if (progress !== undefined)
-      return this.#withProgressHeartbeat(this.start(signal), {
+    if (
+      progress !== undefined &&
+      !this.#startupSucceeded() &&
+      !signal?.aborted
+    ) {
+      const waiting = this.#withProgressHeartbeat(this.start(signal), {
         intervalMs:
           this.#options.checkpoint?.queue_build === undefined ? 10_000 : 2_000,
         startup: true,
@@ -393,6 +400,10 @@ export class GhidraClient {
           message: `Waiting for Ghidra startup (${String(elapsedSeconds)}s elapsed); import, auto-analysis and bridge readiness may still be pending`,
         }),
       });
+      return this.#options.checkpoint?.queue_build === undefined
+        ? waiting
+        : this.#reportQueueBoundaries(waiting, progress, signal);
+    }
     if (signal?.aborted === true)
       return Promise.resolve(err(this.#startupWaitCancellation(signal)));
     if (this.#closePromise !== undefined)
@@ -552,6 +563,53 @@ export class GhidraClient {
       active = false;
       clearInterval(timer);
     }
+  }
+
+  async #reportQueueBoundaries(
+    waiting: Promise<GhidraStartResult>,
+    progress: ProgressReporter,
+    signal?: AbortSignal,
+  ): Promise<GhidraStartResult> {
+    const runId = this.#runId ?? this.#options.runId;
+    const starting = reportGhidraQueueBoundary(progress, runId, "starting");
+    const result = await waiting;
+    if (result.ok && !signal?.aborted) {
+      await starting;
+      // The JVM can finish a small counted phase before the first timer tick.
+      // Recover its latest durable measurement before the readiness receipt.
+      const log = this.#launch?.ghidraLogPath;
+      if (
+        log !== undefined &&
+        (this.#checkpointRestore === undefined ||
+          this.#checkpointRestore.queue !== undefined)
+      ) {
+        const latest = await tailGhidraProgress(
+          log,
+          this.#fileResources,
+          signal,
+          {
+            preferCounted: true,
+          },
+        ).catch(() => undefined);
+        if (latest !== undefined && !signal?.aborted) {
+          try {
+            await progress.report({
+              ...latest,
+              ...(runId === undefined ? {} : { runId }),
+            });
+          } catch {
+            // Observing progress does not own the startup outcome.
+          }
+        }
+      }
+      await reportGhidraQueueBoundary(
+        progress,
+        this.#runId ?? runId,
+        "ready",
+        this.#checkpointRestore,
+      );
+    }
+    return result;
   }
 
   /** Revalidate live bridge, provider, run, and profile metadata. */

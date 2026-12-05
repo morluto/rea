@@ -793,6 +793,7 @@ const executeAnalysisTool = async (input: {
           input.progress,
         ),
       composedLimitationBudget(tool),
+      input.progress,
     );
     retainPartialWorkflowEvidence(result, {
       target: input.openedTarget,
