@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>What Is Reverse Engineering? A Plain-English Guide — REA</title>
+    <meta
+      name="description"
+      content="Reverse engineering means working out how something works by studying the finished thing. A plain-English guide with examples, uses and limits."
+    />
+    <!-- website:theme:start -->
+    <meta name="theme-color" content="#0b0e11" />
+    <script>
+      (() => {
+        let theme;
+        try {
+          theme = localStorage.getItem("rea-theme");
+        } catch {}
+        // Dark unless the visitor picked light with the switch.
+        if (theme !== "light") theme = "dark";
+        document.documentElement.dataset.theme = theme;
+        document.querySelector('meta[name="theme-color"]').content =
+          theme === "dark" ? "#0b0e11" : "#ffffff";
+      })();
+    </script>
+    <script defer src="../../assets/theme.js"></script>
+    <!-- website:theme:end -->
+    <link rel="stylesheet" href="../../assets/styles.css" />
+    <!-- website:sharing:start -->
+    <meta name="robots" content="max-image-preview:large" />
+    <!-- prettier-ignore -->
+    <link rel="canonical" href="https://rea.tools/guides/what-is-reverse-engineering/" />
+    <!-- website:languages:start -->
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="en" href="https://rea.tools/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="zh-CN" href="https://rea.tools/zh-CN/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="zh-TW" href="https://rea.tools/zh-TW/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="ja" href="https://rea.tools/ja/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="ko" href="https://rea.tools/ko/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="tr" href="https://rea.tools/tr/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="ru" href="https://rea.tools/ru/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="vi" href="https://rea.tools/vi/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="th" href="https://rea.tools/th/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="de" href="https://rea.tools/de/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="es" href="https://rea.tools/es/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="fr" href="https://rea.tools/fr/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="uk" href="https://rea.tools/uk/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="pl" href="https://rea.tools/pl/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="pt-BR" href="https://rea.tools/pt-BR/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="ar" href="https://rea.tools/ar/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="fa" href="https://rea.tools/fa/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="id" href="https://rea.tools/id/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="it" href="https://rea.tools/it/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="el" href="https://rea.tools/el/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="ml" href="https://rea.tools/ml/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="ur-Latn" href="https://rea.tools/ur-Latn/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="ro" href="https://rea.tools/ro/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="bg" href="https://rea.tools/bg/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="hi" href="https://rea.tools/hi/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="nl" href="https://rea.tools/nl/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="bn" href="https://rea.tools/bn/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <link rel="alternate" hreflang="x-default" href="https://rea.tools/guides/what-is-reverse-engineering/" />
+    <!-- website:languages:end -->
+    <meta property="og:type" content="website" />
+    <link rel="apple-touch-icon" href="../../assets/rea-icon.png" />
+    <meta property="og:site_name" content="REA" />
+    <!-- prettier-ignore -->
+    <meta property="og:title" content="What Is Reverse Engineering? A Plain-English Guide — REA" />
+    <!-- prettier-ignore -->
+    <meta property="og:description" content="Reverse engineering means working out how something works by studying the finished thing. A plain-English guide with examples, uses and limits." />
+    <!-- prettier-ignore -->
+    <meta property="og:url" content="https://rea.tools/guides/what-is-reverse-engineering/" />
+    <!-- prettier-ignore -->
+    <meta property="og:image" content="https://rea.tools/assets/rea-social-card.png" />
+    <!-- prettier-ignore -->
+    <meta property="og:image:type" content="image/png" />
+    <!-- prettier-ignore -->
+    <meta property="og:image:width" content="1200" />
+    <!-- prettier-ignore -->
+    <meta property="og:image:height" content="630" />
+    <!-- prettier-ignore -->
+    <meta
+      property="og:image:alt"
+      content="Blue REA lettering beside disassembly, hex data and an agent workflow."
+    />
+    <link rel="icon" sizes="192x192" href="../../assets/rea-icon.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <!-- prettier-ignore -->
+    <meta name="twitter:title" content="What Is Reverse Engineering? A Plain-English Guide — REA" />
+    <!-- prettier-ignore -->
+    <meta name="twitter:description" content="Reverse engineering means working out how something works by studying the finished thing. A plain-English guide with examples, uses and limits." />
+    <!-- prettier-ignore -->
+    <meta name="twitter:image" content="https://rea.tools/assets/rea-social-card.png" />
+    <!-- prettier-ignore -->
+    <meta
+      name="twitter:image:alt"
+      content="Blue REA lettering beside disassembly, hex data and an agent workflow."
+    />
+    <!-- website:sharing:end -->
+    <link rel="icon" href="../../assets/favicon.svg?v=3" type="image/svg+xml" />
+    <script src="../../assets/main.js" defer></script>
+  </head>
+  <body id="top">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <!-- website:header:start -->
+    <!-- prettier-ignore -->
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="../../" aria-label="REA home"
+          ><span class="brand-name">REA</span
+          ><span class="brand-caption" data-i18n-skip>Reverse Engineer Anything</span></a
+        >
+        <nav class="navigation" aria-label="Main navigation">
+          <a href="../../get-started/" class="nav-start">Get started</a>
+          <a href="../../showcase/">Showcases</a>
+          <a href="../../blog/">Blog</a>
+          <a href="../../guides/" aria-current="page">Guides</a>
+          <a href="../../contributors/">Contributors</a>
+        </nav>
+        <div class="header-social">
+          <details class="language-picker" data-i18n-skip><summary><span aria-hidden="true">文 / A</span> <span>English</span></summary><nav aria-label="English"><a href="../../guides/what-is-reverse-engineering/" lang="en" dir="ltr" data-language="en" aria-current="true">English</a><a href="../../zh-CN/guides/what-is-reverse-engineering/" lang="zh-CN" dir="ltr" data-language="zh-CN">简体中文</a><a href="../../zh-TW/guides/what-is-reverse-engineering/" lang="zh-TW" dir="ltr" data-language="zh-TW">繁體中文</a><a href="../../ja/guides/what-is-reverse-engineering/" lang="ja" dir="ltr" data-language="ja">日本語</a><a href="../../ko/guides/what-is-reverse-engineering/" lang="ko" dir="ltr" data-language="ko">한국어</a><a href="../../tr/guides/what-is-reverse-engineering/" lang="tr" dir="ltr" data-language="tr">Türkçe</a><a href="../../ru/guides/what-is-reverse-engineering/" lang="ru" dir="ltr" data-language="ru">Русский</a><a href="../../vi/guides/what-is-reverse-engineering/" lang="vi" dir="ltr" data-language="vi">Tiếng Việt</a><a href="../../th/guides/what-is-reverse-engineering/" lang="th" dir="ltr" data-language="th">ไทย</a><a href="../../de/guides/what-is-reverse-engineering/" lang="de" dir="ltr" data-language="de">Deutsch</a><a href="../../es/guides/what-is-reverse-engineering/" lang="es" dir="ltr" data-language="es">Español</a><a href="../../fr/guides/what-is-reverse-engineering/" lang="fr" dir="ltr" data-language="fr">Français</a><a href="../../uk/guides/what-is-reverse-engineering/" lang="uk" dir="ltr" data-language="uk">Українська</a><a href="../../pl/guides/what-is-reverse-engineering/" lang="pl" dir="ltr" data-language="pl">Polski</a><a href="../../pt-BR/guides/what-is-reverse-engineering/" lang="pt-BR" dir="ltr" data-language="pt-BR">Português (Brasil)</a><a href="../../ar/guides/what-is-reverse-engineering/" lang="ar" dir="rtl" data-language="ar">العربية</a><a href="../../fa/guides/what-is-reverse-engineering/" lang="fa" dir="rtl" data-language="fa">فارسی</a><a href="../../id/guides/what-is-reverse-engineering/" lang="id" dir="ltr" data-language="id">Bahasa Indonesia</a><a href="../../it/guides/what-is-reverse-engineering/" lang="it" dir="ltr" data-language="it">Italiano</a><a href="../../el/guides/what-is-reverse-engineering/" lang="el" dir="ltr" data-language="el">Ελληνικά</a><a href="../../ml/guides/what-is-reverse-engineering/" lang="ml" dir="ltr" data-language="ml">മലയാളം</a><a href="../../ur-Latn/guides/what-is-reverse-engineering/" lang="ur-Latn" dir="ltr" data-language="ur-Latn">Roman Urdu</a><a href="../../ro/guides/what-is-reverse-engineering/" lang="ro" dir="ltr" data-language="ro">Română</a><a href="../../bg/guides/what-is-reverse-engineering/" lang="bg" dir="ltr" data-language="bg">Български</a><a href="../../hi/guides/what-is-reverse-engineering/" lang="hi" dir="ltr" data-language="hi">हिन्दी</a><a href="../../nl/guides/what-is-reverse-engineering/" lang="nl" dir="ltr" data-language="nl">Nederlands</a><a href="../../bn/guides/what-is-reverse-engineering/" lang="bn" dir="ltr" data-language="bn">বাংলা</a></nav></details>
+          <button class="theme-toggle" type="button" data-theme-toggle hidden>
+            <svg class="theme-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+              <path d="M20.9 13a9 9 0 0 1-9.9-9.9A9 9 0 1 0 20.9 13Z" />
+            </svg>
+            <svg class="theme-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true" focusable="false">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" />
+            </svg>
+          </button>
+          <a
+            class="nav-github"
+            href="https://github.com/morluto/rea"
+            aria-label="REA on GitHub"
+            title="REA on GitHub"
+          >
+            <svg
+              width="22"
+              height="22"
+              viewBox="0 0 16 16"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <path
+                fill="currentColor"
+                d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.65 7.65 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"
+              />
+            </svg>
+            <span class="nav-github-count" hidden aria-hidden="true"></span>
+          </a>
+          <a
+            class="nav-discord"
+            href="https://discord.gg/GkcryMnJDM"
+            aria-label="Join REA on Discord"
+            title="Join REA on Discord"
+          >
+            <svg
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <path
+                fill="currentColor"
+                d="M20.317 4.3698a19.7913 19.7913 0 0 0-4.8851-1.5152.0741.0741 0 0 0-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 0 0-.0785-.037 19.7363 19.7363 0 0 0-4.8852 1.515.0699.0699 0 0 0-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 0 0 .0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 0 0 .0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 0 0-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 0 1-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 0 1 .0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 0 1 .0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 0 1-.0066.1276 12.2986 12.2986 0 0 1-1.873.8914.0766.0766 0 0 0-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 0 0 .0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 0 0 .0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 0 0-.0312-.0286ZM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189Zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"
+              />
+            </svg>
+          </a>
+          <a
+            class="nav-x"
+            href="https://x.com/intent/follow?screen_name=reatools"
+            aria-label="Follow REA on X"
+            title="Follow REA on X"
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <path
+                fill="currentColor"
+                d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"
+              />
+            </svg>
+          </a>
+        </div>
+      </div>
+    </header>
+    <!-- website:header:end -->
+    <main id="main" class="container">
+      <div class="page-heading">
+        <p class="breadcrumb">
+          <a href="../../">Home</a> / <a href="../">Guides</a> / What is reverse
+          engineering?
+        </p>
+        <h1>What is reverse engineering?</h1>
+        <p class="lede">
+          Reverse engineering means working out how something works by studying
+          the finished thing, without the original plans.
+        </p>
+        <img
+          class="page-art"
+          src="../../assets/art/what-is-reverse-engineering.jpg"
+          width="1600"
+          height="900"
+          alt=""
+          decoding="async"
+        />
+      </div>
+      <div class="article-layout">
+        <nav class="contents" aria-label="On this page">
+          <p>On this page</p>
+          <ul>
+            <li><a href="#meaning">The idea</a></li>
+            <li><a href="#software">Reverse engineering software</a></li>
+            <li><a href="#why">Why people do it</a></li>
+            <li><a href="#how">How it works</a></li>
+            <li><a href="#legal">Is it legal?</a></li>
+            <li><a href="#ai">Where AI comes in</a></li>
+          </ul>
+        </nav>
+        <article class="article">
+          <section class="article-section" id="meaning">
+            <h2>The idea</h2>
+            <p>
+              Normal engineering goes from a plan to a product. Reverse
+              engineering goes the other way: you start with the product and
+              work back to how it was made.
+            </p>
+            <p>
+              You have probably done it already. Tasting a dish and guessing the
+              recipe is reverse engineering. So is opening a broken clock to see
+              which part stopped, or watching a magic trick again and again
+              until you spot the move.
+            </p>
+          </section>
+          <section class="article-section" id="software">
+            <h2>Reverse engineering software</h2>
+            <p>
+              Apps, games and websites are built from source code that people
+              can read. What reaches your computer is usually something else: a
+              packaged app, a program translated into instructions for the
+              processor, or scripts squeezed to load quickly. The readable
+              source code stays with the company that made it.
+            </p>
+            <p>
+              Software reverse engineering answers questions about the program
+              you actually have. Where does this app save my notes? What does
+              this website send when I press the button? Why does this game get
+              faster? The answer is in the program; reverse engineering is how
+              you read it.
+            </p>
+          </section>
+          <section class="article-section" id="why">
+            <h2>Why people do it</h2>
+            <ul>
+              <li>
+                <strong>To understand an app they rely on.</strong> What it
+                stores, what it sends, and why it behaves the way it does.
+              </li>
+              <li>
+                <strong>To keep old software alive.</strong> Games and tools
+                from the 1990s are rebuilt so they run on modern computers.
+                <a href="../../showcase/dx-ball/">DX-Ball</a> and
+                <a href="../../showcase/th04/">TH04</a> are two examples.
+              </li>
+              <li>
+                <strong>To make programs work together.</strong> Reading a file
+                format or a message between programs so another tool can use it.
+              </li>
+              <li>
+                <strong>To check security.</strong> Researchers study how a
+                login code is made or how a suspicious program behaves.
+              </li>
+              <li>
+                <strong>To learn and to play.</strong> Puzzle competitions
+                (CTFs), game mods and plain curiosity about how something was
+                built.
+              </li>
+            </ul>
+          </section>
+          <section class="article-section" id="how">
+            <h2>How it works</h2>
+            <p>There are three main ways to look at a program:</p>
+            <ol>
+              <li>
+                <strong>Watch what it does.</strong> Use it while recording what
+                happens: which files change, which requests a website sends. The
+                <a href="../browser/">browser guide</a> shows this with one
+                click.
+              </li>
+              <li>
+                <strong>Read its files.</strong> Many desktop apps and websites
+                ship their scripts with them. Following a feature through those
+                files often answers the question, as in the
+                <a href="../../first-investigation/">first-try exercise</a>.
+              </li>
+              <li>
+                <strong>Read its machine instructions.</strong> Programs built
+                for the processor can be turned back into readable steps with
+                tools called disassemblers and decompilers. The
+                <a href="../native/">native guide</a> walks through one
+                calculation.
+              </li>
+            </ol>
+            <p>
+              Each step gives clues, not certainty. Good reverse engineering
+              checks its explanation, for example by predicting what the program
+              will do and then running it.
+            </p>
+          </section>
+          <section class="article-section" id="legal">
+            <h2>Is it legal?</h2>
+            <p>
+              Often, yes, but it depends on where you live, what you do with
+              what you learn and what you agreed to when you got the software.
+              Many countries allow reverse engineering to make programs work
+              together, to fix problems, for security research or to learn.
+              Breaking copy protection, copying someone else's code into your
+              own product or ignoring a licence you signed can be a different
+              matter.
+            </p>
+            <p>
+              This page is not legal advice. If you plan to publish or sell what
+              you build, check the licence and the law where you live first.
+            </p>
+          </section>
+          <section class="article-section" id="ai">
+            <h2>Where AI comes in</h2>
+            <p>
+              Reverse engineering used to mean hours of reading low-level code
+              by hand. An AI agent can now do much of that reading for you: you
+              ask a question in plain words, and it follows the program and
+              explains what it finds.
+              <a href="../reverse-engineering-with-ai/"
+                >Read how reverse engineering with AI works</a
+              >.
+            </p>
+            <figure class="workflow-figure">
+              <p class="figure-title">From your question to an answer</p>
+              <ol class="flow-steps">
+                <li>
+                  <span class="flow-label">You</span
+                  ><span class="flow-node">Ask a question</span
+                  ><span class="flow-note"
+                    >In plain words, about an app, game or website.</span
+                  >
+                </li>
+                <li>
+                  <span class="flow-label">Your agent</span
+                  ><span class="flow-node">Decides what to check</span
+                  ><span class="flow-note"
+                    >Codex, Claude Code, OpenCode or another agent.</span
+                  >
+                </li>
+                <li>
+                  <span class="flow-label">REA</span
+                  ><span class="flow-node">Looks inside the app</span
+                  ><span class="flow-note"
+                    >It reads files and machine instructions, or records what a
+                    website does, on your computer.</span
+                  >
+                </li>
+                <li>
+                  <span class="flow-label">Your agent</span
+                  ><span class="flow-node">Answers you</span
+                  ><span class="flow-note"
+                    >With the evidence REA found, so you can check it.</span
+                  >
+                </li>
+              </ol>
+            </figure>
+            <ul class="reading-list">
+              <li>
+                <a href="../../first-investigation/">Try it on a small app</a
+                ><span
+                  >Ask your AI where exported notes go, then check its
+                  answer.</span
+                >
+              </li>
+              <li>
+                <a href="../../examples/dino-lab/"
+                  >See why the Chrome dinosaur game speeds up</a
+                ><span>Find the rule, rebuild it and play with the speed.</span>
+              </li>
+              <li>
+                <a href="../../showcase/">Browse case studies</a
+                ><span>Android, games, desktop apps and a CTF puzzle.</span>
+              </li>
+            </ul>
+          </section>
+        </article>
+      </div>
+    </main>
+    <!-- website:footer:start -->
+    <!-- prettier-ignore -->
+    <footer class="site-footer">
+      <div class="container">
+        <div class="footer-grid">
+          <div class="footer-about">
+            <a class="footer-brand" href="../../"
+              ><span class="brand-name">REA</span
+              ><span class="footer-caption" data-i18n-skip>Reverse Engineer Anything</span></a
+            >
+            <p>Understand how any app works, with your coding agent. Free and open source for macOS, Windows and Linux.</p>
+          </div>
+          <nav class="footer-column" aria-labelledby="footer-product">
+            <h2 id="footer-product">Product</h2>
+            <ul>
+              <li><a href="../../get-started/">Get started</a></li>
+              <li><a href="../../guides/">Guides</a></li>
+              <li><a href="../../showcase/">Showcases</a></li>
+              <li><a href="../../faq/">FAQ</a></li>
+              <li><a href="https://github.com/morluto/rea/tree/main/docs">Docs</a></li>
+            </ul>
+          </nav>
+          <nav class="footer-column" aria-labelledby="footer-community">
+            <h2 id="footer-community">Community</h2>
+            <ul>
+              <li><a href="https://github.com/morluto/rea">GitHub</a></li>
+              <li><a href="https://discord.gg/GkcryMnJDM">Discord</a></li>
+              <li><a href="https://x.com/intent/follow?screen_name=reatools">X</a></li>
+              <li><a href="../../contributors/">Contributors</a></li>
+            </ul>
+          </nav>
+        </div>
+        <p class="footer-legal"><a href="https://github.com/morluto/rea/blob/main/LICENSE">MIT license</a></p>
+      </div>
+    </footer>
+    <p class="sr-only" id="copy-status" role="status" aria-live="polite"></p>
+    <a class="back-to-top" href="#top" aria-label="Back to top">
+      <span aria-hidden="true">↑</span> Top
+    </a>
+    <!-- website:footer:end -->
+  </body>
+</html>

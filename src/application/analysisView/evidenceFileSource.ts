@@ -1,18 +1,28 @@
+import type { z } from "zod";
 import { requireAuthenticationHeadroom } from "../JsonAuthenticationHeadroom.js";
 import { authenticateEvidenceBundleValue } from "../EvidenceBundleFiles.js";
-import type { ArtifactResourceScope } from "../../artifacts/ArtifactResourceScope.js";
+import type { ArtifactResourceScope } from "../../resources/index.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
-  AnalysisCancelledError,
   AnalysisInputError,
+  type AnalysisInputIssue,
+  cancelledBy,
 } from "../../domain/analysisErrorCore.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../../domain/analysisView/analysisViewErrors.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import type { Evidence } from "../../domain/evidence.js";
-import { safeParseImmutableEvidence } from "../../domain/evidenceValidation.js";
+import {
+  safeParseImmutableEvidence,
+  unsupportedEvidenceFormatError,
+} from "../../domain/evidenceValidation.js";
+import { isUnsupportedEvidenceFormat } from "../../domain/evidenceFormat.js";
 import { EvidenceFileError } from "../../domain/evidenceErrors.js";
-import { projectInputIssues } from "../../domain/inputIssueProjection.js";
+import { projectInputIssuesBounded } from "../../domain/inputIssueProjection.js";
 import { readJsonFile } from "../JsonFiles.js";
+import {
+  evidenceFileEnvelopeKind,
+  snapshotWrongEvidenceKind,
+} from "../EvidenceFileEnvelope.js";
 
 /** The request cancellation and the scope retaining descriptors whose close failed. */
 export interface EvidenceFileReadOptions {
@@ -38,17 +48,26 @@ const ANALYSIS_VIEW_SOURCE: EvidenceFileSourceContext = {
   path: ["source"],
 };
 
+const evidenceIdField = (site: EvidenceFileSourceContext): string =>
+  [...site.path, "evidence_id"].join(".");
+
+/** A schema-valid selection the file's records cannot satisfy, with its next step. */
 const selectionError = (
   site: EvidenceFileSourceContext,
   message: string,
+  remediationAction: string,
 ): AnalysisInputError =>
-  new AnalysisInputError(site.operation, { userMessage: message }, [
-    {
-      path: [...site.path, "evidence_id"],
-      reason: "invalid_value",
-      message,
-    },
-  ]);
+  new AnalysisInputError(
+    site.operation,
+    { conformsToInputContract: true, userMessage: message, remediationAction },
+    [
+      {
+        path: [...site.path, "evidence_id"],
+        reason: "invalid_value",
+        message,
+      },
+    ],
+  );
 
 /** Listed identities stay bounded so a large bundle cannot grow the error itself. */
 const RECORD_REFERENCE_PREVIEW_BYTES = 2048;
@@ -60,6 +79,16 @@ const selectBundleRecord = (
   evidenceId: string | undefined,
   site: EvidenceFileSourceContext,
 ): Result<Evidence, AnalysisError> => {
+  // An empty bundle has no record to select, whether or not one was named.
+  const only = records[0];
+  if (only === undefined)
+    return err(
+      selectionError(
+        site,
+        `Evidence bundle ${path} holds no records.`,
+        "Select an Evidence file or bundle that holds a record.",
+      ),
+    );
   if (evidenceId !== undefined) {
     const selected = records.find(
       (record) => record.evidence_id === evidenceId,
@@ -69,20 +98,17 @@ const selectBundleRecord = (
           selectionError(
             site,
             `Evidence bundle ${path} holds no record ${evidenceId}. It holds ${listRecordIds(records)}.`,
+            `Retry with ${evidenceIdField(site)} set to one of the listed records.`,
           ),
         )
       : ok(selected);
   }
-  const only = records[0];
-  if (only === undefined)
-    return err(
-      selectionError(site, `Evidence bundle ${path} holds no records.`),
-    );
   if (records.length > 1)
     return err(
       selectionError(
         site,
-        `Evidence bundle ${path} holds ${String(records.length)} records; select one with ${[...site.path, "evidence_id"].join(".")}. It holds ${listRecordIds(records)}.`,
+        `Evidence bundle ${path} holds ${String(records.length)} records; select one with ${evidenceIdField(site)}. It holds ${listRecordIds(records)}.`,
+        `Retry with ${evidenceIdField(site)} set to one of the listed records.`,
       ),
     );
   return ok(only);
@@ -118,6 +144,33 @@ const listRecordIds = (records: readonly Evidence[]): string => {
   return omitted > 0 ? `${listed} and ${String(omitted)} more` : listed;
 };
 
+/**
+ * Budget for projected field-level diagnostics. A malformed file can carry tens
+ * of thousands of issues, and projecting all of them pushes the error past the
+ * MCP response budget, which then hides the typed file error and its path. Keep
+ * the leading issues that fit and say how many were omitted.
+ */
+const EVIDENCE_CONTENT_ISSUE_BUDGET_BYTES = 65_536;
+
+const boundedContentIssues = (
+  issues: readonly z.core.$ZodIssue[],
+  input: unknown,
+): readonly AnalysisInputIssue[] => {
+  const bounded = projectInputIssuesBounded(
+    issues,
+    input,
+    EVIDENCE_CONTENT_ISSUE_BUDGET_BYTES,
+  );
+  if (bounded.omittedIssueCount === 0) return bounded.issues;
+  return [
+    ...bounded.issues,
+    {
+      path: [],
+      reason: "invalid_value",
+      message: `${String(bounded.omittedIssueCount)} of ${String(issues.length)} validator issues were omitted because they do not fit the response budget; repair the reported fields and retry.`,
+    },
+  ];
+};
 /** Read one Evidence record or select from an authenticated bundle without rereading the file. */
 export const readEvidenceFileSource = async (
   path: string,
@@ -129,19 +182,15 @@ export const readEvidenceFileSource = async (
   const { operation } = site;
   const resolveSelected =
     site.resolveSelected ?? ((selected: Evidence) => ok(selected));
-  if (signal?.aborted)
-    return err(new AnalysisCancelledError(operation, { cause: signal.reason }));
+  if (signal?.aborted) return err(cancelledBy(operation, signal));
   const loaded = await readJsonFile(path, signal, resources, operation);
   if (!loaded.ok) return loaded;
-  if (signal?.aborted)
-    return err(new AnalysisCancelledError(operation, { cause: signal.reason }));
+  if (signal?.aborted) return err(cancelledBy(operation, signal));
   const value = loaded.value;
-  if (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value) &&
-    Object.hasOwn(value, "records")
-  ) {
+  const kind = evidenceFileEnvelopeKind(value);
+  if (kind === "analysis-snapshot")
+    return err(snapshotWrongEvidenceKind(path, operation, "record-or-bundle"));
+  if (kind === "evidence-bundle") {
     const bundle = authenticateEvidenceBundleValue(value, path, {
       operation,
       immutable: true,
@@ -168,19 +217,22 @@ export const readEvidenceFileSource = async (
   const parsed = safeParseImmutableEvidence(value);
   if (!parsed.ok)
     return err(
-      new EvidenceFileError("read", "wrong-kind", {
-        path,
-        cause: parsed.error,
-        contentIssues: projectInputIssues(parsed.error.issues, value),
-        userMessage:
-          "The selected file does not contain valid Evidence. Repair or recreate the file and try again.",
-      }),
+      isUnsupportedEvidenceFormat(parsed.error)
+        ? unsupportedEvidenceFormatError(parsed.error)
+        : new EvidenceFileError("read", "wrong-kind", {
+            path,
+            cause: parsed.error,
+            contentIssues: boundedContentIssues(parsed.error.issues, value),
+            userMessage:
+              "The selected file does not contain valid Evidence. Repair or recreate the file and try again.",
+          }),
     );
   if (evidenceId !== undefined && parsed.value.evidence_id !== evidenceId)
     return err(
       selectionError(
         site,
         `Evidence file ${path} holds ${parsed.value.evidence_id}, not selected record ${evidenceId}.`,
+        `Retry with ${evidenceIdField(site)} set to ${parsed.value.evidence_id}, or omit it.`,
       ),
     );
   return resolveSelected(parsed.value, (id) =>

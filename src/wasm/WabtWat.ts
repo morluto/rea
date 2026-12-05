@@ -1,3 +1,5 @@
+import { readLeb128, ULEB32 } from "../domain/leb128.js";
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { WabtAdmissionError } from "./WabtAdmissionError.js";
 import { parseWabtInterface } from "./WabtInterface.js";
 import { watString, watStringEnd } from "./WabtString.js";
@@ -18,15 +20,11 @@ const moduleNames = (
   const names: string[] = [];
   let offset = 0;
   const uint32 = (end: number): number => {
-    let value = 0;
-    for (let shift = 0; shift <= 28 && offset < end; shift += 7) {
-      const byte = bytes[offset++];
-      if (byte === undefined) break;
-      if (shift === 28 && byte > 15) break;
-      value += (byte & 127) * 2 ** shift;
-      if (byte < 128) return value;
-    }
-    throw new WabtAdmissionError("incomplete_name_metadata");
+    const read = readLeb128(bytes, offset, end, ULEB32);
+    if ("failure" in read)
+      throw new WabtAdmissionError("incomplete_name_metadata");
+    offset = read.next;
+    return Number(read.value);
   };
   try {
     let previousType = -1;
@@ -45,9 +43,7 @@ const moduleNames = (
         if (nameEnd > end)
           throw new WabtAdmissionError("incomplete_module_name");
         names.push(
-          new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-            bytes.subarray(offset, nameEnd),
-          ),
+          decodeStrictUtf8(bytes.subarray(offset, nameEnd), "preserve"),
         );
         // WABT calls OnModuleName before rejecting trailing subsection bytes.
         if (nameEnd !== end)
@@ -67,7 +63,7 @@ const moduleNames = (
 };
 
 /** Extract exact top-level WABT WAT forms; no raw WASM decoding or import/export name unescaping. */
-export const parseWabtWat = (text: string) => {
+export const parseWabtWat = (text: string, maximumInterfaceBytes?: number) => {
   if (!/^\(module(?:\s|\))/u.test(text))
     throw new WabtAdmissionError("unsupported_module_prefix");
   const forms: string[] = [];
@@ -121,10 +117,7 @@ export const parseWabtWat = (text: string) => {
             throw new WabtAdmissionError("unsupported_custom_name");
           const nameString = watString(form, prefix[0].length);
           // A WASM name is length-delimited UTF-8; leading U+FEFF is name data.
-          const name = new TextDecoder("utf-8", {
-            fatal: true,
-            ignoreBOM: true,
-          }).decode(nameString.bytes);
+          const name = decodeStrictUtf8(nameString.bytes, "preserve");
           customSectionNames.push(name);
           if (name === "name") {
             const payloadPrefix = /^\s+"/u.exec(form.slice(nameString.end));
@@ -160,6 +153,6 @@ export const parseWabtWat = (text: string) => {
     customSectionNames,
     debugModuleNames,
     debugNameMetadata,
-    interface: parseWabtInterface(forms),
+    interface: parseWabtInterface(forms, maximumInterfaceBytes),
   };
 };

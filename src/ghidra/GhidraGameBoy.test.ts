@@ -13,7 +13,7 @@ import { parseConfig } from "../config/parseConfig.js";
 import { GhidraProvider } from "./GhidraProvider.js";
 import { ghidraProfileInstallationHost as host } from "./GhidraInstallation.fixture.js";
 import { silentLogger } from "../logger.js";
-import { parseGhidraSeeds } from "./GhidraAnalysisSeeds.js";
+import { parseGhidraSeeds } from "../domain/native/ghidraSeedFile.js";
 import { attestGhidraGameBoyLoadImage } from "./GhidraGameBoyLoadImage.js";
 import { attestGhidraNativeLoadImage } from "./GhidraLoadImageAttest.js";
 import { ok } from "../domain/result.js";
@@ -27,7 +27,9 @@ const targetFor = async (banks = 4) => {
   const rom = buildGameBoyRom({ banks });
   const path = join(directory, "test.gb");
   await writeFile(path, rom);
-  const parsed = await parseBinaryTarget(path, { formatHint: "gameboy-rom" });
+  const parsed = await parseBinaryTarget(path, {
+    loadSelection: { format: "gameboy-rom" },
+  });
   if (!parsed.ok) throw parsed.error;
   if (parsed.value.format !== "gameboy-rom") throw new Error("wrong target");
   return { target: parsed.value, rom, directory };
@@ -114,9 +116,12 @@ describe("Game Boy cartridge boundary", () => {
       entry_point: "0x100",
     });
     expect(snapshotTarget(target)).toMatchObject({
-      format: "gameboy-rom",
-      architecture: "sm83",
-      entry_point: "0x100",
+      kind: "executable",
+      identity: {
+        format: "gameboy-rom",
+        architecture: "sm83",
+        selection: { kind: "entry-point", entry_point: "0x100" },
+      },
     });
     expect(
       openBinaryInputSchema.safeParse({
@@ -132,7 +137,10 @@ describe("Game Boy cartridge boundary", () => {
           ...extra,
         }).success,
       ).toBe(false);
-    expect((await parseBinaryTarget(target.path)).ok).toBe(false);
+    expect(await parseBinaryTarget(target.path)).toMatchObject({
+      ok: true,
+      value: { kind: "archive", format: "game-boy-rom" },
+    });
   });
   it("fails with an actionable prerequisite and commits an installed SM83 language", async () => {
     const { target, directory } = await targetFor();
@@ -151,11 +159,24 @@ describe("Game Boy cartridge boundary", () => {
       entry_point: "0x100",
       gameboy_import: "physical-banks-overlays-v1",
     });
-    const originalDigest = resolved.value.profile?.digest;
+    const profile = resolved.value.profile;
+    if (profile === null) throw new Error("Expected an SM83 profile");
     await writeFile(join(languages, "sm83.sla"), Buffer.from([1, 2, 3]));
     const updated = await provider.resolveAnalysisProfile(target);
     if (!updated.ok) throw updated.error;
-    expect(updated.value.profile?.digest).not.toBe(originalDigest);
+    expect(updated.value.profile?.digest).not.toBe(profile.digest);
+    const stale = provider.createClient(target, profile);
+    try {
+      expect(await stale.execute("health", {})).toMatchObject({
+        ok: false,
+        error: {
+          message:
+            "The SM83 processor files differ from the committed Ghidra profile",
+        },
+      });
+    } finally {
+      await stale.close();
+    }
     await provider.closeOwnedResources();
   });
 });
@@ -193,12 +214,13 @@ it.each([undefined, "default"])(
         throw new Error("Expected a configured SM83 profile");
       const client = provider.createClient(target, resolved.value.profile);
       try {
-        await client.execute("health", {});
+        const health = await client.execute("health", {});
+        if (created.length === 0 && !health.ok) throw health.error;
         expect(created).toEqual([
           { languageId: "SM83:LE:16:default", compilerSpecId: "default" },
         ]);
         expect(resolved.value.profile.parameters.language_selection).toBe(
-          "configured-v1",
+          "configured",
         );
       } finally {
         await client.close();

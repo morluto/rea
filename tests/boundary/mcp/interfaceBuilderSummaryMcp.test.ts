@@ -1,22 +1,17 @@
-import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect } from "vitest";
 import { z } from "zod";
 
 import { interfaceBuilderAnalysisSchema } from "../../../src/domain/apple/interfaceBuilderGraph.js";
-import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
+import { writeInterfaceBuilderBundle } from "../../fixtures/interfaceBuilderBundle.js";
+import { evidenceOf } from "../../fixtures/mcpEvidenceEnvelope.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
 import { openArtifactTarget } from "../../support/mcp/artifactSession.js";
 
-const evidenceOf = <Schema extends z.ZodType>(schema: Schema) =>
-  z.object({
-    evidence_id: z.string(),
-    parameters: z.record(z.string(), z.unknown()),
-    normalized_result: schema,
-  });
 const summarySchema = z.object({
   kind: z.literal("summary"),
   parent_evidence_id: z.string(),
@@ -41,16 +36,9 @@ const fixtureApp = async (): Promise<string> => {
     await createTestTempDirectory("rea-ib-summary-mcp-"),
     "Fixture.app",
   );
-  const contents = join(app, "Contents");
-  const resources = join(contents, "Resources");
-  await mkdir(resources, { recursive: true });
-  await mkdir(join(contents, "MacOS"));
-  await writeFile(
-    join(contents, "MacOS", "Fixture"),
-    thinMach(0xfeedfacf, 0x0100000c),
-  );
-  await writeFile(
-    join(contents, "Info.plist"),
+  const resources = await writeInterfaceBuilderBundle(
+    app,
+    "Fixture",
     "<plist><dict><key>CFBundleExecutable</key><string>Fixture</string></dict></plist>",
   );
   const nib = await readFile(
@@ -126,7 +114,10 @@ mcpTest(
       kind: "retained-evidence",
       evidence_id: summary.parent_evidence_id,
     };
-    const readAll = async (view: Record<string, unknown>) => {
+    const readAll = async (view: {
+      collection: "edges" | "nodes";
+      document?: string;
+    }) => {
       const rows: unknown[] = [];
       let offset: number | null = 0;
       while (offset !== null) {
@@ -142,7 +133,15 @@ mcpTest(
           paged.structuredContent,
         ).normalized_result;
         rows.push(...page.items);
-        offset = page.coverage.next_offset;
+        expect(rows.length).toBeLessThanOrEqual(
+          summary.summary.available_counts[view.collection],
+        );
+        const nextOffset: number | null = page.coverage.next_offset;
+        if (nextOffset !== null) {
+          expect(page.items).toHaveLength(2);
+          expect(nextOffset).toBe(offset + 2);
+        }
+        offset = nextOffset;
       }
       return rows;
     };

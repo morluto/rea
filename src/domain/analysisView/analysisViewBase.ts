@@ -1,0 +1,62 @@
+import { z } from "zod";
+import { digestSchema, prefixedDigestSchema } from "../digests.js";
+import {
+  analysisViewCoverageSchema,
+  completeWithinViewCoverage,
+} from "./analysisViewCoverage.js";
+import { summaryViewSchema } from "./analysisViewShape.js";
+
+export const artifactSchema = z.strictObject({
+  path: z
+    .string()
+    .describe(
+      "Selected artifact path, or the canonical resource root when resource-only Evidence has no executable subject.",
+    ),
+  sha256: digestSchema.nullable(),
+});
+
+/** Domain-neutral fields shared by every projected view result. */
+export const viewResultBaseFields = {
+  parent_evidence_id: prefixedDigestSchema("ev"),
+  parent_digest: digestSchema,
+  view_digest: digestSchema,
+  artifact: artifactSchema,
+  coverage: analysisViewCoverageSchema,
+  limitations: z.array(z.string()),
+  unknowns: z.array(z.string()),
+} as const;
+
+export const summaryViewResultBase = {
+  kind: z.literal("summary"),
+  view: summaryViewSchema,
+  ...viewResultBaseFields,
+} as const;
+
+/** Bind a producer's retained summary to its operation and the shared Evidence fields. */
+export const producerSummarySchema = <
+  Operation extends string,
+  Summary extends z.ZodType,
+>(
+  operation: Operation,
+  summary: Summary,
+) =>
+  z.strictObject({
+    ...summaryViewResultBase,
+    parent_operation: z.literal(operation),
+    summary,
+  });
+
+/** Project artifact identity, summary context, and coverage of retained members. */
+export const artifactSummaryViewFields = <
+  Context extends { readonly artifact: z.output<typeof artifactSchema> },
+>(
+  view: z.output<typeof summaryViewSchema>,
+  context: Context,
+  examined = 1,
+) => ({
+  kind: "summary" as const,
+  view,
+  artifact: { path: context.artifact.path, sha256: context.artifact.sha256 },
+  summary: context,
+  coverage: completeWithinViewCoverage(examined),
+});

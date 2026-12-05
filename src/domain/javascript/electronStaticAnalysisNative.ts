@@ -7,18 +7,14 @@ import {
 import { stripQueryAndFragment } from "../artifactPathSyntax.js";
 import type { ElectronNativeAddonBindingFinding } from "./electronStaticAnalysisTypes.js";
 import {
-  isTypeOnlyExportDeclaration,
   isTypeOnlyExportSpecifier,
-  isTypeOnlyImportDeclaration,
   isTypeOnlyImportSpecifier,
+  semanticStaticModuleSource,
 } from "./javascriptModuleDeclaration.js";
 import { addLocatedFinding } from "./javascriptStaticAnalysisFindings.js";
+import { argumentNode, range } from "./javascriptStaticAnalysisHelpers.js";
 import {
-  argumentNode,
-  range,
   stringValue,
-} from "./javascriptStaticAnalysisHelpers.js";
-import {
   propertyName,
   semanticStaticPropertyKey,
   unwrapJavaScriptExpression,
@@ -32,7 +28,6 @@ import {
   type CommonJsExportSite,
 } from "./javascriptCommonJsExportReceivers.js";
 import type { JavaScriptReceiverIndex } from "./javascriptSemanticAnalysis.js";
-import type { JavaScriptSemanticAnalysisState } from "./javascriptSemanticState.js";
 import type { JavaScriptFindingContext } from "./javascriptStaticAnalysisState.js";
 
 interface NativeBindingInput {
@@ -51,9 +46,12 @@ export const inspectElectronNativeNode = (
   node: t.Node,
   context: JavaScriptFindingContext,
 ): void => {
-  if (t.isImportDeclaration(node)) inspectImport(node, context);
-  else if (t.isExportNamedDeclaration(node)) inspectNamedExport(node, context);
-  else if (t.isExportAllDeclaration(node)) inspectExportAll(node, context);
+  if (
+    t.isImportDeclaration(node) ||
+    t.isExportNamedDeclaration(node) ||
+    t.isExportAllDeclaration(node)
+  )
+    inspectStaticBinding(node, context);
   else if (t.isVariableDeclarator(node) || t.isAssignmentExpression(node)) {
     const value = nativeCallReceiver(
       t.isVariableDeclarator(node) ? node.init : node.right,
@@ -86,97 +84,60 @@ export function* finishElectronNativeBindingsSteps(
     : new Map<CommonJsExportSite, CommonJsExportReceiverEffect>();
   for (const node of pending) {
     if (t.isVariableDeclarator(node))
-      inspectRequireBinding(node, context, index.bindings);
-    else inspectReExport(node, context, index.bindings, receivers.get(node));
+      inspectRequireBinding(node, context, index);
+    else inspectReExport(node, context, index, receivers.get(node));
   }
   pending.length = 0;
 }
 
-const inspectImport = (
-  node: t.ImportDeclaration,
+const inspectStaticBinding = (
+  node: t.ImportDeclaration | t.ExportNamedDeclaration | t.ExportAllDeclaration,
   context: JavaScriptFindingContext,
 ): void => {
-  if (!isNativeSpecifier(node.source.value, "import")) return;
-  // TypeScript erases `import type` and per-binding `type` imports; they never
-  // request a runtime native-addon member.
-  if (isTypeOnlyImportDeclaration(node)) return;
-  const valueSpecifiers = node.specifiers.filter(
-    (specifier) =>
-      !(t.isImportSpecifier(specifier) && isTypeOnlyImportSpecifier(specifier)),
-  );
-  if (node.specifiers.length > 0 && valueSpecifiers.length === 0) return;
-  const members = valueSpecifiers.flatMap((specifier) => {
-    if (t.isImportDefaultSpecifier(specifier)) return ["default"];
-    if (t.isImportNamespaceSpecifier(specifier)) return [];
-    return [propertyName(specifier.imported)];
-  });
+  if (node.source == null || !isNativeSpecifier(node.source.value, "import"))
+    return;
+  const source = semanticStaticModuleSource(node);
+  if (source === null) return;
+
+  const members: string[] = [];
+  let namespaceAccess = false;
+  if (t.isExportAllDeclaration(node)) namespaceAccess = true;
+  else {
+    // Type-only bindings do not request native-addon members.
+    let hasRuntimeSpecifier = node.specifiers.length === 0;
+    for (const specifier of node.specifiers) {
+      if (
+        (t.isImportSpecifier(specifier) &&
+          isTypeOnlyImportSpecifier(specifier)) ||
+        (t.isExportSpecifier(specifier) && isTypeOnlyExportSpecifier(specifier))
+      )
+        continue;
+      hasRuntimeSpecifier = true;
+      if (t.isImportSpecifier(specifier))
+        members.push(propertyName(specifier.imported));
+      else if (t.isExportSpecifier(specifier))
+        members.push(propertyName(specifier.local));
+      else if (
+        t.isImportDefaultSpecifier(specifier) ||
+        t.isExportDefaultSpecifier(specifier)
+      )
+        members.push("default");
+      else if (
+        t.isImportNamespaceSpecifier(specifier) ||
+        t.isExportNamespaceSpecifier(specifier)
+      )
+        namespaceAccess = true;
+    }
+    if (!hasRuntimeSpecifier) return;
+  }
   addBinding({
     context,
     node,
-    specifier: node.source.value,
-    kind: "import",
+    specifier: source.value,
+    kind: t.isImportDeclaration(node) ? "import" : "re-export",
     moduleKind: "import",
     members,
-    namespaceAccess: valueSpecifiers.some((value) =>
-      t.isImportNamespaceSpecifier(value),
-    ),
-    dynamicMemberAccess: false,
-  });
-};
-
-const inspectNamedExport = (
-  node: t.ExportNamedDeclaration,
-  context: JavaScriptFindingContext,
-): void => {
-  if (
-    node.source === null ||
-    node.source === undefined ||
-    !isNativeSpecifier(node.source.value, "import")
-  )
-    return;
-  if (isTypeOnlyExportDeclaration(node)) return;
-  const valueSpecifiers = node.specifiers.filter(
-    (specifier) =>
-      !(t.isExportSpecifier(specifier) && isTypeOnlyExportSpecifier(specifier)),
-  );
-  if (node.specifiers.length > 0 && valueSpecifiers.length === 0) return;
-  const members = valueSpecifiers.flatMap((specifier) => {
-    if (t.isExportSpecifier(specifier)) return [propertyName(specifier.local)];
-    if (t.isExportDefaultSpecifier(specifier)) return ["default"];
-    return [];
-  });
-  addBinding({
-    context,
-    node,
-    specifier: node.source.value,
-    kind: "re-export",
-    moduleKind: "import",
-    members,
-    namespaceAccess: valueSpecifiers.some((value) =>
-      t.isExportNamespaceSpecifier(value),
-    ),
-    dynamicMemberAccess: false,
-  });
-};
-
-const inspectExportAll = (
-  node: t.ExportAllDeclaration,
-  context: JavaScriptFindingContext,
-): void => {
-  if (
-    node.source === undefined ||
-    !isNativeSpecifier(node.source.value, "import") ||
-    isTypeOnlyExportDeclaration(node)
-  )
-    return;
-  addBinding({
-    context,
-    node,
-    specifier: node.source.value,
-    kind: "re-export",
-    moduleKind: "import",
-    members: [],
-    namespaceAccess: true,
+    namespaceAccess,
     dynamicMemberAccess: false,
   });
 };
@@ -184,9 +145,9 @@ const inspectExportAll = (
 const inspectRequireBinding = (
   node: t.VariableDeclarator,
   context: JavaScriptFindingContext,
-  bindings: JavaScriptSemanticAnalysisState,
+  index: JavaScriptReceiverIndex,
 ): void => {
-  const required = nativeRequire(node.init, context, bindings);
+  const required = nativeRequire(node.init, context, index);
   if (required === undefined) return;
   addBinding({
     context,
@@ -201,11 +162,15 @@ const inspectRequireBinding = (
 const inspectReExport = (
   node: t.AssignmentExpression,
   context: JavaScriptFindingContext,
-  bindings: JavaScriptSemanticAnalysisState,
+  index: JavaScriptReceiverIndex,
   receiver: CommonJsExportReceiverEffect | undefined,
 ): void => {
-  const exported = commonJsRuntimeExportValues(node, bindings)[0];
+  const exported = commonJsRuntimeExportValues(node, index.bindings)[0];
   if (exported === undefined) return;
+  if (exported.loaderAuthority === "candidate") {
+    context.accumulator.unknownFindings += 1;
+    return;
+  }
   const applicability = commonJsExportApplicability(
     receiver,
     exported.exportedName,
@@ -218,7 +183,7 @@ const inspectReExport = (
   // The export owner leaves arithmetic/logical stores without a selected RHS.
   const value = exported.value;
   if (value == null) return;
-  const required = nativeRequire(value, context, bindings);
+  const required = nativeRequire(value, context, index);
   if (required === undefined) return;
   addBinding({
     context,
@@ -274,7 +239,7 @@ const nativeCallReceiver = (
 const nativeRequire = (
   node: t.Node | null | undefined,
   context: JavaScriptFindingContext,
-  bindings: JavaScriptSemanticAnalysisState,
+  index: JavaScriptReceiverIndex,
 ):
   | {
       readonly specifier: string;
@@ -298,8 +263,9 @@ const nativeRequire = (
     return undefined;
   const call = semanticRequireCallAt(
     node,
-    bindings,
+    index.bindings,
     context.accumulator.factoryRequireBindingIds,
+    index,
   );
   if (
     call === undefined ||
@@ -359,5 +325,6 @@ const isNativeSpecifier = (
 ): boolean => {
   const path =
     moduleKind === "require" ? specifier : stripQueryAndFragment(specifier);
-  return path.toLowerCase().endsWith(".node");
+  // Extension dispatch uses exact spelling, independently of filesystem casing.
+  return path.endsWith(".node");
 };

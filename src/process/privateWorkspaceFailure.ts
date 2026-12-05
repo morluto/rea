@@ -1,23 +1,15 @@
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
+import { errorMessage } from "../kernel/errorMessage.js";
+import { hostDescriptorPressure } from "./hostDescriptorPressure.js";
 
 /** Host storage exhaustion; only these errors establish a storage constraint. */
 const STORAGE_EXHAUSTION_CODES: ReadonlySet<string> = new Set([
   "ENOSPC",
   "EDQUOT",
 ]);
-
-/** Host or process descriptor exhaustion; the workspace location is usable. */
-const DESCRIPTOR_EXHAUSTION_CODES: ReadonlySet<string> = new Set([
-  "EMFILE",
-  "ENFILE",
-]);
-
-const systemCode = (cause: unknown): string | null =>
-  cause instanceof Error && "code" in cause && typeof cause.code === "string"
-    ? cause.code
-    : null;
 
 const systemPath = (cause: unknown): string | null =>
   cause instanceof Error && "path" in cause && typeof cause.path === "string"
@@ -39,9 +31,15 @@ export const privateWorkspaceFailure = (
   cause: unknown,
   workspacePath: string | null,
 ): AnalysisError => {
-  const code = systemCode(cause);
+  const code = systemCodeFromError(cause) ?? null;
   const path = systemPath(cause) ?? workspacePath;
-  const reason = cause instanceof Error ? cause.message : String(cause);
+  // Descriptor exhaustion leaves the workspace location usable.
+  const pressure = hostDescriptorPressure(operation, cause, {
+    workspace_path: workspacePath,
+    path,
+  });
+  if (pressure !== undefined) return pressure;
+  const reason = errorMessage(cause);
   if (code !== null && (STORAGE_EXHAUSTION_CODES.has(code) || code === "EFBIG"))
     return new AnalysisResourceConstraintError(
       operation,
@@ -63,9 +61,7 @@ export const privateWorkspaceFailure = (
     cause,
     userMessage: `Cannot prepare the private analysis workspace${code === null ? "" : ` (${code})`}: ${reason}`,
     remediationAction:
-      code !== null && DESCRIPTOR_EXHAUSTION_CODES.has(code)
-        ? "Close unused files or raise the open-file limit of the REA process, then retry."
-        : "Review details.diagnostics.system_code and details.diagnostics.path. Make the host temporary directory (TMPDIR) an existing directory this user can create files in on a writable filesystem, then retry.",
+      "Review details.diagnostics.system_code and details.diagnostics.path. Make the host temporary directory (TMPDIR) an existing directory this user can create files in on a writable filesystem, then retry.",
     diagnostics: {
       stage: "workspace",
       workspace_path: workspacePath,

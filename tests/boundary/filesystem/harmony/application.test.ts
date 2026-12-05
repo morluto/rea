@@ -1,6 +1,11 @@
+import {
+  fileIdentity,
+  fileSubjectDisplay,
+} from "../../../fixtures/evidenceSubject.js";
 import { projectCliAnalysisResult } from "../../../../src/cli/projectCliAnalysisResult.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { minimalElfImage } from "../../../fixtures/nativeHeaders.js";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 
 import { describe, expect, it } from "vitest";
@@ -15,11 +20,18 @@ import {
   writeApplicationZip,
 } from "../../../support/applicationSessionFixture.js";
 
-import { projectHarmonyApplicationEvidence } from "../../../../src/application/harmony/HarmonyApplicationService.js";
+import { projectHarmonyApplicationEvidence } from "../../../../src/application/InventoryProjectionEvidence.js";
 import { createDirectAnalysis } from "../../../../src/composition/directAnalysis.js";
-import { harmonyApplicationProjectionResultSchema } from "../../../../src/domain/harmony/harmonyApplication.js";
+import {
+  harmonyApplicationProjectionResultSchema,
+  type HarmonyApplicationProjectionResult,
+} from "../../../../src/domain/harmony/harmonyApplication.js";
 import { artifactInventoryResultSchema } from "../../../../src/domain/artifactGraph.js";
-import { createEvidence } from "../../../../src/domain/evidence.js";
+import {
+  createEvidence,
+  type Evidence,
+} from "../../../../src/domain/evidence.js";
+import { AnalysisCancelledError } from "../../../../src/domain/analysisErrorCore.js";
 import { parseBinaryTarget } from "../../../../src/application/BinaryTargetResolver.js";
 import {
   ZIP_PACKAGE_FORMATS,
@@ -27,7 +39,7 @@ import {
 } from "../../../../src/domain/zipPackageFormat.js";
 
 const { runProviderAnalysis } = createDirectAnalysis({});
-const elf = Uint8Array.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]);
+const elf = Uint8Array.from(minimalElfImage());
 
 const stageHapEntries = [
   { path: "module.json", content: '{"module":{"name":"entry"}}' },
@@ -38,6 +50,56 @@ const stageHapEntries = [
   { path: "assets/web/index.js", content: "bridge();" },
   { path: "META-INF/FIXTURE.p7b", content: "opaque signing" },
 ] as const;
+
+const PKG_CONTEXT_NAME = "pkgContextInfo.json";
+
+const unreadDeclarationLimitations = (
+  limitations: readonly string[],
+): string[] => limitations.filter((text) => text.includes(PKG_CONTEXT_NAME));
+
+const projectHarmonyInventory = (inventory: Evidence) =>
+  requireDeterministicProjection(
+    projectHarmonyApplicationEvidence,
+    inventory,
+    harmonyApplicationProjectionResultSchema,
+  );
+
+const projectStageHap = async (
+  label: string,
+  entries: readonly { path: string; content: string | Uint8Array }[],
+): Promise<HarmonyApplicationProjectionResult> => {
+  const path = await writeApplicationZip(label, "Fixture.hap", entries);
+  return projectHarmonyInventory(await inventoryApplicationPackage(path));
+};
+
+const stageHapWithDeclaration = stageHapEntries.map(({ path, content }) => ({
+  path,
+  content,
+}));
+
+describe("HarmonyOS N-API declaration disclosure", () => {
+  it("discloses the unread declaration by its names, not its wording", async () => {
+    const projection = await projectStageHap("rea-harmony-pkg-context-", [
+      ...stageHapWithDeclaration,
+      {
+        path: PKG_CONTEXT_NAME,
+        content: '{"libentry.so":{"isSO":true}}',
+      },
+    ]);
+    const control = await projectStageHap(
+      "rea-harmony-pkg-context-control-",
+      stageHapWithDeclaration,
+    );
+
+    const disclosed = unreadDeclarationLimitations(projection.limitations);
+    expect(disclosed).toHaveLength(1);
+    expect(disclosed[0]).toContain("bridge_candidates");
+    expect(disclosed[0]).toMatch(/\bisSO\b/);
+    expect(disclosed[0]).toMatch(/not read|not narrowed/iu);
+    expect(projection.bridge_candidates).toEqual(control.bridge_candidates);
+    expect(unreadDeclarationLimitations(control.limitations)).toEqual([]);
+  });
+});
 
 describe("HarmonyOS unclassified inventory", () => {
   it("retains distinct unclassified paths sharing content with a classified file", async () => {
@@ -54,11 +116,7 @@ describe("HarmonyOS unclassified inventory", () => {
     );
     const inventory = await inventoryApplicationPackage(path);
     const original = JSON.stringify(inventory);
-    const projection = requireDeterministicProjection(
-      projectHarmonyApplicationEvidence,
-      inventory,
-      harmonyApplicationProjectionResultSchema,
-    );
+    const projection = projectHarmonyInventory(inventory);
     expect(projection.unclassified_components).toEqual([
       expect.objectContaining({
         path: ".pages.info",
@@ -109,10 +167,8 @@ it("retains inventoried certificate-block suffixes without claiming verified sig
       { path: "META-INF/CERT.SF", content: "signature file" },
     ],
   );
-  const graph = requireDeterministicProjection(
-    projectHarmonyApplicationEvidence,
+  const graph = projectHarmonyInventory(
     await inventoryApplicationPackage(path),
-    harmonyApplicationProjectionResultSchema,
   );
   expect(graph.components.signing.map(({ path }) => path).sort()).toEqual(
     names.map((name) => `META-INF/${name}`).sort(),
@@ -130,11 +186,7 @@ describe("HarmonyOS application projection", () => {
         [{ path: member, content: "export const value = 1;" }],
       );
       const inventory = await inventoryApplicationPackage(path);
-      const projection = requireDeterministicProjection(
-        projectHarmonyApplicationEvidence,
-        inventory,
-        harmonyApplicationProjectionResultSchema,
-      );
+      const projection = projectHarmonyInventory(inventory);
       expect(projection.components.javascript).toEqual([
         expect.objectContaining({ path: member, format: "javascript-bundle" }),
       ]);
@@ -153,11 +205,7 @@ describe("HarmonyOS application projection", () => {
       ],
     );
     const inventory = await inventoryApplicationPackage(path);
-    const projection = requireDeterministicProjection(
-      projectHarmonyApplicationEvidence,
-      inventory,
-      harmonyApplicationProjectionResultSchema,
-    );
+    const projection = projectHarmonyInventory(inventory);
     expect(projection.components.javascript).toEqual([]);
     expect(projection.runtime_families).toEqual([]);
   });
@@ -169,12 +217,8 @@ describe("HarmonyOS application projection", () => {
       stageHapEntries,
     );
     const inventory = await inventoryApplicationPackage(path);
-    expect(inventory.subject?.format).toBe("hap");
-    const left = requireDeterministicProjection(
-      projectHarmonyApplicationEvidence,
-      inventory,
-      harmonyApplicationProjectionResultSchema,
-    );
+    expect(fileIdentity(inventory.subject).format).toBe("hap");
+    const left = projectHarmonyInventory(inventory);
     expect(left).toMatchObject({
       root_format: "hap",
       packaging_model: "stage",
@@ -235,12 +279,8 @@ describe("HarmonyOS application projection", () => {
       },
     ]);
     const inventory = await inventoryApplicationPackage(path);
-    expect(inventory.subject?.format).toBe("app-pack");
-    const projection = requireDeterministicProjection(
-      projectHarmonyApplicationEvidence,
-      inventory,
-      harmonyApplicationProjectionResultSchema,
-    );
+    expect(fileIdentity(inventory.subject).format).toBe("app-pack");
+    const projection = projectHarmonyInventory(inventory);
     expect(projection.root_format).toBe("app-pack");
     expect(projection.components.manifests.map(({ path }) => path)).toEqual([
       "pack.info",
@@ -271,7 +311,7 @@ describe("HarmonyOS packaging boundaries", () => {
       },
     ]);
     const inventory = await inventoryApplicationPackage(path);
-    expect(inventory.subject?.format).toBe("ipa");
+    expect(fileIdentity(inventory.subject).format).toBe("ipa");
     const occurrences = (
       inventory.normalized_result as {
         occurrences: Array<{
@@ -341,6 +381,38 @@ describe("HarmonyOS packaging boundaries", () => {
     ]);
   });
 
+  it("stops resolving retained inventory pages when the caller cancels mid-request", async () => {
+    const path = await writeApplicationZip("rea-harmony-cancel-", "entry.hap", [
+      { path: "module.json", content: '{"module":{"name":"entry"}}' },
+      { path: "resources.index", content: "resource index" },
+    ]);
+    const pages = fragmentInventoryEvidence(
+      await inventoryApplicationPackage(path),
+      2,
+    );
+    const controller = new AbortController();
+    const reason = { request: "cancel Harmony projection" };
+    const looked: string[] = [];
+    const result = projectHarmonyApplicationEvidence(
+      {
+        inventory_evidence: pages.map(({ evidence_id }) => ({
+          kind: "retained-evidence",
+          evidence_id,
+        })),
+      },
+      (id) => {
+        looked.push(id);
+        controller.abort(reason);
+        return pages.find(({ evidence_id }) => evidence_id === id);
+      },
+      { signal: controller.signal },
+    );
+    if (result.ok) throw new Error("Expected cancellation");
+    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(result.error.cause).toBe(reason);
+    expect(looked).toEqual([pages[0]?.evidence_id]);
+  });
+
   it("rejects non-HarmonyOS inventory Evidence", async () => {
     const inventory = await createNonApplicationZipInventory(
       "rea-harmony-invalid-",
@@ -383,15 +455,14 @@ describe("HarmonyOS partial inventory classification", () => {
       ],
     );
     const inventory = await inventoryApplicationPackage(path);
-    if (inventory.subject === null) throw new Error("Missing fixture subject");
     const result = artifactInventoryResultSchema.parse(
       inventory.normalized_result,
     );
     const partial = createEvidence(
       {
-        path: inventory.subject.local_path,
-        sha256: inventory.subject.digest.sha256,
-        format: inventory.subject.format,
+        path: fileSubjectDisplay(inventory.subject).local_path,
+        sha256: fileIdentity(inventory.subject).sha256,
+        format: fileIdentity(inventory.subject).format,
       },
       inventory.provider,
       {
@@ -407,11 +478,7 @@ describe("HarmonyOS partial inventory classification", () => {
         authority: inventory.authority,
       },
     );
-    const projection = requireDeterministicProjection(
-      projectHarmonyApplicationEvidence,
-      partial,
-      harmonyApplicationProjectionResultSchema,
-    );
+    const projection = projectHarmonyInventory(partial);
     expect(projection.unclassified_components).toEqual([]);
     // Coverage is the structured fact a partial inventory reports, and the two
     // independent causes of a partial projection stay empty, so `partial` is
@@ -457,11 +524,7 @@ describe("HarmonyOS inventory coverage", () => {
       coverage: { scope: "container-entries", status: "complete" },
     });
 
-    const projection = requireDeterministicProjection(
-      projectHarmonyApplicationEvidence,
-      inventory,
-      harmonyApplicationProjectionResultSchema,
-    );
+    const projection = projectHarmonyInventory(inventory);
     expect(projection.coverage).toEqual({
       status: "complete-within-inventory",
       inventory_complete: true,
@@ -510,11 +573,7 @@ describe("HarmonyOS inventory coverage", () => {
     });
     await writeFile(path, await writer.close());
     const evidence = await inventoryApplicationPackage(path);
-    const projection = requireDeterministicProjection(
-      projectHarmonyApplicationEvidence,
-      evidence,
-      harmonyApplicationProjectionResultSchema,
-    );
+    const projection = projectHarmonyInventory(evidence);
     expect(projection.components.bytecode).toEqual([]);
     expect(projection.unclassified_components).toEqual([]);
     expect(projection.unavailable_components).toEqual([
@@ -554,10 +613,8 @@ describe("HarmonyOS manifest path rules", () => {
         { path: "PACK.INFO", content: "{}" },
       ],
     );
-    const projection = requireDeterministicProjection(
-      projectHarmonyApplicationEvidence,
+    const projection = projectHarmonyInventory(
       await inventoryApplicationPackage(path),
-      harmonyApplicationProjectionResultSchema,
     );
     expect(projection.packaging_model).toBe("unknown");
     expect(projection.components.manifests).toEqual([]);
@@ -569,24 +626,50 @@ describe("HarmonyOS manifest path rules", () => {
   });
 
   it.each([
-    { paths: ["a/module.json", "z/config.json"] },
-    { paths: ["a/config.json", "z/module.json"] },
-  ])("keeps Stage precedence for $paths", async ({ paths }) => {
-    const path = await writeApplicationZip(
-      "rea-harmony-mixed-model-",
-      "Both.hap",
-      paths.map((path) => ({ path, content: "{}" })),
-    );
-    const projection = requireDeterministicProjection(
-      projectHarmonyApplicationEvidence,
-      await inventoryApplicationPackage(path),
-      harmonyApplicationProjectionResultSchema,
-    );
-    expect(projection.packaging_model).toBe("stage");
-    expect(
-      projection.components.manifests.map(({ path }) => path).sort(),
-    ).toEqual(paths.toSorted());
-  });
+    {
+      paths: ["module.json", "config.json"],
+      model: "stage",
+      manifests: ["config.json", "module.json"],
+      unclassified: [],
+    },
+    {
+      paths: ["docs/module.json", "config.json"],
+      model: "fa",
+      manifests: ["config.json"],
+      unclassified: ["docs/module.json"],
+    },
+    {
+      paths: ["docs/config.json", "docs/module.json", "docs/pack.info"],
+      model: "unknown",
+      manifests: [],
+      unclassified: ["docs/config.json", "docs/module.json", "docs/pack.info"],
+    },
+    {
+      paths: ["./module.json", "config.json"],
+      model: "fa",
+      manifests: ["config.json"],
+      unclassified: ["module.json"],
+    },
+  ])(
+    "uses exact root manifest names for $paths",
+    async ({ paths, model, manifests, unclassified }) => {
+      const path = await writeApplicationZip(
+        "rea-harmony-mixed-model-",
+        "Both.hap",
+        paths.map((path) => ({ path, content: "{}" })),
+      );
+      const projection = projectHarmonyInventory(
+        await inventoryApplicationPackage(path),
+      );
+      expect(projection.packaging_model).toBe(model);
+      expect(
+        projection.components.manifests.map(({ path }) => path).sort(),
+      ).toEqual(manifests);
+      expect(
+        projection.unclassified_components.map(({ path }) => path).sort(),
+      ).toEqual(unclassified);
+    },
+  );
 
   it.each([
     { name: "module.json", model: "stage" },
@@ -598,10 +681,8 @@ describe("HarmonyOS manifest path rules", () => {
     const writer = new ZipWriter(new Uint8ArrayWriter());
     await writer.add(name, new TextReader("{}"), { password: "fixture-only" });
     await writeFile(path, await writer.close());
-    const projection = requireDeterministicProjection(
-      projectHarmonyApplicationEvidence,
+    const projection = projectHarmonyInventory(
       await inventoryApplicationPackage(path),
-      harmonyApplicationProjectionResultSchema,
     );
     expect(projection.packaging_model).toBe(model);
     expect(projection.components.manifests).toEqual([]);

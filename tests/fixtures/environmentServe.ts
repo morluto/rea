@@ -1,4 +1,4 @@
-import { analysisViewRequestSchema } from "../../src/domain/analysisView/analysisView.js";
+import { analysisViewRequestSchema } from "../../src/domain/analysisView/analysisViewRequest.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -73,6 +73,21 @@ export interface EnvironmentServeFiles {
   readonly manifestPath: string;
   readonly capturePath: string;
 }
+
+/** Keep the CLI's input paths, optional arguments, and JSON output in order. */
+export const environmentExportArguments = (
+  { manifestPath, capturePath }: EnvironmentServeFiles,
+  directory: string,
+  ...options: string[]
+): string[] => [
+  "environment-export",
+  manifestPath,
+  "--evidence",
+  capturePath,
+  directory,
+  ...options,
+  "--json",
+];
 
 /** Write the fixture pair into a caller-owned temporary directory. */
 export const writeEnvironmentServeFiles = async (

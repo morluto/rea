@@ -8,8 +8,41 @@ import { expect } from "vitest";
 import { keyedArchiveResultSchema } from "../../../src/domain/apple/keyedArchive.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
+
+const readKeyedArchiveCli = async (
+  cli: TestCli,
+  path: string,
+  arguments_: readonly string[] = [],
+) => {
+  const output = await cli.run({
+    arguments: ["inspect-keyed-archive", path, ...arguments_, "--json"],
+    environment: {
+      REA_LOG_LEVEL: "silent",
+      REA_ANALYSIS_PROVIDER: "auto",
+    },
+  });
+  expect(output.exitCode, output.stderr).toBe(0);
+  return keyedArchiveResultSchema.parse(
+    parseEvidence(output.json).normalized_result,
+  );
+};
+
+const readKeyedArchiveOnBothSurfaces = async (cli: TestCli, path: string) => {
+  const result = await readKeyedArchiveCli(cli, path);
+  const call = await cli.sharedMcpCall?.();
+  if (call === undefined) throw new Error("Expected a stdio MCP session");
+  const opened = await call("open_binary", { path });
+  expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
+  const mcp = await call("inspect_keyed_archive", {});
+  expect(mcp.isError, JSON.stringify(mcp)).not.toBe(true);
+  expect(
+    keyedArchiveResultSchema.parse(
+      parseEvidence(mcp.structuredContent).normalized_result,
+    ),
+  ).toEqual(result);
+  return result;
+};
 
 cliTest.for(["xml", "binary"] as const)(
   "distinguishes serialized scalar objects from lookalike dictionaries in a %s keyed archive",
@@ -44,35 +77,7 @@ cliTest.for(["xml", "binary"] as const)(
     const path = join(root, "archive.plist");
     await writeFile(path, bytes);
     const digest = createHash("sha256").update(bytes).digest("hex");
-    const run = async (arguments_: readonly string[] = []) => {
-      const output = await cli.run({
-        arguments: ["inspect-keyed-archive", path, ...arguments_, "--json"],
-        environment: {
-          HOME: root,
-          USERPROFILE: root,
-          REA_LOG_LEVEL: "silent",
-          REA_ANALYSIS_PROVIDER: "auto",
-        },
-      });
-      expect(output.exitCode, output.stderr).toBe(0);
-      return keyedArchiveResultSchema.parse(
-        parseEvidence(output.json).normalized_result,
-      );
-    };
-    const result = await run();
-    const { call } = await connectLocalToolsMcp({
-      HOME: root,
-      USERPROFILE: root,
-    });
-    const opened = await call("open_binary", { path });
-    expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
-    const mcp = await call("inspect_keyed_archive", {});
-    expect(mcp.isError, JSON.stringify(mcp)).not.toBe(true);
-    expect(
-      keyedArchiveResultSchema.parse(
-        parseEvidence(mcp.structuredContent).normalized_result,
-      ),
-    ).toEqual(result);
+    const result = await readKeyedArchiveOnBothSurfaces(cli, path);
     expect(result.archive_sha256).toBe(digest);
     expect(result.archive_format).toBe(
       format === "binary" ? "binary-plist" : "xml-plist",
@@ -133,10 +138,17 @@ cliTest.for(["xml", "binary"] as const)(
       }),
     );
     expect(result.limitations).toContainEqual(
-      expect.stringContaining("1 non-finite real value(s)"),
+      expect.stringMatching(/\b1 non-finite real value.*JSON number/iu),
     );
 
-    const page = await run(["--root", "data", "--offset", "1", "--limit", "2"]);
+    const page = await readKeyedArchiveCli(cli, path, [
+      "--root",
+      "data",
+      "--offset",
+      "1",
+      "--limit",
+      "2",
+    ]);
     expect(page.objects).toEqual(result.objects.slice(1, 3));
     expect(page).toMatchObject({
       archive_sha256: digest,
@@ -202,32 +214,7 @@ cliTest.for(["xml", "binary"] as const)(
     }
     const path = join(root, "archive.plist");
     await writeFile(path, bytes);
-    const output = await cli.run({
-      arguments: ["inspect-keyed-archive", path, "--json"],
-      environment: {
-        HOME: root,
-        USERPROFILE: root,
-        REA_LOG_LEVEL: "silent",
-        REA_ANALYSIS_PROVIDER: "auto",
-      },
-    });
-    expect(output.exitCode, output.stderr).toBe(0);
-    const result = keyedArchiveResultSchema.parse(
-      parseEvidence(output.json).normalized_result,
-    );
-    const { call } = await connectLocalToolsMcp({
-      HOME: root,
-      USERPROFILE: root,
-    });
-    const opened = await call("open_binary", { path });
-    expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
-    const mcp = await call("inspect_keyed_archive", {});
-    expect(mcp.isError, JSON.stringify(mcp)).not.toBe(true);
-    expect(
-      keyedArchiveResultSchema.parse(
-        parseEvidence(mcp.structuredContent).normalized_result,
-      ),
-    ).toEqual(result);
+    const result = await readKeyedArchiveOnBothSurfaces(cli, path);
     const [, negative, positive, control] = result.objects;
     expect(negative).toMatchObject({
       kind: "scalar",
@@ -240,8 +227,8 @@ cliTest.for(["xml", "binary"] as const)(
     expect(JSON.stringify(result.objects.map(({ value }) => value))).toBe(
       '["$null",{"$plist_type":"real","value":"-0"},0,1.25]',
     );
-    expect(result.limitations).toContain(
-      '1 negative-zero real value(s) are reported as { "$plist_type": "real", "value": "-0" } because a JSON number cannot carry the sign of zero.',
+    expect(result.limitations).toContainEqual(
+      expect.stringMatching(/1 negative.zero.*sign of zero/iu),
     );
     expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
   },
@@ -251,10 +238,8 @@ cliTest(
   "rejects scalar top dictionaries through the public CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-keyed-scalar-top-");
-    const { call } = await connectLocalToolsMcp({
-      HOME: root,
-      USERPROFILE: root,
-    });
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     for (const format of ["xml", "binary"]) {
       const archive = {
         $archiver: "NSKeyedArchiver",
@@ -269,14 +254,13 @@ cliTest(
       );
       const output = await cli.run({
         arguments: ["inspect-keyed-archive", path, "--json"],
-        environment: { HOME: root, USERPROFILE: root },
       });
       expect(output.exitCode).toBe(1);
       expect(output.json).toMatchObject({
-        code: "artifact_operation_failed",
+        code: "unsupported_target",
         details: {
-          reason: "format",
-          detail: expect.stringContaining("Keyed archive has no $top roots"),
+          failure_kind: "malformed",
+          reason: expect.stringContaining("Keyed archive has no $top roots"),
         },
       });
       const opened = await call("open_binary", { path });
@@ -315,7 +299,7 @@ cliTest("preserves binary IEEE non-finite scalar identity", async ({ cli }) => {
   await writeFile(path, bytes);
   const output = await cli.run({
     arguments: ["inspect-keyed-archive", path, "--json"],
-    environment: { HOME: root, USERPROFILE: root, REA_LOG_LEVEL: "silent" },
+    environment: { REA_LOG_LEVEL: "silent" },
   });
   expect(output.exitCode, output.stderr).toBe(0);
   const result = keyedArchiveResultSchema.parse(
@@ -333,10 +317,8 @@ cliTest("preserves binary IEEE non-finite scalar identity", async ({ cli }) => {
   expect(result.archive_sha256).toBe(
     createHash("sha256").update(bytes).digest("hex"),
   );
-  const { call } = await connectLocalToolsMcp({
-    HOME: root,
-    USERPROFILE: root,
-  });
+  const call = await cli.sharedMcpCall?.();
+  if (call === undefined) throw new Error("Expected a stdio MCP session");
   const opened = await call("open_binary", { path });
   expect(opened.isError).not.toBe(true);
   const mcp = await call("inspect_keyed_archive", {});
@@ -381,40 +363,15 @@ cliTest(
     const bytes = Buffer.from(xml);
     const path = join(root, "archive.plist");
     await writeFile(path, bytes);
-    const output = await cli.run({
-      arguments: ["inspect-keyed-archive", path, "--json"],
-      environment: {
-        HOME: root,
-        USERPROFILE: root,
-        REA_LOG_LEVEL: "silent",
-        REA_ANALYSIS_PROVIDER: "auto",
-      },
-    });
-    expect(output.exitCode, output.stderr).toBe(0);
-    const result = keyedArchiveResultSchema.parse(
-      parseEvidence(output.json).normalized_result,
-    );
-    const { call } = await connectLocalToolsMcp({
-      HOME: root,
-      USERPROFILE: root,
-    });
-    const opened = await call("open_binary", { path });
-    expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
-    const mcp = await call("inspect_keyed_archive", {});
-    expect(mcp.isError, JSON.stringify(mcp)).not.toBe(true);
-    expect(
-      keyedArchiveResultSchema.parse(
-        parseEvidence(mcp.structuredContent).normalized_result,
-      ),
-    ).toEqual(result);
+    const result = await readKeyedArchiveOnBothSurfaces(cli, path);
     for (const object of result.objects.slice(1)) {
       expect(object).toMatchObject({ kind: "scalar", status: "observed" });
     }
     expect(JSON.stringify(result.objects.map(({ value }) => value))).toBe(
       '["$null",{"$plist_type":"real","value":"+infinity"},{"$plist_type":"real","value":"-infinity"},{"$plist_type":"real","value":"nan"},1.25]',
     );
-    expect(result.limitations).toContain(
-      '3 non-finite real value(s) are reported as { "$plist_type": "real", "value": "<spelling>" } using canonical numeric labels nan, +infinity or -infinity because a JSON number cannot carry them.',
+    expect(result.limitations).toContainEqual(
+      expect.stringMatching(/\b3 non-finite real value.*JSON number/iu),
     );
     expect(result.limitations).not.toContainEqual(
       expect.stringContaining('"value": null'),

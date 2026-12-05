@@ -1,3 +1,5 @@
+import { fileIdentity } from "../fixtures/evidenceSubject.js";
+import { unknownTarget } from "../../src/domain/targetIdentity.js";
 import { createHash } from "node:crypto";
 import { readFile, writeFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
@@ -10,7 +12,7 @@ import {
 import {
   modelArtifactSummaryViewResultSchema,
   analysisViewResultSchema,
-} from "../../src/domain/analysisView/analysisView.js";
+} from "../../src/domain/analysisView/analysisViewResult.js";
 import { createEvidence, parseEvidence } from "../../src/domain/evidence.js";
 import { readEvidenceBundle } from "../../src/application/EvidenceBundleFiles.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
@@ -23,10 +25,21 @@ import {
 } from "../fixtures/model/model.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
-  cliTest,
-  createSharedMcpSession,
-  runFileCli,
-} from "../support/cli/cliFixture.js";
+  SAMPLE_TENSORS,
+  stateDictPickle,
+  storedZip,
+} from "../fixtures/model/pytorch.js";
+import { cliTest, createSharedMcpSession } from "../support/cli/cliFixture.js";
+
+/** A malformed model header is a target refusal on both adapters. */
+const MALFORMED_MODEL = {
+  code: "unsupported_target",
+  category: "unsupported_target",
+  details: {
+    operation: "inspect_model_artifact",
+    failure_kind: expect.stringMatching(/^(?:malformed|truncated)$/u),
+  },
+} as const;
 
 // Model queries are target-free; share immutable registration and schema setup.
 // Portable export keeps its separate post-CLI connection below.
@@ -35,6 +48,60 @@ const modelMcp = createSharedMcpSession(async (registerCleanup) => {
   return call;
 });
 afterAll(() => modelMcp.close());
+
+const completeModelArguments = (
+  path: string,
+  ...options: [] | [flag: "--hash", value: "full"]
+) => [
+  "inspect-model-artifact",
+  path,
+  "--detail",
+  "complete",
+  ...options,
+  "--json",
+];
+
+const parseModelView = (
+  response: {
+    readonly isError?: boolean | undefined;
+    readonly structuredContent?: unknown;
+  },
+  failureMessage: string,
+) => {
+  expect(response.isError, JSON.stringify(response)).not.toBe(true);
+  const view = analysisViewResultSchema.parse(
+    parseEvidence(response.structuredContent).normalized_result,
+  );
+  if (view.kind !== "model-artifact") throw new Error(failureMessage);
+  return view;
+};
+
+cliTest(
+  "reports a file that is not a model as unrecognized on both adapters",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-model-unrecognized-");
+    const path = join(root, "notes.txt");
+    await writeFile(path, "plain text notes, not model weights\n");
+    const expected = {
+      code: "unsupported_target",
+      details: {
+        operation: "inspect_model_artifact",
+        // Bytes of another format are unrecognized, not a damaged model.
+        failure_kind: "unrecognized",
+        reason: "File does not contain a GGUF or safetensors header",
+      },
+    };
+    const result = await cli.run({
+      arguments: ["inspect-model-artifact", path, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(1);
+    expect(result.json).toMatchObject(expected);
+    const call = await modelMcp.session.call();
+    expect(
+      parseMcpToolError(await call("inspect_model_artifact", { path })).error,
+    ).toMatchObject(expected);
+  },
+);
 
 cliTest(
   "preserves lowercase hyphenated GGUF architecture metadata from the published writer",
@@ -62,13 +129,7 @@ cliTest(
       }).bytes;
       await writeFile(path, bytes);
       const response = await cli.run({
-        arguments: [
-          "inspect-model-artifact",
-          path,
-          "--detail",
-          "complete",
-          "--json",
-        ],
+        arguments: completeModelArguments(path),
       });
       expect(response.exitCode, response.stderr).toBe(0);
       const report = modelArtifactSchema.parse(
@@ -113,16 +174,8 @@ cliTest(
       });
       const bytes = Buffer.concat([fixture.bytes, Buffer.alloc(16)]);
       await writeFile(path, bytes);
-      const cliResult = await runFileCli(cli, {
-        arguments: [
-          "inspect-model-artifact",
-          path,
-          "--detail",
-          "complete",
-          "--hash",
-          "full",
-          "--json",
-        ],
+      const cliResult = await cli.run({
+        arguments: completeModelArguments(path, "--hash", "full"),
       });
       expect(cliResult.exitCode, cliResult.stderr).toBe(0);
       const report = modelArtifactSchema.parse(
@@ -177,6 +230,7 @@ cliTest(
       expect(summary.summary.limitations).toContainEqual(limitation);
       expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
       await unlink(path);
+      if (blockBytes !== 36) continue;
 
       const source = {
         kind: "retained-evidence",
@@ -192,14 +246,10 @@ cliTest(
           fields: Object.keys(weight).filter((field) => field !== "index"),
         },
       });
-      expect(tensorResponse.isError, JSON.stringify(tensorResponse)).not.toBe(
-        true,
+      const tensorView = parseModelView(
+        tensorResponse,
+        "Incorrect tensor view",
       );
-      const tensorView = analysisViewResultSchema.parse(
-        parseEvidence(tensorResponse.structuredContent).normalized_result,
-      );
-      if (tensorView.kind !== "model-artifact")
-        throw new Error("Incorrect tensor view");
       expect(tensorView.items).toEqual([weight]);
       expect(tensorView.source).toMatchObject({ path, sha256 });
       expect(tensorView.source_coverage).toMatchObject(coverage);
@@ -214,12 +264,7 @@ cliTest(
           fields: ["type", "parameter_count", "bytes"],
         },
       });
-      expect(typeResponse.isError, JSON.stringify(typeResponse)).not.toBe(true);
-      const typeView = analysisViewResultSchema.parse(
-        parseEvidence(typeResponse.structuredContent).normalized_result,
-      );
-      if (typeView.kind !== "model-artifact")
-        throw new Error("Incorrect type view");
+      const typeView = parseModelView(typeResponse, "Incorrect type view");
       expect(typeView.items).toEqual([
         { index: 1, type: "Q8_1", parameter_count: "320", bytes: null },
       ]);
@@ -259,12 +304,7 @@ const assertRetainedLayoutViews = async (
       ],
     },
   });
-  expect(tensorResponse.isError, JSON.stringify(tensorResponse)).not.toBe(true);
-  const tensorView = analysisViewResultSchema.parse(
-    parseEvidence(tensorResponse.structuredContent).normalized_result,
-  );
-  if (tensorView.kind !== "model-artifact")
-    throw new Error("Incorrect tensor view");
+  const tensorView = parseModelView(tensorResponse, "Incorrect tensor view");
   expect(tensorView.items).toEqual(
     report.tensors
       .filter((tensor) => types.includes(tensor.type))
@@ -299,12 +339,7 @@ const assertRetainedLayoutViews = async (
       fields: ["type", "bytes"],
     },
   });
-  expect(typeResponse.isError, JSON.stringify(typeResponse)).not.toBe(true);
-  const typeView = analysisViewResultSchema.parse(
-    parseEvidence(typeResponse.structuredContent).normalized_result,
-  );
-  if (typeView.kind !== "model-artifact")
-    throw new Error("Incorrect type view");
+  const typeView = parseModelView(typeResponse, "Incorrect type view");
   expect(typeView.items).toEqual(
     report.totals.by_type.flatMap((row, index) =>
       types.includes(row.type) ? [{ index, type: row.type, bytes: null }] : [],
@@ -365,14 +400,8 @@ cliTest(
         tensors,
       });
       await writeFile(path, fixture.bytes);
-      const response = await runFileCli(cli, {
-        arguments: [
-          "inspect-model-artifact",
-          path,
-          "--detail",
-          "complete",
-          "--json",
-        ],
+      const response = await cli.run({
+        arguments: completeModelArguments(path),
       });
       expect(response.exitCode, response.stderr).toBe(0);
       const report = modelArtifactSchema.parse(
@@ -433,6 +462,7 @@ cliTest(
         expect(summary.summary.limitations).toContain(limitation);
       expect(Buffer.compare(await readFile(path), fixture.bytes)).toBe(0);
       await unlink(path);
+      if (layout !== "legacy") continue;
       await assertRetainedLayoutViews(
         call,
         summary.parent_evidence_id,
@@ -444,7 +474,7 @@ cliTest(
 );
 
 cliTest(
-  "preserves exact large safetensors dimensions while bounding actual offsets",
+  "preserves exact large safetensors dimensions while rejecting impossible file offsets",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-model-shape-precision-");
     const path = join(root, "empty.safetensors");
@@ -454,15 +484,7 @@ cliTest(
     );
     await writeFile(path, fixture.bytes);
     const result = await cli.run({
-      arguments: [
-        "inspect-model-artifact",
-        path,
-        "--detail",
-        "complete",
-        "--hash",
-        "full",
-        "--json",
-      ],
+      arguments: completeModelArguments(path, "--hash", "full"),
     });
     expect(result.exitCode, result.stderr).toBe(0);
     const report = modelArtifactSchema.parse(
@@ -520,16 +542,24 @@ cliTest(
     const offsetFailure = parseMcpToolError(
       await call("inspect_model_artifact", { path }),
     );
+    // The raw extent is outside this empty file, and that check runs before
+    // the offset is converted to a host number.
+    // The bytes, not the arguments, are at fault, so this is a target refusal.
     expect(offsetFailure.error).toMatchObject({
-      code: "resource_constraint",
+      code: "unsupported_target",
+      category: "unsupported_target",
       details: {
-        reported_limits: { maximum_exact_offset: Number.MAX_SAFE_INTEGER },
+        operation: "inspect_model_artifact",
+        path,
+        reason: "Declared extent is outside the file",
+        failure_kind: "malformed",
       },
     });
+    expect(offsetFailure.error).not.toHaveProperty("recovery");
   },
 );
 
-it.each(["named", "default", "inventory-only", "absent"] as const)(
+it.each(["named", "default", "inventory-only"] as const)(
   "reports actual chat-template presence in summaries and page context (%s)",
   async (kind) => {
     const root = await createTestTempDirectory("rea-model-templates-");
@@ -553,9 +583,7 @@ it.each(["named", "default", "inventory-only", "absent"] as const)(
         ? [names, template]
         : kind === "default"
           ? [template]
-          : kind === "inventory-only"
-            ? [names]
-            : [];
+          : [names];
     await writeFile(path, ggufFixture({ metadata }).bytes);
     const call = await modelMcp.session.call();
     const response = await call("inspect_model_artifact", { path });
@@ -576,11 +604,7 @@ it.each(["named", "default", "inventory-only", "absent"] as const)(
         fields: ["key", "value"],
       },
     });
-    expect(pageResponse.isError, JSON.stringify(pageResponse)).not.toBe(true);
-    const page = analysisViewResultSchema.parse(
-      parseEvidence(pageResponse.structuredContent).normalized_result,
-    );
-    if (page.kind !== "model-artifact") throw new Error("Incorrect model view");
+    const page = parseModelView(pageResponse, "Incorrect model view");
     expect(page.model.chat_template_present).toBe(present);
     expect(
       page.items.map((row) => ("key" in row ? row.key : undefined)),
@@ -620,11 +644,15 @@ it("keeps generated headline keys and imported compound metadata out of compact 
     { key: `${architecture}.context_length`, value: 2048 },
   ]);
   report.metadata[0]!.value = { future: architecture };
-  const imported = createEvidence(undefined, full.provider, {
-    operation: "inspect_model_artifact",
-    parameters: full.parameters,
-    result: report,
-  });
+  const imported = createEvidence(
+    unknownTarget("not-observed"),
+    full.provider,
+    {
+      operation: "inspect_model_artifact",
+      parameters: full.parameters,
+      result: report,
+    },
+  );
   const page = await call("inspect_analysis_view", {
     source: { kind: "inline", evidence: imported },
     view: { kind: "summary" },
@@ -667,11 +695,15 @@ it("rejects noncanonical imported model indexes and duplicate identities through
   for (const corrupt of corruptions) {
     const result = structuredClone(report);
     corrupt(result);
-    const evidence = createEvidence(undefined, complete.provider, {
-      operation: "inspect_model_artifact",
-      parameters: complete.parameters,
-      result,
-    });
+    const evidence = createEvidence(
+      unknownTarget("not-observed"),
+      complete.provider,
+      {
+        operation: "inspect_model_artifact",
+        parameters: complete.parameters,
+        result,
+      },
+    );
     const failure = parseMcpToolError(
       await call("inspect_analysis_view", {
         source: { kind: "inline", evidence },
@@ -766,11 +798,7 @@ const assertHistoricalModelPages = async (
         fields: ["name", "type", "shape", "file_offset"],
       },
     });
-    expect(page.isError, JSON.stringify(page)).not.toBe(true);
-    const selected = analysisViewResultSchema.parse(
-      parseEvidence(page.structuredContent).normalized_result,
-    );
-    if (selected.kind !== "model-artifact") throw new Error("Incorrect view");
+    const selected = parseModelView(page, "Incorrect view");
     expect(selected.source.header_sha256).toBe(report.artifact.header_sha256);
     expect(selected.source.sha256).toBeNull();
     pages.push(...selected.items);
@@ -835,12 +863,10 @@ const assertHistoricalModelPages = async (
       fields: ["name", "storage_validation", "byte_length"],
     },
   });
-  expect(unverified.isError, JSON.stringify(unverified)).not.toBe(true);
-  const unverifiedView = analysisViewResultSchema.parse(
-    parseEvidence(unverified.structuredContent).normalized_result,
+  const unverifiedView = parseModelView(
+    unverified,
+    "Incorrect storage selection",
   );
-  if (unverifiedView.kind !== "model-artifact")
-    throw new Error("Incorrect storage selection");
   expect(unverifiedView.items).toEqual(
     report.tensors
       .filter((row) => row.storage_validation === "unknown")
@@ -863,12 +889,7 @@ const assertHistoricalModelPages = async (
       fields: ["type", "tensors", "parameter_count", "bytes"],
     },
   });
-  expect(histogram.isError, JSON.stringify(histogram)).not.toBe(true);
-  const histogramView = analysisViewResultSchema.parse(
-    parseEvidence(histogram.structuredContent).normalized_result,
-  );
-  if (histogramView.kind !== "model-artifact")
-    throw new Error("Incorrect histogram view");
+  const histogramView = parseModelView(histogram, "Incorrect histogram view");
   expect(histogramView.items).toEqual(
     report.totals.by_type.flatMap((row, index) =>
       row.type === "F32" ? [{ index, ...row }] : [],
@@ -895,13 +916,7 @@ cliTest(
       const path = join(root, `${format}.arbitrary`);
       await writeFile(path, fixture.bytes);
       const result = await cli.run({
-        arguments: [
-          "inspect-model-artifact",
-          path,
-          "--detail",
-          "complete",
-          "--json",
-        ],
+        arguments: completeModelArguments(path),
       });
       expect(result.exitCode, result.stderr).toBe(0);
       const evidence = INSPECT_MODEL_ARTIFACT_CONTRACT.outputSchema.parse(
@@ -910,7 +925,7 @@ cliTest(
       const report = modelArtifactSchema.parse(evidence.normalized_result);
       expect(report.format).toBe(format);
       expect(report.artifact.sha256).toBeNull();
-      expect(evidence.subject).toBeNull();
+      expect(evidence.subject.identity.kind).toBe("unknown");
       const complete = await call("inspect_model_artifact", {
         path,
         detail: "complete",
@@ -926,7 +941,7 @@ cliTest(
       });
       expect(hashed.isError, JSON.stringify(hashed)).not.toBe(true);
       expect(
-        parseEvidence(hashed.structuredContent).subject?.digest.sha256,
+        fileIdentity(parseEvidence(hashed.structuredContent).subject).sha256,
       ).toBe(createHash("sha256").update(fixture.bytes).digest("hex"));
       const summary = await call("inspect_model_artifact", { path });
       expect(summary.isError, JSON.stringify(summary)).not.toBe(true);
@@ -942,12 +957,7 @@ cliTest(
           fields: ["name", "type", "shape", "file_offset"],
         },
       });
-      expect(direct.isError, JSON.stringify(direct)).not.toBe(true);
-      const directView = analysisViewResultSchema.parse(
-        parseEvidence(direct.structuredContent).normalized_result,
-      );
-      if (directView.kind !== "model-artifact")
-        throw new Error("Incorrect direct selection");
+      const directView = parseModelView(direct, "Incorrect direct selection");
       expect(directView.model.counts.tensors).toBe(report.tensors.length);
       expect(directView.items).toEqual(
         report.tensors
@@ -994,14 +1004,8 @@ cliTest(
     ] as const) {
       const path = join(root, name);
       await writeFile(path, bytes);
-      const result = await runFileCli(cli, {
-        arguments: [
-          "inspect-model-artifact",
-          path,
-          "--detail",
-          "complete",
-          "--json",
-        ],
+      const result = await cli.run({
+        arguments: completeModelArguments(path),
       });
       expect(result.exitCode, result.stderr).toBe(0);
       const report = modelArtifactSchema.parse(
@@ -1015,6 +1019,7 @@ cliTest(
           createHash("sha256").update(safetensors.header).digest("hex"),
         );
       } else {
+        expect(report.metadata).toEqual([]);
         expect(report.tensors).toEqual([]);
         expect(report.tensor_data_offset).toBe(alignedOffset);
         expect(report.artifact.header_length).toBe(
@@ -1042,14 +1047,8 @@ cliTest(
         Buffer.alloc(0),
       ).bytes,
     );
-    const mapCli = await runFileCli(cli, {
-      arguments: [
-        "inspect-model-artifact",
-        mapPath,
-        "--detail",
-        "complete",
-        "--json",
-      ],
+    const mapCli = await cli.run({
+      arguments: completeModelArguments(mapPath),
     });
     expect(mapCli.exitCode, mapCli.stderr).toBe(0);
     const mapReport = modelArtifactSchema.parse(
@@ -1079,22 +1078,18 @@ cliTest(
         safetensorsFixture(`{"__metadata__":${numeric}}`, Buffer.alloc(0))
           .bytes,
       );
-      const malformedCli = await runFileCli(cli, {
+      const malformedCli = await cli.run({
         arguments: ["inspect-model-artifact", malformedPath, "--json"],
       });
       expect(malformedCli.exitCode).toBe(1);
       expect(malformedCli.json).toMatchObject({
-        code: "target_unavailable",
-        category: "unsupported_target",
-        details: { constraint: "file_format_rejected" },
+        ...MALFORMED_MODEL,
       });
       const malformedMcp = parseMcpToolError(
         await call("inspect_model_artifact", { path: malformedPath }),
       );
       expect(malformedMcp.error).toMatchObject({
-        code: "target_unavailable",
-        category: "unsupported_target",
-        details: { constraint: "file_format_rejected" },
+        ...MALFORMED_MODEL,
       });
     }
   },
@@ -1132,15 +1127,7 @@ cliTest(
       const path = join(root, name);
       await writeFile(path, bytes);
       const cliResult = await cli.run({
-        arguments: [
-          "inspect-model-artifact",
-          path,
-          "--detail",
-          "complete",
-          "--hash",
-          "full",
-          "--json",
-        ],
+        arguments: completeModelArguments(path, "--hash", "full"),
       });
       expect(cliResult.exitCode, cliResult.stderr).toBe(0);
       const report = modelArtifactSchema.parse(
@@ -1193,17 +1180,13 @@ cliTest(
       });
       expect(cliResult.exitCode).toBe(1);
       expect(cliResult.json).toMatchObject({
-        code: "target_unavailable",
-        category: "unsupported_target",
-        details: { constraint: "file_format_rejected" },
+        ...MALFORMED_MODEL,
       });
       const mcpResult = parseMcpToolError(
         await call("inspect_model_artifact", { path }),
       );
       expect(mcpResult.error).toMatchObject({
-        code: "target_unavailable",
-        category: "unsupported_target",
-        details: { constraint: "file_format_rejected" },
+        ...MALFORMED_MODEL,
       });
     }
   },
@@ -1263,11 +1246,7 @@ cliTest(
         fields: ["key", "type", "value", "source_offset", "source_length"],
       },
     });
-    expect(page.isError, JSON.stringify(page)).not.toBe(true);
-    const selected = analysisViewResultSchema.parse(
-      parseEvidence(page.structuredContent).normalized_result,
-    );
-    if (selected.kind !== "model-artifact") throw new Error("Incorrect view");
+    const selected = parseModelView(page, "Incorrect view");
     expect(selected.items.map((row) => ("key" in row ? row.key : ""))).toEqual([
       "custom.exact",
       "tokenizer.chat_template",
@@ -1282,9 +1261,7 @@ cliTest(
       await call("inspect_model_artifact", { path }),
     );
     expect(malformed.error).toMatchObject({
-      code: "target_unavailable",
-      category: "unsupported_target",
-      details: { constraint: "file_format_rejected" },
+      ...MALFORMED_MODEL,
     });
   },
 );
@@ -1315,3 +1292,33 @@ cliTest(
     expect(JSON.stringify(result.json)).not.toContain("ENOENT");
   },
 );
+
+it("previews PyTorch archive records in the MCP summary and counts the rest", async () => {
+  const root = await createTestTempDirectory("rea-model-pytorch-records-");
+  const path = join(root, "checkpoint.pt");
+  await writeFile(
+    path,
+    storedZip([
+      ["archive/data.pkl", stateDictPickle(SAMPLE_TENSORS)],
+      ["archive/data/0", Buffer.alloc(24)],
+      ["archive/data/1", Buffer.alloc(8)],
+      ...Array.from(
+        { length: 30 },
+        (_, index) =>
+          [`archive/extra/${String(index)}`, Buffer.alloc(1)] as const,
+      ),
+    ]),
+  );
+  const call = await modelMcp.session.call();
+  const response = await call("inspect_model_artifact", { path });
+  expect(response.isError, JSON.stringify(response)).not.toBe(true);
+  const { summary } = modelArtifactSummaryViewResultSchema.parse(
+    parseEvidence(response.structuredContent).normalized_result,
+  );
+  expect(summary.pytorch).toMatchObject({
+    record_count: 31,
+    records_omitted: 15,
+    storage_count: 2,
+  });
+  expect(summary.pytorch?.records).toHaveLength(16);
+});

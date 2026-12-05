@@ -18,6 +18,8 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import { buildGameBoyRom } from "../tests/conformance/ghidra/gameboy-fixture.mjs";
+import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
+import { createGhidraVerifierMcpOperations } from "./lib/ghidra-verifier-mcp.mjs";
 import { requireMcpOperationResult } from "./lib/mcp-verifier-results.mjs";
 import {
   createVerifierRun,
@@ -70,6 +72,8 @@ try {
       [
         entrypoint,
         "inspect-native-load-image",
+        "--detail",
+        "complete",
         dmgPath,
         "--target-format",
         "gameboy-rom",
@@ -85,7 +89,7 @@ try {
     );
     const cli = parseEvidence(JSON.parse(stdout));
     assertImage(cli.normalized_result, dmg, 2);
-    assert.equal(cli.subject.format, "gameboy-rom");
+    assert.equal(cli.subject.identity.format, "gameboy-rom");
     cases.push({
       route: "cli",
       kind: "DMG",
@@ -105,20 +109,19 @@ try {
       env: { ...baseEnv, REA_GHIDRA_SEED_FILE: seeds },
       stderr: "pipe",
     });
-    const client = new Client({ name: "rea-real-gameboy-proof", version: "1" });
+    const client = completeEvidenceClient(
+      new Client({ name: "rea-real-gameboy-proof", version: "1" }),
+    );
+    const operations = createGhidraVerifierMcpOperations(client, {
+      timeout: 360000,
+    });
     let stderr = "";
     transport.stderr?.on("data", (chunk) => {
       stderr = (stderr + chunk.toString()).slice(-65536);
     });
-    const call = async (name, args = {}) =>
-      requireMcpOperationResult(
-        await client.callTool({ name, arguments: args }, undefined, {
-          timeout: 360000,
-        }),
-        name,
-      );
+    const call = operations.decodedCall(requireMcpOperationResult);
     try {
-      await client.connect(transport);
+      await operations.connect(transport);
       const opened = await call("open_binary", {
         path,
         format: "gameboy-rom",
@@ -126,14 +129,18 @@ try {
       });
       assert.equal(opened.architecture, "sm83");
       assert.equal(opened.entry_point, "0x100");
-      const image = await call("inspect_native_load_image");
+      const image = await call("inspect_native_load_image", {
+        detail: "complete",
+      });
       assertImage(image, rom, 4);
       // Check actual SM83-specific decoding, not a matching processor label alone.
       const ldh = await call("inspect_native_instruction", {
+        detail: "complete",
         address: "0x152",
       });
       assert.match(ldh.mnemonic, /LDH/iu);
       const swap = await call("inspect_native_instruction", {
+        detail: "complete",
         address: "0x158",
       });
       assert.match(swap.mnemonic, /SWAP/iu);
@@ -160,17 +167,19 @@ try {
           Buffer.from([0x3e, bank, 0xc9]).toString("hex"),
         );
         const pseudo = await call("procedure_pseudo_code", {
+          detail: "complete",
           procedure: address,
         });
         assert.ok(pseudo.length > 0, `No pseudocode for bank ${bank}`);
         const filePseudo = await call("procedure_pseudo_code", {
+          detail: "complete",
           procedure: `file-offset:0x${(bank * 0x4000).toString(16)}`,
         });
         assert.equal(filePseudo, pseudo);
       }
       const invalid = join(workspace, "truncated.gb");
       await writeFile(invalid, rom.subarray(0, rom.length - 1));
-      const rejected = await client.callTool({
+      const rejected = await operations.callTool({
         name: "open_binary",
         arguments: {
           path: invalid,

@@ -18,3 +18,14 @@ export function importSpecifier(node: {
 export function readImportSpecifiers(
   source: string,
 ): readonly ImportSpecifierFact[];
+
+/** One literal `importVerifierSource(specifier, import.meta.url)` source and its line. */
+export interface VerifierSourceSpecifierFact {
+  readonly specifier: string;
+  readonly line: number;
+}
+
+export function readImportClosureSpecifiers(source: string): {
+  readonly imports: readonly ImportSpecifierFact[];
+  readonly verifierSources: readonly VerifierSourceSpecifierFact[];
+};

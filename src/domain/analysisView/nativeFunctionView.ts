@@ -1,13 +1,16 @@
-import { analysisViewInputError } from "./analysisViewErrors.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
+import {
+  invalidAnalysisViewSubject,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
 import { analysisTextPage } from "./analysisViewText.js";
-import type { AnalysisError } from "../analysisErrorBase.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import type { FunctionDossier } from "../native/functionDossier.js";
 import { jsonValueSchema } from "../jsonValue.js";
-import { err, ok } from "../result.js";
+import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type NativeFacetAnalysisView,
   type SummaryAnalysisView,
@@ -18,11 +21,6 @@ import {
 } from "./analysisViewCoverage.js";
 
 type Artifact = { readonly path: string; readonly sha256: string };
-
-const viewError = (message: string): AnalysisError =>
-  analysisViewInputError([
-    { path: ["view"], reason: "invalid_value", message },
-  ]);
 
 const parentFields = (
   parent: AnalysisViewParent,
@@ -46,9 +44,7 @@ const parentFields = (
       ...api.residual_unknowns,
     );
   return {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "analyze_function" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "analyze_function"),
     procedure_address: dossier.procedure.address,
     artifact,
     limitations: uniqueSorted([
@@ -70,25 +66,12 @@ const nativeRows = (
 ): readonly unknown[] | undefined => {
   const sourceFlow = dossier.native_value_flow;
   const flow = sourceFlow?.available ? sourceFlow : undefined;
-  return {
-    assembly: dossier.assembly,
-    basic_blocks: dossier.basic_blocks,
-    comments: dossier.comments,
-    callers: dossier.callers,
-    callees: dossier.callees,
-    incoming_references: dossier.incoming_references,
-    outgoing_references: dossier.outgoing_references,
-    unresolved_calls: dossier.unresolved_calls,
-    referenced_strings: dossier.referenced_strings,
-    referenced_names: dossier.referenced_names,
-    swift_string_literals: dossier.swift_string_literals,
-    swift_string_literal_omissions: dossier.swift_string_literal_omissions,
-    value_flow_operations: flow?.operations,
-    value_flow_def_use: flow?.def_use,
-    value_flow_effects: flow?.effects,
-    value_flow_parameters: flow?.parameters,
-    value_flow_parameter_uses: flow?.parameter_uses,
-  }[facet];
+  if (facet === "value_flow_operations") return flow?.operations;
+  if (facet === "value_flow_def_use") return flow?.def_use;
+  if (facet === "value_flow_effects") return flow?.effects;
+  if (facet === "value_flow_parameters") return flow?.parameters;
+  if (facet === "value_flow_parameter_uses") return flow?.parameter_uses;
+  return dossier[facet];
 };
 
 type FacetAvailability = NonNullable<FunctionDossier["facet_availability"]>;
@@ -158,7 +141,9 @@ const summarizeDossier = (dossier: FunctionDossier) => {
     },
     value_flow: {
       available: flow !== undefined,
-      truncated: flow?.truncated ?? false,
+      // Unavailable value-flow examined nothing: whether it would be
+      // truncated is unknown, not false.
+      truncated: flow === undefined ? null : flow.truncated,
     },
     facet_availability: dossier.facet_availability ?? null,
     counts: {
@@ -185,6 +170,11 @@ const summarizeDossier = (dossier: FunctionDossier) => {
       swift_string_literal_omissions: recorded(
         dossier.swift_string_literal_omissions,
       ),
+      prototype_conflicts: recorded(
+        dossier.native_api?.available
+          ? dossier.native_api.prototype_conflicts
+          : undefined,
+      ),
       // Value-flow rows are unknown, not zero, when value flow was not recorded
       // or the provider declared it unavailable; parentFields names which.
       value_flow_operations: flow?.operations.length ?? null,
@@ -205,7 +195,7 @@ const summaryView = (
   kind: "summary" as const,
   view,
   summary: summarizeDossier(dossier),
-  coverage: completeWithinViewCoverage(1, 1),
+  coverage: completeWithinViewCoverage(1),
   ...common,
   unknowns: uniqueSorted([
     ...common.unknowns,
@@ -218,28 +208,21 @@ const summaryView = (
 export const projectNativeFunctionView = (
   parent: AnalysisViewParent,
   dossier: FunctionDossier,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "native" && view.kind !== "summary")
-    return err(
-      viewError("analyze_function Evidence requires a native or summary view."),
-    );
-  assertOwnedView<SummaryAnalysisView | NativeFacetAnalysisView>(
-    view,
+  const view = ownedView<SummaryAnalysisView | NativeFacetAnalysisView>(
+    admitted,
     "summary",
     "native",
   );
+  if (view === undefined)
+    return invalidAnalysisView(
+      "analyze_function Evidence requires a native or summary view.",
+    );
   const artifact = parent.artifact;
   if (!artifact)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source", "subject"],
-          reason: "invalid_value",
-          message:
-            "Native function Evidence requires an artifact-bound subject.",
-        },
-      ]),
+    return invalidAnalysisViewSubject(
+      "Native function Evidence requires an artifact-bound subject.",
     );
   const common = parentFields(parent, dossier, artifact);
   if (view.kind === "summary") return ok(summaryView(view, dossier, common));
@@ -250,7 +233,7 @@ export const projectNativeFunctionView = (
     kind: "native" as const,
     view,
     item: jsonValueSchema.parse(item),
-    coverage: completeWithinViewCoverage(1, 1),
+    coverage: completeWithinViewCoverage(1),
     ...common,
   });
   if (availability?.available === false) return ok(singleton(availability));
@@ -261,7 +244,7 @@ export const projectNativeFunctionView = (
     view.facet === "value_flow_summary"
   ) {
     if (view.offset !== 0)
-      return err(viewError("Singleton native facets require offset 0."));
+      return invalidAnalysisView("Singleton native facets require offset 0.");
     if (view.facet === "procedure") return ok(singleton(dossier.procedure));
     if (view.facet === "native_api")
       return ok(

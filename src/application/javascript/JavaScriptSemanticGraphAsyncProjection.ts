@@ -9,7 +9,12 @@ import {
   addSemanticGraphRelation,
   addSemanticGraphUnknown,
 } from "./JavaScriptSemanticGraphConstruction.js";
-import { unknownSemanticEvidence } from "./JavaScriptSemanticGraphEvidence.js";
+import {
+  inferredSemanticEvidenceAt,
+  unknownSemanticEvidence,
+  builtinSemanticNode,
+  builtinSemanticRelation,
+} from "./JavaScriptSemanticGraphEvidence.js";
 import {
   projectSemanticResultBindings,
   type SemanticFlowProjectionContext,
@@ -30,24 +35,15 @@ export const projectSemanticEvents = (
     if (event === null) continue;
     eventNodes.set(eventKey, event);
     const relation = eventRelation(operation);
-    if (operation.kind === "dispatch")
-      addSemanticGraphRelation(context.state, {
-        source: eventEmitterNode(context, operation),
-        target: event,
-        relation,
-        resolution:
-          operation.resolution === "complete" ? "resolved" : "candidate",
-      });
-    else {
-      const listener = addListenerNode(context, operation);
-      addSemanticGraphRelation(context.state, {
-        source: event,
-        target: listener,
-        relation,
-        resolution:
-          operation.resolution === "complete" ? "resolved" : "candidate",
-      });
-    }
+    const dispatch = operation.kind === "dispatch";
+    addSemanticGraphRelation(context.state, {
+      source: dispatch ? eventEmitterNode(context, operation) : event,
+      target: dispatch ? event : addListenerNode(context, operation),
+      relation,
+      evidence: inferredSemanticEvidenceAt(context.file, operation.location),
+      resolution:
+        operation.resolution === "complete" ? "resolved" : "candidate",
+    });
     if (operation.resolution !== "complete")
       addEventUnknown(context, operation, event, relation);
   }
@@ -88,11 +84,7 @@ const addListenerNode = (
         : operation.eventName.length <= "listener".length
           ? `${operation.method}:${operation.eventName}`
           : `${operation.method}:listener`,
-    functionNodeId:
-      operation.ownerCallableId === null
-        ? null
-        : (context.callableNodes.get(operation.ownerCallableId)?.node_id ??
-          null),
+    functionNodeId: context.callableNodeId(operation.ownerCallableId),
     properties: {
       emitter_key: operation.emitterKey,
       event_name: operation.eventName,
@@ -148,20 +140,16 @@ export const projectSemanticTimers = (
   const timerNodes = new Map(
     context.ir.timerOperations.flatMap((operation) => {
       if (operation.kind !== "schedule") return [];
-      const owner =
-        operation.ownerCallableId === null
-          ? undefined
-          : context.callableNodes.get(operation.ownerCallableId);
       const timer = retainSemanticGraphNode(context.state, context.file, {
         kind: "timer",
         roleKey: operation.timerId,
         location: operation.location,
         label: operation.method,
-        functionNodeId: owner?.node_id ?? null,
-        properties: {
+        functionNodeId: context.callableNodeId(operation.ownerCallableId),
+        ...builtinSemanticNode(context.file, operation, {
           delay_milliseconds: operation.delayMilliseconds,
           method: operation.method,
-        },
+        }),
       });
       return timer === null ? [] : [[operation.timerId, timer] as const];
     }),
@@ -177,17 +165,39 @@ const projectTimerSchedule = (
   operation: JavaScriptSemanticTimerOperation,
   timerNodes: ReadonlyMap<string, JavaScriptSemanticGraphNode>,
 ): void => {
+  const authority = builtinSemanticRelation(
+    context.file,
+    operation,
+    "resolved",
+  );
+  const candidateEvidence = authority.evidence;
   addSemanticGraphRelation(context.state, {
     source: context.callSiteAt(operation.location),
     target: timerNodes.get(operation.timerId),
     relation: "schedules-timer",
-    resolution: "resolved",
+    ...authority,
+    ...(candidateEvidence === undefined
+      ? {}
+      : {
+          properties: { builtin_authority: "candidate" },
+        }),
   });
   projectSemanticResultBindings(
     context,
     timerNodes.get(operation.timerId),
     operation.projectedResultBindings,
+    candidateEvidence,
   );
+  if (candidateEvidence !== undefined)
+    addSemanticGraphUnknown(context.state, {
+      node_id: timerNodes.get(operation.timerId)?.node_id ?? null,
+      family: "timer",
+      relation_kinds: ["schedules-timer"],
+      reason: "ambiguous-target",
+      detail: "The timer identity is conditional on loader or mutation facts.",
+      candidate_node_ids: [],
+      evidence: unknownSemanticEvidence(context.file, operation.location),
+    });
 };
 
 const projectTimerCancellation = (
@@ -196,6 +206,8 @@ const projectTimerCancellation = (
   timerNodes: ReadonlyMap<string, JavaScriptSemanticGraphNode>,
 ): void => {
   const callSite = context.callSiteAt(operation.location);
+  const authority = builtinSemanticRelation(context.file, operation);
+  const candidateEvidence = authority.evidence;
   const target =
     operation.linkedTimerId === null
       ? undefined
@@ -204,15 +216,24 @@ const projectTimerCancellation = (
     source: callSite,
     target,
     relation: "cancels-timer",
-    resolution: operation.resolution === "complete" ? "resolved" : "candidate",
+    ...authority,
+    ...(candidateEvidence === undefined
+      ? {}
+      : {
+          properties: { builtin_authority: "candidate" },
+        }),
   });
-  if (operation.resolution === "complete") return;
+  if (operation.resolution === "complete" && candidateEvidence === undefined)
+    return;
   addSemanticGraphUnknown(context.state, {
     node_id: callSite?.node_id ?? null,
     family: "timer",
     relation_kinds: ["cancels-timer"],
     reason: "ambiguous-target",
-    detail: `Static ${operation.method} handle resolution was ${operation.resolution}.`,
+    detail:
+      candidateEvidence === undefined
+        ? `Static ${operation.method} handle resolution was ${operation.resolution}.`
+        : `The ${operation.method} identity is conditional on loader or mutation facts.`,
     candidate_node_ids: [],
     evidence: unknownSemanticEvidence(context.file, operation.location),
   });

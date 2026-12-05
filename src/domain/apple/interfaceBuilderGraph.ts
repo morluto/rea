@@ -1,6 +1,6 @@
 import { z } from "zod";
+import { knownCoverage } from "../coverageAccumulator.js";
 import {
-  bundleResourceRootSchema,
   bundleResourceBoundResultSchema,
   type BundleResourceRoot,
 } from "./bundleResourceRoot.js";
@@ -41,6 +41,10 @@ export const interfaceBuilderAnalysisSchema = bundleResourceBoundResultSchema(
   },
 );
 
+export type InterfaceBuilderAnalysis = z.output<
+  typeof interfaceBuilderAnalysisSchema
+>;
+
 export interface InterfaceBuilderDocumentInput {
   readonly relativePath: string;
   readonly archiveSha256: string;
@@ -75,10 +79,7 @@ export const buildInterfaceBuilderAnalysis = (input: {
   const summaries: Array<z.infer<typeof interfaceBuilderDocumentSchema>> = [];
   const numberLimitations: string[] = [];
   let truncated = false;
-  let omittedObjects = 0;
-  let omittedConnections = 0;
   let omittedGraphNodes = 0;
-  let omittedHierarchyReferences = 0;
   for (const document of input.documents.slice(0, input.limits.max_documents)) {
     const parsed = parseInterfaceBuilderRecords(document.raw);
     const numbers =
@@ -182,7 +183,6 @@ export const buildInterfaceBuilderAnalysis = (input: {
           hierarchyTruncated = true;
           documentOmittedHierarchyEdges += 1;
         } else {
-          omittedConnections += 1;
           documentOmittedConnections += 1;
         }
         return;
@@ -207,7 +207,6 @@ export const buildInterfaceBuilderAnalysis = (input: {
           hierarchyTruncated = true;
           documentOmittedHierarchyEdges += 1;
         } else {
-          omittedConnections += 1;
           documentOmittedConnections += 1;
           connectionObjectLimit = true;
         }
@@ -220,31 +219,19 @@ export const buildInterfaceBuilderAnalysis = (input: {
         if (isHierarchy) hierarchyTruncated = true;
         else connectionObjectLimit = true;
       }
-      const edgeTo = unresolvedEndpoint ? null : to;
-      const edgeReason = unresolvedEndpoint
-        ? "endpoint_omitted_by_object_limit"
-        : (reason ?? "destination_unresolved");
-      addEdge(
-        edgeTo === null
+      const endpoint =
+        unresolvedEndpoint || to === null
           ? {
-              id,
-              from,
               to: null,
               relation,
-              resolution: "unresolved",
-              reason: edgeReason,
-              evidence,
-              limitations: [],
+              resolution: "unresolved" as const,
+              reason: unresolvedEndpoint
+                ? "endpoint_omitted_by_object_limit"
+                : (reason ?? "destination_unresolved"),
             }
-          : {
-              id,
-              from,
-              to: edgeTo,
-              relation,
-              resolution: "observed",
-              evidence,
-              limitations: [],
-            },
+          : { to, relation, resolution: "observed" as const };
+      addEdge(
+        { id, from, ...endpoint, evidence, limitations: [] },
         isHierarchy,
       );
     };
@@ -327,8 +314,13 @@ export const buildInterfaceBuilderAnalysis = (input: {
           attributes: { interface_builder_object_id: item.source_id },
           evidence: evidenceFor(`connection source ${item.source_id}`),
         });
-      const destinationId =
-        item.destination_id === null ? null : objectNodeId(item.destination_id);
+      let destinationId: string | null = null;
+      if (item.destination_id !== null) {
+        const id = objectNodeId(item.destination_id);
+        // A decoded local object can still be omitted by the graph budget.
+        if (objectIds.has(item.destination_id) || nodes.has(id))
+          destinationId = id;
+      }
       if (item.kind === "action") {
         const actionId = graphId("action", [item.id]);
         const selectorId =
@@ -373,25 +365,15 @@ export const buildInterfaceBuilderAnalysis = (input: {
             `selector ${item.label}`,
           );
         }
-        if (destinationId === null || !nodes.has(destinationId))
-          connect(
-            "connection",
-            graphId("action-edge", [item.id, "destination"]),
-            actionId,
-            null,
-            "target_action",
-            `action destination ${item.destination_id ?? "missing"}`,
-            "destination_object_missing_or_external",
-          );
-        else
-          connect(
-            "connection",
-            graphId("action-edge", [item.id, "destination"]),
-            actionId,
-            destinationId,
-            "target_action",
-            `action destination ${item.destination_id}`,
-          );
+        connect(
+          "connection",
+          graphId("action-edge", [item.id, "destination"]),
+          actionId,
+          destinationId,
+          "target_action",
+          `action destination ${item.destination_id ?? "missing"}`,
+          "destination_object_missing_or_external",
+        );
       } else if (item.kind === "outlet") {
         const outletId = graphId("outlet", [item.id]);
         addNode({
@@ -410,45 +392,25 @@ export const buildInterfaceBuilderAnalysis = (input: {
           "contains",
           `outlet source ${item.source_id}`,
         );
-        if (destinationId === null || !nodes.has(destinationId))
-          connect(
-            "connection",
-            graphId("outlet-edge", [item.id, "destination"]),
-            outletId,
-            null,
-            "outlet_to",
-            `outlet ${item.label ?? item.id}`,
-            "destination_object_missing_or_external",
-          );
-        else
-          connect(
-            "connection",
-            graphId("outlet-edge", [item.id, "destination"]),
-            outletId,
-            destinationId,
-            "outlet_to",
-            `outlet ${item.label ?? item.id}`,
-          );
+        connect(
+          "connection",
+          graphId("outlet-edge", [item.id, "destination"]),
+          outletId,
+          destinationId,
+          "outlet_to",
+          `outlet ${item.label ?? item.id}`,
+          "destination_object_missing_or_external",
+        );
       } else if (item.kind === "segue") {
-        if (destinationId === null || !nodes.has(destinationId))
-          connect(
-            "connection",
-            graphId("segue", [index]),
-            sourceId,
-            null,
-            "segue_to",
-            `segue ${item.label ?? item.id}`,
-            "destination_scene_missing",
-          );
-        else
-          connect(
-            "connection",
-            graphId("segue", [index]),
-            sourceId,
-            destinationId,
-            "segue_to",
-            `segue ${item.label ?? item.id}`,
-          );
+        connect(
+          "connection",
+          graphId("segue", [index]),
+          sourceId,
+          destinationId,
+          "segue_to",
+          `segue ${item.label ?? item.id}`,
+          "destination_scene_missing",
+        );
       } else {
         connect(
           "connection",
@@ -466,8 +428,6 @@ export const buildInterfaceBuilderAnalysis = (input: {
     const parserOmittedHierarchyReferences = parsed.omittedHierarchyReferences;
     const omittedSerializedHierarchyReferences =
       document.omittedSerializedHierarchyReferences ?? 0;
-    omittedHierarchyReferences +=
-      parserOmittedHierarchyReferences + omittedSerializedHierarchyReferences;
     const parserOmittedConnections = parsed.omittedConnections;
     const connectionsTruncated =
       parserOmittedConnections > 0 ||
@@ -479,13 +439,6 @@ export const buildInterfaceBuilderAnalysis = (input: {
     const unsupportedConnections = parsed.connections.some(
       ({ kind }) => kind === "other",
     );
-    omittedObjects +=
-      parsed.omittedObjects +
-      Math.max(0, parsed.objects.length - documentObjectCount);
-    omittedConnections +=
-      Math.max(0, parsed.connections.length - input.limits.max_connections) +
-      parserOmittedConnections +
-      parsed.unresolvedConnections;
     const hierarchyStatus =
       parserOmittedHierarchyReferences > 0 ||
       omittedSerializedHierarchyReferences > 0
@@ -514,7 +467,7 @@ export const buildInterfaceBuilderAnalysis = (input: {
     coverage.push(
       {
         facet: `objects:${document.relativePath}`,
-        status: objectsTruncated ? "partial" : "complete",
+        status: knownCoverage(!objectsTruncated, "object_limit_reached"),
         reason: objectsTruncated ? "object_limit_reached" : null,
         examined: documentObjectCount,
         omitted:
@@ -620,11 +573,7 @@ export const buildInterfaceBuilderAnalysis = (input: {
       nodes: [...nodes.values()],
       edges,
       coverage,
-      truncated:
-        truncated ||
-        omittedObjects > 0 ||
-        omittedConnections > 0 ||
-        omittedHierarchyReferences > 0,
+      truncated: truncated || coverage.some((facet) => facet.omitted > 0),
     },
     limitations: [
       ...numberLimitations,

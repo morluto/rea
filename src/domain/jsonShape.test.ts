@@ -112,6 +112,14 @@ describe("inferJsonShape", () => {
 
 describe("JSON shape completeness and ordering", () => {
   it("preserves raw property names and code-point ordering independently of key insertion order", () => {
+    const nestedProperty = (
+      name: string,
+      types: ReturnType<typeof completeShape>["properties"][number]["types"],
+    ) => ({
+      path: [property("nested"), element, property(name)],
+      types,
+      observations: 2,
+    });
     for (const reverse of [false, true]) {
       const object = (number: number, value: unknown) => {
         const entries = [
@@ -146,73 +154,56 @@ describe("JSON shape completeness and ordering", () => {
             types: ["object"],
             observations: 2,
           },
-          {
-            path: [property("nested"), element, property("A")],
-            types: ["boolean"],
-            observations: 2,
-          },
-          {
-            path: [property("nested"), element, property("_")],
-            types: ["boolean"],
-            observations: 2,
-          },
-          {
-            path: [property("nested"), element, property("a")],
-            types: ["boolean"],
-            observations: 2,
-          },
-          {
-            path: [property("nested"), element, property("e\u0301/~")],
-            types: ["array", "null"],
-            observations: 2,
-          },
+          nestedProperty("A", ["boolean"]),
+          nestedProperty("_", ["boolean"]),
+          nestedProperty("a", ["boolean"]),
+          nestedProperty("e\u0301/~", ["array", "null"]),
           {
             path: [property("nested"), element, property("e\u0301/~"), element],
             types: ["null"],
             observations: 1,
           },
-          {
-            path: [property("nested"), element, property("e\u0341/~")],
-            types: ["boolean"],
-            observations: 2,
-          },
-          {
-            path: [property("nested"), element, property("z")],
-            types: ["boolean"],
-            observations: 2,
-          },
-          {
-            path: [property("nested"), element, property("é/~")],
-            types: ["number"],
-            observations: 2,
-          },
-          {
-            path: [property("nested"), element, property("\uE000")],
-            types: ["boolean"],
-            observations: 2,
-          },
-          {
-            path: [property("nested"), element, property("\u{10000}")],
-            types: ["boolean"],
-            observations: 2,
-          },
+          nestedProperty("e\u0341/~", ["boolean"]),
+          nestedProperty("z", ["boolean"]),
+          nestedProperty("é/~", ["number"]),
+          nestedProperty("\uE000", ["boolean"]),
+          nestedProperty("\u{10000}", ["boolean"]),
         ],
       });
     }
   });
 
-  it("retains every parsed property beyond the former shape-node limit", () => {
-    const content = Object.fromEntries(
-      Array.from({ length: 5_001 }, (_, index) => [`field_${index}`, index]),
+  // The caller's byte allowance is the only bound: a shape that fits exactly
+  // is complete, and one byte less is a capacity refusal naming both sizes.
+  it("retains every parsed property within the byte allowance and refuses one byte less", () => {
+    const source = JSON.stringify(
+      Object.fromEntries(
+        Array.from({ length: 5_001 }, (_, index) => [`field_${index}`, index]),
+      ),
     );
-    const shape = completeShape(JSON.stringify(content));
+    const unbounded = inferJsonShape(source, Number.MAX_SAFE_INTEGER);
+    if (!unbounded.ok) throw unbounded.error;
+    const { serializedBytes } = unbounded.value;
+    expect(serializedBytes).toBe(
+      Buffer.byteLength(JSON.stringify(unbounded.value.shape)),
+    );
 
-    expect(shape.properties).toHaveLength(5_001);
-    expect(shape.node_count).toBe(5_002);
-    expect(shape.properties).toContainEqual({
+    const exact = inferJsonShape(source, serializedBytes);
+    if (!exact.ok) throw exact.error;
+    expect(exact.value.shape.properties).toHaveLength(5_001);
+    expect(exact.value.shape.node_count).toBe(5_002);
+    expect(exact.value.shape.properties).toContainEqual({
       path: [property("field_5000")],
       types: ["number"],
       observations: 1,
     });
+
+    const refused = inferJsonShape(source, serializedBytes - 1);
+    if (refused.ok || refused.error.kind !== "capacity")
+      throw new Error("A shape one byte over its allowance was admitted");
+    expect(refused.error.maximumBytes).toBe(serializedBytes - 1);
+    expect(refused.error.requiredBytesAtLeast).toBeGreaterThan(
+      serializedBytes - 1,
+    );
   });
 });

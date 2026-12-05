@@ -1,5 +1,16 @@
 import { crc32, zstdCompressSync } from "node:zlib";
 
+/** A valid independent raw-block frame; its window is unrelated to its tiny output. */
+export const zstandardWindowFrameFixture = (windowDescriptor: number) => {
+  const content = Buffer.from("REA independent frame control\n");
+  const compressed = Buffer.from(
+    "28b52ffd0090f1000052454120696e646570656e64656e74206672616d6520636f6e74726f6c0a",
+    "hex",
+  );
+  compressed[5] = windowDescriptor;
+  return { content, compressed };
+};
+
 /** One non-Zip64 member, independently framed from the PKWARE APPNOTE records. */
 export const zstandardZipFixture = (
   content: Buffer,
@@ -8,9 +19,10 @@ export const zstandardZipFixture = (
     readonly crc?: number;
     readonly declaredSize?: number;
     readonly compressed?: Buffer;
+    readonly name?: string;
   } = {},
 ): Buffer => {
-  const name = Buffer.from("member.txt");
+  const name = Buffer.from(options.name ?? "member.txt");
   const compressed = options.compressed ?? zstdCompressSync(content);
   const method = options.method ?? 93;
   const checksum = options.crc ?? crc32(content);
@@ -41,4 +53,26 @@ export const zstandardZipFixture = (
   end.writeUInt32LE(central.length + name.length, 12);
   end.writeUInt32LE(local.length + name.length + compressed.length, 16);
   return Buffer.concat([local, name, compressed, central, name, end]);
+};
+
+/** One required package member that needs an unsupported Zstandard feature. */
+export const zstandardZipRefusalFixture = (
+  name: string,
+  kind: "window" | "dictionary",
+): Buffer => {
+  const { content, compressed } = zstandardWindowFrameFixture(
+    kind === "window" ? 0x90 : 0x50,
+  );
+  if (kind === "window")
+    return zstandardZipFixture(content, { name, compressed });
+  // The frame descriptor now announces a one-byte dictionary ID after the window byte.
+  compressed[4] = 1;
+  return zstandardZipFixture(content, {
+    name,
+    compressed: Buffer.concat([
+      compressed.subarray(0, 6),
+      Buffer.of(1),
+      compressed.subarray(6),
+    ]),
+  });
 };

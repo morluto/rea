@@ -1,6 +1,11 @@
 import type { TOOL_CONTRACTS } from "./toolContracts.js";
 import { z } from "zod";
 
+import {
+  NON_BLANK_MESSAGE,
+  NON_BLANK_PATTERN,
+} from "../domain/stringPatterns.js";
+
 type ToolName = (typeof TOOL_CONTRACTS)[number]["name"];
 
 /** Session-owned identifier family available to MCP prompt completion. */
@@ -58,8 +63,7 @@ export const guidedPromptArgumentSchema = (
 ) => {
   const value = z
     .string()
-    .min(1)
-    .refine((text) => text.trim().length > 0)
+    .regex(NON_BLANK_PATTERN, NON_BLANK_MESSAGE)
     .describe(argument.description);
   return argument.required ? value : value.optional();
 };
@@ -478,7 +482,7 @@ export const PROMPT_CONTRACTS = [
       {
         tools: ["capture_process_scenario"],
         instruction:
-          "Prepare the scenario without running it. Specify the selected command, inputs, effective working directory, expected observations, timeout, and cleanup. Explain command lookup, inherited environment, optional filesystem observations, and that a later capture runs with the current user's permissions. A selected executable and working directory do not authorize execution.",
+          "Prepare the scenario without running it. Specify the selected command, inputs, effective working directory, expected observations, timeout, and cleanup. Explain command lookup, inherited environment, optional filesystem observations, and that a later capture runs with the current user's permissions. A selected executable and working directory do not authorize execution. Call capture_process_scenario with dry_run: true to validate and return the resolved plan without launching it.",
       },
       {
         tools: ["compare_process_captures"],

@@ -1,3 +1,4 @@
+import { completeCapture } from "../../src/domain/browserCompleteness.fixture.js";
 import { webPageInspectionSchema } from "../../src/domain/browserObservationSchemas.js";
 import type { WebPageInspection } from "../../src/domain/browserObservationSchemas.js";
 import {
@@ -30,25 +31,7 @@ export const passiveNetworkCapture = (paths: readonly string[] = ["/a"]) => {
       ended_at: timestamp,
       observation_ms: 0,
     },
-    completeness: {
-      status: "complete_within_window",
-      conditions: ["complete_within_window"],
-      policy_filtered_sections: [],
-      attach_limited_sections: [],
-      truncated_sections: [],
-      unavailable_sections: [],
-      excluded: [],
-      dropped_events: {
-        scripts: 0,
-        network_requests: 0,
-        console_events: 0,
-        websocket_connections: 0,
-        websocket_frames: 0,
-        webmcp_tools: 0,
-        timeline_events: 0,
-        total: 0,
-      },
-    },
+    completeness: completeCapture(),
     network: {
       requests: paths.map((path, index) => ({
         request_id: `request-${String(index)}`,
@@ -59,6 +42,7 @@ export const passiveNetworkCapture = (paths: readonly string[] = ["/a"]) => {
         status: 200,
         mime_type: "text/html",
         encoded_data_length: 10,
+        redirects: [],
         initiator: { type: "parser", url: null, line: null, column: null },
         body_shapes: { status: "unavailable", request: null, response: null },
       })),
@@ -67,7 +51,11 @@ export const passiveNetworkCapture = (paths: readonly string[] = ["/a"]) => {
       prior_activity_available: false,
     },
     frames: [],
-    dom: { total_nodes: 0, nodes: [] },
+    dom: {
+      total_nodes: 0,
+      node_value_length_unit: "utf16-code-units",
+      nodes: [],
+    },
     accessibility: {
       total_nodes: 0,
       nodes: [],
@@ -100,12 +88,29 @@ export const passiveNetworkCapture = (paths: readonly string[] = ["/a"]) => {
       session_storage_keys: [],
       indexed_db_names: [],
       cache_names: [],
+      content_fingerprints: [],
+      fingerprint_algorithm: "sha256",
+      fingerprints_complete: false,
       values_redacted: true,
     },
     limitations: [
       "Synthetic normalized inventory for offline comparison tests; not recorded from a live browser.",
     ],
   });
+};
+
+/** Declare policy omission so missing body shapes do not limit comparison. */
+export const unselectBodyShapes = (
+  capture: WebPageInspection,
+): WebPageInspection => {
+  capture.completeness.excluded.push({
+    section: "json_body_shapes",
+    reason: "not_approved",
+    count: null,
+  });
+  for (const request of capture.network.requests)
+    request.body_shapes.status = "not_approved";
+  return capture;
 };
 
 /** Use the production completeness classifier without inventing section-list entries. */

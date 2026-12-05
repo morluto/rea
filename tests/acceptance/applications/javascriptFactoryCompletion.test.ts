@@ -6,7 +6,6 @@ import { expect } from "vitest";
 
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
@@ -354,12 +353,14 @@ cliTest(
   "retains guarded factory fallthrough through CLI and real stdio MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-factory-completion-");
-    const { call } = await connectLocalToolsMcp();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     const contract = toolContract("analyze_javascript_application");
     for (const scenario of scenarios) {
       const source = factorySource(scenario);
       const directory = join(root, scenario.name);
       await mkdir(directory);
+      await writeFile(join(directory, "package.json"), '{"type":"commonjs"}');
       await writeFile(join(directory, "main.js"), source);
       const runtime = [false, true].map((flag) =>
         runtimeChannels(source, flag),
@@ -416,14 +417,14 @@ cliTest(
       }
     }
   },
-  120_000,
 );
 
 cliTest(
   "does not execute unadvanced generator calls through public CLI/MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-generator-call-");
-    const { call } = await connectLocalToolsMcp();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     const contract = toolContract("analyze_javascript_application");
     for (const [name, kind, expected, advance] of [
       ["regular", "", 1, false],
@@ -455,6 +456,7 @@ cliTest(
       expect(channels.length, name).toBe(expected);
       const directory = join(root, name);
       await mkdir(directory);
+      await writeFile(join(directory, "package.json"), '{"type":"commonjs"}');
       await writeFile(join(directory, "main.js"), source);
       const response = await call("analyze_javascript_application", {
         input_path: directory,
@@ -498,5 +500,4 @@ cliTest(
       );
     }
   },
-  30_000,
 );
