@@ -326,9 +326,13 @@
     }
   },
   "src/ghidra/GhidraLanguageCatalog.ts": {
+    "\"The Ghidra compiled SLEIGH read allowance\"": {
+      "class": "format",
+      "reason": "Ghidra refuses a compiled SLEIGH (.sla) file over 16 MiB (SlaFormat), so a larger file cannot define a language Ghidra loads."
+    },
     "\"The Ghidra language-definition read allowance\"": {
       "class": "protocol",
-      "reason": "Bounds Ghidra's own .ldefs processor language XML descriptors in the bring-your-own installation; no analysis input passes through them."
+      "reason": "Bounds Ghidra's own processor language XML descriptors (.ldefs, .pspec and .cspec) in the bring-your-own installation; no analysis input passes through them."
     }
   },
   "src/ghidra/GhidraSessionErrorProjection.ts": {

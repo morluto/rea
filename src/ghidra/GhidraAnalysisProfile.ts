@@ -22,6 +22,7 @@ import {
   ghidraLanguageDefinitionSchema,
   resolveGhidraLanguageDefinition,
   type GhidraLanguageDefinitionCommitment,
+  type GhidraLanguageDefinitionRefusal,
 } from "./GhidraLanguageCatalog.js";
 import { cancelledBy, unsupportedTarget } from "../domain/analysisErrorCore.js";
 import { resolveGhidraComImport } from "./GhidraComImport.js";
@@ -448,7 +449,10 @@ const resolveProviderLanguageDefinition = async (
   signal: AbortSignal | undefined,
 ): Promise<Result<GhidraLanguageDefinitionCommitment, AnalysisError>> => {
   const { providerLanguage, baseAddress, lastAddress } = target.rawLoad;
-  let resolved: Result<GhidraLanguageDefinitionCommitment, string>;
+  let resolved: Result<
+    GhidraLanguageDefinitionCommitment,
+    GhidraLanguageDefinitionRefusal
+  >;
   try {
     resolved = await resolveGhidraLanguageDefinition(
       installDir,
@@ -474,7 +478,10 @@ const resolveProviderLanguageDefinition = async (
         ...(field === undefined ? {} : { field }),
       }),
     );
-  if (!resolved.ok) return refused(resolved.error, "provider_language");
+  if (!resolved.ok)
+    return resolved.error.kind === "limit"
+      ? err(resolved.error.error)
+      : refused(resolved.error.reason, "provider_language");
   const bits = resolved.value.address_bits;
   // The language or the base may be the wrong one, so neither is named.
   if (BigInt(lastAddress) >> BigInt(bits) !== 0n)

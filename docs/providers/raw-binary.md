@@ -300,7 +300,9 @@ request unless all of these are true:
   not examined and could define the same ID, so REA refuses the request.
 - The `.sla`, `.pspec` and `.cspec` files that the entry names exist beside its
   `.ldefs` file. REA refuses a missing `.sla`, because Ghidra would compile it
-  into its installation when it loads the language.
+  into its installation when it loads the language. REA reads a `.pspec` or
+  `.cspec` file up to 4 MiB, and a `.sla` file up to 16 MiB, the largest that
+  Ghidra loads.
 
 REA writes nothing to the installation, but Ghidra 12.2 does when the analysis
 user can write it. Loading a language leaves an empty `<language>.sla.lock` file
@@ -315,6 +317,12 @@ Ghidra then neither locks nor compiles there.
 These are `load_selection_rejected` refusals. A catalog refusal names
 `provider_language` in `details.field`; an image that does not fit names no
 field, because the language or the base may be the wrong one.
+
+A definition file that is larger than its read limit gives a
+`resource_constraint` refusal instead. `details.refusal` names the fixed
+allowance, its `limit` in bytes and the recovery. `details.diagnostics` gives
+the file's `path` and `role`, or for `.ldefs` files the number that REA did not
+examine. This release has no setting that raises these limits.
 
 Ghidra starts with the first analysis call. After it imports the file and
 before analysis, REA's preparation script refuses the import unless all of

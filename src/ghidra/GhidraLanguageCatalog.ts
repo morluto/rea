@@ -22,6 +22,7 @@ import {
   withArtifactRegularFile,
 } from "../resources/index.js";
 import type { GhidraLanguageOverride } from "../config/ghidraLanguageOverride.js";
+import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
 import type { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
@@ -361,30 +362,13 @@ export const admitGhidraLanguageOverride = (
   if (language === undefined) {
     const path = catalog.oversizedFiles[0];
     if (path !== undefined)
-      return parseLimitConstraint(
-        "resolve_analysis_profile",
-        "file-size",
-        decodeLimit(
-          "ghidra-language-definition",
-          "The configured Ghidra language could not be confirmed because installed language definitions exceeded the size limit.",
-          { name: "language_definition_bytes", maximum: MAX_LDEFS_BYTES },
-        ),
+      return definitionSizeRefusal(
+        "ldefs",
+        "The configured Ghidra language could not be confirmed because installed language definitions exceeded the size limit.",
         {
-          diagnostics: {
-            path,
-            oversized_definition_count: catalog.oversizedFiles.length,
-            setting: "REA_GHIDRA_LANGUAGE_ID",
-          },
-          ...fixedAllowanceOptions(
-            "The Ghidra language-definition read allowance",
-            "input",
-            {
-              limit: MAX_LDEFS_BYTES,
-              unit: "bytes",
-              narrowing:
-                "Use a Ghidra installation whose language definitions fit the reported size limit.",
-            },
-          ),
+          path,
+          oversized_definition_count: catalog.oversizedFiles.length,
+          setting: "REA_GHIDRA_LANGUAGE_ID",
         },
       );
     return new ConfigurationError("Invalid REA environment configuration", {
@@ -414,8 +398,76 @@ export const admitGhidraLanguageOverride = (
 
 const sha256 = (bytes: Uint8Array): string => sha256Hex(bytes);
 
-// Ghidra 12.1.4 refuses a compiled SLEIGH file over 16 MiB (SlaFormat).
+// Ghidra 12.1.4 and 12.2 refuse a compiled SLEIGH file over 16 MiB
+// (SlaFormat.MAX_FILE_SIZE).
 const MAX_SLA_BYTES = 16 * 1024 * 1024;
+
+/**
+ * The fixed read allowance of one installed definition file. A `.sla` larger
+ * than Ghidra's own format limit cannot define a language Ghidra loads; the
+ * XML descriptors are Ghidra's small installation files, never analysis input.
+ * Neither has a runtime setting.
+ */
+const definitionReadAllowance = (role: GhidraLanguageDefinitionRole) =>
+  role === "sla"
+    ? {
+        boundary: "compiled_sleigh_bytes",
+        maxBytes: MAX_SLA_BYTES,
+        options: fixedAllowanceOptions(
+          "The Ghidra compiled SLEIGH read allowance",
+          "input",
+          {
+            limit: MAX_SLA_BYTES,
+            unit: "bytes",
+            narrowing:
+              "Select a language whose compiled SLEIGH file fits the reported size limit, which Ghidra also enforces.",
+          },
+        ),
+      }
+    : {
+        boundary: "language_definition_bytes",
+        maxBytes: MAX_LDEFS_BYTES,
+        options: fixedAllowanceOptions(
+          "The Ghidra language-definition read allowance",
+          "input",
+          {
+            limit: MAX_LDEFS_BYTES,
+            unit: "bytes",
+            narrowing:
+              "Use a Ghidra installation whose language definitions fit the reported size limit.",
+          },
+        ),
+      };
+
+/** Refuse an installed definition file over its fixed read allowance. */
+const definitionSizeRefusal = (
+  role: GhidraLanguageDefinitionRole,
+  detail: string,
+  diagnostics: NonNullable<AnalysisErrorOptions["diagnostics"]>,
+): AnalysisResourceConstraintError => {
+  const { boundary, maxBytes, options } = definitionReadAllowance(role);
+  return parseLimitConstraint(
+    "resolve_analysis_profile",
+    "file-size",
+    decodeLimit("ghidra-language-definition", detail, {
+      name: boundary,
+      maximum: maxBytes,
+    }),
+    { diagnostics, ...options },
+  );
+};
+
+/**
+ * Why a caller-selected language has no definition commitment: a selection
+ * the caller can correct, or an installed definition file over its fixed read
+ * allowance, which carries the limit and its recovery.
+ */
+export type GhidraLanguageDefinitionRefusal =
+  | { readonly kind: "selection"; readonly reason: string }
+  | { readonly kind: "limit"; readonly error: AnalysisResourceConstraintError };
+
+const selectionRefused = (reason: string) =>
+  err({ kind: "selection", reason } as const);
 
 /** Ghidra resolves these names beside the `.ldefs` file; REA resolves nothing else. */
 const isSiblingFileName = (name: string): boolean =>
@@ -446,7 +498,8 @@ const digestFile = (
  * Resolve a caller-selected language to the one catalog entry that defines it
  * and digest the files Ghidra loads for it: the `.ldefs` document, and the
  * `.sla`, `.pspec` and `.cspec` it names. A refusal names what the caller can
- * correct; a failed read throws. The digests are of the bytes read here, so
+ * correct, or the fixed read allowance an installed file exceeds; a failed
+ * read throws. The digests are of the bytes read here, so
  * the raw prepare script compares them with the files Ghidra loaded.
  */
 export const resolveGhidraLanguageDefinition = (
@@ -455,7 +508,9 @@ export const resolveGhidraLanguageDefinition = (
   providerVersion: string,
   resources: ArtifactResourceScope,
   signal?: AbortSignal,
-): Promise<Result<GhidraLanguageDefinitionCommitment, string>> =>
+): Promise<
+  Result<GhidraLanguageDefinitionCommitment, GhidraLanguageDefinitionRefusal>
+> =>
   resources.run(async () => {
     const { languageId, compilerSpecId } = selection;
     const catalog = await readGhidraLanguageCatalog(
@@ -469,23 +524,28 @@ export const resolveGhidraLanguageDefinition = (
     // absence nor a single definition can be confirmed.
     const [unexamined] = catalog.oversizedFiles;
     if (unexamined !== undefined)
-      return err(
-        `REA cannot confirm that ${languageId} has exactly one .ldefs entry: ${installPath(unexamined)}${
-          catalog.oversizedFiles.length > 1
-            ? ` and ${String(catalog.oversizedFiles.length - 1)} more .ldefs files exceed the ${String(MAX_LDEFS_BYTES)}-byte bound and were`
-            : ` exceeds the ${String(MAX_LDEFS_BYTES)}-byte bound and was`
-        } not examined`,
-      );
+      return err({
+        kind: "limit",
+        error: definitionSizeRefusal(
+          "ldefs",
+          `REA cannot confirm that ${languageId} has exactly one .ldefs entry, because installed .ldefs files exceeded the size limit and were not examined.`,
+          {
+            path: unexamined,
+            oversized_definition_count: catalog.oversizedFiles.length,
+            input: "provider_language",
+          },
+        ),
+      } as const);
     const matches = catalog.definitions.filter(
       (language) => language.id === languageId,
     );
     const language = matches[0];
     if (language === undefined)
-      return err(
+      return selectionRefused(
         `${languageId} is not a language defined by Ghidra ${providerVersion}`,
       );
     if (matches.length > 1)
-      return err(
+      return selectionRefused(
         `${languageId} is defined by more than one .ldefs entry (${matches
           .map((match) => installPath(match.ldefsPath))
           .join(", ")}); REA cannot tell which one Ghidra loads`,
@@ -494,21 +554,21 @@ export const resolveGhidraLanguageDefinition = (
       (candidate) => candidate.id === compilerSpecId,
     );
     if (compiler === undefined)
-      return err(
+      return selectionRefused(
         `compiler_spec_id must be one of ${languageId}'s compiler specs: ${language.compilers
           .map((candidate) => candidate.id)
           .join(", ")}`,
       );
     if (language.size === null || language.size < 1 || language.size > 64)
-      return err(
+      return selectionRefused(
         `${languageId} declares no address size from 1 to 64 bits in its .ldefs entry`,
       );
     const directory = dirname(language.ldefsPath);
     const siblings = new Set(await readdir(directory));
     const named = [
-      ["sla", language.slaFile, MAX_SLA_BYTES],
-      ["pspec", language.processorSpec, MAX_LDEFS_BYTES],
-      ["cspec", compiler.spec, MAX_LDEFS_BYTES],
+      ["sla", language.slaFile],
+      ["pspec", language.processorSpec],
+      ["cspec", compiler.spec],
     ] as const;
     const files: Partial<
       Record<
@@ -521,23 +581,29 @@ export const resolveGhidraLanguageDefinition = (
         sha256: language.ldefsSha256,
       },
     };
-    for (const [role, name, maxBytes] of named) {
+    for (const [role, name] of named) {
       if (name === null || !isSiblingFileName(name))
-        return err(
+        return selectionRefused(
           `${languageId} names its ${role} file ${JSON.stringify(name)}; REA resolves definition files only beside the .ldefs file`,
         );
       if (!siblings.has(name))
-        return err(
+        return selectionRefused(
           role === "sla"
             ? `${languageId} has no compiled SLEIGH file ${name}. Ghidra would compile it into its installation when it loads the language, and REA does not change the installation; compile the module first`
             : `${languageId} names ${role} file ${name}, which is not beside its .ldefs file`,
         );
       const path = join(directory, name);
+      const { maxBytes } = definitionReadAllowance(role);
       const digest = await digestFile(path, maxBytes, resources, signal);
       if (digest === undefined)
-        return err(
-          `${languageId}'s ${role} file ${name} is larger than ${String(maxBytes)} bytes`,
-        );
+        return err({
+          kind: "limit",
+          error: definitionSizeRefusal(
+            role,
+            `${languageId}'s ${role} file ${name} is larger than ${String(maxBytes)} bytes.`,
+            { path, role, input: "provider_language" },
+          ),
+        } as const);
       files[role] = { path: installPath(path), sha256: digest };
     }
     return ok(

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -170,7 +170,7 @@ describe("Ghidra provider language catalog resolution", () => {
   ])("refuses %s with %s", async (languageId, compilerSpecId, reason) => {
     expect(await resolve(languageId, compilerSpecId)).toEqual({
       ok: false,
-      error: reason,
+      error: { kind: "selection", reason },
     });
   });
 });
@@ -199,34 +199,84 @@ const profile = async (subject: ReturnType<typeof target>) => {
 };
 
 describe("Ghidra provider language catalog bounds", () => {
-  it("refuses a language while an oversized .ldefs is unexamined", async () => {
-    const root = await createTestTempDirectory("rea-ghidra-language-bound-");
-    await mkdir(join(root, MODULE), { recursive: true });
-    await writeFile(join(root, MODULE, "f5.ldefs"), COMMUNITY_LDEFS);
-    for (const [name, text] of Object.entries(FILES))
-      await writeFile(join(root, MODULE, name), text);
-    const huge = "Ghidra/Extensions/Huge/data/languages";
-    await mkdir(join(root, huge), { recursive: true });
-    // An unexamined file could define the same ID, so neither a single
-    // definition nor absence is confirmed.
-    await writeFile(
-      join(root, huge, "huge.ldefs"),
-      Buffer.alloc(4 * 1024 * 1024 + 1, 0x20),
-    );
-    for (const languageId of ["F5SH:LE:32:community", "Absent:LE:32:default"]) {
-      const resolved = await resolveGhidraLanguageDefinition(
-        root,
-        { languageId, compilerSpecId: "default" },
-        "12.1.4",
-        new ArtifactResourceScope(),
-      );
-      expect(resolved.ok).toBe(false);
-      if (!resolved.ok) {
-        expect(resolved.error).toContain(languageId);
-        expect(resolved.error).toContain(`${huge}/huge.ldefs`);
+  const LDEFS_LIMIT = 4 * 1024 * 1024;
+  const SLA_LIMIT = 16 * 1024 * 1024;
+  const definitionAllowance = "The Ghidra language-definition read allowance";
+  // An installed file over its fixed read allowance is a typed refusal that
+  // reports the limit and its recovery, not a load selection to correct.
+  it.each([
+    {
+      name: "an unexamined .ldefs",
+      file: "Ghidra/Extensions/Huge/data/languages/huge.ldefs",
+      limit: LDEFS_LIMIT,
+      boundary: "language_definition_bytes",
+      allowance: definitionAllowance,
+      // An unexamined file could define the same ID, so neither a single
+      // definition nor absence is confirmed.
+      languages: ["F5SH:LE:32:community", "Absent:LE:32:default"],
+      diagnostics: { oversized_definition_count: 1 },
+    },
+    {
+      name: "the selected language's .sla",
+      file: `${MODULE}/f5.sla`,
+      limit: SLA_LIMIT,
+      boundary: "compiled_sleigh_bytes",
+      allowance: "The Ghidra compiled SLEIGH read allowance",
+      languages: ["F5SH:LE:32:community"],
+      diagnostics: { role: "sla" },
+    },
+    {
+      name: "the selected language's .pspec",
+      file: `${MODULE}/f5.pspec`,
+      limit: LDEFS_LIMIT,
+      boundary: "language_definition_bytes",
+      allowance: definitionAllowance,
+      languages: ["F5SH:LE:32:community"],
+      diagnostics: { role: "pspec" },
+    },
+  ])(
+    "refuses $name over its fixed read allowance",
+    async ({ file, limit, boundary, allowance, languages, diagnostics }) => {
+      const root = await createTestTempDirectory("rea-ghidra-language-bound-");
+      await mkdir(join(root, MODULE), { recursive: true });
+      await writeFile(join(root, MODULE, "f5.ldefs"), COMMUNITY_LDEFS);
+      for (const [name, text] of Object.entries(FILES))
+        await writeFile(join(root, MODULE, name), text);
+      const path = join(root, file);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, "");
+      await truncate(path, limit + 1);
+      for (const languageId of languages) {
+        const resolved = await provider({
+          GHIDRA_INSTALL_DIR: root,
+        }).resolveAnalysisProfile(
+          target(languageId, {
+            baseAddress: "0x8c000000",
+            entryPoint: "0x8c000010",
+          }),
+        );
+        if (resolved.ok) throw new Error("expected a size refusal");
+        expect(projectAnalysisError(resolved.error)).toMatchObject({
+          code: "resource_constraint",
+          retryable: false,
+          details: {
+            operation: "resolve_analysis_profile",
+            resource: "file-size",
+            reported_limits: { boundary, maximum: limit },
+            refusal: {
+              kind: "fixed_ceiling",
+              allowance,
+              allowance_kind: "input",
+              limit,
+              unit: "bytes",
+              narrowing: expect.any(String),
+            },
+            diagnostics: { path, input: "provider_language", ...diagnostics },
+          },
+        });
       }
-    }
-  });
+    },
+  );
 });
 
 describe("Ghidra provider language profile", () => {
