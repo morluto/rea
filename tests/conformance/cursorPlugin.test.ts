@@ -17,6 +17,11 @@ const authoredSkill = async (
   root: string,
   files: Readonly<Record<string, string>>,
 ) => {
+  // The shipped specifier is pinned from package.json, so the fixture owns one.
+  await writeFile(
+    join(root, "package.json"),
+    JSON.stringify({ name: "rea-agents", version: "9.9.9" }),
+  );
   for (const [path, content] of Object.entries(files)) {
     const target = join(root, ".agents/skills/reverse-engineer-anything", path);
     await mkdir(join(target, ".."), { recursive: true });
@@ -39,6 +44,21 @@ describe("Cursor Marketplace plugin", () => {
     await expect(
       syncCursorPluginSkill({ root: repositoryRoot, check: true }),
     ).resolves.toBeUndefined();
+  });
+
+  it("pins the shipped specifier to the version the plugin launches", async () => {
+    const root = await createTestTempDirectory("rea-cursor-plugin-pin-");
+    await authoredSkill(root, {
+      "SKILL.md":
+        "---\nname: reverse-engineer-anything\ndescription: Use REA\n---\n\nRun `npx rea-agents@latest setup`.\n",
+    });
+    await syncCursorPluginSkill({ root, check: false });
+    const shipped = await readFile(
+      join(root, ".cursor-plugin/skills/reverse-engineer-anything/SKILL.md"),
+      "utf8",
+    );
+    expect(shipped).toContain("rea-agents@9.9.9");
+    expect(shipped).not.toContain("@latest");
   });
 
   it("does not publish an MCP-only Cursor install link", async () => {
@@ -122,9 +142,6 @@ describe("Cursor Marketplace plugin", () => {
     expect(await readFile(skill, "utf8")).toBe(
       "---\nname: reverse-engineer-anything\ndescription: Use REA\n---\n\n# REA\n",
     );
-    await expect(
-      syncCursorPluginSkill({ root, check: true }),
-    ).resolves.toBeUndefined();
     await writeFile(skill, "edited\n");
     await expect(
       syncCursorPluginSkill({ root, check: true }),

@@ -85,6 +85,7 @@ export const cursorPluginBundleIssues = ({
   logoExists,
   skillNames,
   skillFrontmatter: frontmatter,
+  skillContent,
 }) => {
   const issues = [];
   const add = (field) => issues.push({ field });
@@ -119,13 +120,33 @@ export const cursorPluginBundleIssues = ({
     add("skills.entries");
   if (frontmatter?.name !== CURSOR_PLUGIN_SKILL) add("skill.name");
   if (!isNonemptyString(frontmatter?.description)) add("skill.description");
+  // A shipped skill must run the version it ships with, not whatever `@latest`
+  // resolves to. The mirror aligns with the manifest version and the mcp.json
+  // server pin, so an unresolved `@latest` means the two generators disagreed.
+  if (typeof skillContent === "string" && skillContent.includes("@latest"))
+    add("skill.specifier");
   return issues;
 };
+
+/**
+ * The Marketplace checkout has no `dist/`, so the pin is derived from
+ * `package.json` instead of the built product identity: the same
+ * `name@version` the plugin's own `mcp.json` launches. A shipped skill must run
+ * the version it ships with, not whatever `@latest` resolves to.
+ */
+const pinnedSkillText = (content, packageName, packageVersion) =>
+  content.replaceAll(
+    `${packageName}@latest`,
+    `${packageName}@${packageVersion}`,
+  );
 
 /** Copy the authored skill into the Marketplace plugin tree, or fail when it drifted. */
 export const syncCursorPluginSkill = async ({ root, check }) => {
   const sourceRoot = join(root, AUTHORED_SKILL_DIRECTORY);
   const outputRoot = join(root, CURSOR_PLUGIN_SKILLS, CURSOR_PLUGIN_SKILL);
+  const packageJson = JSON.parse(
+    await readFile(join(root, "package.json"), "utf8"),
+  );
   const sourcePaths = await cursorPluginSkillPaths(sourceRoot);
   if (sourcePaths === null)
     throw failure(
@@ -134,7 +155,12 @@ export const syncCursorPluginSkill = async ({ root, check }) => {
     );
   if (!check) await rm(outputRoot, { recursive: true, force: true });
   for (const relativePath of sourcePaths) {
-    const source = await readNormalizedText(join(sourceRoot, relativePath));
+    const authored = await readNormalizedText(join(sourceRoot, relativePath));
+    // The shipped SKILL.md must name the version this plugin launches.
+    const source =
+      relativePath === "SKILL.md"
+        ? pinnedSkillText(authored, packageJson.name, packageJson.version)
+        : authored;
     if (!check)
       await mkdir(dirname(join(outputRoot, relativePath)), { recursive: true });
     try {
@@ -191,6 +217,7 @@ export const inspectCursorPluginBundle = async (root) => {
       logoExists,
       skillNames,
       skillFrontmatter: skillFrontmatter(skillContent),
+      skillContent,
     }),
   };
 };
