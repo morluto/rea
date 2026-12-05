@@ -2,6 +2,7 @@ import {
   WPF_BAML_KNOWN_PROPERTIES,
   WPF_BAML_KNOWN_TYPES,
 } from "../../src/domain/managed/wpfBamlKnownTypes.js";
+import { encodeUleb, int32LE } from "../../src/native/BinaryInteger.fixture.js";
 
 /**
  * A BAML 0.96 writer for tests, following dotnet/wpf BamlRecords.cs: fixed
@@ -10,24 +11,10 @@ import {
  * length and UTF-8.
  */
 
-const int7 = (value: number): Buffer => {
-  const bytes: number[] = [];
-  let left = value >>> 0;
-  while (left >= 0x80) {
-    bytes.push((left & 0x7f) | 0x80);
-    left >>>= 7;
-  }
-  bytes.push(left);
-  return Buffer.from(bytes);
-};
+const int7 = (value: number): Buffer => encodeUleb(value >>> 0);
 const i16 = (value: number): Buffer => {
   const bytes = Buffer.alloc(2);
   bytes.writeInt16LE(value);
-  return bytes;
-};
-const i32 = (value: number): Buffer => {
-  const bytes = Buffer.alloc(4);
-  bytes.writeInt32LE(value);
   return bytes;
 };
 const u8 = (value: number): Buffer => Buffer.of(value);
@@ -48,13 +35,13 @@ const variable = (type: number, ...fields: Buffer[]): Buffer => {
 /** The FormatVersion header: "MSBAML" and reader, updater, writer 0.96. */
 export const bamlHeader = (readerMinor = 96): Buffer =>
   Buffer.concat([
-    i32(12),
+    int32LE(12),
     Buffer.from("MSBAML", "utf16le"),
     ...[readerMinor, 96, 96].flatMap((minor) => [i16(0), i16(minor)]),
   ]);
 
 export const baml = {
-  documentStart: () => fixed(1, u8(0), i32(-1), u8(0)),
+  documentStart: () => fixed(1, u8(0), int32LE(-1), u8(0)),
   documentEnd: () => fixed(2),
   elementStart: (typeId: number) => fixed(3, i16(typeId), u8(0)),
   elementEnd: () => fixed(4),
@@ -102,15 +89,15 @@ export const baml = {
   /** DeferableContentStart and the content it covers. */
   deferable: (...content: Buffer[]) => {
     const body = Buffer.concat(content);
-    return Buffer.concat([fixed(37, i32(body.length)), body]);
+    return Buffer.concat([fixed(37, int32LE(body.length)), body]);
   },
   keyString: (valueId: number, valuePosition: number) =>
-    variable(38, i16(valueId), i32(valuePosition), u8(1), u8(0)),
+    variable(38, i16(valueId), int32LE(valuePosition), u8(1), u8(0)),
   keyType: (typeId: number, valuePosition: number) =>
-    fixed(39, i16(typeId), u8(0), i32(valuePosition), u8(1), u8(0)),
+    fixed(39, i16(typeId), u8(0), int32LE(valuePosition), u8(1), u8(0)),
   constructorParametersStart: () => fixed(42),
   constructorParametersEnd: () => fixed(43),
-  connectionId: (id: number) => fixed(45, i32(id)),
+  connectionId: (id: number) => fixed(45, int32LE(id)),
   optimizedStaticResource: (flags: number, valueId: number) =>
     fixed(55, u8(flags), i16(valueId)),
   propertyWithStaticResourceId: (attributeId: number, index: number) =>
