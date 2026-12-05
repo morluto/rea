@@ -734,6 +734,7 @@
 * **lint:** track ternary constraint state once per depth ([#16159](https://github.com/morluto/rea/issues/16159)) ([4155d6d](https://github.com/morluto/rea/commit/4155d6d936b50f44c6530a24840e6a78689e0cd6))
 * **linux:** derive auditd inventory types from its report schema ([#16697](https://github.com/morluto/rea/issues/16697)) ([3be7f44](https://github.com/morluto/rea/commit/3be7f442247d5974023e677c0ebd66448bbccb44))
 * **lnk:** share LinkInfo block validation ([#16219](https://github.com/morluto/rea/issues/16219)) ([3ad95af](https://github.com/morluto/rea/commit/3ad95af7fa47429cbd1bddc45d0e348e6fa1114c))
+* **lzma:** share known-size decoding attempts ([#16924](https://github.com/morluto/rea/issues/16924)) ([311573b](https://github.com/morluto/rea/commit/311573b4dd6153ac35b8c2a3cef37117b6213e1d))
 * **macho:** count summary collections in one pass ([#16595](https://github.com/morluto/rea/issues/16595)) ([0da1f02](https://github.com/morluto/rea/commit/0da1f029d2740cc5bd1c66d75282a6fa59176169))
 * **macho:** derive FAT header types from table results ([#16922](https://github.com/morluto/rea/issues/16922)) ([f9f1cb7](https://github.com/morluto/rea/commit/f9f1cb726d9da7fd6b2dc46255cfa13fa8f6c9ba))
 * **macho:** reuse formatted versions across report rows ([#16708](https://github.com/morluto/rea/issues/16708)) ([ffc1a1e](https://github.com/morluto/rea/commit/ffc1a1e24af8bf1ee689bff0be67e2d89703575c))
