@@ -1278,6 +1278,7 @@
 * **il2cpp:** share fixture header prefix ([#16171](https://github.com/morluto/rea/issues/16171)) ([0d8770e](https://github.com/morluto/rea/commit/0d8770e439cf3289159897fd7b2c6245e3a48663))
 * **il2cpp:** share metadata and binary request arguments ([#16112](https://github.com/morluto/rea/issues/16112)) ([fdaa06a](https://github.com/morluto/rea/commit/fdaa06a304baf369c302755df7948a777e5409a3))
 * **il2cpp:** share metadata fixture refusal setup ([#15959](https://github.com/morluto/rea/issues/15959)) ([3f33f14](https://github.com/morluto/rea/commit/3f33f1411a55dfef8395c6e94adc64be352c9fc6))
+* **il2cpp:** share metadata report parsing ([#16938](https://github.com/morluto/rea/issues/16938)) ([e2ae434](https://github.com/morluto/rea/commit/e2ae4345b3191b36e36cc30c3d4daaf4fa205891))
 * **initializers:** share ARM64 fixture reads ([#16318](https://github.com/morluto/rea/issues/16318)) ([d29a15d](https://github.com/morluto/rea/commit/d29a15d6b3d8082fa86d17dab516f31e0c436f8e))
 * **inputs:** reuse rejected input projection fixtures ([#16033](https://github.com/morluto/rea/issues/16033)) ([e874dce](https://github.com/morluto/rea/commit/e874dce51ba3894ce72f6e6167d822eed7b06b00))
 * **interface-builder:** share app bundle fixture setup ([#15695](https://github.com/morluto/rea/issues/15695)) ([691e089](https://github.com/morluto/rea/commit/691e089197f4bb91f0c47cd09e45caf0237237ab))
