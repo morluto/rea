@@ -36,13 +36,35 @@ export const webScreenshotArtifactSchema = z
   });
 export type WebScreenshotArtifact = z.infer<typeof webScreenshotArtifactSchema>;
 
-/** Input for one read-only visible-viewport screenshot. */
+/** Caller-selected CSS viewport and pixel density for one capture. */
+export const webScreenshotViewportSchema = z.strictObject({
+  width: z.int().positive().describe("Emulated viewport width in CSS pixels"),
+  height: z.int().positive().describe("Emulated viewport height in CSS pixels"),
+  device_scale_factor: z
+    .number()
+    .positive()
+    .default(1)
+    .describe("Device pixels per CSS pixel for the emulated viewport"),
+});
+
+/** Input for one read-only screenshot. */
 export const captureWebScreenshotInputSchema = z.strictObject({
   cdp_endpoint: browserObservationEndpointSchema,
   allowed_origins: browserAllowedOriginsSchema,
   discovery_timeout_ms: browserDiscoveryTimeoutSchema,
   target_id: z.string().min(1),
   command_timeout_ms: webRuntimeCommandTimeoutSchema,
+  full_page: z
+    .boolean()
+    .default(false)
+    .describe(
+      "Capture the page's whole layout instead of the visible viewport, up to 16,384 device pixels in each direction.",
+    ),
+  viewport: webScreenshotViewportSchema
+    .optional()
+    .describe(
+      "Emulate this viewport size for the capture and clear the override afterwards. Omit to keep the browser's current size.",
+    ),
 });
 export type CaptureWebScreenshotInput = z.infer<
   typeof captureWebScreenshotInputSchema
@@ -62,6 +84,33 @@ export const webScreenshotSchema = z.object({
     height: z.int().min(1),
   }),
   artifact: webScreenshotArtifactSchema,
+  /** Absent from screenshots recorded before capture settings existed. */
+  settings: z
+    .object({
+      full_page: z.boolean(),
+      viewport: z
+        .object({
+          width: z.int().positive(),
+          height: z.int().positive(),
+          device_scale_factor: z.number().positive(),
+        })
+        .nullable(),
+    })
+    .optional(),
+  /** CSS size of the page layout and of the part captured, for full-page captures. */
+  page: z
+    .object({
+      content: z.object({
+        width: z.number().min(0),
+        height: z.number().min(0),
+      }),
+      captured: z.object({
+        width: z.number().positive(),
+        height: z.number().positive(),
+      }),
+    })
+    .nullable()
+    .optional(),
   completeness: browserCompletenessSchema,
   limitations: z.array(z.string()),
 });
