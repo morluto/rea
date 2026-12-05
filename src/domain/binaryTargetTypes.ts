@@ -32,6 +32,7 @@ export const BINARY_ARCHITECTURES = [
   "6502",
   "riscv",
   "powerpc",
+  "loongarch",
   "m68k",
   "hexagon",
   "xtensa",
@@ -123,6 +124,7 @@ export const ELF_METADATA_ARCHITECTURES = [
   "mips",
   "riscv",
   "powerpc",
+  "loongarch",
   "xtensa",
 ] as const satisfies readonly BinaryArchitecture[];
 
@@ -423,6 +425,10 @@ export type BinaryTarget =
   | (ElfFamilyTarget<"powerpc"> & {
       /** Family identity does not select a processor variant. */
       readonly powerpc: ElfFamilyMetadata;
+    })
+  | (ElfFamilyTarget<"loongarch"> & {
+      /** Family identity does not select an ABI or floating-point variant. */
+      readonly loongarch: ElfFamilyMetadata;
     })
   | ElfFamilyTarget<"hexagon">
   | (ElfFamilyTarget<"xtensa"> & {
