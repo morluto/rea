@@ -58,6 +58,13 @@ const artifactOf = (bytes: Uint8Array) => ({
   bytes: bytes.length,
 });
 
+const basePackageJsonFields = () => ({
+  name: "hello",
+  publisher: "demo",
+  version: "1.2.3",
+  engines: { vscode: "^1.74.0" },
+});
+
 const parseFixtureReport = async (bytes: Uint8Array) =>
   vsixPackageSchema.parse(
     await parseVsixPackage(bytes, artifactOf(bytes), defaults),
@@ -268,10 +275,7 @@ it("caps contributed commands and keeps the omitted count", async () => {
   );
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
-      name: "hello",
-      publisher: "demo",
-      version: "1.2.3",
-      engines: { vscode: "^1.74.0" },
+      ...basePackageJsonFields(),
       contributes: { commands },
     }),
   });
@@ -284,10 +288,7 @@ it("caps contributed commands and keeps the omitted count", async () => {
 it("counts a single contributed command object as one command", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
-      name: "hello",
-      publisher: "demo",
-      version: "1.2.3",
-      engines: { vscode: "^1.74.0" },
+      ...basePackageJsonFields(),
       contributes: { commands: { command: "demo.run", title: "Run" } },
     }),
   });
@@ -303,10 +304,7 @@ it("counts a single contributed command object as one command", async () => {
 it("reports an empty contributes key as a limitation and keeps the report", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
-      name: "hello",
-      publisher: "demo",
-      version: "1.2.3",
-      engines: { vscode: "^1.74.0" },
+      ...basePackageJsonFields(),
       contributes: { "": [], commands: [] },
     }),
   });
@@ -775,10 +773,7 @@ const missingOutEntryPoint = () => ({ path: "extension/out", present: false });
 
 const packageJsonWithMain = (main: string): string =>
   JSON.stringify({
-    name: "hello",
-    publisher: "demo",
-    version: "1.2.3",
-    engines: { vscode: "^1.74.0" },
+    ...basePackageJsonFields(),
     main,
   });
 
@@ -1135,10 +1130,7 @@ it("keeps a Zstandard decoder window refusal as a memory limit instead of a malf
 it("keeps activation events literal before classifying them as eager", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
-      name: "hello",
-      publisher: "demo",
-      version: "1.2.3",
-      engines: { vscode: "^1.74.0" },
+      ...basePackageJsonFields(),
       activationEvents: ["* ", "onStartupFinished ", "*", "onStartupFinished"],
     }),
   });
@@ -1154,10 +1146,7 @@ it("keeps activation events literal before classifying them as eager", async () 
 it("keeps contributed command identifiers literal next to their activation events", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
-      name: "hello",
-      publisher: "demo",
-      version: "1.2.3",
-      engines: { vscode: "^1.74.0" },
+      ...basePackageJsonFields(),
       activationEvents: ["onCommand:demo.run "],
       contributes: {
         commands: [
@@ -1180,10 +1169,7 @@ it("keeps contributed command identifiers literal next to their activation event
 it("keeps declared API proposal names literal", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
-      name: "hello",
-      publisher: "demo",
-      version: "1.2.3",
-      engines: { vscode: "^1.74.0" },
+      ...basePackageJsonFields(),
       enabledApiProposals: [
         "terminalDataWriteEvent ",
         "terminalDataWriteEvent",
@@ -1249,10 +1235,7 @@ it("selects the exact package.json beside a case-only variant", async () => {
 it("resolves dot segments in entry points under extension/", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
-      name: "hello",
-      publisher: "demo",
-      version: "1.2.3",
-      engines: { vscode: "^1.74.0" },
+      ...basePackageJsonFields(),
       main: "./out/./lib/../extension.js",
       browser: "../outside/web.js",
     }),
@@ -1271,10 +1254,7 @@ it("resolves dot segments in entry points under extension/", async () => {
 it("keeps an escaped entry point unresolved when a traversal member has its path", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
-      name: "hello",
-      publisher: "demo",
-      version: "1.2.3",
-      engines: { vscode: "^1.74.0" },
+      ...basePackageJsonFields(),
       main: "../outside.js",
       browser: "../outside",
     }),
@@ -1306,10 +1286,7 @@ it("keeps an escaped entry point unresolved when a traversal member has its path
 it("resolves an extension-less CommonJS main the way Node does", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
-      name: "hello",
-      publisher: "demo",
-      version: "1.2.3",
-      engines: { vscode: "^1.74.0" },
+      ...basePackageJsonFields(),
       main: "./out/extension",
       browser: "./out/web/extension",
     }),
@@ -1709,10 +1686,7 @@ it.each([".", "./", "./out/.."])(
 it("matches entry points by exact member case, reporting a case-only match", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
-      name: "hello",
-      publisher: "demo",
-      version: "1.2.3",
-      engines: { vscode: "^1.74.0" },
+      ...basePackageJsonFields(),
       main: "./out/Extension.js",
       browser: "./out/Web",
     }),
@@ -1773,10 +1747,7 @@ it("keeps backslashes literal in package.json entry points instead of matching s
   const bytes = await vsixPackageFixture({
     includeMain: false,
     packageJson: JSON.stringify({
-      name: "hello",
-      publisher: "demo",
-      version: "1.2.3",
-      engines: { vscode: "^1.74.0" },
+      ...basePackageJsonFields(),
       main: "./out\\start.js",
       browser: "./out\\web\\extension.js",
     }),
@@ -1838,10 +1809,7 @@ it("still resolves slash-separated and extensionless entry points, including bac
   const slashAndExtensionless = await vsixPackageFixture({
     includeMain: false,
     packageJson: JSON.stringify({
-      name: "hello",
-      publisher: "demo",
-      version: "1.2.3",
-      engines: { vscode: "^1.74.0" },
+      ...basePackageJsonFields(),
       main: "./out/start",
       browser: "./out/web/extension.js",
     }),
