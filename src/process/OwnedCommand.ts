@@ -567,25 +567,36 @@ const collectOwnedCommand = async (
       supervisor,
     );
   }
+  // A stop that fell back to direct group signaling already verified the
+  // tree is gone, but the token-verified cleanup ledger it replaced is
+  // still the real per-member record: keep it (and its reason) on the
+  // failure instead of dropping it once the stop is no longer incomplete.
+  const stopCleanupResult = failure?.cleanupResult ?? stopped.cleanupResult;
   if (failure !== undefined)
     throw new OwnedCommandFailure(
       failure.reason,
       failure.message,
       snapshot,
-      failure.cleanupFailure,
+      failure.cleanupFailure ?? stopCleanupResult?.reason ?? null,
       {
         cause: failure,
         cancellation,
         processError: failure.processError,
-        ...(failure.cleanupResult === undefined
+        ...(stopCleanupResult === undefined
           ? {}
-          : { cleanupResult: failure.cleanupResult }),
+          : { cleanupResult: stopCleanupResult }),
         ...(failure.inspectionCleanup === undefined
           ? {}
           : { inspectionCleanup: failure.inspectionCleanup }),
         ...(failure.collectionFailure ? { collectionFailure: true } : {}),
       },
-      failure.resources,
+      // An interruption or collection failure is built before the stop, so
+      // it carries no resource identities of its own; the incomplete-stop
+      // path attaches the owned identities, and this path must too, or the
+      // retained ledger loses the process it belongs to.
+      failure.resources.length === 0
+        ? ownedCommandResources(launched.ownership, spawn.cwd)
+        : failure.resources,
     );
   if (callerSignal?.aborted)
     throw new OwnedCommandFailure(

@@ -100,6 +100,10 @@ it("signals the directly owned group when token-verified cleanup fails on token 
       processGroupId: 910,
       mismatchedPids: [910],
     },
+    // The fallback stop keeps the real per-member ledger that
+    // token-verified cleanup refused, instead of dropping it once the
+    // tree is verified gone.
+    cleanupResult: mismatchCleanup(),
   });
   expect(requestStop).toHaveBeenCalledWith("SIGTERM");
   expect(requestStop).not.toHaveBeenCalledWith("SIGKILL");

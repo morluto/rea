@@ -321,6 +321,13 @@ export type ProviderProcessStopResult =
         readonly processGroupId: number;
         readonly mismatchedPids: readonly number[];
       };
+      /**
+       * The real per-member ledger from the token-verified cleanup that
+       * failed closed: which members could not be verified and why. Kept
+       * on the fallback stop so callers can still report and retain the
+       * mismatch instead of silently dropping it once the group is gone.
+       */
+      readonly cleanupResult?: ProcessCleanupFailure;
     }
   | {
       readonly status: "incomplete";
@@ -1114,12 +1121,14 @@ export class ProviderProcessSupervisor {
       return this.#confirmTokenMismatchGroupStopped(
         tokenMismatchFallback,
         "terminated",
+        cleanup,
       );
     signalGroup("SIGKILL");
     if (await this.waitForExit(options.killGraceMs ?? DEFAULT_KILL_GRACE_MS))
       return this.#confirmTokenMismatchGroupStopped(
         tokenMismatchFallback,
         "killed",
+        cleanup,
       );
     return undefined;
   }
@@ -1129,7 +1138,10 @@ export class ProviderProcessSupervisor {
    * helpers or detached descendants. Re-run the token-verified cleanup for a
    * fresh observation: a clean re-check proves the tree is gone, while
    * survivors return an incomplete stop so the caller can retry instead of
-   * caching a success that leaves the tree alive.
+   * caching a success that leaves the tree alive. A clean re-check still
+   * keeps the original mismatch ledger on the result: the re-check proves
+   * the tree is gone, but the ledger is the real record of which members
+   * token-verified cleanup refused and why.
    */
   async #confirmTokenMismatchGroupStopped(
     tokenMismatchFallback: {
@@ -1137,9 +1149,11 @@ export class ProviderProcessSupervisor {
       readonly mismatchedPids: readonly number[];
     },
     status: "terminated" | "killed",
+    cleanup: ProcessCleanupFailure,
   ): Promise<ProviderProcessStopResult> {
     const recheck = await this.#ownedCleanup(undefined);
-    if (recheck.cleaned) return { status, tokenMismatchFallback };
+    if (recheck.cleaned)
+      return { status, tokenMismatchFallback, cleanupResult: cleanup };
     return incompleteCleanup(recheck);
   }
 

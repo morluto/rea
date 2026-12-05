@@ -706,7 +706,7 @@ it("returns a timeout for a running process after independent cleanup", async ()
 });
 
 it.skipIf(process.platform === "win32").each(["cancelled", "timeout"] as const)(
-  "retains the real per-member cleanup ledger after %s and settles after cooperative exit",
+  "retains the real per-member cleanup ledger after %s and settles after the token-mismatch fallback stops the tree",
   async (reason) => {
     const childScript =
       'process.stdin.once("data", () => process.exit(0)); process.stdout.write("child-ready\\n")';
@@ -781,12 +781,15 @@ it.skipIf(process.platform === "win32").each(["cancelled", "timeout"] as const)(
         `pid:${launched.ownership.leaderPid}`,
         `process-group:${launched.ownership.processGroupId}`,
       ]);
-      // An unresolved member does not grant authority to signal the shared group.
+      // The token-mismatch fallback proved ownership from the live leader,
+      // signaled the group directly, and re-verified the tree is gone, so
+      // the leader and the mismatched members are dead — the ledger above
+      // is the retained record of why token-verified cleanup refused them.
       const acquiredPid = launched.ownership.leaderPid;
-      expect(() => process.kill(acquiredPid, 0)).not.toThrow();
+      expect(() => process.kill(acquiredPid, 0)).toThrow();
       if (cleanup?.cleaned === false) {
         for (const member of cleanup.failures ?? []) {
-          expect(() => process.kill(member.pid, 0)).not.toThrow();
+          expect(() => process.kill(member.pid, 0)).toThrow();
           expect(failure.cleanupFailure).toContain(String(member.pid));
         }
       }
