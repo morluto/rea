@@ -8,6 +8,7 @@ import {
 import { CoverageAccumulator } from "../../domain/coverageAccumulator.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import { managedDecodeBudget } from "../../domain/managed/managedDecodeBudget.js";
+import { DEFAULT_MANAGED_REPRESENTATION_BYTES } from "../../domain/managed/managedInspectionLimits.js";
 import {
   metadataRowCursor,
   readMetadataString,
@@ -16,7 +17,11 @@ import {
 import { readManagedMetadataLayout } from "../../domain/managed/managedMetadataLayout.js";
 import { readMemberReferenceRowFacts } from "../../domain/managed/managedMemberReferenceRows.js";
 import { readManagedPeLayout } from "../../domain/managed/managedPeReader.js";
-import { ManagedReaderFailure } from "../../domain/managed/managedReaderFailure.js";
+import { ManagedRepresentationFailure } from "../../domain/managed/managedDecodeBudget.js";
+import {
+  ManagedReaderFailure,
+  managedIssueTargetFailure,
+} from "../../domain/managed/managedReaderFailure.js";
 import { readTypeMemberListFacts } from "../../domain/managed/managedTypeMemberLists.js";
 import {
   PROTOBUF_DESCRIPTORS_FORMAT,
@@ -24,7 +29,11 @@ import {
   type RecoverProtobufDescriptorsInput,
   type RecoveredProtobufDescriptor,
 } from "../../domain/managed/protobufDescriptors.js";
-import { decodeLimit, unsupportedInput } from "../../domain/parseFailure.js";
+import {
+  decodeLimit,
+  malformedInput,
+  unsupportedInput,
+} from "../../domain/parseFailure.js";
 import { methodBody } from "../ManagedMethodBodyReader.js";
 import {
   readMethodDefinitionName,
@@ -109,7 +118,7 @@ const summarize = (
  * order; nothing is loaded or run, and obfuscated or computed strings are
  * out of reach.
  */
-export const recoverProtobufDescriptors = (
+const recover = (
   bytes: Buffer,
   artifact: ProtobufDescriptors["artifact"],
   input: Pick<
@@ -276,7 +285,12 @@ export const recoverProtobufDescriptors = (
           }
         }
       } catch (cause: unknown) {
-        if (!(cause instanceof ManagedReaderFailure)) throw cause;
+        // A budget stops the whole call; a malformed body is one omission.
+        if (
+          !(cause instanceof ManagedReaderFailure) ||
+          cause instanceof ManagedRepresentationFailure
+        )
+          throw cause;
         unreadable += 1;
       }
     }
@@ -359,4 +373,43 @@ export const recoverProtobufDescriptors = (
     },
     limitations,
   };
+};
+
+/**
+ * {@link recover}, with the managed reader's refusals as parse failures: a
+ * representation budget is a named limit, other issues malformed or
+ * unsupported input.
+ */
+export const recoverProtobufDescriptors = (
+  ...args: Parameters<typeof recover>
+): ProtobufDescriptors => {
+  try {
+    return recover(...args);
+  } catch (cause: unknown) {
+    if (cause instanceof ManagedRepresentationFailure)
+      throw decodeLimit(
+        PROTOBUF_DESCRIPTORS_FORMAT,
+        cause.message,
+        {
+          name: "max_metadata_representation_bytes",
+          maximum:
+            args[2].max_metadata_representation_bytes ??
+            DEFAULT_MANAGED_REPRESENTATION_BYTES,
+        },
+        { cause },
+      );
+    if (!(cause instanceof ManagedReaderFailure)) throw cause;
+    const failure = managedIssueTargetFailure(cause.issue);
+    const site = {
+      cause,
+      field: cause.issue.scope,
+      ...(cause.issue.offset === null ? {} : { offset: cause.issue.offset }),
+    };
+    if (failure?.kind === "unsupported")
+      throw unsupportedInput(PROTOBUF_DESCRIPTORS_FORMAT, cause.message, {
+        ...site,
+        undecodedContent: true,
+      });
+    throw malformedInput(PROTOBUF_DESCRIPTORS_FORMAT, cause.message, site);
+  }
 };
