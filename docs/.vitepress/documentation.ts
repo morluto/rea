@@ -154,6 +154,11 @@ export const documentationSections = [
         source: "guides/native/pe-overlay.md",
         route: "/pe-overlay",
       },
+      {
+        text: "Amiga Hunk executables",
+        source: "guides/native/amiga-hunk-executables.md",
+        route: "/amiga-hunk-executables",
+      },
       guideAtRoute(
         "Match native functions across builds",
         "/native-function-matching",
