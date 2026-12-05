@@ -19,6 +19,10 @@ import type { GhidraAnalyzerOption } from "../config/ghidraAnalyzerOptions.js";
 import { ghidraProducerIdentity } from "./GhidraProducerIdentity.js";
 import type { GhidraInstallationInspection } from "./GhidraInstallation.js";
 import {
+  ghidraLoongArchLanguage,
+  ghidraLoongArchProfileParameters,
+} from "./GhidraLoongArchProfile.js";
+import {
   isLegacyMipsAdmission,
   ghidraMipsProfileParameters,
   ghidraMipsLanguageOverride,
@@ -81,6 +85,7 @@ const readOnlyLoaderRelocationSemantics = "read-only-relocation-limitations";
 export const ghidraPinnedLanguage = (
   target: BinaryTarget,
 ): GhidraLanguageOverride | undefined =>
+  ghidraLoongArchLanguage(target) ??
   ghidraMipsLanguageOverride(target) ??
   ghidraArmLanguageOverride(target) ??
   ghidraRiscvLanguageOverride(target) ??
@@ -280,7 +285,9 @@ export const resolveGhidraAnalysisProfile = async (
         `The caller-selected processor or compiler specification is outside the verified ${
           target.architecture === "riscv"
             ? "generic little-endian RISC-V"
-            : "endian-matched MIPS32"
+            : target.architecture === "loongarch"
+              ? "little-endian ELF64 LP64D LoongArch"
+              : "endian-matched MIPS32"
         } profile. The requested override has not been changed.`,
         pinnedLanguage,
       ),
@@ -393,6 +400,7 @@ export const resolveGhidraAnalysisProfile = async (
                 : { loader_fallback: com.fallback }),
             }),
         ...analyzerParameters,
+        ...ghidraLoongArchProfileParameters(target),
         ...ghidraMipsProfileParameters(target, languageOverride),
         ...ghidraArmProfileParameters(target),
         ...ghidraRiscvProfileParameters(target),
@@ -554,11 +562,13 @@ export const existingGhidraAnalysisProfile = (
   provider: Parameters<typeof createAnalysisProfile>[0],
   project: JsonValue,
 ) => {
+  const loongarchElf = ghidraLoongArchProfileParameters(target).loongarch_elf;
   const mipsElf = ghidraMipsProfileParameters(target).mips_elf;
   return createAnalysisProfile(provider, {
     target_kind: target.kind,
     target_format: target.format,
     architecture: target.architecture ?? null,
+    ...(loongarchElf === undefined ? {} : { loongarch_elf: loongarchElf }),
     ...(mipsElf === undefined ? {} : { mips_elf: mipsElf }),
     import_mode: "existing-project-private-copy",
     ...sharedAnalysisSemantics(),
