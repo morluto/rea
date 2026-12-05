@@ -41,6 +41,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Linux kernel build config](guides/native/kernel-build-config.md)
 - [Recorded crash evidence](guides/native/recorded-crashes.md)
 - [Windows Shell Link shortcuts](guides/native/windows-shortcut.md)
+- [UniFFI libraries](guides/native/uniffi-libraries.md)
 - [Acquired NTFS metadata](guides/native/ntfs-metadata.md)
 - [Binary hardening](binary-hardening.md)
 - [ELF note tables](elf-notes.md)

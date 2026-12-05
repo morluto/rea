@@ -740,6 +740,7 @@ const ABSOLUTE_PATH_FIELDS = [
   "inspect_python_pyc path",
   "inspect_uefi_firmware path",
   "inspect_uefi_nvram path",
+  "inspect_uniffi_library path",
   "inspect_v8_code_cache path",
   "inspect_vsix_package path",
   "inspect_yara_matches path",
