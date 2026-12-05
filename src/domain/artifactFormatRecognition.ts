@@ -58,7 +58,9 @@ import { hasDebPackageHeader } from "./deb/debPackage.js";
 import { observePythonBytecodePrefix } from "./python/pythonBytecodeIdentity.js";
 import { hasEvtxHeader } from "./evtxArchive/evtxArchiveFormat.js";
 import { hasSqliteHeader } from "./sqliteFormat.js";
+import { hasGzipMagic, readGzipPrefix } from "./gzipPrefix.js";
 import { recognizeTarPrefix, tarHeaderRefusal } from "./tarFormat.js";
+import { hasWarcHeader } from "./warcArchive/warcArchiveFormat.js";
 import {
   hasDdsHeader,
   hasGlbHeader,
@@ -145,6 +147,7 @@ export const STANDALONE_ARTIFACT_FORMATS = [
   "esp-nvs",
   "deb",
   "labview-rsrc",
+  "warc",
 ] as const;
 
 export type StandaloneArtifactFormat =
@@ -209,6 +212,20 @@ const when =
   ({ prefix }: ArtifactRecognitionInput): Recognition | undefined =>
     claims(prefix) ? { state: "recognized", format } : undefined;
 
+const gzipPrefixCache = new WeakMap<Buffer, Buffer | undefined>();
+/**
+ * The one decode of a gzip-wrapped prefix per recognition. Several format
+ * checks inspect the same member (tar, then WARC), so the first decode is
+ * kept for the later ones instead of inflating the bytes again.
+ */
+const decodedGzip = (prefix: Buffer): Buffer | undefined => {
+  if (!hasGzipMagic(prefix)) return undefined;
+  if (!gzipPrefixCache.has(prefix)) {
+    gzipPrefixCache.set(prefix, readGzipPrefix(prefix));
+  }
+  return gzipPrefixCache.get(prefix);
+};
+
 const whenClaimed =
   (
     format: RecognizedArtifactFormat,
@@ -266,7 +283,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
     // Its magic and checksum outrank the printable magics below, which a tar's
     // first member name can spell, such as `GDPC`, `UnityFS` or `EX-`.
     ({ prefix }) =>
-      recognizeTarPrefix(prefix) === undefined
+      recognizeTarPrefix(prefix, decodedGzip(prefix)) === undefined
         ? undefined
         : { state: "recognized", format: "tar" },
     when("godot-pck", hasGodotPckHeader),
@@ -276,6 +293,15 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
       (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgHeader(prefix),
     ),
     when("apple-img4", hasImage4Prefix),
+    // A WARC record begins with its own version line, plain or gzip-wrapped.
+    // Both this and the tar check above reuse the one gzip decode per prefix.
+    ({ prefix }) => {
+      const decoded = decodedGzip(prefix);
+      return hasWarcHeader(prefix) ||
+        (decoded !== undefined && hasWarcHeader(decoded))
+        ? { state: "recognized", format: "warc" }
+        : undefined;
+    },
     when("mql-program", hasMqlProgramMagic),
     // An invalid tar header is refused only after those magics: their own
     // content can hold `ustar` at 257 without a valid tar checksum.

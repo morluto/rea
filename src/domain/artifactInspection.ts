@@ -833,6 +833,11 @@ const STANDALONE_FORMAT_READERS = {
     rationale:
       "Inventory RSRC blocks, section codings and heap presence without executing the artifact.",
   },
+  warc: {
+    operation: "inspect_warc_archive",
+    rationale:
+      "Inventory WARC records and captured HTTP headers without contacting the archived endpoints.",
+  },
 } as const satisfies Record<
   "uefi" | StandaloneArtifactFormat,
   { readonly operation: string; readonly rationale: string }

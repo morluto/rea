@@ -78,6 +78,17 @@ describe("parsePeOverlay ranges", () => {
     expect(parse(peOverlayImage()).header_anomalies).toEqual([]);
   });
 
+  it("recognizes a WARC stream in an overlay without decoding its records", () => {
+    const trailing = Buffer.from(
+      "WARC/1.1\r\nWARC-Type: resource\r\nContent-Length: 0\r\n\r\n",
+    );
+    expect(parse(peOverlayImage({ trailing })).ranges[0]).toMatchObject({
+      role: "other",
+      leading_format: "warc",
+      size: trailing.length,
+    });
+  });
+
   it("recognizes an EVTX header in an overlay without decoding its records", () => {
     const trailing = Buffer.from("ElfFile\0");
     expect(parse(peOverlayImage({ trailing })).ranges[0]).toMatchObject({
