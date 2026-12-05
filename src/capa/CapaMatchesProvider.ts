@@ -132,6 +132,8 @@ interface CompletedAdmittedFiles {
   target: CompletedFileIdentity | undefined;
   /** Rule bytes staged before the rule file being staged. */
   ruleBytesStaged: number;
+  /** Whether the rule file being staged is the last one selected. */
+  ruleIsLast: boolean;
 }
 
 /** The caller's rules as staged into the snapshot, and the digest that binds them. */
@@ -596,6 +598,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
       rule: undefined,
       target: undefined,
       ruleBytesStaged: 0,
+      ruleIsLast: false,
     };
     try {
       return ok(
@@ -704,7 +707,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
     const files: StagedSnapshotFile[] = [];
     const manifest: { path: string; sha256: string }[] = [];
     let bytes = 0;
-    for (const { parts, sourcePath } of relativeFiles) {
+    for (const [index, { parts, sourcePath }] of relativeFiles.entries()) {
       setPhase({
         path: sourcePath,
         field: "rules_path",
@@ -712,6 +715,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
       });
       completedFiles.rule = undefined;
       completedFiles.ruleBytesStaged = bytes;
+      completedFiles.ruleIsLast = index === relativeFiles.length - 1;
       // Every rule file draws on one shared allowance, enforced before and
       // while each file is copied, so the snapshot never holds more than
       // max_rule_bytes of rules.
@@ -1021,9 +1025,11 @@ export class CapaMatchesProvider implements CapaMatchesPort {
               ? Number(failure.observedBytes)
               : undefined;
           // A rule file is refused by the shared rule allowance, which
-          // already holds the rule files staged before it.
+          // already holds the rule files staged before it. Only when the
+          // refused file is the last one selected is that sum the total the
+          // rules need; before then it is a lower bound, so it is omitted.
           const ruleRequired =
-            observed === undefined
+            observed === undefined || !completedFiles.ruleIsLast
               ? undefined
               : completedFiles.ruleBytesStaged + observed;
           const isRule = read.field === "rules_path";

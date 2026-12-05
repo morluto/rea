@@ -423,6 +423,33 @@ describe("inspect_capa_matches with a capa stand-in", () => {
     expect(report.limits.max_rule_bytes).toBe(ruleBytes * 2);
   });
 
+  it("omits max_rule_bytes required_value when rule files remain unmeasured", async () => {
+    const { root, sample, service } = await fixture("match");
+    const rules = join(root, "rules");
+    await mkdir(rules, { recursive: true });
+    await writeFile(join(rules, "one.yml"), RULE);
+    await writeFile(join(rules, "two.yml"), RULE);
+    await writeFile(join(rules, "three.yml"), RULE);
+    const ruleBytes = Buffer.byteLength(RULE);
+    const refused = await service.inspect({
+      path: sample,
+      rules_path: rules,
+      // The second rule file is refused while a third is still unread, so
+      // the bytes staged so far only bound the total from below.
+      max_rule_bytes: ruleBytes * 2 - 1,
+    });
+    expect(refused.ok, JSON.stringify(refused)).toBe(false);
+    if (refused.ok) return;
+    const projected = projectAnalysisError(refused.error);
+    expect(projected.details).toMatchObject({
+      limit: {
+        parameter: "max_rule_bytes",
+        effective_value: ruleBytes * 2 - 1,
+      },
+    });
+    expect(projected.details?.limit).not.toHaveProperty("required_value");
+  });
+
   it("binds a single rule file by its name and contents", async () => {
     const { root, sample, args, service } = await fixture("match");
     const rules = join(root, "only-rule.yml");

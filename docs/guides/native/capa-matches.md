@@ -153,7 +153,9 @@ rather than replaced by the default.
   private snapshot, shared by every rule file, so a large rules directory
   cannot fill the temporary filesystem before capa runs. A rule file that would
   take the total past it is refused on `rules_path` with `details.limit` naming
-  `max_rule_bytes` and its `required_value`.
+  `max_rule_bytes`. It reports `required_value` only when the refused file is
+  the last one selected, where the total is known; otherwise the total is not
+  yet measured and no `required_value` is reported.
 
 ## Errors
 
