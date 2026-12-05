@@ -11,8 +11,14 @@ export const hasGzipMagic = (prefix: Uint8Array): boolean =>
 export const GZIP_PROBE_INPUT_BYTES = 2048;
 export const GZIP_PROBE_OUTPUT_BYTES = 4 * 1024 * 1024;
 
-/** Bytes of a complete RFC 1952 header, including its optional fields. */
-const gzipHeaderBytes = (prefix: Uint8Array): number | undefined => {
+/** Trailer of an RFC 1952 member: CRC32 then ISIZE. */
+export const GZIP_MEMBER_TRAILER_BYTES = 8;
+
+/**
+ * Bytes of a complete RFC 1952 header, including its optional fields, or
+ * `undefined` when the prefix ends inside it.
+ */
+export const gzipHeaderBytes = (prefix: Uint8Array): number | undefined => {
   if (prefix.length < 10) return undefined;
   const flags = prefix[3]!;
   let at = 10;
@@ -40,7 +46,10 @@ export const readGzipPrefix = (prefix: Uint8Array): Buffer | undefined => {
     // CRC32 and ISIZE. Full validation belongs to the selected reader.
     const input = prefix.subarray(
       0,
-      Math.min(header + GZIP_PROBE_INPUT_BYTES, prefix.length - 8),
+      Math.min(
+        header + GZIP_PROBE_INPUT_BYTES,
+        prefix.length - GZIP_MEMBER_TRAILER_BYTES,
+      ),
     );
     return gunzipSync(input, {
       finishFlush: zlibConstants.Z_SYNC_FLUSH,

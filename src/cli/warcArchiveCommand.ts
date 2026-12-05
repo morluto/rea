@@ -1,9 +1,5 @@
 import type { Logger } from "pino";
 
-import {
-  ArtifactResourceScope,
-  projectArtifactCloseFailure,
-} from "../resources/index.js";
 import { WARC_ARCHIVE_TOOL_CONTRACTS } from "../contracts/warcArchiveToolContracts.js";
 import {
   WARC_ARCHIVE_OPERATION as operation,
@@ -12,8 +8,8 @@ import {
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import {
+  createArtifactInspectionService,
   deliverWithService,
-  type EvidenceInspectionService,
 } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
@@ -45,10 +41,11 @@ export const registerWarcArchiveCommand = (
   );
 
 /** One-shot archive inspection that owns the file it opens. */
-const createWarcArchiveService = (): EvidenceInspectionService => {
-  const resources = new ArtifactResourceScope();
-  return {
-    inspect: async (input, { signal }) => {
+const createWarcArchiveService = () =>
+  createArtifactInspectionService(
+    WARC_ARCHIVE_PROVIDER,
+    operation,
+    async (input, resources, signal) => {
       const { inspectWarcArchiveEvidence } =
         await import("../application/warcArchive/WarcArchiveService.js");
       const inspected = await inspectWarcArchiveEvidence(input, resources, {
@@ -58,13 +55,4 @@ const createWarcArchiveService = (): EvidenceInspectionService => {
         ? { ok: true, value: inspected.value.evidence }
         : inspected;
     },
-    close: () =>
-      resources.close().catch((cause: unknown) => {
-        throw projectArtifactCloseFailure(
-          cause,
-          WARC_ARCHIVE_PROVIDER.id,
-          operation,
-        );
-      }),
-  };
-};
+  );

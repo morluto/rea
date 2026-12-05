@@ -58,12 +58,8 @@ import { hasDebPackageHeader } from "./deb/debPackage.js";
 import { observePythonBytecodePrefix } from "./python/pythonBytecodeIdentity.js";
 import { hasEvtxHeader } from "./evtxArchive/evtxArchiveFormat.js";
 import { hasSqliteHeader } from "./sqliteFormat.js";
-import {
-  hasGzipMagic,
-  recognizeTarPrefix,
-  tarHeaderRefusal,
-} from "./tarFormat.js";
-import { readGzipPrefix } from "./gzipPrefix.js";
+import { hasGzipMagic, readGzipPrefix } from "./gzipPrefix.js";
+import { recognizeTarPrefix, tarHeaderRefusal } from "./tarFormat.js";
 import { hasWarcHeader } from "./warcArchive/warcArchiveFormat.js";
 import {
   hasDdsHeader,
