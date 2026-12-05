@@ -296,7 +296,6 @@ it("counts examined slots and reports an unresolved async slot", () => {
     fixups: {
       kind: "none",
       formats: [],
-      diagnostic: createAppleDiagnosticBudget(),
       failures: [],
       issues: [],
       decode: (_address, raw) => ({ kind: "rebase", target: raw }),
