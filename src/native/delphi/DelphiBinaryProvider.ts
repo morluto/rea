@@ -219,6 +219,7 @@ const inspectSource = async (
         packageInfo = decodePackageInfo(
           await source.readRange(range.offset, range.bytes),
           range,
+          input.max_package_entries,
         );
       else if (name === DVCLAL_RESOURCE_NAME && dvclal === null)
         dvclal = {

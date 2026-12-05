@@ -26,7 +26,7 @@ requires an absolute filesystem path:
 
 | Marker          | Structure                                                 |
 | --------------- | --------------------------------------------------------- |
-| `packageinfo`   | the `PACKAGEINFO` RT_RCDATA resource decoded completely   |
+| `packageinfo`   | the `PACKAGEINFO` RT_RCDATA resource, decoded or stopped  |
 | `dvclal`        | the `DVCLAL` RT_RCDATA resource                           |
 | `tpf0_forms`    | at least one binary form stream decoded completely        |
 | `vmt_tobject`   | a validated `TObject` VMT, which has no parent            |
@@ -40,7 +40,7 @@ image has UPX or MPRESS sections (`packer_sections`) and `no_markers`
 otherwise. Unpack a packed image with the packer's own tool first.
 
 `producer` is the producer `PACKAGEINFO` records: `delphi` or `c++builder`,
-or null without a decoded `PACKAGEINFO`.
+or null without a decoded or stopped `PACKAGEINFO`.
 
 ## PACKAGEINFO
 
@@ -49,7 +49,10 @@ or null without a decoded `PACKAGEINFO`.
 (`delphi`, `c++builder`, `pre-delphi-4`, `undefined`), the runtime packages
 in `requires`, every unit compiled into the module in `units`, and a
 package's `dcp_name`. A resource that does not decode is reported with
-`status` `malformed` and its `reason`.
+`status` `malformed` and its `reason`. `max_package_entries` (default 65536)
+bounds the `requires` and `units` entries together; when it runs out,
+`status` is `stopped` with `stop_reason` `max_package_entries`, the flags are
+complete, and the entries read before the stop are kept.
 
 ## Classes
 

@@ -56,6 +56,17 @@ export const DELPHI_FORM_PROPERTY_BUDGET = {
 } as const satisfies ParameterBudget;
 
 /**
+ * `max_package_entries`: PACKAGEINFO required-package and unit rows decoded.
+ * The counts are signed 32-bit, so the resource alone does not bound them.
+ */
+export const DELPHI_PACKAGE_ENTRY_BUDGET = {
+  minimum: 1,
+  maximum: 4_194_304,
+  default_value: 65_536,
+  unit: "count",
+} as const satisfies ParameterBudget;
+
+/**
  * `max_published_members`: published method and field entries decoded across
  * all classes. Classes may share one table, so the rows a report holds are
  * bounded here rather than by `max_classes` or the table bytes.
@@ -90,6 +101,11 @@ export const inspectDelphiBinaryInputSchema = z.strictObject({
     DELPHI_PUBLISHED_MEMBER_BUDGET,
   ).describe(
     "Maximum published method and field entries to decode across all classes; decoding stops at the budget, marks the class tables it did not finish as stopped and reports coverage as partial",
+  ),
+  max_package_entries: parameterBudgetSchema(
+    DELPHI_PACKAGE_ENTRY_BUDGET,
+  ).describe(
+    "Maximum PACKAGEINFO required-package and unit entries to decode; decoding stops at the budget and reports PACKAGEINFO as stopped with the entries read before it",
   ),
   max_form_objects: parameterBudgetSchema(DELPHI_FORM_OBJECT_BUDGET).describe(
     "Maximum DFM objects to decode across all forms; decoding stops at the budget and reports the form as stopped",
@@ -129,20 +145,33 @@ export const PACKAGE_PRODUCERS = [
   "delphi",
 ] as const;
 
+const packageHeaderFields = {
+  offset: uint,
+  bytes: uint,
+  flags: uint,
+  module_type: z.enum(PACKAGE_MODULE_TYPES),
+  producer: z.enum(PACKAGE_PRODUCERS),
+  /** Runtime packages this module requires. */
+  requires: z.array(z.string()),
+  /** Units compiled into this module, in PACKAGEINFO order. */
+  units: z.array(z.strictObject({ name: z.string(), flags: uint })),
+};
+
 const packageInfoSchema = z.discriminatedUnion("status", [
   z.strictObject({
     status: z.literal("decoded"),
-    offset: uint,
-    bytes: uint,
-    flags: uint,
-    module_type: z.enum(PACKAGE_MODULE_TYPES),
-    producer: z.enum(PACKAGE_PRODUCERS),
-    /** Runtime packages this module requires. */
-    requires: z.array(z.string()),
-    /** Units compiled into this module, in PACKAGEINFO order. */
-    units: z.array(z.strictObject({ name: z.string(), flags: uint })),
+    ...packageHeaderFields,
     /** The DCP/BPI name a package records; null for other modules. */
     dcp_name: z.string().nullable(),
+  }),
+  /**
+   * `max_package_entries` ran out: the flags are complete, and `requires`
+   * and `units` hold the entries read before the stop.
+   */
+  z.strictObject({
+    status: z.literal("stopped"),
+    ...packageHeaderFields,
+    stop_reason: z.literal("max_package_entries"),
   }),
   z.strictObject({
     status: z.literal("malformed"),
@@ -269,7 +298,9 @@ export const delphiMarkers = (
 ): DelphiMarker[] => {
   const classes = report.vmt.classes;
   const present: Record<DelphiMarker, boolean> = {
-    packageinfo: report.package_info?.status === "decoded",
+    packageinfo:
+      report.package_info !== null &&
+      report.package_info.status !== "malformed",
     dvclal: report.dvclal !== null,
     tpf0_forms: report.forms.items.some((form) => form.status === "decoded"),
     vmt_tobject: classes.some(
@@ -295,7 +326,8 @@ export const classifyDelphiBinary = (
   const markers = delphiMarkers(report);
   const info = report.package_info;
   const producer =
-    info?.status === "decoded" &&
+    info !== null &&
+    info.status !== "malformed" &&
     (info.producer === "delphi" || info.producer === "c++builder")
       ? info.producer
       : null;
@@ -350,8 +382,10 @@ const PF_MODULE_TYPE_MASK = 0xc0000000;
 export const decodePackageInfo = (
   bytes: Buffer,
   range: { readonly offset: number; readonly bytes: number },
+  maxEntries: number,
 ): DelphiPackageInfo => {
   let at = 0;
+  let remaining = maxEntries;
   const fail = (reason: string): DelphiPackageInfo => ({
     status: "malformed",
     ...range,
@@ -375,11 +409,30 @@ export const decodePackageInfo = (
   };
   if (bytes.length < 4) return fail("Flags are truncated.");
   const flags = new BinaryReader(bytes, true, "pe").u32(0);
+  const header = {
+    ...range,
+    flags,
+    module_type:
+      PACKAGE_MODULE_TYPES[(flags >>> PF_MODULE_TYPE_SHIFT) & 3] ?? "unknown",
+    producer:
+      PACKAGE_PRODUCERS[(flags >>> PF_PRODUCER_SHIFT) & 3] ?? "undefined",
+  } as const;
+  const requires: string[] = [];
+  const units: { name: string; flags: number }[] = [];
+  // Each row is charged before it is allocated.
+  const stopped = (): DelphiPackageInfo => ({
+    status: "stopped",
+    ...header,
+    requires,
+    units,
+    stop_reason: "max_package_entries",
+  });
   at = 4;
   const requiresCount = count("Requires");
   if (typeof requiresCount === "string") return fail(requiresCount);
-  const requires: string[] = [];
   for (let index = 0; index < requiresCount; index += 1) {
+    if (remaining === 0) return stopped();
+    remaining -= 1;
     at += 1; // HashCode
     const value = name("Required package");
     if (value === undefined)
@@ -388,8 +441,9 @@ export const decodePackageInfo = (
   }
   const containsCount = count("Contains");
   if (typeof containsCount === "string") return fail(containsCount);
-  const units: { name: string; flags: number }[] = [];
   for (let index = 0; index < containsCount; index += 1) {
+    if (remaining === 0) return stopped();
+    remaining -= 1;
     if (at + 2 > bytes.length)
       return fail(`Unit ${String(index)} is truncated.`);
     const unitFlags = bytes[at] ?? 0;
@@ -409,12 +463,7 @@ export const decodePackageInfo = (
   }
   return {
     status: "decoded",
-    ...range,
-    flags,
-    module_type:
-      PACKAGE_MODULE_TYPES[(flags >>> PF_MODULE_TYPE_SHIFT) & 3] ?? "unknown",
-    producer:
-      PACKAGE_PRODUCERS[(flags >>> PF_PRODUCER_SHIFT) & 3] ?? "undefined",
+    ...header,
     requires,
     units,
     dcp_name: dcpName,
