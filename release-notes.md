@@ -1444,6 +1444,7 @@
 * **javascript:** share explicit AST property expectations ([#16767](https://github.com/morluto/rea/issues/16767)) ([2374426](https://github.com/morluto/rea/commit/2374426450cc0a240fd068487c7b1a2edab42846))
 * **javascript:** share graph comparison inputs ([#15763](https://github.com/morluto/rea/issues/15763)) ([55d86fa](https://github.com/morluto/rea/commit/55d86facac584f9884ee10f06b0ba6dd69883fd0))
 * **javascript:** share literal mapping assertions ([#16360](https://github.com/morluto/rea/issues/16360)) ([7a06eba](https://github.com/morluto/rea/commit/7a06eba0f5890452bd197ba5579ff381e45266d7))
+* **javascript:** share main module path fixtures ([#17142](https://github.com/morluto/rea/issues/17142)) ([299b616](https://github.com/morluto/rea/commit/299b616a6c5f420375c29fb390546e56de34ea07))
 * **javascript:** share memo binding setup ([#16447](https://github.com/morluto/rea/issues/16447)) ([8fc70ae](https://github.com/morluto/rea/commit/8fc70aeba08e465dd0e1cb0b56b0c75c5992f1a3))
 * **javascript:** share named call fixture traversal ([#15962](https://github.com/morluto/rea/issues/15962)) ([f02b3e3](https://github.com/morluto/rea/commit/f02b3e3ada232c66d0802c9bf7fdc5a65f61928b))
 * **javascript:** share package subpath fixtures ([#15908](https://github.com/morluto/rea/issues/15908)) ([d4c89cc](https://github.com/morluto/rea/commit/d4c89cc7cbb861298762ddf88fab5ea6aeaf02c3))
