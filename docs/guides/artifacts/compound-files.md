@@ -47,6 +47,7 @@ Each reachable directory entry is one occurrence with kind
 | `index`                                  | Position in the directory table                                              |
 | `role`                                   | `storage`, `stream`, `root-storage` or `undefined-type`                      |
 | `declared_type`                          | The type byte as stored                                                      |
+| `declared_name`                          | The declared name, or null when its length or encoding is invalid            |
 | `parent_index`                           | Directory entry that owns this one, or null for the root                     |
 | `left_sibling`, `right_sibling`, `child` | Tree links, null when free                                                   |
 | `starting_sector`                        | First sector of a stream, or null                                            |

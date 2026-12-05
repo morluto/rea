@@ -7,6 +7,10 @@ import { expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 import { CompoundFileArtifactReader } from "./CompoundFileArtifactReader.js";
+import { ARTIFACT_COMPARISON_EXAMPLE } from "../contracts/artifactComparisonExample.js";
+import { artifactInventoryResultSchema } from "../domain/artifactGraph.js";
+import { compareArtifacts } from "../domain/artifactComparison.js";
+import { createEvidence } from "../domain/evidence.js";
 import {
   COMPOUND_FILE_FIXED_LIMITS,
   COMPOUND_FILE_MAX_BYTES,
@@ -369,6 +373,60 @@ it("keeps an unsafe name as a source path instead of aborting the inventory", as
   // entry is still listed under its source ordinal and the raw name is kept.
   expect(listed?.logical_path).toBe("entry-1");
   expect(listed?.source_path).toBe("../escape");
+  // The name that could not name a path is still a declaration.
+  expect(listed?.format_metadata).toMatchObject({
+    kind: "compound-file-entry",
+    declared_name: "../escape",
+  });
+});
+
+it("compares the declared name of a member listed under its source ordinal", async () => {
+  // Two orphan mini streams at the same directory ordinal, renamed from LostA
+  // to LostB. Neither can claim a logical path, so both are listed as entry-1;
+  // `source_path` is not compared for non-directory carriers, and the declared
+  // type and size are equal, so without the declared name the rename would
+  // report no change at all.
+  const evidence = async (name: string) => {
+    const inventory = artifactInventoryResultSchema.parse(
+      await scanCanonicalArtifactInventory(
+        await write(
+          "renamed.automaticDestinations-ms",
+          compoundFile({
+            entries: rootWith(undefined, [
+              { name, type: 2, start: 2, size: 3 },
+            ]),
+          }),
+        ),
+      ),
+    );
+    return createEvidence(
+      {
+        path: "renamed.automaticDestinations-ms",
+        sha256: inventory.manifest.root_sha256,
+        format: "compound-file",
+      },
+      ARTIFACT_COMPARISON_EXAMPLE.left.provider,
+      {
+        operation: "inventory_artifact",
+        parameters: {},
+        result: inventory,
+        confidence: "observed",
+        authority: "shipped-artifact",
+      },
+    );
+  };
+  const [left, right] = await Promise.all([
+    evidence("LostA"),
+    evidence("LostB"),
+  ]);
+  const change = compareArtifacts(left, right).changes.find(
+    (row) => row.logical_path === "entry-1",
+  );
+  expect(change).toMatchObject({
+    classification: "changed",
+    dimensions: ["metadata"],
+  });
+  expect(compareArtifacts(left, await evidence("LostA")).changes).toEqual([]);
 });
 
 it("keeps a descendant of an unusable name under its storage", async () => {

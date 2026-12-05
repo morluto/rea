@@ -547,6 +547,10 @@ const entryMetadata = (
     index: entry.index,
     role: entry.type === "unknown" ? "undefined-type" : entry.type,
     declared_type: entry.declaredType,
+    // The declared name is kept even when it cannot name a path, because an
+    // entry listed under its source ordinal would otherwise compare by type and
+    // size alone and a rename at that ordinal would report no change.
+    declared_name: entry.name,
     parent_index: entry.parentIndex,
     left_sibling: entry.leftSibling,
     right_sibling: entry.rightSibling,

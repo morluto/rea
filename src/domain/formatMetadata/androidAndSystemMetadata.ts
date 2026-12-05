@@ -845,6 +845,12 @@ export const compoundFileEntryMetadataSchema = z.strictObject({
   index: offset,
   role: z.enum(["storage", "stream", "root-storage", "undefined-type"]),
   declared_type: z.number().int().min(0).max(255),
+  /**
+   * The name its directory entry declares, kept even when the entry cannot
+   * claim a logical path (an orphan, an unusable name, a lost path claim).
+   * Null when the entry declares no name or its length or encoding is invalid.
+   */
+  declared_name: z.string().nullable(),
   parent_index: offset.nullable(),
   left_sibling: offset.nullable(),
   right_sibling: offset.nullable(),

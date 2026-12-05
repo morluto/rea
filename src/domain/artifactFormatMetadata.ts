@@ -412,16 +412,20 @@ const declarationsByKind: {
     "Its counts and offsets come from the file's own header, allocation tables and directory entries, which content comparison covers.",
   /**
    * What a directory entry declares about itself, independent of where the
-   * directory places it: its role, its declared type and, for a stream, the
-   * size the directory records. A mini stream has no content node, so its
-   * declared size is the only comparison that reports a size change. Index,
-   * parent_index, the tree links, starting_sector and storage/contiguous are
-   * placement or allocation-table facts.
+   * directory places it: its role, its declared type, its declared name and,
+   * for a stream, the size the directory records. A mini stream has no content
+   * node, so its declared size is the only comparison that reports a size
+   * change. The declared name is compared because an entry that cannot claim a
+   * logical path is listed under a source ordinal; without its name a rename
+   * at the same ordinal would compare as unchanged. Index, parent_index, the
+   * tree links, starting_sector and storage/contiguous are placement or
+   * allocation-table facts.
    */
   "compound-file-entry": {
     declaration: (metadata) => ({
       role: metadata.role,
       declared_type: metadata.declared_type,
+      declared_name: metadata.declared_name,
       stream_size: metadata.stream_size,
     }),
     // A stream whose declared size is past what a JavaScript number carries is
