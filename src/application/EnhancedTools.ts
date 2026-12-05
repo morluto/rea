@@ -210,6 +210,7 @@ export class EnhancedTools {
       case "inspect_native_dispatch_metadata":
         return inspectNativeDispatch(this.analysis, call.input.max_records, {
           signal,
+          classIdentitiesOnly: call.input.objc_class_identities_only,
           objcClassImportAddresses: call.input.objc_class_import_addresses,
           objcClassImportAddressesComplete:
             call.input.objc_class_import_addresses_complete,
@@ -337,6 +338,7 @@ export class EnhancedTools {
       "inspect_native_dispatch_metadata",
       {
         max_records: MAX_DISPATCH_METADATA_RECORDS,
+        objc_class_identities_only: true,
         objc_class_import_addresses: [...scanned.items],
         objc_class_import_addresses_complete: scanned.omitted === 0,
         ...(max_input_bytes === undefined ? {} : { max_input_bytes }),
@@ -348,6 +350,11 @@ export class EnhancedTools {
         !permitsCapabilityFallback(bindingsExecution.error) &&
         !(
           bindingsExecution.error instanceof AnalysisResourceConstraintError &&
+          bindingsExecution.error.operation ===
+            "inspect_native_dispatch_metadata" &&
+          bindingsExecution.error.reportedLimits?.input_bytes !== undefined &&
+          bindingsExecution.error.reportedLimits
+            .maximum_selectable_input_bytes !== undefined &&
           !bindingsExecution.error.cleanupIncomplete
         )
       )
@@ -361,6 +368,9 @@ export class EnhancedTools {
               : { status: "unknown", reason: bindingsExecution.error.reason },
         }),
         ...unknownClassList(bindingsExecution.error.reason),
+        ...(bindingsExecution.error instanceof AnalysisResourceConstraintError
+          ? { metadata_error: projectAnalysisError(bindingsExecution.error) }
+          : {}),
       });
     }
 
@@ -395,6 +405,11 @@ export class EnhancedTools {
           nativeSelection,
           nameSubject.format,
         ) ||
+        (nameSubject.format === "mach-o-universal" &&
+          namesSelection === undefined) ||
+        (namesSelection !== undefined &&
+          namesExecution.analysisProfile?.provider.id !==
+            namesExecution.provider.id) ||
         (namesSelection !== undefined &&
           !sameMachoTargetSelection(namesSelection, nativeSelection))
       )
@@ -410,9 +425,24 @@ export class EnhancedTools {
         );
       const { facet: _facet, ...class_list_coverage } = coverage;
       return {
-        class_list_coverage,
-        file_declared_classes: native.data.result.objc_classes.flatMap(
-          (entry) =>
+        class_list_coverage: {
+          ...class_list_coverage,
+          ...(native.data.result.objc_class_list_slots !== undefined
+            ? { total_slots: native.data.result.objc_class_list_slots }
+            : {}),
+          ...(coverage.status === "complete" &&
+          coverage.decoded < coverage.examined
+            ? {
+                status: "partial" as const,
+                reason: "class_identity_unreadable",
+              }
+            : {}),
+        },
+        file_declared_classes:
+          native.data.result.objc_class_list_entries?.filter((entry) =>
+            entry.name.includes(pattern),
+          ) ??
+          native.data.result.objc_classes.flatMap((entry) =>
             entry.is_meta_class === false &&
             entry.decode?.status === "decoded" &&
             entry.name.includes(pattern) &&
@@ -424,7 +454,7 @@ export class EnhancedTools {
                   },
                 ]
               : [],
-        ),
+          ),
       };
     })();
     if (candidates.length === 0)

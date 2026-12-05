@@ -423,6 +423,15 @@ export const dbSaveResultSchema = z.strictObject({
 /** Result of deeper ObjC/Swift metadata extraction. */
 export const objcSwiftMetadataSchema = z.strictObject({
   objc_classes: z.array(objcClassSchema).default([]),
+  objc_class_list_entries: z
+    .array(
+      z.strictObject({
+        name: z.string().min(1),
+        file_declared_address: z.string().min(1),
+      }),
+    )
+    .optional(),
+  objc_class_list_slots: z.int().nonnegative().optional(),
   objc_protocols: z.array(objcProtocolSchema).default([]),
   objc_categories: z.array(objcCategorySchema).default([]),
   swift_decls: z.array(swiftDeclSchema).default([]),
@@ -460,6 +469,12 @@ export const DEFAULT_DISPATCH_METADATA_RECORDS = 5_000;
 
 /** Selected dispatch facts and retained-image budget, shared by providers and adapters. */
 export const nativeDispatchMetadataInputSchema = z.strictObject({
+  objc_class_identities_only: z
+    .boolean()
+    .optional()
+    .describe(
+      "Read only class-list names and file-declared addresses, plus requested import bindings. max_records bounds list slots; member and Swift inventories are unexamined.",
+    ),
   max_records: z
     .number()
     .int()

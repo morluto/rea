@@ -49,7 +49,10 @@ const decoded = { status: "decoded" as const, reason: null };
 const RO_HAS_SWIFT_INITIALIZER = 1 << 6;
 
 /** Admit the local class identity once for classes, superclasses and categories. */
-const readLocalClass = (read: ObjcDispatchReaders, address: bigint) => {
+export const readLocalClass = (
+  read: Pick<ObjcDispatchReaders, "pointer" | "string">,
+  address: bigint,
+) => {
   const ro = read.pointer(address + 32n) & ~7n;
   const name = read.string(read.pointer(ro + 24n));
   if (name.length === 0)

@@ -60,6 +60,7 @@ import {
   selectMachoSlice,
   type AdmittedMachoSlice,
 } from "../domain/apple/machoSliceSelection.js";
+import { readObjcClassIdentities } from "./AppleObjcClassIdentities.js";
 import { decodeObjcDispatchFacets } from "./AppleObjcDispatchFacets.js";
 import {
   createSwiftRelativeReader,
@@ -88,6 +89,7 @@ export function* decodeAppleDispatchMetadataSteps(
   objcClassImportAddresses?: readonly string[],
   objcClassImportAddressesComplete?: boolean,
   admittedSlice?: AdmittedMachoSlice,
+  classIdentitiesOnly = false,
 ): Generator<void, ObjcSwiftMetadata, void> {
   const selected = selectMachoSlice(bytes, {
     mode: "admitted",
@@ -191,6 +193,16 @@ export function* decodeAppleDispatchMetadataSteps(
           },
         }),
   });
+  if (classIdentitiesOnly) {
+    yield* readObjcClassIdentities(
+      sections,
+      decodePointer,
+      string,
+      maxRecords,
+      result,
+    );
+    return finishMetadata(result, strings.partialCoverage());
+  }
   let records = 0;
   const budget: DispatchRecordBudget = {
     truncated: false,
@@ -320,7 +332,15 @@ export function* decodeAppleDispatchMetadataSteps(
     vtables: vtables.facts(),
     swift,
   });
-  const stringCoverage = strings.partialCoverage();
+  return finishMetadata(result, strings.partialCoverage());
+}
+
+function finishMetadata(
+  result: ObjcSwiftMetadata,
+  stringCoverage: ReturnType<
+    ReturnType<typeof createAppleMetadataStringBudget>["partialCoverage"]
+  >,
+): ObjcSwiftMetadata {
   if (stringCoverage !== undefined) result.coverage.push(stringCoverage);
   // Report arrays can re-use decoded values in multiple fields. Check their
   // actual aggregate JSON size before admitting the report to the provider.
@@ -405,6 +425,7 @@ const inputBudgetExceeded = (
 
 /** Optional per-read selections beyond the record budget. */
 export interface AppleDispatchMetadataOptions {
+  readonly classIdentitiesOnly?: boolean | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly objcClassImportAddresses?: readonly string[] | undefined;
   /** Whether the addresses cover every class-label row; omitted is unknown. */
@@ -470,6 +491,7 @@ export const inspectAppleDispatchMetadata = async (
     options.objcClassImportAddresses,
     options.objcClassImportAddressesComplete,
     target.format === "mach-o-universal" ? target.universalSlice : undefined,
+    options.classIdentitiesOnly,
   );
   let next = steps.next();
   while (!next.done) {

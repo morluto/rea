@@ -17,6 +17,7 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisOutputError,
   AnalysisCancelledError,
+  AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
 import { createAnalysisProfile } from "../domain/analysisProfile.js";
 import type { MachoTargetSelection } from "../domain/apple/machoTargetSelection.js";
@@ -65,7 +66,7 @@ const createPort = (
     nameProfile: boolean;
   }> = {},
 ): AnalysisOperationPort => ({
-  execute: async (operation: AnalysisOperation) => {
+  execute: async (operation: AnalysisOperation, parameters) => {
     if (operation === "list_names")
       return ok(
         createAnalysisExecution(
@@ -92,6 +93,10 @@ const createPort = (
         ),
       );
 
+    expect(parameters).toMatchObject({
+      max_records: 20_000,
+      objc_class_identities_only: true,
+    });
     if (nativeOverrides.metadataFailure !== undefined)
       return err(nativeOverrides.metadataFailure);
     const result = objcSwiftMetadataSchema.parse({ db_save_result: null });
@@ -278,11 +283,13 @@ describe("Objective-C class import identity composition", () => {
     ).toEqual([
       {
         max_records: 20_000,
+        objc_class_identities_only: true,
         objc_class_import_addresses: ["0x1000", "0x2000"],
         objc_class_import_addresses_complete: true,
       },
       {
         max_records: 20_000,
+        objc_class_identities_only: true,
         objc_class_import_addresses: ["0x1000"],
         objc_class_import_addresses_complete: true,
       },
@@ -593,4 +600,68 @@ it("forwards the caller-selected whole-file byte bound to the metadata reader", 
   expect(execute.mock.calls[1]?.[1]).toMatchObject({
     max_input_bytes: 402653184,
   });
+});
+
+it("withholds joined FAT inventory without exact selection and preserves native input-limit recovery", async () => {
+  const fakeFat = createPort({
+    names: [],
+    nameProfile: false,
+    imageClasses: [],
+    targetSelection: {
+      ...selection,
+      container: "fat",
+      offset: 4096,
+      container_table_sha256: "c".repeat(64),
+    },
+  });
+  const fatTool = new EnhancedTools({
+    execute: async (...args) => {
+      const r = await fakeFat.execute(...args);
+      if (!r.ok || !r.value.subject) return r;
+      return ok({
+        ...r.value,
+        subject: { ...r.value.subject, format: "mach-o-universal" },
+      });
+    },
+  });
+  await expect(
+    fatTool.executeValidated({
+      name: "get_objc_classes",
+      input: { pattern: "" },
+    }),
+  ).resolves.toMatchObject({
+    ok: true,
+    value: {
+      class_list_coverage: { status: "unknown" },
+      file_declared_classes: [],
+    },
+  });
+  const limited = new AnalysisResourceConstraintError(
+    "inspect_native_dispatch_metadata",
+    "memory",
+    "Input too large",
+    {
+      input_bytes: 1,
+      maximum_selectable_input_bytes: 4096,
+      observed_input_bytes: 512,
+    },
+    {
+      retryable: false,
+      remediationAction: "Retry with max_input_bytes of at least 512.",
+    },
+  );
+  const errorTool = new EnhancedTools(
+    createPort({ names: [], metadataFailure: limited }),
+  );
+  const response = await errorTool.executeValidated({
+    name: "get_objc_classes",
+    input: { pattern: "" },
+  });
+  expect(response).toMatchObject({
+    ok: true,
+    value: { metadata_error: {}, class_list_coverage: { status: "unknown" } },
+  });
+  expect(JSON.stringify(response)).toContain(
+    "Retry with max_input_bytes of at least 512",
+  );
 });

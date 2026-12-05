@@ -3847,3 +3847,61 @@ it("bounds repeated aliases to one long ivar encoding and reports an exhausted d
     reason: expect.stringContaining("16777216"),
   });
 });
+
+describe("bounded Objective-C class identity projection", () => {
+  const scan = (bytes: Buffer, slots: number) =>
+    decodeAppleDispatchMetadata(
+      bytes,
+      slots,
+      provenance,
+      "arm64",
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+
+  it("reads verified identities without spending slots on ivars, methods or metaclasses", () => {
+    const bytes = fixture();
+    // Superclass decoding is deliberately unavailable. The class_ro_t name is still local.
+    bytes.writeUInt32LE(0, 0x300);
+    const result = scan(bytes, 1);
+    expect(result.objc_class_list_entries).toEqual([
+      { name: "Fixture", file_declared_address: "0x100000200" },
+    ]);
+    expect(result.objc_dispatch_implementations).toEqual([]);
+    expect(result.objc_ivars).toEqual([]);
+    expect(result.coverage).toContainEqual({
+      facet: "objc_class_list",
+      status: "complete",
+      reason: null,
+      examined: 1,
+      decoded: 1,
+    });
+  });
+
+  it("records unreadable slots and counts duplicates separately from distinct identities", () => {
+    const bytes = fixture();
+    bytes.writeBigUInt64LE(24n, 144);
+    bytes.writeBigUInt64LE(0n, 0x188);
+    bytes.writeBigUInt64LE(base + 0x200n, 0x190);
+    const result = scan(bytes, 3);
+    expect(result.objc_class_list_entries).toHaveLength(1);
+    expect(result.coverage).toContainEqual(
+      expect.objectContaining({
+        facet: "objc_class_list",
+        status: "partial",
+        examined: 3,
+        decoded: 2,
+      }),
+    );
+    expect(scan(bytes, 1).coverage).toContainEqual(
+      expect.objectContaining({
+        facet: "objc_class_list",
+        status: "partial",
+        examined: 1,
+        decoded: 1,
+      }),
+    );
+  });
+});
