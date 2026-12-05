@@ -1,0 +1,319 @@
+import { buffer } from "node:stream/consumers";
+import { expect, it } from "vitest";
+import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
+import {
+  dotnetResourcesFile,
+  resourceBytes,
+  resourceDecimal,
+  resourceInt32,
+  resourceNull,
+  resourceSerialized,
+  resourceStream,
+  resourceString,
+  type DotnetResourceFixtureValue,
+} from "../../tests/fixtures/dotnetResources.js";
+import {
+  DEFAULT_DOTNET_RESOURCES_READER_LIMITS,
+  type DotnetResourcesReaderLimits,
+} from "../domain/artifactReaderLimits.js";
+import type {
+  ArtifactEntry,
+  ArtifactReaderTraversal,
+} from "../resources/index.js";
+import { DotnetResourcesArtifactReader } from "./DotnetResourcesArtifactReader.js";
+
+const inspect = async (
+  bytes: Buffer,
+  limits?: Partial<DotnetResourcesReaderLimits>,
+) => {
+  const path = await createTestTempFile(
+    "rea-dotnet-resources-",
+    "Strings.resources",
+    bytes,
+  );
+  const reader = new DotnetResourcesArtifactReader(path, undefined, {
+    ...DEFAULT_DOTNET_RESOURCES_READER_LIMITS,
+    ...limits,
+  });
+  const entries: ArtifactEntry[] = [];
+  const coverage: ArtifactReaderTraversal[] = [];
+  try {
+    let failure: unknown;
+    try {
+      for await (const entry of reader.entries(undefined, {
+        onCoverage: (value) => coverage.push(value),
+      }))
+        entries.push(entry);
+    } catch (cause) {
+      failure = cause;
+    }
+    const contents = new Map<string, Buffer>();
+    for (const entry of entries)
+      contents.set(entry.path, await buffer(await reader.open(entry)));
+    return {
+      entries,
+      failure,
+      coverage,
+      contents,
+      metadata: reader.formatMetadata(),
+    };
+  } finally {
+    await reader.close();
+  }
+};
+
+const BAML = Buffer.concat([
+  Buffer.of(0x0c, 0, 0, 0),
+  Buffer.from("MSBAML", "utf16le"),
+]);
+
+it("lists every resource with its payload bytes and decoded value", async () => {
+  const result = await inspect(
+    dotnetResourcesFile({
+      "views/main.baml": resourceStream(BAML),
+      "Strings.Title": resourceString("Grüße"),
+      icon: resourceBytes(Buffer.of(0x89, 0x50, 0x4e, 0x47)),
+      Answer: resourceInt32(42),
+      Price: resourceDecimal(1999n, 2),
+      Missing: resourceNull(),
+    }),
+  );
+  expect(result.failure).toBeUndefined();
+  expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  expect(result.entries.map(({ path }) => path).sort()).toEqual([
+    "Answer",
+    "Missing",
+    "Price",
+    "Strings.Title",
+    "icon",
+    "views/main.baml",
+  ]);
+  expect(result.contents.get("views/main.baml")?.equals(BAML)).toBe(true);
+  expect(result.contents.get("Strings.Title")?.toString("utf8")).toBe("Grüße");
+  expect(
+    result.contents.get("icon")?.equals(Buffer.of(0x89, 0x50, 0x4e, 0x47)),
+  ).toBe(true);
+  expect(result.contents.get("Answer")?.equals(Buffer.of(42, 0, 0, 0))).toBe(
+    true,
+  );
+  expect(result.contents.get("Missing")?.equals(Buffer.alloc(0))).toBe(true);
+
+  const metadata = (path: string) =>
+    result.entries.find((entry) => entry.path === path)?.formatMetadata;
+  expect(metadata("views/main.baml")).toMatchObject({
+    kind: "dotnet-resources-entry",
+    resource_name: "views/main.baml",
+    value_kind: "stream",
+    type_code: 0x21,
+    type_code_name: "Stream",
+    user_type_name: null,
+    value: null,
+    name_hash_matches: true,
+  });
+  expect(metadata("Price")).toMatchObject({
+    value_kind: "scalar",
+    type_code_name: "Decimal",
+    value: "19.99",
+  });
+  expect(result.entries.find(({ path }) => path === "icon")).toMatchObject({
+    kind: "file",
+    declaredSize: 4,
+    executable: null,
+    encrypted: false,
+  });
+  expect(result.metadata).toEqual({
+    kind: "dotnet-resources",
+    manager_header_version: 1,
+    reader_type: expect.stringContaining("System.Resources.ResourceReader"),
+    resource_set_type: "System.Resources.RuntimeResourceSet",
+    set_version: 2,
+    resource_count: 6,
+    type_names: [],
+    name_hash_mismatches: 0,
+    name_hashes_sorted: true,
+  });
+});
+
+it("lists serialized objects by type name without deserializing them", async () => {
+  const result = await inspect(
+    dotnetResourcesFile({
+      point: resourceSerialized(
+        "Contoso.Point, Contoso, Version=1.0.0.0",
+        Buffer.of(0, 1, 0, 0, 0, 0xff),
+      ),
+    }),
+  );
+  expect(result.entries).toHaveLength(1);
+  expect(result.entries[0]?.formatMetadata).toMatchObject({
+    value_kind: "serialized",
+    type_code: 0x40,
+    user_type_name: "Contoso.Point, Contoso, Version=1.0.0.0",
+  });
+  expect(
+    result.contents.get("point")?.equals(Buffer.of(0, 1, 0, 0, 0, 0xff)),
+  ).toBe(true);
+  expect(result.coverage).toEqual([
+    {
+      status: "complete",
+      limitations: [
+        "1 value(s) are serialized objects; their bytes are listed by type name and never deserialized.",
+      ],
+    },
+  ]);
+  expect(result.metadata?.type_names).toEqual([
+    "Contoso.Point, Contoso, Version=1.0.0.0",
+  ]);
+});
+
+it("omits names that are not safe paths and leaves coverage unknown", async () => {
+  const resources: Record<string, DotnetResourceFixtureValue> = {
+    "../escape": resourceInt32(1),
+    "/absolute": resourceInt32(2),
+    kept: resourceInt32(3),
+  };
+  const result = await inspect(dotnetResourcesFile(resources));
+  expect(result.entries.map(({ path }) => path)).toEqual(["kept"]);
+  expect(result.coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: ["2 resource name(s) cannot be represented as safe paths."],
+    },
+  ]);
+});
+
+it("reports names whose stored hash ResourceReader would not find", async () => {
+  const bytes = dotnetResourcesFile({
+    alpha: resourceInt32(1),
+    beta: resourceInt32(2),
+  });
+  // Swap the two hashes: both now mismatch and the table is unsorted.
+  const tableStart = bytes.indexOf(Buffer.from("PAD"));
+  const aligned = tableStart + ((8 - (tableStart % 8)) % 8);
+  const first = bytes.readInt32LE(aligned);
+  bytes.writeInt32LE(bytes.readInt32LE(aligned + 4), aligned);
+  bytes.writeInt32LE(first, aligned + 4);
+
+  const result = await inspect(bytes);
+  expect(result.entries).toHaveLength(2);
+  expect(
+    result.entries.every(
+      ({ formatMetadata }) =>
+        formatMetadata?.kind === "dotnet-resources-entry" &&
+        !formatMetadata.name_hash_matches,
+    ),
+  ).toBe(true);
+  expect(result.metadata).toMatchObject({
+    name_hash_mismatches: 2,
+    name_hashes_sorted: false,
+  });
+  expect(result.coverage[0]?.limitations).toEqual([
+    "2 resource name hash(es) differ from the stored hash table; ResourceReader lookups by those names fail.",
+    "The name hash table is not sorted; ResourceReader binary searches can miss names.",
+  ]);
+});
+
+it("skips a value that overruns its data and keeps the others", async () => {
+  const bytes = dotnetResourcesFile({
+    a: resourceBytes(Buffer.of(1, 2, 3)),
+    b: resourceInt32(7),
+  });
+  // "a" is first in the data section: claim more bytes than it holds.
+  const payloadLength = bytes.indexOf(Buffer.of(0x20, 3, 0, 0, 0)) + 1;
+  bytes.writeInt32LE(100, payloadLength);
+  const result = await inspect(bytes);
+  expect(result.entries.map(({ path }) => path)).toEqual(["b"]);
+  expect(result.coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: ["1 resource value(s) are malformed or overrun their data."],
+    },
+  ]);
+});
+
+it("grows its header read for a type table past the first read", async () => {
+  const typeName = `Contoso.${"Large".repeat(20_000)}`;
+  const result = await inspect(
+    dotnetResourcesFile({ big: resourceSerialized(typeName, Buffer.of(1)) }),
+  );
+  expect(result.failure).toBeUndefined();
+  expect(result.entries[0]?.formatMetadata).toMatchObject({
+    user_type_name: typeName,
+  });
+});
+
+it("refuses a set over its resource count or header bytes", async () => {
+  const bytes = dotnetResourcesFile({
+    a: resourceInt32(1),
+    b: resourceInt32(2),
+  });
+  const count = await inspect(bytes, { resource_count: 1 });
+  expect(count.entries).toEqual([]);
+  expect(count.failure).toMatchObject({
+    reason: "limit",
+    readerLimit: {
+      parameter: "artifact_limits.dotnet_resources.resource_count",
+      effective_value: 1,
+      required_value: 2,
+    },
+  });
+  const header = await inspect(bytes, { header_bytes: 32 });
+  expect(header.failure).toMatchObject({
+    reason: "limit",
+    readerLimit: { parameter: "artifact_limits.dotnet_resources.header_bytes" },
+  });
+});
+
+it("rejects a header cut short by the end of the file as truncated", async () => {
+  const bytes = dotnetResourcesFile({ a: resourceString("value") });
+  const result = await inspect(bytes.subarray(0, 40));
+  expect(result.entries).toEqual([]);
+  expect(result.failure).toMatchObject({ reason: "truncated" });
+});
+
+it("bounds names that several table entries share and keeps the prefix", async () => {
+  const bytes = dotnetResourcesFile({
+    xa: resourceInt32(1),
+    xb: resourceInt32(2),
+    xc: resourceInt32(3),
+    xd: resourceInt32(4),
+  });
+  // Point every name position at the first record, as a crafted set can.
+  const dataField = bytes.indexOf(Buffer.of(0x04, 0x78, 0x00)) - 4;
+  const positions = dataField - 4 * 4;
+  for (let index = 0; index < 4; index += 1)
+    bytes.writeInt32LE(0, positions + index * 4);
+  const result = await inspect(bytes, { retained_name_bytes: 8 });
+  // Each shared name retains its own 4 UTF-16 bytes.
+  expect(result.entries).toHaveLength(2);
+  expect(result.failure).toMatchObject({
+    reason: "limit",
+    readerLimit: {
+      parameter: "artifact_limits.dotnet_resources.retained_name_bytes",
+      effective_value: 8,
+      // Every reference counts: four 4-byte names need 16 bytes.
+      required_value: 16,
+      unit: "bytes",
+    },
+  });
+  expect(result.coverage[0]?.status).toBe("unknown");
+});
+
+it("keeps each entry's data range when a neighbor's name does not decode", async () => {
+  const bytes = dotnetResourcesFile({
+    a: resourceSerialized("Contoso.Point", Buffer.of(9, 9)),
+    b: resourceInt32(7),
+  });
+  const name = bytes.indexOf(Buffer.of(0x02, 0x62, 0x00));
+  bytes[name + 1] = 0x00;
+  bytes[name + 2] = 0xd8;
+  const result = await inspect(bytes);
+  expect(result.entries.map(({ path }) => path)).toEqual(["a"]);
+  expect(result.entries[0]?.declaredSize).toBe(2);
+  expect(result.contents.get("a")?.equals(Buffer.of(9, 9))).toBe(true);
+  expect(result.coverage[0]).toMatchObject({
+    status: "unknown",
+    limitations: expect.arrayContaining([
+      "1 resource name(s) are not well-formed UTF-16.",
+    ]),
+  });
+});
