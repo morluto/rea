@@ -1303,6 +1303,7 @@
 * **application:** reuse inspection input refusals ([#15724](https://github.com/morluto/rea/issues/15724)) ([106dbf8](https://github.com/morluto/rea/commit/106dbf8e72eda293f437c5621afb14ab7a16cc4f))
 * **application:** share self-import Evidence expectations ([#17253](https://github.com/morluto/rea/issues/17253)) ([8e2c638](https://github.com/morluto/rea/commit/8e2c638f39526c52b153628cc85ea25b0d59dea1))
 * **apt:** share stable source identity fixtures ([#15822](https://github.com/morluto/rea/issues/15822)) ([0b5d4f0](https://github.com/morluto/rea/commit/0b5d4f0b1c14d29fef8384191c8498ab021679ad))
+* **archive:** share resolved ar name expectations ([#17294](https://github.com/morluto/rea/issues/17294)) ([63ae3f0](https://github.com/morluto/rea/commit/63ae3f05b6726ed082b61f868cdfeddb5f3be3a1))
 * **ar:** share regular archive fixture construction ([#16138](https://github.com/morluto/rea/issues/16138)) ([c4ec9e4](https://github.com/morluto/rea/commit/c4ec9e48280e08a013fa61f493effea157a388ab))
 * **artifacts:** assert exact refusal reasons, limits and cleanup reports ([#15379](https://github.com/morluto/rea/issues/15379)) ([db9a030](https://github.com/morluto/rea/commit/db9a0300208ff52cbb981a0213ff3b60fb1cd6c8))
 * **artifacts:** expect resource_constraint for the ZIP zstd window ceiling ([#15696](https://github.com/morluto/rea/issues/15696)) ([51b91c8](https://github.com/morluto/rea/commit/51b91c873d392f288aa4f98d2db4f19628c2a8bb))
