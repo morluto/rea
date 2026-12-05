@@ -830,6 +830,7 @@
 * **pe:** reuse load-config evidence range projection ([#15692](https://github.com/morluto/rea/issues/15692)) ([017c2de](https://github.com/morluto/rea/commit/017c2de642e10307120f6718055b9937a2e71d31))
 * **pe:** share bounded resource count row construction ([#16591](https://github.com/morluto/rea/issues/16591)) ([09c84ec](https://github.com/morluto/rea/commit/09c84ecaffc003a8066de15a4e053dd2e92cdfbd))
 * **pe:** share import descriptor walking ([#16225](https://github.com/morluto/rea/issues/16225)) ([a52d543](https://github.com/morluto/rea/commit/a52d543f735f8471606366f80fb2fb95b08d90fc))
+* **pkg:** fold the CPIO scan into the prefix reader ([#16921](https://github.com/morluto/rea/issues/16921)) ([8aace05](https://github.com/morluto/rea/commit/8aace05d1600ecedc0daf52bbc06b25e2ab3df49))
 * **pkg:** share partial XAR inventory publication ([#16194](https://github.com/morluto/rea/issues/16194)) ([d4c64e6](https://github.com/morluto/rea/commit/d4c64e63fb49992cc3524a8383f2ad4b4ae2bf7f))
 * **playwright-trace:** share indexed row selection ([#16060](https://github.com/morluto/rea/issues/16060)) ([54a73a3](https://github.com/morluto/rea/commit/54a73a3840cd17166f5dc7dd0579c69aead7396b))
 * **playwright:** share single-field trace selection ([#15787](https://github.com/morluto/rea/issues/15787)) ([fc30dd7](https://github.com/morluto/rea/commit/fc30dd702924b857b4af031731c4889930ae6efa))
