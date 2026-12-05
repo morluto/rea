@@ -987,8 +987,8 @@ that address. Hopper and IDA refuse this interpretation; Ghidra uses
 `BinaryLoader` with a generic language: big-endian for `m68k` and `8051`,
 little-endian otherwise. For a Cortex-M dump, add `architecture_variant` (`armv6-m`,
 `armv7-m`, `armv7e-m`, `armv8-m.base`, `armv8-m.main` or `armv8.1-m.main`)
-and `base_address`, which maps file offset 0 separately; each requires the
-other. Omit `entry_point` to take Reset from the vector table, adding
+and `base_address`, which maps file offset 0 separately and which a variant
+requires. Omit `entry_point` to take Reset from the vector table, adding
 `vector_table_address` when a header precedes it. An odd entry is refused.
 Results report canonical addresses (`0x08000000` as `0x8000000`) and treat an
 omitted `vector_table_address` as one at the base; when your exact spelling
@@ -1011,7 +1011,13 @@ server starts and applies to every Ghidra target it opens; its contents are
 read when a target is opened and must not change while that session is open
 (`seed_changed`). Prefer one CLI call per bank (`rea decompile`, `rea function`)
 over a shared MCP server. Seeds derived from byte patterns are inferences;
-confirm each in the disassembly before citing it. Windows Ghidra P0 admits raw images only for `6502`. See [raw binary guide](https://github.com/morluto/rea/blob/main/docs/providers/raw-binary.md).
+confirm each in the disassembly before citing it. For a processor no
+`architecture` describes, such as SuperH-4 or a community SLEIGH module, pass
+`provider_language` (`provider` `ghidra`, `language_id` and `compiler_spec_id`
+from the installation's `.ldefs`) instead of `architecture`, with
+`entry_point`, an optional `base_address` and `provider_id: "ghidra"`. It is an
+expert, unverified override: results report `architecture: null`, and REA
+refuses languages that are not byte-addressed with one loaded space. Windows Ghidra P0 admits raw images only for `6502`. See [raw binary guide](https://github.com/morluto/rea/blob/main/docs/providers/raw-binary.md).
 
 Intel HEX, S-record, UF2 and DfuSe files are containers, not raw images:
 `inspect_artifact` lists address regions (UF2 per familyID, DfuSe per element

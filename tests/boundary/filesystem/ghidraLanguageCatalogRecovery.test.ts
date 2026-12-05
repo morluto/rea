@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
@@ -10,6 +10,7 @@ import type { BinaryTarget } from "../../../src/domain/binaryTargetTypes.js";
 import {
   ghidraProfileInstallationHost,
   simulatedInstallDirectory,
+  simulatedLanguageModule,
 } from "../../../src/ghidra/GhidraInstallation.fixture.js";
 import { GhidraProvider } from "../../../src/ghidra/GhidraProvider.js";
 import { silentLogger } from "../../../src/logger.js";
@@ -64,12 +65,14 @@ afterEach(() => {
 
 const fixture = async () => {
   const root = await simulatedInstallDirectory("rea-ghidra-catalog-close-");
-  const languages = join(root, "Ghidra/Processors/x86/data/languages");
+  const languages = await simulatedLanguageModule(
+    root,
+    "Ghidra/Processors/x86",
+  );
   const path = join(
     await createTestTempDirectory("rea-ghidra-catalog-target-"),
     "fixture.exe",
   );
-  await mkdir(languages, { recursive: true });
   await writeFile(
     join(languages, "x86.ldefs"),
     '<language_definitions><language id="x86:LE:64:default"><compiler id="windows"/></language></language_definitions>',

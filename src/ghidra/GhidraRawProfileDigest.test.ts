@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import { parseConfig } from "../config/parseConfig.js";
 import type {
   BinaryTarget,
-  RawBinaryLoad,
+  FamilyRawBinaryLoad,
+  FamilyRawBinaryTarget,
 } from "../domain/binaryTargetTypes.js";
 import {
   ARCHITECTURE_VARIANT_NAMES,
@@ -59,7 +60,7 @@ const configFor = (environment: NodeJS.ProcessEnv) => {
 };
 
 const raw = (
-  architecture: Extract<BinaryTarget, { format: "raw-binary" }>["architecture"],
+  architecture: FamilyRawBinaryTarget["architecture"],
   entryPoint: string,
 ): BinaryTarget => ({
   path: "/tmp/raw.bin",
@@ -163,7 +164,7 @@ describe("raw-binary analysis profile commitments", () => {
 describe("M-profile raw-binary analysis profile", () => {
   const ghidra = () =>
     new GhidraProvider(configFor({}), silentLogger, {}, host);
-  const profile = async (rawLoad: RawBinaryLoad) => {
+  const profile = async (rawLoad: FamilyRawBinaryLoad) => {
     const resolved = await ghidra().resolveAnalysisProfile({
       path: "/tmp/raw.bin",
       sha256: "a".repeat(64),
