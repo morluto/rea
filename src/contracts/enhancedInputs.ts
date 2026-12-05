@@ -2,6 +2,7 @@ import { z } from "zod";
 import { nativeDispatchMetadataInputSchema } from "../domain/native/objcSwiftMetadata.js";
 import { nativeProcedureInputSchema } from "../domain/native/nativeProcedureInput.js";
 import { inspectProcedureHardwareInstructionsInputSchema } from "../domain/firmware/hardwareInstructionChannels.js";
+import { reconstructProcedureHardwareContractInputSchema } from "../domain/firmware/hardwarePeripheralReconstructionSchema.js";
 import { decompileDirectoryInputSchema } from "./decompileDirectory.js";
 import { nativeValueTraceInputSchema } from "../domain/native/nativeValueTrace.js";
 import { nativeInvestigationTraceLimitsSchema } from "../domain/native/nativeInvestigationGraph.js";
@@ -99,6 +100,8 @@ export const enhancedInputSchemas = {
   inspect_native_api: nativeProcedureInputSchema,
   inspect_procedure_hardware_instructions:
     inspectProcedureHardwareInstructionsInputSchema,
+  reconstruct_procedure_hardware_interactions:
+    reconstructProcedureHardwareContractInputSchema,
   trace_feature: traceLiteralInputSchema,
   trace_call_path: z.strictObject({
     start: z.string().min(1).describe("A starting procedure symbol or address"),

@@ -1015,6 +1015,7 @@ const isWorkflowEvidenceTool = (
   tool === "binary_overview" ||
   tool === "inspect_native_api" ||
   tool === "inspect_procedure_hardware_instructions" ||
+  tool === "reconstruct_procedure_hardware_interactions" ||
   tool === "inspect_native_dispatch_metadata" ||
   tool === "trace_feature" ||
   tool === "trace_native_values" ||

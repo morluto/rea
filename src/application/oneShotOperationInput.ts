@@ -38,6 +38,7 @@ export type DirectAnalysisTool =
   | "analyze_function"
   | "inspect_native_api"
   | "inspect_procedure_hardware_instructions"
+  | "reconstruct_procedure_hardware_interactions"
   | "inspect_native_dispatch_metadata"
   | "search_strings"
   | "search_procedures"

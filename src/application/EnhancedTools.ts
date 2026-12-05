@@ -88,6 +88,8 @@ import { traceLiteralFeature } from "./EnhancedLiteralTracing.js";
 import type { ProgressReporter } from "../ports/ProgressReporter.js";
 import { projectNativeApiInspection } from "./native/NativeApiInspection.js";
 import { inspectProcedureHardwareInstructions } from "./firmware/HardwareInstructionChannelsService.js";
+import { projectHardwarePeripheralReconstruction } from "../domain/firmware/hardwarePeripheralReconstructionSchema.js";
+import { reconstructProcedureHardwareInteractions } from "./firmware/HardwarePeripheralReconstructionService.js";
 
 type BatchResolution = {
   readonly address: string;
@@ -151,6 +153,15 @@ export class EnhancedTools {
       case "inspect_procedure_hardware_instructions": {
         const parsed =
           enhancedInputSchemas.inspect_procedure_hardware_instructions.safeParse(
+            input,
+          );
+        return parsed.success
+          ? this.executeValidated({ name, input: parsed.data }, signal)
+          : invalidEnhancedInput(name, parsed.error, input);
+      }
+      case "reconstruct_procedure_hardware_interactions": {
+        const parsed =
+          enhancedInputSchemas.reconstruct_procedure_hardware_interactions.safeParse(
             input,
           );
         return parsed.success
@@ -236,6 +247,8 @@ export class EnhancedTools {
         return this.#inspectNativeApi(call.input, signal);
       case "inspect_procedure_hardware_instructions":
         return this.#inspectHardwareInstructions(call.input, signal);
+      case "reconstruct_procedure_hardware_interactions":
+        return this.#reconstructHardware(call.input, signal);
       case "trace_feature":
         return traceLiteralFeature(this.#observed, call.input, signal);
       case "trace_call_path":
@@ -289,6 +302,26 @@ export class EnhancedTools {
     );
     if (!inspected.ok) return inspected;
     return ok(ownedJsonValueSchema.parse(inspected.value));
+  }
+
+  async #reconstructHardware(
+    input: z.output<
+      typeof enhancedInputSchemas.reconstruct_procedure_hardware_interactions
+    >,
+    signal?: AbortSignal,
+  ): EnhancedResult {
+    const { hardware_architecture, ...rest } = input;
+    const reconstructed = await reconstructProcedureHardwareInteractions(
+      this.analysis,
+      { ...rest, architecture: hardware_architecture },
+      signal === undefined ? undefined : { signal },
+    );
+    if (!reconstructed.ok) return reconstructed;
+    return ok(
+      ownedJsonValueSchema.parse(
+        projectHardwarePeripheralReconstruction(reconstructed.value),
+      ),
+    );
   }
 
   async #objcClasses(pattern: string, signal?: AbortSignal): EnhancedResult {

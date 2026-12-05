@@ -1,5 +1,6 @@
 import { coverageStatusSchema } from "../domain/coverage.js";
 import { discardedCheckpointEditsSchema } from "../domain/engineCloseReport.js";
+import { hardwarePeripheralReconstructionResultSchema } from "../domain/firmware/hardwarePeripheralReconstructionSchema.js";
 import { procedureReferencesSchema } from "../domain/native/procedureReferences.js";
 import {
   nativeAddressListSchema,
@@ -429,6 +430,9 @@ export const enhancedOutputSchemas = {
   inspect_native_api: evidenceResultOf(nativeApiInspectionResultSchema),
   inspect_procedure_hardware_instructions: evidenceResultOf(
     hardwareInstructionChannelsResultSchema,
+  ),
+  reconstruct_procedure_hardware_interactions: evidenceResultOf(
+    hardwarePeripheralReconstructionResultSchema,
   ),
   trace_feature: literalTraceOutput,
   trace_call_path: callPathTraceOutput,
