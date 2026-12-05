@@ -74,7 +74,8 @@ Kurulum, REA'yı ajanınıza kaydeder ve uyumlu iş akışı talimatlarını yü
 
 ## Hızlı başlangıç
 
-**[Hızlı başlangıç · rea.tools](https://rea.tools/tr/get-started/)**
+İşletim sistemine, ajana ve analiz sağlayıcısına göre adım adım talimatlar için
+**[rea.tools üzerinden başlayın](https://rea.tools/tr/get-started/)**.
 
 ### Ajanınızı yapılandırın (MCP)
 
@@ -84,9 +85,7 @@ Kurulum, REA'yı ajanınıza kaydeder ve uyumlu iş akışı talimatlarını yü
 npx rea-agents setup
 ```
 
-Ajanlarınızı seçin, önerilen değişiklikleri inceleyin ve onaylayın. Kurulum, mevcut yapılandırmaları yedekleyerek REA'nın MCP sunucusunu ve uyumlu iş akışı talimatlarını ekler. Ardından ajanınızı yeniden başlatın.
-
-[yükleme ve kurulum](../getting-started/installation.md)
+Ajanınızı seçin, kurulum planını inceleyip onaylayın, ardından ajanınızı yeniden başlatın. Kurulum, mevcut yapılandırmayı yedekler ve REA'nın MCP bağlantısını ve araştırma skill'ini ekler. Desteklenen istemciler, eklentiler, elle kayıt ve sorun giderme için [yükleme rehberine](../getting-started/installation.md) bakın.
 
 Ajanınıza sorun:
 
@@ -113,25 +112,23 @@ npm install --global rea-agents
 rea --help
 ```
 
-Yerel makine kodu analizi için önce bir sağlayıcı yapılandırın. Yerel analiz komutları, sağlayıcı seçimi, anlık görüntüler ve betik kullanımı için [CLI ve Evidence rehberine](../getting-started/cli.md) bakın.
-
-[Linux gereksinimleri](../getting-started/installation.md#linux-owned-process-prerequisite)
+Yerel makine kodu analizi için önce bir sağlayıcı yapılandırın. Sağlayıcı seçimi, yerel analiz komutları, anlık görüntüler ve betik kullanımı için [CLI ve Evidence rehberine](../getting-started/cli.md) bakın. Linux ön koşulları için [yükleme rehberine](../getting-started/installation.md#linux-owned-process-prerequisite) bakın.
 
 ### REA'yı güncelleyin
 
-`npm install --global` veya `bun add --global` ile yüklenen CLI için:
+Global npm veya Bun kurulumunda güncelleyiciyi çalıştırın ve verdiği kurulum talimatlarını izleyin.
 
 ```bash
 rea update
 ```
 
-`npx` kullanıyorsanız ajan kurulumunu şu komutla güncelleyin:
+`npx` kullanıyorsanız ajan kurulumunu şu komutla yenileyin:
 
 ```bash
 npx rea-agents@latest setup
 ```
 
-[Güncelleme ve kaldırma](../getting-started/installation.md#diagnose-update-and-remove)
+Kurulum değişikliklerini inceleyin ve ajanınızı yeniden başlatın. REA'yı sizin yerinize güncellemesini ajanınızdan da isteyebilirsiniz. Paket çalıştırıcı seçenekleri ve sorun giderme için [güncelleme ve kaldırma talimatlarına](../getting-started/installation.md#diagnose-update-and-remove) bakın.
 
 ## Örnek çalışmalar
 
@@ -146,17 +143,17 @@ npx rea-agents@latest setup
 <tbody>
 <tr><td>
 <h3>DX-Ball: Sesin stereo konumlandırma hesabını yeniden oluşturma</h3>
-<p>Bir ses çağrısından konumu stereo konumlandırmaya dönüştüren yardımcı fonksiyona ilerleyin, talimatları inceleyin ve eksik sözde kodu C'ye dönüştürün. Yeniden oluşturulan kod, özgün x86 üzerinde 3.205 test durumunu geçer ve derlenmiş fonksiyonun 63 baytının tamamını yeniden üretir.</p>
+<p>Konumu stereo kaydırma değerine dönüştüren yardımcı fonksiyonu x86 komutlarından geri çıkarın ve C ile yeniden oluşturulan kodu özgün x86 üzerindeki 3.205 test durumuna ve derlenmiş fonksiyonun 63 baytının tamamına karşı doğrulayın.</p>
 <p><a href="https://rea.tools/tr/showcase/dx-ball/">Örnek çalışmayı okuyun</a> · <a href="https://github.com/N0zoM1z0/dx-ball">Yeniden oluşturma deposu</a></p>
 </td></tr>
 <tr><td>
 <h3>Notion: Electron pano köprüsünü izleme</h3>
-<p>İşleyici sürecin pano API'sini bulun, preload ve IPC üzerinden ana sürece kadar izleyin ve zengin pano biçimini inceleyin.</p>
+<p>Notion'ın zengin pano verilerini nasıl işlediğini görmek için işleyici sürecin pano API'sini preload ve IPC üzerinden ana sürece kadar izleyin.</p>
 <p><a href="https://rea.tools/tr/showcase/notion/">Örnek çalışmayı okuyun</a></p>
 </td></tr>
 <tr><td>
 <h3>TH04: DOS mermi halkası hesabını geri çıkarma</h3>
-<p>Özgün PC-98 oyununun 16 bit talimatlarını inceleyin, sabit ve hedefe yönelik açı hesaplarını geri çıkarın ve yeniden oluşturulan C++ kodunu dönemin derleyici çıktısıyla karşılaştırın.</p>
+<p>PC-98 oyununun 16 bit komutlarından sabit ve hedefe yönelik açı hesaplarını geri çıkarın ve yeniden oluşturulan C++ kodunu dönemin derleyici çıktısıyla karşılaştırın.</p>
 <p><a href="https://rea.tools/tr/showcase/th04/">Örnek çalışmayı okuyun</a> · <a href="https://github.com/N0zoM1z0/th04">Yeniden oluşturma deposu</a></p>
 </td></tr>
 </tbody>
@@ -176,13 +173,13 @@ Ajanınız, hedefi incelemek ve ilgili kodu izlemek için MCP üzerinden REA'yı
 
 ## Neleri analiz edebilirsiniz
 
-Yerel makine kodu içeren ikili dosyalar · JavaScript / Electron · Web siteleri · .NET derlemeleri · Android APK'leri · Donanım yazılımı · Süreç davranışı
+REA; yerel makine kodu içeren ikili dosyaları, JavaScript ve Electron uygulamalarını, web sitelerini, .NET derlemelerini, Android uygulamalarını, donanım yazılımlarını ve kaydedilmiş çalışma zamanı ve ağ etkinliğini kapsar.
 
-[Desteklenen biçimler ve gereksinimler](../reference/supported-targets.md)
+[Desteklenen hedefler ve gereksinimler](../reference/supported-targets.md)
 
 <a id="choosing-a-deep-analysis-provider"></a>
 
-[Analiz sağlayıcısı seçimi](../reference/supported-targets.md#choosing-a-deep-analysis-provider)
+Yerel kod dekompilasyonu için hedef biçiminizi ve işletim sisteminizi destekleyen bir sağlayıcı seçin. Bkz. [derin analiz sağlayıcısı seçimi](../reference/supported-targets.md#choosing-a-deep-analysis-provider).
 
 <a id="build-rl-environments"></a>
 
@@ -204,14 +201,14 @@ Yerel MCP sunucularını destekleyen her ajan REA'yı kullanabilir. Kurulum, [de
 <details>
 <summary><strong>Hopper, Ghidra, IDA veya Kuna gerekiyor mu?</strong></summary>
 
-Derin yerel kod analizi bunlardan birini kullanır. Statik JavaScript ve .NET incelemesi yerel analiz motoru olmadan çalışır. Kurulum onaydan sonra Hopper yükleyebilir; Ghidra, IDA ve Kuna mevcut kurulumlarınızı kullanır. [Sağlayıcı kurulumuna](../getting-started/installation.md#hopper) bakın.
+Derin yerel kod analizi, hedefe ve işleme bağlı olarak Hopper, Ghidra, IDA veya Kuna kullanır. Statik JavaScript ve .NET incelemesi yerel analiz motoru olmadan çalışır. Kurulum onaydan sonra Hopper yükleyebilir; Ghidra, IDA ve Kuna mevcut kurulumlarınızı kullanır. Seçenekler ve bunların desteklediği hedefler için [sağlayıcı kurulumuna](../getting-started/installation.md#hopper) bakın.
 
 </details>
 
 <details>
 <summary><strong>Önce Hopper'ı başlatmam gerekiyor mu?</strong></summary>
 
-REA, bir işlem gerektirdiğinde Hopper'ı başlatır. macOS'ta ilk çalıştırmada demo modunu seçmenizi veya lisansınızı etkinleştirmenizi isteyen bir iletişim kutusu açılabilir. [Hopper başlatma ve sorun giderme](../getting-started/installation.md#launcher-paths-and-troubleshooting) belgesine bakın.
+REA, bir işlem gerektirdiğinde Hopper'ı başlatır. macOS'ta ilk çalıştırmada demo modunu seçmenizi veya lisansınızı etkinleştirmenizi isteyen bir iletişim kutusu açılabilir. İlk CLI/MCP işleminizden veya gözetimsiz bir işten önce bu istemi aynı kullanıcı oturumunda tamamlayın. Gerekirse Hopper'ı elle açın. [Hopper başlatma ve sorun giderme](../getting-started/installation.md#launcher-paths-and-troubleshooting) belgesine bakın.
 
 </details>
 
@@ -241,7 +238,7 @@ REA hedefleri yerel olarak analiz eder. Ajanınız araç sonuçlarını alır ve
 
 Önce güncelleyin; yakın tarihli bir sürüm hatayı düzeltmiş olabilir.
 
-npm ile yüklenen CLI için:
+`npm install --global` veya `bun add --global` ile yüklenen CLI için:
 
 ```bash
 rea update
