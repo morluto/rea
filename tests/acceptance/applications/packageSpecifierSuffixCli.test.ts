@@ -48,6 +48,14 @@ const resolvedPackageImport = (
   value: string | number,
 ) => ({ specifier, target, status: "resolved" as const, value, error: null });
 
+const unexportedPackageImport = (specifier: string) => ({
+  specifier,
+  target: null,
+  status: "external" as const,
+  value: null,
+  error: "ERR_PACKAGE_PATH_NOT_EXPORTED",
+});
+
 const requests = [
   resolvedPackageImport("rea-self-fixture", "root.cjs", 11),
   resolvedPackageImport("rea-self-fixture/feature", "feature.cjs", 22),
@@ -56,34 +64,10 @@ const requests = [
     "punctuated.cjs",
     33,
   ),
-  {
-    specifier: "rea-self-fixture/feature?cache=2",
-    target: null,
-    status: "external",
-    value: null,
-    error: "ERR_PACKAGE_PATH_NOT_EXPORTED",
-  },
-  {
-    specifier: "rea-self-fixture/feature#entry",
-    target: null,
-    status: "external",
-    value: null,
-    error: "ERR_PACKAGE_PATH_NOT_EXPORTED",
-  },
-  {
-    specifier: "fixture/feature?cache=1",
-    target: null,
-    status: "external",
-    value: null,
-    error: "ERR_PACKAGE_PATH_NOT_EXPORTED",
-  },
-  {
-    specifier: "fixture/feature#entry",
-    target: null,
-    status: "external",
-    value: null,
-    error: "ERR_PACKAGE_PATH_NOT_EXPORTED",
-  },
+  unexportedPackageImport("rea-self-fixture/feature?cache=2"),
+  unexportedPackageImport("rea-self-fixture/feature#entry"),
+  unexportedPackageImport("fixture/feature?cache=1"),
+  unexportedPackageImport("fixture/feature#entry"),
   resolvedPackageImport(
     "fixture/literal?cache=1",
     "node_modules/fixture/literal.cjs",
