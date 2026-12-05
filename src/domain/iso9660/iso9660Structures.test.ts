@@ -34,6 +34,20 @@ const rootLinks = (layout: {
   return { self: root, parent: root };
 };
 
+const rootDirectorySteps = (
+  bytes: Buffer,
+  layout: Parameters<typeof rootLinks>[0],
+) => {
+  const root = layout.directoryBlocks.get("")! * ISO9660_SECTOR_BYTES;
+  return parseIso9660DirectoryExtent(
+    bytes.subarray(root, root + ISO9660_SECTOR_BYTES),
+    root,
+    () => {},
+    ONE_VOLUME,
+    rootLinks(layout),
+  );
+};
+
 /** The records among a directory extent's steps. */
 const recordsOf = (steps: Iterable<Iso9660DirectoryStep>) =>
   Array.from(steps).flatMap((step) =>
@@ -47,6 +61,12 @@ const descriptors = (image: Buffer) =>
       ISO9660_DESCRIPTOR_OFFSET + 8 * ISO9660_SECTOR_BYTES,
     ),
     image.length,
+  );
+
+const descriptorSectors = (bytes: Buffer, primary: number) => (index: number) =>
+  bytes.subarray(
+    primary + index * ISO9660_SECTOR_BYTES,
+    primary + (index + 1) * ISO9660_SECTOR_BYTES,
   );
 
 it("accepts a volume partition descriptor and rejects reserved types", () => {
@@ -193,11 +213,7 @@ it("keeps the primary tree when a Joliet descriptor is not eligible", () => {
 
 it("derives the primary-tree fallback only after a later Joliet descriptor is weighed", () => {
   const { bytes, layout } = buildIso9660Image({ joliet: true });
-  const sector = (index: number) =>
-    bytes.subarray(
-      layout.primaryDescriptor + index * ISO9660_SECTOR_BYTES,
-      layout.primaryDescriptor + (index + 1) * ISO9660_SECTOR_BYTES,
-    );
+  const sector = descriptorSectors(bytes, layout.primaryDescriptor);
   const skipped = Buffer.from(sector(1));
   skipped[6] = 2;
   const parsed = parseIso9660VolumeDescriptors(
@@ -225,11 +241,7 @@ it("reports image-wide tree coverage as unknown whenever another tree is not wal
   });
   const { bytes, layout } = buildIso9660Image({ joliet: true });
   const supplementary = layout.primaryDescriptor + ISO9660_SECTOR_BYTES;
-  const sector = (index: number) =>
-    bytes.subarray(
-      layout.primaryDescriptor + index * ISO9660_SECTOR_BYTES,
-      layout.primaryDescriptor + (index + 1) * ISO9660_SECTOR_BYTES,
-    );
+  const sector = descriptorSectors(bytes, layout.primaryDescriptor);
   // A second Joliet descriptor names a tree that is not walked.
   const repeated = parseIso9660VolumeDescriptors(
     Buffer.concat([sector(0), sector(1), sector(1), sector(2)]),
@@ -285,6 +297,21 @@ it("fails both-endian disagreement, block size and a missing terminator with the
     ),
   ).toMatchObject({ ok: false, error: { failure: { kind: "truncated" } } });
 });
+
+it.each([false, true])(
+  "keeps a descriptor root record's data length halves in agreement (Joliet: %s)",
+  (joliet) => {
+    const { bytes, layout } = buildIso9660Image({ joliet });
+    const descriptor =
+      layout.primaryDescriptor + (joliet ? ISO9660_SECTOR_BYTES : 0);
+    const offset = descriptor + 156 + 10;
+    bytes.writeUInt32BE(bytes.readUInt32LE(offset) + 1, offset + 4);
+    expect(descriptors(bytes)).toMatchObject({
+      ok: false,
+      error: { failure: { kind: "malformed", offset, field: "data_length" } },
+    });
+  },
+);
 
 it("rejects a terminator whose descriptor version is not 1", () => {
   const { bytes, layout } = buildIso9660Image();
@@ -364,16 +391,7 @@ it("groups multi-extent records and strips version suffixes", () => {
   bytes.writeUInt32BE(attributeBlock, second + 6);
   bytes[second + 1] = 1;
   bytes[second + 25] = 0x10;
-  const root = layout.directoryBlocks.get("")! * ISO9660_SECTOR_BYTES;
-  const steps = Array.from(
-    parseIso9660DirectoryExtent(
-      bytes.subarray(root, root + ISO9660_SECTOR_BYTES),
-      root,
-      () => {},
-      ONE_VOLUME,
-      rootLinks(layout),
-    ),
-  );
+  const steps = Array.from(rootDirectorySteps(bytes, layout));
   const grouped = Array.from(groupIso9660Members(steps, false));
   // One value per step, so a long chain never completes inside one next().
   expect(grouped).toHaveLength(steps.length);
@@ -613,20 +631,8 @@ it("rejects a reserved . or .. identifier after the opening pair", () => {
         },
       ],
     });
-    const root = layout.directoryBlocks.get("")! * ISO9660_SECTOR_BYTES;
     const records = () =>
-      Array.from(
-        groupIso9660Members(
-          parseIso9660DirectoryExtent(
-            bytes.subarray(root, root + ISO9660_SECTOR_BYTES),
-            root,
-            () => {},
-            ONE_VOLUME,
-            rootLinks(layout),
-          ),
-          false,
-        ),
-      );
+      Array.from(groupIso9660Members(rootDirectorySteps(bytes, layout), false));
     expect(records).toThrow(
       expect.objectContaining({
         failure: expect.objectContaining({
@@ -646,18 +652,8 @@ it("strips a version suffix only when digits follow the semicolon", () => {
       { path: "NOTES2", bytes: Buffer.from("m"), primaryIdentifier: "NOTES;" },
     ],
   });
-  const root = layout.directoryBlocks.get("")! * ISO9660_SECTOR_BYTES;
   const members = Array.from(
-    groupIso9660Members(
-      parseIso9660DirectoryExtent(
-        bytes.subarray(root, root + ISO9660_SECTOR_BYTES),
-        root,
-        () => {},
-        ONE_VOLUME,
-        rootLinks(layout),
-      ),
-      false,
-    ),
+    groupIso9660Members(rootDirectorySteps(bytes, layout), false),
   ).filter((member) => member !== undefined);
   expect(members.map(({ identifier, name }) => ({ identifier, name }))).toEqual(
     [
@@ -710,4 +706,80 @@ it("requires the padding byte an even-length identifier needs to fit its record"
       Buffer.from("AB;"),
     ),
   ).toBe(true);
+});
+
+/**
+ * The descriptor's root field is 34 bytes, and the volume set identifier
+ * starts on the next byte. A declared length of 34 or more still names that
+ * field. Below 34 the fixed fields do not fit.
+ */
+it("reads a root record from the descriptor's fixed 34-byte field", () => {
+  const { bytes, layout } = buildIso9660Image({ joliet: true });
+  const parsed = descriptors(bytes);
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+  const { primaryRoot, jolietRoot } = parsed.value;
+  expect(jolietRoot).not.toBeNull();
+  if (jolietRoot === null) return;
+  const rootFacts = (record: typeof primaryRoot) => ({
+    offset: record.offset,
+    extentLocation: record.extentLocation,
+    dataLength: record.dataLength,
+    flags: record.flags,
+    volumeSequenceNumber: record.volumeSequenceNumber,
+    identifier: [...record.identifier],
+  });
+  for (const declared of [36, 48]) {
+    const copy = Buffer.from(bytes);
+    copy[layout.primaryDescriptor + 156] = declared;
+    const result = descriptors(copy);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(rootFacts(result.value.primaryRoot)).toEqual(rootFacts(primaryRoot));
+  }
+  // A Joliet root may store its NUL identifier as UCS-2: length 2, bytes 00 00.
+  // The second byte is the first byte after the 34-byte field.
+  const joliet = layout.primaryDescriptor + ISO9660_SECTOR_BYTES;
+  const jolietCopy = Buffer.from(bytes);
+  jolietCopy[joliet + 156] = 36;
+  jolietCopy[joliet + 156 + 32] = 2;
+  jolietCopy[joliet + 156 + 33] = 0;
+  jolietCopy[joliet + 156 + 34] = 0;
+  const jolietResult = descriptors(jolietCopy);
+  expect(jolietResult.ok).toBe(true);
+  if (!jolietResult.ok) return;
+  const admittedJolietRoot = jolietResult.value.jolietRoot;
+  expect(admittedJolietRoot).not.toBeNull();
+  if (admittedJolietRoot === null) return;
+  expect(rootFacts(admittedJolietRoot)).toEqual(rootFacts(jolietRoot));
+  // The primary root's identifier is the single byte 0x00. Two identifier
+  // bytes do not fit the field, so the same 00 00 form is rejected there.
+  const primary = layout.primaryDescriptor;
+  const primaryCopy = Buffer.from(bytes);
+  primaryCopy[primary + 156] = 36;
+  primaryCopy[primary + 156 + 32] = 2;
+  primaryCopy[primary + 156 + 33] = 0;
+  primaryCopy[primary + 156 + 34] = 0;
+  expect(descriptors(primaryCopy)).toMatchObject({
+    ok: false,
+    error: {
+      failure: {
+        kind: "malformed",
+        field: "identifier_length",
+        offset: primary + 156 + 32,
+      },
+    },
+  });
+  const short = Buffer.from(bytes);
+  short[primary + 156] = 20;
+  expect(descriptors(short)).toMatchObject({
+    ok: false,
+    error: {
+      failure: {
+        kind: "malformed",
+        field: "root_directory_record",
+        offset: primary + 156,
+      },
+    },
+  });
 });

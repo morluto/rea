@@ -26,6 +26,5 @@ export const sigrokUnsupportedHostError = (
     {
       userMessage: SIGROK_UNSUPPORTED_HOST_REASON,
       remediationAction: SIGROK_HOST_REMEDIATION,
-      retryable: false,
     },
   );

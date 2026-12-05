@@ -3,7 +3,10 @@ import { join } from "node:path";
 import { expect, onTestFinished } from "vitest";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { INTEL_HEX_I32_GAP } from "../../src/domain/firmware/hexRecords.fixture.js";
+import {
+  INTEL_HEX_I32_GAP,
+  intelHexRecord,
+} from "../../src/domain/firmware/hexRecords.fixture.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { artifactFormatDescriptor } from "../../src/artifacts/artifactFormats.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
@@ -23,6 +26,24 @@ const cases = [
         Array.from({ length: 32 }, (_, index) => index),
       ),
       "0x08000100-0x08000103.bin": Buffer.from("deadbeef", "hex"),
+    },
+  },
+  {
+    encoding: "intel-hex",
+    name: "linear-crossing.hex",
+    text: [
+      intelHexRecord(4, 0, [0x08, 0x00]),
+      intelHexRecord(0, 0xfffe, [1, 2, 3, 4]),
+      intelHexRecord(4, 0, [0xff, 0xff]),
+      intelHexRecord(0, 0xfffe, [5, 6, 7, 8]),
+      intelHexRecord(1, 0),
+      "",
+    ].join("\n"),
+    root: { variant: "I32HEX" },
+    regions: {
+      "0x00000000-0x00000001.bin": Buffer.from([7, 8]),
+      "0x0800fffe-0x08010001.bin": Buffer.from([1, 2, 3, 4]),
+      "0xfffffffe-0xffffffff.bin": Buffer.from([5, 6]),
     },
   },
   {
@@ -77,6 +98,8 @@ cliTest.for(cases)(
         /not establish.*CPU.*byte order.*memory map.*start address.*executable/iu,
       );
       expect(limitation).toMatch(/gaps.*unwritten.*not zero/iu);
+    }
+    if (name === "firmware.hex") {
       expect(
         graph.occurrences.find((row) => row.logical_path === "."),
       ).toMatchObject({

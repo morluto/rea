@@ -26,16 +26,20 @@ import {
   currentDirectoryPrefixLimitation,
   withoutCurrentDirectoryPrefix,
 } from "../../resources/index.js";
-import { TarStreamEnded, type TarByteStream } from "./TarByteStream.js";
+import {
+  TarStreamEnded,
+  type TarByteStream,
+  type TrailingCarrierBytes,
+} from "./TarByteStream.js";
 
 /*
  * `artifact_limits.tar.extended_header_bytes` bounds one pax extended header
  * or GNU long-name record read into memory. Real records hold one path or a
  * few attributes; the allowance only stops a declared size from forcing an
  * arbitrary allocation. `artifact_limits.tar.metadata_bytes` bounds retained
- * member metadata: a fixed per-member charge plus decoded path and link
- * bytes, and the global pax map, for streams of many tiny members or repeated
- * pax global headers.
+ * member metadata: a fixed per-member charge plus decoded paths, links and
+ * pax owner names, and the global pax map, for streams of many tiny members or
+ * repeated pax global headers.
  */
 const MEMBER_OVERHEAD_BYTES = 512;
 /** One map entry retained with a pax keyword, besides its key and value bytes. */
@@ -270,11 +274,24 @@ export const walkTar = async (
   let endState: TarEndState | undefined;
   let endOffset = 0;
   let trailingNonZeroBytes = 0;
+  const recordCarrierTail = (tail: TrailingCarrierBytes) => {
+    if (tail.nonZeroBytes <= 0) return;
+    trailingNonZeroBytes += tail.nonZeroBytes;
+    limitations.push(
+      `${String(tail.nonZeroBytes)} non-zero byte(s) follow the gzip stream at file offset ${String(tail.offset)}; they were not inventoried.`,
+    );
+  };
   const stop = (state: TarEndState, offset: number, detail?: string) => {
     endState = state;
     endOffset = offset;
     if (detail !== undefined) limitations.push(detail);
   };
+  const stopMalformedMember = (offset: number, reason: string) =>
+    stop(
+      "malformed",
+      offset,
+      `Tar ${reason} at offset ${String(offset)}; members after it were not inventoried.`,
+    );
   try {
     for (let index = 0; endState === undefined; index++) {
       if (index % 256 === 255) await setImmediate();
@@ -287,13 +304,7 @@ export const walkTar = async (
           headerOffset,
           `Tar stream ended at offset ${String(headerOffset)} without its end-of-archive marker; members after the last header may be missing.`,
         );
-        const trailingCarrier = await stream.trailingCarrierNonZero(signal);
-        if (trailingCarrier.nonZeroBytes > 0) {
-          trailingNonZeroBytes += trailingCarrier.nonZeroBytes;
-          limitations.push(
-            `${String(trailingCarrier.nonZeroBytes)} non-zero byte(s) follow the gzip stream at file offset ${String(trailingCarrier.offset)}; they were not inventoried.`,
-          );
-        }
+        recordCarrierTail(await stream.trailingCarrierNonZero(signal));
         break;
       }
       if (block.length < TAR_BLOCK_BYTES) {
@@ -336,23 +347,13 @@ export const walkTar = async (
             `${String(tarTrailing)} non-zero byte(s) follow the tar end-of-archive marker at offset ${String(headerOffset)}; they were not inventoried.`,
           );
         }
-        const trailingCarrier = await stream.trailingCarrierNonZero(signal);
-        if (trailingCarrier.nonZeroBytes > 0) {
-          trailingNonZeroBytes += trailingCarrier.nonZeroBytes;
-          limitations.push(
-            `${String(trailingCarrier.nonZeroBytes)} non-zero byte(s) follow the gzip stream at file offset ${String(trailingCarrier.offset)}; they were not inventoried.`,
-          );
-        }
+        recordCarrierTail(await stream.trailingCarrierNonZero(signal));
         break;
       }
       if (parsed.state === "invalid") {
         if (headerOffset === 0)
           throw tarFormatFailure(`first ${parsed.reason}`, 0);
-        stop(
-          "malformed",
-          headerOffset,
-          `Tar ${parsed.reason} at offset ${String(headerOffset)}; members after it were not inventoried.`,
-        );
+        stopMalformedMember(headerOffset, parsed.reason);
         break;
       }
       const header = parsed.header;
@@ -383,11 +384,7 @@ export const walkTar = async (
       if (size === null || tarPaddedSize(size) > Number.MAX_SAFE_INTEGER) {
         const detail = `member size ${String(declaredSize)} is not a safe byte count`;
         if (headerOffset === 0) throw tarFormatFailure(detail, 0);
-        stop(
-          "malformed",
-          headerOffset,
-          `Tar ${detail} at offset ${String(headerOffset)}; members after it were not inventoried.`,
-        );
+        stopMalformedMember(headerOffset, detail);
         break;
       }
       const dataOffset = stream.position;
@@ -411,11 +408,7 @@ export const walkTar = async (
           paxHeaders++;
           const pax = parsePaxRecords(data);
           if ("reason" in pax) {
-            stop(
-              "malformed",
-              headerOffset,
-              `Tar ${pax.reason} at offset ${String(headerOffset)}; members after it were not inventoried.`,
-            );
+            stopMalformedMember(headerOffset, pax.reason);
             break;
           }
           // Charge each warning before its hex doubles the raw value; the
@@ -423,7 +416,10 @@ export const walkTar = async (
           let latin1Bytes = 0;
           const latin1 = pax.latin1.map((key) => {
             const raw = Buffer.from(pax.records.get(key)!, "latin1");
-            const prefix = `tar pax ${key} is not UTF-8 under hdrcharset=BINARY; decoded as Latin-1; raw hex: `;
+            const charset = pax.binary
+              ? "under hdrcharset=BINARY"
+              : "without hdrcharset=BINARY";
+            const prefix = `tar pax ${key} is not UTF-8 ${charset}; decoded as Latin-1; raw hex: `;
             const bytes = prefix.length + 2 * raw.length + 1;
             retained.charge(bytes, metadataLimit);
             latin1Bytes += bytes;
@@ -517,11 +513,16 @@ export const walkTar = async (
       // Only an inventoried member keeps its pax warnings.
       if ("omit" in role || role.member === "root")
         retained.refund(chargedMemberLimitations);
+      const keepsMetadata = "member" in role && role.member !== "root";
+      const paxUser = keepsMetadata ? records.get("uname") : undefined;
+      const paxGroup = keepsMetadata ? records.get("gname") : undefined;
       // Omissions are retained too, so they share the metadata allowance.
       if ("omit" in role || role.member !== "root")
         retained.charge(
           MEMBER_OVERHEAD_BYTES +
             2 * (Buffer.byteLength(path) + Buffer.byteLength(linkName ?? "")) +
+            // Pax owner names can exceed the fixed-width ustar fields.
+            2 * ((paxUser?.length ?? 0) + (paxGroup?.length ?? 0)) +
             // Each target byte becomes two retained UTF-16 hex digits.
             4 * (symlinkBytes?.length ?? 0),
           metadataLimit,
@@ -543,12 +544,12 @@ export const walkTar = async (
           gid: safeNumber(decimal(records.get("gid")) ?? header.gid),
           mtime: safeNumber(paxSeconds(records.get("mtime")) ?? header.mtime),
           uname:
-            records.get("uname") ??
+            paxUser ??
             (header.uname.length === 0
               ? null
               : decodeName(header.uname, "user name", memberLimitations)),
           gname:
-            records.get("gname") ??
+            paxGroup ??
             (header.gname.length === 0
               ? null
               : decodeName(header.gname, "group name", memberLimitations)),

@@ -2,10 +2,9 @@ import { expect, it } from "vitest";
 import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import type { ApktoolRequest } from "../../../src/domain/apktool/apktoolResourceAnalysis.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
 import { ok } from "../../../src/domain/result.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
-import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
+import { listedEvidenceCaller } from "../../support/mcp/listedEvidenceCaller.js";
 
 const identity = { id: "apktool", name: "Apktool", version: "3.0.3" };
 const client = {
@@ -81,20 +80,7 @@ const connect = async (count: number, valueBytes = 0) => {
     // These cases cover the budget's choice for an omitted detail.
     testDelivery: "budgeted",
   });
-  const definitions = (await mcp.listTools()).tools;
-  const reply = async (name: string, args: Record<string, unknown>) => {
-    const definition = definitions.find((tool) => tool.name === name);
-    if (definition === undefined) throw new Error(`Missing tool ${name}`);
-    return mcp.callTool(
-      { name, arguments: args },
-      { toolDefinition: withCanonicalOutputSchema(definition) },
-    );
-  };
-  const call = async (name: string, args: Record<string, unknown>) => {
-    const result = await reply(name, args);
-    expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
-    return parseEvidence(result.structuredContent);
-  };
+  const { call, reply } = await listedEvidenceCaller(mcp);
   return { call, reply };
 };
 

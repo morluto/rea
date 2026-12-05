@@ -28,6 +28,7 @@ export interface SemanticFlowProjectionContext {
   readonly moduleNode: JavaScriptSemanticGraphNode;
   readonly bindingNodes: ReadonlyMap<string, JavaScriptSemanticGraphNode>;
   readonly callableNodes: ReadonlyMap<string, JavaScriptSemanticGraphNode>;
+  readonly callableNodeId: (id: string | null) => string | null;
   readonly callSiteNodes: ReadonlyMap<string, JavaScriptSemanticGraphNode>;
   readonly returnSiteNodes: ReadonlyMap<string, JavaScriptSemanticGraphNode>;
   readonly readNodes: JavaScriptSemanticGraphNode[];
@@ -73,16 +74,12 @@ export const projectSemanticPromises = (
 ): void => {
   const promiseNodes = new Map(
     context.ir.promiseOperations.flatMap((operation) => {
-      const owner =
-        operation.ownerCallableId === null
-          ? undefined
-          : context.callableNodes.get(operation.ownerCallableId);
       const node = retainSemanticGraphNode(context.state, context.file, {
         kind: operation.kind === "awaited-expression" ? "task" : "promise",
         roleKey: operation.promiseId,
         location: operation.location,
         label: promiseLabel(operation),
-        functionNodeId: owner?.node_id ?? null,
+        functionNodeId: context.callableNodeId(operation.ownerCallableId),
         properties: {
           method: operation.method,
           operation_kind: operation.kind,
@@ -139,22 +136,14 @@ const projectPromiseSources = (
 ): void => {
   for (const sourceId of operation.sourcePromiseIds) {
     const source = promiseNodes.get(sourceId);
-    if (operation.kind === "aggregate")
-      addSemanticGraphRelation(context.state, {
-        source: promise,
-        target: source,
-        relation: "aggregates",
-        resolution:
-          operation.sourceResolution === "complete" ? "resolved" : "candidate",
-      });
-    else
-      addSemanticGraphRelation(context.state, {
-        source,
-        target: promise,
-        relation: "chains",
-        resolution:
-          operation.sourceResolution === "complete" ? "resolved" : "candidate",
-      });
+    const aggregate = operation.kind === "aggregate";
+    addSemanticGraphRelation(context.state, {
+      source: aggregate ? promise : source,
+      target: aggregate ? source : promise,
+      relation: aggregate ? "aggregates" : "chains",
+      resolution:
+        operation.sourceResolution === "complete" ? "resolved" : "candidate",
+    });
   }
 };
 
@@ -167,40 +156,27 @@ const projectPromiseOwnership = (
     operation.ownerCallableId === null
       ? context.moduleNode
       : context.callableNodes.get(operation.ownerCallableId);
-  if (operation.ownership === "awaited")
+  const { ownership } = operation;
+  if (ownership === "awaited" || ownership === "detached")
     addSemanticGraphRelation(context.state, {
       source: owner,
       target: promise,
-      relation: "awaits",
+      relation: ownership === "awaited" ? "awaits" : "detaches-task",
       resolution: "resolved",
     });
-  else if (operation.ownership === "assigned")
+  else if (ownership === "assigned" || ownership === "returned") {
+    const assigned = ownership === "assigned";
+    const id = assigned ? operation.ownerBindingId : operation.returnSiteId;
     addSemanticGraphRelation(context.state, {
       source:
-        operation.ownerBindingId === null
+        id === null
           ? undefined
-          : context.bindingNodes.get(operation.ownerBindingId),
+          : (assigned ? context.bindingNodes : context.returnSiteNodes).get(id),
       target: promise,
-      relation: "owns",
+      relation: assigned ? "owns" : "returns-task",
       resolution: "resolved",
     });
-  else if (operation.ownership === "returned")
-    addSemanticGraphRelation(context.state, {
-      source:
-        operation.returnSiteId === null
-          ? undefined
-          : context.returnSiteNodes.get(operation.returnSiteId),
-      target: promise,
-      relation: "returns-task",
-      resolution: "resolved",
-    });
-  else if (operation.ownership === "detached")
-    addSemanticGraphRelation(context.state, {
-      source: owner,
-      target: promise,
-      relation: "detaches-task",
-      resolution: "resolved",
-    });
+  }
 };
 
 const addPromiseUnknown = (
@@ -359,10 +335,8 @@ export function* projectSemanticFrontiers(
           : (["reads-property", "writes-property"] as const);
     addSemanticGraphUnknown(context.state, {
       node_id:
-        frontier.callableId === null
-          ? context.moduleNode.node_id
-          : (context.callableNodes.get(frontier.callableId)?.node_id ??
-            context.moduleNode.node_id),
+        context.callableNodeId(frontier.callableId) ??
+        context.moduleNode.node_id,
       family,
       relation_kinds: [...relationKinds],
       reason: frontier.kind,

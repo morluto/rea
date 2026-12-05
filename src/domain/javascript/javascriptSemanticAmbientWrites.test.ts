@@ -15,6 +15,9 @@ import {
 import { parseJavaScriptSource } from "./javascriptSourceParser.js";
 import { ambientPathMayObserveAt } from "./javascriptSemanticEffectLog.js";
 
+const indexFixtureReceivers = (program: t.Program) =>
+  completeSemanticSteps(indexJavaScriptBindingsWithReceiversSteps(program));
+
 it.each([
   ["writes", "protos[0].return = () => ({});", true],
   ["escapes", "configure(protos[0]);", true],
@@ -30,9 +33,7 @@ it.each([
     const [after] = box;
   `);
     if (parsed === null) throw new Error("Expected a parsed iterator fixture");
-    const index = completeSemanticSteps(
-      indexJavaScriptBindingsWithReceiversSteps(parsed.program),
-    );
+    const index = indexFixtureReceivers(parsed.program);
     completeSemanticSteps(index.indexAmbientWritesSteps());
     const observations: boolean[] = [];
     traverseJavaScriptAst(parsed.program, {
@@ -199,9 +200,7 @@ box.trigger;
 box.trigger;`;
   const parsed = parseJavaScriptSource(source);
   if (parsed === null) throw new Error("Expected getter fixture");
-  const index = completeSemanticSteps(
-    indexJavaScriptBindingsWithReceiversSteps(parsed.program),
-  );
+  const index = indexFixtureReceivers(parsed.program);
   completeSemanticSteps(index.indexMemberMutationFactsSteps());
   const effects = index.bindings.ambientEscapeEffects.filter(
     ({ path }) =>
@@ -310,9 +309,7 @@ it.each([
       finish;
     const parsed = parseJavaScriptSource(source);
     if (parsed === null) throw new Error("Expected stored-object fixture");
-    const index = completeSemanticSteps(
-      indexJavaScriptBindingsWithReceiversSteps(parsed.program),
-    );
+    const index = indexFixtureReceivers(parsed.program);
     let reads = 0;
     for (const statement of parsed.program.body) {
       if (
@@ -356,9 +353,7 @@ it("shares settled call continuations at any depth", () => {
       "consume(a);";
     const parsed = parseJavaScriptSource(source);
     if (parsed === null) throw new Error("Expected widened calls fixture");
-    const index = completeSemanticSteps(
-      indexJavaScriptBindingsWithReceiversSteps(parsed.program),
-    );
+    const index = indexFixtureReceivers(parsed.program);
     let reads = 0;
     traverseJavaScriptAst(parsed.program, {
       enter(node) {
@@ -402,9 +397,7 @@ it("merges widened effects with their existing canonical path keys", () => {
       "consume(a);".repeat(16);
     const parsed = parseJavaScriptSource(source);
     if (parsed === null) throw new Error("Expected widened path fixture");
-    const index = completeSemanticSteps(
-      indexJavaScriptBindingsWithReceiversSteps(parsed.program),
-    );
+    const index = indexFixtureReceivers(parsed.program);
     const stringify = vi.spyOn(JSON, "stringify");
     let keys: number;
     try {
@@ -455,9 +448,7 @@ it("queries settled widening coverage without scanning unrelated groups", () => 
       `consume([${groups.map(({ a }) => a).join(",")}]);`;
     const parsed = parseJavaScriptSource(source);
     if (parsed === null) throw new Error("Expected widened groups fixture");
-    const index = completeSemanticSteps(
-      indexJavaScriptBindingsWithReceiversSteps(parsed.program),
-    );
+    const index = indexFixtureReceivers(parsed.program);
 
     // The old resolver used one WeakMap membership probe per earlier group
     // for each root reached by the escape query. Count those probes without
@@ -559,9 +550,7 @@ it("escapes a looping alias cycle in linear initializer work", () => {
       `function run(){var a={},b=globalThis;while(flag){${copies}}consume(a);}`,
     );
     if (parsed === null) throw new Error("Expected alias-cycle fixture");
-    const index = completeSemanticSteps(
-      indexJavaScriptBindingsWithReceiversSteps(parsed.program),
-    );
+    const index = indexFixtureReceivers(parsed.program);
     let counting = false;
     let reads = 0;
     traverseJavaScriptAst(parsed.program, {
@@ -704,9 +693,7 @@ function expectAmbientEffectPaths({
 }): void {
   const parsed = parseJavaScriptSource(source, "app.js");
   if (parsed === null) throw new Error("Expected ambient effect fixture");
-  const index = completeSemanticSteps(
-    indexJavaScriptBindingsWithReceiversSteps(parsed.program),
-  );
+  const index = indexFixtureReceivers(parsed.program);
   completeSemanticSteps(index.indexMemberMutationFactsSteps());
   const paths = (effects: readonly { readonly path: unknown }[]) => [
     ...new Set(effects.map(({ path }) => JSON.stringify(path))),
@@ -855,9 +842,7 @@ it("yields between ambient effect sites after the reference-store fixpoint", () 
   ).join("");
   const parsed = parseJavaScriptSource(source);
   if (parsed === null) throw new Error("Expected ambient checkpoint fixture");
-  const index = completeSemanticSteps(
-    indexJavaScriptBindingsWithReceiversSteps(parsed.program),
-  );
+  const index = indexFixtureReceivers(parsed.program);
   const steps = index.indexAmbientWritesSteps();
   const effects = () =>
     [

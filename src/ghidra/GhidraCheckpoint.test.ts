@@ -396,7 +396,7 @@ it.skipIf(process.platform === "win32")(
     });
     await expect(
       f.owner.publish(await edit(f, "edited"), undefined, forced.signal),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ _tag: "AnalysisCancelledError" });
     expect(await readFile(manifest, "utf8")).toBe(committed);
     // The acquired lease was released by the publication's cleanup.
     expect(f.owner.hasResources).toBe(false);
@@ -736,11 +736,27 @@ it.skipIf(process.platform === "win32")(
     );
     await expect(
       resolveGhidraCheckpoint(f.root, target, profile, f.resources),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({
+      _tag: "ConfigurationError",
+      settings: [
+        expect.objectContaining({
+          setting: "REA_GHIDRA_CHECKPOINT_DIR",
+          constraint: "the manifest is malformed",
+        }),
+      ],
+    });
     await writeFile(manifestPath, "{");
     await expect(
       resolveGhidraCheckpoint(f.root, target, profile, f.resources),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({
+      _tag: "ConfigurationError",
+      settings: [
+        expect.objectContaining({
+          setting: "REA_GHIDRA_CHECKPOINT_DIR",
+          constraint: "the manifest is malformed",
+        }),
+      ],
+    });
   },
 );
 
@@ -919,7 +935,10 @@ it.skipIf(process.platform === "win32")(
     });
     await expect(
       f.owner.publish(f.packed, controller.signal),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({
+      name: "ArtifactReaderFailure",
+      reason: "cancelled",
+    });
     expect(f.owner.observation.source).not.toBeNull();
     expect(
       (await resolveGhidraCheckpoint(f.root, target, profile, f.resources))
@@ -977,7 +996,7 @@ it.skipIf(process.platform === "win32")(
     );
     await expect(
       access(join(f.root, "selected", selection.key, "current.json")),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
     const alias = await resolveGhidraCheckpoint(
       join(f.root, "physical", "selected"),
       target,

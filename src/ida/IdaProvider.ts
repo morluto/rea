@@ -70,6 +70,7 @@ const IDA_ARCHITECTURES = {
   m68k: "unsupported",
   hexagon: "ghidra",
   xtensa: "unsupported",
+  "8051": "unsupported",
 } as const satisfies Record<
   BinaryArchitecture,
   "supported" | "unsupported" | "ghidra"

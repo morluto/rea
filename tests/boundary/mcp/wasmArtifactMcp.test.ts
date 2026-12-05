@@ -309,7 +309,10 @@ it.each([undefined, "summary"] as const)(
       },
       { signal: controller.signal },
     );
-    const rejected = expect(cancellation).rejects.toThrow();
+    const rejected = expect(cancellation).rejects.toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining("cancel after provider work starts"),
+    });
     try {
       await wasmProviderStart.reached(cancellation, "WASM provider start");
       controller.abort(new Error("cancel after provider work starts"));

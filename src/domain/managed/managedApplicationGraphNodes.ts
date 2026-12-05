@@ -80,25 +80,18 @@ export const addArtifactIdentityNodes = (
       artifactInput.evidence,
       artifactInput.result.coverage.state,
     );
-    const assembly = createJavaScriptApplicationNode({
+    const assembly = createManagedLocalNode(state, {
       kind: "managed-assembly",
-      identity: artifactLocalIdentity(
-        state.artifactSha256,
-        "managed-assembly",
-        assemblyFacts.token,
-      ),
-      observations: [
-        {
-          label: metadataLabel(assemblyFacts.name),
-          properties: {
-            name: assemblyFacts.name,
-            version: assemblyFacts.version,
-            culture: assemblyFacts.culture,
-            public_key_kind: assemblyFacts.public_key.kind,
-          },
-          evidence: artifactEvidence,
-        },
-      ],
+      namespace: "managed-assembly",
+      key: assemblyFacts.token,
+      label: assemblyFacts.name,
+      properties: {
+        name: assemblyFacts.name,
+        version: assemblyFacts.version,
+        culture: assemblyFacts.culture,
+        public_key_kind: assemblyFacts.public_key.kind,
+      },
+      evidence: artifactEvidence,
     });
     state.nodes.push(assembly);
     addContainsEdge(state, artifactNode, assembly, {
@@ -114,25 +107,18 @@ export const addArtifactIdentityNodes = (
       moduleSource.evidence,
       moduleSource.coverageState,
     );
-    const moduleNode = createJavaScriptApplicationNode({
+    const moduleNode = createManagedLocalNode(state, {
       kind: "managed-module",
-      identity: artifactLocalIdentity(
-        state.artifactSha256,
-        "managed-module",
-        module.mvid?.toLowerCase() ?? module.token,
-      ),
-      observations: [
-        {
-          label: metadataLabel(module.name),
-          properties: {
-            name: module.name,
-            mvid: module.mvid,
-            generation: module.generation,
-            token: module.token,
-          },
-          evidence: moduleEvidence,
-        },
-      ],
+      namespace: "managed-module",
+      key: module.mvid?.toLowerCase() ?? module.token,
+      label: module.name,
+      properties: {
+        name: module.name,
+        mvid: module.mvid,
+        generation: module.generation,
+        token: module.token,
+      },
+      evidence: moduleEvidence,
     });
     state.nodes.push(moduleNode);
     addContainsEdge(state, artifactNode, moduleNode, {
@@ -202,30 +188,22 @@ export const addMemberNodes = (
     member: ManagedMethod | ManagedField,
     details: ApplicationNode["observations"][number]["properties"],
   ): void => {
-    const node = createJavaScriptApplicationNode({
+    const node = createManagedLocalNode(state, {
       kind,
-      identity: artifactLocalIdentity(
-        state.artifactSha256,
-        `${kind}-token`,
-        member.token,
-      ),
-      observations: [
-        {
-          label: metadataLabel(
-            member.declaring_type === null
-              ? member.name
-              : `${member.declaring_type}.${member.name}`,
-          ),
-          properties: {
-            token: member.token,
-            declaring_type_token: member.declaring_type_token,
-            declaring_type: member.declaring_type,
-            name: member.name,
-            ...details,
-          },
-          evidence: sourceEvidence,
-        },
-      ],
+      namespace: `${kind}-token`,
+      key: member.token,
+      label:
+        member.declaring_type === null
+          ? member.name
+          : `${member.declaring_type}.${member.name}`,
+      properties: {
+        token: member.token,
+        declaring_type_token: member.declaring_type_token,
+        declaring_type: member.declaring_type,
+        name: member.name,
+        ...details,
+      },
+      evidence: sourceEvidence,
     });
     state.nodes.push(node);
     const nodes =
@@ -265,27 +243,20 @@ const typeNode = (
   type: ManagedType,
   evidence: ApplicationGraphEvidence,
 ): ApplicationNode =>
-  createJavaScriptApplicationNode({
+  createManagedLocalNode(state, {
     kind: "managed-type",
-    identity: artifactLocalIdentity(
-      state.artifactSha256,
-      "managed-type-token",
-      type.token,
-    ),
-    observations: [
-      {
-        label: metadataLabel(type.full_name),
-        properties: {
-          token: type.token,
-          namespace: type.namespace,
-          name: type.name,
-          full_name: type.full_name,
-          flags: type.flags,
-          extends_token: type.extends_token,
-        },
-        evidence,
-      },
-    ],
+    namespace: "managed-type-token",
+    key: type.token,
+    label: type.full_name,
+    properties: {
+      token: type.token,
+      namespace: type.namespace,
+      name: type.name,
+      full_name: type.full_name,
+      flags: type.flags,
+      extends_token: type.extends_token,
+    },
+    evidence,
   });
 
 /** Add P/Invoke import and native implementation boundary nodes. */
@@ -369,29 +340,22 @@ const pinvokeNode = (
   pinvoke: PinvokeImport,
   evidence: ApplicationGraphEvidence,
 ): ApplicationNode =>
-  createJavaScriptApplicationNode({
+  createManagedLocalNode(state, {
     kind: "managed-pinvoke-import",
-    identity: artifactLocalIdentity(
-      state.artifactSha256,
-      "managed-pinvoke-token",
-      pinvoke.token,
-    ),
-    observations: [
-      {
-        label: metadataLabel(pinvoke.import_name),
-        properties: {
-          token: pinvoke.token,
-          member_token: pinvoke.member_token,
-          member_name: pinvoke.member_name,
-          import_name: pinvoke.import_name,
-          import_scope_name: pinvoke.import_scope_name,
-          char_set: pinvoke.char_set,
-          call_convention: pinvoke.call_convention,
-          verification: pinvoke.verification,
-        },
-        evidence,
-      },
-    ],
+    namespace: "managed-pinvoke-token",
+    key: pinvoke.token,
+    label: pinvoke.import_name,
+    properties: {
+      token: pinvoke.token,
+      member_token: pinvoke.member_token,
+      member_name: pinvoke.member_name,
+      import_name: pinvoke.import_name,
+      import_scope_name: pinvoke.import_scope_name,
+      char_set: pinvoke.char_set,
+      call_convention: pinvoke.call_convention,
+      verification: pinvoke.verification,
+    },
+    evidence,
   });
 
 /** Build a managed native implementation application node. */
@@ -400,29 +364,22 @@ const nativeImplementationNode = (
   implementation: NativeImplementation,
   evidence: ApplicationGraphEvidence,
 ): ApplicationNode =>
-  createJavaScriptApplicationNode({
+  createManagedLocalNode(state, {
     kind: "managed-native-implementation",
-    identity: artifactLocalIdentity(
-      state.artifactSha256,
-      "managed-native-implementation-token",
-      implementation.token,
-    ),
-    observations: [
-      {
-        label: metadataLabel(implementation.name),
-        properties: {
-          token: implementation.token,
-          name: implementation.name,
-          rva: implementation.rva,
-          code_type: implementation.code_type,
-          managed_kind: implementation.managed_kind,
-          pinvoke_declared: implementation.pinvoke_declared,
-          boundary_kind: implementation.boundary_kind,
-          body_interpretation: implementation.body_interpretation,
-        },
-        evidence,
-      },
-    ],
+    namespace: "managed-native-implementation-token",
+    key: implementation.token,
+    label: implementation.name,
+    properties: {
+      token: implementation.token,
+      name: implementation.name,
+      rva: implementation.rva,
+      code_type: implementation.code_type,
+      managed_kind: implementation.managed_kind,
+      pinvoke_declared: implementation.pinvoke_declared,
+      boundary_kind: implementation.boundary_kind,
+      body_interpretation: implementation.body_interpretation,
+    },
+    evidence,
   });
 
 /** Add a contains relationship edge between two nodes. */
@@ -447,18 +404,36 @@ const addContainsEdge = (
   );
 };
 
-/** Build an artifact-local key identity for a managed graph entity. */
-const artifactLocalIdentity = (
-  artifactSha256: string,
-  namespace: string,
-  key: string,
-) => ({
-  strategy: "artifact-local-key" as const,
-  stability: "artifact-version" as const,
-  artifact_sha256: artifactSha256,
-  namespace,
-  key,
-});
+/** Build one observation on a key scoped to this exact managed artifact. */
+const createManagedLocalNode = (
+  state: GraphBuildState,
+  {
+    kind,
+    namespace,
+    key,
+    label,
+    properties,
+    evidence,
+  }: {
+    readonly kind: ApplicationNode["kind"];
+    readonly namespace: string;
+    readonly key: string;
+    readonly label: string | null;
+    readonly properties: ApplicationNode["observations"][number]["properties"];
+    readonly evidence: ApplicationGraphEvidence;
+  },
+): ApplicationNode =>
+  createJavaScriptApplicationNode({
+    kind,
+    identity: {
+      strategy: "artifact-local-key",
+      stability: "artifact-version",
+      artifact_sha256: state.artifactSha256,
+      namespace,
+      key,
+    },
+    observations: [{ label: metadataLabel(label), properties, evidence }],
+  });
 
 /** Build managed static-analysis evidence for a graph observation. */
 export const sourceManagedEvidence = (

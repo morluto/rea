@@ -2,9 +2,12 @@ import type { ArtifactResourceScope } from "../resources/index.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { readClientPolicyBlock } from "./GeminiClientSettings.js";
 import {
+  throwCleanupFailure,
   readClientConfigurationFiles,
+  selectKiroAgentConfigurationPath,
   inlineRegistrationEnvironment,
   inlineRegistrationOrigins,
+  inlineCaution,
   inlineRegistrationOverride,
   clientConfigurationForWrite,
   clientWriteDialect,
@@ -60,7 +63,6 @@ import {
   clientRegistrationOwnershipRemediation,
   refreshClientRegistration,
 } from "./ClientRegistration.js";
-import { recommendedMcpToolTimeoutMs } from "../config/mcpStartupPolicy.js";
 
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { currentClientRegistrationCommand } from "./ClientRegistrationIdentity.js";
@@ -86,9 +88,12 @@ import type {
   SetupProviderEnvironment,
 } from "./SetupTypes.js";
 import {
+  clientDeadlines,
   registrationWriteBlocker,
   type SetupClient,
 } from "./SupportedClients.js";
+import { planClientDeadlines } from "./ClientDeadlines.js";
+import type { McpToolTimeoutInputs } from "../config/mcpStartupPolicy.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { isRecord } from "../kernel/isRecord.js";
 
@@ -111,6 +116,32 @@ export class ClientConfigurationCleanupRollbackFailure extends RegularFileCleanu
 }
 
 /** Configure one supported client's native stdio MCP registration shape. */
+/**
+ * A profile agent file that defines REA is the user registration Kiro loads.
+ * Setup writes that file. More than one such file is unresolved.
+ */
+const kiroRegistrationClient = async (
+  client: SetupClient,
+  platform: NodeJS.Platform,
+): Promise<Result<SetupClient, string>> => {
+  if (client.name !== "kiro") return ok(client);
+  const files = await readClientConfigurationFiles(client, undefined, platform);
+  if (!files.ok) {
+    throwCleanupFailure(files.error);
+    return err(files.error.detail);
+  }
+  const agent = selectKiroAgentConfigurationPath(files.value, client, platform);
+  if (!agent.ok) return err(agent.error.detail);
+  const target = agent.value ?? client.configPath;
+  return ok(
+    target === client.configPath &&
+      (client.configPaths === undefined ||
+        (client.configPaths.length === 1 && client.configPaths[0] === target))
+      ? client
+      : { ...client, configPath: target, configPaths: [target] },
+  );
+};
+
 export const configureClientConfiguration = async (
   client: SetupClient,
   environment: SetupProviderEnvironment = {},
@@ -120,6 +151,22 @@ export const configureClientConfiguration = async (
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
   launcherEnvironment: Readonly<NodeJS.ProcessEnv> = process.env,
 ): Promise<ClientConfigurationResult> => {
+  const registrationClient = await kiroRegistrationClient(client, platform);
+  if (!registrationClient.ok)
+    return {
+      status: "failed",
+      reason: "invalid_configuration",
+      detail: registrationClient.error,
+    };
+  if (registrationClient.value !== client)
+    return configureClientConfiguration(
+      registrationClient.value,
+      environment,
+      command,
+      resolveProviderRequestBudget,
+      platform,
+      launcherEnvironment,
+    );
   if (command.length === 0)
     return {
       status: "failed",
@@ -203,7 +250,12 @@ const configureClientDocument = async (
   const original = snapshot?.text;
   const document = parseClientConfiguration(
     original ??
-      (format === "toml" || format === "grok" || format === "dsh" ? "" : "{}"),
+      (format === "toml" ||
+      format === "grok" ||
+      format === "vibe" ||
+      format === "dsh"
+        ? ""
+        : "{}"),
     format,
   );
   if (!document.ok) return { status: "failed", reason: "readback" };
@@ -242,7 +294,14 @@ const configureClientDocument = async (
     resolveProviderRequestBudget,
   );
   if (!policyEntry.ok) return desiredReadbackFailure(policyEntry.error);
-  const policy = await readClientPolicyBlock(client, parsed, policyEntry.value);
+  const policy = await readClientPolicyBlock(
+    client,
+    parsed,
+    policyEntry.value,
+    undefined,
+    launcherEnvironment,
+    platform,
+  );
   if (!policy.ok) {
     throwCleanupFailure(policy.error);
     return { status: "failed", reason: "readback" };
@@ -283,6 +342,7 @@ const configureClientDocument = async (
     files.value,
     desired,
     platform,
+    parsed,
   );
   if (override !== undefined)
     return { status: "failed", reason: "read_only_override", detail: override };
@@ -649,6 +709,7 @@ const readClientRefresh = async (
     files.value,
     desired,
     platform,
+    parsed,
   );
   if (overrideOrigin !== undefined)
     return ok({
@@ -664,6 +725,8 @@ const readClientRefresh = async (
     parsed,
     desired,
     resources,
+    launcherEnvironment,
+    platform,
   );
   if (!policy.ok) {
     throwCleanupFailure(policy.error);
@@ -757,7 +820,7 @@ export const clientRefreshRefusal = async (
 ): Promise<ClientRefreshRefusal | undefined> => {
   const refused = (remediation: string): ClientRefreshRefusal => ({
     alignment: "refused",
-    remediation,
+    remediation: cautioned(client, remediation),
   });
   if (client.configPathError !== undefined)
     return refused(client.configPathError);
@@ -836,7 +899,7 @@ const discoveredInlineSettings = async (
   // Setting names are matched by the platform's environment identity, so a
   // Windows layer's `Java_Home` is the discovered `JAVA_HOME`.
   const declared = snapshotEnvironment(
-    inlineRegistrationEnvironment(refresh.sources),
+    inlineRegistrationEnvironment(refresh.sources, platform),
     platform,
   );
   const selected = snapshotEnvironment(providerEnvironment, platform);
@@ -867,6 +930,7 @@ const discoveredInlineSettings = async (
       refresh.sources,
       desired.value,
       platform,
+      refresh.parsed,
     ) === undefined
       ? { origin, settings }
       : undefined,
@@ -883,21 +947,40 @@ export const inspectClientConfiguration = async (
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
   launcherEnvironment: Readonly<NodeJS.ProcessEnv> = process.env,
 ): Promise<ClientConfigurationInspection> => {
+  const registrationClient = await kiroRegistrationClient(client, platform);
+  if (!registrationClient.ok)
+    return { status: "invalid", remediation: registrationClient.error };
+  const resolvedClient = registrationClient.value;
   const inspection = await inspectClientDocument(
-    client,
+    resolvedClient,
     providerEnvironment,
     command,
     platform,
     launcherEnvironment,
     resolveProviderRequestBudget,
   );
+  if (inspection.status === "invalid")
+    return {
+      ...inspection,
+      remediation: cautioned(resolvedClient, inspection.remediation),
+    };
+  const withTarget: ClientConfigurationInspection =
+    resolvedClient === client
+      ? inspection
+      : { ...inspection, targetClient: resolvedClient };
   if (inspection.status !== "create" && inspection.status !== "update")
-    return inspection;
+    return withTarget;
   // A change the running client would overwrite is not a persisted registration.
-  const blocker = registrationWriteBlocker(client, "setup");
+  const blocker = registrationWriteBlocker(resolvedClient, "setup");
   return blocker === undefined
-    ? inspection
+    ? withTarget
     : { status: "invalid", remediation: blocker };
+};
+
+/** A refusal, with the read-only layers' caution unless it already says it. */
+const cautioned = (client: SetupClient, refusal: string): string => {
+  const caution = inlineCaution(client);
+  return refusal.includes(caution) ? refusal : `${refusal}${caution}`;
 };
 
 const inspectClientDocument = async (
@@ -936,59 +1019,61 @@ const inspectClientDocument = async (
       remediation:
         "The configuration path is unsafe or unresolved. Check ownership and symbolic links before rerunning setup.",
     };
+  const inspectRegistration = async (
+    parsed?: ClientConfigurationDocument,
+    original?: string,
+  ): Promise<Result<unknown, string>> => {
+    const ownershipBlocker = writeTargetOwnershipBlocker(
+      client,
+      files.value,
+      parsed,
+      original,
+      platform,
+    );
+    if (ownershipBlocker !== undefined) return err(ownershipBlocker);
+    const desired = await clientConfigurationDesired(
+      client,
+      providerEnvironment,
+      command,
+      parsed,
+      files.value,
+      platform,
+      launcherEnvironment,
+      resolveProviderRequestBudget,
+    );
+    if (!desired.ok) return err(configurationRemediation(desired.error));
+    const override = inlineOverrideBlocker(
+      client,
+      files.value,
+      desired.value,
+      platform,
+      parsed,
+    );
+    if (override !== undefined) return err(override);
+    const policy = await readClientPolicyBlock(
+      client,
+      parsed,
+      desired.value,
+      undefined,
+      launcherEnvironment,
+      platform,
+    );
+    if (!policy.ok) {
+      throwCleanupFailure(policy.error);
+      return err(policy.error.detail);
+    }
+    return policy.value === undefined ? desired : err(policy.value);
+  };
   let original: string;
   try {
     original = await readRegularFileText(transactionPath);
   } catch (cause: unknown) {
     if (cause instanceof RegularFileCleanupFailure) throw cause;
     if (isEnoentError(cause)) {
-      const ownershipBlocker = writeTargetOwnershipBlocker(
-        client,
-        files.value,
-        undefined,
-        undefined,
-        platform,
-      );
-      if (ownershipBlocker !== undefined)
-        return { status: "invalid", remediation: ownershipBlocker };
-      const desired = await clientConfigurationDesired(
-        client,
-        providerEnvironment,
-        command,
-        undefined,
-        files.value,
-        platform,
-        launcherEnvironment,
-        resolveProviderRequestBudget,
-      );
-      if (!desired.ok)
-        return {
-          status: "invalid",
-          remediation: configurationRemediation(desired.error),
-        };
-      const override = inlineOverrideBlocker(
-        client,
-        files.value,
-        desired.value,
-        platform,
-      );
-      if (override !== undefined)
-        return { status: "invalid", remediation: override };
       // This read establishes absence; do not reuse an earlier user-file policy.
-      const policy = await readClientPolicyBlock(
-        client,
-        undefined,
-        desired.value,
-      );
-      if (!policy.ok) {
-        throwCleanupFailure(policy.error);
-        return {
-          status: "invalid",
-          remediation: policy.error.detail,
-        };
-      }
-      if (policy.value !== undefined)
-        return { status: "invalid", remediation: policy.value };
+      const preflight = await inspectRegistration();
+      if (!preflight.ok)
+        return { status: "invalid", remediation: preflight.error };
       const fallback = await readZcodeFallbackServers(client, platform);
       if (!fallback.ok) {
         if (fallback.error.kind !== "registration_ownership")
@@ -1022,48 +1107,8 @@ const inspectClientDocument = async (
         remediation: configurationRemediation(writeDocument.error),
       };
     const parsed = writeDocument.value;
-    const ownershipBlocker = writeTargetOwnershipBlocker(
-      client,
-      files.value,
-      parsed,
-      original,
-      platform,
-    );
-    if (ownershipBlocker !== undefined)
-      return { status: "invalid", remediation: ownershipBlocker };
-    const desired = await clientConfigurationDesired(
-      client,
-      providerEnvironment,
-      command,
-      parsed,
-      files.value,
-      platform,
-      launcherEnvironment,
-      resolveProviderRequestBudget,
-    );
-    if (!desired.ok)
-      return {
-        status: "invalid",
-        remediation: configurationRemediation(desired.error),
-      };
-    const override = inlineOverrideBlocker(
-      client,
-      files.value,
-      desired.value,
-      platform,
-    );
-    if (override !== undefined)
-      return { status: "invalid", remediation: override };
-    const policy = await readClientPolicyBlock(client, parsed, desired.value);
-    if (!policy.ok) {
-      throwCleanupFailure(policy.error);
-      return {
-        status: "invalid",
-        remediation: policy.error.detail,
-      };
-    }
-    if (policy.value !== undefined)
-      return { status: "invalid", remediation: policy.value };
+    const desired = await inspectRegistration(parsed, original);
+    if (!desired.ok) return { status: "invalid", remediation: desired.error };
     if (
       registrationCurrent(parsed, desired.value) &&
       (await privateProfileCurrent(client, original))
@@ -1100,18 +1145,21 @@ const inspectClientDocument = async (
   };
 };
 
-const throwCleanupFailure = (error: ClientConfigurationFileError): void => {
-  if (error.cleanupFailure !== undefined) throw error.cleanupFailure;
-};
-
 /** Setup cannot write around a read-only inline layer that overrides REA. */
 const inlineOverrideBlocker = (
   client: SetupClient,
   sources: readonly ClientConfigurationSource[],
   desired: unknown,
   platform: NodeJS.Platform,
+  target?: ClientConfigurationDocument,
 ): string | undefined => {
-  const origin = inlineRegistrationOverride(client, sources, desired, platform);
+  const origin = inlineRegistrationOverride(
+    client,
+    sources,
+    desired,
+    platform,
+    target,
+  );
   return origin === undefined
     ? undefined
     : inlineOverrideRemediation(client, origin);
@@ -1211,6 +1259,13 @@ const registrationOwnershipBlocker = (
     !Object.hasOwn(fragment, "command");
   if (Object.hasOwn(parsed.servers, name) && !inheritsLauncher)
     entries.push({ value: parsed.servers[name], paths: [client.configPath] });
+  if (parsed.dialect === "vibe")
+    entries.push(
+      ...shadowedClientServers(original, parsed, name).servers.map((value) => ({
+        value,
+        paths: [client.configPath],
+      })),
+    );
   if (legacyClientServerPath(parsed, name) !== undefined) {
     entries.push({
       value: parsed.legacyServers[name],
@@ -1381,6 +1436,9 @@ const registrationCurrent = (
 ): boolean =>
   parsed.requiresRewrite !== true &&
   (parsed.dialect !== "dsh" || dshDocument(parsed.document).ready) &&
+  (parsed.dialect !== "vibe" ||
+    (parsed.duplicateServers?.[PRODUCT_IDENTITY.mcpServerKey]?.length ?? 0) ===
+      0) &&
   clientConfigurationValuesEqual(
     parsed.servers[PRODUCT_IDENTITY.mcpServerKey],
     desired,
@@ -1442,12 +1500,10 @@ const clientConfigurationDesired = async (
       parsed === undefined
         ? new DshCordisDocument("")
         : dshDocument(parsed.document)
-    ).desired(
-      launcher,
-      providerEnvironment,
-      platform,
-      recommendedMcpToolTimeoutMs(validated.value.timeoutInputs),
-    );
+    ).desired(launcher, providerEnvironment, platform, {
+      declared: clientDeadlines(client),
+      inputs: validated.value.timeoutInputs,
+    });
     return desired;
   }
   const validated = await clientRegistrationEnvironmentDetailsWithBudget(
@@ -1455,7 +1511,7 @@ const clientConfigurationDesired = async (
     client,
     providerEnvironment,
     "effective",
-    client.name === "codex" || client.name === "kimi"
+    clientDeadlines(client).length > 0
       ? resolveProviderRequestBudget
       : undefined,
     platform,
@@ -1499,6 +1555,7 @@ const clientConfigurationDesired = async (
     sources,
     effective,
     writeEnvironment,
+    validated.value.timeoutInputs,
     platform,
   );
 };
@@ -1508,7 +1565,8 @@ const clientConfigurationDesired = async (
  * inherited one. When the user entry declares no environment and a lower layer
  * does, setup writes no map unless a setting is requested, and then writes the
  * inherited map with the requested settings applied last. Other settings only a
- * lower layer declares are left to that layer.
+ * lower layer declares are left to that layer, except a deadline whose
+ * effective value falls short: the user entry then carries the raised value.
  */
 const GOOSE_INHERITABLE_SETTINGS: readonly string[] = [
   "name",
@@ -1525,9 +1583,23 @@ const withInheritedGooseSettings = (
   sources: readonly ClientConfigurationSource[],
   effective: ClientConfigurationDocument | undefined,
   providerEnvironment: SetupProviderEnvironment,
+  timeoutInputs: McpToolTimeoutInputs,
   platform: NodeJS.Platform,
 ): Result<Record<string, unknown>, ConfigurationError> => {
   if (format !== "goose") return ok(withoutInherited);
+  const effectiveEntry =
+    effective === undefined
+      ? undefined
+      : effectiveClientServer(effective, PRODUCT_IDENTITY.mcpServerKey);
+  // Deadlines the layered value leaves short; their raise must stay in the
+  // user entry even when a lower layer declares the key.
+  const raised = new Set(
+    planClientDeadlines(
+      clientDeadlines(client),
+      isRecord(effectiveEntry) ? effectiveEntry : {},
+      timeoutInputs,
+    ).flatMap(({ write }) => (write === undefined ? [] : [write.setting.key])),
+  );
   // The layers below the user file, which the user entry overlays field by field.
   const lower = effectiveClientConfiguration(
     sources,
@@ -1567,7 +1639,8 @@ const withInheritedGooseSettings = (
       ([key]) =>
         !GOOSE_INHERITABLE_SETTINGS.includes(key) ||
         userDeclares([key]) ||
-        !declares(lower, [key]),
+        !declares(lower, [key]) ||
+        raised.has(key),
     ),
   );
   const environmentKeys = ["envs", "env"];

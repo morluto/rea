@@ -26,6 +26,8 @@ import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { dirname, join } from "node:path";
 
+import { invokingPackageRunner } from "../application/ClientRegistrationIdentity.js";
+
 /**
  * The terminal update notice. On a terminal without an explicit format, a
  * command's output (and an unknown-command error) ends with "Update available"
@@ -295,16 +297,35 @@ export const availableUpdate = (
   return { name: target.name, current: target.current, latest: cached.latest };
 };
 
-/** The notice's suggested-command block for an available update. */
-export const updateNoticeCta = (cli: string, update: AvailableUpdate) => ({
-  description: `Update available for ${update.name}:`,
-  commands: [
-    {
-      command: `${cli} --update`,
-      description: `upgrade from ${update.current} to ${update.latest}`,
-    },
-  ],
-});
+/**
+ * The notice's suggested-command block for an available update. A package
+ * runner launch has no installed `rea` to upgrade, and its agent registrations
+ * point at that run's cache, so rerunning setup at `@latest` is the upgrade.
+ */
+export const updateNoticeCta = (
+  cli: string,
+  update: AvailableUpdate,
+  environment: UpdateEnvironment,
+) => {
+  const runner = invokingPackageRunner(
+    environment.variables,
+    environment.platform,
+  );
+  return {
+    description: `Update available for ${update.name}:`,
+    commands: [
+      runner === undefined
+        ? {
+            command: `${cli} --update`,
+            description: `upgrade from ${update.current} to ${update.latest}`,
+          }
+        : {
+            command: `${runner} ${update.name}@latest setup`,
+            description: `upgrade from ${update.current} to ${update.latest} and refresh your agent setup`,
+          },
+    ],
+  };
+};
 
 /** The detached refresh: record the registry's latest version. Never throws. */
 export const refreshUpdateCache = async (

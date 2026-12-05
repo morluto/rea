@@ -22,10 +22,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { elf, fat, thinMach } from "../domain/binaryTarget.fixture.js";
 import { projectGhidraDoctorInspection } from "./GhidraDoctor.js";
+import { discoverGhidraInstallationOnPath } from "./GhidraInstallationPathDiscovery.js";
+import { ghidraJavaEnvironment } from "./GhidraJavaSelection.js";
 import {
   ghidraInstallationDiagnostics,
-  ghidraJavaEnvironment,
-  discoverGhidraInstallationOnPath,
   inspectGhidraInstallation,
   systemGhidraInstallationHost,
   type GhidraInstallationHost,

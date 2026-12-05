@@ -5,12 +5,17 @@ import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { SUPPORTED_NODE_VERSION_PROSE } from "../domain/runtimeVersion.js";
-import { FakeSetupHost, options } from "./Setup.fixture.js";
+import {
+  createSupportedUbuntu,
+  FakeSetupHost,
+  options,
+} from "./Setup.fixture.js";
 import { runSetup } from "./Setup.js";
 import { discoverSetupState } from "./SetupPlan.js";
 import { macHopperInstallDisclosure } from "./MacHopper.js";
 import {
   parseLinuxDistribution,
+  unsupportedLinuxHopperSetupRemediation,
   type LinuxDistribution,
 } from "./LinuxHopper.js";
 import type { SetupProgressEvent } from "./SetupTypes.js";
@@ -573,8 +578,11 @@ describe("setup scoped readiness", () => {
     expect(result.status).toBe("needs_human");
     expect(host.hopperInstalls).toBe(0);
     expect(result.remediation).toBe(
-      "Automated Hopper setup requires an x86_64 host running Ubuntu 24.04+, Fedora 41+, Nobara 44+, Arch Linux, CachyOS, or Omarchy; configure an existing supported provider instead.",
+      unsupportedLinuxHopperSetupRemediation(host.distribution),
     );
+    expect(result.remediation).toContain("debian 13");
+    expect(result.remediation).toContain("deb packages");
+    expect(result.remediation).toContain("Ubuntu 24.04+");
   });
 
   it("configures BYO Ghidra on Linux outside Hopper's installer matrix", async () => {
@@ -617,14 +625,11 @@ const unsupportedDebian = {
   packageFamily: "deb",
   hopperSetupSupported: false,
 } as const;
-const supportedUbuntu = {
-  id: "ubuntu",
-  versionId: "24.04",
-  packageFamily: "deb",
-  hopperSetupSupported: true,
-} as const;
-const unsupportedLinux =
-  "Automated Hopper setup requires an x86_64 host running Ubuntu 24.04+, Fedora 41+, Nobara 44+, Arch Linux, CachyOS, or Omarchy; configure an existing supported provider instead.";
+const supportedUbuntu = createSupportedUbuntu();
+const ubuntuArm64 = parseLinuxDistribution(
+  'ID=ubuntu\nVERSION_ID="24.04"',
+  "arm64",
+);
 const unhealthyManualClientHost = (
   platform: NodeJS.Platform,
   facts: {
@@ -672,7 +677,7 @@ describe("setup Hopper install eligibility", () => {
       label: "Windows",
       platform: "win32",
       refusal:
-        "REA supports Hopper on macOS and selected x86_64 Linux distributions.",
+        "Hopper does not run on Windows, so setup cannot install it. Run rea setup without --install-hopper. For native analysis, set GHIDRA_INSTALL_DIR to your Ghidra folder or set up IDA.",
     },
     {
       label: "macOS 11",
@@ -684,27 +689,25 @@ describe("setup Hopper install eligibility", () => {
       label: "macOS with an unknown version",
       platform: "darwin",
       version: undefined,
-      refusal: "Upgrade to macOS 12 or newer.",
+      refusal:
+        "The macOS version could not be determined. Check /usr/bin/sw_vers -productVersion and rerun doctor.",
     },
     {
       label: "an unsupported Linux distribution",
       platform: "linux",
       distribution: unsupportedDebian,
-      refusal: unsupportedLinux,
+      refusal: unsupportedLinuxHopperSetupRemediation(unsupportedDebian),
     },
     {
       label: "Ubuntu on arm64",
       platform: "linux",
-      distribution: parseLinuxDistribution(
-        'ID=ubuntu\nVERSION_ID="24.04"',
-        "arm64",
-      ),
-      refusal: unsupportedLinux,
+      distribution: ubuntuArm64,
+      refusal: unsupportedLinuxHopperSetupRemediation(ubuntuArm64),
     },
     {
       label: "an unidentified Linux distribution",
       platform: "linux",
-      refusal: unsupportedLinux,
+      refusal: unsupportedLinuxHopperSetupRemediation(undefined),
     },
   ] as const)(
     "neither offers nor accepts an unsupported Hopper installation on $label",
@@ -730,6 +733,18 @@ describe("setup Hopper install eligibility", () => {
         appliedActions: [],
       });
       expect(host.hopperInstalls).toBe(0);
+
+      // A dry run refuses before planning, so it shows no installer built
+      // for another host.
+      const previewed = await runSetup(
+        { ...manualClientSetup, installHopper: true, dryRun: true },
+        host,
+      );
+      expect(previewed).toMatchObject({
+        status: "needs_human",
+        remediation: refusal,
+        plannedActions: [],
+      });
     },
   );
 
@@ -786,7 +801,8 @@ describe("setup Hopper install eligibility", () => {
       if (!installs)
         expect(result).toMatchObject({
           status: "needs_human",
-          remediation: "Upgrade to macOS 12 or newer.",
+          remediation:
+            "The macOS version could not be determined. Check /usr/bin/sw_vers -productVersion and rerun doctor.",
         });
     },
   );

@@ -104,6 +104,7 @@ export const OCI_KNOWN_MEDIA_TYPES = [
   "application/vnd.docker.container.image.v1+json",
   "application/vnd.docker.image.rootfs.diff.tar",
   "application/vnd.docker.image.rootfs.diff.tar.gzip",
+  "application/vnd.docker.image.rootfs.foreign.diff.tar.gzip",
 ] as const;
 
 const INDEX_MEDIA_TYPES = new Set([

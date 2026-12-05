@@ -7,7 +7,8 @@ import type {
 import type { StableRegularFileDescriptor } from "../../filesystem/RegularFile.js";
 import { artifactParseFailure } from "../../resources/index.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
-import { readArtifactFileBytes } from "../ArtifactFileRange.js";
+import { createBoundedArtifactRead } from "../ArtifactFileRange.js";
+import { assetLayoutEntries, type AssetRead } from "../AssetLayout.js";
 import {
   PositionalArtifactReader,
   positionalRegionEntry,
@@ -24,7 +25,6 @@ import {
   riffXma2Layout,
   vulkanPipelineCacheLayout,
   type MediaAssetLayout,
-  type MediaAssetRead,
 } from "./MediaAssetLayouts.js";
 
 /** Header bytes read before a layout asks for more. */
@@ -41,7 +41,7 @@ const LAYOUTS: {
   readonly [Format in MediaAssetFormat]: (
     header: Buffer,
     fileSize: number,
-    read: MediaAssetRead,
+    read: AssetRead,
     limits: MediaAssetReaderLimits,
   ) =>
     | MediaAssetLayout<Extract<MediaAssetMetadata, { kind: Format }>>
@@ -82,25 +82,19 @@ export class MediaAssetArtifactReader extends PositionalArtifactReader<MediaAsse
   }
 
   formatMetadata(): MediaAssetMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : structuredClone(metadata);
+    return this.snapshotMetadata(structuredClone);
   }
 
   protected override async prepareEntries(
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<MediaAssetMetadata>> {
     const { handle, initial } = await this.verifyCarrier(signal);
-    const read: MediaAssetRead = (offset, length) =>
-      offset >= initial.size
-        ? Promise.resolve(Buffer.alloc(0))
-        : readArtifactFileBytes(
-            this.format,
-            handle,
-            offset,
-            Math.min(length, initial.size - offset),
-            initial.size,
-            signal,
-          );
+    const read = createBoundedArtifactRead(
+      this.format,
+      handle,
+      initial.size,
+      signal,
+    );
     const header = await read(0, HEADER_BYTES);
     let layout: MediaAssetLayout<MediaAssetMetadata>;
     try {
@@ -122,24 +116,12 @@ export class MediaAssetArtifactReader extends PositionalArtifactReader<MediaAsse
       this.#limits,
       layout.regions.length,
     );
-    const entries = layout.regions.map((region) =>
+    return assetLayoutEntries(layout, (region) =>
       positionalRegionEntry(region, this.format, {
         kind: "media-asset-region",
         role: region.role,
         index: region.index,
       }),
     );
-    return {
-      entries,
-      coverage: {
-        status:
-          layout.metadata.extent_check === "consistent" &&
-          layout.regionsExamined === "complete"
-            ? "complete"
-            : "unknown",
-        limitations: [...layout.limitations],
-      },
-      formatMetadata: layout.metadata,
-    };
   }
 }

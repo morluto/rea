@@ -320,3 +320,41 @@ export const ubiImageWithStaticGeometryEvidence = (
   );
   return { bytes, wide, rootfsData, kernelData };
 };
+
+/** Three 128 KiB PEBs with caller-selected volume table alignment and padding. */
+export const ubiImageWithLayoutPadding = (
+  alignment: number,
+  dataPad: number,
+): Buffer => {
+  const geometry = {
+    pebSize: 128 * 1024,
+    vidHeaderOffset: 2048,
+    dataOffset: 4096,
+  };
+  return ubiImage(
+    [
+      ...ubiLayoutPebs(
+        [
+          {
+            id: 0,
+            name: "rootfs",
+            type: "dynamic",
+            reservedPebs: 1,
+            alignment,
+            dataPad,
+          },
+        ],
+        geometry,
+      ),
+      {
+        kind: "leb",
+        volId: 0,
+        lnum: 0,
+        data: Buffer.from("ROOTFS"),
+        sqnum: 2n,
+        dataPad,
+      },
+    ],
+    geometry,
+  );
+};

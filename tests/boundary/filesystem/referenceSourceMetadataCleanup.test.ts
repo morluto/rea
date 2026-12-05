@@ -422,6 +422,7 @@ it.each([
       ).toBe(true);
       allowClose = true;
       await resources.close();
+      expect(handles.length).toBeGreaterThan(0);
       expect(handles.every((handle) => handle.fd === -1)).toBe(true);
       expect(resources.hasPending).toBe(false);
     } finally {

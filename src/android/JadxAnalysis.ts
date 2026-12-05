@@ -12,6 +12,7 @@ import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { AndroidNativeDeclarations } from "../domain/android/androidNativeDeclarations.js";
 import type { AndroidJniLibraries } from "./AndroidJniLibraries.js";
@@ -504,11 +505,14 @@ export const analyzeJadxRequest = async (
         "memory",
         "JNI relationship facts exceed the bounded retained report allowance.",
         { limit_bytes: ANDROID_JNI_REPORT_BYTES },
-        {
-          retryable: false,
-          remediationAction:
-            "Select fewer ABI or library occurrences; raw declaration uniqueness remains global.",
-        },
+        fixedAllowanceOptions(
+          "The Android JNI relationship report allowance",
+          "report",
+          {
+            limit: ANDROID_JNI_REPORT_BYTES,
+            unit: "bytes",
+          },
+        ),
       );
     return androidResultSchemas.inspect_android_jni_bindings.parse({
       ...projected.value,

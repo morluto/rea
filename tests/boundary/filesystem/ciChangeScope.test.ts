@@ -357,6 +357,13 @@ it.each(["cjs", "cts", "js", "jsx", "mjs", "mts", "ts", "tsx"])(
   },
 );
 
+const docsAndCodeScope = () => ({
+  code: true,
+  docs: true,
+  runtime: false,
+  package: false,
+});
+
 it("retains code checks when documentation code is removed or renamed to Markdown", async () => {
   const { directory } = await fixture();
   const base = await change(directory, ["docs/.vitepress/config.ts"]);
@@ -366,23 +373,15 @@ it("retains code checks when documentation code is removed or renamed to Markdow
     "docs/configuration.md",
   ]);
   const head = await commit(directory);
-  expect(await classify(directory, base, head)).toMatchObject({
-    code: true,
-    docs: true,
-    runtime: false,
-    package: false,
-  });
+  expect(await classify(directory, base, head)).toMatchObject(
+    docsAndCodeScope(),
+  );
 });
 
 it("selects code checks for documentation filenames containing line separators", async () => {
   expect(
     await classifyPaths(["docs/.vitepress/navigation\u2028menu.ts"]),
-  ).toMatchObject({
-    code: true,
-    docs: true,
-    runtime: false,
-    package: false,
-  });
+  ).toMatchObject(docsAndCodeScope());
 });
 
 it.each([
@@ -449,9 +448,49 @@ it.for([
     const { directory, base } = await fixture();
     const test = "tests/boundary/filesystem/gated.test.ts";
     const head = await change(directory, [test], source);
-    expect(await classify(directory, base, head)).toMatchObject({ apple });
+    expect(await classify(directory, base, head)).toMatchObject({
+      apple,
+      confirmAppleTests: apple,
+    });
   },
 );
+
+// Linux may skip every module of such a selection; the macOS lane runs them.
+it.for([
+  [`it.skipIf(process.platform !== "darwin")("runs", () => {});\n`, true],
+  [`it("runs everywhere", () => {});\n`, false],
+] as const)(
+  "selects the macOS lane when every affected test may be gated to it: %j",
+  async ([gate, apple]) => {
+    const { directory } = await fixture();
+    const source = "src/example/Probe.ts";
+    const test = "tests/boundary/filesystem/probe.test.ts";
+    await change(
+      directory,
+      [test],
+      `import { value } from "../../../src/example/Probe.js";\nvoid value;\n${gate}`,
+    );
+    const base = await change(directory, [source]);
+    const head = await change(directory, [source], "changed\n");
+    expect(await classify(directory, base, head)).toMatchObject({
+      apple,
+      testSelection: { mode: "selected", files: [test] },
+    });
+  },
+);
+
+it("keeps explicit Apple coverage when a changed test also looks gated", async () => {
+  const { directory, base } = await fixture();
+  const head = await change(
+    directory,
+    ["tests/boundary/filesystem/inesArtifact.test.ts"],
+    'it.skipIf(process.platform === "linux")("runs", () => {});\n',
+  );
+  expect(await classify(directory, base, head)).toMatchObject({
+    apple: true,
+    confirmAppleTests: false,
+  });
+});
 
 it("does not select the macOS lane for a deleted macOS-gated test", async () => {
   const { directory } = await fixture();
@@ -693,24 +732,13 @@ it("routes license inventories to docs checks and keeps blame-ignore edits forma
     runtime: false,
     package: false,
   });
-  expect(await classifyPaths(["licenses/npm-dependencies.txt"])).toMatchObject({
-    code: true,
-    docs: true,
-    runtime: false,
-    package: false,
-  });
-  expect(await classifyPaths(["THIRD_PARTY_NOTICES.md"])).toMatchObject({
-    code: true,
-    docs: true,
-    runtime: false,
-    package: false,
-  });
-  expect(await classifyPaths(["LICENSE"])).toMatchObject({
-    code: true,
-    docs: true,
-    runtime: false,
-    package: false,
-  });
+  expect(await classifyPaths(["licenses/npm-dependencies.txt"])).toMatchObject(
+    docsAndCodeScope(),
+  );
+  expect(await classifyPaths(["THIRD_PARTY_NOTICES.md"])).toMatchObject(
+    docsAndCodeScope(),
+  );
+  expect(await classifyPaths(["LICENSE"])).toMatchObject(docsAndCodeScope());
   for (const staticOnly of [
     "scripts/lib/module-layers.baseline.json",
     "scripts/verify/architecture-guards.mjs",
@@ -730,12 +758,9 @@ it("routes license inventories to docs checks and keeps blame-ignore edits forma
     "scripts/generate-completion-ledger.mjs",
     "scripts/lib/completion-ledger-generation.mts",
   ]) {
-    expect(await classifyPaths([docsAndCode]), docsAndCode).toMatchObject({
-      code: true,
-      docs: true,
-      runtime: false,
-      package: false,
-    });
+    expect(await classifyPaths([docsAndCode]), docsAndCode).toMatchObject(
+      docsAndCodeScope(),
+    );
   }
   expect(
     await classifyPaths([
@@ -1610,74 +1635,31 @@ it.each([
     "tests/boundary/filesystem/inesCancellation.test.ts",
     { code: true, apple: true, package: false, runtime: false },
   ],
-  [
+  ...[
     "scripts/ci/qualified-package-envelope.mjs",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "scripts/ci/prepare-npm-publication.mjs",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "scripts/ci/npm-release-state.mjs",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "tests/boundary/filesystem/windowsNpxRegistration.test.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "tests/boundary/filesystem/clientConfigurationEnvironment.test.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "tests/boundary/filesystem/clientConfigurationLayeredEnvironment.test.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "tests/acceptance/setup/registrationRuntimeEnvironmentCli.test.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientRegistrationEnvironment.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientRegistrationStatus.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientRegistrationIdentity.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientConfigurationDocument.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientConfigurationFiles.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientConfigurationPublication.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientConfigurationCleanup.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/DshCordisPatch.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/DshCordisYaml.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/desktop/AgentEnvBridgeSources.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
+  ].map(
+    (path) =>
+      [
+        path,
+        { code: true, package: true, runtime: true, apple: false },
+      ] satisfies [string, Record<string, boolean>],
+  ),
   [
     "scripts/verify-packed-bridge.mjs",
     {
@@ -1904,6 +1886,27 @@ it.each(["test:sqlite", "test:sqlite:run"])(
   },
 );
 
+it.each(
+  (
+    [
+      ["test:coverage:reverse-tools", "reverse_tools"],
+      ["test:mutation:reverse-tools", "reverse_tools"],
+      ["test:python", "python"],
+      ["test:sqlite", "sqlite"],
+      ["test:sqlite:run", "sqlite"],
+    ] as const
+  ).flatMap(([target, scope]) =>
+    ["pre", "post"].map((prefix) => [`${prefix}${target}`, scope] as const),
+  ),
+)("routes a change to %s to the %s lane", async (script, scope) => {
+  expect(
+    await classifyPackage(
+      JSON.stringify({ scripts: { [script]: "node before.mjs" } }),
+      JSON.stringify({ scripts: { [script]: "node after.mjs" } }),
+    ),
+  ).toMatchObject({ code: true, [scope]: true, runtime: false });
+});
+
 it("keeps unrelated test script changes off the SQLite runtime matrix", async () => {
   expect(
     await classifyPackage(
@@ -2081,14 +2084,8 @@ it.each([
     },
   ],
   ["docs/.vitepress/config.ts", { code: true, docs: true, package: false }],
-  [
-    "docs/package.json",
-    { code: true, docs: true, runtime: false, package: false },
-  ],
-  [
-    "docs/.vitepress/package.json",
-    { code: true, docs: true, runtime: false, package: false },
-  ],
+  ["docs/package.json", docsAndCodeScope()],
+  ["docs/.vitepress/package.json", docsAndCodeScope()],
   ["package-lock.json", { code: true, docs: true, runtime: true }],
   [
     "scripts/generate-third-party-inventory.mjs",
@@ -2402,6 +2399,7 @@ const scopesSchema = z.object({
     }),
   ),
   MANUAL_VERIFIERS: z.array(z.string()),
+  AUTOMATIC_VERIFIERS: z.array(z.string()),
 });
 
 const loadScopes = async () =>
@@ -2453,7 +2451,8 @@ it("owns every explicit native-host test path with the lane that runs it", async
 });
 
 it("never runs a manual-only verifier from an automatic workflow", async () => {
-  const { MANUAL_VERIFIERS, CI_LANES } = await loadScopes();
+  const { MANUAL_VERIFIERS, AUTOMATIC_VERIFIERS, CI_LANES } =
+    await loadScopes();
   const ownedAutomaticInputs = Object.values(CI_LANES).flatMap(
     (lane) => lane.earlyInputs ?? [],
   );
@@ -2496,9 +2495,15 @@ it("never runs a manual-only verifier from an automatic workflow", async () => {
   }
   expect(files.size).toBeGreaterThan(0);
   expect(
+    [...files].filter((file) =>
+      AUTOMATIC_VERIFIERS.some((pattern) => matchesGlob(file, pattern)),
+    ),
+  ).toEqual(AUTOMATIC_VERIFIERS);
+  expect(
     [...files].filter(
       (file) =>
         MANUAL_VERIFIERS.some((pattern) => matchesGlob(file, pattern)) &&
+        !AUTOMATIC_VERIFIERS.some((pattern) => matchesGlob(file, pattern)) &&
         !ownedAutomaticInputs.some((pattern) => matchesGlob(file, pattern)),
     ),
   ).toEqual([]);
@@ -2508,6 +2513,7 @@ it.each([
   "scripts/run-typescript.mjs",
   "scripts/run-typescript.d.mts",
   "scripts/run-turbo.mjs",
+  "scripts/run-turbo.d.mts",
   "turbo.json",
   "tsconfig.json",
   "tsconfig.build.json",

@@ -7,7 +7,7 @@ import type {
   UbiImageMetadata,
   UbiVolumeMetadata,
 } from "../domain/formatMetadata/firmwareMetadata.js";
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
   assertArtifactReadActive,
   ArtifactEntryContentUnavailable,
@@ -89,7 +89,8 @@ export class UbiImageArtifactReader implements ArtifactReader {
     });
     this.#assertOpen(signal);
     options?.onCoverage?.({
-      status: "complete",
+      status:
+        this.#image?.volumeTable.copiesAgree === false ? "unknown" : "complete",
       limitations: [...(this.#image?.limitations ?? [])],
     });
     let index = 0;
@@ -171,8 +172,7 @@ export class UbiImageArtifactReader implements ArtifactReader {
     const size = initial.size;
     const parsed = await parseUbiImage(
       size,
-      (offset, length) =>
-        readArtifactFileBytes(FORMAT, handle, offset, length, size, signal),
+      createExactArtifactRead(FORMAT, handle, size, signal),
       {
         checkpoint: async (yieldControl) => {
           if (yieldControl) await setImmediate();

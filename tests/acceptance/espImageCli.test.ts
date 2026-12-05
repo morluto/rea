@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, onTestFinished } from "vitest";
+import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
@@ -13,10 +14,8 @@ import {
 } from "../fixtures/espImage.js";
 import { ESP8266_REFUSAL } from "../../src/domain/firmware/espImage.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
-import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import {
   artifactExtractionResultSchema,
-  artifactInventoryResultSchema,
   type ArtifactInventoryResult,
 } from "../../src/domain/artifactGraph.js";
 import { ESP_IMAGE_LIMITATIONS } from "../../src/domain/firmware/espImageFacts.js";
@@ -130,13 +129,7 @@ cliTest.for(cases)(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { inspection, graph } = readArtifactInspection(inspected);
     expect(graph.manifest.root_format).toBe("esp-image");
     expect(graph.coverage.status).toBe("complete");
     if (role === "app") assertAppFacts(graph, bytes);
@@ -180,13 +173,56 @@ cliTest.for(cases)(
   },
 );
 
-cliTest("refuses an ESP8266 image through the CLI", async ({ cli }) => {
-  const directory = await createTestTempDirectory("rea-esp8266-cli-");
-  const source = join(directory, "esp8266.bin");
-  await writeFile(source, esp8266Image());
-  const result = await cli.run({
-    arguments: ["inspect-artifact", source, "--json"],
-  });
-  expect(result.exitCode).not.toBe(0);
-  expect(result.stdout + result.stderr).toContain(ESP8266_REFUSAL);
-});
+cliTest(
+  "reads an ESP8266 image through the CLI only when the caller names the chip",
+  async ({ cli }) => {
+    const directory = await createTestTempDirectory("rea-esp8266-cli-");
+    const source = join(directory, "esp8266.bin");
+    const bytes = esp8266Image();
+    await writeFile(source, bytes);
+    const refused = await cli.run({
+      arguments: ["inspect-artifact", source, "--json"],
+    });
+    expect(refused.exitCode).not.toBe(0);
+    expect(refused.stdout + refused.stderr).toContain(ESP8266_REFUSAL);
+    const inspected = await cli.run({
+      arguments: [
+        "inspect-artifact",
+        source,
+        "--target-format",
+        "esp8266-image",
+        "--json",
+      ],
+    });
+    const { graph } = readArtifactInspection(inspected);
+    expect(graph.manifest.root_format).toBe("esp8266-image");
+    expect(graph.coverage.status).toBe("complete");
+    expect(
+      graph.occurrences.find((row) => row.logical_path === ".")
+        ?.format_metadata,
+    ).toMatchObject({ kind: "esp8266-image", checksum: { status: "valid" } });
+    const extracted = await cli.run({
+      arguments: [
+        "extract-artifact",
+        source,
+        "--target-format",
+        "esp8266-image",
+        "--json",
+      ],
+      environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
+    });
+    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
+    const result = artifactExtractionResultSchema.parse(
+      parseEvidence(extracted.json).normalized_result,
+    );
+    onTestFinished(() =>
+      rm(result.output_root, { recursive: true, force: true }),
+    );
+    expect(
+      Buffer.compare(
+        await readFile(join(result.output_root, "segment-01.bin")),
+        bytes.subarray(56, 72),
+      ),
+    ).toBe(0);
+  },
+);
