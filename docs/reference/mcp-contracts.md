@@ -1915,6 +1915,15 @@ the cursor. The call still matches the input schema, so there is no
 `details.issues[0].observed.differing_component` is `unknown`, and `bound_to`
 lists the bound components.
 
+`search_instructions` continuations reuse `cursor` the same way. Its binding
+covers the target, analysis profile, query (`mnemonic`, `operand`, `scalar`,
+`scalar_mask`, `mode`, `case_sensitive`), scope (`procedure`, `start`, `end`),
+and document; `bound_to` lists `target`, `analysis_profile`, `query`, `scope`
+and `document`. A page that examined
+`ghidra.instruction_search_max_instructions` instructions reports
+`truncated: true` with its partial matches and a cursor; it is not an error.
+An empty query is refused as `invalid_request` before any provider call.
+
 For constructor-populated pointer or resource slots, a static zero is not proof
 of a later null value. Inspect the slot's `xrefs` and the writer's assembly or
 pseudocode, retaining uncertainty about execution order and runtime values.

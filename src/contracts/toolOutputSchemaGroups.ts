@@ -44,6 +44,7 @@ import {
 } from "../domain/investigationLifecycle.js";
 import { jsonRecordSchema } from "../domain/jsonRecord.js";
 import { byteSearchResultSchema } from "../domain/native/bytePattern.js";
+import { instructionSearchResultSchema } from "../domain/native/nativeInstructionSearch.js";
 import {
   evidenceBundleSummarySchema,
   evidenceLinkInspectionSchema,
@@ -156,6 +157,7 @@ const bookmarkFacetSchema = z.discriminatedUnion("state", [
 /** Exact structured-content schemas shared by direct analysis providers. */
 export const officialOutputSchemas = {
   search_bytes: evidenceResultOf(byteSearchResultSchema),
+  search_instructions: evidenceResultOf(instructionSearchResultSchema),
   annotate_native_function: evidenceResultOf(nativeFunctionAnnotationsSchema),
   inspect_native_load_image: analysisDetailOutputSchemaOf(
     nativeLoadImageSchema,

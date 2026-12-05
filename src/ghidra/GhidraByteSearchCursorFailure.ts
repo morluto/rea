@@ -2,21 +2,55 @@ import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 
 /**
- * Bridge code for a schema-valid byte-search cursor whose one-way binding
- * does not match this search. The digest covers the target, analysis
- * profile, pattern, mask, bounds, and document. It does not say which of
- * those differs, so callers must not treat the refusal as proof that the
- * project or target changed.
+ * Bridge codes for a schema-valid search cursor whose one-way binding does
+ * not match this search. Each digest covers the listed components. It does
+ * not say which of those differs, so callers must not treat the refusal as
+ * proof that the project or target changed.
  */
-const GHIDRA_BYTE_SEARCH_CURSOR_MISMATCH = "byte_search_cursor_mismatch";
+const CURSOR_BINDINGS = {
+  byte_search_cursor_mismatch: {
+    operation: "search_bytes",
+    boundTo: [
+      "target",
+      "analysis_profile",
+      "pattern",
+      "mask",
+      "bounds",
+      "document",
+    ],
+    remediation:
+      "Select the original target, analysis profile or Ghidra project, pattern, mask, bounds, and document. When a saved project was used, start REA with the same REA_GHIDRA_PROJECT_PATH and REA_GHIDRA_PROGRAM_NAME. Or start a new search without the cursor. Do not repeat the unchanged call.",
+  },
+  instruction_search_cursor_mismatch: {
+    operation: "search_instructions",
+    boundTo: ["target", "analysis_profile", "query", "scope", "document"],
+    remediation:
+      "Select the original target, analysis profile or Ghidra project, query (mnemonic, operand, scalar, scalar_mask, mode and case_sensitive), scope (procedure, start and end), and document. When a saved project was used, start REA with the same REA_GHIDRA_PROJECT_PATH and REA_GHIDRA_PROGRAM_NAME. Or start a new search without the cursor. Do not repeat the unchanged call.",
+  },
+} as const;
+
+type CursorMismatchCode = keyof typeof CURSOR_BINDINGS;
+
+const binding = (
+  operation: string,
+  code: string | undefined,
+): (typeof CURSOR_BINDINGS)[CursorMismatchCode] | undefined => {
+  if (code === undefined || !Object.hasOwn(CURSOR_BINDINGS, code))
+    return undefined;
+  const selected = CURSOR_BINDINGS[code as CursorMismatchCode];
+  return selected.operation === operation ? selected : undefined;
+};
 
 /** True when the bridge rejected a cursor for a different bound context. */
 export const isGhidraByteSearchCursorMismatch = (
   code: string | undefined,
-): boolean => code === GHIDRA_BYTE_SEARCH_CURSOR_MISMATCH;
+): boolean => code !== undefined && Object.hasOwn(CURSOR_BINDINGS, code);
 
-const REMEDIATION =
-  "Select the original target, analysis profile or Ghidra project, pattern, mask, bounds, and document. When a saved project was used, start REA with the same REA_GHIDRA_PROJECT_PATH and REA_GHIDRA_PROGRAM_NAME. Or start a new search without the cursor. Do not repeat the unchanged call.";
+/** True when `code` is the cursor mismatch of this search operation. */
+export const isGhidraSearchCursorMismatchFor = (
+  operation: string,
+  code: string | undefined,
+): boolean => binding(operation, code) !== undefined;
 
 /**
  * Report the binding mismatch as the headline. The request satisfied its
@@ -27,13 +61,16 @@ export const ghidraByteSearchCursorMismatch = (
   operation: string,
   reason: string,
   options: AnalysisErrorOptions,
-): AnalysisInputError =>
-  new AnalysisInputError(
+  code: string = "byte_search_cursor_mismatch",
+): AnalysisInputError => {
+  const selected =
+    binding(operation, code) ?? CURSOR_BINDINGS.byte_search_cursor_mismatch;
+  return new AnalysisInputError(
     operation,
     {
       ...options,
       userMessage: `${reason.trim().replace(/\.$/u, "")}.`,
-      remediationAction: REMEDIATION,
+      remediationAction: selected.remediation,
       conformsToInputContract: true,
     },
     [
@@ -43,15 +80,9 @@ export const ghidraByteSearchCursorMismatch = (
         message: reason,
         observed: {
           differing_component: "unknown",
-          bound_to: [
-            "target",
-            "analysis_profile",
-            "pattern",
-            "mask",
-            "bounds",
-            "document",
-          ],
+          bound_to: [...selected.boundTo],
         },
       },
     ],
   );
+};

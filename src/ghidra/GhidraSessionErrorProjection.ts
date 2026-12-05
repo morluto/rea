@@ -70,7 +70,7 @@ import {
 } from "./GhidraSessionError.js";
 import {
   ghidraByteSearchCursorMismatch,
-  isGhidraByteSearchCursorMismatch,
+  isGhidraSearchCursorMismatchFor,
 } from "./GhidraByteSearchCursorFailure.js";
 import {
   ghidraFileOffsetOutcome,
@@ -279,11 +279,15 @@ const projectPrimarySessionError = (
   // A schema-valid cursor for another bound context is not a malformed
   // argument. The one-way digest cannot name the differing component.
   if (
-    operation === "search_bytes" &&
     failure.kind === "remote" &&
-    isGhidraByteSearchCursorMismatch(failure.remoteCode)
+    isGhidraSearchCursorMismatchFor(operation, failure.remoteCode)
   )
-    return ghidraByteSearchCursorMismatch(operation, failure.message, context);
+    return ghidraByteSearchCursorMismatch(
+      operation,
+      failure.message,
+      context,
+      failure.remoteCode,
+    );
   if (
     operation === "annotate_native_function" &&
     failure.kind === "remote" &&

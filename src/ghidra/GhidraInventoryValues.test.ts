@@ -557,3 +557,87 @@ it.each([null, { keys: [] }])(
     });
   },
 );
+
+describe("instruction search provider boundary", () => {
+  it("defaults the query and paging before the request crosses the socket", () => {
+    const parsed = parseGhidraInventoryInput("search_instructions", {
+      scalar: "0x5a827999",
+    });
+    if (!parsed.ok) throw parsed.error;
+    expect(parsed.value).toEqual({
+      scalar: "0x5a827999",
+      mode: "literal",
+      case_sensitive: false,
+      document: null,
+      limit: 100,
+    });
+  });
+
+  it.each([
+    [{}],
+    [{ mnemonic: "cpuid", procedure: "main", end: "0x2000" }],
+    [{ mnemonic: "cpuid", start: "main" }],
+    [{ scalar: "1", limit: 1001 }],
+  ])("refuses %o before the bridge", (input) => {
+    expect(parseGhidraInventoryInput("search_instructions", input).ok).toBe(
+      false,
+    );
+  });
+
+  const instructionPage = (space = "") => ({
+    matches: [
+      {
+        address: `${space}0x0040`,
+        procedure: { address: `${space}0x0040`, name: "main" },
+        mnemonic: "CPUID",
+        operands: [],
+        bytes: "0fa2",
+        matched_operand: null,
+        matched_scalar: null,
+      },
+    ],
+    searched: {
+      scope: "range",
+      ranges: [{ start: `${space}0x0040`, end: `${space}0x004f` }],
+      skipped: [],
+      instructions: 3,
+      first: `${space}0x0040`,
+      last: `${space}0x0048`,
+    },
+    budget: {
+      setting: "ghidra.instruction_search_max_instructions",
+      max_instructions: 3,
+    },
+    truncated: true,
+    complete: false,
+    next_cursor: "binding:0x4a",
+  });
+
+  it.each(["", "ram%3Aoverlay:"])(
+    "preserves observed coordinates in space %j",
+    (space) => {
+      const value = instructionPage(space);
+      expect(
+        parseGhidraInventoryResult("search_instructions", value, null),
+      ).toEqual({ ok: true, value: { value } });
+    },
+  );
+
+  it.each([
+    ["match", ["matches", 0, "address"]],
+    ["procedure", ["matches", 0, "procedure", "address"]],
+    ["range start", ["searched", "ranges", 0, "start"]],
+    ["first", ["searched", "first"]],
+  ] as const)("rejects a noncanonical %s address", (_label, path) => {
+    const value = instructionPage("ram%3Aoverlay:");
+    let object: unknown = value;
+    for (const part of path.slice(0, -1))
+      object = Reflect.get(object as object, part);
+    const field = path.at(-1)!;
+    const address = Reflect.get(object as object, field) as string;
+    Reflect.set(object as object, field, address.replace("%3A", "%3a"));
+    expect(
+      parseGhidraInventoryResult("search_instructions", value, null).ok,
+    ).toBe(false);
+  });
+});
