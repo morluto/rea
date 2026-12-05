@@ -508,11 +508,13 @@ export const readVbEntryStub = (
   | { readonly headerVa: number; readonly callDisplacement: number }
   | undefined =>
   bytes.length >= VB_ENTRY_STUB_BYTES && bytes[0] === 0x68 && bytes[5] === 0xe8
-    ? {
-        headerVa: littleEndian(bytes).u32(1),
-        callDisplacement: littleEndian(bytes).i32(6),
-      }
+    ? entryStubFields(littleEndian(bytes))
     : undefined;
+
+const entryStubFields = (reader: BinaryReader) => ({
+  headerVa: reader.u32(1),
+  callDisplacement: reader.i32(6),
+});
 
 /** The IAT slot VA of a `jmp dword ptr [imm32]` import thunk. */
 export const readImportJump = (bytes: Buffer): number | undefined =>

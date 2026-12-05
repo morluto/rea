@@ -79,6 +79,12 @@ const readReport = createAnalysisViewResultReader(visualBasicSchema);
 const nameOf = (name: VisualBasicAnsiString | null) =>
   name === null ? null : { text: name.text, hex: name.hex };
 
+const pcodeMethodCount = (object: VisualBasicObject): number => {
+  let count = 0;
+  for (const method of object.methods) if (method.code === "p-code") count += 1;
+  return count;
+};
+
 const objectRow = (object: VisualBasicObject) => ({
   index: object.index,
   name: nameOf(object.name),
@@ -86,8 +92,7 @@ const objectRow = (object: VisualBasicObject) => ({
   type_flags: object.type_flags,
   method_name_count: object.method_name_count,
   method_table_count: object.method_table_count,
-  p_code_methods: object.methods.filter((method) => method.code === "p-code")
-    .length,
+  p_code_methods: pcodeMethodCount(object),
   control_count: object.control_count,
   event_count: object.event_count,
 });
