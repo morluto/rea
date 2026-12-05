@@ -12,6 +12,7 @@ import {
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
+import { boundedList } from "../boundedList.js";
 
 /** Namespaces listed in the summary; the rest stay in the complete parent. */
 const SUMMARY_NAMESPACES = 32;
@@ -68,29 +69,28 @@ export const projectUniffiLibraryView = (
         : SUMMARY_TEXT_UNITS,
     );
   };
+  const listed = boundedList(report.namespaces, SUMMARY_NAMESPACES);
   const summary = {
     artifact: report.artifact,
     format: report.format,
     architecture: report.architecture,
     coverage: report.coverage,
-    namespaces: report.namespaces
-      .slice(0, SUMMARY_NAMESPACES)
-      .map((namespace) => ({
-        name: bound(namespace.name),
-        contract_version: namespace.contract_version,
-        object_count: namespace.objects.length,
-        method_count: namespace.objects.reduce(
-          (total, { methods }) => total + methods.length,
-          0,
-        ),
-        constructor_count: namespace.objects.reduce(
-          (total, { constructors }) => total + constructors.length,
-          0,
-        ),
-        function_count: namespace.functions.length,
-        callback_interface_count: namespace.callback_interfaces.length,
-        metadata_count: namespace.metadata.length,
-      })),
+    namespaces: listed.items.map((namespace) => ({
+      name: bound(namespace.name),
+      contract_version: namespace.contract_version,
+      object_count: namespace.objects.length,
+      method_count: namespace.objects.reduce(
+        (total, { methods }) => total + methods.length,
+        0,
+      ),
+      constructor_count: namespace.objects.reduce(
+        (total, { constructors }) => total + constructors.length,
+        0,
+      ),
+      function_count: namespace.functions.length,
+      callback_interface_count: namespace.callback_interfaces.length,
+      metadata_count: namespace.metadata.length,
+    })),
     namespace_count: report.namespaces.length,
     text_truncated: textTruncated,
     limitation_count: report.limitations.length,
@@ -101,9 +101,9 @@ export const projectUniffiLibraryView = (
     summary.namespace_count,
   );
   const required = [
-    ...(report.namespaces.length > SUMMARY_NAMESPACES
+    ...(listed.omitted > 0
       ? [
-          `The summary lists ${String(SUMMARY_NAMESPACES)} of ${String(report.namespaces.length)} namespaces; inspect parent Evidence ${parent.evidenceId} for the rest.`,
+          `The summary omits ${String(listed.omitted)} of ${String(report.namespaces.length)} namespaces; inspect parent Evidence ${parent.evidenceId} for the rest.`,
         ]
       : []),
     ...(textTruncated
