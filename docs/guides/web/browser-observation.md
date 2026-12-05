@@ -129,7 +129,7 @@ the same omission rule as repeated HTTP samples. WebMCP dropped-tool counts also
 prevent equality, and two incomplete owner inventories cannot prove tool
 correspondence merely from their different retained registrations.
 
-- `capture_web_screenshot` / `rea capture-web-screenshot` returns a content-addressed visible-viewport PNG.
+- `capture_web_screenshot` / `rea capture-web-screenshot` returns a content-addressed PNG of the visible viewport, or of the whole page with `full_page`, optionally at an emulated viewport size.
 - `compare_web_screenshots` / `rea compare-web-screenshots` performs bounded local PNG pixel comparison without OCR or external services.
 - The CLI comparison commands accept each capture, screenshot artifact or normalization policy as inline JSON or a JSON file path. Use files for screenshot artifacts and scenario captures, whose embedded PNG bytes can exceed the host's command-line length limit.
 - Every surface has equivalent CLI and MCP contracts and returns Evidence provenance.
@@ -399,6 +399,28 @@ Screenshot capture returns the complete visible viewport as an inline image arti
 ```bash
 rea capture-web-screenshot http://127.0.0.1:9222 TARGET_ID \
   --json
+```
+
+`--full-page` (`full_page: true`) captures the page's whole CSS layout instead,
+as the browser renders it beyond the viewport for one capture. REA still does
+not scroll or run page JavaScript, so content loaded on scroll is missing. One
+capture covers at most 16,384 device pixels per side, the texture size Chromium
+commonly renders into; a larger page is cut from its top left, `completeness`
+reports `screenshot` as truncated, and `page` gives the layout size and the
+captured size. Headless Chrome can hide the page's scrollbars after such a
+capture, so a later capture of the same page can be wider than the first.
+
+`--viewport-width`, `--viewport-height` and `--device-scale-factor`
+(`viewport: {width, height, device_scale_factor}`) emulate a viewport for the
+capture with `Emulation.setDeviceMetricsOverride` and clear it afterwards, even
+when the capture fails. Page scripts can observe the resize, and clearing also
+removes any device metrics override set before the capture. A failed clear is
+reported in the limitations. The result's `settings` records both options.
+
+```bash
+rea capture-web-screenshot http://127.0.0.1:9222 TARGET_ID \
+  --full-page --viewport-width 1280 --viewport-height 720 \
+  --device-scale-factor 2 --json
 ```
 
 ## MCP input
@@ -736,7 +758,7 @@ validation.
 
 ## Non-goals and threat model
 
-The browser provider deliberately does not expose generic CDP commands, `Runtime.evaluate`, WebMCP invocation, navigation, input, downloads, page closure, or browser closure. Screenshot capture is the sole pixel surface and returns an image only when requested. REA disables the domains it enabled, detaches the target session, and closes only its own WebSocket.
+The browser provider deliberately does not expose generic CDP commands, `Runtime.evaluate`, WebMCP invocation, navigation, input, downloads, page closure, or browser closure. Screenshot capture is the sole pixel surface and returns an image only when requested; its optional viewport emulation is the only page state it changes, and it clears that override afterwards. REA disables the domains it enabled, detaches the target session, and closes only its own WebSocket.
 Discovery and attachment errors remain primary if closing REA's socket also
 fails. The cleanup failure is reported alongside the original command failure;
 it cannot replace the operation diagnostic.
