@@ -57,6 +57,7 @@ import {
   PE_UNWIND_RANGES_PROVIDER,
   PE_OVERLAY_PROVIDER,
   PE_RESOURCES_PROVIDER,
+  UNIFFI_LIBRARY_PROVIDER,
   RELEASE_EXPOSURE_PROVIDER,
   ESP_NVS_PROVIDER,
   FIRMWARE_MMIO_PROVIDER,
@@ -541,6 +542,11 @@ export const CAPABILITY_DECLARATIONS = {
   peResources: {
     providers: [
       providerBinding(PE_RESOURCES_PROVIDER, ["inspect_pe_resources"]),
+    ],
+  },
+  uniffiLibrary: {
+    providers: [
+      providerBinding(UNIFFI_LIBRARY_PROVIDER, ["inspect_uniffi_library"]),
     ],
   },
   labviewArtifact: {

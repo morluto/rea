@@ -407,6 +407,7 @@ export const ENTRY_FILES = Object.freeze(
         "pwntools/PwntoolsProviderIdentity.ts",
         "pwntools/PwntoolsRecordedCrashProvider.ts",
         "toolchain/NativeToolchainProvider.ts",
+        "uniffi/UniffiLibraryProvider.ts",
         "windows/WindowsShortcutProvider.ts",
       ],
       nuget: ["NugetNupkgProvider.ts", "NugetNupkgProviderIdentity.ts"],
