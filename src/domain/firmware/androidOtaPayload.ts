@@ -213,14 +213,16 @@ export type AndroidOtaPayloadRecognition =
   | { readonly state: "recognized" }
   | { readonly state: "refused"; readonly reason: string };
 
+const readAndroidOtaMajorVersion = (bytes: Uint8Array): bigint | undefined =>
+  bytes.length < 12 ? undefined : readUint64At(bytes, 4, false);
+
 /** Recognize CrAU; version 2 is supported, any other readable version is refused. */
 export const recognizeAndroidOtaPayload = (
   prefix: Buffer,
 ): AndroidOtaPayloadRecognition | undefined => {
   if (!hasAndroidOtaPayloadMagic(prefix)) return undefined;
-  if (prefix.length < 12) return { state: "recognized" };
-  const version = readUint64At(prefix, 4, false);
-  return version === ANDROID_OTA_MAJOR_VERSION
+  const version = readAndroidOtaMajorVersion(prefix);
+  return version === undefined || version === ANDROID_OTA_MAJOR_VERSION
     ? { state: "recognized" }
     : { state: "refused", reason: androidOtaUnsupportedVersion(version) };
 };
@@ -323,31 +325,19 @@ export interface AndroidOtaPayload {
   readonly limitations: readonly string[];
 }
 
-const toBigInt = (value: bigint | string | number): bigint =>
-  typeof value === "bigint"
-    ? value
-    : typeof value === "number"
-      ? BigInt(value)
-      : BigInt(value);
+const asSafeInt = (value: bigint | string | number): number | null => {
+  const numeric = Number(BigInt(value));
+  return Number.isSafeInteger(numeric) ? numeric : null;
+};
 
 const asSafeUint = (
   value: bigint | string | number,
   label: string,
 ): Result<number, AndroidOtaPayloadParseError> => {
-  const numeric = toBigInt(value);
-  if (numeric < 0n || numeric > BigInt(Number.MAX_SAFE_INTEGER))
+  const numeric = asSafeInt(value);
+  if (numeric === null || numeric < 0)
     return err(malformed(`${label} is not an exact nonnegative extent`));
-  return ok(Number(numeric));
-};
-
-const asSafeInt = (value: bigint | string | number): number | null => {
-  const numeric = toBigInt(value);
-  if (
-    numeric < BigInt(Number.MIN_SAFE_INTEGER) ||
-    numeric > BigInt(Number.MAX_SAFE_INTEGER)
-  )
-    return null;
-  return Number(numeric);
+  return ok(numeric);
 };
 
 const hex = (bytes: Uint8Array): string =>
@@ -400,14 +390,8 @@ export const parseAndroidOtaHeader = (
     Buffer.from(bytes.subarray(0, 4)).toString("latin1") !== ANDROID_OTA_MAGIC
   )
     return err(malformed("Android OTA payload magic mismatch: expected CrAU"));
-  if (bytes.length < 12)
-    return err(
-      truncated(
-        `Android OTA payload header is truncated: ${String(bytes.length)} bytes, expected ${String(ANDROID_OTA_HEADER_V2_BYTES)}`,
-      ),
-    );
-  const majorVersion = readUint64At(bytes, 4, false);
-  if (majorVersion !== ANDROID_OTA_MAJOR_VERSION)
+  const majorVersion = readAndroidOtaMajorVersion(bytes);
+  if (majorVersion !== undefined && majorVersion !== ANDROID_OTA_MAJOR_VERSION)
     return err(unsupportedVersion(majorVersion));
   if (bytes.length < ANDROID_OTA_HEADER_V2_BYTES)
     return err(
@@ -525,7 +509,7 @@ const decodeExtent = (
   const extent: ExtentDraft = { startBlock: null, numBlocks: 0 };
   const walked = walk(bytes, (field, wire, reader) => {
     if (field === 1 && wire === WireType.Varint) {
-      const start = toBigInt(reader.uint64());
+      const start = BigInt(reader.uint64());
       extent.startBlock =
         start === 0xffff_ffff_ffff_ffffn ? null : Number(start);
       if (

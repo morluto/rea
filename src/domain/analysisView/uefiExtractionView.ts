@@ -15,7 +15,7 @@ import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   boundedViewLimitations,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  selectedViewPage,
 } from "./analysisViewCoverage.js";
 import {
   createAnalysisViewResultReader,
@@ -200,26 +200,6 @@ const fileFilter = (view: FilesView) =>
         );
       };
 
-/** File indices from largest to smallest; equal sizes keep publication order. */
-const sizeOrder = (r: UefiExtractResult, index: ExtractionIndex) =>
-  (index.bySize ??= r.files
-    .map((_, i) => i)
-    .sort((a, b) => r.files[b]!.size - r.files[a]!.size || a - b));
-
-/** Walk the size order, count every match and project only the selected page. */
-const pageBySize = (
-  r: UefiExtractResult,
-  index: ExtractionIndex,
-  view: FilesView,
-  matches: ((file: ExtractedFile) => boolean) | undefined,
-) =>
-  selectViewRows(
-    sizeOrder(r, index),
-    view,
-    matches === undefined ? undefined : (i) => matches(r.files[i]!),
-    (i) => indexedRow(r.files[i]!, i),
-  );
-
 const gapFilter = (view: GapsView) => {
   const kinds = view.gap_kinds;
   return kinds === undefined
@@ -234,10 +214,21 @@ const selectedRows = (
   index: ExtractionIndex,
 ) => {
   switch (view.collection) {
-    case "files":
-      return view.order === "size-desc"
-        ? pageBySize(r, index, view, fileFilter(view))
-        : selectViewRows(r.files, view, fileFilter(view), indexedRow);
+    case "files": {
+      const matches = fileFilter(view);
+      if (view.order !== "size-desc")
+        return selectViewRows(r.files, view, matches, indexedRow);
+      // Equal sizes keep publication order.
+      const order = (index.bySize ??= r.files
+        .map((_, i) => i)
+        .sort((a, b) => r.files[b]!.size - r.files[a]!.size || a - b));
+      return selectViewRows(
+        order,
+        view,
+        matches === undefined ? undefined : (i) => matches(r.files[i]!),
+        (i) => indexedRow(r.files[i]!, i),
+      );
+    }
     case "derivations":
       return selectViewRows(r.derivations, view, undefined, indexedRow);
     case "gaps":
@@ -288,13 +279,11 @@ export const projectUefiExtractionView = (
       summary: extractionSummary(r, index),
       coverage: completeWithinViewCoverage(r.files.length),
     });
-  const { rows, total } = selectedRows(view, r, index);
   return ok({
     ...shared,
     kind: "uefi-extraction" as const,
     view,
     uefi_extraction: index.context,
-    items: rows,
-    coverage: pageViewCoverage(view.offset, rows.length, total),
+    ...selectedViewPage(view.offset, selectedRows(view, r, index)),
   });
 };

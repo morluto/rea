@@ -392,10 +392,12 @@ export class EvidenceLedger {
         }),
       );
     }
-    if (this.#unknownHeads.has(unknown.unknown_id))
+    const existing = this.#unknownHeads.get(unknown.unknown_id);
+    if (existing !== undefined)
       return err(
         new UnknownRegistryError("already-exists", {
           existingUnknownId: unknown.unknown_id,
+          currentRevision: existing.revision,
         }),
       );
     return this.#appendUnknown(unknown, parsedMutation);
@@ -445,6 +447,8 @@ export class EvidenceLedger {
         return err(
           new UnknownRegistryError("already-exists", {
             existingUnknownId: unknown.unknown_id,
+            currentRevision: this.#unknownHeads.get(unknown.unknown_id)!
+              .revision,
           }),
         );
       const checked = this.#appendIncremental([evidence]);
