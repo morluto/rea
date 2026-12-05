@@ -103,7 +103,7 @@ it("lists decode sites that are not descriptors as rejected", () => {
   );
   // Literals passed to another method are not a decode site.
   const otherCall = recover(
-    assembly(splitBase64(descriptor()), { memberName: "Concat" }),
+    assembly(splitBase64(descriptor()), { decodeName: "ToString" }),
   );
   expect(otherCall.coverage.decode_sites).toBe(0);
   expect(otherCall.limitations[0]).toMatch(/^No static constructor/u);
@@ -127,4 +127,63 @@ it("bounds repeated literals before joining them", () => {
 
 it("refuses a file without a CLI header", () => {
   expect(() => recover(buildNativePeFixture())).toThrow(ParseFailureError);
+});
+
+it("recovers descriptors joined through either String.Concat form", () => {
+  const bytes = descriptor();
+  const base64 = Buffer.from(bytes).toString("base64");
+  const third = Math.ceil(base64.length / 3);
+  const overload = [0, 1, 2].map((part) =>
+    base64.slice(part * third, (part + 1) * third),
+  );
+  for (const literals of [overload, splitBase64(bytes)]) {
+    const result = recover(assembly(literals));
+    expect(result.descriptors[0]?.sha256).toBe(
+      createHash("sha256").update(bytes).digest("hex"),
+    );
+  }
+  expect(splitBase64(bytes).length).toBeGreaterThan(4);
+});
+
+it("charges a descriptor's nested messages before decoding it", () => {
+  // name, then 20,000 empty DescriptorProto entries (field 4).
+  const name = Buffer.from("many.proto");
+  const bytes = Buffer.concat([
+    Buffer.of(0x0a, name.length),
+    name,
+    Buffer.alloc(40_000, 0).map((_, index) => (index % 2 === 0 ? 0x22 : 0)),
+  ]);
+  const thrown = (() => {
+    try {
+      recoverProtobufDescriptors(
+        assembly(
+          Buffer.from(bytes)
+            .toString("base64")
+            .match(/.{1,4000}/gu) ?? [],
+        ),
+        { path: "/x/Demo.dll", sha256: "0".repeat(64), bytes: 0 },
+        {
+          max_descriptor_bytes: 1 << 20,
+          max_metadata_representation_bytes: 2_000_000,
+        },
+      );
+    } catch (cause) {
+      return cause;
+    }
+    return undefined;
+  })();
+  // The default budget admits the same descriptor.
+  expect(
+    recover(
+      assembly(
+        Buffer.from(bytes)
+          .toString("base64")
+          .match(/.{1,4000}/gu) ?? [],
+      ),
+    ).descriptors[0]?.message_types,
+  ).toHaveLength(20_000);
+  expect((thrown as ParseFailureError | undefined)?.failure).toMatchObject({
+    kind: "limit",
+    limit: { name: "max_metadata_representation_bytes" },
+  });
 });
