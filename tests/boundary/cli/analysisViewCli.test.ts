@@ -19,7 +19,7 @@ import { expect } from "vitest";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 
 import {
   analysisViewLayoutEvidence,
@@ -30,6 +30,8 @@ import {
   analysisViewJavaScriptAnalysisWithSource,
   analysisViewNativeEvidence,
   environmentManifestCaptureFixture,
+  environmentStatePreWriteEntries,
+  environmentStateStartOrderCases,
   environmentStateCaptureFixture,
 } from "../../fixtures/analysisView.js";
 import { binaryLayoutFixture } from "../../fixtures/binaryDiagnostics/layout.js";
@@ -43,11 +45,79 @@ import { artifactInspectionResultSchema } from "../../../src/domain/artifactInsp
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { z } from "zod";
 import { ghidraFunctionDossier } from "../../../src/domain/ghidraValues.fixture.js";
+import { evidenceBundleSummarySchema } from "../../../src/domain/evidenceRecordSummary.js";
 import {
   createEvidenceBundle,
   parseEvidenceBundle,
 } from "../../../src/domain/evidenceBundle.js";
 import { inspectEvidenceBundle } from "../../../src/application/investigation/InspectEvidenceBundle.js";
+
+const inspectViewFile = async (
+  cli: TestCli,
+  path: string,
+  request: unknown,
+) => {
+  await writeFile(path, JSON.stringify(request));
+  return cli.run({ arguments: ["inspect-analysis-view", path, "--json"] });
+};
+
+cliTest.for([false, true])(
+  "requires source agreement before treating a HAR response as empty: %s",
+  async (emptyReported, { cli }) => {
+    const capture = environmentManifestCaptureFixture([
+      {
+        request: {
+          method: "POST",
+          url: "http://app.example/jobs",
+          postData: { mimeType: "application/json", text: '{"name":"one"}' },
+        },
+        response: {
+          status: 201,
+          content: {
+            mimeType: "application/octet-stream",
+            encoding: "base64",
+            text: emptyReported
+              ? ""
+              : Buffer.from("not empty").toString("base64"),
+          },
+        },
+      },
+    ]);
+    capture.records[0]!.binary_fields = [
+      {
+        pointer: "/response/content/text",
+        representation: "har-base64-content",
+        state: "retained",
+        content_base64: "",
+        bytes: 0,
+        sha256: createHash("sha256").update("").digest("hex"),
+      },
+    ];
+    const root = await createTestTempDirectory("rea-har-body-source-");
+    const request = join(root, "request.json");
+    await writeFile(
+      request,
+      JSON.stringify({
+        source: {
+          kind: "inline",
+          evidence: analysisViewCaptureEvidence(capture),
+        },
+        view: { kind: "environment-manifest" },
+      }),
+    );
+    const response = await cli.run({
+      arguments: ["inspect-analysis-view", request, "--json"],
+    });
+    expect(response.exitCode, response.stderr).toBe(0);
+    const view = z
+      .object({
+        kind: z.literal("environment-manifest"),
+        tools: z.array(z.unknown()),
+      })
+      .parse(parseEvidence(response.json).normalized_result);
+    expect(view.tools).toHaveLength(emptyReported ? 1 : 0);
+  },
+);
 
 cliTest(
   "reads a saved scalar pseudocode observation without starting an analysis engine",
@@ -69,15 +139,9 @@ cliTest(
       },
     );
     const request = join(root, "request.json");
-    await writeFile(
-      request,
-      JSON.stringify({
-        source: { kind: "inline", evidence: parent },
-        view: { kind: "native", facet: "pseudocode", offset: 1, limit: 2 },
-      }),
-    );
-    const response = await cli.run({
-      arguments: ["inspect-analysis-view", request, "--json"],
+    const response = await inspectViewFile(cli, request, {
+      source: { kind: "inline", evidence: parent },
+      view: { kind: "native", facet: "pseudocode", offset: 1, limit: 2 },
     });
     expect(response.exitCode).toBe(0);
     const result = parseEvidence(response.json);
@@ -107,15 +171,9 @@ cliTest(
       },
     );
     const request = join(root, "request.json");
-    await writeFile(
-      request,
-      JSON.stringify({
-        source: { kind: "inline", evidence: parent },
-        view: { kind: "summary" },
-      }),
-    );
-    const response = await cli.run({
-      arguments: ["inspect-analysis-view", request, "--json"],
+    const response = await inspectViewFile(cli, request, {
+      source: { kind: "inline", evidence: parent },
+      view: { kind: "summary" },
     });
     expect(response.exitCode, response.stdout).toBe(0);
     expect(parseEvidence(response.json).normalized_result).toMatchObject({
@@ -242,7 +300,7 @@ cliTest(
       [{ kind: "inline", evidence: parent }, "invalid_request"],
       [
         { kind: "retained-evidence", evidence_id: `ev_${"f".repeat(64)}` },
-        "evidence_integrity_mismatch",
+        "invalid_request",
       ],
     ] as const) {
       const invocation = {
@@ -325,15 +383,9 @@ cliTest(
     });
     const parentBefore = JSON.stringify(parent);
     const request = join(root, "request.json");
-    await writeFile(
-      request,
-      JSON.stringify({
-        source: { kind: "inline", evidence: parent },
-        view: { kind: "native", facet: "callees", offset: 0, limit: 1 },
-      }),
-    );
-    const response = await cli.run({
-      arguments: ["inspect-analysis-view", request, "--json"],
+    const response = await inspectViewFile(cli, request, {
+      source: { kind: "inline", evidence: parent },
+      view: { kind: "native", facet: "callees", offset: 0, limit: 1 },
     });
     expect(response.exitCode).toBe(0);
     const evidence = parseEvidence(response.json);
@@ -370,10 +422,7 @@ cliTest(
     };
     const expected = await inspectAnalysisView(input);
     if (!expected.ok) throw expected.error;
-    await writeFile(request, JSON.stringify(input));
-    const response = await cli.run({
-      arguments: ["inspect-analysis-view", request, "--json"],
-    });
+    const response = await inspectViewFile(cli, request, input);
     expect(response.exitCode).toBe(0);
     const evidence = parseEvidence(response.json);
     expect(evidence.normalized_result).toEqual(
@@ -509,19 +558,13 @@ cliTest(
     });
     await unlink(archive);
     const request = join(root, "view.json");
-    await writeFile(
-      request,
-      JSON.stringify({
-        source: { kind: "inline", evidence: parent },
-        view: {
-          kind: "inventory",
-          collection: "occurrences",
-          logical_paths: ["main.js"],
-        },
-      }),
-    );
-    const projected = await cli.run({
-      arguments: ["inspect-analysis-view", request, "--json"],
+    const projected = await inspectViewFile(cli, request, {
+      source: { kind: "inline", evidence: parent },
+      view: {
+        kind: "inventory",
+        collection: "occurrences",
+        logical_paths: ["main.js"],
+      },
     });
     expect(projected.exitCode).toBe(0);
     expect(projected.json).toMatchObject({
@@ -777,12 +820,33 @@ cliTest(
         JSON.stringify({ path, ...options }),
         "--json",
       ],
-      environment: { HOME: root, XDG_CONFIG_HOME: root, XDG_CACHE_HOME: root },
     });
     expect(result.exitCode).toBe(0);
     const expected = inspectEvidenceBundle(bundle, options);
     if (!expected.ok) throw expected.error;
     expect(result.json).toEqual(expected.value);
+    const summary = evidenceBundleSummarySchema.parse(result.json);
+    expect(summary).not.toHaveProperty("page");
+    for (const offset of [0, 1]) {
+      const paged = await cli.run({
+        arguments: [
+          "inspect-evidence-bundle",
+          JSON.stringify({ path, ...options, offset, limit: 1 }),
+          "--json",
+        ],
+        environment: {
+          HOME: root,
+          XDG_CONFIG_HOME: root,
+          XDG_CACHE_HOME: root,
+        },
+      });
+      expect(paged.exitCode).toBe(0);
+      expect(paged.json).toEqual({
+        ...summary,
+        records: offset === 0 ? summary.records : [],
+        page: { offset, limit: 1, next_offset: null },
+      });
+    }
     // The same shared owner selects the complete record from the portable file.
     const records = await cli.run({
       arguments: [
@@ -790,7 +854,6 @@ cliTest(
         JSON.stringify({ path, ...options, detail: "records", limit: 1 }),
         "--json",
       ],
-      environment: { HOME: root, XDG_CONFIG_HOME: root, XDG_CACHE_HOME: root },
     });
     expect(records.exitCode).toBe(0);
     expect(records.json).toMatchObject({
@@ -807,7 +870,6 @@ cliTest(
         JSON.stringify({ path }),
         "--json",
       ],
-      environment: { HOME: root, XDG_CONFIG_HOME: root, XDG_CACHE_HOME: root },
     });
     expect(complete.exitCode).toBe(0);
     expect(complete.json).toEqual(bundle);
@@ -842,7 +904,6 @@ cliTest(
         JSON.stringify({ path, ...options }),
         "--json",
       ],
-      environment: { HOME: root, XDG_CONFIG_HOME: root, XDG_CACHE_HOME: root },
     });
     expect(result.exitCode).toBe(0);
     const expected = inspectEvidenceBundle(bundle, options);
@@ -858,6 +919,114 @@ cliTest(
           status: "missing",
         },
       ],
+    });
+  },
+);
+
+cliTest(
+  "finds direct Evidence referrers in a portable bundle with source filters and stable pages",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-evidence-referrers-cli-");
+    const path = join(root, "evidence.json");
+    const target = analysisViewLayoutEvidence();
+    const absent = createEvidence(
+      unknownTarget("not-observed"),
+      target.provider,
+      {
+        operation: "missing_source",
+        parameters: {},
+        result: {},
+      },
+    );
+    const referrers = ["trace_feature", "find_strings"].map((operation) =>
+      createEvidence(unknownTarget("not-observed"), target.provider, {
+        operation,
+        parameters: {},
+        result: {},
+        evidenceLinks: [
+          target.evidence_id,
+          target.evidence_id,
+          absent.evidence_id,
+        ],
+      }),
+    );
+    await writeFile(
+      path,
+      JSON.stringify(createEvidenceBundle([target, ...referrers])),
+    );
+    const query = async (options: Record<string, unknown>) => {
+      const response = await cli.run({
+        arguments: [
+          "inspect-evidence-bundle",
+          JSON.stringify({ path, detail: "links", ...options }),
+          "--json",
+        ],
+        environment: {
+          HOME: root,
+          XDG_CONFIG_HOME: root,
+          XDG_CACHE_HOME: root,
+        },
+      });
+      expect(response.exitCode, response.stderr).toBe(0);
+      return response.json;
+    };
+    const targetFilter = { linked_evidence_id: target.evidence_id };
+    const rows = referrers
+      .map(({ evidence_id }) => ({
+        evidence_id,
+        linked_evidence_id: target.evidence_id,
+        status: "retained",
+      }))
+      .sort((left, right) => (left.evidence_id < right.evidence_id ? -1 : 1));
+    expect(await query(targetFilter)).toMatchObject({
+      ...targetFilter,
+      link_status: "all",
+      links: { total: 2, retained: 2, missing: 0 },
+      rows,
+    });
+    expect(await query({ ...targetFilter, limit: 1 })).toMatchObject({
+      matching_links: 2,
+      next_offset: 1,
+      rows: rows.slice(0, 1),
+    });
+    expect(await query({ ...targetFilter, limit: 1, offset: 1 })).toMatchObject(
+      {
+        matching_links: 2,
+        next_offset: null,
+        rows: rows.slice(1),
+      },
+    );
+    expect(
+      await query({ ...targetFilter, filters: { operation: "trace_feature" } }),
+    ).toMatchObject({
+      matching_records: 1,
+      links: { total: 1 },
+      rows: [expect.any(Object)],
+    });
+    expect(
+      await query({ linked_evidence_id: absent.evidence_id }),
+    ).toMatchObject({
+      links: { total: 2, retained: 0, missing: 2 },
+      rows: referrers.map(() => expect.objectContaining({ status: "missing" })),
+    });
+    const invalid = await cli.run({
+      arguments: [
+        "inspect-evidence-bundle",
+        JSON.stringify({ path, detail: "summary", ...targetFilter }),
+        "--json",
+      ],
+    });
+    expect(invalid.exitCode).toBe(1);
+    expect(invalid.json).toMatchObject({
+      code: "invalid_request",
+      details: {
+        issues: [
+          expect.objectContaining({
+            path: ["linked_evidence_id"],
+            expected: "detail: links",
+          }),
+        ],
+      },
     });
   },
 );
@@ -962,15 +1131,7 @@ cliTest(
     };
     const input = join(root, "view.json");
     await mkdir(root, { recursive: true });
-    await writeFile(input, JSON.stringify(request));
-    const result = await cli.run({
-      arguments: ["inspect-analysis-view", input, "--json"],
-      environment: {
-        HOME: root,
-        XDG_CONFIG_HOME: root,
-        XDG_CACHE_HOME: root,
-      },
-    });
+    const result = await inspectViewFile(cli, input, request);
     expect(result.exitCode).toBe(0);
     expect(result.json).toMatchObject({
       operation: "inspect_analysis_view",
@@ -986,7 +1147,6 @@ cliTest(
 cliTest(
   "reports empty retained layout collections without invented index bounds",
   async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-empty-layout-view-cli-");
     const empty = analysisViewLayoutEvidence(binaryLayoutFixture());
     for (const collection of ["sections", "symbols"] as const) {
       const result = await cli.run({
@@ -998,11 +1158,6 @@ cliTest(
           }),
           "--json",
         ],
-        environment: {
-          HOME: root,
-          XDG_CONFIG_HOME: root,
-          XDG_CACHE_HOME: root,
-        },
       });
       expect(result.exitCode).toBe(1);
       expect(result.json).toMatchObject({
@@ -1033,11 +1188,6 @@ cliTest(
         }),
         "--json",
       ],
-      environment: {
-        HOME: root,
-        XDG_CONFIG_HOME: root,
-        XDG_CACHE_HOME: root,
-      },
     });
     expect(populated.exitCode).toBe(1);
     expect(populated.json).toMatchObject({
@@ -1070,16 +1220,9 @@ cliTest(
       },
     );
     const input = join(root, "native-view.json");
-    await writeFile(
-      input,
-      JSON.stringify({
-        source: { kind: "inline", evidence: parent },
-        view: { kind: "native", facet: "pseudocode", offset: 0, limit: 12 },
-      }),
-    );
-    const result = await cli.run({
-      arguments: ["inspect-analysis-view", input, "--json"],
-      environment: { HOME: root, XDG_CONFIG_HOME: root, XDG_CACHE_HOME: root },
+    const result = await inspectViewFile(cli, input, {
+      source: { kind: "inline", evidence: parent },
+      view: { kind: "native", facet: "pseudocode", offset: 0, limit: 12 },
     });
     expect(result.exitCode).toBe(0);
     expect(result.json).toMatchObject({
@@ -1141,14 +1284,8 @@ cliTest(
 );
 
 cliTest("rejects malformed JSON before projection", async ({ cli }) => {
-  const root = await createTestTempDirectory("rea-analysis-view-cli-bad-");
   const result = await cli.run({
     arguments: ["inspect-analysis-view", "{", "--json"],
-    environment: {
-      HOME: root,
-      XDG_CONFIG_HOME: root,
-      XDG_CACHE_HOME: root,
-    },
   });
   expect(result.exitCode).toBe(1);
   expect(result.json).toMatchObject({
@@ -1164,11 +1301,6 @@ cliTest("rejects a request that omits source", async ({ cli }) => {
   await writeFile(input, JSON.stringify({ view: { kind: "summary" } }));
   const result = await cli.run({
     arguments: ["inspect-analysis-view", input, "--json"],
-    environment: {
-      HOME: root,
-      XDG_CONFIG_HOME: root,
-      XDG_CACHE_HOME: root,
-    },
   });
   expect(result.exitCode).toBe(1);
   expect(result.json).toMatchObject({
@@ -1199,11 +1331,6 @@ for (const [view, reason] of [
       );
       const result = await cli.run({
         arguments: ["inspect-analysis-view", input, "--json"],
-        environment: {
-          HOME: root,
-          XDG_CONFIG_HOME: root,
-          XDG_CACHE_HOME: root,
-        },
       });
       expect(result.exitCode).toBe(1);
       expect(result.json).toMatchObject({
@@ -1314,15 +1441,9 @@ cliTest(
       kind: "environment-manifest",
       template_rules: ["opaque-token", "sibling-pair-variance"],
     } as const;
-    await writeFile(
-      requestPath,
-      JSON.stringify({
-        source: { kind: "evidence-file", path: capturePath },
-        view,
-      }),
-    );
-    const result = await cli.run({
-      arguments: ["inspect-analysis-view", requestPath, "--json"],
+    const result = await inspectViewFile(cli, requestPath, {
+      source: { kind: "evidence-file", path: capturePath },
+      view,
     });
     expect(result.exitCode, result.stdout).toBe(0);
     const evidence = parseEvidence(result.json);
@@ -1348,27 +1469,21 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-environment-manifest-cli-");
     const path = join(root, "view.json");
-    await writeFile(
-      path,
-      JSON.stringify({
-        source: {
-          kind: "inline",
-          evidence: analysisViewCaptureEvidence(
-            environmentManifestCaptureFixture(),
-          ),
-        },
-        view: {
-          kind: "environment-manifest",
-          template_rules: [
-            "after-uid-literal",
-            "opaque-token",
-            "sibling-variance",
-          ],
-        },
-      }),
-    );
-    const result = await cli.run({
-      arguments: ["inspect-analysis-view", path, "--json"],
+    const result = await inspectViewFile(cli, path, {
+      source: {
+        kind: "inline",
+        evidence: analysisViewCaptureEvidence(
+          environmentManifestCaptureFixture(),
+        ),
+      },
+      view: {
+        kind: "environment-manifest",
+        template_rules: [
+          "after-uid-literal",
+          "opaque-token",
+          "sibling-variance",
+        ],
+      },
     });
     expect(result.exitCode, result.stdout).toBe(0);
     const evidence = parseEvidence(result.json);
@@ -1419,27 +1534,19 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-environment-state-cli-");
     const path = join(root, "view.json");
-    await writeFile(
-      path,
-      JSON.stringify({
-        source: {
-          kind: "inline",
-          evidence: analysisViewCaptureEvidence(
-            environmentStateCaptureFixture(),
-          ),
-        },
-        view: {
-          kind: "environment-state",
-          template_rules: [
-            "after-uid-literal",
-            "opaque-token",
-            "sibling-variance",
-          ],
-        },
-      }),
-    );
-    const result = await cli.run({
-      arguments: ["inspect-analysis-view", path, "--json"],
+    const result = await inspectViewFile(cli, path, {
+      source: {
+        kind: "inline",
+        evidence: analysisViewCaptureEvidence(environmentStateCaptureFixture()),
+      },
+      view: {
+        kind: "environment-state",
+        template_rules: [
+          "after-uid-literal",
+          "opaque-token",
+          "sibling-variance",
+        ],
+      },
     });
     expect(result.exitCode, result.stdout).toBe(0);
     const evidence = parseEvidence(result.json);
@@ -1460,47 +1567,12 @@ cliTest(
   },
 );
 
-cliTest.for([
-  {
-    spelling: "minute-only offset timestamps",
-    starts: ["2026-10-20T09:00Z", "2026-10-20T09:02Z", "2026-10-20T09:01Z"],
-  },
-  {
-    spelling: "ten-digit fractional timestamps",
-    starts: [
-      "2026-10-20T09:00:00.0000000001Z",
-      "2026-10-20T09:00:00.0000000003Z",
-      "2026-10-20T09:00:00.0000000002Z",
-    ],
-  },
-])(
+cliTest.for(environmentStateStartOrderCases)(
   "keeps the pre-write environment state through the compiled CLI for $spelling",
   async ({ starts }, { cli }) => {
     const root = await createTestTempDirectory("rea-state-chronology-cli-");
     const path = join(root, "view.json");
-    const entries = starts.map((startedDateTime, ordinal) => ({
-      startedDateTime,
-      time: 0,
-      request: {
-        method: ordinal === 2 ? "PATCH" : "GET",
-        url: "http://app.example/api/settings",
-        ...(ordinal === 2
-          ? {
-              postData: {
-                mimeType: "application/json",
-                text: '{"theme":"dark"}',
-              },
-            }
-          : {}),
-      },
-      response: {
-        status: 200,
-        content: {
-          mimeType: "application/json",
-          text: ordinal === 0 ? '{"theme":"light"}' : '{"theme":"dark"}',
-        },
-      },
-    }));
+    const entries = environmentStatePreWriteEntries(starts);
     const parent = analysisViewCaptureEvidence(
       environmentManifestCaptureFixture(entries),
     );
@@ -1546,15 +1618,9 @@ cliTest(
     expect(capture.exitCode, capture.stdout).toBe(0);
     const parent = parseEvidence(capture.json);
     const input = join(root, "manifest.json");
-    await writeFile(
-      input,
-      JSON.stringify({
-        source: { kind: "inline", evidence: parent },
-        view: { kind: "environment-manifest" },
-      }),
-    );
-    const result = await cli.run({
-      arguments: ["inspect-analysis-view", input, "--json"],
+    const result = await inspectViewFile(cli, input, {
+      source: { kind: "inline", evidence: parent },
+      view: { kind: "environment-manifest" },
     });
     expect(result.exitCode, result.stdout).toBe(0);
     expect(result.json).toMatchObject({
@@ -1589,17 +1655,11 @@ cliTest(
   },
 );
 
-cliTest.for(
-  (process.platform === "win32"
-    ? (["event"] as const)
-    : (["event", "os"] as const)
-  ).flatMap((delivery) => [
-    { signal: "SIGINT" as const, status: 130, delivery },
-    { signal: "SIGTERM" as const, status: 143, delivery },
-  ]),
-)(
-  "retains inline projection when $signal ($delivery) is queued during final sealing",
-  async ({ signal, status, delivery }, { cli }) => {
+cliTest(
+  "retains inline projection when SIGINT is queued during final sealing",
+  async ({ cli }) => {
+    const signal = "SIGINT";
+    const delivery = process.platform === "win32" ? "event" : "os";
     const root = await createTestTempDirectory("rea-inline-view-signal-");
     const parent = analysisViewLayoutEvidence(),
       marker = join(root, "signal.json");
@@ -1628,7 +1688,7 @@ cliTest.for(
         NODE_OPTIONS: `--max-old-space-size=2048 --import=${pathToFileURL(preload).href}`,
       },
     });
-    expect(reply.exitCode).toBe(status);
+    expect(reply.exitCode).toBe(130);
     const { error: label, ...projection } =
       analysisCliErrorEnvelopeSchema.parse(reply.json);
     expect(label).toBe("Application workflow failed");

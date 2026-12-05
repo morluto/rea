@@ -19,8 +19,8 @@ import {
 } from "../domain/analysisErrorCore.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import {
-  jsonObjectSchema,
-  jsonValueSchema,
+  ownedJsonObjectSchema,
+  ownedJsonValueSchema,
   type JsonValue,
 } from "../domain/jsonValue.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -29,6 +29,7 @@ import type { OwnedProviderProcessSpawnOptions } from "../process/ProviderProces
 import { analyzeJadxRequest, type JadxToolPort } from "./JadxAnalysis.js";
 import { readAndroidNativeInventory } from "./AndroidNativeInventory.js";
 import type { AndroidNativeDeclarations } from "../domain/android/androidNativeDeclarations.js";
+import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
 import {
   readAndroidJniLibraries,
   type AndroidJniLibraries,
@@ -73,6 +74,7 @@ export class JadxSession {
     version: "1",
   });
   #loaded: ReturnType<typeof jadxLoadSchema.parse> | undefined;
+  #runtime: ReturnType<typeof jadxRuntimeSchema.parse> | undefined;
   #connected = false;
   #partialContext:
     | {
@@ -97,6 +99,10 @@ export class JadxSession {
   constructor(
     options: Omit<OwnedProviderProcessSpawnOptions, "runId" | "stdin">,
     launcher?: JadxLauncher,
+    readonly zipEnvironment: Readonly<
+      Record<string, string | undefined>
+    > = process.env,
+    readonly zipSettings?: AnalysisSettingsReader,
   ) {
     this.transport = new JadxMcpTransport(options, launcher);
   }
@@ -178,9 +184,9 @@ export class JadxSession {
           `Expected ${expected.name} ${expected.version}; server reported ${server?.name ?? "unknown"} ${server?.version ?? "unknown"}.`,
         );
       const tools = this.#tools(request, target, signal, timeoutMs);
-      const runtime = jadxRuntimeSchema.parse(
-        await tools.json("rea_jvm_status", {}),
-      );
+      const runtime =
+        this.#runtime ??
+        jadxRuntimeSchema.parse(await tools.json("rea_jvm_status", {}));
       this.#engineVersion = runtime.engine_reported_version;
       if (runtime.engine_reported_version !== JADX_RELEASE.version)
         throw new AnalysisCapabilityUnavailableError(
@@ -188,6 +194,7 @@ export class JadxSession {
           request.operation,
           `Expected engine ${JADX_RELEASE.version}; JAR reported ${runtime.engine_reported_version}.`,
         );
+      this.#runtime = runtime;
       const loaded =
         request.operation === "inspect_android_jni_bindings"
           ? undefined
@@ -254,6 +261,10 @@ export class JadxSession {
                     selection: request.input,
                     resources: context.resources,
                     signal,
+                    environment: this.zipEnvironment,
+                    ...(this.zipSettings === undefined
+                      ? {}
+                      : { settings: this.zipSettings }),
                     onObservation: (checkpoint) => {
                       if (this.#jniObservation !== undefined)
                         this.#jniObservation.libraries = checkpoint;
@@ -281,7 +292,7 @@ export class JadxSession {
               },
             }),
       });
-      const raw = jsonObjectSchema.parse({
+      const raw = ownedJsonObjectSchema.parse({
         server,
         bridge_sha256: context.bridgeHash,
         jar_sha256: jarHash,
@@ -381,7 +392,7 @@ export class JadxSession {
         { name, arguments: input },
         { timeout: timeoutMs, signal },
       );
-      const observedResponse = jsonValueSchema.parse(response);
+      const observedResponse = ownedJsonValueSchema.parse(response);
       const call = { operation: name, input, response: observedResponse };
       const observation: JadxCallObservation = { complete: call };
       this.#observedCalls.push(observation);
@@ -412,6 +423,9 @@ export class JadxSession {
                 memory_area: failure.memory_area,
               },
               {
+                // The JVM exhausted the heap it was given; that is measured
+                // occupancy, not a request above a configured budget.
+                measuredExhaustion: true,
                 retryable: false,
                 remediationAction:
                   failure.memory_area === "heap"

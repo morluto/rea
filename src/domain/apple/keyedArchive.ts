@@ -57,6 +57,8 @@ export const keyedArchiveResultSchema = bundleResourceBoundResultSchema(
     archive_path: z.string(),
     archive_sha256: z.string(),
     archive_format: z.enum(["binary-plist", "xml-plist"]),
+    /** The `$archiver` the archive declares, such as `NSKeyedArchiver` or `SCNKeyedArchiver`. */
+    archiver: z.string(),
     roots: jsonObjectSchema,
     objects: z.array(
       z.strictObject({
@@ -109,13 +111,35 @@ const uid = (
   return object === undefined ? undefined : plistUidValue(object);
 };
 
+/**
+ * The declared archiver of a keyed archive, or undefined for another plist.
+ * Foundation decodes a keyed archive whatever its $archiver names; SceneKit
+ * writes SCNKeyedArchiver. Another name is an archive only with an $objects
+ * table and $top roots, so an ordinary plist keeps the workflow that reads it.
+ */
+const keyedArchiver = (
+  archive: Record<string, JsonValue> | undefined,
+  wrappedScalars: WeakSet<object>,
+): string | undefined => {
+  const archiver = archive?.$archiver;
+  if (typeof archiver !== "string") return undefined;
+  // A UID projects as an object too, but it is not a $top roots dictionary.
+  const top = archive?.$top;
+  return archiver === "NSKeyedArchiver" ||
+    (Array.isArray(archive?.$objects) &&
+      record(top, wrappedScalars) !== undefined &&
+      uid(top, wrappedScalars) === undefined)
+    ? archiver
+    : undefined;
+};
+
 const archiverMismatch = (
   archive: Record<string, JsonValue> | undefined,
 ): string => {
   if (archive === undefined) return "its root is not a dictionary";
   if (!Object.hasOwn(archive, "$archiver")) return "it has no $archiver key";
   return typeof archive.$archiver === "string"
-    ? `its $archiver is ${JSON.stringify(archive.$archiver)}`
+    ? `its $archiver is ${JSON.stringify(archive.$archiver)} without an $objects table and $top roots`
     : "its $archiver is not a string";
 };
 
@@ -137,9 +161,10 @@ export const projectKeyedArchive = (
     wrappedScalars.add(scalar),
   );
   const archive = record(projected.value, wrappedScalars);
-  if (archive?.$archiver !== "NSKeyedArchiver")
+  const archiver = keyedArchiver(archive, wrappedScalars);
+  if (archive === undefined || archiver === undefined)
     throw new KeyedArchiveKindError(
-      `Selected property list is not an NSKeyedArchiver archive: ${archiverMismatch(archive)}`,
+      `Selected property list is not a keyed archive: ${archiverMismatch(archive)}`,
       "property-list",
     );
   if (!Array.isArray(archive.$objects))
@@ -182,12 +207,22 @@ export const projectKeyedArchive = (
       : { [selection.root]: top[selection.root] ?? null };
   const references: z.infer<typeof linkSchema>[] = [];
   type Pending = { value: JsonValue; path: (string | number)[] };
+  const enqueueFields = (
+    fields: Record<string, JsonValue>,
+    path: Pending["path"],
+    pending: Pending[] = [],
+  ): Pending[] => {
+    for (const key of Object.keys(fields).sort().reverse()) {
+      const value = fields[key];
+      if (value !== undefined) pending.push({ value, path: [...path, key] });
+    }
+    return pending;
+  };
   // Nesting needs no bound here: projectPlistValue above refuses the whole
   // archive past MAX_PLIST_DEPTH, and every scanned value sits at least two
   // levels below the archive root ($top or $objects, then its key or index).
-  // `initial` is popped from the end, so callers list it in reverse order.
-  const scan = (source: number | null, initial: Pending[]) => {
-    const pending = initial;
+  // The queue is popped from the end, so enqueue in reverse order.
+  const scan = (source: number | null, pending: Pending[]) => {
     let visited = 0;
     while (pending.length > 0) {
       const item = pending.pop();
@@ -228,12 +263,7 @@ export const projectKeyedArchive = (
         }
       } else {
         const fields = record(item.value, wrappedScalars);
-        if (fields !== undefined)
-          for (const key of Object.keys(fields).sort().reverse()) {
-            const child = fields[key];
-            if (child !== undefined)
-              pending.push({ value: child, path: [...item.path, key] });
-          }
+        if (fields !== undefined) enqueueFields(fields, item.path, pending);
       }
       if (references.length > MAX_REFERENCE_EDGES)
         throw decodeLimit(
@@ -250,16 +280,7 @@ export const projectKeyedArchive = (
   // that wrapper makes a sole scalar root named `UID` look like a UID marker.
   // Seed one scan with each value under its key to preserve paths and share
   // the existing aggregate visit budget across every root.
-  scan(
-    null,
-    Object.keys(roots)
-      .sort()
-      .reverse()
-      .flatMap((key) => {
-        const value = roots[key];
-        return value === undefined ? [] : [{ value, path: [key] }];
-      }),
-  );
+  scan(null, enqueueFields(roots, []));
   const objects = table.map((value, id) => {
     scan(id, [{ value, path: [] }]);
     const fields = record(value, wrappedScalars);
@@ -306,6 +327,7 @@ export const projectKeyedArchive = (
     negativeZeroRealCount: projected.negativeZeroRealCount,
     unknownDateCount: projected.unknownDateCount,
     unknownScalarCount: projected.unknownScalarCount,
+    archiver,
     roots,
     objects: page,
     references: references.filter(

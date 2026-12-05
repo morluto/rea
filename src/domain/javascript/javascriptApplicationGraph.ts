@@ -6,7 +6,7 @@ import {
 import { canonicalJsonDigestSteps } from "../canonicalJsonDigestSteps.js";
 import { canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import { uniqueSorted } from "../canonicalOrdering.js";
+import { firstNonIncreasingIndex, uniqueSorted } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import {
   freezeJsonSnapshot,
@@ -110,18 +110,13 @@ const sortedUniqueIssue = (
   label: string,
   context: GraphIssueContext,
 ): void => {
-  for (let index = 1; index < values.length; index += 1) {
-    if (
-      compareUnicodeCodePoints(values[index - 1] ?? "", values[index] ?? "") < 0
-    )
-      continue;
+  const index = firstNonIncreasingIndex(values);
+  if (index !== undefined)
     context.addIssue({
       code: "custom",
       message: `${label} must be sorted and unique by Unicode code point`,
       path: [...path, index],
     });
-    return;
-  }
 };
 
 const checkEvidenceNormalization = (
@@ -470,9 +465,18 @@ export type JavaScriptApplicationGraph = z.infer<
   typeof javascriptApplicationGraphSchema
 >;
 
+export type ApplicationGraphComparisonSource = {
+  readonly evidenceId: string;
+  readonly rootArtifactSha256: string;
+  readonly graph: JavaScriptApplicationGraph;
+};
+
 /** Build one normalized application entity and derive all semantic IDs. */
 export const createJavaScriptApplicationNode = (
   input: unknown,
+  qualifyEvidence?: (
+    evidence: ApplicationGraphEvidence,
+  ) => ApplicationGraphEvidence,
 ): ApplicationNode => {
   const parsed = applicationNodeInputSchema.parse(input);
   // These properties are newly parsed and exclusively owned. Authenticate
@@ -485,7 +489,9 @@ export const createJavaScriptApplicationNode = (
     .map((observation) => {
       const semantic = {
         ...observation,
-        evidence: normalizeEvidence(observation.evidence),
+        evidence: normalizeEvidence(
+          qualifyEvidence?.(observation.evidence) ?? observation.evidence,
+        ),
         identifier_strategy: OBSERVATION_IDENTIFIER_STRATEGY,
       };
       return applicationNodeObservationSchema.parse({
@@ -552,12 +558,17 @@ export const mergeJavaScriptApplicationNodes = (
 /** Build one normalized directed relationship and derive its semantic ID. */
 export const createJavaScriptApplicationEdge = (
   input: unknown,
+  qualifyEvidence?: (
+    evidence: ApplicationGraphEvidence,
+  ) => ApplicationGraphEvidence,
 ): ApplicationEdge => {
   const parsed = applicationEdgeInputSchema.parse(input);
   freezeJsonSnapshot(parsed.properties);
   const semantic = {
     ...parsed,
-    evidence: normalizeEvidence(parsed.evidence),
+    evidence: normalizeEvidence(
+      qualifyEvidence?.(parsed.evidence) ?? parsed.evidence,
+    ),
     identifier_strategy: EDGE_IDENTIFIER_STRATEGY,
   };
   return applicationEdgeSchema.parse({

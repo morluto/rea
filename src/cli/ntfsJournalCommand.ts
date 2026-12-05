@@ -1,20 +1,16 @@
 import type { Logger } from "pino";
 
-import {
-  ArtifactResourceScope,
-  projectArtifactCloseFailure,
-} from "../resources/index.js";
 import { NTFS_JOURNAL_TOOL_CONTRACTS } from "../contracts/ntfsJournalToolContracts.js";
 import {
   NTFS_JOURNAL_OPERATION as operation,
   NTFS_JOURNAL_PROVIDER,
 } from "../domain/windows/ntfsJournalQuery.js";
 import { contractNamed } from "./contractCliDescription.js";
+import { registerContractCommand } from "./contractCommand.js";
 import {
   inspectWithService,
-  registerContractCommand,
-  type EvidenceInspectionService,
-} from "./contractCommand.js";
+  createArtifactInspectionService,
+} from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
 export const registerNtfsJournalCommand = (
@@ -46,21 +42,13 @@ export const registerNtfsJournalCommand = (
   );
 
 /** One-shot journal inspection that owns the acquisition files it opens. */
-const createNtfsJournalService = (): EvidenceInspectionService => {
-  const resources = new ArtifactResourceScope();
-  return {
-    inspect: async (input, { signal }) => {
+const createNtfsJournalService = () =>
+  createArtifactInspectionService(
+    NTFS_JOURNAL_PROVIDER,
+    operation,
+    async (input, resources, signal) => {
       const { inspectNtfsJournalEvidence } =
         await import("../application/ntfs/NtfsJournalService.js");
       return inspectNtfsJournalEvidence(input, resources, signal);
     },
-    close: () =>
-      resources.close().catch((cause: unknown) => {
-        throw projectArtifactCloseFailure(
-          cause,
-          NTFS_JOURNAL_PROVIDER.id,
-          operation,
-        );
-      }),
-  };
-};
+  );

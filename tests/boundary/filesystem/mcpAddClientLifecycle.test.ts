@@ -1,8 +1,8 @@
+import { expectResultValue } from "../../support/expectResultValue.js";
 import { registerMcpClientsOnHost } from "../../fixtures/mcpRegistration.js";
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import {
   chmod,
-  copyFile,
   lstat,
   mkdir,
   readFile,
@@ -14,13 +14,10 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { constants as fsConstants } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import {
-  clientConfigurationRecordSchema,
-  parseClientConfiguration,
-} from "../../../src/application/ClientConfigurationDocument.js";
+import { parseClientConfiguration } from "../../../src/application/ClientConfigurationDocument.js";
+import { clientConfigurationRecordSchema } from "../../../src/application/ClientConfigurationValues.js";
 import { parseGooseConfigurationYaml } from "../../../src/application/GooseConfigurationYaml.js";
 
 import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
@@ -39,13 +36,13 @@ import { detectClients } from "../../../src/application/SetupHost.js";
 import {
   runUninstall,
   systemUninstallHost,
-  type UninstallFileSystem,
 } from "../../../src/application/Uninstall.js";
-import { ClientConfigurationPublication } from "../../../src/application/ClientConfigurationPublication.js";
+import type { UninstallFileSystem } from "../../../src/application/UninstallShared.js";
 import { existingMaintenanceScope } from "../../../src/application/UpdateMaintenance.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
+import { uninstallFileSystem } from "../../support/uninstallFileSystem.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const platform = process.platform;
@@ -71,7 +68,17 @@ it.each([
   "inspects, refreshes and removes the $agent registration that mcp add wrote as $client",
   async ({ agent, client }) => {
     const home = await createTestTempDirectory(`rea-mcp-add-${client}-`);
-    const environment = {};
+    const environment: NodeJS.ProcessEnv = {};
+    let kiroConfigPath: string | undefined;
+    if (client === "kiro" && platform !== "win32") {
+      const profile = join(home, "profile");
+      const child = join(profile, "child");
+      const link = join(home, "current");
+      await mkdir(child, { recursive: true });
+      await symlink(child, link);
+      environment.KIRO_HOME = `${link}/..`;
+      kiroConfigPath = join(profile, "settings", "mcp.json");
+    }
     // Goose's system layer stays inside the temporary home.
     const systemPaths = { gooseSystemConfig: join(home, "goose-system.yaml") };
     const resources = new ArtifactResourceScope();
@@ -151,9 +158,11 @@ it.each([
     expect(uninstall.items).toContainEqual(
       expect.objectContaining({ name: client, status: "removed" }),
     );
-    const remaining = parseClientConfiguration(
-      await readFile(row.configPath, "utf8"),
-      row.format,
+    const remaining = expectResultValue(
+      parseClientConfiguration(
+        await readFile(kiroConfigPath ?? row.configPath, "utf8"),
+        row.format,
+      ),
     );
     expect(remaining.servers).not.toHaveProperty("rea");
     if (row.privateProfile !== undefined && platform !== "win32")
@@ -189,7 +198,9 @@ it("registers Amp in settings.jsonc when that is Amp's only settings file", asyn
   );
   const text = await readFile(jsonc, "utf8");
   expect(text).toContain("// keep");
-  expect(parseClientConfiguration(text, "amp").servers).toHaveProperty("rea");
+  expect(
+    expectResultValue(parseClientConfiguration(text, "amp")).servers,
+  ).toHaveProperty("rea");
 
   // With both files present, which one Amp reads is unknown.
   await writeFile(join(directory, "settings.json"), "{}\n");
@@ -597,37 +608,49 @@ it.skipIf(platform === "win32")(
   },
 );
 
-it("orders Goose's layers as Goose loads them", () => {
-  const home = "/fixture/home";
-  const user = "/fixture/home/.config/goose/config.yaml";
-  const unix = supportedClients(home, "linux", {
+it("selects Goose's user path and its read-only layers in native order", () => {
+  const xdg = "/fixture/alias/../config";
+  const user = `${xdg}/goose/config.yaml`;
+  const unix = supportedClients("/fixture/home", "linux", {
+    XDG_CONFIG_HOME: xdg,
     GOOSE_ADDITIONAL_CONFIG_FILES: `${user}:/fixture/team.yaml`,
   }).find(({ name }) => name === "goose");
   // Goose loads the user file again last, so that load decides precedence.
+  expect(unix?.configPath).toBe(user);
   expect(unix?.configPaths).toEqual([
     "/etc/goose/config.yaml",
     "/fixture/team.yaml",
     user,
   ]);
-  const windows = supportedClients("C:\\Users\\fixture", "win32", {
-    APPDATA: "C:\\Users\\fixture\\AppData\\Roaming",
-    PROGRAMDATA: "C:\\ProgramData",
+
+  const windowsGoose = (env: NodeJS.ProcessEnv) =>
+    supportedClients("C:\\Users\\fixture", "win32", {
+      APPDATA: "C:\\Users\\fixture\\AppData\\Roaming",
+      PROGRAMDATA: "C:\\ProgramData",
+      ...env,
+    }).find(({ name }) => name === "goose");
+  const windows = windowsGoose({
+    GOOSE_PATH_ROOT: "\\current-drive-only",
     GOOSE_ADDITIONAL_CONFIG_FILES:
       '"C:\\Team Config\\a;b.yaml";C:\\Team\\goose.yaml',
-  }).find(({ name }) => name === "goose");
-  expect(windows?.configPathError).toBeUndefined();
-  expect(windows?.configPaths?.slice(1, 3)).toEqual([
+  });
+  expect(windows?.configPath).toBe(
+    "C:\\Users\\fixture\\AppData\\Roaming\\Block\\goose\\config\\config.yaml",
+  );
+  expect(windows?.configPaths).toEqual([
+    "C:\\ProgramData\\goose\\config.yaml",
     "C:\\Team Config\\a;b.yaml",
     "C:\\Team\\goose.yaml",
+    windows?.configPath,
   ]);
-  // A drive-less Windows entry depends on Goose's current drive.
-  const driveless = supportedClients("C:\\Users\\fixture", "win32", {
-    APPDATA: "C:\\Users\\fixture\\AppData\\Roaming",
-    GOOSE_ADDITIONAL_CONFIG_FILES: "\\team\\goose.yaml",
-  }).find(({ name }) => name === "goose");
-  expect(driveless?.configPathError).toContain(
-    "\\team\\goose.yaml, which has no drive",
+  expect(windowsGoose({ GOOSE_PATH_ROOT: "D:\\selected" })?.configPath).toBe(
+    "D:\\selected\\config\\config.yaml",
   );
+  // An additional layer still requires an independent path.
+  expect(
+    windowsGoose({ GOOSE_ADDITIONAL_CONFIG_FILES: "\\team\\goose.yaml" })
+      ?.configPathError,
+  ).toContain("\\team\\goose.yaml, which has no drive");
 });
 
 it.skipIf(platform === "win32")(
@@ -723,12 +746,60 @@ it.skipIf(platform === "win32")(
 );
 
 it.skipIf(platform === "win32")(
-  "mcp add leaves an inherited Goose env alias in force",
+  "raises a short inherited Goose timeout in the user entry and leaves a sufficient one inherited",
+  async () => {
+    const { team, row } = await gooseFixture("rea-goose-timeout-");
+    await mkdir(dirname(row.configPath), { recursive: true });
+    const userEntry = async () =>
+      (
+        clientConfigurationRecordSchema.parse(
+          parseGooseConfigurationYaml(await readFile(row.configPath, "utf8")),
+        ).extensions as Record<string, Record<string, unknown>>
+      ).rea;
+    const launcher = `extensions:\n  rea:\n    type: stdio\n    cmd: ${JSON.stringify(command[0])}\n    args: ${JSON.stringify(command.slice(1))}\n`;
+
+    // A lower 300 s deadline is short of REA's 450 s; only the user entry can raise it.
+    await writeFile(team, "extensions:\n  rea:\n    timeout: 300\n");
+    await writeFile(row.configPath, launcher);
+    await expect(
+      configureClientConfiguration(row, {}, command),
+    ).resolves.toMatchObject({ status: "configured" });
+    expect(await userEntry()).toMatchObject({ timeout: 450 });
+    await expect(inspectClientConfiguration(row, {}, command)).resolves.toEqual(
+      { status: "already_current" },
+    );
+
+    // A sufficient lower deadline stays that layer's choice.
+    await writeFile(team, "extensions:\n  rea:\n    timeout: 600\n");
+    await writeFile(row.configPath, launcher);
+    await configureClientConfiguration(row, {}, command);
+    expect(await userEntry()).not.toHaveProperty("timeout");
+  },
+);
+
+it.skipIf(platform === "win32")(
+  "mcp add follows Goose's selected root and leaves the inherited env alias in force",
   async () => {
     const { home, team, environment, systemPaths } = await gooseFixture(
       "rea-goose-add-alias-",
     );
-    await writeFile(team, 'extensions:\n  rea:\n    env:\n      KEEP: "1"\n');
+    await writeFile(
+      team,
+      'extensions:\n  rea:\n    timeout: 450\n    env:\n      KEEP: "1"\n',
+    );
+    const branch = join(home, "branch");
+    const physical = join(home, "physical");
+    const alias = join(branch, "alias");
+    const physicalChild = join(physical, "child");
+    const actual = join(physical, "selected", "config", "config.yaml");
+    const lexical = join(branch, "selected", "config", "config.yaml");
+    await mkdir(physicalChild, { recursive: true });
+    await mkdir(dirname(actual), { recursive: true });
+    await mkdir(dirname(lexical), { recursive: true });
+    await symlink(physicalChild, alias);
+    await writeFile(actual, "model: caller-selected\n");
+    await writeFile(lexical, "model: unrelated\n");
+    const rooted = { ...environment, GOOSE_PATH_ROOT: `${alias}/../selected` };
     const resources = new ArtifactResourceScope();
     const selected = await resolveMcpRegistrationClients(
       {
@@ -737,7 +808,7 @@ it.skipIf(platform === "win32")(
         cwd: home,
         home,
         platform,
-        environment,
+        environment: rooted,
         systemPaths,
       },
       resources,
@@ -753,12 +824,22 @@ it.skipIf(platform === "win32")(
       status: "completed",
       result: { ok: true },
     });
+    expect(
+      parseGooseConfigurationYaml(await readFile(actual, "utf8")),
+    ).toMatchObject({
+      model: "caller-selected",
+      extensions: { rea: { cmd: command[0], args: command.slice(1) } },
+    });
+    expect(await readFile(lexical, "utf8")).toBe("model: unrelated\n");
+    expect(await readFile(`${actual}.rea.backup`, "utf8")).toBe(
+      "model: caller-selected\n",
+    );
     // Writing envs: {} beside the inherited alias would make the merged entry
     // ambiguous; the registration reads back as aligned instead.
     const inspections = await readClientRegistrationInspections(
       home,
       command[1],
-      { platform, environment, systemPaths },
+      { platform, environment: rooted, systemPaths },
     );
     expect(
       inspections.find(({ status }) => status.client === "goose"),
@@ -808,18 +889,13 @@ it.skipIf(platform === "win32")(
     // The system layer belongs to another user; only REA's write target must
     // be the caller's.
     const fileSystem: UninstallFileSystem = {
-      readText: (path) => readFile(path, "utf8"),
-      copy: (source, destination) =>
-        copyFile(source, destination, fsConstants.COPYFILE_EXCL),
-      publishConfiguration: (path, contents, original) =>
-        ClientConfigurationPublication.write(path, contents, original),
+      ...uninstallFileSystem,
       stat: async (path) => {
         const stats = await lstat(path);
         if (path === system) stats.uid += 1;
         return stats;
       },
-      realpath: (path) => realpath(path),
-      remove: (path) => rm(path, { recursive: true }),
+      realpath,
     };
     const uninstall = await runUninstall(
       false,
@@ -875,7 +951,7 @@ it.skipIf(platform === "win32")(
     await mkdir(dirname(row.configPath), { recursive: true });
     await writeFile(
       row.configPath,
-      `extensions:\n  rea:\n    type: stdio\n    cmd: ${JSON.stringify(command[0])}\n    args: ${JSON.stringify(command.slice(1))}\n    envs:\n      REA_LOG_LEVEL: info\n`,
+      `extensions:\n  rea:\n    type: stdio\n    cmd: ${JSON.stringify(command[0])}\n    args: ${JSON.stringify(command.slice(1))}\n    timeout: 450\n    envs:\n      REA_LOG_LEVEL: info\n`,
     );
     const inspections = await readClientRegistrationInspections(
       home,

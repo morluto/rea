@@ -4,10 +4,19 @@ import type { CoverageStatus } from "../coverage.js";
 import { digestSchema } from "../digests.js";
 import { analysisParameterLimitSchema } from "../analysisSettingDefinitions.js";
 import { managedFieldConstantSchema } from "./managedFieldConstant.js";
+import {
+  unresolvedDefinitionsSchema,
+  validateUnresolvedDefinitions,
+} from "./managedUnresolvedDefinitions.js";
 
 /** Build-local ECMA-335 metadata token emitted as an eight-digit lowercase hex value. */
 export const managedMetadataTokenSchema = z.string().regex(/^0x[0-9a-f]{8}$/u);
 const offsetSchema = z.int().min(0);
+
+const metadataRowCoordinates = {
+  token: managedMetadataTokenSchema,
+  row_offset: offsetSchema,
+};
 
 /**
  * Parser coverage of one managed inspection. `unavailable` means the parser
@@ -52,19 +61,33 @@ const assemblyIdentitySchema = z.object({
   flags: z.int().min(0).max(0xffff_ffff),
   hash_algorithm: z.int().min(0).max(0xffff_ffff),
   public_key: publicKeyIdentitySchema,
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
 });
 
-const moduleIdentitySchema = z.object({
-  name: z.string(),
+const moduleRowCoordinates = {
   generation: z.int().min(0).max(0xffff),
   mvid: cliMetadataGuidSchema.nullable(),
   enc_id: cliMetadataGuidSchema.nullable(),
   enc_base_id: cliMetadataGuidSchema.nullable(),
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
+};
+
+const moduleIdentitySchema = z.object({
+  name: z.string(),
+  ...moduleRowCoordinates,
 });
+
+const unresolvedModuleNameSchema = z.strictObject({
+  name: z.null(),
+  name_index: z.int().min(1).max(0xffff_ffff),
+  ...moduleRowCoordinates,
+  token: z.literal("0x00000001"),
+});
+
+export type NamedManagedModule = z.infer<typeof moduleIdentitySchema>;
+export type UnresolvedManagedModuleName = z.infer<
+  typeof unresolvedModuleNameSchema
+>;
 
 /**
  * What a managed inspection established about the CLI metadata: none present,
@@ -87,6 +110,7 @@ const managedMetadataSummarySchema = z.object({
   status: managedMetadataStatusSchema,
   version: z.string().nullable(),
   table_row_counts: z.record(z.string(), z.int().min(0).max(0xffff_ffff)),
+  unresolved_module_name: unresolvedModuleNameSchema.exactOptional(),
 });
 
 const managedTokenIdentityScopeSchema = z.object({
@@ -103,8 +127,7 @@ const assemblyReferenceSchema = z.object({
   public_key_or_token: publicKeyIdentitySchema,
   hash_value_sha256: digestSchema.nullable(),
   hash_value_length: z.int().min(0),
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
 });
 
 const managedResourceSchema = z.object({
@@ -116,8 +139,7 @@ const managedResourceSchema = z.object({
   declared_offset: z.int().min(0).max(0xffff_ffff),
   data_length: z.int().min(0).nullable(),
   data_sha256: digestSchema.nullable(),
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
 });
 
 const customAttributeSchema = z.object({
@@ -127,8 +149,7 @@ const customAttributeSchema = z.object({
   value_length: z.int().min(0),
   value_sha256: digestSchema,
   decoded_fixed_string: z.string().nullable(),
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
 });
 
 const managedSignatureSchema = z.object({
@@ -151,8 +172,7 @@ const managedSignatureSchema = z.object({
 });
 
 const managedTypeSchema = z.object({
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
   namespace: z.string(),
   name: z.string(),
   full_name: z.string(),
@@ -182,8 +202,7 @@ const managedTypeSchema = z.object({
 
 /** One ExportedType row: a type this assembly exports from another module or forwards. */
 const managedExportedTypeSchema = z.object({
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
   namespace: z.string(),
   name: z.string(),
   flags: z.int().min(0).max(0xffff_ffff),
@@ -193,8 +212,7 @@ const managedExportedTypeSchema = z.object({
 });
 
 const managedFieldSchema = z.object({
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
   declaring_type_token: managedMetadataTokenSchema.nullable(),
   declaring_type: z.string().nullable(),
   name: z.string(),
@@ -292,8 +310,7 @@ const managedMethodBodySchema = z.object({
 });
 
 const managedMethodSchema = z.object({
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
   declaring_type_token: managedMetadataTokenSchema.nullable(),
   declaring_type: z.string().nullable(),
   name: z.string(),
@@ -309,8 +326,7 @@ const managedMethodSchema = z.object({
 const declaringTypeNameSchema = z.string().nullable();
 
 const managedMemberReferenceSchema = z.object({
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
   parent_token: managedMetadataTokenSchema.nullable(),
   parent_name: declaringTypeNameSchema.describe(
     "Name of a TypeDef, TypeRef, or generic-instantiation TypeSpec parent; null for other parents or when unknown",
@@ -330,14 +346,12 @@ const managedUserStringSchema = z.object({
 });
 
 const managedModuleReferenceSchema = z.object({
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
   name: z.string(),
 });
 
 export const managedNativeImportSchema = z.object({
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
   mapping_flags: z.int().min(0).max(0xffff),
   mapping_flags_hex: z.string().regex(/^0x[0-9a-f]{4}$/u),
   member_token: managedMetadataTokenSchema.nullable(),
@@ -369,8 +383,7 @@ export const managedNativeImportSchema = z.object({
 });
 
 const managedNativeImplementationSchema = z.object({
-  token: managedMetadataTokenSchema,
-  row_offset: offsetSchema,
+  ...metadataRowCoordinates,
   name: z.string(),
   rva: z.int().min(0).max(0xffff_ffff),
   flags: z.int().min(0).max(0xffff),
@@ -532,11 +545,8 @@ export const managedArtifactInspectionSchema = z.object({
       }),
     ),
   }),
-  metadata: z.object({
-    status: managedMetadataStatusSchema,
-    version: z.string().nullable(),
+  metadata: managedMetadataSummarySchema.extend({
     stream_names: z.array(z.string()),
-    table_row_counts: z.record(z.string(), z.int().min(0).max(0xffff_ffff)),
   }),
   module: moduleIdentitySchema.nullable(),
   assembly: assemblyIdentitySchema.nullable(),
@@ -616,6 +626,11 @@ export const managedMemberInspectionSchema = z
       .describe(
         "Examined zero-based MethodDef row interval before declaring-type selection; null means the row scope was not recorded. Row coordinates are build-local and cannot prove cross-build member absence for a page.",
       ),
+    unresolved_definitions: unresolvedDefinitionsSchema
+      .exactOptional()
+      .describe(
+        "Checked build-local TypeDef and MethodDef rows whose names could not be established. Omitted when the inspection did not record this projection.",
+      ),
     coverage: z.object({
       state: managedInspectionStateSchema,
       issues: z.array(managedParseIssueSchema),
@@ -623,6 +638,7 @@ export const managedMemberInspectionSchema = z
     limitations: z.array(z.string()),
   })
   .superRefine((result, context) => {
+    validateUnresolvedDefinitions(result, context);
     if (result.signature_resolution !== null) return;
     // Null resolution means member decoding exceeded capacity, so no member was
     // examined; a member beside it would carry an unattested signature digest.

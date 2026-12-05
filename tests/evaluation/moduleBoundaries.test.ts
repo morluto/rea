@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { inspectModuleBoundaries } from "../../scripts/lib/module-boundaries.mjs";
 import { projectForTest } from "../../scripts/lib/test-projects.mjs";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { writeRepositoryOxlintConfiguration } from "../fixtures/oxlintConfiguration.js";
+import { lintRepositoryProject } from "../fixtures/oxlintConfiguration.js";
 
 describe("process capture implementation ownership", () => {
   it.each([
@@ -385,15 +385,14 @@ describe("module import syntax and source discovery", () => {
     'import { value } from "../domain/../android/Provider.js";',
     'const loaded = import("../%61ndroid/Provider.js?view=one#fragment");',
   ])("checks the resolved owner in %s", (source) => {
-    // Only the declared localPath -> HostPlatform import is exempt (see
-    // LAYER_EXCEPTIONS); the same import from another domain file is not.
+    // Host path admission uses node:path without a domain-to-platform exception.
     expect(
       inspectModuleBoundaries(
         "src/domain/localPath.ts",
         'import { HOST_PLATFORM } from "../platform/HostPlatform.js";',
         process.cwd(),
       ),
-    ).toEqual([]);
+    ).toEqual([expect.objectContaining({ boundary: "pure-layer" })]);
     expect(
       inspectModuleBoundaries(
         "src/domain/probe.ts",
@@ -541,30 +540,13 @@ describe("test lane import boundaries", () => {
   ];
 
   it("checks the test-lane import matrix in one lint invocation", async () => {
-    const temporary = await createTestTempDirectory("rea-test-lane-");
-    const config = await writeRepositoryOxlintConfiguration(temporary);
-    for (const [file, dependency] of cases) {
-      await mkdir(dirname(join(temporary, file)), { recursive: true });
-      await writeFile(
-        join(temporary, file),
+    const result = await lintRepositoryProject(
+      "rea-test-lane-",
+      cases.map(([file, dependency]) => [
+        file,
         `import { value } from ${JSON.stringify(dependency)}; export { value };\n`,
-      );
-    }
-    const result = spawnSync(
-      process.execPath,
-      [
-        resolve("node_modules/oxlint/bin/oxlint"),
-        "-c",
-        config,
-        "--threads",
-        "1",
-        "--format",
-        "json",
-        ...cases.map(([file]) => file),
-      ],
-      { cwd: temporary, encoding: "utf8" },
+      ]),
     );
-    if (result.error !== undefined) throw result.error;
     expect(
       result.stdout.trimStart().startsWith("{"),
       `oxlint exited ${String(result.status)} (${String(result.signal)}): ${result.stdout}\n${result.stderr}`,

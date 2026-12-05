@@ -3,12 +3,14 @@ import { posix } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { runSetup } from "./Setup.js";
-import {
-  manualRegistrationRemediation,
-  supportedClientRegistrationProfile,
-} from "./SupportedClients.js";
+import { manualRegistrationRemediation } from "./SupportedClients.js";
+import { supportedClientRegistrationProfile } from "../../tests/fixtures/clientRegistrationProfile.js";
 import type { SetupProgressEvent } from "./SetupTypes.js";
-import { FakeSetupHost, options } from "./Setup.fixture.js";
+import {
+  createSupportedUbuntu,
+  FakeSetupHost,
+  options,
+} from "./Setup.fixture.js";
 import { SetupSkillInstallError } from "./SetupSkill.js";
 import { err, ok } from "../domain/result.js";
 import { HopperReleaseError } from "./HopperReleaseFeed.js";
@@ -37,12 +39,7 @@ describe("Linux publisher cache approval", () => {
               ),
             ),
       });
-      host.distribution = {
-        id: "ubuntu",
-        versionId: "24.04",
-        packageFamily: "deb",
-        hopperSetupSupported: true,
-      };
+      host.distribution = createSupportedUbuntu();
       const result = await runSetup(options(false, true), host);
       if (valid)
         expect(
@@ -172,12 +169,7 @@ describe("selected skill admission", () => {
 
   it("rechecks directory admission after approval before changing clients or Hopper", async () => {
     const host = new FakeSetupHost("linux");
-    host.distribution = {
-      id: "ubuntu",
-      versionId: "24.04",
-      packageFamily: "deb",
-      hopperSetupSupported: true,
-    };
+    host.distribution = createSupportedUbuntu();
     host.clients = [
       {
         name: "claude_code",
@@ -539,12 +531,7 @@ describe("setup plan application", () => {
 
   it("reports ready after an accepted Linux plan installs healthy Hopper", async () => {
     const host = new FakeSetupHost("linux");
-    host.distribution = {
-      id: "ubuntu",
-      versionId: "24.04",
-      packageFamily: "deb",
-      hopperSetupSupported: true,
-    };
+    host.distribution = createSupportedUbuntu();
     const result = await runSetup(
       { ...options(false), structured: false },
       host,
@@ -645,12 +632,7 @@ describe("explicit setup authorization and dry runs", () => {
 
   it("installs Hopper when unattended authorization is explicit", async () => {
     const host = new FakeSetupHost("linux");
-    host.distribution = {
-      id: "ubuntu",
-      versionId: "24.04",
-      packageFamily: "deb",
-      hopperSetupSupported: true,
-    };
+    host.distribution = createSupportedUbuntu();
     const result = await runSetup(options(true, true), host);
     expect(result.appliedActions).toEqual(["installed_hopper"]);
     expect(host.hopperInstalls).toBe(1);
@@ -749,12 +731,7 @@ describe("setup workflow lifecycle and provider planning", () => {
 
   it("plans and propagates BYO Ghidra without installing software", async () => {
     const host = new FakeSetupHost("linux");
-    host.distribution = {
-      id: "ubuntu",
-      versionId: "24.04",
-      packageFamily: "deb",
-      hopperSetupSupported: true,
-    };
+    host.distribution = createSupportedUbuntu();
     host.ghidra = "/opt/ghidra_12.1.4_PUBLIC";
     host.javaHome = "/usr/lib/jvm/jdk-21";
     host.doctorHealthy = true;

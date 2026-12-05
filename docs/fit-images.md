@@ -19,18 +19,21 @@ use the current projection identity; there is no pre-coverage FIT summary varian
 
 ## Recognition
 
-A FIT is a flattened devicetree (FDT v16 or v17) with a top-level `/images`
+A FIT is a flattened devicetree (FDT v16 or v17, or a later version backwards
+compatible with v17) with a top-level `/images`
 node. Recognition walks the structure block within the first 4 KiB of the file
 only; the file name does not matter. A devicetree whose `/images` node begins
 after 4 KiB or a devicetree without `/images` stays on the plain devicetree
 route: `open_binary` refuses it and [`inspect_devicetree`](devicetree.md)
-can parse it when its FDT version is 16 or 17. Other FDT versions are not
+can parse it in the same FDT versions. Other FDT versions are not
 recognized as FIT and are also unsupported by `inspect_devicetree`. A U-Boot control DTB
 that contains `/images` is treated as a FIT. The container format is `fit`.
 
 Recognition is a probe. The complete devicetree parse decides, so a file whose
 prefix declares `/images` but whose structure is malformed fails as a
-malformed FIT rather than falling back to plain classification.
+malformed FIT rather than falling back to plain classification. FIT inventory
+reports nonzero structure alignment padding using the shared
+[devicetree rules](devicetree.md).
 
 ## Images and metadata
 
@@ -118,8 +121,16 @@ configuration-level diagnostic while every original reference remains available.
 | Unsupported, algorithm-less or value-less hashes                                               | Unverified, reported as a limitation |
 | Malformed `description`, `type`, `arch`, `os`, `compression`, `load`, `entry` or `timestamp`   | `null`, reported as a limitation     |
 | Dangling configuration reference, missing default configuration                                | Reported as a limitation             |
+| Bytes after the devicetree and its external image data                                         | Coverage unknown, with a limitation  |
 
 Failures apply to the whole file and return no partial inventory.
+
+Bytes after the devicetree and the last external image leave coverage
+`unknown`. A limitation gives their size and starting offset, and the image
+entries remain available. A zero-filled tail counts as `mkimage -E` padding
+when its length matches the final external image's default alignment. Four
+bytes is the default for all image types in older versions. Newer versions
+use eight bytes for `flat_dt` images.
 
 ## Limits
 
@@ -129,10 +140,15 @@ larger `totalsize` fails as a memory limit. Store large images externally
 32-bit sizes and the resource bounds below, without loading the whole image
 into memory. A FIT may declare at most 1,024 images and 1,024
 configurations, and an image at most 8 hash nodes; the devicetree parser's
-node, property and depth bounds also apply. The sum of declared image sizes
-is bounded by the shared archive expansion budget. These are fixed resource
-bounds with no runtime override. Configurable ceilings are tracked in
+node, property and depth bounds also apply. These are fixed resource bounds
+with no runtime override; configurable ceilings are tracked in
 [#6176](https://github.com/morluto/rea/issues/6176).
+
+Every image is charged against `artifact_limits.expanded_bytes` before any is
+hashed, including images that share one range through `image-data`, because
+each is hashed and extracted separately. Omitted, the budget derives from the
+file size; see
+[analysis settings, limits, and recovery](reference/limits-and-recovery.md).
 
 ## Analyzing an image
 
@@ -287,9 +303,12 @@ Their SHA-256 values are
 `083b174e81ed373f2d2f2ea5366f9291767d95375383528fd6b9955ad815b85a` and
 `41129cce68ad6269e5c8c48ef110f97682d6c4202ff2198bfd0d300c3dac132a`.
 An independent FDT byte-range/hash oracle found changed kernel and initrd bytes
-and an identical DTB; REA reported those two changed components, the changed
-outer `.` and one unchanged component. A controlled copy changing only the root
-timestamp reported only `.` changed and all three components unchanged. Public
+and an identical DTB. Both files end in zero padding to a 64 KiB boundary (4,840
+and 57,756 bytes after the devicetree, which embeds every image), so their
+coverage is `unknown`. REA reported the two changed components and the changed
+outer `.`, and the identical DTB as unknown rather than unchanged. A controlled
+copy changing only the root timestamp reported `.` changed and all three
+components unknown. Public
 CLI comparison of the exported source Evidence matched the MCP Evidence exactly;
 summary and selected inventory views matched the independent ranges and hashes.
 These checks did not decompress either initrd or execute the firmware.

@@ -15,11 +15,13 @@ import {
   carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { safeParseJson } from "../domain/safeJson.js";
+import { regularFileCancellation } from "../filesystem/OwnedRegularFile.js";
 import {
   readRegularFileText,
   RetainedRegularFileCleanupFailure,
 } from "../process/RegularFileRead.js";
 import { DESKTOP_EXPORT_FRAMEWORK_VERSION } from "../domain/desktop/appExport.js";
+import { PYTHON_BUILD_ARCHIVE_PROBE } from "../domain/desktop/appBuildArchive.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { execFileOutputFailure } from "../process/ExecFileOutput.js";
 import { describeSystemPs, resolveSystemPs } from "../process/systemPs.js";
@@ -39,31 +41,10 @@ import {
 } from "./BuildComputerEnvironment.js";
 import { BUILD_COMPUTER_SETTINGS } from "../domain/desktop/buildComputerSettings.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 
 const DEFAULT_DOCKER_ROOT = "/var/lib/docker";
 const CONFIG_BYTES = 1024 * 1024;
-
-const missingPath = (cause: unknown): boolean =>
-  cause instanceof Error && "code" in cause && cause.code === "ENOENT";
-
-/** Inspect the same tar compression formats as the build's Python extractor without extracting files. */
-const ARCHIVE_VERSION = String.raw`
-import json, pathlib, sys, tarfile
-roots, versions = set(), {}
-with tarfile.open(sys.argv[1], "r|*") as archive:
-    for entry in archive:
-        parts = pathlib.PurePosixPath(entry.name).parts
-        if len(parts) == 3 and parts[1:] == ("scripts", "rea.mjs") and (entry.isfile() or entry.issym()):
-            roots.add(parts[0])
-        elif len(parts) == 2 and parts[1] == "package.json" and entry.isfile() and entry.size <= 1048576:
-            stream = archive.extractfile(entry)
-            if stream is not None:
-                try:
-                    versions[parts[0]] = json.load(stream).get("version")
-                except (ValueError, UnicodeError, AttributeError):
-                    pass
-print(json.dumps({"version": versions.get(next(iter(roots))) if len(roots) == 1 else None}))
-`;
 
 /** Read what a desktop build needs from this host, changing nothing. */
 export const readDesktopBuildFacts = async (
@@ -259,7 +240,7 @@ const freeSpace = async (path: string): Promise<DesktopBuildFacts["disk"]> => {
       return { path: candidate, freeBytes: fs.bavail * fs.bsize };
     } catch (cause: unknown) {
       const parent = dirname(candidate);
-      if (parent === candidate || !missingPath(cause))
+      if (parent === candidate || systemCodeFromError(cause) !== "ENOENT")
         return {
           path,
           error: errorMessage(cause),
@@ -277,7 +258,12 @@ const agentEnvVersion = async (
   return reported.ok ? agentEnvReportedVersion(reported.stdout) : undefined;
 };
 
-/** The setup-packed archive is named by its version; another is read for its package version. */
+const archiveObservationSchema = z.object({
+  version: z.string().nullable(),
+  problem: z.string().nullable(),
+});
+
+/** Read layout and package version for the selected archive without extracting it. */
 const archiveFact = async (
   input: DesktopBuildFactsInput,
   pythonForArchive: () => Promise<string | undefined>,
@@ -293,7 +279,7 @@ const archiveFact = async (
     if (!(await stat(path)).isFile())
       return { path, source, status: "missing" };
   } catch (cause: unknown) {
-    return missingPath(cause)
+    return systemCodeFromError(cause) === "ENOENT"
       ? { path, source, status: "missing" }
       : {
           path,
@@ -302,7 +288,6 @@ const archiveFact = async (
           detail: `REA could not inspect ${path}: ${errorMessage(cause)}`,
         };
   }
-  if (source === "cache") return { path, source, status: "current" };
   const python = await pythonForArchive();
   if (python === undefined)
     return {
@@ -314,7 +299,7 @@ const archiveFact = async (
   const packed = await attempt(input, python, [
     "-I",
     "-c",
-    ARCHIVE_VERSION,
+    PYTHON_BUILD_ARCHIVE_PROBE,
     path,
   ]);
   if (!packed.ok)
@@ -324,15 +309,24 @@ const archiveFact = async (
       status: "unknown",
       detail: `REA could not inspect ${path}: ${packed.reason}`,
     };
-  let version: unknown;
-  try {
-    version = (JSON.parse(packed.stdout) as { version?: unknown }).version;
-  } catch {
-    version = undefined;
+  const parsed = safeParseJson(packed.stdout);
+  const observation = parsed.ok
+    ? archiveObservationSchema.safeParse(parsed.value)
+    : undefined;
+  if (observation?.success === true && observation.data.problem !== null) {
+    const { version, problem } = observation.data;
+    return {
+      path,
+      source,
+      status: "invalid",
+      detail: `${version === null ? path : `${path} declares REA ${version}`}. ${problem}`,
+    };
   }
+  const version =
+    observation?.success === true ? observation.data.version : null;
   return version === PRODUCT_IDENTITY.packageVersion
     ? { path, source, status: "current" }
-    : typeof version !== "string"
+    : version === null
       ? {
           path,
           source,
@@ -343,7 +337,7 @@ const archiveFact = async (
           path,
           source,
           status: "stale",
-          detail: `${path} holds REA ${typeof version === "string" ? version : "of an unknown version"}; this is REA ${PRODUCT_IDENTITY.packageVersion}.`,
+          detail: `${path} holds REA ${version}; this is REA ${PRODUCT_IDENTITY.packageVersion}.`,
         };
 };
 
@@ -553,12 +547,13 @@ const doctorFileCleanupFailure = (
   resources: readonly string[],
   reason: string,
   cause: unknown,
+  cleanupPrimary?: AnalysisCancelledError,
 ): ProviderCleanupError => {
   const failure = new ProviderCleanupError(
     "rea",
     resources,
     { reason },
-    { operation: "doctor", cause },
+    { operation: "doctor", cause, cleanupPrimary },
   );
   new AnalysisCleanupLeaseGroup(failure, [lease]);
   return failure;
@@ -596,11 +591,15 @@ const canReadModelConfig = async (
   } catch (cause: unknown) {
     if (cause instanceof RetainedRegularFileCleanupFailure) {
       input.resources.retain(cause.cleanupOwner);
+      const cancellation = regularFileCancellation(cause);
       throw doctorFileCleanupFailure(
         cause.cleanupLease,
         [cause.path],
         cause.message,
         cause,
+        cancellation === undefined
+          ? undefined
+          : cancelledBy("doctor", carriedReason(cancellation.reason)),
       );
     }
     if (cause instanceof AnalysisCancelledError) throw cause;

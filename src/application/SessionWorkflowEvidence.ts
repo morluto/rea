@@ -1,11 +1,9 @@
 import type { BinarySessionPort } from "./binary/BinarySessionPort.js";
-import { EnhancedTools } from "./EnhancedTools.js";
 import type { ValidatedEnhancedCall } from "./EnhancedToolTypes.js";
-import { executeFunctionAnalysisEvidence } from "./FunctionAnalysisEvidence.js";
 import { retainAnalysisResultSources } from "./investigation/recordEvidenceSources.js";
 import {
   composedLimitationBudget,
-  createWorkflowEvidence,
+  createObservedWorkflowEvidence,
   executeComposedWorkflow,
   recordWorkflowUnknowns,
   retainComposedWorkflowSources,
@@ -95,9 +93,11 @@ export const executeSessionWorkflowEvidence = async (
         ? undefined
         : (session.analysisProfile() ?? session.analysisProfile(name)),
   };
+  const { EnhancedTools } = await import("./EnhancedTools.js");
   const executed = await executeComposedWorkflow(
     analysis,
-    (observed) => new EnhancedTools(observed).executeValidated(call, signal),
+    (observed) =>
+      new EnhancedTools(observed).executeValidated(call, signal, progress),
     composedLimitationBudget(name),
   );
   retainPartialWorkflowEvidence(executed, evidenceInput);
@@ -112,14 +112,7 @@ export const executeSessionWorkflowEvidence = async (
           session.admitRecoveryObservation(input, operation, additional),
   );
   if (!result.ok) return result;
-  const evidence = createWorkflowEvidence({
-    ...evidenceInput,
-    result: result.value.result,
-    upstreamLimitations: result.value.limitations,
-    ...(result.value.evidenceLinks === undefined
-      ? {}
-      : { upstreamEvidenceLinks: result.value.evidenceLinks }),
-  });
+  const evidence = createObservedWorkflowEvidence(evidenceInput, result.value);
   if (session === undefined) return ok({ evidence });
   const recorded = session.recordEvidence(evidence);
   if (!recorded.ok) return recorded;
@@ -155,6 +148,8 @@ export const executeSessionFunctionAnalysis = async (
   session: WorkflowSession | undefined,
   request: WorkflowRequest,
 ): Promise<Result<SessionWorkflowOutcome, AnalysisError>> => {
+  const { executeFunctionAnalysisEvidence } =
+    await import("./FunctionAnalysisEvidence.js");
   const analyzed = retainAnalysisResultSources(
     "analyze_function",
     session === undefined
@@ -165,6 +160,10 @@ export const executeSessionFunctionAnalysis = async (
       jsonParameters(input),
       session?.activeTarget(),
       request,
+      {
+        admitRecovery: session?.admitRecoveryObservation.bind(session),
+        evidenceById: session?.evidenceForAnalysis.bind(session),
+      },
     ),
   );
   return analyzed.ok ? ok({ evidence: analyzed.value }) : analyzed;

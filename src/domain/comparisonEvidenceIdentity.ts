@@ -6,6 +6,13 @@ import {
   isProcessEvidenceProvider,
 } from "./process/processEvidenceProvider.js";
 
+/** Historical provider identity of browser observations and offline comparisons. */
+export const CDP_BROWSER_PROVIDER_IDENTITY = Object.freeze({
+  id: "rea-cdp-browser",
+  name: "REA Chrome DevTools Protocol observation provider",
+  version: "2",
+} as const);
+
 /** Canonical provider identity for deterministic artifact comparisons. */
 export const ARTIFACT_COMPARISON_PROVIDER = {
   id: "rea-artifact-comparison",
@@ -22,7 +29,7 @@ export const FUNCTION_COMPARISON_PROVIDER = {
 
 export const FUNCTION_COMPARISON_PROFILE = createAnalysisProfile(
   FUNCTION_COMPARISON_PROVIDER,
-  { workflow_revision: 2 },
+  { workflow_revision: 3 },
 );
 
 const COMPARISON_EVIDENCE_IDENTITIES = {
@@ -37,6 +44,10 @@ const COMPARISON_EVIDENCE_IDENTITIES = {
   compare_process_captures: {
     predicate: "rea.process-comparison",
     provider: PROCESS_PROVIDER,
+  },
+  compare_web_screenshots: {
+    predicate: "rea.web-screenshot-diff",
+    provider: CDP_BROWSER_PROVIDER_IDENTITY,
   },
 } as const;
 
@@ -59,14 +70,21 @@ export const hasComparisonEvidenceIdentity = (evidence: Evidence): boolean => {
       : evidence.provider.id === expected.provider.id &&
         evidence.provider.name === expected.provider.name &&
         evidence.provider.version === expected.provider.version;
+  const subjectMatches =
+    evidence.operation === "compare_web_screenshots"
+      ? sameTargetIdentity(
+          evidence.subject.identity,
+          unknownTarget("not-observed"),
+        )
+      : sameTargetIdentity(
+          evidence.subject.identity,
+          unknownTarget("derived-from-linked-evidence"),
+        );
   return (
     evidence.predicate_type === expected.predicate &&
     providerMatches &&
     evidence.confidence === "derived" &&
     evidence.authority === "analyst-inference" &&
-    sameTargetIdentity(
-      evidence.subject.identity,
-      unknownTarget("derived-from-linked-evidence"),
-    )
+    subjectMatches
   );
 };

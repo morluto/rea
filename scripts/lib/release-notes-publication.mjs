@@ -3,26 +3,17 @@ import { z } from "zod";
 import { readMergedReleasePullRequest } from "./release-pull-request.mjs";
 import {
   releaseInventorySchema,
+  resolveReleaseCommit,
   verifyInventoryHistory,
   verifyReleaseNotes,
 } from "./release-notes.mjs";
 
-const sha = z.string().regex(/^[a-f0-9]{40}$/u);
 const repository = z.string().regex(/^[\w.-]+\/[\w.-]+$/u);
 
 /** Read the reviewed Git snapshot and live PR before Release Please can mutate tags. */
 export async function verifyNotesPublication(run, options) {
   const repo = repository.parse(options.repository);
-  const source = sha.parse(
-    (
-      await run("git", [
-        "rev-parse",
-        "--verify",
-        "--end-of-options",
-        `${options.source}^{commit}`,
-      ])
-    ).trim(),
-  );
+  const source = await resolveReleaseCommit(run, options.source);
   const read = (path) => run("git", ["show", `${source}:${path}`]);
   const { version } = z
     .object({ version: z.string() })
@@ -73,8 +64,10 @@ export async function verifyNotesPublication(run, options) {
       "Contribution inventory does not start at the published baseline tag",
     );
   await verifyInventoryHistory(run, inventory, source);
-  return {
-    status: "verified",
-    ...verifyReleaseNotes(inventory, await read("CHANGELOG.md"), pr.body),
-  };
+  const { report } = verifyReleaseNotes(
+    inventory,
+    await read("CHANGELOG.md"),
+    pr.body,
+  );
+  return { status: "verified", ...report };
 }

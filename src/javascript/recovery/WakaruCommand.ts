@@ -95,12 +95,17 @@ export const resolveWakaruCommand = async (
   resources?: ArtifactResourceScope,
   signal?: AbortSignal,
 ) => {
+  // No setting makes another host supported, so the host is refused before
+  // the configuration is read.
+  if (!wakaruHostSupported(host.platform, host.architecture)) {
+    const reason = `Wakaru recovery runs only on Linux x64; this host is ${host.platform} ${host.architecture}`;
+    throw new AnalysisCapabilityUnavailableError("wakaru", OPERATION, reason, {
+      userMessage: `${reason}.`,
+      remediationAction: `Run ${OPERATION} on a Linux x64 host with REA_WAKARU_COMMAND set; no setting enables it on this host.`,
+    });
+  }
   const configured = environment.REA_WAKARU_COMMAND;
-  if (
-    !wakaruHostSupported(host.platform, host.architecture) ||
-    configured === undefined ||
-    !isAbsolute(configured)
-  )
+  if (configured === undefined || !isAbsolute(configured))
     throw new AnalysisCapabilityUnavailableError(
       "wakaru",
       OPERATION,
@@ -267,8 +272,8 @@ export const runWakaruCommand = async (context: WakaruCommandContext) => {
     if (failure === undefined || failure instanceof AnalysisError)
       failure = analysisErrorWithCancellation(failure, cancelled);
   }
-  if (failure instanceof AnalysisError)
-    failure.retainCapturedOutput(capturedProviderOutput(snapshot));
+  const captured = capturedProviderOutput(snapshot);
+  if (failure instanceof AnalysisError) failure.retainCapturedOutput(captured);
   if (stopped.status === "incomplete")
     throw new WakaruCleanupFailure(
       supervisor,
@@ -280,10 +285,10 @@ export const runWakaruCommand = async (context: WakaruCommandContext) => {
     );
   if (failure !== undefined) throw failure;
   return {
-    exit_code: snapshot.exitCode ?? null,
-    signal: snapshot.signal ?? null,
-    stdout: snapshot.stdout.text,
-    stderr: snapshot.stderr.text,
+    exit_code: captured.exit_code ?? null,
+    signal: captured.signal ?? null,
+    stdout: captured.stdout,
+    stderr: captured.stderr,
     command: context.command,
     arguments: [...context.arguments],
     resource_limiter: context.limiter,

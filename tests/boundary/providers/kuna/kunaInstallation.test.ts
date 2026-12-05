@@ -20,6 +20,7 @@ import {
 } from "../../../../src/kuna/KunaConfiguration.js";
 import { inspectKunaInstallationOwned as inspectKunaInstallation } from "./kunaResourceScope.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+import { processHasStopped } from "../../../support/process/observePosixProcess.js";
 import { fakeKunaCalls, writeFakeKuna } from "./fakeKuna.js";
 import { makeLauncher, ownedGroupCleanup } from "./kunaVersionProbeProcess.js";
 
@@ -28,7 +29,7 @@ const it = test.skipIf(process.platform === "win32");
 it("identifies a caller-selected kuna by version and digest", async () => {
   const root = await createTestTempDirectory("rea-kuna-install-");
   const kuna = await writeFakeKuna(root, {
-    version: { stdout: "kuna 1.990\n" },
+    version: { stdout: "kuna 1.1000\n" },
   });
   const link = join(root, "current-kuna");
   await symlink(kuna, link);
@@ -43,7 +44,7 @@ it("identifies a caller-selected kuna by version and digest", async () => {
     value: {
       configuration: { command: link, cacheRoot: join(root, "cache") },
       executable: await realpath(kuna),
-      version: "1.990",
+      version: "1.1000",
       verified: true,
       // A `#!` launcher reports its interpreter; ownership checks must not expect the path.
       script: true,
@@ -315,8 +316,9 @@ it("stops a version probe that ignores SIGTERM instead of waiting on it", async 
   });
   // The stop escalated past the ignored SIGTERM; waiting on the probe instead
   // would hang until the test deadline names it.
-  const pid = (await fakeKunaCalls(kuna))[0]?.pid ?? 0;
-  expect(() => process.kill(pid, 0)).toThrow();
+  const pid = (await fakeKunaCalls(kuna))[0]?.pid;
+  expect(pid).toBeTypeOf("number");
+  expect(await processHasStopped(pid!)).toBe(true);
 });
 
 it("keeps a version deadline ahead of cancellation during its joined stop", async () => {

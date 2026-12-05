@@ -7,6 +7,8 @@ import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { appendCallerPath } from "../filesystem/callerPath.js";
 
+import { Deadline } from "../domain/deadline.js";
+import { readRuntimeSetting } from "../config/runtimeAnalysisSettings.js";
 import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
@@ -44,15 +46,22 @@ import type {
 } from "../process/ProviderProcess.js";
 import { admitKunaCommand } from "./KunaAdmission.js";
 import {
+  kunaFunctionDeadline,
   readKunaConfiguration,
   type KunaConfiguration,
   type KunaConfigurationFailure,
+  type KunaDeadline,
 } from "./KunaConfiguration.js";
 import {
   KUNA_COMMAND_REMEDIATION,
   KUNA_VERIFIED_VERSION,
   KUNA_VERSION_PROBE_REMEDIATION,
 } from "./KunaRelease.js";
+import {
+  committedKunaExternalSpecs,
+  identifyKunaExternalSpecs,
+  type KunaExternalSpecRecord,
+} from "./KunaSpecIdentity.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 /** `kuna --version` exits before loading specs or an input; it needs no budget beyond this. */
@@ -117,6 +126,12 @@ export interface KunaInstallation {
    * checks cannot match the configured path by argv prefix.
    */
   readonly script: boolean;
+  /**
+   * Content identity of each external specification tree selected by
+   * `configuration.externalSpecs`. Paths come from that snapshot; the digest
+   * covers the tree's bytes so an in-place rebuild is a different identity.
+   */
+  readonly externalSpecIdentities: readonly KunaExternalSpecRecord[];
 }
 
 /** Why the selected Kuna installation cannot be used. */
@@ -136,7 +151,21 @@ export interface KunaInstallationOptions {
   readonly signal?: AbortSignal;
   /** Probe deadline; tests shorten it. */
   readonly probeTimeoutMs?: number;
-  readonly resourceScope: RetainedResourceScope;
+  readonly resourceScope: RetainedResourceScope & {
+    /**
+     * Retain this owner and return that lease. The map key is the owner, so
+     * a file-cleanup failure can find the lease it must release.
+     */
+    retainClose?(
+      owner: {
+        close(): Promise<void>;
+        readonly cleanupResources?: readonly string[] | undefined;
+      },
+      resource: string,
+    ): AnalysisCleanupLease;
+  };
+  /** Profile records whose unknown fences this inspection reuses. */
+  readonly committedSpecs?: JsonValue;
   /** Test seam for the owned command launcher; production uses the verified default. */
   readonly processLauncher?: (
     options: OwnedProviderProcessSpawnOptions,
@@ -178,7 +207,7 @@ export const kunaInstallationCancellation = (
 
 /** One installation inspection's retained owners and originating errors. */
 export interface KunaResourceScope {
-  readonly owner: RetainedResourceScope;
+  readonly owner: KunaInstallationOptions["resourceScope"];
   readonly cleanupResources: readonly string[] | undefined;
   readonly hasPending: boolean;
   installationCancellationError(
@@ -212,6 +241,28 @@ export const createKunaResourceScope = (
       ...new Set(pending.flatMap((lease) => lease.cleanupResources ?? [])),
     ];
   };
+  const retainClose = (
+    owner: {
+      close(): Promise<void>;
+      readonly cleanupResources?: readonly string[] | undefined;
+    },
+    resource: string,
+  ): AnalysisCleanupLease => {
+    const existing = leases.get(owner);
+    if (existing !== undefined) return existing;
+    const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
+    leases.set(owner, lease);
+    parent.retain(
+      {
+        close: () => lease.release(),
+        get cleanupResources() {
+          return lease.cleanupResources;
+        },
+      },
+      resource,
+    );
+    return lease;
+  };
   return {
     get hasPending() {
       return pendingLeases().length > 0;
@@ -238,18 +289,9 @@ export const createKunaResourceScope = (
       return error;
     },
     owner: {
+      retainClose,
       retain: (owner, resource) => {
-        const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
-        leases.set(owner, lease);
-        parent.retain(
-          {
-            close: () => lease.release(),
-            get cleanupResources() {
-              return lease.cleanupResources;
-            },
-          },
-          resource,
-        );
+        retainClose(owner, resource);
       },
       run: (operation) => parent.run(operation),
     },
@@ -269,10 +311,18 @@ export const kunaChildEnvironment = (
   configuration: KunaConfiguration,
 ): NodeJS.ProcessEnv => {
   const home = appendCallerPath(configuration.cacheRoot, "home");
+  // A release build carries compiled specifications. A source build finds
+  // them only through these variables, so the child receives the paths
+  // captured when configuration was read. The ambient process environment is
+  // not a caller selection and must not replace or supply them.
+  const inherited: NodeJS.ProcessEnv = {};
+  for (const spec of configuration.externalSpecs)
+    inherited[spec.variable] = spec.path;
   return {
     HOME: home,
     XDG_CACHE_HOME: appendCallerPath(home, ".cache"),
     NO_COLOR: "1",
+    ...inherited,
   };
 };
 
@@ -377,6 +427,28 @@ const recordPartialInstallationFileOperation = (
         }),
   });
   return true;
+};
+
+/**
+ * The spec walk uses the function timeout, the same configured budget a
+ * single-function spawn spends (`REA_KUNA_TIMEOUT_MS`). When that timeout
+ * cannot be read, the version probe's deadline is the budget this
+ * installation already has. Neither clock is a new number.
+ */
+const installationSpecDeadline = (
+  configuration: KunaConfiguration,
+  probeDeadlineMs: number,
+): KunaDeadline => {
+  const deadline = readRuntimeSetting(() =>
+    kunaFunctionDeadline(configuration),
+  );
+  return deadline.ok
+    ? deadline.value
+    : {
+        setting: "REA_KUNA_TIMEOUT_MS",
+        ms: probeDeadlineMs,
+        source: "default",
+      };
 };
 
 /** Resolve, version-probe and fingerprint the configured executable. */
@@ -643,6 +715,26 @@ export const inspectKunaInstallation = async (
       },
     );
 
+  const committed = committedKunaExternalSpecs(options.committedSpecs);
+  const specDeadline = installationSpecDeadline(configuration.value, deadline);
+  const externalSpecIdentities = await options.resourceScope.run(() =>
+    identifyKunaExternalSpecs(configuration.value.externalSpecs, {
+      operation: "kuna:installation",
+      deadline: specDeadline,
+      budget: Deadline.after(specDeadline.ms),
+      platform: options.platform,
+      ...(committed === undefined ? {} : { committed }),
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      retainFailedClose: (owner, resource) => {
+        const retainClose = options.resourceScope.retainClose;
+        if (retainClose !== undefined) return retainClose(owner, resource);
+        const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
+        options.resourceScope.retain(owner, resource);
+        return lease;
+      },
+    }),
+  );
+
   return ok({
     configuration: configuration.value,
     executable,
@@ -650,5 +742,6 @@ export const inspectKunaInstallation = async (
     verified: version === KUNA_VERIFIED_VERSION,
     ...fingerprint,
     script,
+    externalSpecIdentities,
   });
 };

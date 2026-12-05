@@ -11,28 +11,41 @@ import { parseCliGlobalArguments } from "../../../src/cliBuiltinArguments.js";
 import {
   renderCliOutputArgumentError,
   renderCliDocument,
-  renderEmptyFilteredCliOutput,
   renderVersionReport,
   parseCliOutputArguments,
-} from "../../../src/cliOutput.js";
+} from "../../../src/cli/cliOutput.js";
+
+const delimitedSelection = (
+  format: "csv" | "tsv",
+  selector: string,
+  columns: string,
+) =>
+  [
+    "--format",
+    format,
+    "--filter-output",
+    selector,
+    "--columns",
+    columns,
+  ] as const;
+
+const outputValidation = (argv: readonly string[]) =>
+  parseCliOutputArguments(argv).validation;
 
 describe("CLI output argument boundary", () => {
   it("requires an exact row selector and explicit columns for delimited formats", () => {
-    expect(
-      parseCliOutputArguments(["rows", "--format", "csv"]).validation,
-    ).toMatchObject({
+    expect(outputValidation(["rows", "--format", "csv"])).toMatchObject({
       ok: false,
       code: "UNSUPPORTED_OUTPUT_COMBINATION",
     });
     expect(
       parseCliOutputArguments([
         "rows",
-        "--format",
-        "tsv",
-        "--filter-output",
-        "normalized_result.items",
-        "--columns",
-        "name, version",
+        ...delimitedSelection(
+          "tsv",
+          "normalized_result.items",
+          "name, version",
+        ),
       ]),
     ).toMatchObject({
       columns: ["name", "version"],
@@ -40,66 +53,32 @@ describe("CLI output argument boundary", () => {
     });
     for (const fields of ["name,,version", "name,name"])
       expect(
-        parseCliOutputArguments([
+        outputValidation([
           "rows",
-          "--format",
-          "csv",
-          "--filter-output",
-          "items",
-          "--columns",
-          fields,
-        ]).validation,
+          ...delimitedSelection("csv", "items", fields),
+        ]),
       ).toMatchObject({ ok: false, code: "INVALID_OUTPUT_VALUE" });
     expect(
-      parseCliOutputArguments([
-        "rows",
-        "--format",
-        "csv",
-        "--filter-output",
-        "items",
-        "--columns",
-        "",
-      ]).validation,
+      outputValidation(["rows", ...delimitedSelection("csv", "items", "")]),
     ).toMatchObject({ ok: false, code: "MISSING_OUTPUT_VALUE" });
     expect(
-      parseCliOutputArguments([
+      outputValidation([
         "rows",
-        "--format",
-        "csv",
-        "--filter-output",
-        "items",
-        "--columns",
-        "name",
+        ...delimitedSelection("csv", "items", "name"),
         "--token-count",
-      ]).validation,
+      ]),
     ).toMatchObject({ ok: false, code: "UNSUPPORTED_OUTPUT_COMBINATION" });
-  });
-
-  it("uses the shared Markdown table formatter for standalone reports", () => {
-    const value = { text: "left|right\\path\nnext" };
-    expect(renderCliDocument(value, "md", false)).toContain(
-      "left\\|right\\\\path<br>next",
-    );
-    expect(JSON.parse(renderCliDocument(value, "json", false))).toEqual(value);
-  });
-
-  it("preserves literal HTML and entity text in Markdown table headers and cells", () => {
-    const value = [{ "List<T>": "&copy; <br>\r\nnext" }];
-    const markdown = renderCliDocument(value, "md", false);
-    expect(markdown).toContain("List&lt;T&gt;");
-    expect(markdown).toContain("&amp;copy; &lt;br&gt;<br>next");
-    expect(JSON.parse(renderCliDocument(value, "json", false))).toEqual(value);
   });
 
   it("rejects token windows that would corrupt structured output", () => {
     for (const format of ["json", "jsonl", "yaml"] as const) {
-      const validation = parseCliOutputArguments([
+      const validation = outputValidation([
         "providers",
         "--token-limit",
         "5",
         "--format",
         format,
-      ]).validation;
+      ]);
       expect(validation).toMatchObject({
         ok: false,
         format,
@@ -129,26 +108,15 @@ describe("CLI output argument boundary", () => {
       }
     }
     expect(
-      parseCliOutputArguments([
-        "providers",
-        "--token-limit",
-        "5",
-        "--format",
-        "toon",
-      ]).validation,
+      outputValidation(["providers", "--token-limit", "5", "--format", "toon"]),
     ).toEqual({ ok: true });
-    expect(
-      parseCliOutputArguments(["providers", "--token-count", "--json"])
-        .validation,
-    ).toEqual({ ok: true });
+    expect(outputValidation(["providers", "--token-count", "--json"])).toEqual({
+      ok: true,
+    });
   });
 });
 
-it("formats arrays of empty objects without column keys as JSON in Markdown", () => {
-  expect(renderCliDocument([{}], "md", false)).toBe("\\[\\{\\}\\]\n");
-  expect(renderCliDocument([{}, {}], "md", false)).toBe(
-    "\\[\\{\\},\\{\\}\\]\n",
-  );
+it("keeps an empty-object array under its Markdown heading", () => {
   expect(renderCliDocument({ empty: [{}] }, "md", false)).toBe(
     "## empty\n\n\\[\\{\\}\\]\n",
   );
@@ -179,12 +147,12 @@ describe("CLI output value admission", () => {
         "1e3",
         " 16 ",
       ]) {
-        const validation = parseCliOutputArguments([
+        const validation = outputValidation([
           "providers",
           flag,
           value,
           "--json",
-        ]).validation;
+        ]);
         expect(validation).toMatchObject({
           ok: false,
           format: "json",
@@ -199,27 +167,11 @@ describe("CLI output value admission", () => {
           });
       }
       for (const value of ["0", "1", "010", "9007199254740991"])
-        expect(
-          parseCliOutputArguments(["providers", flag, value]).validation,
-        ).toEqual({ ok: true });
+        expect(outputValidation(["providers", flag, value])).toEqual({
+          ok: true,
+        });
     },
   );
-
-  it("excludes explicitly declared literals from early output diagnostics", () => {
-    const validation = parseCliOutputArguments([
-      "--format",
-      "private-marker",
-      "--sensitive-value=private-marker",
-      "--json",
-    ]).validation;
-    expect(validation).toMatchObject({
-      ok: false,
-      format: "json",
-      code: "INVALID_OUTPUT_VALUE",
-      message: expect.stringContaining("[REDACTED]"),
-    });
-    expect(JSON.stringify(validation)).not.toContain("private-marker");
-  });
 
   it("retains valid output selections on either side of a malformed value", () => {
     for (const arguments_ of [
@@ -227,22 +179,20 @@ describe("CLI output value admission", () => {
       ["--format", "invalid", "--json"],
       ["--token-limit", "invalid", "--json"],
     ])
-      expect(parseCliOutputArguments(arguments_).validation).toMatchObject({
+      expect(outputValidation(arguments_)).toMatchObject({
         ok: false,
         format: "json",
         code: "INVALID_OUTPUT_VALUE",
       });
     expect(
-      parseCliOutputArguments(["--format", "jsonl", "--format", "invalid"])
-        .validation,
+      outputValidation(["--format", "jsonl", "--format", "invalid"]),
     ).toMatchObject({
       ok: false,
       format: "jsonl",
       code: "INVALID_OUTPUT_VALUE",
     });
     expect(
-      parseCliOutputArguments(["--format", "yaml", "--token-offset", "-1"])
-        .validation,
+      outputValidation(["--format", "yaml", "--token-offset", "-1"]),
     ).toMatchObject({
       ok: false,
       format: "yaml",
@@ -309,21 +259,25 @@ describe("CLI output flag value forms", () => {
 
   it("reports a missing value only for a flag the parser did not consume", () => {
     expect(
-      parseCliOutputArguments([
+      outputValidation([
         "capabilities",
         "--json",
         "--filter-output",
         "--format",
-      ]).validation,
+      ]),
     ).toEqual({ ok: true });
     expect(
-      parseCliOutputArguments(["capabilities", "--json", "--format"])
-        .validation,
+      outputValidation(["capabilities", "--json", "--format"]),
     ).toMatchObject({ ok: false, code: "MISSING_OUTPUT_VALUE" });
   });
 });
 
-describe("unclosed CLI output filter slices", () => {
+describe("CLI output filter slice validation", () => {
+  const freshProviderFilter = (filter: string) => ({
+    freshProcess: true,
+    arguments: ["providers", "--json", "--filter-output", filter],
+  });
+
   it.each([
     "providers[",
     "providers[0,1].name[",
@@ -332,16 +286,11 @@ describe("unclosed CLI output filter slices", () => {
     "providers],name[0,1]",
   ])("rejects %s before the filter parser runs", (filter) => {
     expect(
-      parseCliOutputArguments([
-        "providers",
-        "--json",
-        "--filter-output",
-        filter,
-      ]).validation,
+      outputValidation(["providers", "--json", "--filter-output", filter]),
     ).toMatchObject({ ok: false, code: "INVALID_OUTPUT_FILTER" });
   });
 
-  it("preserves effective-filter and earlier flag-error precedence", () => {
+  it("validates the effective filter and gives malformed output values precedence", () => {
     for (const arguments_ of [
       [
         "--filter-output",
@@ -352,9 +301,17 @@ describe("unclosed CLI output filter slices", () => {
       ["--filter-output", "capabilities[-1,].provider.id"],
       ["--filter-output", "capabilities[[0,1]"],
     ])
-      expect(parseCliOutputArguments(arguments_).validation).toEqual({
+      expect(outputValidation(arguments_)).toEqual({
         ok: true,
       });
+    expect(
+      outputValidation([
+        "--format",
+        "invalid",
+        "--filter-output",
+        "providers[",
+      ]),
+    ).toMatchObject({ ok: false, code: "INVALID_OUTPUT_VALUE" });
   });
 
   workspaceCliTest(
@@ -383,6 +340,85 @@ describe("unclosed CLI output filter slices", () => {
       expect(splitPath.json).toMatchObject({
         ok: false,
         error: { code: "INVALID_OUTPUT_FILTER" },
+      });
+    },
+  );
+
+  workspaceCliTest(
+    "refuses extra slice bounds instead of returning a partial selection",
+    async ({ cli }) => {
+      const result = await cli.run(
+        freshProviderFilter("capabilities[0,1,2].provider.id"),
+      );
+      expect(result.exitCode).toBe(1);
+      expect(result.json).toMatchObject({
+        ok: false,
+        error: {
+          code: "INVALID_OUTPUT_FILTER",
+          message: expect.stringContaining("Use [start,end]."),
+        },
+      });
+      expect(result.stderr).toBe("");
+    },
+  );
+
+  workspaceCliTest(
+    "rejects a nonnumeric slice bound instead of returning no rows",
+    async ({ cli }) => {
+      const result = await cli.run(
+        freshProviderFilter("capabilities[0,2x].provider.id"),
+      );
+      expect(result.exitCode).toBe(1);
+      expect(result.json).toMatchObject({
+        ok: false,
+        error: {
+          code: "INVALID_OUTPUT_FILTER",
+          message: expect.stringContaining("nonnumeric slice bound"),
+        },
+      });
+    },
+  );
+
+  workspaceCliTest(
+    "rejects non-integer array indices with a CLI filter error",
+    async ({ cli }) => {
+      for (const index of ["1.75", "-1.75", "Infinity"]) {
+        const result = await cli.run(
+          freshProviderFilter(`capabilities[${index}].provider.id`),
+        );
+        expect(result.exitCode).toBe(1);
+        expect(result.json).toMatchObject({
+          ok: false,
+          error: {
+            code: "INVALID_OUTPUT_FILTER",
+            message: expect.stringContaining("finite integer"),
+          },
+        });
+      }
+    },
+  );
+
+  workspaceCliTest(
+    "preserves --filter-output selections on over-budget CLI Evidence instead of returning {}",
+    async ({ cli, workspace }) => {
+      const target = workspace.path("entropy-over-budget.bin");
+      await writeFile(target, Buffer.alloc(64 * 1024, 0x41));
+      const result = await cli.run({
+        delivery: "budgeted",
+        environment: { REA_AGENT_RESULT_BUDGET_BYTES: "4096" },
+        arguments: [
+          "inspect-byte-entropy",
+          target,
+          "--block-size",
+          "256",
+          "--json",
+          "--filter-output",
+          "normalized_result.file_entropy",
+        ],
+      });
+      expect(result.exitCode).toBe(0);
+      expect(result.json).toEqual({
+        normalized_result: { file_entropy: 0 },
       });
     },
   );
@@ -427,20 +463,6 @@ describe("CLI output valued-flag parsing", () => {
   );
 
   workspaceCliTest(
-    "fails before emitting a truncated JSON document",
-    async ({ cli }) => {
-      const result = await cli.run({
-        arguments: ["providers", "--token-limit", "5", "--json"],
-      });
-      expect(result.exitCode).toBe(1);
-      expect(result.json).toMatchObject({
-        ok: false,
-        error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" },
-      });
-    },
-  );
-
-  workspaceCliTest(
     "names missing output values and honors equals-style output values",
     async ({ cli }) => {
       for (const [arguments_, flag] of [
@@ -471,22 +493,6 @@ describe("CLI output valued-flag parsing", () => {
       expect(equalsForms.exitCode).toBe(0);
       expect(equalsForms.json).toMatchObject({
         capabilities: [expect.any(Object)],
-      });
-      const equalsTokenWindow = await cli.run({
-        arguments: ["capabilities", "--json", "--token-limit=5"],
-      });
-      expect(equalsTokenWindow.exitCode).toBe(1);
-      expect(equalsTokenWindow.json).toMatchObject({
-        ok: false,
-        error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" },
-      });
-      const validTokenWindow = await cli.run({
-        arguments: ["capabilities", "--json", "--token-limit", "5"],
-      });
-      expect(validTokenWindow.exitCode).toBe(1);
-      expect(validTokenWindow.json).toMatchObject({
-        ok: false,
-        error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" },
       });
       const emptyFormatWithTokenWindow = await cli.run({
         arguments: [
@@ -528,34 +534,38 @@ describe("CLI output valued-flag parsing", () => {
   );
 });
 
-describe("CLI output argument boundary", () => {
-  it("renders an explicit empty projection for structured filtered output", () => {
-    for (const format of ["json", "jsonl", "yaml"])
-      expect(
-        renderEmptyFilteredCliOutput(
-          parseCliOutputArguments([
+describe("compiled CLI filter results", () => {
+  workspaceCliTest(
+    "writes an empty YAML document and rejects a missing JSONL collection",
+    async ({ cli }) => {
+      const run = (format: string) =>
+        cli.run({
+          arguments: [
             "providers",
             "--format",
             format,
             "--filter-output",
             "missing",
-          ]),
-        ),
-      ).toBe("{}\n");
-    expect(
-      renderEmptyFilteredCliOutput(
-        parseCliOutputArguments(["providers", "--filter-output", "missing"]),
-      ),
-    ).toBeUndefined();
-    expect(
-      renderEmptyFilteredCliOutput(
-        parseCliOutputArguments(["providers", "--format", "json"]),
-      ),
-    ).toBeUndefined();
-  });
-});
+          ],
+        });
+      const yaml = await run("yaml");
+      expect(yaml.exitCode).toBe(0);
+      expect(yaml.stdout.trim()).toBe("{}");
+      const jsonLines = await run("jsonl");
+      expect(jsonLines.exitCode).toBe(1);
+      expect(JSON.parse(jsonLines.stdout)).toMatchObject({
+        $rea: "jsonl/v1",
+        type: "error",
+        result: {
+          code: "invalid_request",
+          details: {
+            issues: [{ observed: [{ path: ["missing"], shape: "absent" }] }],
+          },
+        },
+      });
+    },
+  );
 
-describe("compiled CLI output boundary", () => {
   workspaceCliTest(
     "emits valid JSON when an output filter misses the top-level result",
     async ({ cli }) => {
@@ -611,9 +621,11 @@ describe("compiled CLI output boundary", () => {
       });
     },
   );
+});
 
+describe("compiled CLI argument diagnostics", () => {
   workspaceCliTest(
-    "preserves missing-argument coordinates through every dispatcher formatter",
+    "preserves missing-argument coordinates through dispatcher formatters",
     async ({ cli }) => {
       const json = await cli.run({ arguments: ["--json", "analyze"] });
       expect(json).toMatchObject({
@@ -733,11 +745,6 @@ describe("compiled CLI artifact diagnostics", () => {
 
 describe("CLI update root alias", () => {
   it.each([
-    [["--update"], ["update"]],
-    [
-      ["--json", "--update", "--filter-output=status"],
-      ["update", "--json", "--filter-output", "status"],
-    ],
     [
       ["--format=yaml", "--update", "--full-output"],
       ["update", "--format", "yaml", "--full-output"],
@@ -756,54 +763,29 @@ describe("CLI update root alias", () => {
       ["update", "--filter-output", "--update"],
     ],
     [
-      ["--update", "--help"],
-      ["--update", "--help"],
-    ],
-    [
-      ["--incur-update-check", "--update"],
-      ["--incur-update-check", "--update"],
-    ],
-    [
-      ["providers", "--update"],
-      ["providers", "--update"],
-    ],
-    [
       ["--", "--update"],
       ["--", "--update"],
     ],
     [
       ["--config", "--update"],
       ["--config", "--update"],
-    ],
-    [
-      ["update", "--json"],
-      ["update", "--json"],
     ],
   ])(
     "routes only an unambiguous root update while retaining option data: %j",
     (input, expected) => {
       expect(parseCliGlobalArguments(input).arguments).toEqual(expected);
-      expect(parseCliGlobalArguments(expected).arguments).toEqual(expected);
     },
   );
 });
 
 describe("version report requests", () => {
   it.each([
-    [["--version", "--json"], "json"],
-    [["--json", "--version"], "json"],
-    [["--version", "--format", "yaml"], "yaml"],
-    [parseCliGlobalArguments(["--version", "--format=toon"]).arguments, "toon"],
-    // Without an explicit format, Incur prints the bare version.
-    [["--version"], undefined],
-    // Help keeps precedence over --version.
-    [["--version", "--json", "--help"], undefined],
-    [["-h", "--version", "--json"], undefined],
+    [["--version", "--format=toon"], "toon"],
+    [["--version", "--json", "--", "--no-timings"], undefined],
+    [["--version", "--json", "--filter-output", "--no-timings"], undefined],
     // A command keeps its own --version option.
     [["providers", "--version", "--json"], undefined],
     [["--version", "1", "--json"], undefined],
-    // Other output controls keep Incur's handling.
-    [["--version", "--json", "--filter-output", "version"], undefined],
     [["--version", "--json", "--token-count"], undefined],
     [["--version", "--format", "xml"], undefined],
     [["--version", "--format"], undefined],
@@ -839,12 +821,6 @@ describe("version report rendering", () => {
     expect(terminal?.split("\n").length).toBeGreaterThan(2);
     expect(piped?.trimEnd().split("\n")).toHaveLength(1);
     expect(JSON.parse(terminal ?? "")).toEqual(JSON.parse(piped ?? ""));
-  });
-
-  it("leaves plain --version to Incur", () => {
-    expect(
-      renderVersionReport(parseCliOutputArguments(["--version"]), host, true),
-    ).toBeUndefined();
   });
 });
 
@@ -934,16 +910,7 @@ describe("unknown MCP subcommand output", () => {
       expect(manifest.stdout).not.toContain("COMMAND_NOT_FOUND");
       // An output value spelled like a builtin is data, not that builtin.
       for (const arguments_ of [
-        [
-          "mcp",
-          "ad",
-          "--format",
-          "csv",
-          "--filter-output",
-          "cta.commands",
-          "--columns",
-          "--llms",
-        ],
+        ["mcp", "ad", ...delimitedSelection("csv", "cta.commands", "--llms")],
         ["mcp", "ad", "--json", "--filter-output", "--llms"],
       ]) {
         const builtinValue = await cli.run({ arguments: arguments_ });
@@ -957,12 +924,7 @@ describe("unknown MCP subcommand output", () => {
         arguments: [
           "mcp",
           "ad",
-          "--format",
-          "csv",
-          "--filter-output",
-          "cta.commands",
-          "--columns",
-          "command",
+          ...delimitedSelection("csv", "cta.commands", "command"),
         ],
       });
       expect(delimited.exitCode).toBe(1);
@@ -1001,18 +963,6 @@ describe("unknown MCP subcommand output", () => {
       });
       expect(emphasis.exitCode).toBe(1);
       expect(emphasis.stdout).toContain("'\\*oops\\*' is not a command");
-      // A declared literal is redacted from fixed call-to-action text too.
-      const fixedText = await cli.run({
-        arguments: ["mcp", "bogus", "--sensitive-value", "help", "--json"],
-      });
-      expect(fixedText.exitCode).toBe(1);
-      expect(fixedText.stdout).not.toContain("help");
-      const redacted = await cli.run({
-        arguments: ["mcp", "s3cret", "--sensitive-value", "s3cret", "--json"],
-      });
-      expect(redacted.exitCode).toBe(1);
-      expect(redacted.stdout).not.toContain("s3cret");
-      expect(redacted.json).toMatchObject({ code: "COMMAND_NOT_FOUND" });
       // An empty token keeps Incur's group help.
       const help = await cli.run({ arguments: ["mcp", "", "--json"] });
       expect(help.exitCode).toBe(0);

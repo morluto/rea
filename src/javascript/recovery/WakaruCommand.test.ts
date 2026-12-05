@@ -29,7 +29,6 @@ import {
   runWakaruCommand,
   type WakaruLauncher,
 } from "./WakaruCommand.js";
-import { prlimitArgumentVector } from "../../process/LinuxResourceLimits.js";
 import { RECOVERY_LIMITS } from "./WakaruRelease.js";
 
 it("names the Wakaru configuration requirement when it is not configured", async () => {
@@ -45,6 +44,26 @@ it("names the Wakaru configuration requirement when it is not configured", async
     code: "capability_unavailable",
     message: refusal.reason,
     remediation: { action: refusal.reason },
+  });
+});
+
+it("refuses an unsupported host before reading the Wakaru configuration", async () => {
+  const refusal: unknown = await resolveWakaruCommand(
+    { REA_WAKARU_COMMAND: "/opt/wakaru" },
+    { platform: "darwin", architecture: "arm64" },
+  ).catch((cause: unknown) => cause);
+
+  if (!(refusal instanceof AnalysisCapabilityUnavailableError))
+    throw new Error("Expected a capability refusal");
+  // Setting REA_WAKARU_COMMAND cannot help on this host.
+  expect(projectAnalysisError(refusal)).toMatchObject({
+    code: "capability_unavailable",
+    message:
+      "Wakaru recovery runs only on Linux x64; this host is darwin arm64.",
+    remediation: {
+      action:
+        "Run recover_javascript_sources on a Linux x64 host with REA_WAKARU_COMMAND set; no setting enables it on this host.",
+    },
   });
 });
 
@@ -424,7 +443,7 @@ it("enforces the shared deadline while exited output streams remain open", async
   }
 });
 
-it("pins both Wakaru ceilings through the shared prlimit vector", async () => {
+it("launches Wakaru with fixed memory, file and CPU ceilings", async () => {
   let observed: readonly string[] | undefined;
   const producer = createProducer();
   const command = "/selected/wakaru";
@@ -459,14 +478,12 @@ it("pins both Wakaru ceilings through the shared prlimit vector", async () => {
     }),
   ).resolves.toMatchObject({ exit_code: 0 });
   expect(observed).toEqual([
-    ...prlimitArgumentVector(
-      {
-        address_space_bytes: RECOVERY_LIMITS.addressSpaceBytes,
-        file_bytes: RECOVERY_LIMITS.outputBytes,
-        cpu_seconds: RECOVERY_LIMITS.cpuSeconds,
-      },
-      command,
-    ),
+    "--as=1073741824:1073741824",
+    "--fsize=134217728:134217728",
+    "--cpu=120:120",
+    "--core=0:0",
+    "--",
+    command,
     "--version",
   ]);
 });

@@ -6,6 +6,14 @@ import { z } from "zod";
 import { knownCoverageStatusSchema } from "../coverage.js";
 import { localPathStringSchema } from "../localPath.js";
 import { IDENTIFIER_PATTERN } from "../stringPatterns.js";
+import type { EvidenceAuthority } from "../evidence.js";
+
+/**
+ * A device is a service REA attaches to and does not own, so what it reports is
+ * an external observation rather than one bound to a shipped artifact.
+ */
+export const ADB_DEVICE_OBSERVATION_AUTHORITY: EvidenceAuthority =
+  "external-service";
 
 /**
  * Device serials as adb prints them: emulator-5554, USB identifiers, and
@@ -35,6 +43,10 @@ const packageNameSchema = z
     "Package name must be dot-separated Java identifiers",
   );
 
+/** Flattened Android component syntax shared by input and device output. */
+export const ADB_COMPONENT_PATTERN =
+  /^[A-Za-z0-9._\x2d]+\/[A-Za-z0-9._$\x2d]+$/u;
+
 /** Text states emitted by adb's ConnectionState formatter. */
 export const ADB_DEVICE_STATES = [
   "no permissions",
@@ -53,8 +65,10 @@ export const ADB_DEVICE_STATES = [
 ] as const;
 export const adbDeviceStateSchema = z.enum(ADB_DEVICE_STATES);
 
-const keyStringSchema = z.string().min(1).max(256);
-const keyPattern = /^[A-Za-z0-9._\x2d]+$/u;
+const MAX_ADB_KEY_LENGTH = 256;
+const keyStringSchema = z.string().min(1).max(MAX_ADB_KEY_LENGTH);
+const keyCharacter = String.raw`[A-Za-z0-9._\x2d]`;
+const keyPattern = new RegExp(`^${keyCharacter}+$`, "u");
 const activityExtraKeySchema = keyStringSchema
   .regex(keyPattern, "Extra keys are identifiers")
   .describe("Extra key");
@@ -64,6 +78,7 @@ const activityExtraStringValueSchema = z
   .max(MAX_ADB_ACTIVITY_EXTRA_VALUE_LENGTH)
   .regex(/^[^\x00]*$/u, "Extra values cannot contain NUL");
 const activityExtraNonEmptyValueSchema = activityExtraStringValueSchema.min(1);
+const javaDecimalExtraValuePattern = /^-?\d+$/u;
 /** Check Java int/long range without rounding or changing the caller's text. */
 const javaDecimalExtraValueSchema = (bits: 32 | 64) => {
   const upperBound = 1n << BigInt(bits - 1);
@@ -71,7 +86,7 @@ const javaDecimalExtraValueSchema = (bits: 32 | 64) => {
   return z
     .string()
     .max(MAX_ADB_ACTIVITY_EXTRA_VALUE_LENGTH, { abort: true })
-    .regex(/^-?\d+$/u, {
+    .regex(javaDecimalExtraValuePattern, {
       message: "Integer extra values must be signed decimal text",
       abort: true,
     })
@@ -87,6 +102,7 @@ export const MAX_ADB_ACTIVITY_EXTRAS = 16;
 // caller's spelling intact while admitting Java FloatValue forms.
 const javaFloatValuePattern =
   /^[\x01-\x20]*(?:\+|-)?(?:NaN|Infinity|(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE](?:\+|-)?\d+)?[fFdD]?|0[xX](?:[\da-fA-F]+(?:\.[\da-fA-F]*)?|\.[\da-fA-F]+)[pP](?:\+|-)?\d+[fFdD]?))[\x01-\x20]*$/u;
+const activityExtraBooleanPattern = /^(true|false)$/u;
 const activityExtraSchema = z.discriminatedUnion("type", [
   z.strictObject({
     key: activityExtraKeySchema,
@@ -99,7 +115,10 @@ const activityExtraSchema = z.discriminatedUnion("type", [
     key: activityExtraKeySchema,
     type: z.literal("boolean").describe("Boolean extra value type"),
     value: activityExtraNonEmptyValueSchema
-      .regex(/^(true|false)$/u, "Boolean extra values must be true or false")
+      .regex(
+        activityExtraBooleanPattern,
+        "Boolean extra values must be true or false",
+      )
       .describe("Boolean extra value as true or false text"),
   }),
   z.strictObject({
@@ -126,6 +145,63 @@ const activityExtraSchema = z.discriminatedUnion("type", [
   }),
 ]);
 
+const activityExtraCliKey = `${keyCharacter}{1,${MAX_ADB_KEY_LENGTH}}`;
+const patternBody = (pattern: RegExp): string => pattern.source.slice(1, -1);
+const activityExtraCliPattern = (
+  type: z.output<typeof activityExtraSchema>["type"],
+  value: string,
+) =>
+  new RegExp(
+    `^${type}:${activityExtraCliKey}:(?=[^\\x00]{0,${MAX_ADB_ACTIVITY_EXTRA_VALUE_LENGTH}}$)(?:${value})$`,
+    "u",
+  );
+
+/** Admit one CLI token with the same typed value checks as the activity request. */
+export const activityExtraCliEntrySchema = z
+  .union([
+    z.string().regex(activityExtraCliPattern("string", String.raw`[^\x00]*`)),
+    z
+      .string()
+      .regex(
+        activityExtraCliPattern(
+          "boolean",
+          patternBody(activityExtraBooleanPattern),
+        ),
+      ),
+    z
+      .string()
+      .regex(
+        activityExtraCliPattern(
+          "int",
+          patternBody(javaDecimalExtraValuePattern),
+        ),
+      ),
+    z
+      .string()
+      .regex(
+        activityExtraCliPattern(
+          "long",
+          patternBody(javaDecimalExtraValuePattern),
+        ),
+      ),
+    z
+      .string()
+      .regex(
+        activityExtraCliPattern("float", patternBody(javaFloatValuePattern)),
+      ),
+  ])
+  .pipe(
+    z.preprocess((entry: string) => {
+      const typeEnd = entry.indexOf(":");
+      const keyEnd = entry.indexOf(":", typeEnd + 1);
+      return {
+        type: entry.slice(0, typeEnd),
+        key: entry.slice(typeEnd + 1, keyEnd),
+        value: entry.slice(keyEnd + 1),
+      };
+    }, activityExtraSchema),
+  );
+
 /**
  * Caller intent for ADB-backed device inspection and acquisition.
  *
@@ -133,6 +209,19 @@ const activityExtraSchema = z.discriminatedUnion("type", [
  * every operation addresses devices the caller already connected, through the
  * adb binary the caller selected.
  */
+const listingPagingFields = {
+  limit: z
+    .int()
+    .positive()
+    .optional()
+    .describe("Maximum number of entries to return; omit to return all"),
+  offset: z
+    .int()
+    .nonnegative()
+    .optional()
+    .describe("Zero-based starting entry index; defaults to 0"),
+} as const;
+
 export const adbInputSchemas = {
   inspect_adb_client: z.strictObject({}),
   list_adb_devices: z.strictObject({}),
@@ -151,6 +240,7 @@ export const adbInputSchemas = {
       .describe(
         "Package scope: all packages, third-party only (-3), or system only (-s)",
       ),
+    ...listingPagingFields,
   }),
   pull_adb_package: z.strictObject({
     serial: deviceSerialSchema.describe(
@@ -231,6 +321,7 @@ export const adbInputSchemas = {
     serial: deviceSerialSchema.describe(
       "Device serial exactly as `adb devices` reports it",
     ),
+    ...listingPagingFields,
   }),
   list_adb_directory: z.strictObject({
     serial: deviceSerialSchema.describe(
@@ -243,16 +334,19 @@ export const adbInputSchemas = {
       .describe(
         "Absolute device directory path to list, including hidden children",
       ),
+    ...listingPagingFields,
   }),
   list_adb_features: z.strictObject({
     serial: deviceSerialSchema.describe(
       "Device serial exactly as `adb devices` reports it",
     ),
+    ...listingPagingFields,
   }),
   list_adb_services: z.strictObject({
     serial: deviceSerialSchema.describe(
       "Device serial exactly as `adb devices` reports it",
     ),
+    ...listingPagingFields,
   }),
   inspect_adb_display: z.strictObject({
     serial: deviceSerialSchema.describe(
@@ -347,10 +441,7 @@ export const adbInputSchemas = {
       .string()
       .min(1)
       .max(512)
-      .regex(
-        /^[A-Za-z0-9._\x2d]+\/[A-Za-z0-9._$\x2d]+$/u,
-        "Component must be package/activity form",
-      )
+      .regex(ADB_COMPONENT_PATTERN, "Component must be package/activity form")
       .optional()
       .describe("Explicit component to start (-n)"),
     extras: z
@@ -492,7 +583,15 @@ const client = z.strictObject({
 });
 
 export const adbDeviceObservationSchema = z.strictObject({
-  serial: z.string().min(1),
+  /**
+   * The serial `adb devices` reports, or null when the transport has none. AOSP
+   * `transport.cpp append_transport()` prints the literal `(no serial number)` in
+   * that column for a transport registered without one (`client/usb_linux.cpp`
+   * keeps an empty serial during early bringup, http://b/20883914). That text is a
+   * display placeholder, not an identity: it names no device, so it is not repeated
+   * here as one; `transport_identity` still distinguishes such transports.
+   */
+  serial: z.string().min(1).nullable(),
   state: adbDeviceStateSchema,
   transport: z.enum(["usb", "tcp", "unknown"]),
   product: z.string().nullable(),
@@ -619,6 +718,22 @@ export type AdbPackageNumericIssues = z.infer<
 >;
 
 /** Portable ADB observations with explicit identity and coverage limitations. */
+/**
+ * The page a listing returned from its complete parsed entries: the
+ * caller's offset and limit (null when omitted), how many entries it
+ * returned, how many were parsed, and the offset of the next page (null when
+ * none remain). A requested page is the caller's selection, not lost
+ * coverage; `coverage` reports parse loss only.
+ */
+export const adbListingPageSchema = z.strictObject({
+  offset: z.int().nonnegative(),
+  limit: z.int().positive().nullable(),
+  returned: z.int().nonnegative(),
+  total: z.int().nonnegative(),
+  next_offset: z.int().nonnegative().nullable(),
+});
+export type AdbListingPage = z.output<typeof adbListingPageSchema>;
+
 export const adbResultSchemas = {
   inspect_adb_client: z.strictObject({
     client,
@@ -658,6 +773,7 @@ export const adbResultSchemas = {
       }),
     ),
     unparsed_lines: z.array(z.string().min(1)),
+    page: adbListingPageSchema,
     coverage: knownCoverageStatusSchema,
   }),
   pull_adb_package: z.strictObject({
@@ -746,6 +862,7 @@ export const adbResultSchemas = {
       }),
     ),
     unparsed_lines: z.array(z.string().min(1)),
+    page: adbListingPageSchema,
     coverage: knownCoverageStatusSchema,
   }),
   list_adb_directory: z.strictObject({
@@ -765,6 +882,7 @@ export const adbResultSchemas = {
       }),
     ),
     unparsed_lines: z.array(z.string().min(1)),
+    page: adbListingPageSchema,
     coverage: knownCoverageStatusSchema,
   }),
   list_adb_features: z.strictObject({
@@ -777,6 +895,7 @@ export const adbResultSchemas = {
       }),
     ),
     unparsed_lines: z.array(z.string().min(1)),
+    page: adbListingPageSchema,
     coverage: knownCoverageStatusSchema,
   }),
   list_adb_services: z.strictObject({
@@ -789,6 +908,7 @@ export const adbResultSchemas = {
       }),
     ),
     unparsed_lines: z.array(z.string().min(1)),
+    page: adbListingPageSchema,
     coverage: knownCoverageStatusSchema,
   }),
   inspect_adb_display: z.strictObject({

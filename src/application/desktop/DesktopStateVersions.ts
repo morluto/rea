@@ -138,28 +138,6 @@ export const indexState = (capture: DesktopApplicationCapture): StateIndex => {
   };
 };
 
-/** A path's digest after each checkpoint: null when absent or not retained. */
-export const digestsAt = (
-  path: string,
-  index: StateIndex,
-): readonly (string | null)[] => {
-  const digests: (string | null)[] = [index.baseline.get(path) ?? null];
-  const byIndex = new Map(
-    (index.changes.get(path) ?? []).map((entry) => [entry.index, entry.change]),
-  );
-  for (let position = 1; position < index.checkpoints; position += 1) {
-    const change = byIndex.get(position);
-    digests.push(
-      change === undefined
-        ? (digests[position - 1] ?? null)
-        : change.after?.type === "file"
-          ? (change.after.sha256 ?? null)
-          : null,
-    );
-  }
-  return digests;
-};
-
 /** Whether a path existed at the baseline, or null when the capture does not say. */
 const baselinePresence = (
   path: string,
@@ -176,28 +154,6 @@ const baselinePresence = (
     !isWithinAny(path, index.excluded)
     ? false
     : null;
-};
-
-/**
- * Whether a path existed after each checkpoint, whether or not it was
- * retained; null where the capture did not record it.
- */
-export const presenceAt = (
-  path: string,
-  index: StateIndex,
-): readonly (boolean | null)[] => {
-  const own = index.changes.get(path) ?? [];
-  const byIndex = new Map(own.map((entry) => [entry.index, entry.change]));
-  const presence = [baselinePresence(path, own[0]?.change, index)];
-  for (let position = 1; position < index.checkpoints; position += 1) {
-    const change = byIndex.get(position);
-    presence.push(
-      change === undefined
-        ? (presence[position - 1] ?? null)
-        : change.after?.type === "file",
-    );
-  }
-  return presence;
 };
 
 /**
@@ -265,8 +221,10 @@ export const pathVersions = (
   index: StateIndex,
 ): Version[] => {
   const checkpoints = capture.state.checkpoints;
-  const presence = presenceAt(path, index);
-  const digests = digestsAt(path, index);
+  const own = index.changes.get(path) ?? [];
+  const byIndex = new Map(own.map((entry) => [entry.index, entry.change]));
+  let presence = baselinePresence(path, own[0]?.change, index);
+  let sha256 = index.baseline.get(path) ?? null;
   const positions = [
     ...new Set(
       [
@@ -281,8 +239,14 @@ export const pathVersions = (
     .sort((left, right) => left - right);
   const versions: Version[] = [];
   for (const position of [0, ...positions]) {
-    // Listed paths were retained or changed, so their presence is recorded.
-    const present = presence[position] === true;
+    const change = position === 0 ? undefined : byIndex.get(position);
+    if (change !== undefined) {
+      const file = change.after?.type === "file" ? change.after : undefined;
+      presence = file !== undefined;
+      sha256 = file?.sha256 ?? null;
+    }
+    const present =
+      presence === true && (position === 0 || position < index.checkpoints);
     if (!present && versions.at(-1)?.present === false) continue;
     versions.push({
       checkpoint_index: position,
@@ -290,7 +254,7 @@ export const pathVersions = (
         checkpoints[position]?.name ??
         (position === 0 ? "baseline" : String(position)),
       present,
-      sha256: present ? (digests[position] ?? null) : null,
+      sha256: present ? sha256 : null,
       format: null,
       view: null,
       view_error: null,

@@ -27,24 +27,42 @@ import {
 
 /** Hopper's caller-facing code and category; presentations and the catalogue read it. */
 const HOPPER_CLASSIFICATIONS = {
-  timeout: { code: "provider_timeout", category: "timeout" },
-  cancelled: { code: "cancelled", category: "cancelled" },
-  protocol: { code: "unreadable_output", category: "execution_failure" },
-  unavailable: { code: "provider_unavailable", category: "unavailable" },
+  timeout: {
+    code: "provider_timeout",
+    category: "timeout",
+    retry: "same_call",
+  },
+  cancelled: { code: "cancelled", category: "cancelled", retry: "same_call" },
+  protocol: {
+    code: "unreadable_output",
+    category: "execution_failure",
+    retry: "never",
+  },
+  unavailable: {
+    code: "provider_unavailable",
+    category: "unavailable",
+    retry: "same_call",
+  },
 } as const satisfies Record<string, AnalysisErrorClassification>;
 
 /** A remote error's classification follows the bridge's diagnostic type. */
 const hopperRemoteClassification = (
   diagnosticType: HopperDiagnosticType,
 ): AnalysisErrorClassification =>
-  diagnosticType === "invalid_request"
-    ? { code: "invalid_request", category: "invalid_input" }
+  diagnosticType === "invalid_request" ||
+  diagnosticType === "selector_not_found"
+    ? {
+        code: "invalid_request",
+        category: "invalid_input",
+        retry: "change_first",
+      }
     : {
         code: "execution_failure",
         category:
           diagnosticType === "authorization"
             ? "unavailable"
             : "execution_failure",
+        retry: diagnosticType === "authorization" ? "change_first" : "never",
       };
 
 /** Base class for failures produced specifically by the Hopper provider. */
@@ -93,11 +111,13 @@ const RESTART_UNREACHABLE_HOPPER = `${RESTART_OWNED_PROVIDER} close_binary prese
 const RERUN_HOPPER_INVOCATION =
   "Review the reported Hopper state and resolve any incomplete cleanup before rerunning the command.";
 
-const HOPPER_APPLE_EVENTS_AUTHORIZATION_MESSAGE =
-  "macOS denied permission to send Apple Events to Hopper. A hardened-runtime application starting REA requires the com.apple.security.automation.apple-events entitlement before macOS will prompt for permission.";
+/** Hardened-runtime entitlement macOS requires before an Apple Events prompt. */
+const HOPPER_APPLE_EVENTS_ENTITLEMENT_ID =
+  "com.apple.security.automation.apple-events" as const;
 
-const HOPPER_APPLE_EVENTS_AUTHORIZATION_REMEDIATION =
-  "Allow the application that starts REA under System Settings > Privacy & Security > Automation. If the client lacks the com.apple.security.automation.apple-events entitlement, ask the client developer to add it or start REA from a client macOS can authorize, such as Terminal. Retrying from the same unauthorized client will not succeed until authorization changes.";
+const HOPPER_APPLE_EVENTS_AUTHORIZATION_MESSAGE = `macOS denied permission to send Apple Events to Hopper. A hardened-runtime application starting REA requires the ${HOPPER_APPLE_EVENTS_ENTITLEMENT_ID} entitlement before macOS will prompt for permission.`;
+
+const HOPPER_APPLE_EVENTS_AUTHORIZATION_REMEDIATION = `Allow the application that macOS identifies as responsible for REA under System Settings > Privacy & Security > Automation. Some MCP clients, including Claude Desktop, disclaim responsibility so macOS attributes the request to the REA runtime (such as node), which cannot be authorized by changing the client's Automation setting. In that case start REA from a client macOS can authorize, such as Claude Code or Terminal. If the responsible client lacks the ${HOPPER_APPLE_EVENTS_ENTITLEMENT_ID} entitlement, ask its developer to add it. Retrying from the same unauthorized client will not succeed until authorization changes.`;
 
 export class HopperTimeoutError extends HopperError {
   readonly _tag = providerErrorTag("HopperTimeoutError");
@@ -185,32 +205,68 @@ export class HopperTimeoutError extends HopperError {
   }
 }
 
+/** Selects options without recording a cancellation reason the signal never gave. */
+const NO_CANCELLATION_CAUSE: unique symbol = Symbol("no cancellation cause");
+
+/** Options for a cancellation; `requestSent` says whether Hopper received the request. */
+type HopperCancelledOptions = Omit<AnalysisErrorOptions, "cause"> & {
+  readonly requestSent?: boolean;
+};
+
 /** The caller cancelled a Hopper operation before it completed. */
 export class HopperCancelledError extends HopperError {
   readonly _tag = providerErrorTag("HopperCancelledError");
+  /**
+   * Hopper had received the request. Its single bridge still runs it, so the
+   * outcome is unknown and the request stays active until Hopper replies.
+   */
+  readonly requestSent: boolean;
 
   constructor(
     ...parameters:
       | readonly []
       | readonly [cause: unknown]
-      | readonly [cause: unknown, options: Omit<AnalysisErrorOptions, "cause">]
+      | readonly [cause: unknown, options: HopperCancelledOptions]
   ) {
-    const errorOptions: AnalysisErrorOptions = { ...parameters[1] };
+    const { requestSent = false, ...options } = parameters[1] ?? {};
+    const errorOptions: AnalysisErrorOptions = { ...options };
     // Argument presence matters: an explicit undefined is the caller's reason.
-    if (parameters.length > 0)
+    if (parameters.length > 0 && parameters[0] !== NO_CANCELLATION_CAUSE)
       Object.defineProperty(errorOptions, "cause", {
         configurable: true,
         enumerable: true,
         value: parameters[0],
         writable: true,
       });
-    super("Hopper operation was cancelled", errorOptions);
+    super(
+      requestSent
+        ? "Hopper operation was cancelled after Hopper received it; Hopper may still apply it"
+        : "Hopper operation was cancelled",
+      errorOptions,
+    );
+    this.requestSent = requestSent;
   }
 
   override ownPresentation(): AnalysisErrorOwnPresentation {
+    if (!this.requestSent)
+      return {
+        ...HOPPER_CLASSIFICATIONS.cancelled,
+        details: { operation: "hopper", cleanup: "complete" },
+      };
     return {
       ...HOPPER_CLASSIFICATIONS.cancelled,
-      details: { operation: "hopper", cleanup: "complete" },
+      // Hopper may still apply it: read the state before any repeat.
+      retry: "unknown_outcome",
+      message:
+        "The operation was cancelled after Hopper received it. Hopper may still apply it.",
+      remediation:
+        "Read the current state before repeating the operation; Hopper may already have applied it.",
+      // Only a caller that keeps the session can watch the request finish.
+      continuing: {
+        remediationAction:
+          "Wait until binary_session.analysis_activity no longer shows the Hopper request, then read the current state before repeating the operation.",
+      },
+      details: { operation: "hopper", cleanup: "pending", outcome: "unknown" },
     };
   }
 }
@@ -223,10 +279,11 @@ export class HopperCancelledError extends HopperError {
  */
 export const hopperCancelledBySignal = (
   signal: AbortSignal | undefined,
+  requestSent = false,
 ): HopperCancelledError =>
   signal?.aborted === true
-    ? new HopperCancelledError(signal.reason)
-    : new HopperCancelledError();
+    ? new HopperCancelledError(signal.reason, { requestSent })
+    : new HopperCancelledError(NO_CANCELLATION_CAUSE, { requestSent });
 
 /** Hopper returned bytes or JSON that do not satisfy the NDJSON RPC contract. */
 export class HopperProtocolError extends HopperError {
@@ -237,35 +294,102 @@ export class HopperProtocolError extends HopperError {
   }
 }
 
-export type HopperDiagnosticType =
-  | "remote"
-  | "authorization"
-  | "invalid_request"
-  | "capability_unavailable"
-  | "bridge_exception";
+export const HOPPER_DIAGNOSTIC_TYPES = [
+  "remote",
+  "authorization",
+  "invalid_request",
+  "selector_not_found",
+  "capability_unavailable",
+  "bridge_exception",
+] as const;
+
+export type HopperDiagnosticType = (typeof HOPPER_DIAGNOSTIC_TYPES)[number];
 
 /** Hopper's JSON-RPC endpoint returned an expected remote error response. */
 export interface HopperRemoteErrorContext extends AnalysisErrorOptions {
   readonly diagnosticType?: HopperDiagnosticType | undefined;
   readonly operation?: string | undefined;
   readonly requestId?: number | undefined;
+  readonly selector?: HopperSelectorResolution | undefined;
 }
+
+/**
+ * How the bridge resolved a selector that named no procedure: an unknown name,
+ * a symbol or address outside every procedure, or the cursor.
+ */
+export type HopperSelectorResolution =
+  | { readonly value: string; readonly source: "unresolved" }
+  | {
+      readonly value: string;
+      readonly source: "symbol" | "address";
+      readonly address: string;
+    }
+  | {
+      readonly value: null;
+      readonly source: "cursor";
+      readonly address: string;
+    };
+
+interface HopperSelectorMissRecovery {
+  readonly remediation: string;
+  readonly operations: readonly string[];
+}
+
+/**
+ * The recovery for a selector miss, naming operations by contract name; each
+ * adapter renders its own spelling. A name Hopper resolves outside every
+ * procedure, such as an import address-table slot, is answered by `xrefs` on
+ * its address.
+ */
+const hopperSelectorMissRecovery = (
+  selector: HopperSelectorResolution | undefined,
+): HopperSelectorMissRecovery => {
+  const inventory =
+    "Choose an observed procedure name or entry address from the current Hopper document; search_procedures or list_procedures reports them.";
+  if (selector === undefined || selector.source === "unresolved")
+    return {
+      remediation: `${inventory} An inventory miss leaves the function's presence in the artifact unknown.`,
+      operations: ["search_procedures", "list_procedures"],
+    };
+  if (selector.source === "symbol")
+    return {
+      remediation: `Name ${selector.value} resolves to ${selector.address}, which is not inside a Hopper procedure, such as an import address-table slot or a data label. Only procedure_callers and incoming procedure_references answer such a symbol, with the procedures containing its references; xrefs with address ${selector.address} lists the referencing addresses.`,
+      operations: ["procedure_callers", "procedure_references", "xrefs"],
+    };
+  return {
+    remediation: `No Hopper procedure contains ${selector.address}. ${inventory} To list references to ${selector.address} itself, call xrefs with that address.`,
+    operations: ["search_procedures", "list_procedures", "xrefs"],
+  };
+};
 
 export class HopperRemoteError extends HopperError {
   readonly _tag = providerErrorTag("HopperRemoteError");
   readonly diagnosticType: HopperDiagnosticType;
   readonly operation: string | undefined;
   readonly requestId: number | undefined;
+  readonly selector: HopperSelectorResolution | undefined;
 
   constructor(
     readonly code: number,
     readonly safeMessage: string,
     context: HopperRemoteErrorContext = {},
   ) {
-    super(`Hopper request failed (${String(code)}): ${safeMessage}`, context);
-    this.diagnosticType = context.diagnosticType ?? "remote";
+    const diagnosticType = context.diagnosticType ?? "remote";
+    super(`Hopper request failed (${String(code)}): ${safeMessage}`, {
+      ...context,
+      related:
+        context.related ??
+        (diagnosticType === "selector_not_found"
+          ? {
+              operations: hopperSelectorMissRecovery(context.selector)
+                .operations,
+            }
+          : undefined),
+    });
+    this.diagnosticType = diagnosticType;
     this.operation = context.operation;
     this.requestId = context.requestId;
+    this.selector = context.selector;
   }
 
   override providerRequest(): ProviderRequestFailure {
@@ -281,22 +405,28 @@ export class HopperRemoteError extends HopperError {
           operation,
           requestId: this.requestId,
           diagnosticType: this.diagnosticType,
+          selector: this.selector,
         }),
     };
   }
 
   override ownPresentation(): AnalysisErrorOwnPresentation {
+    const lookupMiss = this.diagnosticType === "selector_not_found";
     return {
       ...hopperRemoteClassification(this.diagnosticType),
       message: `Hopper ${this.operation ?? "analysis"} failed (${String(this.code)}, ${this.diagnosticType}): ${this.safeMessage}`,
-      remediation:
-        this.diagnosticType === "invalid_request"
+      remediation: lookupMiss
+        ? hopperSelectorMissRecovery(this.selector).remediation
+        : this.diagnosticType === "invalid_request"
           ? "Correct the reported address, document, or arguments and retry."
           : "Review the Hopper diagnostic details and correct the request or target; run `rea doctor` if the provider itself is failing. Repeating the unchanged request is not expected to succeed.",
       details: {
         stage: "analysis",
         provider_code: this.code,
         diagnostic_type: this.diagnosticType,
+        ...(lookupMiss && this.selector !== undefined
+          ? { selector: { ...this.selector } }
+          : {}),
         ...(this.operation === undefined ? {} : { operation: this.operation }),
         ...(this.requestId === undefined ? {} : { request_id: this.requestId }),
       },
@@ -382,8 +512,23 @@ export class HopperProcessError extends HopperError {
 
   override ownPresentation(): AnalysisErrorOwnPresentation {
     const continuing = this.#continuing();
+    const retryAction = providerRetryAction(
+      this.providerState,
+      this.failureCode !== undefined || this.stage === "launch",
+    );
     return {
       ...HOPPER_CLASSIFICATIONS.unavailable,
+      // A startup attempt whose process exited without a setup failure code
+      // was released, so the next unchanged call launches again. A reported
+      // setup failure needs the setup changed first, and an exited or
+      // unreachable bridge after readiness is not relaunched by the same
+      // call: the caller restarts the owned provider (close_binary, then
+      // reopen) or reads its health first. Incomplete cleanup still blocks a
+      // same-call retry in the projection.
+      retry:
+        retryAction === "retry" && this.failureCode === undefined
+          ? "same_call"
+          : "change_first",
       message: this.#message(),
       ...(continuing === undefined ? {} : { continuing }),
       remediation:
@@ -396,10 +541,7 @@ export class HopperProcessError extends HopperError {
         exit_code: this.exitCode,
         stage: this.stage,
         provider_state: this.providerState,
-        retry_action: providerRetryAction(
-          this.providerState,
-          this.failureCode !== undefined || this.stage === "launch",
-        ),
+        retry_action: retryAction,
         ...(this.failureCode === undefined
           ? {}
           : { failure_code: this.failureCode }),
@@ -487,13 +629,43 @@ export type HopperLaunchRejection =
   | {
       /**
        * macOS refused the launcher's Apple Event. The helper's stderr does not
-       * show whether the responsible client lacks an Automation grant or the
-       * hardened-runtime Apple Events entitlement. Another launch from that
-       * same client cannot succeed until authorization changes.
+       * show whether the responsible client lacks an Automation grant, lacks
+       * the hardened-runtime Apple Events entitlement, or disclaimed TCC
+       * responsibility so macOS attributed the event to the REA runtime.
+       * Another launch from that same client cannot succeed until
+       * authorization changes.
        */
       readonly boundary: "apple_events_authorization";
       readonly reason: "not_authorized";
+      /**
+       * The helper did not observe which process is responsible. Recovery
+       * covers an authorizable client and a client that disclaims TCC
+       * responsibility.
+       */
+      readonly responsibility: "client_or_disclaimed_runtime";
+      /** System Settings > Privacy & Security > Automation. */
+      readonly settings_pane: "privacy_security_automation";
+      /**
+       * Entitlement a hardened-runtime responsible process needs before macOS
+       * prompts.
+       */
+      readonly entitlement_id: typeof HOPPER_APPLE_EVENTS_ENTITLEMENT_ID;
     };
+
+/**
+ * The one Apple Events denial REA can recognize. The helper does not identify
+ * the responsible process, so these facts stay constant for that denial.
+ */
+export const hopperAppleEventsAuthorizationRejection = {
+  boundary: "apple_events_authorization",
+  reason: "not_authorized",
+  responsibility: "client_or_disclaimed_runtime",
+  settings_pane: "privacy_security_automation",
+  entitlement_id: HOPPER_APPLE_EVENTS_ENTITLEMENT_ID,
+} as const satisfies Extract<
+  HopperLaunchRejection,
+  { readonly boundary: "apple_events_authorization" }
+>;
 
 /** Recognize the Apple Events refusal that the same client cannot retry. */
 export const hopperAppleEventsAuthorizationDenied = (
@@ -532,6 +704,8 @@ export class HopperStartError extends HopperError {
 
   override ownPresentation(): AnalysisErrorOwnPresentation {
     const denied = hopperAppleEventsAuthorizationDenied(this.launchRejection);
+    // The same launcher path or argument meets the same pre-launch guard.
+    const unencodable = this.launchRejection?.boundary === "argument_encoding";
     return {
       ...HOPPER_CLASSIFICATIONS.unavailable,
       message: denied
@@ -543,7 +717,11 @@ export class HopperStartError extends HopperError {
         : this.ownerRunId === undefined
           ? "Check the Hopper launcher and target details, then retry opening the target."
           : `Use the active REA session ${this.ownerRunId} or close it before opening this target again.`,
-      ...(denied ? { retryable: false as const } : {}),
+      // Authorization, another REA session or the launch arguments must
+      // change before a retry.
+      ...(denied || unencodable || this.ownerRunId !== undefined
+        ? { retry: "change_first" as const }
+        : {}),
       details: {
         stage: "launch",
         provider_state: "unknown",
@@ -551,7 +729,9 @@ export class HopperStartError extends HopperError {
           ? {}
           : { launch_rejection: { ...this.launchRejection } }),
         retry_action:
-          this.ownerRunId === undefined && !denied ? "retry" : "unknown",
+          this.ownerRunId === undefined && !denied && !unencodable
+            ? "retry"
+            : "unknown",
         ...(this.ownerRunId === undefined
           ? {}
           : { owner_run_id: this.ownerRunId }),
@@ -562,14 +742,6 @@ export class HopperStartError extends HopperError {
     };
   }
 }
-
-const HOPPER_DIAGNOSTIC_TYPES = {
-  remote: true,
-  authorization: true,
-  invalid_request: true,
-  capability_unavailable: true,
-  bridge_exception: true,
-} as const satisfies Record<HopperDiagnosticType, true>;
 
 /** Hopper's rows in the generated error catalogue. */
 export const hopperErrorCatalogue =
@@ -585,31 +757,34 @@ export const hopperErrorCatalogue =
       HOPPER_CLASSIFICATIONS.cancelled,
     ),
     catalogueRow(
+      providerErrorTag("HopperCancelledError"),
+      "request sent to Hopper",
+      { ...HOPPER_CLASSIFICATIONS.cancelled, retry: "unknown_outcome" },
+    ),
+    catalogueRow(
       providerErrorTag("HopperProtocolError"),
       "",
       HOPPER_CLASSIFICATIONS.protocol,
     ),
-    ...Object.keys(HOPPER_DIAGNOSTIC_TYPES).map((diagnosticType) =>
+    ...HOPPER_DIAGNOSTIC_TYPES.map((diagnosticType) =>
       catalogueRow(
         providerErrorTag("HopperRemoteError"),
         `diagnostic_type=${diagnosticType}`,
-        hopperRemoteClassification(diagnosticType as HopperDiagnosticType),
+        hopperRemoteClassification(diagnosticType),
       ),
     ),
+    catalogueRow(providerErrorTag("HopperProcessError"), "", {
+      ...HOPPER_CLASSIFICATIONS.unavailable,
+      retry: "change_first",
+    }),
     catalogueRow(
-      providerErrorTag("HopperProcessError"),
+      providerErrorTag("HopperStartError"),
       "",
       HOPPER_CLASSIFICATIONS.unavailable,
     ),
     catalogueRow(
       providerErrorTag("HopperStartError"),
-      "",
-      HOPPER_CLASSIFICATIONS.unavailable,
-    ),
-    catalogueRow(
-      providerErrorTag("HopperStartError"),
-      "Apple Events authorization denied",
-      HOPPER_CLASSIFICATIONS.unavailable,
-      false,
+      "Apple Events authorization denied, launch arguments not encodable, or another REA session owns the target",
+      { ...HOPPER_CLASSIFICATIONS.unavailable, retry: "change_first" },
     ),
   ];

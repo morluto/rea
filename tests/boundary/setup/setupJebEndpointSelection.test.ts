@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createCli } from "../../../src/cli.js";
 import { parseConfig } from "../../../src/config/parseConfig.js";
+import { ownedPackageRegistration } from "../../fixtures/ownedPackageRegistration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 it("validates selected and existing JEB endpoints without losing caller selection", async () => {
@@ -16,8 +17,7 @@ it("validates selected and existing JEB endpoints without losing caller selectio
     JSON.stringify({
       mcpServers: {
         rea: {
-          command: "rea",
-          args: ["mcp"],
+          ...ownedPackageRegistration,
           env: { REA_JEB_MCP_URL: endpoint },
         },
       },

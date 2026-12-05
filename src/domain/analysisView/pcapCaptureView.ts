@@ -1,29 +1,30 @@
-import { analysisViewInputError } from "./analysisViewErrors.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
+import { analysisViewPageFields, facetPage } from "./analysisViewPageFields.js";
+import { appendToMapList } from "../appendToMapList.js";
+import {
+  invalidAnalysisViewSubject,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
 import { z } from "zod";
 import { pcapResultSchemas } from "../pcap/pcapAnalysis.js";
-import { parseAnalysisViewResult } from "./analysisViewParent.js";
+import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
-import { err, ok, type Result } from "../result.js";
+import { ok, type Result } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
+import { completeWithinViewCoverage } from "./analysisViewCoverage.js";
+import { createByteBoundedFacetSelector } from "./byteBoundedViewRows.js";
 import { analysisTextPage } from "./analysisViewText.js";
 import { evidenceFileTarget } from "../evidence.js";
 
 const captureSchema = pcapResultSchemas.inspect_pcap_capture;
 const fields = captureSchema.shape;
-const pageShape = {
-  kind: z.literal("pcap"),
-  offset: z.int().nonnegative().default(0),
-  limit: z.int().positive().default(64),
-};
+const pageShape = analysisViewPageFields("pcap");
 export const pcapViewRequestSchema = z.discriminatedUnion("facet", [
   z.strictObject({
     ...pageShape,
@@ -60,32 +61,20 @@ export const pcapViewRequestSchema = z.discriminatedUnion("facet", [
   }),
 ]);
 export const pcapViewPageSchema = z.discriminatedUnion("facet", [
-  z.strictObject({ facet: z.literal("endpoints"), items: fields.endpoints }),
-  z.strictObject({
-    facet: z.literal("dns-queries"),
-    items: z.array(
+  facetPage("endpoints", fields.endpoints),
+  facetPage(
+    "dns-queries",
+    z.array(
       fields.dns_queries.element.omit({ response_addresses: true }).extend({
         retained_response_address_count: z.int().nonnegative(),
       }),
     ),
-  }),
-  z.strictObject({ facet: z.literal("tls-sni"), items: fields.tls_sni_values }),
-  z.strictObject({
-    facet: z.literal("protocols"),
-    items: fields.protocol_distribution,
-  }),
-  z.strictObject({
-    facet: z.literal("http-uris"),
-    items: fields.http_request_uris,
-  }),
-  z.strictObject({
-    facet: z.literal("unattributed-addresses"),
-    items: fields.unattributed_dns_addresses,
-  }),
-  z.strictObject({
-    facet: z.literal("dns-addresses"),
-    items: fields.unattributed_dns_addresses,
-  }),
+  ),
+  facetPage("tls-sni", fields.tls_sni_values),
+  facetPage("protocols", fields.protocol_distribution),
+  facetPage("http-uris", fields.http_request_uris),
+  facetPage("unattributed-addresses", fields.unattributed_dns_addresses),
+  facetPage("dns-addresses", fields.unattributed_dns_addresses),
   z.strictObject({
     facet: z.literal("diagnostics"),
     text: z.string(),
@@ -119,24 +108,20 @@ export const pcapSummarySchema = captureSchema
       .nullable(),
   });
 type Capture = z.output<typeof captureSchema>;
+type DnsQuery = Capture["dns_queries"][number];
 type PcapView = z.output<typeof pcapViewRequestSchema>;
-type Page = z.output<typeof pcapViewPageSchema>;
+
+const readCaptureParent = createAnalysisViewResultReader(captureSchema);
 
 const parseParent = (
   parent: AnalysisViewParent,
 ): Result<Capture, AnalysisError> => {
-  const parsed = parseAnalysisViewResult(captureSchema, parent);
+  const parsed = readCaptureParent(parent);
   if (!parsed.ok) return parsed;
   const subject = evidenceFileTarget(parent);
   if (subject == null || subject.sha256 !== parsed.value.target.sha256)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source", "subject"],
-          reason: "invalid_value",
-          message: "Packet parent subject must identify the report's SHA-256.",
-        },
-      ]),
+    return invalidAnalysisViewSubject(
+      "Packet parent subject must identify the report's SHA-256.",
     );
   return ok(parsed.value);
 };
@@ -168,87 +153,100 @@ const summarize = ({
         },
 });
 
-const selectRows = (
+const equalLabelsHex = (
+  left: readonly string[] | null,
+  right: readonly string[] | null,
+): boolean =>
+  left === right ||
+  (left !== null &&
+    right !== null &&
+    left.length === right.length &&
+    left.every((label, index) => label === right[index]));
+
+const dnsQueriesByName = new WeakMap<
+  Capture,
+  ReadonlyMap<string, readonly DnsQuery[]>
+>();
+
+const indexedDnsQueries = (
+  capture: Capture,
+): ReadonlyMap<string, readonly DnsQuery[]> => {
+  let byName = dnsQueriesByName.get(capture);
+  if (byName !== undefined) return byName;
+  const grouped = new Map<string, DnsQuery[]>();
+  for (const entry of capture.dns_queries) {
+    appendToMapList(grouped, entry.query, entry);
+  }
+  byName = grouped;
+  dnsQueriesByName.set(capture, byName);
+  return byName;
+};
+
+const matchesDnsAddressQuery = (
+  candidate: DnsQuery,
+  view: Extract<PcapView, { facet: "dns-addresses" }>,
+): boolean =>
+  candidate.query === view.query &&
+  (view.query_labels_hex === undefined ||
+    equalLabelsHex(candidate.query_labels_hex, view.query_labels_hex));
+
+const selectDnsQuery = (
+  capture: Capture,
+  view: Extract<PcapView, { facet: "dns-addresses" }>,
+): DnsQuery | undefined => {
+  if (view.query_index !== undefined) {
+    const candidate = capture.dns_queries[view.query_index];
+    return candidate !== undefined && matchesDnsAddressQuery(candidate, view)
+      ? candidate
+      : undefined;
+  }
+  const candidates = isImmutableJsonSnapshot(capture)
+    ? (indexedDnsQueries(capture).get(view.query) ?? [])
+    : capture.dns_queries;
+  let matched: DnsQuery | undefined;
+  for (const candidate of candidates) {
+    if (!matchesDnsAddressQuery(candidate, view)) continue;
+    if (matched !== undefined) return undefined;
+    matched = candidate;
+  }
+  return matched;
+};
+
+const selectRows = <Envelope extends { readonly parent_evidence_id: string }>(
   capture: Capture,
   view: Exclude<PcapView, { facet: "diagnostics" }>,
-): Result<
-  { page: Exclude<Page, { facet: "diagnostics" }>; total: number },
-  AnalysisError
-> => {
-  const slice = <T>(items: readonly T[]) =>
-    items.slice(view.offset, view.offset + view.limit);
+  envelope: Envelope,
+) => {
+  const select = createByteBoundedFacetSelector(view, envelope, "PCAP");
+  const identity = <Row>(row: Row): Row => row;
   switch (view.facet) {
     case "endpoints":
-      return ok({
-        page: { facet: view.facet, items: slice(capture.endpoints) },
-        total: capture.endpoints.length,
-      });
+      return select(view.facet, capture.endpoints, identity);
     case "dns-queries":
-      return ok({
-        page: {
-          facet: view.facet,
-          items: slice(capture.dns_queries).map(
-            ({ response_addresses, ...query }) => ({
-              ...query,
-              retained_response_address_count: response_addresses.length,
-            }),
-          ),
-        },
-        total: capture.dns_queries.length,
-      });
-    case "tls-sni":
-      return ok({
-        page: { facet: view.facet, items: slice(capture.tls_sni_values) },
-        total: capture.tls_sni_values.length,
-      });
-    case "protocols":
-      return ok({
-        page: {
-          facet: view.facet,
-          items: slice(capture.protocol_distribution),
-        },
-        total: capture.protocol_distribution.length,
-      });
-    case "http-uris":
-      return ok({
-        page: { facet: view.facet, items: slice(capture.http_request_uris) },
-        total: capture.http_request_uris.length,
-      });
-    case "unattributed-addresses":
-      return ok({
-        page: {
-          facet: view.facet,
-          items: slice(capture.unattributed_dns_addresses),
-        },
-        total: capture.unattributed_dns_addresses.length,
-      });
-    case "dns-addresses": {
-      const matches = capture.dns_queries.filter(
-        (query, index) =>
-          query.query === view.query &&
-          (view.query_index === undefined || index === view.query_index) &&
-          (view.query_labels_hex === undefined ||
-            JSON.stringify(query.query_labels_hex) ===
-              JSON.stringify(view.query_labels_hex)),
+      return select(
+        view.facet,
+        capture.dns_queries,
+        ({ response_addresses, ...query }) => ({
+          ...query,
+          retained_response_address_count: response_addresses.length,
+        }),
       );
-      if (matches.length !== 1)
-        return err(
-          analysisViewInputError([
-            {
-              path: ["view", "query"],
-              reason: "invalid_value",
-              message:
-                "Select one exact retained DNS question using query_labels_hex or query_index when its display is ambiguous.",
-            },
-          ]),
+    case "tls-sni":
+      return select(view.facet, capture.tls_sni_values, identity);
+    case "protocols":
+      return select(view.facet, capture.protocol_distribution, identity);
+    case "http-uris":
+      return select(view.facet, capture.http_request_uris, identity);
+    case "unattributed-addresses":
+      return select(view.facet, capture.unattributed_dns_addresses, identity);
+    case "dns-addresses": {
+      const matched = selectDnsQuery(capture, view);
+      if (matched === undefined)
+        return invalidAnalysisView(
+          "Select one exact retained DNS question using query_labels_hex or query_index when its display is ambiguous.",
+          "query",
         );
-      return ok({
-        page: {
-          facet: view.facet,
-          items: slice(matches[0]!.response_addresses),
-        },
-        total: matches[0]!.response_addresses.length,
-      });
+      return select(view.facet, matched.response_addresses, identity);
     }
   }
 };
@@ -262,23 +260,14 @@ export const projectPcapCaptureView = (
     SummaryAnalysisView | z.output<typeof pcapViewRequestSchema>
   >(admitted, "summary", "pcap");
   if (view === undefined)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view"],
-          reason: "invalid_value",
-          message:
-            "Packet summary parents support summary and pcap fact pages.",
-        },
-      ]),
+    return invalidAnalysisView(
+      "Packet summary parents support summary and pcap fact pages.",
     );
   const parsed = parseParent(parent);
   if (!parsed.ok) return parsed;
   const capture = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_pcap_capture" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_pcap_capture"),
     artifact: { path: capture.target.path, sha256: capture.target.sha256 },
     limitations: [
       ...parent.limitations,
@@ -329,19 +318,11 @@ export const projectPcapCaptureView = (
           : shared.unknowns,
     });
   }
-  const selected = selectRows(capture, view);
-  return selected.ok
-    ? ok({
-        kind: "pcap" as const,
-        view,
-        ...shared,
-        source_coverage: capture.coverage,
-        page: selected.value.page,
-        coverage: pageViewCoverage(
-          view.offset,
-          selected.value.page.items.length,
-          selected.value.total,
-        ),
-      })
-    : selected;
+  const envelope = {
+    kind: "pcap" as const,
+    view,
+    ...shared,
+    source_coverage: capture.coverage,
+  };
+  return selectRows(capture, view, envelope);
 };

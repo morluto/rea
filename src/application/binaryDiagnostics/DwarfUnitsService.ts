@@ -1,0 +1,102 @@
+import {
+  machoSelectionAnswersArchitecture,
+  machoSliceFamily,
+  metadataReportSubjectFacts,
+} from "../../domain/apple/machoTargetSelection.js";
+import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
+import type { DwarfUnitsPort } from "../../ports/binaryDiagnostics/DwarfUnitsPort.js";
+import type { AnalysisError } from "../../domain/analysisErrorBase.js";
+import type { Evidence } from "../../domain/evidence.js";
+import {
+  dwarfUnitsSchema,
+  inspectDwarfUnitsInputSchema,
+  type DwarfUnitsReport,
+  type InspectDwarfUnitsInput,
+} from "../../domain/native/dwarfUnits.js";
+import type { Result } from "../../domain/result.js";
+import { callerAnalysisParameters } from "../AnalysisInput.js";
+import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import { observedFileEvidence } from "../observedFileEvidence.js";
+import { artifactRangeLocation } from "./artifactRange.js";
+
+const OPERATION = "inspect_dwarf_units";
+
+/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
+export class DwarfUnitsService {
+  constructor(readonly provider: DwarfUnitsPort) {}
+
+  close(): Promise<void> {
+    return this.provider.close?.() ?? Promise.resolve();
+  }
+
+  inspect(
+    rawInput: unknown,
+    options?: ExecutionOptions,
+  ): Promise<Result<Evidence, AnalysisError>> {
+    return executeArtifactInspection(
+      {
+        operation: OPERATION,
+        inputSchema: inspectDwarfUnitsInputSchema,
+        outputSchema: dwarfUnitsSchema,
+        provider: this.provider,
+        invalidOutputMessage:
+          "DWARF compile-unit provider returned malformed output or changed artifact identity.",
+        toParameters: (input) => input,
+        validateReport: (report, parameters) =>
+          report.artifact.path === parameters.path &&
+          validReport(report, parameters),
+        buildEvidence: (value, identity, parameters) => {
+          const locations = [
+            ...value.sections.flatMap((section) =>
+              section.size === 0
+                ? []
+                : [
+                    artifactRangeLocation({
+                      offset: section.offset,
+                      bytes: section.size,
+                    }),
+                  ],
+            ),
+            ...value.units.flatMap((unit) =>
+              unit.file_offset === null
+                ? []
+                : [
+                    artifactRangeLocation({
+                      offset: unit.file_offset,
+                      bytes: unit.length,
+                    }),
+                  ],
+            ),
+          ];
+          return observedFileEvidence(
+            value,
+            identity,
+            OPERATION,
+            callerAnalysisParameters(rawInput)(parameters),
+            locations,
+            metadataReportSubjectFacts(value),
+          );
+        },
+      },
+      rawInput,
+      options,
+    );
+  }
+}
+
+const validReport = (
+  report: DwarfUnitsReport,
+  input: InspectDwarfUnitsInput,
+): boolean => {
+  if (report.artifact.bytes > input.max_file_bytes) return false;
+  if (report.page.offset !== input.offset || report.page.limit !== input.limit)
+    return false;
+  const requested = input.architecture;
+  if (!machoSelectionAnswersArchitecture(report.selected_slice, requested))
+    return false;
+  // Reports name the CPU family; arm64e and arm64e.x1 select arm64 slices.
+  return (
+    requested === undefined ||
+    report.architecture === machoSliceFamily(requested)
+  );
+};

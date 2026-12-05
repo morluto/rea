@@ -23,12 +23,14 @@ import type {
   ProviderAvailability,
   ProviderIdentity,
   ProviderTargetSupport,
-  RetainedResourceScope,
 } from "../ports/AnalysisProvider.js";
 import type { AnalysisProfileCommitment } from "../domain/analysisProfile.js";
 import type { AppConfig } from "../config/types.js";
 import type { LinuxHopperLauncherVerification } from "../ports/LinuxHopperLauncherVerification.js";
-import { selectedHopperLauncherPath } from "../hopperPaths/HopperLauncherDiscovery.js";
+import {
+  hopperHostSupported,
+  selectedHopperLauncherPath,
+} from "../hopperPaths/HopperLauncherDiscovery.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { Logger } from "pino";
@@ -62,6 +64,8 @@ import {
   reconcileHopperCallers,
   reconciliationChildOptions,
   type HopperCallerNativeReply,
+  hopperAddressReferencesReason,
+  projectHopperAddressReferences,
 } from "./HopperCallerReconciliation.js";
 import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
 
@@ -76,15 +80,7 @@ export class HopperProvider implements AnalysisProviderCandidate {
   readonly #launcherSpelling: string;
   readonly #launcherPath: string;
   readonly #ownedResources = new ArtifactResourceScope();
-  readonly #inspectionOwner: RetainedResourceScope = {
-    retain: (owner, resource) =>
-      this.#ownedResources.retain({
-        kind: "lease",
-        resource,
-        lease: AnalysisCleanupLease.forCloseOwner(owner, resource),
-      }),
-    run: (operation) => this.#ownedResources.run(operation),
-  };
+  readonly #inspectionOwner = this.#ownedResources.forCloseOwners();
 
   /**
    * Host platform, injected so availability and launch-mode decisions can be
@@ -129,7 +125,7 @@ export class HopperProvider implements AnalysisProviderCandidate {
       launcher_path: this.#launcherSpelling,
       platform: this.platform,
     };
-    if (this.platform !== "darwin" && this.platform !== "linux")
+    if (!hopperHostSupported(this.platform))
       return {
         status: "unavailable",
         code: "unsupported_host",
@@ -174,6 +170,14 @@ export class HopperProvider implements AnalysisProviderCandidate {
         status: "unsupported",
         code: "target_kind_unsupported",
         reason: `Hopper cannot directly analyze ${target.kind} targets.`,
+        diagnostics,
+      };
+    if (target.kind === "database" && target.databaseEngine === "ida")
+      return {
+        status: "unsupported",
+        code: "target_format_unsupported",
+        reason:
+          "Hopper cannot open IDA databases. Select the ida provider or open the original executable.",
         diagnostics,
       };
     if (target.kind === "database" && this.platform === "darwin")
@@ -309,7 +313,10 @@ export class HopperProvider implements AnalysisProviderCandidate {
         : "thin";
     const derivedLoaderArgs = hopperLoaderArgsForTarget(
       target,
-      container === "thin" || container === "fat32" || container === "fat64"
+      container === "thin" ||
+        container === "fat" ||
+        container === "fat32" ||
+        container === "fat64"
         ? container
         : undefined,
     );
@@ -514,6 +521,22 @@ export class HopperProvider implements AnalysisProviderCandidate {
                     : await call("procedure_references");
               // A reply outside its contract keeps its raw reply as partial
               // reconciliation Evidence; other failures return directly.
+              // An address outside every procedure has no forward callers to
+              // reconcile: Hopper's recorded references are the observation.
+              if (
+                native.ok &&
+                "target_kind" in native.value &&
+                native.value.target_kind === "address"
+              )
+                return ok(
+                  projectExecution(
+                    operation,
+                    projectHopperAddressReferences(native.value),
+                    // Retain the target identity and completeness facts.
+                    hopperReplyJson(native.value),
+                    hopperAddressReferencesReason(native.value),
+                  ),
+                );
               let nativeReply: Result<
                 HopperCallerNativeReply,
                 HopperReplyContractError

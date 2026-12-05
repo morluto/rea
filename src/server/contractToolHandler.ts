@@ -6,10 +6,6 @@ import type { Logger } from "pino";
 import type { z } from "zod";
 
 import type { ProgressReporter } from "../ports/ProgressReporter.js";
-import {
-  optionalProviderUnavailable,
-  type OptionalProviderLoadFailure,
-} from "../ports/OptionalObservationProviders.js";
 import { mcpProgressReporter } from "./mcpProgress.js";
 import type {
   AnalysisOperationPort,
@@ -17,23 +13,28 @@ import type {
 } from "../ports/AnalysisProvider.js";
 import {
   projectRetainedAnalysis,
-  requireAnalysisViewRetention,
   summarizeRetainedAnalysis,
-  type AnalysisViewRetention,
 } from "../application/analysisView/AnalysisViewService.js";
+import {
+  requireAnalysisViewRetention,
+  type AnalysisViewRetention,
+} from "../application/analysisView/AnalysisViewRetention.js";
 import type { AnalysisViewRequest } from "../domain/analysisView/analysisViewRequest.js";
 import type { EvidenceWriter } from "../application/investigation/InvestigationRecordPort.js";
 import type { ToolContract } from "../contracts/toolContractTypes.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { Evidence } from "../domain/evidence.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import { err, ok, type Result } from "../domain/result.js";
-import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
+import { isRecord } from "../kernel/isRecord.js";
+import { ok, type Result } from "../domain/result.js";
+import { parseAnalysisInput } from "../application/AnalysisInput.js";
 import type { EvidenceMcpServer } from "./EvidenceMcpServer.js";
 import type { ToolResultEncoding } from "./toolResultEncoding.js";
+import type { OverflowRecovery } from "./ToolResultDelivery.js";
 import { logToolExecution } from "./toolLogging.js";
 import type { WithAdmittedAnalysis } from "./analysisAdmission.js";
 import { runAdmittedToolOperation } from "./admittedToolOperation.js";
+import { sessionRefusalError } from "../application/binary/sessionAdmission.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
 import type { InvestigationWorkflowExecution } from "../application/investigation/InvestigationWorkflows.js";
 import { withAdmittedAnalysis as sessionAdmission } from "./analysisAdmission.js";
@@ -60,7 +61,7 @@ export const deliverEvidenceResult = (
   result: Result<Evidence, AnalysisError>,
   contract: ToolContract,
   recordEvidence?: EvidenceWriter["recordEvidence"],
-  viewSource?: JsonValue,
+  viewSource?: JsonValue | (() => JsonValue | undefined),
 ): CallToolResult => {
   if (!result.ok)
     return server.delivery.toPartialErrorToolResult(
@@ -74,46 +75,40 @@ export const deliverEvidenceResult = (
     contract,
     recorded,
     viewSource,
+    recordEvidence,
   );
 };
 
-/**
- * Bind one service-backed handler to its exact named contract through the
- * shared log/execute/record/deliver workflow.
- */
-export const createContractToolHandler =
-  <TOperation extends string>(
-    server: EvidenceMcpServer,
-    service: ContractToolService<TOperation>,
-    logger: Logger,
-    recordEvidence?: EvidenceWriter["recordEvidence"],
-    withAdmittedAnalysis?: WithAdmittedAnalysis,
-  ) =>
-  (contract: ToolContract<TOperation>) =>
-    createEvidenceToolHandler(
-      server,
-      (input, options) => service.execute(contract.name, input, options),
-      logger,
-      recordEvidence,
-      withAdmittedAnalysis,
-    )(contract);
+/** Input admission owns whether inspection receives defaults or caller selections. */
+export type RetainedSummaryOperation<Input> =
+  | {
+      readonly admission: "sdk";
+      readonly summary: (
+        input: Omit<Input, "detail" | "view">,
+        options: ExecutionOptions,
+      ) => Promise<Result<Evidence, AnalysisError>>;
+    }
+  | {
+      readonly admission: "application";
+      readonly summary: (
+        input: unknown,
+        options: ExecutionOptions,
+      ) => Promise<Result<Evidence, AnalysisError>>;
+    };
 
 /** Validate delivery selection before inspection and retain its complete source for summaries. */
 export const createRetainedSummaryToolHandler = <
   Name extends string,
   InputSchema extends z.ZodType<
     Readonly<Record<string, unknown>> & {
-      readonly detail: "complete" | "summary";
+      readonly detail?: "complete" | "summary" | undefined;
       readonly view?: AnalysisViewRequest;
     }
   >,
 >(
   server: EvidenceMcpServer,
   contract: ToolContract<Name, InputSchema>,
-  inspect: (
-    input: Omit<z.output<InputSchema>, "detail" | "view">,
-    options: ExecutionOptions,
-  ) => Promise<Result<Evidence, AnalysisError>>,
+  operation: RetainedSummaryOperation<z.output<InputSchema>>,
   logger: Logger,
   retention: AnalysisViewRetention,
   withAdmittedAnalysis?: WithAdmittedAnalysis,
@@ -121,22 +116,43 @@ export const createRetainedSummaryToolHandler = <
   return createEvidenceToolHandler(
     server,
     async (rawInput, options) => {
-      const parsed = contract.inputSchema.safeParse(rawInput);
-      if (!parsed.success)
-        return err(
-          analysisInputErrorFromIssues(
-            contract.name,
-            parsed.error.issues,
-            rawInput,
-            { cause: parsed.error },
-          ),
-        );
-      const { detail, view, ...input } = parsed.data;
+      if (operation.admission === "sdk") {
+        // The MCP SDK already validated `rawInput` against `contract.inputSchema`.
+        const { detail, view, ...input } = rawInput as z.output<InputSchema>;
+        if (detail === "summary") {
+          const ready = requireAnalysisViewRetention(contract.name, retention);
+          if (!ready.ok) return ready;
+        }
+        const inspected = await operation.summary(input, options);
+        return detail === "summary" && inspected.ok
+          ? projectRetainedAnalysis(
+              inspected.value,
+              retention,
+              view ?? { kind: "summary" },
+            )
+          : inspected;
+      }
+      const parsed = parseAnalysisInput(
+        contract.name,
+        rawInput,
+        contract.inputSchema,
+      );
+      if (!parsed.ok) return parsed;
+      const { detail, view } = parsed.value;
       if (detail === "summary") {
         const ready = requireAnalysisViewRetention(contract.name, retention);
         if (!ready.ok) return ready;
       }
-      const inspected = await inspect(input, options);
+      const inspected = await operation.summary(
+        isRecord(rawInput)
+          ? Object.fromEntries(
+              Object.entries(rawInput).filter(
+                ([field]) => field !== "detail" && field !== "view",
+              ),
+            )
+          : rawInput,
+        options,
+      );
       return detail === "summary" && inspected.ok
         ? projectRetainedAnalysis(
             inspected.value,
@@ -169,12 +185,26 @@ export const createEvidenceToolHandler =
   ) =>
   <TOperation extends string>(contract: ToolContract<TOperation>) =>
   (input: unknown, context: ServerContext) =>
-    runEvidenceToolOperation(
-      { server, logger, recordEvidence, withAdmittedAnalysis, viewSource },
-      contract,
-      undefined,
-      { input, context },
-      operation,
+    runAdmittedToolOperation(
+      server,
+      withAdmittedAnalysis,
+      contract.name,
+      context.mcpReq.signal,
+      async () => {
+        const result = await logToolExecution(logger, contract.name, () =>
+          operation(input, {
+            signal: context.mcpReq.signal,
+            progress: mcpProgressReporter(context),
+          }),
+        );
+        return deliverEvidenceResult(
+          server,
+          result,
+          contract,
+          recordEvidence,
+          viewSource === undefined ? undefined : () => viewSource(input),
+        );
+      },
     );
 
 /** The MCP request a value-returning workflow runs for. */
@@ -186,17 +216,6 @@ export interface ValueToolRequest {
 }
 
 /**
- * A value that commits a record, with the receipt an overflowing response
- * names so the caller still learns what was committed.
- */
-export class CommittedValue {
-  constructor(
-    readonly value: JsonValue,
-    readonly receipt: Readonly<Record<string, JsonValue>>,
-  ) {}
-}
-
-/**
  * Smaller forms of a value, offered in order when the complete value does not
  * fit the response budget. Each keeps the contract's result shape.
  */
@@ -205,11 +224,19 @@ export type ValueAlternatives = (
   budgetBytes: number,
 ) => Iterable<JsonValue>;
 
-/** A value delivered complete when it fits, or as its first fitting alternative. */
-export class ReducibleValue {
+/**
+ * A value with the delivery facts only its producer knows: what a caller can
+ * do when the value does not fit one response (a committed record's receipt,
+ * say), and smaller forms of the value to deliver first, in order, each in
+ * the contract's result shape.
+ */
+export class DeclaredValue {
   constructor(
     readonly value: JsonValue,
-    readonly alternatives: ValueAlternatives,
+    readonly declared: {
+      readonly overflow?: OverflowRecovery;
+      readonly alternatives?: ValueAlternatives;
+    },
   ) {}
 }
 
@@ -237,7 +264,7 @@ export class DetailedFailure {
 
 /** What a value workflow returns. */
 export type ValueOutcome = Result<
-  JsonValue | CommittedValue | ReducibleValue | ForwardedValue,
+  JsonValue | DeclaredValue | ForwardedValue,
   AnalysisError | DetailedFailure
 >;
 
@@ -290,26 +317,19 @@ export const createValueToolHandler =
                 recordEvidence,
               );
         const { value } = result;
-        return value instanceof CommittedValue
+        return value instanceof DeclaredValue
           ? server.delivery.toCallToolResult(
               ok(value.value),
               contract,
-              value.receipt,
+              value.declared,
             )
-          : value instanceof ReducibleValue
-            ? server.delivery.toCallToolResult(
+          : value instanceof ForwardedValue
+            ? server.delivery.toForwardedToolResult(
                 ok(value.value),
                 contract,
-                {},
-                value.alternatives,
+                value.content,
               )
-            : value instanceof ForwardedValue
-              ? server.delivery.toForwardedToolResult(
-                  ok(value.value),
-                  contract,
-                  value.content,
-                )
-              : server.delivery.toCallToolResult(ok(value), contract);
+            : server.delivery.toCallToolResult(ok(value), contract);
       },
     );
 
@@ -463,56 +483,6 @@ export const createApplicationToolHandler =
       },
     );
 
-/** One owner for optional-provider admission, execution, recording and delivery. */
-export const runEvidenceToolOperation = async <Input>(
-  options: {
-    readonly server: EvidenceMcpServer;
-    readonly logger: Logger;
-    readonly recordEvidence: EvidenceWriter["recordEvidence"] | undefined;
-    readonly withAdmittedAnalysis?: WithAdmittedAnalysis | undefined;
-    /** The source a view's overflow recovery may name again, when it has one. */
-    readonly viewSource?: ((input: Input) => JsonValue | undefined) | undefined;
-  },
-  contract: ToolContract,
-  loadFailure: OptionalProviderLoadFailure | undefined,
-  request: { readonly input: Input; readonly context: ServerContext },
-  execute: (
-    input: Input,
-    options: {
-      readonly signal: AbortSignal;
-      readonly progress: ProgressReporter;
-    },
-  ) => Promise<Result<Evidence, AnalysisError>>,
-): Promise<CallToolResult> => {
-  const { input, context } = request;
-  if (loadFailure !== undefined)
-    return options.server.delivery.toCallToolResult(
-      err(optionalProviderUnavailable(loadFailure, contract.name)),
-      contract,
-    );
-  return runAdmittedToolOperation(
-    options.server,
-    options.withAdmittedAnalysis,
-    contract.name,
-    context.mcpReq.signal,
-    async () => {
-      const result = await logToolExecution(options.logger, contract.name, () =>
-        execute(input, {
-          signal: context.mcpReq.signal,
-          progress: mcpProgressReporter(context),
-        }),
-      );
-      return deliverEvidenceResult(
-        options.server,
-        result,
-        contract,
-        options.recordEvidence,
-        options.viewSource?.(input),
-      );
-    },
-  );
-};
-
 /**
  * A provider-backed workflow's Evidence and, when the workflow already
  * recorded it in the session, that record's result: delivery reuses it
@@ -571,6 +541,14 @@ export const createAnalysisToolHandler =
       contract.name,
       signal,
       async (analysis) => {
+        // A composed workflow is refused as a whole, as binary_session
+        // reports it, not through each child operation it would dispatch.
+        const refusal = server.toolAdmission?.(contract.name);
+        if (refusal !== undefined)
+          return server.delivery.toErrorToolResult(
+            sessionRefusalError(contract.name, refusal),
+            contract.returnsTargetContent,
+          );
         const progress = createOperationProgress(
           mcpProgressReporter(context),
           contract.name,
@@ -604,6 +582,8 @@ export const createAnalysisToolHandler =
                   analyzed.value.evidence,
                   contract,
                   analyzed.value.recorded,
+                  undefined,
+                  retention.recordEvidence,
                 );
         return progress.complete(response);
       },
