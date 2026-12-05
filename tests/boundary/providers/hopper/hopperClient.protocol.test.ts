@@ -313,6 +313,23 @@ describe("HopperClient response lifecycle", () => {
       message: "safe fake failure",
     });
   });
+
+  it("reports out-of-segment address with segment range info", async () => {
+    const client = await startClient();
+
+    const result = await client.callTool("out_of_segment_invalid_request");
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toMatchObject({
+      _tag: "HopperRemoteError",
+      diagnosticType: "invalid_request",
+    });
+    // The error message should include segment range information
+    expect(result.error.safeMessage).toContain("Address");
+    expect(result.error.safeMessage).toContain("outside every segment");
+    expect(result.error.safeMessage).toContain("segments span");
+  });
 });
 
 describe("HopperClient reply framing", () => {

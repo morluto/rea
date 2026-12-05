@@ -151,6 +151,52 @@ describe("analysis error projection: Hopper provider failures", () => {
       message: expect.stringContaining("Hopper analysis failed"),
     });
   });
+
+  it("reports an address outside every segment with segment range info", () => {
+    const projected = projectAnalysisError(
+      new HopperRemoteError(
+        -32000,
+        "Address 0xb000 is outside every segment (segments span 0x140001000–0x140020000). Provider addresses are virtual addresses; inspect_pe_imports reports each slot's iat_va.",
+        {
+          diagnosticType: "invalid_request",
+          operation: "xrefs",
+        },
+      ),
+    );
+
+    expect(projected).toMatchObject({
+      code: "invalid_request",
+      category: "invalid_input",
+      details: {
+        diagnostic_type: "invalid_request",
+      },
+      remediation: {
+        action:
+          "Correct the reported address, document, or arguments and retry.",
+      },
+    });
+    expect(projected.message).toContain(
+      "Address 0xb000 is outside every segment",
+    );
+    expect(projected.message).toContain("segments span");
+  });
+
+  it("keeps the plain invalid_request remediation on remote failure", () => {
+    const projected = projectAnalysisError(
+      new HopperRemoteError(-32000, "Address is outside every segment", {
+        diagnosticType: "invalid_request",
+        operation: "xrefs",
+      }),
+    );
+
+    expect(projected).toMatchObject({
+      code: "invalid_request",
+      remediation: {
+        action:
+          "Correct the reported address, document, or arguments and retry.",
+      },
+    });
+  });
 });
 
 describe("analysis error projection: Hopper startup failures", () => {
