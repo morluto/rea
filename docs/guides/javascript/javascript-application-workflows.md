@@ -259,6 +259,11 @@ EventEmitter receiver with an unchanged listener contract. Replaced methods,
 escaped constructors and changes through shared module exports retain a
 candidate operation instead. An unawaited dynamic import is a Promise, not a
 module namespace.
+For known Node file-open calls, the analyzer omits acquisitions when the path
+is missing, is a primitive Node rejects, or is a literal string containing NUL.
+String, Buffer, URL, computed and spread paths remain undecided when they may be
+accepted. Stream constructors retain their separate `fd` override behavior. This
+argument proof does not check that a path exists or execute the analyzed source.
 For `fs/promises.open`, a binding receiving the Promise is distinct from one
 receiving the awaited FileHandle. Awaiting the Promise later does not replace
 the original binding, but `h = await h` can replace it with the FileHandle.
