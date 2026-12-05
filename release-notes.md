@@ -770,6 +770,7 @@
 * **jvm:** share constant-pool pair decoding ([#16747](https://github.com/morluto/rea/issues/16747)) ([98d8840](https://github.com/morluto/rea/commit/98d8840f00fe60bd2a038562bfc188a1b8cb222f))
 * **kernel-module:** share section admission ([#15511](https://github.com/morluto/rea/issues/15511)) ([c72115f](https://github.com/morluto/rea/commit/c72115f803665ee224ec8966b36565788d4a921f))
 * **ktx:** share mip-level region construction ([#17037](https://github.com/morluto/rea/issues/17037)) ([1431b46](https://github.com/morluto/rea/commit/1431b4682e1411e2bad8a622afc79367243a2285))
+* **kuna:** reuse installation observation types ([#17062](https://github.com/morluto/rea/issues/17062)) ([f15a2dd](https://github.com/morluto/rea/commit/f15a2ddeeab05360a859afe941e7a9db221b743c))
 * **labview:** derive report facts during block traversal ([#15905](https://github.com/morluto/rea/issues/15905)) ([127b5a5](https://github.com/morluto/rea/commit/127b5a53cbc88f14d386cd711c5bb6596bded309))
 * **layout:** slice the selected page once ([#16077](https://github.com/morluto/rea/issues/16077)) ([38abed5](https://github.com/morluto/rea/commit/38abed5337e8793cc9c0be81d04b679383a22120))
 * **ledger:** reuse evaluation maps for orphan manifest IDs ([#15898](https://github.com/morluto/rea/issues/15898)) ([34fa343](https://github.com/morluto/rea/commit/34fa343534cfd27fb9ebdc0ef3add8501b46024f))
