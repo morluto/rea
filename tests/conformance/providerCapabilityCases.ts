@@ -170,6 +170,10 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   peResources: { cases: ["tests/acceptance/applications/peResources.test.ts"] },
   nugetNupkg: { cases: ["tests/acceptance/nugetNupkgCli.test.ts"] },
   vsixPackage: { cases: ["tests/acceptance/vsixPackageCli.test.ts"] },
+  tvPackage: {
+    exempt:
+      "No public CLI or MCP workflow test covers TV package inspection yet.",
+  },
   ociImageLayout: { cases: ["tests/acceptance/ociImageLayoutCli.test.ts"] },
   pythonPyc: { cases: ["tests/acceptance/pythonPycCli.test.ts"] },
   recordedCrash: { cases: ["tests/boundary/mcp/recordedCrashMcp.test.ts"] },

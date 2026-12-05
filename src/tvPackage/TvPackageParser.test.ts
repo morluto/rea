@@ -1,0 +1,555 @@
+import { describe, expect, it, vi } from "vitest";
+import * as xmlDocument from "../domain/xmlDocument.js";
+import {
+  inspectTizenPackageInputSchema,
+  inspectWebosPackageInputSchema,
+} from "../domain/tvPackage/tvPackage.js";
+import { parseTizenPackage, TIZEN_LIMITATIONS } from "./TizenPackageParser.js";
+import { parseWebosPackage } from "./WebosPackageParser.js";
+import { TvPackageProvider } from "./TvPackageProvider.js";
+import {
+  projectTizenPackageView,
+  projectWebosPackageView,
+  tizenPackageSummarySchema,
+  webosPackageSummarySchema,
+} from "../domain/analysisView/tvPackageView.js";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import * as expansionBudget from "../domain/artifactExpansionBudget.js";
+
+describe("TV package container admission", () => {
+  it("rejects invalid ZIP magic", async () => {
+    const input = inspectTizenPackageInputSchema.parse({ path: "/app.wgt" });
+    await expect(
+      parseTizenPackage(Buffer.from("invalid"), input),
+    ).rejects.toThrow(/Input does not start with a ZIP local file/);
+  });
+
+  it("rejects invalid ar magic", async () => {
+    const input = inspectWebosPackageInputSchema.parse({ path: "/app.ipk" });
+    await expect(
+      parseWebosPackage(Buffer.from("invalid"), input),
+    ).rejects.toThrow(/Input does not start with the ar archive magic/);
+  });
+});
+
+import { Uint8ArrayWriter, ZipWriter, TextReader } from "@zip.js/zip.js";
+import { gzipSync } from "node:zlib";
+
+const zipFixture = async (entries: [string, string][]) => {
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  for (const [name, value] of entries)
+    await writer.add(name, new TextReader(value));
+  return writer.close();
+};
+
+const tarFixture = (entries: [string, string][]) => {
+  const chunks: Buffer[] = [];
+  for (const [name, text] of entries) {
+    const data = Buffer.from(text);
+    const header = Buffer.alloc(512);
+    header.write(name, 0);
+    header.write("0000644\0", 100);
+    header.write("0000000\0", 108);
+    header.write("0000000\0", 116);
+    header.write(data.length.toString(8).padStart(11, "0") + "\0", 124);
+    header.write("00000000000\0", 136);
+    header.fill(32, 148, 156);
+    header[156] = 48;
+    header.write("ustar\0", 257);
+    const sum = header.reduce((total, byte) => total + byte, 0);
+    header.write(sum.toString(8).padStart(6, "0") + "\0 ", 148);
+    chunks.push(header, data, Buffer.alloc((512 - (data.length % 512)) % 512));
+  }
+  return Buffer.concat([...chunks, Buffer.alloc(1024)]);
+};
+
+const arFixture = (entries: [string, Buffer][]) =>
+  Buffer.concat([
+    Buffer.from("!<arch>\n"),
+    ...entries.flatMap(([name, data]) => {
+      const header = `${(name + "/").padEnd(16)}${"0".padEnd(12)}${"0".padEnd(6)}${"0".padEnd(6)}${"100644".padEnd(8)}${String(data.length).padEnd(10)}\x60\n`;
+      return [
+        Buffer.from(header),
+        data,
+        ...(data.length % 2 ? [Buffer.from("\n")] : []),
+      ];
+    }),
+  ]);
+
+const tizenInput = inspectTizenPackageInputSchema.parse({ path: "/app.wgt" });
+const webosInput = inspectWebosPackageInputSchema.parse({ path: "/app.ipk" });
+
+describe("TV package archive fixtures", () => {
+  it("ignores foreign Tizen metadata", async () => {
+    const xml = `<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" xmlns:ext="urn:foreign"><ext:application id="spoof"/><ext:privilege name="spoof"/><tizen:application id="real"/><tizen:privilege name="real"/></widget>`;
+    const result = await parseTizenPackage(
+      await zipFixture([["config.xml", xml]]),
+      tizenInput,
+    );
+    expect(result.config_xml?.tizen_application?.id).toBe("real");
+    expect(result.config_xml?.privileges).toEqual(["real"]);
+  });
+
+  it("reports config.xml beyond the entry limit without claiming it is absent", async () => {
+    const result = await parseTizenPackage(
+      await zipFixture([
+        ["index.html", "html"],
+        ["config.xml", "<widget/>"],
+      ]),
+      { ...tizenInput, max_entries: 1 },
+    );
+    expect(result.config_xml).toBeNull();
+    expect(result.coverage.truncated).toBe(true);
+    expect(result.coverage.total_entries).toBe(2);
+    expect(result.coverage.limitations).toContain(
+      "config.xml appears beyond the max_entries limit and was not parsed.",
+    );
+    expect(result.coverage.limitations).not.toContain(
+      TIZEN_LIMITATIONS.noConfigXml,
+    );
+  });
+
+  it.each(["config.xml", "author-signature.xml", "signature1.xml"])(
+    "refuses a duplicate %s beyond the listing limit",
+    async (name) => {
+      const alternate = name.replace(/\.xml$/, ".xm_");
+      const xml =
+        name === "config.xml"
+          ? "<widget/>"
+          : '<Signature><Reference URI="index.html"/></Signature>';
+      const bytes = Buffer.from(
+        await zipFixture([
+          [name, xml],
+          [alternate, xml],
+        ]),
+      );
+      const original = Buffer.from(alternate);
+      for (
+        let at = bytes.indexOf(original);
+        at !== -1;
+        at = bytes.indexOf(original, at + 1)
+      )
+        bytes[at + original.length - 1] = 108;
+      const result = await parseTizenPackage(bytes, {
+        ...tizenInput,
+        max_entries: 1,
+      });
+      expect(result.coverage.unreadable_entries).toBe(1);
+      expect(result.coverage.limitations.join(" ")).toContain(
+        `Duplicate ZIP member path "${name}"`,
+      );
+      if (name === "config.xml") expect(result.config_xml).toBeNull();
+      else expect(result.signatures.referenced_uris).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["pages/my%20page.html?mode=1#top", true],
+    ["./pages/my%20page.html#top", true],
+    ["missing.html?x=1", false],
+    ["https://example.com/index.html", null],
+    ["http:/index.html", null],
+    ["bad%ZZ.html", null],
+  ])("resolves content URI %s", async (src, present) => {
+    const result = await parseTizenPackage(
+      await zipFixture([
+        ["config.xml", `<widget><content src="${src}"/></widget>`],
+        ["pages/my page.html", "html"],
+      ]),
+      tizenInput,
+    );
+    expect(result.config_xml?.content_src).toBe(src);
+    expect(result.config_xml?.content_src_present).toBe(present);
+  });
+
+  it("keeps missing content unknown when the listing is truncated", async () => {
+    const bytes = await zipFixture([
+      ["config.xml", '<widget><content src="index.html"/></widget>'],
+      ["index.html", "html"],
+    ]);
+    const result = await parseTizenPackage(bytes, {
+      ...tizenInput,
+      max_entries: 1,
+    });
+    expect(result.coverage.truncated).toBe(true);
+    expect(result.config_xml?.content_src_present).toBeNull();
+    expect(result.signatures.author_signature_present).toBeNull();
+  });
+
+  it.each(["author-signature.xml", "signature1.xml"])(
+    "reports unreadable signature %s for each skipped reason",
+    async (name) => {
+      const writer = new ZipWriter(new Uint8ArrayWriter());
+      await writer.add("config.xml", new TextReader("<widget/>"));
+      await writer.add(name, new TextReader("<Signature/>"), {
+        password: "fixture",
+      });
+      const encrypted = await parseTizenPackage(
+        await writer.close(),
+        tizenInput,
+      );
+      expect(encrypted.coverage).toMatchObject({
+        status: "partial",
+        unreadable_entries: 1,
+      });
+      expect(encrypted.coverage.limitations.join(" ")).toContain(
+        `Signature "${name}" is encrypted`,
+      );
+
+      const oversized = await parseTizenPackage(
+        await zipFixture([
+          ["config.xml", "<widget/>"],
+          [name, "<Signature/>" + " ".repeat(100)],
+        ]),
+        { ...tizenInput, max_manifest_bytes: 32 },
+      );
+      expect(oversized.coverage).toMatchObject({
+        status: "partial",
+        unreadable_entries: 1,
+      });
+      expect(oversized.coverage.limitations.join(" ")).toContain(
+        `Manifest "${name}" exceeds`,
+      );
+
+      const alternate = name.replace(/\.xml$/, ".xm_");
+      const duplicate = Buffer.from(
+        await zipFixture([
+          ["config.xml", "<widget/>"],
+          [name, "<Signature/>"],
+          [alternate, "<Signature/>"],
+        ]),
+      );
+      const original = Buffer.from(alternate);
+      for (
+        let at = duplicate.indexOf(original);
+        at !== -1;
+        at = duplicate.indexOf(original, at + 1)
+      )
+        duplicate[at + original.length - 1] = 108;
+      const ambiguous = await parseTizenPackage(duplicate, tizenInput);
+      expect(ambiguous.coverage).toMatchObject({
+        status: "partial",
+        unreadable_entries: 1,
+      });
+      expect(ambiguous.coverage.limitations.join(" ")).toContain(
+        `Duplicate ZIP member path "${name}"`,
+      );
+    },
+  );
+
+  it("reports author signature presence with complete and truncated listings", async () => {
+    const absent = await parseTizenPackage(
+      await zipFixture([["config.xml", "<widget/>"]]),
+      tizenInput,
+    );
+    expect(absent.signatures.author_signature_present).toBe(false);
+    const present = await parseTizenPackage(
+      await zipFixture([
+        ["author-signature.xml", "<Signature/>"],
+        ["config.xml", "<widget/>"],
+      ]),
+      { ...tizenInput, max_entries: 1 },
+    );
+    expect(present.coverage.truncated).toBe(true);
+    expect(present.signatures.author_signature_present).toBe(true);
+  });
+
+  it("reports malformed signature XML as unreadable", async () => {
+    const result = await parseTizenPackage(
+      await zipFixture([
+        ["config.xml", "<widget/>"],
+        ["author-signature.xml", "<Signature>"],
+      ]),
+      tizenInput,
+    );
+    expect(result.coverage.unreadable_entries).toBe(1);
+    expect(result.coverage.status).toBe("partial");
+    expect(result.coverage.limitations).toContain(
+      'Signature "author-signature.xml" is not well-formed XML.',
+    );
+  });
+
+  it("propagates a signature expansion budget failure", async () => {
+    const budget = vi
+      .spyOn(expansionBudget, "artifactExpansionBudgetBytes")
+      .mockReturnValue(10);
+    try {
+      await expect(
+        parseTizenPackage(
+          await zipFixture([
+            ["config.xml", "<widget/>"],
+            ["author-signature.xml", "<Signature/>"],
+          ]),
+          tizenInput,
+        ),
+      ).rejects.toMatchObject({
+        failure: { kind: "limit", limit: { name: "max_expansion_bytes" } },
+      });
+    } finally {
+      budget.mockRestore();
+    }
+  });
+
+  it("bounds summary manifest arrays while retaining complete evidence", async () => {
+    const many = Array.from({ length: 20 }, (_, i) => `item${i}`);
+    const manifest = `<widget xmlns:tizen="http://tizen.org/ns/widgets">${many.map((v) => `<tizen:privilege name="${v}"/><feature name="${v}"/><access origin="${v}"/><tizen:metadata key="${v}" value="v"/><tizen:app-control/>`).join("")}</widget>`;
+    const tizen = await parseTizenPackage(
+      await zipFixture([["config.xml", manifest]]),
+      tizenInput,
+    );
+    const webos = await parseWebosPackage(
+      arFixture([
+        [
+          "data.tar.gz",
+          gzipSync(
+            tarFixture([
+              [
+                "appinfo.json",
+                JSON.stringify({ requiredPermissions: many, services: many }),
+              ],
+            ]),
+          ),
+        ],
+      ]),
+      webosInput,
+    );
+    const artifact = { path: "/app", bytes: 1, sha256: "a".repeat(64) };
+    const parent = {
+      evidenceId: `ev_${"a".repeat(64)}`,
+      operation: "inspect_tizen_package",
+      predicateType: "test",
+      limitations: [],
+      normalizedResult: { ...tizen, artifact },
+    };
+    const tizenView = projectTizenPackageView(parent, { kind: "summary" });
+    if (!tizenView.ok) throw tizenView.error;
+    const tizenSummary = tizenPackageSummarySchema.parse(
+      tizenView.value.summary,
+    );
+    for (const field of [
+      "privileges",
+      "features",
+      "access_origins",
+      "metadata",
+      "app_controls",
+    ] as const)
+      expect(tizenSummary.config_xml?.[field]).toHaveLength(16);
+    expect(tizen.config_xml?.privileges).toHaveLength(20);
+    expect(tizenView.value.limitations.join(" ")).toContain("limited to 16");
+    const webosView = projectWebosPackageView(
+      {
+        ...parent,
+        operation: "inspect_webos_package",
+        normalizedResult: { ...webos, artifact },
+      },
+      { kind: "summary" },
+    );
+    if (!webosView.ok) throw webosView.error;
+    const webosSummary = webosPackageSummarySchema.parse(
+      webosView.value.summary,
+    );
+    expect(webosSummary.appinfo?.required_permissions).toHaveLength(16);
+    expect(webosSummary.appinfo?.services).toHaveLength(16);
+  });
+
+  it("returns cancellation when Tizen parsing is aborted", async () => {
+    const dir = await mkdtemp(join(process.cwd(), ".tv-package-test-"));
+    const provider = new TvPackageProvider();
+    const controller = new AbortController();
+    const parse = vi.spyOn(xmlDocument, "parseXmlDocumentWithinNodeLimit");
+    const original = parse.getMockImplementation();
+    try {
+      const path = join(dir, "app.wgt");
+      await writeFile(path, await zipFixture([["config.xml", "<widget/>"]]));
+      parse.mockImplementation((...args) => {
+        controller.abort();
+        return original!(...args);
+      });
+      const result = await provider.inspectTizen(
+        { ...tizenInput, path },
+        { signal: controller.signal },
+      );
+      expect(result.ok).toBe(false);
+      if (!result.ok)
+        expect(result.error).toMatchObject({ _tag: "AnalysisCancelledError" });
+    } finally {
+      parse.mockRestore();
+      await provider.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+  it("reads Tizen metadata, signatures and member kinds", async () => {
+    const result = await parseTizenPackage(
+      await zipFixture([
+        [
+          "config.xml",
+          '<widget id="app" version="1"><name>App</name><content src="index.html"/></widget>',
+        ],
+        [
+          "author-signature.xml",
+          '<Signature><Reference URI="index.html"/></Signature>',
+        ],
+        ["index.html", "html"],
+        ["app.js", "js"],
+        ["lib.so", "so"],
+        ["app.wasm", "wasm"],
+      ]),
+      tizenInput,
+    );
+    expect(result.config_xml).toMatchObject({
+      well_formed: true,
+      widget_id: "app",
+      content_src_present: true,
+    });
+    expect(result.signatures.referenced_uris).toContain("index.html");
+    expect(result.contents.map((entry) => entry.path)).toContain("app.wasm");
+  });
+
+  it("reports missing and malformed Tizen manifests and traversal", async () => {
+    for (const entries of [
+      [["../evil.js", "x"]],
+      [["config.xml", "<widget>"]],
+    ] as [string, string][][]) {
+      const result = await parseTizenPackage(
+        await zipFixture(entries),
+        tizenInput,
+      );
+      expect(result.coverage.status).toBe("partial");
+    }
+    const result = await parseTizenPackage(
+      await zipFixture([["../evil.js", "x"]]),
+      tizenInput,
+    );
+    expect(result.coverage.limitations.join(" ")).toContain("path-traversal");
+  });
+
+  it("preserves unknown ZIP listing coverage with or without a manifest", async () => {
+    for (const entries of [
+      [["config.xml", "<widget/>"]],
+      [["index.html", "html"]],
+    ] as [string, string][][]) {
+      const original = Buffer.from(await zipFixture(entries));
+      const directory = original.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+      const bytes = Buffer.concat([
+        original.subarray(0, directory),
+        Buffer.from([0]),
+        original.subarray(directory),
+      ]);
+      const end = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+      bytes.writeUInt32LE(directory + 1, end + 16);
+
+      const result = await parseTizenPackage(bytes, tizenInput);
+      expect(result.coverage.status).toBe("unknown");
+      expect(result.signatures.author_signature_present).toBeNull();
+      expect(result.coverage.limitations.join(" ")).toContain(
+        "ZIP central directory does not account for",
+      );
+    }
+  });
+
+  it("reports the XML node limit separately from malformed XML", async () => {
+    const parse = vi.spyOn(xmlDocument, "parseXmlDocumentWithinNodeLimit");
+    parse.mockReturnValueOnce({
+      ok: false,
+      error: { kind: "node-limit", maximum: 42, required: 43 },
+    });
+    try {
+      const result = await parseTizenPackage(
+        await zipFixture([["config.xml", "<widget/>"]]),
+        tizenInput,
+      );
+      expect(result.coverage.limitations).toContain(
+        'Manifest "config.xml" exceeds 42 XML nodes and was not parsed.',
+      );
+      expect(result.coverage.limitations).not.toContain(
+        "config.xml is not well-formed XML.",
+      );
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("refuses an ambiguous duplicate ZIP manifest", async () => {
+    const bytes = Buffer.from(
+      await zipFixture([
+        ["config.xml", "<widget/>"],
+        ["config.xm_", "<widget/>"],
+      ]),
+    );
+    const original = Buffer.from("config.xm_");
+    for (
+      let at = bytes.indexOf(original);
+      at !== -1;
+      at = bytes.indexOf(original, at + 1)
+    )
+      bytes[at + original.length - 1] = 108;
+    const result = await parseTizenPackage(bytes, tizenInput);
+    expect(result.config_xml).toBeNull();
+    expect(result.coverage.status).toBe("partial");
+    expect(result.coverage.limitations.join(" ")).toContain(
+      "Duplicate ZIP member path",
+    );
+  });
+
+  it("reads webOS control and app metadata", async () => {
+    const archive = arFixture([
+      [
+        "control.tar.gz",
+        gzipSync(tarFixture([["control", "Package: app\nVersion: 1\n"]])),
+      ],
+      [
+        "data.tar.gz",
+        gzipSync(
+          tarFixture([
+            [
+              "appinfo.json",
+              JSON.stringify({
+                id: "app",
+                main: "index.html",
+                requiredPermissions: ["network"],
+                services: ["svc"],
+              }),
+            ],
+            ["index.html", "ok"],
+            ["app.js", "x"],
+            ["lib.so", "x"],
+            ["app.wasm", "x"],
+          ]),
+        ),
+      ],
+    ]);
+    const result = await parseWebosPackage(archive, webosInput);
+    expect(result.control).toMatchObject({ package: "app" });
+    expect(result.appinfo).toMatchObject({
+      id: "app",
+      main_present: true,
+      required_permissions: ["network"],
+      services: ["svc"],
+    });
+  });
+
+  it("reads webOS app metadata with a UTF-8 BOM", async () => {
+    const archive = arFixture([
+      [
+        "data.tar.gz",
+        gzipSync(tarFixture([["appinfo.json", '\uFEFF{"id":"bom.app"}']])),
+      ],
+    ]);
+    const result = await parseWebosPackage(archive, webosInput);
+    expect(result.appinfo).toMatchObject({ well_formed: true, id: "bom.app" });
+  });
+
+  it("reports missing and malformed webOS manifests", async () => {
+    for (const entries of [[["index.html", "x"]], [["appinfo.json", "{"]]] as [
+      string,
+      string,
+    ][][]) {
+      const result = await parseWebosPackage(
+        arFixture([["data.tar.gz", gzipSync(tarFixture(entries))]]),
+        webosInput,
+      );
+      expect(result.coverage.status).toBe("partial");
+    }
+  });
+});
