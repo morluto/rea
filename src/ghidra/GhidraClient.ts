@@ -1,5 +1,6 @@
 import { GhidraRunStatus } from "./GhidraRunStatus.js";
 import {
+  ghidraStartupHeartbeat,
   reportGhidraQueueBoundary,
   tailGhidraProgress,
 } from "./GhidraProgress.js";
@@ -395,12 +396,13 @@ export class GhidraClient {
         startup: true,
         signal,
         progress,
-        createUpdate: (elapsedSeconds) => ({
-          phase: "ghidra_startup",
-          completed: 0,
-          total: null,
-          message: `Waiting for Ghidra startup (${String(elapsedSeconds)}s elapsed); import, auto-analysis and bridge readiness may still be pending`,
-        }),
+        createUpdate: (elapsedSeconds) =>
+          ghidraStartupHeartbeat(
+            elapsedSeconds,
+            this.#options.checkpoint?.queue_build === undefined
+              ? undefined
+              : (this.#runId ?? this.#options.runId),
+          ),
       });
       return this.#options.checkpoint?.queue_build === undefined
         ? waiting
