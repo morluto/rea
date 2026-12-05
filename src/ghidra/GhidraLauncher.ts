@@ -1254,7 +1254,8 @@ export const ghidraHeadlessArguments = (
           options.disabledAnalyzers.join(","),
         ]),
     ...(existing !== undefined ||
-    options.packedProgramPath !== undefined ||
+    (options.packedProgramPath !== undefined &&
+      options.restoringAnalysisQueue !== true) ||
     (options.platform ?? HOST_PLATFORM.platform) === "win32"
       ? []
       : [

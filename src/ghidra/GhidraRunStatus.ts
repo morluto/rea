@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { utf8HeadExcerpt } from "../domain/utf8HeadExcerpt.js";
 import type { ProgressUpdate } from "../ports/ProgressReporter.js";
-import { ArtifactResourceScope } from "../resources/index.js";
+import type { ArtifactResourceScope } from "../resources/index.js";
 import type { GhidraPackedProgram } from "./GhidraCheckpoint.js";
 import { writeGhidraProfileArtifact } from "./GhidraFileArtifacts.js";
 import { tailGhidraProgress } from "./GhidraProgress.js";
@@ -15,7 +15,6 @@ type Status = "starting" | "running" | TerminalStatus;
 /** Owns one atomic, bounded status record for one admitted Ghidra attempt. */
 export class GhidraRunStatus {
   readonly #startedAt = new Date().toISOString();
-  readonly #resources = new ArtifactResourceScope();
   readonly #source: {
     kind: "fresh_analysis" | "completed_cache" | "pending_queue";
     packedSha256?: string;
@@ -30,6 +29,7 @@ export class GhidraRunStatus {
     private readonly directory: string,
     private readonly runId: string,
     input: GhidraPackedProgram | undefined,
+    private readonly resources: ArtifactResourceScope,
     private readonly onFailure: (cause: unknown) => void,
   ) {
     this.#source =
@@ -71,15 +71,12 @@ export class GhidraRunStatus {
     await this.#pending;
     await this.#observe(true);
     await this.#publish(status, details);
-    await this.#resources
-      .close()
-      .catch((cause: unknown) => this.#failed(cause));
   }
 
   async #observe(preferCounted: boolean): Promise<void> {
     const latest = await tailGhidraProgress(
       join(this.directory, "ghidra.log"),
-      this.#resources,
+      this.resources,
       undefined,
       preferCounted ? { preferCounted: true } : {},
     ).catch(() => undefined);
@@ -120,7 +117,7 @@ export class GhidraRunStatus {
               }),
           ...details,
         }) + "\n",
-        this.#resources,
+        this.resources,
       );
       await rename(pending, join(this.directory, "status.json"));
     } catch (cause: unknown) {

@@ -20,6 +20,9 @@ export const composedWorkflowFixture = async (
     readonly profiled?: boolean;
     readonly live?: boolean;
     readonly spoofedEvidenceId?: string;
+    readonly beforeHealth?: (
+      progress?: import("../../src/ports/ProgressReporter.js").ProgressReporter,
+    ) => Promise<void>;
     readonly beforeSummary?: (
       progress?: import("../../src/ports/ProgressReporter.js").ProgressReporter,
     ) => Promise<void>;
@@ -57,6 +60,8 @@ export const composedWorkflowFixture = async (
     createClient: () => ({
       execute: async (operation, _parameters, execution) => {
         calls.push(operation);
+        if (operation === "health")
+          await options.beforeHealth?.(execution?.progress);
         if (operation === "read_binary_inventory_summary")
           await options.beforeSummary?.(execution?.progress);
         if (
