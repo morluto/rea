@@ -4,16 +4,19 @@ import { err, ok, type Result } from "../domain/result.js";
 import {
   declaredOptionType,
   isCountOption,
+  optionFlagKeys,
   optionFlagName,
 } from "./optionFields.js";
 
 /**
  * REA's argv parser for one command: binds tokens to the command's
  * positionals and options, then validates them with the command's schemas.
- * Option keys are camelCase; each is spelled only `--kebab-case` on the
- * command line. The schema key spelling (`--camelCase`) is refused with the
- * documented flag as its suggestion. A boolean option is set by its
- * bare flag and cleared by `--no-<flag>`; `--flag=value` and `--flag value`
+ * Option keys are camelCase; each is spelled `--kebab-case` on the
+ * command line. A snake_case option key keeps its snake_case flag and also
+ * accepts the kebab-case spelling. The camelCase schema key spelling
+ * (`--camelCase`) is refused with the documented flag as its suggestion. A
+ * boolean option is set by its bare flag and cleared by `--no-<flag>`;
+ * `--flag=value` and `--flag value`
  * both bind a value. An invalid boolean or number literal stays bound when
  * a later occurrence would replace it. An array option collects every
  * occurrence; a short alias may be stacked (`-ab`) when all but the last
@@ -183,15 +186,21 @@ export const validateCliInputs = (
 const stringField = (issue: object, key: string): string =>
   (Reflect.get(issue, key) as string | undefined) ?? "";
 
-/** Refuse an unknown flag, naming the documented one for a schema key. */
+/** Refuse an unknown flag, naming the documented one for a close spelling. */
 const unknownFlagFailure = (
   known: ReadonlySet<string>,
   prefix: "--" | "--no-",
   raw: string,
 ): Result<never, CliArgvFailure> => {
   const flag = `${prefix}${raw}`;
-  if (!known.has(raw)) return parseFailure(`Unknown flag: ${flag}`);
-  const documented = `${prefix}${optionFlagName(raw)}`;
+  const documentedName = known.has(raw)
+    ? optionFlagName(raw)
+    : [...known]
+        .map(optionFlagName)
+        .find((name) => name === raw.replaceAll("_", "-"));
+  if (documentedName === undefined)
+    return parseFailure(`Unknown flag: ${flag}`);
+  const documented = `${prefix}${documentedName}`;
   return err({
     kind: "flag_spelling",
     message: `Unknown flag: ${flag}. Did you mean ${documented}?`,
@@ -209,8 +218,8 @@ export const parseCliArgv = (
   const known = new Set(
     optionsSchema === undefined ? [] : Object.keys(optionsSchema.shape),
   );
-  /** The documented `--flag` name for each option key. */
-  const keyOf = new Map([...known].map((name) => [optionFlagName(name), name]));
+  /** Accepted `--flag` spellings for each option key. */
+  const keyOf = optionFlagKeys(known);
   const optionName = (raw: string): string | undefined => keyOf.get(raw);
   const unknownFlag = (prefix: "--" | "--no-", raw: string) =>
     unknownFlagFailure(known, prefix, raw);
