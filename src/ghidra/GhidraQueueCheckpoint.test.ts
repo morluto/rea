@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -202,5 +202,61 @@ it.each([
         ...(source === undefined ? {} : { checkpointSha256: source.sha256 }),
       }),
     ]);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "allocates a durable warm-cache attempt without a writable scheduler queue",
+  async () => {
+    const root = await createTestTempDirectory("rea-queue-cache-");
+    const profile = createAnalysisProfile(
+      { id: "ghidra", name: "Ghidra", version: "12.4" },
+      {},
+    );
+    const resources = new ArtifactResourceScope();
+    const options = { queueBuild: sha("Ghidra build") };
+    const target = sha("target");
+    const initial = await resolveGhidraCheckpoint(
+      root,
+      target,
+      profile,
+      resources,
+      undefined,
+      options,
+    );
+    const writer = new GhidraCheckpoint(initial, resources);
+    const packed = join(root, "completed.gzf");
+    await writeFile(packed, "completed");
+    try {
+      await writer.admit("first");
+      await writer.publish(packed);
+    } finally {
+      await writer.close();
+    }
+    const selected = await resolveGhidraCheckpoint(
+      root,
+      target,
+      profile,
+      resources,
+      undefined,
+      options,
+    );
+    const reader = new GhidraCheckpoint(selected, resources);
+    try {
+      expect(await reader.admit("warm")).toMatchObject({
+        sha256: sha("completed"),
+      });
+      const attempt = await reader.beginQueueAttempt("warm");
+      expect(attempt).toBeDefined();
+      if (attempt === undefined) return;
+      expect(
+        JSON.parse(await readFile(join(attempt.directory, "run.json"), "utf8")),
+      ).toMatchObject({ run_id: "warm" });
+      await expect(access(attempt.snapshots)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    } finally {
+      await reader.close();
+    }
   },
 );
