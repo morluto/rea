@@ -85,6 +85,11 @@ const captureFailureOutput = (argv: readonly string[], terminal: boolean) => {
   return { output, text };
 };
 
+const inspectTargetMetadata = (duration: string) => ({
+  command: "inspect-target",
+  duration,
+});
+
 describe("CLI human-TTY failure rendering", () => {
   it("renders concise human text with CLI-only issue hint for unsupported_target on a TTY", async () => {
     const projection = unsupportedTargetProjection();
@@ -134,12 +139,9 @@ describe("CLI human-TTY failure rendering", () => {
       const projection = build();
       const { output, text } = captureFailureOutput(["inspect-target"], true);
 
-      expect(
-        await output.write(projection, {
-          command: "inspect-target",
-          duration: "2ms",
-        }),
-      ).toBe(true);
+      expect(await output.write(projection, inspectTargetMetadata("2ms"))).toBe(
+        true,
+      );
       expect(output.handled).toBe(true);
       expect(output.failed).toBe(false);
       const rendered = text();
@@ -157,12 +159,9 @@ describe("CLI human-TTY failure rendering", () => {
 
     const { output, text } = captureFailureOutput(["inspect-target"], true);
 
-    expect(
-      await output.write(projection, {
-        command: "inspect-target",
-        duration: "1ms",
-      }),
-    ).toBe(true);
+    expect(await output.write(projection, inspectTargetMetadata("1ms"))).toBe(
+      true,
+    );
     const rendered = text();
     expect(rendered).toContain(
       `Error (${projection.code}): ${projection.message}`,
@@ -176,12 +175,9 @@ describe("CLI human-TTY failure rendering", () => {
     const projection = unsupportedTargetProjection();
     const { output, text } = captureFailureOutput(["inspect-target"], false);
 
-    expect(
-      await output.write(projection, {
-        command: "inspect-target",
-        duration: "1ms",
-      }),
-    ).toBe(true);
+    expect(await output.write(projection, inspectTargetMetadata("1ms"))).toBe(
+      true,
+    );
     const rendered = text();
     expect(rendered).toContain("code: unsupported_target");
     expect(rendered).toContain("category: unsupported_target");
@@ -219,12 +215,9 @@ describe("CLI human-TTY failure rendering", () => {
       const output = createCliResultOutput(parsed, destination);
       if (output === undefined) throw new Error("Missing CLI result output");
 
-      expect(
-        await output.write(projection, {
-          command: "inspect-target",
-          duration: "1ms",
-        }),
-      ).toBe(true);
+      expect(await output.write(projection, inspectTargetMetadata("1ms"))).toBe(
+        true,
+      );
       expect(output.handled).toBe(true);
       expect(output.failed).toBe(false);
 
@@ -260,10 +253,7 @@ describe("CLI human-TTY failure rendering", () => {
     if (output === undefined) throw new Error("Missing CLI result output");
 
     await expect(
-      output.write(unsupportedTargetProjection(), {
-        command: "inspect-target",
-        duration: "1ms",
-      }),
+      output.write(unsupportedTargetProjection(), inspectTargetMetadata("1ms")),
     ).rejects.toBe(cause);
     expect(output.handled).toBe(true);
     expect(output.failed).toBe(true);
@@ -292,12 +282,9 @@ describe("CLI human-TTY failure rendering", () => {
     );
 
     output.begin(parseCliOutputArguments(["inspect-target"]));
-    expect(
-      await output.write(projection, {
-        command: "inspect-target",
-        duration: "1ms",
-      }),
-    ).toBe(true);
+    expect(await output.write(projection, inspectTargetMetadata("1ms"))).toBe(
+      true,
+    );
     expect(text()).toContain(CLI_ISSUE_REPORT_URL);
   });
 
