@@ -1,4 +1,5 @@
 import { isRecord } from "../kernel/isRecord.js";
+import type { ProgressReporter } from "../ports/ProgressReporter.js";
 import { unknownTarget } from "../domain/targetIdentity.js";
 import { AnalysisWorkScope } from "../ports/AnalysisWorkScope.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
@@ -119,6 +120,7 @@ export const executeComposedWorkflow = async (
   analysis: AnalysisOperationPort,
   execute: (observed: WorkflowAnalysisPort) => EnhancedResult,
   budget?: ComposedLimitationBudget,
+  progress?: ProgressReporter,
 ): Promise<ComposedWorkflowResult> => {
   const limitations = new Map<string, SourceLimitation>();
   const evidenceLinks = new Set<string>();
@@ -172,6 +174,9 @@ export const executeComposedWorkflow = async (
     execute: async (operation, parameters, options) => {
       let execution = await analysis.execute(operation, parameters, {
         ...options,
+        ...(options?.progress === undefined && progress !== undefined
+          ? { progress }
+          : {}),
         workScope,
       });
       if (execution.ok && execution.value.sourceEvidence !== undefined) {

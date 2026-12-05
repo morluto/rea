@@ -1,4 +1,8 @@
-import type { ProgressUpdate } from "../ports/ProgressReporter.js";
+import type {
+  ProgressReporter,
+  ProgressUpdate,
+} from "../ports/ProgressReporter.js";
+import type { GhidraPackedProgram } from "./GhidraCheckpoint.js";
 import {
   type ArtifactResourceScope,
   withArtifactRegularFile,
@@ -65,6 +69,7 @@ export async function tailGhidraProgress(
   path: string,
   resources: ArtifactResourceScope,
   signal?: AbortSignal,
+  options: { readonly preferCounted?: true } = {},
 ): Promise<ProgressUpdate | undefined> {
   return withArtifactRegularFile(
     path,
@@ -83,9 +88,61 @@ export async function tailGhidraProgress(
       if (offset !== 0) lines.shift();
       for (const line of lines.reverse()) {
         const result = parseGhidraProgress(line);
-        if (result !== undefined) return result;
+        if (
+          result !== undefined &&
+          (options.preferCounted !== true || result.total !== null)
+        )
+          return result;
       }
       return undefined;
     },
   );
+}
+
+/** Readiness receipts describe the startup boundary and the verified source it consumed. */
+export async function reportGhidraQueueBoundary(
+  progress: ProgressReporter,
+  runId: string | undefined,
+  event: "starting" | "ready",
+  source?: GhidraPackedProgram,
+): Promise<void> {
+  const provenance =
+    source === undefined
+      ? "fresh_analysis"
+      : source.queue === undefined
+        ? "completed_cache"
+        : "pending_queue";
+  try {
+    await progress.report(
+      event === "starting"
+        ? {
+            phase: "ghidra_startup",
+            completed: 0,
+            total: null,
+            message: "Starting Ghidra with persistent analysis checkpoints",
+            ...(runId === undefined ? {} : { runId }),
+          }
+        : {
+            phase: "ghidra_ready",
+            completed: 1,
+            total: 1,
+            pending: 0,
+            percent: 100,
+            terminal: true,
+            checkpointSource: provenance,
+            message:
+              source === undefined
+                ? "Ghidra completed initial analysis and published a packed Program"
+                : source.queue === undefined
+                  ? "Ghidra restored a verified completed Program checkpoint"
+                  : "Ghidra replayed the pending analysis queue and published a completed Program",
+            ...(source === undefined
+              ? {}
+              : { checkpointSha256: source.sha256 }),
+            ...(runId === undefined ? {} : { runId }),
+          },
+    );
+  } catch {
+    // Reporting cannot change the result of the analysis or its cache publication.
+  }
 }

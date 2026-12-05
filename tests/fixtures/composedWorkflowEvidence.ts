@@ -20,7 +20,9 @@ export const composedWorkflowFixture = async (
     readonly profiled?: boolean;
     readonly live?: boolean;
     readonly spoofedEvidenceId?: string;
-    readonly beforeSummary?: () => Promise<void>;
+    readonly beforeSummary?: (
+      progress?: import("../../src/ports/ProgressReporter.js").ProgressReporter,
+    ) => Promise<void>;
   } = {},
 ) => {
   const directory = await createTestTempDirectory("rea-workflow-links-");
@@ -53,10 +55,10 @@ export const composedWorkflowFixture = async (
       ? {}
       : { resolveAnalysisProfile: async () => ok({ profile }) }),
     createClient: () => ({
-      execute: async (operation) => {
+      execute: async (operation, _parameters, execution) => {
         calls.push(operation);
         if (operation === "read_binary_inventory_summary")
-          await options.beforeSummary?.();
+          await options.beforeSummary?.(execution?.progress);
         if (
           !["health", "address_name", "read_binary_inventory_summary"].includes(
             operation,
