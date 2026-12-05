@@ -1323,6 +1323,7 @@
 * **ci:** share empty history selection expectation ([#16636](https://github.com/morluto/rea/issues/16636)) ([64cbcb7](https://github.com/morluto/rea/commit/64cbcb7662e428df6d3525e078a39300a839b074))
 * **ci:** share full test-plan expectations ([#17184](https://github.com/morluto/rea/issues/17184)) ([9484a25](https://github.com/morluto/rea/commit/9484a258f6ddb3d577921b2805bb62af442a0b95))
 * **ci:** share missing timing history assertions ([#16359](https://github.com/morluto/rea/issues/16359)) ([a095642](https://github.com/morluto/rea/commit/a095642e2c7c6b6a62d9d101e769d7dbe8c5c4ed))
+* **ci:** share npm cache retention fixture setup ([#17245](https://github.com/morluto/rea/issues/17245)) ([ded29a9](https://github.com/morluto/rea/commit/ded29a9f0b3d8cbf37603ac99b269c61be02e71a))
 * **ci:** share ordered compiler-cache fixture writes ([#17187](https://github.com/morluto/rea/issues/17187)) ([d7ffa07](https://github.com/morluto/rea/commit/d7ffa07535bdb5e551591a23d5cbc623ad9e593d))
 * **ci:** share PR health fixture inputs ([#16292](https://github.com/morluto/rea/issues/16292)) ([5532889](https://github.com/morluto/rea/commit/553288963f12112edcba13292517f2196bf15e49))
 * **ci:** share repository reads in required-lane fixtures ([#16707](https://github.com/morluto/rea/issues/16707)) ([fb131b6](https://github.com/morluto/rea/commit/fb131b6cc9787913e9328276f39cc048183ebb2e))
