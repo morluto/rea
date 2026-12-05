@@ -56,6 +56,7 @@
 * **model:** inspect PyTorch checkpoints and pickle opcodes statically ([#16257](https://github.com/morluto/rea/issues/16257)) ([d28ee2b](https://github.com/morluto/rea/commit/d28ee2b6390ea2df665ce5520768ba89f5cd0b27))
 * **native:** identify Nim, Zig, GHC, OCaml and D toolchains ([#16252](https://github.com/morluto/rea/issues/16252)) ([73582aa](https://github.com/morluto/rea/commit/73582aa342a731361de9d0b7f4658f6629ccb6a8))
 * **setup:** register Mistral Vibe CLI client ([#15278](https://github.com/morluto/rea/issues/15278)) ([07de725](https://github.com/morluto/rea/commit/07de725f17f2d6a1cf76a9c348cdc9a45bb41f0f))
+* **website:** add a beginner's guide, case-study pictures and FAQ answers ([#16987](https://github.com/morluto/rea/issues/16987)) ([1da3afc](https://github.com/morluto/rea/commit/1da3afc139b862599003ca63869a79e48d8f446d))
 * **website:** add a footer with product and community links ([0a9eb0a](https://github.com/morluto/rea/commit/0a9eb0af6b17a89a03a2ee4bec4582edf173c456))
 * **website:** improve search reach and complete 27 language editions ([#16783](https://github.com/morluto/rea/issues/16783)) ([ca66ab6](https://github.com/morluto/rea/commit/ca66ab63baceffdc9f22bea9490c07aed179ca54))
 * **website:** offer the reader's language when the browser prefers another edition ([#16765](https://github.com/morluto/rea/issues/16765)) ([78ac4ae](https://github.com/morluto/rea/commit/78ac4ae5f678fbfb9e03e0cb73044ae91d6ddc39))
