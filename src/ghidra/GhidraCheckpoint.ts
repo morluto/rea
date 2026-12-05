@@ -540,6 +540,16 @@ export class GhidraCheckpoint {
     const directory = await realpath(this.selection.directory);
     this.#admission = undefined;
     this.#source = undefined;
+    if (
+      this.selection.queue_build !== undefined &&
+      (await readManifest(this.selection, this.resources, signal)) === null
+    ) {
+      this.#queueLease = await this.#acquireLease(
+        { directory, runId },
+        signal,
+        "ghidra-queue-checkpoint-v1",
+      );
+    }
     const generation = await readGeneration(
       this.selection,
       this.resources,
@@ -569,11 +579,11 @@ export class GhidraCheckpoint {
         this.selection.directory,
         "an admitted checkpoint lease is required",
       );
-    this.#queueLease = await this.#acquireLease(
-      this.#admission,
-      signal,
-      "ghidra-queue-checkpoint-v1",
-    );
+    if (this.#queueLease === undefined)
+      throw failure(
+        this.selection.directory,
+        "a queue writer lease is required",
+      );
     assertArtifactReadActive(signal);
     const directory = join(
       this.selection.directory,
