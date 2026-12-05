@@ -135,7 +135,11 @@ Evidence is attached.
 
 The file-byte allowance and conservative expanded-facts allowance are each
 32 MiB resource policies, not OpenAPI format limits. `max_file_bytes` can lower
-the input allowance. Native JSON parsing additionally checks available heap
+the input allowance. `max_alias_expansions` bounds YAML alias expansion for an
+OpenAPI YAML document (default 100, up to 1,000,000); a document that shares an
+anchor across more nodes than the budget admits is refused with `details.limit`
+naming the parameter, so raise it rather than editing the anchors. Native JSON
+parsing additionally checks available heap
 against the shared representation-expansion estimate before decoding. The
 shared JSON nesting limit is 1,000, including uninterpreted schema regions.
 Capacity refusals are typed; reply paging does not increase parser allowances.

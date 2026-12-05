@@ -18,11 +18,10 @@ import {
 import { getHeapStatistics } from "node:v8";
 import { nativeJsonParseRequiredBytes } from "../JsonInputFile.js";
 import { API_CONTRACT_OPERATION } from "../../domain/apiContract/apiContract.js";
+import { apiContractAliasExpansionsLimit } from "../../domain/apiContract/apiContractQuery.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-
-const YAML_ALIAS_LIMIT = 100;
 
 /**
  * Walk the composed node tree without recursion. `yaml`'s own `visit` helper
@@ -154,6 +153,7 @@ const duplicateKeyDiagnostic = (
 export const decodeOpenApiYaml = (
   bytes: Uint8Array,
   path: string,
+  maxAliasExpansions: number,
   aliasedCollections?: WeakSet<object>,
 ): Result<unknown, AnalysisError> => {
   // YAML composition allocates the decoded text, the composed document and its
@@ -376,13 +376,35 @@ export const decodeOpenApiYaml = (
   let value: unknown;
   try {
     value = document.toJS({
-      maxAliasCount: YAML_ALIAS_LIMIT,
+      maxAliasCount: maxAliasExpansions,
       onAnchor(value: unknown, references) {
         if (references > 1 && typeof value === "object" && value !== null)
           aliasedCollections?.add(value);
       },
     });
   } catch (cause: unknown) {
+    // The `yaml` composer raises the same ReferenceError for an unresolved
+    // alias and for an alias expansion past its count bound. Only the latter
+    // is a resource refusal with a caller-selectable limit; the former stays
+    // an input error.
+    if (
+      cause instanceof ReferenceError &&
+      cause.message.includes("Excessive alias count")
+    )
+      return err(
+        new AnalysisResourceConstraintError(
+          API_CONTRACT_OPERATION,
+          "capacity",
+          "OpenAPI YAML alias expansion exceeded the per-call budget.",
+          { max_alias_expansions: maxAliasExpansions },
+          {
+            cause,
+            limit: apiContractAliasExpansionsLimit(maxAliasExpansions),
+            retryable: false,
+            remediationAction: `Raise max_alias_expansions above ${String(maxAliasExpansions)} or reduce the document's shared anchors.`,
+          },
+        ),
+      );
     // An unresolved alias reference and an alias expansion over the count
     // bound both throw out of `toJS`; they are expected refusals of this
     // document, not defects of the process. The thrown message names the alias

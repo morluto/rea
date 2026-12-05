@@ -78,7 +78,12 @@ const importDocument = async (
     input.format === "openapi-yaml" ? new WeakSet<object>() : undefined;
   const document =
     input.format === "openapi-yaml"
-      ? decodeOpenApiYaml(bytes, input.path, aliasedCollections)
+      ? decodeOpenApiYaml(
+          bytes,
+          input.path,
+          input.max_alias_expansions,
+          aliasedCollections,
+        )
       : decodeJsonDocument(bytes, input.path);
   if (!document.ok) return document;
   const parsed = await completeApiContractSteps(

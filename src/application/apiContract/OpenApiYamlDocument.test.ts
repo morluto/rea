@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import { apiContractSchema } from "../../domain/apiContract/apiContract.js";
+import { API_CONTRACT_ALIAS_EXPANSIONS_BUDGET } from "../../domain/apiContract/apiContractQuery.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { inspectApiContractEvidence } from "./ApiContractService.js";
@@ -135,6 +136,7 @@ it("keeps the source binding when an anchor name is reused", () => {
       ].join("\n"),
     ),
     "/owned.yaml",
+    API_CONTRACT_ALIAS_EXPANSIONS_BUDGET.default_value,
   );
   if (!decoded.ok) throw decoded.error;
   expect(decoded.value).toEqual({
@@ -341,6 +343,7 @@ it("decodes only the JSON-compatible shape the shared parser already accepts", (
   const decoded = decodeOpenApiYaml(
     Buffer.from('openapi: "3.1.0"\ninfo: {title: t, version: "1"}\n'),
     "/owned.yaml",
+    API_CONTRACT_ALIAS_EXPANSIONS_BUDGET.default_value,
   );
   expect(decoded).toEqual({
     ok: true,
@@ -349,6 +352,7 @@ it("decodes only the JSON-compatible shape the shared parser already accepts", (
   const unsupported = decodeOpenApiYaml(
     Buffer.from("openapi: 3.3.0\ninfo: {}\n"),
     "/owned.yaml",
+    API_CONTRACT_ALIAS_EXPANSIONS_BUDGET.default_value,
   );
   // Version refusal belongs to the shared parser, not the decoder.
   expect(unsupported.ok).toBe(true);
@@ -363,9 +367,14 @@ it("reads a leading byte order mark as an encoding signature", () => {
   const withMark = decodeOpenApiYaml(
     Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(document)]),
     "/owned.yaml",
+    API_CONTRACT_ALIAS_EXPANSIONS_BUDGET.default_value,
   );
   expect(withMark).toEqual(
-    decodeOpenApiYaml(Buffer.from(document), "/owned.yaml"),
+    decodeOpenApiYaml(
+      Buffer.from(document),
+      "/owned.yaml",
+      API_CONTRACT_ALIAS_EXPANSIONS_BUDGET.default_value,
+    ),
   );
   expect(withMark).toEqual({
     ok: true,
@@ -699,3 +708,36 @@ const refusalOf = (result: Awaited<ReturnType<typeof importText>>) => {
     issues: details?.issues ?? [],
   };
 };
+
+it("refuses alias expansion past the per-call budget with a resource limit", async () => {
+  // One anchored map referenced by two aliases: `yaml` counts each reference's
+  // transitive size, so a budget of 1 is exceeded on the first expansion.
+  const doc = [
+    "openapi: 3.0.4",
+    'info: {title: Owned API, version: "1"}',
+    "paths:",
+    "  /a: &shared {get: {operationId: a}}",
+    "  /b: *shared",
+  ].join("\n");
+  const root = await createTestTempDirectory("rea-api-contract-yaml-alias-");
+  const path = join(root, "alias-budget.yaml");
+  await writeFile(path, doc);
+  const result = await inspectApiContractEvidence(
+    {
+      path,
+      format: "openapi-yaml",
+      detail: "complete",
+      max_alias_expansions: 1,
+    },
+    new ArtifactResourceScope(),
+  );
+  expect(result.ok).toBe(false);
+  if (result.ok) throw new Error("expected a refusal over the alias budget");
+  const limit = projectAnalysisError(result.error).details?.limit;
+  expect(limit).toMatchObject({
+    control_kind: "parameter",
+    parameter: "max_alias_expansions",
+    effective_value: 1,
+    unit: "count",
+  });
+});
