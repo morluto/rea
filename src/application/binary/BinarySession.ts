@@ -798,6 +798,9 @@ export class BinarySession
     cleanupRecovery?: (
       failure: AnalysisError | undefined,
     ) => Promise<Result<null, AnalysisError>>,
+    releaseCancelledValue?: (
+      value: Value,
+    ) => Promise<Result<null, AnalysisError>>,
   ): Promise<Result<Result<Value, AnalysisError>, AnalysisError>> {
     if (this.#shutdownStarted)
       return Promise.resolve(
@@ -871,6 +874,22 @@ export class BinarySession
       const value = await operation();
       this.#externalMutationCleanupFailure =
         !value.ok && value.error.cleanupIncomplete ? value.error : undefined;
+      const releaseCancelled = async (
+        failure: AnalysisError,
+      ): Promise<AnalysisError> => {
+        if (!value.ok || releaseCancelledValue === undefined) return failure;
+        const released = await releaseCancelledValue(value.value);
+        const composed = released.ok
+          ? failure
+          : analysisErrorWithCleanupDependencies(
+              failure,
+              released.error,
+              operationName,
+            );
+        if (composed.cleanupIncomplete)
+          this.#externalMutationCleanupFailure = composed;
+        return composed;
+      };
       if (retireTarget) {
         const retired = await this.#closeActive({});
         if (!retired.ok) {
@@ -883,20 +902,23 @@ export class BinarySession
                   operationName,
                 )
               : primary;
-          return err(
-            isAborted(signal)
-              ? analysisErrorWithCancellation(
-                  failure,
-                  cancelledBy(operationName, signal),
-                )
-              : failure,
-          );
+          if (isAborted(signal)) {
+            const cancellation = cancelledBy(operationName, signal);
+            return err(
+              await releaseCancelled(
+                analysisErrorWithCancellation(failure, cancellation),
+              ),
+            );
+          }
+          return err(failure);
         }
       }
-      if (isAborted(signal))
+      if (isAborted(signal)) {
+        const cancellation = cancelledBy(operationName, signal);
         return err(
-          completionFailure(value, cancelledBy(operationName, signal)),
+          await releaseCancelled(completionFailure(value, cancellation)),
         );
+      }
       return ok(value);
     });
   }
