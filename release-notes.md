@@ -1395,6 +1395,7 @@
 * **nativeaot:** share PE parser fixture setup ([#16396](https://github.com/morluto/rea/issues/16396)) ([7629b1a](https://github.com/morluto/rea/commit/7629b1aadabd932bb6ad05562edccc5bef535ce4))
 * **native:** change the Mach-O source size when simulating a mutation ([#15798](https://github.com/morluto/rea/issues/15798)) ([044f330](https://github.com/morluto/rea/commit/044f3309a8b89c703528488d65af41410baadaae))
 * **native:** give the unaligned FAT slice case its spare byte explicitly ([0bfff49](https://github.com/morluto/rea/commit/0bfff49176c0df91947f574c77f3dc6bb7bd19f0)), refs [#15534](https://github.com/morluto/rea/issues/15534)
+* **native:** reuse the analysis view projection fixture ([#16957](https://github.com/morluto/rea/issues/16957)) ([aa70cd6](https://github.com/morluto/rea/commit/aa70cd60c52b01b073df3858b9661d69e1b77f3e))
 * **native:** share dispatch environment fixtures ([#16357](https://github.com/morluto/rea/issues/16357)) ([059f129](https://github.com/morluto/rea/commit/059f12937787933db2b63c4f56da0fd85479b2ab))
 * **native:** share ELF text initializer expectations ([#16635](https://github.com/morluto/rea/issues/16635)) ([41c3963](https://github.com/morluto/rea/commit/41c3963cff16097a5510884427b6b67d834f8314))
 * **native:** share empty Swift dispatch coverage fixtures ([#16473](https://github.com/morluto/rea/issues/16473)) ([803ec4a](https://github.com/morluto/rea/commit/803ec4aca8a8168f6387b10b1f644ba2a5c6097a))
