@@ -776,6 +776,7 @@ const PATH_SCOPES = {
     "README*.md",
     "docs/readme/README*.md",
     ".github/workflows/website-check.yml",
+    ".github/workflows/website-contributors.yml",
     ".github/workflows/website-pages.yml",
   ],
 };

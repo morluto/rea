@@ -75,36 +75,28 @@ export type StateProvenance =
         | "projection"
         | "variant";
     }
-  | {
+  | (Pick<StateEntity, "type" | "collection" | "id"> & {
       readonly source: "state";
       readonly view: "item";
-      readonly type: string;
-      readonly collection: string;
-      readonly id: string;
-    }
-  | {
+    })
+  | (Pick<StateEntity, "type" | "collection"> & {
       readonly source: "state";
       readonly view: "list";
-      readonly type: string;
-      readonly collection: string;
       readonly membership: "all" | "query" | "recorded";
       readonly listed: number;
-    }
+    })
   | {
       readonly source: "state";
       readonly view: "document" | "document-write";
       readonly path: string;
     }
-  | {
+  | (Pick<StateEntity, "type" | "collection" | "id"> & {
       readonly source: "state";
       /** A write applied to the state, or the recorded answer for an entity it does not hold. */
       readonly view: "create" | "update" | "delete" | "missing";
-      readonly type: string;
-      readonly collection: string;
-      readonly id: string;
       /** Every entity a bulk call wrote, in body order; `id` is the first. */
       readonly ids?: readonly string[];
-    };
+    });
 
 /** A replay answer that also says whether the state or a recording produced it. */
 export interface StateAnswer extends ReplayResult {
