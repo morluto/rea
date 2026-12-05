@@ -79,6 +79,8 @@ export type AssetUtilLauncher = (
   options: OwnedProviderProcessSpawnOptions,
 ) => Promise<SpawnedOwnedProviderProcess>;
 
+type ReadAssetCatalog = (path: string, signal?: AbortSignal) => Promise<string>;
+
 /** Inspect compiled asset catalog metadata without extracting rendition bytes. */
 export const analyzeAppleAssetCatalogs = async (input: {
   readonly bundlePath: string;
@@ -89,10 +91,7 @@ export const analyzeAppleAssetCatalogs = async (input: {
   readonly signal?: AbortSignal;
   readonly resources?: ArtifactResourceScope;
   /** Produce one catalog's metadata without a process; tests of parsing only. */
-  readonly runAssetUtil?: (
-    path: string,
-    signal?: AbortSignal,
-  ) => Promise<string>;
+  readonly runAssetUtil?: ReadAssetCatalog;
   readonly assetUtilLauncher?: AssetUtilLauncher;
   readonly analyzeInterfaceBuilder?: typeof analyzeInterfaceBuilderBundle;
   /** The host whose assetutil runs; tests select macOS on another host. */
@@ -264,10 +263,7 @@ const collectAssetCatalogs = async (input: {
   /** The selected producer_limits.output_bytes: per stream and across catalogs. */
   readonly outputBytes: number;
   readonly outputLimit: AnalysisLimit;
-  readonly runAssetUtil?: (
-    path: string,
-    signal?: AbortSignal,
-  ) => Promise<string>;
+  readonly runAssetUtil?: ReadAssetCatalog;
   readonly assetUtilLauncher?: AssetUtilLauncher;
 }) => {
   const { outputBytes } = input;
@@ -366,10 +362,7 @@ const collectAssetCatalogs = async (input: {
 const inspectAssetCatalogEntry = async (input: {
   readonly reader: DirectoryArtifactReader;
   readonly entry: ArtifactEntry;
-  readonly runAssetUtil: (
-    path: string,
-    signal?: AbortSignal,
-  ) => Promise<string>;
+  readonly runAssetUtil: ReadAssetCatalog;
   readonly resources: ArtifactResourceScope;
   readonly outputBytes: number;
   readonly outputLimit: AnalysisLimit;

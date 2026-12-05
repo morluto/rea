@@ -118,7 +118,6 @@ interface FrameSpan {
 }
 
 interface WalkSuccess {
-  readonly ok: true;
   readonly frames: readonly FrameSpan[];
   readonly consumed: number;
   readonly inputExhausted: boolean;
@@ -228,7 +227,6 @@ function* walkFrames(
       ? allowance
       : undefined;
   return {
-    ok: true,
     frames,
     consumed: offset,
     inputExhausted,
@@ -381,11 +379,7 @@ const decodeDataFrame = (
   return { bytes: ownedZstandardBytes(bounded.bytes) };
 };
 
-interface PreparedDecode {
-  readonly frames: readonly FrameSpan[];
-  readonly consumed: number;
-  readonly inputExhausted: boolean;
-  readonly frameAllowanceReached?: ZstandardFrameAllowance;
+interface PreparedDecode extends WalkSuccess {
   readonly options: DecompressOptions;
 }
 
@@ -452,12 +446,7 @@ function* prepareDecode(
   const walked = yield* walkFrames(bytes, resolved.value, mode);
   if ("reason" in walked) return walked;
   return {
-    frames: walked.frames,
-    consumed: walked.consumed,
-    inputExhausted: walked.inputExhausted,
-    ...(walked.frameAllowanceReached === undefined
-      ? {}
-      : { frameAllowanceReached: walked.frameAllowanceReached }),
+    ...walked,
     options: {
       maxOutputLength: options.maxOutputLength ?? bufferConstants.MAX_LENGTH,
       windowLogMax: options.windowLogMax ?? ZSTANDARD_WINDOW_LOG_MAX,

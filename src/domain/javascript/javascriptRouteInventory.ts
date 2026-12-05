@@ -124,14 +124,8 @@ const inventoryShape = z.strictObject({
 export const javaScriptRouteInventorySchema = inventoryShape.superRefine(
   (value, context) => {
     const sources = new Set<string>(),
-      routes = new Map<
-        string,
-        z.infer<typeof javaScriptInventoryRouteSchema>
-      >(),
-      occurrences = new Map<
-        string,
-        z.infer<typeof javaScriptRouteOccurrenceSchema>
-      >();
+      routes = new Map<string, JavaScriptInventoryRoute>(),
+      occurrences = new Map<string, JavaScriptRouteOccurrence>();
     for (const source of value.sources) {
       if (
         sources.has(source.id) ||

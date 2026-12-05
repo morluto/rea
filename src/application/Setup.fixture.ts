@@ -23,6 +23,14 @@ import { DEFAULT_CATALOG_IDENTITY } from "../contracts/catalog/catalogIdentity.j
 import type { ClientRegistrationStatus } from "./ClientRegistrationStatus.js";
 import { currentClientRegistrationCommand } from "./ClientRegistrationIdentity.js";
 
+export const createSupportedUbuntu = () =>
+  ({
+    id: "ubuntu",
+    versionId: "24.04",
+    packageFamily: "deb",
+    hopperSetupSupported: true,
+  }) as const;
+
 /** Recording setup host for service-level planning and recovery tests. */
 export class FakeSetupHost implements SetupHost {
   readonly platform: NodeJS.Platform;

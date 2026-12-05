@@ -6,14 +6,16 @@ import {
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
-  parseXmlDocumentWithinNodeLimit,
   xmlChildrenNamed,
   xmlFirstChildNamed,
+  xmlFirstChildTrimmedText,
 } from "../xmlDocument.js";
+import { readSvdDeviceElement } from "./firmwareSvdXml.js";
 import {
   DEFAULT_SVD_XML_NODES,
   formatHexAddress,
   MAX_SVD_XML_NODES,
+  stripSvdLeadingZeros,
   type FirmwareLiteralPoolArchitecture,
   type FirmwareMmioRegionKind,
 } from "./firmwareMmio.js";
@@ -71,32 +73,27 @@ interface RelativeSpanDescriptor {
   readonly stride: number;
 }
 
-type SvdRegItemTemplate =
+type SvdRegItemTemplate = {
+  readonly name: string | null;
+  readonly derivedFrom: string | null;
+  readonly relOffset: number;
+  readonly ownSizeBits: number | null;
+  readonly dimIndex: string | null;
+  readonly expandedFrames: bigint;
+  readonly hasDerivedRef: boolean;
+} & (
   | {
       readonly kind: "register";
-      readonly name: string | null;
-      readonly derivedFrom: string | null;
-      readonly relOffset: number;
-      readonly ownSizeBits: number | null;
       readonly dim: number | null;
       readonly dimIncrement: number | null;
-      readonly dimIndex: string | null;
-      readonly expandedFrames: bigint;
-      readonly hasDerivedRef: boolean;
     }
   | {
       readonly kind: "cluster";
-      readonly name: string | null;
-      readonly derivedFrom: string | null;
-      readonly relOffset: number;
-      readonly ownSizeBits: number | null;
       readonly dim: number;
       readonly dimIncrement: number;
-      readonly dimIndex: string | null;
       readonly children: readonly SvdRegItemTemplate[];
-      readonly expandedFrames: bigint;
-      readonly hasDerivedRef: boolean;
-    };
+    }
+);
 
 interface RawSvdPeripheral {
   readonly name: string;
@@ -111,29 +108,15 @@ interface RawSvdPeripheral {
 const CLASSIFICATION_CACHE_CAPACITY = 65_536;
 const SVD_COOPERATIVE_STEP = 16_384;
 
-const trimmedText = (element: Element | undefined): string | null => {
-  if (element === undefined) return null;
-  const text = (element.textContent ?? "").trim();
-  return text.length > 0 ? `${text}` : null;
-};
-
-const stripLeadingZeros = (digits: string): string => {
-  let idx = 0;
-  while (idx < digits.length - 1 && digits.charCodeAt(idx) === 0x30) {
-    idx += 1;
-  }
-  return digits.slice(idx);
-};
-
 const parseUnsigned32 = (raw: string): number | null => {
   const normalized = raw.trim();
   let parsed = Number.NaN;
   if (/^0x[0-9a-fA-F]+$/u.test(normalized)) {
-    const sig = stripLeadingZeros(normalized.slice(2));
+    const sig = stripSvdLeadingZeros(normalized.slice(2));
     if (sig.length > 8) return null;
     parsed = Number.parseInt(sig, 16);
   } else if (/^[0-9]+$/u.test(normalized)) {
-    const sig = stripLeadingZeros(normalized);
+    const sig = stripSvdLeadingZeros(normalized);
     if (sig.length > 10) return null;
     parsed = Number.parseInt(sig, 10);
   }
@@ -149,11 +132,11 @@ const extractAddressBlockDescriptors = (
   const blocks: RelativeSpanDescriptor[] = [];
   for (const block of xmlChildrenNamed(peripheralEl, "addressBlock")) {
     const usage = (
-      trimmedText(xmlFirstChildNamed(block, "usage")) ?? ""
+      xmlFirstChildTrimmedText(block, "usage") ?? ""
     ).toLowerCase();
     if (usage === "reserved") continue;
-    const offsetText = trimmedText(xmlFirstChildNamed(block, "offset"));
-    const sizeText = trimmedText(xmlFirstChildNamed(block, "size"));
+    const offsetText = xmlFirstChildTrimmedText(block, "offset");
+    const sizeText = xmlFirstChildTrimmedText(block, "size");
     if (offsetText === null || sizeText === null) continue;
     const blockOffset = parseUnsigned32(offsetText);
     const blockSize = parseUnsigned32(sizeText);
@@ -179,20 +162,20 @@ const trimmedAttrCaseInsensitive = (
 };
 
 const parseRegisterTemplate = (regEl: Element): SvdRegItemTemplate | null => {
-  const offsetText = trimmedText(xmlFirstChildNamed(regEl, "addressOffset"));
+  const offsetText = xmlFirstChildTrimmedText(regEl, "addressOffset");
   if (offsetText === null) return null;
   const relOffset = parseUnsigned32(offsetText);
   if (relOffset === null) return null;
-  const name = trimmedText(xmlFirstChildNamed(regEl, "name"));
+  const name = xmlFirstChildTrimmedText(regEl, "name");
   const derivedFrom = trimmedAttrCaseInsensitive(regEl, "derivedfrom");
-  const ownSizeText = trimmedText(xmlFirstChildNamed(regEl, "size"));
+  const ownSizeText = xmlFirstChildTrimmedText(regEl, "size");
   const ownSizeBits =
     ownSizeText !== null ? parseUnsigned32(ownSizeText) : null;
   if (ownSizeText !== null && (ownSizeBits === null || ownSizeBits === 0)) {
     return null;
   }
-  const dimText = trimmedText(xmlFirstChildNamed(regEl, "dim"));
-  const dimIndex = trimmedText(xmlFirstChildNamed(regEl, "dimIndex"));
+  const dimText = xmlFirstChildTrimmedText(regEl, "dim");
+  const dimIndex = xmlFirstChildTrimmedText(regEl, "dimIndex");
   if (dimText === null) {
     return {
       kind: "register",
@@ -209,7 +192,7 @@ const parseRegisterTemplate = (regEl: Element): SvdRegItemTemplate | null => {
   }
   const dim = parseUnsigned32(dimText);
   if (dim === null || dim === 0) return null;
-  const incText = trimmedText(xmlFirstChildNamed(regEl, "dimIncrement"));
+  const incText = xmlFirstChildTrimmedText(regEl, "dimIncrement");
   const dimIncrement = incText !== null ? parseUnsigned32(incText) : null;
   if (incText !== null && (dimIncrement === null || dimIncrement === 0)) {
     return null;
@@ -298,13 +281,11 @@ function* parseRegisterTemplatesSteps(
           continue;
         }
         if (child.localName !== "cluster") continue;
-        const offsetText = trimmedText(
-          xmlFirstChildNamed(child, "addressOffset"),
-        );
+        const offsetText = xmlFirstChildTrimmedText(child, "addressOffset");
         if (offsetText === null) continue;
         const clusterOffset = parseUnsigned32(offsetText);
         if (clusterOffset === null) continue;
-        const ownSizeText = trimmedText(xmlFirstChildNamed(child, "size"));
+        const ownSizeText = xmlFirstChildTrimmedText(child, "size");
         const ownSizeBits =
           ownSizeText !== null ? parseUnsigned32(ownSizeText) : null;
         if (
@@ -313,15 +294,13 @@ function* parseRegisterTemplatesSteps(
         ) {
           continue;
         }
-        const dimText = trimmedText(xmlFirstChildNamed(child, "dim"));
-        const dimIndex = trimmedText(xmlFirstChildNamed(child, "dimIndex"));
+        const dimText = xmlFirstChildTrimmedText(child, "dim");
+        const dimIndex = xmlFirstChildTrimmedText(child, "dimIndex");
         let dim = 1;
         let dimIncrement = 0;
         if (dimText !== null) {
           const parsedDim = parseUnsigned32(dimText);
-          const incText = trimmedText(
-            xmlFirstChildNamed(child, "dimIncrement"),
-          );
+          const incText = xmlFirstChildTrimmedText(child, "dimIncrement");
           const parsedInc = incText !== null ? parseUnsigned32(incText) : null;
           if (
             parsedDim === null ||
@@ -337,7 +316,7 @@ function* parseRegisterTemplatesSteps(
         pendingSubframes.push({
           el: child,
           isRoot: false,
-          name: trimmedText(xmlFirstChildNamed(child, "name")),
+          name: xmlFirstChildTrimmedText(child, "name"),
           derivedFrom: trimmedAttrCaseInsensitive(child, "derivedfrom"),
           relOffset: clusterOffset,
           ownSizeBits,
@@ -1710,8 +1689,8 @@ function* collectRawSvdPeripheralsSteps(
     const periphEl = node as Element;
     if (periphEl.localName !== "peripheral") continue;
 
-    const name = trimmedText(xmlFirstChildNamed(periphEl, "name"));
-    const baseText = trimmedText(xmlFirstChildNamed(periphEl, "baseAddress"));
+    const name = xmlFirstChildTrimmedText(periphEl, "name");
+    const baseText = xmlFirstChildTrimmedText(periphEl, "baseAddress");
     if (name === null || baseText === null) continue;
     const baseAddress = parseUnsigned32(baseText);
     if (baseAddress === null) continue;
@@ -1727,7 +1706,7 @@ function* collectRawSvdPeripheralsSteps(
     const derivedAttr = (rawDerived ?? "").trim();
     const derivedFrom = derivedAttr.length > 0 ? derivedAttr : null;
 
-    const sizeText = trimmedText(xmlFirstChildNamed(periphEl, "size"));
+    const sizeText = xmlFirstChildTrimmedText(periphEl, "size");
     const ownSizeBits = sizeText !== null ? parseUnsigned32(sizeText) : null;
     const hasDeclaredBlocks =
       xmlChildrenNamed(periphEl, "addressBlock").length > 0;
@@ -1929,35 +1908,12 @@ export function* parseSvdPeripheralSpansSteps(
   Result<SvdPeripheralProfile, SvdPeripheralParseError>,
   void
 > {
-  const docResult = parseXmlDocumentWithinNodeLimit(svdXml, {
-    maximumNodes: maxSvdNodes,
-    lineEndings: "normalize",
-  });
-  if (!docResult.ok) {
-    const failure = docResult.error;
-    if ("kind" in failure && failure.kind === "node-limit") {
-      return err(
-        decodeLimit(
-          "cmsis-svd",
-          `svd_xml exceeded the ${String(failure.maximum)}-node XML budget`,
-          { name: "max_svd_xml_nodes", maximum: failure.maximum },
-        ),
-      );
-    }
-    return err(failure);
-  }
-
-  const root = docResult.value.documentElement;
-  if (root === null || root.localName !== "device") {
-    return err(
-      malformedInput("cmsis-svd", "CMSIS-SVD root element must be <device>."),
-    );
-  }
-
-  const peripheralsEl = xmlFirstChildNamed(root, "peripherals");
+  const root = readSvdDeviceElement(svdXml, maxSvdNodes, "budget");
+  if (!root.ok) return root;
+  const peripheralsEl = xmlFirstChildNamed(root.value, "peripherals");
   if (peripheralsEl === undefined) return ok(EMPTY_SVD_PERIPHERAL_PROFILE);
 
-  const devSizeText = trimmedText(xmlFirstChildNamed(root, "size"));
+  const devSizeText = xmlFirstChildTrimmedText(root.value, "size");
   const deviceDefaultBits =
     devSizeText !== null ? parseUnsigned32(devSizeText) : null;
 

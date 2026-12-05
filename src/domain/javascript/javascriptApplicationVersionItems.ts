@@ -66,20 +66,6 @@ interface RelationshipIndex {
   readonly adjacency: ReadonlyMap<string, readonly IndexedRelationship[]>;
 }
 
-type OneSidedNode =
-  | {
-      readonly left: ApplicationNode;
-      readonly right?: never;
-      readonly candidateRightNodeIds: readonly string[];
-      readonly candidateLeftNodeIds?: never;
-    }
-  | {
-      readonly left?: never;
-      readonly right: ApplicationNode;
-      readonly candidateRightNodeIds?: never;
-      readonly candidateLeftNodeIds: readonly string[];
-    };
-
 type ComparisonItemSemantic<
   Item extends ApplicationVersionComparisonItem =
     ApplicationVersionComparisonItem,
@@ -92,18 +78,13 @@ export const classifyJavaScriptApplicationVersions = (
   matching: ApplicationVersionMatchingProjection,
   context: ItemContextInput,
 ): ApplicationVersionItemProjection => {
-  const pairByLeft = new Map(
-    matching.pairs.map(({ left, right }) => [
-      left.node_id,
-      `pair:${left.node_id}:${right.node_id}`,
-    ]),
-  );
-  const pairByRight = new Map(
-    matching.pairs.map(({ left, right }) => [
-      right.node_id,
-      `pair:${left.node_id}:${right.node_id}`,
-    ]),
-  );
+  const pairByLeft = new Map<string, string>();
+  const pairByRight = new Map<string, string>();
+  for (const { left, right } of matching.pairs) {
+    const pair = `pair:${left.node_id}:${right.node_id}`;
+    pairByLeft.set(left.node_id, pair);
+    pairByRight.set(right.node_id, pair);
+  }
   const fullContext: ItemContext = {
     leftGraph: context.leftGraph,
     rightGraph: context.rightGraph,
@@ -120,26 +101,12 @@ export const classifyJavaScriptApplicationVersions = (
     leftUnresolvedEndpointKinds: unresolvedEndpointKinds(context.leftGraph),
     rightUnresolvedEndpointKinds: unresolvedEndpointKinds(context.rightGraph),
   };
-  const leftItems = matching.unmatchedLeft.map((node) => {
-    const candidates = matching.candidatesForLeft.get(node.node_id) ?? [];
-    return unmatchedItem(
-      {
-        left: node,
-        candidateRightNodeIds: candidates,
-      },
-      fullContext,
-    );
-  });
-  const rightItems = matching.unmatchedRight.map((node) => {
-    const candidates = matching.candidatesForRight.get(node.node_id) ?? [];
-    return unmatchedItem(
-      {
-        right: node,
-        candidateLeftNodeIds: candidates,
-      },
-      fullContext,
-    );
-  });
+  const leftItems = matching.unmatchedLeft.map((node) =>
+    unmatchedItem("left", node, matching, fullContext),
+  );
+  const rightItems = matching.unmatchedRight.map((node) =>
+    unmatchedItem("right", node, matching, fullContext),
+  );
   return {
     items: [
       ...matching.pairs.map((pair) => matchedItem(pair, fullContext)),
@@ -241,17 +208,23 @@ const matchedItem = (
 };
 
 const unmatchedItem = (
-  member: OneSidedNode,
+  side: "left" | "right",
+  node: ApplicationNode,
+  matching: ApplicationVersionMatchingProjection,
   context: ItemContext,
 ): ApplicationVersionComparisonItem => {
-  const onLeft = member.left !== undefined;
-  const node = onLeft ? member.left : member.right;
-  const [first, ...rest] = onLeft
-    ? member.candidateRightNodeIds
-    : member.candidateLeftNodeIds;
+  const onLeft = side === "left";
+  const candidatesForNode = onLeft
+    ? matching.candidatesForLeft
+    : matching.candidatesForRight;
+  const [first, ...rest] = candidatesForNode.get(node.node_id) ?? [];
   const common = {
     node_kind: node.kind,
-    evidence_links: itemEvidenceLinks(member.left, member.right, context),
+    evidence_links: itemEvidenceLinks(
+      onLeft ? node : undefined,
+      onLeft ? undefined : node,
+      context,
+    ),
   };
   if (first !== undefined) {
     const candidates: [string, ...string[]] = [first, ...rest];
