@@ -365,6 +365,7 @@
 * **apktool:** derive unavailable string counts from status ([#16130](https://github.com/morluto/rea/issues/16130)) ([727331e](https://github.com/morluto/rea/commit/727331ed9571f8afe640658d376cf9e224bf4c12))
 * **apktool:** share decoded string table projection ([#16597](https://github.com/morluto/rea/issues/16597)) ([ce40316](https://github.com/morluto/rea/commit/ce40316185a3e11c85943449f04d0287f11a36a0))
 * **apple-ips:** share lossless JSON container parsing ([#15730](https://github.com/morluto/rea/issues/15730)) ([3454894](https://github.com/morluto/rea/commit/34548945c5d20bf24a55c1bd058f1d55b2fd7291))
+* **apple:** derive Interface Builder coverage from reasons ([#17226](https://github.com/morluto/rea/issues/17226)) ([f836351](https://github.com/morluto/rea/commit/f836351d966f7db3cbc37ae8151dd7dcd429504d))
 * **apple:** derive Interface Builder graph truncation from coverage ([#16167](https://github.com/morluto/rea/issues/16167)) ([0722a52](https://github.com/morluto/rea/commit/0722a5291b7faf01218837058e4261e80a333b2d))
 * **apple:** project macOS Distribution metadata directly ([#16688](https://github.com/morluto/rea/issues/16688)) ([aa6b6ea](https://github.com/morluto/rea/commit/aa6b6ea289ef9b7e1fa5ac752d5e75d0de20bd90))
 * **apple:** resolve bundle content directories once ([#16046](https://github.com/morluto/rea/issues/16046)) ([fa7853d](https://github.com/morluto/rea/commit/fa7853d9a7555d882387dca0de65f0191d431f2e))
