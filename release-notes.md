@@ -610,6 +610,7 @@
 * **firmware:** reuse unsigned big-endian readers ([#15646](https://github.com/morluto/rea/issues/15646)) ([1bcf6ed](https://github.com/morluto/rea/commit/1bcf6eda476bb860607843da43937678a4250920))
 * **firmware:** share admitted-file decoder buffering ([#15198](https://github.com/morluto/rea/issues/15198)) ([22511ed](https://github.com/morluto/rea/commit/22511ed8c4a81ac2bdee2545ec9d425e4bab715e))
 * **firmware:** share CMSIS-SVD XML device admission ([#16778](https://github.com/morluto/rea/issues/16778)) ([ad3014f](https://github.com/morluto/rea/commit/ad3014fddd8d142ae737a654b7251c64ad35608a))
+* **firmware:** share malformed hex record results ([#16897](https://github.com/morluto/rea/issues/16897)) ([2d74f95](https://github.com/morluto/rea/commit/2d74f95fe5110278b73e295654d97fba71d8f93a))
 * **firmware:** share missing dependency gap projection ([#16290](https://github.com/morluto/rea/issues/16290)) ([4630d8a](https://github.com/morluto/rea/commit/4630d8a7dca1d5d989c509c90e41ca771412d841))
 * **firmware:** share sparse-image chunk accounting ([#16877](https://github.com/morluto/rea/issues/16877)) ([6cd4770](https://github.com/morluto/rea/commit/6cd4770f0b8564a095725cbbc14fe9951796117f))
 * **firmware:** share SVD child text projection ([#16634](https://github.com/morluto/rea/issues/16634)) ([ced3d78](https://github.com/morluto/rea/commit/ced3d7837c4fefca9152cdba3deadadcd80f85a6))
