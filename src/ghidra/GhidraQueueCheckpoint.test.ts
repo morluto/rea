@@ -1,0 +1,154 @@
+import { createHash } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { createAnalysisProfile } from "../domain/analysisProfile.js";
+import { ArtifactResourceScope } from "../resources/index.js";
+import {
+  GhidraCheckpoint,
+  resolveGhidraCheckpoint,
+} from "./GhidraCheckpoint.js";
+import * as progress from "./GhidraProgress.js";
+import { ghidraHeadlessArguments } from "./GhidraLauncher.js";
+
+const sha = (bytes: string) => createHash("sha256").update(bytes).digest("hex");
+
+it.skipIf(process.platform === "win32")(
+  "restores the latest intact database and its matching queue under the existing lease",
+  async () => {
+    const root = await createTestTempDirectory("rea-queue-checkpoint-");
+    const profile = createAnalysisProfile(
+      { id: "ghidra", name: "Ghidra", version: "12.4" },
+      {},
+    );
+    const resources = new ArtifactResourceScope();
+    const options = { queueBuild: sha("Ghidra build") };
+    const initial = await resolveGhidraCheckpoint(
+      root,
+      sha("target"),
+      profile,
+      resources,
+      undefined,
+      options,
+    );
+    const legacy = await resolveGhidraCheckpoint(
+      root,
+      sha("target"),
+      profile,
+      resources,
+    );
+    expect(initial.directory).not.toBe(legacy.directory);
+    const writer = new GhidraCheckpoint(initial, resources);
+    try {
+      expect(await writer.admit("first")).toBeUndefined();
+      const attempt = await writer.beginQueueAttempt("first");
+      for (const [time, queue] of [
+        ["1000000000000", "original queue"],
+        ["1000000000001", "corrupt queue"],
+      ]) {
+        const generation = join(
+          attempt!.snapshots,
+          "checkpoint-" + time + "-00000000-0000-0000-0000-000000000000",
+        );
+        await mkdir(generation);
+        await writeFile(join(generation, "target.bin.gzf"), "packed");
+        await writeFile(join(generation, "queue.gz"), queue);
+        await writeFile(
+          join(generation, "sha256"),
+          sha("packed") + "\n" + sha("original queue") + "\n",
+        );
+      }
+    } finally {
+      await writer.close();
+    }
+    const resolved = await resolveGhidraCheckpoint(
+      root,
+      sha("target"),
+      profile,
+      resources,
+      undefined,
+      options,
+    );
+    expect(resolved.state).toMatchObject({
+      kind: "interrupted",
+      sha256: sha("packed"),
+      queue_sha256: sha("original queue"),
+    });
+    const reader = new GhidraCheckpoint(resolved, resources);
+    try {
+      expect(await reader.admit("retry")).toMatchObject({
+        sha256: sha("packed"),
+        queue: {
+          sha256: sha("original queue"),
+          path: expect.stringContaining("1000000000000"),
+        },
+      });
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
+it("asks Ghidra to analyze a restored queue and preserves packed-only restore semantics", () => {
+  const opts = {
+    platform: "linux" as const,
+    projectRoot: "/tmp/project",
+    targetPath: "/tmp/target",
+    packedProgramPath: "/tmp/packed.gzf",
+    bridgeScriptPath: "/tmp/ReaGhidraBridge.java",
+    descriptorPath: "/tmp/session.json",
+    ghidraLogPath: "/tmp/ghidra.log",
+    scriptLogPath: "/tmp/script.log",
+  };
+  expect(
+    ghidraHeadlessArguments({ ...opts, restoringAnalysisQueue: true }),
+  ).not.toContain("-noanalysis");
+  expect(ghidraHeadlessArguments(opts)).toContain("-noanalysis");
+});
+
+it("reports real phase counts without interpreting heartbeats as forward progress", () => {
+  expect(
+    progress.parseGhidraProgress(
+      "2026-12-05 10:01:02 INFO  (AnalysisProgressMonitor) Import a active for 30s, thread=RUNNABLE, sampled at X, Fixing up chained pointers..., phase 338109/2213324 (15.3%), phase ETA 107.5s, last counter change 0.0s ago",
+    ),
+  ).toMatchObject({
+    phase: "ghidra_import",
+    completed: 338109,
+    total: 2213324,
+  });
+  expect(
+    progress.parseGhidraProgress(
+      "2026-12-05 10:01:02 INFO  (AnalysisProgressMonitor) Call Fixup active for 30s, phase progress unknown",
+    ),
+  ).toMatchObject({ phase: "ghidra_analysis", completed: 0, total: null });
+  expect(
+    progress.parseGhidraProgress("INFO  Loaded unrelated library"),
+  ).toBeUndefined();
+});
+
+it("requires the installed protocol and binds generation identity to core jar bytes", async () => {
+  const { resolveGhidraQueueBuild } = await import("./GhidraQueueBuild.js");
+  const root = await createTestTempDirectory("rea-queue-build-");
+  const resources = new ArtifactResourceScope();
+  const paths = [
+    "Ghidra/Framework/Generic/lib/Generic.jar",
+    "Ghidra/Features/Base/lib/Base.jar",
+    "Ghidra/Features/Decompiler/lib/Decompiler.jar",
+  ];
+  await expect(resolveGhidraQueueBuild(root, resources)).rejects.toThrow(
+    /protocol 1/u,
+  );
+  await mkdir(join(root, "support/checkpoint"), { recursive: true });
+  await writeFile(
+    join(root, "support/checkpoint/capabilities.json"),
+    '{"queue_checkpoint_protocol":1}',
+  );
+  for (const file of paths) {
+    await mkdir(join(root, file, ".."), { recursive: true });
+    await writeFile(join(root, file), file);
+  }
+  const old = await resolveGhidraQueueBuild(root, resources);
+  await writeFile(join(root, paths[0]!), "different build at same version");
+  expect(await resolveGhidraQueueBuild(root, resources)).not.toBe(old);
+});

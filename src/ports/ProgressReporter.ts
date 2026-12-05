@@ -5,6 +5,10 @@ export interface ProgressUpdate {
   readonly total: number | null;
   readonly message: string;
   readonly terminal?: boolean;
+  readonly runId?: string;
+  readonly pending?: number;
+  readonly percent?: number;
+  readonly etaSeconds?: number;
 }
 
 /** Progress boundary shared by CLI, MCP, application workflows, and providers. */

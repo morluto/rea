@@ -63,6 +63,7 @@ export interface AppConfig {
     GhidraCheckpointSaveWait,
     ConfigurationError
   >;
+  readonly ghidraCheckpointMode?: "completed" | "queue";
   readonly ghidraNativeAotJar?: string;
   readonly ilspyCmdPath: string | undefined;
   /**

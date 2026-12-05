@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { resolveGhidraCheckpoint } from "./GhidraCheckpoint.js";
+import { resolveGhidraQueueBuild } from "./GhidraQueueBuild.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
@@ -618,6 +619,15 @@ export class GhidraProvider implements AnalysisProviderCandidate {
           },
         ),
       );
+    const queueBuild =
+      this.config.ghidraCheckpointMode === "queue" &&
+      installation.installDir !== null
+        ? await resolveGhidraQueueBuild(
+            installation.installDir,
+            this.#inspectionResources,
+            options?.signal,
+          )
+        : undefined;
     const checkpoint =
       checkpointDirectory === undefined
         ? undefined
@@ -627,6 +637,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
             baseProfile,
             this.#inspectionResources,
             options?.signal,
+            queueBuild === undefined ? {} : { queueBuild },
           );
     return ok({
       ...resolved.value,
