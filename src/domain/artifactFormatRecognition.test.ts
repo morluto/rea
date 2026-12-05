@@ -53,7 +53,20 @@ import {
 } from "./megaDriveRom.fixture.js";
 import { N64_MAX_ROM_BYTES } from "./n64Rom.js";
 import { n64RomImage } from "./n64Rom.fixture.js";
-import { prefetchFixture } from "../artifacts/windows/Prefetch.fixture.js";
+
+/** A Prefetch header carrying only what recognition reads: the generation
+ * DWORD and the "SCCA" signature, or a "MAM" container version byte. */
+const prefetchRecognitionBytes = (mam = false): Buffer => {
+  const bytes = Buffer.alloc(512);
+  if (mam) {
+    Buffer.from("MAM", "ascii").copy(bytes, 0);
+    bytes[3] = 4;
+    return bytes;
+  }
+  bytes.writeUInt32LE(23, 0);
+  Buffer.from("SCCA", "ascii").copy(bytes, 4);
+  return bytes;
+};
 
 /** A classic iNES header declaring one 16 KiB PRG bank, with no bank bytes. */
 const headerOnlyInes = (): Buffer => {
@@ -145,8 +158,8 @@ it("recognizes a Prefetch header and its MAM container by signature", () => {
   // the wrapped container. Both belong to the same format, and coverage does
   // not require reading past these bytes.
   for (const bytes of [
-    prefetchFixture({ version: "23" }),
-    prefetchFixture({ version: "23", compressed: true }),
+    prefetchRecognitionBytes(),
+    prefetchRecognitionBytes(true),
   ])
     expect(recognize(bytes)).toMatchObject(
       recognizedFormat("windows-prefetch"),
