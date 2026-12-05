@@ -911,3 +911,90 @@ it("rejects invalid screenshot replies without attempting a clipped capture", as
     await provider.close();
   }
 });
+
+it("retries transient about:blank frames before capturing a screenshot", async () => {
+  let frameTreeReads = 0;
+  const browser = await startFakeCdpBrowser({
+    commandResult: ({ method }, origin) => {
+      if (method === "Page.getFrameTree") {
+        frameTreeReads += 1;
+        return {
+          frameTree: {
+            frame: {
+              id: "frame-main",
+              loaderId: "loader-main",
+              url: frameTreeReads === 1 ? "about:blank" : `${origin}/app`,
+            },
+          },
+        };
+      }
+      if (method === "Page.getLayoutMetrics")
+        return {
+          cssVisualViewport: {
+            pageX: 0,
+            pageY: 0,
+            clientWidth: 1,
+            clientHeight: 1,
+            scale: 1,
+          },
+          visualViewport: { clientWidth: 1, clientHeight: 1, scale: 1 },
+        };
+      if (method === "Page.captureScreenshot") return screenshotData(1, 1);
+      return undefined;
+    },
+  });
+  onTestFinished(() => browser.close());
+  const provider = new CdpBrowserProvider();
+  try {
+    const result = await provider.captureScreenshot(
+      captureWebScreenshotInputSchema.parse({
+        cdp_endpoint: browser.endpoint,
+        allowed_origins: [browser.allowedOrigin],
+        target_id: "allowed-page",
+      }),
+    );
+    if (!result.ok) throw result.error;
+    expect(result.value.target.url).toBe(`${browser.allowedOrigin}/app`);
+    expect(frameTreeReads).toBeGreaterThanOrEqual(3);
+  } finally {
+    await provider.close();
+  }
+});
+
+it("names the sanitized observed URL when refusing an out-of-scope document", async () => {
+  const browser = await startFakeCdpBrowser({
+    commandResult: ({ method }) =>
+      method === "Page.getFrameTree"
+        ? {
+            frameTree: {
+              frame: {
+                id: "frame-main",
+                loaderId: "loader-main",
+                url: "https://outside.example/page?token=frame-secret",
+              },
+            },
+          }
+        : undefined,
+  });
+  onTestFinished(() => browser.close());
+  const provider = new CdpBrowserProvider();
+  try {
+    const result = await provider.captureScreenshot(
+      captureWebScreenshotInputSchema.parse({
+        cdp_endpoint: browser.endpoint,
+        allowed_origins: [browser.allowedOrigin],
+        target_id: "allowed-page",
+      }),
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: { reason: "target_not_allowed" },
+    });
+    if (result.ok) throw new Error("Expected out-of-scope refusal");
+    const projected = projectAnalysisError(result.error);
+    expect(projected.message).toContain("https://outside.example/page");
+    expect(projected.message).not.toContain("frame-secret");
+  } finally {
+    await provider.close();
+  }
+});
