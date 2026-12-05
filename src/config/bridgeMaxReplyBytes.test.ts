@@ -12,15 +12,27 @@ import { ConfigurationError } from "../domain/configurationErrors.js";
 import { parseConfig } from "./parseConfig.js";
 import { runtimeAnalysisConfig } from "./runtimeAnalysisSettings.js";
 
-it("advertises the reply ceiling for every Hopper and Ghidra operation", () => {
+it("advertises the reply ceiling for every operation whose reply it bounds", () => {
   const advertised = new Set(
     analysisSettingDefinition("bridge.max_reply_bytes").operations,
   );
+  // The Cutter reply is the authenticated frame body, so this ceiling bounds it
+  // exactly as it bounds the Hopper and Ghidra reply lines. Omitting the Cutter
+  // calls let a configured reply ceiling silently skip Cutter.
   expect(
-    [...HOPPER_OPERATIONS, ...GHIDRA_OPERATIONS].filter(
-      (operation) => !advertised.has(operation),
-    ),
+    [
+      ...HOPPER_OPERATIONS,
+      ...GHIDRA_OPERATIONS,
+      "list_cutter_sessions",
+      "cutter_command",
+    ].filter((operation) => !advertised.has(operation)),
   ).toEqual([]);
+});
+
+it("names Cutter as a provider whose replies the ceiling bounds", () => {
+  expect(
+    analysisSettingDefinition("bridge.max_reply_bytes").relatedProviders,
+  ).toContain("cutter");
 });
 
 it("resolves the default, a launch seed, and a runtime override", () => {
