@@ -760,6 +760,7 @@
 * **il2cpp:** select retained metadata rows directly ([#16081](https://github.com/morluto/rea/issues/16081)) ([a71a4b5](https://github.com/morluto/rea/commit/a71a4b55e9e97762928d08ec5117c8123c7f373c))
 * **il2cpp:** share indexed row projection schemas ([#16616](https://github.com/morluto/rea/issues/16616)) ([6193977](https://github.com/morluto/rea/commit/61939775ca0645ed57168cf490fa718364ea5070))
 * **il2cpp:** share metadata issue construction ([#17239](https://github.com/morluto/rea/issues/17239)) ([d459c17](https://github.com/morluto/rea/commit/d459c17b121d6d8fd1c726d53bc74df9718f6efc))
+* **il2cpp:** share metadata prefix version construction ([#17273](https://github.com/morluto/rea/issues/17273)) ([0dc4e94](https://github.com/morluto/rea/commit/0dc4e94f2b46c8c3719de870aea72f4f549995e1))
 * **il2cpp:** share metadata view state counts ([#15650](https://github.com/morluto/rea/issues/15650)) ([be205c9](https://github.com/morluto/rea/commit/be205c981c0aa24f9f454992c6e283f5d21360b3))
 * **il2cpp:** share summary row omissions ([#16638](https://github.com/morluto/rea/issues/16638)) ([cef9ef4](https://github.com/morluto/rea/commit/cef9ef4adf7b302c809d8a81500ae52240042f25))
 * **image4:** derive reader facts from metadata schema ([#16657](https://github.com/morluto/rea/issues/16657)) ([5dd4efa](https://github.com/morluto/rea/commit/5dd4efa5accb24b1ebd7bd74a53695a28ca044f3))
