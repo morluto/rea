@@ -48,6 +48,7 @@ import type { V8CodeCacheService } from "../application/v8CodeCache/V8CodeCacheS
 import type { VsixPackageService } from "../application/vsix/VsixPackageService.js";
 import type { WasmArtifactService } from "../application/wasm/WasmArtifactService.js";
 import type { YaraMatchesService } from "../application/yara/YaraMatchesService.js";
+import type { CapaMatchesService } from "../application/capa/CapaMatchesService.js";
 import { compareWasmInterfaces } from "../application/wasm/WasmInterfaceComparisonService.js";
 import { ok } from "../domain/result.js";
 import type { ContractToolBindings } from "./contractToolBindings.js";
@@ -255,6 +256,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<YaraMatchesService>,
+  capaMatches: ((service) => ({
+    inspect_capa_matches: {
+      admission: "application",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<CapaMatchesService>,
   pythonPyc: ((service) => ({
     inspect_python_pyc: applicationSummary(service),
   })) satisfies Bind<PythonPycService>,
