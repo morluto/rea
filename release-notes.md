@@ -37,6 +37,7 @@
 * **artifacts:** inspect MetaTrader EX4 and EX5 program headers and resources ([#16501](https://github.com/morluto/rea/issues/16501)) ([a37994b](https://github.com/morluto/rea/commit/a37994b3e83a392620e4b2ef98c4790de15cba09))
 * **artifacts:** inspect PlayStation PS-X EXE headers ([#16251](https://github.com/morluto/rea/issues/16251)) ([33b2763](https://github.com/morluto/rea/commit/33b27634235a7a22708f205fde81814a54b767fc))
 * **artifacts:** inspect SWF and extract embedded payloads ([#15264](https://github.com/morluto/rea/issues/15264)) ([3e3c2ba](https://github.com/morluto/rea/commit/3e3c2ba1cca0b65e53f3e194c70d24cffb75a55a)), refs [#3614](https://github.com/morluto/rea/issues/3614)
+* **artifacts:** inventory and extract .NET resource sets ([#17072](https://github.com/morluto/rea/issues/17072)) ([c07901b](https://github.com/morluto/rea/commit/c07901b9c9fce33cce65c6baf2fe5a2a93059986))
 * **artifacts:** inventory Android super image metadata ([#14928](https://github.com/morluto/rea/issues/14928)) ([a5aee4f](https://github.com/morluto/rea/commit/a5aee4f9e954e68496b0e50d377dab79baae29cf))
 * **artifacts:** inventory standalone Unix ar archives offline ([#15224](https://github.com/morluto/rea/issues/15224)) ([bd6ff67](https://github.com/morluto/rea/commit/bd6ff678c4e73aedf2a096e3e8bc35bc5554e6df))
 * **artifacts:** read ESP8266 images when the caller names the chip ([#16662](https://github.com/morluto/rea/issues/16662)) ([639da1a](https://github.com/morluto/rea/commit/639da1a3cf8ec1bf573cc6908db5fc529191d1f7))
