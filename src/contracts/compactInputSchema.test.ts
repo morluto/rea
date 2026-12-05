@@ -16,6 +16,9 @@ import {
 } from "./compactJsonSchema.js";
 import { JsonSchemaReferences } from "./jsonSchemaReferences.js";
 
+const compactAtAdvertisedBudget = (schema: Record<string, unknown>) =>
+  compactAdvertisedInputSchema(schema, ADVERTISED_INPUT_SCHEMA_MAX_BYTES);
+
 const serializedBytes = (value: unknown): number =>
   Buffer.byteLength(JSON.stringify(value), "utf8");
 
@@ -96,9 +99,8 @@ const oversizedPairSchema = (): Record<string, unknown> => {
 
 describe("compact advertised input schema", () => {
   it("drops nested annotation prose while keeping validation keywords", () => {
-    const { schema, presentation, guidance } = compactAdvertisedInputSchema(
+    const { schema, presentation, guidance } = compactAtAdvertisedBudget(
       structuredClone(annotatedSchema),
-      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
     );
     expect(presentation).toBe("inline");
     // Root guidance and dependency prose move to the tool description.
@@ -157,10 +159,7 @@ describe("compact advertised input schema", () => {
       required: ["before", "after"],
       additionalProperties: false,
     };
-    const { schema, presentation } = compactAdvertisedInputSchema(
-      original,
-      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
-    );
+    const { schema, presentation } = compactAtAdvertisedBudget(original);
     expect(presentation).toBe("inline");
     expect(schema.$defs).toBeUndefined();
     const ajv = new Ajv2020({ strict: false });
@@ -207,17 +206,14 @@ describe("compact advertised input schema", () => {
   it("keeps unconstrained JSON values accepting every value", () => {
     // The portable dialect has no any-value form; the reduced presentation
     // keeps such properties unconstrained rather than narrow them.
-    const { schema, presentation } = compactAdvertisedInputSchema(
-      {
-        type: "object",
-        properties: {
-          normalized_result: {},
-          json_value: jsonValueSchema(),
-          literal: { const: {} },
-        },
+    const { schema, presentation } = compactAtAdvertisedBudget({
+      type: "object",
+      properties: {
+        normalized_result: {},
+        json_value: jsonValueSchema(),
+        literal: { const: {} },
       },
-      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
-    );
+    });
     expect(presentation).toBe("reduced");
     expect(schema.properties).toEqual({
       normalized_result: {},
@@ -247,10 +243,7 @@ describe("compact advertised input schema", () => {
         query: { $ref: "#/$defs/text", minLength: 1, maxLength: 5 },
       },
     };
-    const { schema } = compactAdvertisedInputSchema(
-      original,
-      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
-    );
+    const { schema } = compactAtAdvertisedBudget(original);
     const validate = new Ajv2020({ strict: false }).compile(schema);
     expect(validate({ query: "a" })).toBe(false);
     expect(validate({ query: "abc" })).toBe(true);
@@ -360,10 +353,7 @@ it("inlines the Kimi/Moonshot-rejected reference pattern from #9581", () => {
       t: { type: "number" },
     },
   };
-  const { schema, presentation } = compactAdvertisedInputSchema(
-    trigger,
-    ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
-  );
+  const { schema, presentation } = compactAtAdvertisedBudget(trigger);
   expect(presentation).toBe("inline");
   expect(schema.$defs).toBeUndefined();
   expect(JSON.stringify(schema)).not.toContain('"$ref":');
@@ -402,10 +392,10 @@ it.each([
 ])(
   "keeps $label inline with their constraints",
   ({ property, valid, invalid }) => {
-    const { schema, presentation } = compactAdvertisedInputSchema(
-      { type: "object", properties: { value: property } },
-      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
-    );
+    const { schema, presentation } = compactAtAdvertisedBudget({
+      type: "object",
+      properties: { value: property },
+    });
     expect(presentation).toBe("inline");
     expect(
       advertisedInputDialectViolations({ name: "probe", inputSchema: schema }),
@@ -443,10 +433,7 @@ describe("portable dialect unions", () => {
         },
       },
     };
-    const { schema, presentation } = compactAdvertisedInputSchema(
-      original,
-      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
-    );
+    const { schema, presentation } = compactAtAdvertisedBudget(original);
     expect(presentation).toBe("inline");
     const actions = (
       schema.properties as Record<string, Record<string, unknown>>
@@ -484,18 +471,15 @@ describe("portable dialect unions", () => {
   });
 
   it("keeps mixed-type union items inline with typed branches", () => {
-    const { schema, presentation } = compactAdvertisedInputSchema(
-      {
-        type: "object",
-        properties: {
-          values: {
-            type: "array",
-            items: { anyOf: [{ type: "string" }, { type: "object" }] },
-          },
+    const { schema, presentation } = compactAtAdvertisedBudget({
+      type: "object",
+      properties: {
+        values: {
+          type: "array",
+          items: { anyOf: [{ type: "string" }, { type: "object" }] },
         },
       },
-      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
-    );
+    });
     const values = (
       schema.properties as Record<string, Record<string, unknown>>
     ).values;
@@ -518,10 +502,7 @@ describe("portable dialect unions", () => {
       required: ["value"],
       additionalProperties: false,
     };
-    const { schema } = compactAdvertisedInputSchema(
-      canonical,
-      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
-    );
+    const { schema } = compactAtAdvertisedBudget(canonical);
     expect(schema.properties).toEqual({
       value: { anyOf: [{ type: "string" }, { type: "number" }] },
     });
@@ -567,14 +548,11 @@ describe("portable dialect unions", () => {
 
 describe("portable dialect literals and combinators", () => {
   it("types untyped string enums", () => {
-    const { schema, presentation } = compactAdvertisedInputSchema(
-      {
-        type: "object",
-        properties: { mode: { enum: ["fast", "safe"] } },
-        required: ["mode"],
-      },
-      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
-    );
+    const { schema, presentation } = compactAtAdvertisedBudget({
+      type: "object",
+      properties: { mode: { enum: ["fast", "safe"] } },
+      required: ["mode"],
+    });
     expect(presentation).toBe("inline");
     expect(schema.properties).toEqual({
       mode: { type: "string", enum: ["fast", "safe"] },
@@ -582,26 +560,23 @@ describe("portable dialect literals and combinators", () => {
   });
 
   it("merges a single-branch union into its parent", () => {
-    const { schema, presentation } = compactAdvertisedInputSchema(
-      {
-        type: "object",
-        properties: {
-          query: {
-            type: "object",
-            properties: {
-              seed: {
-                oneOf: [
-                  { type: "object", properties: { kind: { type: "string" } } },
-                ],
-              },
+    const { schema, presentation } = compactAtAdvertisedBudget({
+      type: "object",
+      properties: {
+        query: {
+          type: "object",
+          properties: {
+            seed: {
+              oneOf: [
+                { type: "object", properties: { kind: { type: "string" } } },
+              ],
             },
-            required: ["seed"],
           },
+          required: ["seed"],
         },
-        required: ["query"],
       },
-      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
-    );
+      required: ["query"],
+    });
     expect(presentation).toBe("inline");
     expect(JSON.stringify(schema)).not.toContain("oneOf");
     expect(schema.properties).toEqual({
@@ -616,18 +591,15 @@ describe("portable dialect literals and combinators", () => {
   });
 
   it("does not confuse keyword-named fields with schema keywords", () => {
-    const { schema, presentation } = compactAdvertisedInputSchema(
-      {
-        type: "object",
-        properties: {
-          enum: { type: "string" },
-          oneOf: { type: "string" },
-          default: { type: "boolean" },
-        },
-        required: ["enum", "oneOf"],
+    const { schema, presentation } = compactAtAdvertisedBudget({
+      type: "object",
+      properties: {
+        enum: { type: "string" },
+        oneOf: { type: "string" },
+        default: { type: "boolean" },
       },
-      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
-    );
+      required: ["enum", "oneOf"],
+    });
     expect(presentation).toBe("inline");
     expect(schema.properties).toMatchObject({
       enum: { type: "string" },
@@ -741,18 +713,15 @@ describe("compact input schema budget and reduction", () => {
       { length: 1500 },
       (_, index) => `operation_${index}`,
     );
-    const { schema, presentation } = compactAdvertisedInputSchema(
-      {
-        type: "object",
-        properties: {
-          operation: { type: "string", enum: operations },
-          count: { type: "integer", minimum: 1 },
-        },
-        required: ["operation"],
-        additionalProperties: false,
+    const { schema, presentation } = compactAtAdvertisedBudget({
+      type: "object",
+      properties: {
+        operation: { type: "string", enum: operations },
+        count: { type: "integer", minimum: 1 },
       },
-      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
-    );
+      required: ["operation"],
+      additionalProperties: false,
+    });
     expect(presentation).toBe("reduced");
     expect(schema.required).toEqual(["operation"]);
     expect(schema.properties).toEqual({
@@ -809,33 +778,25 @@ describe("compact input schema budget and reduction", () => {
         after: structuredClone(repeatedObservation),
       },
     };
-    expect(
-      compactAdvertisedInputSchema(schema, ADVERTISED_INPUT_SCHEMA_MAX_BYTES),
-    ).toEqual(
-      compactAdvertisedInputSchema(
-        structuredClone(schema),
-        ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
-      ),
+    expect(compactAtAdvertisedBudget(schema)).toEqual(
+      compactAtAdvertisedBudget(structuredClone(schema)),
     );
   });
 
   it("keeps inline presentations under the measured provider budget", () => {
-    const { schema, presentation } = compactAdvertisedInputSchema(
-      {
-        type: "object",
-        description: "Group guidance.",
-        properties: {
-          before: structuredClone(repeatedObservation),
-          after: structuredClone(repeatedObservation),
-          normalization: {
-            type: "object",
-            description: "Rules.",
-            properties: { rules: { type: "array", items: { type: "string" } } },
-          },
+    const { schema, presentation } = compactAtAdvertisedBudget({
+      type: "object",
+      description: "Group guidance.",
+      properties: {
+        before: structuredClone(repeatedObservation),
+        after: structuredClone(repeatedObservation),
+        normalization: {
+          type: "object",
+          description: "Rules.",
+          properties: { rules: { type: "array", items: { type: "string" } } },
         },
       },
-      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
-    );
+    });
     expect(presentation).toBe("inline");
     expect(serializedBytes(schema)).toBeLessThanOrEqual(
       ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
@@ -874,10 +835,7 @@ it.each([
       },
       required: ["before", "after"],
     };
-    const compact = compactAdvertisedInputSchema(
-      source,
-      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
-    );
+    const compact = compactAtAdvertisedBudget(source);
     expect(compact.presentation).toBe("inline");
     expect(JSON.stringify(compact.schema)).not.toContain('"$ref":');
     const createAjv = () => validatorFor(dialect);
@@ -896,10 +854,7 @@ it("decodes URI fragments and JSON Pointer escapes through schema arrays", () =>
     definitions: { "a/b~": { prefixItems: [{ type: "number" }] } },
     properties: { value: { $ref: "#/definitions/a%7E1b%7E0/prefixItems/0" } },
   };
-  const result = compactAdvertisedInputSchema(
-    source,
-    ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
-  );
+  const result = compactAtAdvertisedBudget(source);
   expect(result.presentation).toBe("inline");
   const canonical = new Ajv2020({ strict: false }).compile(source);
   const advertised = new Ajv2020({ strict: false }).compile(result.schema);
@@ -910,20 +865,17 @@ it("decodes URI fragments and JSON Pointer escapes through schema arrays", () =>
 it.each(["$dynamicRef", "$recursiveRef"])(
   "does not strip resource identities from a partially expanded %s closure",
   (keyword) => {
-    const result = compactAdvertisedInputSchema(
-      {
-        type: "object",
-        definitions: {
-          nested: {
-            $id: "https://example.test/nested",
-            type: "object",
-            properties: { next: { [keyword]: "#" } },
-          },
+    const result = compactAtAdvertisedBudget({
+      type: "object",
+      definitions: {
+        nested: {
+          $id: "https://example.test/nested",
+          type: "object",
+          properties: { next: { [keyword]: "#" } },
         },
-        properties: { child: { $ref: "#/definitions/nested" } },
       },
-      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
-    );
+      properties: { child: { $ref: "#/definitions/nested" } },
+    });
     expect(result.presentation).toBe("reduced");
     expect(JSON.stringify(result.schema)).not.toContain('"$ref":');
     expect(result.guidance.join(" ")).toContain("canonical");
@@ -933,38 +885,32 @@ it.each(["$dynamicRef", "$recursiveRef"])(
 it.each(["", "#legacy", "https://example.test/root.json"])(
   "does not invent a pointer resource for an aliased or ambiguous nested ID %j",
   (id) => {
-    const result = compactAdvertisedInputSchema(
-      {
-        $id: "https://example.test/root.json",
-        type: "object",
-        definitions: {
-          target: { type: "string" },
-          nested: {
-            $id: id,
-            type: "object",
-            definitions: { target: { type: "number" } },
-            properties: { value: { $ref: "#/definitions/target" } },
-          },
+    const result = compactAtAdvertisedBudget({
+      $id: "https://example.test/root.json",
+      type: "object",
+      definitions: {
+        target: { type: "string" },
+        nested: {
+          $id: id,
+          type: "object",
+          definitions: { target: { type: "number" } },
+          properties: { value: { $ref: "#/definitions/target" } },
         },
-        properties: { child: { $ref: "#/definitions/nested" } },
       },
-      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
-    );
+      properties: { child: { $ref: "#/definitions/nested" } },
+    });
     expect(result.presentation).toBe("reduced");
     expect(result.schema.properties).toEqual({ child: {} });
   },
 );
 
 it("uses explicit reduction for Draft 7 reference siblings with conflicting client semantics", () => {
-  const result = compactAdvertisedInputSchema(
-    {
-      $schema: "http://json-schema.org/draft-07/schema#",
-      type: "object",
-      definitions: { value: { type: "number" } },
-      properties: { value: { $ref: "#/definitions/value", maximum: 5 } },
-    },
-    ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
-  );
+  const result = compactAtAdvertisedBudget({
+    $schema: "http://json-schema.org/draft-07/schema#",
+    type: "object",
+    definitions: { value: { type: "number" } },
+    properties: { value: { $ref: "#/definitions/value", maximum: 5 } },
+  });
   expect(result.presentation).toBe("reduced");
   expect(result.schema.properties).toEqual({ value: { type: "number" } });
 });
@@ -996,10 +942,7 @@ it.each(["draft-2020-12", "draft-07"] as const)(
       ),
       required: ["string", "number"],
     };
-    const result = compactAdvertisedInputSchema(
-      source,
-      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
-    );
+    const result = compactAtAdvertisedBudget(source);
     expect(result.presentation).toBe("inline");
     // Dialect declarations are not part of the portable dialect.
     expect(JSON.stringify(result.schema)).not.toContain('"$schema"');
@@ -1017,23 +960,20 @@ it.each(["draft-2020-12", "draft-07"] as const)(
 it.each(["child.json", "https://example.test/child.json"])(
   "does not expand ambiguous sibling resources with ID %s",
   ($id) => {
-    const result = compactAdvertisedInputSchema(
-      {
-        type: "object",
-        properties: Object.fromEntries(
-          ["string", "number"].map((type) => [
-            type,
-            {
-              $id,
-              type: "object",
-              definitions: { value: { type } },
-              properties: { value: { $ref: "#/definitions/value" } },
-            },
-          ]),
-        ),
-      },
-      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
-    );
+    const result = compactAtAdvertisedBudget({
+      type: "object",
+      properties: Object.fromEntries(
+        ["string", "number"].map((type) => [
+          type,
+          {
+            $id,
+            type: "object",
+            definitions: { value: { type } },
+            properties: { value: { $ref: "#/definitions/value" } },
+          },
+        ]),
+      ),
+    });
     expect(result.presentation).toBe("reduced");
     expect(result.schema.properties).toEqual({ string: {}, number: {} });
   },
@@ -1074,10 +1014,7 @@ const reducedPresentation = (
     $defs,
     properties: { mode: {}, ...properties },
   };
-  const result = compactAdvertisedInputSchema(
-    canonical,
-    ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
-  );
+  const result = compactAtAdvertisedBudget(canonical);
   expect(result.presentation).toBe("reduced");
   const { mode: _mode, ...advertised } = result.schema.properties as Record<
     string,
@@ -1227,10 +1164,7 @@ describe("reduced array item presentation", () => {
       then: { required: ["view"] },
       else: { properties: { view: { not: {} } } },
     };
-    const { schema, presentation } = compactAdvertisedInputSchema(
-      canonical,
-      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
-    );
+    const { schema, presentation } = compactAtAdvertisedBudget(canonical);
     expect(presentation).toBe("inline");
     expect(schema).toEqual({
       type: "object",

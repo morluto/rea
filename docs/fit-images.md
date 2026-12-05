@@ -121,8 +121,16 @@ configuration-level diagnostic while every original reference remains available.
 | Unsupported, algorithm-less or value-less hashes                                               | Unverified, reported as a limitation |
 | Malformed `description`, `type`, `arch`, `os`, `compression`, `load`, `entry` or `timestamp`   | `null`, reported as a limitation     |
 | Dangling configuration reference, missing default configuration                                | Reported as a limitation             |
+| Bytes after the devicetree and its external image data                                         | Coverage unknown, with a limitation  |
 
 Failures apply to the whole file and return no partial inventory.
+
+Bytes after the devicetree and the last external image leave coverage
+`unknown`. A limitation gives their size and starting offset, and the image
+entries remain available. A zero-filled tail counts as `mkimage -E` padding
+when its length matches the final external image's default alignment. Four
+bytes is the default for all image types in older versions. Newer versions
+use eight bytes for `flat_dt` images.
 
 ## Limits
 
@@ -295,9 +303,12 @@ Their SHA-256 values are
 `083b174e81ed373f2d2f2ea5366f9291767d95375383528fd6b9955ad815b85a` and
 `41129cce68ad6269e5c8c48ef110f97682d6c4202ff2198bfd0d300c3dac132a`.
 An independent FDT byte-range/hash oracle found changed kernel and initrd bytes
-and an identical DTB; REA reported those two changed components, the changed
-outer `.` and one unchanged component. A controlled copy changing only the root
-timestamp reported only `.` changed and all three components unchanged. Public
+and an identical DTB. Both files end in zero padding to a 64 KiB boundary (4,840
+and 57,756 bytes after the devicetree, which embeds every image), so their
+coverage is `unknown`. REA reported the two changed components and the changed
+outer `.`, and the identical DTB as unknown rather than unchanged. A controlled
+copy changing only the root timestamp reported `.` changed and all three
+components unknown. Public
 CLI comparison of the exported source Evidence matched the MCP Evidence exactly;
 summary and selected inventory views matched the independent ranges and hashes.
 These checks did not decompress either initrd or execute the firmware.

@@ -80,6 +80,11 @@ export const documentationSections = [
         route: "/dwarf-units",
       },
       {
+        text: "Native toolchain identification",
+        source: "guides/native/native-toolchain.md",
+        route: "/native-toolchain",
+      },
+      {
         text: "Offline binary diagnostics",
         source: "guides/native/binary-diagnostics.md",
         route: "/binary-diagnostics",
@@ -455,6 +460,16 @@ export const documentationSections = [
       guideAtRoute("UnityFS AssetBundle archives", "/unityfs"),
       guideAtRoute("iNES containers", "/ines-containers"),
       {
+        text: "Game Boy ROMs",
+        source: "guides/firmware/game-boy-roms.md",
+        route: "/game-boy-roms",
+      },
+      {
+        text: "Game Boy Advance ROMs",
+        source: "guides/firmware/gba-roms.md",
+        route: "/gba-roms",
+      },
+      {
         text: "Nintendo DS ROMs",
         source: "guides/firmware/nds-roms.md",
         route: "/nds-roms",
@@ -468,6 +483,11 @@ export const documentationSections = [
         text: "Nintendo 64 ROMs",
         source: "guides/firmware/n64-roms.md",
         route: "/n64-roms",
+      },
+      {
+        text: "PlayStation executables",
+        source: "guides/firmware/psx-exe.md",
+        route: "/psx-exe",
       },
       {
         text: "Flash SWF files",

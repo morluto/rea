@@ -1,4 +1,4 @@
-import { readGzipPrefix } from "./gzipPrefix.js";
+import { constants as zlibConstants, gunzipSync } from "node:zlib";
 
 import { isStrictUtf8 } from "./strictUtf8.js";
 
@@ -14,6 +14,13 @@ export const TAR_BLOCK_BYTES = 512;
 const TAR_MAGIC_OFFSET = 257;
 const TAR_CHECKSUM_OFFSET = 148;
 const TAR_CHECKSUM_BYTES = 8;
+
+/** RFC 1952 member header: ID1, ID2 and CM 8 (deflate). */
+export const hasGzipMagic = (prefix: Uint8Array): boolean =>
+  prefix.length >= 3 &&
+  prefix[0] === 0x1f &&
+  prefix[1] === 0x8b &&
+  prefix[2] === 0x08;
 
 /** Header dialect, from the `magic` and `version` fields. */
 export type TarHeaderDialect = "ustar" | "gnu";
@@ -193,11 +200,94 @@ export const hasTarHeader = (prefix: Uint8Array): boolean =>
   prefix.length >= TAR_BLOCK_BYTES &&
   parseTarHeaderBlock(prefix.subarray(0, TAR_BLOCK_BYTES)).state === "header";
 
-/** Whether a bounded gzip prefix contains a checksum-valid tar header. */
-export const hasGzipTarPrefix = (prefix: Uint8Array): boolean => {
-  const decoded = readGzipPrefix(prefix);
-  return decoded !== undefined && hasTarHeader(decoded);
+/**
+ * Compressed bytes the gzip-wrapped tar probe inflates. Deflate expands at
+ * most about 1032:1, so the probe output stays under the cap below.
+ */
+const GZIP_TAR_PROBE_INPUT_BYTES = 2048;
+const GZIP_TAR_PROBE_OUTPUT_BYTES = 4 * 1024 * 1024;
+
+const GZIP_MEMBER_TRAILER_BYTES = 8;
+const GZIP_TAR_PROBE_AFTER_HEADER_BYTES =
+  GZIP_TAR_PROBE_INPUT_BYTES + GZIP_MEMBER_TRAILER_BYTES;
+// Keep the same ceiling as a member with a maximal RFC 1952 XLEN.
+const MAX_GZIP_TAR_PROBE_BYTES =
+  12 + 0xffff + GZIP_TAR_PROBE_AFTER_HEADER_BYTES;
+
+/**
+ * Bytes of an RFC 1952 member header, including FEXTRA, FNAME, FCOMMENT and
+ * FHCRC, or `undefined` when the prefix ends inside it.
+ */
+const gzipHeaderBytes = (prefix: Uint8Array): number | undefined => {
+  if (prefix.length < 10) return undefined;
+  const flags = prefix[3]!;
+  let at = 10;
+  if ((flags & 0x4) !== 0) {
+    if (prefix.length < at + 2) return undefined;
+    at += 2 + (prefix[at]! | (prefix[at + 1]! << 8));
+  }
+  for (const flag of [0x8, 0x10]) {
+    if ((flags & flag) === 0) continue;
+    const end = prefix.indexOf(0, at);
+    if (end === -1) return undefined;
+    at = end + 1;
+  }
+  if ((flags & 0x2) !== 0) at += 2;
+  return at <= prefix.length ? at : undefined;
 };
+
+/** Grow the probe only when optional RFC 1952 framing needs more bytes. */
+export const gzipTarProbePrefixBytes = (prefix: Uint8Array): number => {
+  if (prefix.length < 12 || !hasGzipMagic(prefix)) return 0;
+  const flags = prefix[3]!;
+  if ((flags & 0x18) !== 0) {
+    const header = gzipHeaderBytes(prefix);
+    return header === undefined
+      ? MAX_GZIP_TAR_PROBE_BYTES
+      : Math.min(
+          header + GZIP_TAR_PROBE_AFTER_HEADER_BYTES,
+          MAX_GZIP_TAR_PROBE_BYTES,
+        );
+  }
+  if ((flags & 0x4) === 0) return 0;
+  return (
+    12 + (prefix[10]! | (prefix[11]! << 8)) + GZIP_TAR_PROBE_AFTER_HEADER_BYTES
+  );
+};
+
+/**
+ * Whether the leading bytes are a gzip member whose first decompressed block
+ * is a tar header. Only a bounded prefix is inflated; a gzip stream that is
+ * not tar is not claimed.
+ */
+export const hasGzipTarPrefix = (prefix: Uint8Array): boolean => {
+  if (!hasGzipMagic(prefix)) return false;
+  try {
+    // Leave out the last 8 bytes: when the prefix is the whole file they are
+    // the CRC32 and ISIZE trailer, which a probe must not verify. A damaged
+    // trailer is the reader's fact to report, not a reason to forget the tar.
+    // The bound applies to compressed data after the header's optional
+    // fields, so a long name or comment does not hide the first block.
+    const header = gzipHeaderBytes(prefix);
+    if (header === undefined) return false;
+    const input = prefix.subarray(
+      0,
+      Math.min(
+        header + GZIP_TAR_PROBE_INPUT_BYTES,
+        prefix.length - GZIP_MEMBER_TRAILER_BYTES,
+      ),
+    );
+    const inflated = gunzipSync(input, {
+      finishFlush: zlibConstants.Z_SYNC_FLUSH,
+      maxOutputLength: GZIP_TAR_PROBE_OUTPUT_BYTES,
+    });
+    return hasTarHeader(inflated);
+  } catch {
+    // A corrupt or oversized prefix is not a claim; the bytes stay unrecognized.
+    return false;
+  }
+};
+
 
 /** Plain or gzip-wrapped tar, from a file's leading bytes. */
 export const recognizeTarPrefix = (

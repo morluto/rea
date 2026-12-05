@@ -11,12 +11,6 @@ export const hasGzipMagic = (prefix: Uint8Array): boolean =>
 const GZIP_PROBE_INPUT_BYTES = 2048;
 const GZIP_PROBE_OUTPUT_BYTES = 4 * 1024 * 1024;
 
-/** Extend acquisition only for the RFC 1952 16-bit FEXTRA framing. */
-export const gzipExtraFieldProbeBytes = (prefix: Uint8Array): number =>
-  prefix.length >= 12 && hasGzipMagic(prefix) && (prefix[3]! & 0x4) !== 0
-    ? 12 + (prefix[10]! | (prefix[11]! << 8)) + GZIP_PROBE_INPUT_BYTES + 8
-    : 0;
-
 /** Bytes of a complete RFC 1952 header, including its optional fields. */
 const gzipHeaderBytes = (prefix: Uint8Array): number | undefined => {
   if (prefix.length < 10) return undefined;

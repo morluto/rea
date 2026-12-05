@@ -31,6 +31,10 @@ import {
   binaryHardeningSchema,
   inspectBinaryHardeningInputSchema,
 } from "../../domain/native/binaryHardening.js";
+import {
+  identifyNativeToolchainInputSchema,
+  nativeToolchainSchema,
+} from "../../domain/native/nativeToolchain.js";
 import { inspectByteEntropyInputSchema } from "../../domain/native/byteEntropy.js";
 import { byteEntropyOutputSchema } from "./byteEntropyOutputSchema.js";
 import {
@@ -263,6 +267,23 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     examples: [
       {
         title: "Inspect DWARF compile units",
+        input: { path: "/artifacts/program" },
+      },
+    ],
+  },
+  {
+    name: "identify_native_toolchain",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("identify_native_toolchain", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Identify whether a local ELF, PE or Mach-O image was built by Nim, Zig, Haskell (GHC), OCaml or D, including stripped images without DWARF, without executing it or needing the compiler. Searches up to max_scan_bytes of the image, data sections before code, for listed runtime symbol names, runtime messages, mangled names, source paths and producer strings, and returns each observed marker with file offset, section or segment, and matched text. The verdict is derived from those markers only: a language needs two distinct markers, one strong; more than one supported language, too few markers, or none is unknown. A version is reported only when a marker states it. examined_bytes, partial coverage and stopped_by show what was searched and which of max_scan_bytes or max_version_bytes stopped it. Universal Mach-O requires architecture. Go and Rust use inspect_go_binary and inspect_rust_binary; DWARF producers use inspect_dwarf_units.",
+    inputSchema: identifyNativeToolchainInputSchema,
+    outputSchema: evidenceResultOf(nativeToolchainSchema),
+    examples: [
+      {
+        title: "Identify the toolchain of a stripped executable",
         input: { path: "/artifacts/program" },
       },
     ],

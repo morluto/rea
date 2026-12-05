@@ -13,6 +13,7 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { phaseArrival } from "../../support/lifecycleHarness.js";
 import { EvmInterfaceService } from "../../../src/application/evm/EvmInterfaceService.js";
 import { WasmArtifactService } from "../../../src/application/wasm/WasmArtifactService.js";
+import { analysisDetailSchema } from "../../../src/contracts/analysisDetail.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import {
   AnalysisCancelledError,
@@ -83,9 +84,7 @@ mcpTest(
     expect(inputSchema).toHaveProperty(["properties", "detail"], {
       type: "string",
       enum: ["complete", "summary"],
-      description: expect.stringContaining(
-        "summary retains that complete Evidence",
-      ),
+      description: analysisDetailSchema.description,
     });
     expect(inspect).not.toHaveBeenCalled();
   },

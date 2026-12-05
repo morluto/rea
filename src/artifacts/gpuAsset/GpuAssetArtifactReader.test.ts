@@ -1,4 +1,7 @@
-import { readArtifactEntries } from "../../../tests/fixtures/artifactEntries.js";
+import {
+  entryRegions,
+  readArtifactEntries,
+} from "../../../tests/fixtures/artifactEntries.js";
 import { recognitionInput } from "../../../tests/fixtures/artifactFormatRecognition.js";
 
 import { describe, expect, it } from "vitest";
@@ -6,7 +9,6 @@ import { describe, expect, it } from "vitest";
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
 import { inventoryArtifact } from "../../../tests/fixtures/artifactInventory.js";
 import { recognizeArtifactFormat } from "../../domain/artifactFormatRecognition.js";
-import type { ArtifactEntry } from "../../resources/index.js";
 import {
   GpuAssetArtifactReader,
   type GpuAssetFormat,
@@ -31,13 +33,6 @@ const read = async (format: GpuAssetFormat, bytes: Buffer) => {
   );
   return readArtifactEntries(reader);
 };
-
-const regions = (entries: readonly ArtifactEntry[]) =>
-  entries.map(({ path, byteOffset, declaredSize }) => ({
-    path,
-    byteOffset,
-    declaredSize,
-  }));
 
 describe("GPU asset recognition", () => {
   it.each([
@@ -228,7 +223,7 @@ describe("DDS headers", () => {
       expected_payload_bytes: 65_536,
       extent_check: "consistent",
     });
-    expect(regions(result.entries)).toEqual([
+    expect(entryRegions(result.entries)).toEqual([
       { path: "payload.bin", byteOffset: 148, declaredSize: 65_536 },
     ]);
     expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
@@ -507,7 +502,7 @@ describe("KTX headers", () => {
         levels_read: 1,
         extent_check: "consistent",
       });
-      expect(regions(result.entries)).toEqual([
+      expect(entryRegions(result.entries)).toEqual([
         { path: "levels/0.bin", byteOffset: 68, declaredSize: payload.length },
       ]);
       expect(result.contents.get("levels/0.bin")).toEqual(payload);
@@ -606,7 +601,7 @@ describe("KTX headers", () => {
       levels_read: 1,
       extent_check: "consistent",
     });
-    expect(regions(result.entries)).toEqual([
+    expect(entryRegions(result.entries)).toEqual([
       { path: "key-value-data.bin", byteOffset: 64, declaredSize: 8 },
       { path: "levels/0.bin", byteOffset: 76, declaredSize: 64 },
     ]);
