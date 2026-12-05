@@ -55,5 +55,9 @@ export async function connectArtifactFixtureComparison<Input>(
       return inspect(path);
     },
     compare,
+    memberChanges: async (left: Evidence, right: Evidence) =>
+      (await compare(left, right)).changes.filter(
+        ({ logical_path }) => logical_path !== ".",
+      ),
   };
 }
