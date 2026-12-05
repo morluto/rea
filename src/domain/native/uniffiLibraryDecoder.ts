@@ -1,10 +1,19 @@
-import { BinaryReader } from "../binaryContainer.js";
+import {
+  BinaryFormatFailure,
+  BinaryReader,
+  imageFileMappings,
+} from "../binaryContainer.js";
+import { resolveMappedFileOffset } from "../virtualFileMapping.js";
+import { DEFAULT_ELF_EXPORT_TABLE_LIMITS } from "./elfDynamicExportTables.js";
+import { parseNativeExports } from "./nativeExportParser.js";
+import { readBinaryContainer } from "./readBinaryContainer.js";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
 import { decodeLimit } from "../parseFailure.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 import {
   UNIFFI_LIBRARY_FORMAT,
   type UniffiLibrary,
+  type UniffiLibraryLimits,
   type UniffiNamespace,
 } from "./uniffiLibrary.js";
 
@@ -385,5 +394,56 @@ export const decodeUniffiLibrary = (
       uniffi_exports: uniffiExports,
     },
     limitations,
+  };
+};
+
+/**
+ * Read a PE or ELF library's exports and decode its UniFFI interface. Export
+ * addresses are mapped to file bytes through the image's own declarations.
+ */
+export const readUniffiLibrary = (
+  bytes: Buffer,
+  artifact: UniffiLibrary["artifact"],
+  limits: Pick<UniffiLibraryLimits, "max_entries" | "max_text_bytes">,
+): UniffiLibrary => {
+  const container = readBinaryContainer(bytes, "inspect_uniffi_library");
+  if (container.format !== "pe" && container.format !== "elf")
+    throw new BinaryFormatFailure(
+      "unsupported",
+      "Only PE and ELF libraries are supported",
+    );
+  const table = parseNativeExports(bytes, artifact, {
+    ...DEFAULT_ELF_EXPORT_TABLE_LIMITS,
+    rows: limits.max_entries,
+    textBytes: limits.max_text_bytes,
+  });
+  const mappings = imageFileMappings(container);
+  // Bodies and metadata buffers may end near a mapping's end: read less.
+  const read: UniffiByteRead = (address, length) => {
+    for (let size = length; size > 0; size = Math.floor(size / 2)) {
+      const mapped = resolveMappedFileOffset(mappings, address, size);
+      if (mapped.ok) return bytes.subarray(mapped.value, mapped.value + size);
+    }
+    return null;
+  };
+  const exports: UniffiExport[] = [];
+  for (const row of table.exports) {
+    if (row.name === null) continue;
+    const address = "value" in row ? row.value : row.address;
+    exports.push({
+      name: row.name,
+      address: address === null ? null : BigInt(address),
+    });
+  }
+  return {
+    artifact,
+    format: container.format,
+    architecture: container.architecture,
+    ...decodeUniffiLibrary(
+      exports,
+      read,
+      container.architecture,
+      limits.max_text_bytes,
+    ),
   };
 };
