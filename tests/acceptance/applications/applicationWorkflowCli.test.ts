@@ -119,6 +119,30 @@ const writeSelfImportFixture = async (root: string): Promise<void> => {
   ]);
 };
 
+const expectedSelfImport = (
+  kind: "static-import" | "require",
+  specifier: string,
+  source: string,
+  column: number,
+) =>
+  expect.objectContaining({
+    properties: expect.objectContaining({
+      kind,
+      specifier,
+    }),
+    evidence: expect.objectContaining({
+      authority: "static-relationship-inference",
+      location: expect.objectContaining({
+        available: true,
+        value: expect.objectContaining({
+          kind: "source-range",
+          source,
+          start: expect.objectContaining({ line: 1, column }),
+        }),
+      }),
+    }),
+  });
+
 const expectSelfImportEvidence = (
   graph: JavaScriptApplicationAnalysisResult["graph"],
 ): void => {
@@ -140,57 +164,9 @@ const expectSelfImportEvidence = (
   );
   expect(rawSelfImports).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({
-        properties: expect.objectContaining({
-          kind: "static-import",
-          specifier: "./esm.js",
-        }),
-        evidence: expect.objectContaining({
-          authority: "static-relationship-inference",
-          location: expect.objectContaining({
-            available: true,
-            value: expect.objectContaining({
-              kind: "source-range",
-              source: "esm.js",
-              start: expect.objectContaining({ line: 1, column: 0 }),
-            }),
-          }),
-        }),
-      }),
-      expect.objectContaining({
-        properties: expect.objectContaining({
-          kind: "require",
-          specifier: "./common.cjs",
-        }),
-        evidence: expect.objectContaining({
-          authority: "static-relationship-inference",
-          location: expect.objectContaining({
-            available: true,
-            value: expect.objectContaining({
-              kind: "source-range",
-              source: "common.cjs",
-              start: expect.objectContaining({ line: 1, column: 13 }),
-            }),
-          }),
-        }),
-      }),
-      expect.objectContaining({
-        properties: expect.objectContaining({
-          kind: "static-import",
-          specifier: "./util.ts",
-        }),
-        evidence: expect.objectContaining({
-          authority: "static-relationship-inference",
-          location: expect.objectContaining({
-            available: true,
-            value: expect.objectContaining({
-              kind: "source-range",
-              source: "util.ts",
-              start: expect.objectContaining({ line: 1, column: 0 }),
-            }),
-          }),
-        }),
-      }),
+      expectedSelfImport("static-import", "./esm.js", "esm.js", 0),
+      expectedSelfImport("require", "./common.cjs", "common.cjs", 13),
+      expectedSelfImport("static-import", "./util.ts", "util.ts", 0),
     ]),
   );
   expect(rawSelfImports).toHaveLength(3);
