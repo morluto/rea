@@ -2,6 +2,7 @@
 
 REA requires Node.js 22.x (>=22.23.4), 24.x (>=24.22.1), or 26.12.1+, plus npm.
 The table lists what REA returns for each target and which tools or host it requires.
+For worked examples by target type, see the [guides on rea.tools](https://rea.tools/guides/).
 
 | Target                  | What REA returns                                                                                                   | Requirements and guide                                                                                                                                           |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
