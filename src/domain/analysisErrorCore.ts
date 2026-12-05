@@ -246,6 +246,20 @@ export const fixedCeilingConstraint = (
     fixedAllowance: ceiling,
   });
 
+/** Report occupied or exhausted capacity with its producer's actionable recovery. */
+export const capacityConstraint = (
+  operation: string,
+  reason: string,
+  options: AnalysisErrorOptions & ResourceConstraintRecovery,
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    "capacity",
+    reason,
+    null,
+    options,
+  );
+
 /**
  * Project an observed file size against the per-call parameter that refused
  * it. The typed `limit` carries the measured need, so the shared adjustable
