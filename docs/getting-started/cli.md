@@ -274,6 +274,17 @@ names in a Unity `global-metadata.dat`, use
 analysis. See the [managed-code guide](../guides/managed/managed-code-analysis.md)
 for supported deployment forms, selection semantics, and coverage limits.
 
+A `.resources` file, such as a WPF assembly's `.g.resources` with its BAML
+documents, is an artifact: inventory its named resources and extract them.
+
+```bash
+rea inspect-artifact /absolute/path/App.g.resources --json
+rea extract-artifact /absolute/path/App.g.resources --output-root /absolute/path/resources --json
+```
+
+Serialized objects are listed by type and never deserialized. See
+[.NET resource sets](../guides/managed/dotnet-resources.md).
+
 ## SQLite snapshots
 
 For a local database snapshot, use `rea inspect-sqlite-database PATH --json`.

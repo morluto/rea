@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { arEntryMetadataSchema, arMetadataSchema } from "./arFormat.js";
 import {
+  dotnetResourcesEntryMetadataSchema,
+  dotnetResourcesMetadataSchema,
+} from "./formatMetadata/dotnetResourcesMetadata.js";
+import {
   androidSuperImageMetadataSchema,
   androidSuperPartitionMetadataSchema,
 } from "./formatMetadata/androidSuperImageMetadata.js";
@@ -125,6 +129,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   tarEntryMetadataSchema,
   arMetadataSchema,
   arEntryMetadataSchema,
+  dotnetResourcesMetadataSchema,
+  dotnetResourcesEntryMetadataSchema,
   switchExecutableMetadataSchema,
   switchExecutableEntryMetadataSchema,
   pyInstallerMetadataSchema,
@@ -278,6 +284,14 @@ const declarationsByKind: {
         : {}),
     }),
   },
+  "dotnet-resources":
+    "The headers, type table and hash checks come from the resource set's own bytes, which content comparison covers.",
+  /** Value identity that member bytes alone do not carry. */
+  "dotnet-resources-entry": declaredFields(
+    "value_kind",
+    "type_code",
+    "user_type_name",
+  ),
   tar: "Its fields come from the archive's own bytes, which content comparison covers.",
   /**
    * What a header declares about a member beyond its bytes: its type, its

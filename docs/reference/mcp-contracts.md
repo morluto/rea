@@ -2230,7 +2230,8 @@ when both are omitted, storage is not compared.
 UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
 (`nds-entry`), FIT images (`fit-image`), SWF binary data (`swf-binary-data`), Unix ar members (`ar-entry`),
-tar members (`tar-entry`), compound file entries (`compound-file-entry`) and MetaTrader program resources (`mql-program-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
+tar members (`tar-entry`), .NET resource set entries (`dotnet-resources-entry`),
+compound file entries (`compound-file-entry`) and MetaTrader program resources (`mql-program-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
 each format's guide names the compared fields. A changed declaration is a
 metadata change, including when content is unavailable. A declaration that
 only one side records, or that the other side records as another kind, is

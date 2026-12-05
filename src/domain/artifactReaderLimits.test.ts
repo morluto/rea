@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 
 import {
+  artifactMemberCountSelected,
   DEFAULT_ANDROID_VBMETA_READER_LIMITS,
   DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS,
   DEFAULT_ZIP_READER_LIMITS,
@@ -61,5 +62,33 @@ it("resolves ar header counts from the shared setting and keeps historical Evide
   expect(
     artifactReaderLimitsInputSchema.safeParse({ ar: { name_bytes: 0 } })
       .success,
+  ).toBe(false);
+});
+
+it("resolves .NET resource counts from the shared setting and keeps historical Evidence", () => {
+  const resolved = resolveArtifactReaderLimits(undefined, 12).dotnet_resources;
+  expect(resolved).toEqual({
+    resource_count: 12,
+    type_count: 4096,
+    header_bytes: 16 * 1024 * 1024,
+    retained_name_bytes: 16 * 1024 * 1024,
+  });
+  expect(
+    resolveArtifactReaderLimits({ dotnet_resources: { resource_count: 3 } }, 12)
+      .dotnet_resources.resource_count,
+  ).toBe(3);
+  expect(
+    artifactMemberCountSelected(
+      { dotnet_resources: { resource_count: 3 } },
+      "artifact_limits.dotnet_resources.resource_count",
+    ),
+  ).toBe(true);
+  const { dotnet_resources: _omitted, ...recorded } =
+    resolveArtifactReaderLimits();
+  expect(artifactReaderLimitsSchema.parse(recorded)).toEqual(recorded);
+  expect(
+    artifactReaderLimitsInputSchema.safeParse({
+      dotnet_resources: { header_bytes: 0 },
+    }).success,
   ).toBe(false);
 });
