@@ -313,6 +313,7 @@ export interface ArtifactReader {
     | "qualcomm-mbn"
     | "apple-img4"
     | "mql-program"
+    | "esp8266-image"
     | "ntfs-mft"
     | "systemd-journal"
     | "auditd-log"
