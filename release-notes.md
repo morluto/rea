@@ -1377,6 +1377,7 @@
 * **mcp:** verify canonical EVM detail guidance ([#16843](https://github.com/morluto/rea/issues/16843)) ([7885379](https://github.com/morluto/rea/commit/78853792fbf8a5ed036127802105f923302c80ac))
 * **mega-drive:** share refusal reader setup ([#16144](https://github.com/morluto/rea/issues/16144)) ([db25a43](https://github.com/morluto/rea/commit/db25a43c97545a22f73238dace4cb727c4eb8934))
 * **mips:** share an in-memory ELF metadata reader ([#16787](https://github.com/morluto/rea/issues/16787)) ([0d8d45a](https://github.com/morluto/rea/commit/0d8d45a16c6a5840ac679d9e8b7ed67167763667))
+* **mips:** share endian writers for ELF fixtures ([#16942](https://github.com/morluto/rea/issues/16942)) ([2ce38c0](https://github.com/morluto/rea/commit/2ce38c0cd0e9e641b8effddef80535aedf7f86d5))
 * **model:** share cancellation read spy ([#15782](https://github.com/morluto/rea/issues/15782)) ([34abfa1](https://github.com/morluto/rea/commit/34abfa167c366bd9cc0fe5dd952b32247220bbbe))
 * **model:** share model Evidence view assertions ([#15866](https://github.com/morluto/rea/issues/15866)) ([190fe62](https://github.com/morluto/rea/commit/190fe6275d92ea7245983489379bce35bf6740c0))
 * **model:** share model header fixture reads ([#15929](https://github.com/morluto/rea/issues/15929)) ([911cbf9](https://github.com/morluto/rea/commit/911cbf9142e0a26f77c0561dad67fe519ea9bb81))
