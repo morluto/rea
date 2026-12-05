@@ -391,12 +391,7 @@ export const retainComposedWorkflowSources = (
   admitRecovery: RecoveryAdmission = (input, operation, additional) =>
     admitInvestigationAuthentication(input, operation, {}, additional),
 ): ReturnType<
-  typeof retainAnalysisResultSources<{
-    readonly result: JsonValue;
-    readonly limitations: readonly string[];
-    readonly cachePolicy?: "live";
-    readonly evidenceLinks?: readonly string[];
-  }>
+  typeof retainAnalysisResultSources<Readonly<ComposedWorkflowObservation>>
 > => {
   const retained = retainAnalysisResultSources(
     evidenceInput.operation,
