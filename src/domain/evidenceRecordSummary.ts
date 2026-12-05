@@ -191,16 +191,18 @@ function* matchingEvidenceRecords(
 const directLinksOf = ({ evidence_links: links }: Evidence): string[] =>
   uniqueSorted(links);
 
+interface EvidenceRecordPage {
+  readonly offset?: number | undefined;
+  readonly limit?: number | undefined;
+}
+
 /** Discover retained Evidence without reading or copying its complete payloads. */
 export const summarizeEvidenceBundle = (
   bundle:
     | EvidenceInspectionRecords
     | Pick<EvidenceBundle, "records" | "unknowns">,
   filters: EvidenceRecordFilters = {},
-  options: {
-    readonly offset?: number | undefined;
-    readonly limit?: number | undefined;
-  } = {},
+  options: EvidenceRecordPage = {},
 ): EvidenceBundleSummary => {
   const paged = options.offset !== undefined || options.limit !== undefined;
   // optional-fact-default: a request default for paging, not an observed fact.
@@ -294,10 +296,7 @@ export type EvidenceRecordSelection = z.infer<
 export const selectEvidenceRecords = (
   bundle: Pick<EvidenceInspectionRecords, "records">,
   filters: EvidenceRecordFilters = {},
-  page: {
-    readonly offset?: number | undefined;
-    readonly limit?: number | undefined;
-  } = {},
+  page: EvidenceRecordPage = {},
 ): EvidenceRecordSelection => {
   // optional-fact-default: a request default for paging, not an observed fact.
   const offset = page.offset ?? 0;
@@ -330,10 +329,7 @@ export interface EvidenceRecordLookup {
 export const selectExactEvidenceRecord = (
   lookup: EvidenceRecordLookup,
   filters: EvidenceRecordFilters & { readonly evidence_id: string },
-  page: {
-    readonly offset?: number | undefined;
-    readonly limit?: number | undefined;
-  },
+  page: EvidenceRecordPage,
 ): EvidenceRecordSelection => {
   // optional-fact-default: a request default for paging, not an observed fact.
   const offset = page.offset ?? 0;
@@ -449,7 +445,7 @@ export type EvidenceLinkInspection = z.infer<
 export const inspectEvidenceLinks = (
   bundle: Pick<EvidenceInspectionRecords, "records">,
   filters: EvidenceRecordFilters = {},
-  options: {
+  options: EvidenceRecordPage & {
     readonly traversal?:
       | z.infer<typeof evidenceLinkTraversalSchema>
       | undefined;
@@ -457,8 +453,6 @@ export const inspectEvidenceLinks = (
       | z.infer<typeof evidenceLinkStatusFilterSchema>
       | undefined;
     readonly linkedEvidenceId?: string | undefined;
-    readonly offset?: number | undefined;
-    readonly limit?: number | undefined;
   } = {},
 ): EvidenceLinkInspection => {
   const traversal = options.traversal ?? "direct";
