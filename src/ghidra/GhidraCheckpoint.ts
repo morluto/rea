@@ -3,7 +3,15 @@ import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellati
 import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, open, readdir, realpath, rename, rm } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  realpath,
+  rename,
+  rm,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
@@ -482,14 +490,20 @@ export class GhidraCheckpoint {
     this.#state = selection.state;
   }
   get hasResources(): boolean {
-    return this.#lease !== undefined || this.#queueLease !== undefined || this.#pendingRemoval.size > 0;
+    return (
+      this.#lease !== undefined ||
+      this.#queueLease !== undefined ||
+      this.#pendingRemoval.size > 0
+    );
   }
   get cleanupResources(): readonly string[] {
     return [
       ...(this.#lease === undefined
         ? []
         : [this.#lease.socketPath ?? this.selection.directory]),
-      ...(this.#queueLease === undefined ? [] : [this.#queueLease.socketPath ?? this.selection.directory]),
+      ...(this.#queueLease === undefined
+        ? []
+        : [this.#queueLease.socketPath ?? this.selection.directory]),
       ...this.#pendingRemoval,
     ];
   }
@@ -555,7 +569,11 @@ export class GhidraCheckpoint {
         this.selection.directory,
         "an admitted checkpoint lease is required",
       );
-    this.#queueLease = await this.#acquireLease(this.#admission, signal, "ghidra-queue-checkpoint-v1");
+    this.#queueLease = await this.#acquireLease(
+      this.#admission,
+      signal,
+      "ghidra-queue-checkpoint-v1",
+    );
     assertArtifactReadActive(signal);
     const directory = join(
       this.selection.directory,

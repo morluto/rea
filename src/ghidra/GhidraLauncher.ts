@@ -416,12 +416,19 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         if (queue !== undefined) {
           queuePath = join(session.runtimeRoot, "restored-queue.gz");
           const queueHash = createHash("sha256");
-          await copyGhidraRegularFile(queue.path, queuePath, options.resourceScope, {
-            signal: options.signal,
-            hash: queueHash,
-          });
+          await copyGhidraRegularFile(
+            queue.path,
+            queuePath,
+            options.resourceScope,
+            {
+              signal: options.signal,
+              hash: queueHash,
+            },
+          );
           if (queueHash.digest("hex") !== queue.sha256)
-            throw new GhidraLaunchError("Ghidra pending queue changed before recovery; reopen the target.");
+            throw new GhidraLaunchError(
+              "Ghidra pending queue changed before recovery; reopen the target.",
+            );
         }
         restoringCheckpoint = false;
       }
