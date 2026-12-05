@@ -965,6 +965,7 @@
 * **release:** share editorial reference membership ([#16398](https://github.com/morluto/rea/issues/16398)) ([c3634c7](https://github.com/morluto/rea/commit/c3634c71fb4738f751543c6de4b8178f0e4ac523))
 * **release:** share reviewed commit resolution ([#16047](https://github.com/morluto/rea/issues/16047)) ([cf93b37](https://github.com/morluto/rea/commit/cf93b37240206a65957f6a0c9763c24175186ce8))
 * **resources:** reuse artifact cleanup failure composition ([#15459](https://github.com/morluto/rea/issues/15459)) ([b7ad8b4](https://github.com/morluto/rea/commit/b7ad8b4b219b2f26bae78ed4194b9ec966032034))
+* **rom:** reuse handheld parser image types ([#17124](https://github.com/morluto/rea/issues/17124)) ([ec9f142](https://github.com/morluto/rea/commit/ec9f14206085f20a427c9d79f1b00ac4fa506219))
 * **rom:** share byte-to-hex projection ([#17014](https://github.com/morluto/rea/issues/17014)) ([57a3316](https://github.com/morluto/rea/commit/57a33161a36411c796049312045bd5a3dea0d265))
 * **rom:** share Mega Drive external RAM descriptor fields ([#16984](https://github.com/morluto/rea/issues/16984)) ([2b0f0fa](https://github.com/morluto/rea/commit/2b0f0fa154ddb747db2ccd71ac57171766c6191f))
 * **rust:** index compiler paths by first observation ([#16768](https://github.com/morluto/rea/issues/16768)) ([25def6f](https://github.com/morluto/rea/commit/25def6f31f596e800a13b397000cc7b0fa5e97d2))
