@@ -1,9 +1,5 @@
 import type { Logger } from "pino";
 
-import {
-  ArtifactResourceScope,
-  projectArtifactCloseFailure,
-} from "../resources/index.js";
 import { PLAYWRIGHT_TRACE_TOOL_CONTRACTS } from "../contracts/playwrightTraceToolContracts.js";
 import {
   PLAYWRIGHT_TRACE_OPERATION as operation,
@@ -13,7 +9,7 @@ import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import {
   deliverWithService,
-  type EvidenceInspectionService,
+  createArtifactInspectionService,
 } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
@@ -52,10 +48,11 @@ export const registerPlaywrightTraceCommand = (
 /** One-shot trace inventory that owns the archive it opens. */
 const createPlaywrightTraceService = (
   environment: Readonly<Record<string, string | undefined>>,
-): EvidenceInspectionService => {
-  const resources = new ArtifactResourceScope();
-  return {
-    inspect: async (input, { signal }) => {
+) =>
+  createArtifactInspectionService(
+    PLAYWRIGHT_TRACE_PROVIDER,
+    operation,
+    async (input, resources, signal) => {
       const { PlaywrightTraceService } =
         await import("../application/playwrightTrace/PlaywrightTraceService.js");
       const { PlaywrightTraceDecoder } =
@@ -64,13 +61,4 @@ const createPlaywrightTraceService = (
         new PlaywrightTraceDecoder(resources, environment),
       ).inspect(input, signal);
     },
-    close: () =>
-      resources.close().catch((cause: unknown) => {
-        throw projectArtifactCloseFailure(
-          cause,
-          PLAYWRIGHT_TRACE_PROVIDER.id,
-          operation,
-        );
-      }),
-  };
-};
+  );

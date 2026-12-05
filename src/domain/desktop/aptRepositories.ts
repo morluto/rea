@@ -1,3 +1,4 @@
+import { hexDigitValue } from "../../kernel/hexDigitValue.js";
 import type { AptRepository } from "./desktopCapture.js";
 import { byteToHex } from "../../kernel/byteToHex.js";
 import { trimEdges } from "../../kernel/trimEdges.js";
@@ -387,13 +388,6 @@ interface AptListWord {
   readonly effective: string;
 }
 
-const hexDigit = (byte: number): number => {
-  if (byte >= 0x30 && byte <= 0x39) return byte - 0x30;
-  if (byte >= 0x41 && byte <= 0x46) return byte - 0x41 + 10;
-  if (byte >= 0x61 && byte <= 0x66) return byte - 0x61 + 10;
-  return -1;
-};
-
 /** APT removes raw quotes and decodes percent escapes once in byte order. */
 const decodeAptListWord = (word: string): string | undefined => {
   if (!/["%]/u.test(word)) return word;
@@ -404,8 +398,8 @@ const decodeAptListWord = (word: string): string | undefined => {
     const byte = input[offset];
     if (byte === 0x22) continue;
     if (byte === 0x25) {
-      const high = hexDigit(input[offset + 1] ?? 0);
-      const low = hexDigit(input[offset + 2] ?? 0);
+      const high = hexDigitValue(input[offset + 1] ?? 0);
+      const low = hexDigitValue(input[offset + 2] ?? 0);
       if (high !== -1 && low !== -1) {
         output[written++] = 16 * high + low;
         offset += 2;

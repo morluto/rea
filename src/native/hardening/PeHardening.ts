@@ -25,7 +25,10 @@ import {
   type PeImage,
 } from "../../domain/native/peImage.js";
 import { parsePeLoadConfigFromReader } from "../pe/PeLoadConfigParser.js";
-import type { ByteSource } from "../../domain/byteSource.js";
+import {
+  readByteSourceSlice,
+  type ByteSource,
+} from "../../domain/byteSource.js";
 
 const IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA = 0x0020;
 const IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE = 0x0040;
@@ -82,10 +85,7 @@ export const readPeHardeningFromHandle = async (
   signal?: AbortSignal,
 ): Promise<BinaryHardeningImage> => {
   assertArtifactReadActive(signal);
-  const readBytes = (offset: number, length: number): Promise<Buffer> =>
-    source.prefix !== undefined && offset + length <= source.prefix.length
-      ? Promise.resolve(source.prefix.subarray(offset, offset + length))
-      : source.readRange(offset, length);
+  const readBytes = readByteSourceSlice.bind(undefined, source);
   const image = await readPeImageFromReader({
     size: source.size,
     prefix: source.prefix ?? Buffer.alloc(0),

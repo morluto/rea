@@ -133,6 +133,12 @@
       "reason": "Bounds one IA5, UTF8 or PrintableString retained as text."
     }
   },
+  "src/artifacts/MqlProgramArtifactReader.ts": {
+    "\"The MQL program resource record allowance\"": {
+      "class": "representation",
+      "reason": "Bounds retained resource inventory rows before the 156-byte-per-record table is read. Real programs embed tens of resources."
+    }
+  },
   "src/artifacts/MegaDriveRomArtifactReader.ts": {
     "\"The Mega Drive ROM byte ceiling\"": {
       "class": "format",

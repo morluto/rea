@@ -1,3 +1,4 @@
+import { getHeapStatistics } from "node:v8";
 import {
   artifactFileCancellationError,
   artifactFilePrimaryFacts,
@@ -13,14 +14,18 @@ import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
+  measuredHeapConstraint,
 } from "../../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../../domain/artifactOperationError.js";
 import {
   API_CONTRACT_OPERATION as operation,
   API_CONTRACT_PROVIDER,
+  type ApiContractArtifact,
 } from "../../domain/apiContract/apiContract.js";
 import { apiContractFileBytesLimit } from "../../domain/apiContract/apiContractQuery.js";
 import { err, ok } from "../../domain/result.js";
+
+import { nativeJsonParseRequiredBytes } from "../JsonInputFile.js";
 
 interface ContractDocumentInput {
   readonly path: string;
@@ -108,17 +113,21 @@ export const readApiContract = async (
   signal?: AbortSignal,
 ) => {
   try {
-    return ok(
-      await resources.run(() =>
-        readStableArtifact(
-          input.path,
-          input.max_file_bytes,
-          signal,
-          undefined,
-          resources,
-        ),
+    const { bytes, sha256 } = await resources.run(() =>
+      readStableArtifact(
+        input.path,
+        input.max_file_bytes,
+        signal,
+        undefined,
+        resources,
       ),
     );
+    const artifact: ApiContractArtifact = {
+      path: input.path,
+      sha256,
+      bytes: bytes.length,
+    };
+    return ok({ bytes, artifact });
   } catch (cause: unknown) {
     return err(
       projectStableArtifactFailure(
@@ -130,4 +139,27 @@ export const readApiContract = async (
       ),
     );
   }
+};
+
+/** Sample heap headroom before expanding one verified document into text or a parsed tree. */
+export const apiContractParseMemoryFailure = (
+  inputBytes: number,
+  reason: string,
+  remediationAction: string,
+): AnalysisResourceConstraintError | undefined => {
+  const required = nativeJsonParseRequiredBytes(inputBytes);
+  const available = getHeapStatistics().total_available_size;
+  if (required > available) {
+    return measuredHeapConstraint(
+      operation,
+      reason,
+      {
+        input_bytes: inputBytes,
+        required_bytes: required,
+        available_heap_bytes: available,
+      },
+      remediationAction,
+    );
+  }
+  return undefined;
 };

@@ -1,5 +1,5 @@
 import { BinaryReader } from "../binaryContainer.js";
-import { decodeStrictUtf8 } from "../strictUtf8.js";
+import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 import { readMemberReferenceRowFacts } from "./managedMemberReferenceRows.js";
 import { readTypeDefinitionRowFacts } from "./managedTypeDefinitionRows.js";
 import { managedDecodeBudget } from "./managedDecodeBudget.js";
@@ -47,19 +47,18 @@ type CustomAttribute = ManagedArtifactInspection["attributes"][number];
 
 const publicKeyIdentity = (
   bytes: Buffer,
-  kind: "public-key" | "public-key-token",
+  flags: number,
   layout: ManagedMetadataLayout,
-): AssemblyIdentity["public_key"] => ({
-  kind: bytes.length === 0 ? "none" : kind,
-  byte_length: bytes.length,
-  sha256:
-    bytes.length === 0
-      ? null
-      : managedDecodeBudget(layout).digest(bytes, "sha256"),
-  token:
-    bytes.length === 0
-      ? null
-      : kind === "public-key"
+): AssemblyIdentity["public_key"] => {
+  if (bytes.length === 0)
+    return { kind: "none", byte_length: 0, sha256: null, token: null };
+  const kind = (flags & 1) === 0 ? "public-key-token" : "public-key";
+  return {
+    kind,
+    byte_length: bytes.length,
+    sha256: managedDecodeBudget(layout).digest(bytes, "sha256"),
+    token:
+      kind === "public-key"
         ? Buffer.from(managedDecodeBudget(layout).digest(bytes, "sha1"), "hex")
             .subarray(-8)
             .reverse()
@@ -67,7 +66,8 @@ const publicKeyIdentity = (
         : bytes.length === 8
           ? bytes.toString("hex")
           : null,
-});
+  };
+};
 
 export const readModule = (
   bytes: Buffer,
@@ -127,34 +127,22 @@ export const readAssembly = (
     layout,
     cursor.readIndex(layout.blobIndexSize),
   );
-  const name = readMetadataString(
-    bytes,
-    layout,
-    cursor.readIndex(layout.stringIndexSize),
-  );
-  const culture = readMetadataString(
-    bytes,
-    layout,
-    cursor.readIndex(layout.stringIndexSize),
-  );
+  const name = cursor.readString(layout);
+  const culture = cursor.readString(layout);
   return {
     name,
     version,
     culture: culture.length === 0 ? null : culture,
     flags,
     hash_algorithm: hashAlgorithm,
-    public_key: publicKeyIdentity(
-      key,
-      (flags & 1) === 0 ? "public-key-token" : "public-key",
-      layout,
-    ),
+    public_key: publicKeyIdentity(key, flags, layout),
     token: metadataToken(32, 1),
     row_offset: table.offset,
   };
 };
 
 /** One owner for the shared AssemblyRef prefix and column indexes. */
-const assemblyReferenceHeader = (
+const assemblyRefHeader = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
   row: number,
@@ -168,7 +156,9 @@ const assemblyReferenceHeader = (
     version,
     flags: cursor.u32(),
     keyIndex: cursor.readIndex(layout.blobIndexSize),
-    nameIndex: cursor.readIndex(layout.stringIndexSize),
+    name: cursor.readString(layout),
+    token: metadataToken(35, row),
+    row_offset: cursor.start,
   };
 };
 
@@ -178,12 +168,8 @@ export const readAssemblyReferenceName = (
   layout: ManagedMetadataLayout,
   row: number,
 ): Pick<AssemblyReference, "name" | "token" | "row_offset"> => {
-  const { nameIndex } = assemblyReferenceHeader(bytes, layout, row);
-  return {
-    name: readMetadataString(bytes, layout, nameIndex),
-    token: metadataToken(35, row),
-    row_offset: metadataRowOffset(layout, 35, row),
-  };
+  const { name, token, row_offset } = assemblyRefHeader(bytes, layout, row);
+  return { name, token, row_offset };
 };
 
 export const readAssemblyReference = (
@@ -191,16 +177,11 @@ export const readAssemblyReference = (
   layout: ManagedMetadataLayout,
   row: number,
 ): { readonly name: string; readonly reference: AssemblyReference | null } => {
-  const { cursor, version, flags, keyIndex, nameIndex } =
-    assemblyReferenceHeader(bytes, layout, row);
-  const name = readMetadataString(bytes, layout, nameIndex);
+  const { cursor, version, flags, keyIndex, name, token, row_offset } =
+    assemblyRefHeader(bytes, layout, row);
   try {
     const keyOrToken = readMetadataBlob(bytes, layout, keyIndex);
-    const culture = readMetadataString(
-      bytes,
-      layout,
-      cursor.readIndex(layout.stringIndexSize),
-    );
+    const culture = cursor.readString(layout);
     const hashValue = readMetadataBlob(
       bytes,
       layout,
@@ -211,18 +192,14 @@ export const readAssemblyReference = (
       version,
       culture: culture.length === 0 ? null : culture,
       flags,
-      public_key_or_token: publicKeyIdentity(
-        keyOrToken,
-        (flags & 1) === 0 ? "public-key-token" : "public-key",
-        layout,
-      ),
+      public_key_or_token: publicKeyIdentity(keyOrToken, flags, layout),
       hash_value_sha256:
         hashValue.length === 0
           ? null
           : managedDecodeBudget(layout).digest(hashValue, "sha256"),
       hash_value_length: hashValue.length,
-      token: metadataToken(35, row),
-      row_offset: metadataRowOffset(layout, 35, row),
+      token,
+      row_offset,
     };
     return { name, reference };
   } catch (cause: unknown) {
@@ -432,13 +409,7 @@ const decodeFixedString = (
   const start = 2 + width;
   if (start > blob.length - length) return null;
   managedDecodeBudget(layout).reserveString(length, metadataBlobOffset(layout));
-  try {
-    return decodeStrictUtf8(blob.subarray(start, start + length), "preserve");
-  } catch (cause: unknown) {
-    // Invalid UTF-8 blobs decode as null.
-    void cause;
-    return null;
-  }
+  return decodeUtf8PreservingBomOrNull(blob.subarray(start, start + length));
 };
 
 export const readCustomAttribute = (
@@ -534,11 +505,7 @@ export const readResource = ({
   const cursor = metadataRowCursor(bytes, layout, 40, row);
   const declaredOffset = cursor.u32();
   const flags = cursor.u32();
-  const name = readMetadataString(
-    bytes,
-    layout,
-    cursor.readIndex(layout.stringIndexSize),
-  );
+  const name = cursor.readString(layout);
   const implementationOffset = cursor.offset;
   const implementationRaw = cursor.readIndex(
     layout.codedIndexSize("Implementation"),

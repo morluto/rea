@@ -5,9 +5,16 @@ import {
 import { binaryLayoutSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/binaryLayoutSummarySchema.js";
 import { devicetreeSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/devicetreeSummarySchema.js";
 import { espNvsSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/espNvsSummarySchema.js";
+import { firmwareMmioSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/firmwareMmioSummarySchema.js";
 import { firmwareVectorTableSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/firmwareVectorTableSummarySchema.js";
+import {
+  firmwareMmioReportSchema,
+  inspectFirmwareMmioInputSchema,
+} from "../../domain/firmware/firmwareMmio.js";
 import { elfDependenciesSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/elfDependenciesSummarySchema.js";
 import { nativeExportsSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/nativeExportsSummarySchema.js";
+import { peImportsSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/peImportsSummarySchema.js";
+import { peResourcesSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/peResourcesSummarySchema.js";
 import {
   peLoadConfigSchema,
   inspectPeLoadConfigInputSchema,
@@ -24,6 +31,10 @@ import {
   binaryHardeningSchema,
   inspectBinaryHardeningInputSchema,
 } from "../../domain/native/binaryHardening.js";
+import {
+  identifyNativeToolchainInputSchema,
+  nativeToolchainSchema,
+} from "../../domain/native/nativeToolchain.js";
 import { inspectByteEntropyInputSchema } from "../../domain/native/byteEntropy.js";
 import { byteEntropyOutputSchema } from "./byteEntropyOutputSchema.js";
 import {
@@ -109,6 +120,10 @@ import {
   espNvsReportSchema,
   inspectEspNvsInputSchema,
 } from "../../domain/firmware/espNvs.js";
+import {
+  firmwareArchitectureCandidatesSchema,
+  inspectFirmwareArchitectureCandidatesInputSchema,
+} from "../../domain/firmware/firmwareArchitectureCandidates.js";
 import {
   firmwareVectorTableSchema,
   inspectFirmwareVectorTableInputSchema,
@@ -252,6 +267,23 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     examples: [
       {
         title: "Inspect DWARF compile units",
+        input: { path: "/artifacts/program" },
+      },
+    ],
+  },
+  {
+    name: "identify_native_toolchain",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("identify_native_toolchain", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Identify whether a local ELF, PE or Mach-O image was built by Nim, Zig, Haskell (GHC), OCaml or D, including stripped images without DWARF, without executing it or needing the compiler. Searches up to max_scan_bytes of the image, data sections before code, for listed runtime symbol names, runtime messages, mangled names, source paths and producer strings, and returns each observed marker with file offset, section or segment, and matched text. The verdict is derived from those markers only: a language needs two distinct markers, one strong; more than one supported language, too few markers, or none is unknown. A version is reported only when a marker states it. examined_bytes, partial coverage and stopped_by show what was searched and which of max_scan_bytes or max_version_bytes stopped it. Universal Mach-O requires architecture. Go and Rust use inspect_go_binary and inspect_rust_binary; DWARF producers use inspect_dwarf_units.",
+    inputSchema: identifyNativeToolchainInputSchema,
+    outputSchema: evidenceResultOf(nativeToolchainSchema),
+    examples: [
+      {
+        title: "Identify the toolchain of a stripped executable",
         input: { path: "/artifacts/program" },
       },
     ],
@@ -472,9 +504,14 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_pe_imports", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect local PE32/PE32+ standard and delay-load imports without execution. Returns DLL/named/ordinal imports, ILT/IAT RVAs, descriptors and a pefile-compatible standard-table import hash only when its row sequence is complete and comparable. Missing declarations do not establish no API use; loaded IAT, bound snapshots and forward resolution remain unknown. Unreadable names/thunks or missing tables yield partial coverage; malformed headers or exhausted budgets fail. No Windows SDK or disassembler required.",
-    inputSchema: inspectPeImportsInputSchema,
-    outputSchema: evidenceResultOf(peImportsSchema),
+      "Inspect local PE32/PE32+ standard and delay-load imports without execution. Returns DLL/named/ordinal imports, ILT/IAT RVAs, descriptors and a pefile-compatible standard-table import hash only when its row sequence is complete and comparable. Missing declarations do not establish no API use; loaded IAT, bound snapshots and forward resolution remain unknown. Unreadable names/thunks or missing tables yield partial coverage; malformed headers or exhausted budgets fail. No Windows SDK or disassembler required. Omitted detail returns complete Evidence within the agent result budget and otherwise the retained summary of image identity, imphash, coverage and one name/function-count/delay-load row per DLL; inspect_analysis_view kind evidence-json pages the complete record.",
+    inputSchema: inspectPeImportsInputSchema.extend({
+      detail: analysisDetailSchema,
+    }),
+    outputSchema: analysisDetailOutputSchemaOf(
+      peImportsSchema,
+      peImportsSummaryViewResultSchema,
+    ),
     examples: [
       {
         title: "Inspect PE import and delay-load identities",
@@ -506,9 +543,14 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_pe_resources", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect a local PE32/PE32+ resource tree without execution: type/name/language identities, empty branches, UTF-16 names, payload RVA/file ranges/digests and static group-icon candidates. Language fallback, image decoding and actual UI loading remain unknown. Malformed/ambiguous mappings, non-identical overlaps or exhausted budgets fail without partial success. No Windows SDK or disassembler required.",
-    inputSchema: inspectPeResourcesInputSchema,
-    outputSchema: evidenceResultOf(peResourcesSchema),
+      "Inspect a local PE32/PE32+ resource tree without execution: type/name/language identities, empty branches, UTF-16 names, payload RVA/file ranges/digests and static group-icon candidates. Language fallback, image decoding and actual UI loading remain unknown. Malformed/ambiguous mappings, non-identical overlaps or exhausted budgets fail without partial success. No Windows SDK or disassembler required. Omitted detail returns complete Evidence within the agent result budget and otherwise the retained summary of image identity, coverage, directory/resource/icon-group counts and resource counts by type and language; inspect_analysis_view kind evidence-json pages the complete record.",
+    inputSchema: inspectPeResourcesInputSchema.extend({
+      detail: analysisDetailSchema,
+    }),
+    outputSchema: analysisDetailOutputSchemaOf(
+      peResourcesSchema,
+      peResourcesSummaryViewResultSchema,
+    ),
     examples: [
       {
         title: "Inspect PE resource identities and icon relationships",
@@ -630,12 +672,33 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ],
   },
   {
+    name: "inspect_firmware_architecture_candidates",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata(
+      "inspect_firmware_architecture_candidates",
+      evidenceEffects,
+    ),
+    kind: "native-provider",
+    description:
+      "Propose ranked CPU family, word-size, byte-order, and Cortex-M load-base candidates for a local firmware blob or container without opening a disassembler session or changing open_binary's explicit-choice contract. Combines CRC-verified U-Boot uImage headers (keeping raw ih_arch beside its name and qualifying payload-relative load/entry addresses), validated embedded ELF e_machine censuses (reporting mixed when no strict majority exists), 128-byte aligned ARM M-profile vector-table load-base candidates, and instruction prologue/return signature censuses with alignment, hit counts, and runner-up margins. Reports explicit unknown with examined detector coverage when nothing qualifies, and states whether each candidate is admitted by open_binary format=raw-binary today.",
+    inputSchema: inspectFirmwareArchitectureCandidatesInputSchema,
+    outputSchema: evidenceResultOf(firmwareArchitectureCandidatesSchema),
+    examples: [
+      {
+        title:
+          "Inspect CPU and load-base candidates for a headerless firmware dump",
+        input: { path: "/artifacts/firmware.bin" },
+      },
+    ],
+  },
+  {
     name: "inspect_firmware_vector_table",
     cli: true,
     ...toolContractMetadata("inspect_firmware_vector_table", evidenceEffects),
     kind: "native-provider",
     description:
-      "Decode an ARM M-profile (armv6-m, armv7-m, armv7e-m, armv8-m.base, armv8-m.main, armv8.1-m.main) interrupt vector table or RISC-V mtvec trap table from a local firmware binary at an explicit base_address and optional vector_table_offset without opening a session or executing code. Reports InitialSP, profile-specific architectural system exceptions (Reset, NMI, HardFault, SVCall, PendSV, SysTick; MemManage/BusFault/UsageFault/DebugMonitor on ARMv7-M and ARMv8-M Mainline; SecureFault on ARMv8-M Mainline), external IRQ handler addresses, Thumb bit-0 violations, shared default-handler stubs, and RISC-V JAL/C.J/AUIPC+JALR jump slots with trap_entry_address (keeping reset_code_address null on RISC-V). Optional svd_xml binds external IRQ numbers to CMSIS-SVD peripheral interrupt names within max_svd_xml_nodes and max_svd_expanded_chars; unmapped IRQs keep name: null. Complete detail returns all decoded slots inline; summary (or omitted detail over the agent result budget) retains complete Evidence for inspect_analysis_view kind firmware-vector-table (collections arm_entries, riscv_slots, shared_handler_groups, anomalies) or evidence-json.",
+      "Decode an ARM M-profile (armv6-m, armv7-m, armv7e-m, armv8-m.base, armv8-m.main, armv8.1-m.main), classic ARM A/R (arm-a-r), RISC-V mtvec (riscv), Atmel AVR (avr), or Motorola 68000 (m68k) interrupt/exception vector table from a local firmware binary at an explicit base_address and optional vector_table_offset without opening a session or executing code. Reports InitialSP/InitialSSP, profile-specific architectural system exceptions, ARM A/R A32 B/LDR pc,[pc,#imm12]/MOV pc,#imm exception instructions (resolving in-slice literal pool handler pointers and Thumb bit-0 interworking), RISC-V JAL/C.J/AUIPC+JALR jump slots with trap_entry_address, AVR 2-byte RJMP and 4-byte JMP/RETI flash jump slots, M68000 big-endian exception/autovector/TRAP/user device vectors (flagging odd code/stack addresses), and shared default-handler stubs. Optional svd_xml binds external IRQ numbers to CMSIS-SVD peripheral interrupt names within max_svd_xml_nodes and max_svd_expanded_chars; unmapped IRQs keep name: null. Complete detail returns all decoded slots inline; summary (or omitted detail over the agent result budget) retains complete Evidence for inspect_analysis_view kind firmware-vector-table (collections arm_entries, arm_ar_slots, riscv_slots, avr_slots, m68k_entries, shared_handler_groups, anomalies) or evidence-json.",
     inputSchema: inspectFirmwareVectorTableInputSchema.extend({
       detail: analysisDetailSchema,
     }),
@@ -658,6 +721,41 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
           path: "/artifacts/firmware.bin",
           architecture: "armv7-m",
           base_address: "0x08000000",
+          detail: "summary",
+        },
+      },
+    ],
+  },
+  {
+    name: "inspect_firmware_mmio",
+    cli: true,
+    ...toolContractMetadata("inspect_firmware_mmio", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Find the MMIO peripheral addresses a raw firmware image accesses, by linear disassembly at an explicit base_address without executing code. arm-thumb, arm-a32 and xtensa resolve PC-relative literal-pool loads (LDR, LDR.W, L32R) to in-image 32-bit pointers; riscv32/riscv64, mips32le/mips32be, ppc32be and arm64 pair high and low immediates (LUI/AUIPC, LIS, ADRP with ADDI/ORI/ADD or a load/store) into loads, stores and address materializations, with MIPS KSEG1 physical addresses. Addresses are classified by optional CMSIS-SVD svd_xml peripherals and registers, image bounds, and architectural maps (Cortex-M PPB/SCS blocks and peripheral bus, Espressif buses, RISC-V/PowerPC/ARM64 apertures) and grouped by peripheral. mmio_only (default true) drops RAM, flash and unclassified addresses. Summary retains complete Evidence for inspect_analysis_view kind firmware-mmio, collections accesses, peripheral_groups and anomalies.",
+    inputSchema: inspectFirmwareMmioInputSchema.extend({
+      detail: analysisDetailSchema,
+    }),
+    outputSchema: analysisDetailOutputSchemaOf(
+      firmwareMmioReportSchema,
+      firmwareMmioSummaryViewResultSchema,
+    ),
+    examples: [
+      {
+        title: "Find MMIO pointers in a Cortex-M Thumb application image",
+        input: {
+          path: "/artifacts/stm32_app.bin",
+          architecture: "arm-thumb",
+          base_address: "0x08000000",
+          detail: "summary",
+        },
+      },
+      {
+        title: "Find MIPS32 KSEG1 peripheral accesses in a router bootloader",
+        input: {
+          path: "/artifacts/router_bootloader.bin",
+          architecture: "mips32be",
+          base_address: "0xbfc00000",
           detail: "summary",
         },
       },

@@ -234,22 +234,24 @@ export const publishCliAnalysisEvidence = async (
       ? failure
       : withUndeliveredSourceClosure(failure, closureInput);
   }
-  const delivery =
-    published.value.budgeted && overBudget !== undefined
-      ? overBudget({
-          kind: "evidence-file",
-          path: revealsSensitiveValue(outputPath, input)
-            ? undefined
-            : outputPath,
-        })
-      : undefined;
-  return published.value.summarized
-    ? {
-        summary: published.value.delivered,
-        evidence_bundle: published.value.receipt,
-        ...(delivery === undefined ? {} : { delivery: deliveryJson(delivery) }),
-      }
-    : published.value.delivered;
+  if (!published.value.summarized) return published.value.delivered;
+  const answer = {
+    summary: published.value.delivered,
+    evidence_bundle: published.value.receipt,
+  };
+  return published.value.budgeted && overBudget !== undefined
+    ? budgetedSummaryAnswer(answer, (withheld) =>
+        overBudget(
+          {
+            kind: "evidence-file",
+            path: revealsSensitiveValue(outputPath, input)
+              ? undefined
+              : outputPath,
+          },
+          withheld,
+        ),
+      )
+    : answer;
 };
 
 /**
@@ -262,7 +264,7 @@ export const publishCliAnalysisEvidence = async (
 const deliverRetainedSummary = async (
   complete: Evidence,
   input: CliEvidencePublication,
-  overBudget: (recovery: AgentBudgetRecovery) => AgentBudgetDelivery,
+  overBudget: OverBudgetDelivery,
   projectFailure: (error: AnalysisError) => JsonValue,
 ): Promise<JsonValue> => {
   const summary = await overBudgetSummary(complete);
@@ -279,54 +281,78 @@ const deliverRetainedSummary = async (
   if (retained?.ok !== true && input.rerunRecoversResult === false)
     return complete;
   return retained?.ok === true
-    ? {
-        summary,
-        evidence_bundle: retained.value.receipt,
-        delivery: cacheFileDelivery(overBudget, retained.value),
-      }
-    : {
-        summary,
-        delivery: notRetainedDelivery(
+    ? budgetedSummaryAnswer(
+        { summary, evidence_bundle: retained.value.receipt },
+        (withheld) => cacheFileDelivery(overBudget, retained.value, withheld),
+      )
+    : budgetedSummaryAnswer({ summary }, (withheld) =>
+        notRetainedDelivery(
           overBudget,
           retained?.error.reason,
           input,
+          withheld,
         ),
-      };
+      );
+};
+
+/**
+ * The over-budget answer: the summary beside its delivery facts and bundle
+ * receipt. When that answer is itself over the agent result budget, the
+ * summary is withheld and the facts name how to page the complete Evidence,
+ * as MCP refuses such a summary.
+ */
+const budgetedSummaryAnswer = (
+  answer: { readonly summary: Evidence; readonly evidence_bundle?: unknown },
+  delivery: (withheld: boolean) => AgentBudgetDelivery,
+): JsonValue => {
+  const delivered = delivery(false);
+  const complete = { ...answer, delivery: delivered } as unknown as JsonValue;
+  if (
+    jsonValueByteLength(complete, delivered.budget_bytes + 1) <=
+    delivered.budget_bytes
+  )
+    return complete;
+  const { summary: _withheld, ...rest } = answer;
+  return { ...rest, delivery: delivery(true) } as unknown as JsonValue;
 };
 
 /** Delivery facts when an over-budget record sits in the private cache. */
 const cacheFileDelivery = (
-  overBudget: (recovery: AgentBudgetRecovery) => AgentBudgetDelivery,
+  overBudget: OverBudgetDelivery,
   retained: {
     readonly path: string | undefined;
     readonly retentionFailure?: string;
   },
-): JsonValue =>
-  deliveryJson(
-    overBudget({
+  withheld = false,
+): AgentBudgetDelivery =>
+  overBudget(
+    {
       kind: "cache-file",
       path: retained.path,
       ...(retained.retentionFailure === undefined
         ? {}
         : { reason: retained.retentionFailure }),
-    }),
+    },
+    withheld,
   );
 
 /** Delivery facts when an over-budget record was not kept in the cache. */
 const notRetainedDelivery = (
-  overBudget: (recovery: AgentBudgetRecovery) => AgentBudgetDelivery,
+  overBudget: OverBudgetDelivery,
   reason: string | undefined,
   input: Pick<CliEvidencePublication, "sensitiveValues">,
-): JsonValue =>
-  deliveryJson(
-    overBudget({
+  withheld = false,
+): AgentBudgetDelivery =>
+  overBudget(
+    {
       kind: "not-retained",
       ...(reason === undefined
         ? {}
         : {
             reason: redactExplicitText(reason, input.sensitiveValues ?? []),
           }),
-    }),
+    },
+    withheld,
   );
 
 /**
@@ -488,6 +514,12 @@ const retainOverBudgetEvidence = async (
   return ok({ path: receipt.path, receipt });
 };
 
+/** Delivery facts for where the complete Evidence is; `withheld` when its summary was not delivered. */
+type OverBudgetDelivery = (
+  recovery: AgentBudgetRecovery,
+  withheld?: boolean,
+) => AgentBudgetDelivery;
+
 /** Delivery facts are plain JSON by construction. */
 const deliveryJson = (delivery: AgentBudgetDelivery): JsonValue =>
   delivery as unknown as JsonValue;
@@ -502,7 +534,7 @@ const budgetDelivery = (
   input: CliEvidencePublication,
   /** Bytes of the failure that carries `complete` as its partial observation. */
   envelopeBytes?: number,
-): ((recovery: AgentBudgetRecovery) => AgentBudgetDelivery) | undefined => {
+): OverBudgetDelivery | undefined => {
   const invocation = cliPublicationInvocation();
   // An explicit --filter-output selects fields directly from the command's
   // Evidence; replacing it with {summary, delivery} would drop those paths.
@@ -520,13 +552,14 @@ const budgetDelivery = (
   });
   return completeBytes === undefined || budget === undefined
     ? undefined
-    : (recovery) =>
+    : (recovery, withheld = false) =>
         agentBudgetDelivery({
           operation: complete.operation,
           evidenceId: complete.evidence_id,
           completeBytes,
           budget,
           recovery,
+          ...(withheld ? { withheld: true as const } : {}),
         });
 };
 
@@ -619,9 +652,8 @@ const budgetFailurePartialEvidence = async (
       details: {
         ...details,
         partial_observation: summary,
-        [PARTIAL_OBSERVATION_DELIVERY]: cacheFileDelivery(
-          overBudget,
-          retained.value,
+        [PARTIAL_OBSERVATION_DELIVERY]: deliveryJson(
+          cacheFileDelivery(overBudget, retained.value),
         ),
         diagnostics: {
           ...diagnostics,
@@ -635,10 +667,8 @@ const budgetFailurePartialEvidence = async (
     details: {
       ...details,
       partial_observation: summary,
-      [PARTIAL_OBSERVATION_DELIVERY]: notRetainedDelivery(
-        overBudget,
-        retained?.error.reason,
-        input,
+      [PARTIAL_OBSERVATION_DELIVERY]: deliveryJson(
+        notRetainedDelivery(overBudget, retained?.error.reason, input),
       ),
     },
   };
@@ -800,10 +830,14 @@ const prepareDeliveredEvidence = async (
     input.detail === "summary"
       ? (
           await import("../application/analysisView/AnalysisViewService.js")
-        ).inspectAnalysisViewValidated({
-          source: { kind: "inline", evidence: complete },
-          view: input.view ?? { kind: "summary" },
-        })
+        ).inspectAnalysisViewValidated(
+          {
+            source: { kind: "inline", evidence: complete },
+            view: input.view ?? { kind: "summary" },
+          },
+          undefined,
+          cliPublicationInvocation().agentBudgetSeed,
+        )
       : ok(budgeted ?? complete);
   if (!delivered.ok)
     return err({

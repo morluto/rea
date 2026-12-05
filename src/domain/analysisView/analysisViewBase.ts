@@ -32,16 +32,31 @@ export const summaryViewResultBase = {
   ...viewResultBaseFields,
 } as const;
 
-/** Project artifact identity and the complete context for a one-row summary. */
+/** Bind a producer's retained summary to its operation and the shared Evidence fields. */
+export const producerSummarySchema = <
+  Operation extends string,
+  Summary extends z.ZodType,
+>(
+  operation: Operation,
+  summary: Summary,
+) =>
+  z.strictObject({
+    ...summaryViewResultBase,
+    parent_operation: z.literal(operation),
+    summary,
+  });
+
+/** Project artifact identity, summary context, and coverage of retained members. */
 export const artifactSummaryViewFields = <
   Context extends { readonly artifact: z.output<typeof artifactSchema> },
 >(
   view: z.output<typeof summaryViewSchema>,
   context: Context,
+  examined = 1,
 ) => ({
   kind: "summary" as const,
   view,
   artifact: { path: context.artifact.path, sha256: context.artifact.sha256 },
   summary: context,
-  coverage: completeWithinViewCoverage(1),
+  coverage: completeWithinViewCoverage(examined),
 });

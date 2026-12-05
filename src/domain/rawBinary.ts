@@ -188,6 +188,16 @@ export const rawLoadIdentitySchema = z.strictObject({
 });
 export type RawLoadIdentity = z.infer<typeof rawLoadIdentitySchema>;
 
+export const rawLoadAddressFields = (load: RawBinaryLoad) => ({
+  base_address: load.baseAddress,
+  ...(load.architectureVariant === undefined
+    ? {}
+    : { architecture_variant: load.architectureVariant }),
+  ...(load.entrySource.kind === "vector-table"
+    ? { vector_table_address: load.entrySource.address }
+    : {}),
+});
+
 /** The versioned identity, or undefined for a legacy-equivalent load, whose identity is unchanged. */
 export const rawLoadIdentity = (
   load: RawBinaryLoad,
@@ -196,13 +206,7 @@ export const rawLoadIdentity = (
     ? undefined
     : {
         version: 1,
-        base_address: load.baseAddress,
-        ...(load.architectureVariant === undefined
-          ? {}
-          : { architecture_variant: load.architectureVariant }),
-        ...(load.entrySource.kind === "vector-table"
-          ? { vector_table_address: load.entrySource.address }
-          : {}),
+        ...rawLoadAddressFields(load),
         entries: [
           {
             address: load.entryPoint,

@@ -227,43 +227,42 @@ const graphCoverage = (
   input: ReconciledGraphInput,
   facts: GraphCoverageFacts,
   nodeCount: number,
-): JavaScriptApplicationGraph["coverage"] =>
-  facts.inputStatus === "unknown"
-    ? { status: "unknown", truncated: false, omitted_count: null, limits: [] }
-    : facts.inputStatus === "complete" && !facts.outputTruncated
-      ? { status: "complete", truncated: false, omitted_count: 0, limits: [] }
-      : facts.inputStatus === "truncated" || facts.outputTruncated
-        ? {
-            status: "partial",
-            truncated: true,
-            omitted_count: knownOrNull(facts.omissions, (count) => count),
-            limits: [
-              ...(facts.inputStatus === "truncated"
-                ? [
-                    {
-                      name: "runtime-reconciliation-input-coverage",
-                      value: input.layers.length + input.captures.length,
-                      unit: "items" as const,
-                    },
-                  ]
-                : []),
-              ...(facts.outputTruncated
-                ? [
-                    {
-                      name: "runtime-reconciliation-output-limits",
-                      value: nodeCount,
-                      unit: "items" as const,
-                    },
-                  ]
-                : []),
-            ],
-          }
-        : {
-            status: "partial",
-            truncated: false,
-            omitted_count: knownOrNull(facts.omissions, (count) => count),
-            limits: [],
-          };
+): JavaScriptApplicationGraph["coverage"] => {
+  const { inputStatus, outputTruncated } = facts;
+  if (inputStatus === "unknown")
+    return {
+      status: "unknown",
+      truncated: false,
+      omitted_count: null,
+      limits: [],
+    };
+  if (inputStatus === "complete" && !outputTruncated)
+    return {
+      status: "complete",
+      truncated: false,
+      omitted_count: 0,
+      limits: [],
+    };
+  const limits: JavaScriptApplicationGraph["coverage"]["limits"] = [];
+  if (inputStatus === "truncated")
+    limits.push({
+      name: "runtime-reconciliation-input-coverage",
+      value: input.layers.length + input.captures.length,
+      unit: "items",
+    });
+  if (outputTruncated)
+    limits.push({
+      name: "runtime-reconciliation-output-limits",
+      value: nodeCount,
+      unit: "items",
+    });
+  return {
+    status: "partial",
+    truncated: limits.length > 0,
+    omitted_count: knownOrNull(facts.omissions, (count) => count),
+    limits,
+  };
+};
 
 const uniqueEdges = (edges: readonly ApplicationEdge[]): ApplicationEdge[] => [
   ...new Map(edges.map((edge) => [edge.edge_id, edge])).values(),

@@ -106,6 +106,22 @@ const timer = {
   appliesAt: "next_operation",
 } as const;
 
+const asarRelatedProviders = [
+  "rea-javascript-application",
+  "rea-cdp-electron",
+  "rea-v8-inspector",
+] as const;
+
+const asarOperations = [
+  "open_binary",
+  "inspect_artifact",
+  "inventory_artifact",
+  "extract_artifact",
+  "analyze_javascript_application",
+  "inspect_electron_page",
+  "observe_javascript_runtime",
+] as const;
+
 /** Operations that invoke Ghidra's decompiler directly or through a workflow. */
 const ghidraDecompileOperations = [
   "procedure_pseudo_code",
@@ -235,20 +251,8 @@ export const ANALYSIS_SETTINGS = {
     unit: "bytes",
     appliesAt: "next_operation",
     provider: "rea-artifact-graph",
-    relatedProviders: [
-      "rea-javascript-application",
-      "rea-cdp-electron",
-      "rea-v8-inspector",
-    ],
-    operations: [
-      "open_binary",
-      "inspect_artifact",
-      "inventory_artifact",
-      "extract_artifact",
-      "analyze_javascript_application",
-      "inspect_electron_page",
-      "observe_javascript_runtime",
-    ],
+    relatedProviders: [...asarRelatedProviders],
+    operations: [...asarOperations],
   },
   "ghidra.value_flow_max_operations": {
     updateMode: "runtime",
@@ -304,20 +308,8 @@ export const ANALYSIS_SETTINGS = {
     unit: "bytes",
     appliesAt: "next_operation",
     provider: "rea-artifact-graph",
-    relatedProviders: [
-      "rea-javascript-application",
-      "rea-cdp-electron",
-      "rea-v8-inspector",
-    ],
-    operations: [
-      "open_binary",
-      "inspect_artifact",
-      "inventory_artifact",
-      "extract_artifact",
-      "analyze_javascript_application",
-      "inspect_electron_page",
-      "observe_javascript_runtime",
-    ],
+    relatedProviders: [...asarRelatedProviders],
+    operations: [...asarOperations],
   },
   "ghidra.startup_timeout_ms": {
     updateMode: "runtime",
@@ -735,6 +727,7 @@ export const ANALYSIS_SETTINGS = {
     relatedProviders: [
       "gpu-code-objects",
       "rea-dwarf-units",
+      "rea-native-toolchain",
       "rea-elf-notes",
       "rea-binary-hardening",
       "rea-elf-unwind-ranges",
@@ -752,6 +745,7 @@ export const ANALYSIS_SETTINGS = {
       "extract_artifact",
       "inspect_gpu_code_objects",
       "inspect_dwarf_units",
+      "identify_native_toolchain",
       "inspect_elf_notes",
       "inspect_binary_hardening",
       "inspect_elf_unwind_ranges",

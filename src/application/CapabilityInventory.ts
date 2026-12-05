@@ -265,6 +265,7 @@ const ENHANCED_REQUIREMENTS: ReadonlyMap<string, ProviderComposition> = new Map(
     ],
     analyze_function: ["analyze_function"],
     inspect_native_api: ["analyze_function"],
+    inspect_procedure_hardware_instructions: ["read_function_instructions"],
     trace_feature: [
       "search_strings",
       "search_procedures",
@@ -1124,20 +1125,8 @@ const availabilityForModes = (
       remediation: availability.remediation,
     };
   });
-  const modes: ToolAvailabilityMode[] = modeResults.map((mode) =>
-    mode.available
-      ? {
-          name: mode.name,
-          available: true,
-          missing_operations: [],
-          remediation: null,
-        }
-      : {
-          name: mode.name,
-          available: false,
-          missing_operations: [...mode.missing_operations],
-          remediation: mode.remediation,
-        },
+  const modes: ToolAvailabilityMode[] = modeResults.map(
+    ({ reason: _reason, ...mode }) => mode,
   );
   const availableMode = modeResults.find((mode) => mode.available);
   const failures = modeResults.flatMap((mode) =>

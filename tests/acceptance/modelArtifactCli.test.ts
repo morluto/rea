@@ -24,6 +24,11 @@ import {
   safetensorsFixture,
 } from "../fixtures/model/model.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import {
+  SAMPLE_TENSORS,
+  stateDictPickle,
+  storedZip,
+} from "../fixtures/model/pytorch.js";
 import { cliTest, createSharedMcpSession } from "../support/cli/cliFixture.js";
 
 /** A malformed model header is a target refusal on both adapters. */
@@ -43,6 +48,33 @@ const modelMcp = createSharedMcpSession(async (registerCleanup) => {
   return call;
 });
 afterAll(() => modelMcp.close());
+
+const completeModelArguments = (
+  path: string,
+  ...options: [] | [flag: "--hash", value: "full"]
+) => [
+  "inspect-model-artifact",
+  path,
+  "--detail",
+  "complete",
+  ...options,
+  "--json",
+];
+
+const parseModelView = (
+  response: {
+    readonly isError?: boolean | undefined;
+    readonly structuredContent?: unknown;
+  },
+  failureMessage: string,
+) => {
+  expect(response.isError, JSON.stringify(response)).not.toBe(true);
+  const view = analysisViewResultSchema.parse(
+    parseEvidence(response.structuredContent).normalized_result,
+  );
+  if (view.kind !== "model-artifact") throw new Error(failureMessage);
+  return view;
+};
 
 cliTest(
   "reports a file that is not a model as unrecognized on both adapters",
@@ -97,13 +129,7 @@ cliTest(
       }).bytes;
       await writeFile(path, bytes);
       const response = await cli.run({
-        arguments: [
-          "inspect-model-artifact",
-          path,
-          "--detail",
-          "complete",
-          "--json",
-        ],
+        arguments: completeModelArguments(path),
       });
       expect(response.exitCode, response.stderr).toBe(0);
       const report = modelArtifactSchema.parse(
@@ -149,15 +175,7 @@ cliTest(
       const bytes = Buffer.concat([fixture.bytes, Buffer.alloc(16)]);
       await writeFile(path, bytes);
       const cliResult = await cli.run({
-        arguments: [
-          "inspect-model-artifact",
-          path,
-          "--detail",
-          "complete",
-          "--hash",
-          "full",
-          "--json",
-        ],
+        arguments: completeModelArguments(path, "--hash", "full"),
       });
       expect(cliResult.exitCode, cliResult.stderr).toBe(0);
       const report = modelArtifactSchema.parse(
@@ -228,14 +246,10 @@ cliTest(
           fields: Object.keys(weight).filter((field) => field !== "index"),
         },
       });
-      expect(tensorResponse.isError, JSON.stringify(tensorResponse)).not.toBe(
-        true,
+      const tensorView = parseModelView(
+        tensorResponse,
+        "Incorrect tensor view",
       );
-      const tensorView = analysisViewResultSchema.parse(
-        parseEvidence(tensorResponse.structuredContent).normalized_result,
-      );
-      if (tensorView.kind !== "model-artifact")
-        throw new Error("Incorrect tensor view");
       expect(tensorView.items).toEqual([weight]);
       expect(tensorView.source).toMatchObject({ path, sha256 });
       expect(tensorView.source_coverage).toMatchObject(coverage);
@@ -250,12 +264,7 @@ cliTest(
           fields: ["type", "parameter_count", "bytes"],
         },
       });
-      expect(typeResponse.isError, JSON.stringify(typeResponse)).not.toBe(true);
-      const typeView = analysisViewResultSchema.parse(
-        parseEvidence(typeResponse.structuredContent).normalized_result,
-      );
-      if (typeView.kind !== "model-artifact")
-        throw new Error("Incorrect type view");
+      const typeView = parseModelView(typeResponse, "Incorrect type view");
       expect(typeView.items).toEqual([
         { index: 1, type: "Q8_1", parameter_count: "320", bytes: null },
       ]);
@@ -295,12 +304,7 @@ const assertRetainedLayoutViews = async (
       ],
     },
   });
-  expect(tensorResponse.isError, JSON.stringify(tensorResponse)).not.toBe(true);
-  const tensorView = analysisViewResultSchema.parse(
-    parseEvidence(tensorResponse.structuredContent).normalized_result,
-  );
-  if (tensorView.kind !== "model-artifact")
-    throw new Error("Incorrect tensor view");
+  const tensorView = parseModelView(tensorResponse, "Incorrect tensor view");
   expect(tensorView.items).toEqual(
     report.tensors
       .filter((tensor) => types.includes(tensor.type))
@@ -335,12 +339,7 @@ const assertRetainedLayoutViews = async (
       fields: ["type", "bytes"],
     },
   });
-  expect(typeResponse.isError, JSON.stringify(typeResponse)).not.toBe(true);
-  const typeView = analysisViewResultSchema.parse(
-    parseEvidence(typeResponse.structuredContent).normalized_result,
-  );
-  if (typeView.kind !== "model-artifact")
-    throw new Error("Incorrect type view");
+  const typeView = parseModelView(typeResponse, "Incorrect type view");
   expect(typeView.items).toEqual(
     report.totals.by_type.flatMap((row, index) =>
       types.includes(row.type) ? [{ index, type: row.type, bytes: null }] : [],
@@ -402,13 +401,7 @@ cliTest(
       });
       await writeFile(path, fixture.bytes);
       const response = await cli.run({
-        arguments: [
-          "inspect-model-artifact",
-          path,
-          "--detail",
-          "complete",
-          "--json",
-        ],
+        arguments: completeModelArguments(path),
       });
       expect(response.exitCode, response.stderr).toBe(0);
       const report = modelArtifactSchema.parse(
@@ -491,15 +484,7 @@ cliTest(
     );
     await writeFile(path, fixture.bytes);
     const result = await cli.run({
-      arguments: [
-        "inspect-model-artifact",
-        path,
-        "--detail",
-        "complete",
-        "--hash",
-        "full",
-        "--json",
-      ],
+      arguments: completeModelArguments(path, "--hash", "full"),
     });
     expect(result.exitCode, result.stderr).toBe(0);
     const report = modelArtifactSchema.parse(
@@ -619,11 +604,7 @@ it.each(["named", "default", "inventory-only"] as const)(
         fields: ["key", "value"],
       },
     });
-    expect(pageResponse.isError, JSON.stringify(pageResponse)).not.toBe(true);
-    const page = analysisViewResultSchema.parse(
-      parseEvidence(pageResponse.structuredContent).normalized_result,
-    );
-    if (page.kind !== "model-artifact") throw new Error("Incorrect model view");
+    const page = parseModelView(pageResponse, "Incorrect model view");
     expect(page.model.chat_template_present).toBe(present);
     expect(
       page.items.map((row) => ("key" in row ? row.key : undefined)),
@@ -817,11 +798,7 @@ const assertHistoricalModelPages = async (
         fields: ["name", "type", "shape", "file_offset"],
       },
     });
-    expect(page.isError, JSON.stringify(page)).not.toBe(true);
-    const selected = analysisViewResultSchema.parse(
-      parseEvidence(page.structuredContent).normalized_result,
-    );
-    if (selected.kind !== "model-artifact") throw new Error("Incorrect view");
+    const selected = parseModelView(page, "Incorrect view");
     expect(selected.source.header_sha256).toBe(report.artifact.header_sha256);
     expect(selected.source.sha256).toBeNull();
     pages.push(...selected.items);
@@ -886,12 +863,10 @@ const assertHistoricalModelPages = async (
       fields: ["name", "storage_validation", "byte_length"],
     },
   });
-  expect(unverified.isError, JSON.stringify(unverified)).not.toBe(true);
-  const unverifiedView = analysisViewResultSchema.parse(
-    parseEvidence(unverified.structuredContent).normalized_result,
+  const unverifiedView = parseModelView(
+    unverified,
+    "Incorrect storage selection",
   );
-  if (unverifiedView.kind !== "model-artifact")
-    throw new Error("Incorrect storage selection");
   expect(unverifiedView.items).toEqual(
     report.tensors
       .filter((row) => row.storage_validation === "unknown")
@@ -914,12 +889,7 @@ const assertHistoricalModelPages = async (
       fields: ["type", "tensors", "parameter_count", "bytes"],
     },
   });
-  expect(histogram.isError, JSON.stringify(histogram)).not.toBe(true);
-  const histogramView = analysisViewResultSchema.parse(
-    parseEvidence(histogram.structuredContent).normalized_result,
-  );
-  if (histogramView.kind !== "model-artifact")
-    throw new Error("Incorrect histogram view");
+  const histogramView = parseModelView(histogram, "Incorrect histogram view");
   expect(histogramView.items).toEqual(
     report.totals.by_type.flatMap((row, index) =>
       row.type === "F32" ? [{ index, ...row }] : [],
@@ -946,13 +916,7 @@ cliTest(
       const path = join(root, `${format}.arbitrary`);
       await writeFile(path, fixture.bytes);
       const result = await cli.run({
-        arguments: [
-          "inspect-model-artifact",
-          path,
-          "--detail",
-          "complete",
-          "--json",
-        ],
+        arguments: completeModelArguments(path),
       });
       expect(result.exitCode, result.stderr).toBe(0);
       const evidence = INSPECT_MODEL_ARTIFACT_CONTRACT.outputSchema.parse(
@@ -993,12 +957,7 @@ cliTest(
           fields: ["name", "type", "shape", "file_offset"],
         },
       });
-      expect(direct.isError, JSON.stringify(direct)).not.toBe(true);
-      const directView = analysisViewResultSchema.parse(
-        parseEvidence(direct.structuredContent).normalized_result,
-      );
-      if (directView.kind !== "model-artifact")
-        throw new Error("Incorrect direct selection");
+      const directView = parseModelView(direct, "Incorrect direct selection");
       expect(directView.model.counts.tensors).toBe(report.tensors.length);
       expect(directView.items).toEqual(
         report.tensors
@@ -1046,13 +1005,7 @@ cliTest(
       const path = join(root, name);
       await writeFile(path, bytes);
       const result = await cli.run({
-        arguments: [
-          "inspect-model-artifact",
-          path,
-          "--detail",
-          "complete",
-          "--json",
-        ],
+        arguments: completeModelArguments(path),
       });
       expect(result.exitCode, result.stderr).toBe(0);
       const report = modelArtifactSchema.parse(
@@ -1095,13 +1048,7 @@ cliTest(
       ).bytes,
     );
     const mapCli = await cli.run({
-      arguments: [
-        "inspect-model-artifact",
-        mapPath,
-        "--detail",
-        "complete",
-        "--json",
-      ],
+      arguments: completeModelArguments(mapPath),
     });
     expect(mapCli.exitCode, mapCli.stderr).toBe(0);
     const mapReport = modelArtifactSchema.parse(
@@ -1180,15 +1127,7 @@ cliTest(
       const path = join(root, name);
       await writeFile(path, bytes);
       const cliResult = await cli.run({
-        arguments: [
-          "inspect-model-artifact",
-          path,
-          "--detail",
-          "complete",
-          "--hash",
-          "full",
-          "--json",
-        ],
+        arguments: completeModelArguments(path, "--hash", "full"),
       });
       expect(cliResult.exitCode, cliResult.stderr).toBe(0);
       const report = modelArtifactSchema.parse(
@@ -1307,11 +1246,7 @@ cliTest(
         fields: ["key", "type", "value", "source_offset", "source_length"],
       },
     });
-    expect(page.isError, JSON.stringify(page)).not.toBe(true);
-    const selected = analysisViewResultSchema.parse(
-      parseEvidence(page.structuredContent).normalized_result,
-    );
-    if (selected.kind !== "model-artifact") throw new Error("Incorrect view");
+    const selected = parseModelView(page, "Incorrect view");
     expect(selected.items.map((row) => ("key" in row ? row.key : ""))).toEqual([
       "custom.exact",
       "tokenizer.chat_template",
@@ -1357,3 +1292,33 @@ cliTest(
     expect(JSON.stringify(result.json)).not.toContain("ENOENT");
   },
 );
+
+it("previews PyTorch archive records in the MCP summary and counts the rest", async () => {
+  const root = await createTestTempDirectory("rea-model-pytorch-records-");
+  const path = join(root, "checkpoint.pt");
+  await writeFile(
+    path,
+    storedZip([
+      ["archive/data.pkl", stateDictPickle(SAMPLE_TENSORS)],
+      ["archive/data/0", Buffer.alloc(24)],
+      ["archive/data/1", Buffer.alloc(8)],
+      ...Array.from(
+        { length: 30 },
+        (_, index) =>
+          [`archive/extra/${String(index)}`, Buffer.alloc(1)] as const,
+      ),
+    ]),
+  );
+  const call = await modelMcp.session.call();
+  const response = await call("inspect_model_artifact", { path });
+  expect(response.isError, JSON.stringify(response)).not.toBe(true);
+  const { summary } = modelArtifactSummaryViewResultSchema.parse(
+    parseEvidence(response.structuredContent).normalized_result,
+  );
+  expect(summary.pytorch).toMatchObject({
+    record_count: 31,
+    records_omitted: 15,
+    storage_count: 2,
+  });
+  expect(summary.pytorch?.records).toHaveLength(16);
+});

@@ -10,7 +10,7 @@ import { jsonValueSchema } from "../jsonValue.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type NativeFacetAnalysisView,
   type SummaryAnalysisView,
@@ -66,25 +66,12 @@ const nativeRows = (
 ): readonly unknown[] | undefined => {
   const sourceFlow = dossier.native_value_flow;
   const flow = sourceFlow?.available ? sourceFlow : undefined;
-  return {
-    assembly: dossier.assembly,
-    basic_blocks: dossier.basic_blocks,
-    comments: dossier.comments,
-    callers: dossier.callers,
-    callees: dossier.callees,
-    incoming_references: dossier.incoming_references,
-    outgoing_references: dossier.outgoing_references,
-    unresolved_calls: dossier.unresolved_calls,
-    referenced_strings: dossier.referenced_strings,
-    referenced_names: dossier.referenced_names,
-    swift_string_literals: dossier.swift_string_literals,
-    swift_string_literal_omissions: dossier.swift_string_literal_omissions,
-    value_flow_operations: flow?.operations,
-    value_flow_def_use: flow?.def_use,
-    value_flow_effects: flow?.effects,
-    value_flow_parameters: flow?.parameters,
-    value_flow_parameter_uses: flow?.parameter_uses,
-  }[facet];
+  if (facet === "value_flow_operations") return flow?.operations;
+  if (facet === "value_flow_def_use") return flow?.def_use;
+  if (facet === "value_flow_effects") return flow?.effects;
+  if (facet === "value_flow_parameters") return flow?.parameters;
+  if (facet === "value_flow_parameter_uses") return flow?.parameter_uses;
+  return dossier[facet];
 };
 
 type FacetAvailability = NonNullable<FunctionDossier["facet_availability"]>;
@@ -221,17 +208,17 @@ const summaryView = (
 export const projectNativeFunctionView = (
   parent: AnalysisViewParent,
   dossier: FunctionDossier,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "native" && view.kind !== "summary")
-    return invalidAnalysisView(
-      "analyze_function Evidence requires a native or summary view.",
-    );
-  assertOwnedView<SummaryAnalysisView | NativeFacetAnalysisView>(
-    view,
+  const view = ownedView<SummaryAnalysisView | NativeFacetAnalysisView>(
+    admitted,
     "summary",
     "native",
   );
+  if (view === undefined)
+    return invalidAnalysisView(
+      "analyze_function Evidence requires a native or summary view.",
+    );
   const artifact = parent.artifact;
   if (!artifact)
     return invalidAnalysisViewSubject(

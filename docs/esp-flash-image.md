@@ -165,7 +165,9 @@ as in an empty OTA slot) or `unrecognized` (ciphertext or other data). For an
 image they hold the [ESP image](esp-image.md) root facts, `segments`,
 `signature_blocks`, `coverage` and `limitations`, with offsets relative to
 the region. Extract a partition and inspect it as an ESP image for its
-segments as entries.
+segments as entries. A region that begins with an ESP8266 image header is
+`unrecognized`, because only the caller can name that chip: extract it and
+inspect the extracted file with format `esp8266-image`.
 
 The summary view (`inspect_artifact` with `detail: "summary"`, or the
 inventory summary of `inspect_analysis_view`) reports the root facts under

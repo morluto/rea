@@ -26,7 +26,10 @@ import { err, ok } from "../../domain/result.js";
 import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import { createEvidence } from "../../domain/evidence.js";
 import { createAnalysisProfile } from "../../domain/analysisProfile.js";
-import { createTestProviderRouter } from "../../../tests/fixtures/binarySession.js";
+import {
+  createDeferred,
+  createTestProviderRouter,
+} from "../../../tests/fixtures/binarySession.js";
 import { releaseOwnedCleanup } from "../../../tests/support/cleanupRelease.js";
 
 const identity: ProviderIdentity = {
@@ -241,14 +244,8 @@ it("cancels a resource switch during prior-client retirement and closes its cand
   const rootPath = await createTestTempDirectory("rea-resource-cancel-switch-");
   await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
 
-  let closeStarted!: () => void;
-  const closing = new Promise<void>((resolve) => {
-    closeStarted = resolve;
-  });
-  let releaseClose!: () => void;
-  const closeGate = new Promise<void>((resolve) => {
-    releaseClose = resolve;
-  });
+  const { promise: closing, resolve: closeStarted } = createDeferred<void>();
+  const { promise: closeGate, resolve: releaseClose } = createDeferred<void>();
   let created = 0;
   let candidateCloseCalls = 0;
   const session = new BinarySession(
@@ -316,14 +313,9 @@ it.each([false, true])(
       "rea-resource-cancel-close-failure-",
     );
     await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
-    let closeStarted!: () => void;
-    const closing = new Promise<void>((resolve) => {
-      closeStarted = resolve;
-    });
-    let releaseClose!: () => void;
-    const closeGate = new Promise<void>((resolve) => {
-      releaseClose = resolve;
-    });
+    const { promise: closing, resolve: closeStarted } = createDeferred<void>();
+    const { promise: closeGate, resolve: releaseClose } =
+      createDeferred<void>();
     let created = 0;
     let oldCloseAttempts = 0;
     const cleanupFailure = liveCleanup
@@ -408,14 +400,10 @@ it("keeps an earlier resource close failure primary when a later cleanup is canc
     "rea-resource-close-before-cancel-",
   );
   await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
-  let candidateCloseStarted!: () => void;
-  const candidateClosing = new Promise<void>((resolve) => {
-    candidateCloseStarted = resolve;
-  });
-  let releaseCandidateClose!: () => void;
-  const candidateCloseGate = new Promise<void>((resolve) => {
-    releaseCandidateClose = resolve;
-  });
+  const { promise: candidateClosing, resolve: candidateCloseStarted } =
+    createDeferred<void>();
+  const { promise: candidateCloseGate, resolve: releaseCandidateClose } =
+    createDeferred<void>();
   let created = 0;
   let oldCloseAttempts = 0;
   const originalFailure = new ProviderAdapterError(identity.id, "close_binary");
@@ -481,14 +469,8 @@ it("keeps cancellation primary when binary retirement fails before opening resou
     "rea-binary-close-cancel-resource-",
   );
   await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
-  let closeStarted!: () => void;
-  const closing = new Promise<void>((resolve) => {
-    closeStarted = resolve;
-  });
-  let releaseClose!: () => void;
-  const closeGate = new Promise<void>((resolve) => {
-    releaseClose = resolve;
-  });
+  const { promise: closing, resolve: closeStarted } = createDeferred<void>();
+  const { promise: closeGate, resolve: releaseClose } = createDeferred<void>();
   let binaryCloseAttempts = 0;
   let resourceCloseAttempts = 0;
   const binaryClient: AnalysisClient = {
@@ -574,14 +556,10 @@ it("keeps an earlier resource close failure primary when binary candidate cleanu
     "rea-resource-close-before-binary-cancel-",
   );
   await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
-  let candidateCloseStarted!: () => void;
-  const candidateClosing = new Promise<void>((resolve) => {
-    candidateCloseStarted = resolve;
-  });
-  let releaseCandidateClose!: () => void;
-  const candidateCloseGate = new Promise<void>((resolve) => {
-    releaseCandidateClose = resolve;
-  });
+  const { promise: candidateClosing, resolve: candidateCloseStarted } =
+    createDeferred<void>();
+  const { promise: candidateCloseGate, resolve: releaseCandidateClose } =
+    createDeferred<void>();
   let resourceCloseAttempts = 0;
   let binaryCloseAttempts = 0;
   const originalFailure = new ProviderAdapterError(identity.id, "close_binary");
@@ -665,14 +643,10 @@ it("keeps an earlier binary close failure primary when candidate cleanup is canc
     "rea-binary-close-before-cancel-",
   );
   await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
-  let candidateCloseStarted!: () => void;
-  const candidateClosing = new Promise<void>((resolve) => {
-    candidateCloseStarted = resolve;
-  });
-  let releaseCandidateClose!: () => void;
-  const candidateCloseGate = new Promise<void>((resolve) => {
-    releaseCandidateClose = resolve;
-  });
+  const { promise: candidateClosing, resolve: candidateCloseStarted } =
+    createDeferred<void>();
+  const { promise: candidateCloseGate, resolve: releaseCandidateClose } =
+    createDeferred<void>();
   let binaryCloseAttempts = 0;
   let resourceCloseAttempts = 0;
   const originalFailure = new ProviderAdapterError(
@@ -760,14 +734,10 @@ it("keeps an earlier binary close failure primary when candidate cleanup is canc
 it("cancels a binary switch during resource retirement and retains null-subject Evidence", async () => {
   const rootPath = await createTestTempDirectory("rea-resource-cancel-binary-");
   await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
-  let resourceCloseStarted!: () => void;
-  const closing = new Promise<void>((resolve) => {
-    resourceCloseStarted = resolve;
-  });
-  let releaseResourceClose!: () => void;
-  const closeGate = new Promise<void>((resolve) => {
-    releaseResourceClose = resolve;
-  });
+  const { promise: closing, resolve: resourceCloseStarted } =
+    createDeferred<void>();
+  const { promise: closeGate, resolve: releaseResourceClose } =
+    createDeferred<void>();
   let resourceCloseAttempts = 0;
   const binaryClient: AnalysisClient = {
     execute: async (operation) => ({

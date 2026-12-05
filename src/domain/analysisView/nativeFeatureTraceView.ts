@@ -15,7 +15,7 @@ import {
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -91,15 +91,15 @@ const readTrace = createAnalysisViewResultReader(literalFeatureTraceSchema);
 /** Page retained trace rows without collapsing independently resolvable unknowns. */
 export const projectNativeFeatureTraceView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "native-feature-trace")
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof nativeFeatureTraceViewRequestSchema>
+  >(admitted, "summary", "native-feature-trace");
+  if (view === undefined)
     return invalidAnalysisView(
       "Native feature traces support summary and native-feature-trace views.",
     );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof nativeFeatureTraceViewRequestSchema>
-  >(view, "summary", "native-feature-trace");
   const parsed = readTrace(parent);
   if (!parsed.ok) return parsed;
   const trace = parsed.value;

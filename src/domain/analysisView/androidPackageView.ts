@@ -10,12 +10,12 @@ import {
 import type { JsonValue } from "../jsonValue.js";
 import { err, ok, type Result } from "../result.js";
 import { selectByteBoundedViewRows } from "./byteBoundedViewRows.js";
-import { filterSet } from "./selectViewRows.js";
+import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { androidViewRequestSchema } from "../android/androidPackageQuery.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -130,29 +130,18 @@ const countComponents = (
   return summary;
 };
 
-const choose = <T extends object>(
-  row: T,
-  fields: ReadonlySet<string> | undefined,
-): Partial<T> => {
-  if (fields === undefined) return { ...row };
-  const out: Partial<T> = {};
-  for (const key of Object.keys(row) as (keyof T)[])
-    if (fields.has(String(key))) out[key] = row[key];
-  return out;
-};
-
 /** Project authenticated retained facts without reopening the APK or engine. */
 export const projectAndroidPackageView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "android")
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof androidViewRequestSchema>
+  >(admitted, "summary", "android");
+  if (view === undefined)
     return invalidAnalysisView(
       "Android package Evidence supports summary, manifest and component views.",
     );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof androidViewRequestSchema>
-  >(view, "summary", "android");
   if (parent.operation !== "inspect_android_package")
     return err(
       analysisViewInputError([
@@ -311,7 +300,7 @@ export const projectAndroidPackageView = (
       matches: filtered ? matches : undefined,
       project: (row, source_index) => ({
         source_index,
-        ...choose(row, fields),
+        ...pickSourceOrderedFields(row, fields),
         declaration_coverage: row.declaration_coverage,
       }),
     },
