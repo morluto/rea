@@ -637,41 +637,26 @@ export const readDotnetResourceValue = (
   const remaining = extent - start;
   const raw = code.value.value;
 
-  if (version === 1) {
-    // Version 1 stores a type-table index, or -1 for null; values are
-    // serialized by the type and are not decoded here.
-    if (raw === -1)
-      return ok({
-        valueKind: "null",
-        typeCode: null,
-        typeCodeName: null,
-        userTypeName: null,
-        payloadStart: start,
-        payloadLength: 0,
-        value: null,
-      });
-    const userTypeName = typeNames[raw];
-    if (userTypeName === undefined)
-      return err("The entry names a type outside the type table");
+  // Version 1 stores a type-table index, or -1 for null.
+  if (version === 1 && raw === -1)
     return ok({
-      valueKind: "serialized",
+      valueKind: "null",
       typeCode: null,
       typeCodeName: null,
-      userTypeName,
+      userTypeName: null,
       payloadStart: start,
-      payloadLength: remaining,
+      payloadLength: 0,
       value: null,
     });
-  }
-
-  if (raw < 0) return err("The entry's type code is negative");
-  if (raw >= FIRST_USER_TYPE_CODE) {
-    const userTypeName = typeNames[raw - FIRST_USER_TYPE_CODE];
+  if (version !== 1 && raw < 0) return err("The entry's type code is negative");
+  if (version === 1 || raw >= FIRST_USER_TYPE_CODE) {
+    const userTypeName =
+      typeNames[version === 1 ? raw : raw - FIRST_USER_TYPE_CODE];
     if (userTypeName === undefined)
       return err("The entry names a type outside the type table");
     return ok({
       valueKind: "serialized",
-      typeCode: raw,
+      typeCode: version === 1 ? null : raw,
       typeCodeName: null,
       userTypeName,
       payloadStart: start,
