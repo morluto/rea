@@ -333,6 +333,7 @@
 * **android:** derive ProGuard report facts from schema ([#16660](https://github.com/morluto/rea/issues/16660)) ([246553a](https://github.com/morluto/rea/commit/246553a77982e863cb527b08812e4ba43a87410d))
 * **android:** retain intent names in ordered sets ([#16748](https://github.com/morluto/rea/issues/16748)) ([f0f27af](https://github.com/morluto/rea/commit/f0f27af98b56acfe9c11393fc4d9063036e80d23))
 * **android:** share boot component placement ([#16110](https://github.com/morluto/rea/issues/16110)) ([cccee45](https://github.com/morluto/rea/commit/cccee4500d1054355a1ca2e01f1332cdf61ef994))
+* **android:** share boot image wide integer decoding ([#17025](https://github.com/morluto/rea/issues/17025)) ([3750bd8](https://github.com/morluto/rea/commit/3750bd83fda4b1633128aed865a747e6883efacd))
 * **android:** share class member page selection ([#16620](https://github.com/morluto/rea/issues/16620)) ([2bcd26a](https://github.com/morluto/rea/commit/2bcd26a90330af2188c35b965815bf083ccbb27d))
 * **android:** share decoded string child traversal ([#16743](https://github.com/morluto/rea/issues/16743)) ([3a7984c](https://github.com/morluto/rea/commit/3a7984c4189fde60dba20d395da486d2ee6ede37))
 * **android:** share manifest partial-coverage updates ([#16883](https://github.com/morluto/rea/issues/16883)) ([0029579](https://github.com/morluto/rea/commit/00295795de79ed846f02458a29aa5642934ca722))
