@@ -878,7 +878,12 @@ A managed assembly whose CLI header declares a Resources directory
 inventories as `dotnet-assembly`: each embedded ManifestResource is a member
 holding its stored bytes, and linked resources are named in root metadata only.
 Extract `<Assembly>.g.resources` from it, then inspect that file as a resource
-set. See
+set. `inspect_baml` decodes an extracted `.baml` view: element tree with
+types, `x:Name`, dictionary keys and code-behind connection IDs, property
+values with converters and markup extensions, `Binding` paths and
+`StaticResource`/`DynamicResource` keys. WPF's own type names come from a
+pinned table; geometry and system resource keys are named, not decoded. See
+[WPF BAML documents](https://github.com/morluto/rea/blob/main/docs/guides/managed/baml.md) and
 [.NET resource sets](https://github.com/morluto/rea/blob/main/docs/guides/managed/dotnet-resources.md).
 
 ### .NET NativeAOT
