@@ -726,6 +726,7 @@
 * **gpu:** derive evidence budget fields from the schema ([#16116](https://github.com/morluto/rea/issues/16116)) ([726175e](https://github.com/morluto/rea/commit/726175e2f4c3e81ae8aa960cf89c4af48fb765d2))
 * **gpu:** read AMDGPU processor from its target match ([#16759](https://github.com/morluto/rea/issues/16759)) ([32769c7](https://github.com/morluto/rea/commit/32769c78d2cc1aa6098695bfde33991cf7210e35))
 * **gpu:** reuse codec completion result typing ([#16968](https://github.com/morluto/rea/issues/16968)) ([6119c06](https://github.com/morluto/rea/commit/6119c066b73128f7fb031647cdd3874d5c4df335))
+* **gpu:** share code object budget descriptors ([#17235](https://github.com/morluto/rea/issues/17235)) ([3309ed1](https://github.com/morluto/rea/commit/3309ed145a7773871fc120e7196b7f16dd6d1bd6))
 * **gpu:** share code-object Evidence assembly ([#16195](https://github.com/morluto/rea/issues/16195)) ([9c1aa59](https://github.com/morluto/rea/commit/9c1aa598d3910aa8991ec4d8576c7d68eb53aa58))
 * **gpu:** share PTX kernel location construction ([#16325](https://github.com/morluto/rea/issues/16325)) ([10dda65](https://github.com/morluto/rea/commit/10dda6557dff6f4dde18a990172a9a35530f8e72))
 * **gpu:** share required projection fields ([#16400](https://github.com/morluto/rea/issues/16400)) ([b7215b3](https://github.com/morluto/rea/commit/b7215b3864dd68d6c4998ad1d7d264786f97dcd2))
