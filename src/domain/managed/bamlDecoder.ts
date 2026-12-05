@@ -440,14 +440,24 @@ export const decodeBaml = (
     const top = frames.at(-1);
     return top?.kind === "property" ? top.name : null;
   };
-  const addProperty = (property: BamlProperty): void => {
+  const addProperty = (
+    property: BamlProperty["property"],
+    valueKind: BamlProperty["value_kind"],
+    value: BamlProperty["value"],
+    converter: BamlProperty["converter"] = null,
+  ): void => {
     const element = currentElement()?.element;
     if (element === undefined) {
       unbalanced += 1;
       return;
     }
-    charge(property.property, property.value, property.converter);
-    element.properties.push(property);
+    charge(property, value, converter);
+    element.properties.push({
+      property,
+      value_kind: valueKind,
+      value,
+      converter,
+    });
   };
   const addContent = (text: string): void => {
     const element = currentElement()?.element;
@@ -943,12 +953,12 @@ export const decodeBaml = (
           charge(value);
           element.name = value;
         }
-        addProperty({
+        addProperty(
           property,
-          value_kind: converter === null ? "literal" : "converted",
+          converter === null ? "literal" : "converted",
           value,
           converter,
-        });
+        );
         break;
       }
       case RECORD.PropertyCustom: {
@@ -956,12 +966,7 @@ export const decodeBaml = (
         const serializerId = cursor.i16() & ~SERIALIZER_TYPE_VALUE;
         const value = customValue(cursor, serializerId);
         if (value === null) undecodedCustomValues += 1;
-        addProperty({
-          property,
-          value_kind: "custom",
-          value,
-          converter: typeName(-serializerId),
-        });
+        addProperty(property, "custom", value, typeName(-serializerId));
         break;
       }
       case RECORD.PropertyWithExtension: {
@@ -982,14 +987,14 @@ export const decodeBaml = (
                     ? typeName(valueId)
                     : stringValue(valueId);
         const extension = typeName(-extensionId);
-        addProperty({
+        addProperty(
           property,
-          value_kind: "extension",
-          value: `{${shortName(extension)
+          "extension",
+          `{${shortName(extension)
             .replace(/Extension$/u, "")
             .replace(/^(Static|Type)$/u, "x:$1")} ${argument}}`,
-          converter: extension,
-        });
+          extension,
+        );
         if (extensionId === KNOWN.staticResource)
           reference(property, "StaticResource", argument);
         else if (extensionId === KNOWN.dynamicResource)
@@ -1015,33 +1020,18 @@ export const decodeBaml = (
         if (key === undefined)
           unresolved.add(`static resource ${String(index)}`);
         const text = key ?? `#staticResource${String(index)}`;
-        addProperty({
-          property,
-          value_kind: "static-resource",
-          value: `{StaticResource ${text}}`,
-          converter: null,
-        });
+        addProperty(property, "static-resource", `{StaticResource ${text}}`);
         reference(property, "StaticResource", text);
         break;
       }
       case RECORD.PropertyStringReference: {
         const property = propertyName(cursor.i16());
-        addProperty({
-          property,
-          value_kind: "string",
-          value: stringValue(cursor.i16()),
-          converter: null,
-        });
+        addProperty(property, "string", stringValue(cursor.i16()));
         break;
       }
       case RECORD.PropertyTypeReference: {
         const property = propertyName(cursor.i16());
-        addProperty({
-          property,
-          value_kind: "type",
-          value: `{x:Type ${typeName(cursor.i16())}}`,
-          converter: null,
-        });
+        addProperty(property, "type", `{x:Type ${typeName(cursor.i16())}}`);
         break;
       }
       case RECORD.Text:
@@ -1057,12 +1047,7 @@ export const decodeBaml = (
       case RECORD.RoutedEvent:
       case RECORD.ClrEvent: {
         const property = propertyName(cursor.i16());
-        addProperty({
-          property,
-          value_kind: "event",
-          value: cursor.string(),
-          converter: null,
-        });
+        addProperty(property, "event", cursor.string());
         break;
       }
       case RECORD.DefAttribute:
@@ -1077,12 +1062,11 @@ export const decodeBaml = (
           else if (directive === "Uid") element.uid = value;
           else if (directive === "Class") className = value;
         }
-        addProperty({
-          property: `${type === RECORD.DefAttribute ? "x" : "PresentationOptions"}:${directive}`,
-          value_kind: "directive",
+        addProperty(
+          `${type === RECORD.DefAttribute ? "x" : "PresentationOptions"}:${directive}`,
+          "directive",
           value,
-          converter: null,
-        });
+        );
         break;
       }
       default:
