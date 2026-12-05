@@ -9,20 +9,18 @@
       content="What Touhou reconstruction taught me about general models, specialist models and learning to propose better hypotheses from compiler feedback."
     />
     <!-- website:theme:start -->
-    <meta name="theme-color" content="#ffffff" />
+    <meta name="theme-color" content="#0b0e11" />
     <script>
       (() => {
         let theme;
         try {
           theme = localStorage.getItem("rea-theme");
         } catch {}
-        if (theme !== "light" && theme !== "dark")
-          theme = matchMedia("(prefers-color-scheme: dark)").matches
-            ? "dark"
-            : "light";
+        // Dark unless the visitor picked light with the switch.
+        if (theme !== "light") theme = "dark";
         document.documentElement.dataset.theme = theme;
         document.querySelector('meta[name="theme-color"]').content =
-          theme === "dark" ? "#1e1e2e" : "#ffffff";
+          theme === "dark" ? "#0b0e11" : "#ffffff";
       })();
     </script>
     <script defer src="../../assets/theme.js"></script>
@@ -126,7 +124,7 @@
       content="Blue REA lettering beside disassembly, hex data and an agent workflow."
     />
     <!-- website:sharing:end -->
-    <link rel="icon" href="../../assets/favicon.svg?v=2" type="image/svg+xml" />
+    <link rel="icon" href="../../assets/favicon.svg?v=3" type="image/svg+xml" />
     <script src="../../assets/main.js" defer></script>
   </head>
   <body id="top">
@@ -144,6 +142,7 @@
           <a href="../../showcase/">Showcases</a>
           <a href="../../blog/" aria-current="page">Blog</a>
           <a href="../../guides/">Guides</a>
+          <a href="../../contributors/">Contributors</a>
         </nav>
         <div class="header-social">
           <details class="language-picker" data-i18n-skip><summary><span aria-hidden="true">文 / A</span> <span>English</span></summary><nav aria-label="English"><a href="../../blog/reverse-engineering-models/" lang="en" dir="ltr" data-language="en" aria-current="true">English</a><a href="../../zh-CN/blog/reverse-engineering-models/" lang="zh-CN" dir="ltr" data-language="zh-CN">简体中文</a><a href="../../zh-TW/blog/reverse-engineering-models/" lang="zh-TW" dir="ltr" data-language="zh-TW">繁體中文</a><a href="../../ja/blog/reverse-engineering-models/" lang="ja" dir="ltr" data-language="ja">日本語</a><a href="../../ko/blog/reverse-engineering-models/" lang="ko" dir="ltr" data-language="ko">한국어</a><a href="../../tr/blog/reverse-engineering-models/" lang="tr" dir="ltr" data-language="tr">Türkçe</a><a href="../../ru/blog/reverse-engineering-models/" lang="ru" dir="ltr" data-language="ru">Русский</a><a href="../../vi/blog/reverse-engineering-models/" lang="vi" dir="ltr" data-language="vi">Tiếng Việt</a><a href="../../th/blog/reverse-engineering-models/" lang="th" dir="ltr" data-language="th">ไทย</a><a href="../../de/blog/reverse-engineering-models/" lang="de" dir="ltr" data-language="de">Deutsch</a><a href="../../es/blog/reverse-engineering-models/" lang="es" dir="ltr" data-language="es">Español</a><a href="../../fr/blog/reverse-engineering-models/" lang="fr" dir="ltr" data-language="fr">Français</a><a href="../../uk/blog/reverse-engineering-models/" lang="uk" dir="ltr" data-language="uk">Українська</a><a href="../../pl/blog/reverse-engineering-models/" lang="pl" dir="ltr" data-language="pl">Polski</a><a href="../../pt-BR/blog/reverse-engineering-models/" lang="pt-BR" dir="ltr" data-language="pt-BR">Português (Brasil)</a><a href="../../ar/blog/reverse-engineering-models/" lang="ar" dir="rtl" data-language="ar">العربية</a><a href="../../fa/blog/reverse-engineering-models/" lang="fa" dir="rtl" data-language="fa">فارسی</a><a href="../../id/blog/reverse-engineering-models/" lang="id" dir="ltr" data-language="id">Bahasa Indonesia</a><a href="../../it/blog/reverse-engineering-models/" lang="it" dir="ltr" data-language="it">Italiano</a><a href="../../el/blog/reverse-engineering-models/" lang="el" dir="ltr" data-language="el">Ελληνικά</a><a href="../../ml/blog/reverse-engineering-models/" lang="ml" dir="ltr" data-language="ml">മലയാളം</a><a href="../../ur-Latn/blog/reverse-engineering-models/" lang="ur-Latn" dir="ltr" data-language="ur-Latn">Roman Urdu</a><a href="../../ro/blog/reverse-engineering-models/" lang="ro" dir="ltr" data-language="ro">Română</a><a href="../../bg/blog/reverse-engineering-models/" lang="bg" dir="ltr" data-language="bg">Български</a><a href="../../hi/blog/reverse-engineering-models/" lang="hi" dir="ltr" data-language="hi">हिन्दी</a><a href="../../nl/blog/reverse-engineering-models/" lang="nl" dir="ltr" data-language="nl">Nederlands</a><a href="../../bn/blog/reverse-engineering-models/" lang="bn" dir="ltr" data-language="bn">বাংলা</a></nav></details>
@@ -223,7 +222,6 @@
         <p class="breadcrumb">
           <a href="../../">Home</a> / <a href="../">Blog</a> / Models and RE
         </p>
-        <p class="eyebrow">Essay</p>
         <h1>Does reverse engineering need a bigger model?</h1>
         <p class="page-meta">By N0zoM1z0 · 13 October 2026</p>
         <div class="blog-takeaway">

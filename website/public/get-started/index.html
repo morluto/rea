@@ -9,20 +9,18 @@
       content="Connect REA to your coding agent or inspect a local JavaScript or Electron app from the terminal. Setup, first questions and native provider guides."
     />
     <!-- website:theme:start -->
-    <meta name="theme-color" content="#ffffff" />
+    <meta name="theme-color" content="#0b0e11" />
     <script>
       (() => {
         let theme;
         try {
           theme = localStorage.getItem("rea-theme");
         } catch {}
-        if (theme !== "light" && theme !== "dark")
-          theme = matchMedia("(prefers-color-scheme: dark)").matches
-            ? "dark"
-            : "light";
+        // Dark unless the visitor picked light with the switch.
+        if (theme !== "light") theme = "dark";
         document.documentElement.dataset.theme = theme;
         document.querySelector('meta[name="theme-color"]').content =
-          theme === "dark" ? "#1e1e2e" : "#ffffff";
+          theme === "dark" ? "#0b0e11" : "#ffffff";
       })();
     </script>
     <script defer src="../assets/theme.js"></script>
@@ -126,7 +124,7 @@
       content="Blue REA lettering beside disassembly, hex data and an agent workflow."
     />
     <!-- website:sharing:end -->
-    <link rel="icon" href="../assets/favicon.svg?v=2" type="image/svg+xml" />
+    <link rel="icon" href="../assets/favicon.svg?v=3" type="image/svg+xml" />
     <script src="../assets/main.js" defer></script>
   </head>
   <body id="top">
@@ -144,6 +142,7 @@
           <a href="../showcase/">Showcases</a>
           <a href="../blog/">Blog</a>
           <a href="../guides/">Guides</a>
+          <a href="../contributors/">Contributors</a>
         </nav>
         <div class="header-social">
           <details class="language-picker" data-i18n-skip><summary><span aria-hidden="true">文 / A</span> <span>English</span></summary><nav aria-label="English"><a href="../get-started/" lang="en" dir="ltr" data-language="en" aria-current="true">English</a><a href="../zh-CN/get-started/" lang="zh-CN" dir="ltr" data-language="zh-CN">简体中文</a><a href="../zh-TW/get-started/" lang="zh-TW" dir="ltr" data-language="zh-TW">繁體中文</a><a href="../ja/get-started/" lang="ja" dir="ltr" data-language="ja">日本語</a><a href="../ko/get-started/" lang="ko" dir="ltr" data-language="ko">한국어</a><a href="../tr/get-started/" lang="tr" dir="ltr" data-language="tr">Türkçe</a><a href="../ru/get-started/" lang="ru" dir="ltr" data-language="ru">Русский</a><a href="../vi/get-started/" lang="vi" dir="ltr" data-language="vi">Tiếng Việt</a><a href="../th/get-started/" lang="th" dir="ltr" data-language="th">ไทย</a><a href="../de/get-started/" lang="de" dir="ltr" data-language="de">Deutsch</a><a href="../es/get-started/" lang="es" dir="ltr" data-language="es">Español</a><a href="../fr/get-started/" lang="fr" dir="ltr" data-language="fr">Français</a><a href="../uk/get-started/" lang="uk" dir="ltr" data-language="uk">Українська</a><a href="../pl/get-started/" lang="pl" dir="ltr" data-language="pl">Polski</a><a href="../pt-BR/get-started/" lang="pt-BR" dir="ltr" data-language="pt-BR">Português (Brasil)</a><a href="../ar/get-started/" lang="ar" dir="rtl" data-language="ar">العربية</a><a href="../fa/get-started/" lang="fa" dir="rtl" data-language="fa">فارسی</a><a href="../id/get-started/" lang="id" dir="ltr" data-language="id">Bahasa Indonesia</a><a href="../it/get-started/" lang="it" dir="ltr" data-language="it">Italiano</a><a href="../el/get-started/" lang="el" dir="ltr" data-language="el">Ελληνικά</a><a href="../ml/get-started/" lang="ml" dir="ltr" data-language="ml">മലയാളം</a><a href="../ur-Latn/get-started/" lang="ur-Latn" dir="ltr" data-language="ur-Latn">Roman Urdu</a><a href="../ro/get-started/" lang="ro" dir="ltr" data-language="ro">Română</a><a href="../bg/get-started/" lang="bg" dir="ltr" data-language="bg">Български</a><a href="../hi/get-started/" lang="hi" dir="ltr" data-language="hi">हिन्दी</a><a href="../nl/get-started/" lang="nl" dir="ltr" data-language="nl">Nederlands</a><a href="../bn/get-started/" lang="bn" dir="ltr" data-language="bn">বাংলা</a></nav></details>
@@ -464,6 +463,12 @@ cd rea-work</code></pre>
               Your agent is the AI you talk to. REA supplies the inspection
               tools it uses. Pick one client below; open its instructions if you
               haven't used it before.
+            </p>
+            <p>
+              Never used an AI agent?
+              <a href="../guides/new-to-ai-agents/"
+                >Start with the beginner's guide</a
+              >.
             </p>
             <details class="evidence-details" id="client-codex">
               <summary>Codex · use your ChatGPT account</summary>

@@ -56,6 +56,15 @@ type PlistValue =
   | { [key: string]: PlistValue }
   | null;
 
+const aggregateDecodeBudgetCoverage = (examined: number, omitted: number) =>
+  expect.objectContaining({
+    facet: "archive_decode",
+    status: "partial",
+    reason: "aggregate_decode_budget_exhausted",
+    examined,
+    omitted,
+  });
+
 const analyzeFixtureBundle = (bundlePath: string, sha256Digit: string) =>
   analyzeInterfaceBuilderBundle({
     bundlePath,
@@ -864,13 +873,7 @@ describe("bounded Interface Builder hierarchy and value expansion", () => {
 
     expect(result.documents).toEqual([]);
     expect(result.graph.coverage).toContainEqual(
-      expect.objectContaining({
-        facet: "archive_decode",
-        status: "partial",
-        reason: "aggregate_decode_budget_exhausted",
-        examined: 1,
-        omitted: 1,
-      }),
+      aggregateDecodeBudgetCoverage(1, 1),
     );
     expect(result.limitations).toContain(
       "RepeatedReferences.nib: omitted because aggregate decode budget exhausted.",
@@ -892,13 +895,7 @@ describe("binary plist data expansion budget", () => {
 
     expect(result.documents).toEqual([]);
     expect(result.graph.coverage).toContainEqual(
-      expect.objectContaining({
-        facet: "archive_decode",
-        status: "partial",
-        reason: "aggregate_decode_budget_exhausted",
-        examined: 1,
-        omitted: 1,
-      }),
+      aggregateDecodeBudgetCoverage(1, 1),
     );
     expect(result.limitations).toContain(
       "RepeatedData.nib: omitted because aggregate decode budget exhausted.",
@@ -946,13 +943,7 @@ describe("NIB projection byte amplification", () => {
 
       expect(result.documents, name).toEqual([]);
       expect(result.graph.coverage, name).toContainEqual(
-        expect.objectContaining({
-          facet: "archive_decode",
-          status: "partial",
-          reason: "aggregate_decode_budget_exhausted",
-          examined: 1,
-          omitted: 1,
-        }),
+        aggregateDecodeBudgetCoverage(1, 1),
       );
       expect(result.limitations, name).toContain(
         `${name}.nib: omitted because aggregate decode budget exhausted.`,
@@ -1327,13 +1318,7 @@ cliTest(
       "Contents/Resources/A-Good.nib",
     ]);
     expect(result.graph.coverage).toContainEqual(
-      expect.objectContaining({
-        facet: "archive_decode",
-        status: "partial",
-        reason: "aggregate_decode_budget_exhausted",
-        examined: 3,
-        omitted: 2,
-      }),
+      aggregateDecodeBudgetCoverage(3, 2),
     );
     expect(result.limitations).toContain(
       "Contents/Resources/B-RepeatedKey.nib: omitted because aggregate decode budget exhausted.",
@@ -1443,13 +1428,7 @@ describe("aggregate Interface Builder archive retention budget", () => {
       "Contents/Resources/C.nib",
     ]);
     expect(result.graph.coverage).toContainEqual(
-      expect.objectContaining({
-        facet: "archive_decode",
-        status: "partial",
-        reason: "aggregate_decode_budget_exhausted",
-        examined: 3,
-        omitted: 1,
-      }),
+      aggregateDecodeBudgetCoverage(3, 1),
     );
     expect(result.limitations).toContain(
       "Contents/Resources/D.nib: omitted because aggregate decode budget exhausted.",
@@ -1482,13 +1461,7 @@ describe("Interface Builder XML plist depth", () => {
       "Contents/Resources/AtLimit.nib",
     ]);
     expect(result.graph.coverage).toContainEqual(
-      expect.objectContaining({
-        facet: "archive_decode",
-        status: "partial",
-        reason: "aggregate_decode_budget_exhausted",
-        examined: 2,
-        omitted: 1,
-      }),
+      aggregateDecodeBudgetCoverage(2, 1),
     );
     expect(result.limitations).toContain(
       "Contents/Resources/BeyondLimit.nib: omitted because aggregate decode budget exhausted.",

@@ -112,6 +112,7 @@ import {
   ghidraRiscvLoadPreparationLimitations,
   ghidraRiscvLoadPreparationParameters,
 } from "./GhidraRiscvProfile.js";
+import { ghidraXtensaLimitations } from "./GhidraXtensaProfile.js";
 import { ghidraPePdbLimitations } from "./GhidraPeProfile.js";
 import {
   ghidraKnownProviderDefectLimitations,
@@ -676,6 +677,7 @@ export const createGhidraProviderClient = (input: {
     ...ghidraMipsRelocatableLimitations(target),
     ...ghidraMipsSharedLimitations(target),
     ...ghidraRiscvLimitations(target),
+    ...ghidraXtensaLimitations(target),
   ];
   const providerLimitations =
     installation.platform === "win32"

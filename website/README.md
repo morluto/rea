@@ -338,8 +338,8 @@ respecting reduced-motion preferences. Both the prompt and animation work
 without JavaScript. The homepage and agent setup section share a copyable
 installation prompt; setup still presents its plan for approval.
 
-The header's sun/moon button switches the color theme. A first visit follows the
-system preference, falling back to light when no preference is given. Manual
+The header's sun/moon button switches the color theme. A first visit starts in
+dark, whatever the system preference. Manual
 choices are saved in browser storage under `rea-theme` and apply across pages,
 language editions and tabs on the same host. If storage is blocked, the button
 still works for the current page. Without JavaScript, the site stays light and

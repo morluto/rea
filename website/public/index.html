@@ -9,20 +9,18 @@
       content="Reverse engineer anything, reimagine everything. REA lets your AI agent understand how any app, game or website works, no source code needed. Free."
     />
     <!-- website:theme:start -->
-    <meta name="theme-color" content="#ffffff" />
+    <meta name="theme-color" content="#0b0e11" />
     <script>
       (() => {
         let theme;
         try {
           theme = localStorage.getItem("rea-theme");
         } catch {}
-        if (theme !== "light" && theme !== "dark")
-          theme = matchMedia("(prefers-color-scheme: dark)").matches
-            ? "dark"
-            : "light";
+        // Dark unless the visitor picked light with the switch.
+        if (theme !== "light") theme = "dark";
         document.documentElement.dataset.theme = theme;
         document.querySelector('meta[name="theme-color"]').content =
-          theme === "dark" ? "#1e1e2e" : "#ffffff";
+          theme === "dark" ? "#0b0e11" : "#ffffff";
       })();
     </script>
     <script defer src="./assets/theme.js"></script>
@@ -126,7 +124,7 @@
       content="Blue REA lettering beside disassembly, hex data and an agent workflow."
     />
     <!-- website:sharing:end -->
-    <link rel="icon" href="assets/favicon.svg?v=2" type="image/svg+xml" />
+    <link rel="icon" href="assets/favicon.svg?v=3" type="image/svg+xml" />
     <script src="assets/main.js" defer></script>
     <script type="module" src="assets/home.js"></script>
     <script type="module" src="assets/dino-demo.js"></script>
@@ -146,6 +144,7 @@
           <a href="./showcase/">Showcases</a>
           <a href="./blog/">Blog</a>
           <a href="./guides/">Guides</a>
+          <a href="./contributors/">Contributors</a>
         </nav>
         <div class="header-social">
           <details class="language-picker" data-i18n-skip><summary><span aria-hidden="true">文 / A</span> <span>English</span></summary><nav aria-label="English"><a href="./" lang="en" dir="ltr" data-language="en" aria-current="true">English</a><a href="./zh-CN/" lang="zh-CN" dir="ltr" data-language="zh-CN">简体中文</a><a href="./zh-TW/" lang="zh-TW" dir="ltr" data-language="zh-TW">繁體中文</a><a href="./ja/" lang="ja" dir="ltr" data-language="ja">日本語</a><a href="./ko/" lang="ko" dir="ltr" data-language="ko">한국어</a><a href="./tr/" lang="tr" dir="ltr" data-language="tr">Türkçe</a><a href="./ru/" lang="ru" dir="ltr" data-language="ru">Русский</a><a href="./vi/" lang="vi" dir="ltr" data-language="vi">Tiếng Việt</a><a href="./th/" lang="th" dir="ltr" data-language="th">ไทย</a><a href="./de/" lang="de" dir="ltr" data-language="de">Deutsch</a><a href="./es/" lang="es" dir="ltr" data-language="es">Español</a><a href="./fr/" lang="fr" dir="ltr" data-language="fr">Français</a><a href="./uk/" lang="uk" dir="ltr" data-language="uk">Українська</a><a href="./pl/" lang="pl" dir="ltr" data-language="pl">Polski</a><a href="./pt-BR/" lang="pt-BR" dir="ltr" data-language="pt-BR">Português (Brasil)</a><a href="./ar/" lang="ar" dir="rtl" data-language="ar">العربية</a><a href="./fa/" lang="fa" dir="rtl" data-language="fa">فارسی</a><a href="./id/" lang="id" dir="ltr" data-language="id">Bahasa Indonesia</a><a href="./it/" lang="it" dir="ltr" data-language="it">Italiano</a><a href="./el/" lang="el" dir="ltr" data-language="el">Ελληνικά</a><a href="./ml/" lang="ml" dir="ltr" data-language="ml">മലയാളം</a><a href="./ur-Latn/" lang="ur-Latn" dir="ltr" data-language="ur-Latn">Roman Urdu</a><a href="./ro/" lang="ro" dir="ltr" data-language="ro">Română</a><a href="./bg/" lang="bg" dir="ltr" data-language="bg">Български</a><a href="./hi/" lang="hi" dir="ltr" data-language="hi">हिन्दी</a><a href="./nl/" lang="nl" dir="ltr" data-language="nl">Nederlands</a><a href="./bn/" lang="bn" dir="ltr" data-language="bn">বাংলা</a></nav></details>
@@ -223,10 +222,7 @@
     <main id="main">
       <section class="container hero home-hero" id="setup">
         <div class="home-start-grid">
-          <div>
-            <p class="eyebrow">
-              Reverse engineer anything, reimagine everything.
-            </p>
+          <div class="home-intro">
             <h1>Find out how<br />software works.</h1>
             <p class="lede">
               Ask your coding agent about an app, a game or a website. REA gives
@@ -236,10 +232,46 @@
               <a class="button" href="get-started/">Get started</a>
               <a class="text-link" href="#dinosaur">See an example ↓</a>
             </div>
+            <div class="community-links">
+              <a href="https://x.com/intent/follow?screen_name=reatools"
+                ><svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <path
+                    fill="currentColor"
+                    d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"
+                  /></svg
+                >Follow REA on X</a
+              >
+              <a href="https://discord.gg/GkcryMnJDM"
+                ><svg
+                  width="17"
+                  height="17"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <path
+                    fill="currentColor"
+                    d="M20.317 4.3698a19.7913 19.7913 0 0 0-4.8851-1.5152.0741.0741 0 0 0-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 0 0-.0785-.037 19.7363 19.7363 0 0 0-4.8852 1.515.0699.0699 0 0 0-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 0 0 .0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 0 0 .0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 0 0-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 0 1-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 0 1 .0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 0 1 .0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 0 1-.0066.1276 12.2986 12.2986 0 0 1-1.873.8914.0766.0766 0 0 0-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 0 0 .0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 0 0 .0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 0 0-.0312-.0286ZM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189Zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"
+                  /></svg
+                >Join REA on Discord</a
+              >
+            </div>
           </div>
           <div class="home-setup" id="install">
             <div class="home-setup-agent">
               <h2>Set up REA</h2>
+              <p class="home-expert-shortcut">
+                Never used an AI agent before?
+                <a href="guides/new-to-ai-agents/"
+                  >Start with the beginner's guide →</a
+                >
+              </p>
               <p>Copy this into your coding agent:</p>
               <div class="agent-terminal">
                 <div class="terminal-header">
@@ -306,11 +338,190 @@
                 >
               </p>
             </details>
-            <p class="home-expert-shortcut">
-              First time, or missing <span translate="no">Node.js</span> or a
-              coding agent?
-              <a href="get-started/">Follow the step-by-step setup guide →</a>
-            </p>
+          </div>
+          <div class="showcase-tabs" data-showcase-tabs>
+            <div class="showcase-tablist" role="tablist" hidden>
+              <button
+                type="button"
+                role="tab"
+                id="showcase-tab-hero"
+                aria-controls="showcase-panel-hero"
+                aria-selected="true"
+                tabindex="0"
+                translate="no"
+              >
+                Hopper
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="showcase-tab-dino"
+                aria-controls="showcase-panel-dino"
+                aria-selected="false"
+                tabindex="-1"
+                translate="no"
+              >
+                Dino Lab
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="showcase-tab-aegis"
+                aria-controls="showcase-panel-aegis"
+                aria-selected="false"
+                tabindex="-1"
+                translate="no"
+              >
+                Aegis
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="showcase-tab-notion"
+                aria-controls="showcase-panel-notion"
+                aria-selected="false"
+                tabindex="-1"
+                translate="no"
+              >
+                Notion
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="showcase-tab-ctf"
+                aria-controls="showcase-panel-ctf"
+                aria-selected="false"
+                tabindex="-1"
+                translate="no"
+              >
+                DownUnderCTF
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="showcase-tab-dxball"
+                aria-controls="showcase-panel-dxball"
+                aria-selected="false"
+                tabindex="-1"
+                translate="no"
+              >
+                DX-Ball
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="showcase-tab-th04"
+                aria-controls="showcase-panel-th04"
+                aria-selected="false"
+                tabindex="-1"
+                translate="no"
+              >
+                TH04
+              </button>
+              <span class="showcase-progress" aria-hidden="true"></span>
+            </div>
+            <div
+              role="tabpanel"
+              id="showcase-panel-hero"
+              aria-labelledby="showcase-tab-hero"
+            >
+              <img
+                src="assets/showcase-tabs/hero.jpg"
+                width="1360"
+                height="640"
+                alt=""
+              />
+            </div>
+            <div
+              role="tabpanel"
+              id="showcase-panel-dino"
+              aria-labelledby="showcase-tab-dino"
+              hidden
+            >
+              <a href="examples/dino-lab/" aria-labelledby="showcase-tab-dino"
+                ><img
+                  src="assets/showcase-tabs/dino.jpg"
+                  width="1360"
+                  height="640"
+                  alt=""
+                  loading="lazy"
+              /></a>
+            </div>
+            <div
+              role="tabpanel"
+              id="showcase-panel-aegis"
+              aria-labelledby="showcase-tab-aegis"
+              hidden
+            >
+              <a href="showcase/aegis/" aria-labelledby="showcase-tab-aegis"
+                ><img
+                  src="assets/showcase-tabs/aegis.jpg"
+                  width="1360"
+                  height="640"
+                  alt=""
+                  loading="lazy"
+              /></a>
+            </div>
+            <div
+              role="tabpanel"
+              id="showcase-panel-notion"
+              aria-labelledby="showcase-tab-notion"
+              hidden
+            >
+              <a href="showcase/notion/" aria-labelledby="showcase-tab-notion"
+                ><img
+                  src="assets/showcase-tabs/notion.jpg"
+                  width="1360"
+                  height="640"
+                  alt=""
+                  loading="lazy"
+              /></a>
+            </div>
+            <div
+              role="tabpanel"
+              id="showcase-panel-ctf"
+              aria-labelledby="showcase-tab-ctf"
+              hidden
+            >
+              <a href="showcase/ctf/" aria-labelledby="showcase-tab-ctf"
+                ><img
+                  src="assets/showcase-tabs/ctf.jpg"
+                  width="1360"
+                  height="640"
+                  alt=""
+                  loading="lazy"
+              /></a>
+            </div>
+            <div
+              role="tabpanel"
+              id="showcase-panel-dxball"
+              aria-labelledby="showcase-tab-dxball"
+              hidden
+            >
+              <a href="showcase/dx-ball/" aria-labelledby="showcase-tab-dxball"
+                ><img
+                  src="assets/showcase-tabs/dxball.jpg"
+                  width="1360"
+                  height="640"
+                  alt=""
+                  loading="lazy"
+              /></a>
+            </div>
+            <div
+              role="tabpanel"
+              id="showcase-panel-th04"
+              aria-labelledby="showcase-tab-th04"
+              hidden
+            >
+              <a href="showcase/th04/" aria-labelledby="showcase-tab-th04"
+                ><img
+                  src="assets/showcase-tabs/th04.jpg"
+                  width="1360"
+                  height="640"
+                  alt=""
+                  loading="lazy"
+              /></a>
+            </div>
           </div>
         </div>
         <div class="home-reading-links">
@@ -425,7 +636,7 @@
                     aria-pressed="true"
                     aria-controls="expert-assembly expert-reasoning"
                   >
-                    <span>01</span> Decode branches
+                    Decode branches
                   </button>
                   <button
                     type="button"
@@ -433,7 +644,7 @@
                     aria-pressed="false"
                     aria-controls="expert-assembly expert-reasoning"
                   >
-                    <span>02</span> Trace calls
+                    Trace calls
                   </button>
                   <button
                     type="button"
@@ -441,7 +652,7 @@
                     aria-pressed="false"
                     aria-controls="expert-assembly expert-reasoning"
                   >
-                    <span>03</span> Recover the rule
+                    Recover the rule
                   </button>
                 </div>
                 <div class="expert-analysis-grid">
@@ -488,7 +699,7 @@
                       aria-atomic="true"
                     >
                       <div class="expert-thought" data-step-note="1">
-                        <p class="thought-label">01 · Which branch?</p>
+                        <p class="thought-label">Which branch?</p>
                         <p>
                           “<strong>0x5b? 0x5c?</strong> Two jumps to the same
                           place. Which operators are these?”
@@ -508,7 +719,7 @@
                         </dl>
                       </div>
                       <div class="expert-thought" data-step-note="2">
-                        <p class="thought-label">02 · What do the calls do?</p>
+                        <p class="thought-label">What do the calls do?</p>
                         <p>
                           “100 is clear. The calls are just addresses.
                           <strong
@@ -530,7 +741,7 @@
                         </dl>
                       </div>
                       <div class="expert-thought" data-step-note="3">
-                        <p class="thought-label">03 · What is the rule?</p>
+                        <p class="thought-label">What is the rule?</p>
                         <p>
                           “This path multiplies by the other input. So
                           <strong>10% means 10% of 200</strong> after +.”
@@ -636,7 +847,6 @@
             Calculator’s % button.
           </p>
           <div class="section-heading">
-            <p class="eyebrow">Example 01 · Chrome’s dinosaur game</p>
             <h2>Why does the dinosaur get faster?</h2>
           </div>
           <p class="lede">
@@ -860,7 +1070,6 @@ SPEED: 6</code></pre>
       <section class="section" id="calculator">
         <div class="container">
           <div class="section-heading">
-            <p class="eyebrow">Example 02 · Windows Calculator</p>
             <h2>Rebuild Calculator’s % button.</h2>
           </div>
           <p class="lede">
@@ -1195,7 +1404,6 @@ SPEED: 6</code></pre>
       <section class="section" id="try-rea">
         <div class="container start-row">
           <div>
-            <p class="eyebrow">Your first investigation</p>
             <h2>Try REA on a small app.</h2>
             <p>
               Download our Notes example, trace its CSV export, and check one

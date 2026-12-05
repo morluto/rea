@@ -9,20 +9,18 @@
       content="How AI agents reverse engineer apps, games and websites: what they can work out, how to check their answers, and how to start with free tools."
     />
     <!-- website:theme:start -->
-    <meta name="theme-color" content="#ffffff" />
+    <meta name="theme-color" content="#0b0e11" />
     <script>
       (() => {
         let theme;
         try {
           theme = localStorage.getItem("rea-theme");
         } catch {}
-        if (theme !== "light" && theme !== "dark")
-          theme = matchMedia("(prefers-color-scheme: dark)").matches
-            ? "dark"
-            : "light";
+        // Dark unless the visitor picked light with the switch.
+        if (theme !== "light") theme = "dark";
         document.documentElement.dataset.theme = theme;
         document.querySelector('meta[name="theme-color"]').content =
-          theme === "dark" ? "#1e1e2e" : "#ffffff";
+          theme === "dark" ? "#0b0e11" : "#ffffff";
       })();
     </script>
     <script defer src="../../assets/theme.js"></script>
@@ -126,7 +124,7 @@
       content="Blue REA lettering beside disassembly, hex data and an agent workflow."
     />
     <!-- website:sharing:end -->
-    <link rel="icon" href="../../assets/favicon.svg?v=2" type="image/svg+xml" />
+    <link rel="icon" href="../../assets/favicon.svg?v=3" type="image/svg+xml" />
     <script src="../../assets/main.js" defer></script>
   </head>
   <body id="top">
@@ -144,6 +142,7 @@
           <a href="../../showcase/">Showcases</a>
           <a href="../../blog/">Blog</a>
           <a href="../../guides/" aria-current="page">Guides</a>
+          <a href="../../contributors/">Contributors</a>
         </nav>
         <div class="header-social">
           <details class="language-picker" data-i18n-skip><summary><span aria-hidden="true">文 / A</span> <span>English</span></summary><nav aria-label="English"><a href="../../guides/reverse-engineering-with-ai/" lang="en" dir="ltr" data-language="en" aria-current="true">English</a><a href="../../zh-CN/guides/reverse-engineering-with-ai/" lang="zh-CN" dir="ltr" data-language="zh-CN">简体中文</a><a href="../../zh-TW/guides/reverse-engineering-with-ai/" lang="zh-TW" dir="ltr" data-language="zh-TW">繁體中文</a><a href="../../ja/guides/reverse-engineering-with-ai/" lang="ja" dir="ltr" data-language="ja">日本語</a><a href="../../ko/guides/reverse-engineering-with-ai/" lang="ko" dir="ltr" data-language="ko">한국어</a><a href="../../tr/guides/reverse-engineering-with-ai/" lang="tr" dir="ltr" data-language="tr">Türkçe</a><a href="../../ru/guides/reverse-engineering-with-ai/" lang="ru" dir="ltr" data-language="ru">Русский</a><a href="../../vi/guides/reverse-engineering-with-ai/" lang="vi" dir="ltr" data-language="vi">Tiếng Việt</a><a href="../../th/guides/reverse-engineering-with-ai/" lang="th" dir="ltr" data-language="th">ไทย</a><a href="../../de/guides/reverse-engineering-with-ai/" lang="de" dir="ltr" data-language="de">Deutsch</a><a href="../../es/guides/reverse-engineering-with-ai/" lang="es" dir="ltr" data-language="es">Español</a><a href="../../fr/guides/reverse-engineering-with-ai/" lang="fr" dir="ltr" data-language="fr">Français</a><a href="../../uk/guides/reverse-engineering-with-ai/" lang="uk" dir="ltr" data-language="uk">Українська</a><a href="../../pl/guides/reverse-engineering-with-ai/" lang="pl" dir="ltr" data-language="pl">Polski</a><a href="../../pt-BR/guides/reverse-engineering-with-ai/" lang="pt-BR" dir="ltr" data-language="pt-BR">Português (Brasil)</a><a href="../../ar/guides/reverse-engineering-with-ai/" lang="ar" dir="rtl" data-language="ar">العربية</a><a href="../../fa/guides/reverse-engineering-with-ai/" lang="fa" dir="rtl" data-language="fa">فارسی</a><a href="../../id/guides/reverse-engineering-with-ai/" lang="id" dir="ltr" data-language="id">Bahasa Indonesia</a><a href="../../it/guides/reverse-engineering-with-ai/" lang="it" dir="ltr" data-language="it">Italiano</a><a href="../../el/guides/reverse-engineering-with-ai/" lang="el" dir="ltr" data-language="el">Ελληνικά</a><a href="../../ml/guides/reverse-engineering-with-ai/" lang="ml" dir="ltr" data-language="ml">മലയാളം</a><a href="../../ur-Latn/guides/reverse-engineering-with-ai/" lang="ur-Latn" dir="ltr" data-language="ur-Latn">Roman Urdu</a><a href="../../ro/guides/reverse-engineering-with-ai/" lang="ro" dir="ltr" data-language="ro">Română</a><a href="../../bg/guides/reverse-engineering-with-ai/" lang="bg" dir="ltr" data-language="bg">Български</a><a href="../../hi/guides/reverse-engineering-with-ai/" lang="hi" dir="ltr" data-language="hi">हिन्दी</a><a href="../../nl/guides/reverse-engineering-with-ai/" lang="nl" dir="ltr" data-language="nl">Nederlands</a><a href="../../bn/guides/reverse-engineering-with-ai/" lang="bn" dir="ltr" data-language="bn">বাংলা</a></nav></details>

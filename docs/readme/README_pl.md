@@ -46,6 +46,8 @@ Przeprowadzi Cię krok po kroku przez konfigurację dla Twojego komputera i
 agenta, a także da Ci gotowe polecenie do wklejenia, dzięki któremu agent sam
 skonfiguruje REA.
 
+Nigdy nie korzystałeś z agenta AI? Zacznij od [przewodnika dla początkujących](https://rea.tools/pl/guides/new-to-ai-agents/). Pierwszy raz słyszysz ten termin? Przeczytaj, [czym jest inżynieria wsteczna](https://rea.tools/pl/guides/what-is-reverse-engineering/).
+
 Gdy masz zainstalowany [Node.js](https://rea.tools/pl/get-started/#install-node),
 uruchom to polecenie w zaufanym folderze poza projektem, który chcesz
 analizować:
@@ -124,6 +126,8 @@ Dowiedz się, jak gra na PC-98 rozmieszcza pierścień pocisków i celuje nim w
 gracza. [Przeczytaj studium przypadku](https://rea.tools/pl/showcase/th04/) ·
 [Repozytorium odtworzonej implementacji](https://github.com/N0zoM1z0/th04)
 
+[Zobacz wszystkie studia przypadków](https://rea.tools/pl/showcase/)
+
 Użyłeś REA do czegoś ciekawego? Podziel się tym w
 [zgłoszeniu](https://github.com/morluto/rea/issues) lub
 [pull requeście](https://github.com/morluto/rea/pulls), podając cel analizy,
@@ -157,7 +161,7 @@ nagraną aktywność programów i ruch sieciowy. Zobacz
 
 Do dekompilacji kodu natywnego wybierz dostawcę analizy, który obsługuje format
 Twojego celu i Twój system operacyjny. Zobacz
-[wybór dostawcy dogłębnej analizy](../reference/supported-targets.md#choosing-a-deep-analysis-provider).
+[wybór dostawcy dogłębnej analizy](../reference/supported-targets.md#choosing-a-deep-analysis-provider). Używasz już Ghidry lub IDA? Zobacz [Ghidra lub IDA z agentem AI](https://rea.tools/pl/guides/ghidra-ida-ai-agent/).
 
 ## Co jeszcze znajdziesz
 

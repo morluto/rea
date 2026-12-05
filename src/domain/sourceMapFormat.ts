@@ -6,6 +6,7 @@ import {
   type SourceMapLimits,
 } from "./sourceMapLimits.js";
 import {
+  decodeLimit,
   malformedInput,
   ParseFailureError,
   type ParseFailure,
@@ -118,13 +119,10 @@ export const sourceMapLimitFailure = (
   summary: string,
   name: keyof SourceMapLimitSelection,
   maximum: number,
-): ParseFailureError<"limit"> =>
-  new ParseFailureError({
-    kind: "limit",
-    format: SOURCE_MAP_FORMAT,
-    detail: `${summary} ${sourceMapLimitRecovery(name, maximum)}`,
-    limit: { name, maximum },
-  });
+): ParseFailureError<"limit"> => {
+  const detail = `${summary} ${sourceMapLimitRecovery(name, maximum)}`;
+  return decodeLimit(SOURCE_MAP_FORMAT, detail, { name, maximum });
+};
 
 /** Report schema rejection through the one failure type consumers classify. */
 const parseStructure = <Schema extends z.ZodType>(

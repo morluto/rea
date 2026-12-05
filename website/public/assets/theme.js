@@ -1,7 +1,6 @@
 // Keep the theme in sync with user choices after the initial paint.
 (() => {
   const root = document.documentElement;
-  const system = window.matchMedia("(prefers-color-scheme: dark)");
   const storageKey = "rea-theme";
   const parseChoice = (value) =>
     value === "light" || value === "dark" ? value : null;
@@ -15,17 +14,15 @@
   }
 
   const applyTheme = () => {
-    const theme = choice ?? (system.matches ? "dark" : "light");
+    // Dark unless the visitor picked light with the switch.
+    const theme = choice ?? "dark";
     root.dataset.theme = theme;
     document.querySelector('meta[name="theme-color"]').content =
-      theme === "dark" ? "#1e1e2e" : "#ffffff";
+      theme === "dark" ? "#0b0e11" : "#ffffff";
     window.dispatchEvent(new Event("website-theme-change"));
   };
 
   applyTheme();
-  system.addEventListener("change", () => {
-    if (choice === null) applyTheme();
-  });
   window.addEventListener("storage", (event) => {
     if (
       storage !== null &&

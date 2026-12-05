@@ -1057,7 +1057,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                         doc = Document(path.read_text())
                         colors = [node for node in doc.nodes if node.tag == "meta" and node.attrs.get("name") == "theme-color"]
                         self.assertEqual(len(colors), 1)
-                        self.assertEqual(colors[0].attrs.get("content"), "#ffffff")
+                        self.assertEqual(colors[0].attrs.get("content"), "#0b0e11")
                         self.assertNotIn("media", colors[0].attrs)
                         scripts = [node for node in doc.nodes if node.tag == "script"]
                         for node in scripts:

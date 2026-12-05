@@ -1,4 +1,7 @@
-import { write16 } from "../BinaryInteger.fixture.js";
+import {
+  write16,
+  writeWrapped32 as write32,
+} from "../BinaryInteger.fixture.js";
 /** Hand-assembled ELF images with .eh_frame CIE/FDE records and .eh_frame_hdr. */
 
 export const UNWIND_FN_A = 0x400100;
@@ -182,8 +185,7 @@ class Writer {
 
   u32(value: number): void {
     this.#ensure(4);
-    if (this.#little) this.#buf.writeUInt32LE(value >>> 0, this.#len);
-    else this.#buf.writeUInt32BE(value >>> 0, this.#len);
+    write32(this.#buf, this.#len, value, this.#little);
     this.#len += 4;
   }
 
@@ -214,8 +216,7 @@ class Writer {
   }
 
   patchU32(offset: number, value: number): void {
-    if (this.#little) this.#buf.writeUInt32LE(value >>> 0, offset);
-    else this.#buf.writeUInt32BE(value >>> 0, offset);
+    write32(this.#buf, offset, value, this.#little);
   }
 
   bytes(value: Buffer | string): void {
@@ -256,16 +257,6 @@ class Writer {
 
 const alignTo = (value: number, alignment: number): number =>
   Math.ceil(value / alignment) * alignment;
-
-const write32 = (
-  bytes: Buffer,
-  offset: number,
-  value: number,
-  little: boolean,
-): void => {
-  if (little) bytes.writeUInt32LE(value >>> 0, offset);
-  else bytes.writeUInt32BE(value >>> 0, offset);
-};
 
 const writeWord = (
   bytes: Buffer,
