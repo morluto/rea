@@ -173,6 +173,31 @@ it("stops delivering queued frames in the same chunk once onmessage closes the t
   expect(closeNotifications).toBe(1);
 });
 
+it("closes a provider that ends stdout mid-frame while still running", async ({
+  onTestFinished,
+}) => {
+  const owned = new OwnedMcpStdioTransport(
+    {
+      command: process.execPath,
+      arguments: [
+        "-e",
+        "require('fs').writeSync(1, '{'); require('fs').closeSync(1); process.stdin.resume()",
+      ],
+    },
+    { provider: "fixture", label: "fixture mcp", maxFrameBytes: 1024 },
+  );
+  const closed = new Promise<void>((resolve) => {
+    owned.onclose = resolve;
+  });
+  onTestFinished(() => owned.close());
+  await owned.start();
+  await closed;
+  expect(owned.observedFailure()).toMatchObject({
+    kind: "protocol",
+    cause: { message: "fixture mcp stdout ended during an MCP frame" },
+  });
+});
+
 it.each([
   { notifyOnExit: undefined, notifiedBy: "close" },
   { notifyOnExit: true, notifiedBy: "exit" },
