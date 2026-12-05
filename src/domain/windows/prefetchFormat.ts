@@ -178,7 +178,12 @@ export const prefetchFileBytesSchema = z
 
 // A strict decoder is required: `Buffer.toString("utf16le")` substitutes U+FFFD
 // for lone surrogates, which would publish a damaged capture as an intact name.
-const STRICT_UTF16LE = new TextDecoder("utf-16le", { fatal: true });
+// `ignoreBOM` keeps the decoder from dropping a leading U+FEFF: this fixed-width
+// field records the name itself, not a text document with an optional mark.
+const STRICT_UTF16LE = new TextDecoder("utf-16le", {
+  fatal: true,
+  ignoreBOM: true,
+});
 
 /** The executable name is a NUL-terminated UTF-16LE string in a 60-byte field. */
 const utf16Name = (bytes: Buffer): string | null => {

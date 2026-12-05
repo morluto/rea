@@ -201,6 +201,22 @@ it("rejects an executable name that is not well-formed UTF-16", async () => {
   }
 });
 
+it("keeps a leading U+FEFF in a recorded executable name", async () => {
+  // The fixed 60-byte field records the name itself. A decoder that treats the
+  // first unit as a byte-order mark would silently drop it from the inventory.
+  const reader = await readerFor(
+    prefetchFixture({ version: "23", name: "﻿GOOGLE.EXE" }),
+  );
+  try {
+    await inventory(reader);
+    expect(reader.formatMetadata()).toMatchObject({
+      executable_name: "﻿GOOGLE.EXE",
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
 it("recognizes a checksum-bearing MAM header as the same container", async () => {
   // The wrapper sets the high bit of the compression byte when it records a
   // checksum; the low seven bits still select XPRESS Huffman, so this is the
