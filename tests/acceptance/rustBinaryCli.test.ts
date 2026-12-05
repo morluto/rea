@@ -472,6 +472,92 @@ cliTest(
 );
 
 cliTest(
+  "reports the consumed-stream limit when a padded PE inflate exceeds the storage allocation",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-rust-cli-pe-ratio-cap-");
+    const { client, call } = await connectLocalToolsMcp();
+    const path = join(root, "over-storage.exe");
+    const document = Buffer.from(
+      JSON.stringify({
+        packages: [{ name: "a".repeat(39958), version: "1", source: "local" }],
+      }),
+    );
+    const compressed = deflateSync(document);
+    const alignedSize = 512;
+    expect(compressed.length).toBe(115);
+    expect(document.length).toBe(40015);
+    // The inflated document exceeds the 512-byte storage allocation's
+    // 32768-byte limit, so the first inflate attempt fails before the
+    // consumed stream length is known. The refusal must still report the
+    // consumed-stream limit, not the storage-based allocation.
+    expect(document.length).toBeGreaterThan(alignedSize * 64);
+    expect(document.length).toBeGreaterThan(compressed.length * 64);
+
+    const bytes = createRustImage({
+      format: "pe",
+      payload: compressed,
+      includeRustc: false,
+    });
+    padRustPeDependencySection(bytes, alignedSize);
+    await writeFile(path, bytes);
+
+    const requiredRatio = Math.ceil(document.length / compressed.length);
+    const limit = {
+      control_kind: "parameter",
+      parameter: "max_dependency_inflate_ratio",
+      effective_value: 64,
+      unit: "count",
+      minimum: 1,
+      maximum: Number.MAX_SAFE_INTEGER,
+      default_value: 64,
+      applies_at: "next_call",
+      required_value: requiredRatio,
+    };
+    const refusal = {
+      kind: "adjustable_budget",
+      operation: "inspect_rust_binary",
+      control: "max_dependency_inflate_ratio",
+      effective_value: 64,
+      unit: "count",
+      range: { minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+      default_value: 64,
+      required_value: requiredRatio,
+    };
+    const expectedFailure = {
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        operation: "inspect_rust_binary",
+        resource: "memory",
+        reported_limits: {
+          boundary: "max_dependency_inflate_ratio",
+          maximum: 64,
+          required: requiredRatio,
+        },
+        limit,
+        refusal,
+      },
+    };
+    const result = await cli.run({
+      arguments: ["inspect-rust-binary", path, "--json"],
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject({
+      ...expectedFailure,
+      details: {
+        ...expectedFailure.details,
+        limit: { ...limit, cli_flag: "--max-dependency-inflate-ratio" },
+      },
+    });
+    const response = await call("inspect_rust_binary", { path });
+    const mcpError = parseMcpToolError(response).error;
+    expect(mcpError).toMatchObject(expectedFailure);
+    expect(mcpError.details?.limit).not.toHaveProperty("cli_flag");
+    await client.ping();
+  },
+);
+
+cliTest(
   "releases a failed Rust descriptor close before projecting the CLI failure",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-rust-cli-close-");

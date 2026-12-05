@@ -238,6 +238,9 @@ it("stops an inflate that exceeds the section ratio", async () => {
         limit: {
           name: "max_dependency_inflate_ratio",
           maximum: 64,
+          // The retry at the absolute cap learns the consumed stream, so the
+          // ratio refusal can now report how far over the limit it is.
+          required: Math.ceil(raw.length / compressed.length),
         },
       }),
     }),
@@ -315,9 +318,10 @@ it("admits an inflate ratio above 64 after the default ratio refuses it", async 
   expect(parsed.packages[0]?.name).toBe(name);
 });
 
-it("names the padded-storage basis when a padded section overflows inflate allocation", async () => {
-  // A short stream padded to FileAlignment: the stream-based limit is unknown
-  // when inflate stops, so the enforced bound comes from the storage size.
+it("reports the stream limit when a padded section overflows its storage allocation", async () => {
+  // A short stream padded to FileAlignment: the first inflate stops at the
+  // storage-derived allocation, but the retry at the absolute cap learns the
+  // consumed stream, so the refusal reports the stream-based ratio limit.
   const document = Buffer.concat([
     Buffer.from(JSON.stringify({ packages: [] })),
     Buffer.alloc(40_000, 0x20),
@@ -327,6 +331,11 @@ it("names the padded-storage basis when a padded section overflows inflate alloc
   expect(compressed.length).toBeLessThan(fileAlignment);
   const stored = Buffer.alloc(fileAlignment);
   compressed.copy(stored);
+  const expectedLimit = {
+    name: "max_dependency_inflate_ratio",
+    maximum: 64,
+    required: Math.ceil(document.length / compressed.length),
+  };
   await expect(
     readSection(stored, {
       peFileAlignment: fileAlignment,
@@ -335,22 +344,15 @@ it("names the padded-storage basis when a padded section overflows inflate alloc
     expect.objectContaining({
       failure: expect.objectContaining({
         kind: "limit",
-        limit: {
-          name: "max_dependency_inflate_ratio",
-          maximum: 64,
-        },
+        limit: expectedLimit,
       }),
-      cause: expect.objectContaining({ code: "ERR_BUFFER_TOO_LARGE" }),
     }),
   );
   await expect(readSection(compressed)).rejects.toThrow(
     expect.objectContaining({
       failure: expect.objectContaining({
         kind: "limit",
-        limit: expect.objectContaining({
-          name: "max_dependency_inflate_ratio",
-          maximum: 64,
-        }),
+        limit: expect.objectContaining(expectedLimit),
       }),
     }),
   );
@@ -364,6 +366,40 @@ it("names the fixed cap when it bounds a large padded section's inflate allocati
   });
   const fileAlignment = 512;
   const stored = Buffer.alloc(132 * 1024);
+  compressed.copy(stored);
+  let failure: unknown;
+  try {
+    await readSection(stored, {
+      peFileAlignment: fileAlignment,
+    });
+  } catch (cause: unknown) {
+    failure = cause;
+  }
+  expect(failure).toMatchObject({
+    failure: expect.objectContaining({
+      kind: "limit",
+      limit: {
+        name: "max_inflated_dependency_bytes",
+        maximum: 8 * 1024 * 1024,
+      },
+    }),
+  });
+  expect(failure).not.toMatchObject({
+    failure: {
+      limit: { name: "max_dependency_inflate_ratio" },
+    },
+  });
+});
+
+it("reports the fixed cap when the retry at the cap overflows too", async () => {
+  // A document past the 8 MiB cap in a small padded section: the first
+  // inflate stops at the storage-derived allocation, the retry at the
+  // absolute cap overflows as well, so the refusal names the fixed cap.
+  const compressed = deflateSync(Buffer.alloc(9 * 1024 * 1024, 0x20), {
+    level: 1,
+  });
+  const fileAlignment = 512;
+  const stored = Buffer.alloc(64 * 1024);
   compressed.copy(stored);
   let failure: unknown;
   try {
