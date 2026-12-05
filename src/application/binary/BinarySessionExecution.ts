@@ -222,7 +222,8 @@ export const bindExecutionTarget = (
     result.value.subject !== undefined &&
     result.value.subject !== null &&
     result.value.subject.sha256 !== target.sha256 &&
-    !isArtifactBundleSubject(operation, result.value.subject, target)
+    !isArtifactBundleSubject(operation, result.value.subject, target) &&
+    !isInspectedPlistSubject(operation, result.value.subject)
   )
     return err(
       new ProviderAdapterError(
@@ -243,6 +244,12 @@ export const bindExecutionTarget = (
     ? ok({ ...result.value, subject: { ...provided, selection } })
     : result;
 };
+
+/** inspect_plist observes the plist it read, not the session target. */
+const isInspectedPlistSubject = (
+  operation: AnalysisOperation,
+  subject: EvidenceSubjectTarget,
+): boolean => operation === "inspect_plist" && subject.format === "plist";
 
 const isArtifactBundleSubject = (
   operation: AnalysisOperation,

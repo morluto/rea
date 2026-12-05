@@ -33,7 +33,10 @@ import {
   isMachOFormat,
   type BinaryTarget,
 } from "../domain/binaryTargetTypes.js";
-import type { EvidenceLocation } from "../domain/evidence.js";
+import type {
+  EvidenceLocation,
+  EvidenceSubjectTarget,
+} from "../domain/evidence.js";
 import {
   AnalysisOutputError,
   AnalysisTargetFailureError,
@@ -410,6 +413,8 @@ export interface NativeObservation {
   readonly result: JsonValue;
   readonly limitations: readonly string[];
   readonly locations: readonly EvidenceLocation[];
+  /** The observed file when it is not the session target. */
+  readonly subject?: EvidenceSubjectTarget;
 }
 
 export const isNativeOperation = (
@@ -585,6 +590,8 @@ export const nativePlistObservation = (input: {
     result: ownedJsonValueSchema.parse(result),
     limitations: parsed.limitations,
     locations: [{ kind: "artifact-path", path }],
+    // The plist is the observed file, whatever target the session opened.
+    subject: { path, sha256: sourceSha256, format: "plist" },
   };
 };
 
