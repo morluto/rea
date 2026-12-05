@@ -992,6 +992,7 @@
 * **python:** share marshal remaining-byte checks ([#15799](https://github.com/morluto/rea/issues/15799)) ([16e14fa](https://github.com/morluto/rea/commit/16e14faf94e86f2567c65b9ee1467d29f212c0c6))
 * **python:** share marshal sequence length decoding ([#16890](https://github.com/morluto/rea/issues/16890)) ([c6438a8](https://github.com/morluto/rea/commit/c6438a886adc347d0d806334b23cbb215a2f65dd))
 * **python:** share marshal string projection ([#16385](https://github.com/morluto/rea/issues/16385)) ([51475a6](https://github.com/morluto/rea/commit/51475a6341c256530f9f9e943692962d414e7e38))
+* **pytorch:** share archive record projection ([#17213](https://github.com/morluto/rea/issues/17213)) ([3a7de70](https://github.com/morluto/rea/commit/3a7de70d268701cc9f02d946292024db6db87d3d))
 * **pyz:** share malformed archive result construction ([#17001](https://github.com/morluto/rea/issues/17001)) ([1725e9b](https://github.com/morluto/rea/commit/1725e9bbe57f4a226721ee71221415fadf36ec3f))
 * **qlog:** reuse facet request shapes ([#16023](https://github.com/morluto/rea/issues/16023)) ([8393d3b](https://github.com/morluto/rea/commit/8393d3bf07d3f18294b21aed6753b96fcba5a4f2))
 * **qlog:** share facet page schema construction ([#16585](https://github.com/morluto/rea/issues/16585)) ([1f6575b](https://github.com/morluto/rea/commit/1f6575b15e9cb76f0c4f74e160127b4f08874568))
