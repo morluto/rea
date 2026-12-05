@@ -176,7 +176,10 @@ it("points an unresolved xrefs name at data inventories, not only procedures", a
       },
     },
   });
-  expect(refused.ok ? "" : refused.error.remediationAction).not.toMatch(
-    /search_procedures/iu,
-  );
+  if (!refused.ok) {
+    expect(refused.error).toBeInstanceOf(AnalysisInputError);
+    expect((refused.error as AnalysisInputError).remediationAction).not.toMatch(
+      /search_procedures/iu,
+    );
+  }
 });
