@@ -167,6 +167,45 @@ describe("selected skill admission", () => {
     },
   );
 
+  it("preselects detected agents that REA can connect", async () => {
+    const host = new FakeSetupHost();
+    host.hopper = "/Applications/Hopper";
+    host.clients = [
+      {
+        name: "codex",
+        registrationProfile: supportedClientRegistrationProfile("codex"),
+        configPath: "/codex.toml",
+        format: "toml",
+      },
+      {
+        name: "claude_desktop",
+        registrationProfile:
+          supportedClientRegistrationProfile("claude_desktop"),
+        configPath: "/claude_desktop.json",
+        configPathError: "Register REA manually.",
+      },
+    ];
+    host.availableClients = [
+      ...host.clients,
+      {
+        name: "cursor",
+        registrationProfile: supportedClientRegistrationProfile("cursor"),
+        configPath: "/cursor.json",
+      },
+    ];
+    let preselected: readonly string[] | undefined;
+    await runSetup(
+      { ...options(false), structured: false },
+      host,
+      async (_actions, context) => {
+        if (context?.stage === "select")
+          preselected = context.selectedClientIds;
+        return { approved: false, selectedActionIds: [], cancelled: true };
+      },
+    );
+    expect(preselected).toEqual(["codex"]);
+  });
+
   it("rechecks directory admission after approval before changing clients or Hopper", async () => {
     const host = new FakeSetupHost("linux");
     host.distribution = createSupportedUbuntu();

@@ -40,6 +40,13 @@ export const PE_IMPORTS_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+/** Provider identity for execution-free UniFFI interface recovery from library exports. */
+export const UNIFFI_LIBRARY_PROVIDER = Object.freeze({
+  id: "rea-uniffi-library",
+  name: "REA UniFFI library reader",
+  version: "1",
+} as const);
+
 /** Provider identity for portable, execution-free Shell Link decoding. */
 export const WINDOWS_SHORTCUT_PROVIDER = Object.freeze({
   id: "rea-windows-shortcut",

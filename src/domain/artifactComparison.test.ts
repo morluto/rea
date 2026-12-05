@@ -1,3 +1,4 @@
+import { observedFileInventoryEvidence } from "../../tests/fixtures/artifactComparisonInventory.js";
 import { unknownTarget } from "./targetIdentity.js";
 import { expect, it } from "vitest";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../contracts/artifactComparisonExample.js";
@@ -32,21 +33,7 @@ const changedDimensions = (...dimensions: string[]) => ({
 });
 
 const inventoryCarrier = (inventory: ArtifactInventoryResult) =>
-  createEvidence(
-    {
-      path: "packing-observation",
-      sha256: inventory.manifest.root_sha256,
-      format: inventory.manifest.root_format,
-    },
-    ARTIFACT_COMPARISON_EXAMPLE.left.provider,
-    {
-      operation: "inventory_artifact",
-      parameters: {},
-      result: inventory,
-      confidence: "observed",
-      authority: "shipped-artifact",
-    },
-  );
+  observedFileInventoryEvidence(inventory, "packing-observation");
 
 /** Recommit observation variants so comparisons exercise valid Evidence carriers. */
 const commit = (inventory: ArtifactInventoryResult) => {

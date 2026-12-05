@@ -480,26 +480,23 @@ const validateMetadataFacts = (
   report: z.infer<typeof il2cppMetadataParentObjectSchema>,
   context: z.RefinementCtx,
 ): void => {
+  const issue = (path: (string | number)[], message: string): void =>
+    context.addIssue({ code: "custom", path, message });
+
   const names = il2cppMetadataSectionNames(report.metadata_version);
   if (report.sections.length !== names.length)
-    context.addIssue({
-      code: "custom",
-      path: ["sections"],
-      message: `Version ${report.metadata_version} headers have ${names.length} sections.`,
-    });
+    issue(
+      ["sections"],
+      `Version ${report.metadata_version} headers have ${names.length} sections.`,
+    );
   report.sections.forEach((section, index) => {
     if (section.name !== names[index])
-      context.addIssue({
-        code: "custom",
-        path: ["sections", index, "name"],
-        message: "Sections must follow header order.",
-      });
+      issue(["sections", index, "name"], "Sections must follow header order.");
     if (section.offset + section.size > report.artifact.bytes)
-      context.addIssue({
-        code: "custom",
-        path: ["sections", index],
-        message: "Section range is outside the selected artifact.",
-      });
+      issue(
+        ["sections", index],
+        "Section range is outside the selected artifact.",
+      );
   });
   if (report.binary != null)
     for (const collection of [
@@ -512,47 +509,40 @@ const validateMetadataFacts = (
           row.type >= report.binary!.types_count ||
           (row.type === -1 && row.name !== null)
         )
-          context.addIssue({
-            code: "custom",
-            path: [collection, index],
-            message:
-              "Type reference is outside the linked type table or names an unavailable type.",
-          });
+          issue(
+            [collection, index],
+            "Type reference is outside the linked type table or names an unavailable type.",
+          );
       });
   report.binary?.code_gen_modules.forEach((row, index) => {
     if (row.image >= report.images.length)
-      context.addIssue({
-        code: "custom",
-        path: ["binary", "code_gen_modules", index, "image"],
-        message: "Code-generation module image is outside the retained images.",
-      });
+      issue(
+        ["binary", "code_gen_modules", index, "image"],
+        "Code-generation module image is outside the retained images.",
+      );
   });
   report.method_addresses?.forEach((row, index) => {
     if (codeRowContradicts(row, report.binary?.image_base))
-      context.addIssue({
-        code: "custom",
-        path: ["method_addresses", index],
-        message:
-          "Only a code row carries an address and RVA; both are then present.",
-      });
+      issue(
+        ["method_addresses", index],
+        "Only a code row carries an address and RVA; both are then present.",
+      );
   });
   report.types.forEach((row, index) => {
     if (row.declaring_type >= report.types.length)
-      context.addIssue({
-        code: "custom",
-        path: ["types", index, "declaring_type"],
-        message: "Enclosing type is outside the retained type definitions.",
-      });
+      issue(
+        ["types", index, "declaring_type"],
+        "Enclosing type is outside the retained type definitions.",
+      );
   });
   const cycleWalk = firstDeclaringTypeCycle(report.types);
   let cycle = cycleWalk.next();
   while (!cycle.done) cycle = cycleWalk.next();
   if (cycle.value !== null)
-    context.addIssue({
-      code: "custom",
-      path: ["types", cycle.value, "declaring_type"],
-      message: "Enclosing type relationships contain a cycle.",
-    });
+    issue(
+      ["types", cycle.value, "declaring_type"],
+      "Enclosing type relationships contain a cycle.",
+    );
   for (const collection of [
     "methods",
     "fields",
@@ -561,19 +551,17 @@ const validateMetadataFacts = (
   ] as const)
     report[collection]?.forEach((row, index) => {
       if (row.declaring_type >= report.types.length)
-        context.addIssue({
-          code: "custom",
-          path: [collection, index, "declaring_type"],
-          message: "Member owner is outside the retained type definitions.",
-        });
+        issue(
+          [collection, index, "declaring_type"],
+          "Member owner is outside the retained type definitions.",
+        );
     });
   report.parameters?.forEach((row, index) => {
     if (row.method >= report.methods.length)
-      context.addIssue({
-        code: "custom",
-        path: ["parameters", index, "method"],
-        message: "Parameter owner is outside the retained method definitions.",
-      });
+      issue(
+        ["parameters", index, "method"],
+        "Parameter owner is outside the retained method definitions.",
+      );
   });
   const linkedRows = {
     method_addresses: report.methods,
@@ -584,22 +572,20 @@ const validateMetadataFacts = (
   for (const collection of il2cppMetadataBinaryCollections) {
     const rows = report[collection];
     if ((report.binary === undefined) !== (rows === undefined)) {
-      context.addIssue({
-        code: "custom",
-        path: [collection],
-        message: `${collection} is retained exactly when the binary link field is.`,
-      });
+      issue(
+        [collection],
+        `${collection} is retained exactly when the binary link field is.`,
+      );
       continue;
     }
     const owners = linkedRows[collection];
     if (rows === undefined) continue;
     const expected = report.binary === null ? 0 : owners?.length;
     if (expected === undefined || rows.length !== expected)
-      context.addIssue({
-        code: "custom",
-        path: [collection],
-        message: `A linked binary needs one ${collection} row per metadata row; none without one.`,
-      });
+      issue(
+        [collection],
+        `A linked binary needs one ${collection} row per metadata row; none without one.`,
+      );
   }
   // Evidence retained before generic instances existed omits the collection.
   if (report.generic_method_instances !== undefined) {
@@ -610,12 +596,10 @@ const validateMetadataFacts = (
         report.generic_method_instances!.length !==
           generic.generic_method_table_count)
     )
-      context.addIssue({
-        code: "custom",
-        path: ["generic_method_instances"],
-        message:
-          "Generic method instances need one row per genericMethodTable entry and its registration facts; neither without the other.",
-      });
+      issue(
+        ["generic_method_instances"],
+        "Generic method instances need one row per genericMethodTable entry and its registration facts; neither without the other.",
+      );
     if (
       generic !== null &&
       [
@@ -627,18 +611,15 @@ const validateMetadataFacts = (
           (value === null) !== (generic.generic_method_table_count === 0),
       )
     )
-      context.addIssue({
-        code: "custom",
-        path: ["binary", "generic_methods"],
-        message:
-          "Only an empty genericMethodTable leaves the pointer field, pointer count and stride unselected; a nonempty one selects all three.",
-      });
+      issue(
+        ["binary", "generic_methods"],
+        "Only an empty genericMethodTable leaves the pointer field, pointer count and stride unselected; a nonempty one selects all three.",
+      );
   } else if (report.binary?.generic_methods != null)
-    context.addIssue({
-      code: "custom",
-      path: ["generic_method_instances"],
-      message: "Generic registration facts need their instance rows.",
-    });
+    issue(
+      ["generic_method_instances"],
+      "Generic registration facts need their instance rows.",
+    );
   // Exactly the rows an issue names are unknown, and only they lose a name.
   const issued = new Set(
     report.binary?.generic_methods?.issues.map((issue) => issue.row),
@@ -647,49 +628,40 @@ const validateMetadataFacts = (
   report.generic_method_instances?.forEach((row, index) => {
     unmatched.delete(index);
     if (codeRowContradicts(row, report.binary?.image_base))
-      context.addIssue({
-        code: "custom",
-        path: ["generic_method_instances", index],
-        message:
-          "Only a code row carries an address and RVA; both are then present.",
-      });
+      issue(
+        ["generic_method_instances", index],
+        "Only a code row carries an address and RVA; both are then present.",
+      );
     if (
       (row.state === "unknown") !== issued.has(index) ||
       (row.name === null && row.state !== "unknown")
     )
-      context.addIssue({
-        code: "custom",
-        path: ["generic_method_instances", index, "state"],
-        message:
-          "A row is unknown exactly when an issue names it, and only then may its name be null.",
-      });
+      issue(
+        ["generic_method_instances", index, "state"],
+        "A row is unknown exactly when an issue names it, and only then may its name be null.",
+      );
     if (
       row.name !== null &&
       (row.method === null ||
         row.method < 0 ||
         row.method >= report.methods.length)
     )
-      context.addIssue({
-        code: "custom",
-        path: ["generic_method_instances", index, "method"],
-        message:
-          "A named generic instance needs a definition inside the retained methods.",
-      });
+      issue(
+        ["generic_method_instances", index, "method"],
+        "A named generic instance needs a definition inside the retained methods.",
+      );
   });
   if (unmatched.size > 0)
-    context.addIssue({
-      code: "custom",
-      path: ["binary", "generic_methods", "issues"],
-      message: "Every generic method issue names an existing instance row.",
-    });
+    issue(
+      ["binary", "generic_methods", "issues"],
+      "Every generic method issue names an existing instance row.",
+    );
   report.string_literals?.forEach((row, index) => {
     if ((row.value === null) === (row.value_base64 === null))
-      context.addIssue({
-        code: "custom",
-        path: ["string_literals", index],
-        message:
-          "A literal must retain exactly one UTF-8 or byte-exact base64 representation.",
-      });
+      issue(
+        ["string_literals", index],
+        "A literal must retain exactly one UTF-8 or byte-exact base64 representation.",
+      );
   });
 };
 

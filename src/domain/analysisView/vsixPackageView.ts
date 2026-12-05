@@ -3,6 +3,7 @@ import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { vsixPackageSchema } from "../vsix/vsixPackage.js";
 import { ok } from "../result.js";
+import { excerptEnd } from "../excerpt.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -65,9 +66,7 @@ export const projectVsixPackageView = (
   ): string => {
     if (value.length <= limit) return value;
     textTruncated = true;
-    const last = value.charCodeAt(limit - 1);
-    const end = last >= 0xd800 && last <= 0xdbff ? limit - 1 : limit;
-    return value.slice(0, end);
+    return value.slice(0, excerptEnd(value, limit));
   };
   const boundNullable = (
     value: string | null,
