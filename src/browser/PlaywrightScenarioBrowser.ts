@@ -43,8 +43,19 @@ import {
 } from "./PlaywrightCdpSession.js";
 import { CdpMalformedReply } from "./protocol/CdpCommands.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import {
+  reclaimStaleScenarioProfiles,
+  writeScenarioProfileOwner,
+  type FailedCloseOwner,
+} from "./ScenarioProfileReclamation.js";
 
 const OPERATION = "capture_browser_scenario" as const;
+
+/** Best-effort reclamation must never decide when the caller's browser starts. */
+const SCENARIO_PROFILE_RECLAMATION_TIMEOUT_MS = 5_000;
+
+/** A cold native identity reader must not delay the browser launch either. */
+const SCENARIO_PROFILE_OWNER_TIMEOUT_MS = 5_000;
 
 const defaultRemoveDirectory = (path: string): Promise<void> =>
   rm(path, { recursive: true, force: true, maxRetries: 3 });
@@ -1011,6 +1022,31 @@ export const openPlaywrightScenarioBrowser = async (
     );
 
   throwIfScenarioCancelled(options.signal);
+  // Reclaim what a terminated earlier run could not remove; a profile another
+  // live owner still holds is left in place. Best effort: the deadline bounds
+  // the sweep so a stale directory can never decide when this browser starts.
+  const retainMarkerClose = (owner: FailedCloseOwner): void => {
+    options.retainCleanup?.(
+      AnalysisCleanupLease.forCloseOwner(
+        owner,
+        "scenario profile owner marker",
+      ),
+    );
+  };
+  const sweepSignal = AbortSignal.any([
+    ...(options.signal === undefined ? [] : [options.signal]),
+    AbortSignal.timeout(SCENARIO_PROFILE_RECLAMATION_TIMEOUT_MS),
+  ]);
+  await withPlaywrightExecutionBoundary(
+    () =>
+      reclaimStaleScenarioProfiles({
+        platform,
+        signal: sweepSignal,
+        retainFailedClose: retainMarkerClose,
+      }),
+    SCENARIO_PROFILE_RECLAMATION_TIMEOUT_MS,
+    sweepSignal,
+  ).catch(() => undefined);
   const profilePath = await createScenarioTempDirectory(
     environment,
     platform,
@@ -1024,6 +1060,23 @@ export const openPlaywrightScenarioBrowser = async (
   let launchStarted = false;
   try {
     await chmod(profilePath, 0o700);
+    // Record this owner so a later run can prove this profile is stale. The
+    // native identity read is best effort: bound and cancel it so a cold
+    // helper compilation cannot hold up this launch.
+    const markerSignal = AbortSignal.any([
+      ...(options.signal === undefined ? [] : [options.signal]),
+      AbortSignal.timeout(SCENARIO_PROFILE_OWNER_TIMEOUT_MS),
+    ]);
+    await withPlaywrightExecutionBoundary(
+      () =>
+        writeScenarioProfileOwner(profilePath, {
+          platform,
+          signal: markerSignal,
+          retainFailedClose: retainMarkerClose,
+        }),
+      SCENARIO_PROFILE_OWNER_TIMEOUT_MS,
+      markerSignal,
+    ).catch(() => undefined);
     await mkdir(artifactsDir, { mode: 0o700 });
     throwIfScenarioCancelled(options.signal);
     launchStarted = true;
