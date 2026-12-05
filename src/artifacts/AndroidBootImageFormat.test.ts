@@ -657,15 +657,17 @@ it("records an AVB footer and rejects vbmeta that overlaps a component", () => {
     ramdisk: Buffer.alloc(0),
   });
   const facts = parsed(image);
+  const inspectFooter = (fileSize: number, tail: Buffer | null) =>
+    inspectAvbFooter({
+      fileSize,
+      dataEnd: facts.dataEnd,
+      imageEnd: facts.imageEnd,
+      headerOccupied: facts.headerOccupied,
+      components: facts.components,
+      tail,
+    });
   const happy = appendAvbFooter(image);
-  const footer = inspectAvbFooter({
-    fileSize: happy.length,
-    dataEnd: facts.dataEnd,
-    imageEnd: facts.imageEnd,
-    headerOccupied: facts.headerOccupied,
-    components: facts.components,
-    tail: happy.subarray(happy.length - 64),
-  });
+  const footer = inspectFooter(happy.length, happy.subarray(happy.length - 64));
   expect(footer).toMatchObject({
     ok: true,
     value: {
@@ -678,50 +680,25 @@ it("records an AVB footer and rejects vbmeta that overlaps a component", () => {
       limitations: [],
     },
   });
-  const bare = inspectAvbFooter({
-    fileSize: image.length,
-    dataEnd: facts.dataEnd,
-    imageEnd: facts.imageEnd,
-    headerOccupied: facts.headerOccupied,
-    components: facts.components,
-    tail: image.subarray(image.length - 64),
-  });
+  const bare = inspectFooter(image.length, image.subarray(image.length - 64));
   expect(bare).toMatchObject({
     ok: true,
     value: { present: false, limitations: [] },
   });
   const short = Buffer.concat([image, Buffer.alloc(10)]);
-  const shortFooter = inspectAvbFooter({
-    fileSize: short.length,
-    dataEnd: facts.dataEnd,
-    imageEnd: facts.imageEnd,
-    headerOccupied: facts.headerOccupied,
-    components: facts.components,
-    tail: short.subarray(short.length - 64),
-  });
+  const shortFooter = inspectFooter(
+    short.length,
+    short.subarray(short.length - 64),
+  );
   expect(shortFooter.ok).toBe(true);
   if (!shortFooter.ok) return;
   expect(shortFooter.value.limitations[0]).toContain("10 trailing bytes");
-  const unpadded = inspectAvbFooter({
-    fileSize: facts.dataEnd,
-    dataEnd: facts.dataEnd,
-    imageEnd: facts.imageEnd,
-    headerOccupied: facts.headerOccupied,
-    components: facts.components,
-    tail: null,
-  });
+  const unpadded = inspectFooter(facts.dataEnd, null);
   expect(unpadded).toMatchObject({
     ok: true,
     value: { present: false, limitations: [] },
   });
-  const cut = inspectAvbFooter({
-    fileSize: facts.dataEnd - 1,
-    dataEnd: facts.dataEnd,
-    imageEnd: facts.imageEnd,
-    headerOccupied: facts.headerOccupied,
-    components: facts.components,
-    tail: null,
-  });
+  const cut = inspectFooter(facts.dataEnd - 1, null);
   expect(cut).toMatchObject({ ok: false, error: { kind: "truncated" } });
   // avbtool records the unpadded size and places vbmeta on the next block.
   const signed = appendAvbFooter(image.subarray(0, facts.dataEnd), {
@@ -730,14 +707,7 @@ it("records an AVB footer and rejects vbmeta that overlaps a component", () => {
     partitionSize: 2 * facts.imageEnd,
   });
   expect(
-    inspectAvbFooter({
-      fileSize: signed.length,
-      dataEnd: facts.dataEnd,
-      imageEnd: facts.imageEnd,
-      headerOccupied: facts.headerOccupied,
-      components: facts.components,
-      tail: signed.subarray(signed.length - 64),
-    }),
+    inspectFooter(signed.length, signed.subarray(signed.length - 64)),
   ).toMatchObject({
     ok: true,
     value: { present: true, originalImageSize: facts.dataEnd },
@@ -746,14 +716,10 @@ it("records an AVB footer and rejects vbmeta that overlaps a component", () => {
     vbmetaOffset: 2048,
     vbmeta: Buffer.alloc(16),
   });
-  const collision = inspectAvbFooter({
-    fileSize: colliding.length,
-    dataEnd: facts.dataEnd,
-    imageEnd: facts.imageEnd,
-    headerOccupied: facts.headerOccupied,
-    components: facts.components,
-    tail: colliding.subarray(colliding.length - 64),
-  });
+  const collision = inspectFooter(
+    colliding.length,
+    colliding.subarray(colliding.length - 64),
+  );
   expect(collision.ok).toBe(false);
   if (collision.ok) return;
   expect(collision.error.message).toContain(
