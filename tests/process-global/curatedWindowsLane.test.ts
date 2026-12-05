@@ -215,6 +215,29 @@ describe("curated Windows test lane", () => {
   });
 });
 
+it("runs the three-account proof and always removes its users in the capability lane", async () => {
+  const workflow = workflowSchema.parse(
+    parse(await readFile(WORKFLOW, "utf8")),
+  );
+  const steps = workflow.jobs["windows-curated"]?.steps ?? [];
+  const fixture = steps.findIndex(
+    (step) => step.with?.name === "windows-process-boundary-fixture",
+  );
+  const proof = steps.findIndex((step) =>
+    step.run?.includes(
+      "node ./scripts/verify/windows/run-hosted-private-runtime.mjs",
+    ),
+  );
+  const cleanup = steps.findIndex((step) =>
+    step.run?.includes("Remove-LocalUser"),
+  );
+  expect(fixture).toBeGreaterThanOrEqual(0);
+  expect(proof).toBeGreaterThan(fixture);
+  expect(steps[proof]?.if).toBe("matrix.suite == 'capabilities'");
+  expect(cleanup).toBeGreaterThan(proof);
+  expect(steps[cleanup]?.if).toBe("always() && matrix.suite == 'capabilities'");
+});
+
 it("keeps every explicit focused CI test path executable after file moves", async () => {
   const paths = await explicitPaths("focused");
   expect(paths.length).toBeGreaterThan(0);
