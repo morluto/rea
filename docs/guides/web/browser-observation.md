@@ -130,7 +130,7 @@ prevent equality, and two incomplete owner inventories cannot prove tool
 correspondence merely from their different retained registrations.
 
 - `capture_web_screenshot` / `rea capture-web-screenshot` returns a content-addressed visible-viewport PNG.
-- `compare_web_screenshots` / `rea compare-web-screenshots` performs bounded local PNG pixel comparison without OCR or external services.
+- `compare_web_screenshots` / `rea compare-web-screenshots` performs bounded local PNG pixel comparison without OCR or external services. A `different` result also lists where pixels changed; see [Changed regions](#changed-regions).
 - The CLI comparison commands accept each capture, screenshot artifact or normalization policy as inline JSON or a JSON file path. Use files for screenshot artifacts and scenario captures, whose embedded PNG bytes can exceed the host's command-line length limit.
 - Every surface has equivalent CLI and MCP contracts and returns Evidence provenance.
 - By default, MCP tools return complete results inline and include the Evidence ID. Selected summary views retain the complete parent Evidence and return a projection. Session evidence can be exported with `export_evidence_bundle`.
@@ -139,6 +139,40 @@ Target discovery returns the complete eligible target array in one result.
 Browser pages must have a supported HTTP(S) URL, match any requested exact-origin
 filter, and have a validated CDP transport. Otherwise allowed pages without a
 validated transport are excluded and reported in the result limitations.
+
+## Changed regions
+
+A `different` screenshot comparison includes `changed_regions`. The image is
+split into square cells of `region_cell_pixels` (default 16). Cells holding a
+changed pixel that touch, including diagonally, form one region. Each region
+reports the exact bounding box of its changed pixels (`x`, `y`, `width`,
+`height`, from the top left) and its `changed_pixels`. Glyphs of one changed
+line of text usually form one region; smaller cells split nearby changes
+apart, larger cells join them.
+
+Regions are sorted by box area, largest first. At most `max_regions` (default 32) are returned; `total` and `omitted` count the rest, and a limitation says
+the list was cut.
+
+`include_diff_image: true` adds `diff_image`, a content-addressed PNG of the
+same size with changed pixels in red and unchanged pixels as light grey from
+the later frame's luminance. Reconstruction verification replays the metrics
+and regions but not the diff image bytes, which can differ between zlib
+versions.
+
+```json
+{
+  "status": "different",
+  "changed_pixels": 15,
+  "changed_regions": {
+    "cell_pixels": 16,
+    "total": 1,
+    "omitted": 0,
+    "items": [
+      { "x": 20, "y": 10, "width": 5, "height": 3, "changed_pixels": 15 }
+    ]
+  }
+}
+```
 
 ## Screenshot comparison memory budget
 
@@ -159,6 +193,9 @@ chunk before zlib checks `maxOutputLength`, and the separate RGBA buffers.
 RGB expands into a separate RGBA frame. The first RGBA frame uses exactly
 four bytes per pixel while the second image is decoded. Temporary scanlines
 are reconstructed in the inflated buffer, including the second RGBA frame.
+When both images have the same size, the estimate also counts the region grid
+(20 bytes per cell) and, when requested, three times the diff image's raw RGB
+rows for the rows, their compressed copy and the assembled PNG.
 Admission uses checked integer arithmetic before image-sized allocation.
 Caller-owned JSON/base64 strings, input parsing and validation, transport
 buffers, garbage-collector behavior, and other runtime memory are outside this

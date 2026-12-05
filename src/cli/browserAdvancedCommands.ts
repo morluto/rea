@@ -190,6 +190,16 @@ const registerScreenshotDiff = (cli: CliInstance, logger: Logger): void => {
         channel_threshold: {
           description: "Per-channel difference threshold for changed pixels",
         },
+        region_cell_pixels: {
+          description:
+            "Cell size that groups nearby changed pixels into one region",
+        },
+        max_regions: {
+          description: "Most changed regions to return, largest first",
+        },
+        include_diff_image: {
+          description: "Also return a PNG with changed pixels in red",
+        },
       },
     },
     async (_input, context) => {

@@ -58,7 +58,13 @@ import {
 } from "./reconstructionUnknowns.js";
 import type { ResidualUnknown } from "./residualUnknown.js";
 import { comparePngScreenshots } from "./pngVisualDiff.js";
-import { webScreenshotSchema, type WebScreenshot } from "./webScreenshot.js";
+import {
+  DEFAULT_MAX_REGIONS,
+  DEFAULT_REGION_CELL_PIXELS,
+  webScreenshotSchema,
+  type WebScreenshot,
+  type WebScreenshotDiff,
+} from "./webScreenshot.js";
 
 const comparisonOperationsByClaimKind = {
   behavioral: "compare_process_captures",
@@ -292,6 +298,10 @@ const screenshotComparisonParametersSchema = z.strictObject({
   before_artifact_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
   after_artifact_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
   channel_threshold: z.int().min(0).max(255),
+  // Absent from comparisons recorded before changed regions were reported.
+  region_cell_pixels: z.int().min(4).max(256).optional(),
+  max_regions: z.int().min(1).max(1024).optional(),
+  include_diff_image: z.boolean().optional(),
   comparison_input_sha256: z
     .string()
     .regex(/^[a-f0-9]{64}$/u)
@@ -307,6 +317,14 @@ interface ScreenshotAssessment {
   readonly captures: ReadonlyMap<string, readonly ScreenshotCapture[]>;
   readonly replayBlockers: Map<string, string | null>;
 }
+
+/** The parts of a screenshot comparison that a pixel replay must reproduce. */
+const replayedFacts = (diff: WebScreenshotDiff, regionsRecorded: boolean) => {
+  const { limitations: _limitations, ...facts } = diff;
+  if (facts.status !== "different") return facts;
+  const { diff_image: _diffImage, changed_regions, ...metrics } = facts;
+  return regionsRecorded ? { ...metrics, changed_regions } : metrics;
+};
 
 const indexScreenshotCaptures = (records: Iterable<Evidence>) => {
   const captures = new Map<string, ScreenshotCapture[]>();
@@ -390,12 +408,23 @@ const assessScreenshotComparison = (
   let replayBlocker = replayBlockers.get(comparison.evidence_id);
   if (replayBlocker === undefined) {
     try {
-      const { limitations: _limitations, ...replayed } = comparePngScreenshots({
+      const parameters = parsed.value;
+      const replayed = comparePngScreenshots({
         before: before.screenshot.artifact,
         after: after.screenshot.artifact,
-        channel_threshold: parsed.value.channel_threshold,
+        channel_threshold: parameters.channel_threshold,
+        region_cell_pixels:
+          parameters.region_cell_pixels ?? DEFAULT_REGION_CELL_PIXELS,
+        max_regions: parameters.max_regions ?? DEFAULT_MAX_REGIONS,
+        include_diff_image: false,
       });
-      replayBlocker = isDeepStrictEqual(recorded, replayed)
+      // The diff image is a rendering of the replayed pixels, and its
+      // compressed bytes can differ between zlib versions, so only the
+      // metrics and regions are replayed.
+      const regionsRecorded = parameters.region_cell_pixels !== undefined;
+      const expected = replayedFacts(saved.value.result, regionsRecorded);
+      const actual = replayedFacts(replayed, regionsRecorded);
+      replayBlocker = isDeepStrictEqual(expected, actual)
         ? null
         : "Retained screenshot pixels do not corroborate the recorded comparison.";
     } catch (cause) {
