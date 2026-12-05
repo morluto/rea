@@ -37,6 +37,8 @@ import {
 } from "../../domain/native/nativeToolchain.js";
 import { inspectByteEntropyInputSchema } from "../../domain/native/byteEntropy.js";
 import { byteEntropyOutputSchema } from "./byteEntropyOutputSchema.js";
+import { inspectFileStringsInputSchema } from "../../domain/native/fileStrings.js";
+import { fileStringsOutputSchema } from "./fileStringsOutputSchema.js";
 import {
   inspectPeOverlayInputSchema,
   peOverlaySchema,
@@ -142,6 +144,10 @@ export const inspectElfDependenciesRequestSchema =
 /** Public byte-entropy input retains the producer schema's closed-object policy. */
 export const inspectByteEntropyRequestSchema =
   inspectByteEntropyInputSchema.extend({ detail: analysisDetailSchema });
+
+/** Public file-strings input retains the producer schema's closed-object policy. */
+export const inspectFileStringsRequestSchema =
+  inspectFileStringsInputSchema.extend({ detail: analysisDetailSchema });
 
 /** Offline binary diagnostics are independent of macOS process/UI providers. */
 export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
@@ -476,6 +482,33 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
           length: 65536,
           block_size: 4096,
           detail: "summary",
+        },
+      },
+    ],
+  },
+  {
+    name: "inspect_file_strings",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_file_strings", evidenceEffects),
+    kind: "native-provider",
+    description:
+      'List printable strings in one explicit local file offline, in any format, without a provider session, execution or external tools. Returns file-wide SHA-256 and each string with its file offset, byte length, encoding and character count, for an optional offset/length window. Encodings: utf-8 (ASCII included), utf-16le and utf-16be (default utf-8 and utf-16le); UTF-16 is scanned at both byte alignments and admits only printable Latin-1 code units. Decoding is strict: an ill-formed sequence ends a string and nothing is replaced. min_length counts characters (default 4). A value keeps at most 256 characters. Complete Evidence has one row per string; omitted detail returns it only within the agent result budget and otherwise the retained summary: string count per encoding and the first 64 strings. inspect_analysis_view view {kind:"file-strings",offset,limit} pages the retained strings by index. A window is limited to 32,768 strings; the refusal names a window length that fits. The entire file is read even for a window. Use list_strings for analyzed binaries with cross-references.',
+    inputSchema: inspectFileStringsRequestSchema,
+    outputSchema: fileStringsOutputSchema,
+    examples: [
+      {
+        title: "List strings in an unrecognized file",
+        input: { path: "/artifacts/unknown.dat" },
+      },
+      {
+        title: "Read longer UTF-16LE strings in a header window",
+        input: {
+          path: "/artifacts/program.ex5",
+          encodings: ["utf-16le"],
+          min_length: 6,
+          offset: 0,
+          length: 4096,
         },
       },
     ],

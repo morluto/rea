@@ -383,10 +383,12 @@ that it cannot be analyzed. Keep working and keep the facts attributable:
 2. Run `inspect_byte_entropy` for the SHA-256 and its high- and low-entropy
    ranges, as places to inspect. Entropy measures byte distribution only: it
    does not establish plaintext, compression or encryption.
+   Run `inspect_file_strings` for printable UTF-8 and UTF-16 strings with
+   their file offsets; a string is a byte pattern, not a parsed field.
    Use `inspect_yara_matches` when rules apply. Open with `raw-binary` only for
    headerless machine code with a known architecture and entry point.
 3. When REA has no tool for the next step, continue with read-only local
-   means, such as a hex dump, `strings` or a short script that reads the file.
+   means, such as a hex dump or a short script that reads the file.
    Never run the target. Compare several samples and any known inputs, such as
    sources or build settings, before naming a field.
 4. Cite offsets and the SHA-256, and label each fact observed, derived or
