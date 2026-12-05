@@ -1335,6 +1335,7 @@
 * **cli:** share accessibility comparison result checks ([#16317](https://github.com/morluto/rea/issues/16317)) ([baaabb3](https://github.com/morluto/rea/commit/baaabb3dfa5c88f0d41cc0208df3afbfd1d55069))
 * **cli:** share address and procedure discovery fixtures ([#15871](https://github.com/morluto/rea/issues/15871)) ([48f886b](https://github.com/morluto/rea/commit/48f886bdef398e5b49d31d8fc308c34aed1af636))
 * **cli:** share analysis view request fixtures ([#16314](https://github.com/morluto/rea/issues/16314)) ([b013a2f](https://github.com/morluto/rea/commit/b013a2ff288d75b8fe41ef28cfb50d8fdb997086))
+* **cli:** share artifact extraction checks ([#17230](https://github.com/morluto/rea/issues/17230)) ([c259691](https://github.com/morluto/rea/commit/c259691c0cf12048dc8e18886a21027b57ef0961))
 * **cli:** share artifact inspection response parsing ([#16176](https://github.com/morluto/rea/issues/16176)) ([7214570](https://github.com/morluto/rea/commit/72145706eac9154a8433f25fb0459ce29a40d4bc))
 * **cli:** share byte entropy discovery fixtures ([#16640](https://github.com/morluto/rea/issues/16640)) ([7815ed6](https://github.com/morluto/rea/commit/7815ed620c228e6b5882bff16a670437aa4bece4))
 * **cli:** share command projection context fixtures ([#16408](https://github.com/morluto/rea/issues/16408)) ([dda05bf](https://github.com/morluto/rea/commit/dda05bfa5da935208d51f3066e3f06c7117fa5d8))
