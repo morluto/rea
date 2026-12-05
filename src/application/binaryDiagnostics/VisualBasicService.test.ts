@@ -38,6 +38,14 @@ it("accepts the provider's own report", async () => {
   expect(await serve(await providerReport())).toMatchObject({ ok: true });
 });
 
+it("accepts a name that starts in the file's last byte and continues in another section", async () => {
+  const report = await providerReport();
+  // `frmMain` read by address: its first byte ends the file, the rest is
+  // mapped from a section stored earlier.
+  report.objects[0]!.name!.offset = report.artifact.bytes - 1;
+  expect(await serve(report)).toMatchObject({ ok: true });
+});
+
 it.each([
   [
     "a header that starts inside the file but ends past it",
@@ -54,7 +62,7 @@ it.each([
   [
     "an object name past the file",
     (report: VisualBasicReport) => {
-      report.objects[0]!.name!.offset = report.artifact.bytes - 1;
+      report.objects[0]!.name!.offset = report.artifact.bytes;
     },
   ],
   [

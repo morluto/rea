@@ -89,19 +89,10 @@ const validReport = (report: VisualBasicReport): boolean => {
     place: { readonly offset: number } | null | undefined,
     bytes: number,
   ) => (place === null || place === undefined ? [] : [{ ...place, bytes }]);
-  // A name's text or hex is the bytes before its NUL, which may be a zero fill.
+  // A name is read by address and may continue in another section stored
+  // elsewhere in the file, so only its first byte has this offset.
   const named = (name: VisualBasicAnsiString | null) =>
-    name === null
-      ? []
-      : [
-          {
-            offset: name.offset,
-            bytes: Math.max(
-              1,
-              name.text === null ? name.hex!.length / 2 : name.text.length,
-            ),
-          },
-        ];
+    name === null ? [] : [{ offset: name.offset, bytes: 1 }];
   const header = report.header;
   const ranges = [
     ...sized(report.entry, VB_ENTRY_STUB_BYTES),
