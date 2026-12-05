@@ -279,7 +279,12 @@ export const releaseExposureReportSchema = z
       by_status: countSchema,
       by_severity: severityCountSchema,
       highest_exposed_severity: severitySchema.nullable(),
-      no_exposure_observed_in_assessed_checks: z.boolean(),
+      no_exposure_observed_in_assessed_checks: z
+        .boolean()
+        .nullable()
+        .describe(
+          "True when at least one check was assessed and none is exposed; false when a check is exposed; null when no check was assessed.",
+        ),
     }),
     coverage: z.strictObject({
       allowances: z.array(z.string().min(1)),
@@ -1011,7 +1016,10 @@ export const assembleReleaseExposureReport = (
   });
 };
 
-/** Count check outcomes. Severity counts include exposed checks only. */
+/**
+ * Count check outcomes. Severity counts include exposed checks only.
+ * Without an assessed check, absence of exposure stays unknown.
+ */
 export const summarizeReleaseExposureChecks = (
   checks: readonly ReleaseExposureCheck[],
 ): ReleaseExposureReport["summary"] => {
@@ -1037,7 +1045,8 @@ export const summarizeReleaseExposureChecks = (
     by_status: byStatus,
     by_severity: bySeverity,
     highest_exposed_severity: highest,
-    no_exposure_observed_in_assessed_checks: byStatus.exposed === 0,
+    no_exposure_observed_in_assessed_checks:
+      byStatus.exposed > 0 ? false : byStatus.not_observed > 0 ? true : null,
   };
 };
 
