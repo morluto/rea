@@ -1,3 +1,4 @@
+import type { Image4Metadata } from "../formatMetadata/firmwareMetadata.js";
 import {
   ASN1_MAX_TAG_NUMBER_OCTETS,
   Asn1BerFailure,
@@ -56,7 +57,7 @@ export const IMAGE4_STRING_BYTES_LIMIT = "image4_string_bytes";
 
 const FORMAT = "apple-img4";
 
-export type Image4Magic = "IMG4" | "IM4P" | "IM4M";
+export type Image4Magic = Image4Metadata["magic"];
 /**
  * LZFSE block magics. `bvx2` is v2, `bvx1` is v1, `bvxn` is LZVN, and `bvx-`
  * is a raw block. Each one is compressed storage, not plain payload bytes.
@@ -77,78 +78,36 @@ export const IMAGE4_PAYLOAD_MAGICS = [
 export type Image4Compression = (typeof IMAGE4_COMPRESSIONS)[number];
 export type Image4PayloadMagic = (typeof IMAGE4_PAYLOAD_MAGICS)[number];
 
-export interface Image4PropertyValueInteger {
-  readonly type: "integer";
-  readonly decimal: string;
-}
-export interface Image4PropertyValueBoolean {
-  readonly type: "boolean";
-  readonly value: boolean;
-}
-export interface Image4PropertyValueOctet {
-  readonly type: "octet";
-  readonly hex: string;
-}
-export interface Image4PropertyValueOmitted {
-  readonly type: "omitted";
-  readonly byte_length: number;
-}
-export type Image4PropertyValue =
-  | Image4PropertyValueInteger
-  | Image4PropertyValueBoolean
-  | Image4PropertyValueOctet
-  | Image4PropertyValueOmitted;
+type Image4Fields<Facts, Overrides> = {
+  [Field in keyof Facts]: Field extends keyof Overrides
+    ? Overrides[Field]
+    : Facts[Field];
+};
+type MetadataManifest = NonNullable<Image4Metadata["manifest"]>;
+type MetadataProperty = MetadataManifest["properties"][number];
 
-export interface Image4Property {
-  name: string;
-  value: Image4PropertyValue;
-}
-
-export interface Image4ObjectFacts {
-  name: string;
-  digest_hex: string | null;
-  properties: Image4Property[];
-}
-
-export interface Image4PayloadFacts {
-  type: string;
-  /** Null when the field is absent or its text could not be decoded. */
-  description: string | null;
-  offset: number;
-  length: number;
-  compression: Image4Compression;
-  uncompressed_size: number | null;
-  payload_magic: Image4PayloadMagic | null;
-  encrypted: boolean;
-  /** Keybag entries; null when a keybag is present but was not decoded. */
-  keybag_count: number | null;
-  /** Types that fit in 32 bits; null when the keybag was not decoded. */
-  keybag_types: number[] | null;
-}
-
-export interface Image4ManifestFacts {
-  /** Unsigned decimal, or null when the version element was not one. */
-  version: string | null;
-  properties: Image4Property[];
-  objects: Image4ObjectFacts[];
-  signature_size: number | null;
-  certificate_chain_size: number | null;
-}
-
-export interface Image4RestoreFacts {
-  properties_present: string[];
-  values: "redacted";
-}
-
-export interface Image4Facts {
-  kind: "apple-img4";
-  magic: Image4Magic;
-  payload: Image4PayloadFacts | null;
-  manifest: Image4ManifestFacts | null;
-  restore_info: Image4RestoreFacts | null;
-  /** Bytes after a container whose end was found, or null when it was not. */
-  trailing_bytes: number | null;
-}
+export type Image4PropertyValue = Readonly<MetadataProperty["value"]>;
+export type Image4Property = Image4Fields<
+  MetadataProperty,
+  { value: Image4PropertyValue }
+>;
+export type Image4ObjectFacts = Image4Fields<
+  MetadataManifest["objects"][number],
+  { properties: Image4Property[] }
+>;
+export type Image4PayloadFacts = NonNullable<Image4Metadata["payload"]>;
+export type Image4ManifestFacts = Image4Fields<
+  MetadataManifest,
+  {
+    properties: Image4Property[];
+    objects: Image4ObjectFacts[];
+  }
+>;
+export type Image4RestoreFacts = NonNullable<Image4Metadata["restore_info"]>;
+export type Image4Facts = Image4Fields<
+  Image4Metadata,
+  { manifest: Image4ManifestFacts | null }
+>;
 
 export interface Image4EntryFact {
   readonly role: "payload" | "manifest" | "restore-info";
@@ -1681,26 +1640,14 @@ const parseRestore = async (
   return { properties_present: names, values: "redacted" };
 };
 
-const manifestEntry = (range: {
-  offset: number;
-  length: number;
-}): Image4EntryFact => ({
-  role: "manifest",
-  path: "manifest.der",
-  offset: range.offset,
-  length: range.length,
-  encrypted: false,
-  compression: "none",
-});
-
-const restoreEntry = (range: {
-  offset: number;
-  length: number;
-}): Image4EntryFact => ({
-  role: "restore-info",
-  path: "restore-info.der",
-  offset: range.offset,
-  length: range.length,
+const derEntry = (
+  role: "manifest" | "restore-info",
+  { offset, length }: ByteRange,
+): Image4EntryFact => ({
+  role,
+  path: `${role}.der`,
+  offset,
+  length,
   encrypted: false,
   compression: "none",
 });
@@ -1906,7 +1853,7 @@ export const inspectImage4 = async (
     manifest = (await parseManifestKids(kids, walk, 0, notes, counter)) ?? null;
     const range = encodedRange(root);
     if (manifest !== null && range !== undefined)
-      entries.push(manifestEntry(range));
+      entries.push(derEntry("manifest", range));
   } else {
     // IMG4 is SEQUENCE { "IMG4", IM4P, [0] IM4M, [1] IM4R } (img4tool,
     // img4lib). Each slot is read from its position; a value that does not
@@ -1916,9 +1863,9 @@ export const inspectImage4 = async (
     manifest = slots.manifest?.facts ?? null;
     restore = slots.restore?.facts ?? null;
     if (slots.manifest !== undefined)
-      entries.push(manifestEntry(slots.manifest.range));
+      entries.push(derEntry("manifest", slots.manifest.range));
     if (slots.restore !== undefined)
-      entries.push(restoreEntry(slots.restore.range));
+      entries.push(derEntry("restore-info", slots.restore.range));
     if (payloadKids === undefined)
       notes.add("Image4 container has no IM4P payload.");
     else {

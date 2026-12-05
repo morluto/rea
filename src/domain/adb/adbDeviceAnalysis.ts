@@ -26,6 +26,10 @@ import type { EvidenceAuthority } from "../evidence.js";
 export const ADB_DEVICE_OBSERVATION_AUTHORITY: EvidenceAuthority =
   "external-service";
 
+/** Flattened Android component syntax shared by input and device output. */
+export const ADB_COMPONENT_PATTERN =
+  /^[A-Za-z0-9._\x2d]+\/[A-Za-z0-9._$\x2d]+$/u;
+
 /** Text states emitted by adb's ConnectionState formatter. */
 export const ADB_DEVICE_STATES = [
   "no permissions",
@@ -423,10 +427,7 @@ export const adbInputSchemas = {
       .string()
       .min(1)
       .max(512)
-      .regex(
-        /^[A-Za-z0-9._\x2d]+\/[A-Za-z0-9._$\x2d]+$/u,
-        "Component must be package/activity form",
-      )
+      .regex(ADB_COMPONENT_PATTERN, "Component must be package/activity form")
       .optional()
       .describe("Explicit component to start (-n)"),
     extras: z
@@ -709,6 +710,22 @@ export type AdbPackageNumericIssues = z.infer<
 >;
 
 /** Portable ADB observations with explicit identity and coverage limitations. */
+/**
+ * The page a listing returned from its complete parsed entries: the
+ * caller's offset and limit (null when omitted), how many entries it
+ * returned, how many were parsed, and the offset of the next page (null when
+ * none remain). A requested page is the caller's selection, not lost
+ * coverage; `coverage` reports parse loss only.
+ */
+export const adbListingPageSchema = z.strictObject({
+  offset: z.int().nonnegative(),
+  limit: z.int().positive().nullable(),
+  returned: z.int().nonnegative(),
+  total: z.int().nonnegative(),
+  next_offset: z.int().nonnegative().nullable(),
+});
+export type AdbListingPage = z.output<typeof adbListingPageSchema>;
+
 export const adbResultSchemas = {
   ...adbUiResultSchemas,
   inspect_adb_client: z.strictObject({
@@ -749,6 +766,7 @@ export const adbResultSchemas = {
       }),
     ),
     unparsed_lines: z.array(z.string().min(1)),
+    page: adbListingPageSchema,
     coverage: knownCoverageStatusSchema,
   }),
   pull_adb_package: z.strictObject({
@@ -837,6 +855,7 @@ export const adbResultSchemas = {
       }),
     ),
     unparsed_lines: z.array(z.string().min(1)),
+    page: adbListingPageSchema,
     coverage: knownCoverageStatusSchema,
   }),
   list_adb_directory: z.strictObject({
@@ -856,6 +875,7 @@ export const adbResultSchemas = {
       }),
     ),
     unparsed_lines: z.array(z.string().min(1)),
+    page: adbListingPageSchema,
     coverage: knownCoverageStatusSchema,
   }),
   list_adb_features: z.strictObject({
@@ -868,6 +888,7 @@ export const adbResultSchemas = {
       }),
     ),
     unparsed_lines: z.array(z.string().min(1)),
+    page: adbListingPageSchema,
     coverage: knownCoverageStatusSchema,
   }),
   list_adb_services: z.strictObject({
@@ -880,6 +901,7 @@ export const adbResultSchemas = {
       }),
     ),
     unparsed_lines: z.array(z.string().min(1)),
+    page: adbListingPageSchema,
     coverage: knownCoverageStatusSchema,
   }),
   inspect_adb_display: z.strictObject({

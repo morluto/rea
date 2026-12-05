@@ -187,6 +187,10 @@ it.each([
   ['{ surrogatePair = "\\Ud83d\\Ude00"; }', { surrogatePair: "😀" }],
   ['{ loneHighSurrogate = "\\Ud800"; }', { loneHighSurrogate: "\ufffd" }],
   ['{ loneLowSurrogate = "\\Udc00"; }', { loneLowSurrogate: "\ufffd" }],
+  [
+    '{ surrogateThenLetter = "\\Ud800\\U0041"; }',
+    { surrogateThenLetter: "\ufffdA" },
+  ],
   ['{ octalBoundary376 = "\\376"; }', { octalBoundary376: "\ufffd" }],
   ['{ octalBoundary377 = "\\377"; }', { octalBoundary377: "\ufffd" }],
   ['{ octalWrap400 = "\\400"; }', { octalWrap400: "\0" }],

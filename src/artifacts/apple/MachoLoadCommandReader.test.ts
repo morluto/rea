@@ -852,12 +852,12 @@ it.each([false, true])(
     bytes.writeUInt32BE(bytes.readUInt32BE(20), 40);
     if (hidden) bytes.writeUInt32BE(1, 4);
     const readAt = vi.fn(readerOf(bytes));
-    expect(await readMachoImage(readAt, bytes.length)).toEqual({
+    expect(await readMachoImage(readAt, bytes.length)).toMatchObject({
       status: "failed",
-      failure: expect.objectContaining({
+      failure: {
         kind: "malformed",
         detail: "Mach-O slices 0 and 1 overlap.",
-      }),
+      },
     });
     // Header identity probes are allowed; load-command payloads are not.
     const firstOffset = bytes.readUInt32BE(16);
@@ -1769,7 +1769,9 @@ describe("Mach-O load command reader: reads and validates universal binary slice
         }),
       });
     }
-    const unaligned = original.slice();
+    // One spare byte keeps the shifted slice inside the file.
+    const unaligned = new Uint8Array(original.length + 1);
+    unaligned.set(original);
     new DataView(unaligned.buffer).setUint32(16, 4097, false);
     expect(await read(unaligned)).toMatchObject({
       status: "failed",
@@ -2145,6 +2147,7 @@ describe("Mach-O load command reader defect precedence", () => {
       const fat = fatImage(slices.map((bytes) => ({ cpu: CPU.arm64, bytes })));
       expect(await read(fat)).toEqual({
         status: "failed",
+        fatTableEnd: 48,
         failure: expect.objectContaining({
           kind: "malformed",
           detail: "load commands extend beyond the Mach-O slice",
@@ -2161,6 +2164,7 @@ describe("Mach-O load command reader defect precedence", () => {
     new DataView(ranged.buffer).setUint32(8 + 20 + 12, ranged.length, false);
     expect(await read(ranged)).toEqual({
       status: "failed",
+      fatTableEnd: 48,
       failure: expect.objectContaining({
         kind: "unsupported",
         detail: expect.stringMatching(
@@ -2220,12 +2224,14 @@ it("reads the common header at exactly its supported physical boundaries", async
 
 it("does not borrow Mach-O header bytes beyond a short FAT declaration", async () => {
   const short = machoImage({ cpu: CPU.arm64 });
-  const bytes = fatImage([
+  const fat = fatImage([
     { cpu: CPU.x86_64, bytes: machoImage({ cpu: CPU.x86_64 }) },
     { cpu: CPU.arm64, bytes: short.subarray(0, 12) },
   ]);
-  const { offset, size } = fatSliceRange(bytes, 1);
+  const { offset, size } = fatSliceRange(fat, 1);
   // Keep a complete header physically readable after the declared slice ends.
+  const bytes = new Uint8Array(offset + short.length);
+  bytes.set(fat);
   bytes.set(short, offset);
   const readAt = vi.fn(readerOf(bytes));
   const result = await readMachoImage(readAt, bytes.length);
@@ -2239,6 +2245,7 @@ it("does not borrow Mach-O header bytes beyond a short FAT declaration", async (
   ).toEqual([]);
   expect(result).toEqual({
     status: "failed",
+    fatTableEnd: 48,
     failure: expect.objectContaining({
       kind: "truncated",
       detail: "Mach-O header is truncated",

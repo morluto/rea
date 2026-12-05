@@ -208,29 +208,22 @@ const collectMatchingBuckets = (
   kinds: ReadonlySet<string> | null,
   paths: ReadonlySet<string> | null,
 ): readonly (readonly number[])[] | undefined => {
-  if (kinds === null && paths === null) return undefined;
+  const keys = paths ?? kinds;
+  if (keys === null) return undefined;
   const buckets: (readonly number[])[] = [];
+  const appendFrom = (byKey: ReadonlyMap<string, readonly number[]>): void => {
+    for (const key of keys) {
+      const bucket = byKey.get(key);
+      if (bucket !== undefined) buckets.push(bucket);
+    }
+  };
   if (kinds !== null && paths !== null) {
     for (const kind of kinds) {
       const byPath = index.byKindAndPath.get(kind);
-      if (byPath === undefined) continue;
-      for (const path of paths) {
-        const bucket = byPath.get(path);
-        if (bucket !== undefined) buckets.push(bucket);
-      }
+      if (byPath !== undefined) appendFrom(byPath);
     }
-    return buckets;
-  }
-  if (kinds !== null) {
-    for (const kind of kinds) {
-      const bucket = index.byKind.get(kind);
-      if (bucket !== undefined) buckets.push(bucket);
-    }
-    return buckets;
-  }
-  for (const path of paths!) {
-    const bucket = index.byPath.get(path);
-    if (bucket !== undefined) buckets.push(bucket);
+  } else {
+    appendFrom(paths === null ? index.byKind : index.byPath);
   }
   return buckets;
 };
@@ -280,21 +273,12 @@ const seekBucketOffsets = (
   return { cursors, skipped };
 };
 
-const selectMultiBucketPage = (
+/** Merge sorted, disjoint buckets by canonical observation ordinal. */
+const mergeBucketOrdinals = (
   buckets: readonly (readonly number[])[],
-  offset: number,
-  limit: number,
-  total: number,
-): readonly number[] => {
-  if (offset >= total || limit <= 0) return [];
-  const pageSize = Math.min(limit, total - offset);
+  cursors: Uint32Array,
+): (() => number | undefined) => {
   const bucketCount = buckets.length;
-  const seekThreshold = Math.max(64, bucketCount * 8);
-  const { cursors, skipped } =
-    offset > seekThreshold
-      ? seekBucketOffsets(buckets, offset)
-      : { cursors: new Uint32Array(bucketCount), skipped: 0 };
-
   const heapBucket = new Uint32Array(bucketCount);
   const heapOrdinal = new Uint32Array(bucketCount);
   let heapSize = 0;
@@ -330,7 +314,7 @@ const selectMultiBucketPage = (
 
   for (let i = (heapSize >>> 1) - 1; i >= 0; i--) siftDown(i);
 
-  const popNextOrdinal = (): number | undefined => {
+  return () => {
     if (heapSize === 0) return undefined;
     const ordinal = heapOrdinal[0]!;
     const bIdx = heapBucket[0]!;
@@ -350,7 +334,24 @@ const selectMultiBucketPage = (
     }
     return ordinal;
   };
+};
 
+const selectMultiBucketPage = (
+  buckets: readonly (readonly number[])[],
+  offset: number,
+  limit: number,
+  total: number,
+): readonly number[] => {
+  if (offset >= total || limit <= 0) return [];
+  const pageSize = Math.min(limit, total - offset);
+  const bucketCount = buckets.length;
+  const seekThreshold = Math.max(64, bucketCount * 8);
+  const { cursors, skipped } =
+    offset > seekThreshold
+      ? seekBucketOffsets(buckets, offset)
+      : { cursors: new Uint32Array(bucketCount), skipped: 0 };
+
+  const popNextOrdinal = mergeBucketOrdinals(buckets, cursors);
   for (let i = skipped; i < offset; i++) {
     if (popNextOrdinal() === undefined) break;
   }
@@ -431,34 +432,55 @@ const matchesProperties = (
       values.has(observation.properties[key]),
   );
 
-/** Every observation matching the exact selection, in retained graph order. */
-const forEachMatchingFact = (
-  nodes: readonly ApplicationNode[],
-  where: FactWhere,
-  cacheOwner: object | undefined,
-  visit: (entry: FactEntry) => void,
-): void => {
+const factSelection = (where: FactWhere) => {
   const paths = where.paths === undefined ? null : new Set(where.paths);
   const kinds = where.kinds === undefined ? null : new Set(where.kinds);
   const properties = propertyFilter(where);
-  if (paths?.size === 0 || kinds?.size === 0) return;
-  if (properties?.some(([, values]) => values.size === 0)) return;
-  const accept = (entry: FactEntry) => {
-    if (properties === null || matchesProperties(entry.observation, properties))
-      visit(entry);
-  };
-  const index = getFactsIndex(nodes, cacheOwner);
+  if (
+    paths?.size === 0 ||
+    kinds?.size === 0 ||
+    properties?.some(([, values]) => values.size === 0)
+  )
+    return null;
+  return { paths, kinds, properties };
+};
+
+/** Every observation matching the exact selection, in retained graph order. */
+const forEachMatchingFact = (
+  nodes: readonly ApplicationNode[],
+  index: FactsIndex | undefined,
+  { paths, kinds, properties }: NonNullable<ReturnType<typeof factSelection>>,
+  visit: (node: ApplicationNode, observation: FactEntry["observation"]) => void,
+): void => {
+  const accept: typeof visit =
+    properties === null
+      ? visit
+      : (node, observation) => {
+          if (matchesProperties(observation, properties))
+            visit(node, observation);
+        };
   if (index !== undefined) {
+    const acceptEntry = ({ node, observation }: FactEntry) =>
+      accept(node, observation);
     const buckets = collectMatchingBuckets(index, kinds, paths);
     if (buckets === undefined) {
-      for (const entry of index.all) accept(entry);
+      for (const entry of index.all) acceptEntry(entry);
       return;
     }
-    const ordinals =
-      buckets.length === 1
-        ? buckets[0]!
-        : buckets.flat().sort((left, right) => left - right);
-    for (const ordinal of ordinals) accept(index.all[ordinal]!);
+    if (buckets.length <= 1) {
+      for (const ordinal of buckets[0] ?? []) acceptEntry(index.all[ordinal]!);
+      return;
+    }
+    const nextOrdinal = mergeBucketOrdinals(
+      buckets,
+      new Uint32Array(buckets.length),
+    );
+    for (
+      let ordinal = nextOrdinal();
+      ordinal !== undefined;
+      ordinal = nextOrdinal()
+    )
+      acceptEntry(index.all[ordinal]!);
     return;
   }
   for (const node of nodes) {
@@ -468,7 +490,7 @@ const forEachMatchingFact = (
         const path = observationPath(observation);
         if (path === null || !paths.has(path)) continue;
       }
-      accept({ node, observation });
+      accept(node, observation);
     }
   }
 };
@@ -479,54 +501,62 @@ export const projectJavaScriptFacts = (
   view: FactRequest,
   cacheOwner?: object,
 ): { readonly rows: FactRow[]; readonly total: number } => {
+  const selection = factSelection(view.where);
+  if (selection === null) return { rows: [], total: 0 };
   const keys = [...new Set(view.property_keys)];
-  if (view.where.properties !== undefined) {
-    const rows: FactRow[] = [];
-    let total = 0;
-    forEachMatchingFact(nodes, view.where, cacheOwner, (entry) => {
-      total += 1;
-      if (total <= view.offset || rows.length >= view.limit) return;
-      rows.push(
-        buildFactRow(
-          entry.node,
-          entry.observation,
-          keys,
-          view.include_available_property_keys,
-        ),
-      );
-    });
-    return { rows, total };
-  }
-  const paths =
-    view.where.paths === undefined ? null : new Set(view.where.paths);
-  const kinds =
-    view.where.kinds === undefined ? null : new Set(view.where.kinds);
-  if (paths?.size === 0 || kinds?.size === 0) return { rows: [], total: 0 };
   const index = getFactsIndex(nodes, cacheOwner);
-  if (index !== undefined)
-    return projectIndexedFacts(index, view, kinds, paths, keys);
+  if (index !== undefined && selection.properties === null)
+    return projectIndexedFacts(
+      index,
+      view,
+      selection.kinds,
+      selection.paths,
+      keys,
+    );
   const rows: FactRow[] = [];
   let total = 0;
-  for (const node of nodes) {
-    if (kinds !== null && !kinds.has(node.kind)) continue;
-    for (const observation of node.observations) {
-      if (paths !== null) {
-        const path = observationPath(observation);
-        if (path === null || !paths.has(path)) continue;
-      }
-      total += 1;
-      if (total <= view.offset || rows.length >= view.limit) continue;
-      rows.push(
-        buildFactRow(
-          node,
-          observation,
-          keys,
-          view.include_available_property_keys,
-        ),
-      );
-    }
-  }
+  forEachMatchingFact(nodes, index, selection, (node, observation) => {
+    total += 1;
+    if (total <= view.offset || rows.length >= view.limit) return;
+    rows.push(
+      buildFactRow(
+        node,
+        observation,
+        keys,
+        view.include_available_property_keys,
+      ),
+    );
+  });
   return { rows, total };
+};
+
+/** Keep only the sorted prefix needed by a shallow page. */
+const factGroupPage = <Group>(
+  groups: ReadonlyMap<string, Group>,
+  { offset, limit }: FactGroupsRequest,
+): [string, Group][] => {
+  if (offset >= groups.size || limit === 0) return [];
+  const end = Math.min(groups.size, offset + limit);
+  const compare = ([left]: [string, Group], [right]: [string, Group]) =>
+    left < right ? -1 : left > right ? 1 : 0;
+  if (end === 1) {
+    let first: [string, Group] | undefined;
+    for (const entry of groups)
+      if (first === undefined || compare(entry, first) < 0) first = entry;
+    return first === undefined ? [] : [first];
+  }
+  // For deep pages the usual sort avoids repeatedly ordering a large prefix.
+  if (end > groups.size / 4)
+    return [...groups].sort(compare).slice(offset, end);
+
+  const candidates: [string, Group][] = [];
+  for (const entry of groups) {
+    candidates.push(entry);
+    if (candidates.length < end * 2) continue;
+    candidates.sort(compare);
+    candidates.length = end;
+  }
+  return candidates.sort(compare).slice(offset, end);
 };
 
 /** Count distinct selected property combinations over every matching observation. */
@@ -535,20 +565,23 @@ export const projectJavaScriptFactGroups = (
   view: FactGroupsRequest,
   cacheOwner?: object,
 ): { readonly rows: FactGroupRow[]; readonly total: number } => {
+  const selection = factSelection(view.where);
+  if (selection === null) return { rows: [], total: 0 };
   const keys = [...new Set(view.group_by)];
   const groups = new Map<
     string,
     {
       readonly properties: FactGroupRow["properties"];
       observations: number;
-      readonly nodes: Set<string>;
+      nodeCount: number;
+      lastNodeId: string;
     }
   >();
   forEachMatchingFact(
     nodes,
-    view.where,
-    cacheOwner,
-    ({ node, observation }) => {
+    getFactsIndex(nodes, cacheOwner),
+    selection,
+    (node, observation) => {
       const properties = Object.fromEntries(
         keys.flatMap((key) =>
           Object.hasOwn(observation.properties, key)
@@ -568,21 +601,24 @@ export const projectJavaScriptFactGroups = (
         groups.set(identity, {
           properties,
           observations: 1,
-          nodes: new Set([node.node_id]),
+          nodeCount: 1,
+          lastNodeId: node.node_id,
         });
       else {
         existing.observations += 1;
-        existing.nodes.add(node.node_id);
+        // Matching facts follow graph order, where each node ID is unique and
+        // all observations for that node are contiguous.
+        if (existing.lastNodeId !== node.node_id) {
+          existing.nodeCount += 1;
+          existing.lastNodeId = node.node_id;
+        }
       }
     },
   );
-  const rows = [...groups]
-    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-    .slice(view.offset, view.offset + view.limit)
-    .map(([, group]) => ({
-      properties: group.properties,
-      observation_count: group.observations,
-      node_count: group.nodes.size,
-    }));
+  const rows = factGroupPage(groups, view).map(([, group]) => ({
+    properties: group.properties,
+    observation_count: group.observations,
+    node_count: group.nodeCount,
+  }));
   return { rows, total: groups.size };
 };

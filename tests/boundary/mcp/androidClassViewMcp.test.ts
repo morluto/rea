@@ -71,7 +71,7 @@ const connect = async (count: number) => {
     // These cases cover the budget's choice for an omitted detail.
     testDelivery: "budgeted",
   });
-  const call = listedEvidenceCaller(client, (await client.listTools()).tools);
+  const { call } = await listedEvidenceCaller(client);
   return { call, target: { path, class_name: "com.example.Player" } };
 };
 

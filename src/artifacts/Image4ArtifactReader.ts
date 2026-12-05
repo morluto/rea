@@ -39,8 +39,7 @@ export class Image4ArtifactReader extends PositionalArtifactReader<Image4Metadat
   }
 
   formatMetadata(): Image4Metadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : structuredClone(metadata);
+    return this.snapshotMetadata(structuredClone);
   }
 
   protected override entryEndedEarly(
@@ -67,54 +66,47 @@ export class Image4ArtifactReader extends PositionalArtifactReader<Image4Metadat
     } catch (cause: unknown) {
       if (cause instanceof ParseFailureError) {
         if (cause.failure.kind === "limit") {
-          const { name, maximum } = cause.failure.limit;
+          const { name, maximum: limit } = cause.failure.limit;
+          const allowance = { kind: "parser", limit } as const;
+          const options = { cause };
+          const capacity = [cause.message, "capacity", options] as const;
           if (name === IMAGE4_DER_DEPTH_LIMIT)
             throw artifactFixedLimitFailure(
               {
                 name: "The Image4 DER depth allowance",
-                kind: "parser",
-                limit: maximum,
+                ...allowance,
                 unit: "levels",
               },
-              cause.message,
-              "capacity",
-              { cause },
+              ...capacity,
             );
           if (name === IMAGE4_DER_ELEMENTS_LIMIT)
             throw artifactFixedLimitFailure(
               {
                 name: "The Image4 DER element allowance",
-                kind: "parser",
-                limit: maximum,
+                ...allowance,
                 unit: "elements",
               },
-              cause.message,
-              "capacity",
-              { cause },
+              ...capacity,
             );
           if (name === IMAGE4_PROPERTIES_LIMIT)
             throw artifactFixedLimitFailure(
               {
                 name: "The Image4 property allowance",
-                kind: "parser",
-                limit: maximum,
+                ...allowance,
                 unit: "properties",
               },
-              cause.message,
-              "capacity",
-              { cause },
+              ...capacity,
             );
           if (name === IMAGE4_STRING_BYTES_LIMIT)
             throw artifactFixedLimitFailure(
               {
                 name: "The Image4 string allowance",
-                kind: "parser",
-                limit: maximum,
+                ...allowance,
                 unit: "bytes",
               },
               cause.message,
               "memory",
-              { cause },
+              options,
             );
         }
         throw artifactParseFailure(cause, signal);

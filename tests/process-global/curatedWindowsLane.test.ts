@@ -80,6 +80,12 @@ describe("curated Windows test lane", () => {
     );
   });
 
+  it("keeps generated npm CMD shim ownership in the Windows lane", async () => {
+    expect(await explicitPaths("windows")).toContain(
+      "tests/boundary/filesystem/clientCmdShimOwnership.test.ts",
+    );
+  });
+
   it("keeps the adjacent npm fallback regression in the lane", async () => {
     expect(await explicitPaths("windows")).toContain(
       "tests/boundary/process/packageNpmInvocation.test.ts",
@@ -89,6 +95,16 @@ describe("curated Windows test lane", () => {
   it("keeps real Git dependency-patch admission in the Windows lane", async () => {
     expect(await explicitPaths("windows")).toContain(
       "tests/boundary/filesystem/releaseProposal.test.ts",
+    );
+  });
+
+  it("keeps Ghidra transport defaults and MCP byte search in the Windows lane", async () => {
+    const paths = [
+      "tests/boundary/providers/ghidra/ghidraClientTransport.test.ts",
+      "tests/boundary/mcp/ghidraInventoryMcp.test.ts",
+    ];
+    expect(await explicitPaths("windows")).toEqual(
+      expect.arrayContaining(paths),
     );
   });
 
@@ -117,6 +133,8 @@ describe("curated Windows test lane", () => {
         "tests/boundary/filesystem/directAnalysisSnapshotReplay.test.ts",
         "tests/boundary/mcp/rawBinaryMcp.test.ts",
         "tests/boundary/filesystem/windowsTargetSeparators.test.ts",
+        "tests/boundary/mcp/serverIdentity.test.ts",
+        "src/process/WindowsBatchCommand.test.ts",
       ]),
     );
   });

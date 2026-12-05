@@ -5,13 +5,22 @@ import {
   type Element,
   type Node,
 } from "@xmldom/xmldom";
-import { SaxesParser, type SaxesTagNS } from "saxes";
+import { SaxesParser, type SaxesStartTagNS, type SaxesTagNS } from "saxes";
 import { err, ok, type Result } from "./result.js";
 import {
+  decodeLimit,
   malformedInput,
   ParseFailureError,
   unsupportedInput,
 } from "./parseFailure.js";
+import {
+  fixedAllowanceOptions,
+  type FixedAllowance,
+} from "./fixedAllowanceRemediation.js";
+import {
+  isParseLimit,
+  parseLimitConstraint,
+} from "./parseFailureAnalysisError.js";
 
 /** XML 1.0 literal line endings; Unicode separators remain source characters. */
 export const XML_LINE_ENDING = /\r\n?|\n/gu;
@@ -69,6 +78,13 @@ export const xmlFirstChildNamed = (
 ): Element | undefined =>
   iterateXmlChildElements(element, local, namespace).next().value;
 
+/** Trim the first matching child's subtree text, treating blank text as absent. */
+export const xmlFirstChildTrimmedText = (
+  element: Element,
+  local: string,
+): string | null =>
+  xmlFirstChildNamed(element, local)?.textContent?.trim() || null;
+
 /** Read a qualified attribute, trimming its value and treating blank text as absent. */
 export const xmlTrimmedAttribute = (
   element: Element,
@@ -91,10 +107,39 @@ export const xmlTrimmedDirectText = (element: Element): string | null => {
 
 const XML_FORMAT = "xml";
 
-/** How XML failed: ill-formed syntax, or a DOCTYPE the policy refuses. */
+/**
+ * Open elements `checkXmlSyntax` retains. saxes with `xmlns` walks that stack
+ * for every start tag. 1024 is above the desktop XML view cap of 494 and the
+ * plist nesting cap of 128, so those later guards still see a document they
+ * accept. This release has no runtime override.
+ */
+export const XML_ELEMENT_DEPTH_LIMIT = 1024;
+
+/** The syntax ceiling, reported as one fixed parser allowance. */
+export const XML_ELEMENT_DEPTH_ALLOWANCE = {
+  name: "The XML element depth allowance",
+  kind: "parser",
+  limit: XML_ELEMENT_DEPTH_LIMIT,
+  unit: "levels",
+} as const satisfies FixedAllowance & {
+  readonly limit: number;
+  readonly unit: string;
+};
+
+const xmlDepthRecovery = fixedAllowanceOptions(
+  XML_ELEMENT_DEPTH_ALLOWANCE.name,
+  XML_ELEMENT_DEPTH_ALLOWANCE.kind,
+  {
+    limit: XML_ELEMENT_DEPTH_ALLOWANCE.limit,
+    unit: XML_ELEMENT_DEPTH_ALLOWANCE.unit,
+  },
+);
+
+/** How XML failed: ill-formed syntax, a refused DOCTYPE, or the element-depth ceiling. */
 export type XmlParseFailure =
   | ParseFailureError<"malformed">
-  | ParseFailureError<"unsupported">;
+  | ParseFailureError<"unsupported">
+  | ParseFailureError<"limit">;
 
 const notWellFormed = (cause?: unknown): ParseFailureError<"malformed"> =>
   malformedInput(
@@ -119,7 +164,43 @@ const unsupportedDoctype = (
 const isXmlFailure = (cause: unknown): cause is XmlParseFailure =>
   cause instanceof ParseFailureError &&
   cause.failure.format === XML_FORMAT &&
-  (cause.kind === "malformed" || cause.kind === "unsupported");
+  (cause.kind === "malformed" ||
+    cause.kind === "unsupported" ||
+    cause.kind === "limit");
+
+const xmlDepthLimit = (depth: number): ParseFailureError<"limit"> =>
+  decodeLimit(
+    XML_FORMAT,
+    `XML element depth exceeds ${String(XML_ELEMENT_DEPTH_LIMIT)}. This release has no runtime override for this ceiling.`,
+    {
+      name: "xml-element-depth",
+      maximum: XML_ELEMENT_DEPTH_LIMIT,
+      required: depth,
+    },
+  );
+
+/** The syntax ceiling, as distinct from a later format's own node budget. */
+export const isXmlElementDepthLimit = (
+  cause: unknown,
+): cause is ParseFailureError<"limit"> =>
+  isParseLimit(cause, XML_FORMAT) &&
+  cause.failure.limit.name === "xml-element-depth";
+
+/**
+ * Public refusal for the syntax ceiling. Package providers keep their own
+ * format limits. `path` is set when the document is the selected artifact.
+ */
+export const xmlElementDepthConstraint = (
+  operation: string,
+  path: string | undefined,
+  cause: unknown,
+) => {
+  if (!isXmlElementDepthLimit(cause)) return undefined;
+  return parseLimitConstraint(operation, "memory", cause, {
+    ...(path === undefined ? {} : { path }),
+    ...xmlDepthRecovery,
+  });
+};
 
 /** The failure the syntax check established; any other throw is ill-formed XML. */
 const xmlFailure = (cause: unknown): XmlParseFailure =>
@@ -170,6 +251,8 @@ type DoctypePolicy = "allow" | "reject" | "external";
  * Read XML syntax as a stream, throwing at the first error; it holds only the
  * open elements. Saxes reads a DOCTYPE without checking it, so the policy
  * checks one it admits without an internal subset against XML's grammar.
+ * Element depth is refused here, before a listener or a later format guard
+ * sees the over-deep start tag.
  */
 const checkXmlSyntax = (
   source: string,
@@ -182,6 +265,45 @@ const checkXmlSyntax = (
     defaultXMLVersion: "1.0",
     forceXMLVersion: true,
   });
+  // saxes keeps one handler per event and silently overwrites the previous
+  // one. The depth guard owns opentagstart and closetag, then runs every
+  // handler a caller sets.
+  let depth = 0;
+  const openHandlers: ((tag: SaxesStartTagNS) => void)[] = [];
+  const closeHandlers: ((...args: readonly unknown[]) => void)[] = [];
+  syntax.on("opentagstart", (tag) => {
+    depth += 1;
+    if (depth > XML_ELEMENT_DEPTH_LIMIT) throw xmlDepthLimit(depth);
+    for (const handler of openHandlers) handler(tag);
+  });
+  syntax.on("closetag", (...args: readonly unknown[]) => {
+    for (const handler of closeHandlers) handler(...args);
+    if (depth > 0) depth -= 1;
+  });
+  const install = syntax.on.bind(syntax);
+  const remove = syntax.off.bind(syntax);
+  syntax.on = ((name, handler) => {
+    if (name === "opentagstart") {
+      openHandlers.push(handler as (tag: SaxesStartTagNS) => void);
+      return;
+    }
+    if (name === "closetag") {
+      closeHandlers.push(handler as (...args: readonly unknown[]) => void);
+      return;
+    }
+    install(name, handler);
+  }) as typeof syntax.on;
+  syntax.off = ((name) => {
+    if (name === "opentagstart") {
+      openHandlers.length = 0;
+      return;
+    }
+    if (name === "closetag") {
+      closeHandlers.length = 0;
+      return;
+    }
+    remove(name);
+  }) as typeof syntax.off;
   listen?.(syntax);
   const checkName = (name: string) => {
     if (nameSupported !== undefined && !nameSupported(name))
@@ -247,22 +369,18 @@ export const xmlElementRanges = (
   XmlParseFailure
 > => {
   const ranges: { start: number; end: number }[] = [];
-  // Each open element's start, and whether it was picked.
-  const open: { start: number; picked: boolean }[] = [];
-  let selectedAncestor = false;
+  let start = 0;
+  let selectedDepth = 0;
   try {
     checkXmlSyntax(source, policy.doctype, (syntax) => {
-      // Saxes reports the opening after reading the name and one character past it, none of which is `<`.
+      // Saxes reports the opening after reading the name and one character past it.
       syntax.on("opentagstart", () => {
-        open.push({
-          start: source.lastIndexOf("<", syntax.position - 1),
-          picked: false,
-        });
+        if (selectedDepth > 0) selectedDepth += 1;
+        else start = source.lastIndexOf("<", syntax.position - 1);
       });
       syntax.on("opentag", (tag: SaxesTagNS) => {
-        const element = open.at(-1);
-        if (element === undefined || selectedAncestor) return;
-        element.picked = select({
+        if (selectedDepth > 0) return;
+        const picked = select({
           uri: tag.uri,
           local: tag.local,
           attribute: (uri, local) =>
@@ -270,17 +388,16 @@ export const xmlElementRanges = (
               (attribute) => attribute.uri === uri && attribute.local === local,
             )?.value,
         });
-        selectedAncestor = element.picked;
+        if (picked) selectedDepth = 1;
       });
       syntax.on("closetag", () => {
-        const element = open.pop();
-        if (element?.picked === true) {
-          ranges.push({ start: element.start, end: syntax.position });
-          selectedAncestor = false;
-        }
+        if (selectedDepth === 0) return;
+        selectedDepth -= 1;
+        if (selectedDepth === 0) ranges.push({ start, end: syntax.position });
       });
     });
-    return ok(ranges.sort((left, right) => left.start - right.start));
+    // Outermost matches close in source order.
+    return ok(ranges);
   } catch (cause: unknown) {
     return err(xmlFailure(cause));
   }

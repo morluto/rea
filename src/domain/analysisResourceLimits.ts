@@ -360,6 +360,13 @@ export const MINIMUM_AGENT_RESULT_BUDGET_BYTES = 4_096;
 export const MAXIMUM_AGENT_RESULT_BUDGET_BYTES = 10 * 1024 * 1024;
 
 /**
+ * The smallest MCP response REA delivers: the SDK's default stdio
+ * receive-buffer size, which REA_MCP_MAX_RESPONSE_BYTES may raise but not
+ * lower. Conformance verifies it against the pinned SDK.
+ */
+export const MINIMUM_RESPONSE_BYTES = 10 * 1024 * 1024;
+
+/**
  * Default byte allowance for armed `observe_web_session` timeline rows.
  * Request-identity metadata uses `WEB_RUNTIME_LIMITS.retainedEventBytes` as
  * its own counter. The two counters start at the same 8 MiB and do not share

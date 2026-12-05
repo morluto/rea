@@ -21,12 +21,6 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import type { Result } from "../domain/result.js";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import {
-  MCP_TRANSPORT_EVIDENCE_DISCOVERY,
-  MCP_TRANSPORT_EVIDENCE_LINKS,
-  MCP_TRANSPORT_EVIDENCE_RECORDS,
-  MCP_TRANSPORT_EVIDENCE_SUMMARY,
-} from "../domain/analysisErrorPresentation.js";
-import {
   nodeStringCeilingRecovery,
   stdioResponseBudgetRecovery,
 } from "../config/mcpResponseBudget.js";
@@ -39,7 +33,6 @@ import {
   TARGET_CONTENT_RESULT_META,
   type ToolResultEncoding,
 } from "./toolResultEncoding.js";
-import { isRecord } from "../kernel/isRecord.js";
 import { summarizeOverBudgetEvidence } from "../application/analysisView/AnalysisViewService.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
 import {
@@ -51,15 +44,14 @@ import {
   type AgentBudgetDelivery,
 } from "../domain/agentResultBudget.js";
 import { currentMcpToolRequest } from "./McpToolRequest.js";
-import { AGENT_BUDGET_OPERATIONS } from "../domain/agentBudgetOperations.js";
+import { isAgentBudgetOperation } from "../domain/agentBudgetOperations.js";
 import { retainedEvidenceLink } from "./retainedEvidenceResource.js";
-
-const AGENT_BUDGET_OPERATION_NAMES: ReadonlySet<string> = new Set(
-  AGENT_BUDGET_OPERATIONS,
-);
-
-/** `_meta` key for the delivery facts of a budget-replaced result. */
-export const AGENT_BUDGET_DELIVERY_META = "rea/agent-budget-delivery";
+import {
+  boundedFailureSummary,
+  failureEvidence,
+} from "../domain/agentBudgetFailure.js";
+import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
+import { isRecord } from "../kernel/isRecord.js";
 
 /** Project a response-budget refusal without labeling REA's reserved string limit as Node's ceiling. */
 export const mcpResponseOverflowProjection = (input: {
@@ -93,93 +85,111 @@ export const mcpResponseOverflowProjection = (input: {
   };
 };
 
-/**
- * The bundle projection a get_evidence_bundle result already selected.
- * Each projection owns a different next step when it exceeds one MCP frame.
- */
-const evidenceBundleProjection = (value: JsonValue): JsonValue | undefined => {
-  const payload = isRecord(value) && "result" in value ? value.result : value;
-  return isRecord(payload) ? payload.kind : undefined;
-};
-
-/**
- * The recovery for an overflowing completed result: its prose and, when it
- * names one MCP operation to call first, that operation. The CLI fallback
- * names none.
- */
-interface OverflowNextStep {
-  readonly text: string;
-  readonly operation?: string;
+/** The producer's next call when a completed result does not fit one response. */
+export interface OverflowNextCall {
+  readonly operation: string;
+  /** One or two sentences on how to use that call. */
+  readonly guidance: string;
 }
 
-const evidenceBundleOverflowStep = (value: JsonValue): OverflowNextStep => {
-  const projection = evidenceBundleProjection(value);
-  if (projection === "evidence-bundle-summary")
-    return {
-      text: MCP_TRANSPORT_EVIDENCE_SUMMARY,
-      operation: "get_evidence_bundle",
+/**
+ * What a caller can do when a completed result does not fit one MCP
+ * response. The producer declares it; delivery renders it and never infers
+ * it from a tool name.
+ *
+ * - `stateless`: nothing was retained or changed, so repeating the call is
+ *   safe. A CLI contract that reads no session can be run there instead.
+ * - `retained`: the complete result is kept in this session; `next` reads it.
+ * - `committed`: the call changed state, so it must not be repeated; `next`,
+ *   when present, reads what it committed.
+ *
+ * `facts` are the identities the next call needs, such as an Evidence
+ * reference, a continuation or a committed receipt.
+ */
+export type OverflowRecovery =
+  | {
+      readonly kind: "stateless";
+      readonly next?: OverflowNextCall;
+      readonly facts?: Readonly<Record<string, JsonValue>>;
+    }
+  | {
+      readonly kind: "retained";
+      readonly next: OverflowNextCall;
+      readonly facts?: Readonly<Record<string, JsonValue>>;
+    }
+  | {
+      readonly kind: "committed";
+      readonly next?: OverflowNextCall;
+      readonly facts?: Readonly<Record<string, JsonValue>>;
     };
-  return {
-    text:
-      projection === "evidence-link-inspection"
-        ? MCP_TRANSPORT_EVIDENCE_LINKS
-        : projection === "evidence-record-selection"
-          ? MCP_TRANSPORT_EVIDENCE_RECORDS
-          : MCP_TRANSPORT_EVIDENCE_DISCOVERY,
-    operation: "get_evidence_bundle",
-  };
-};
 
 /**
- * Rows in an overflowing `list_unknowns` page, delivered as a session
- * `{ result }` envelope; a smaller limit only helps above one.
+ * A contract's recovery when its producer declared none: a non-idempotent
+ * call may have changed state, so only an idempotent one is safe to repeat.
  */
-const unknownPageItems = (value: JsonValue): number => {
-  const page = isRecord(value) ? value.result : undefined;
-  return isRecord(page) && Array.isArray(page.items)
-    ? page.items.length
-    : Number.POSITIVE_INFINITY;
+const contractOverflow = (
+  contract: ToolContract,
+  facts?: Readonly<Record<string, JsonValue>>,
+): OverflowRecovery => ({
+  kind: contract.effects.idempotent ? "stateless" : "committed",
+  ...(facts === undefined ? {} : { facts }),
+});
+
+/** The prose an overflow refusal states for its declared recovery. */
+const overflowNextStep = (
+  overflow: OverflowRecovery,
+  contract: ToolContract,
+): string => {
+  switch (overflow.kind) {
+    case "stateless":
+      // Only a one-shot command that reads no session state reproduces a
+      // result nothing retained; a session's target, annotations or records
+      // do not exist in a new CLI process.
+      return (
+        overflow.next?.guidance ??
+        (contract.cli === true &&
+        contract.kind !== "session" &&
+        contract.availability !== "active-target"
+          ? `Run the same request as the CLI command \`rea ${contract.name.replaceAll("_", "-")}\` for complete JSON output.`
+          : "Repeat the call with a narrower selection; nothing was retained or changed.")
+      );
+    case "retained":
+      // The retained record is the complete result, so the next call reads
+      // it; repeating the call is unnecessary and, with effects, unsafe.
+      return contract.effects.idempotent
+        ? overflow.next.guidance
+        : `${overflow.next.guidance} Do not repeat the completed call; its actions already ran.`;
+    case "committed":
+      return [
+        overflow.next?.guidance,
+        "Do not repeat the completed call; its change was committed.",
+      ]
+        .filter(Boolean)
+        .join(" ");
+  }
 };
 
-const overflowNextStep = (
-  value: JsonValue,
-  contract: ToolContract,
-  recovery: Readonly<Record<string, JsonValue>>,
-): OverflowNextStep => {
-  if (recovery.committed_unknown !== undefined)
-    return {
-      text: "Export this session with export_evidence_bundle to inspect the committed unknown and its mutation Evidence. Do not repeat the completed mutation; an individual unknown may be too large for a list_unknowns page.",
-      operation: "export_evidence_bundle",
-    };
-  if (recovery.continuation !== undefined)
-    return {
-      text: "Call inspect_analysis_view with the supplied continuation arguments to read retained analysis. Follow coverage.next_offset for subsequent pages; reduce the page limit if needed, or export the complete retained Evidence.",
-      operation: "inspect_analysis_view",
-    };
-  if (recovery.evidence_reference !== undefined)
-    return {
-      text: "Export retained evidence to consume the complete analysis, or use complete CLI JSON output.",
-      operation: "export_evidence_bundle",
-    };
-  if (contract.name === "list_unknowns" && unknownPageItems(value) <= 1)
-    return {
-      text: "One unknown does not fit a list_unknowns response on this connection, so a smaller limit cannot help. Export the session with export_evidence_bundle to recover it.",
-      operation: "export_evidence_bundle",
-    };
-  if (contract.name === "list_unknowns")
-    return {
-      text: "Call list_unknowns on this same connection with the same filters and offset, using a smaller limit, then follow next_offset. If a single unknown cannot fit, export the session with export_evidence_bundle to recover it.",
-      operation: "list_unknowns",
-    };
-  if (contract.name === "get_evidence_bundle")
-    return evidenceBundleOverflowStep(value);
-  if (contract.name === "inspect_address_context")
-    return {
-      text: "Call get_evidence_bundle with detail summary to discover retained facet observations, then export_evidence_bundle to inspect complete records. Some facets may not have been retained; a new analysis can differ.",
-      operation: "get_evidence_bundle",
-    };
-  return { text: "Use complete CLI JSON output to consume the analysis." };
+const CONTINUATION_NEXT_CALL: OverflowNextCall = {
+  operation: "inspect_analysis_view",
+  guidance:
+    "Call inspect_analysis_view with the supplied continuation arguments to read retained analysis. Follow coverage.next_offset for subsequent pages; reduce the page limit if needed, or export the complete retained Evidence.",
 };
+
+/** The recovery for Evidence a session retained, read in pages or exported. */
+const retainedEvidenceOverflow = (
+  facts: Readonly<Record<string, JsonValue>>,
+): OverflowRecovery => ({
+  kind: "retained",
+  next:
+    facts.continuation === undefined
+      ? {
+          operation: "export_evidence_bundle",
+          guidance:
+            "Export the retained Evidence with export_evidence_bundle to consume the complete analysis.",
+        }
+      : CONTINUATION_NEXT_CALL,
+  facts,
+});
 
 /** Immutable encoding and recovery policy shared by one MCP server. */
 /** The encoding already computed by `ToolResultDelivery` for a structured error result. */
@@ -217,7 +227,7 @@ export class ToolResultDelivery {
     ) => Readonly<Record<string, JsonValue>> = () => ({}),
     private readonly noTargetRecovery?: string,
     /** REA_AGENT_RESULT_BUDGET_BYTES from the environment this server captured. */
-    private readonly agentBudgetSeed?: string,
+    readonly agentBudgetSeed?: string,
   ) {
     this.maximumResponseBytes = maximumResponseBytes;
     this.resultBudgetBytes = maximumResponseBytes - 1024;
@@ -234,16 +244,23 @@ export class ToolResultDelivery {
     );
   }
 
-  /** Serialize a plain application result or its actionable error. */
+  /**
+   * Serialize a plain application result or its actionable error. A
+   * producer that knows what an overflowing caller can do declares it;
+   * otherwise the contract's own effects decide.
+   */
   toCallToolResult(
     result: Result<JsonValue, AnalysisError>,
     contract: ToolContract,
-    recovery: Readonly<Record<string, JsonValue>> = {},
-    alternatives?: (
-      failure: Extract<ToolResultEncoding, { readonly ok: false }>,
-      budgetBytes: number,
-    ) => Iterable<JsonValue>,
+    declared: {
+      readonly overflow?: OverflowRecovery;
+      readonly alternatives?: (
+        failure: Extract<ToolResultEncoding, { readonly ok: false }>,
+        budgetBytes: number,
+      ) => Iterable<JsonValue>;
+    } = {},
   ): CallToolResult {
+    const { alternatives } = declared;
     // A session tool's result is delivered inside `result`, alternatives too.
     const shaped = (value: JsonValue): JsonValue =>
       contract.kind === "session" ? { result: value } : value;
@@ -251,7 +268,7 @@ export class ToolResultDelivery {
       ? this.successResult(
           shaped(result.value),
           contract,
-          recovery,
+          declared.overflow ?? contractOverflow(contract),
           alternatives === undefined
             ? undefined
             : function* (failure, budgetBytes) {
@@ -294,9 +311,8 @@ export class ToolResultDelivery {
         "The tool's own result, without the forwarded content, is details.result; use its ids, and ask for a smaller image: a screenshot region, or format jpeg with a lower quality.",
     });
     return this.toErrorToolResult(
-      new AnalysisResourceConstraintError(
+      responseRefusal(
         contract.name,
-        "transport",
         projected.reason,
         {
           boundary: "mcp-response",
@@ -304,7 +320,7 @@ export class ToolResultDelivery {
           response_bytes_at_least: measured.bytesAtLeast,
           constraint: measured.constraint,
         },
-        { remediationAction: projected.remediationAction },
+        projected.remediationAction,
       ),
       contract.returnsTargetContent,
       { result: result.ok ? result.value : null },
@@ -333,44 +349,57 @@ export class ToolResultDelivery {
             agentBudgetSeed: this.agentBudgetSeed,
             resultBudgetBytes: this.resultBudgetBytes,
           });
+    if (budgeted?.kind === "summary-over-budget")
+      return this.toErrorToolResult(
+        summaryOverBudget(contract, budgeted.delivery),
+        contract.returnsTargetContent,
+      );
     if (budgeted !== undefined) {
-      // The frame check covers the delivery facts added after encoding.
+      // The delivery facts travel inside the structured result, so clients
+      // that forward only `structuredContent` and clients that forward only
+      // its text both receive them. The frame check covers the link after it.
       const delivered = this.successResult(
-        budgeted.summary,
-        contract,
         {
+          summary: budgeted.summary,
+          delivery: budgeted.delivery,
+        } as unknown as JsonValue,
+        contract,
+        retainedEvidenceOverflow({
           evidence_id: budgeted.summary.evidence_id,
           evidence_reference: {
             kind: "retained-evidence",
             evidence_id: evidence.evidence_id,
           },
           agent_budget: budgeted.delivery as unknown as JsonValue,
-        },
+        }),
         undefined,
-        agentBudgetDeliveryBytes(budgeted.delivery, budgeted.link),
+        budgeted.link === undefined ? 0 : contentBlockBytes(budgeted.link),
       );
-      return delivered.isError === true
+      return delivered.isError === true || budgeted.link === undefined
         ? delivered
-        : withAgentBudgetDelivery(delivered, budgeted.delivery, budgeted.link);
+        : { ...delivered, content: [...delivered.content, budgeted.link] };
     }
     return this.successResult(evidence, contract, () => {
       const resolvedViewSource =
         typeof viewSource === "function" ? viewSource() : viewSource;
-      return {
+      // A view names its caller's source, which needs no session to read again.
+      const facts: Readonly<Record<string, JsonValue>> = {
         evidence_id: evidence.evidence_id,
-        ...(recorded === undefined
-          ? {}
-          : {
-              evidence_reference: {
-                kind: "retained-evidence",
-                evidence_id: evidence.evidence_id,
-              },
-            }),
-        // A view names its caller's source, which needs no session to read again.
         ...(recorded === undefined && resolvedViewSource === undefined
           ? {}
           : this.nativeContinuation(evidence, undefined, resolvedViewSource)),
       };
+      if (recorded !== undefined)
+        return retainedEvidenceOverflow({
+          ...facts,
+          evidence_reference: {
+            kind: "retained-evidence",
+            evidence_id: evidence.evidence_id,
+          },
+        });
+      return facts.continuation === undefined
+        ? contractOverflow(contract, facts)
+        : { kind: "stateless", next: CONTINUATION_NEXT_CALL, facts };
     });
   }
 
@@ -387,14 +416,18 @@ export class ToolResultDelivery {
   ): CallToolResult {
     return recorded !== undefined && !recorded.ok
       ? this.toErrorToolResult(recorded.error, contract.returnsTargetContent)
-      : this.successResult(view, contract, {
-          evidence_id: view.evidence_id,
-          evidence_reference: {
-            kind: "retained-evidence",
-            evidence_id: selection.parent.evidence_id,
-          },
-          ...this.nativeContinuation(selection.parent, selection.request),
-        });
+      : this.successResult(
+          view,
+          contract,
+          retainedEvidenceOverflow({
+            evidence_id: view.evidence_id,
+            evidence_reference: {
+              kind: "retained-evidence",
+              evidence_id: selection.parent.evidence_id,
+            },
+            ...this.nativeContinuation(selection.parent, selection.request),
+          }),
+        );
   }
 
   /**
@@ -510,31 +543,44 @@ export class ToolResultDelivery {
     budgetedPartial?: BudgetedPartialObservation,
   ): CallToolResult {
     // Inline partial Evidence over the agent result budget is retained and
-    // replaced by its summary; the failure's own facts are never budgeted.
+    // replaced by its summary. A failure still over the budget after that is
+    // retained whole and replaced by its bounded summary.
     const budgeted =
       budgetedPartial ?? inlinePartialWithinBudget(input, this.agentBudgetSeed);
-    const projected = budgeted?.projected ?? input;
-    // The summarized partial is linked like a successful result's complete
-    // record, when one read can deliver it.
+    const failure = budgetedFailure(
+      budgeted?.projected ?? input,
+      this.agentBudgetSeed,
+    );
+    const projected = failure?.projected ?? budgeted?.projected ?? input;
+    // The retained record is linked like a successful result's complete
+    // record, when one read can deliver it: the failure, else its partial.
     const link =
-      budgeted === undefined
+      (failure === undefined
+        ? undefined
+        : retainedEvidenceLink(
+            failure.evidence,
+            jsonValueByteLength(failure.evidence, this.resultBudgetBytes + 1),
+            this.resultBudgetBytes,
+          )) ??
+      (budgeted === undefined
         ? undefined
         : retainedEvidenceLink(
             budgeted.partial,
             budgeted.completeBytes,
             this.resultBudgetBytes,
-          );
-    const linkBytes =
-      link === undefined ? 0 : Buffer.byteLength(JSON.stringify(link)) + 1;
+          ));
+    const linkBytes = link === undefined ? 0 : contentBlockBytes(link);
     let structuredContent = { error: projected };
     // Errors reach the wire as text only; the structured copy is a private
     // carrier the transport removes after its own budget check.
-    let encoded = encodeToolResult(
-      structuredContent,
-      this.resultBudgetBytes - linkBytes,
-      "error-text",
-      targetContent,
-    );
+    const encode = (content: typeof structuredContent) =>
+      encodeToolResult(
+        content,
+        this.resultBudgetBytes - linkBytes,
+        "error-text",
+        targetContent,
+      );
+    let encoded = encode(structuredContent);
     if (!encoded.ok) {
       let candidateProjection = projected;
       const rawCandidates = [
@@ -553,24 +599,16 @@ export class ToolResultDelivery {
               }))
               .sort((left, right) => right.size - left.size)
               .map(({ candidate }) => candidate);
-      let index = 0;
-      while (!encoded.ok && index < remaining.length) {
+      for (const candidate of remaining) {
         const compact = omitUnretainedEvidenceFromError(
           candidateProjection,
           encoded,
-          remaining[index]!,
+          candidate,
         );
-        index += 1;
         if (compact === undefined) continue;
         candidateProjection = compact;
         const content = { error: compact };
-        const compactEncoded = encodeToolResult(
-          content,
-          // The link is appended to whichever encoding is kept.
-          this.resultBudgetBytes - linkBytes,
-          "error-text",
-          targetContent,
-        );
+        const compactEncoded = encode(content);
         if (compactEncoded.ok) {
           structuredContent = content;
           encoded = compactEncoded;
@@ -614,9 +652,7 @@ export class ToolResultDelivery {
   private successResult(
     value: JsonValue,
     contract: ToolContract,
-    recovery:
-      | Readonly<Record<string, JsonValue>>
-      | (() => Readonly<Record<string, JsonValue>>) = {},
+    recovery: OverflowRecovery | (() => OverflowRecovery),
     alternatives?: (
       failure: Extract<ToolResultEncoding, { readonly ok: false }>,
       budgetBytes: number,
@@ -653,19 +689,16 @@ export class ToolResultDelivery {
           ? { _meta: TARGET_CONTENT_RESULT_META }
           : {}),
       };
-    const resolvedRecovery =
-      typeof recovery === "function" ? recovery() : recovery;
-    const nextStep = overflowNextStep(value, contract, resolvedRecovery);
+    const overflow = typeof recovery === "function" ? recovery() : recovery;
     const projected = mcpResponseOverflowProjection({
       completed: true,
       constraint: encoded.constraint,
       effectiveResponseBytes: this.maximumResponseBytes,
-      nextStep: nextStep.text,
+      nextStep: overflowNextStep(overflow, contract),
     });
     return this.toErrorToolResult(
-      new AnalysisResourceConstraintError(
+      responseRefusal(
         contract.name,
-        "transport",
         projected.reason,
         {
           boundary: "mcp-response",
@@ -675,12 +708,12 @@ export class ToolResultDelivery {
           response_bytes_at_least: encoded.bytesAtLeast,
           response_code_units_at_least: encoded.codeUnitsAtLeast,
           constraint: encoded.constraint,
-          ...resolvedRecovery,
-          ...(nextStep.operation === undefined
+          ...overflow.facts,
+          ...(overflow.next === undefined
             ? {}
-            : { next_operation: nextStep.operation }),
+            : { next_operation: overflow.next.operation }),
         },
-        { remediationAction: projected.remediationAction },
+        projected.remediationAction,
       ),
       contract.returnsTargetContent,
     );
@@ -705,15 +738,20 @@ const overBudgetSummary = (
   },
 ):
   | {
+      readonly kind: "summary";
       readonly summary: Evidence;
       readonly delivery: AgentBudgetDelivery;
       readonly link: ResourceLink | undefined;
+    }
+  | {
+      readonly kind: "summary-over-budget";
+      readonly delivery: AgentBudgetDelivery;
     }
   | undefined => {
   if (evidence.operation === INSPECT_ANALYSIS_VIEW_OPERATION) return undefined;
   // Only a tool with a detail selector is budgeted: its caller can always
   // request complete delivery with detail complete.
-  if (!AGENT_BUDGET_OPERATION_NAMES.has(contract.name)) return undefined;
+  if (!isAgentBudgetOperation(contract.name)) return undefined;
   const selection = currentMcpToolRequest()?.deliverySelection;
   if (selection === undefined) return undefined;
   const budget = currentAgentResultBudget(limits.agentBudgetSeed);
@@ -728,68 +766,76 @@ const overBudgetSummary = (
   const summary = summarizeOverBudgetEvidence(evidence);
   if (!summary.ok || !contract.outputSchema.safeParse(summary.value).success)
     return undefined;
+  const facts = {
+    operation: evidence.operation,
+    evidenceId: evidence.evidence_id,
+    completeBytes,
+    budget,
+    recovery: { kind: "session" },
+  } as const;
+  const delivery = agentBudgetDelivery(facts);
+  // MCP sends the summary beside its delivery facts. When that answer is
+  // itself over the budget, refuse with the same facts instead: the complete
+  // Evidence is retained, and delivery.next pages it.
+  const answerBytes = jsonValueByteLength(
+    { summary: summary.value, delivery } as unknown as JsonValue,
+    budget.bytes + 1,
+  );
+  if (answerBytes > budget.bytes)
+    return {
+      kind: "summary-over-budget",
+      delivery: agentBudgetDelivery({ ...facts, withheld: true }),
+    };
   // The summary is retained like an explicit one, so its own ID resolves;
   // a summary that cannot be retained leaves complete delivery in place.
   if (recordSummary === undefined || !recordSummary(summary.value).ok)
     return undefined;
   return {
+    kind: "summary",
     summary: summary.value,
     link: retainedEvidenceLink(
       evidence,
       completeBytes,
       limits.resultBudgetBytes,
     ),
-    delivery: agentBudgetDelivery({
-      operation: evidence.operation,
-      evidenceId: evidence.evidence_id,
-      completeBytes,
-      budget,
-      recovery: { kind: "session" },
-    }),
+    delivery,
   };
 };
 
-const agentBudgetDeliveryBlock = (delivery: AgentBudgetDelivery) => ({
-  type: "text" as const,
-  text: JSON.stringify({ delivery }),
-});
-
 /**
- * Upper bound on the wire bytes the delivery facts add: their text block
- * with its separator, and their `_meta` member with its separator.
+ * The refusal for complete Evidence whose summary is also over the agent
+ * result budget. The complete Evidence is retained; its delivery facts name
+ * the inspect_analysis_view call that pages it within the budget.
  */
-export const agentBudgetDeliveryBytes = (
-  delivery: AgentBudgetDelivery,
-  link?: ResourceLink,
-): number =>
-  Buffer.byteLength(JSON.stringify(agentBudgetDeliveryBlock(delivery))) +
-  1 +
-  Buffer.byteLength(
-    JSON.stringify({ [AGENT_BUDGET_DELIVERY_META]: delivery }),
-  ) +
-  1 +
-  (link === undefined ? 0 : Buffer.byteLength(JSON.stringify(link)) + 1);
+/** A delivery refusal: a response over a boundary this delivery enforces. */
+const responseRefusal = (
+  operation: string,
+  reason: string,
+  facts: Readonly<Record<string, JsonValue>>,
+  remediationAction: string,
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(operation, "transport", reason, facts, {
+    remediationAction,
+  });
 
-/**
- * Carry the delivery facts beside the summary record: a second text block
- * the model reads, and `_meta` for clients that read structured metadata.
- * A `resource_link` to the complete record follows, for clients that read
- * resources; the cursor in the delivery facts stays the recovery every
- * client can follow. The structured content stays the summary, unchanged.
- */
-const withAgentBudgetDelivery = (
-  result: CallToolResult,
+const summaryOverBudget = (
+  contract: ToolContract,
   delivery: AgentBudgetDelivery,
-  link: ResourceLink | undefined,
-): CallToolResult => ({
-  ...result,
-  content: [
-    ...result.content,
-    agentBudgetDeliveryBlock(delivery),
-    ...(link === undefined ? [] : [link]),
-  ],
-  _meta: { ...result._meta, [AGENT_BUDGET_DELIVERY_META]: delivery },
-});
+): AnalysisResourceConstraintError =>
+  responseRefusal(
+    contract.name,
+    `The complete result and its summary are both over the agent result budget of ${String(delivery.budget_bytes)} bytes; complete Evidence ${delivery.evidence_id} is retained.`,
+    { agent_budget: delivery as unknown as JsonValue },
+    // Only an idempotent call is safe to repeat; one with effects already
+    // ran, so the retained record is its result.
+    contract.effects.idempotent
+      ? "Page the retained complete Evidence with inspect_analysis_view, using details.reported_limits.agent_budget.next.arguments, or repeat the call with detail complete."
+      : "Page the retained complete Evidence with inspect_analysis_view, using details.reported_limits.agent_budget.next.arguments. Do not repeat the completed call; its actions already ran.",
+  );
+
+/** Wire bytes one more content block adds, with its array separator. */
+const contentBlockBytes = (block: ResourceLink): number =>
+  Buffer.byteLength(JSON.stringify(block)) + 1;
 
 /** A failure whose over-budget partial observation its summary replaced. */
 interface BudgetedPartialObservation {
@@ -863,6 +909,83 @@ const budgetedPartialObservation = (
 
 /** Bytes `{"error":}` adds around a projected failure on the wire. */
 const ERROR_WRAPPER_BYTES = Buffer.byteLength('{"error":}');
+
+/** A projected ledger refusal for want of retained representation allowance. */
+const isRecordCapacityRefusal = (failure: unknown): boolean =>
+  isRecord(failure) &&
+  failure.code === "resource_constraint" &&
+  isRecord(failure.details) &&
+  failure.details.operation === "record_evidence" &&
+  failure.details.resource === "capacity";
+
+/**
+ * A failure that carries completed Evidence the ledger refused for want of
+ * retained representation allowance and reports as unretained: the failure
+ * itself is that refusal, or the refusal is its `retention_error`. The failure
+ * embeds that Evidence, so the failure Evidence is larger than the record just
+ * refused and the same allowance refuses it.
+ */
+const isRefusedEvidenceCapacityFailure = (
+  projected: AnalysisErrorProjection,
+): boolean => {
+  const partial = projected.details?.partial_observation;
+  return (
+    isRecord(partial) &&
+    partial.kind === "unretained-evidence" &&
+    (isRecordCapacityRefusal(projected) ||
+      isRecordCapacityRefusal(projected.details?.retention_error))
+  );
+};
+
+/**
+ * A failure whose wire text exceeds the agent result budget, retained whole
+ * as `mcp_tool_error` Evidence and replaced by its bounded summary, which
+ * names that Evidence and the call that pages it. Undefined delivers the
+ * failure as it is: it fits, the caller chose `detail: "complete"`, there
+ * is no budget, or the session cannot retain or page it.
+ */
+const budgetedFailure = (
+  projected: AnalysisErrorProjection,
+  agentBudgetSeed: string | undefined,
+):
+  | {
+      readonly projected: AnalysisErrorProjection;
+      readonly evidence: Evidence;
+    }
+  | undefined => {
+  const request = currentMcpToolRequest();
+  const selection = request?.deliverySelection;
+  if (
+    request === undefined ||
+    selection?.record === undefined ||
+    !selection.pageable ||
+    selection.detail === "complete"
+  )
+    return undefined;
+  const budget = currentAgentResultBudget(agentBudgetSeed);
+  if (budget === undefined) return undefined;
+  const wire = { error: projected } as unknown as JsonValue;
+  if (jsonValueByteLength(wire, budget.bytes + 1) <= budget.bytes)
+    return undefined;
+  if (isRefusedEvidenceCapacityFailure(projected)) return undefined;
+  const evidence = failureEvidence("mcp", request.tool, wire);
+  if (!selection.record(evidence).ok) return undefined;
+  return {
+    evidence,
+    projected: boundedFailureSummary(
+      projected,
+      budget.bytes - ERROR_WRAPPER_BYTES,
+      agentBudgetDelivery({
+        operation: evidence.operation,
+        evidenceId: evidence.evidence_id,
+        completeBytes: jsonValueByteLength(wire),
+        budget,
+        recovery: { kind: "session" },
+        failure: { tool: request.tool },
+      }),
+    ),
+  };
+};
 
 /** Budget a failure's inline partial Evidence with the session's writer. */
 const inlinePartialWithinBudget = (

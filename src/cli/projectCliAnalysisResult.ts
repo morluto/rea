@@ -44,6 +44,17 @@ export interface CliCommandOutputProjectionContext {
   readonly recordedCommands?: Readonly<Record<string, string>> | undefined;
 }
 
+const projectedCommand = (
+  context: CliCommandOutputProjectionContext,
+  operation: string,
+): string | undefined =>
+  cliCommandForOperation(
+    operation,
+    context.commands,
+    context.cliName ?? "rea",
+    context.recordedCommands,
+  );
+
 /** Flatten a finalized outcome only when returning the command's JSON output. */
 export const projectCliAnalysisResult = <Value>(
   result: Result<Value, JsonValue>,
@@ -253,7 +264,7 @@ const cliConflictRemediation = (
   );
   if (!remediation.action.startsWith(mcp)) return undefined;
   const cliInputFields = inputFields.map((field) => {
-    const flag = cliFlagForFlags(field, binding.flags);
+    const flag = cliFlagFor(field, binding);
     if (flag !== undefined) return flag;
     return Object.hasOwn(binding.fields, field)
       ? (binding.fields[field] ?? field)
@@ -281,17 +292,19 @@ const cliTargetFailureRemediation = (
   details: Record<string, JsonValue>,
   context: CliCommandOutputProjectionContext,
 ): Record<string, JsonValue> | undefined => {
-  const { remediation, retry } = error;
-  // `io` is the only kind whose table text depends on the retry hint.
-  // cleanup_incomplete keeps the target recovery and drops `retry`, so the
-  // other kinds still rewrite when the action starts with that table text.
+  const { remediation, retry_class: retryClass } = error;
+  // `io` is the only kind whose table text depends on the retry class. A
+  // cleanup_incomplete error keeps the target recovery but its retry class
+  // is the cleanup's, so its `io` text is left as produced; the other kinds
+  // still rewrite when the action starts with that table text.
   if (
     !isObject(remediation) ||
     typeof remediation.action !== "string" ||
     !isTargetFailureKind(details.failure_kind) ||
     typeof details.format !== "string" ||
     typeof details.operation !== "string" ||
-    (details.failure_kind === "io" && typeof retry !== "string")
+    (details.failure_kind === "io" &&
+      (error.code === "cleanup_incomplete" || typeof retryClass !== "string"))
   )
     return undefined;
   const inputFields = targetInputFields(details);
@@ -300,7 +313,7 @@ const cliTargetFailureRemediation = (
     kind: details.failure_kind,
     format: details.format,
     inputFields,
-    transient: retry === "backoff",
+    transient: retryClass === "same_call",
     alternatives: {
       operations: stringList(details.related_operations),
       providers: stringList(details.related_providers),
@@ -308,16 +321,8 @@ const cliTargetFailureRemediation = (
   };
   const mcp = renderTargetFailureRecovery(facts, MCP_TARGET_FAILURE_SPELLING);
   if (!remediation.action.startsWith(mcp)) return undefined;
-  const cliName = context.cliName ?? "rea";
-  const mappedOperation = (operation: string): string | undefined =>
-    cliCommandForOperation(
-      operation,
-      context.commands,
-      cliName,
-      context.recordedCommands,
-    );
   const spelling: TargetFailureSpelling = {
-    operation: (operation) => mappedOperation(operation) ?? operation,
+    operation: (operation) => projectedCommand(context, operation) ?? operation,
     provider: (providerId) => `--provider ${providerId}`,
   };
   const operations = orderedOperations(context.operations, details.operation);
@@ -325,7 +330,7 @@ const cliTargetFailureRemediation = (
     (field) => cliFlagForOperations(field, operations) ?? field,
   );
   const cliOperations = facts.alternatives?.operations?.filter(
-    (operation) => mappedOperation(operation) !== undefined,
+    (operation) => projectedCommand(context, operation) !== undefined,
   );
   const cliProviders = facts.alternatives?.providers;
   const cliFacts: TargetFailureRecoveryFacts = {
@@ -370,12 +375,7 @@ const cliInputSchemaRemediation = (
   );
   const index = remediation.action.indexOf(mcp);
   if (index < 0) return undefined;
-  const command = cliCommandForOperation(
-    operation,
-    context.commands,
-    context.cliName ?? "rea",
-    context.recordedCommands,
-  );
+  const command = projectedCommand(context, operation);
   if (command === undefined) return undefined;
   const spelling: InputSchemaRemediationSpelling = {
     subject: () => command,
@@ -429,16 +429,10 @@ const relatedCliCommands = (
   context: CliCommandOutputProjectionContext,
 ): Record<string, JsonValue> | undefined => {
   if (!Array.isArray(details.related_operations)) return undefined;
-  const cliName = context.cliName ?? "rea";
   const commands: Record<string, JsonValue> = {};
   for (const operation of details.related_operations) {
     if (typeof operation !== "string") continue;
-    const command = cliCommandForOperation(
-      operation,
-      context.commands,
-      cliName,
-      context.recordedCommands,
-    );
+    const command = projectedCommand(context, operation);
     if (command !== undefined) commands[operation] = command;
   }
   return Object.keys(commands).length === 0 ? undefined : commands;
@@ -517,9 +511,9 @@ const limitParameter = (limit: JsonValue | undefined): string | undefined =>
  * parameter path names the flag: a flattened member option, else the option
  * of the whole field (such as `--producer-limits` JSON).
  */
-const cliFlagForFlags = (
+const cliFlagFor = (
   parameter: string,
-  flags: Readonly<Record<string, string>>,
+  { flags }: Pick<CliInputFieldBinding, "flags">,
 ): string | undefined => {
   const segments = parameter.split(".");
   for (let length = segments.length; length > 0; length -= 1) {
@@ -529,17 +523,12 @@ const cliFlagForFlags = (
   return undefined;
 };
 
-const cliFlagFor = (
-  parameter: string,
-  binding: Pick<CliInputFieldBinding, "flags">,
-): string | undefined => cliFlagForFlags(parameter, binding.flags);
-
 const cliFlagForOperations = (
   parameter: string,
   operations: readonly CliCommandOperation[],
 ): string | undefined => {
   for (const operation of operations) {
-    const flag = cliFlagForFlags(parameter, operation.flags);
+    const flag = cliFlagFor(parameter, operation);
     if (flag !== undefined) return flag;
   }
   return undefined;
@@ -564,12 +553,7 @@ export const cliRefusalSpelling = (
       : `${parameter} (in ${flag})`;
   },
   call: (operation) => {
-    const command = cliCommandForOperation(
-      operation,
-      context.commands,
-      context.cliName ?? "rea",
-      context.recordedCommands,
-    );
+    const command = projectedCommand(context, operation);
     return command === undefined
       ? `the next ${operation} call`
       : `the next ${command} run`;

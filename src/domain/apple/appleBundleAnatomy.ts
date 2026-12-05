@@ -181,16 +181,16 @@ const detectBundles = (tree: Tree, roots: readonly string[]): Bundle[] => {
       paths.add(path);
   }
   return [...paths].sort(compare).map((path) => {
-    const layout = bundleLayout(path, tree);
+    const { layout, directories } = bundleLayout(path, tree);
     return {
       path,
       parent_path: enclosingBundle(path, paths),
       layout,
       role: rootSet.has(path) ? "application" : bundleRole(path),
       role_basis: "path-convention",
-      info_plist_path: infoPlistPath(path, layout, tree),
-      executable_candidates: executableCandidates(path, layout, tree),
-      signing_paths: signingPaths(path, layout, tree),
+      info_plist_path: infoPlistPath(directories, layout, tree),
+      executable_candidates: executableCandidates(directories, layout, tree),
+      signing_paths: signingPaths(directories, tree),
     } satisfies Bundle;
   });
 };
@@ -248,12 +248,26 @@ const enclosingBundle = (
   return findWithinRoot(parentDirectory(path), bundles);
 };
 
-const bundleLayout = (bundle: string, tree: Tree): Bundle["layout"] => {
+/** Resolve the layout and its applicable directories from the same tree. */
+const bundleLayout = (
+  bundle: string,
+  tree: Tree,
+): { layout: Bundle["layout"]; directories: readonly string[] } => {
   const directory = directoryOf(bundle);
-  if (namedDirectory(tree, directory, "Contents") !== null) return "macos-deep";
-  if (namedDirectory(tree, directory, "Versions") !== null)
-    return "versioned-framework";
-  return "shallow";
+  const contents = namedDirectory(tree, directory, "Contents");
+  if (contents !== null)
+    return { layout: "macos-deep", directories: [contents] };
+  const versions = namedDirectory(tree, directory, "Versions");
+  if (versions === null) return { layout: "shallow", directories: [directory] };
+  // Only real version directories count: Current is a symlink, and files
+  // such as .DS_Store are not versions.
+  return {
+    layout: "versioned-framework",
+    directories: [...(tree.directories.get(versions) ?? [])]
+      .filter((version) => !anatomyNameIs(version, "Current"))
+      .map((version) => joinPath(versions, version))
+      .sort(compare),
+  };
 };
 
 const bundleRole = (bundle: string): Bundle["role"] => {
@@ -287,28 +301,6 @@ const directFiles = (directory: string, tree: Tree): Entry[] =>
     compare(left.path, right.path),
   );
 
-/** Content directories; `Versions/Current` is a symlink outside the inventory. */
-const contentDirectories = (
-  bundle: string,
-  layout: Bundle["layout"],
-  tree: Tree,
-): string[] => {
-  const directory = directoryOf(bundle);
-  if (layout === "macos-deep") {
-    const contents = namedDirectory(tree, directory, "Contents");
-    return contents === null ? [] : [contents];
-  }
-  if (layout === "shallow") return [directory];
-  const versions = namedDirectory(tree, directory, "Versions");
-  if (versions === null) return [];
-  // Only real version directories count: Current is a symlink, and files
-  // such as .DS_Store are not versions.
-  return [...(tree.directories.get(versions) ?? [])]
-    .filter((version) => !anatomyNameIs(version, "Current"))
-    .map((version) => joinPath(versions, version))
-    .sort(compare);
-};
-
 /** Select applicable entry kinds before applying Apple's case preference. */
 const namedDirectory = (
   tree: Tree,
@@ -329,11 +321,10 @@ const namedFile = (
 };
 
 const infoPlistPath = (
-  bundle: string,
+  directories: readonly string[],
   layout: Bundle["layout"],
   tree: Tree,
 ): string | null => {
-  const directories = contentDirectories(bundle, layout, tree);
   // With several real versions, Versions/Current (a symlink outside the
   // inventory) decides which plist applies, so the plist stays unknown.
   if (directories.length !== 1) return null;
@@ -352,11 +343,11 @@ const infoPlistPath = (
 };
 
 const executableCandidates = (
-  bundle: string,
+  directories: readonly string[],
   layout: Bundle["layout"],
   tree: Tree,
 ): string[] =>
-  contentDirectories(bundle, layout, tree)
+  directories
     .flatMap((directory) => {
       const executableDirectory =
         layout === "macos-deep"
@@ -372,12 +363,8 @@ const executableCandidates = (
     )
     .map(({ path }) => path);
 
-const signingPaths = (
-  bundle: string,
-  layout: Bundle["layout"],
-  tree: Tree,
-): string[] =>
-  contentDirectories(bundle, layout, tree)
+const signingPaths = (directories: readonly string[], tree: Tree): string[] =>
+  directories
     .flatMap((directory) => {
       const signature = namedDirectory(tree, directory, "_CodeSignature");
       return [

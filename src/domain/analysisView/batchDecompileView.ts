@@ -1,3 +1,5 @@
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   committedProviderSchema,
@@ -19,7 +21,6 @@ import {
   boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage,
-  pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
@@ -35,7 +36,7 @@ import {
   analysisTextPage,
   analysisTextPageItemSchema,
 } from "./analysisViewText.js";
-import { selectViewRows, filterSet } from "./selectViewRows.js";
+import { filterSet } from "./selectViewRows.js";
 
 const OPERATION = "batch_decompile" as const;
 
@@ -324,9 +325,7 @@ export const projectBatchDecompileView = (
   if (!parsed.ok) return parsed;
   const batch = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: OPERATION,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, OPERATION),
     artifact: parent.artifact ?? null,
     limitations: boundedViewLimitations(parent),
     unknowns: boundedViewMessages(
@@ -362,20 +361,21 @@ export const projectBatchDecompileView = (
           entries.has(item.procedure.address)));
     const projectItem = (item: (typeof batch.items)[number], index: number) =>
       itemRow(item, index, view.include_pseudocode);
-    const { rows, total } = selectViewRows(
-      batch.items,
-      view,
-      matches,
-      projectItem,
-      indices,
-    );
-    return ok({
+    const envelope = {
       kind: "batch-decompile" as const,
       view,
       ...shared,
       ...context,
-      items: rows,
-      coverage: pageViewCoverage(view.offset, rows.length, total),
+    };
+    return ok({
+      ...envelope,
+      ...selectViewPageWithSingleRowFallback(
+        batch.items,
+        view,
+        { matches, project: projectItem, candidateIndices: indices },
+        envelope,
+        "batch decompile item",
+      ),
     });
   }
   const item = batch.items[view.index];

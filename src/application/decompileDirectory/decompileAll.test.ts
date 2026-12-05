@@ -26,9 +26,9 @@ import {
   COMMIT_GROUP_MAX_OPEN_MS,
   COMMIT_GROUP_SIZE,
   OUTPUT_IO_STREAK_LIMIT,
+  FUNCTION_WAIT_REPORT_INTERVAL_MS,
 } from "./decompileAll.js";
 import { DecompileExport } from "./exportTree.js";
-import { FUNCTION_WAIT_REPORT_INTERVAL_MS } from "./decompileAll.js";
 import { ExportResources } from "./exportResources.js";
 import { selectProcedures, validateDecompileBounds } from "./selection.js";
 import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
@@ -59,6 +59,13 @@ import {
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { err, ok } from "../../domain/result.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
+
+const readIndex = async (root: string) =>
+  decompileDirectoryIndexSchema.parse(
+    JSON.parse(
+      await readFile(join(root, DECOMPILE_DIRECTORY_INDEX_NAME), "utf8"),
+    ),
+  );
 
 const provider = { id: "fixture", name: "Fixture", version: "1" };
 const profile = createAnalysisProfile(provider, { decompiler: "fixture" });
@@ -162,6 +169,7 @@ const harness = (options?: {
   readonly addressCaveats?: boolean;
   /** Addresses procedure_info classifies as external, as Ghidra does for imports. */
   readonly external?: readonly string[];
+  readonly exportMetadata?: readonly string[];
 }) => {
   const procedures = options?.procedures ?? [
     { address: "0x3000", name: "Bar::late" },
@@ -169,6 +177,7 @@ const harness = (options?: {
     { address: "0x2000", name: "Foo::helper" },
   ];
   const calls: RecordedCall[] = [];
+  const metadataRequests: boolean[] = [];
   const port: AnalysisOperationPort = {
     execute: (operation, parameters, execution) => {
       calls.push({
@@ -179,14 +188,34 @@ const harness = (options?: {
           ? {}
           : { upcoming: execution.upcomingDecompiles }),
       });
-      if (operation === "list_procedures")
+      if (operation === "list_procedures") {
+        const enriched = execution?.includeExportBodyMetadata === true;
+        metadataRequests.push(enriched);
         return Promise.resolve(
           ok(
             createAnalysisExecution(
-              procedures.map((procedure) => ({
-                address: procedure.address,
-                value: procedure.name,
-              })),
+              procedures.map(({ address, name }) => {
+                if (
+                  !execution?.includeExportBodyMetadata ||
+                  !options?.exportMetadata?.includes(address)
+                )
+                  return { address, value: name };
+                const external = options.external?.includes(address) === true;
+                return {
+                  address,
+                  value: name,
+                  procedure: { external, thunk: false, thunk_target: null },
+                  export_body_metadata: {
+                    body: (external
+                      ? externalInfoFor(address)
+                      : infoFor(address)
+                    ).body,
+                    limitations: options.addressCaveats
+                      ? [`info caveat at ${address}`]
+                      : [],
+                  },
+                };
+              }),
               provider,
               {
                 analysisProfile: options?.listProfile ?? profile,
@@ -198,6 +227,7 @@ const harness = (options?: {
             ),
           ),
         );
+      }
       if (operation === "procedure_info") {
         if (options?.info === "unavailable")
           return Promise.resolve(
@@ -273,7 +303,13 @@ const harness = (options?: {
       return Promise.resolve(err(new AnalysisInputError(operation)));
     },
   };
-  return { calls, port, tools: new EnhancedTools(port), procedures };
+  return {
+    calls,
+    port,
+    tools: new EnhancedTools(port),
+    procedures,
+    metadataRequests,
+  };
 };
 
 const run = (
@@ -388,13 +424,6 @@ describe("decompile_all manifest", () => {
 describe("decompile_all inventory limitations", () => {
   const directory = useOutputDirectory();
 
-  const readIndex = async (root: string) =>
-    decompileDirectoryIndexSchema.parse(
-      JSON.parse(
-        await readFile(join(root, DECOMPILE_DIRECTORY_INDEX_NAME), "utf8"),
-      ),
-    );
-
   it("keeps the latest selection's limitations without attaching them to historical files", async () => {
     const created = await run(
       harness({ listLimitations: ["first inventory limitation"] }).tools,
@@ -469,6 +498,50 @@ describe("decompile_all inventory limitations", () => {
 describe("decompile_all external functions", () => {
   const directory = useOutputDirectory();
 
+  it("reuses inventory body facts, falls back for uncovered rows, and resumes the same export", async () => {
+    const options = { external: ["0x1000"], addressCaveats: true };
+    const baseline = harness(options);
+    const optimized = harness({
+      ...options,
+      exportMetadata: ["0x1000", "0x2000"],
+    });
+    const baselinePath = join(
+      await createTestTempDirectory("rea-decompile-reference-"),
+      "out",
+    );
+    for (const [fixture, path] of [
+      [baseline, baselinePath],
+      [optimized, directory()],
+    ] as const) {
+      const first = await run(fixture.tools, path);
+      expect(first.ok).toBe(true);
+      const second = await run(fixture.tools, path, { resume: true });
+      expect(second.ok).toBe(true);
+    }
+    expect(
+      of(baseline.calls, "procedure_info").map(({ procedure }) => procedure),
+    ).toEqual(["0x1000", "0x2000", "0x3000"]);
+    expect(
+      of(optimized.calls, "procedure_info").map(({ procedure }) => procedure),
+    ).toEqual(["0x3000"]);
+    for (const path of [
+      DECOMPILE_DIRECTORY_INDEX_NAME,
+      DECOMPILE_DIRECTORY_JOURNAL_NAME,
+      "functions/0x2000.c",
+      "functions/0x3000.c",
+    ])
+      expect(await readFile(join(directory(), path), "utf8")).toBe(
+        await readFile(join(baselinePath, path), "utf8"),
+      );
+  });
+
+  it("avoids computing full inventory metadata for limited exports", async () => {
+    const limited = harness({ exportMetadata: ["0x1000", "0x2000", "0x3000"] });
+    expect((await run(limited.tools, directory(), { limit: 1 })).ok).toBe(true);
+    expect(limited.metadataRequests).toEqual([false]);
+    expect(of(limited.calls, "procedure_info")).toHaveLength(1);
+  });
+
   it("reports an external function as external without requesting its pseudocode", async () => {
     const { calls, tools } = harness({ external: ["0x1000", "0x2000"] });
     const result = await run(tools, directory());
@@ -486,14 +559,7 @@ describe("decompile_all external functions", () => {
       await expect(
         stat(join(directory(), "functions", `${address}.c`)),
       ).rejects.toMatchObject({ code: "ENOENT" });
-    const index = decompileDirectoryIndexSchema.parse(
-      JSON.parse(
-        await readFile(
-          join(directory(), DECOMPILE_DIRECTORY_INDEX_NAME),
-          "utf8",
-        ),
-      ),
-    );
+    const index = await readIndex(directory());
     expect(index.functions.find((entry) => entry.address === "0x2000")).toEqual(
       {
         address: "0x2000",
@@ -539,14 +605,7 @@ describe("decompile_all external functions", () => {
       counts: { requested: 1, skipped: 2, failed: 0, external: 1 },
       failures: [],
     });
-    const index = decompileDirectoryIndexSchema.parse(
-      JSON.parse(
-        await readFile(
-          join(directory(), DECOMPILE_DIRECTORY_INDEX_NAME),
-          "utf8",
-        ),
-      ),
-    );
+    const index = await readIndex(directory());
     expect(
       index.functions.find((entry) => entry.address === "0x2000")?.status,
     ).toBe("external");
@@ -635,14 +694,7 @@ describe("decompile_all pseudocode absence", () => {
         expect(failure).not.toHaveProperty("name");
         expect(failure).not.toHaveProperty("pseudocode_absence");
       }
-      const index = decompileDirectoryIndexSchema.parse(
-        JSON.parse(
-          await readFile(
-            join(directory(), DECOMPILE_DIRECTORY_INDEX_NAME),
-            "utf8",
-          ),
-        ),
-      );
+      const index = await readIndex(directory());
       expect(
         index.functions.find(({ address }) => address === "0x2000"),
       ).toMatchObject({ pseudocode_absence: absence });
@@ -700,14 +752,7 @@ describe("decompile_all resume", () => {
     expect(resumed.value).toMatchObject({
       failures: [{ address: "0x1000", code: "output_exists" }],
     });
-    const index = decompileDirectoryIndexSchema.parse(
-      JSON.parse(
-        await readFile(
-          join(directory(), DECOMPILE_DIRECTORY_INDEX_NAME),
-          "utf8",
-        ),
-      ),
-    );
+    const index = await readIndex(directory());
     expect(
       index.functions.find((record) => record.address === "0x1000")?.body,
     ).toEqual({
@@ -784,16 +829,6 @@ describe("decompile_all retained body coverage", () => {
     index.functions.flatMap(({ body }) =>
       !body.available && body.reason !== undefined ? [body.reason] : [],
     );
-  const indexOf = async () =>
-    decompileDirectoryIndexSchema.parse(
-      JSON.parse(
-        await readFile(
-          join(directory(), DECOMPILE_DIRECTORY_INDEX_NAME),
-          "utf8",
-        ),
-      ),
-    );
-
   it("keeps the caveat of retained records through no-op and empty resumes", async () => {
     const created = await run(
       harness({ info: "unavailable" }).tools,
@@ -804,7 +839,7 @@ describe("decompile_all retained body coverage", () => {
     const createdLimitations = limitationsOf(created.value);
     // One caveat counts the retained records and repeats their shared reason.
     expect(createdLimitations).toHaveLength(1);
-    const createdReason = unavailableReasons(await indexOf())[0];
+    const createdReason = unavailableReasons(await readIndex(directory()))[0];
     expect(createdReason).toBeDefined();
     expect(createdLimitations[0]).toMatch(/^3 exported function record/u);
     expect(createdLimitations[0]).toContain(createdReason);
@@ -821,12 +856,16 @@ describe("decompile_all retained body coverage", () => {
       if (!result.ok) return;
       expect(result.value).toMatchObject({ counts: { requested: 0 } });
       expect(limitationsOf(result.value)).toEqual(createdLimitations);
-      expect((await indexOf()).limitations).toEqual(createdLimitations);
+      expect((await readIndex(directory())).limitations).toEqual(
+        createdLimitations,
+      );
       expect(of(resumed.calls, "procedure_info")).toHaveLength(0);
     }
     expect(await readFile(file, "utf8")).toBe(before);
     expect(
-      (await indexOf()).functions.map((record) => record.body.available),
+      (await readIndex(directory())).functions.map(
+        (record) => record.body.available,
+      ),
     ).toEqual([false, false, false]);
   });
 
@@ -844,7 +883,7 @@ describe("decompile_all retained body coverage", () => {
       counts: { written: 1, skipped: 2 },
     });
     // Differing reasons are counted together without naming either one.
-    const reasons = new Set(unavailableReasons(await indexOf()));
+    const reasons = new Set(unavailableReasons(await readIndex(directory())));
     expect(reasons.size).toBe(2);
     const mixedCaveats = limitationsOf(mixed.value).filter((limitation) =>
       limitation.startsWith("3 exported function record"),
@@ -859,7 +898,7 @@ describe("decompile_all retained body coverage", () => {
     if (!known.ok) return;
     expect(known.value).toMatchObject({ counts: { written: 3 } });
     expect(limitationsOf(known.value).join("\n")).not.toContain("body");
-    expect((await indexOf()).limitations).toEqual([]);
+    expect((await readIndex(directory())).limitations).toEqual([]);
   });
 });
 
@@ -1133,14 +1172,7 @@ describe("decompile_all partial results", () => {
     expect(shown.length).toBeGreaterThan(0);
     expect(shown.length).toBeLessThanOrEqual(32);
     expect(result.value).toMatchObject({ failures_omitted: 33 - shown.length });
-    const index = decompileDirectoryIndexSchema.parse(
-      JSON.parse(
-        await readFile(
-          join(directory(), DECOMPILE_DIRECTORY_INDEX_NAME),
-          "utf8",
-        ),
-      ),
-    );
+    const index = await readIndex(directory());
     expect(
       index.functions.filter((record) => record.status === "failed"),
     ).toHaveLength(33);
@@ -1294,15 +1326,8 @@ describe("decompile_all partial results", () => {
     ).resolves.toContain("int cancelled(void)");
     await expect(
       readFile(join(directory(), "functions/0x2000.c")),
-    ).rejects.toThrow();
-    const index = decompileDirectoryIndexSchema.parse(
-      JSON.parse(
-        await readFile(
-          join(directory(), DECOMPILE_DIRECTORY_INDEX_NAME),
-          "utf8",
-        ),
-      ),
-    );
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    const index = await readIndex(directory());
     expect(index.functions.map((record) => record.address)).toEqual(["0x1000"]);
     const next = harness({ procedures });
     const resumed = await run(next.tools, directory(), { resume: true });
@@ -1348,14 +1373,7 @@ describe("decompile_all caller coordinates", () => {
       expect(result.value).toMatchObject({
         counts: { selected: 1, excluded: 2, written: 1 },
       });
-    const index = decompileDirectoryIndexSchema.parse(
-      JSON.parse(
-        await readFile(
-          join(directory(), DECOMPILE_DIRECTORY_INDEX_NAME),
-          "utf8",
-        ),
-      ),
-    );
+    const index = await readIndex(directory());
     expect(index.functions).toMatchObject([
       { address: "RAM%3Aoverlay:0xabcd", name: "in_range", status: "written" },
     ]);
@@ -1402,14 +1420,7 @@ describe("decompile_all portable function paths", () => {
     expect(result.value).toMatchObject({
       counts: { selected: 2, written: 2, failed: 0 },
     });
-    const index = decompileDirectoryIndexSchema.parse(
-      JSON.parse(
-        await readFile(
-          join(directory(), DECOMPILE_DIRECTORY_INDEX_NAME),
-          "utf8",
-        ),
-      ),
-    );
+    const index = await readIndex(directory());
     const names = index.functions.map((record) =>
       record.relative_path!.toLowerCase(),
     );
@@ -1507,7 +1518,7 @@ describe("decompile_all identity and recovery", () => {
     expect(calls).toHaveLength(0);
     await expect(
       readFile(join(directory(), DECOMPILE_DIRECTORY_JOURNAL_NAME)),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("exports addressed rows and counts inventory rows without an address", async () => {
@@ -1603,14 +1614,7 @@ describe("decompile_all untrusted directory and provider facts", () => {
     await expect(
       readFile(join(directory(), "functions/0x1000.c"), "utf8"),
     ).resolves.toContain(sentinel);
-    const index = decompileDirectoryIndexSchema.parse(
-      JSON.parse(
-        await readFile(
-          join(directory(), DECOMPILE_DIRECTORY_INDEX_NAME),
-          "utf8",
-        ),
-      ),
-    );
+    const index = await readIndex(directory());
     expect(
       index.functions.find((record) => record.address === "0x1000")
         ?.relative_path,
@@ -1642,16 +1646,9 @@ describe("decompile_all journal recovery", () => {
   const directory = useOutputDirectory();
 
   const indexRecord = async (address: string) =>
-    decompileDirectoryIndexSchema
-      .parse(
-        JSON.parse(
-          await readFile(
-            join(directory(), DECOMPILE_DIRECTORY_INDEX_NAME),
-            "utf8",
-          ),
-        ),
-      )
-      .functions.find((record) => record.address === address);
+    (await readIndex(directory())).functions.find(
+      (record) => record.address === address,
+    );
 
   it("keeps a written file's checksum through a read error and skips it once readable", async () => {
     expect((await run(harness().tools, directory())).ok).toBe(true);
@@ -2026,14 +2023,7 @@ describe("decompile_all output directory lease", () => {
     expect(resumed.ok).toBe(true);
     if (!resumed.ok) return;
     expect(resumed.value).toMatchObject({ counts: { skipped: 3, written: 0 } });
-    const index = decompileDirectoryIndexSchema.parse(
-      JSON.parse(
-        await readFile(
-          join(directory(), DECOMPILE_DIRECTORY_INDEX_NAME),
-          "utf8",
-        ),
-      ),
-    );
+    const index = await readIndex(directory());
     expect(index.functions.map((record) => record.status)).toEqual([
       "written",
       "written",
@@ -2091,14 +2081,7 @@ describe("decompile_all repeated output failures", () => {
     ).toBeLessThan(4_096);
     // The index was still written and records the five failures; the sixth
     // and seventh blocked functions were not attempted.
-    const index = decompileDirectoryIndexSchema.parse(
-      JSON.parse(
-        await readFile(
-          join(directory(), DECOMPILE_DIRECTORY_INDEX_NAME),
-          "utf8",
-        ),
-      ),
-    );
+    const index = await readIndex(directory());
     expect(
       index.functions
         .filter((record) => record.failure?.code === "output_io")
@@ -2240,14 +2223,7 @@ describe("decompile_all provider cleanup ownership", () => {
       expect(failure.capturedOutput?.stdout).toBe("retained provider output");
       expect(failure.cleanupIncomplete).toBe(true);
       expect(observed.at(-1)).toBe(operation);
-      const index = decompileDirectoryIndexSchema.parse(
-        JSON.parse(
-          await readFile(
-            join(directory(), DECOMPILE_DIRECTORY_INDEX_NAME),
-            "utf8",
-          ),
-        ),
-      );
+      const index = await readIndex(directory());
       expect(index.functions).toHaveLength(1);
       expect(index.functions[0]).toMatchObject({
         address: "0x1000",
@@ -2599,14 +2575,7 @@ describe("decompile_all settled function outcome precedence", () => {
       expect(result.error).toBeInstanceOf(AnalysisCancelledError);
       expect(result.error.cause).toBe(reason);
       expect(calls).toBe(independent ? 2 : 1);
-      const index = decompileDirectoryIndexSchema.parse(
-        JSON.parse(
-          await readFile(
-            join(directory(), DECOMPILE_DIRECTORY_INDEX_NAME),
-            "utf8",
-          ),
-        ),
-      );
+      const index = await readIndex(directory());
       if (!typedCancellation)
         expect(index.functions).toMatchObject([
           {
@@ -2681,11 +2650,7 @@ it("keeps a settled null failure but starts no independent retry after caller ab
   expect(result.error).toBeInstanceOf(AnalysisCancelledError);
   expect(result.error.cause).toBe(reason);
   expect(calls).toBe(1);
-  const index = decompileDirectoryIndexSchema.parse(
-    JSON.parse(
-      await readFile(join(directory, DECOMPILE_DIRECTORY_INDEX_NAME), "utf8"),
-    ),
-  );
+  const index = await readIndex(directory);
   expect(index.functions).toMatchObject([
     {
       status: "failed",
@@ -2839,7 +2804,9 @@ describe("decompile_all grouped commits", () => {
         sentinel,
       );
     for (const address of addresses(procedures.slice(COMMIT_GROUP_SIZE + 2)))
-      await expect(stat(fileOf(address))).rejects.toThrow();
+      await expect(stat(fileOf(address))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
     expect(await stagingDirectories()).toEqual([]);
     const resumed = await run(harness({ procedures }).tools, directory(), {
       resume: true,
@@ -2922,7 +2889,9 @@ describe("decompile_all grouped commits", () => {
     ).toEqual(blocked);
     // Functions decompiled in the same group after the stop leave nothing.
     for (const address of later)
-      await expect(stat(fileOf(address))).rejects.toThrow();
+      await expect(stat(fileOf(address))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
     expect(await stagingDirectories()).toEqual([]);
     for (const address of blocked)
       await rm(fileOf(address), { recursive: true });
@@ -3062,14 +3031,7 @@ describe("decompile_all grouped commits", () => {
         COMMIT_GROUP_SIZE,
       );
       expect(await stagingDirectories()).toEqual([]);
-      const index = decompileDirectoryIndexSchema.parse(
-        JSON.parse(
-          await readFile(
-            join(directory(), DECOMPILE_DIRECTORY_INDEX_NAME),
-            "utf8",
-          ),
-        ),
-      );
+      const index = await readIndex(directory());
       expect(index.functions.map((record) => record.address)).toEqual(kept);
       const resumed = await run(harness({ procedures }).tools, directory(), {
         resume: true,

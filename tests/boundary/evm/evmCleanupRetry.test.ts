@@ -4,6 +4,10 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import {
+  processHasStopped,
+  expectProcessRunning,
+} from "../../support/process/observePosixProcess.js";
 
 const LIMITS_PATH = "/proc/self/limits";
 const limitReport = [
@@ -644,7 +648,7 @@ it("preserves an active cancellation through denied owned-group cleanup and late
     expect(original.cleanupPrimary?.cause).toBe(abortReason);
     if (pid === undefined) throw new Error("Owned worker pid was not captured");
     const ownedPid = pid;
-    expect(() => process.kill(ownedPid, 0)).not.toThrow();
+    await expectProcessRunning(ownedPid);
 
     const firstClose = await provider.close().then(
       () => undefined,
@@ -656,7 +660,7 @@ it("preserves an active cancellation through denied owned-group cleanup and late
     });
     expect(cleanupAttempts).toBe(2);
     expect(original.cleanupResources).toEqual([rootPath]);
-    expect(() => process.kill(ownedPid, 0)).toThrow();
+    expect(await processHasStopped(ownedPid)).toBe(true);
 
     await provider.close();
     expect(original.cleanupIncomplete).toBe(false);

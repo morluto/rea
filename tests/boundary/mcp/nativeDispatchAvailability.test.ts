@@ -1,4 +1,5 @@
 import {
+  noProviderEffects,
   createFixtureProviderIdentity,
   supportedFixtureTarget,
 } from "../../fixtures/analysisExecution.js";
@@ -381,15 +382,7 @@ const provider = (scenario: Scenario, calls: Operation[]): AnalysisProvider => {
       const common = {
         provider: identity,
         operation: capability.operation,
-        effects: {
-          mutatesArtifact: false,
-          launchesProcess: false,
-          mayShowUi: false,
-          mayAccessNetwork: false,
-          mayWriteFilesystem: false,
-          changesPermissions: false,
-          requiresRoot: false,
-        },
+        effects: noProviderEffects(),
         limitations: [],
       };
       return capability.available

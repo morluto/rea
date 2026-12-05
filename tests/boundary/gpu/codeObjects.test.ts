@@ -1,3 +1,8 @@
+import { zstdByteFrame } from "../../fixtures/zstandardByteFrame.js";
+import {
+  gpuCodeObjectsViewRequestSchema,
+  projectGpuCodeObjectsView,
+} from "../../../src/domain/analysisView/gpuCodeObjectsView.js";
 import { expect, it, onTestFinished } from "vitest";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -49,10 +54,68 @@ const inspect = async (
   onTestFinished(() => provider.close());
   return provider.inspect({ path, analysis: "kernels", ...options });
 };
+it("refuses a missing GPU file as the shared selected-file input refusal", async () => {
+  const root = await createTestTempDirectory("rea-gpu-missing-");
+  const provider = new GpuCodeObjectsProvider();
+  onTestFinished(() => provider.close());
+  const result = await provider.inspect({
+    path: join(root, "absent.cubin"),
+    analysis: "kernels",
+  });
+  if (result.ok) throw new Error("Missing GPU file was admitted");
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "invalid_request",
+    retry_class: "change_first",
+    details: { issues: [{ path: ["path"], reason: "invalid_value" }] },
+    remediation: {
+      action: "Select an existing, readable regular file as path, then retry.",
+    },
+  });
+});
+
+it("continues a retained PTX page before a split Unicode character", async () => {
+  const source = ptxFixture.replace(".target", "// 😀\n.target");
+  const result = await inspect(Buffer.from(source));
+  if (!result.ok) throw result.error;
+  const artifact = result.value.ptx_artifacts[0]!;
+  const boundary = source.indexOf("😀");
+  const parent = {
+    predicateType: "rea.analysis",
+    evidenceId: `ev_${"b".repeat(64)}`,
+    operation: "inspect_gpu_code_objects",
+    normalizedResult: result.value,
+    sealedResult: true,
+    limitations: [],
+  } as const;
+  const page = (offset: number, limit: number) =>
+    projectGpuCodeObjectsView(
+      parent,
+      gpuCodeObjectsViewRequestSchema.parse({
+        kind: "gpu-code-objects",
+        collection: "ptx",
+        object_id: artifact.object_id,
+        offset,
+        limit,
+      }),
+    );
+  const first = page(0, boundary + 1);
+  if (!first.ok) throw first.error;
+  if (!("ptx" in first.value) || first.value.ptx === null)
+    throw new Error("Expected a PTX page");
+  expect(first.value.ptx.text).toBe(source.slice(0, boundary));
+  expect(first.value.coverage.next_offset).toBe(boundary);
+  const second = page(first.value.coverage.next_offset!, source.length);
+  if (!second.ok) throw second.error;
+  if (!("ptx" in second.value) || second.value.ptx === null)
+    throw new Error("Expected the next PTX page");
+  expect(first.value.ptx.text + second.value.ptx.text).toBe(source);
+  expect(second.value.coverage.next_offset).toBeNull();
+  expect(page(boundary + 1, 2).ok).toBe(false);
+  expect(page(boundary, 1).ok).toBe(false);
+});
+
 it("reports a Zstandard frame-count refusal as an adjustable GPU limit", async () => {
-  const frame = (byte: number) =>
-    Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x20, 0x01, 0x09, 0x00, 0x00, byte]);
-  const compressed = Buffer.concat([frame(0x61), frame(0x62)]);
+  const compressed = Buffer.concat([zstdByteFrame(0x61), zstdByteFrame(0x62)]);
   const entry = Buffer.alloc(64 + Math.ceil(compressed.length / 8) * 8);
   entry.writeUInt16LE(1, 0);
   entry.writeUInt16LE(0x101, 2);
@@ -3134,7 +3197,14 @@ it("does not double-charge work on CCOB v1 refill, bounds aliased sections, keep
         return paddedCuda.subarray(offset, offset + size);
       },
     }),
-  ).rejects.toThrow();
+  ).rejects.toMatchObject({
+    reason: "cancelled",
+    cancellation: {
+      reason: expect.objectContaining({
+        message: "cancelled during cuda padding scan",
+      }),
+    },
+  });
 });
 
 it("applies max_structure_bytes independently of max_object_bytes and covers PE, CUBIN, and report baseline", async () => {

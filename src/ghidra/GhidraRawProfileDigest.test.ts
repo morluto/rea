@@ -46,6 +46,7 @@ const LEGACY_RAW_LOADS = [
   ["arm", "0x8000000"],
   ["arm64", "0x80000"],
   ["m68k", "0x1000"],
+  ["8051", "0x0"],
 ] as const;
 
 /** Keys only a load with a separate base or a variant commits. */
@@ -124,6 +125,19 @@ it("commits the raw entry and analyzer settings independently of the carrier", a
   });
   expect(shifted.digest).not.toBe(standard.digest);
   expect(custom.digest).not.toBe(standard.digest);
+});
+
+it("binds raw 8051 to the 16-bit MCS-51 language in the CODE space", async () => {
+  const profile = await rawProfile(raw("8051", "0x0"));
+  expect(profile.parameters).toMatchObject({
+    target_format: "raw-binary",
+    architecture: "8051",
+    loader: "BinaryLoader",
+    language_id: "8051:BE:16:default",
+    compiler_spec_id: "default",
+    language_selection: "caller-supplied",
+    entry_point: "0x0",
+  });
 });
 
 describe("raw-binary analysis profile commitments", () => {

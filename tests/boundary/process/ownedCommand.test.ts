@@ -14,6 +14,10 @@ import { PassThrough, Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { beforeAll, expect, it, vi } from "vitest";
 import {
+  processHasStopped,
+  expectProcessRunning,
+} from "../../support/process/observePosixProcess.js";
+import {
   OwnedCommandFailure,
   OwnedCommandStdoutBytes,
   runOwnedCommand,
@@ -618,7 +622,7 @@ it.skipIf(process.platform === "win32")(
         if (remainsLive) await delay(25);
       }
       expect(remainsLive).toBe(false);
-      expect(() => process.kill(unrelated.process.pid!, 0)).not.toThrow();
+      await expectProcessRunning(unrelated.process.pid);
     } finally {
       const descendant = descendantOwner;
       const results = await Promise.allSettled([
@@ -696,7 +700,7 @@ it.each([5_000, null])(
     });
     if (pid === undefined) throw new Error("Process was not acquired");
     const acquiredPid = pid;
-    expect(() => process.kill(acquiredPid, 0)).toThrow();
+    expect(await processHasStopped(acquiredPid)).toBe(true);
   },
 );
 
@@ -815,7 +819,7 @@ it("cancels an input write blocked by a non-reading child and releases the proce
   });
   if (pid === undefined) throw new Error("Process was not acquired");
   const acquired = pid;
-  expect(() => process.kill(acquired, 0)).toThrow();
+  expect(() => process.kill(acquired, 0)).toThrow(/ESRCH/u);
 });
 
 it("returns a timeout for a running process after independent cleanup", async () => {
@@ -905,10 +909,10 @@ it.skipIf(process.platform === "win32").each(["cancelled", "timeout"] as const)(
       ]);
       // An unresolved member does not grant authority to signal the shared group.
       const acquiredPid = launched.ownership.leaderPid;
-      expect(() => process.kill(acquiredPid, 0)).not.toThrow();
+      await expectProcessRunning(acquiredPid);
       if (cleanup?.cleaned === false) {
         for (const member of cleanup.failures ?? []) {
-          expect(() => process.kill(member.pid, 0)).not.toThrow();
+          await expectProcessRunning(member.pid);
           expect(failure.cleanupFailure).toContain(String(member.pid));
         }
       }

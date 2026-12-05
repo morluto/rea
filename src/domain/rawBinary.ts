@@ -28,7 +28,13 @@ export const BINARY_ARCHITECTURES = [
   "arm64",
   "6502",
   "m68k",
+  "8051",
 ] as const satisfies readonly BinaryArchitecture[];
+
+/** The admitted families as one refusal phrase, derived so it cannot drift. */
+const RAW_BINARY_ARCHITECTURE_LIST = new Intl.ListFormat("en", {
+  type: "disjunction",
+}).format(BINARY_ARCHITECTURES);
 
 /** Provider-neutral CPU family for a caller-supplied raw-binary load. */
 export const binaryArchitectureSchema = z.enum(BINARY_ARCHITECTURES);
@@ -182,6 +188,16 @@ export const rawLoadIdentitySchema = z.strictObject({
 });
 export type RawLoadIdentity = z.infer<typeof rawLoadIdentitySchema>;
 
+export const rawLoadAddressFields = (load: RawBinaryLoad) => ({
+  base_address: load.baseAddress,
+  ...(load.architectureVariant === undefined
+    ? {}
+    : { architecture_variant: load.architectureVariant }),
+  ...(load.entrySource.kind === "vector-table"
+    ? { vector_table_address: load.entrySource.address }
+    : {}),
+});
+
 /** The versioned identity, or undefined for a legacy-equivalent load, whose identity is unchanged. */
 export const rawLoadIdentity = (
   load: RawBinaryLoad,
@@ -190,13 +206,7 @@ export const rawLoadIdentity = (
     ? undefined
     : {
         version: 1,
-        base_address: load.baseAddress,
-        ...(load.architectureVariant === undefined
-          ? {}
-          : { architecture_variant: load.architectureVariant }),
-        ...(load.entrySource.kind === "vector-table"
-          ? { vector_table_address: load.entrySource.address }
-          : {}),
+        ...rawLoadAddressFields(load),
         entries: [
           {
             address: load.entryPoint,
@@ -209,7 +219,7 @@ export const rawLoadIdentity = (
       };
 
 const addressWidth = (architecture: BinaryArchitecture): bigint =>
-  architecture === "6502"
+  architecture === "6502" || architecture === "8051"
     ? 0xffffn
     : architecture === "x86" ||
         architecture === "arm" ||
@@ -282,7 +292,7 @@ export const admitRawBinary = (input: {
   const architecture = binaryArchitectureSchema.safeParse(input.architecture);
   if (!architecture.success)
     return selectionRejected(
-      "raw-binary format requires architecture (x86, x86_64, arm, arm64, 6502, or m68k)",
+      `raw-binary format requires architecture (${RAW_BINARY_ARCHITECTURE_LIST})`,
       "architecture",
     );
   const variant = architectureVariantRow(input.architectureVariant);

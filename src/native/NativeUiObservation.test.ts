@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { createHash } from "node:crypto";
 import { malformedInput } from "../domain/parseFailure.js";
 import { crc32 } from "node:zlib";
@@ -78,6 +79,22 @@ const observeWithScreenshot = (screenshot: Record<string, unknown>) =>
     },
   );
 
+/** The helper's screenshot failed validation for exactly these reasons. */
+const expectScreenshotRefusal = (
+  result: Awaited<ReturnType<typeof observeWithScreenshot>>,
+  ...messages: readonly string[]
+): void => {
+  expect(result).toMatchObject({
+    ok: false,
+    error: { _tag: "ProviderAdapterError" },
+  });
+  if (result.ok) return;
+  const reason = z.string().parse(result.error.diagnostics?.reason);
+  expect(
+    z.array(z.object({ message: z.string() })).parse(JSON.parse(reason)),
+  ).toEqual(messages.map((message) => expect.objectContaining({ message })));
+};
+
 it.each([
   { offset: 8, value: 12 },
   { offset: 16, value: 0x8000_0000 },
@@ -88,8 +105,10 @@ it.each([
     const bytes = Buffer.from(validPng);
     bytes.writeUInt32BE(value, offset);
     bytes.writeUInt32BE(crc32(bytes.subarray(12, 29)), 29);
-    const result = await observeWithScreenshot(screenshotOf(bytes));
-    expect(result.ok).toBe(false);
+    expectScreenshotRefusal(
+      await observeWithScreenshot(screenshotOf(bytes)),
+      "Screenshot bytes are not a PNG image",
+    );
   },
 );
 describe("native UI screenshot validation", () => {
@@ -104,8 +123,9 @@ describe("native UI screenshot validation", () => {
       }
       const payload =
         typeof kind === "number" ? bytes.subarray(0, kind) : bytes;
-      expect((await observeWithScreenshot(screenshotOf(payload))).ok).toBe(
-        false,
+      expectScreenshotRefusal(
+        await observeWithScreenshot(screenshotOf(payload)),
+        "Screenshot bytes are not a PNG image",
       );
     },
   );
@@ -114,21 +134,27 @@ describe("native UI screenshot validation", () => {
       ...screenshotOf(validPng),
       sha256: "0".repeat(64),
     });
-    expect(result.ok).toBe(false);
+    expectScreenshotRefusal(result, "PNG screenshot digest mismatch");
   });
 
   it.each([
-    { base64: "%%%=" },
-    { base64: Buffer.from("not a PNG").toString("base64") },
-    { width: 2 },
+    { change: { base64: "%%%=" }, reasons: ["Invalid canonical PNG base64"] },
+    {
+      change: { base64: Buffer.from("not a PNG").toString("base64") },
+      reasons: [
+        "PNG screenshot digest mismatch",
+        "Screenshot bytes are not a PNG image",
+      ],
+    },
+    { change: { width: 2 }, reasons: ["PNG screenshot dimensions mismatch"] },
   ])(
     "rejects invalid screenshot field variants from the helper",
-    async (change) => {
+    async ({ change, reasons }) => {
       const result = await observeWithScreenshot({
         ...screenshotOf(validPng),
         ...change,
       });
-      expect(result.ok).toBe(false);
+      expectScreenshotRefusal(result, ...reasons);
     },
   );
 
@@ -137,8 +163,10 @@ describe("native UI screenshot validation", () => {
     const type = bytes.subarray(12, 16);
     type[0] = (type[0] ?? 0) | 0x80;
     expect(type.toString("ascii")).toBe("IHDR");
-    const result = await observeWithScreenshot(screenshotOf(bytes));
-    expect(result.ok).toBe(false);
+    expectScreenshotRefusal(
+      await observeWithScreenshot(screenshotOf(bytes)),
+      "Screenshot bytes are not a PNG image",
+    );
   });
 
   it("accepts a self-consistent PNG screenshot from the helper", async () => {

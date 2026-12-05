@@ -168,22 +168,8 @@ export const inspectDesktopFile = async (
         raw_version: metadataPrefix.rawVersion,
       },
     });
-  if (prefix.length >= 20 && hasGodotPckHeader(prefix)) {
-    const pckHeader = readGodotPckHeaderFacts(prefix);
-    fact({
-      kind: "godot-pck-header",
-      offset: 0,
-      value: {
-        pack_version: pckHeader.formatVersion,
-        engine_version: [
-          pckHeader.engineMajor,
-          pckHeader.engineMinor,
-          pckHeader.enginePatch,
-        ],
-        placement: "standalone",
-      },
-    });
-  }
+  if (prefix.length >= 20 && hasGodotPckHeader(prefix))
+    fact(pckHeaderFact(prefix, 0, "standalone"));
   if (hasUnityFsHeader(prefix)) {
     let unityfsHeader = readUnityFsHeaderFacts(prefix);
     const headerPrefixBytes = Math.min(size, UNITYFS_HEADER_PREFIX_BYTES);
@@ -417,6 +403,27 @@ const inspectPeFile = async (
   }
 };
 
+const pckHeaderFact = (
+  bytes: Buffer,
+  offset: number,
+  placement: "standalone" | "embedded-trailer",
+): DesktopFact => {
+  const header = readGodotPckHeaderFacts(bytes);
+  return {
+    kind: "godot-pck-header",
+    offset,
+    value: {
+      pack_version: header.formatVersion,
+      engine_version: [
+        header.engineMajor,
+        header.engineMinor,
+        header.enginePatch,
+      ],
+      placement,
+    },
+  };
+};
+
 const inspectPckTrailer = async (
   size: number,
   read: DesktopByteRead,
@@ -435,21 +442,8 @@ const inspectPckTrailer = async (
       "Embedded PCK trailer does not locate a pack header",
       { field: "trailer" },
     );
-  if (observation.state === "located") {
-    const offset = observation.start;
-    const header = readGodotPckHeaderFacts(observation.header);
-    fact({
-      kind: "godot-pck-header",
-      offset,
-      value: {
-        pack_version: header.formatVersion,
-        engine_version: [
-          header.engineMajor,
-          header.engineMinor,
-          header.enginePatch,
-        ],
-        placement: "embedded-trailer",
-      },
-    });
-  }
+  if (observation.state === "located")
+    fact(
+      pckHeaderFact(observation.header, observation.start, "embedded-trailer"),
+    );
 };

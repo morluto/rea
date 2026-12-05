@@ -5,6 +5,7 @@ import { promptsForToolFamilies } from "../promptToolFamilyScope.js";
 import { PROMPT_CONTRACTS } from "../promptContracts.js";
 import type { PromptContract } from "../promptContracts.js";
 import { TOOL_CONTRACTS } from "../toolContracts.js";
+import { describeToolPrerequisite } from "../toolAvailability.js";
 import type { ToolContract } from "../toolContractTypes.js";
 import { CLI_COMMANDS, cliCommandFor } from "../cliCommandNames.js";
 import { compareUnicodeCodePoints } from "../../domain/unicodeCodePointOrder.js";
@@ -59,7 +60,10 @@ const createToolCatalog = (contracts: readonly ToolContract[]) =>
     name: contract.name,
     title: contract.title,
     surface: contract.kind,
-    description: contract.description,
+    description: describeToolPrerequisite(
+      contract.description,
+      contract.availability,
+    ),
     effects: { ...contract.effects },
     returns_target_content: contract.returnsTargetContent,
     annotations: contract.annotations,

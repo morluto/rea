@@ -6,6 +6,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { spawnFailure } from "../../../tests/support/process/spawnFailure.js";
+import { processHasStopped } from "../../../tests/support/process/observePosixProcess.js";
 import { OwnedCommandFailure } from "../../process/OwnedCommand.js";
 import { spawnOwnedProviderProcess } from "../../process/ProviderProcess.js";
 import { cleanupOwnedProcessGroup } from "../../process/ProcessOwnership.js";
@@ -62,15 +63,6 @@ const standInAssetUtil = (
     return spawned;
   };
   return Object.assign(launcher, { pids });
-};
-
-const alive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
 };
 
 /** A completed assetutil run the owned command reports as failed. */
@@ -538,7 +530,9 @@ describe("Apple asset catalog and Interface Builder concurrency", () => {
           cause: "stop asset inspection",
         });
         expect(launcher.pids).toHaveLength(1);
-        expect(launcher.pids.filter(alive)).toEqual([]);
+        expect(launcher.pids.length).toBeGreaterThan(0);
+        for (const pid of launcher.pids)
+          expect(await processHasStopped(pid)).toBe(true);
       } finally {
         controller.abort("stop asset inspection");
         await settled;

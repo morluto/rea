@@ -12,6 +12,8 @@ import {
 import { BinaryReader } from "../binaryContainer.js";
 import { err, ok, type Result } from "../result.js";
 import type { RegionDecodeFailure } from "../firmware/regionDecoder.js";
+import type { ntfsMftMetadataSchema } from "../formatMetadata/androidAndSystemMetadata.js";
+import type { ReadonlySchemaOutput } from "../formatMetadata/primitives.js";
 
 /** An NTFS FILE record begins with this signature. */
 const MFT_FILE_RECORD_MAGIC_BYTES = 4;
@@ -149,24 +151,12 @@ export interface MftIndex extends MftInventory {
   readonly records: readonly MftRecordHeader[];
 }
 
-export interface MftMetadata {
-  readonly kind: "ntfs-mft";
-  readonly record_bytes: number;
-  readonly record_count: number;
-  readonly in_use_record_count: number;
-  readonly directory_record_count: number;
-  readonly extension_record_count: number;
-  readonly fixup_mismatch_count: number;
-  readonly fixup_unverified_record_count: number;
-  readonly truncated_tail_bytes: number;
+export interface MftMetadata extends Required<
+  Omit<ReadonlySchemaOutput<typeof ntfsMftMetadataSchema>, "record_headers">
+> {
   readonly record_headers: readonly MftRecord[];
-  readonly omitted_record_headers: number;
-  readonly record_header_start_index: number;
-  readonly next_record_header_index: number | null;
   /** These aggregate counts cover physical records, without double-counting linked attributes. */
   readonly file_name_count: number;
-  readonly file_name_incomplete_record_count: number;
-  readonly attribute_incomplete_record_count: number;
 }
 
 const failure = (
@@ -254,20 +244,6 @@ export const hasMftFileRecordHeader = (prefix: Uint8Array): boolean => {
   );
 };
 
-/** Retain only identity/header facts outside the fixed inline detail window. */
-export const parseMftIndex = (
-  bytes: Uint8Array,
-  startRecord = 0,
-  recordLimit = MFT_INLINE_HEADER_LIMIT,
-): Result<MftIndex, RegionDecodeFailure> => {
-  const records: MftRecordHeader[] = [];
-  const inventory = scanMft(bytes, (header) => records.push(header), {
-    startRecord,
-    recordLimit,
-  });
-  return inventory.ok ? ok({ ...inventory.value, records }) : inventory;
-};
-
 /** Select bounded record details from the owning index and its unchanged acquisition. */
 export const selectMftMetadata = (
   bytes: Uint8Array,
@@ -289,10 +265,16 @@ export const selectMftMetadata = (
   const recordHeaders: MftRecord[] = [];
   if (end > low) {
     const restored = Buffer.allocUnsafe(index.recordBytes);
-    for (let position = low; position < end; position += 1)
+    for (let position = low; position < end; position += 1) {
+      const { fileOffset } = index.records[position]!;
       recordHeaders.push(
-        readRecord(bytes, index.records[position]!.fileOffset, restored),
+        readRecordSlice(
+          bytes.subarray(fileOffset, fileOffset + index.recordBytes),
+          fileOffset,
+          restored,
+        ),
       );
+    }
   }
   return {
     ...index.metadata,
@@ -307,11 +289,154 @@ export const selectMftMetadata = (
   };
 };
 
-const scanMft = (
+/** Own the physical record counts and diagnostics shared by both acquisition paths. */
+class MftInventoryAccumulator {
+  readonly recordBytes: number;
+  readonly hasDeclaredRecordSize: boolean;
+  readonly #fileBytes: number;
+  readonly #declaredRecordBytes: number;
+  #recordCount = 0;
+  #inUseCount = 0;
+  #directoryCount = 0;
+  #extensionCount = 0;
+  #mismatchCount = 0;
+  #unverifiedCount = 0;
+  #incompleteNames = 0;
+  #incompleteAttributes = 0;
+  #fileNameCount = 0;
+  #invalidSlots = 0;
+  #invalidExtents = 0;
+  #inconsistentRecordNumbers = 0;
+  #firstInvalidExtentOffset: number | undefined;
+  #firstInvalidOffset: number | undefined;
+
+  constructor(fileBytes: number, prefix: Uint8Array) {
+    this.#fileBytes = fileBytes;
+    this.#declaredRecordBytes = readRecordDeclarations(
+      mftReader(prefix),
+    ).totalBytes;
+    this.hasDeclaredRecordSize = isRecordSize(this.#declaredRecordBytes);
+    this.recordBytes = this.hasDeclaredRecordSize
+      ? this.#declaredRecordBytes
+      : MFT_DEFAULT_RECORD_BYTES;
+  }
+
+  missingSignature(offset: number): void {
+    this.#invalidSlots += 1;
+    this.#firstInvalidOffset ??= offset;
+  }
+
+  addDetail(record: MftRecord): void {
+    this.addSummary(
+      {
+        fileNameCount: record.fileNames.length,
+        fileNameCoverage: record.fileNameCoverage,
+        attributeCoverage: record.attributeCoverage,
+        inUse: record.inUse,
+        directory: record.directory,
+        isExtension: record.baseRecordReference !== null,
+        mismatchSector: record.fixups.mismatchSector !== null,
+        unverified:
+          record.fixups.malformed ||
+          record.fixups.coveredSectors < this.recordBytes / FIXUP_SECTOR_BYTES,
+        inconsistentRecordNumber: record.recordNumberMatchesSlot === false,
+        extentValid: record.extentValid,
+      },
+      record.fileOffset,
+    );
+  }
+
+  addSummary(summary: MftRecordScanSummary, offset: number): void {
+    this.#recordCount += 1;
+    this.#fileNameCount += summary.fileNameCount;
+    if (summary.attributeCoverage === "incomplete")
+      this.#incompleteAttributes += 1;
+    if (summary.inUse) this.#inUseCount += 1;
+    if (summary.directory) this.#directoryCount += 1;
+    if (summary.isExtension) this.#extensionCount += 1;
+    if (summary.mismatchSector) this.#mismatchCount += 1;
+    if (summary.unverified) this.#unverifiedCount += 1;
+    if (summary.inconsistentRecordNumber) this.#inconsistentRecordNumbers += 1;
+    if (summary.fileNameCoverage === "incomplete") this.#incompleteNames += 1;
+    if (!summary.extentValid) {
+      this.#invalidExtents += 1;
+      this.#firstInvalidExtentOffset ??= offset;
+    }
+  }
+
+  finish(
+    recordHeaders: readonly MftRecord[],
+    startRecord: number,
+    nextRecordHeaderIndex: number | null,
+  ): MftInventory {
+    const limitations: string[] = [];
+    if (!this.hasDeclaredRecordSize)
+      limitations.push(
+        `record 0 declares a record size of ${String(this.#declaredRecordBytes)} bytes, which is not a supported power of two from ${String(MFT_MIN_RECORD_BYTES)} to ${String(MFT_MAX_RECORD_BYTES)}; records were read at the ${String(MFT_DEFAULT_RECORD_BYTES)}-byte default`,
+      );
+    if (this.#firstInvalidOffset !== undefined)
+      limitations.push(
+        `record at ${String(this.#firstInvalidOffset)} does not begin with the FILE signature; ${String(this.#invalidSlots)} slot(s) without a FILE signature were found`,
+      );
+
+    if (this.#firstInvalidExtentOffset !== undefined)
+      limitations.push(
+        `${String(this.#invalidExtents)} FILE record(s) declare inconsistent record extents, beginning at offset ${String(this.#firstInvalidExtentOffset)}`,
+      );
+
+    if (this.#inconsistentRecordNumbers !== 0)
+      limitations.push(
+        `${String(this.#inconsistentRecordNumbers)} FILE record(s) declare a record number that disagrees with their stream slot`,
+      );
+
+    const truncatedTailBytes = this.#fileBytes % this.recordBytes;
+    if (truncatedTailBytes !== 0)
+      limitations.push(
+        `${String(truncatedTailBytes)} trailing byte(s) do not fill a ${String(this.recordBytes)}-byte record and were not parsed`,
+      );
+
+    if (this.#mismatchCount !== 0)
+      limitations.push(
+        `${String(this.#mismatchCount)} record(s) hold a sector trailer that is not the update sequence number; their attributes were not read and no later step should trust them`,
+      );
+    if (this.#unverifiedCount !== 0)
+      limitations.push(
+        `${String(this.#unverifiedCount)} record(s) carry an invalid or incomplete update sequence array; their sector trailers were not fully verified`,
+      );
+
+    if (this.#incompleteNames > 0)
+      limitations.push(
+        `Local FILE_NAME coverage is incomplete for ${String(this.#incompleteNames)} record(s)`,
+      );
+
+    const metadata: MftMetadata = {
+      kind: "ntfs-mft",
+      record_bytes: this.recordBytes,
+      record_count: this.#recordCount,
+      in_use_record_count: this.#inUseCount,
+      directory_record_count: this.#directoryCount,
+      extension_record_count: this.#extensionCount,
+      fixup_mismatch_count: this.#mismatchCount,
+      fixup_unverified_record_count: this.#unverifiedCount,
+      truncated_tail_bytes: truncatedTailBytes,
+      record_headers: recordHeaders,
+      omitted_record_headers: this.#recordCount - recordHeaders.length,
+      record_header_start_index: startRecord,
+      next_record_header_index: nextRecordHeaderIndex,
+      file_name_count: this.#fileNameCount,
+      file_name_incomplete_record_count: this.#incompleteNames,
+      attribute_incomplete_record_count: this.#incompleteAttributes,
+    };
+    return { metadata, recordBytes: this.recordBytes, limitations };
+  }
+}
+
+/** Retain only identity/header facts outside the fixed inline detail window. */
+export const parseMftIndex = (
   bytes: Uint8Array,
-  retainHeader?: (header: MftRecordHeader) => void,
-  window = { startRecord: 0, recordLimit: MFT_INLINE_HEADER_LIMIT },
-): Result<MftInventory, RegionDecodeFailure> => {
+  startRecord = 0,
+  recordLimit = MFT_INLINE_HEADER_LIMIT,
+): Result<MftIndex, RegionDecodeFailure> => {
   if (bytes.length < NTFS_MFT_MIN_RECORD_BYTES)
     return err(
       failure(
@@ -321,170 +446,52 @@ const scanMft = (
   if (!hasMftFileRecordSignature(bytes))
     return err(failure("record 0 does not begin with the FILE signature"));
 
-  const limitations: string[] = [];
-  const { totalBytes: declaredRecordBytes } = readRecordDeclarations(
-    mftReader(bytes),
-  );
-  const hasDeclaredRecordSize = isRecordSize(declaredRecordBytes);
-  const recordBytes = hasDeclaredRecordSize
-    ? declaredRecordBytes
-    : MFT_DEFAULT_RECORD_BYTES;
-  if (!hasDeclaredRecordSize)
-    limitations.push(
-      `record 0 declares a record size of ${String(declaredRecordBytes)} bytes, which is not a supported power of two from ${String(MFT_MIN_RECORD_BYTES)} to ${String(MFT_MAX_RECORD_BYTES)}; records were read at the ${String(MFT_DEFAULT_RECORD_BYTES)}-byte default`,
-    );
-
+  const inventory = new MftInventoryAccumulator(bytes.length, bytes);
+  const { recordBytes } = inventory;
   const recordHeaders: MftRecord[] = [];
+  const records: MftRecordHeader[] = [];
   let nextRecordHeaderIndex: number | null = null;
-  let recordCount = 0;
-  let inUseCount = 0;
-  let directoryCount = 0;
-  let extensionCount = 0;
-  let mismatchCount = 0;
-  let unverifiedCount = 0;
   const restored = Buffer.allocUnsafe(recordBytes);
-  let incompleteNames = 0;
-  let incompleteAttributes = 0;
-  let fileNameCount = 0;
-  let invalidSlots = 0;
-  let invalidExtents = 0;
-  let inconsistentRecordNumbers = 0;
-  let firstInvalidExtentOffset: number | undefined;
-  let firstInvalidOffset: number | undefined;
   for (
     let offset = 0;
     offset + recordBytes <= bytes.length;
     offset += recordBytes
   ) {
-    if (
-      !hasMftFileRecordSignature(
-        bytes.subarray(offset, offset + MFT_FILE_RECORD_MAGIC_BYTES),
-      )
-    ) {
-      invalidSlots += 1;
-      firstInvalidOffset ??= offset;
-      if (!hasDeclaredRecordSize) break;
+    const slice = bytes.subarray(offset, offset + recordBytes);
+    if (!hasMftFileRecordSignature(slice)) {
+      inventory.missingSignature(offset);
+      if (!inventory.hasDeclaredRecordSize) break;
       continue;
     }
     const slotIndex = offset / recordBytes;
     const inDetailWindow =
-      slotIndex >= window.startRecord &&
-      recordHeaders.length < window.recordLimit;
+      slotIndex >= startRecord && recordHeaders.length < recordLimit;
     if (inDetailWindow) {
-      const record = readRecord(bytes, offset, restored);
-      if (retainHeader !== undefined) {
-        const {
-          fileNames: _names,
-          fileNameCoverage: _nameCoverage,
-          attributes: _attributes,
-          attributeCoverage: _coverage,
-          attributeIssue: _issue,
-          attributeListResolution: _resolution,
-          ...header
-        } = record;
-        retainHeader(header);
-      }
-      fileNameCount += record.fileNames.length;
-      if (record.attributeCoverage === "incomplete") incompleteAttributes += 1;
+      const record = readRecordSlice(slice, offset, restored);
+      const {
+        fileNames: _names,
+        fileNameCoverage: _nameCoverage,
+        attributes: _attributes,
+        attributeCoverage: _coverage,
+        attributeIssue: _issue,
+        attributeListResolution: _resolution,
+        ...header
+      } = record;
+      records.push(header);
       recordHeaders.push(record);
-      recordCount += 1;
-      if (record.inUse) inUseCount += 1;
-      if (record.directory) directoryCount += 1;
-      if (record.baseRecordReference !== null) extensionCount += 1;
-      if (record.fixups.mismatchSector !== null) mismatchCount += 1;
-      if (
-        record.fixups.malformed ||
-        record.fixups.coveredSectors < recordBytes / FIXUP_SECTOR_BYTES
-      )
-        unverifiedCount += 1;
-      if (record.recordNumberMatchesSlot === false)
-        inconsistentRecordNumbers += 1;
-      if (record.fileNameCoverage === "incomplete") incompleteNames += 1;
-      if (!record.extentValid) {
-        invalidExtents += 1;
-        firstInvalidExtentOffset ??= offset;
-      }
+      inventory.addDetail(record);
     } else {
-      const summary = readRecordSummary(
-        bytes,
-        offset,
-        restored,
-        retainHeader !== undefined,
-      );
-      if (retainHeader !== undefined && summary.header !== undefined)
-        retainHeader(summary.header);
-      fileNameCount += summary.fileNameCount;
-      if (summary.attributeCoverage === "incomplete") incompleteAttributes += 1;
-      if (slotIndex >= window.startRecord) nextRecordHeaderIndex ??= slotIndex;
-      recordCount += 1;
-      if (summary.inUse) inUseCount += 1;
-      if (summary.directory) directoryCount += 1;
-      if (summary.isExtension) extensionCount += 1;
-      if (summary.mismatchSector) mismatchCount += 1;
-      if (summary.unverified) unverifiedCount += 1;
-      if (summary.inconsistentRecordNumber) inconsistentRecordNumbers += 1;
-      if (summary.fileNameCoverage === "incomplete") incompleteNames += 1;
-      if (!summary.extentValid) {
-        invalidExtents += 1;
-        firstInvalidExtentOffset ??= offset;
-      }
+      const summary = readRecordSlice(slice, offset, restored, "header");
+      if (summary.header !== undefined) records.push(summary.header);
+      if (slotIndex >= startRecord) nextRecordHeaderIndex ??= slotIndex;
+      inventory.addSummary(summary, offset);
     }
   }
-  if (firstInvalidOffset !== undefined)
-    limitations.push(
-      `record at ${String(firstInvalidOffset)} does not begin with the FILE signature; ${String(invalidSlots)} slot(s) without a FILE signature were found`,
-    );
-
-  if (firstInvalidExtentOffset !== undefined)
-    limitations.push(
-      `${String(invalidExtents)} FILE record(s) declare inconsistent record extents, beginning at offset ${String(firstInvalidExtentOffset)}`,
-    );
-
-  if (inconsistentRecordNumbers !== 0)
-    limitations.push(
-      `${String(inconsistentRecordNumbers)} FILE record(s) declare a record number that disagrees with their stream slot`,
-    );
-
-  const truncatedTailBytes = bytes.length % recordBytes;
-  if (truncatedTailBytes !== 0)
-    limitations.push(
-      `${String(truncatedTailBytes)} trailing byte(s) do not fill a ${String(recordBytes)}-byte record and were not parsed`,
-    );
-
-  if (mismatchCount !== 0)
-    limitations.push(
-      `${String(mismatchCount)} record(s) hold a sector trailer that is not the update sequence number; their attributes were not read and no later step should trust them`,
-    );
-  if (unverifiedCount !== 0)
-    limitations.push(
-      `${String(unverifiedCount)} record(s) carry an invalid or incomplete update sequence array; their sector trailers were not fully verified`,
-    );
-
-  if (incompleteNames > 0)
-    limitations.push(
-      `Local FILE_NAME coverage is incomplete for ${String(incompleteNames)} record(s)`,
-    );
-
-  const metadata: MftMetadata = {
-    kind: "ntfs-mft",
-    record_bytes: recordBytes,
-    record_count: recordCount,
-    in_use_record_count: inUseCount,
-    directory_record_count: directoryCount,
-    extension_record_count: extensionCount,
-    fixup_mismatch_count: mismatchCount,
-    fixup_unverified_record_count: unverifiedCount,
-    truncated_tail_bytes: truncatedTailBytes,
-    record_headers: resolveMftAttributeLists(recordHeaders, bytes, recordBytes),
-    omitted_record_headers: recordCount - recordHeaders.length,
-    record_header_start_index: window.startRecord,
-    next_record_header_index: nextRecordHeaderIndex,
-    file_name_count: fileNameCount,
-    file_name_incomplete_record_count: incompleteNames,
-    attribute_incomplete_record_count: incompleteAttributes,
-  };
-
-  return ok({ metadata, recordBytes, limitations });
+  const resolved = resolveMftAttributeLists(recordHeaders, bytes, recordBytes);
+  return ok({
+    ...inventory.finish(resolved, startRecord, nextRecordHeaderIndex),
+    records,
+  });
 };
 
 /** Resolve only acquired attributes, with one bounded decoded-record cache per detail page. */
@@ -670,17 +677,6 @@ function* resolveMftAttributeListSteps(
   return resolved;
 }
 
-const readRecord = (
-  bytes: Uint8Array,
-  fileOffset: number,
-  restored: Buffer,
-): MftRecord =>
-  readRecordSlice(
-    bytes.subarray(fileOffset, fileOffset + restored.length),
-    fileOffset,
-    restored,
-  );
-
 interface MftRecordScanSummary {
   readonly header?: MftRecordHeader;
   readonly fileNameCount: number;
@@ -694,20 +690,6 @@ interface MftRecordScanSummary {
   readonly inconsistentRecordNumber: boolean;
   readonly extentValid: boolean;
 }
-
-/** Lightweight record accounting for slots outside the inline detail window. */
-const readRecordSummary = (
-  bytes: Uint8Array,
-  fileOffset: number,
-  restored: Buffer,
-  includeHeader: boolean,
-): MftRecordScanSummary =>
-  readRecordSlice(
-    bytes.subarray(fileOffset, fileOffset + restored.length),
-    fileOffset,
-    restored,
-    includeHeader ? "header" : "summary",
-  );
 
 function readRecordSlice(
   record: Uint8Array,
@@ -914,32 +896,15 @@ class StreamingMftDecoder implements MftDecoder {
   #headerFill = 0;
   #written = 0;
   #earlyFailure: RegionDecodeFailure | undefined;
-  #initialized = false;
-  #hasDeclaredRecordSize = false;
-  #recordBytes = MFT_DEFAULT_RECORD_BYTES;
+  #inventory: MftInventoryAccumulator | undefined;
   #recordBuf: Buffer | undefined;
   #restored: Buffer | undefined;
   #recordFill = 0;
   #nextOffset = 0;
   #stopped = false;
 
-  readonly #limitations: string[] = [];
   readonly #recordHeaders: MftRecord[] = [];
   #nextRecordHeaderIndex: number | null = null;
-  #recordCount = 0;
-  #inUseCount = 0;
-  #directoryCount = 0;
-  #extensionCount = 0;
-  #mismatchCount = 0;
-  #unverifiedCount = 0;
-  #incompleteNames = 0;
-  #incompleteAttributes = 0;
-  #fileNameCount = 0;
-  #invalidSlots = 0;
-  #invalidExtents = 0;
-  #inconsistentRecordNumbers = 0;
-  #firstInvalidExtentOffset: number | undefined;
-  #firstInvalidOffset: number | undefined;
 
   constructor(fileBytes: number) {
     this.#fileBytes = fileBytes;
@@ -952,7 +917,7 @@ class StreamingMftDecoder implements MftDecoder {
     if (this.#earlyFailure !== undefined || this.#stopped) return ok(undefined);
 
     let pos = 0;
-    if (!this.#initialized) {
+    if (this.#inventory === undefined) {
       const need = NTFS_MFT_MIN_RECORD_BYTES - this.#headerFill;
       const take = Math.min(need, chunk.length);
       this.#headerPrefix.set(chunk.subarray(0, take), this.#headerFill);
@@ -960,31 +925,24 @@ class StreamingMftDecoder implements MftDecoder {
       pos = take;
       if (this.#headerFill < NTFS_MFT_MIN_RECORD_BYTES) return ok(undefined);
 
-      this.#initialized = true;
       if (!hasMftFileRecordSignature(this.#headerPrefix)) {
         this.#earlyFailure = failure(
           "record 0 does not begin with the FILE signature",
         );
         return ok(undefined);
       }
-      const { totalBytes: declaredRecordBytes } = readRecordDeclarations(
-        mftReader(this.#headerPrefix),
+      this.#inventory = new MftInventoryAccumulator(
+        this.#fileBytes,
+        this.#headerPrefix,
       );
-      this.#hasDeclaredRecordSize = isRecordSize(declaredRecordBytes);
-      this.#recordBytes = this.#hasDeclaredRecordSize
-        ? declaredRecordBytes
-        : MFT_DEFAULT_RECORD_BYTES;
-      if (!this.#hasDeclaredRecordSize)
-        this.#limitations.push(
-          `record 0 declares a record size of ${String(declaredRecordBytes)} bytes, which is not a supported power of two from ${String(MFT_MIN_RECORD_BYTES)} to ${String(MFT_MAX_RECORD_BYTES)}; records were read at the ${String(MFT_DEFAULT_RECORD_BYTES)}-byte default`,
-        );
-      this.#recordBuf = Buffer.allocUnsafe(this.#recordBytes);
-      this.#restored = Buffer.allocUnsafe(this.#recordBytes);
+      const { recordBytes } = this.#inventory;
+      this.#recordBuf = Buffer.allocUnsafe(recordBytes);
+      this.#restored = Buffer.allocUnsafe(recordBytes);
       this.#recordBuf.set(this.#headerPrefix, 0);
       this.#recordFill = NTFS_MFT_MIN_RECORD_BYTES;
     }
 
-    const recordBytes = this.#recordBytes;
+    const { recordBytes } = this.#inventory;
     const recordBuf = this.#recordBuf!;
     while (pos < chunk.length && !this.#stopped) {
       if (this.#recordFill === 0 && chunk.length - pos >= recordBytes) {
@@ -1008,59 +966,26 @@ class StreamingMftDecoder implements MftDecoder {
   }
 
   #processRecord(slice: Uint8Array): void {
+    const inventory = this.#inventory!;
+    const { recordBytes } = inventory;
     const offset = this.#nextOffset;
-    this.#nextOffset += this.#recordBytes;
+    this.#nextOffset += recordBytes;
     if (!hasMftFileRecordSignature(slice)) {
-      this.#invalidSlots += 1;
-      this.#firstInvalidOffset ??= offset;
-      if (!this.#hasDeclaredRecordSize) this.#stopped = true;
+      inventory.missingSignature(offset);
+      if (!inventory.hasDeclaredRecordSize) this.#stopped = true;
       return;
     }
-    const slotIndex = offset / this.#recordBytes;
     const restored = this.#restored!;
-    const inDetailWindow = this.#recordHeaders.length < MFT_INLINE_HEADER_LIMIT;
-    if (inDetailWindow) {
+    if (this.#recordHeaders.length < MFT_INLINE_HEADER_LIMIT) {
       const record = readRecordSlice(slice, offset, restored);
       this.#recordHeaders.push(record);
-      this.#fileNameCount += record.fileNames.length;
-      if (record.attributeCoverage === "incomplete")
-        this.#incompleteAttributes += 1;
-      this.#recordCount += 1;
-      if (record.inUse) this.#inUseCount += 1;
-      if (record.directory) this.#directoryCount += 1;
-      if (record.baseRecordReference !== null) this.#extensionCount += 1;
-      if (record.fixups.mismatchSector !== null) this.#mismatchCount += 1;
-      if (
-        record.fixups.malformed ||
-        record.fixups.coveredSectors < this.#recordBytes / FIXUP_SECTOR_BYTES
-      )
-        this.#unverifiedCount += 1;
-      if (record.recordNumberMatchesSlot === false)
-        this.#inconsistentRecordNumbers += 1;
-      if (record.fileNameCoverage === "incomplete") this.#incompleteNames += 1;
-      if (!record.extentValid) {
-        this.#invalidExtents += 1;
-        this.#firstInvalidExtentOffset ??= offset;
-      }
+      inventory.addDetail(record);
     } else {
-      const summary = readRecordSlice(slice, offset, restored, "summary");
-      this.#fileNameCount += summary.fileNameCount;
-      if (summary.attributeCoverage === "incomplete")
-        this.#incompleteAttributes += 1;
-      this.#nextRecordHeaderIndex ??= slotIndex;
-      this.#recordCount += 1;
-      if (summary.inUse) this.#inUseCount += 1;
-      if (summary.directory) this.#directoryCount += 1;
-      if (summary.isExtension) this.#extensionCount += 1;
-      if (summary.mismatchSector) this.#mismatchCount += 1;
-      if (summary.unverified) this.#unverifiedCount += 1;
-      if (summary.inconsistentRecordNumber)
-        this.#inconsistentRecordNumbers += 1;
-      if (summary.fileNameCoverage === "incomplete") this.#incompleteNames += 1;
-      if (!summary.extentValid) {
-        this.#invalidExtents += 1;
-        this.#firstInvalidExtentOffset ??= offset;
-      }
+      this.#nextRecordHeaderIndex ??= offset / recordBytes;
+      inventory.addSummary(
+        readRecordSlice(slice, offset, restored, "summary"),
+        offset,
+      );
     }
   }
 
@@ -1077,44 +1002,15 @@ class StreamingMftDecoder implements MftDecoder {
       );
     if (this.#earlyFailure !== undefined) return err(this.#earlyFailure);
 
-    const limitations = [...this.#limitations];
-    if (this.#firstInvalidOffset !== undefined)
-      limitations.push(
-        `record at ${String(this.#firstInvalidOffset)} does not begin with the FILE signature; ${String(this.#invalidSlots)} slot(s) without a FILE signature were found`,
-      );
-    if (this.#firstInvalidExtentOffset !== undefined)
-      limitations.push(
-        `${String(this.#invalidExtents)} FILE record(s) declare inconsistent record extents, beginning at offset ${String(this.#firstInvalidExtentOffset)}`,
-      );
-    if (this.#inconsistentRecordNumbers !== 0)
-      limitations.push(
-        `${String(this.#inconsistentRecordNumbers)} FILE record(s) declare a record number that disagrees with their stream slot`,
-      );
-    const truncatedTailBytes = this.#fileBytes % this.#recordBytes;
-    if (truncatedTailBytes !== 0)
-      limitations.push(
-        `${String(truncatedTailBytes)} trailing byte(s) do not fill a ${String(this.#recordBytes)}-byte record and were not parsed`,
-      );
-    if (this.#mismatchCount !== 0)
-      limitations.push(
-        `${String(this.#mismatchCount)} record(s) hold a sector trailer that is not the update sequence number; their attributes were not read and no later step should trust them`,
-      );
-    if (this.#unverifiedCount !== 0)
-      limitations.push(
-        `${String(this.#unverifiedCount)} record(s) carry an invalid or incomplete update sequence array; their sector trailers were not fully verified`,
-      );
-    if (this.#incompleteNames > 0)
-      limitations.push(
-        `Local FILE_NAME coverage is incomplete for ${String(this.#incompleteNames)} record(s)`,
-      );
-
-    const totalSlots = Math.floor(this.#fileBytes / this.#recordBytes);
+    const inventory = this.#inventory!;
+    const { recordBytes } = inventory;
+    const totalSlots = Math.floor(this.#fileBytes / recordBytes);
     const steps = resolveMftAttributeListSteps(this.#recordHeaders, totalSlots);
     let step = steps.next();
     while (!step.done) {
-      const offset = step.value * this.#recordBytes;
-      const bytes = await readRange(offset, this.#recordBytes);
-      if (bytes.length !== this.#recordBytes)
+      const offset = step.value * recordBytes;
+      const bytes = await readRange(offset, recordBytes);
+      if (bytes.length !== recordBytes)
         return err(
           failure(
             "positional record read ended before the admitted record length",
@@ -1125,26 +1021,7 @@ class StreamingMftDecoder implements MftDecoder {
         : null;
       step = steps.next(record);
     }
-    const metadata: MftMetadata = {
-      kind: "ntfs-mft",
-      record_bytes: this.#recordBytes,
-      record_count: this.#recordCount,
-      in_use_record_count: this.#inUseCount,
-      directory_record_count: this.#directoryCount,
-      extension_record_count: this.#extensionCount,
-      fixup_mismatch_count: this.#mismatchCount,
-      fixup_unverified_record_count: this.#unverifiedCount,
-      truncated_tail_bytes: truncatedTailBytes,
-      record_headers: step.value,
-      omitted_record_headers: this.#recordCount - this.#recordHeaders.length,
-      record_header_start_index: 0,
-      next_record_header_index: this.#nextRecordHeaderIndex,
-      file_name_count: this.#fileNameCount,
-      file_name_incomplete_record_count: this.#incompleteNames,
-      attribute_incomplete_record_count: this.#incompleteAttributes,
-    };
-
-    return ok({ metadata, recordBytes: this.#recordBytes, limitations });
+    return ok(inventory.finish(step.value, 0, this.#nextRecordHeaderIndex));
   }
 }
 

@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import { FLUTTER_PROVIDER_IDENTITY } from "./FlutterProviderIdentity.js";
 import {
   artifactFileCancellationCause,
@@ -39,6 +40,7 @@ import {
   dartPoolPolicy,
   type DartPoolBudget,
   type DartPoolPolicy,
+  type flutterResultSchemas,
   type FlutterRequest,
 } from "../domain/flutter/flutterBuildAnalysis.js";
 import {
@@ -77,6 +79,12 @@ import { observeDartSnapshot } from "./DartSnapshotProfile.js";
 import { readElfBuildIds } from "./ElfBuildId.js";
 import { privateWorkspaceFailure } from "../process/privateWorkspaceFailure.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
+import type { ArtifactMemberCount } from "../domain/artifactReaderLimits.js";
+import {
+  operationZipMemberCount,
+  zipMemberCountConstraint,
+} from "../config/artifactMemberCount.js";
 
 const IDENTIFIER_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
 
@@ -138,49 +146,34 @@ interface OwnedSnapshot {
   readonly sha256: string;
 }
 
-interface LibraryFacts {
-  readonly libapp: {
-    present: boolean;
-    bytes: number | null;
-    sha256: string | null;
-    elfHeaderValid: boolean | null;
-    sources: number;
-    candidates: readonly string[];
-  };
-  readonly libflutter: {
-    present: boolean;
-    bytes: number | null;
-    sha256: string | null;
-    buildId: string | null;
-    buildIdCandidates: readonly string[];
-    buildIdFailures: readonly string[];
-    dartVersion: string | null;
-    dartVersionCapped: boolean;
-    toolchainLines: readonly string[];
-    toolchainCapped: boolean;
-  };
-}
+type AbiFacts = z.output<
+  (typeof flutterResultSchemas)["identify_flutter_build"]
+>["abis"][number];
+type LibraryFacts = Omit<AbiFacts, "abi"> & {
+  readonly buildIdFailures: readonly string[];
+};
 
 const emptyFacts = (): LibraryFacts => ({
+  buildIdFailures: [],
   libapp: {
     present: false,
     bytes: null,
     sha256: null,
-    elfHeaderValid: null,
-    sources: 0,
-    candidates: [],
+    elf_header_valid: null,
+    snapshot_hash_sources: 0,
+    snapshot_hash_candidates: [],
+    snapshot_hash: null,
   },
   libflutter: {
     present: false,
     bytes: null,
     sha256: null,
-    buildId: null,
-    buildIdCandidates: [],
-    buildIdFailures: [],
-    dartVersion: null,
-    dartVersionCapped: false,
-    toolchainLines: [],
-    toolchainCapped: false,
+    build_id: null,
+    build_id_candidates: [],
+    dart_version: null,
+    dart_version_capped: false,
+    toolchain_lines: [],
+    toolchain_capped: false,
   },
 });
 
@@ -200,6 +193,7 @@ const mapInputFailure = (
   path: string,
   cause: unknown,
   limits: FlutterApkLimits,
+  memberCount: ArtifactMemberCount,
 ): AnalysisError => {
   if (cause instanceof AnalysisError) return cause;
   const cancellation = observedCancellation(cause);
@@ -214,7 +208,7 @@ const mapInputFailure = (
       cause,
     });
   if (cause instanceof ArtifactReaderFailure && cause.reason === "limit")
-    return readerLimitFailure(operation, cause, limits);
+    return readerLimitFailure(operation, cause, limits, memberCount);
   return new AnalysisInputError(operation, { cause }, [
     {
       path: ["path"],
@@ -226,15 +220,17 @@ const mapInputFailure = (
 
 /**
  * Report the ZIP reader ceiling that refused the APK. A ceiling the reader
- * names (the Zstandard decoder window) keeps its name. The archive expansion
- * budget is derived from the APK's size, and Flutter offers no control that
- * raises it, so it is fixed for this request. The ZIP reader's remaining limit
- * is the metadata read budget this provider selects.
+ * names (the Zstandard decoder window) keeps its name. Member count stays a
+ * count and names `artifact.member_count`. The archive expansion budget is
+ * derived from the APK's size, and Flutter offers no control that raises it,
+ * so it is fixed for this request. Any other ZIP limit is the metadata read
+ * budget this provider selects.
  */
 const readerLimitFailure = (
   operation: string,
   cause: ArtifactReaderFailure,
   limits: FlutterApkLimits,
+  memberCount: ArtifactMemberCount,
 ): AnalysisError => {
   if (cause.fixedAllowance !== undefined)
     return new AnalysisResourceConstraintError(
@@ -244,6 +240,8 @@ const readerLimitFailure = (
       null,
       { cause, retryable: false, fixedAllowance: cause.fixedAllowance },
     );
+  const count = zipMemberCountConstraint(operation, cause, memberCount);
+  if (count !== undefined) return count;
   if (cause.readerLimit !== undefined) {
     const { effective_value: limit, required_value: required } =
       cause.readerLimit;
@@ -328,10 +326,11 @@ const mapPackageFailure = (
   path: string,
   cause: unknown,
   limits: FlutterApkLimits,
+  memberCount: ArtifactMemberCount,
 ): unknown =>
   cause instanceof Error && "code" in cause && typeof cause.code === "string"
     ? cause
-    : mapInputFailure(operation, path, cause, limits);
+    : mapInputFailure(operation, path, cause, limits, memberCount);
 
 interface FlutterLibrary {
   readonly entry: ArtifactEntry;
@@ -346,6 +345,7 @@ const collectFlutterLibraries = async (
   path: string,
   signal: AbortSignal | undefined,
   limits: FlutterApkLimits,
+  memberCount: ArtifactMemberCount,
 ): Promise<FlutterLibrary[]> => {
   const libraries: FlutterLibrary[] = [];
   const paths = new Set<string>();
@@ -395,7 +395,7 @@ const collectFlutterLibraries = async (
     }
     return libraries;
   } catch (cause) {
-    throw mapPackageFailure(operation, path, cause, limits);
+    throw mapPackageFailure(operation, path, cause, limits, memberCount);
   }
 };
 
@@ -407,11 +407,12 @@ async function* openEntrySafely(
   path: string,
   signal: AbortSignal | undefined,
   limits: FlutterApkLimits,
+  memberCount: ArtifactMemberCount,
 ): AsyncGenerator<Buffer> {
   try {
     yield* await reader.open(entry, signal);
   } catch (cause) {
-    throw mapPackageFailure(operation, path, cause, limits);
+    throw mapPackageFailure(operation, path, cause, limits, memberCount);
   }
 }
 
@@ -446,7 +447,12 @@ export class FlutterBuildProvider {
   private readonly rootLeases = new Map<string, AnalysisCleanupLease>();
   private readonly operations = new ArtifactResourceScope();
 
-  constructor() {
+  constructor(
+    private readonly environment: Readonly<
+      Record<string, string | undefined>
+    > = process.env,
+    private readonly settings?: AnalysisSettingsReader,
+  ) {
     this.operations.addCloseHook(() => this.closeRoots());
   }
 
@@ -461,6 +467,7 @@ export class FlutterBuildProvider {
     path: string,
     signal: AbortSignal | undefined,
     limits: FlutterApkLimits,
+    memberCount: ArtifactMemberCount,
   ): Promise<OwnedSnapshot> {
     let root: string;
     try {
@@ -482,7 +489,7 @@ export class FlutterBuildProvider {
       try {
         return await read();
       } catch (cause) {
-        throw mapInputFailure(operation, path, cause, limits);
+        throw mapInputFailure(operation, path, cause, limits, memberCount);
       }
     };
     try {
@@ -501,9 +508,15 @@ export class FlutterBuildProvider {
       } catch (cause) {
         if (cause instanceof RegularFileAdmissionFailure) {
           this.ownResource(root, cause.owner);
-          throw mapInputFailure(operation, path, cause.cause, limits);
+          throw mapInputFailure(
+            operation,
+            path,
+            cause.cause,
+            limits,
+            memberCount,
+          );
         }
-        throw mapInputFailure(operation, path, cause, limits);
+        throw mapInputFailure(operation, path, cause, limits, memberCount);
       }
       const before = await readSource(() =>
         source.handle.stat({ bigint: true }),
@@ -545,7 +558,7 @@ export class FlutterBuildProvider {
             "code" in cause &&
             (cause.code === "EACCES" || cause.code === "EPERM")
           )
-            throw mapInputFailure(operation, path, cause, limits);
+            throw mapInputFailure(operation, path, cause, limits, memberCount);
           throw new AnalysisArtifactChangedError(
             operation,
             path,
@@ -585,10 +598,18 @@ export class FlutterBuildProvider {
   private readerFor(
     snapshot: OwnedSnapshot,
     limits: FlutterApkLimits,
+    memberCount: ArtifactMemberCount,
   ): ZipArtifactReader {
     return this.ownResource(
       snapshot.root,
-      new ZipArtifactReader(snapshot.path, "apk", limits.metadata_read_bytes),
+      new ZipArtifactReader(
+        snapshot.path,
+        "apk",
+        limits.metadata_read_bytes,
+        undefined,
+        undefined,
+        memberCount.value,
+      ),
     );
   }
 
@@ -771,19 +792,25 @@ export class FlutterBuildProvider {
     let result: Result<AnalysisExecution, AnalysisError>;
     try {
       const limits = flutterApkLimits(request.input.apk_limits);
+      const memberCount = operationZipMemberCount(
+        this.environment,
+        this.settings,
+      );
       snapshot = await this.ownSnapshot(
         request.operation,
         path,
         signal,
         limits,
+        memberCount,
       );
-      const reader = this.readerFor(snapshot, limits);
+      const reader = this.readerFor(snapshot, limits, memberCount);
       const libraries = await collectFlutterLibraries(
         reader,
         request.operation,
         path,
         signal,
         limits,
+        memberCount,
       );
       result =
         request.operation === "inspect_dart_aot"
@@ -796,6 +823,7 @@ export class FlutterBuildProvider {
               libraries,
               dartPoolPolicy(request.input.pool_policy),
               limits,
+              memberCount,
             )
           : await this.identifyFlutterBuild(
               path,
@@ -804,6 +832,7 @@ export class FlutterBuildProvider {
               reader,
               libraries,
               limits,
+              memberCount,
             );
     } catch (cause) {
       result = err(
@@ -875,6 +904,7 @@ export class FlutterBuildProvider {
     reader: ZipArtifactReader,
     flutterEntries: readonly FlutterLibrary[],
     limits: FlutterApkLimits,
+    memberCount: ArtifactMemberCount,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     const operation = "identify_flutter_build";
     for (const { entry } of flutterEntries) {
@@ -930,6 +960,7 @@ export class FlutterBuildProvider {
         path,
         signal,
         limits,
+        memberCount,
       );
       const hash = createHash("sha256");
       const snapshotScanner = new SnapshotHashScanner(
@@ -1021,11 +1052,13 @@ export class FlutterBuildProvider {
             present: true,
             bytes,
             sha256: digest,
-            elfHeaderValid:
+            elf_header_valid:
               readElfHeader(headerPrefix.subarray(0, headerBytes), bytes)
                 .header !== undefined,
-            sources: scan.sources,
-            candidates: scan.candidates,
+            snapshot_hash_sources: scan.sources,
+            snapshot_hash_candidates: [...scan.candidates],
+            snapshot_hash:
+              scan.candidates.length === 1 ? scan.candidates[0]! : null,
           },
         });
       } else {
@@ -1038,48 +1071,26 @@ export class FlutterBuildProvider {
         await this.releaseResource(snapshot.root, engineFile!);
         facts.set(abi, {
           ...current,
+          buildIdFailures: buildIds.failures.map((failure) => failure.reason),
           libflutter: {
             present: true,
             bytes,
             sha256: digest,
-            buildId:
+            build_id:
               buildIds.failures.length === 0 && buildIds.candidates.length === 1
                 ? buildIds.candidates[0]!
                 : null,
-            buildIdCandidates: buildIds.candidates,
-            buildIdFailures: buildIds.failures.map((failure) => failure.reason),
-            ...labeled,
+            build_id_candidates: [...buildIds.candidates],
+            dart_version: labeled.dartVersion,
+            dart_version_capped: labeled.dartVersionCapped,
+            toolchain_lines: [...labeled.toolchainLines],
+            toolchain_capped: labeled.toolchainCapped,
           },
         });
       }
     }
     const abis = [...facts.entries()]
-      .map(([abi, value]) => ({
-        abi,
-        libapp: {
-          present: value.libapp.present,
-          bytes: value.libapp.bytes,
-          sha256: value.libapp.sha256,
-          elf_header_valid: value.libapp.elfHeaderValid,
-          snapshot_hash_sources: value.libapp.sources,
-          snapshot_hash_candidates: [...value.libapp.candidates],
-          snapshot_hash:
-            value.libapp.candidates.length === 1
-              ? value.libapp.candidates[0]!
-              : null,
-        },
-        libflutter: {
-          present: value.libflutter.present,
-          bytes: value.libflutter.bytes,
-          sha256: value.libflutter.sha256,
-          build_id: value.libflutter.buildId,
-          build_id_candidates: [...value.libflutter.buildIdCandidates],
-          dart_version: value.libflutter.dartVersion,
-          dart_version_capped: value.libflutter.dartVersionCapped,
-          toolchain_lines: [...value.libflutter.toolchainLines],
-          toolchain_capped: value.libflutter.toolchainCapped,
-        },
-      }))
+      .map(([abi, { libapp, libflutter }]) => ({ abi, libapp, libflutter }))
       .sort((left, right) => compareUnicodeCodePoints(left.abi, right.abi));
     const flutterDetected = abis.some((entry) => entry.libapp.present);
     const partial =
@@ -1095,8 +1106,8 @@ export class FlutterBuildProvider {
       ) ||
       [...facts.values()].some(
         (value) =>
-          value.libflutter.buildIdFailures.length > 0 ||
-          value.libflutter.buildIdCandidates.length > 1,
+          value.buildIdFailures.length > 0 ||
+          value.libflutter.build_id_candidates.length > 1,
       );
     return ok(
       createAnalysisExecution(
@@ -1116,10 +1127,10 @@ export class FlutterBuildProvider {
             "Unlabeled Dart version values are identified by their printable-string shape, not a symbol or other source identity; a matching unrelated string may be reported and a null value means no supported pattern was found",
             "Engine build IDs come only from ELF-declared PT_NOTE/SHT_NOTE records; conflicting or incompletely examined notes preserve candidates and report partial coverage",
             ...[...facts].flatMap(([abi, value]) => [
-              ...value.libflutter.buildIdFailures.map(
+              ...value.buildIdFailures.map(
                 (reason) => `lib/${abi}/libflutter.so: ${reason}`,
               ),
-              ...(value.libflutter.buildIdCandidates.length > 1
+              ...(value.libflutter.build_id_candidates.length > 1
                 ? [`lib/${abi}/libflutter.so has conflicting GNU build IDs`]
                 : []),
             ]),
@@ -1177,6 +1188,7 @@ export class FlutterBuildProvider {
     libraries: readonly FlutterLibrary[],
     poolPolicy: DartPoolPolicy,
     limits: FlutterApkLimits,
+    memberCount: ArtifactMemberCount,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     const candidates = libraries.filter((library) => library.kind === "libapp");
     if (candidates.length === 0)
@@ -1235,6 +1247,7 @@ export class FlutterBuildProvider {
         path,
         signal,
         limits,
+        memberCount,
       );
       let total = 0;
       for await (const chunk of stream) {

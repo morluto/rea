@@ -193,7 +193,7 @@ describe("bundle comparison", () => {
 });
 
 describe("bundle comparison history", () => {
-  it("distinguishes advanced and missing unknown histories from equality", () => {
+  it("distinguishes advanced, diverged and missing unknown histories", () => {
     const mutationOne = evidence("mutation-one");
     const initial = createResidualUnknown(
       recordUnknownInputSchema.parse({
@@ -212,22 +212,23 @@ describe("bundle comparison history", () => {
       null,
     );
     const mutationTwo = evidence("mutation-two");
+    const update = updateUnknownInputSchema.parse({
+      unknown_id: initial.unknown_id,
+      expected_revision: 1,
+      status: "investigating",
+      severity: initial.severity,
+      supporting_evidence_ids: [],
+      contradicting_evidence_ids: [],
+      required_authority: initial.required_authority,
+      required_confidence: initial.required_confidence,
+      required_environment: null,
+      recommended_probes: [],
+      relationships: [],
+      resolution: null,
+    });
     const advanced = updateResidualUnknown(
       initial,
-      updateUnknownInputSchema.parse({
-        unknown_id: initial.unknown_id,
-        expected_revision: 1,
-        status: "investigating",
-        severity: initial.severity,
-        supporting_evidence_ids: [],
-        contradicting_evidence_ids: [],
-        required_authority: initial.required_authority,
-        required_confidence: initial.required_confidence,
-        required_environment: null,
-        recommended_probes: [],
-        relationships: [],
-        resolution: null,
-      }),
+      update,
       mutationTwo.evidence_id,
     );
     const initialBundle = createEvidenceBundle([mutationOne], [initial]);
@@ -248,6 +249,39 @@ describe("bundle comparison history", () => {
           classification: "history_advanced",
         }),
       ],
+    });
+    expect(
+      compareBundles(initialBundle, initialBundle).summary.unknowns_unchanged,
+    ).toBe(1);
+    expect(
+      compareBundles(advancedBundle, initialBundle).changes,
+    ).toContainEqual(
+      expect.objectContaining({
+        classification: "history_advanced",
+        left_digest: advanced.revision_digest,
+        right_digest: initial.revision_digest,
+      }),
+    );
+    const mutationThree = evidence("mutation-three");
+    const fork = updateResidualUnknown(
+      initial,
+      update,
+      mutationThree.evidence_id,
+    );
+    const forkBundle = createEvidenceBundle(
+      [mutationOne, mutationThree],
+      [initial, fork],
+    );
+    expect(compareBundles(advancedBundle, forkBundle)).toMatchObject({
+      summary: { unknowns_diverged: 1, unknowns_advanced: 0 },
+      changes: expect.arrayContaining([
+        expect.objectContaining({
+          classification: "history_diverged",
+          conclusion_kind: "contradiction",
+          left_digest: advanced.revision_digest,
+          right_digest: fork.revision_digest,
+        }),
+      ]),
     });
     const absent = createEvidenceBundle([]);
     const missing = compareBundles(initialBundle, absent);
