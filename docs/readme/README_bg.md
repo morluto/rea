@@ -206,6 +206,14 @@ REA обхваща нативни бинарни файлове, JavaScript и E
   <img src="../../website/public/contributors/avatars.png" alt="Участници в проекта REA" />
 </a>
 
+<a href="https://www.star-history.com/?repos=morluto%2Frea&amp;type=date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date&amp;theme=dark&amp;legend=top-left" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date" />
+    <img alt="История на звездите на REA в GitHub" src="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date" />
+  </picture>
+</a>
+
 ## Отказ от отговорност
 
 Вижте [DISCLAIMER.md](../../DISCLAIMER.md) за насоки за отговорна употреба.

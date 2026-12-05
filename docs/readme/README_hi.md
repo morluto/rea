@@ -202,6 +202,14 @@ REA इस्तेमाल करने, बग रिपोर्ट कर�
   <img src="../../website/public/contributors/avatars.png" alt="REA के योगदानकर्ता" />
 </a>
 
+<a href="https://www.star-history.com/?repos=morluto%2Frea&amp;type=date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date&amp;theme=dark&amp;legend=top-left" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date" />
+    <img alt="REA की GitHub स्टार हिस्ट्री" src="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date" />
+  </picture>
+</a>
+
 ## अस्वीकरण
 
 ज़िम्मेदार इस्तेमाल से जुड़े मार्गदर्शन के लिए [DISCLAIMER.md](../../DISCLAIMER.md) देखें।

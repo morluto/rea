@@ -152,6 +152,14 @@ REA 支持原生二进制文件、JavaScript 和 Electron 应用、网站、.NET
   <img src="../../website/public/contributors/avatars.png" alt="REA 贡献者" />
 </a>
 
+<a href="https://www.star-history.com/?repos=morluto%2Frea&amp;type=date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date&amp;theme=dark&amp;legend=top-left" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date" />
+    <img alt="REA 的 GitHub Star 历史" src="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date" />
+  </picture>
+</a>
+
 ## 免责声明
 
 负责任使用的相关指引请见 [DISCLAIMER.md](../../DISCLAIMER.md)。

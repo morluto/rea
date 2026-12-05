@@ -207,6 +207,14 @@ REA работает с нативными бинарными файлами, п
   <img src="../../website/public/contributors/avatars.png" alt="Участники проекта REA" />
 </a>
 
+<a href="https://www.star-history.com/?repos=morluto%2Frea&amp;type=date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date&amp;theme=dark&amp;legend=top-left" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date" />
+    <img alt="История звёзд REA на GitHub" src="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date" />
+  </picture>
+</a>
+
 ## Отказ от ответственности
 
 Рекомендации по ответственному использованию приведены в [DISCLAIMER.md](../../DISCLAIMER.md).

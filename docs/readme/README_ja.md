@@ -152,6 +152,14 @@ REA を使い、バグを報告し、ビルドをテストし、修正に貢献�
   <img src="../../website/public/contributors/avatars.png" alt="REA のコントリビューター" />
 </a>
 
+<a href="https://www.star-history.com/?repos=morluto%2Frea&amp;type=date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date&amp;theme=dark&amp;legend=top-left" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date" />
+    <img alt="REA の GitHub スター履歴" src="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date" />
+  </picture>
+</a>
+
 ## 免責事項
 
 責任ある利用については [DISCLAIMER.md](../../DISCLAIMER.md) を参照してください。
