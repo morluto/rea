@@ -110,7 +110,10 @@ export const oggOpusFixture = (version = 1): Buffer => {
  * Ogg Opus whose OpusTags packet spans two pages (last lacing value 255 on
  * the first tags page), then one audio page whose payload is a marker.
  */
-export const oggOpusSpannedTagsFixture = (): Buffer => {
+export const oggOpusSpannedTagsFixture = ({
+  flags = 1,
+  sequence = 2,
+} = {}): Buffer => {
   const head = opusHeadPacket();
   const vendor = Buffer.alloc(280, 0x41);
   const tags = opusTagsPacket(vendor);
@@ -120,8 +123,8 @@ export const oggOpusSpannedTagsFixture = (): Buffer => {
   return Buffer.concat([
     oggPage(0, 0n, head, 2),
     oggPage(1, 0n, firstTags, 0, { segmentSizes: [255] }),
-    oggPage(2, 0n, restTags, 1),
-    oggPage(3, 960n, audioMarker, 4),
+    oggPage(sequence, 0n, restTags, flags),
+    oggPage(sequence + 1, 960n, audioMarker, 4),
   ]);
 };
 
