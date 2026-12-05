@@ -117,6 +117,11 @@ explicit path or endpoint and do not need it.
   `inspect_android_package`, then focused Android tools when advertised.
   Archive member inventory still uses the archive route above.
 - Managed PE/CLI assembly: `inspect_managed_artifact`.
+- .NET resource set (`.resources`, such as a WPF assembly's `.g.resources`
+  holding BAML): `inspect_artifact` without a provider, then
+  `extract_artifact` for selected members. Serialized objects are listed by
+  type and never deserialized. See
+  [.NET resource sets](https://github.com/morluto/rea/blob/main/docs/guides/managed/dotnet-resources.md).
 - UEFI firmware volumes and NVAR stores: use bundled `inspect_artifact`.
   For external firmware scanning or extraction on Linux, use
   `inspect_firmware_regions` or `extract_firmware` with caller-supplied
