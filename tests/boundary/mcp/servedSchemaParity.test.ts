@@ -720,6 +720,7 @@ const ABSOLUTE_PATH_FIELDS = [
   "inspect_api_contract operations_path",
   "inspect_api_contract path",
   "inspect_apple_ips path",
+  "inspect_baml path",
   "inspect_byte_entropy path",
   "inspect_deb_package path",
   "inspect_devicetree path",

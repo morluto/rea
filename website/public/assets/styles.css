@@ -342,6 +342,8 @@ section[id] {
   background: var(--soft);
   color: var(--ink);
 }
+/* The switch needs the theme script, which marks the root element. */
+:root:not([data-theme]) .theme-toggle,
 .theme-toggle[hidden],
 .theme-toggle .theme-sun,
 :root[data-theme="dark"] .theme-toggle .theme-moon {
@@ -672,6 +674,16 @@ pre code {
 .page-heading {
   padding-block: 4.3rem 2.7rem;
 }
+/* An illustration under the introduction of a guide or post. */
+.page-art {
+  display: block;
+  width: 100%;
+  max-width: 850px;
+  height: auto;
+  margin-top: 2.2rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
 .page-heading h1 {
   max-width: 850px;
   font-size: clamp(2.6rem, 5.5vw, 4.25rem);
@@ -818,7 +830,7 @@ pre code {
 .article :where(p, li) {
   color: var(--article-text);
 }
-.article :where(p, ul, ol, dl) {
+.article :where(p, ul, ol, dl):not(figure *) {
   max-width: 60ch;
 }
 .article .stats {
@@ -1461,11 +1473,9 @@ pre code {
   color: var(--ink);
   font-size: 0.9rem;
 }
-.notion-bridge-flow {
+.flow-steps:has(> li:nth-child(4):last-child) {
   grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-.th04-flow {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1.6rem;
 }
 .th04-overview {
   margin-bottom: 3.2rem;
@@ -1710,13 +1720,8 @@ pre code {
 }
 /* Newcomers see the step-by-step guide before the shortcuts below it. */
 .home-setup-agent > .home-expert-shortcut {
-  margin: 0.75rem 0 1.25rem;
-  padding: 0.75rem 1rem;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--tint);
+  margin: 0.5rem 0 1.25rem;
   color: var(--ink);
-  font-size: 0.9rem;
 }
 .home-expert-shortcut a {
   display: block;
@@ -1780,12 +1785,20 @@ pre code {
   gap: clamp(2.75rem, 5vw, 4rem);
 }
 .home-intro {
-  max-width: 48rem;
+  max-width: 56rem;
   text-align: center;
+}
+/* A question to the reader between the introduction and the buttons. */
+.home-question {
+  margin-block: 1.4rem 0;
+  color: var(--ink);
+  font-size: 1.35rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 .home-intro h1 {
   margin-inline: auto;
-  font-size: clamp(2.8rem, 6vw, 4.75rem);
+  font-size: clamp(2.4rem, 5.6vw, 4.5rem);
   line-height: 1.04;
   letter-spacing: -0.035em;
   text-wrap: balance;
@@ -2364,7 +2377,7 @@ pre code {
   background: var(--soft);
 }
 .percent-display {
-  padding: 1.2rem;
+  padding: 0.9rem 1.2rem;
   margin-block: 1rem;
   border-radius: 4px;
   background: var(--soft);
@@ -2378,7 +2391,9 @@ pre code {
   font-size: 0.9rem;
 }
 .percent-display strong {
+  display: block;
   font-size: 3rem;
+  line-height: 1.1;
   font-weight: 500;
   letter-spacing: -0.04em;
 }
@@ -2635,8 +2650,7 @@ pre code {
     grid-template-columns: 1fr;
   }
   .flow-steps,
-  .notion-bridge-flow,
-  .th04-flow {
+  .flow-steps:has(> li:nth-child(4):last-child) {
     grid-template-columns: 1fr;
     gap: 2rem;
   }
@@ -3039,8 +3053,7 @@ body:has(.language-suggestion) .back-to-top {
   margin-inline: auto;
   padding-block: 0.35rem;
   padding-inline: 1.1rem 0.35rem;
-  border: 1px solid var(--line);
-  border-inline-start: 2px solid var(--accent);
+  border: 1px solid var(--line-strong);
   border-radius: 6px;
   background: var(--page);
   box-shadow: 0 5px 20px rgb(32 37 43 / 8%);

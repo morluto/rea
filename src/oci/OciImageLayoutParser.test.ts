@@ -3246,20 +3246,26 @@ const expectConfigBudgetRefusal = async (
   return refused;
 };
 
+const malformedConfigFindings = (digest: string, ...details: string[]) =>
+  details.map((detail) => ({
+    kind: "malformed_blob_json",
+    digest,
+    path: null,
+    message: `Config ${digest} ${detail}`,
+  }));
+
 it("reports invalid rootfs.diff_ids members and keeps the other image facts", async () => {
   const root = await createTestTempDirectory("rea-oci-diff-ids-");
   const written = await writeOciImageLayoutFixture(root, {
     config: { diffIds: ["", "sha256:kept", 7 as unknown as string, ""] },
   });
   const report = await inspectLayout(root);
-  expect(report.findings).toEqual([
-    {
-      kind: "malformed_blob_json",
-      digest: written.configDigest,
-      path: null,
-      message: `Config ${written.configDigest} rootfs.diff_ids has 3 members that are not a nonempty string, first at [0]; they are omitted.`,
-    },
-  ]);
+  expect(report.findings).toEqual(
+    malformedConfigFindings(
+      written.configDigest,
+      "rootfs.diff_ids has 3 members that are not a nonempty string, first at [0]; they are omitted.",
+    ),
+  );
   expect(report.images[0]).toMatchObject({
     architecture: "amd64",
     rootfs_diff_ids: ["sha256:kept"],
@@ -3320,14 +3326,12 @@ it("reports a non-object config subobject and keeps the other image facts", asyn
     doc.config = [];
   });
   const report = await inspectLayout(root);
-  expect(report.findings).toEqual([
-    {
-      kind: "malformed_blob_json",
-      digest: written.configDigest,
-      path: null,
-      message: `Config ${written.configDigest} config is not a JSON object; its runtime facts are not modeled.`,
-    },
-  ]);
+  expect(report.findings).toEqual(
+    malformedConfigFindings(
+      written.configDigest,
+      "config is not a JSON object; its runtime facts are not modeled.",
+    ),
+  );
   expect(report.images[0]).toMatchObject({
     architecture: "amd64",
     os: "linux",
@@ -3350,14 +3354,12 @@ it("reports a non-object rootfs subobject and keeps the other image facts", asyn
     doc.rootfs = [];
   });
   const report = await inspectLayout(root);
-  expect(report.findings).toEqual([
-    {
-      kind: "malformed_blob_json",
-      digest: written.configDigest,
-      path: null,
-      message: `Config ${written.configDigest} rootfs is not a JSON object; its diff IDs are not modeled.`,
-    },
-  ]);
+  expect(report.findings).toEqual(
+    malformedConfigFindings(
+      written.configDigest,
+      "rootfs is not a JSON object; its diff IDs are not modeled.",
+    ),
+  );
   expect(report.images[0]).toMatchObject({
     architecture: "amd64",
     os: "linux",
@@ -3438,14 +3440,12 @@ it("reports malformed history and keeps the readable records", async () => {
     doc.history = [false, { created_by: "RUN true", empty_layer: false }, 3];
   });
   const report = await inspectLayout(root);
-  expect(report.findings).toEqual([
-    {
-      kind: "malformed_blob_json",
-      digest: written.configDigest,
-      path: null,
-      message: `Config ${written.configDigest} history has 2 members that are not a JSON object, first at [0]; they are omitted.`,
-    },
-  ]);
+  expect(report.findings).toEqual(
+    malformedConfigFindings(
+      written.configDigest,
+      "history has 2 members that are not a JSON object, first at [0]; they are omitted.",
+    ),
+  );
   expect(report.images[0]).toMatchObject({
     architecture: "amd64",
     os: "linux",
@@ -3461,20 +3461,13 @@ it("reports malformed fields inside history records and keeps the readable field
     doc.history = [{ created_by: 7, empty_layer: "false", comment: "kept" }];
   });
   const report = await inspectLayout(root);
-  expect(report.findings).toEqual([
-    {
-      kind: "malformed_blob_json",
-      digest: written.configDigest,
-      path: null,
-      message: `Config ${written.configDigest} history has 1 member whose created_by is not a string, first at [0]; it is not modeled.`,
-    },
-    {
-      kind: "malformed_blob_json",
-      digest: written.configDigest,
-      path: null,
-      message: `Config ${written.configDigest} history has 1 member whose empty_layer is not a boolean, first at [0]; it is not modeled.`,
-    },
-  ]);
+  expect(report.findings).toEqual(
+    malformedConfigFindings(
+      written.configDigest,
+      "history has 1 member whose created_by is not a string, first at [0]; it is not modeled.",
+      "history has 1 member whose empty_layer is not a boolean, first at [0]; it is not modeled.",
+    ),
+  );
   expect(report.images[0]?.history).toEqual([
     {
       created: null,

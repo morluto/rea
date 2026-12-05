@@ -148,7 +148,7 @@
         </nav>
         <div class="header-social">
           <details class="language-picker" data-i18n-skip><summary><span aria-hidden="true">文 / A</span> <span>English</span></summary><nav aria-label="English"><a href="./" lang="en" dir="ltr" data-language="en" aria-current="true">English</a><a href="./zh-CN/" lang="zh-CN" dir="ltr" data-language="zh-CN">简体中文</a><a href="./zh-TW/" lang="zh-TW" dir="ltr" data-language="zh-TW">繁體中文</a><a href="./ja/" lang="ja" dir="ltr" data-language="ja">日本語</a><a href="./ko/" lang="ko" dir="ltr" data-language="ko">한국어</a><a href="./tr/" lang="tr" dir="ltr" data-language="tr">Türkçe</a><a href="./ru/" lang="ru" dir="ltr" data-language="ru">Русский</a><a href="./vi/" lang="vi" dir="ltr" data-language="vi">Tiếng Việt</a><a href="./th/" lang="th" dir="ltr" data-language="th">ไทย</a><a href="./de/" lang="de" dir="ltr" data-language="de">Deutsch</a><a href="./es/" lang="es" dir="ltr" data-language="es">Español</a><a href="./fr/" lang="fr" dir="ltr" data-language="fr">Français</a><a href="./uk/" lang="uk" dir="ltr" data-language="uk">Українська</a><a href="./pl/" lang="pl" dir="ltr" data-language="pl">Polski</a><a href="./pt-BR/" lang="pt-BR" dir="ltr" data-language="pt-BR">Português (Brasil)</a><a href="./ar/" lang="ar" dir="rtl" data-language="ar">العربية</a><a href="./fa/" lang="fa" dir="rtl" data-language="fa">فارسی</a><a href="./id/" lang="id" dir="ltr" data-language="id">Bahasa Indonesia</a><a href="./it/" lang="it" dir="ltr" data-language="it">Italiano</a><a href="./el/" lang="el" dir="ltr" data-language="el">Ελληνικά</a><a href="./ml/" lang="ml" dir="ltr" data-language="ml">മലയാളം</a><a href="./ur-Latn/" lang="ur-Latn" dir="ltr" data-language="ur-Latn">Roman Urdu</a><a href="./ro/" lang="ro" dir="ltr" data-language="ro">Română</a><a href="./bg/" lang="bg" dir="ltr" data-language="bg">Български</a><a href="./hi/" lang="hi" dir="ltr" data-language="hi">हिन्दी</a><a href="./nl/" lang="nl" dir="ltr" data-language="nl">Nederlands</a><a href="./bn/" lang="bn" dir="ltr" data-language="bn">বাংলা</a></nav></details>
-          <button class="theme-toggle" type="button" data-theme-toggle hidden>
+          <button class="theme-toggle" type="button" data-theme-toggle>
             <svg class="theme-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
               <path d="M20.9 13a9 9 0 0 1-9.9-9.9A9 9 0 1 0 20.9 13Z" />
             </svg>
@@ -177,6 +177,18 @@
             </svg>
             <span class="nav-github-count" hidden aria-hidden="true"></span>
           </a>
+          <script>
+            // Show the saved star count before the first paint so the navigation
+            // does not shift once the page script runs.
+            try {
+              const saved = JSON.parse(localStorage.getItem("rea-github-stars") ?? "null");
+              if (Number.isSafeInteger(saved?.stars) && saved.stars >= 0) {
+                const count = document.currentScript.previousElementSibling.lastElementChild;
+                count.textContent = new Intl.NumberFormat(document.documentElement.lang).format(saved.stars);
+                count.hidden = false;
+              }
+            } catch {}
+          </script>
           <a
             class="nav-discord"
             href="https://discord.gg/GkcryMnJDM"
@@ -223,11 +235,16 @@
       <section class="container hero home-hero" id="setup">
         <div class="home-start-grid">
           <div class="home-intro">
-            <h1>Find out how<br />software works.</h1>
+            <h1>Reverse engineer anything.<br />Reimagine everything.</h1>
             <p class="lede">
-              Ask your coding agent about an app, a game or a website. REA gives
-              it the tools to inspect the code behind the answer.
+              Understand how software works, from what an app does on screen
+              down to its machine code.
             </p>
+            <p class="lede">
+              Ask your agent about an app, a game or a website, and REA gives it
+              the tools to figure out how the magic works.
+            </p>
+            <p class="home-question">So, what will you build?</p>
             <div class="actions">
               <a class="button" href="get-started/">Get started</a>
               <a class="text-link" href="#dinosaur">See an example ↓</a>
@@ -1109,6 +1126,20 @@ SPEED: 6</code></pre>
                 REA helps the agent read the code behind the % button. It
                 applies two different rules:
               </p>
+              <div class="code-block">
+                <div class="code-header">
+                  <span>Readable summary of the % handler</span>
+                </div>
+                <pre><code>if (operation == multiply || operation == divide) {
+  percent = current / 100;
+} else {
+  <span class="code-key">percent = current * previous / 100;</span>
+}</code></pre>
+              </div>
+              <p>
+                For this example, <code>previous = 200</code> and
+                <code>current = 10</code>.
+              </p>
               <dl class="percent-rules">
                 <div>
                   <dt>With +</dt>
@@ -1186,28 +1217,11 @@ SPEED: 6</code></pre>
                 <p class="percent-status" data-percent-status role="status">
                   10% of 200 = 20. Then 200 + 20 = 220.
                 </p>
-                <figcaption>
-                  Interactive illustration of the inspected percentage rule.
-                </figcaption>
               </figure>
             </div>
           </div>
           <details class="home-evidence-details">
-            <summary>See the real code and how the answer was checked</summary>
-            <p>
-              For this example, <code>previous = 200</code> and
-              <code>current = 10</code>.
-            </p>
-            <div class="code-block">
-              <div class="code-header">
-                <span>Readable summary of the % handler</span>
-              </div>
-              <pre><code>if (operation == multiply || operation == divide) {
-  percent = current / 100;
-} else {
-  <span class="code-key">percent = current * previous / 100;</span>
-}</code></pre>
-            </div>
+            <summary>See how the answer was checked</summary>
             <figure class="workflow-figure calculator-trace">
               <p class="figure-title">
                 From the installed app to a working % button
