@@ -41,6 +41,11 @@ const expectRendererTarget = (
   ).toEqual(target === null ? [] : [target]);
 };
 
+const caseWithoutUnknowns = <Name extends string, Source extends string>(
+  name: Name,
+  source: Source,
+) => ({ name, source, unknownOwner: false, unknownLoad: false }) as const;
+
 const loaderCases = [
   {
     name: "returned module",
@@ -48,13 +53,10 @@ const loaderCases = [
     unknownOwner: true,
     unknownLoad: true,
   },
-  {
-    name: "returned local",
-    source:
-      'const get=()=>({require(){}});get().require("../shared/window.cjs");',
-    unknownOwner: false,
-    unknownLoad: false,
-  },
+  caseWithoutUnknowns(
+    "returned local",
+    'const get=()=>({require(){}});get().require("../shared/window.cjs");',
+  ),
   {
     name: "returned module call wrapper",
     source:
@@ -72,34 +74,22 @@ const loaderCases = [
     requiredUnknownExpression:
       'get.apply(null,[]).require("../shared/window.cjs")',
   },
-  {
-    name: "local call wrapper override",
-    source:
-      'const get=()=>module;get.call=()=>({require(){}});get.call(null).require("../shared/window.cjs");',
-    unknownOwner: false,
-    unknownLoad: false,
-  },
-  {
-    name: "local apply wrapper override",
-    source:
-      'const get=()=>module;get.apply=()=>({require(){}});get.apply(null,[]).require("../shared/window.cjs");',
-    unknownOwner: false,
-    unknownLoad: false,
-  },
-  {
-    name: "lost call wrapper receiver",
-    source:
-      'const get=()=>module;(0,get.call)(null).require("../shared/window.cjs");',
-    unknownOwner: false,
-    unknownLoad: false,
-  },
-  {
-    name: "lost apply wrapper receiver",
-    source:
-      'const get=()=>module;(0,get.apply)(null,[]).require("../shared/window.cjs");',
-    unknownOwner: false,
-    unknownLoad: false,
-  },
+  caseWithoutUnknowns(
+    "local call wrapper override",
+    'const get=()=>module;get.call=()=>({require(){}});get.call(null).require("../shared/window.cjs");',
+  ),
+  caseWithoutUnknowns(
+    "local apply wrapper override",
+    'const get=()=>module;get.apply=()=>({require(){}});get.apply(null,[]).require("../shared/window.cjs");',
+  ),
+  caseWithoutUnknowns(
+    "lost call wrapper receiver",
+    'const get=()=>module;(0,get.call)(null).require("../shared/window.cjs");',
+  ),
+  caseWithoutUnknowns(
+    "lost apply wrapper receiver",
+    'const get=()=>module;(0,get.apply)(null,[]).require("../shared/window.cjs");',
+  ),
   {
     name: "captured call wrapper host receiver",
     source:
@@ -118,27 +108,18 @@ const loaderCases = [
     requiredUnknownExpression:
       'invoke.call(get,null,[]).require("../shared/window.cjs")',
   },
-  {
-    name: "captured call wrapper local receiver",
-    source:
-      'const get=()=>module;const local=()=>({require(){}});const invoke=get.call;invoke.call(local,null).require("../shared/window.cjs");',
-    unknownOwner: false,
-    unknownLoad: false,
-  },
-  {
-    name: "captured apply wrapper local receiver",
-    source:
-      'const get=()=>module;const local=()=>({require(){}});const invoke=get.apply;invoke.call(local,null,[]).require("../shared/window.cjs");',
-    unknownOwner: false,
-    unknownLoad: false,
-  },
-  {
-    name: "inactive callable default",
-    source:
-      'function host(){return module;}const {make=host}={make(){return {};}};make().require=()=>{};require("./local.cjs");',
-    unknownOwner: false,
-    unknownLoad: false,
-  },
+  caseWithoutUnknowns(
+    "captured call wrapper local receiver",
+    'const get=()=>module;const local=()=>({require(){}});const invoke=get.call;invoke.call(local,null).require("../shared/window.cjs");',
+  ),
+  caseWithoutUnknowns(
+    "captured apply wrapper local receiver",
+    'const get=()=>module;const local=()=>({require(){}});const invoke=get.apply;invoke.call(local,null,[]).require("../shared/window.cjs");',
+  ),
+  caseWithoutUnknowns(
+    "inactive callable default",
+    'function host(){return module;}const {make=host}={make(){return {};}};make().require=()=>{};require("./local.cjs");',
+  ),
   {
     name: "active callable default",
     source:
@@ -146,13 +127,10 @@ const loaderCases = [
     unknownOwner: true,
     unknownLoad: true,
   },
-  {
-    name: "inactive array callable default",
-    source:
-      'function host(){return module;}const [make=host]=[()=>({})];make().require=()=>{};require("./local.cjs");',
-    unknownOwner: false,
-    unknownLoad: false,
-  },
+  caseWithoutUnknowns(
+    "inactive array callable default",
+    'function host(){return module;}const [make=host]=[()=>({})];make().require=()=>{};require("./local.cjs");',
+  ),
   {
     name: "iterator callable default",
     source:
@@ -160,20 +138,14 @@ const loaderCases = [
     unknownOwner: true,
     unknownLoad: true,
   },
-  {
-    name: "generator local result",
-    source:
-      'function* get(){yield module;}const api=get();api.require=()=>{};api.require("../shared/window.cjs");',
-    unknownOwner: false,
-    unknownLoad: false,
-  },
-  {
-    name: "async local result",
-    source:
-      'async function get(){return module;}const api=get();api.require=()=>{};api.require("../shared/window.cjs");',
-    unknownOwner: false,
-    unknownLoad: false,
-  },
+  caseWithoutUnknowns(
+    "generator local result",
+    'function* get(){yield module;}const api=get();api.require=()=>{};api.require("../shared/window.cjs");',
+  ),
+  caseWithoutUnknowns(
+    "async local result",
+    'async function get(){return module;}const api=get();api.require=()=>{};api.require("../shared/window.cjs");',
+  ),
   {
     name: "awaited module result",
     source:
@@ -188,20 +160,14 @@ const loaderCases = [
     unknownOwner: true,
     unknownLoad: true,
   },
-  {
-    name: "awaited generator local",
-    source:
-      '(async()=>{function* get(){yield module;}const api=await get();api.require=()=>{};api.require("../shared/window.cjs");})();',
-    unknownOwner: false,
-    unknownLoad: false,
-  },
-  {
-    name: "awaited async local",
-    source:
-      '(async()=>{const get=async()=>({require(){}});const api=await get();api.require("../shared/window.cjs");})();',
-    unknownOwner: false,
-    unknownLoad: false,
-  },
+  caseWithoutUnknowns(
+    "awaited generator local",
+    '(async()=>{function* get(){yield module;}const api=await get();api.require=()=>{};api.require("../shared/window.cjs");})();',
+  ),
+  caseWithoutUnknowns(
+    "awaited async local",
+    '(async()=>{const get=async()=>({require(){}});const api=await get();api.require("../shared/window.cjs");})();',
+  ),
   {
     name: "prototype extra host write",
     source:
@@ -209,13 +175,10 @@ const loaderCases = [
     unknownOwner: true,
     unknownLoad: true,
   },
-  {
-    name: "prototype extra local write",
-    source:
-      'const [api]=[{}];Array.prototype.extra=1;api.require=()=>{};api.require("../shared/window.cjs");',
-    unknownOwner: false,
-    unknownLoad: false,
-  },
+  caseWithoutUnknowns(
+    "prototype extra local write",
+    'const [api]=[{}];Array.prototype.extra=1;api.require=()=>{};api.require("../shared/window.cjs");',
+  ),
   {
     name: "custom iterator host write",
     source:
@@ -244,13 +207,10 @@ const loaderCases = [
     unknownOwner: true,
     unknownLoad: true,
   },
-  {
-    name: "Object prototype extra local",
-    source:
-      'Object.prototype.extra=module;const [api]=[{require(){}}];api.require("../shared/window.cjs");',
-    unknownOwner: false,
-    unknownLoad: false,
-  },
+  caseWithoutUnknowns(
+    "Object prototype extra local",
+    'Object.prototype.extra=module;const [api]=[{require(){}}];api.require("../shared/window.cjs");',
+  ),
   {
     name: "replaced host method",
     source:
@@ -258,13 +218,10 @@ const loaderCases = [
     unknownOwner: true,
     unknownLoad: true,
   },
-  {
-    name: "replaced local method",
-    source:
-      'const box={make(){return module;}};box.make=()=>({require(){}});box.make().require("../shared/window.cjs");',
-    unknownOwner: false,
-    unknownLoad: false,
-  },
+  caseWithoutUnknowns(
+    "replaced local method",
+    'const box={make(){return module;}};box.make=()=>({require(){}});box.make().require("../shared/window.cjs");',
+  ),
   {
     name: "captured factory host",
     source:
@@ -272,13 +229,10 @@ const loaderCases = [
     unknownOwner: true,
     unknownLoad: true,
   },
-  {
-    name: "captured factory local",
-    source:
-      'let make=()=>({require(){}});const box={make};make=()=>module;box.make().require("../shared/window.cjs");',
-    unknownOwner: false,
-    unknownLoad: false,
-  },
+  caseWithoutUnknowns(
+    "captured factory local",
+    'let make=()=>({require(){}});const box={make};make=()=>module;box.make().require("../shared/window.cjs");',
+  ),
   {
     name: "captured array factory",
     source:
@@ -300,13 +254,10 @@ const loaderCases = [
     unknownOwner: true,
     unknownLoad: true,
   },
-  {
-    name: "copied local factory",
-    source:
-      'const old={make:()=>({require(){}})};const box={...old};old.make=()=>module;box.make().require("../shared/window.cjs");',
-    unknownOwner: false,
-    unknownLoad: false,
-  },
+  caseWithoutUnknowns(
+    "copied local factory",
+    'const old={make:()=>({require(){}})};const box={...old};old.make=()=>module;box.make().require("../shared/window.cjs");',
+  ),
   {
     name: "wrapper before pattern replacement",
     source:
@@ -340,13 +291,10 @@ const loaderCases = [
     absentUnknownExpression:
       'box.child.inner.make().require("../shared/window.cjs")',
   },
-  {
-    name: "fresh deep child local capture",
-    source:
-      'const old={child:{inner:{make:()=>({require(){}})}}};const box={...old};old.child={inner:{make:()=>module}};old.child.inner.make=()=>module;box.child.inner.make().require("../shared/window.cjs");',
-    unknownOwner: false,
-    unknownLoad: false,
-  },
+  caseWithoutUnknowns(
+    "fresh deep child local capture",
+    'const old={child:{inner:{make:()=>({require(){}})}}};const box={...old};old.child={inner:{make:()=>module}};old.child.inner.make=()=>module;box.child.inner.make().require("../shared/window.cjs");',
+  ),
   {
     name: "fresh deep child host capture",
     source:
@@ -361,13 +309,10 @@ const loaderCases = [
     unknownOwner: true,
     unknownLoad: true,
   },
-  {
-    name: "twice copied local factory",
-    source:
-      'const old={make:()=>({require(){}})};const middle={...old};old.make=()=>module;const box={...middle};middle.make=()=>module;box.make().require("../shared/window.cjs");',
-    unknownOwner: false,
-    unknownLoad: false,
-  },
+  caseWithoutUnknowns(
+    "twice copied local factory",
+    'const old={make:()=>({require(){}})};const middle={...old};old.make=()=>module;const box={...middle};middle.make=()=>module;box.make().require("../shared/window.cjs");',
+  ),
   {
     name: "assigned rest captured module",
     source:
@@ -375,13 +320,10 @@ const loaderCases = [
     unknownOwner: true,
     unknownLoad: true,
   },
-  {
-    name: "assigned rest captured local",
-    source:
-      'const holder={};const old={loader:{require(){}}};({...holder.box}=old);old.loader=module;holder.box.loader.require("../shared/window.cjs");',
-    unknownOwner: false,
-    unknownLoad: false,
-  },
+  caseWithoutUnknowns(
+    "assigned rest captured local",
+    'const holder={};const old={loader:{require(){}}};({...holder.box}=old);old.loader=module;holder.box.loader.require("../shared/window.cjs");',
+  ),
   {
     name: "copied child later host factory",
     source:
@@ -389,13 +331,10 @@ const loaderCases = [
     unknownOwner: true,
     unknownLoad: true,
   },
-  {
-    name: "copied child later local factory",
-    source:
-      'const old={child:{make:()=>module}};const box={...old};old.child.make=()=>({require(){}});box.child.make().require("../shared/window.cjs");',
-    unknownOwner: false,
-    unknownLoad: false,
-  },
+  caseWithoutUnknowns(
+    "copied child later local factory",
+    'const old={child:{make:()=>module}};const box={...old};old.child.make=()=>({require(){}});box.child.make().require("../shared/window.cjs");',
+  ),
   {
     name: "captured child later module",
     source:
@@ -403,13 +342,10 @@ const loaderCases = [
     unknownOwner: true,
     unknownLoad: true,
   },
-  {
-    name: "captured child later local",
-    source:
-      'const inner={loader:module};const box={inner};inner.loader={require(){}};box.inner.loader.require("../shared/window.cjs");',
-    unknownOwner: false,
-    unknownLoad: false,
-  },
+  caseWithoutUnknowns(
+    "captured child later local",
+    'const inner={loader:module};const box={inner};inner.loader={require(){}};box.inner.loader.require("../shared/window.cjs");',
+  ),
   {
     name: "Windows relative require",
     source: `require(${JSON.stringify("..\\shared\\window.cjs")});`,
