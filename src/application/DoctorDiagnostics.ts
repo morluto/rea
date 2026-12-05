@@ -24,9 +24,10 @@ import type {
   DoctorProviderProbeHost,
   StaticDoctorProviderSettings,
 } from "./Doctor.js";
-import type {
-  DoctorCheck,
-  DoctorProviderInspection,
+import {
+  MAC_HOPPER_PYTHON_SETTINGS,
+  type DoctorCheck,
+  type DoctorProviderInspection,
 } from "../ports/DoctorProviderInspection.js";
 import type { HopperSetupSupport } from "./LinuxHopper.js";
 import { settleConcurrent } from "./settleConcurrent.js";
@@ -86,7 +87,7 @@ const collectProviderDiagnostics = async (
         const hopperPath = location.value;
         const [hopperVersionCheck, hopperDemoCheck] = await settleConcurrent([
           optionalHopperVersionCheck(providerHost, hopperPath, configuration),
-          optionalHopperDemoCheck(providerHost, hopperPath),
+          optionalHopperDemoCheck(providerHost, hopperPath, configuration),
         ]);
         return { hopperPath, hopperVersionCheck, hopperDemoCheck };
       })(),
@@ -481,10 +482,21 @@ const optionalHopperVersionCheck = async (
 const optionalHopperDemoCheck = async (
   host: DoctorProviderProbeHost,
   hopperPath: string | undefined,
-): Promise<DoctorCheck | undefined> =>
-  host.platform !== "linux" || hopperPath === undefined
-    ? undefined
-    : host.linuxDemoRuntimeCheck();
+  configuration: DoctorProviderConfiguration | undefined,
+): Promise<DoctorCheck | undefined> => {
+  if (hopperPath === undefined) return undefined;
+  if (host.platform === "linux") return host.linuxDemoRuntimeCheck();
+  if (host.platform !== "darwin" || host.macHopperPythonCheck === undefined)
+    return undefined;
+  // The probe would fall back to another HOME or developer directory.
+  const unresolved = firstUnresolvedSetting(
+    configuration,
+    () => MAC_HOPPER_PYTHON_SETTINGS,
+  );
+  return unresolved === undefined
+    ? host.macHopperPythonCheck(hopperPath)
+    : unresolvedSettingCheck("hopper-python", unresolved);
+};
 
 const optionalIlspyCheck = async (
   host: DoctorProviderProbeHost,
