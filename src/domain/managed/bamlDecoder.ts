@@ -23,142 +23,73 @@ import {
   WPF_BAML_KNOWN_TYPES,
 } from "./wpfBamlKnownTypes.js";
 
-/** BamlRecordType names, in record type order (dotnet/wpf BamlRecords.cs). */
-const RECORD_NAMES = [
-  "Unknown",
-  "DocumentStart",
-  "DocumentEnd",
-  "ElementStart",
-  "ElementEnd",
-  "Property",
-  "PropertyCustom",
-  "PropertyComplexStart",
-  "PropertyComplexEnd",
-  "PropertyArrayStart",
-  "PropertyArrayEnd",
-  "PropertyIListStart",
-  "PropertyIListEnd",
-  "PropertyIDictionaryStart",
-  "PropertyIDictionaryEnd",
-  "LiteralContent",
-  "Text",
-  "TextWithConverter",
-  "RoutedEvent",
-  "ClrEvent",
-  "XmlnsProperty",
-  "XmlAttribute",
-  "ProcessingInstruction",
-  "Comment",
-  "DefTag",
-  "DefAttribute",
-  "EndAttributes",
-  "PIMapping",
-  "AssemblyInfo",
-  "TypeInfo",
-  "TypeSerializerInfo",
-  "AttributeInfo",
-  "StringInfo",
-  "PropertyStringReference",
-  "PropertyTypeReference",
-  "PropertyWithExtension",
-  "PropertyWithConverter",
-  "DeferableContentStart",
-  "DefAttributeKeyString",
-  "DefAttributeKeyType",
-  "KeyElementStart",
-  "KeyElementEnd",
-  "ConstructorParametersStart",
-  "ConstructorParametersEnd",
-  "ConstructorParameterType",
-  "ConnectionId",
-  "ContentProperty",
-  "NamedElementStart",
-  "StaticResourceStart",
-  "StaticResourceEnd",
-  "StaticResourceId",
-  "TextWithId",
-  "PresentationOptionsAttribute",
-  "LineNumberAndPosition",
-  "LinePosition",
-  "OptimizedStaticResource",
-  "PropertyWithStaticResourceId",
+/** BamlRecordType order (dotnet/wpf BamlRecords.cs).
+ * Fixed widths count bytes after the type byte.
+ * Variable records start with a 7-bit size that includes its own bytes.
+ */
+const RECORD_LAYOUTS = [
+  ["Unknown", null],
+  ["DocumentStart", 6],
+  ["DocumentEnd", 0],
+  ["ElementStart", 3],
+  ["ElementEnd", 0],
+  ["Property", "variable"],
+  ["PropertyCustom", "variable"],
+  ["PropertyComplexStart", 2],
+  ["PropertyComplexEnd", 0],
+  ["PropertyArrayStart", 2],
+  ["PropertyArrayEnd", 0],
+  ["PropertyIListStart", 2],
+  ["PropertyIListEnd", 0],
+  ["PropertyIDictionaryStart", 2],
+  ["PropertyIDictionaryEnd", 0],
+  ["LiteralContent", "variable"],
+  ["Text", "variable"],
+  ["TextWithConverter", "variable"],
+  ["RoutedEvent", "variable"],
+  ["ClrEvent", "variable"],
+  ["XmlnsProperty", "variable"],
+  ["XmlAttribute", "variable"],
+  ["ProcessingInstruction", "variable"],
+  ["Comment", "variable"],
+  ["DefTag", "variable"],
+  ["DefAttribute", "variable"],
+  ["EndAttributes", 0],
+  ["PIMapping", "variable"],
+  ["AssemblyInfo", "variable"],
+  ["TypeInfo", "variable"],
+  ["TypeSerializerInfo", "variable"],
+  ["AttributeInfo", "variable"],
+  ["StringInfo", "variable"],
+  ["PropertyStringReference", 4],
+  ["PropertyTypeReference", 4],
+  ["PropertyWithExtension", 6],
+  ["PropertyWithConverter", "variable"],
+  ["DeferableContentStart", 4],
+  ["DefAttributeKeyString", "variable"],
+  ["DefAttributeKeyType", 9],
+  ["KeyElementStart", 9],
+  ["KeyElementEnd", 0],
+  ["ConstructorParametersStart", 0],
+  ["ConstructorParametersEnd", 0],
+  ["ConstructorParameterType", 2],
+  ["ConnectionId", 4],
+  ["ContentProperty", 2],
+  ["NamedElementStart", 3],
+  ["StaticResourceStart", 3],
+  ["StaticResourceEnd", 0],
+  ["StaticResourceId", 2],
+  ["TextWithId", "variable"],
+  ["PresentationOptionsAttribute", "variable"],
+  ["LineNumberAndPosition", 8],
+  ["LinePosition", 4],
+  ["OptimizedStaticResource", 3],
+  ["PropertyWithStaticResourceId", 4],
 ] as const;
-type RecordName = (typeof RECORD_NAMES)[number];
+type RecordName = (typeof RECORD_LAYOUTS)[number][0];
 const RECORD = Object.fromEntries(
-  RECORD_NAMES.map((name, index) => [name, index]),
+  RECORD_LAYOUTS.map(([name], index) => [name, index]),
 ) as Record<RecordName, number>;
-
-/** Records whose size follows the type byte as a 7-bit integer that counts itself. */
-const VARIABLE_SIZED = new Set<number>(
-  (
-    [
-      "Property",
-      "PropertyCustom",
-      "LiteralContent",
-      "Text",
-      "TextWithConverter",
-      "RoutedEvent",
-      "ClrEvent",
-      "XmlnsProperty",
-      "XmlAttribute",
-      "ProcessingInstruction",
-      "Comment",
-      "DefTag",
-      "DefAttribute",
-      "PIMapping",
-      "AssemblyInfo",
-      "TypeInfo",
-      "TypeSerializerInfo",
-      "AttributeInfo",
-      "StringInfo",
-      "PropertyWithConverter",
-      "DefAttributeKeyString",
-      "TextWithId",
-      "PresentationOptionsAttribute",
-    ] as const
-  ).map((name) => RECORD[name]),
-);
-
-/** Data bytes after the type byte of each fixed-size record. */
-const FIXED_SIZE = new Map<number, number>(
-  (
-    [
-      ["DocumentStart", 6],
-      ["DocumentEnd", 0],
-      ["ElementStart", 3],
-      ["ElementEnd", 0],
-      ["PropertyComplexStart", 2],
-      ["PropertyComplexEnd", 0],
-      ["PropertyArrayStart", 2],
-      ["PropertyArrayEnd", 0],
-      ["PropertyIListStart", 2],
-      ["PropertyIListEnd", 0],
-      ["PropertyIDictionaryStart", 2],
-      ["PropertyIDictionaryEnd", 0],
-      ["EndAttributes", 0],
-      ["PropertyStringReference", 4],
-      ["PropertyTypeReference", 4],
-      ["PropertyWithExtension", 6],
-      ["DeferableContentStart", 4],
-      ["DefAttributeKeyType", 9],
-      ["KeyElementStart", 9],
-      ["KeyElementEnd", 0],
-      ["ConstructorParametersStart", 0],
-      ["ConstructorParametersEnd", 0],
-      ["ConstructorParameterType", 2],
-      ["ConnectionId", 4],
-      ["ContentProperty", 2],
-      ["NamedElementStart", 3],
-      ["StaticResourceStart", 3],
-      ["StaticResourceEnd", 0],
-      ["StaticResourceId", 2],
-      ["LineNumberAndPosition", 8],
-      ["LinePosition", 4],
-      ["OptimizedStaticResource", 3],
-      ["PropertyWithStaticResourceId", 4],
-    ] as const
-  ).map(([name, size]) => [RECORD[name], size]),
-);
 
 /** BamlAttributeUsage.RuntimeName: the property that names an element. */
 const RUNTIME_NAME_USAGE = 3;
@@ -652,10 +583,17 @@ export const decodeBaml = (
       );
     const recordStart = offset;
     const type = reader.u8(offset);
-    const name = RECORD_NAMES[type];
+    const layout = RECORD_LAYOUTS[type];
+    if (layout === undefined || layout[1] === null)
+      throw malformedInput(
+        BAML_FORMAT,
+        `Byte 0x${type.toString(16)} is not a BAML record type`,
+        { offset, field: "record.type" },
+      );
+    const [name, width] = layout;
     let dataStart = offset + 1;
     let end: number;
-    if (VARIABLE_SIZED.has(type)) {
+    if (width === "variable") {
       const size = readInt7(bytes, dataStart);
       if (!size.ok)
         throw size.error === "truncated"
@@ -679,17 +617,7 @@ export const decodeBaml = (
       end = dataStart + size.value.value;
       dataStart += size.value.size;
     } else {
-      const fixed =
-        name === undefined || name === "Unknown"
-          ? undefined
-          : FIXED_SIZE.get(type);
-      if (fixed === undefined)
-        throw malformedInput(
-          BAML_FORMAT,
-          `Byte 0x${type.toString(16)} is not a BAML record type`,
-          { offset, field: "record.type" },
-        );
-      end = dataStart + fixed;
+      end = dataStart + width;
     }
     if (end > bytes.length)
       throw truncatedInput(BAML_FORMAT, `${String(name)} record is truncated`, {
@@ -700,7 +628,7 @@ export const decodeBaml = (
           requiredBytes: end - recordStart,
         },
       });
-    const recordName = name as RecordName;
+    const recordName: RecordName = name;
     recordCounts[recordName] = (recordCounts[recordName] ?? 0) + 1;
     const cursor = new RecordCursor(reader, dataStart, end, recordName);
 
