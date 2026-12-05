@@ -1,9 +1,7 @@
 import { expect, it } from "vitest";
 import { parseElfDependenciesFromHandle } from "./ElfDependencyParser.js";
-import {
-  elfDependencyByteSource,
-  elfDependencyFixture,
-} from "./ElfDependencies.fixture.js";
+import { elfDependencyFixture } from "./ElfDependencies.fixture.js";
+import { elfFixtureByteSource } from "./ElfByteSource.fixture.js";
 import { inspectElfDependenciesInputSchema } from "../../domain/native/elfDependencies.js";
 import { digestCanonicalValue } from "../../domain/canonicalDigest.js";
 import { projectView } from "../../../tests/fixtures/projectAnalysisView.js";
@@ -16,7 +14,7 @@ const input = inspectElfDependenciesInputSchema.parse({
 
 const decode = (bytes: Buffer) =>
   parseElfDependenciesFromHandle(
-    elfDependencyByteSource(bytes),
+    elfFixtureByteSource(bytes),
     { path: input.path, sha256: "a".repeat(64), bytes: bytes.length },
     input,
     async () => {},
