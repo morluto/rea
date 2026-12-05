@@ -258,6 +258,7 @@
 * **update:** report Frida readiness after verified updates ([b0a910b](https://github.com/morluto/rea/commit/b0a910b8f4d2483528e382d54f9742af7c7ec28d))
 * **views:** refuse an unsupported parent's view kind and name evidence-json ([#15535](https://github.com/morluto/rea/issues/15535)) ([2f92d26](https://github.com/morluto/rea/commit/2f92d2699bf9e61ce9844b6b989cb33e963e5cf7))
 * **views:** size evidence-json pages to the effective agent result budget ([#15638](https://github.com/morluto/rea/issues/15638)) ([62e7c0b](https://github.com/morluto/rea/commit/62e7c0b05018b282ed5b3c20345e2d178401a5c0))
+* **website:** redraw the site icon so it reads clearly in browser tabs ([22e5dd2](https://github.com/morluto/rea/commit/22e5dd25dbc98158e2a5a2c140b91ac4c937c5ec))
 * **windows:** name the stale native artifact's version and its recovery ([#16741](https://github.com/morluto/rea/issues/16741)) ([a02a982](https://github.com/morluto/rea/commit/a02a982b2d253584b78183a0a52713985a77d60e))
 * **windows:** reject native addons with unusable delay-import tables ([#15216](https://github.com/morluto/rea/issues/15216)) ([608378c](https://github.com/morluto/rea/commit/608378c3112d146d6256653ceb3977932ffebd14))
 * **windows:** report the ACE count a private DACL check observed ([#14450](https://github.com/morluto/rea/issues/14450)) ([0985a6b](https://github.com/morluto/rea/commit/0985a6b053ae65932cf718040bd3b660a7a75bd5))
