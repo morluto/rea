@@ -407,6 +407,7 @@
 * **binary:** reuse the 64-bit scalar reader for signed values ([#16770](https://github.com/morluto/rea/issues/16770)) ([2fc5459](https://github.com/morluto/rea/commit/2fc54591f85c3a90023fe2c78de2b7c4f032aed1))
 * **binary:** share guid text formatting ([#15670](https://github.com/morluto/rea/issues/15670)) ([83785b0](https://github.com/morluto/rea/commit/83785b0b97cbb90f7d72f50455d86e766bc235b0))
 * **binary:** share raw load address projection ([#15901](https://github.com/morluto/rea/issues/15901)) ([c6aa2a0](https://github.com/morluto/rea/commit/c6aa2a0f858553f4442864180161cac72d8e4999))
+* **binary:** share session status options ([#17057](https://github.com/morluto/rea/issues/17057)) ([37da005](https://github.com/morluto/rea/commit/37da005e14bdf458bfb15f23b04f90686aad0a51))
 * **binary:** share snapshot recording inputs ([#17028](https://github.com/morluto/rea/issues/17028)) ([04d4a20](https://github.com/morluto/rea/commit/04d4a2039f7b7d7b135cd4e921023a514260b0c7))
 * **bink:** share table layout results ([#15736](https://github.com/morluto/rea/issues/15736)) ([67a4531](https://github.com/morluto/rea/commit/67a4531be25d7bf393178c08007e3857eb47c1ad))
 * **browser:** pass retained trace rows and filters directly ([#16673](https://github.com/morluto/rea/issues/16673)) ([0171965](https://github.com/morluto/rea/commit/01719650d3f698b9c122147e10fcf7e9e418add3))
