@@ -732,6 +732,21 @@ const probesForFormat = (
           "Extract the stored virtual files into a fresh owned directory, then inspect compatible source separately. Environment-file values and CA certificate bytes remain in local Evidence with their counts and byte lengths, the npm snapshot stays undecoded, and the executable stays unrun.",
       },
     ];
+  if (format === "squirrel-setup")
+    return [
+      {
+        operation: "inspect_squirrel_package",
+        authority: "artifact-bytes",
+        rationale:
+          "Report the bundled packages' NuGet identity, app files under lib/net45/, an Electron app at resources/app.asar or resources/app/, and RELEASES hash checks without running Setup.exe or Update.exe.",
+      },
+      {
+        operation: "extract_artifact",
+        authority: "artifact-bytes",
+        rationale:
+          "Extract the -full.nupkg into a fresh owned directory, then inventory or extract that package separately to reach its app files.",
+      },
+    ];
   if (format === "dotnet-bundle")
     return [
       {

@@ -297,6 +297,7 @@ export interface ArtifactReader {
     | "uefi"
     | "pyinstaller"
     | "dotnet-bundle"
+    | "squirrel-setup"
     | "bun-standalone"
     | "deno-standalone"
     | "node-sea"

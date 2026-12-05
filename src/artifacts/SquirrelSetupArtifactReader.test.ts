@@ -1,0 +1,163 @@
+import { access, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { buffer } from "node:stream/consumers";
+
+import { expect, it } from "vitest";
+
+import {
+  inventoryArtifact,
+  materializeArtifactInventory,
+  scanCanonicalArtifactInventory,
+} from "../../tests/fixtures/artifactInventory.js";
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import {
+  appendedPackageImage,
+  squirrelBundle,
+  squirrelFullPackage,
+  squirrelSetupImage,
+  zipOf,
+} from "../squirrel/SquirrelPackage.fixture.js";
+import { SquirrelSetupArtifactReader } from "./SquirrelSetupArtifactReader.js";
+
+const write = async (name: string, bytes: Buffer): Promise<string> => {
+  const path = join(await createTestTempDirectory("rea-squirrel-setup-"), name);
+  await writeFile(path, bytes);
+  return path;
+};
+
+it("inventories the DATA/131 bundle members of a Setup.exe", async () => {
+  const { bundle } = await squirrelBundle();
+  const graph = await inventoryArtifact(
+    await write("DemoSetup.exe", squirrelSetupImage(bundle)),
+  );
+  expect(graph.manifest.root_format).toBe("squirrel-setup");
+  expect(graph.coverage.status).toBe("complete");
+  expect(
+    graph.occurrences
+      .filter((row) => row.logical_path !== ".")
+      .map((row) => [row.logical_path, row.artifact_format, row.hash_status]),
+  ).toEqual([
+    ["DemoApp-1.2.3-full.nupkg", "zip", "verified"],
+    ["RELEASES", "file", "verified"],
+    // The fixture's Update.exe is an inert "MZ" text stub, not a PE.
+    ["Update.exe", "unknown", "verified"],
+  ]);
+  expect(graph.limitations.join(" ")).toContain("DATA/131 PE resource");
+});
+
+it("extracts the full package from a Setup.exe selected as a PE", async () => {
+  const { bundle, fullPackage } = await squirrelBundle();
+  const path = await write("DemoSetup.exe", squirrelSetupImage(bundle));
+  const snapshot = await scanCanonicalArtifactInventory(path);
+  const selected = snapshot.occurrences
+    .filter((row) => row.logical_path === "DemoApp-1.2.3-full.nupkg")
+    .map((row) => row.occurrence_id);
+  expect(selected).toHaveLength(1);
+  const output = join(
+    await createTestTempDirectory("rea-squirrel-out-"),
+    "out",
+  );
+  const extracted = await materializeArtifactInventory(
+    {
+      inputPath: path,
+      inputFormat: "pe",
+      outputRoot: output,
+      occurrenceIds: selected,
+      environment: process.env,
+      integrityPolicy: "fail",
+    },
+    path,
+    snapshot,
+  );
+  expect(extracted.artifacts.map((row) => row.relative_path)).toEqual([
+    "DemoApp-1.2.3-full.nupkg",
+  ]);
+  expect(
+    (await readFile(join(output, "DemoApp-1.2.3-full.nupkg"))).equals(
+      fullPackage,
+    ),
+  ).toBe(true);
+});
+
+it("relocates the bundle when constructed without a classification admission", async () => {
+  const { bundle, fullPackage } = await squirrelBundle();
+  const reader = new SquirrelSetupArtifactReader(
+    await write("Setup.exe", squirrelSetupImage(bundle)),
+  );
+  try {
+    const entries = [];
+    for await (const entry of reader.entries()) entries.push(entry);
+    const pkg = entries.find(
+      (entry) => entry.path === "DemoApp-1.2.3-full.nupkg",
+    );
+    if (pkg === undefined) throw new Error("package member is missing");
+    expect((await buffer(await reader.open(pkg))).equals(fullPackage)).toBe(
+      true,
+    );
+  } finally {
+    await reader.close();
+  }
+});
+
+it("never writes a hostile bundle member outside the output root", async () => {
+  const bundle = await zipOf([
+    { name: "../../evil-full.nupkg", data: "evil" },
+    { name: "RELEASES", data: "" },
+  ]);
+  const path = await write("DemoSetup.exe", squirrelSetupImage(bundle));
+  const outputRoot = join(
+    await createTestTempDirectory("rea-squirrel-out-"),
+    "out",
+  );
+  let inventoryError: unknown;
+  try {
+    const snapshot = await scanCanonicalArtifactInventory(path);
+    await materializeArtifactInventory(
+      {
+        inputPath: path,
+        // Setup.exe is admitted as a PE; extraction probes it for the bundle.
+        inputFormat: "pe",
+        outputRoot,
+        occurrenceIds: snapshot.occurrences.map((row) => row.occurrence_id),
+        environment: process.env,
+        integrityPolicy: "fail",
+      },
+      path,
+      snapshot,
+    );
+  } catch (cause: unknown) {
+    inventoryError = cause;
+  }
+  // Rejection is the expected outcome; if extraction ran, the hostile
+  // member still must not have escaped the output root.
+  expect(inventoryError).toBeDefined();
+  await expect(
+    access(join(outputRoot, "..", "evil-full.nupkg")),
+  ).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("keeps a PE without a DATA/131 bundle an executable", async () => {
+  const graph = await inventoryArtifact(
+    await write(
+      "VeloSetup.exe",
+      appendedPackageImage(await squirrelFullPackage({ appRoot: "lib/app/" })),
+    ),
+  );
+  expect(graph.manifest.root_format).toBe("pe");
+});
+
+it("refuses a Setup.exe reader whose file has no bundle", async () => {
+  const reader = new SquirrelSetupArtifactReader(
+    await write(
+      "plain.exe",
+      appendedPackageImage(await squirrelFullPackage({ appRoot: "lib/app/" })),
+    ),
+  );
+  try {
+    await expect(async () => {
+      for await (const _entry of reader.entries()) void _entry;
+    }).rejects.toMatchObject({ reason: "unsupported" });
+  } finally {
+    await reader.close();
+  }
+});
