@@ -564,6 +564,7 @@
 * **doctor:** share provider check classification ([#15754](https://github.com/morluto/rea/issues/15754)) ([8412025](https://github.com/morluto/rea/commit/8412025724edbb4c153b22f98820a915c00bacbe))
 * **dol:** reuse validated header sections ([#15978](https://github.com/morluto/rea/issues/15978)) ([1085c14](https://github.com/morluto/rea/commit/1085c1449114172510c483942674cdc1080ee61d))
 * **domain:** reuse graph projection and validation helpers ([#15173](https://github.com/morluto/rea/issues/15173)) ([5a213e4](https://github.com/morluto/rea/commit/5a213e43cac104918ce22f322121d6af4de77627))
+* **domain:** share exact timestamp fraction trimming ([#17158](https://github.com/morluto/rea/issues/17158)) ([137b69e](https://github.com/morluto/rea/commit/137b69ed504640459fd8a37e3afc019d622bb92c))
 * **domain:** share string and name comparison results ([#16334](https://github.com/morluto/rea/issues/16334)) ([7e1cb05](https://github.com/morluto/rea/commit/7e1cb05849f70ec0090d282f347682e602ea02b0))
 * **dotnet:** share assembly key classification ([#17040](https://github.com/morluto/rea/issues/17040)) ([7b7fe6b](https://github.com/morluto/rea/commit/7b7fe6bbbeab76cea1aedcf0e5159ffec4c67958))
 * **dotnet:** share assembly reference row identity ([#15702](https://github.com/morluto/rea/issues/15702)) ([7851c78](https://github.com/morluto/rea/commit/7851c78de1d0dd1beb5f0bc2768e7d6383c91034))
