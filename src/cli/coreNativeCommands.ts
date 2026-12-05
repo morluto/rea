@@ -127,7 +127,10 @@ export const registerCoreNativeCommands = (
       omit: noDocument,
       fields: {
         address: { description: "Exact provider memory address" },
-        length: { description: "Requested byte count" },
+        length: {
+          description:
+            "Requested byte count; delivered one page of at most 8,192 bytes — repeat from next_cursor for the rest",
+        },
       },
     },
     run,

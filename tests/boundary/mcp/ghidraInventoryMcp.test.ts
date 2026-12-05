@@ -2,6 +2,7 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { expect, it } from "vitest";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../../../src/domain/analysisResourceLimits.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { nativeAotPeFixture } from "../../fixtures/nativeaotPe.js";
 import { jsonValueSchema } from "../../../src/domain/jsonValue.js";
@@ -626,6 +627,79 @@ it("rejects contradictory provider output before emitting MCP Evidence", async (
       expect(parseMcpToolError(rejected)).not.toHaveProperty("evidence_id");
       expect(parseMcpToolError(rejected)).not.toHaveProperty("result");
     }
+  } finally {
+    await harness.close();
+  }
+});
+
+it("pages read_bytes at the agent result budget and continues from next_cursor", async () => {
+  const wireLengths: unknown[] = [];
+  const page = (address: string, length: number) => ({
+    address,
+    requested_bytes: length,
+    returned_bytes: length,
+    bytes_hex: "ff".repeat(length),
+    complete: true,
+  });
+  const harness = await connectGhidraMcp(
+    "read-bytes-paging",
+    (operation, input) => {
+      if (operation !== "read_bytes")
+        throw new Error(`Unexpected operation: ${operation}`);
+      wireLengths.push(input.length);
+      if (input.address === "0x400000")
+        return Promise.resolve(
+          ok(jsonValueSchema.parse(page("0x400000", 8192))),
+        );
+      if (input.address === "0x402000")
+        return Promise.resolve(
+          ok(jsonValueSchema.parse(page("0x402000", 1808))),
+        );
+      throw new Error(`Unexpected address: ${String(input.address)}`);
+    },
+  );
+  try {
+    const first = await harness.mcp.callTool({
+      name: "read_bytes",
+      arguments: { address: "0x400000", length: 10000 },
+    });
+    expect(first.isError).not.toBe(true);
+    const firstEvidence = sessionEvidence(
+      harness.session,
+      first.structuredContent,
+    );
+    expect(firstEvidence.normalized_result).toMatchObject({
+      address: "0x400000",
+      requested_bytes: 10000,
+      returned_bytes: 8192,
+      complete: false,
+      next_cursor: "0x402000",
+    });
+    expect(
+      (firstEvidence.normalized_result as { bytes_hex: string }).bytes_hex,
+    ).toHaveLength(8192 * 2);
+    // The whole delivered page, envelope included, must fit the budget the
+    // paging exists to respect — not just the hex payload.
+    expect(JSON.stringify(firstEvidence).length).toBeLessThan(
+      DEFAULT_AGENT_RESULT_BUDGET_BYTES,
+    );
+    const second = await harness.mcp.callTool({
+      name: "read_bytes",
+      arguments: { address: "0x402000", length: 1808 },
+    });
+    expect(second.isError).not.toBe(true);
+    expect(
+      sessionEvidence(harness.session, second.structuredContent)
+        .normalized_result,
+    ).toMatchObject({
+      address: "0x402000",
+      requested_bytes: 1808,
+      returned_bytes: 1808,
+      complete: true,
+      next_cursor: null,
+    });
+    // The bridge only ever sees one page-sized length per call.
+    expect(wireLengths).toEqual([8192, 1808]);
   } finally {
     await harness.close();
   }
