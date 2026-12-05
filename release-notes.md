@@ -850,6 +850,7 @@
 * **managed:** share member reference shape and target alignment ([#16361](https://github.com/morluto/rea/issues/16361)) ([b9716e5](https://github.com/morluto/rea/commit/b9716e531a9c55cb1d6aa43c69460fb499d0bba1))
 * **managed:** share metadata row coordinates ([#16669](https://github.com/morluto/rea/issues/16669)) ([fac2475](https://github.com/morluto/rea/commit/fac247583d13f2d6275ddc3cc718a521f27ce4f9))
 * **managed:** share projected member page construction ([#15786](https://github.com/morluto/rea/issues/15786)) ([71eeaf5](https://github.com/morluto/rea/commit/71eeaf584f2c8b2df04b32f6d55248b4ab7e7de6))
+* **managed:** share the resolved type name shape ([#17157](https://github.com/morluto/rea/issues/17157)) ([509541c](https://github.com/morluto/rea/commit/509541cf5539afdb04072e2ffab8e387c6de6d73))
 * **managed:** tally graph node kinds once ([#15932](https://github.com/morluto/rea/issues/15932)) ([5a4b8c4](https://github.com/morluto/rea/commit/5a4b8c40b881cc40090df7ad216d0999a156939a))
 * **maven:** share dependency list projection ([#15930](https://github.com/morluto/rea/issues/15930)) ([fc0d417](https://github.com/morluto/rea/commit/fc0d41797db091c4e662e43ffbccc9eea09ea9c9))
 * **maven:** share POM coordinate reads ([#16424](https://github.com/morluto/rea/issues/16424)) ([870ea36](https://github.com/morluto/rea/commit/870ea36d94ce8dc25009e340f0e57f55bebde2c9))
