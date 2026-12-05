@@ -51,6 +51,8 @@ The per-call budgets are:
 - `max_file_bytes`: 256 MiB by default, up to 1 GiB.
 - `max_entries`: 262,144 export rows.
 - `max_text_bytes`: 16 MiB of export names and reported text.
+- `max_structure_bytes`: the bytes of one export or symbol table read, as
+  for `inspect_native_exports`.
 
 An exhausted budget fails without partial success and names the parameter
 to raise. Mach-O libraries are not supported; inspect their exports with
