@@ -1,8 +1,10 @@
 import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 
+import { ArtifactResourceScope } from "../resources/index.js";
+import * as artifacts from "./GhidraFileArtifacts.js";
 import * as status from "./GhidraRunStatus.js";
 const sha256 = "a".repeat(64);
 
@@ -28,6 +30,7 @@ it.each([
       directory,
       "test-run",
       input,
+      new ArtifactResourceScope(),
       () => {},
     );
     await progress.start();
@@ -64,6 +67,7 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       directory,
       "failure-run",
       undefined,
+      new ArtifactResourceScope(),
       (cause: unknown) => failures.push(cause),
     );
     await progress.start();
@@ -81,3 +85,34 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     }
   },
 );
+
+it("keeps failed receipt cleanup with the caller's open file scope", async () => {
+  const directory = await createTestTempDirectory("rea-run-status-close-");
+  const resources = new ArtifactResourceScope();
+  const write = vi.spyOn(artifacts, "writeGhidraProfileArtifact");
+  const close = vi.fn(async () => {});
+  const progress = new status.GhidraRunStatus(
+    directory,
+    "test-run",
+    undefined,
+    resources,
+    () => {},
+  );
+  try {
+    await progress.start();
+    write.mockImplementationOnce(async (path, _bytes, owner) => {
+      owner.forCloseOwners().retain({ close }, path);
+      throw new Error("receipt handle could not close");
+    });
+    await progress.finish("ready");
+    expect(resources.cleanupResources).toEqual([
+      expect.stringContaining(".status-"),
+    ]);
+    await resources.retryCleanup();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(resources.cleanupResources).toEqual([]);
+  } finally {
+    write.mockRestore();
+    await resources.close();
+  }
+});

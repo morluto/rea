@@ -31,6 +31,11 @@ import {
   mapArtifactFileFailure,
 } from "../resources/index.js";
 import {
+  NonRegularFileReadError,
+  RejectedRegularFileSymlink,
+} from "../filesystem/RegularFile.js";
+import { RegularFileCapacityError } from "../filesystem/readStableFileBytes.js";
+import {
   acquireOwnedLease,
   LEASE_OWNER_PROBE_ABORTED,
   LEASE_OWNER_RESPONSE_TIMEOUT_MS,
@@ -371,9 +376,18 @@ async function readInterruptedQueue(
           queue: { path: queuePath, sha256: queueSha256 },
         };
     } catch (cause: unknown) {
-      // Interrupted publication or a removed generation can leave an older pair usable.
-      // Permission and cleanup failures still belong to the current admission.
-      if (!missing(cause) || resources.hasPending) throw cause;
+      const { cause: physical } = artifactFilePrimaryFacts(cause);
+      // An invalid generation can leave an older pair usable. Operational
+      // failures still belong to the current admission.
+      if (
+        signal?.aborted === true ||
+        resources.hasPending ||
+        (!missing(cause) &&
+          !(physical instanceof NonRegularFileReadError) &&
+          !(physical instanceof RejectedRegularFileSymlink) &&
+          !(physical instanceof RegularFileCapacityError))
+      )
+        throw cause;
     }
   }
   if (generations.length !== 0)

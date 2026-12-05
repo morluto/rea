@@ -1442,6 +1442,7 @@ export class GhidraClient {
           queueAttempt.directory,
           runId,
           packedProgram,
+          this.#fileResources,
           (cause) =>
             this.#logger.debug(
               { error: errorMessage(cause) },
