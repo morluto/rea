@@ -581,3 +581,16 @@ it.each([true, false])(
     });
   },
 );
+
+it("forwards the caller-selected whole-file byte bound to the metadata reader", async () => {
+  const port = createPort({ names: [] });
+  const execute = vi.fn(port.execute);
+  await new EnhancedTools({ execute }).executeValidated({
+    name: "get_objc_classes",
+    input: { pattern: "", max_input_bytes: 402653184 },
+  });
+  expect(execute.mock.calls[1]?.[0]).toBe("inspect_native_dispatch_metadata");
+  expect(execute.mock.calls[1]?.[1]).toMatchObject({
+    max_input_bytes: 402653184,
+  });
+});
