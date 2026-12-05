@@ -1071,7 +1071,8 @@ class WebsiteTranslationChecks(unittest.TestCase):
                         toggle = [node for node in doc.nodes if "data-theme-toggle" in node.attrs]
                         self.assertEqual(len(toggle), 1)
                         self.assertEqual(toggle[0].tag, "button")
-                        self.assertIn("hidden", toggle[0].attrs)
+                        # Shown from the first paint; the stylesheet hides it without scripts.
+                        self.assertNotIn("hidden", toggle[0].attrs)
 
 
 if __name__ == "__main__":
