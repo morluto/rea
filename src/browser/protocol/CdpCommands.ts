@@ -39,6 +39,15 @@ const layoutMetricsReply = z.object({
     clientHeight: positive,
     scale: positive,
   }),
+  // Read only for full-page screenshots.
+  cssContentSize: z
+    .object({
+      x: z.number(),
+      y: z.number(),
+      width: z.number().min(0),
+      height: z.number().min(0),
+    })
+    .optional(),
 });
 
 /** Native listener descriptors; live remote handles are not read. */
