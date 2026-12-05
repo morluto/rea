@@ -525,14 +525,46 @@ describe("Delphi VMT scan", () => {
       conflicting.indexOf("\u0007TObject") + 1,
       "latin1",
     );
+    // A second header maps the same RVAs to other file bytes.
     const scan = await scanDelphiVmts(
-      [code!, { ...code!, name: "ALIAS", bytes: conflicting }],
+      [
+        code!,
+        {
+          ...code!,
+          name: "ALIAS",
+          fileOffset: code!.fileOffset + code!.bytes.length,
+          bytes: conflicting,
+        },
+      ],
       BigInt(FIXTURE_IMAGE_BASE),
       4,
       100,
       1000,
     );
     expect(scan.classes).toEqual([]);
+  });
+
+  it("reads a class from sections that map its RVA to the same file bytes", async () => {
+    const image = delphiPeFixture({ classes });
+    const [code] = segmentsOf(image);
+    // A second header maps the section's RVAs to the same file bytes again.
+    const overlap = { ...code!, name: "ALIAS" };
+    const alone = await scanDelphiVmts(
+      [code!],
+      BigInt(FIXTURE_IMAGE_BASE),
+      4,
+      100,
+      1000,
+    );
+    const overlapping = await scanDelphiVmts(
+      [code!, overlap],
+      BigInt(FIXTURE_IMAGE_BASE),
+      4,
+      100,
+      1000,
+    );
+    expect(alone.classes).toHaveLength(4);
+    expect(overlapping).toEqual(alone);
   });
 
   it("rejects a method entry whose declared size runs past the section", async () => {

@@ -169,14 +169,15 @@ export interface DelphiVmtScan {
 
 /**
  * Reads from the scanned sections by RVA through the shared mapping index, so
- * a hostile section count cannot multiply the cost of every table row, and an
- * RVA that sections map to conflicting bytes is unreadable rather than read
- * from whichever section comes first.
+ * a hostile section count cannot multiply the cost of every table row. The
+ * index sees each section's real file offset: sections that map an RVA to the
+ * same file bytes agree, and an RVA mapped to different file bytes is
+ * unreadable rather than read from whichever section comes first.
  */
 class ImageView {
-  readonly #segments: readonly DelphiImageSegment[];
-  /** Start of each segment in a joined space with a one-byte gap after each. */
-  readonly #starts: readonly number[];
+  /** Segments by file offset, each with the longest file range up to it. */
+  readonly #byOffset: readonly DelphiImageSegment[];
+  readonly #widest: readonly DelphiImageSegment[];
   readonly #index: FileMappingIndex;
 
   constructor(
@@ -184,22 +185,56 @@ class ImageView {
     readonly base: number,
     readonly pointerBytes: 4 | 8,
   ) {
-    this.#segments = segments;
-    const starts: number[] = [];
-    const mappings: FileMapping[] = [];
-    let joined = 0;
-    for (const segment of segments) {
-      starts.push(joined);
-      mappings.push({
+    this.#index = createFileMappingIndex(
+      segments.map((segment) => ({
         address: BigInt(segment.rva),
-        offset: joined,
+        offset: segment.fileOffset,
         size: segment.bytes.length,
-      });
-      // The gap keeps adjacent sections apart, so no span joins two buffers.
-      joined += segment.bytes.length + 1;
+      })),
+    );
+    const byOffset = [...segments].sort(
+      (left, right) => left.fileOffset - right.fileOffset,
+    );
+    const widest: DelphiImageSegment[] = [];
+    for (const segment of byOffset) {
+      const previous = widest.at(-1);
+      widest.push(
+        previous !== undefined &&
+          previous.fileOffset + previous.bytes.length >=
+            segment.fileOffset + segment.bytes.length
+          ? previous
+          : segment,
+      );
     }
-    this.#starts = starts;
-    this.#index = createFileMappingIndex(mappings);
+    this.#byOffset = byOffset;
+    this.#widest = widest;
+  }
+
+  /**
+   * The buffer and position of a resolved file span. Of the segments that
+   * start at or before it, the one reaching furthest is the only candidate
+   * that can hold the whole span; a span split across two buffers is not read.
+   */
+  #buffer(
+    offset: number,
+    length: number,
+  ): { readonly segment: DelphiImageSegment; readonly at: number } | undefined {
+    let low = 0;
+    let high = this.#byOffset.length - 1;
+    if (high < 0 || (this.#byOffset[0]?.fileOffset ?? 0) > offset)
+      return undefined;
+    while (low < high) {
+      const middle = (low + high + 1) >>> 1;
+      if ((this.#byOffset[middle]?.fileOffset ?? 0) <= offset) low = middle;
+      else high = middle - 1;
+    }
+    const segment = this.#widest[low];
+    if (
+      segment === undefined ||
+      offset + length > segment.fileOffset + segment.bytes.length
+    )
+      return undefined;
+    return { segment, at: offset - segment.fileOffset };
   }
 
   /** The segment and position an RVA span resolves to, if exactly one does. */
@@ -208,25 +243,14 @@ class ImageView {
     length: number,
   ): { readonly segment: DelphiImageSegment; readonly at: number } | undefined {
     if (!Number.isSafeInteger(rva) || rva < 0) return undefined;
-    let joined: number | undefined;
+    let offset: number | undefined;
     try {
-      joined = this.#index.tryOffset(BigInt(rva), length);
+      offset = this.#index.tryOffset(BigInt(rva), length);
     } catch (cause: unknown) {
       if (cause instanceof BinaryMappingFailure) return undefined;
       throw cause;
     }
-    if (joined === undefined) return undefined;
-    let low = 0;
-    let high = this.#starts.length - 1;
-    while (low < high) {
-      const middle = (low + high + 1) >>> 1;
-      if ((this.#starts[middle] ?? 0) <= joined) low = middle;
-      else high = middle - 1;
-    }
-    const segment = this.#segments[low];
-    return segment === undefined
-      ? undefined
-      : { segment, at: joined - (this.#starts[low] ?? 0) };
+    return offset === undefined ? undefined : this.#buffer(offset, length);
   }
 
   bytes(rva: number, length: number): Buffer | undefined {
@@ -417,6 +441,11 @@ export const scanDelphiVmts = async (
   if (imageBase > BigInt(Number.MAX_SAFE_INTEGER - 0xffffffff)) return empty;
   const view = new ImageView(segments, Number(imageBase), pointerBytes);
   const found: ValidatedVmt[] = [];
+  // Sections that map the same RVAs to the same bytes repeat a self-pointer;
+  // each layout examines a class reference once.
+  const examined = new Map(
+    layouts.map((layout) => [layout.id, new Set<number>()] as const),
+  );
   let candidates = 0;
   let stopped = false;
   scan: for (const segment of segments) {
@@ -431,8 +460,12 @@ export const scanDelphiVmts = async (
       const distance = va - view.base - (segment.rva + at);
       for (const layout of layouts) {
         if (distance !== -layout.selfPtr) continue;
+        const classRva = segment.rva + at + distance;
+        const seen = examined.get(layout.id);
+        if (seen === undefined || seen.has(classRva)) continue;
+        seen.add(classRva);
         candidates += 1;
-        const vmt = validateVmt(view, layout, segment.rva + at + distance);
+        const vmt = validateVmt(view, layout, classRva);
         if (vmt === undefined) continue;
         if (found.length === maxClasses) {
           stopped = true;
