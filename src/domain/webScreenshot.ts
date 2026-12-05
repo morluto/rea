@@ -7,6 +7,7 @@ import {
 } from "./browserDeadline.js";
 import { browserCompletenessSchema } from "./browserCompleteness.js";
 import {
+  browserAllowedFilePathsSchema,
   browserAllowedOriginsSchema,
   browserObservationEndpointSchema,
 } from "./browserObservation.js";
@@ -40,6 +41,7 @@ export type WebScreenshotArtifact = z.infer<typeof webScreenshotArtifactSchema>;
 export const captureWebScreenshotInputSchema = z.strictObject({
   cdp_endpoint: browserObservationEndpointSchema,
   allowed_origins: browserAllowedOriginsSchema,
+  allowed_file_paths: browserAllowedFilePathsSchema,
   discovery_timeout_ms: browserDiscoveryTimeoutSchema,
   target_id: z.string().min(1),
   command_timeout_ms: webRuntimeCommandTimeoutSchema,
@@ -62,6 +64,20 @@ export const webScreenshotSchema = z.object({
     height: z.int().min(1),
   }),
   artifact: webScreenshotArtifactSchema,
+  /**
+   * The local file of a `file:` page, hashed after capture. Absent from
+   * screenshots of HTTP(S) pages and from those recorded before it existed.
+   */
+  document_file: z
+    .object({
+      path: z.string().min(1),
+      sha256: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/u)
+        .nullable(),
+      bytes: z.int().min(0).nullable(),
+    })
+    .optional(),
   completeness: browserCompletenessSchema,
   limitations: z.array(z.string()),
 });

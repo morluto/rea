@@ -164,6 +164,31 @@ Caller-owned JSON/base64 strings, input parsing and validation, transport
 buffers, garbage-collector behavior, and other runtime memory are outside this
 estimate; the budget does not promise a bound on total process memory.
 
+## Local file pages
+
+`list_browser_targets` and `capture_web_screenshot` exclude `file:` pages
+(`excluded.unsupported_url`) unless the caller names each file in
+`allowed_file_paths` (`--allowed-file-paths`). A path must be absolute and
+normalized, and it matches a page only when the page URL names that exact file;
+the URL's query and fragment do not matter, and a URL with a host, such as
+`file://server/share/page.html`, never matches. Allowed file pages report the
+origin `file://`. HTTP(S) pages keep their own `allowed_origins` scope beside
+them.
+
+```bash
+rea list-browser-targets http://127.0.0.1:9222 \
+  --allowed-file-paths /Users/me/site/index.html --json
+rea capture-web-screenshot http://127.0.0.1:9222 TARGET_ID \
+  --allowed-file-paths /Users/me/site/index.html --json
+```
+
+A capture of a file page records `document_file` with the path, SHA-256 and
+size of the file, read after the capture. A change to the file between page
+load and hashing is not detected, and a file REA cannot read leaves the digest
+`null` with a limitation. Navigating to a file that was not allowed during
+capture is refused like leaving the origin scope. Other browser operations
+still exclude `file:` pages.
+
 Electron `file://` pages use a separate provider and target boundary; see [electron-observation.md](../javascript/electron-observation.md).
 
 ## Provider authorities
