@@ -1112,6 +1112,7 @@
 * **artifacts:** reuse Apple application inventory fixtures ([#16569](https://github.com/morluto/rea/issues/16569)) ([8e7fa41](https://github.com/morluto/rea/commit/8e7fa410ded7dce336a67ff66895ff331fb30680))
 * **artifacts:** reuse occurrence inventory evidence ([#16108](https://github.com/morluto/rea/issues/16108)) ([4186af1](https://github.com/morluto/rea/commit/4186af1a5e5dadd1c00f790fcbc2a13af82333e0))
 * **artifacts:** reuse the ESP flash MCP inventory reader ([#16753](https://github.com/morluto/rea/issues/16753)) ([b7104be](https://github.com/morluto/rea/commit/b7104bec93ccf83c60c5fa311fa8c85f29aa1a49))
+* **artifacts:** share asset entry region assertions ([#16969](https://github.com/morluto/rea/issues/16969)) ([b0bb67a](https://github.com/morluto/rea/commit/b0bb67a93f78c610b172d9e05c621a6f59ef215d))
 * **artifacts:** share classification expectations ([#16681](https://github.com/morluto/rea/issues/16681)) ([2b0e7f7](https://github.com/morluto/rea/commit/2b0e7f764ef8ba19455368e450031d0d2258039b))
 * **artifacts:** share comparison change matchers ([#16722](https://github.com/morluto/rea/issues/16722)) ([b44301c](https://github.com/morluto/rea/commit/b44301c323f308d55339eac9f2b2f94c0081b829))
 * **artifacts:** share extraction bundle fixture ([#16540](https://github.com/morluto/rea/issues/16540)) ([0ce0bcf](https://github.com/morluto/rea/commit/0ce0bcf0faad60ac67553ce4ab994a1b4f463ac6))
