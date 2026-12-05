@@ -224,7 +224,13 @@ const registerOverviewCommands = (
         description,
         sessionTarget: nativeTarget(target, true),
       },
-      runDirectOnTarget(runDirectAnalysis, logger),
+      runDirectOnTarget(
+        runDirectAnalysis,
+        logger,
+        environment.REA_GHIDRA_CHECKPOINT_MODE === "queue"
+          ? { reportProgress: true }
+          : {},
+      ),
       { requirement: "a native program target" },
     ),
   ]);

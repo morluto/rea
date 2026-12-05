@@ -127,7 +127,7 @@ it("reports real phase counts without interpreting heartbeats as forward progres
   ).toBeUndefined();
 });
 
-it("requires the installed protocol and binds generation identity to core jar bytes", async () => {
+it("requires the installed protocol and binds generation identity to installed analyzers, extensions and processor data", async () => {
   const { resolveGhidraQueueBuild } = await import("./GhidraQueueBuild.js");
   const root = await createTestTempDirectory("rea-queue-build-");
   const resources = new ArtifactResourceScope();
@@ -135,6 +135,10 @@ it("requires the installed protocol and binds generation identity to core jar by
     "Ghidra/Framework/Generic/lib/Generic.jar",
     "Ghidra/Features/Base/lib/Base.jar",
     "Ghidra/Features/Decompiler/lib/Decompiler.jar",
+    "Ghidra/Features/Objective-C/lib/Objective-C.jar",
+    "Ghidra/Features/Swift/lib/Swift.jar",
+    "Ghidra/Extensions/Example/lib/Example.jar",
+    "Ghidra/Processors/ARM/data/languages/ARM.pspec",
   ];
   await expect(resolveGhidraQueueBuild(root, resources)).rejects.toThrow(
     /protocol 1/u,
@@ -149,6 +153,10 @@ it("requires the installed protocol and binds generation identity to core jar by
     await writeFile(join(root, file), file);
   }
   const old = await resolveGhidraQueueBuild(root, resources);
-  await writeFile(join(root, paths[0]!), "different build at same version");
-  expect(await resolveGhidraQueueBuild(root, resources)).not.toBe(old);
+  for (const file of paths.slice(3)) {
+    await writeFile(join(root, file), "changed only " + file);
+    expect(await resolveGhidraQueueBuild(root, resources)).not.toBe(old);
+    await writeFile(join(root, file), file);
+    expect(await resolveGhidraQueueBuild(root, resources)).toBe(old);
+  }
 });
