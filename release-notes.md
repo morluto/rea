@@ -64,6 +64,7 @@
 * **website:** improve search reach and complete 27 language editions ([#16783](https://github.com/morluto/rea/issues/16783)) ([ca66ab6](https://github.com/morluto/rea/commit/ca66ab63baceffdc9f22bea9490c07aed179ca54))
 * **website:** lead the homepage with the REA tagline ([#17159](https://github.com/morluto/rea/issues/17159)) ([cb7b2b0](https://github.com/morluto/rea/commit/cb7b2b0c0954625b901fa78b36660b117f01d07f))
 * **website:** offer the reader's language when the browser prefers another edition ([#16765](https://github.com/morluto/rea/issues/16765)) ([78ac4ae](https://github.com/morluto/rea/commit/78ac4ae5f678fbfb9e03e0cb73044ae91d6ddc39))
+* **website:** split the homepage introduction into two paragraphs ([#17176](https://github.com/morluto/rea/issues/17176)) ([09b6ecd](https://github.com/morluto/rea/commit/09b6ecdc464fc5f1568b6ae57167e807e19f4386))
 * **website:** use the v2 social preview under a new image URL ([#16796](https://github.com/morluto/rea/issues/16796)) ([785883b](https://github.com/morluto/rea/commit/785883b01d586b0b1f6fe4f3b75c9298d849824d))
 
 
@@ -816,6 +817,7 @@
 * **ktx:** share mip-level region construction ([#17037](https://github.com/morluto/rea/issues/17037)) ([1431b46](https://github.com/morluto/rea/commit/1431b4682e1411e2bad8a622afc79367243a2285))
 * **kuna:** reuse installation observation types ([#17062](https://github.com/morluto/rea/issues/17062)) ([f15a2dd](https://github.com/morluto/rea/commit/f15a2ddeeab05360a859afe941e7a9db221b743c))
 * **labview:** derive report facts during block traversal ([#15905](https://github.com/morluto/rea/issues/15905)) ([127b5a5](https://github.com/morluto/rea/commit/127b5a53cbc88f14d386cd711c5bb6596bded309))
+* **labview:** reuse the checked section table extent ([#17171](https://github.com/morluto/rea/issues/17171)) ([03004ec](https://github.com/morluto/rea/commit/03004ec6ba095cb3f5837fdfb6a5d2e7eb23b246))
 * **layout:** slice the selected page once ([#16077](https://github.com/morluto/rea/issues/16077)) ([38abed5](https://github.com/morluto/rea/commit/38abed5337e8793cc9c0be81d04b679383a22120))
 * **ledger:** reuse evaluation maps for orphan manifest IDs ([#15898](https://github.com/morluto/rea/issues/15898)) ([34fa343](https://github.com/morluto/rea/commit/34fa343534cfd27fb9ebdc0ef3add8501b46024f))
 * **ledger:** share Evidence links from bindings ([#15775](https://github.com/morluto/rea/issues/15775)) ([93dcb1a](https://github.com/morluto/rea/commit/93dcb1a8a87bcabb2f48f8ca69b2b5211a2409d3))
@@ -1467,6 +1469,7 @@
 * **javascript:** share explicit AST property expectations ([#16767](https://github.com/morluto/rea/issues/16767)) ([2374426](https://github.com/morluto/rea/commit/2374426450cc0a240fd068487c7b1a2edab42846))
 * **javascript:** share graph comparison inputs ([#15763](https://github.com/morluto/rea/issues/15763)) ([55d86fa](https://github.com/morluto/rea/commit/55d86facac584f9884ee10f06b0ba6dd69883fd0))
 * **javascript:** share literal mapping assertions ([#16360](https://github.com/morluto/rea/issues/16360)) ([7a06eba](https://github.com/morluto/rea/commit/7a06eba0f5890452bd197ba5579ff381e45266d7))
+* **javascript:** share loader cases with known ownership ([#17172](https://github.com/morluto/rea/issues/17172)) ([c06ba22](https://github.com/morluto/rea/commit/c06ba222e2a149909931c7f155669bf2dfee23b5))
 * **javascript:** share main module path fixtures ([#17142](https://github.com/morluto/rea/issues/17142)) ([299b616](https://github.com/morluto/rea/commit/299b616a6c5f420375c29fb390546e56de34ea07))
 * **javascript:** share memo binding setup ([#16447](https://github.com/morluto/rea/issues/16447)) ([8fc70ae](https://github.com/morluto/rea/commit/8fc70aeba08e465dd0e1cb0b56b0c75c5992f1a3))
 * **javascript:** share named call fixture traversal ([#15962](https://github.com/morluto/rea/issues/15962)) ([f02b3e3](https://github.com/morluto/rea/commit/f02b3e3ada232c66d0802c9bf7fdc5a65f61928b))
