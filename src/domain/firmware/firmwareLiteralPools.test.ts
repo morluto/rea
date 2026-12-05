@@ -25,6 +25,15 @@ const SAMPLE_SVD = `<device>
   </peripherals>
 </device>`;
 
+const literalPoolFile = (
+  path: string,
+  digestDigit: string,
+  fileBytes: Uint8Array,
+) => ({
+  artifact: { path, sha256: digestDigit.repeat(64), bytes: fileBytes.length },
+  fileBytes,
+});
+
 describe("firmwareLiteralPools domain scanner", () => {
   it("decodes Thumb-1 LDR and Thumb-2 LDR.W loads, attributes SCB.VTOR and SVD peripherals, and skips forward pool data words", () => {
     const buf = Buffer.alloc(32, 0x00);
@@ -43,12 +52,7 @@ describe("firmwareLiteralPools domain scanner", () => {
     if (!svd.ok) return;
 
     const res = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/fw.bin",
-        sha256: "a".repeat(64),
-        bytes: buf.length,
-      },
-      fileBytes: buf,
+      ...literalPoolFile("/tmp/fw.bin", "a", buf),
       architecture: "arm-thumb",
       baseAddressHex: "0x08000000",
       scanOffset: 0,
@@ -121,12 +125,7 @@ describe("firmwareLiteralPools domain scanner", () => {
     forwardBuf.writeUInt32LE(0x5000_0000, 0x0a);
 
     const forwardRes = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/thumb_base2.bin",
-        sha256: "1".repeat(64),
-        bytes: forwardBuf.length,
-      },
-      fileBytes: forwardBuf,
+      ...literalPoolFile("/tmp/thumb_base2.bin", "1", forwardBuf),
       architecture: "arm-thumb",
       baseAddressHex: "0x08000002",
       scanOffset: 0,
@@ -162,12 +161,7 @@ describe("firmwareLiteralPools domain scanner", () => {
     backwardBuf.writeUInt16LE(0xbf00, 0x0e);
 
     const backwardRes = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/thumb_back_base2.bin",
-        sha256: "2".repeat(64),
-        bytes: backwardBuf.length,
-      },
-      fileBytes: backwardBuf,
+      ...literalPoolFile("/tmp/thumb_back_base2.bin", "2", backwardBuf),
       architecture: "arm-thumb",
       baseAddressHex: "0x08000002",
       scanOffset: 0,
@@ -195,12 +189,7 @@ describe("firmwareLiteralPools domain scanner", () => {
       0x00, 0x03, 0x00, 0x60, 0x21, 0xff, 0xff, 0x0d, 0xf0,
     ]);
     const leadRes = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/xtensa_leading.bin",
-        sha256: "3".repeat(64),
-        bytes: leading.length,
-      },
-      fileBytes: leading,
+      ...literalPoolFile("/tmp/xtensa_leading.bin", "3", leading),
       architecture: "xtensa",
       baseAddressHex: "0x400d0000",
       scanOffset: 0,
@@ -238,12 +227,7 @@ describe("firmwareLiteralPools domain scanner", () => {
     xtensa[0x0f] = 0xff;
 
     const xtRes = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/esp32_irom.bin",
-        sha256: "c".repeat(64),
-        bytes: xtensa.length,
-      },
-      fileBytes: xtensa,
+      ...literalPoolFile("/tmp/esp32_irom.bin", "c", xtensa),
       architecture: "xtensa",
       baseAddressHex: "0x400d0000",
       scanOffset: 0,
@@ -279,12 +263,7 @@ describe("firmwareLiteralPools domain scanner", () => {
 
     for (const scanOffset of [0x3fb68, 0x3fb6b]) {
       const res = scanFirmwareLiteralPools({
-        artifact: {
-          path: "/tmp/xtensa_entry_disp.bin",
-          sha256: "4".repeat(64),
-          bytes: image.length,
-        },
-        fileBytes: image,
+        ...literalPoolFile("/tmp/xtensa_entry_disp.bin", "4", image),
         architecture: "xtensa",
         baseAddressHex: "0x400d0000",
         scanOffset,
@@ -315,12 +294,7 @@ describe("firmwareLiteralPools domain scanner", () => {
     a32.writeUInt32LE(0xe000_ed00, 0x0c);
 
     const unprofiled = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/a32_ram.bin",
-        sha256: "5".repeat(64),
-        bytes: a32.length,
-      },
-      fileBytes: a32,
+      ...literalPoolFile("/tmp/a32_ram.bin", "5", a32),
       architecture: "arm-a32",
       baseAddressHex: "0x40000000",
       scanOffset: 0,
@@ -536,12 +510,7 @@ describe("firmwareLiteralPools domain scanner", () => {
     buf.writeUInt32LE(0x4001_1004, 0x10);
 
     const res = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/thumb_backward_invalidate.bin",
-        sha256: "7".repeat(64),
-        bytes: buf.length,
-      },
-      fileBytes: buf,
+      ...literalPoolFile("/tmp/thumb_backward_invalidate.bin", "7", buf),
       architecture: "arm-thumb",
       baseAddressHex: "0x08000000",
       scanOffset: 0,
@@ -577,12 +546,7 @@ describe("firmwareLiteralPools domain scanner", () => {
       0xf0, 0x08, 0x00, 0x0d, 0xf0,
     ]);
     const res = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/xtensa_operand_guard.bin",
-        sha256: "8".repeat(64),
-        bytes: bytes.length,
-      },
-      fileBytes: bytes,
+      ...literalPoolFile("/tmp/xtensa_operand_guard.bin", "8", bytes),
       architecture: "xtensa",
       baseAddressHex: "0x400d0000",
       scanOffset: 4,
@@ -738,12 +702,7 @@ describe("firmwareLiteralPools domain scanner", () => {
       selfLoads.writeUInt32LE(0xe51f_0008, off);
     }
     const refused = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/self_loads.bin",
-        sha256: "9".repeat(64),
-        bytes: selfLoads.length,
-      },
-      fileBytes: selfLoads,
+      ...literalPoolFile("/tmp/self_loads.bin", "9", selfLoads),
       architecture: "arm-a32",
       baseAddressHex: "0x08000000",
       scanOffset: 0,
@@ -768,12 +727,7 @@ describe("firmwareLiteralPools domain scanner", () => {
     });
     // With mmio_only, the unclassified self-loads build no rows and fit.
     const mmioOnly = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/self_loads.bin",
-        sha256: "9".repeat(64),
-        bytes: selfLoads.length,
-      },
-      fileBytes: selfLoads,
+      ...literalPoolFile("/tmp/self_loads.bin", "9", selfLoads),
       architecture: "arm-a32",
       baseAddressHex: "0x08000000",
       scanOffset: 0,
@@ -794,12 +748,7 @@ describe("firmwareLiteralPools domain scanner", () => {
     unalignedThumb.writeUInt16LE(0xbf00, 0x04); // nop
     unalignedThumb.writeUInt32LE(0x4001_1004, 0x06); // unaligned pool word at offset 6..9
     const thumbRes = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/unaligned_thumb2.bin",
-        sha256: "8".repeat(64),
-        bytes: unalignedThumb.length,
-      },
-      fileBytes: unalignedThumb,
+      ...literalPoolFile("/tmp/unaligned_thumb2.bin", "8", unalignedThumb),
       architecture: "arm-thumb",
       baseAddressHex: "0x08000000",
       scanOffset: 0,
@@ -832,12 +781,7 @@ describe("firmwareLiteralPools domain scanner", () => {
       pat.copy(xtensaStress, p);
     }
     const xtensaRes = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/xtensa_traces.bin",
-        sha256: "7".repeat(64),
-        bytes: xtensaStress.length,
-      },
-      fileBytes: xtensaStress,
+      ...literalPoolFile("/tmp/xtensa_traces.bin", "7", xtensaStress),
       architecture: "xtensa",
       baseAddressHex: "0x400d0000",
       scanOffset: 0,
@@ -855,12 +799,7 @@ describe("firmwareLiteralPools domain scanner", () => {
     expect(svdParsed.ok).toBe(true);
     if (!svdParsed.ok) return;
     const repRefused = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/unaligned_thumb2.bin",
-        sha256: "8".repeat(64),
-        bytes: unalignedThumb.length,
-      },
-      fileBytes: unalignedThumb,
+      ...literalPoolFile("/tmp/unaligned_thumb2.bin", "8", unalignedThumb),
       architecture: "arm-thumb",
       baseAddressHex: "0x08000000",
       scanOffset: 0,
@@ -1077,12 +1016,7 @@ describe("firmwareLiteralPools domain scanner", () => {
       0x0d, 0xf0,
     ]);
     const xtensaAfterRetRes = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/xtensa_isync.bin",
-        sha256: "9".repeat(64),
-        bytes: xtensaAfterRet.length,
-      },
-      fileBytes: xtensaAfterRet,
+      ...literalPoolFile("/tmp/xtensa_isync.bin", "9", xtensaAfterRet),
       architecture: "xtensa",
       baseAddressHex: "0x400d0000",
       scanOffset: 4,

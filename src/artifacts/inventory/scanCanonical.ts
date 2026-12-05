@@ -40,7 +40,6 @@ import {
   materializeDirectoryNodes,
   rekeyOccurrences,
   rootOccurrenceFor,
-  type MutableOccurrence,
 } from "./ArtifactGraphConstruction.js";
 import {
   artifactContradictionId,
@@ -595,7 +594,7 @@ const buildInventorySnapshot = async (
 
 const buildIntegrityContradictions = (
   pending: readonly PendingIntegrityContradiction[],
-  occurrenceById: ReadonlyMap<string, MutableOccurrence>,
+  occurrenceById: ReadonlyMap<string, ArtifactOccurrence>,
   rootNode: ArtifactNode,
 ): IntegrityContradiction[] =>
   pending.map((contradiction): IntegrityContradiction => {
@@ -664,8 +663,8 @@ const sortNodes = (nodes: ArtifactNode[]): ArtifactNode[] =>
   );
 
 const sortOccurrences = (
-  occurrences: MutableOccurrence[],
-): MutableOccurrence[] =>
+  occurrences: ArtifactOccurrence[],
+): ArtifactOccurrence[] =>
   occurrences.sort((left, right) =>
     compareUnicodeCodePoints(left.logical_path, right.logical_path),
   );
