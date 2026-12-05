@@ -62,6 +62,7 @@
 * **website:** add a footer with product and community links ([0a9eb0a](https://github.com/morluto/rea/commit/0a9eb0af6b17a89a03a2ee4bec4582edf173c456))
 * **website:** add visuals to the guides and lighten the Contributors page ([#17138](https://github.com/morluto/rea/issues/17138)) ([eccf555](https://github.com/morluto/rea/commit/eccf55555a9fa2ba282c14b98bf853e1066150ea))
 * **website:** improve search reach and complete 27 language editions ([#16783](https://github.com/morluto/rea/issues/16783)) ([ca66ab6](https://github.com/morluto/rea/commit/ca66ab63baceffdc9f22bea9490c07aed179ca54))
+* **website:** lead the homepage with the REA tagline ([#17159](https://github.com/morluto/rea/issues/17159)) ([cb7b2b0](https://github.com/morluto/rea/commit/cb7b2b0c0954625b901fa78b36660b117f01d07f))
 * **website:** offer the reader's language when the browser prefers another edition ([#16765](https://github.com/morluto/rea/issues/16765)) ([78ac4ae](https://github.com/morluto/rea/commit/78ac4ae5f678fbfb9e03e0cb73044ae91d6ddc39))
 * **website:** use the v2 social preview under a new image URL ([#16796](https://github.com/morluto/rea/issues/16796)) ([785883b](https://github.com/morluto/rea/commit/785883b01d586b0b1f6fe4f3b75c9298d849824d))
 
@@ -679,6 +680,7 @@
 * **firmware:** share SVD child text projection ([#16634](https://github.com/morluto/rea/issues/16634)) ([ced3d78](https://github.com/morluto/rea/commit/ced3d7837c4fefca9152cdba3deadadcd80f85a6))
 * **firmware:** share SVD leading-zero normalization ([#16742](https://github.com/morluto/rea/issues/16742)) ([f47c701](https://github.com/morluto/rea/commit/f47c701b150636ed18935bbeb785a73740e4ffa8))
 * **firmware:** share the AVR RESET slot projection ([#16692](https://github.com/morluto/rea/issues/16692)) ([700167c](https://github.com/morluto/rea/commit/700167cf82dad34197fedf25fc511ee9d106c798))
+* **firmware:** share UBI header validation ([#17155](https://github.com/morluto/rea/issues/17155)) ([1202f89](https://github.com/morluto/rea/commit/1202f892e8a9c1988ed7e543d9181d1c15e2b8aa))
 * **firmware:** share vector table omission reporting ([#16761](https://github.com/morluto/rea/issues/16761)) ([22d582d](https://github.com/morluto/rea/commit/22d582d26a2038e55e9cd3aaaeead3bab4cf012c))
 * **firmware:** share vector table report headers ([#15837](https://github.com/morluto/rea/issues/15837)) ([7d8c766](https://github.com/morluto/rea/commit/7d8c7666904d7bee786874a2e3f538ad412e77f3))
 * **firmware:** share vector view indexed rows ([#16670](https://github.com/morluto/rea/issues/16670)) ([fa9860b](https://github.com/morluto/rea/commit/fa9860ba787f230c925d40298a21edcc67ae0f6e))
@@ -749,6 +751,7 @@
 * **javascript:** reuse invalid source-map projection ([#16265](https://github.com/morluto/rea/issues/16265)) ([100dcab](https://github.com/morluto/rea/commit/100dcabeb615dda73d0034e473bd89fcfc9a3938))
 * **javascript:** reuse projected runtime entities for edges ([#16658](https://github.com/morluto/rea/issues/16658)) ([944a998](https://github.com/morluto/rea/commit/944a998caf1a5e9d841297b0d560ff028cd2ab80))
 * **javascript:** reuse registered limit provenance types ([#16913](https://github.com/morluto/rea/issues/16913)) ([c1494f5](https://github.com/morluto/rea/commit/c1494f5aa8b307f8d65c3b8e3e3df0a988900229))
+* **javascript:** reuse route inventory row types ([#17154](https://github.com/morluto/rea/issues/17154)) ([d417ef9](https://github.com/morluto/rea/commit/d417ef94b55928398e599d6ac818680d6187c813))
 * **javascript:** reuse semantic call collector output ([#17113](https://github.com/morluto/rea/issues/17113)) ([dbf65d0](https://github.com/morluto/rea/commit/dbf65d093f603599ca550c4711a2a536f13de57d))
 * **javascript:** reuse source-map original evidence ([#15989](https://github.com/morluto/rea/issues/15989)) ([1ef8442](https://github.com/morluto/rea/commit/1ef8442117690d928e580c4857bb0f6108c1cec5))
 * **javascript:** reuse the semantic extractor identity ([#17024](https://github.com/morluto/rea/issues/17024)) ([bac436a](https://github.com/morluto/rea/commit/bac436aba87bbc9c37d4cbfe98ee4f97ecd20ff2))
