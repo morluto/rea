@@ -1,3 +1,4 @@
+import { hasBamlHeader } from "./managed/baml.js";
 import { LABVIEW_RSRC_MAGIC } from "./labview/labviewArtifact.js";
 import type { ArtifactFormatId } from "./artifactGraph.js";
 import { hasAndroidBootImageMagic } from "./androidBootImageFormat.js";
@@ -143,6 +144,7 @@ export const STANDALONE_ARTIFACT_FORMATS = [
   "sqlite",
   "windows-shortcut",
   "python-pyc",
+  "baml",
   "devicetree",
   "esp-nvs",
   "deb",
@@ -395,6 +397,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
         : undefined,
     // Only a pinned CPython magic claims the format; a CR LF trailer alone
     // is too weak a signature for arbitrary bytes.
+    when("baml", hasBamlHeader),
     when("python-pyc", (prefix) => {
       const observed = observePythonBytecodePrefix(prefix);
       return observed.state === "framed" && observed.identity !== null;

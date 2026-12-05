@@ -288,6 +288,15 @@ rea extract-artifact /absolute/path/App.g.resources --output-root /absolute/path
 Serialized objects are listed by type and never deserialized. See
 [.NET resource sets](../guides/managed/dotnet-resources.md).
 
+Decode an extracted `.baml` view's element tree, names, bindings and resource
+references without loading WPF:
+
+```bash
+rea inspect-baml /absolute/path/resources/views/mainwindow.baml --json
+```
+
+See [WPF BAML documents](../guides/managed/baml.md).
+
 ## SQLite snapshots
 
 For a local database snapshot, use `rea inspect-sqlite-database PATH --json`.

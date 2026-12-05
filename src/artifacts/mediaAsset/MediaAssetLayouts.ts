@@ -399,7 +399,6 @@ export const oggOpusLayout = async (
     offset: page.offset,
     length: page.length,
   }));
-  let regionsExamined: "complete" | "unknown" = "complete";
   let declaredEnd = pageEnd;
   // RFC 7845 requires an OpusTags packet; a file that ends before it holds
   // an incomplete header, not a complete stream.
@@ -407,7 +406,6 @@ export const oggOpusLayout = async (
     !truncated && !tagsPacketOpen && !secondPacketNotTags && at >= fileSize;
   if (endedBeforeTags) {
     truncated = true;
-    regionsExamined = "unknown";
     limitations.push(
       `The file ends at offset ${String(fileSize)} before the OpusTags packet RFC 7845 requires after OpusHead.`,
     );
@@ -415,15 +413,11 @@ export const oggOpusLayout = async (
     limitations.push(
       `An Ogg page at offset ${String(at)} is cut off; later pages were not listed.`,
     );
-    regionsExamined = "unknown";
   } else if (tagsPacketOpen && !tagsComplete) {
-    regionsExamined = "unknown";
     limitations.push(
       `OpusTags still continues at offset ${String(pageEnd)}; later bytes were not classified as audio.`,
     );
-  } else if (!tagsComplete) {
-    regionsExamined = "unknown";
-  } else if (pageEnd < fileSize) {
+  } else if (tagsComplete && pageEnd < fileSize) {
     // Bytes after the identification/comment pages are the opaque audio stream.
     regions.push({
       path: "audio.bin",
@@ -463,7 +457,7 @@ export const oggOpusLayout = async (
     },
     regions: fitted.regions,
     limitations: [...limitations, ...fitted.limitations],
-    regionsExamined,
+    regionsExamined: tagsComplete && !truncated ? "complete" : "unknown",
   };
 };
 

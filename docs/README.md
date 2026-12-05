@@ -105,6 +105,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [NuGet packages](guides/managed/nuget-nupkg.md)
 - [VS Code extension packages](guides/managed/vsix-package.md)
 - [.NET resource sets](guides/managed/dotnet-resources.md)
+- [WPF BAML documents](guides/managed/baml.md)
 - [.NET single-file bundles](dotnet-bundles.md)
 - [IL2CPP metadata](il2cpp-metadata.md)
 

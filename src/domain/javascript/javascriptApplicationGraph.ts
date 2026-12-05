@@ -69,32 +69,17 @@ const normalizeIdentity = (
     ? { ...identity, basis: uniqueSorted(identity.basis) }
     : identity;
 
-const nodeSemantic = (node: Pick<ApplicationNode, "kind" | "identity">) => ({
-  kind: node.kind,
-  identity: node.identity,
-});
-
 const nodeId = (node: Pick<ApplicationNode, "kind" | "identity">): string =>
-  `jag_node_${digestCanonicalValue(nodeSemantic(node), "JavaScript Application Graph")}`;
-
-const observationSemantic = (
-  nodeIdentifier: string,
-  observation: Omit<
-    z.infer<typeof applicationNodeObservationSchema>,
-    "observation_id"
-  >,
-) => ({ node_id: nodeIdentifier, ...observation });
+  `jag_node_${digestCanonicalValue(
+    { kind: node.kind, identity: node.identity },
+    "JavaScript Application Graph",
+  )}`;
 
 const observationId = (
   nodeIdentifier: string,
-  observation: Omit<
-    z.infer<typeof applicationNodeObservationSchema>,
-    "observation_id"
-  >,
+  observation: Omit<ApplicationNode["observations"][number], "observation_id">,
 ): string =>
-  `jag_observation_${digestCanonicalValue(
-    observationSemantic(nodeIdentifier, observation),
-  )}`;
+  `jag_observation_${digestCanonicalValue({ node_id: nodeIdentifier, ...observation })}`;
 
 type EdgeSemantic = Omit<ApplicationEdge, "edge_id">;
 
