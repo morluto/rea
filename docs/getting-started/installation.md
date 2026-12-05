@@ -1846,7 +1846,14 @@ include the REA run ID, the current phase, completed and pending units, percenta
 and phase ETA. Unknown phase totals stay unknown. The scheduler's total is work
 known at that point and can grow during discovery. Ghidra application and script
 logs, the run receipt and analyzer range journals remain under the target and
-profile checkpoint directory after interruption. Successful operations keep
+profile checkpoint directory after interruption. Each queue-mode attempt
+also writes a bounded, atomically replaced `status.json`, including completed
+cache restores. It records the run ID, source checkpoint digests when available,
+the latest measured phase and its observation time, and the terminal readiness
+or failure state. If progress receipt publication fails or the process stops
+abruptly, the last published receipt can be stale. Check its timestamps and
+the matching run log before inferring the worker is still active.
+Successful operations keep
 the ordinary REA Evidence format.
 
 Repeat the original command to restore the newest verified database/queue pair

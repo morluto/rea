@@ -572,14 +572,13 @@ export class GhidraCheckpoint {
     runId: string,
     signal?: AbortSignal,
   ): Promise<GhidraQueueAttempt | undefined> {
-    if (this.selection.queue_build === undefined || this.#source !== null)
-      return undefined;
+    if (this.selection.queue_build === undefined) return undefined;
     if (this.#admission === undefined)
       throw failure(
         this.selection.directory,
         "an admitted checkpoint lease is required",
       );
-    if (this.#queueLease === undefined)
+    if (this.#source === null && this.#queueLease === undefined)
       throw failure(
         this.selection.directory,
         "a queue writer lease is required",
@@ -596,7 +595,8 @@ export class GhidraCheckpoint {
       snapshots: join(directory, "snapshots"),
       journal: join(directory, "work"),
     };
-    await mkdir(this.#queueAttempt.snapshots, { mode: 0o700 });
+    if (this.#source === null)
+      await mkdir(this.#queueAttempt.snapshots, { mode: 0o700 });
     await writeGhidraProfileArtifact(
       join(directory, "run.json"),
       JSON.stringify({

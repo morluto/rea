@@ -1,3 +1,4 @@
+import { GhidraRunStatus } from "./GhidraRunStatus.js";
 import {
   reportGhidraQueueBoundary,
   tailGhidraProgress,
@@ -208,6 +209,7 @@ export class GhidraClient {
     | { readonly path: string; readonly disposition: "publish" | "discard" }
     | undefined;
   #checkpointRestore: GhidraPackedProgram | undefined;
+  #runStatus: GhidraRunStatus | undefined;
   /**
    * This session holds Program edits whose save was refused; it can never
    * succeed later, so the next close discards and reports them.
@@ -1358,16 +1360,37 @@ export class GhidraClient {
     const deadline = new ProviderStartupDeadline(startupTimeout.value, signal, {
       finalizeMs: OUTPUT_DRAIN_MS,
     });
+    let outcome: GhidraStartResult | undefined;
     try {
-      return await deadline.finishStartup(
+      return (outcome = await deadline.finishStartup(
         () => this.#startWithin(deadline),
         () => this.#startupInterrupted(deadline),
-      );
+      ));
     } catch (cause: unknown) {
-      if (cause instanceof GhidraSessionError) return err(cause);
+      if (cause instanceof GhidraSessionError) return (outcome = err(cause));
       throw cause;
     } finally {
       deadline.dispose();
+      const status = this.#runStatus;
+      this.#runStatus = undefined;
+      if (status !== undefined) {
+        if (outcome?.ok === true) {
+          const completedProgramSha256 =
+            this.#checkpoint?.observation.source?.sha256;
+          await status.finish(
+            "ready",
+            completedProgramSha256 === undefined
+              ? {}
+              : { completedProgramSha256 },
+          );
+        } else {
+          const failureKind = outcome?.error.kind ?? "unexpected";
+          await status.finish(
+            failureKind === "cancelled" ? "cancelled" : "failed",
+            { failureKind },
+          );
+        }
+      }
     }
   }
 
@@ -1399,11 +1422,38 @@ export class GhidraClient {
     try {
       const runId = (this.#runId = this.#options.runId ?? randomUUID());
       packedProgram = await this.#checkpoint?.admit(runId, deadline.signal);
-      queueAttempt = await this.#checkpoint?.beginQueueAttempt(
-        runId,
-        deadline.signal,
-      );
       this.#checkpointRestore = packedProgram;
+      try {
+        queueAttempt = await this.#checkpoint?.beginQueueAttempt(
+          runId,
+          deadline.signal,
+        );
+      } catch (cause: unknown) {
+        // Reusing a completed Program does not require new queue storage.
+        if (
+          packedProgram === undefined ||
+          packedProgram.queue !== undefined ||
+          deadline.signal.aborted
+        )
+          throw cause;
+        this.#logger.debug(
+          { error: errorMessage(cause) },
+          "Ghidra cache replay receipt unavailable",
+        );
+      }
+      if (queueAttempt !== undefined) {
+        this.#runStatus = new GhidraRunStatus(
+          queueAttempt.directory,
+          runId,
+          packedProgram,
+          (cause) =>
+            this.#logger.debug(
+              { error: errorMessage(cause) },
+              "Ghidra progress receipt unavailable",
+            ),
+        );
+        await this.#runStatus.start();
+      }
     } catch (cause: unknown) {
       return this.#startupFailure(
         deadline.signal.aborted
