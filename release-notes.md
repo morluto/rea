@@ -1094,6 +1094,7 @@
 * **xml:** let a caller admit declared ISO-8859-1 XML text ([70fc6b7](https://github.com/morluto/rea/commit/70fc6b745b7fd8cbf648b458458592d147cdb22f))
 * **zip:** reuse the textual view format predicate ([#15952](https://github.com/morluto/rea/issues/15952)) ([6932f97](https://github.com/morluto/rea/commit/6932f97bf466ce2da8ab652f7c5ad4a3cfa8aa6a))
 * **zip:** share local record projection ([#15716](https://github.com/morluto/rea/issues/15716)) ([1010b14](https://github.com/morluto/rea/commit/1010b14e8e503e266633cb012773376b59459f3c))
+* **zip:** share Zip64 end record probe offsets ([#17084](https://github.com/morluto/rea/issues/17084)) ([6ea57e5](https://github.com/morluto/rea/commit/6ea57e503cfcfd8ed827d13d2e09769862daabe7))
 * **zstandard:** reuse frame walk result facts ([#16999](https://github.com/morluto/rea/issues/16999)) ([26f1f5a](https://github.com/morluto/rea/commit/26f1f5a401e44fd785f51343dbe380f871e8c868))
 * **zstandard:** share node decoder options ([#15680](https://github.com/morluto/rea/issues/15680)) ([8c63052](https://github.com/morluto/rea/commit/8c630520bdc89799c371bfc8ca9112f010f2783a))
 * **zstd:** share frame read request construction ([#16912](https://github.com/morluto/rea/issues/16912)) ([54ea50a](https://github.com/morluto/rea/commit/54ea50acd3a67193d1899d476a88572eba444f7d))
