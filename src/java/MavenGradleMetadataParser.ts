@@ -312,9 +312,14 @@ const parseMavenDependencies = <
     };
   });
 
+const metadataArtifact = (artifact: MavenGradleMetadata["artifact"]) => {
+  const { path, sha256, bytes } = artifact;
+  return { path, sha256, bytes };
+};
+
 const parsePom = (
   xml: string,
-  artifact: { path: string; sha256: string; bytes: number },
+  artifact: MavenGradleMetadata["artifact"],
   limits: MavenGradleReportLimits,
 ): MavenGradleMetadata => {
   const limitations: string[] = [...BASE_LIMITATIONS];
@@ -434,11 +439,7 @@ const parsePom = (
       "Packaging was not declared; Maven would default to jar, but that default was not applied.",
     );
   return {
-    artifact: {
-      path: artifact.path,
-      sha256: artifact.sha256,
-      bytes: artifact.bytes,
-    },
+    artifact: metadataArtifact(artifact),
     format: "maven-pom",
     coordinates,
     parent,
@@ -493,7 +494,7 @@ const parseGradleDependency = <
 
 const parseGradle = (
   source: string,
-  artifact: { path: string; sha256: string; bytes: number },
+  artifact: MavenGradleMetadata["artifact"],
   limits: MavenGradleReportLimits,
 ): MavenGradleMetadata => {
   const json = parseJsonWithDuplicatePolicy(source, "reject");
@@ -649,11 +650,7 @@ const parseGradle = (
     });
   }
   return {
-    artifact: {
-      path: artifact.path,
-      sha256: artifact.sha256,
-      bytes: artifact.bytes,
-    },
+    artifact: metadataArtifact(artifact),
     format: "gradle-module",
     coordinates,
     parent: null,
@@ -698,7 +695,7 @@ const decodeMetadataText = (bytes: Uint8Array): string => {
 /** Decode one bounded Maven POM or Gradle module-metadata document without resolution. */
 export const parseMavenGradleMetadata = (
   bytes: Uint8Array,
-  artifact: { path: string; sha256: string; bytes: number },
+  artifact: MavenGradleMetadata["artifact"],
   limits: MavenGradleReportLimits = mavenGradleReportLimits(),
 ): MavenGradleMetadata => {
   if (bytes.length !== artifact.bytes)

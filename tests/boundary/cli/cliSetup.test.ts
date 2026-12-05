@@ -450,7 +450,9 @@ describe("TTY setup dry run", () => {
     ]);
 
     expect(exitCode, output).toBe(0);
-    expect(output).toContain("Restart Codex to load REA.");
+    expect(output).toContain(
+      "Next: Restart Codex to load REA, then ask it to use REA.",
+    );
     await expect(
       access(join(home, ".codex/config.toml")),
     ).resolves.toBeUndefined();
@@ -592,11 +594,12 @@ cliTest.skipIf(process.platform === "win32")(
 );
 
 describe("interactive setup journey", () => {
-  it("shows detected and absent clients without preselecting detected clients", async () => {
+  it("shows detected and absent clients", async () => {
     const result = await runJourney(
       [
         step("Which agents should use REA?", "\u001b[B"),
         step("Not detected · configuration is still available", "\r"),
+        step(noAgentQuestion, "\u001b[D\r"),
       ],
       false,
       [actions[0]],
@@ -684,17 +687,34 @@ describe("interactive setup journey", () => {
     expect(result.decision.cancelled).toBe(true);
   });
 
+  it("returns to the agent list when an empty choice is not confirmed", async () => {
+    const result = await runJourney([
+      step("Which agents should use REA?", "\r"),
+      step(noAgentQuestion, "\r"),
+      step("Which agents should use REA?", " \r"),
+      step("Apply these 2 changes?", "\r"),
+    ]);
+    expect(result.decision.selectedActionIds).toEqual([
+      "configure_client:codex",
+      "install_skill",
+    ]);
+  });
+
   it("can install the skill for CLI use without an agent registration", async () => {
     const result = await runJourney([
       step("Which agents should use REA?", "\r"),
-      step("Install the guided REA skill for CLI use?", "\u001b[D\r"),
+      step(noAgentQuestion, "\u001b[D\r"),
+      step(
+        "Add REA's guide for AI agents that run REA from the terminal?",
+        "\u001b[D\r",
+      ),
       step("Apply this change?", "\r"),
     ]);
     expect(result.decision.selectedActionIds).toEqual(["install_skill"]);
     expect(result.decision.approved).toBe(true);
   });
 
-  it("uses sequential prompts without auto-selecting detected agents in accessible mode", async () => {
+  it("uses sequential prompts in accessible mode", async () => {
     const result = await runJourney(
       [
         step("Configure Codex?", "\r"),
@@ -709,7 +729,7 @@ describe("interactive setup journey", () => {
     ]);
   });
 
-  it("preselects only a prior REA registration", async () => {
+  it("starts from the clients setup preselects", async () => {
     const result = await runJourney(
       [
         step("Which agents should use REA?", "\r"),
@@ -762,6 +782,14 @@ describe("interactive setup client hints", () => {
       configPathError: undefined,
       expected: repairConfiguration,
     },
+    {
+      name: "codex",
+      format: "toml",
+      status: "foreign",
+      configPathError: undefined,
+      expected:
+        "Another program uses the name rea here · rename or remove it first",
+    },
   ] as const)(
     "shows the recovery for $name when setup reports $status",
     async ({ name, format, status, configPathError, expected }) => {
@@ -778,7 +806,10 @@ describe("interactive setup client hints", () => {
         status,
       };
       const result = await runJourney(
-        [step("Which agents should use REA?", "\r")],
+        [
+          step("Which agents should use REA?", "\r"),
+          step(noAgentQuestion, "\u001b[D\r"),
+        ],
         false,
         [actions[0]],
         { states: [state, clientStates[1]] },
@@ -790,6 +821,75 @@ describe("interactive setup client hints", () => {
 });
 
 describe("interactive setup completion", () => {
+  const renderReady = (
+    clients: Record<string, { status: string }>,
+    registrations: readonly { client: string; state: string }[],
+    environment: Readonly<Record<string, string>> = {},
+  ) =>
+    execute(
+      process.execPath,
+      [
+        "--input-type=module",
+        "--eval",
+        [
+          'import { renderInteractiveSetupResult } from "./dist/cli/interactiveSetup.js";',
+          'import { setupNextStep } from "./dist/application/SetupNextStep.js";',
+          `const result = ${JSON.stringify({
+            status: "ready",
+            plannedActions: [],
+            appliedActions: [],
+            clients,
+            doctor: {
+              healthy: true,
+              availableProviders: ["hopper", "ghidra"],
+              checks: [],
+              identity: { skill: { state: "aligned" }, registrations },
+            },
+          })};`,
+          "renderInteractiveSetupResult({ ...result, nextStep: setupNextStep(result.clients, result.doctor) });",
+        ].join("\n"),
+      ],
+      {
+        cwd: process.cwd(),
+        env: {
+          ...Object.fromEntries(
+            Object.entries(process.env).filter(
+              ([key]) =>
+                !["npm_command", "npm_config_user_agent"].includes(
+                  key.toLowerCase(),
+                ),
+            ),
+          ),
+          ...environment,
+          NO_COLOR: "1",
+        },
+      },
+    );
+
+  it("tells a person to restart a changed agent and what to ask it", async () => {
+    const { stderr } = await renderReady({ codex: { status: "configured" } }, [
+      { client: "codex", state: "aligned" },
+    ]);
+
+    expect(stderr).toContain("Agents that can use REA: Codex");
+    expect(stderr).toContain("Deep analysis: Hopper and Ghidra");
+    expect(stderr).toContain(
+      '"Use REA to find out how [a feature] works in [an app on this computer]."',
+    );
+    expect(stderr).toContain(
+      "Next: Restart Codex to load REA, then ask it to use REA.",
+    );
+  });
+
+  it("tells a person to open an agent that was already connected", async () => {
+    const { stderr } = await renderReady({}, [
+      { client: "codex", state: "aligned" },
+    ]);
+
+    expect(stderr).toContain("Next: Open Codex and ask it to use REA.");
+    expect(stderr).not.toContain("restart");
+  });
+
   it.each([
     { npmCommand: "", userAgent: "", launcher: "rea" },
     {
@@ -803,59 +903,18 @@ describe("interactive setup completion", () => {
       launcher: "bunx rea-agents",
     },
   ])(
-    "prints an available next command for $launcher invocation",
+    "names the $launcher setup command when no agent is connected",
     async ({ npmCommand, userAgent, launcher }) => {
-      const { stderr } = await execute(
-        process.execPath,
-        [
-          "--input-type=module",
-          "--eval",
-          [
-            'import { renderInteractiveSetupResult } from "./dist/cli/interactiveSetup.js";',
-            "renderInteractiveSetupResult({",
-            '  status: "ready",',
-            "  plannedActions: [],",
-            "  appliedActions: [],",
-            '  clients: { codex: { status: "configured" } },',
-            "  doctor: {",
-            "    healthy: true,",
-            '    availableProviders: ["hopper", "ghidra"],',
-            '    hopperPath: "/Applications/Hopper",',
-            "    checks: [],",
-            '    providerInspections: [{ id: "ghidra", available: true }],',
-            '    identity: { skill: { state: "aligned" }, registrations: [{ client: "codex", state: "aligned" }] },',
-            "  },",
-            "});",
-          ].join("\n"),
-        ],
-        {
-          cwd: process.cwd(),
-          env: {
-            ...Object.fromEntries(
-              Object.entries(process.env).filter(
-                ([key]) =>
-                  !["npm_command", "npm_config_user_agent"].includes(
-                    key.toLowerCase(),
-                  ),
-              ),
-            ),
-            npm_command: npmCommand,
-            npm_config_user_agent: userAgent,
-            NO_COLOR: "1",
-          },
-        },
-      );
+      const { stderr } = await renderReady({}, [], {
+        npm_command: npmCommand,
+        npm_config_user_agent: userAgent,
+      });
 
-      expect(stderr).toContain("What you can do now");
-      expect(stderr).toContain("Deep analysis: Hopper and Ghidra");
-      expect(stderr).toContain("Agent access: Codex");
+      expect(stderr).toContain("No AI agent is connected to REA yet.");
       expect(stderr).toContain(
-        "Guided reverse-engineering workflows: installed",
+        `Next: to use REA from your AI agent, run \`${launcher} setup\` again, make sure your agent is selected, then press Enter.`,
       );
-      expect(stderr).toContain(`CLI: ${launcher} analyze /path/to/app`);
-      expect(stderr).toContain(
-        'Try in Codex: "Explain how a feature works in /path/to/app and show the evidence."',
-      );
+      expect(stderr).not.toContain("Ask your agent");
     },
   );
 
@@ -939,6 +998,8 @@ interface JourneyResult {
   readonly decision: z.infer<typeof decisionSchema>;
 }
 
+const noAgentQuestion = "No agent selected";
+
 const step = (prompt: string, input: string): JourneyStep => ({
   prompt,
   input,
@@ -973,6 +1034,9 @@ const runJourney = async (
   return new Promise<JourneyResult>((resolvePromise, reject) => {
     let output = "";
     let nextStep = 0;
+    // Each step waits for its prompt after the previous one, so a prompt
+    // that renders again is matched at its new appearance.
+    let searchFrom = 0;
     let settled = false;
     const terminal = spawn(
       process.execPath,
@@ -999,7 +1063,10 @@ const runJourney = async (
     terminal.onData((data) => {
       output += data;
       const pending = steps[nextStep];
-      if (pending !== undefined && output.includes(pending.prompt)) {
+      const found =
+        pending === undefined ? -1 : output.indexOf(pending.prompt, searchFrom);
+      if (pending !== undefined && found !== -1) {
+        searchFrom = found + pending.prompt.length;
         nextStep += 1;
         terminal.write(pending.input);
       }

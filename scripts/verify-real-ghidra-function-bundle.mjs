@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import {
   VerifierFixture,
@@ -70,16 +71,25 @@ public class SetHistory extends GhidraScript {
 `,
   );
   await run(process.env.REA_CC ?? "cc", ["-O0", "-g", source, "-o", target]);
-  await run(join(installation, "support", "analyzeHeadless"), [
-    projectDir,
-    "SourceControl",
-    "-import",
-    target,
-    "-scriptPath",
-    scriptDir,
-    "-postScript",
-    "SetHistory.java",
-  ]);
+  await run(
+    join(installation, "support", "analyzeHeadless"),
+    [
+      projectDir,
+      "SourceControl",
+      "-import",
+      target,
+      "-scriptPath",
+      scriptDir,
+      "-postScript",
+      "SetHistory.java",
+    ],
+    {
+      env: {
+        ...process.env,
+        ...(await ghidraFixtureHome(join(root, "ghidra-home"))),
+      },
+    },
+  );
   const before = await tree(projectDir);
   const targetHash = hash(await readFile(target));
   const env = {

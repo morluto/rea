@@ -26,7 +26,7 @@ import type {
 } from "../../../src/domain/binaryTargetTypes.js";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { GhidraProvider } from "../../../src/ghidra/GhidraProvider.js";
-import { ghidraProcessorUnsupportedReason } from "../../../src/ghidra/GhidraPspProfile.js";
+import { ghidraProcessorUnsupportedReason } from "../../../src/ghidra/GhidraProcessorAdmission.js";
 import { inspectGhidraPspExtension } from "../../../src/ghidra/GhidraPspExtension.js";
 import {
   SUPPORTED_GHIDRA_JAVA_MAJOR,

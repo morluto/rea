@@ -14,6 +14,7 @@ import { parseBinaryTarget } from "../dist/application/BinaryTargetResolver.js";
 import { parseAnalysisSnapshot } from "../dist/domain/analysisSnapshot.js";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import { functionDossierSchema } from "../dist/domain/native/functionDossier.js";
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
 import { inspectVerifierGhidraFromEnvironment } from "./lib/ghidra-installation-inspection.mjs";
 import { SUPPORTED_GHIDRA_VERSION } from "../dist/ghidra/GhidraReleasePolicy.js";
 import {
@@ -1150,6 +1151,10 @@ try {
         refusal,
       ),
   );
+  const ghidraHome = await ghidraFixtureHome(
+    join(workspace, "ghidra-home"),
+    env,
+  );
   // The pre-analysis script refuses a code block whose file mapping is not the
   // committed one; REA's admission would never commit this plan. Ghidra then
   // skips auto-analysis of the program REA discards.
@@ -1179,7 +1184,7 @@ try {
       "-deleteProject",
     ],
     {
-      env: { ...env, TMPDIR: join(javaRefusal, "tmp") },
+      env: { ...env, ...ghidraHome, TMPDIR: join(javaRefusal, "tmp") },
       timeout: 300000,
       maxBuffer: 16 * 1024 * 1024,
     },
@@ -1231,7 +1236,7 @@ try {
       "-deleteProject",
     ],
     {
-      env: { ...env, TMPDIR: join(namedProject, "tmp") },
+      env: { ...env, ...ghidraHome, TMPDIR: join(namedProject, "tmp") },
       timeout: 300000,
       maxBuffer: 16 * 1024 * 1024,
     },

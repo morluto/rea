@@ -58,6 +58,13 @@ const artifactOf = (bytes: Uint8Array) => ({
   bytes: bytes.length,
 });
 
+const basePackageJsonFields = () => ({
+  name: "hello",
+  publisher: "demo",
+  version: "1.2.3",
+  engines: { vscode: "^1.74.0" },
+});
+
 const parseFixtureReport = async (bytes: Uint8Array) =>
   vsixPackageSchema.parse(
     await parseVsixPackage(bytes, artifactOf(bytes), defaults),
@@ -268,10 +275,7 @@ it("caps contributed commands and keeps the omitted count", async () => {
   );
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
-      name: "hello",
-      publisher: "demo",
-      version: "1.2.3",
-      engines: { vscode: "^1.74.0" },
+      ...basePackageJsonFields(),
       contributes: { commands },
     }),
   });
@@ -284,10 +288,7 @@ it("caps contributed commands and keeps the omitted count", async () => {
 it("counts a single contributed command object as one command", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
-      name: "hello",
-      publisher: "demo",
-      version: "1.2.3",
-      engines: { vscode: "^1.74.0" },
+      ...basePackageJsonFields(),
       contributes: { commands: { command: "demo.run", title: "Run" } },
     }),
   });
@@ -303,10 +304,7 @@ it("counts a single contributed command object as one command", async () => {
 it("reports an empty contributes key as a limitation and keeps the report", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
-      name: "hello",
-      publisher: "demo",
-      version: "1.2.3",
-      engines: { vscode: "^1.74.0" },
+      ...basePackageJsonFields(),
       contributes: { "": [], commands: [] },
     }),
   });
@@ -775,10 +773,7 @@ const missingOutEntryPoint = () => ({ path: "extension/out", present: false });
 
 const packageJsonWithMain = (main: string): string =>
   JSON.stringify({
-    name: "hello",
-    publisher: "demo",
-    version: "1.2.3",
-    engines: { vscode: "^1.74.0" },
+    ...basePackageJsonFields(),
     main,
   });
 
@@ -1135,10 +1130,7 @@ it("keeps a Zstandard decoder window refusal as a memory limit instead of a malf
 it("keeps activation events literal before classifying them as eager", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
-      name: "hello",
-      publisher: "demo",
-      version: "1.2.3",
-      engines: { vscode: "^1.74.0" },
+      ...basePackageJsonFields(),
       activationEvents: ["* ", "onStartupFinished ", "*", "onStartupFinished"],
     }),
   });
@@ -1154,10 +1146,7 @@ it("keeps activation events literal before classifying them as eager", async () 
 it("keeps contributed command identifiers literal next to their activation events", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
-      name: "hello",
-      publisher: "demo",
-      version: "1.2.3",
-      engines: { vscode: "^1.74.0" },
+      ...basePackageJsonFields(),
       activationEvents: ["onCommand:demo.run "],
       contributes: {
         commands: [
@@ -1180,10 +1169,7 @@ it("keeps contributed command identifiers literal next to their activation event
 it("keeps declared API proposal names literal", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
-      name: "hello",
-      publisher: "demo",
-      version: "1.2.3",
-      engines: { vscode: "^1.74.0" },
+      ...basePackageJsonFields(),
       enabledApiProposals: [
         "terminalDataWriteEvent ",
         "terminalDataWriteEvent",
@@ -1249,10 +1235,7 @@ it("selects the exact package.json beside a case-only variant", async () => {
 it("resolves dot segments in entry points under extension/", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
-      name: "hello",
-      publisher: "demo",
-      version: "1.2.3",
-      engines: { vscode: "^1.74.0" },
+      ...basePackageJsonFields(),
       main: "./out/./lib/../extension.js",
       browser: "../outside/web.js",
     }),
@@ -1271,10 +1254,7 @@ it("resolves dot segments in entry points under extension/", async () => {
 it("keeps an escaped entry point unresolved when a traversal member has its path", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
-      name: "hello",
-      publisher: "demo",
-      version: "1.2.3",
-      engines: { vscode: "^1.74.0" },
+      ...basePackageJsonFields(),
       main: "../outside.js",
       browser: "../outside",
     }),
@@ -1306,10 +1286,7 @@ it("keeps an escaped entry point unresolved when a traversal member has its path
 it("resolves an extension-less CommonJS main the way Node does", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
-      name: "hello",
-      publisher: "demo",
-      version: "1.2.3",
-      engines: { vscode: "^1.74.0" },
+      ...basePackageJsonFields(),
       main: "./out/extension",
       browser: "./out/web/extension",
     }),
@@ -1574,26 +1551,23 @@ it("does not use index files when the directory package.json exceeds the manifes
   ).toEqual([]);
 });
 
+const vsixWithMainFiles = (
+  packageJson: string,
+  extraMembers: Readonly<Record<string, string>>,
+) => vsixPackageFixture({ includeMain: false, packageJson, extraMembers });
+
 it("treats a trailing-slash main as directory-only and skips a sibling file", async () => {
-  const bytes = await vsixPackageFixture({
-    includeMain: false,
-    packageJson: packageJsonWithMain("./out/"),
-    extraMembers: {
-      "extension/out.js": "exports.activate = () => {};",
-    },
+  const bytes = await vsixWithMainFiles(packageJsonWithMain("./out/"), {
+    "extension/out.js": "exports.activate = () => {};",
   });
   const report = await parseFixtureReport(bytes);
   expect(report.entry_points.main).toEqual(missingOutEntryPoint());
 });
 
 it("resolves a trailing-slash main to the directory index over a sibling file", async () => {
-  const bytes = await vsixPackageFixture({
-    includeMain: false,
-    packageJson: packageJsonWithMain("./out/"),
-    extraMembers: {
-      "extension/out.js": "exports.activate = () => {};",
-      "extension/out/index.js": "exports.activate = () => {};",
-    },
+  const bytes = await vsixWithMainFiles(packageJsonWithMain("./out/"), {
+    "extension/out.js": "exports.activate = () => {};",
+    "extension/out/index.js": "exports.activate = () => {};",
   });
   const report = await parseFixtureReport(bytes);
   expect(report.entry_points.main).toEqual({
@@ -1603,15 +1577,11 @@ it("resolves a trailing-slash main to the directory index over a sibling file", 
 });
 
 it("resolves a trailing-slash main through the directory package.json", async () => {
-  const bytes = await vsixPackageFixture({
-    includeMain: false,
-    packageJson: packageJsonWithMain("./out/"),
-    extraMembers: {
-      "extension/out.js": "exports.activate = () => {};",
-      "extension/out/package.json": JSON.stringify({ main: "./start.js" }),
-      "extension/out/start.js": "exports.activate = () => {};",
-      "extension/out/index.js": "exports.activate = () => {};",
-    },
+  const bytes = await vsixWithMainFiles(packageJsonWithMain("./out/"), {
+    "extension/out.js": "exports.activate = () => {};",
+    "extension/out/package.json": JSON.stringify({ main: "./start.js" }),
+    "extension/out/start.js": "exports.activate = () => {};",
+    "extension/out/index.js": "exports.activate = () => {};",
   });
   const report = await parseFixtureReport(bytes);
   expect(report.entry_points.main).toEqual({
@@ -1621,14 +1591,13 @@ it("resolves a trailing-slash main through the directory package.json", async ()
 });
 
 it("looks up a main with trailing whitespace by its literal name", async () => {
-  const bytes = await vsixPackageFixture({
-    includeMain: false,
-    packageJson: packageJsonWithMain("./out/start.js "),
-    extraMembers: {
+  const bytes = await vsixWithMainFiles(
+    packageJsonWithMain("./out/start.js "),
+    {
       "extension/out/start.js": "exports.activate = () => {};",
       "extension/out/start.js ": "exports.activate = () => {};",
     },
-  });
+  );
   const report = await parseFixtureReport(bytes);
   expect(report.entry_points.main).toEqual({
     path: "extension/out/start.js ",
@@ -1637,14 +1606,10 @@ it("looks up a main with trailing whitespace by its literal name", async () => {
 });
 
 it("does not trim whitespace from a directory package.json main", async () => {
-  const bytes = await vsixPackageFixture({
-    includeMain: false,
-    packageJson: packageJsonWithMain("./out/"),
-    extraMembers: {
-      "extension/out/package.json": JSON.stringify({ main: " start.js" }),
-      "extension/out/start.js": "exports.activate = () => {};",
-      "extension/out/index.js": "exports.activate = () => {};",
-    },
+  const bytes = await vsixWithMainFiles(packageJsonWithMain("./out/"), {
+    "extension/out/package.json": JSON.stringify({ main: " start.js" }),
+    "extension/out/start.js": "exports.activate = () => {};",
+    "extension/out/index.js": "exports.activate = () => {};",
   });
   const report = await parseFixtureReport(bytes);
   expect(report.entry_points.main).toEqual({
@@ -1654,13 +1619,9 @@ it("does not trim whitespace from a directory package.json main", async () => {
 });
 
 it("keeps a main whose trailing separator is followed by whitespace a file path", async () => {
-  const bytes = await vsixPackageFixture({
-    includeMain: false,
-    packageJson: packageJsonWithMain("./out/ "),
-    extraMembers: {
-      "extension/out/ .js": "exports.activate = () => {};",
-      "extension/out/index.js": "exports.activate = () => {};",
-    },
+  const bytes = await vsixWithMainFiles(packageJsonWithMain("./out/ "), {
+    "extension/out/ .js": "exports.activate = () => {};",
+    "extension/out/index.js": "exports.activate = () => {};",
   });
   const report = await parseFixtureReport(bytes);
   expect(report.entry_points.main).toEqual({
@@ -1672,13 +1633,9 @@ it("keeps a main whose trailing separator is followed by whitespace a file path"
 it.each(["./out/.", "./out/sub/.."])(
   "keeps directory-only intent for main %s",
   async (main) => {
-    const bytes = await vsixPackageFixture({
-      includeMain: false,
-      packageJson: packageJsonWithMain(main),
-      extraMembers: {
-        "extension/out.js": "exports.activate = () => {};",
-        "extension/out/index.js": "exports.activate = () => {};",
-      },
+    const bytes = await vsixWithMainFiles(packageJsonWithMain(main), {
+      "extension/out.js": "exports.activate = () => {};",
+      "extension/out/index.js": "exports.activate = () => {};",
     });
     const report = await parseFixtureReport(bytes);
     expect(report.entry_points.main).toEqual({
@@ -1691,12 +1648,8 @@ it.each(["./out/.", "./out/sub/.."])(
 it.each([".", "./", "./out/.."])(
   "resolves main %s at the package root to its index file",
   async (main) => {
-    const bytes = await vsixPackageFixture({
-      includeMain: false,
-      packageJson: packageJsonWithMain(main),
-      extraMembers: {
-        "extension/index.js": "exports.activate = () => {};",
-      },
+    const bytes = await vsixWithMainFiles(packageJsonWithMain(main), {
+      "extension/index.js": "exports.activate = () => {};",
     });
     const report = await parseFixtureReport(bytes);
     expect(report.entry_points.main).toEqual({
@@ -1709,10 +1662,7 @@ it.each([".", "./", "./out/.."])(
 it("matches entry points by exact member case, reporting a case-only match", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
-      name: "hello",
-      publisher: "demo",
-      version: "1.2.3",
-      engines: { vscode: "^1.74.0" },
+      ...basePackageJsonFields(),
       main: "./out/Extension.js",
       browser: "./out/Web",
     }),
@@ -1770,20 +1720,16 @@ it("marks a missing main entry as absent without treating it as a format error",
 });
 
 it("keeps backslashes literal in package.json entry points instead of matching slash-separated members", async () => {
-  const bytes = await vsixPackageFixture({
-    includeMain: false,
-    packageJson: JSON.stringify({
-      name: "hello",
-      publisher: "demo",
-      version: "1.2.3",
-      engines: { vscode: "^1.74.0" },
+  const bytes = await vsixWithMainFiles(
+    JSON.stringify({
+      ...basePackageJsonFields(),
       main: "./out\\start.js",
       browser: "./out\\web\\extension.js",
     }),
-    extraMembers: {
+    {
       "extension/out/start.js": "exports.activate = () => {};",
     },
-  });
+  );
   const report = await parseFixtureReport(bytes);
   expect(report.entry_points).toEqual({
     main: { path: "extension/out\\start.js", present: false },
@@ -1798,13 +1744,9 @@ it("keeps backslashes literal in package.json entry points instead of matching s
 });
 
 it("does not treat a trailing backslash in main as a POSIX directory marker", async () => {
-  const bytes = await vsixPackageFixture({
-    includeMain: false,
-    packageJson: packageJsonWithMain("./out\\"),
-    extraMembers: {
-      "extension/out.js": "exports.activate = () => {};",
-      "extension/out/index.js": "exports.activate = () => {};",
-    },
+  const bytes = await vsixWithMainFiles(packageJsonWithMain("./out\\"), {
+    "extension/out.js": "exports.activate = () => {};",
+    "extension/out/index.js": "exports.activate = () => {};",
   });
   const report = await parseFixtureReport(bytes);
   expect(report.entry_points.main).toEqual({
@@ -1817,15 +1759,11 @@ it("does not treat a trailing backslash in main as a POSIX directory marker", as
 });
 
 it("keeps backslashes literal in a directory main's nested package.json", async () => {
-  const bytes = await vsixPackageFixture({
-    includeMain: false,
-    packageJson: packageJsonWithMain("./out"),
-    extraMembers: {
-      "extension/out/package.json": JSON.stringify({
-        main: "./sub\\start.js",
-      }),
-      "extension/out/sub/start.js": "exports.activate = () => {};",
-    },
+  const bytes = await vsixWithMainFiles(packageJsonWithMain("./out"), {
+    "extension/out/package.json": JSON.stringify({
+      main: "./sub\\start.js",
+    }),
+    "extension/out/sub/start.js": "exports.activate = () => {};",
   });
   const report = await parseFixtureReport(bytes);
   expect(report.entry_points.main).toEqual(missingOutEntryPoint());
@@ -1835,33 +1773,25 @@ it("keeps backslashes literal in a directory main's nested package.json", async 
 });
 
 it("still resolves slash-separated and extensionless entry points, including backslash-named ZIP members", async () => {
-  const slashAndExtensionless = await vsixPackageFixture({
-    includeMain: false,
-    packageJson: JSON.stringify({
-      name: "hello",
-      publisher: "demo",
-      version: "1.2.3",
-      engines: { vscode: "^1.74.0" },
+  const slashAndExtensionless = await vsixWithMainFiles(
+    JSON.stringify({
+      ...basePackageJsonFields(),
       main: "./out/start",
       browser: "./out/web/extension.js",
     }),
-    extraMembers: {
+    {
       "extension\\out\\start.js": "exports.activate = () => {};",
     },
-  });
+  );
   const report = await parseFixtureReport(slashAndExtensionless);
   expect(report.entry_points).toEqual({
     main: { path: "extension/out/start.js", present: true },
     browser: { path: "extension/out/web/extension.js", present: true },
   });
 
-  const nestedSlash = await vsixPackageFixture({
-    includeMain: false,
-    packageJson: packageJsonWithMain("./out"),
-    extraMembers: {
-      "extension/out/package.json": JSON.stringify({ main: "./sub/start" }),
-      "extension/out/sub/start.js": "exports.activate = () => {};",
-    },
+  const nestedSlash = await vsixWithMainFiles(packageJsonWithMain("./out"), {
+    "extension/out/package.json": JSON.stringify({ main: "./sub/start" }),
+    "extension/out/sub/start.js": "exports.activate = () => {};",
   });
   const nestedReport = await parseFixtureReport(nestedSlash);
   expect(nestedReport.entry_points.main).toEqual({

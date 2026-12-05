@@ -13,6 +13,10 @@ import { buildFv } from "../../tests/fixtures/uefiImage.js";
 import { buildGodotPck } from "../../tests/fixtures/godotPck.js";
 import { DEB_AR_HEADER_BYTES, DEB_AR_MAGIC } from "./deb/debPackage.js";
 import {
+  dotnetResourcesFile,
+  resourceString,
+} from "../../tests/fixtures/dotnetResources.js";
+import {
   recognizeArtifactFormat,
   recognizesArtifactPrefix,
   type RecognizedArtifactFormat,
@@ -548,13 +552,7 @@ it.each(["EX-report.txt", "EX5notes.txt", "GDPC.txt", "UnityFS"])(
 
 it("recognizes the descriptor signature at sector 16 or asks for it", () => {
   const { bytes } = buildIso9660Image();
-  expect(
-    recognizeArtifactFormat({
-      prefix: bytes,
-      fileSize: bytes.length,
-      espFlashLayout: false,
-    }),
-  ).toMatchObject(recognizedFormat("iso9660"));
+  expect(recognize(bytes)).toMatchObject(recognizedFormat("iso9660"));
   const prefix = bytes.subarray(0, 4096);
   const pending = recognizeArtifactFormat({
     prefix,
@@ -576,44 +574,20 @@ it("recognizes the descriptor signature at sector 16 or asks for it", () => {
       pending?.index,
     ),
   ).toMatchObject(recognizedFormat("iso9660"));
-  expect(
-    recognizeArtifactFormat({
-      prefix: Buffer.alloc(40_000),
-      fileSize: 40_000,
-      espFlashLayout: false,
-    }),
-  ).toBeUndefined();
+  expect(recognize(Buffer.alloc(40_000))).toBeUndefined();
 });
 
 it("leaves descriptor version support to the ISO 9660 parser", () => {
   const { bytes } = buildIso9660Image();
   bytes[ISO9660_DESCRIPTOR_OFFSET + 6] = 3;
-  expect(
-    recognizeArtifactFormat({
-      prefix: bytes,
-      fileSize: bytes.length,
-      espFlashLayout: false,
-    }),
-  ).toMatchObject(recognizedFormat("iso9660"));
+  expect(recognize(bytes)).toMatchObject(recognizedFormat("iso9660"));
 });
 
 it("recognizes an image that ends inside its first descriptor sector", () => {
   const { bytes } = buildIso9660Image();
   const truncated = bytes.subarray(0, ISO9660_DESCRIPTOR_OFFSET + 7);
-  expect(
-    recognizeArtifactFormat({
-      prefix: truncated,
-      fileSize: truncated.length,
-      espFlashLayout: false,
-    }),
-  ).toMatchObject(recognizedFormat("iso9660"));
-  expect(
-    recognizeArtifactFormat({
-      prefix: truncated.subarray(0, -1),
-      fileSize: truncated.length - 1,
-      espFlashLayout: false,
-    }),
-  ).toBeUndefined();
+  expect(recognize(truncated)).toMatchObject(recognizedFormat("iso9660"));
+  expect(recognize(truncated.subarray(0, -1))).toBeUndefined();
 });
 
 it("lets a prefix the table recognizes outrank whole-file firmware probes", () => {
@@ -729,6 +703,17 @@ it("recognizes ordinary and thin ar without mistaking late Debian markers for pa
     Buffer.from("!<thin>\n"),
   ])
     expect(recognize(bytes)).toMatchObject(recognizedFormat("ar"));
+});
+
+it("recognizes a .NET resource set by its magic and ResourceManager header", () => {
+  const set = dotnetResourcesFile({ title: resourceString("Listary") });
+  expect(recognize(set)).toMatchObject(recognizedFormat("dotnet-resources"));
+  // A bare magic without a usable ResourceManager header is not claimed.
+  const header = Buffer.alloc(12);
+  header.writeUInt32LE(0xbeefcace, 0);
+  expect(recognize(header)).not.toMatchObject(
+    recognizedFormat("dotnet-resources"),
+  );
 });
 
 it("recognizes a standalone ESP-IDF NVS partition and ignores erased or unaligned files", () => {

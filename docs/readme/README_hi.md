@@ -44,6 +44,8 @@ REA आपके एजेंट को नेटिव बाइनरी, Java
 कंप्यूटर और एजेंट के लिए हर स्टेप समझाती है, और एक प्रॉम्प्ट देती है जिसे आप
 पेस्ट कर सकते हैं ताकि आपका एजेंट आपके लिए REA सेट अप कर दे।
 
+कभी AI एजेंट इस्तेमाल नहीं किया? [शुरुआती गाइड](https://rea.tools/hi/guides/new-to-ai-agents/) से शुरू करें। यह शब्द नया है? पढ़ें [रिवर्स इंजीनियरिंग क्या है](https://rea.tools/hi/guides/what-is-reverse-engineering/)।
+
 [Node.js](https://rea.tools/hi/get-started/#install-node) इंस्टॉल होने के बाद, जिस
 प्रोजेक्ट का एनालिसिस करना है उसके बाहर किसी भरोसेमंद फ़ोल्डर से यह चलाएँ:
 
@@ -120,6 +122,8 @@ DownUnderCTF के masked squares चैलेंज में जाँचे�
 ओर कैसे मोड़ता है। [केस स्टडी पढ़ें](https://rea.tools/hi/showcase/th04/) ·
 [रीकंस्ट्रक्शन रिपॉज़िटरी](https://github.com/N0zoM1z0/th04)
 
+[सभी केस स्टडी देखें](https://rea.tools/hi/showcase/)
+
 REA से कुछ दिलचस्प किया? उसे किसी [issue](https://github.com/morluto/rea/issues)
 या [pull request](https://github.com/morluto/rea/pulls) में शेयर करें, और बताएँ
 कि टारगेट क्या था, आपका सवाल क्या था और आपको क्या मिला।
@@ -150,7 +154,7 @@ REA नेटिव बाइनरी, JavaScript और Electron ऐप, व�
 
 नेटिव डीकंपाइलेशन के लिए ऐसा प्रोवाइडर चुनें जो आपके टारगेट के फ़ॉर्मैट और
 आपके कंप्यूटर के ऑपरेटिंग सिस्टम को सपोर्ट करता हो।
-[गहरे एनालिसिस के लिए प्रोवाइडर चुनना](../reference/supported-targets.md#choosing-a-deep-analysis-provider) देखें।
+[गहरे एनालिसिस के लिए प्रोवाइडर चुनना](../reference/supported-targets.md#choosing-a-deep-analysis-provider) देखें। पहले से Ghidra या IDA इस्तेमाल करते हैं? देखें [AI एजेंट के साथ Ghidra या IDA इस्तेमाल करें](https://rea.tools/hi/guides/ghidra-ida-ai-agent/)।
 
 ## साथ में और क्या मिलता है
 

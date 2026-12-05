@@ -323,6 +323,16 @@ export const documentationSections = [
         route: "/vsix-package",
       },
       guideAtRoute(".NET single-file bundles", "/dotnet-bundles"),
+      {
+        text: ".NET resource sets",
+        source: "guides/managed/dotnet-resources.md",
+        route: "/dotnet-resources",
+      },
+      {
+        text: "WPF BAML documents",
+        source: "guides/managed/baml.md",
+        route: "/baml",
+      },
       guideAtRoute("IL2CPP metadata", "/il2cpp-metadata"),
     ],
   },

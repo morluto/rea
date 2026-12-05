@@ -1,3 +1,4 @@
+import { observedFileInventoryEvidence } from "../../tests/fixtures/artifactComparisonInventory.js";
 import { createHash } from "node:crypto";
 import { buffer } from "node:stream/consumers";
 import { Readable } from "node:stream";
@@ -5,12 +6,13 @@ import { deflateSync, gzipSync, inflateSync } from "node:zlib";
 
 import { expect, it, vi } from "vitest";
 
-import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
+import {
+  collectEntries,
+  collectEntriesWithCoverage,
+} from "../../tests/fixtures/artifactEntries.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
-import { ARTIFACT_COMPARISON_EXAMPLE } from "../contracts/artifactComparisonExample.js";
 import { compareArtifacts } from "../domain/artifactComparison.js";
-import { createEvidence } from "../domain/evidence.js";
 import { macosPkgMetadataSchema } from "../domain/formatMetadata/macosPkgMetadata.js";
 import {
   MACOS_PKG_MAX_CPIO_MEMBERS,
@@ -84,12 +86,7 @@ const entriesOf = async (
   const path = await writePkg(name, bytes);
   const reader = new MacosPkgArtifactReader(path, undefined, expandedBytes);
   try {
-    const entries = [];
-    const coverage: unknown[] = [];
-    for await (const entry of reader.entries(undefined, {
-      onCoverage: (value) => coverage.push(value),
-    }))
-      entries.push(entry);
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
     return { reader, entries, coverage, path };
   } catch (cause: unknown) {
     await reader.close();
@@ -1899,21 +1896,7 @@ it("populates linkTarget for XAR and cpio symlinks, keeps raw cpio target bytes,
   const evidenceFor = async (name: string, bytes: Buffer) => {
     const filePath = await writePkg(name, bytes);
     const inventory = await scanCanonicalArtifactInventory(filePath);
-    return createEvidence(
-      {
-        path: name,
-        sha256: inventory.manifest.root_sha256,
-        format: "pkg",
-      },
-      ARTIFACT_COMPARISON_EXAMPLE.left.provider,
-      {
-        operation: "inventory_artifact",
-        parameters: {},
-        result: inventory,
-        confidence: "observed",
-        authority: "shipped-artifact",
-      },
-    );
+    return observedFileInventoryEvidence(inventory, name, "pkg");
   };
   const leftEv = await evidenceFor("compare-left.pkg", leftBytes);
   const leftEvAgain = await evidenceFor("compare-left-again.pkg", leftBytes);

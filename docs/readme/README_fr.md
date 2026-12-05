@@ -45,6 +45,8 @@ fondent chaque conclusion.
 Il vous accompagne étape par étape selon votre ordinateur et votre agent, et
 vous donne un texte à coller pour que votre agent installe REA à votre place.
 
+Vous n'avez jamais utilisé d'agent IA ? Commencez par le [guide pour débutants](https://rea.tools/fr/guides/new-to-ai-agents/). Le terme est nouveau pour vous ? Lisez [ce qu'est la rétro-ingénierie](https://rea.tools/fr/guides/what-is-reverse-engineering/).
+
 Une fois [Node.js](https://rea.tools/fr/get-started/#install-node) installé,
 lancez cette commande depuis un dossier de confiance, en dehors du projet que
 vous voulez analyser :
@@ -123,6 +125,8 @@ Découvrez comment le jeu PC-98 espace un anneau de projectiles et le dirige ver
 le joueur. [Lire l'étude de cas](https://rea.tools/fr/showcase/th04/) ·
 [Dépôt de la reconstruction](https://github.com/N0zoM1z0/th04)
 
+[Voir toutes les études de cas](https://rea.tools/fr/showcase/)
+
 Vous avez utilisé REA sur un sujet intéressant ? Partagez-le dans une
 [issue](https://github.com/morluto/rea/issues) ou une
 [pull request](https://github.com/morluto/rea/pulls) en indiquant la cible,
@@ -156,7 +160,7 @@ que l'activité d'exécution et réseau enregistrée. Consultez les
 
 Pour la décompilation native, choisissez un moteur compatible avec le format de
 votre cible et votre système d'exploitation. Consultez
-[choisir un moteur d'analyse approfondie](../reference/supported-targets.md#choosing-a-deep-analysis-provider).
+[choisir un moteur d'analyse approfondie](../reference/supported-targets.md#choosing-a-deep-analysis-provider). Vous utilisez déjà Ghidra ou IDA ? Consultez [utiliser Ghidra ou IDA avec un agent IA](https://rea.tools/fr/guides/ghidra-ida-ai-agent/).
 
 ## Également inclus
 
