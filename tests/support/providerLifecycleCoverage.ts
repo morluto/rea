@@ -1775,6 +1775,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     ),
   ),
+  "rea-baml": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/bamlMcp.test.ts",
+        "advertises inspect_baml and decodes the element tree",
+      ),
+    ),
+    covered(
+      test(
+        "src/application/managed/BamlService.test.ts",
+        "retains completed Evidence and caller selections on late cancellation",
+      ),
+    ),
+  ),
   "rea-oci-image-layout": inProcess(
     covered(
       test(

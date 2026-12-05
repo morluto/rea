@@ -5,7 +5,7 @@ import {
   GAME_BOY_HEADER_END,
   gameBoyRomRegions,
   parseGameBoyRom,
-  type GameBoyRomMetadata,
+  type GameBoyRomImage,
 } from "../domain/gameBoyRomHeader.js";
 import {
   GBA_FORMAT,
@@ -13,7 +13,7 @@ import {
   GBA_MULTIBOOT_HEADER_END,
   gbaRomRegions,
   parseGbaRom,
-  type GbaRomMetadata,
+  type GbaRomImage,
 } from "../domain/gbaRomHeader.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
@@ -31,17 +31,6 @@ import {
 // The Game Boy global checksum sums the whole file in bounded reads.
 const CHECKSUM_CHUNK_BYTES = 1024 * 1024;
 
-interface HandheldImage<Metadata> {
-  readonly metadata: Metadata;
-  readonly limitations: readonly string[];
-  readonly entries: readonly {
-    readonly path: string;
-    readonly offset: number;
-    readonly length: number;
-    readonly metadata: Parameters<typeof positionalRegionEntry>[2];
-  }[];
-}
-
 type ExactRead = ReturnType<typeof createExactArtifactRead>;
 
 /**
@@ -51,8 +40,8 @@ type ExactRead = ReturnType<typeof createExactArtifactRead>;
  * disagreements stay limitations.
  */
 abstract class HandheldRomArtifactReader<
-  Metadata extends GameBoyRomMetadata | GbaRomMetadata,
-> extends PositionalArtifactReader<Metadata> {
+  Image extends GameBoyRomImage | GbaRomImage,
+> extends PositionalArtifactReader<Image["metadata"]> {
   constructor(
     path: string,
     label: string,
@@ -62,9 +51,8 @@ abstract class HandheldRomArtifactReader<
     super(path, label, admitted);
   }
 
-  formatMetadata(): Metadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : structuredClone(metadata);
+  formatMetadata(): Image["metadata"] | undefined {
+    return this.snapshotMetadata(structuredClone);
   }
 
   /** Bytes the header occupies; a shorter file is refused by the parser. */
@@ -79,17 +67,17 @@ abstract class HandheldRomArtifactReader<
     read: ExactRead,
     fileSize: number,
     signal?: AbortSignal,
-  ): Promise<HandheldImage<Metadata>>;
+  ): Promise<Image>;
 
   protected override async prepareEntries(
     signal?: AbortSignal,
-  ): Promise<PositionalArtifactEntries<Metadata>> {
+  ): Promise<PositionalArtifactEntries<Image["metadata"]>> {
     const { handle, initial } = await this.verifyCarrier(signal);
     const fileSize = initial.size;
     // The members follow from the size alone, so the allowance is charged
     // before the Game Boy checksum reads the whole file.
     if (fileSize >= this.headerEnd) this.#admitMembers(fileSize);
-    let image: HandheldImage<Metadata>;
+    let image: Image;
     try {
       image = await this.parse(
         createExactArtifactRead(this.format, handle, fileSize, signal),
@@ -137,7 +125,7 @@ abstract class HandheldRomArtifactReader<
  * `program.bin` is the whole file. The global checksum is summed over the
  * file in bounded reads.
  */
-export class GameBoyRomArtifactReader extends HandheldRomArtifactReader<GameBoyRomMetadata> {
+export class GameBoyRomArtifactReader extends HandheldRomArtifactReader<GameBoyRomImage> {
   override readonly format = GAME_BOY_FORMAT;
 
   constructor(
@@ -175,7 +163,7 @@ export class GameBoyRomArtifactReader extends HandheldRomArtifactReader<GameBoyR
  * Game Boy Advance cartridge ROM. `header.bin` is 0x00..0xC0 and
  * `program.bin` is the whole file.
  */
-export class GbaRomArtifactReader extends HandheldRomArtifactReader<GbaRomMetadata> {
+export class GbaRomArtifactReader extends HandheldRomArtifactReader<GbaRomImage> {
   override readonly format = GBA_FORMAT;
 
   constructor(

@@ -28,7 +28,8 @@ import { edgeSpan } from "../kernel/trimEdges.js";
 import { encode as encodeToon } from "@toon-format/toon";
 
 import type { CliOutputFormat } from "./cliOutput.js";
-import { AnalysisInputError } from "../domain/analysisErrorCore.js";
+import type { AnalysisInputError } from "../domain/analysisErrorCore.js";
+import { invalidAnalysisInputValue } from "../domain/inputIssueProjection.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { isRecord } from "../kernel/isRecord.js";
@@ -274,10 +275,7 @@ export const delimitedOutputInputError = (
   path: readonly (string | number)[],
   message: string,
   operation = "render-cli-delimited-output",
-): AnalysisInputError =>
-  new AnalysisInputError(operation, { userMessage: message }, [
-    { path, reason: "invalid_value", message },
-  ]);
+): AnalysisInputError => invalidAnalysisInputValue(operation, path, message);
 
 /** Stream a page after its rows and cells have been validated and snapshotted. */
 export function* formatDelimitedOutputParts({

@@ -46,12 +46,19 @@ Ghidra lanes use the [supported Ghidra and JDK installation](getting-started/ins
 | `npm run verify:ghidra:seeds`              | POSIX; raw x86 fixture; seed ordering, BSS labels, analyzer readback, not-applicable and unknown analyzer names                                             | supported Ghidra and JDK                                              |
 | `npm run verify:ghidra:swift`              | macOS x64/arm64 Mach-O                                                                                                                                      | Host Swift compiler, supported Ghidra and JDK                         |
 | `npm run verify:ghidra:riscv`              | Linux/macOS x64/arm64 host; source-owned RV32/RV64 double-float and RV32 ilp32 and ilp32f ELF through CLI and MCP                                           | RISC-V Clang, LLD, LLVM readelf and objdump, supported Ghidra and JDK |
+| `npm run verify:ghidra:xtensa`             | Linux/macOS host; source-owned windowed Xtensa ELF written from annotated bytes; optional C fixture                                                         | GNU or LLVM readelf, supported Ghidra and JDK; optional Espressif GCC |
 | `npm run verify:ghidra:switch`             | Linux x64 ELF; GCC/Clang `-O2` and stripped switch fixtures; does not cover the Clang `-O0` non-zero-base defect                                            | GCC, Clang, GNU nm/objdump/strip, supported Ghidra and JDK            |
 | `npm run verify:ghidra:aarch64-jump-table` | Any supported Ghidra host; AArch64 ELF; signed/unsigned byte/halfword tables; `and #0xff` byte-offset table expected unrecovered on 12.2; host ARM64 Mach-O | Clang with AArch64 target support, supported Ghidra and JDK           |
 | `npm run verify:ghidra:cross-format`       | Any supported Ghidra host; also analyzes AArch64 ELF, x86-64 PE, and x86-64 Mach-O                                                                          | `clang`, LLD, and `lld-link` in addition to host-lane prerequisites   |
 | `npm run verify:ghidra:windows`            | Controlled Windows x64 with native x86-64 PE; `-- --x86` selects native x86 PE                                                                              | supported Ghidra and JDK, and the matching native artifact            |
 | `npm run verify:ghidra:dol`                | Any supported Ghidra host; source-owned PowerPC GameCube DOL fixture built from a linker script (never executed)                                            | Clang with PowerPC target, LLD, GNU readelf, supported Ghidra and JDK |
 | `npm run verify:ghidra:ppc64`              | Linux/macOS Ghidra host; source-owned ELFv2 PPC64 executables in both byte orders through CLI and MCP (never executed)                                      | Clang with PowerPC target, LLD, GNU readelf, supported Ghidra and JDK |
+
+The Xtensa lane writes its base fixture from annotated instruction bytes, so it
+needs no Xtensa compiler. It also opens copies with changed `.xtensa.info`
+declarations: a call0 copy opens with its limitation, and copies that declare
+absolute literals or unrecognized values, or have no section, are refused.
+`REA_XTENSA_CC` adds a C fixture built with Espressif's GCC.
 
 The optional Swift lane compiles a source-owned fixture and checks modern and
 provider-demangled procedure names through real stdio MCP, with and without the
@@ -1104,8 +1111,11 @@ elf2image`, including `--secure-pad-v2`, `--ram-only-header` and
 `--pad-to-size`, signs one with RSA, ECDSA P-256 and P-384 keys, and compares
 REA's facts with `esptool image-info` and `espsecure signature-info-v2`. It
 compares extracted segments and signature blocks with the producer's bytes,
-and derives malformed images and ESP8266 v1 and v3 images. It checks each
-tool before building and warns when esptool is not the pinned v5.6.0.
+and derives malformed images. It builds ESP8266 v1 and v3 images, checks that
+REA refuses them without the chip, and compares their
+`--target-format esp8266-image` reads with `esptool image-info --chip
+esp8266`. It checks each tool before building and warns when esptool is not
+the pinned v5.6.0.
 `REA_XTENSA_ESP32_GCC` adds an ESP32 Xtensa build. See
 [ESP images](esp-image.md).
 

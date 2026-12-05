@@ -16,15 +16,13 @@ import type {
   SetupProgressEvent,
   SetupResult,
 } from "../application/SetupTypes.js";
-import { SUPPORTED_CLIENT_DEFINITIONS } from "../application/SupportedClients.js";
+import {
+  clientDisplayName,
+  humanList,
+  readySetupClients,
+  type SetupNextStep,
+} from "../application/SetupNextStep.js";
 import { invokingPackageRunner } from "../application/ClientRegistrationIdentity.js";
-
-const clientDisplayNames: ReadonlyMap<string, string> = new Map(
-  SUPPORTED_CLIENT_DEFINITIONS.map(({ name, displayName }) => [
-    name,
-    displayName,
-  ]),
-);
 
 const promptStreams = {
   input: process.stdin,
@@ -93,16 +91,16 @@ export const confirmInteractiveSetup = async (
 
 /** Render stable, append-only progress for real setup operations. */
 export const renderSetupProgress = (event: SetupProgressEvent): void => {
-  const symbol =
+  const [symbol, status] =
     event.state === "started"
-      ? "◇"
+      ? ["◇", "working…"]
       : event.state === "completed"
-        ? "◆"
+        ? ["◆", "done"]
         : event.state === "warning"
-          ? "!"
-          : "✗";
+          ? ["!", "needs attention"]
+          : ["✗", "failed"];
   const suffix = event.detail === undefined ? "" : ` · ${event.detail}`;
-  writeLine(`${symbol}  ${event.label}${suffix}`);
+  writeLine(`${symbol}  ${event.label}: ${status}${suffix}`);
 };
 
 /**
@@ -136,17 +134,10 @@ export const renderInteractiveSetupResult = (
     intro("REA setup", promptStreams);
   }
   if (result.status === "ready") {
-    const changedClients = Object.entries(result.clients)
-      .filter(([, client]) => client.status === "configured")
-      .map(([client]) => clientDisplayNames.get(client) ?? client);
-    const readyClients = readyAgentClients(result, changedClients);
-    renderReadyCapabilities(result, readyClients, environment);
-    outro(
-      changedClients.length === 0
-        ? "REA is ready for local app analysis."
-        : `Restart ${changedClients.join(", ")} to load REA.`,
-      promptStreams,
-    );
+    const { nextStep } = result;
+    renderReadyCapabilities(result, nextStep);
+    if (nextStep !== undefined)
+      outro(readyNextStep(nextStep, environment), promptStreams);
     return;
   }
   writeLine(`!  ${result.remediation ?? "Setup needs attention."}`);
@@ -168,10 +159,27 @@ const selectSetupActions = async (
     ({ client }) => client.format !== "unsupported",
   );
   const initial = new Set(context.selectedClientIds);
-  const selectedClientIds = accessible
-    ? await selectClientsAccessibly(clientStates, initial, signal)
-    : await selectClients(clientStates, initial, signal);
-  if (selectedClientIds === undefined) return undefined;
+  let selectedClientIds: readonly string[] | undefined;
+  for (;;) {
+    selectedClientIds = accessible
+      ? await selectClientsAccessibly(clientStates, initial, signal)
+      : await selectClients(clientStates, initial, signal);
+    if (selectedClientIds === undefined) return undefined;
+    if (selectedClientIds.length > 0 || clientStates.length === 0) break;
+    // An empty choice is valid, but it leaves every agent without REA.
+    const proceed = await confirm({
+      ...promptStreams,
+      ...(signal === undefined ? {} : { signal }),
+      message:
+        "No agent selected, so your AI agent won't be able to use REA. Continue anyway?",
+      initialValue: false,
+      active: "Yes, continue",
+      inactive: "No, choose an agent",
+      vertical: accessible,
+    });
+    if (isCancel(proceed)) return undefined;
+    if (proceed) break;
+  }
   const selectedActionIds = selectedClientIds.map(
     (id) => `configure_client:${id}`,
   );
@@ -182,7 +190,8 @@ const selectSetupActions = async (
       const included = await confirm({
         ...promptStreams,
         ...(signal === undefined ? {} : { signal }),
-        message: "Install the guided REA skill for CLI use?",
+        message:
+          "Add REA's guide for AI agents that run REA from the terminal?",
         initialValue: false,
         vertical: accessible,
       });
@@ -212,9 +221,11 @@ const clientHint = (state: SetupClientState): string =>
       ? state.client.configPathError
       : state.status === "invalid"
         ? "Existing configuration needs repair before setup"
-        : state.detected
-          ? "Detected · choose to configure"
-          : "Not detected · configuration is still available";
+        : state.status === "foreign"
+          ? "Another program uses the name rea here · rename or remove it first"
+          : state.detected
+            ? "Detected on this computer"
+            : "Not detected · configuration is still available";
 
 const selectClients = async (
   states: readonly SetupClientState[],
@@ -228,7 +239,7 @@ const selectClients = async (
     message: "Which agents should use REA?",
     options: states.map((state) => ({
       value: state.client.name,
-      label: clientDisplayNames.get(state.client.name) ?? state.client.name,
+      label: clientDisplayName(state.client.name),
       hint: clientHint(state),
     })),
     initialValues: states
@@ -254,7 +265,7 @@ const selectClientsAccessibly = async (
     const included = await confirm({
       ...promptStreams,
       ...(signal === undefined ? {} : { signal }),
-      message: `Configure ${clientDisplayNames.get(state.client.name) ?? state.client.name}? ${clientHint(state)}`,
+      message: `Configure ${clientDisplayName(state.client.name)}? ${clientHint(state)}`,
       initialValue: initial.has(state.client.name),
       vertical: true,
     });
@@ -270,7 +281,7 @@ const renderDetectedSummary = (states: readonly SetupClientState[]): void => {
   writeLine(
     detected.length === 0
       ? "◆  No agents detected. Choose any supported agent below."
-      : `◆  Detected: ${humanList(detected.map(({ client }) => clientDisplayNames.get(client.name) ?? client.name))}`,
+      : `◆  Detected: ${humanList(detected.map(({ client }) => clientDisplayName(client.name)))}`,
   );
 };
 
@@ -290,36 +301,33 @@ const cliInvocation = (environment: Readonly<NodeJS.ProcessEnv>): string => {
 
 const renderReadyCapabilities = (
   result: SetupResult,
-  readyClients: readonly string[],
-  environment: Readonly<NodeJS.ProcessEnv>,
+  nextStep: SetupNextStep | undefined,
 ): void => {
   writeLine("◆  What you can do now");
+  const readyClients = readySetupClients(result.clients, result.doctor);
+  writeLine(
+    readyClients.length > 0
+      ? `│  Agents that can use REA: ${humanList(readyClients.map(clientDisplayName))}`
+      : "│  No AI agent is connected to REA yet.",
+  );
   const providers = readyProviders(result);
   if (providers.length > 0)
     writeLine(`│  Deep analysis: ${humanList(providers)}`);
-  if (readyClients.length > 0)
-    writeLine(`│  Agent access: ${humanList(readyClients)}`);
-  if (result.doctor.identity?.skill.state === "aligned")
-    writeLine("│  Guided reverse-engineering workflows: installed");
-  writeLine(
-    `│  CLI: ${cliInvocation(environment)} ${providers.length > 0 ? "analyze /path/to/app" : "capabilities"}`,
-  );
-  const firstClient = readyClients[0];
-  if (firstClient !== undefined)
-    writeLine(
-      `│  Try in ${firstClient}: "Explain how a feature works in /path/to/app and show the evidence."`,
-    );
+  if (nextStep?.exampleRequest !== undefined) {
+    writeLine("│");
+    writeLine("│  Ask your agent something like:");
+    writeLine(`│  "${nextStep.exampleRequest}"`);
+  }
 };
 
-const readyAgentClients = (
-  result: SetupResult,
-  changedClients: readonly string[],
-): readonly string[] => {
-  const alignedClients = (result.doctor.identity?.registrations ?? [])
-    .filter(({ state }) => state === "aligned")
-    .map(({ client }) => clientDisplayNames.get(client) ?? client);
-  return [...new Set([...alignedClients, ...changedClients])];
-};
+/** The terminal's wording of the next step; its picker needs Space. */
+const readyNextStep = (
+  nextStep: SetupNextStep,
+  environment: Readonly<NodeJS.ProcessEnv>,
+): string =>
+  nextStep.action === "connect_client"
+    ? `Next: to use REA from your AI agent, run \`${cliInvocation(environment)} setup\` again, make sure your agent is selected, then press Enter.`
+    : `Next: ${nextStep.message}`;
 
 const readyProviders = (result: SetupResult): readonly string[] =>
   result.doctor.availableProviders.map(displayProviderId);
@@ -333,12 +341,6 @@ const PROVIDER_DISPLAY_NAMES: Readonly<Record<string, string>> = {
 const displayProviderId = (id: string): string =>
   PROVIDER_DISPLAY_NAMES[id] ??
   (id.length === 0 ? id : `${id[0]?.toUpperCase() ?? ""}${id.slice(1)}`);
-
-const humanList = (values: readonly string[]): string => {
-  if (values.length < 2) return values[0] ?? "";
-  if (values.length === 2) return `${values[0]} and ${values[1]}`;
-  return `${values.slice(0, -1).join(", ")}, and ${values.at(-1)}`;
-};
 
 const renderPreflight = (actions: readonly SetupAction[]): void => {
   writeLine("│");

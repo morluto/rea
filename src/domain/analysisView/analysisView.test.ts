@@ -2311,8 +2311,7 @@ const interleavedFactsJavaScriptAnalysis = () => {
   return analysisViewBindJavaScriptGraphs(base, graph);
 };
 
-it("paginates multi-bucket JavaScript facts with exact parity across kinds, paths, and combined filters", () => {
-  const analysis = interleavedFactsJavaScriptAnalysis();
+const factViewParents = (analysis = interleavedFactsJavaScriptAnalysis()) => {
   const unsealed = javascriptParent(analysis);
   const sealedResult = freezeJsonSnapshot(structuredClone(analysis));
   const sealed: AnalysisViewParent = {
@@ -2321,6 +2320,12 @@ it("paginates multi-bucket JavaScript facts with exact parity across kinds, path
     normalizedResult: sealedResult,
   };
   const sealedNodes = (sealedResult as typeof analysis).graph.nodes;
+  return { analysis, unsealed, sealedResult, sealed, sealedNodes };
+};
+
+it("paginates multi-bucket JavaScript facts with exact parity across kinds, paths, and combined filters", () => {
+  const { analysis, unsealed, sealedResult, sealed, sealedNodes } =
+    factViewParents();
 
   const whereModes: readonly {
     readonly paths?: readonly string[];
@@ -2476,15 +2481,8 @@ it("matches unindexed output across large-offset multi-bucket seek thresholds", 
     nodes: [base.graph.nodes[0]!, ...nodes],
     edges: [],
   });
-  const analysis = analysisViewBindJavaScriptGraphs(base, graph);
-  const unsealed = javascriptParent(analysis);
-  const sealedResult = freezeJsonSnapshot(structuredClone(analysis));
-  const sealed: AnalysisViewParent = {
-    ...unsealed,
-    sealedResult: true,
-    normalizedResult: sealedResult,
-  };
-  const sealedNodes = (sealedResult as typeof analysis).graph.nodes;
+  const { analysis, unsealed, sealedResult, sealed, sealedNodes } =
+    factViewParents(analysisViewBindJavaScriptGraphs(base, graph));
   const total = 640; // 160 * 4 across 9 (kind, path) buckets; seekThreshold = max(64, 9 * 8) = 72
 
   for (const [offset, limit] of [
@@ -2515,15 +2513,8 @@ it("matches unindexed output across large-offset multi-bucket seek thresholds", 
 });
 
 it("handles missing buckets, deduplicated filters, and single-bucket fallback", () => {
-  const analysis = interleavedFactsJavaScriptAnalysis();
-  const unsealed = javascriptParent(analysis);
-  const sealedResult = freezeJsonSnapshot(structuredClone(analysis));
-  const sealed: AnalysisViewParent = {
-    ...unsealed,
-    sealedResult: true,
-    normalizedResult: sealedResult,
-  };
-  const sealedNodes = (sealedResult as typeof analysis).graph.nodes;
+  const { analysis, unsealed, sealedResult, sealed, sealedNodes } =
+    factViewParents();
 
   const edgeViews: readonly AnalysisViewRequest[] = [
     // Missing filter values mixed with populated multi-bucket filters
@@ -2585,15 +2576,8 @@ it("handles missing buckets, deduplicated filters, and single-bucket fallback", 
 });
 
 it("enforces limit boundaries and filter-order determinism across cold and warm caches", () => {
-  const analysis = interleavedFactsJavaScriptAnalysis();
-  const unsealed = javascriptParent(analysis);
-  const sealedResult = freezeJsonSnapshot(structuredClone(analysis));
-  const sealed: AnalysisViewParent = {
-    ...unsealed,
-    sealedResult: true,
-    normalizedResult: sealedResult,
-  };
-  const sealedNodes = (sealedResult as typeof analysis).graph.nodes;
+  const { analysis, unsealed, sealedResult, sealed, sealedNodes } =
+    factViewParents();
 
   // Schema rejects limit: 0
   expect(

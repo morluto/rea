@@ -1,3 +1,4 @@
+import { mipsElfWriters } from "../../fixtures/mipsElfWriters.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { open, readFile, writeFile } from "node:fs/promises";
@@ -18,14 +19,7 @@ const relOffset = 4096;
 const fixture = (little: boolean, count = 2): Buffer => {
   const bytes = Buffer.alloc(relOffset + count * 8 + 16);
   bytes.set([0x7f, 0x45, 0x4c, 0x46, 1, little ? 1 : 2, 1]);
-  const u16 = (value: number, offset: number) =>
-    little
-      ? bytes.writeUInt16LE(value, offset)
-      : bytes.writeUInt16BE(value, offset);
-  const u32 = (value: number, offset: number) =>
-    little
-      ? bytes.writeUInt32LE(value, offset)
-      : bytes.writeUInt32BE(value, offset);
+  const { u16, u32 } = mipsElfWriters(bytes, little);
   u16(3, 16);
   u16(8, 18);
   u32(1, 20);
