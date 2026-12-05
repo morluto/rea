@@ -33,13 +33,14 @@ encoded:
 - imports that are neither recovered nor bundled are listed in
   `missing_dependencies`, and coverage is then `partial`.
 
-Write the set to a file to decode captured gRPC or protobuf payloads with
+Request complete delivery, since a large result otherwise returns its summary,
+and write the set to a file to decode captured gRPC or protobuf payloads with
 [web network captures](../web/web-network-captures.md)
 `protobuf.schema.descriptor_set_path`:
 
 ```sh
-rea recover-protobuf-descriptors /absolute/App.Client.dll --json \
-  | jq -r '.normalized_result.descriptor_set.base64' | base64 -d > /absolute/app.pb
+rea recover-protobuf-descriptors /absolute/App.Client.dll --detail complete --json \
+  | jq -er '.normalized_result.descriptor_set.base64' | base64 -d > /absolute/app.pb
 ```
 
 A `FromBase64String` site whose literals are not base64, or do not decode to a
