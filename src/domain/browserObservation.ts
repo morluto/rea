@@ -1,3 +1,4 @@
+import { isAbsolute, normalize } from "node:path";
 import { z } from "zod";
 import { declaredCheckedPattern } from "./schemaConstraints.js";
 
@@ -217,6 +218,28 @@ export const browserAllowedOriginsSchema = z
   .transform((origins) => Array.from(new Set(origins)).sort())
   .default([]);
 
+/** The origin reported for a `file:` page the caller allowed by path. */
+export const FILE_PAGE_ORIGIN = "file://";
+
+/**
+ * Exact local files whose `file:` pages a caller allows, by absolute path as
+ * the page URL names it. Empty allows none.
+ */
+export const browserAllowedFilePathsSchema = z
+  .array(
+    z
+      .string()
+      .min(1)
+      .refine((path) => isAbsolute(path) && normalize(path) === path, {
+        message: "Expected an absolute, normalized local file path",
+      }),
+  )
+  .transform((paths) => Array.from(new Set(paths)).sort())
+  .default([])
+  .describe(
+    "Exact local file paths whose file: pages may be listed and captured. Off when empty.",
+  );
+
 const browserInput = {
   cdp_endpoint: browserObservationEndpointSchema,
   allowed_origins: browserAllowedOriginsSchema,
@@ -230,6 +253,7 @@ const browserInput = {
  */
 export const listBrowserTargetsInputSchema = z.strictObject({
   ...browserInput,
+  allowed_file_paths: browserAllowedFilePathsSchema,
 });
 
 const inspectWebPageInputFacts = {
