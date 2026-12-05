@@ -352,6 +352,7 @@
     "verify:bun:standalone": "npm run build:cached && node scripts/verify-bun-standalone.mjs",
     "verify:deno:standalone": "npm run build:cached && node scripts/verify-deno-standalone.mjs",
     "verify:go:binary": "npm run build:cached && node scripts/verify-go-binary.mjs",
+    "verify:nuitka:artifacts": "npm run build:cached && node scripts/verify/nuitka/artifacts.mjs",
     "verify:cyclonedx:view": "node scripts/verify-cyclonedx-view.mjs",
     "verify:il2cpp:metadata": "npm run build:cached && node scripts/verify-il2cpp-metadata.mjs",
     "verify:wasm:package": "npm run build:cached && node scripts/verify-packaged-wasm-artifact.mjs",
