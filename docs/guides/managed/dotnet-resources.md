@@ -26,11 +26,19 @@ rea extract-artifact App.exe --output-root /absolute/output --json
 rea inspect-artifact /absolute/output/App.g.resources --json
 ```
 
-Reader admission uses `artifact_limits.dotnet_assembly`: `resource_count`
-(the ManifestResource rows; 100,000 by default and backed by the session's
-`artifact.member_count` unless the call selects it) and `metadata_bytes`
-(64 MiB of CLI metadata read to list the rows). Resource bytes are served from
-the file and are not read into memory.
+Reader admission uses `artifact_limits.dotnet_assembly`:
+
+- `resource_count`: the ManifestResource rows; 100,000 by default and backed by
+  the session's `artifact.member_count` unless the call selects it.
+- `metadata_bytes`: 64 MiB of CLI metadata read to list the rows.
+- `representation_bytes`: 64 MiB of decoded rows and names.
+- `retained_name_bytes`: 16 MiB of listed names, counting a name again for
+  every row that shares it.
+
+A refusal names the field and, where it is known, the required value; retry
+with that field raised. A row whose name cannot be read is skipped and counted,
+and coverage is then unknown. Resource bytes are served from the file and are
+not read into memory.
 
 ## Resource set files
 
