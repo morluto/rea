@@ -664,6 +664,7 @@
 * **evidence:** share PE summary DLL row projection ([#16551](https://github.com/morluto/rea/issues/16551)) ([8c780e6](https://github.com/morluto/rea/commit/8c780e60d5c60156fb096e7bc40f24d57257a3c6))
 * **evidence:** share record paging options ([#17140](https://github.com/morluto/rea/issues/17140)) ([cc2aab0](https://github.com/morluto/rea/commit/cc2aab01fd30cd3e9f4101e334648965cfae84f7))
 * **evidence:** share request input type projection ([#16451](https://github.com/morluto/rea/issues/16451)) ([524c763](https://github.com/morluto/rea/commit/524c76396a1acc51b80538d1834ab8dea49d11c4))
+* **evidence:** share retained-page schema dispatch ([#17232](https://github.com/morluto/rea/issues/17232)) ([8d23aef](https://github.com/morluto/rea/commit/8d23aefb89e610047b636a7161be52ebb8e9d3e9))
 * **evidence:** share semantic event relation projection ([#16528](https://github.com/morluto/rea/issues/16528)) ([5e94333](https://github.com/morluto/rea/commit/5e94333dcbb88aafd935f4d0bb9b8313a90b2fa6))
 * **evidence:** share the function comparison record builder ([#16679](https://github.com/morluto/rea/issues/16679)) ([f7f3d61](https://github.com/morluto/rea/commit/f7f3d61d0b41fb87af223f70b4e8fef63ced8854))
 * **evidence:** share unknown history grouping ([#15599](https://github.com/morluto/rea/issues/15599)) ([86a56f2](https://github.com/morluto/rea/commit/86a56f23c22ab92b707350bf10455609e0abf3d2))
