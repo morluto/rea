@@ -480,6 +480,20 @@ export const ambientPathMayObserveAt = (
   );
 };
 
+/** Writes and escapes projected through a getter occur at the read that invoked it. */
+export const ambientMemberReadMayChangeAt = (
+  state: JavaScriptSemanticAnalysisState,
+  read: t.Node,
+  path: readonly string[],
+): boolean => {
+  const { writes, escapes } = ambientPathEffects(state, path);
+  const projectedBeforeRead = ({ node }: AmbientEffect): boolean =>
+    node !== undefined &&
+    state.projectedPropertyReadSites.has(node) &&
+    semanticEffectMayPrecede(state, read, node);
+  return writes.some(projectedBeforeRead) || escapes.some(projectedBeforeRead);
+};
+
 /**
  * `mayObserve` for an unbound name: whether a recorded assignment to the
  * ambient binding `name` may run before `read`. The loader and the origin of
