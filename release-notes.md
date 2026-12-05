@@ -1598,6 +1598,7 @@
 * **systemd:** share journal scan setup ([#16125](https://github.com/morluto/rea/issues/16125)) ([32cbb5e](https://github.com/morluto/rea/commit/32cbb5e5c05ddb55d3206c5162348fa060ae5384))
 * **targets:** share single-architecture fixtures ([#16642](https://github.com/morluto/rea/issues/16642)) ([a689605](https://github.com/morluto/rea/commit/a6896054e73f7db1d82eba03a379efb74db14d40))
 * **tar:** share GNU long-name fixture members ([#17016](https://github.com/morluto/rea/issues/17016)) ([3f9f6fc](https://github.com/morluto/rea/commit/3f9f6fce6ca9557ae322bf64ef6802561957b03d))
+* **ubi:** share first logical block fixtures ([#17076](https://github.com/morluto/rea/issues/17076)) ([bf1ab68](https://github.com/morluto/rea/commit/bf1ab68443da7c1f43ec2b348a2c2c4c37410b7b))
 * **ubi:** share malformed diagnostic matchers ([#16764](https://github.com/morluto/rea/issues/16764)) ([51febde](https://github.com/morluto/rea/commit/51febde19490e65ac0a0480c8b360ba6d1833d07))
 * **ubi:** share malformed image assertions and cleanup ([#16994](https://github.com/morluto/rea/issues/16994)) ([d9dc823](https://github.com/morluto/rea/commit/d9dc82316b2cc29ee07357c4638928deebd5c5c4))
 * **ubi:** share volume table padding fixture ([#15529](https://github.com/morluto/rea/issues/15529)) ([a7000d5](https://github.com/morluto/rea/commit/a7000d50880362d84c32d7f317225046d3a37fd6))
