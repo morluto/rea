@@ -703,7 +703,7 @@ const HOST_FEATURES: Readonly<
   packetCapture: {
     enabled: (policy) => policy.packetCaptureEnabled,
     remediation:
-      "On Linux, supply TShark 4.x on PATH or through absolute REA_TSHARK_COMMAND, and util-linux prlimit (REA_TSHARK_PRLIMIT_COMMAND, default /usr/bin/prlimit). No active binary target or hardware is required; the tool is checked at execution.",
+      "On Linux, supply TShark 4.x or 5.x on PATH or through absolute REA_TSHARK_COMMAND, and util-linux prlimit (REA_TSHARK_PRLIMIT_COMMAND, default /usr/bin/prlimit). No active binary target or hardware is required; the tool is checked at execution.",
   },
   signalRecording: {
     enabled: (policy) => policy.signalRecordingEnabled,

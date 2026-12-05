@@ -1032,7 +1032,9 @@ status, and Android logcat on success or failure. The emulator is disposable.
 
 `npm run verify:pcap -- --pcap PATH` exercises caller-supplied tshark and
 capinfos against a saved capture. Linux verification uses Wireshark 4.6.6
-and captures containing DNS, TLS and HTTP traffic. Native Windows and macOS
+and captures containing DNS, TLS and HTTP traffic. Wireshark 5.0.0 was checked
+on Linux arm64 against 4.6.10 with the same capture: both verifiers passed and
+the summaries matched apart from the tool identity. Native Windows and macOS
 engine behavior remains unverified; process fixtures do not establish it.
 See [Packet capture analysis](guides/data/pcap-analysis.md) for contracts and budgets.
 
