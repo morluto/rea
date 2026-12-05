@@ -15,6 +15,7 @@ import {
 } from "./artifactInventoryView.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { changedEvidenceSubject } from "../../../tests/fixtures/evidenceSubject.js";
+import { nuitkaInventoryParent } from "../../../tests/fixtures/nuitkaInventoryAnalysisView.js";
 
 const carrier = ARTIFACT_COMPARISON_EXAMPLE.left;
 const freshInventory = (version: "current" | "historical" = "current") => {
@@ -350,5 +351,218 @@ it("reuses immutable facts while binding each view to its current Evidence ident
         }),
       ]),
     }),
+  );
+});
+
+const nuitkaParent = nuitkaInventoryParent;
+
+const nuitkaSummary = (source: AnalysisViewParent) => {
+  const result = projectArtifactInventoryView(source, {
+    kind: "summary",
+  } as never);
+  if (!result.ok) throw result.error;
+  if (!("summary" in result.value)) throw new Error("Expected a summary");
+  return result.value.summary as Record<string, unknown>;
+};
+
+it("39 projects Nuitka summary counts from retained inventory facts without recounting", () => {
+  const summary = nuitkaSummary(nuitkaParent());
+  expect(summary.nuitka).toEqual({
+    layout_family: "kax-kay-stream",
+    carrier: "appended-tail",
+    compile_mode: "onefile",
+    member_count: 0,
+    limitation_count: summary.limitation_count,
+    scope: "root",
+    subject_count: 1,
+    nuitka_version: "2.5.1",
+    python_version: "3.11.0",
+    entry_module: "package.main",
+    payload_size: 4096,
+    archive_mode: "single-stream",
+    checksum_layout: "with-crc32",
+    module_count: 2,
+    constant_count: 2,
+    unattributed_blob_count: 0,
+    module_listing_status: "complete",
+    constant_decoding_status: "partial",
+    protection: "open-source",
+  });
+});
+
+it("39 keeps the basic Nuitka summary when only root metadata is retained", () => {
+  const summary = nuitkaSummary(parent(freshInventory()));
+  expect(summary.nuitka).toBeUndefined();
+});
+
+it("40 pages nuitka_modules in module_ref source order with exact name selection", () => {
+  const source = nuitkaParent();
+  const first = page(source, {
+    kind: "inventory",
+    collection: "nuitka_modules",
+  });
+  expect(
+    first.items.map((row) => (row as { module_ref: number }).module_ref),
+  ).toEqual([0, 1]);
+  expect(first.coverage).toMatchObject({ total: 2, next_offset: null });
+  const selected = page(source, {
+    kind: "inventory",
+    collection: "nuitka_modules",
+    module_names: ["package.main", "package.main", "absent"],
+    limit: 1,
+  });
+  expect(
+    selected.items.map((row) => (row as { module_name: string }).module_name),
+  ).toEqual(["package.main"]);
+  expect(selected.coverage).toMatchObject({ total: 1, next_offset: null });
+  expect(
+    page(source, {
+      kind: "inventory",
+      collection: "nuitka_modules",
+      module_refs: [1],
+    }).items,
+  ).toMatchObject([{ module_ref: 1, module_name: "helper" }]);
+});
+
+it("40 keeps module identity fields on empty field selection and returns empty sets for empty filters", () => {
+  const source = nuitkaParent();
+  expect(
+    page(source, {
+      kind: "inventory",
+      collection: "nuitka_modules",
+      module_refs: [],
+      fields: [],
+    }).items,
+  ).toEqual([]);
+  expect(
+    page(source, {
+      kind: "inventory",
+      collection: "nuitka_modules",
+      module_refs: [1],
+      fields: ["module_name"],
+    }).items,
+  ).toEqual([
+    {
+      module_ref: 1,
+      owner_occurrence_id: expect.any(String),
+      module_name: "helper",
+    },
+  ]);
+});
+
+it("41 pages nuitka_constants in (module_ref,index) order with value-kind selection", () => {
+  const source = nuitkaParent();
+  expect(
+    page(source, { kind: "inventory", collection: "nuitka_constants" }).items,
+  ).toMatchObject([
+    { module_ref: 0, index: 0, decoded: "complete" },
+    { module_ref: 1, index: 0, decoded: "partial" },
+  ]);
+  expect(
+    page(source, {
+      kind: "inventory",
+      collection: "nuitka_constants",
+      value_kinds: ["container"],
+      decoded_statuses: ["partial"],
+      fields: ["module_ref", "index", "value"],
+    }).items,
+  ).toEqual([
+    {
+      module_ref: 1,
+      index: 0,
+      value: {
+        value_kind: "container",
+        container_kind: "tuple",
+        element_count: 2,
+      },
+    },
+  ]);
+  expect(
+    page(source, {
+      kind: "inventory",
+      collection: "nuitka_constants",
+      module_refs: [0],
+      value_kinds: ["container"],
+    }).items,
+  ).toEqual([]);
+});
+
+it("42 rejects Nuitka collections when Evidence retains no Nuitka facts", () => {
+  const source = parent(freshInventory());
+  for (const collection of ["nuitka_modules", "nuitka_constants"]) {
+    const result = projectArtifactInventoryView(source, {
+      kind: "inventory",
+      collection,
+      offset: 0,
+      limit: 1,
+    } as never);
+    expect(result).toMatchObject({
+      ok: false,
+      error: { issues: [{ path: ["view"] }] },
+    });
+  }
+  expect(() =>
+    artifactInventoryViewRequestSchema.parse({
+      kind: "inventory",
+      collection: "nuitka_blob",
+    }),
+  ).toThrow(
+    expect.objectContaining({
+      issues: [
+        expect.objectContaining({
+          path: ["collection"],
+          code: "invalid_union",
+        }),
+      ],
+    }),
+  );
+});
+
+it("43 returns an empty page with the matched total beyond the last Nuitka record", () => {
+  const source = nuitkaParent();
+  const result = page(source, {
+    kind: "inventory",
+    collection: "nuitka_modules",
+    offset: 5,
+  });
+  expect(result.items).toEqual([]);
+  expect(result.coverage).toMatchObject({
+    total: 2,
+    examined: 0,
+    exhausted: true,
+  });
+  expect(
+    page(source, {
+      kind: "inventory",
+      collection: "nuitka_constants",
+      offset: 5,
+    }).coverage,
+  ).toMatchObject({ total: 2, examined: 0, exhausted: true });
+});
+
+it("44 inlines Nuitka caveats and retained limitations for partial, unknown, and protected facts", () => {
+  const source = nuitkaParent({
+    module_listing: {
+      status: "unknown",
+      examined_count: 0,
+      limitations: [],
+    },
+  });
+  const result = projectArtifactInventoryView(source, {
+    kind: "inventory",
+    collection: "nuitka_modules",
+    offset: 0,
+    limit: 1,
+  } as never);
+  if (!result.ok) throw result.error;
+  expect(result.value.unknowns).toEqual(
+    expect.arrayContaining([
+      expect.stringMatching(/module listing is unknown/iu),
+      expect.stringMatching(/constant content is withheld|protection/iu),
+      expect.stringMatching(/partially decoded|undecoded/iu),
+    ]),
+  );
+  expect(result.value.limitations).toContain(
+    "one constant value was partially decoded",
   );
 });

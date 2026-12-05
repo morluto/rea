@@ -12,6 +12,7 @@ import {
   parameterFileSizeConstraint,
 } from "./analysisErrorCore.js";
 import { ArtifactOperationError } from "./artifactOperationError.js";
+import type { NuitkaPartialObservation } from "./nuitka/nuitkaPartialObservation.js";
 import {
   BinaryTargetError,
   ConfigurationError,
@@ -1035,7 +1036,9 @@ describe("analysis error projection: caller contract", () => {
     expect(projected.message).not.toMatch(/endpoint/u);
     expect(projected.message).not.toContain("did not classify");
   });
+});
 
+describe("analysis error projection: residual unknowns", () => {
   it("gives missing residual unknowns lookup-specific remediation", () => {
     expect(
       projectAnalysisError(new UnknownRegistryError("not-found")),
@@ -1582,4 +1585,63 @@ it("distinguishes file budgets from a size beyond the parameter maximum", () => 
   expect(projectAnalysisError(tooLarge).remediation.action).toContain(
     "complete artifact",
   );
+});
+
+describe("analysis error projection: nuitka integrity projection", () => {
+  it("projects nuitka crc32 details under a dedicated algorithm literal", () => {
+    const projection = projectAnalysisError(
+      new ArtifactOperationError(
+        "extract_artifact",
+        "integrity",
+        {
+          logicalPath: "hello.txt",
+          algorithm: "nuitka-crc32",
+          declaredCrc32: "deadbeef",
+          calculatedCrc32: "12345678",
+          unpacked: false,
+        },
+        undefined,
+        { integrityCheck: "declared-digest" },
+      ),
+    );
+    expect(projection).toMatchObject({
+      category: "integrity_mismatch",
+      details: {
+        logical_path: "hello.txt",
+        algorithm: "nuitka-crc32",
+        declared_crc32: "deadbeef",
+        calculated_crc32: "12345678",
+        integrity_check: "declared-digest",
+        unpacked: false,
+      },
+    });
+    expect(() => analysisErrorProjectionSchema.parse(projection)).not.toThrow();
+  });
+
+  it("projects the closed nuitka partial observation verbatim", () => {
+    const observation: NuitkaPartialObservation = {
+      kind: "nuitka-partial-observation",
+      phase: "inventory",
+      layout_family: "kax-kay-stream",
+      confirmed_range: null,
+      parsed_member_count: 2,
+      member_facts: [],
+      completed_member_checks: [],
+      mismatches: [],
+      stopped_at: { entry_index: 1, offset: 4096, reason: "malformed" },
+      coverage: "unknown",
+      limitations: ["parsing stopped at a corrupt member record"],
+    };
+    expect(
+      projectAnalysisError(
+        new ArtifactOperationError(
+          "inventory_artifact",
+          "limit",
+          undefined,
+          undefined,
+          { partialObservation: observation },
+        ),
+      ).details,
+    ).toMatchObject({ partial_observation: observation });
+  });
 });

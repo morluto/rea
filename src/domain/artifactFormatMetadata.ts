@@ -97,6 +97,10 @@ import {
   systemdJournalMetadataSchema,
 } from "./formatMetadata/androidAndSystemMetadata.js";
 import {
+  nuitkaEntryMetadataSchema,
+  nuitkaMetadataSchema,
+} from "./nuitka/nuitkaFacts.js";
+import {
   ddsMetadataSchema,
   glbMetadataSchema,
   gpuAssetRegionMetadataSchema,
@@ -217,6 +221,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   n64RomEntryMetadataSchema,
   psxExeMetadataSchema,
   psxExeEntryMetadataSchema,
+  nuitkaMetadataSchema,
+  nuitkaEntryMetadataSchema,
 ]);
 export type ArtifactFormatMetadata = z.infer<
   typeof artifactFormatMetadataSchema
@@ -544,6 +550,20 @@ const declarationsByKind: {
       cipher_algo: metadata.cipher_algo,
     }),
     unreadable: (metadata) => metadata.unreadable_fields,
+  },
+  nuitka:
+    "Its fields come from the carrier's own bytes, which content comparison covers.",
+  /** Declared member identity; entry_index, relative_offset and compressed_size are layout. */
+  "nuitka-entry": {
+    declaration: (metadata) => ({
+      source_name: metadata.source_name,
+      source_name_hex: metadata.source_name_hex,
+      flags: metadata.flags,
+      symlink: metadata.symlink,
+      link_target: metadata.link_target,
+      checksum_declared: metadata.checksum_declared,
+      crc32: metadata.crc32,
+    }),
   },
 };
 
