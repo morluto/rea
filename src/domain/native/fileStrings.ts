@@ -92,6 +92,14 @@ export const fileStringsSchema = z.strictObject({
     .min(FILE_STRING_MIN_LENGTH.minimum)
     .max(FILE_STRING_MIN_LENGTH.maximum),
   encodings: z.array(encodingSchema),
+  encoding_counts: z
+    .array(
+      z.strictObject({
+        encoding: encodingSchema,
+        count: z.number().int().nonnegative(),
+      }),
+    )
+    .describe("Strings found per selected encoding"),
   strings: z.array(fileStringSchema),
   limitations: z.array(z.string()),
 });
@@ -114,6 +122,8 @@ interface Run {
   bytes: number;
   characters: number;
   value: string;
+  /** The window start cut a character just before this run. */
+  cutAtStart: boolean;
 }
 
 /** Where the scan stopped because the retained string count reached its cap. */
@@ -139,11 +149,16 @@ export const createFileStringScanner = (options: {
   const windowStart = options.window.offset;
   const windowEnd = windowStart + options.window.length;
   const strings: FileString[] = [];
+  const counts: Record<FileStringEncoding, number> = {
+    "utf-8": 0,
+    "utf-16le": 0,
+    "utf-16be": 0,
+  };
   let overflow: FileStringOverflow | undefined;
   const open = new Set<Run>();
 
-  const begin = (start: number): Run => {
-    const run = { start, bytes: 0, characters: 0, value: "" };
+  const begin = (start: number, cutAtStart = false): Run => {
+    const run = { start, bytes: 0, characters: 0, value: "", cutAtStart };
     open.add(run);
     return run;
   };
@@ -156,6 +171,7 @@ export const createFileStringScanner = (options: {
   const close = (
     run: Run | undefined,
     encoding: FileStringEncoding,
+    cutAtEnd = false,
   ): undefined => {
     if (run === undefined) return undefined;
     open.delete(run);
@@ -169,8 +185,13 @@ export const createFileStringScanner = (options: {
       return undefined;
     }
     const end = run.start + run.bytes;
-    const atStart = run.start === windowStart && windowStart > 0;
-    const atEnd = end === windowEnd && windowEnd < options.fileBytes;
+    // A window edge inside the file may cut a string, either exactly at the
+    // edge or inside a character the edge splits.
+    const atStart =
+      (run.start === windowStart || run.cutAtStart) && windowStart > 0;
+    const atEnd =
+      (end === windowEnd || cutAtEnd) && windowEnd < options.fileBytes;
+    counts[encoding] += 1;
     strings.push({
       offset: run.start,
       byte_length: run.bytes,
@@ -204,9 +225,27 @@ export const createFileStringScanner = (options: {
     let needed = 0;
     let lower = 0x80;
     let upper = 0xbf;
+    // Continuation bytes at the window start finish a character that began
+    // before the window; a run right after them may continue outside it.
+    let leadingContinuations = 0;
+    let atWindowStart = true;
     const lead = (byte: number, offset: number) => {
+      if (
+        atWindowStart &&
+        byte >= 0x80 &&
+        byte <= 0xbf &&
+        leadingContinuations < 3
+      ) {
+        leadingContinuations += 1;
+        return;
+      }
+      atWindowStart = false;
+      const cut =
+        leadingContinuations > 0 &&
+        offset === windowStart + leadingContinuations;
       if (byte < 0x80) {
-        if (printableCodePoint(byte)) append((run ??= begin(offset)), byte, 1);
+        if (printableCodePoint(byte))
+          append((run ??= begin(offset, cut)), byte, 1);
         else run = close(run, "utf-8");
         return;
       }
@@ -245,13 +284,21 @@ export const createFileStringScanner = (options: {
         needed -= 1;
         if (needed > 0) return;
         const bytes = offset - sequenceStart + 1;
+        const cut =
+          leadingContinuations > 0 &&
+          sequenceStart === windowStart + leadingContinuations;
         if (printableCodePoint(codePoint))
-          append((run ??= begin(sequenceStart)), codePoint, bytes);
+          append((run ??= begin(sequenceStart, cut)), codePoint, bytes);
         else run = close(run, "utf-8");
       },
       end() {
+        // A well-formed prefix of a character the window end splits.
+        const split =
+          needed > 0 &&
+          run !== undefined &&
+          sequenceStart === run.start + run.bytes;
         needed = 0;
-        run = close(run, "utf-8");
+        run = close(run, "utf-8", split);
       },
     });
   }
@@ -270,13 +317,21 @@ export const createFileStringScanner = (options: {
           const unit =
             encoding === "utf-16le" ? first | (byte << 8) : (first << 8) | byte;
           first = undefined;
+          // In this alignment the window start splits a code unit.
+          const cut =
+            offset - 1 === windowStart + 1 && windowStart % 2 !== parity;
           if (printableUtf16Unit(unit))
-            append((run ??= begin(offset - 1)), unit, 2);
+            append((run ??= begin(offset - 1, cut)), unit, 2);
           else run = close(run, encoding);
         },
         end() {
+          // The window end splits the code unit after the run.
+          const split =
+            first !== undefined &&
+            run !== undefined &&
+            run.start + run.bytes === windowEnd - 1;
           first = undefined;
-          run = close(run, encoding);
+          run = close(run, encoding, split);
         },
       });
     }
@@ -289,13 +344,17 @@ export const createFileStringScanner = (options: {
     },
     /** Scan `bytes`, which start at file offset `offset` inside the window. */
     push(bytes: Uint8Array, offset: number): void {
-      for (const lane of lanes)
-        for (let index = 0; index < bytes.length; index += 1)
-          lane.push(bytes[index]!, offset + index);
+      // Advance every encoding together, so strings close in byte order and
+      // the cap's fitting window counts each encoding's strings up to there.
+      for (let index = 0; index < bytes.length; index += 1)
+        for (const lane of lanes) lane.push(bytes[index]!, offset + index);
     },
     /** Close every lane at the window end. */
     finish():
-      | { readonly strings: FileString[] }
+      | {
+          readonly strings: FileString[];
+          readonly counts: Readonly<Record<FileStringEncoding, number>>;
+        }
       | { readonly overflow: FileStringOverflow } {
       for (const lane of lanes) lane.end();
       if (overflow !== undefined) return { overflow };
@@ -305,7 +364,7 @@ export const createFileStringScanner = (options: {
           FILE_STRING_ENCODINGS.indexOf(a.encoding) -
             FILE_STRING_ENCODINGS.indexOf(b.encoding),
       );
-      return { strings };
+      return { strings, counts };
     },
   };
 };
