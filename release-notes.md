@@ -756,6 +756,7 @@
 * **layout:** slice the selected page once ([#16077](https://github.com/morluto/rea/issues/16077)) ([38abed5](https://github.com/morluto/rea/commit/38abed5337e8793cc9c0be81d04b679383a22120))
 * **ledger:** reuse evaluation maps for orphan manifest IDs ([#15898](https://github.com/morluto/rea/issues/15898)) ([34fa343](https://github.com/morluto/rea/commit/34fa343534cfd27fb9ebdc0ef3add8501b46024f))
 * **ledger:** share Evidence links from bindings ([#15775](https://github.com/morluto/rea/issues/15775)) ([93dcb1a](https://github.com/morluto/rea/commit/93dcb1a8a87bcabb2f48f8ca69b2b5211a2409d3))
+* **libraries:** reuse closure report and path types ([#17012](https://github.com/morluto/rea/issues/17012)) ([aeb4ba4](https://github.com/morluto/rea/commit/aeb4ba4f55eb18197e381719cc3867f3910358a0))
 * **licenses:** split runtime notice headings once ([#16435](https://github.com/morluto/rea/issues/16435)) ([0f3ef08](https://github.com/morluto/rea/commit/0f3ef088a977a2897b320fac5052a95935d74721))
 * **lint:** reuse member property parsing in local rules ([#16089](https://github.com/morluto/rea/issues/16089)) ([dfec4a8](https://github.com/morluto/rea/commit/dfec4a83704e073f923eec9a5748dc03841252a3))
 * **lint:** share keyed first-match predicate patterns ([#16163](https://github.com/morluto/rea/issues/16163)) ([dcc17fd](https://github.com/morluto/rea/commit/dcc17fd75a627c29b96ea99e5df0ff73394fdb72))
