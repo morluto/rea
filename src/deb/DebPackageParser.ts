@@ -254,29 +254,24 @@ const parseArMembers = (bytes: Uint8Array, maxMembers: number): ArParse => {
       "File does not begin with Debian ar magic !<arch>\\n.",
     );
   const members: ParsedArMember[] = [];
+  const formatFailure = (
+    kind: "malformed" | "truncated",
+    detail: string,
+  ): ArParse => ({ members, error: new DebPackageFormatFailure(kind, detail) });
   let offset = AR_MAGIC.length;
   let stringTable: ArNameTable | undefined;
   while (offset < bytes.length) {
     if (offset + AR_HEADER > bytes.length) {
       if (isZeroBlock(bytes.subarray(offset))) break;
-      return {
-        members,
-        error: new DebPackageFormatFailure(
-          "truncated",
-          "ar member header extends past the end of the file.",
-        ),
-      };
+      return formatFailure(
+        "truncated",
+        "ar member header extends past the end of the file.",
+      );
     }
     const header = bytes.subarray(offset, offset + AR_HEADER);
     const parsed = readArHeader(header);
     if (!parsed.ok)
-      return {
-        members,
-        error: new DebPackageFormatFailure(
-          "malformed",
-          `Invalid ar ${parsed.error}.`,
-        ),
-      };
+      return formatFailure("malformed", `Invalid ar ${parsed.error}.`);
     const { name: descriptor, size } = parsed.value;
     let dataStart = offset + AR_HEADER;
     let dataSize = size;
@@ -284,119 +279,85 @@ const parseArMembers = (bytes: Uint8Array, maxMembers: number): ArParse => {
     if (descriptor.kind === "bsd-inline") {
       const nameLength = descriptor.length;
       if (nameLength > size)
-        return {
-          members,
-          error: new DebPackageFormatFailure(
-            "malformed",
-            "BSD ar long name length is invalid.",
-          ),
-        };
+        return formatFailure(
+          "malformed",
+          "BSD ar long name length is invalid.",
+        );
       if (nameLength > MAX_AR_MEMBER_NAME_BYTES)
         return { members, error: memberNameTooLong(nameLength) };
       if (nameLength > bytes.length - dataStart)
-        return {
-          members,
-          error: new DebPackageFormatFailure(
-            "truncated",
-            "BSD ar long name extends past the end of the file.",
-          ),
-        };
+        return formatFailure(
+          "truncated",
+          "BSD ar long name extends past the end of the file.",
+        );
       const raw = arInlineName(
         Buffer.from(bytes.subarray(dataStart, dataStart + nameLength)),
       );
       const decoded = raw === null ? null : decodeUtf8PreservingBomOrNull(raw);
       if (decoded === null)
-        return {
-          members,
-          error: new DebPackageFormatFailure(
-            "malformed",
-            "BSD ar name is not valid UTF-8 or contains an interior NUL.",
-          ),
-        };
+        return formatFailure(
+          "malformed",
+          "BSD ar name is not valid UTF-8 or contains an interior NUL.",
+        );
       name = decoded;
       dataStart += nameLength;
       dataSize -= nameLength;
     } else if (descriptor.kind === "gnu-table") {
       if (size > bytes.length - dataStart)
-        return {
-          members,
-          error: new DebPackageFormatFailure(
-            "truncated",
-            "GNU ar string table extends past the end of the file.",
-          ),
-        };
+        return formatFailure(
+          "truncated",
+          "GNU ar string table extends past the end of the file.",
+        );
       stringTable = new ArNameTable(
         Buffer.from(bytes.subarray(dataStart, dataStart + size)),
       );
       name = "//";
     } else if (descriptor.kind === "gnu-reference") {
       if (stringTable === undefined)
-        return {
-          members,
-          error: new DebPackageFormatFailure(
-            "malformed",
-            "GNU ar long name refers to a missing string table.",
-          ),
-        };
+        return formatFailure(
+          "malformed",
+          "GNU ar long name refers to a missing string table.",
+        );
       const resolved = stringTable.resolve(
         descriptor.offset,
         MAX_AR_MEMBER_NAME_BYTES,
       );
       if (!resolved.ok)
-        return {
-          members,
-          error:
-            resolved.error.kind === "limit"
-              ? memberNameTooLong(resolved.error.required)
-              : new DebPackageFormatFailure(
-                  "malformed",
-                  "Invalid GNU ar name reference.",
-                ),
-        };
+        return resolved.error.kind === "limit"
+          ? { members, error: memberNameTooLong(resolved.error.required) }
+          : formatFailure("malformed", "Invalid GNU ar name reference.");
       const decoded = decodeUtf8PreservingBomOrNull(resolved.value);
       if (decoded === null || decoded.includes("\0"))
-        return {
-          members,
-          error: new DebPackageFormatFailure(
-            "malformed",
-            "GNU ar name is not valid UTF-8 or contains a NUL.",
-          ),
-        };
+        return formatFailure(
+          "malformed",
+          "GNU ar name is not valid UTF-8 or contains a NUL.",
+        );
       name = decoded;
     } else {
       const decoded = decodeUtf8PreservingBomOrNull(
         Buffer.from(descriptor.value, "latin1"),
       );
       if (decoded === null || decoded.includes("\0"))
-        return {
-          members,
-          error: new DebPackageFormatFailure(
-            "malformed",
-            "ar name is not valid UTF-8 or contains a NUL.",
-          ),
-        };
+        return formatFailure(
+          "malformed",
+          "ar name is not valid UTF-8 or contains a NUL.",
+        );
       name = decoded;
     }
     if (dataStart + dataSize > bytes.length)
-      return {
-        members,
-        error: new DebPackageFormatFailure(
-          "truncated",
-          `ar member ${name} declares ${String(dataSize)} bytes past the end of the file.`,
-        ),
-      };
+      return formatFailure(
+        "truncated",
+        `ar member ${name} declares ${String(dataSize)} bytes past the end of the file.`,
+      );
     // Alignment follows the stored member size: a BSD `#1/N` name is part of
     // the member, so the payload length alone can have the wrong parity.
     const memberEnd = offset + AR_HEADER + size;
     const nextOffset = memberEnd + (size % 2);
     if (nextOffset > bytes.length)
-      return {
-        members,
-        error: new DebPackageFormatFailure(
-          "truncated",
-          `ar member ${name} is missing its padding byte at the end of the file.`,
-        ),
-      };
+      return formatFailure(
+        "truncated",
+        `ar member ${name} is missing its padding byte at the end of the file.`,
+      );
     if (members.length >= maxMembers)
       return {
         members,
