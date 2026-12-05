@@ -5,6 +5,7 @@ import { isAppleDispatchMetadataTarget } from "../domain/native/objcSwiftMetadat
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import type { AppConfig } from "../config/types.js";
 import type { BinarySession } from "../application/binary/BinarySession.js";
+import { assertBinaryLaneProviderIds } from "../application/binary/BinaryProviderIds.js";
 import { HopperProvider } from "../hopper/HopperProvider.js";
 import { GhidraProvider } from "../ghidra/GhidraProvider.js";
 import { createIdaMcpConnection } from "../ida/IdaMcpConnection.js";
@@ -29,6 +30,11 @@ import { createBundleResourceFactory } from "./bundleResources.js";
  * session's lifetime differs: a persistent session states shared provider
  * limitations once and references them (`sessionLimitations: "reference"`),
  * while a one-call session keeps them inline.
+ *
+ * The binary lane membership is published for
+ * startup-safe consumers as `BINARY_ANALYSIS_PROVIDER_IDS` in
+ * `application/binary/BinaryProviderIds.ts`, and the wiring below is
+ * validated against it so the two cannot drift silently.
  */
 export const createBinarySession = (
   config: AppConfig,
@@ -84,6 +90,10 @@ const composeDeepBinarySession = (
     regexMatchingDeadline: config.regexMatchingDeadline,
     regexWorkerHeapRequest: config.regexWorkerHeapRequest,
   });
+  const laneProviders = [hopper, ghidra, ida, kuna];
+  assertBinaryLaneProviderIds(
+    laneProviders.map((provider) => provider.identity().id),
+  );
   const auxiliaryDeclarations = auxiliaryAnalysisProviderDeclarations(
     environment,
     platform,
@@ -98,7 +108,7 @@ const composeDeepBinarySession = (
     );
   return composeBinarySession(
     new AnalysisProviderRegistry(
-      [hopper, ghidra, ida, kuna],
+      laneProviders,
       config.analysisProvider,
       nativeInspectionAvailable ? isAppleDispatchMetadataTarget : undefined,
     ),
