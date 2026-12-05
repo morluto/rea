@@ -117,3 +117,37 @@ it("keeps a managed image without embedded resources a PE", async () => {
   expect(inspection.subject.root_format).toBe("pe");
   expect(inspection.next_probes[0]?.operation).toBe("inspect_managed_artifact");
 });
+
+it("inventories flat names that collide as paths and extracts one at a time", async () => {
+  const { directory, path } = await writeFixture(
+    buildManagedPeFixture({
+      resourceData: Buffer.from("fixture"),
+      extraResources: [
+        { name: "a", data: Buffer.from("parent") },
+        { name: "a/b", data: Buffer.from("child") },
+      ],
+    }),
+  );
+  const { inventory } = await inspectArtifact(path);
+  const child = inventory.occurrences.find(
+    ({ logical_path }) => logical_path === "a/b",
+  );
+  expect(
+    inventory.occurrences.some(({ logical_path }) => logical_path === "a"),
+  ).toBe(true);
+  expect(child).toBeDefined();
+  const target = await parseBinaryTarget(path);
+  if (!target.ok) throw target.error;
+  const output = join(directory, "output");
+  const result = await withArtifactClient(target.value, (client) =>
+    client.execute(
+      "extract_artifact",
+      artifactExtractionExecutionSchema.parse({
+        output_root: output,
+        occurrence_ids: [child!.occurrence_id],
+      }),
+    ),
+  );
+  if (!result.ok) throw result.error;
+  expect(await readFile(join(output, "a/b"), "utf8")).toBe("child");
+});
