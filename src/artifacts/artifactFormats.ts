@@ -721,6 +721,12 @@ const NON_ZIP_FORMATS = {
     createReader: (path, options) =>
       new EspImageArtifactReader(path, sourceOf(options)),
   }),
+  "esp8266-image": container("esp8266-image", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation: ESP_IMAGE_LIMITATIONS.esp8266InventoryScope,
+    createReader: (path, options) =>
+      new EspImageArtifactReader(path, sourceOf(options), "esp8266-image"),
+  }),
   uf2: container("uf2", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
