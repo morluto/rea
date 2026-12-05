@@ -54,6 +54,7 @@
 * **firmware:** propose CPU, endianness, and load-base candidates for firmware blobs ([#14419](https://github.com/morluto/rea/issues/14419)) ([c50b1ba](https://github.com/morluto/rea/commit/c50b1bae9d47b34954bdaa0ec22dba25ac471f4d))
 * **firmware:** replace the literal-pool and split-immediate MMIO tools with inspect_firmware_mmio ([766c45d](https://github.com/morluto/rea/commit/766c45de1d6afe273bbe40c3d761326a89036b3a))
 * **iso9660:** stream files across separated extents ([#15190](https://github.com/morluto/rea/issues/15190)) ([358e4e5](https://github.com/morluto/rea/commit/358e4e52ad25a8c61860fb7d6a2809e8d97cbb6d))
+* **managed:** inspect WPF BAML documents ([#17167](https://github.com/morluto/rea/issues/17167)) ([e594580](https://github.com/morluto/rea/commit/e5945805a478fdbc7ac0f311e1ca83b9e9eca998))
 * **mcp:** advertise each tool's family in tools/list _meta ([#7154](https://github.com/morluto/rea/issues/7154)) ([d840860](https://github.com/morluto/rea/commit/d840860bd79472e167fb74c7a0219c8823a2ebf3))
 * **model:** inspect PyTorch checkpoints and pickle opcodes statically ([#16257](https://github.com/morluto/rea/issues/16257)) ([d28ee2b](https://github.com/morluto/rea/commit/d28ee2b6390ea2df665ce5520768ba89f5cd0b27))
 * **native:** identify Nim, Zig, GHC, OCaml and D toolchains ([#16252](https://github.com/morluto/rea/issues/16252)) ([73582aa](https://github.com/morluto/rea/commit/73582aa342a731361de9d0b7f4658f6629ccb6a8))
