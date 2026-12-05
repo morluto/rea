@@ -1249,6 +1249,49 @@ rea compare left.json right.json --record_pairs '[{"left_evidence_id":"ev_<left-
 
 `rea compare` is the CLI form of the MCP `compare_bundles` tool.
 
+Before sharing a bundle, audit it for content that should not leave the
+machine: credentials, host identifiers, and local paths under a home directory.
+
+```bash
+rea audit-evidence-bundle /absolute/path/to/evidence/bundle.json
+rea audit-evidence-bundle bundle.json --json
+```
+
+`rea audit-evidence-bundle` is the CLI form of the MCP `audit_evidence_bundle`
+tool. It reads the bundle without changing it and prints one finding per match:
+
+```
+findings[2]:
+  - severity: failure
+    rule_id: credential-bearer-token
+    evidence_id: ev_<sha256>
+    pointer: /normalized_result/header
+    matched_length: 28
+    matched_hash_prefix: c98638c8
+  - severity: warning
+    rule_id: local-path-posix-home
+    evidence_id: ev_<sha256>
+    pointer: /normalized_result/note
+    matched_length: 23
+failures: 1
+warnings: 1
+scanned_records: 2
+scanned_unknowns: 0
+limitations[3]: ...
+```
+
+A finding locates the match (`evidence_id`, `pointer`) and describes it
+(`rule_id`, `matched_length`, `matched_hash_prefix`) but never prints the
+matched value. To confirm a finding, open the bundle at that pointer. A
+`failure` is a credential shape; a `warning` is a host identifier, a local
+path under a home directory or under the subject's own path, or an embedded
+decompiled payload. The exit status is non-zero when the bundle cannot be
+read or fails validation; findings themselves do not change it.
+
+A clean report does not prove a bundle is safe to publish. The audit applies
+pattern rules and reports `limitations` with every report; read them before
+sharing.
+
 `rea evidence-import` performs process-local bundle authentication and
 validation, reporting record and Unknown-revision counts. `unknowns_added`
 counts revisions, not distinct Unknown IDs. It does not retain records in a

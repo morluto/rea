@@ -32,6 +32,7 @@ import {
   bundleComparisonExecution,
   readBundleComparisonSources,
 } from "../application/investigation/BundleComparisonEvidence.js";
+import { auditEvidenceBundleCommand } from "../application/EvidenceBundleCommands.js";
 import {
   compareApplicationVersionsExecution,
   compareJavaScriptExportShapesExecution,
@@ -662,6 +663,12 @@ export const bindSessionRecordTools = ({
           })
         : imported;
     },
+  },
+  audit_evidence_bundle: {
+    admission: "sdk",
+    admitted: true,
+    value: (input, { signal }) =>
+      auditEvidenceBundleCommand(input.path, signal),
   },
   get_evidence_bundle: {
     admission: "sdk",
