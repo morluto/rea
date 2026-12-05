@@ -116,7 +116,10 @@ explicit path or endpoint and do not need it.
 - Android APK code, classes, methods, or incoming references:
   `inspect_android_package`, then focused Android tools when advertised.
   Archive member inventory still uses the archive route above.
-- Managed PE/CLI assembly: `inspect_managed_artifact`.
+- Managed PE/CLI assembly: `inspect_managed_artifact`. One that embeds
+  manifest resources also inventories them with `inspect_artifact` as
+  `dotnet-assembly`; extract a `.g.resources` member and inspect it as a
+  resource set.
 - .NET resource set (`.resources`, such as a WPF assembly's `.g.resources`
   holding BAML): `inspect_artifact` without a provider, then
   `extract_artifact` for selected members. Serialized objects are listed by

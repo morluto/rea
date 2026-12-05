@@ -84,6 +84,8 @@ import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
 import { ArArtifactReader } from "./ArArtifactReader.js";
+import { DotnetAssemblyArtifactReader } from "./DotnetAssemblyArtifactReader.js";
+import type { DotnetAssemblyAdmission } from "./dotnet/DotnetAssemblyAdmission.js";
 import { DotnetResourcesArtifactReader } from "./DotnetResourcesArtifactReader.js";
 import { TarArtifactReader } from "./tar/TarArtifactReader.js";
 import {
@@ -154,6 +156,10 @@ function admittedAs(
   kind: "asar",
   options: ArtifactReaderConstruction,
 ): AsarAdmission | ReturnType<typeof sourceOf>;
+function admittedAs(
+  kind: "dotnet-assembly",
+  options: ArtifactReaderConstruction,
+): DotnetAssemblyAdmission | ReturnType<typeof sourceOf>;
 function admittedAs(
   kind: "dotnet-bundle",
   options: ArtifactReaderConstruction,
@@ -337,6 +343,18 @@ const switchExecutable = <Id extends "nso" | "nro">(id: Id) =>
   });
 
 const NON_ZIP_FORMATS = {
+  "dotnet-assembly": container("dotnet-assembly", {
+    retainClassifiedSource: true,
+    absentInventory: "root",
+    readerLimitation:
+      ".NET assembly inventory lists each manifest resource embedded in the CLI Resources directory as its stored bytes; nothing is decoded, and linked resources are named but live in other files.",
+    createReader: (path, options) =>
+      new DotnetAssemblyArtifactReader(
+        path,
+        admittedAs("dotnet-assembly", options),
+        options.readerLimits?.dotnet_assembly,
+      ),
+  }),
   "dotnet-bundle": container("dotnet-bundle", {
     retainClassifiedSource: true,
     absentInventory: "root",

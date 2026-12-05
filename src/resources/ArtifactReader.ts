@@ -301,6 +301,7 @@ export interface ArtifactReader {
     | "uefi"
     | "pyinstaller"
     | "dotnet-bundle"
+    | "dotnet-assembly"
     | "bun-standalone"
     | "deno-standalone"
     | "node-sea"

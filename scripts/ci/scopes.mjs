@@ -177,6 +177,10 @@ const PATH_SCOPES = {
     "src/domain/windows/compoundFile*.ts",
     "docs/guides/artifacts/compound-files.md",
     "src/artifacts/DotnetResourcesArtifactReader*.ts",
+    "src/artifacts/DotnetAssemblyArtifactReader*.ts",
+    "src/artifacts/dotnet/ManagedImageLocation*.ts",
+    "src/domain/formatMetadata/dotnetAssemblyMetadata.ts",
+    "tests/boundary/providers/native/artifactProvider.dotnetAssembly.test.ts",
     "src/domain/managed/dotnetResources*.ts",
     "src/domain/formatMetadata/dotnetResourcesMetadata.ts",
     "docs/guides/managed/dotnet-resources.md",
@@ -779,6 +783,7 @@ const PATH_SCOPES = {
     "README*.md",
     "docs/readme/README*.md",
     ".github/workflows/website-check.yml",
+    ".github/workflows/website-contributors.yml",
     ".github/workflows/website-pages.yml",
   ],
 };

@@ -274,10 +274,13 @@ names in a Unity `global-metadata.dat`, use
 analysis. See the [managed-code guide](../guides/managed/managed-code-analysis.md)
 for supported deployment forms, selection semantics, and coverage limits.
 
-A `.resources` file, such as a WPF assembly's `.g.resources` with its BAML
-documents, is an artifact: inventory its named resources and extract them.
+A managed assembly that embeds resources inventories them as
+`dotnet-assembly` members. A `.resources` file extracted from it, such as a
+WPF assembly's `.g.resources` with its BAML documents, is an artifact too:
+inventory its named resources and extract them.
 
 ```bash
+rea extract-artifact /absolute/path/App.exe --output-root /absolute/path/assembly --json
 rea inspect-artifact /absolute/path/App.g.resources --json
 rea extract-artifact /absolute/path/App.g.resources --output-root /absolute/path/resources --json
 ```
