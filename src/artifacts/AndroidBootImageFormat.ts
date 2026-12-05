@@ -499,23 +499,8 @@ const layoutLegacyTail = (
   cursor: number,
   components: AndroidBootComponentPlan[],
   limitations: string[],
-): {
-  readonly cursor: number;
-  readonly unexposedLayoutBytes: boolean;
-  readonly recoveryDtboSize: number | null;
-  readonly recoveryDtboOffset: number | null;
-  readonly dtbSize: number | null;
-  readonly dtbAddr: number | null;
-} => {
-  if (version < 1)
-    return {
-      cursor,
-      unexposedLayoutBytes: false,
-      recoveryDtboSize: null,
-      recoveryDtboOffset: null,
-      dtbSize: null,
-      dtbAddr: null,
-    };
+) => {
+  if (version < 1) return { cursor };
   const recoveryDtboSize = u32(prefix, LEGACY_V0_SIZE);
   const recoveryDtboOffset = u64(
     prefix,
@@ -554,8 +539,6 @@ const layoutLegacyTail = (
       unexposedLayoutBytes: unexposed,
       recoveryDtboSize,
       recoveryDtboOffset,
-      dtbSize: null,
-      dtbAddr: null,
     };
   const dtbSize = u32(prefix, LEGACY_V1_SIZE);
   const dtbAddr = u64(prefix, LEGACY_V1_SIZE + 4, "dtb address");

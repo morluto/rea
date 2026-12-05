@@ -1,3 +1,4 @@
+import type { SetupNextStep } from "./SetupNextStep.js";
 import type { ClientConfigurationWriteProblem } from "./ClientConfigurationPublication.js";
 import type { McpToolCatalogProfile } from "../config/mcpToolCatalogProfile.js";
 import type { DoctorReport, DoctorScope, runDoctor } from "./Doctor.js";
@@ -177,6 +178,8 @@ export interface SetupResult {
   /** Supported-client discovery state captured before setup mutations. */
   readonly clientStates: readonly SetupClientState[];
   readonly remediation?: string;
+  /** Present when setup is ready: what the person does next. */
+  readonly nextStep?: SetupNextStep;
   readonly code?: SetupFailureCode;
   /** The Hopper vendor request (stage, URL and observed outcome) whose failure stopped installation. */
   readonly download?: HopperRequestFailure;
@@ -227,6 +230,8 @@ export interface SetupClientState {
     | "configured"
     | "missing"
     | "needs_configuration"
+    /** Its "rea" entry launches another program; setup will not replace it. */
+    | "foreign"
     | "invalid"
     | "unknown";
 }

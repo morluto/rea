@@ -234,6 +234,10 @@ explicit path or endpoint and do not need it.
   - Rust cargo-auditable dependencies: `inspect_rust_binary`; for selected
     crates, pass a `packages` `view` on the first call
     ([Rust binary guide](https://github.com/morluto/rea/blob/main/docs/rust-binaries.md)).
+  - A Rust library with `uniffi_*` / `UNIFFI_META_*` exports:
+    `inspect_uniffi_library` recovers its objects, methods, functions and
+    checksums without loading it
+    ([UniFFI guide](https://github.com/morluto/rea/blob/main/docs/guides/native/uniffi-libraries.md)).
   - Embedded CUDA/HIP code objects: `inspect_gpu_code_objects`; inventory
     targets first, then decode selected payloads.
   - GGUF or safetensors declarations: `inspect_model_artifact`; do not infer
