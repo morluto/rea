@@ -1,6 +1,9 @@
 import { z } from "zod";
 
-import type { ProviderLanguageSelection } from "../domain/providerLanguage.js";
+import {
+  providerLanguageProviderSchema,
+  type ProviderLanguageSelection,
+} from "../domain/providerLanguage.js";
 
 // Ghidra language IDs are four colon-separated fields; variants may contain
 // spaces ("x86:LE:16:Real Mode") but never leading or trailing whitespace.
@@ -28,9 +31,9 @@ export const ghidraCompilerSpecIdSchema = z
  * provider would add a member discriminated by `provider`.
  */
 export const providerLanguageInputSchema = z.strictObject({
-  provider: z
-    .literal("ghidra")
-    .describe("Provider whose language catalog defines the language."),
+  provider: providerLanguageProviderSchema.describe(
+    "Provider whose language catalog defines the language.",
+  ),
   language_id: ghidraLanguageIdSchema.describe(
     "Ghidra language ID from an .ldefs file of the installation, such as SuperH4:LE:32:default.",
   ),

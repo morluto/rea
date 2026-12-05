@@ -1,9 +1,15 @@
 import { z } from "zod";
 
-import {
-  analysisProviderIdSchema,
-  type AnalysisProviderSelector,
-} from "./providerSelection.js";
+import type { AnalysisProviderSelector } from "./providerSelection.js";
+
+/**
+ * Providers whose own languages a raw image may name. Ghidra is the only one;
+ * another provider would add its ID here with its own language vocabulary.
+ */
+export const providerLanguageProviderSchema = z.literal("ghidra");
+export type ProviderLanguageProvider = z.infer<
+  typeof providerLanguageProviderSchema
+>;
 
 /**
  * A provider's own decoder that the caller named for a raw image instead of a
@@ -13,14 +19,14 @@ import {
  * catalog.
  */
 export interface ProviderLanguageSelection {
-  readonly provider: string;
+  readonly provider: ProviderLanguageProvider;
   readonly languageId: string;
   readonly compilerSpecId: string;
 }
 
 /** Persisted form in raw load identity. The language fields stay opaque here. */
 export const providerLanguageIdentitySchema = z.strictObject({
-  provider: analysisProviderIdSchema,
+  provider: providerLanguageProviderSchema,
   language_id: z.string().min(1),
   compiler_spec_id: z.string().min(1),
 });

@@ -356,8 +356,8 @@ and the SHA-256 digests of the four definition files:
 | `cspec` | the compiler spec that the selected compiler names |
 
 - Session and snapshot identity: `raw_load` `version: 2` holds the base,
-  `provider_language` (`provider`, `language_id` and `compiler_spec_id`) and
-  the caller's entry. It has no variant, vector table or instruction set. Family
+  `provider_language` (`provider: "ghidra"`, `language_id` and
+  `compiler_spec_id`) and the caller's entry. It has no variant, vector table or instruction set. Family
   loads keep `version: 1`, and a load equivalent to one from before
   `base_address` keeps no `raw_load`. REA versions that read only `version: 1`
   refuse these snapshots.

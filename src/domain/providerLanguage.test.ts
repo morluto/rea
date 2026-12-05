@@ -222,15 +222,17 @@ describe("provider language persisted shapes", () => {
       ).toBe(false);
   });
 
-  it("keeps the provider language opaque in raw load identity", () => {
-    expect(
-      analysisSnapshotTargetSchema.safeParse(
-        snapshotTarget(null, {
-          ...rawLoad,
-          provider_language: { ...providerLanguage, extra: true },
-        }),
-      ).success,
-    ).toBe(false);
+  it("persists only Ghidra's language fields in raw load identity", () => {
+    // Ghidra is the only provider with languages, so no other is persisted.
+    for (const provider_language of [
+      { ...providerLanguage, extra: true },
+      { ...providerLanguage, provider: "ida" },
+    ])
+      expect(
+        analysisSnapshotTargetSchema.safeParse(
+          snapshotTarget(null, { ...rawLoad, provider_language }),
+        ).success,
+      ).toBe(false);
   });
 
   it("keeps a family in segments version 1 and none in version 2", () => {
