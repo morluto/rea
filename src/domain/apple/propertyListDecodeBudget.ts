@@ -500,11 +500,7 @@ export const estimateBinaryPlistExpansion = (
   const uidWidthsToNormalize = new Map<number, number>();
   const containersToNormalize = new Map<
     number,
-    {
-      readonly offset: number;
-      readonly headerLength: number;
-      readonly references: readonly number[];
-    }
+    PlistDecodePreflight["containersToNormalize"][number]
   >();
   const reachableDateOccurrences: number[] = [];
   while (pending.length > 0) {
