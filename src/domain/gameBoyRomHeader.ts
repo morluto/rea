@@ -1,4 +1,4 @@
-import { byteToHex } from "../kernel/byteToHex.js";
+import { hexBytes } from "../kernel/byteToHex.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { sha256Hex as sha256 } from "../kernel/sha256Hex.js";
 import type {
@@ -138,9 +138,6 @@ export const registerGameBoyTestLogo = (logo: Uint8Array): void => {
   testLogos.add(full);
   testTopHalves.add(top);
 };
-
-const hexBytes = (bytes: Uint8Array): string =>
-  Array.from(bytes, (byte) => byteToHex(byte)).join("");
 
 const hex = (value: number, digits: number): string =>
   `0x${value.toString(16).padStart(digits, "0")}`;

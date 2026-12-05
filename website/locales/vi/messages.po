@@ -60,7 +60,7 @@ msgstr "Tác giả N0zoM1z0 · 10 tháng 10 năm 2026"
 #: website/public/blog/index.html:318
 #: website/public/blog/reverse-engineering-models/index.html:932
 #: website/public/blog/touhou-reconstruction/index.html:1129
-#: website/public/contributors/index.html:2298
+#: website/public/contributors/index.html:2526
 #: website/public/examples/dino-lab/index.html:522
 #: website/public/faq/index.html:790
 #: website/public/first-investigation/index.html:584
@@ -14360,7 +14360,7 @@ msgctxt "page:contributors/index.html"
 msgid "Find a contributor"
 msgstr "Tìm người đóng góp"
 
-#: website/public/contributors/index.html:2257
+#: website/public/contributors/index.html:2485
 msgctxt "page:contributors/index.html"
 msgid "No matching contributors. Try another username."
 msgstr "Không tìm thấy người đóng góp phù hợp. Hãy thử tên người dùng khác."
@@ -14382,7 +14382,7 @@ msgctxt "page:contributors/index.html"
 msgid "GitHub username"
 msgstr "Tên người dùng GitHub"
 
-#: website/public/contributors/index.html:2298
+#: website/public/contributors/index.html:2526
 msgctxt "page:contributors/index.html"
 msgid "Back to top"
 msgstr "Về đầu trang"
@@ -15409,7 +15409,7 @@ msgstr ""
 #: website/public/blog/index.html:292
 #: website/public/blog/reverse-engineering-models/index.html:906
 #: website/public/blog/touhou-reconstruction/index.html:1103
-#: website/public/contributors/index.html:2272
+#: website/public/contributors/index.html:2500
 #: website/public/examples/dino-lab/index.html:496
 #: website/public/faq/index.html:764
 #: website/public/first-investigation/index.html:558
@@ -15440,7 +15440,7 @@ msgstr ""
 #: website/public/blog/index.html:295
 #: website/public/blog/reverse-engineering-models/index.html:909
 #: website/public/blog/touhou-reconstruction/index.html:1106
-#: website/public/contributors/index.html:2275
+#: website/public/contributors/index.html:2503
 #: website/public/examples/dino-lab/index.html:499
 #: website/public/faq/index.html:767
 #: website/public/first-investigation/index.html:561
@@ -15469,7 +15469,7 @@ msgstr "Sản phẩm"
 #: website/public/blog/index.html:297
 #: website/public/blog/reverse-engineering-models/index.html:911
 #: website/public/blog/touhou-reconstruction/index.html:1108
-#: website/public/contributors/index.html:2277
+#: website/public/contributors/index.html:2505
 #: website/public/examples/dino-lab/index.html:501
 #: website/public/faq/index.html:769
 #: website/public/first-investigation/index.html:563
@@ -15499,7 +15499,7 @@ msgstr "{ph0}Bắt đầu{ph1}"
 #: website/public/blog/index.html:298
 #: website/public/blog/reverse-engineering-models/index.html:912
 #: website/public/blog/touhou-reconstruction/index.html:1109
-#: website/public/contributors/index.html:2278
+#: website/public/contributors/index.html:2506
 #: website/public/examples/dino-lab/index.html:502
 #: website/public/faq/index.html:770
 #: website/public/first-investigation/index.html:564
@@ -15529,7 +15529,7 @@ msgstr "{ph0}Hướng dẫn{ph1}"
 #: website/public/blog/index.html:299
 #: website/public/blog/reverse-engineering-models/index.html:913
 #: website/public/blog/touhou-reconstruction/index.html:1110
-#: website/public/contributors/index.html:2279
+#: website/public/contributors/index.html:2507
 #: website/public/examples/dino-lab/index.html:503
 #: website/public/faq/index.html:771
 #: website/public/first-investigation/index.html:565
@@ -15559,7 +15559,7 @@ msgstr "{ph0}Nghiên cứu điển hình{ph1}"
 #: website/public/blog/index.html:301
 #: website/public/blog/reverse-engineering-models/index.html:915
 #: website/public/blog/touhou-reconstruction/index.html:1112
-#: website/public/contributors/index.html:2281
+#: website/public/contributors/index.html:2509
 #: website/public/examples/dino-lab/index.html:505
 #: website/public/faq/index.html:773
 #: website/public/first-investigation/index.html:567
@@ -15587,7 +15587,7 @@ msgstr "{ph0}Tài liệu{ph1}"
 #: website/public/blog/index.html:305
 #: website/public/blog/reverse-engineering-models/index.html:919
 #: website/public/blog/touhou-reconstruction/index.html:1116
-#: website/public/contributors/index.html:2285
+#: website/public/contributors/index.html:2513
 #: website/public/examples/dino-lab/index.html:509
 #: website/public/faq/index.html:777
 #: website/public/first-investigation/index.html:571
@@ -15616,7 +15616,7 @@ msgstr "Cộng đồng"
 #: website/public/blog/index.html:309
 #: website/public/blog/reverse-engineering-models/index.html:923
 #: website/public/blog/touhou-reconstruction/index.html:1120
-#: website/public/contributors/index.html:2289
+#: website/public/contributors/index.html:2517
 #: website/public/examples/dino-lab/index.html:513
 #: website/public/faq/index.html:781
 #: website/public/first-investigation/index.html:575
@@ -15646,7 +15646,7 @@ msgstr "{ph0}X{ph1}"
 #: website/public/blog/index.html:310
 #: website/public/blog/reverse-engineering-models/index.html:924
 #: website/public/blog/touhou-reconstruction/index.html:1121
-#: website/public/contributors/index.html:2290
+#: website/public/contributors/index.html:2518
 #: website/public/examples/dino-lab/index.html:514
 #: website/public/faq/index.html:782
 #: website/public/first-investigation/index.html:576
@@ -15676,7 +15676,7 @@ msgstr "{ph0}Người đóng góp{ph1}"
 #: website/public/blog/index.html:314
 #: website/public/blog/reverse-engineering-models/index.html:928
 #: website/public/blog/touhou-reconstruction/index.html:1125
-#: website/public/contributors/index.html:2294
+#: website/public/contributors/index.html:2522
 #: website/public/examples/dino-lab/index.html:518
 #: website/public/faq/index.html:786
 #: website/public/first-investigation/index.html:580

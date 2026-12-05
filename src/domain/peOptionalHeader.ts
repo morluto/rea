@@ -81,6 +81,15 @@ export interface PeOptionalHeaderFailure {
   readonly message: string;
 }
 
+const truncatedHeader = (
+  reason: "truncated-magic" | "truncated-fixed-fields",
+) =>
+  err({
+    kind: "malformed" as const,
+    reason,
+    message: "truncated PE optional header",
+  });
+
 const optionalHeaderReader = (bytes: Uint8Array): BinaryReader =>
   new BinaryReader(
     Buffer.isBuffer(bytes)
@@ -99,12 +108,7 @@ export const readPeOptionalHeaderIdentity = (
 const readIdentity = (
   reader: BinaryReader,
 ): Result<PeOptionalHeaderIdentity, PeOptionalHeaderFailure> => {
-  if (reader.bytes.length < 2)
-    return err({
-      kind: "malformed",
-      reason: "truncated-magic",
-      message: "truncated PE optional header",
-    });
+  if (reader.bytes.length < 2) return truncatedHeader("truncated-magic");
   const magic = reader.u16(0);
   if (magic !== 0x10b && magic !== 0x20b)
     return err({
@@ -133,11 +137,7 @@ const readFixedFields = (
   // present when the declared header covers that word. NativeAOT and other
   // mapping-field consumers admit a 64-byte header.
   if (reader.bytes.length < PE_SIZE_OF_HEADERS_OFFSET + 4)
-    return err({
-      kind: "malformed",
-      reason: "truncated-fixed-fields",
-      message: "truncated PE optional header",
-    });
+    return truncatedHeader("truncated-fixed-fields");
   return ok({
     ...identity.value,
     imageBase: reader.word(bits === 64 ? 24 : 28, bits),
@@ -206,11 +206,7 @@ export const readPeOptionalHeaderStructure = (
   if (!parsed.ok) return parsed;
   const fixed = parsed.value;
   if (bytes.byteLength < fixed.directoryOffset)
-    return err({
-      kind: "malformed",
-      reason: "truncated-fixed-fields",
-      message: "truncated PE optional header",
-    });
+    return truncatedHeader("truncated-fixed-fields");
   const declaredDirectoryCount = reader.u32(fixed.directoryCountOffset);
   const directoryCount = Math.min(
     declaredDirectoryCount,
@@ -230,11 +226,7 @@ export const readPeOptionalHeaderStructure = (
   // A directory table starts at byte 96 or 112, so the word at offset 70 is covered.
   const dllCharacteristics = fixed.dllCharacteristics;
   if (dllCharacteristics === null)
-    return err({
-      kind: "malformed",
-      reason: "truncated-fixed-fields",
-      message: "truncated PE optional header",
-    });
+    return truncatedHeader("truncated-fixed-fields");
   return ok({
     ...fixed,
     dllCharacteristics,

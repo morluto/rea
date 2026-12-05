@@ -173,6 +173,10 @@ const PATH_SCOPES = {
     "src/artifacts/MqlProgramArtifactReader*.ts",
     "src/domain/mqlProgram*.ts",
     "docs/guides/artifacts/mql-programs.md",
+    "src/artifacts/DotnetResourcesArtifactReader*.ts",
+    "src/domain/managed/dotnetResources*.ts",
+    "src/domain/formatMetadata/dotnetResourcesMetadata.ts",
+    "docs/guides/managed/dotnet-resources.md",
     "src/artifacts/MegaDriveRomArtifactReader*.ts",
     "src/domain/megaDriveRom*.ts",
     "src/artifacts/N64RomArtifactReader*.ts",
@@ -772,6 +776,7 @@ const PATH_SCOPES = {
     "README*.md",
     "docs/readme/README*.md",
     ".github/workflows/website-check.yml",
+    ".github/workflows/website-contributors.yml",
     ".github/workflows/website-pages.yml",
   ],
 };
