@@ -835,6 +835,11 @@ const STANDALONE_FORMAT_READERS = {
     rationale:
       "Read the Shell Link target, arguments and ExtraData without resolving or executing it.",
   },
+  baml: {
+    operation: "inspect_baml",
+    rationale:
+      "Decode the compiled XAML element tree, names, bindings and resource references without loading WPF.",
+  },
   "python-pyc": {
     operation: "inspect_python_pyc",
     rationale:

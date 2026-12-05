@@ -11,6 +11,17 @@ export const BAML_FORMAT = "baml";
 /** The 4-byte length, UTF-16 "MSBAML" and three version pairs. */
 export const BAML_HEADER_BYTES = 28;
 
+/** The FormatVersion prefix every BAML stream starts with: 12, then UTF-16 "MSBAML". */
+const BAML_SIGNATURE = Buffer.concat([
+  Buffer.of(12, 0, 0, 0),
+  Buffer.from("MSBAML", "utf16le"),
+]);
+
+/** Whether bytes start with the BAML FormatVersion signature. */
+export const hasBamlHeader = (prefix: Uint8Array): boolean =>
+  prefix.length >= BAML_SIGNATURE.length &&
+  BAML_SIGNATURE.equals(prefix.subarray(0, BAML_SIGNATURE.length));
+
 /** Each per-call budget's schema bounds and omitted value. */
 export const BAML_READ_BUDGETS = {
   max_file_bytes: {
