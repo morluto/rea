@@ -56,6 +56,7 @@ import {
 import {
   ghidraMipsProfileMismatchReason,
   GHIDRA_MIPS_SOFT_FLOAT_STORAGE,
+  ghidraMipsAdmissionOptions,
   ghidraMips1Limitations,
   ghidraMipsSoftFloatFailure,
   ghidraMipsElfImageBase,
@@ -63,6 +64,7 @@ import {
   ghidraMipsRelocatableLimitations,
   ghidraMipsSharedLimitations,
   ghidraMipsSoftFloatLimitations,
+  ghidraMipsUnverifiedIsaLimitations,
   isGhidraMipsSoftFloatTarget,
 } from "./GhidraMipsProfile.js";
 import type { AnalysisProfileCommitment } from "../domain/analysisProfile.js";
@@ -527,7 +529,10 @@ export const createGhidraProviderClient = (input: {
   const pinnedLanguage = ghidraProfilePinnedLanguage(
     committedProfile.parameters,
   );
-  const targetLanguage = ghidraPinnedLanguage(target);
+  const targetLanguage = ghidraPinnedLanguage(
+    target,
+    ghidraMipsAdmissionOptions(input.environment),
+  );
   if (pinnedLanguage !== undefined && targetLanguage === undefined)
     return err(
       ghidraProfileConflict(
@@ -568,6 +573,7 @@ export const createGhidraProviderClient = (input: {
     project !== undefined &&
       committedProfile.parameters.import_mode ===
         "existing-project-private-copy",
+    ghidraMipsAdmissionOptions(input.environment),
   );
   if (mipsProfileMismatch !== null)
     return err(ghidraProfileConflict("open_binary", mipsProfileMismatch));
@@ -657,6 +663,7 @@ export const createGhidraProviderClient = (input: {
       importLanguage,
       pinnedLanguage !== undefined,
     ),
+    ...ghidraMipsUnverifiedIsaLimitations(target),
     ...ghidraMipsRelocatableLimitations(target),
     ...ghidraMipsSharedLimitations(target),
     ...ghidraRiscvLimitations(target),

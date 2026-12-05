@@ -30,6 +30,19 @@ This lane requires an inspected absence of the ABI flags record. The
 profile still identifies o32 as declared, but Evidence does not attest to
 floating-point argument or return storage. This does not admit declared-o32 MIPS-I.
 
+An expert override admits the remaining declared MIPS-I / MIPS32 release 1
+cases: set `REA_ALLOW_UNVERIFIED_ISA=1` when opening the target. It waives
+only the ISA-revision refusals — a declared MIPS-I header with explicit o32,
+a record-bearing MIPS32 release 1 executable, and an ABI flags record that
+declares MIPS-I (`isa_level` 1, `isa_rev` 0) or MIPS32 release 1 (`isa_level`
+32, `isa_rev` 1) instead of MIPS32r2. The ELF32, explicit-o32, ASE/MACH,
+FP64/NAN2008 and complete-declaration gates still apply, and the record must
+still pass the version, register-size, floating-point ABI, extension and
+general-flags checks. The committed profile names the lane
+`elf32-exec-o32-unverified-isa`, pins the endian-matched 32-bit language, and
+the session records the override as a limitation; the switch must stay set for
+the whole session, or opening the committed profile is refused as a mismatch.
+
 A second admission covers recordless legacy firmware images
 ([#1620](https://github.com/morluto/rea/issues/1620)): ELF32 `ET_EXEC` headers
 declaring `EF_MIPS_ARCH_1` (MIPS-I, a zero ISA field), `EF_MIPS_ARCH_32` or

@@ -4,6 +4,7 @@ import {
   isRecordlessLegacyMipsExecHeader,
   mipsLimitationMessages,
   type BinaryTarget,
+  type MipsAbiFlags,
   type MipsElfLimitation,
   type MipsElfMetadata,
 } from "../domain/binaryTargetTypes.js";
@@ -37,11 +38,74 @@ const MIPS_ET_DYN = 3;
 /** The only low header options the declared-o32 MIPS32 lane admits. */
 const DECLARED_O32_OPTIONS = EF_MIPS_NOREORDER | EF_MIPS_PIC | EF_MIPS_CPIC;
 
+/**
+ * Expert override for declared MIPS-I / MIPS32 release 1 ISAs. The verified
+ * lane covers MIPS32r2; earlier 32-bit ISAs are admitted only when the caller
+ * explicitly opts in, and the admission is recorded as a session limitation.
+ * Nothing else in this file reads the switch: the override waives only the
+ * ISA-revision refusals, never the ELF32, o32, ASE/MACH, FP64/NAN2008, or
+ * complete-declaration gates.
+ */
+export interface GhidraMipsAdmissionOptions {
+  readonly allowUnverifiedIsa?: boolean;
+}
+
+/** Read the expert override from the provider environment. */
+export const ghidraMipsAdmissionOptions = (
+  environment: Readonly<Record<string, string | undefined>>,
+): GhidraMipsAdmissionOptions => ({
+  allowUnverifiedIsa: environment.REA_ALLOW_UNVERIFIED_ISA === "1",
+});
+
+/**
+ * Whether an ABI flags record declares a 32-bit MIPS ISA below MIPS32r2:
+ * MIPS-I (`isa_level` 1, `isa_rev` 0) or MIPS32 release 1 (`isa_level` 32,
+ * `isa_rev` 1). The layout is the 24-byte `.MIPS.abiflags` record
+ * (`Elf_MIPS_ABIFlags_v0`); MIPS32r2 is (`isa_level` 32, `isa_rev` 2).
+ */
+const isUnverifiedMipsIsaRecord = (abi: MipsAbiFlags): boolean =>
+  (abi.isaLevel === 1 && abi.isaRevision === 0) ||
+  (abi.isaLevel === 32 && abi.isaRevision === 1);
+
+/**
+ * Whether the target is refused without the override and admitted with it.
+ * Computed from the target alone so session limitations can name the basis
+ * without re-reading the environment.
+ */
+export const isGhidraMipsUnverifiedIsaAdmission = (
+  target: BinaryTarget,
+): boolean =>
+  ghidraMipsUnsupportedReason(target) !== null &&
+  ghidraMipsUnsupportedReason(target, { allowUnverifiedIsa: true }) === null;
+
+/** Session limitation naming the unverified-ISA basis of an override admission. */
+export const ghidraMipsUnverifiedIsaLimitations = (
+  target: BinaryTarget,
+): readonly string[] =>
+  isGhidraMipsUnverifiedIsaAdmission(target)
+    ? [
+        "The ELF header declares a MIPS-I or MIPS32 release 1 ISA admitted only by the REA_ALLOW_UNVERIFIED_ISA=1 expert override; Ghidra pins the generic 32-bit MIPS language, which also decodes later MIPS32 instructions, and conformance to the declared ISA subset is not established.",
+      ]
+    : [];
+
 const isDeclaredMips32Exec = (metadata: MipsElfMetadata): boolean =>
   metadata.elfClass === 32 &&
   metadata.type === MIPS_ET_EXEC &&
   (metadata.flags & EF_MIPS_ARCH) === EF_MIPS_ARCH_32 &&
   (metadata.flags & (EF_MIPS_ARCH_ASE | EF_MIPS_MACH)) === 0 &&
+  (metadata.flags & EF_MIPS_ABI) === EF_MIPS_ABI_O32;
+
+/**
+ * Declared-o32 ELF32 ET_EXEC headers below MIPS32r2: MIPS-I or MIPS32. The
+ * expert override admits these with an inspected absence of the ABI flags
+ * record, the same shape the declared MIPS32 lane already admits; a record
+ * that was merely not inspected stays refused.
+ */
+const isUnverifiedIsaDeclaredExec = (metadata: MipsElfMetadata): boolean =>
+  metadata.elfClass === 32 &&
+  metadata.type === MIPS_ET_EXEC &&
+  ((metadata.flags & EF_MIPS_ARCH) === EF_MIPS_ARCH_1 ||
+    (metadata.flags & EF_MIPS_ARCH) === EF_MIPS_ARCH_32) &&
   (metadata.flags & EF_MIPS_ABI) === EF_MIPS_ABI_O32;
 
 /** A distinct compressed shared-image shape; admission still checks every declaration. */
@@ -65,16 +129,29 @@ const isGhidraMipsStandardSharedTarget = (target: BinaryTarget): boolean =>
 const MIPS_STANDARD_SHARED_RELOCATIONS = new Set([0, 3, 38, 39, 47]);
 const MIPS_TLS_RELOCATIONS = new Set([38, 39, 47]);
 
+/** A record-bearing MIPS-I ET_EXEC with explicit o32: admitted only by the expert override, and still needs the 32-bit pin. */
+const isUnverifiedMips1ExecTarget = (target: BinaryTarget): boolean =>
+  target.kind === "executable" &&
+  target.architecture === "mips" &&
+  target.mips !== undefined &&
+  target.mips.elfClass === 32 &&
+  target.mips.type === MIPS_ET_EXEC &&
+  (target.mips.flags & EF_MIPS_ARCH) === EF_MIPS_ARCH_1 &&
+  (target.mips.flags & EF_MIPS_ABI) === EF_MIPS_ABI_O32;
+
 /** Derive the verified MIPS32 import pin from this target's observed byte order. */
 export const ghidraMipsLanguageOverride = (
   target: BinaryTarget,
+  options?: GhidraMipsAdmissionOptions,
 ): GhidraLanguageOverride | undefined =>
   (isGhidraMips16SharedTarget(target) ||
     hasLegacyMipsHeaderShape(target) ||
+    (options?.allowUnverifiedIsa === true &&
+      isUnverifiedMips1ExecTarget(target)) ||
     (target.architecture === "mips" &&
       target.mips !== undefined &&
       isDeclaredMips32Exec(target.mips))) &&
-  ghidraMipsUnsupportedReason(target) === null &&
+  ghidraMipsUnsupportedReason(target, options) === null &&
   target.architecture === "mips"
     ? {
         languageId: `MIPS:${target.mips.byteOrder === "little" ? "LE" : "BE"}:32:default`,
@@ -162,7 +239,9 @@ export const ghidraMipsGnuAttributesUnsupportedReason = (
 /** Keep family recognition separate from the deliberately bounded Ghidra lane. */
 export const ghidraMipsUnsupportedReason = (
   target: BinaryTarget,
+  options?: GhidraMipsAdmissionOptions,
 ): string | null => {
+  const allowUnverifiedIsa = options?.allowUnverifiedIsa === true;
   if (target.kind !== "executable" || target.architecture !== "mips")
     return null;
   const metadata = target.mips;
@@ -232,7 +311,7 @@ export const ghidraMipsUnsupportedReason = (
   )
     return "This Ghidra MIPS lane requires an explicit o32 ABI or a recordless legacy header with an unspecified ABI; n32, EABI and mixed declarations remain unsupported.";
   const declaredMips32Exec = isDeclaredMips32Exec(metadata);
-  if (arch !== EF_MIPS_ARCH_32R2 && !declaredMips32Exec)
+  if (arch !== EF_MIPS_ARCH_32R2 && !declaredMips32Exec && !allowUnverifiedIsa)
     return "Explicit o32 requires EF_MIPS_ARCH_32R2 or an EF_MIPS_ARCH_32 executable. MIPS-I remains limited to the recordless legacy admission.";
   if (
     declaredMips32Exec &&
@@ -266,13 +345,18 @@ export const ghidraMipsUnsupportedReason = (
   const incomplete = ghidraMipsIncompleteDeclarationsReason(metadata);
   if (incomplete !== null) return incomplete;
   const abi = metadata.abiFlags;
-  if (declaredMips32Exec)
-    return abi === null
-      ? null
-      : abi === undefined
-        ? "The declared-o32 MIPS32 release 1 lane requires an inspected absence of the ABI flags record; the record has not been inspected, so its absence is unknown."
-        : "The declared-o32 MIPS32 release 1 lane requires an inspected absence of the ABI flags record; record-bearing images need separate verification.";
+  if (declaredMips32Exec && abi === null) return null;
+  if (declaredMips32Exec && abi === undefined)
+    return "The declared-o32 MIPS32 release 1 lane requires an inspected absence of the ABI flags record; the record has not been inspected, so its absence is unknown.";
+  if (declaredMips32Exec && !allowUnverifiedIsa)
+    return "The declared-o32 MIPS32 release 1 lane requires an inspected absence of the ABI flags record; record-bearing images need separate verification.";
   if (shared && abi === null) return null;
+  if (
+    abi === null &&
+    allowUnverifiedIsa &&
+    isUnverifiedIsaDeclaredExec(metadata)
+  )
+    return null;
   if (abi === undefined || abi === null)
     return [
       "This Ghidra MIPS lane requires an inspected ABI flags record; header flags alone do not establish the floating-point ABI.",
@@ -280,7 +364,12 @@ export const ghidraMipsUnsupportedReason = (
     ].join(" ");
   if (abi.version !== 0)
     return "This Ghidra MIPS lane requires ABI flags version 0; newer record semantics are unsupported.";
-  if (abi.isaLevel !== 32 || abi.isaRevision !== 2)
+  if (
+    !(
+      (abi.isaLevel === 32 && abi.isaRevision === 2) ||
+      (allowUnverifiedIsa && isUnverifiedMipsIsaRecord(abi))
+    )
+  )
     return "MIPS ABI flags must agree with the declared MIPS32r2 ISA.";
   if (abi.gprSize !== 1 || abi.cpr2Size !== 0)
     return "This Ghidra MIPS lane requires 32-bit GPRs and no CPR2; other register modes need separate verification.";
@@ -464,6 +553,7 @@ export const ghidraMipsElfImageBaseCommitment = (
 export const ghidraMipsProfileParameters = (
   target: BinaryTarget,
   languageOverride?: GhidraLanguageOverride,
+  admission?: GhidraMipsAdmissionOptions,
 ): Readonly<Record<string, JsonValue>> => {
   if (
     target.kind !== "executable" ||
@@ -476,7 +566,7 @@ export const ghidraMipsProfileParameters = (
   // A deliberate caller-selected language wins over the legacy pin; the pin
   // exists because header auto-selection misselects a 64-bit language.
   const legacy = isLegacyMipsAdmission(target);
-  const language = ghidraMipsLanguageOverride(target);
+  const language = ghidraMipsLanguageOverride(target, admission);
   const pinnedLanguage =
     legacy && languageOverride === undefined && language !== undefined
       ? {
@@ -553,15 +643,18 @@ export const ghidraMipsProfileParameters = (
       ? isMips1Header(target)
         ? "elf32-exec-mips1-legacy-pinned"
         : "elf32-exec-arch32-legacy-pinned"
-      : isDeclaredMips32Exec(target.mips)
-        ? "elf32-exec-o32-arch32-standard"
-        : isGhidraMips16SharedTarget(target)
-          ? "elf32-dyn-o32-arch32r2-mips16-local-rel32"
-          : isGhidraMipsStandardSharedTarget(target)
-            ? "elf32-dyn-o32-arch32r2-standard"
-            : target.mips.type === MIPS_ET_REL
-              ? "elf32-rel-o32-arch32r2-standard"
-              : "elf32-exec-o32-arch32r2-standard",
+      : isGhidraMipsUnverifiedIsaAdmission(target) &&
+          admission?.allowUnverifiedIsa === true
+        ? "elf32-exec-o32-unverified-isa"
+        : isDeclaredMips32Exec(target.mips)
+          ? "elf32-exec-o32-arch32-standard"
+          : isGhidraMips16SharedTarget(target)
+            ? "elf32-dyn-o32-arch32r2-mips16-local-rel32"
+            : isGhidraMipsStandardSharedTarget(target)
+              ? "elf32-dyn-o32-arch32r2-standard"
+              : target.mips.type === MIPS_ET_REL
+                ? "elf32-rel-o32-arch32r2-standard"
+                : "elf32-exec-o32-arch32r2-standard",
     ...(legacy
       ? { mips_abi_basis: "inferred-o32-assumption" }
       : isDeclaredMips32Exec(target.mips)
@@ -582,9 +675,10 @@ export const ghidraMipsProfileMismatchReason = (
   target: BinaryTarget,
   parameters: Readonly<Record<string, unknown>>,
   existingProject: boolean,
+  admission?: GhidraMipsAdmissionOptions,
 ): string | null => {
   if (target.architecture !== "mips" || target.mips === undefined) return null;
-  const expected = ghidraMipsProfileParameters(target);
+  const expected = ghidraMipsProfileParameters(target, undefined, admission);
   // PSP keeps its own loader and lane but still commits target-derived MIPS
   // metadata; bind that metadata without demanding the generic lane name.
   const pspLane = "psp-elf32-exec-eabi32-allegrex";

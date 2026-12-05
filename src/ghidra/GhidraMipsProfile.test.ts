@@ -16,6 +16,8 @@ import {
   ghidraMipsElfImageBase,
   ghidraMipsProfileMismatchReason,
   ghidraMipsProfileParameters,
+  ghidraMipsUnverifiedIsaLimitations,
+  isGhidraMipsUnverifiedIsaAdmission,
 } from "./GhidraMipsProfile.js";
 import {
   ghidraProfileInstallationHost as host,
@@ -178,6 +180,144 @@ describe("bounded Ghidra MIPS admission", () => {
     expect(support.status).toBe("unsupported");
     expect(JSON.stringify(support)).toContain("its absence is unknown");
     expect(JSON.stringify(support)).not.toContain("record-bearing");
+  });
+
+  describe("expert override for unverified MIPS ISA", () => {
+    const overrideProvider = () =>
+      new GhidraProvider(
+        config,
+        silentLogger,
+        { REA_ALLOW_UNVERIFIED_ISA: "1" },
+        host,
+      );
+    const plainProvider = () =>
+      new GhidraProvider(config, silentLogger, {}, host);
+
+    it("admits the declared-o32 MIPS-I busybox header under the override", async () => {
+      const firmware = target({ flags: 0x1005, abiFlags: null });
+      expect(plainProvider().inspectTargetSupport(firmware)).toMatchObject({
+        status: "unsupported",
+      });
+      expect(
+        JSON.stringify(plainProvider().inspectTargetSupport(firmware)),
+      ).toContain("Explicit o32 requires EF_MIPS_ARCH_32R2");
+      expect(overrideProvider().inspectTargetSupport(firmware)).toMatchObject({
+        status: "supported",
+      });
+      const result = await overrideProvider().resolveAnalysisProfile(firmware);
+      if (!result.ok) throw result.error;
+      expect(result.value.profile?.parameters).toMatchObject({
+        mips_support_lane: "elf32-exec-o32-unverified-isa",
+        language_id: "MIPS:LE:32:default",
+      });
+      expect(isGhidraMipsUnverifiedIsaAdmission(firmware)).toBe(true);
+      expect(ghidraMipsUnverifiedIsaLimitations(firmware)).toHaveLength(1);
+      expect(ghidraMipsUnverifiedIsaLimitations(firmware)[0]).toContain(
+        "REA_ALLOW_UNVERIFIED_ISA=1",
+      );
+    });
+
+    it("admits a record-bearing declared-o32 MIPS32 release 1 executable under the override", async () => {
+      const firmware = target({
+        flags: 0x50001007,
+        ...abi({ isaRevision: 1 }),
+      });
+      expect(plainProvider().inspectTargetSupport(firmware)).toMatchObject({
+        status: "unsupported",
+      });
+      expect(
+        JSON.stringify(plainProvider().inspectTargetSupport(firmware)),
+      ).toContain("record-bearing images");
+      expect(overrideProvider().inspectTargetSupport(firmware)).toMatchObject({
+        status: "supported",
+      });
+      const result = await overrideProvider().resolveAnalysisProfile(firmware);
+      if (!result.ok) throw result.error;
+      expect(result.value.profile?.parameters).toMatchObject({
+        mips_support_lane: "elf32-exec-o32-unverified-isa",
+        language_id: "MIPS:LE:32:default",
+      });
+    });
+
+    it("admits a MIPS-I ABI flags record under the override", () => {
+      const firmware = target({
+        flags: 0x1005,
+        ...abi({ isaLevel: 1, isaRevision: 0 }),
+      });
+      expect(plainProvider().inspectTargetSupport(firmware)).toMatchObject({
+        status: "unsupported",
+      });
+      expect(overrideProvider().inspectTargetSupport(firmware)).toMatchObject({
+        status: "supported",
+      });
+      expect(ghidraPinnedLanguage(firmware)).toBeUndefined();
+      expect(
+        ghidraPinnedLanguage(firmware, { allowUnverifiedIsa: true }),
+      ).toEqual({
+        languageId: "MIPS:LE:32:default",
+        compilerSpecId: "default",
+      });
+    });
+
+    it.each([
+      [{ flags: 0x50001027 }, "requires an explicit o32 ABI"],
+      [{ flags: 0x1005 | 0x200 }, "EF_MIPS_FP64"],
+      [abi({ isaRevision: 6 }), "must agree with the declared MIPS32r2 ISA"],
+      [
+        { flags: 0x50001007, ...abi({ isaLevel: 2, isaRevision: 0 }) },
+        "MIPS ABI flags must agree",
+      ],
+    ] satisfies [Partial<MipsElfMetadata>, string][])(
+      "still refuses %j under the override",
+      (change, reason) => {
+        const support = overrideProvider().inspectTargetSupport(
+          target({ flags: 0x50001007, abiFlags: null, ...change }),
+        );
+        expect(support.status).toBe("unsupported");
+        expect(JSON.stringify(support)).toContain(reason);
+      },
+    );
+
+    it("still refuses an uninspected ABI flags record under the override", () => {
+      const uninspected = target({ flags: 0x1005 });
+      if (
+        uninspected.kind !== "executable" ||
+        uninspected.architecture !== "mips"
+      )
+        throw new Error("expected a MIPS fixture target");
+      const { abiFlags: _omitted, ...metadata } = uninspected.mips!;
+      const support = overrideProvider().inspectTargetSupport({
+        ...uninspected,
+        mips: metadata,
+      });
+      expect(support.status).toBe("unsupported");
+      expect(JSON.stringify(support)).toContain(
+        "requires an inspected ABI flags record",
+      );
+    });
+
+    it("binds an override-resolved profile to the override being set", () => {
+      const firmware = target({ flags: 0x1005, abiFlags: null });
+      const parameters = ghidraMipsProfileParameters(firmware, undefined, {
+        allowUnverifiedIsa: true,
+      });
+      expect(parameters.mips_support_lane).toBe(
+        "elf32-exec-o32-unverified-isa",
+      );
+      expect(
+        ghidraMipsProfileMismatchReason(firmware, parameters, false, {
+          allowUnverifiedIsa: true,
+        }),
+      ).toBeNull();
+      expect(
+        ghidraMipsProfileMismatchReason(firmware, parameters, false),
+      ).toMatch(/different target/u);
+    });
+
+    it("records no unverified-ISA limitation for a verified MIPS32r2 target", () => {
+      expect(isGhidraMipsUnverifiedIsaAdmission(target())).toBe(false);
+      expect(ghidraMipsUnverifiedIsaLimitations(target())).toEqual([]);
+    });
   });
   it("binds a saved project's MIPS metadata without claiming a fresh-import lane", () => {
     const little = target();

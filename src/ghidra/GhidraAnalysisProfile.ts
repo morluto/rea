@@ -21,6 +21,7 @@ import {
   isLegacyMipsAdmission,
   ghidraMipsProfileParameters,
   ghidraMipsLanguageOverride,
+  type GhidraMipsAdmissionOptions,
 } from "./GhidraMipsProfile.js";
 import {
   ghidraRiscvLanguageOverride,
@@ -77,8 +78,9 @@ const readOnlyLoaderRelocationSemantics = "read-only-relocation-limitations";
  */
 export const ghidraPinnedLanguage = (
   target: BinaryTarget,
+  admission?: GhidraMipsAdmissionOptions,
 ): GhidraLanguageOverride | undefined =>
-  ghidraMipsLanguageOverride(target) ??
+  ghidraMipsLanguageOverride(target, admission) ??
   ghidraRiscvLanguageOverride(target) ??
   ghidraPowerPcLanguage(target);
 
@@ -134,6 +136,7 @@ export const resolveGhidraAnalysisProfile = async (
   signal?: AbortSignal,
   languageOverride?: GhidraLanguageOverride,
   disabledAnalyzers?: readonly string[],
+  admission?: GhidraMipsAdmissionOptions,
 ): Promise<Result<AnalysisProfileResolution, AnalysisError>> => {
   if (signal?.aborted === true)
     return Promise.resolve(err(cancelledBy("open_binary", signal)));
@@ -143,7 +146,7 @@ export const resolveGhidraAnalysisProfile = async (
     return Promise.resolve(
       err(new ProviderAdapterError(identity.id, "resolve_analysis_profile")),
     );
-  const mipsReason = ghidraProcessorUnsupportedReason(target);
+  const mipsReason = ghidraProcessorUnsupportedReason(target, admission);
   if (mipsReason !== null)
     return Promise.resolve(
       err(
@@ -261,7 +264,7 @@ export const resolveGhidraAnalysisProfile = async (
   const dosMz = target.format === "dos-mz";
   const dosCom = target.format === "dos-com";
   const dos = dosMz || dosCom;
-  const pinnedLanguage = ghidraPinnedLanguage(target);
+  const pinnedLanguage = ghidraPinnedLanguage(target, admission);
   const callerMaySelectLegacyMipsLanguage =
     target.architecture === "mips" && isLegacyMipsAdmission(target);
   if (
@@ -392,7 +395,7 @@ export const resolveGhidraAnalysisProfile = async (
                 : { loader_fallback: com.fallback }),
             }),
         ...analyzerParameters,
-        ...ghidraMipsProfileParameters(target, languageOverride),
+        ...ghidraMipsProfileParameters(target, languageOverride, admission),
         ...ghidraRiscvProfileParameters(target),
         ...ghidraPowerPcProfileParameters(target),
         ...(pspExtension?.ok === true
