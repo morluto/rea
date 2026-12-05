@@ -441,32 +441,37 @@ export const scanDelphiVmts = async (
   if (imageBase > BigInt(Number.MAX_SAFE_INTEGER - 0xffffffff)) return empty;
   const view = new ImageView(segments, Number(imageBase), pointerBytes);
   const found: ValidatedVmt[] = [];
-  // Sections are scanned in RVA order, and a slot an earlier section already
-  // covered is skipped: overlapping headers would repeat its self-pointer, and
-  // the mapping index refuses it if they disagree. This needs no per-candidate
-  // state.
+  // Sections are scanned in RVA order, and a pointer slot an earlier section
+  // already examined is skipped: overlapping headers would repeat its
+  // self-pointer, and the mapping index refuses it if they disagree. The mark
+  // is the end of the last whole slot examined, kept per pointer alignment,
+  // so a short header cannot hide a slot it could not read. This needs no
+  // per-candidate state.
   const ordered = [...segments].sort((left, right) => left.rva - right.rva);
-  let scannedTo = 0;
+  const examinedTo = new Map<number, number>();
+  // Yield by slots examined across all sections, not by position in one.
+  const yieldSlots = SCAN_YIELD_BYTES / pointerBytes;
+  let slots = 0;
   let candidates = 0;
   let stopped = false;
   scan: for (const segment of ordered) {
     const { bytes } = segment;
-    // The first slot at or past what earlier sections scanned, on this
-    // section's pointer grid.
-    const first =
-      scannedTo <= segment.rva
-        ? 0
-        : Math.ceil((scannedTo - segment.rva) / pointerBytes) * pointerBytes;
-    scannedTo = Math.max(scannedTo, segment.rva + bytes.length);
+    const alignment = segment.rva % pointerBytes;
+    const done = examinedTo.get(alignment) ?? 0;
+    // On the same alignment, the distance is a whole number of slots.
+    const first = done <= segment.rva ? 0 : done - segment.rva;
+    const end = segment.rva + bytes.length - (bytes.length % pointerBytes);
+    if (end > done) examinedTo.set(alignment, end);
     for (
       let at = first;
       at + pointerBytes <= bytes.length;
       at += pointerBytes
     ) {
-      if (at % SCAN_YIELD_BYTES === 0) {
+      if (slots % yieldSlots === 0) {
         await setImmediate();
         signal?.throwIfAborted();
       }
+      slots += 1;
       const va = readPointer(bytes, at, pointerBytes);
       if (va === undefined) continue;
       const distance = va - view.base - (segment.rva + at);
