@@ -3269,33 +3269,32 @@ describe("application-root Electron loadFile resolution", () => {
 });
 
 describe("exact Electron runtime entrypoint resolution", () => {
+  const resolveFromMain = (
+    declaredPath: string,
+    files: ReturnType<typeof fileMap>,
+    runtimePathKind: "url-resource" | "exact-file",
+  ) =>
+    resolve({
+      declaredPath,
+      sourcePath: "app/main.cjs",
+      context: "module-specifier",
+      files,
+      runtimePathKind,
+    });
+
   it("requires a protocol for Electron URL resources", () => {
     const files = fileMap([
       file("app/main.cjs", "root"),
       file("app/renderer", "root"),
       file("app/renderer.js", "root"),
     ]);
-    expect(
-      resolve({
-        declaredPath: "./renderer",
-        sourcePath: "app/main.cjs",
-        context: "module-specifier",
-        files,
-        runtimePathKind: "url-resource",
-      }),
-    ).toMatchObject({
+    expect(resolveFromMain("./renderer", files, "url-resource")).toMatchObject({
       resolution_status: "unavailable",
       resolved_path: null,
       limitations: [expect.stringContaining("requires a URL protocol")],
     });
     expect(
-      resolve({
-        declaredPath: "file:///app/renderer",
-        sourcePath: "app/main.cjs",
-        context: "module-specifier",
-        files,
-        runtimePathKind: "url-resource",
-      }),
+      resolveFromMain("file:///app/renderer", files, "url-resource"),
     ).toMatchObject({
       resolution_status: "resolved",
       resolved_path: "app/renderer",
@@ -3316,51 +3315,25 @@ describe("exact Electron runtime entrypoint resolution", () => {
       file("node_modules/exported/parser.cjs", "root"),
       file("app/fallback/index.js", "root"),
     ]);
-    expect(
-      resolve({
-        declaredPath: "./worker.js",
-        sourcePath: "app/main.cjs",
-        context: "module-specifier",
-        files,
-        runtimePathKind: "exact-file",
-      }),
-    ).toMatchObject({
+    expect(resolveFromMain("./worker.js", files, "exact-file")).toMatchObject({
       resolution_status: "resolved",
       resolved_path: "app/worker.js",
     });
     expect(
-      resolve({
-        declaredPath: "exported/parser",
-        sourcePath: "app/main.cjs",
-        context: "module-specifier",
-        files,
-        runtimePathKind: "exact-file",
-      }),
+      resolveFromMain("exported/parser", files, "exact-file"),
     ).toMatchObject({
       resolution_status: "resolved",
       resolved_path: "node_modules/exported/parser.cjs",
     });
     expect(
-      resolve({
-        declaredPath: "./worker#v1.js",
-        sourcePath: "app/main.cjs",
-        context: "module-specifier",
-        files,
-        runtimePathKind: "exact-file",
-      }),
+      resolveFromMain("./worker#v1.js", files, "exact-file"),
     ).toMatchObject({
       resolution_status: "resolved",
       resolved_path: "app/worker#v1.js",
     });
-    expect(
-      resolve({
-        declaredPath: "./fallback",
-        sourcePath: "app/main.cjs",
-        context: "module-specifier",
-        files,
-        runtimePathKind: "exact-file",
-      }),
-    ).toMatchObject(unresolvedPath("not-found"));
+    expect(resolveFromMain("./fallback", files, "exact-file")).toMatchObject(
+      unresolvedPath("not-found"),
+    );
   });
 
   it("accepts an exact extensionless file but not a directory index", () => {
@@ -3370,27 +3343,13 @@ describe("exact Electron runtime entrypoint resolution", () => {
       file("app/preload.js", "root"),
       file("app/fallback/index.js", "root"),
     ]);
-    expect(
-      resolve({
-        declaredPath: "./preload",
-        sourcePath: "app/main.cjs",
-        context: "module-specifier",
-        files,
-        runtimePathKind: "exact-file",
-      }),
-    ).toMatchObject({
+    expect(resolveFromMain("./preload", files, "exact-file")).toMatchObject({
       resolution_status: "resolved",
       resolved_path: "app/preload",
     });
-    expect(
-      resolve({
-        declaredPath: "./fallback",
-        sourcePath: "app/main.cjs",
-        context: "module-specifier",
-        files,
-        runtimePathKind: "exact-file",
-      }),
-    ).toMatchObject(unresolvedPath("not-found"));
+    expect(resolveFromMain("./fallback", files, "exact-file")).toMatchObject(
+      unresolvedPath("not-found"),
+    );
   });
 });
 
