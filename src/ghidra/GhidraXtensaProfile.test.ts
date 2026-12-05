@@ -78,7 +78,7 @@ const DUPLICATE_LITERALS =
 
 describe("Ghidra Xtensa .xtensa.info admission", () => {
   it.each([
-    // Header facts that #11178 admits stay admitted.
+    // Header facts do not affect the .xtensa.info decision, and call0 opens.
     [{}],
     [{ byteOrder: "big" }],
     [{ type: 1 }],

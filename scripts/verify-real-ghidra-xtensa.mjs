@@ -174,8 +174,8 @@ try {
   const assertProfile = (profile, abi = "windowed") => {
     assert.equal(profile.provider.id, "ghidra");
     assert.equal(profile.provider.version, installation.providerVersion);
-    // Ghidra's ELF loader selects the language from the header, as #11178
-    // resolves it; only the call0 prototype policy adds a parameter.
+    // Ghidra's ELF loader selects the language from the header; only the call0
+    // prototype policy adds a parameter.
     assert.deepEqual(
       Object.fromEntries(
         Object.entries(profile.parameters).filter(
