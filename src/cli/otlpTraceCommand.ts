@@ -17,6 +17,15 @@ import {
 } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
+/** The OTLP trace command's CLI fields; exported so tests can assert spellings. */
+export const otlpTraceCommandFields = () => ({
+  path: { description: "Local OTLP JSON trace export path" },
+  format: {
+    name: "traceFormat",
+    description: "Input trace encoding: OTLP JSON",
+  },
+});
+
 export const registerOtlpTraceCommand = (
   cli: CliInstance,
   logger: Logger,
@@ -31,12 +40,7 @@ export const registerOtlpTraceCommand = (
       positionals: ["path"],
       callerPaths: ["path"],
       evidenceDelivery: true,
-      fields: {
-        path: { description: "Local OTLP JSON trace export path" },
-        format: {
-          description: "Input trace encoding: OTLP JSON",
-        },
-      },
+      fields: otlpTraceCommandFields(),
     },
     deliverWithService(createOtlpTraceService, OTLP_TRACE_PROVIDER.id),
   );
