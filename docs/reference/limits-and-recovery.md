@@ -899,7 +899,8 @@ container larger than 512 MiB (536,870,912 bytes) is refused as "The compound
 file whole-file allowance" (`file-size`). A directory declaring more than
 1,048,576 entries is refused as "The compound file directory-entry allowance"
 (`capacity`). The whole-file ceiling bounds reading the directory and
-allocation tables whole; stream contents are never read. Neither ceiling can be
+allocation tables whole; stream contents are read as bytes but never
+interpreted. Neither ceiling can be
 raised by an `artifact_limits` field or a runtime setting. See
 [OLE compound file containers](../guides/artifacts/compound-files.md).
 

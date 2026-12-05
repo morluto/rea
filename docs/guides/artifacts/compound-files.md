@@ -25,15 +25,15 @@ Root `format_metadata` has kind `compound-file`:
 | `major_version`             | Header major version; 3 or 4                                                    |
 | `sector_bytes`              | Sector size from the header's sector shift                                      |
 | `mini_sector_bytes`         | Mini-sector size; null when the shift names a size past the offset bound        |
-| `fat_sector_count`          | FAT sectors the header declares                                                 |
-| `difat_sector_count`        | DIFAT sectors the header declares                                               |
+| `fat_sector_count`          | FAT sectors actually read; a rejected id is not counted                         |
+| `difat_sector_count`        | DIFAT sectors read from the declared chain                                      |
 | `directory_entry_count`     | Entries across the directory chain                                              |
 | `stream_count`              | Directory entries of stream type                                                |
 | `storage_count`             | Directory entries of storage type                                               |
 | `root_storage_count`        | Root storage records reached                                                    |
 | `unallocated_entry_count`   | Trailing directory slots with type 0                                            |
 | `orphan_entry_count`        | Entries not reachable from the root tree                                        |
-| `unreadable_entry_count`    | Entries whose chain or fields could not be resolved                             |
+| `unreadable_entry_count`    | Entries declaring an object type the format does not define                     |
 | `broken_chain_count`        | Chains that leave the file, revisit a sector or stop short of the declared size |
 | `unlisted_fat_sector_count` | FAT sectors the header count does not list in the DIFAT                         |
 
