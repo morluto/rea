@@ -134,6 +134,31 @@ it("reads an llvm-lib import library whose name table ends with a newline pad", 
   expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
 });
 
+it.each([
+  { table: null, objectName: "first.obj" },
+  { table: "long-object-name.obj\0", objectName: "long-object-name.obj" },
+  {
+    table: "tensorflow_framework.2.dll\0\n",
+    objectName: "tensorflow_framework.2.dll",
+  },
+])(
+  "reads COFF member $objectName after the EC symbol table",
+  async ({ table, objectName }) => {
+    const result = await inspect(
+      arFile(
+        arMember("/", "first-linker"),
+        arMember("/", "second-linker"),
+        ...(table === null ? [] : [arMember("//", table)]),
+        arMember("/<ECSYMBOLS>/", "ec-symbols"),
+        arMember(table === null ? "first.obj/" : "/0", "object"),
+      ),
+    );
+    expect([...result.contents]).toEqual([[objectName, "object"]]);
+    expect(result.metadata).toMatchObject({ symbol_tables: 3 });
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  },
+);
+
 it("lists absolute member names under their last component", async () => {
   // lib.exe records the absolute object path it was given; `llvm-ar t`
   // lists the recorded name and `llvm-ar x` writes its last component.
@@ -422,4 +447,25 @@ it("retains malformed-name coverage and replaces cached table facts with each ne
   expect(result.coverage[0]?.limitations).toContain(
     "512 ar member name(s) could not be decoded or represented as safe paths.",
   );
+});
+
+it("inventories GNU long names containing a newline and reads their payloads", async () => {
+  const first = "a-long-file-name\nline-two.txt";
+  const second = "another-long-file-name.txt";
+  const secondOffset = Buffer.byteLength(first + "/\n");
+  const result = await inspect(
+    Buffer.concat([
+      AR_MAGIC,
+      arMember("//", `${first}/\n${second}/\n`),
+      arMember("/0", "synthetic-content"),
+      arMember(`/${String(secondOffset)}`, "control"),
+    ]),
+  );
+
+  expect(result.failure).toBeUndefined();
+  expect([...result.contents]).toEqual([
+    [first, "synthetic-content"],
+    [second, "control"],
+  ]);
+  expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
 });

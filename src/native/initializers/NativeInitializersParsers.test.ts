@@ -220,6 +220,15 @@ const row = (report: Awaited<ReturnType<typeof read>>) =>
     resolution: entry.resolution,
   }));
 
+type InitializerRow = ReturnType<typeof row>[number];
+
+const expectedTextInitializer = (
+  kind: InitializerRow["kind"],
+  value: string,
+  symbol: string,
+  resolution: InitializerRow["resolution"],
+): InitializerRow => ({ kind, value, section: ".text", symbol, resolution });
+
 describe("ELF", () => {
   it("does not treat repeated DT_NEEDED entries as duplicate tags", async () => {
     const report = await read(elf64PieInitializers(3));
@@ -244,34 +253,20 @@ describe("ELF", () => {
       coverage: { status: "complete", examined_entries: 7, total_entries: 7 },
     });
     expect(row(report)).toEqual([
-      {
-        kind: "preinit_array",
-        value: "0x100",
-        section: ".text",
-        symbol: "ctor_a",
-        resolution: "raw",
-      },
-      {
-        kind: "init",
-        value: "0x100",
-        section: ".text",
-        symbol: "ctor_a",
-        resolution: "raw",
-      },
-      {
-        kind: "init_array",
-        value: "0x100",
-        section: ".text",
-        symbol: "ctor_a",
-        resolution: "relative_addend",
-      },
-      {
-        kind: "init_array",
-        value: "0x110",
-        section: ".text",
-        symbol: "ctor_b",
-        resolution: "relative_addend",
-      },
+      expectedTextInitializer("preinit_array", "0x100", "ctor_a", "raw"),
+      expectedTextInitializer("init", "0x100", "ctor_a", "raw"),
+      expectedTextInitializer(
+        "init_array",
+        "0x100",
+        "ctor_a",
+        "relative_addend",
+      ),
+      expectedTextInitializer(
+        "init_array",
+        "0x110",
+        "ctor_b",
+        "relative_addend",
+      ),
       {
         kind: "init_array",
         value: null,
@@ -279,20 +274,8 @@ describe("ELF", () => {
         symbol: "imp_init",
         resolution: "unresolved_import",
       },
-      {
-        kind: "fini",
-        value: "0x120",
-        section: ".text",
-        symbol: "fini_fn",
-        resolution: "raw",
-      },
-      {
-        kind: "fini_array",
-        value: "0x120",
-        section: ".text",
-        symbol: "fini_fn",
-        resolution: "relr",
-      },
+      expectedTextInitializer("fini", "0x120", "fini_fn", "raw"),
+      expectedTextInitializer("fini_array", "0x120", "fini_fn", "relr"),
     ]);
     expect(report.entries[2]).toMatchObject({
       slot_va: "0x200",
@@ -323,13 +306,7 @@ describe("ELF", () => {
     const report = await read(elf32RelativeInitializers());
     expect(report).toMatchObject({ bits: 32, architecture: "x86" });
     expect(row(report)).toEqual([
-      {
-        kind: "init_array",
-        value: "0x80",
-        section: ".text",
-        symbol: "ctor",
-        resolution: "relative_addend",
-      },
+      expectedTextInitializer("init_array", "0x80", "ctor", "relative_addend"),
     ]);
     expect(report.entries[0]?.slot_bytes).toBe(4);
   });
@@ -338,20 +315,8 @@ describe("ELF", () => {
     const report = await read(elfRelocatableCtors());
     expect(report.elf_type).toBe(1);
     expect(row(report)).toEqual([
-      {
-        kind: "init_array",
-        value: "0x8",
-        section: ".text",
-        symbol: "init_b",
-        resolution: "symbol_addend",
-      },
-      {
-        kind: "ctors",
-        value: "0x0",
-        section: ".text",
-        symbol: "ctor",
-        resolution: "symbol_addend",
-      },
+      expectedTextInitializer("init_array", "0x8", "init_b", "symbol_addend"),
+      expectedTextInitializer("ctors", "0x0", "ctor", "symbol_addend"),
     ]);
     expect(report.entries[1]).toMatchObject({
       slot_va: "0x8",
@@ -386,13 +351,7 @@ describe("ELF slot semantics", () => {
         symbol: null,
         resolution: "raw",
       },
-      {
-        kind: "ctors",
-        value: "0x0",
-        section: ".text",
-        symbol: "ctor",
-        resolution: "symbol_addend",
-      },
+      expectedTextInitializer("ctors", "0x0", "ctor", "symbol_addend"),
     ]);
     expect(report.limitations).toContain(
       "Omitted 1 .ctors or .dtors sentinel values (0 or -1).",
@@ -1291,13 +1250,7 @@ describe("ELF relocation coverage", () => {
     bytes.writeUInt16LE(9, 48);
     const report = await read(bytes);
     expect(row(report)).toEqual([
-      {
-        kind: "init_array",
-        value: "0x80",
-        section: ".text",
-        symbol: "ctor",
-        resolution: "raw",
-      },
+      expectedTextInitializer("init_array", "0x80", "ctor", "raw"),
     ]);
     expect(report.status).toBe("parsed");
   });

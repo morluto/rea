@@ -1,3 +1,4 @@
+import { CDP_BROWSER_PROVIDER_IDENTITY } from "../domain/comparisonEvidenceIdentity.js";
 // oxlint-disable max-lines -- Keep the exhaustive static provenance bindings together; this table has no execution or host-availability logic.
 import { UEFI_PROVIDER_IDENTITY } from "../uefi/UefiProviderIdentity.js";
 import type { ProviderIdentity } from "../ports/AnalysisProvider.js";
@@ -17,7 +18,6 @@ import {
   SAZ_CAPTURE_PROVIDER_IDENTITY,
 } from "../browser/history/CaptureProviderIdentities.js";
 import {
-  CDP_BROWSER_PROVIDER_IDENTITY,
   CDP_ELECTRON_PROVIDER_IDENTITY,
   PLAYWRIGHT_BROWSER_SCENARIO_PROVIDER_IDENTITY,
   PLAYWRIGHT_ELECTRON_ACTIVE_PROVIDER_IDENTITY,
@@ -34,6 +34,7 @@ import {
   BYTE_ENTROPY_PROVIDER,
   DEVICETREE_PROVIDER,
   DWARF_UNITS_PROVIDER,
+  NATIVE_TOOLCHAIN_PROVIDER,
   ELF_DEBUG_LINK_PROVIDER,
   ELF_DEPENDENCIES_PROVIDER,
   ELF_NOTES_PROVIDER,
@@ -112,6 +113,7 @@ import { VSIX_PACKAGE_PROVIDER_IDENTITY } from "../vsix/VsixPackageProviderIdent
 import { OCI_IMAGE_LAYOUT_PROVIDER_IDENTITY } from "../oci/OciImageLayoutProviderIdentity.js";
 import { YARA_PROVIDER_IDENTITY } from "../yara/YaraProviderIdentity.js";
 import { PYTHON_PYC_PROVIDER_IDENTITY } from "../python/PythonPycProviderIdentity.js";
+import { BAML_PROVIDER_IDENTITY } from "../dotnet/baml/BamlProviderIdentity.js";
 import { DEB_PACKAGE_PROVIDER_IDENTITY } from "../deb/DebPackageProviderIdentity.js";
 import { RIZIN_DEBUGGER_PROVIDER_IDENTITY } from "../rizin/RizinDebuggerProviderIdentity.js";
 import { RIZIN_PROVIDER_IDENTITY } from "../rizin/RizinProviderIdentity.js";
@@ -259,6 +261,11 @@ export const CAPABILITY_DECLARATIONS = {
   },
   dwarfUnits: {
     providers: [providerBinding(DWARF_UNITS_PROVIDER, ["inspect_dwarf_units"])],
+  },
+  nativeToolchain: {
+    providers: [
+      providerBinding(NATIVE_TOOLCHAIN_PROVIDER, ["identify_native_toolchain"]),
+    ],
   },
   electronActiveObservation: {
     providers: [
@@ -557,6 +564,13 @@ export const CAPABILITY_DECLARATIONS = {
     providers: [
       providerBinding(PYTHON_PYC_PROVIDER_IDENTITY, {
         group: "PYTHON_PYC_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  baml: {
+    providers: [
+      providerBinding(BAML_PROVIDER_IDENTITY, {
+        group: "BAML_TOOL_CONTRACTS",
       }),
     ],
   },

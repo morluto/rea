@@ -355,6 +355,52 @@ describe("utmp field widths and byte order", () => {
     expect(result.value.records[0]?.timestampSeconds).toBe(-1);
   });
 
+  it.each([
+    { legacy: glibc32, unsignedName: "glibc-time32-unsigned" },
+    { legacy: glibc32be, unsignedName: "glibc-time32-unsigned-be" },
+  ] as const)(
+    "decodes the same seconds word according to $unsignedName or its signed counterpart",
+    ({ legacy, unsignedName }) => {
+      const bytes = recordBytes(legacy, { session: -11, microseconds: -5 });
+      new DataView(bytes.buffer).setUint32(
+        340,
+        0x80000000,
+        legacy.byteOrder === "little",
+      );
+
+      const signed = parseUtmpFile(bytes, { source: "wtmp", profile: legacy });
+      const unsigned = parseUtmpFile(bytes, {
+        source: "wtmp",
+        profile: { ...legacy, name: unsignedName },
+      });
+      expect(signed).toMatchObject({
+        ok: true,
+        value: {
+          records: [
+            {
+              session: -11,
+              timestampSeconds: -2_147_483_648,
+              timestampMicroseconds: -5,
+            },
+          ],
+        },
+      });
+      expect(unsigned).toMatchObject({
+        ok: true,
+        value: {
+          profile: { name: unsignedName },
+          records: [
+            {
+              session: -11,
+              timestampSeconds: 2_147_483_648,
+              timestampMicroseconds: -5,
+            },
+          ],
+        },
+      });
+    },
+  );
+
   it("sign-extends a 16-bit field at its declared width", () => {
     const result = parseUtmpFile(recordBytes(glibc32, { type: 0xffff }), {
       source: "wtmp",

@@ -35,7 +35,10 @@ import {
   InesArtifactReader,
   type InesRegionScan,
 } from "../InesArtifactReader.js";
-import type { ArtifactNode } from "../../domain/artifactGraph.js";
+import type {
+  ArtifactNode,
+  ArtifactOccurrence,
+} from "../../domain/artifactGraph.js";
 import {
   classifyArtifactContent,
   classifyArtifactHeader,
@@ -45,7 +48,6 @@ import {
   indexDestinationOccurrencesByPath,
   resolveOccurrenceParents,
   type ArtifactParentResolution,
-  type MutableOccurrence,
 } from "./ArtifactGraphConstruction.js";
 import { invariantViolation } from "../../domain/internalInvariant.js";
 import type { ArtifactIntegrityPolicyName } from "../../domain/artifactIntegrityPolicy.js";
@@ -61,7 +63,7 @@ import {
 } from "../../native/pe/PeUnsignedDigest.js";
 
 export interface PendingIntegrityContradiction {
-  readonly occurrence: MutableOccurrence;
+  readonly occurrence: ArtifactOccurrence;
   readonly integrity: ArtifactIntegrityPair;
   readonly entryKind: "file" | "slice";
   readonly unpacked: boolean;
@@ -70,7 +72,7 @@ export interface PendingIntegrityContradiction {
 
 const emptyScan = (): {
   readonly nodes: Map<string, ArtifactNode>;
-  readonly occurrences: MutableOccurrence[];
+  readonly occurrences: ArtifactOccurrence[];
   readonly pendingContradictions: PendingIntegrityContradiction[];
 } => ({ nodes: new Map(), occurrences: [], pendingContradictions: [] });
 
@@ -324,14 +326,17 @@ const visitArtifactEntries = async (
           : `${frame.prefix}/${entry.path}`,
       );
       const expandableAsar = isExpandableAsar(entry, logicalPath);
-      // PyInstaller rows, Bun modules, and Deno virtual files are
-      // source-distinct even when their logical destinations collide.
+      // PyInstaller rows, Bun modules, Deno virtual files, and .NET resource
+      // and manifest resource names are source-distinct even when their logical destinations
+      // collide, as flat keys `a` and `a/b` do.
       // Inventory retains those observations; the extraction path registry
       // remains the authority for materialization.
       if (
         frame.reader.format !== "pyinstaller" &&
         frame.reader.format !== "bun-standalone" &&
-        frame.reader.format !== "deno-standalone"
+        frame.reader.format !== "deno-standalone" &&
+        frame.reader.format !== "dotnet-resources" &&
+        frame.reader.format !== "dotnet-assembly"
       )
         context.registry.add(
           logicalPath,
@@ -491,7 +496,7 @@ const digestArtifactEntry = async (
   currentReader: ArtifactReader,
   entry: ArtifactEntry,
   logicalPath: string,
-  occurrence: MutableOccurrence,
+  occurrence: ArtifactOccurrence,
 ): Promise<
   | {
       readonly node: ArtifactNode;

@@ -9,6 +9,18 @@ import {
 } from "../domain/referenceSourceGraph.js";
 import type { ReferenceSourceRead } from "../reference/ReferenceSourceReaderTypes.js";
 
+const expectedInternalEdge = (
+  fromPath: string,
+  to: string,
+  kind: "requires" | "imports",
+) => ({
+  from_path: fromPath,
+  to,
+  kind,
+  resolution: "internal",
+  parse_state: "parsed",
+});
+
 const sourceFile = (
   path: string,
   content: string,
@@ -18,6 +30,15 @@ const sourceFile = (
   path,
   bytes: Buffer.from(content),
   size: Buffer.byteLength(content),
+});
+
+const uncountedSourceRead = (
+  entries: ReferenceSourceRead["entries"],
+): ReferenceSourceRead => ({
+  root: "/selected/source",
+  bytesRead: 0,
+  limitations: [],
+  entries,
 });
 
 const readSourceFiles = (
@@ -137,20 +158,8 @@ it("resolves immediately invoked loaders from their proven source bases", () => 
   expect(
     parsed.relationships.filter(({ kind }) => kind === "requires"),
   ).toEqual([
-    {
-      from_path: "main.cjs",
-      to: "dep.cjs",
-      kind: "requires",
-      resolution: "internal",
-      parse_state: "parsed",
-    },
-    {
-      from_path: "main.mjs",
-      to: "sub/dep.cjs",
-      kind: "requires",
-      resolution: "internal",
-      parse_state: "parsed",
-    },
+    expectedInternalEdge("main.cjs", "dep.cjs", "requires"),
+    expectedInternalEdge("main.mjs", "sub/dep.cjs", "requires"),
   ]);
 });
 
@@ -272,55 +281,27 @@ it("resolves declared package mains and index fallback from source-owned fields"
     else Object.defineProperty(Object.prototype, "main", previous);
   }
 
-  expect(parsed.relationships).toContainEqual({
-    from_path: "main.cjs",
-    to: "fallback/index.js",
-    kind: "requires",
-    resolution: "internal",
-    parse_state: "parsed",
-  });
-  expect(parsed.relationships).toContainEqual({
-    from_path: "main.cjs",
-    to: "pkg/actual.js",
-    kind: "requires",
-    resolution: "internal",
-    parse_state: "parsed",
-  });
-  expect(parsed.relationships).toContainEqual({
-    from_path: "main.cjs",
-    to: "dep.js",
-    kind: "requires",
-    resolution: "internal",
-    parse_state: "parsed",
-  });
-  expect(parsed.relationships).toContainEqual({
-    from_path: "main.cts",
-    to: "typed/index.ts",
-    kind: "requires",
-    resolution: "internal",
-    parse_state: "parsed",
-  });
-  expect(parsed.relationships).toContainEqual({
-    from_path: "main.cts",
-    to: "typed.js",
-    kind: "requires",
-    resolution: "internal",
-    parse_state: "parsed",
-  });
-  expect(parsed.relationships).toContainEqual({
-    from_path: "main.cts",
-    to: "json-package/data.json",
-    kind: "requires",
-    resolution: "internal",
-    parse_state: "parsed",
-  });
-  expect(parsed.relationships).toContainEqual({
-    from_path: "main.cts",
-    to: "emitted.ts",
-    kind: "requires",
-    resolution: "internal",
-    parse_state: "parsed",
-  });
+  expect(parsed.relationships).toContainEqual(
+    expectedInternalEdge("main.cjs", "fallback/index.js", "requires"),
+  );
+  expect(parsed.relationships).toContainEqual(
+    expectedInternalEdge("main.cjs", "pkg/actual.js", "requires"),
+  );
+  expect(parsed.relationships).toContainEqual(
+    expectedInternalEdge("main.cjs", "dep.js", "requires"),
+  );
+  expect(parsed.relationships).toContainEqual(
+    expectedInternalEdge("main.cts", "typed/index.ts", "requires"),
+  );
+  expect(parsed.relationships).toContainEqual(
+    expectedInternalEdge("main.cts", "typed.js", "requires"),
+  );
+  expect(parsed.relationships).toContainEqual(
+    expectedInternalEdge("main.cts", "json-package/data.json", "requires"),
+  );
+  expect(parsed.relationships).toContainEqual(
+    expectedInternalEdge("main.cts", "emitted.ts", "requires"),
+  );
 });
 
 it("matches package manifests by exact or unique canonical directory identity", () => {
@@ -372,63 +353,34 @@ it("resolves extensionless imports and requires to .mts and .cts files and direc
   const parsed = parseReferenceSourceEntries(read, []);
   expect(parsed.relationships).toEqual(
     expect.arrayContaining([
-      {
-        from_path: "src/index.ts",
-        to: "src/esm.mts",
-        kind: "imports",
-        resolution: "internal",
-        parse_state: "parsed",
-      },
-      {
-        from_path: "src/index.ts",
-        to: "src/pkg-esm/index.mts",
-        kind: "imports",
-        resolution: "internal",
-        parse_state: "parsed",
-      },
-      {
-        from_path: "src/index.ts",
-        to: "src/cjs.cts",
-        kind: "requires",
-        resolution: "internal",
-        parse_state: "parsed",
-      },
-      {
-        from_path: "src/index.ts",
-        to: "src/pkg-cjs/index.cts",
-        kind: "requires",
-        resolution: "internal",
-        parse_state: "parsed",
-      },
+      expectedInternalEdge("src/index.ts", "src/esm.mts", "imports"),
+      expectedInternalEdge("src/index.ts", "src/pkg-esm/index.mts", "imports"),
+      expectedInternalEdge("src/index.ts", "src/cjs.cts", "requires"),
+      expectedInternalEdge("src/index.ts", "src/pkg-cjs/index.cts", "requires"),
     ]),
   );
 });
 
 it("does not infer missing candidates or manifests from partial directory enumeration", () => {
-  const read: ReferenceSourceRead = {
-    root: "/selected/source",
-    bytesRead: 0,
-    limitations: [],
-    entries: [
-      sourceFile("package.json", '{"type":"commonjs"}'),
-      sourceFile(
-        "main.cjs",
-        'require("./pkg"); require("./other"); require("./exact.js");',
-      ),
-      sourceFile("pkg/index.js", "module.exports = 1;"),
-      sourceFile("other/index.js", "module.exports = 1;"),
-      sourceFile("exact.js", "module.exports = 1;"),
-      sourceFile("pkg/source.js", 'require("../exact.js");'),
-      {
-        status: "failed",
-        kind: "directory",
-        path: "pkg",
-        code: "io",
-        message: "Partial enumeration",
-      },
-      { status: "read", kind: "directory", path: "other" },
-    ],
-  };
+  const read: ReferenceSourceRead = uncountedSourceRead([
+    sourceFile("package.json", '{"type":"commonjs"}'),
+    sourceFile(
+      "main.cjs",
+      'require("./pkg"); require("./other"); require("./exact.js");',
+    ),
+    sourceFile("pkg/index.js", "module.exports = 1;"),
+    sourceFile("other/index.js", "module.exports = 1;"),
+    sourceFile("exact.js", "module.exports = 1;"),
+    sourceFile("pkg/source.js", 'require("../exact.js");'),
+    {
+      status: "failed",
+      kind: "directory",
+      path: "pkg",
+      code: "io",
+      message: "Partial enumeration",
+    },
+    { status: "read", kind: "directory", path: "other" },
+  ]);
   const parsed = parseReferenceSourceEntries(read, []);
   expect(
     parsed.relationships.filter(({ from_path }) => from_path === "main.cjs"),
@@ -468,25 +420,20 @@ it.each(["failed", "excluded"] as const)(
       ["main.cjs", 'require("./pkg"); require("./pkg/index.js");'],
       ["pkg/index.js", "module.exports = 1;"],
     ] as const;
-    const read: ReferenceSourceRead = {
-      root: "/selected/source",
-      bytesRead: 0,
-      limitations: [],
-      entries: [
-        ...files.map(([path, content]) => sourceFile(path, content)),
-        ...(state === "failed"
-          ? [
-              {
-                status: "failed" as const,
-                kind: "file" as const,
-                path: "pkg.js",
-                code: "io" as const,
-                message: "Unreadable",
-              },
-            ]
-          : []),
-      ],
-    };
+    const read: ReferenceSourceRead = uncountedSourceRead([
+      ...files.map(([path, content]) => sourceFile(path, content)),
+      ...(state === "failed"
+        ? [
+            {
+              status: "failed" as const,
+              kind: "file" as const,
+              path: "pkg.js",
+              code: "io" as const,
+              message: "Unreadable",
+            },
+          ]
+        : []),
+    ]);
     const parsed = parseReferenceSourceEntries(
       read,
       state === "excluded"
@@ -518,22 +465,17 @@ it("retains observed manifests and closer completed scopes inside a partial inve
     ["complete/package.json", '{"type":"commonjs"}'],
   ] as const;
   const parsed = parseReferenceSourceEntries(
-    {
-      root: "/selected/source",
-      bytesRead: 0,
-      limitations: [],
-      entries: [
-        ...files.map(([path, content]) => sourceFile(path, content)),
-        {
-          status: "failed",
-          kind: "directory",
-          path: "pkg",
-          code: "io",
-          message: "Partial enumeration",
-        },
-        { status: "read", kind: "directory", path: "complete" },
-      ],
-    },
+    uncountedSourceRead([
+      ...files.map(([path, content]) => sourceFile(path, content)),
+      {
+        status: "failed",
+        kind: "directory",
+        path: "pkg",
+        code: "io",
+        message: "Partial enumeration",
+      },
+      { status: "read", kind: "directory", path: "complete" },
+    ]),
     [],
   );
   expect(parsed.relationships).toEqual([
@@ -565,22 +507,17 @@ it("keeps ambiguous directory coverage unknown while honoring exact directory id
     [`${second}/dep.js`, "module.exports = 2;"],
   ] as const;
   const parsed = parseReferenceSourceEntries(
-    {
-      root: "/selected/source",
-      bytesRead: 0,
-      limitations: [],
-      entries: [
-        ...files.map(([path, content]) => sourceFile(path, content)),
-        {
-          status: "failed",
-          kind: "directory",
-          path: first,
-          code: "io",
-          message: "Partial enumeration",
-        },
-        { status: "read", kind: "directory", path: second },
-      ],
-    },
+    uncountedSourceRead([
+      ...files.map(([path, content]) => sourceFile(path, content)),
+      {
+        status: "failed",
+        kind: "directory",
+        path: first,
+        code: "io",
+        message: "Partial enumeration",
+      },
+      { status: "read", kind: "directory", path: second },
+    ]),
     [],
   );
   expect(parsed.relationships).toEqual([
@@ -603,12 +540,9 @@ it("does not skip an ambiguous higher priority file for an observed extension fa
     [`${ambiguous}.js`, "module.exports = 3;"],
   ] as const;
   const parsed = parseReferenceSourceEntries(
-    {
-      root: "/selected/source",
-      bytesRead: 0,
-      limitations: [],
-      entries: files.map(([path, content]) => sourceFile(path, content)),
-    },
+    uncountedSourceRead(
+      files.map(([path, content]) => sourceFile(path, content)),
+    ),
     [],
   );
   expect(parsed.relationships).toEqual([
@@ -626,12 +560,9 @@ it("prefers a later exact filename over an earlier unique canonical candidate", 
     [`${composed}.js`, "module.exports = 2;"],
   ] as const;
   const parsed = parseReferenceSourceEntries(
-    {
-      root: "/selected/source",
-      bytesRead: 0,
-      limitations: [],
-      entries: files.map(([path, content]) => sourceFile(path, content)),
-    },
+    uncountedSourceRead(
+      files.map(([path, content]) => sourceFile(path, content)),
+    ),
     [],
   );
   expect(parsed.relationships).toEqual([

@@ -154,3 +154,20 @@ it("keeps per-call name admission independent of cached table facts", () => {
     error: { kind: "reference" },
   });
 });
+
+it("uses the whole GNU terminator to locate entry starts and lengths", () => {
+  const first = "dir/a-long-file-name\nline-two.txt";
+  const table = new ArNameTable(Buffer.from(`${first}/\nsecond.o/\n`));
+  expect(table.resolve(0, 64)).toEqual({
+    ok: true,
+    value: Buffer.from(first),
+  });
+  expect(table.resolve(first.indexOf("\n") + 1, 64)).toEqual({
+    ok: false,
+    error: { kind: "reference" },
+  });
+  expect(table.resolve(0, 8)).toEqual({
+    ok: false,
+    error: { kind: "limit", required: Buffer.byteLength(first) },
+  });
+});

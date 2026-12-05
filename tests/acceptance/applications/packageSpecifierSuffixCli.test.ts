@@ -34,28 +34,28 @@ const encodedDotSpecifiers = ["\t", "\n", "\r"].flatMap((control) => [
   `legacy/child/.%2${control}E/feature.js`,
 ]);
 
+const rejectedDirectoryImport = (specifier: string) => ({
+  specifier,
+  target: null,
+  status: "rejected" as const,
+  value: null,
+  error: "ERR_UNSUPPORTED_DIR_IMPORT",
+});
+
+const resolvedPackageImport = (
+  specifier: string,
+  target: string,
+  value: string | number,
+) => ({ specifier, target, status: "resolved" as const, value, error: null });
+
 const requests = [
-  {
-    specifier: "rea-self-fixture",
-    target: "root.cjs",
-    status: "resolved",
-    value: 11,
-    error: null,
-  },
-  {
-    specifier: "rea-self-fixture/feature",
-    target: "feature.cjs",
-    status: "resolved",
-    value: 22,
-    error: null,
-  },
-  {
-    specifier: "rea-self-fixture/feature?cache=1",
-    target: "punctuated.cjs",
-    status: "resolved",
-    value: 33,
-    error: null,
-  },
+  resolvedPackageImport("rea-self-fixture", "root.cjs", 11),
+  resolvedPackageImport("rea-self-fixture/feature", "feature.cjs", 22),
+  resolvedPackageImport(
+    "rea-self-fixture/feature?cache=1",
+    "punctuated.cjs",
+    33,
+  ),
   {
     specifier: "rea-self-fixture/feature?cache=2",
     target: null,
@@ -84,90 +84,46 @@ const requests = [
     value: null,
     error: "ERR_PACKAGE_PATH_NOT_EXPORTED",
   },
-  {
-    specifier: "fixture/literal?cache=1",
-    target: "node_modules/fixture/literal.cjs",
-    status: "resolved",
-    value: "literal",
-    error: null,
-  },
-  {
-    specifier: "legacy/?cache=1",
-    target: null,
-    status: "rejected",
-    value: null,
-    error: "ERR_UNSUPPORTED_DIR_IMPORT",
-  },
-  {
-    specifier: "legacy/#entry",
-    target: null,
-    status: "rejected",
-    value: null,
-    error: "ERR_UNSUPPORTED_DIR_IMPORT",
-  },
-  {
-    specifier: "legacy/nested/?cache=1",
-    target: null,
-    status: "rejected",
-    value: null,
-    error: "ERR_UNSUPPORTED_DIR_IMPORT",
-  },
-  {
-    specifier: "legacy/nested/#entry",
-    target: null,
-    status: "rejected",
-    value: null,
-    error: "ERR_UNSUPPORTED_DIR_IMPORT",
-  },
-  {
-    specifier: "legacy/feature.js",
-    target: "node_modules/legacy/feature.js",
-    status: "resolved",
-    value: "legacy feature",
-    error: null,
-  },
-  {
-    specifier: "legacy/feature.js?cache=1",
-    target: "node_modules/legacy/feature.js",
-    status: "resolved",
-    value: "legacy feature",
-    error: null,
-  },
-  {
-    specifier: "legacy/feature.js#entry",
-    target: "node_modules/legacy/feature.js",
-    status: "resolved",
-    value: "legacy feature",
-    error: null,
-  },
-  {
-    specifier: "legacy/with%20space.js?cache=1",
-    target: "node_modules/legacy/with space.js",
-    status: "resolved",
-    value: "legacy spaced feature",
-    error: null,
-  },
-  ...directoryFormSpecifiers.map((specifier) => ({
-    specifier,
-    target: null,
-    status: "rejected" as const,
-    value: null,
-    error: "ERR_UNSUPPORTED_DIR_IMPORT",
-  })),
-  ...encodedDotSpecifiers.map((specifier) => ({
-    specifier,
-    target: "node_modules/legacy/feature.js",
-    status: "resolved" as const,
-    value: "legacy feature",
-    error: null,
-  })),
-  {
-    specifier: "legacy/feature.js/%2e",
-    target: null,
-    status: "rejected",
-    value: null,
-    error: "ERR_UNSUPPORTED_DIR_IMPORT",
-  },
+  resolvedPackageImport(
+    "fixture/literal?cache=1",
+    "node_modules/fixture/literal.cjs",
+    "literal",
+  ),
+  rejectedDirectoryImport("legacy/?cache=1"),
+  rejectedDirectoryImport("legacy/#entry"),
+  rejectedDirectoryImport("legacy/nested/?cache=1"),
+  rejectedDirectoryImport("legacy/nested/#entry"),
+  resolvedPackageImport(
+    "legacy/feature.js",
+    "node_modules/legacy/feature.js",
+    "legacy feature",
+  ),
+  resolvedPackageImport(
+    "legacy/feature.js?cache=1",
+    "node_modules/legacy/feature.js",
+    "legacy feature",
+  ),
+  resolvedPackageImport(
+    "legacy/feature.js#entry",
+    "node_modules/legacy/feature.js",
+    "legacy feature",
+  ),
+  resolvedPackageImport(
+    "legacy/with%20space.js?cache=1",
+    "node_modules/legacy/with space.js",
+    "legacy spaced feature",
+  ),
+  ...directoryFormSpecifiers.map((specifier) =>
+    rejectedDirectoryImport(specifier),
+  ),
+  ...encodedDotSpecifiers.map((specifier) =>
+    resolvedPackageImport(
+      specifier,
+      "node_modules/legacy/feature.js",
+      "legacy feature",
+    ),
+  ),
+  rejectedDirectoryImport("legacy/feature.js/%2e"),
   {
     specifier: "legacy/feature.js/.%09",
     target: null,
@@ -189,32 +145,30 @@ const requests = [
     "legacy/feature.js?cache=%2\te",
     "legacy/feature.js#entry=%2\nf",
     "legacy/child/../feature.js",
-  ].map((specifier) => ({
-    specifier,
-    target: "node_modules/legacy/feature.js",
-    status: "resolved" as const,
-    value: "legacy feature",
-    error: null,
-  })),
+  ].map((specifier) =>
+    resolvedPackageImport(
+      specifier,
+      "node_modules/legacy/feature.js",
+      "legacy feature",
+    ),
+  ),
   ...[
     "fixture/feature.js/.",
     "fixture/feature.js/.\t",
     "fixture/child/%2\te%2\te/feature",
     "legacy/../fixture/literal.cjs",
-  ].map((specifier) => ({
-    specifier,
-    target: "node_modules/fixture/literal.cjs",
-    status: "resolved" as const,
-    value: "literal",
-    error: null,
-  })),
-  {
-    specifier: "legacy/literal%252e.js",
-    target: "node_modules/legacy/literal%2e.js",
-    status: "resolved",
-    value: "legacy literal percent",
-    error: null,
-  },
+  ].map((specifier) =>
+    resolvedPackageImport(
+      specifier,
+      "node_modules/fixture/literal.cjs",
+      "literal",
+    ),
+  ),
+  resolvedPackageImport(
+    "legacy/literal%252e.js",
+    "node_modules/legacy/literal%2e.js",
+    "legacy literal percent",
+  ),
   {
     specifier: "legacy/feature",
     target: null,

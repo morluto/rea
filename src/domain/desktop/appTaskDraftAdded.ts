@@ -12,7 +12,11 @@ import {
   isVolatileValue,
 } from "./appTaskDraftNoise.js";
 import { valueEqualsCheck } from "./appTaskDraftScalars.js";
-import { holdsFields, isRecordAt, wholeTextCheck } from "./appTaskDraftText.js";
+import {
+  isFieldRecordList,
+  isRecordAt,
+  wholeTextCheck,
+} from "./appTaskDraftText.js";
 import {
   isIdentifyingAttribute,
   isPlaceholder,
@@ -265,19 +269,6 @@ const keptFieldPieces = (node: JsonValue, bookkeeping = false): string[] => {
   return pieces;
 };
 
-/** An element's text with save-time leaves removed, in document order. */
-const plainText = (node: JsonValue | null, bookkeeping = false): string => {
-  if (typeof node === "string")
-    return isStamp(node) || isVolatileValue(node.trim(), bookkeeping)
-      ? ""
-      : node;
-  if (!isXmlElement(node)) return "";
-  if (isStamp(elementText(node))) return "";
-  return node.children
-    .map((child) => plainText(child, bookkeeping || isBookkeeping(node)))
-    .join("");
-};
-
 /** The nearest ancestor both ends hold that a check names without a step by position. */
 const keptNamedAncestor = (context: AddedContext, pointer: string) => {
   const { ends } = context;
@@ -285,13 +276,13 @@ const keptNamedAncestor = (context: AddedContext, pointer: string) => {
     let at = xmlParentPointer(pointer);
     at !== undefined;
     at = xmlParentPointer(at)
-  )
-    if (
-      context.named(ends.final, at) &&
-      isXmlElement(resolvePointer(ends.baseline, at, "xml")) &&
-      isXmlElement(resolvePointer(ends.final, at, "xml"))
-    )
-      return at;
+  ) {
+    if (!context.named(ends.final, at)) continue;
+    const before = resolvePointer(ends.baseline, at, "xml");
+    if (!isXmlElement(before)) continue;
+    const holder = resolvePointer(ends.final, at, "xml");
+    if (isXmlElement(holder)) return { at, before, holder };
+  }
   return undefined;
 };
 
@@ -318,13 +309,12 @@ export const fieldChecks = (
     likeMembers(ends.final, pointer, element.name).length < 2
   )
     return [];
-  const at = keptNamedAncestor(context, pointer);
-  if (at === undefined) return [];
+  const ancestor = keptNamedAncestor(context, pointer);
+  if (ancestor === undefined) return [];
+  const { at, before, holder } = ancestor;
   // The record's own selector. Words already in another record still have to be here.
   const onRecord = context.named(ends.final, pointer);
-  const seen = onRecord
-    ? ""
-    : elementText(resolvePointer(ends.baseline, at, "xml") ?? null);
+  const seen = onRecord ? "" : elementText(before);
   const { keys } = pairMembers(element.children, [], undefined, "xml").newer;
   const texts: string[] = [];
   let alreadySeen = false;
@@ -365,11 +355,9 @@ export const fieldChecks = (
     }));
   if (onRecord) return [];
   // Every new field repeats text the seed already has. The list's text shows the record was added, when it fits and holds no save time. A save time stays out of the check: the new record's own text has to be there, and the seed's text has to remain.
-  const holder = resolvePointer(ends.final, at, "xml");
-  const before = resolvePointer(ends.baseline, at, "xml");
-  const now = elementText(holder ?? null);
-  const plain = plainText(holder ?? null);
-  const seedPlain = plainText(before ?? null);
+  const now = elementText(holder);
+  const plain = keptFieldPieces(holder).join("");
+  const seedPlain = keptFieldPieces(before).join("");
   if (
     !alreadySeen ||
     plain === seedPlain ||
@@ -379,8 +367,8 @@ export const fieldChecks = (
     return [];
   if (plain === now)
     return [{ kind: "text_equals", file, pointer: at, value: now }];
-  const addedPlain = plainText(element);
-  const seed = elementText(before ?? null);
+  const addedPlain = keptFieldPieces(element).join("");
+  const seed = elementText(before);
   // The seed's own text already passes, so it is not a check. Only text the new record adds, which the seed does not hold, shows that the record is there.
   return addedPlain.length >= MIN_FIELD_CHARS &&
     now.includes(addedPlain) &&
@@ -463,17 +451,6 @@ const holdsIds = (element: Element): boolean =>
       isXmlElement(child) && (ID_FIELD.test(child.name) || holdsIds(child)),
   );
 
-/** Whether a field is a list of records of one tag, as `<trn:splits>` of `<trn:split>`, whose records are checked field by field instead. */
-const recordList = (field: Element): boolean => {
-  const records = field.children.filter(isXmlElement);
-  return (
-    records.length > 0 &&
-    records.every(
-      (record) => record.name === records[0]?.name && holdsFields(record),
-    )
-  );
-};
-
 /** The checks of a record's fields, as `recordChecks` says; a field that lists records, with `nested`, gives its records' own instead, and with `selector` the field its selector names it by is checked too. */
 const fieldsOf = (
   context: AddedContext,
@@ -502,7 +479,7 @@ const fieldsOf = (
       !context.named(ends.final, at)
     )
       return [];
-    if (nested && recordList(field)) {
+    if (nested && isFieldRecordList(field.children)) {
       const records = pairMembers(field.children, [], undefined, "xml").newer
         .keys;
       return field.children.flatMap((record, place) =>

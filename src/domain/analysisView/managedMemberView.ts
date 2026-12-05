@@ -4,6 +4,7 @@ import {
   selectByteBoundedViewRows,
 } from "./byteBoundedViewRows.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
+import { filterSet } from "./selectViewRows.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
@@ -195,18 +196,11 @@ const selectRows = <
 ) => {
   const rows = source.rows;
   if (rows == null) return null;
-  const names =
-    "names" in view && view.names !== undefined
-      ? new Set(view.names)
-      : undefined;
-  const declaringTypes =
-    "declaring_types" in view && view.declaring_types !== undefined
-      ? new Set(view.declaring_types)
-      : undefined;
-  const fields =
-    "fields" in view && view.fields !== undefined
-      ? new Set<string>(view.fields)
-      : undefined;
+  const names = filterSet("names" in view ? view.names : undefined);
+  const declaringTypes = filterSet(
+    "declaring_types" in view ? view.declaring_types : undefined,
+  );
+  const fields = filterSet<string>("fields" in view ? view.fields : undefined);
   const filtering = names !== undefined || declaringTypes !== undefined;
   if (!filtering && fields === undefined)
     return sliceMemberRows(source.collection, rows, view);

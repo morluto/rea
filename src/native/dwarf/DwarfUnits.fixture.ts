@@ -1,18 +1,12 @@
-import { write16, write64 } from "../BinaryInteger.fixture.js";
+import {
+  write16,
+  write64,
+  writeWrapped32 as write32,
+} from "../BinaryInteger.fixture.js";
 import { deflateSync, zstdCompressSync } from "node:zlib";
 import { MAX_DWARF_DECOMPRESSED_SECTION_BYTES } from "../../domain/native/dwarfUnits.js";
 
 const concat = (...parts: Buffer[]): Buffer => Buffer.concat(parts);
-
-const write32 = (
-  bytes: Buffer,
-  offset: number,
-  value: number,
-  little: boolean,
-): void => {
-  if (little) bytes.writeUInt32LE(value >>> 0, offset);
-  else bytes.writeUInt32BE(value >>> 0, offset);
-};
 
 const writeWord = (
   bytes: Buffer,
