@@ -116,14 +116,17 @@ const logoMatches = (header: Uint8Array): boolean => {
   return digest === LOGO_SHA256 || testLogos.has(digest);
 };
 
-/**
- * Claim a GBA image from a header-length prefix: an ARM `B` at 0, the fixed
- * value 0x96 at 0xB2, and either the boot logo or a matching complement
- * check. A prefix shorter than the header does not claim the format.
- */
+const hasGbaEntry = (prefix: Uint8Array): boolean =>
+  prefix.length > GBA_FIELD.fixedValue &&
+  isArmBranch(headerReader(prefix).u32(GBA_FIELD.entry)) &&
+  prefix[GBA_FIELD.fixedValue] === GBA_FIXED_VALUE;
+
+/** Check a complete header for the ARM branch, fixed byte, and logo or complement. */
 export const hasGbaRomHeader = (prefix: Uint8Array): boolean =>
   prefix.length >= GBA_HEADER_BYTES &&
-  gbaRomRecognition(prefix, prefix.length)?.state === "recognized";
+  hasGbaEntry(prefix) &&
+  (logoMatches(prefix) ||
+    gbaComplementCheck(prefix) === prefix[GBA_FIELD.complement]);
 
 export type GbaRomClaim =
   | { readonly state: "recognized" }
@@ -138,19 +141,14 @@ export const gbaRomRecognition = (
   prefix: Uint8Array,
   fileSize: number,
 ): GbaRomClaim | undefined => {
-  if (prefix.length <= GBA_FIELD.fixedValue) return undefined;
-  if (!isArmBranch(headerReader(prefix).u32(GBA_FIELD.entry))) return undefined;
-  if (prefix[GBA_FIELD.fixedValue] !== GBA_FIXED_VALUE) return undefined;
   if (fileSize < GBA_HEADER_BYTES)
-    return {
-      state: "refused",
-      reason: `GBA cartridge header ends at ${hex(GBA_HEADER_BYTES, 2)}; the file ends at offset ${hex(fileSize, 2)}`,
-    };
-  return prefix.length >= GBA_HEADER_BYTES &&
-    (logoMatches(prefix) ||
-      gbaComplementCheck(prefix) === prefix[GBA_FIELD.complement])
-    ? { state: "recognized" }
-    : undefined;
+    return hasGbaEntry(prefix)
+      ? {
+          state: "refused",
+          reason: `GBA cartridge header ends at ${hex(GBA_HEADER_BYTES, 2)}; the file ends at offset ${hex(fileSize, 2)}`,
+        }
+      : undefined;
+  return hasGbaRomHeader(prefix) ? { state: "recognized" } : undefined;
 };
 
 export interface GbaRomRegion {
