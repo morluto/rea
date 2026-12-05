@@ -89,6 +89,24 @@ type StoredEntry = ArtifactEntry & {
     | { readonly kind: "memory"; readonly bytes: Buffer };
 };
 
+const xarEntryMetadata = (
+  file: XarTocFile,
+  data: XarTocFile["data"],
+): MacosPkgEntryMetadata => ({
+  kind: "macos-pkg-entry",
+  role: "xar-file",
+  encoding: data?.encoding ?? null,
+  data_offset: data?.offset ?? null,
+  archived_length: data?.length ?? null,
+  extracted_size: data?.size ?? null,
+  archived_checksum: data?.archivedChecksum ?? null,
+  extracted_checksum: data?.extractedChecksum ?? null,
+  mode: file.mode,
+  uid: null,
+  gid: null,
+  symlink_target: file.link,
+});
+
 const xarExpansionCharge = (entry: StoredEntry): number =>
   entry.origin.kind === "xar" &&
   entry.origin.archivedLength > 0 &&
@@ -432,6 +450,10 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     this.#expansionBudgetBytes =
       this.#expandedBytes ?? artifactExpansionBudgetBytes(initial.size);
     const metadata = emptyMetadata();
+    const finishUnknown = (message: string): void => {
+      this.#metadata = metadata;
+      this.#coverage = { status: "unknown", limitations: [message] };
+    };
     const prefix = await readArtifactFileBytes(
       MACOS_PKG_FORMAT,
       handle,
@@ -453,23 +475,13 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         message: `XAR header is truncated: ${String(prefix.length)} bytes, expected ${String(XAR_HEADER_MIN_BYTES)}`,
         path: null,
       });
-      this.#metadata = metadata;
-      this.#coverage = {
-        status: "unknown",
-        limitations: [metadata.refusals[0]!.message],
-      };
-      return;
+      return finishUnknown(metadata.refusals[0]!.message);
     }
     const parsed = parseXarHeader(prefix);
     if (!parsed.ok) {
       metadata.refusals.push(refusalFromParse(parsed.error, null));
       if (parsed.error.kind === "limit") throw readerFailure(parsed.error);
-      this.#metadata = metadata;
-      this.#coverage = {
-        status: "unknown",
-        limitations: [parsed.error.message],
-      };
-      return;
+      return finishUnknown(parsed.error.message);
     }
     const header = parsed.value;
     metadata.xar = {
@@ -495,12 +507,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         message: `XAR TOC compressed length ${String(header.tocCompressedLength)} extends past the ${String(initial.size)}-byte file`,
         path: null,
       });
-      this.#metadata = metadata;
-      this.#coverage = {
-        status: "unknown",
-        limitations: [metadata.refusals.at(-1)!.message],
-      };
-      return;
+      return finishUnknown(metadata.refusals.at(-1)!.message);
     }
     const compressedToc = await readArtifactFileBytes(
       MACOS_PKG_FORMAT,
@@ -535,23 +542,13 @@ export class MacosPkgArtifactReader implements ArtifactReader {
             : "XAR TOC zlib inflate failed",
         path: null,
       });
-      this.#metadata = metadata;
-      this.#coverage = {
-        status: "unknown",
-        limitations: [metadata.refusals.at(-1)!.message],
-      };
-      return;
+      return finishUnknown(metadata.refusals.at(-1)!.message);
     }
     const toc = parseXarTocXml(tocXml);
     if (!toc.ok) {
       if (toc.error.kind === "limit") throw readerFailure(toc.error);
       metadata.refusals.push(refusalFromParse(toc.error, null));
-      this.#metadata = metadata;
-      this.#coverage = {
-        status: "unknown",
-        limitations: [toc.error.message],
-      };
-      return;
+      return finishUnknown(toc.error.message);
     }
     const heapLength = metadata.xar.heap_length ?? 0;
     const signatures = toc.value.signatures;
@@ -666,7 +663,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
   ): string | undefined {
     const data = file.data;
     if (data === null) return undefined;
-    const role = "xar-file" as const;
     // Key by TOC occurrence: a later record at the same path is a distinct
     // occurrence, not a replacement of the earlier one.
     const adapterKey = `pkg:xar:${String(tocIndex)}:${file.path}`;
@@ -691,20 +687,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       limitations: [],
       adapterKey,
       ...(linkTarget === undefined ? {} : { linkTarget }),
-      formatMetadata: {
-        kind: "macos-pkg-entry",
-        role,
-        encoding: data.encoding,
-        data_offset: data.offset,
-        archived_length: data.length,
-        extracted_size: data.size,
-        archived_checksum: data.archivedChecksum,
-        extracted_checksum: data.extractedChecksum,
-        mode: file.mode,
-        uid: null,
-        gid: null,
-        symlink_target: file.link,
-      },
+      formatMetadata: xarEntryMetadata(file, data),
       origin: {
         kind: "xar",
         heapOffset: heapStart + data.offset,
@@ -758,20 +741,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
           : [],
       adapterKey,
       ...(linkTarget === undefined ? {} : { linkTarget }),
-      formatMetadata: {
-        kind: "macos-pkg-entry",
-        role: "xar-file",
-        encoding: null,
-        data_offset: null,
-        archived_length: null,
-        extracted_size: null,
-        archived_checksum: null,
-        extracted_checksum: null,
-        mode: file.mode,
-        uid: null,
-        gid: null,
-        symlink_target: file.link,
-      },
+      formatMetadata: xarEntryMetadata(file, null),
       origin: { kind: "memory", bytes },
     });
   }
@@ -895,28 +865,11 @@ export class MacosPkgArtifactReader implements ArtifactReader {
           metadataBudget.remainingRecords = Math.max(
             0,
             metadataBudget.remainingRecords -
-              (parsed.value.pkgRefs.length +
+              (parsed.value.pkg_refs.length +
                 parsed.value.choices.length +
-                parsed.value.allowedOsVersions.length),
+                parsed.value.allowed_os_versions.length),
           );
-          metadata.distribution = {
-            title: parsed.value.title,
-            pkg_refs: parsed.value.pkgRefs.map((ref) => ({
-              id: ref.id,
-              version: ref.version,
-              install_kbytes: ref.installKBytes,
-            })),
-            choices: [...parsed.value.choices],
-            allowed_os_versions: parsed.value.allowedOsVersions.map(
-              (range) => ({
-                min: range.min,
-                max: range.max,
-              }),
-            ),
-            installation_check_script_bytes:
-              parsed.value.installationCheckScriptBytes,
-            volume_check_script_bytes: parsed.value.volumeCheckScriptBytes,
-          };
+          metadata.distribution = parsed.value;
         } else
           metadata.refusals.push(
             refusalFromParse(parsed.error, distribution.path),
@@ -949,25 +902,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         0,
         metadataBudget.remainingRecords - (1 + parsed.value.bundles.length),
       );
-      metadata.packages.push({
-        path: pkg.path,
-        identifier: parsed.value.identifier,
-        version: parsed.value.version,
-        install_location: parsed.value.installLocation,
-        auth: parsed.value.auth,
-        postinstall_action: parsed.value.postinstallAction,
-        bundles: parsed.value.bundles.map((bundle) => ({
-          id: bundle.id,
-          path: bundle.path,
-          cf_bundle_identifier: bundle.cfBundleIdentifier,
-          cf_bundle_version: bundle.cfBundleVersion,
-          ...(bundle.cfBundleShortVersion === null
-            ? {}
-            : { cf_bundle_short_version: bundle.cfBundleShortVersion }),
-        })),
-        preinstall: parsed.value.preinstall,
-        postinstall: parsed.value.postinstall,
-      });
+      metadata.packages.push({ path: pkg.path, ...parsed.value });
     }
     metadata.archive_kind =
       metadata.distribution !== null
@@ -1091,20 +1026,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     if (!parsed.ok) {
       const item = refusalFromParse(parsed.error, entry.path);
       metadata.refusals.push(item);
-      if (role === "scripts")
-        this.#mergeScripts(metadata, {
-          present: true,
-          compression,
-          preinstall: false,
-          postinstall: false,
-          members: [],
-        });
-      else
-        this.#mergePayload(metadata, {
-          present: true,
-          compression,
-          members: [],
-        });
+      this.#mergeArchiveMetadata(metadata, role, compression, []);
       return 0;
     }
     // An alias shares a retained buffer, but reading or materializing it
@@ -1142,22 +1064,13 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       admittedMembers.push(member);
     }
     expansionState.retainedMembers += admittedMembers.length;
-    const names = admittedMembers.map((member) => basename(member.name));
     this.#keepStoredArchive(entry, parsed.value.compression);
-    if (role === "scripts")
-      this.#mergeScripts(metadata, {
-        present: true,
-        compression: parsed.value.compression,
-        preinstall: names.includes("preinstall"),
-        postinstall: names.includes("postinstall"),
-        members: cpioMetadataMembers(admittedMembers),
-      });
-    else
-      this.#mergePayload(metadata, {
-        present: true,
-        compression: parsed.value.compression,
-        members: cpioMetadataMembers(admittedMembers),
-      });
+    this.#mergeArchiveMetadata(
+      metadata,
+      role,
+      parsed.value.compression,
+      admittedMembers,
+    );
     for (const [index, member] of admittedMembers.entries()) {
       const stripped = cpioRelativePath(member.name);
       if (stripped === null) continue;
@@ -1241,40 +1154,32 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     this.#entries.set(entry.adapterKey, { ...entry, path });
   }
 
-  #mergeScripts(
+  #mergeArchiveMetadata(
     metadata: MacosPkgMetadata,
-    next: MacosPkgMetadata["scripts"],
+    role: "scripts" | "payload",
+    compression: PayloadCompression,
+    admittedMembers: readonly CpioMember[],
   ): void {
-    const current = metadata.scripts;
-    if (!current.present) {
-      metadata.scripts = next;
-      return;
-    }
-    metadata.scripts = {
+    const current = metadata[role];
+    const archive = {
       present: true,
       compression:
-        current.members.length > 0 ? current.compression : next.compression,
-      preinstall: current.preinstall || next.preinstall,
-      postinstall: current.postinstall || next.postinstall,
-      members: [...current.members, ...next.members],
+        current.members.length > 0 ? current.compression : compression,
     };
-  }
-
-  #mergePayload(
-    metadata: MacosPkgMetadata,
-    next: MacosPkgMetadata["payload"],
-  ): void {
-    const current = metadata.payload;
-    if (!current.present) {
-      metadata.payload = next;
-      return;
-    }
-    metadata.payload = {
-      present: true,
-      compression:
-        current.members.length > 0 ? current.compression : next.compression,
-      members: [...current.members, ...next.members],
-    };
+    const members = [
+      ...current.members,
+      ...cpioMetadataMembers(admittedMembers),
+    ];
+    if (role === "scripts") {
+      const names = admittedMembers.map((member) => basename(member.name));
+      metadata.scripts = {
+        ...archive,
+        preinstall: metadata.scripts.preinstall || names.includes("preinstall"),
+        postinstall:
+          metadata.scripts.postinstall || names.includes("postinstall"),
+        members,
+      };
+    } else metadata.payload = { ...archive, members };
   }
 
   async #readXarEntry(

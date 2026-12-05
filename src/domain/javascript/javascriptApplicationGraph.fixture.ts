@@ -134,6 +134,25 @@ export const fixtureNode = (
     observations: [{ label, properties, evidence }],
   });
 
+export const canonicalModuleNode = (
+  artifactSha: string,
+  path: string,
+  properties: NodeProperties,
+  label = path,
+): FixtureNode =>
+  fixtureNode(
+    "javascript-module",
+    {
+      strategy: "canonical-path",
+      stability: "artifact-version",
+      artifact_sha256: artifactSha,
+      path,
+    },
+    label,
+    properties,
+    artifactEvidence(artifactSha, path),
+  );
+
 const buildArtifactNodes = (): FixtureNode[] => [
   fixtureNode(
     "package",

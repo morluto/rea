@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { isRecord } from "../kernel/isRecord.js";
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
   decodeLimit,
@@ -122,7 +123,8 @@ const emptyKindCounts = (): VsixPackage["member_kind_counts"] => ({
   unknown: 0,
 });
 
-const nonempty = (value: string): string | null => value.trim() || null;
+const nonempty = (value: unknown): string | null =>
+  typeof value === "string" ? value.trim() || null : null;
 
 const wrapZipFailure = (
   cause: unknown,
@@ -168,16 +170,12 @@ const readMemberBytes = async (
 const parseExtensionList = (value: unknown): string[] => {
   const items = typeof value === "string" ? value.split(",") : value;
   if (!Array.isArray(items)) return [];
-  const ids: string[] = [];
-  const seen = new Set<string>();
+  const ids = new Set<string>();
   for (const item of items) {
-    if (typeof item !== "string") continue;
-    const id = item.trim();
-    if (id === "" || seen.has(id)) continue;
-    seen.add(id);
-    ids.push(id);
+    const id = nonempty(item);
+    if (id !== null) ids.add(id);
   }
-  return ids;
+  return [...ids];
 };
 
 /**
@@ -215,21 +213,15 @@ const capabilityValue = (
       ? record.supported
         ? "true"
         : "false"
-      : typeof record.supported === "string"
-        ? nonempty(record.supported)
-        : null;
-  const description =
-    typeof record.description === "string"
-      ? nonempty(record.description)
-      : null;
+      : nonempty(record.supported);
+  const description = nonempty(record.description);
   if (supported === null && description === null) return null;
   return { supported, description };
 };
 
 const contributeCount = (value: unknown): number => {
   if (Array.isArray(value)) return value.length;
-  if (value !== null && typeof value === "object")
-    return Object.keys(value).length;
+  if (isRecord(value)) return Object.keys(value).length;
   return 1;
 };
 
@@ -381,9 +373,8 @@ const directoryManifestMain = (
   } catch {
     return { kind: "malformed" };
   }
-  if (record === null || typeof record !== "object" || Array.isArray(record))
-    return { kind: "malformed" };
-  const main = (record as Record<string, unknown>).main;
+  if (!isRecord(record)) return { kind: "malformed" };
+  const main = record.main;
   if (typeof main !== "string" || main === "") return { kind: "none" };
   // Node resolves this `main` with path.resolve(directory, main), so an
   // absolute path names a host file outside the package, never a member.
@@ -645,34 +636,22 @@ const parsePackageJsonDocument = (
     },
     enabledApiProposals: [],
   };
-  let value: unknown;
+  let record: unknown;
   try {
-    value = JSON.parse(text) as unknown;
+    record = JSON.parse(text) as unknown;
   } catch {
     limitations.push(VSIX_LIMITATIONS.malformedPackageJson);
     return empty;
   }
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (!isRecord(record)) {
     limitations.push(VSIX_LIMITATIONS.malformedPackageJson);
     return empty;
   }
-  const record = value as Record<string, unknown>;
-  const engines =
-    record.engines !== null &&
-    typeof record.engines === "object" &&
-    !Array.isArray(record.engines)
-      ? (record.engines as Record<string, unknown>)
-      : undefined;
-  const engine =
-    engines !== undefined && typeof engines.vscode === "string"
-      ? nonempty(engines.vscode)
-      : null;
-  const contributesRaw =
-    record.contributes !== null &&
-    typeof record.contributes === "object" &&
-    !Array.isArray(record.contributes)
-      ? (record.contributes as Record<string, unknown>)
-      : undefined;
+  const engines = isRecord(record.engines) ? record.engines : undefined;
+  const engine = nonempty(engines?.vscode);
+  const contributesRaw = isRecord(record.contributes)
+    ? record.contributes
+    : undefined;
   const entries =
     contributesRaw === undefined ? [] : Object.entries(contributesRaw);
   // A contribution point is named by its key; an empty key names none.
@@ -682,7 +661,7 @@ const parsePackageJsonDocument = (
   const commandsRaw = contributesRaw?.commands;
   const commandRows: readonly unknown[] = Array.isArray(commandsRaw)
     ? commandsRaw
-    : commandsRaw !== null && typeof commandsRaw === "object"
+    : isRecord(commandsRaw)
       ? [commandsRaw]
       : [];
   const keys = entries
@@ -692,10 +671,8 @@ const parsePackageJsonDocument = (
       count: name === "commands" ? commandRows.length : contributeCount(item),
     }));
   const listedCommands = boundedList(commandRows, VSIX_COMMANDS_CAP);
-  const commands = listedCommands.items.map((item) => {
-    if (item === null || typeof item !== "object" || Array.isArray(item))
-      return { command: null, title: null };
-    const command = item as Record<string, unknown>;
+  const commands = listedCommands.items.map((command) => {
+    if (!isRecord(command)) return { command: null, title: null };
     // VS Code registers and invokes a command by its exact identifier, as it
     // matches the onCommand activation event, so keep the declared text.
     return {
@@ -703,18 +680,17 @@ const parsePackageJsonDocument = (
         typeof command.command === "string" && command.command !== ""
           ? command.command
           : null,
-      title: typeof command.title === "string" ? nonempty(command.title) : null,
+      title: nonempty(command.title),
     };
   });
+  const capabilities = isRecord(record.capabilities)
+    ? record.capabilities
+    : undefined;
   return {
     identity: {
-      name: typeof record.name === "string" ? nonempty(record.name) : null,
-      publisher:
-        typeof record.publisher === "string"
-          ? nonempty(record.publisher)
-          : null,
-      version:
-        typeof record.version === "string" ? nonempty(record.version) : null,
+      name: nonempty(record.name),
+      publisher: nonempty(record.publisher),
+      version: nonempty(record.version),
     },
     engine,
     main: packageJsonEntryPath(record.main),
@@ -731,20 +707,8 @@ const parsePackageJsonDocument = (
     extensionPack: parseExtensionList(record.extensionPack),
     extensionKind: parseExtensionList(record.extensionKind),
     capabilities: {
-      untrusted_workspaces: capabilityValue(
-        record.capabilities !== null &&
-          typeof record.capabilities === "object" &&
-          !Array.isArray(record.capabilities)
-          ? (record.capabilities as Record<string, unknown>).untrustedWorkspaces
-          : undefined,
-      ),
-      virtual_workspaces: capabilityValue(
-        record.capabilities !== null &&
-          typeof record.capabilities === "object" &&
-          !Array.isArray(record.capabilities)
-          ? (record.capabilities as Record<string, unknown>).virtualWorkspaces
-          : undefined,
-      ),
+      untrusted_workspaces: capabilityValue(capabilities?.untrustedWorkspaces),
+      virtual_workspaces: capabilityValue(capabilities?.virtualWorkspaces),
     },
     enabledApiProposals: asLiteralStringArray(record.enabledApiProposals),
   };
@@ -771,26 +735,20 @@ const identityDisagreements = (
       vsixmanifest: vsix.id,
       package_json: expectedId,
     });
-  if (
-    vsix.publisher !== null &&
-    pkg.publisher !== null &&
-    vsix.publisher !== pkg.publisher
-  )
-    disagreements.push({
-      field: "publisher",
-      vsixmanifest: vsix.publisher,
-      package_json: pkg.publisher,
-    });
-  if (
-    vsix.version !== null &&
-    pkg.version !== null &&
-    vsix.version !== pkg.version
-  )
-    disagreements.push({
-      field: "version",
-      vsixmanifest: vsix.version,
-      package_json: pkg.version,
-    });
+  for (const field of ["publisher", "version"] as const) {
+    const manifestValue = vsix[field];
+    const packageValue = pkg[field];
+    if (
+      manifestValue !== null &&
+      packageValue !== null &&
+      manifestValue !== packageValue
+    )
+      disagreements.push({
+        field,
+        vsixmanifest: manifestValue,
+        package_json: packageValue,
+      });
+  }
   return disagreements;
 };
 
@@ -1083,30 +1041,20 @@ export const parseVsixPackage = async (
         kind = resolved.kind;
         classification = resolved.classification;
         contents[index] = { ...contents[index]!, kind };
-        if (isVsixInterestingMemberKind(kind))
-          interestingMembers.push({
-            path: file.path,
-            kind,
-            bytes: hashed.length,
-            sha256: sha256Hex(hashed),
-            classification,
-          });
-      } else {
+      } else if (modeExecutable) {
         // Unread members keep the executable kind their Unix mode implies,
         // so oversize, encrypted, or traversing helpers stay inventoried.
-        if (modeExecutable) {
-          kind = "executable";
-          contents[index] = { ...contents[index]!, kind };
-        }
-        if (isVsixInterestingMemberKind(kind))
-          interestingMembers.push({
-            path: file.path,
-            kind,
-            bytes: zipMemberSize(file.entry.uncompressedSize),
-            sha256: null,
-            classification: "inferred",
-          });
+        kind = "executable";
+        contents[index] = { ...contents[index]!, kind };
       }
+      if (isVsixInterestingMemberKind(kind))
+        interestingMembers.push({
+          path: file.path,
+          kind,
+          bytes: hashed?.length ?? zipMemberSize(file.entry.uncompressedSize),
+          sha256: hashed === undefined ? null : sha256Hex(hashed),
+          classification,
+        });
       kindCounts[kind] += 1;
     }
     const vsixIdentity = vsixParsed?.identity ?? null;

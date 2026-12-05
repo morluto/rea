@@ -211,8 +211,10 @@ export const pairRecordsById = (
   | {
       readonly newer: Side;
       readonly older: Side;
-      readonly idField: string;
-      readonly generated: readonly boolean[];
+      readonly generatedIds: {
+        readonly field: string;
+        readonly selectors: ReadonlySet<string>;
+      };
     }
   | undefined => {
   const [first] = [...newer, ...older];
@@ -249,12 +251,18 @@ export const pairRecordsById = (
   };
   const idKey = (member: JsonValue) => `[${key}=${idOf(member)}]`;
   // A kept member is named from its newer version, so both versions key it alike.
+  const generatedSelectors = new Set<string>();
   const newerKeys = newer.map((member, index) => {
     const partner = partners.newer[index];
     if (!isGeneratedId(idOf(member))) return idKey(member);
-    return partner === undefined
-      ? (nameOf(member, counts.newer, counts.older) ?? String(index))
-      : (keptNameOf(member, older[partner] ?? null, counts) ?? idKey(member));
+    if (partner !== undefined)
+      return (
+        keptNameOf(member, older[partner] ?? null, counts) ?? idKey(member)
+      );
+    const selector =
+      nameOf(member, counts.newer, counts.older) ?? String(index);
+    generatedSelectors.add(selector);
+    return selector;
   });
   const olderKeys = older.map((member, index) => {
     const partner = partners.older[index];
@@ -266,10 +274,6 @@ export const pairRecordsById = (
   return {
     newer: { keys: newerKeys, partners: partners.newer },
     older: { keys: olderKeys, partners: partners.older },
-    idField: key,
-    generated: newer.map(
-      (member, index) =>
-        partners.newer[index] === undefined && isGeneratedId(idOf(member)),
-    ),
+    generatedIds: { field: key, selectors: generatedSelectors },
   };
 };

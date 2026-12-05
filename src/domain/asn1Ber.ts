@@ -209,39 +209,30 @@ export class Asn1BerReader {
     const indefinite = header.length === null;
     const contentStart = offset + header.headerLength;
     const children: Asn1BerNode[] = [];
-    let contentEnd = contentStart;
-    let encodedEnd = contentStart;
-    if (indefinite) {
+    let contentEnd =
+      header.length === null ? null : contentStart + header.length;
+    if (contentEnd !== null && contentEnd > end)
+      return truncated("ASN.1 value exceeds its parent.");
+    const childEnd = contentEnd ?? end;
+    if (constructed) {
       let at = contentStart;
-      let terminated = false;
-      while (at < end) {
-        if (at + 1 < end && this.bytes[at] === 0 && this.bytes[at + 1] === 0) {
+      while (at < childEnd) {
+        if (
+          indefinite &&
+          at + 1 < childEnd &&
+          this.bytes[at] === 0 &&
+          this.bytes[at + 1] === 0
+        ) {
           contentEnd = at;
-          encodedEnd = at + 2;
-          terminated = true;
           break;
         }
-        const child = this.read(at, end, depth + 1);
-        children.push(child);
-        at = child.end;
-      }
-      if (!terminated)
-        return truncated(
-          "Indefinite ASN.1 value has no end-of-contents marker.",
-        );
-    } else {
-      contentEnd = contentStart + (header.length ?? 0);
-      if (contentEnd > end) return truncated("ASN.1 value exceeds its parent.");
-      encodedEnd = contentEnd;
-    }
-    if (constructed && !indefinite) {
-      let at = contentStart;
-      while (at < contentEnd) {
-        const child = this.read(at, contentEnd, depth + 1);
+        const child = this.read(at, childEnd, depth + 1);
         children.push(child);
         at = child.end;
       }
     }
+    if (contentEnd === null)
+      return truncated("Indefinite ASN.1 value has no end-of-contents marker.");
     return {
       tag,
       tagClass,
@@ -251,7 +242,7 @@ export class Asn1BerReader {
       start: offset,
       contentStart,
       contentEnd,
-      end: encodedEnd,
+      end: indefinite ? contentEnd + 2 : contentEnd,
       content: this.bytes.subarray(contentStart, contentEnd),
       children,
     };

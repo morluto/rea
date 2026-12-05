@@ -35,7 +35,12 @@ import {
   type BunDecodedModule,
 } from "./bun/BunModuleGraphMembers.js";
 
-const REGIONS = ["contents", "sourcemap", "bytecode", "module-info"] as const;
+const REGIONS = [
+  { field: "contents", region: "contents", suffix: "" },
+  { field: "sourcemap", region: "sourcemap", suffix: ".bunmap" },
+  { field: "bytecode", region: "bytecode", suffix: ".bytecode" },
+  { field: "moduleInfo", region: "module-info", suffix: ".module-info" },
+] as const;
 type BunRegion = (typeof REGIONS)[number];
 interface BunModuleDestination {
   readonly path: string;
@@ -66,8 +71,7 @@ export class BunStandaloneArtifactReader extends PositionalArtifactReader<
   }
 
   formatMetadata(): BunStandaloneMetadata | undefined {
-    const header = this.preparedFormatMetadata;
-    return header === undefined ? undefined : { ...header };
+    return this.snapshotMetadata((header) => ({ ...header }));
   }
 
   override async close(): Promise<void> {
@@ -157,7 +161,7 @@ export class BunStandaloneArtifactReader extends PositionalArtifactReader<
           ? entryDestination
           : logicalModulePath(module, this.limits.path_parts);
       for (const region of REGIONS) {
-        const range = regionRange(module, region);
+        const range = module[region.field];
         if (range === null) continue;
         declaredPlaintext += BigInt(range.length);
         if (declaredPlaintext > expansionBudget)
@@ -194,31 +198,13 @@ export class BunStandaloneArtifactReader extends PositionalArtifactReader<
   }
 }
 
-const regionRange = (
-  module: BunDecodedModule,
-  region: BunRegion,
-): { readonly offset: number; readonly length: number } | null => {
-  if (region === "contents") return module.contents;
-  if (region === "sourcemap") return module.sourcemap;
-  if (region === "bytecode") return module.bytecode;
-  return module.moduleInfo;
-};
-
 const moduleEntry = (
   graph: LocatedBunGraph,
   module: BunDecodedModule,
-  region: BunRegion,
-  range: { readonly offset: number; readonly length: number },
+  { region, suffix }: BunRegion,
+  range: BunDecodedModule["contents"],
   located: BunModuleDestination,
 ): ArtifactEntry => {
-  const suffix =
-    region === "contents"
-      ? ""
-      : region === "sourcemap"
-        ? ".bunmap"
-        : region === "bytecode"
-          ? ".bytecode"
-          : ".module-info";
   const metadata: BunStandaloneEntryMetadata = {
     kind: "bun-standalone-entry",
     index: module.index,

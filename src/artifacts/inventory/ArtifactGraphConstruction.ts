@@ -43,36 +43,11 @@ import {
   readNativeHeaderFormat,
 } from "../../domain/binaryTarget.js";
 
-/** Mutable internal occurrence used until root-bound IDs are known. */
-export interface MutableOccurrence {
-  occurrence_id: string;
-  artifact_id: string | null;
-  parent_occurrence_id: string | null;
-  relationship_coverage?: NonNullable<
-    ArtifactOccurrence["relationship_coverage"]
-  >;
-  logical_path: string;
-  entry_kind: ArtifactOccurrence["entry_kind"];
-  artifact_kind: ArtifactOccurrence["artifact_kind"];
-  artifact_format: ArtifactOccurrence["artifact_format"];
-  declared_size: number | null;
-  compressed_size: number | null;
-  executable: ArtifactOccurrence["executable"];
-  encrypted: boolean;
-  unpacked?: boolean;
-  hash_status: ArtifactOccurrence["hash_status"];
-  source_location: ArtifactOccurrence["source_location"];
-  source_path?: string;
-  declared_integrity?: NonNullable<ArtifactOccurrence["declared_integrity"]>;
-  format_metadata?: NonNullable<ArtifactOccurrence["format_metadata"]>;
-  limitations: string[];
-}
-
 /** Index destination paths without mixing in declaration query names or choosing an owner. */
 export const indexDestinationOccurrencesByPath = (
-  occurrences: readonly MutableOccurrence[],
-): ReadonlyMap<string, readonly MutableOccurrence[]> => {
-  const byPath = new Map<string, MutableOccurrence[]>();
+  occurrences: readonly ArtifactOccurrence[],
+): ReadonlyMap<string, readonly ArtifactOccurrence[]> => {
+  const byPath = new Map<string, ArtifactOccurrence[]>();
   for (const occurrence of occurrences) {
     if (!hasDestinationPath(occurrence.entry_kind)) continue;
     appendToMapList(byPath, occurrence.logical_path, occurrence);
@@ -93,7 +68,7 @@ export const createOccurrence = (
     readonly duplicateOrdinal?: number;
     readonly sourceFormat?: ArtifactReader["format"];
   } = {},
-): MutableOccurrence => {
+): ArtifactOccurrence => {
   const duplicateOrdinal = options.duplicateOrdinal ?? 0;
   const role =
     entry.kind === "metadata"
@@ -158,7 +133,7 @@ export const createOccurrence = (
 
 /** Record that an unread member's container suffix was not checked against bytes. */
 export const noteUnreadContainerSuffix = (
-  occurrence: MutableOccurrence,
+  occurrence: ArtifactOccurrence,
 ): void => {
   if (occurrence.entry_kind === "directory") return;
   const family = containerSuffixFamily(occurrence.logical_path);
@@ -177,7 +152,7 @@ const containerSuffixFamily = (
 
 /** Compare exact child names independently of host locale and traversal order. */
 export const materializeDirectoryNodes = (
-  occurrences: MutableOccurrence[],
+  occurrences: ArtifactOccurrence[],
   nodes: Map<string, ArtifactNode>,
 ): void => {
   const directories = occurrences
@@ -188,7 +163,7 @@ export const materializeDirectoryNodes = (
     .sort(
       (left, right) => depth(right.logical_path) - depth(left.logical_path),
     );
-  const childrenByParent = new Map<string, MutableOccurrence[]>();
+  const childrenByParent = new Map<string, ArtifactOccurrence[]>();
   for (const occurrence of occurrences) {
     if (occurrence.parent_occurrence_id === null) continue;
     appendToMapList(
@@ -226,7 +201,7 @@ export const createRootNode = (input: {
         readonly bytes: number;
       } & ArtifactClassificationEvidence)
     | null;
-  readonly occurrences: readonly MutableOccurrence[];
+  readonly occurrences: readonly ArtifactOccurrence[];
   /** A directory root's tree digest, which names it when complete. */
   readonly treeDigest?: DirectoryRootDigest | undefined;
 }): ArtifactNode =>
@@ -288,7 +263,7 @@ export const rootOccurrenceFor = (
     readonly path: string;
     readonly formatMetadata?: ArtifactOccurrence["format_metadata"];
   },
-): MutableOccurrence => ({
+): ArtifactOccurrence => ({
   occurrence_id: occurrenceIdForLocation({
     rootArtifactId: node.artifact_id,
     logicalPath: ".",
@@ -321,7 +296,7 @@ export const rootOccurrenceFor = (
 
 export const rekeyOccurrences = (
   rootArtifactId: string,
-  occurrences: MutableOccurrence[],
+  occurrences: ArtifactOccurrence[],
 ): void => {
   const replacements = new Map<string, string>();
   const ordinalByPath = new Map<string, number>();
@@ -350,7 +325,7 @@ export const rekeyOccurrences = (
 
 export const createArtifactEdges = (
   rootArtifactId: string,
-  occurrences: MutableOccurrence[],
+  occurrences: ArtifactOccurrence[],
   traversalStatus: ArtifactReaderTraversal["status"],
   producer?: ArtifactCommand,
 ): { readonly edges: ArtifactEdge[]; readonly limitations: string[] } => {
@@ -439,18 +414,18 @@ export const createArtifactEdges = (
 
 interface ArtifactParentIndex {
   readonly children: Map<string, ArtifactParentIndex>;
-  occurrences?: readonly MutableOccurrence[];
+  occurrences?: readonly ArtifactOccurrence[];
 }
 
 export interface ArtifactParentResolution {
   readonly limitations: readonly string[];
-  readonly unknownParentOccurrences: ReadonlySet<MutableOccurrence>;
+  readonly unknownParentOccurrences: ReadonlySet<ArtifactOccurrence>;
 }
 
 /** Resolve strict observed ancestors without rebuilding every path prefix. */
 export const resolveOccurrenceParents = (
-  occurrences: readonly MutableOccurrence[],
-  byPath: ReadonlyMap<string, readonly MutableOccurrence[]>,
+  occurrences: readonly ArtifactOccurrence[],
+  byPath: ReadonlyMap<string, readonly ArtifactOccurrence[]>,
   expandedContainerIds: ReadonlySet<string>,
 ): ArtifactParentResolution => {
   const root: ArtifactParentIndex = { children: new Map() };
@@ -484,14 +459,14 @@ export const resolveOccurrenceParents = (
     branch.occurrences = parents;
   }
   const limitations = new Set<string>();
-  const unknownParentOccurrences = new Set<MutableOccurrence>();
+  const unknownParentOccurrences = new Set<ArtifactOccurrence>();
   for (const occurrence of occurrences) {
     // Query paths do not imply filesystem containment. The scanner records
     // the declaring container for metadata instead.
     if (occurrence.entry_kind === "metadata") continue;
     const path = occurrence.logical_path;
     let branch = root;
-    let parent: MutableOccurrence | undefined;
+    let parent: ArtifactOccurrence | undefined;
     let ambiguousParentPath: string | undefined;
     let prefix = "";
     // Walk parent segments only. Stop scanning the path once no observed

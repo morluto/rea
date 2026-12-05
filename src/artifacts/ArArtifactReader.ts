@@ -66,8 +66,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
   }
 
   formatMetadata(): ArMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : { ...metadata };
+    return this.snapshotMetadata((metadata) => ({ ...metadata }));
   }
 
   protected override async prepareEntries(

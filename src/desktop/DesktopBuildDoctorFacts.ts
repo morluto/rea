@@ -41,12 +41,10 @@ import {
 } from "./BuildComputerEnvironment.js";
 import { BUILD_COMPUTER_SETTINGS } from "../domain/desktop/buildComputerSettings.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 
 const DEFAULT_DOCKER_ROOT = "/var/lib/docker";
 const CONFIG_BYTES = 1024 * 1024;
-
-const missingPath = (cause: unknown): boolean =>
-  cause instanceof Error && "code" in cause && cause.code === "ENOENT";
 
 /** Read what a desktop build needs from this host, changing nothing. */
 export const readDesktopBuildFacts = async (
@@ -242,7 +240,7 @@ const freeSpace = async (path: string): Promise<DesktopBuildFacts["disk"]> => {
       return { path: candidate, freeBytes: fs.bavail * fs.bsize };
     } catch (cause: unknown) {
       const parent = dirname(candidate);
-      if (parent === candidate || !missingPath(cause))
+      if (parent === candidate || systemCodeFromError(cause) !== "ENOENT")
         return {
           path,
           error: errorMessage(cause),
@@ -281,7 +279,7 @@ const archiveFact = async (
     if (!(await stat(path)).isFile())
       return { path, source, status: "missing" };
   } catch (cause: unknown) {
-    return missingPath(cause)
+    return systemCodeFromError(cause) === "ENOENT"
       ? { path, source, status: "missing" }
       : {
           path,

@@ -357,6 +357,13 @@ it.each(["cjs", "cts", "js", "jsx", "mjs", "mts", "ts", "tsx"])(
   },
 );
 
+const docsAndCodeScope = () => ({
+  code: true,
+  docs: true,
+  runtime: false,
+  package: false,
+});
+
 it("retains code checks when documentation code is removed or renamed to Markdown", async () => {
   const { directory } = await fixture();
   const base = await change(directory, ["docs/.vitepress/config.ts"]);
@@ -366,23 +373,15 @@ it("retains code checks when documentation code is removed or renamed to Markdow
     "docs/configuration.md",
   ]);
   const head = await commit(directory);
-  expect(await classify(directory, base, head)).toMatchObject({
-    code: true,
-    docs: true,
-    runtime: false,
-    package: false,
-  });
+  expect(await classify(directory, base, head)).toMatchObject(
+    docsAndCodeScope(),
+  );
 });
 
 it("selects code checks for documentation filenames containing line separators", async () => {
   expect(
     await classifyPaths(["docs/.vitepress/navigation\u2028menu.ts"]),
-  ).toMatchObject({
-    code: true,
-    docs: true,
-    runtime: false,
-    package: false,
-  });
+  ).toMatchObject(docsAndCodeScope());
 });
 
 it.each([
@@ -733,24 +732,13 @@ it("routes license inventories to docs checks and keeps blame-ignore edits forma
     runtime: false,
     package: false,
   });
-  expect(await classifyPaths(["licenses/npm-dependencies.txt"])).toMatchObject({
-    code: true,
-    docs: true,
-    runtime: false,
-    package: false,
-  });
-  expect(await classifyPaths(["THIRD_PARTY_NOTICES.md"])).toMatchObject({
-    code: true,
-    docs: true,
-    runtime: false,
-    package: false,
-  });
-  expect(await classifyPaths(["LICENSE"])).toMatchObject({
-    code: true,
-    docs: true,
-    runtime: false,
-    package: false,
-  });
+  expect(await classifyPaths(["licenses/npm-dependencies.txt"])).toMatchObject(
+    docsAndCodeScope(),
+  );
+  expect(await classifyPaths(["THIRD_PARTY_NOTICES.md"])).toMatchObject(
+    docsAndCodeScope(),
+  );
+  expect(await classifyPaths(["LICENSE"])).toMatchObject(docsAndCodeScope());
   for (const staticOnly of [
     "scripts/lib/module-layers.baseline.json",
     "scripts/verify/architecture-guards.mjs",
@@ -770,12 +758,9 @@ it("routes license inventories to docs checks and keeps blame-ignore edits forma
     "scripts/generate-completion-ledger.mjs",
     "scripts/lib/completion-ledger-generation.mts",
   ]) {
-    expect(await classifyPaths([docsAndCode]), docsAndCode).toMatchObject({
-      code: true,
-      docs: true,
-      runtime: false,
-      package: false,
-    });
+    expect(await classifyPaths([docsAndCode]), docsAndCode).toMatchObject(
+      docsAndCodeScope(),
+    );
   }
   expect(
     await classifyPaths([
@@ -1650,74 +1635,31 @@ it.each([
     "tests/boundary/filesystem/inesCancellation.test.ts",
     { code: true, apple: true, package: false, runtime: false },
   ],
-  [
+  ...[
     "scripts/ci/qualified-package-envelope.mjs",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "scripts/ci/prepare-npm-publication.mjs",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "scripts/ci/npm-release-state.mjs",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "tests/boundary/filesystem/windowsNpxRegistration.test.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "tests/boundary/filesystem/clientConfigurationEnvironment.test.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "tests/boundary/filesystem/clientConfigurationLayeredEnvironment.test.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "tests/acceptance/setup/registrationRuntimeEnvironmentCli.test.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientRegistrationEnvironment.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientRegistrationStatus.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientRegistrationIdentity.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientConfigurationDocument.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientConfigurationFiles.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientConfigurationPublication.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientConfigurationCleanup.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/DshCordisPatch.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/DshCordisYaml.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/desktop/AgentEnvBridgeSources.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
+  ].map(
+    (path) =>
+      [
+        path,
+        { code: true, package: true, runtime: true, apple: false },
+      ] satisfies [string, Record<string, boolean>],
+  ),
   [
     "scripts/verify-packed-bridge.mjs",
     {
@@ -2142,14 +2084,8 @@ it.each([
     },
   ],
   ["docs/.vitepress/config.ts", { code: true, docs: true, package: false }],
-  [
-    "docs/package.json",
-    { code: true, docs: true, runtime: false, package: false },
-  ],
-  [
-    "docs/.vitepress/package.json",
-    { code: true, docs: true, runtime: false, package: false },
-  ],
+  ["docs/package.json", docsAndCodeScope()],
+  ["docs/.vitepress/package.json", docsAndCodeScope()],
   ["package-lock.json", { code: true, docs: true, runtime: true }],
   [
     "scripts/generate-third-party-inventory.mjs",
@@ -2577,6 +2513,7 @@ it.each([
   "scripts/run-typescript.mjs",
   "scripts/run-typescript.d.mts",
   "scripts/run-turbo.mjs",
+  "scripts/run-turbo.d.mts",
   "turbo.json",
   "tsconfig.json",
   "tsconfig.build.json",

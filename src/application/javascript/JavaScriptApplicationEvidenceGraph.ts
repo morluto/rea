@@ -88,6 +88,21 @@ export const applicationGraphEvidenceInputError = (
     ? failure
     : new AnalysisInputError(operation, undefined, failure.issues);
 
+/** Authenticate a graph and project validation issues for the consuming workflow. */
+export const readApplicationGraph = (
+  operation: string,
+  input: unknown,
+  field: "application" | "left" | "right" = "application",
+): Result<
+  ApplicationGraphEvidenceSource,
+  AnalysisInputError | EvidenceIntegrityError
+> => {
+  const parsed = parseApplicationGraphEvidence(input, [field]);
+  return parsed.ok
+    ? parsed
+    : err(applicationGraphEvidenceInputError(operation, parsed.error));
+};
+
 class InvalidApplicationGraphEvidence extends Error {
   constructor(readonly issues: readonly AnalysisInputIssue[]) {
     super("Application graph Evidence failed input validation");

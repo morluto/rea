@@ -1,3 +1,4 @@
+import { CDP_BROWSER_PROVIDER_IDENTITY } from "../domain/comparisonEvidenceIdentity.js";
 // oxlint-disable max-lines -- Keep the exhaustive static provenance bindings together; this table has no execution or host-availability logic.
 import { UEFI_PROVIDER_IDENTITY } from "../uefi/UefiProviderIdentity.js";
 import type { ProviderIdentity } from "../ports/AnalysisProvider.js";
@@ -17,7 +18,6 @@ import {
   SAZ_CAPTURE_PROVIDER_IDENTITY,
 } from "../browser/history/CaptureProviderIdentities.js";
 import {
-  CDP_BROWSER_PROVIDER_IDENTITY,
   CDP_ELECTRON_PROVIDER_IDENTITY,
   PLAYWRIGHT_BROWSER_SCENARIO_PROVIDER_IDENTITY,
   PLAYWRIGHT_ELECTRON_ACTIVE_PROVIDER_IDENTITY,
@@ -34,10 +34,12 @@ import {
   BYTE_ENTROPY_PROVIDER,
   DEVICETREE_PROVIDER,
   DWARF_UNITS_PROVIDER,
+  NATIVE_TOOLCHAIN_PROVIDER,
   ELF_DEBUG_LINK_PROVIDER,
   ELF_DEPENDENCIES_PROVIDER,
   ELF_NOTES_PROVIDER,
   ELF_UNWIND_RANGES_PROVIDER,
+  FIRMWARE_ARCHITECTURE_CANDIDATES_PROVIDER,
   HARMONY_APPLICATION_PROVIDER,
   JAVASCRIPT_APPLICATION_PROVIDER,
   JAVASCRIPT_APPLICATION_WORKFLOW_PROVIDER,
@@ -57,6 +59,7 @@ import {
   PE_RESOURCES_PROVIDER,
   RELEASE_EXPOSURE_PROVIDER,
   ESP_NVS_PROVIDER,
+  FIRMWARE_MMIO_PROVIDER,
   FIRMWARE_VECTOR_TABLE_PROVIDER,
   WEB_SCRIPT_EXPORT_PROVIDER,
   WINDOWS_SHORTCUT_PROVIDER,
@@ -258,6 +261,11 @@ export const CAPABILITY_DECLARATIONS = {
   dwarfUnits: {
     providers: [providerBinding(DWARF_UNITS_PROVIDER, ["inspect_dwarf_units"])],
   },
+  nativeToolchain: {
+    providers: [
+      providerBinding(NATIVE_TOOLCHAIN_PROVIDER, ["identify_native_toolchain"]),
+    ],
+  },
   electronActiveObservation: {
     providers: [
       providerBinding(PLAYWRIGHT_ELECTRON_ACTIVE_PROVIDER_IDENTITY, [
@@ -329,6 +337,11 @@ export const CAPABILITY_DECLARATIONS = {
   },
   espNvs: {
     providers: [providerBinding(ESP_NVS_PROVIDER, ["inspect_esp_nvs"])],
+  },
+  firmwareMmio: {
+    providers: [
+      providerBinding(FIRMWARE_MMIO_PROVIDER, ["inspect_firmware_mmio"]),
+    ],
   },
   firmwareVectorTable: {
     providers: [
@@ -537,6 +550,13 @@ export const CAPABILITY_DECLARATIONS = {
   windowsShortcut: {
     providers: [
       providerBinding(WINDOWS_SHORTCUT_PROVIDER, ["inspect_windows_shortcut"]),
+    ],
+  },
+  firmwareArchitectureCandidates: {
+    providers: [
+      providerBinding(FIRMWARE_ARCHITECTURE_CANDIDATES_PROVIDER, [
+        "inspect_firmware_architecture_candidates",
+      ]),
     ],
   },
   pythonPyc: {

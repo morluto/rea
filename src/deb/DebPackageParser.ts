@@ -929,18 +929,24 @@ const parseControl = (
   const fields = text === null ? undefined : deb822Paragraphs(text, 1)[0];
   const textField = (name: string): string | null =>
     nonempty(fields?.get(name));
+  const addControlIssue = (field: string, detail: string): void => {
+    issues.push({
+      kind: "malformed",
+      member: "control.tar",
+      field,
+      detail,
+      offset: null,
+    });
+  };
   const versionText = textField("version");
   let version: DebControl["version"] = null;
   if (versionText !== null) {
     const parsed = parseDebianVersion(versionText);
     if (parsed.upstream.length === 0 || parsed.revision === "")
-      issues.push({
-        kind: "malformed",
-        member: "control.tar",
-        field: "Version",
-        detail: "Version has an empty upstream version or Debian revision.",
-        offset: null,
-      });
+      addControlIssue(
+        "Version",
+        "Version has an empty upstream version or Debian revision.",
+      );
     else version = parsed;
   }
   const installedText = textField("installed-size");
@@ -948,13 +954,10 @@ const parseControl = (
   if (installedText !== null) {
     const parsed = parseDecimal(installedText);
     if (parsed === null)
-      issues.push({
-        kind: "malformed",
-        member: "control.tar",
-        field: "Installed-Size",
-        detail: "Installed-Size is not a non-negative integer.",
-        offset: null,
-      });
+      addControlIssue(
+        "Installed-Size",
+        "Installed-Size is not a non-negative integer.",
+      );
     else installed_size = parsed;
   }
   const essentialText = textField("essential");
@@ -963,14 +966,7 @@ const parseControl = (
     const lowered = essentialText.toLowerCase();
     if (lowered === "yes") essential = true;
     else if (lowered === "no") essential = false;
-    else
-      issues.push({
-        kind: "malformed",
-        member: "control.tar",
-        field: "Essential",
-        detail: "Essential is not yes or no.",
-        offset: null,
-      });
+    else addControlIssue("Essential", "Essential is not yes or no.");
   }
   const description = textField("description");
   const descriptionNewline =
@@ -1012,17 +1008,10 @@ const parseControl = (
       if (parsed.firstUnread !== null) {
         const name = DEB_CONTROL_RELATIONSHIP_NAMES[field];
         const first = ellipsisExcerpt(parsed.firstUnread, 120);
-        issues.push({
-          kind: "malformed",
-          member: "control.tar",
-          field: name,
-          detail: unreadableRelationshipsDetail(
-            name,
-            parsed.unreadCount,
-            first,
-          ),
-          offset: null,
-        });
+        addControlIssue(
+          name,
+          unreadableRelationshipsDetail(name, parsed.unreadCount, first),
+        );
       }
       return [field, parsed.groups];
     }),
@@ -1036,13 +1025,7 @@ const parseControl = (
       : [{ name, interpreter: interpreterLine(bytes), bytes: bytes.length }];
   });
   if (bytes !== undefined && text === null)
-    issues.push({
-      kind: "malformed",
-      member: "control.tar",
-      field: "control",
-      detail: "control is not valid UTF-8.",
-      offset: null,
-    });
+    addControlIssue("control", "control is not valid UTF-8.");
   const redactedHomepage = redactRecordedTransportUrl(textField("homepage"));
   if (redactedHomepage.url_credentials_redacted)
     limitations.push(
@@ -1219,22 +1202,19 @@ export const parseDebPackage = async (
   );
   // Only the first debian-binary, control, and data member is read; a later
   // member with the same role is left unread and flagged as extra.
-  const seenRoles = new Set<DebArMember["role"]>();
-  const repeated_member_names: string[] = [];
+  const firstMembers = new Map<ParsedArMember["role"], ParsedArMember>();
   const extra_member_names: string[] = [];
-  for (const member of members) {
-    if (member.role === "unknown") {
+  const limitations: string[] = [...BASE_LIMITATIONS];
+  for (const member of arMembers) {
+    if (member.role === "unknown") extra_member_names.push(member.name);
+    else if (firstMembers.has(member.role)) {
       extra_member_names.push(member.name);
-    } else if (!seenRoles.has(member.role)) {
-      seenRoles.add(member.role);
-    } else {
-      repeated_member_names.push(member.name);
-      extra_member_names.push(member.name);
-    }
+      limitations.push(
+        `ar member ${member.name} repeats an earlier member's role and was not read.`,
+      );
+    } else firstMembers.set(member.role, member);
   }
-  const debianBinary = arMembers.find(
-    (member) => member.role === "debian-binary",
-  );
+  const debianBinary = firstMembers.get("debian-binary");
   const format_version =
     debianBinary === undefined
       ? null
@@ -1252,13 +1232,8 @@ export const parseDebPackage = async (
   let dataTar: TarParse | null = null;
   let examined_control_bytes = 0;
   let examined_data_bytes = 0;
-  const controlMember = arMembers.find((member) => member.role === "control");
-  const dataMember = arMembers.find((member) => member.role === "data");
-  const limitations: string[] = [...BASE_LIMITATIONS];
-  for (const name of repeated_member_names)
-    limitations.push(
-      `ar member ${name} repeats an earlier member's role and was not read.`,
-    );
+  const controlMember = firstMembers.get("control");
+  const dataMember = firstMembers.get("data");
   const snapshot = (): DebPackage =>
     draftReport({
       artifact,
