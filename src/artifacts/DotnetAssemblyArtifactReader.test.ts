@@ -211,3 +211,54 @@ it("lists every embedded resource in its directory range", async () => {
     "Strings.resources": "",
   });
 });
+
+it("names its own controls for the decode budget and retained names", async () => {
+  const bytes = buildManagedPeFixture();
+  const budget = await inspect(bytes, { representation_bytes: 1 });
+  expect(budget.failure).toMatchObject({
+    reason: "limit",
+    readerLimit: {
+      parameter: "artifact_limits.dotnet_assembly.representation_bytes",
+      effective_value: 1,
+      unit: "bytes",
+    },
+  });
+  const names = await inspect(
+    buildManagedPeFixture({
+      extraResources: [{ name: "Second.resources", data: Buffer.of(1) }],
+    }),
+    { retained_name_bytes: 20 },
+  );
+  expect(names.entries).toEqual([]);
+  expect(names.failure).toMatchObject({
+    reason: "limit",
+    readerLimit: {
+      parameter: "artifact_limits.dotnet_assembly.retained_name_bytes",
+      effective_value: 20,
+      // "Fixture.resources" and "Second.resources" are 17 and 16 bytes.
+      required_value: 33,
+      unit: "bytes",
+    },
+  });
+});
+
+it("skips a row whose name cannot be read and keeps the others", async () => {
+  const bytes = buildManagedPeFixture({
+    extraResources: [{ name: "Kept.resources", data: Buffer.from("kept") }],
+  });
+  // Make the first row's name invalid UTF-8 in the string heap.
+  bytes[bytes.indexOf(Buffer.from("Fixture.resources"))] = 0xff;
+  const result = await inspect(bytes);
+  expect(result.failure).toBeUndefined();
+  expect(result.entries.map(({ path }) => path)).toEqual(["Kept.resources"]);
+  expect(result.contents.get("Kept.resources")?.toString()).toBe("kept");
+  expect(result.metadata).toMatchObject({ resource_count: 2 });
+  expect(result.coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        "1 manifest resource row(s) cannot be read and were skipped.",
+      ],
+    },
+  ]);
+});

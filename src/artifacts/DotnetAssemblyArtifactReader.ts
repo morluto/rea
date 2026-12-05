@@ -12,9 +12,11 @@ import {
   readManifestResourceRow,
   type ManifestResourceRow,
 } from "../domain/managed/managedMetadataInventoryRows.js";
+import { ManagedRepresentationFailure } from "../domain/managed/managedDecodeBudget.js";
 import {
   ManagedReaderFailure,
   managedIssueTargetFailure,
+  readManagedValue,
 } from "../domain/managed/managedReaderFailure.js";
 import type { ManagedParseIssue } from "../domain/managed/managedArtifact.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
@@ -59,7 +61,17 @@ const logicalResourcePath = (name: string): string | null => {
 };
 
 /** The managed reader's refusal as this format's failure. */
-const managedFailure = (cause: ManagedReaderFailure): ArtifactReaderFailure => {
+const managedFailure = (
+  cause: ManagedReaderFailure,
+  representationBytes: number,
+): ArtifactReaderFailure => {
+  // The decode budget is this group's control, so a retry can raise it.
+  if (cause instanceof ManagedRepresentationFailure)
+    return artifactReaderLimitFailure(
+      "artifact_limits.dotnet_assembly.representation_bytes",
+      representationBytes,
+      "bytes",
+    );
   const failure = managedIssueTargetFailure(cause.issue);
   return failure === undefined
     ? new ArtifactReaderFailure("limit", cause.message, {
@@ -160,12 +172,19 @@ export class DotnetAssemblyArtifactReader extends PositionalArtifactReader<
     const bytes = await read(metadata.offset, metadata.size);
     this.assertOpen(signal);
 
-    // Invalid implementation indexes are counted below, not listed one by one.
+    // Row issues are counted below, not listed one by one.
     const issues: ManagedParseIssue[] = [];
-    let rows: ManifestResourceRow[];
+    const rows: ManifestResourceRow[] = [];
+    let rowCount: number;
+    let unreadableRows = 0;
     try {
-      const layout = readManagedMetadataLayout(bytes, 0, bytes.length);
-      const rowCount = layout.table(MANIFEST_RESOURCE_TABLE)?.rowCount ?? 0;
+      const layout = readManagedMetadataLayout(
+        bytes,
+        0,
+        bytes.length,
+        this.limits.representation_bytes,
+      );
+      rowCount = layout.table(MANIFEST_RESOURCE_TABLE)?.rowCount ?? 0;
       if (rowCount > this.limits.resource_count)
         throw artifactReaderLimitFailure(
           "artifact_limits.dotnet_assembly.resource_count",
@@ -173,11 +192,18 @@ export class DotnetAssemblyArtifactReader extends PositionalArtifactReader<
           "count",
           rowCount,
         );
-      rows = [];
-      for (let row = 1; row <= rowCount; row += 1)
-        rows.push(readManifestResourceRow(bytes, layout, row, issues));
+      // A row whose name cannot be read is skipped; budgets still stop.
+      for (let row = 1; row <= rowCount; row += 1) {
+        const value = readManagedValue(
+          () => readManifestResourceRow(bytes, layout, row, issues),
+          issues,
+        );
+        if (value === undefined) unreadableRows += 1;
+        else rows.push(value);
+      }
     } catch (cause: unknown) {
-      if (cause instanceof ManagedReaderFailure) throw managedFailure(cause);
+      if (cause instanceof ManagedReaderFailure)
+        throw managedFailure(cause, this.limits.representation_bytes);
       throw cause;
     }
 
@@ -187,6 +213,19 @@ export class DotnetAssemblyArtifactReader extends PositionalArtifactReader<
     const linked = rows.filter(
       ({ implementation }) => implementation.kind === "valid",
     );
+    // Every row may repeat one cached name; each listed copy is output, so
+    // all of them count before anything is built.
+    const requiredNameBytes = [...embedded, ...linked].reduce(
+      (total, { name }) => total + Buffer.byteLength(name, "utf8"),
+      0,
+    );
+    if (requiredNameBytes > this.limits.retained_name_bytes)
+      throw artifactReaderLimitFailure(
+        "artifact_limits.dotnet_assembly.retained_name_bytes",
+        this.limits.retained_name_bytes,
+        "bytes",
+        requiredNameBytes,
+      );
     const lengths =
       resources === null
         ? new Map<ManifestResourceRow, number>()
@@ -250,6 +289,10 @@ export class DotnetAssemblyArtifactReader extends PositionalArtifactReader<
       limitations.push(
         `${String(linked.length)} manifest resource(s) are linked from another file or assembly; their bytes are not in this module.`,
       );
+    if (unreadableRows > 0)
+      limitations.push(
+        `${String(unreadableRows)} manifest resource row(s) cannot be read and were skipped.`,
+      );
     if (invalidRows > 0)
       limitations.push(
         `${String(invalidRows)} manifest resource row(s) have an invalid implementation index.`,
@@ -271,14 +314,19 @@ export class DotnetAssemblyArtifactReader extends PositionalArtifactReader<
       entries,
       coverage: {
         status:
-          invalidRows + outOfRange + unsafeNames + duplicateNames === 0
+          unreadableRows +
+            invalidRows +
+            outOfRange +
+            unsafeNames +
+            duplicateNames ===
+          0
             ? "complete"
             : "unknown",
         limitations,
       },
       formatMetadata: {
         kind: "dotnet-assembly",
-        resource_count: rows.length,
+        resource_count: rowCount,
         embedded_count: embedded.length,
         linked_resources: linked.map((row) => ({
           resource_name: row.name,
