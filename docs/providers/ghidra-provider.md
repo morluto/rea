@@ -193,6 +193,48 @@ CRLF each end a line, as in Ghidra's parser),
 what its parser would accept without applying; see the
 [native guide](../guides/native/native-investigation.md).
 
+## Type and field references
+
+`find_native_type_references` finds data and code that use one database type,
+selected by exact category path, or one of its struct, union or enum members
+(`field`). It reads these sources and labels each row with one:
+
+| `source`                | What it reads                                                                                                  |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `listing-typed-data`    | Defined data of the type, or of a type containing it, through Ghidra's defined-data type search                |
+| `function-signature`    | Return types, parameters and variables of the type, and field tokens in those functions' decompiled C          |
+| `requested-procedure`   | Field tokens in the decompiled C of the function `procedure` selected when its signature does not use the type |
+| `decompiler-discovered` | Field tokens in the decompiled C of a function examined only because `discover_types` was true                 |
+
+The selected type is matched by its identity, through pointers, arrays and
+typedefs that lead to it: selecting a typedef such as `count_t` reports uses of
+`count_t`, not every use of its base type `unsigned long`. A `field` belongs to
+the type that owns the member, so a field query on a typedef of a struct
+matches uses of that struct. Field tokens match when their owning type is the
+member owner. `access` is `read`, `write` or `read-write` when
+the field address reaches a p-code `LOAD` or `STORE`, `address-of` when it
+flows elsewhere, `declaration` for typed data, parameters, locals and return
+types, and `unknown` otherwise; it describes the decompilation, not runtime
+behavior. Enum members match constant tokens the decompiler typed as the enum.
+
+Candidate functions are those whose applied signature or variables use the
+type. `discover_types: true` adds their callers and functions that hold typed
+data of the type, the same lineage Ghidra's own data type reference finder
+decompiles. `max_functions` (default 64, at most 1024) bounds decompilation;
+candidates past it are counted in `coverage.functions_skipped_budget`, failed
+decompilations in `functions_failed`, and `coverage.complete` is false when
+either is non-zero. `coverage.failed_functions` names the first 16 failed
+candidates with a `code` (`decompile_timed_out`, `decompile_failed` or
+`no_decompilation`) and Ghidra's `reason`; after a timeout, raise
+`ghidra.decompile_timeout_seconds` with `update_analysis_settings` and repeat
+the query. Each decompilation reuses the session's decompiler, deadline and
+cache. Results are not replayed from an analysis snapshot, so a raised timeout
+or payload allowance takes effect on the next query. An unknown type or field is refused with `invalid_request`
+naming `type` or `field`. Rows are ordered by address and paged with `limit`
+and `next_cursor`; every page repeats the search, so an edit between pages can
+shift rows. The operation does not change the database and is available on
+Windows P0.
+
 ## PE debug-symbol coverage
 
 The post-analysis handshake reports Ghidra's PDB Program Information attributes:

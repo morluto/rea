@@ -204,6 +204,11 @@ export const ghidraOperationLimitations = (
           ? "Metadata edits invalidate immutable analysis snapshots. Normal close saves edits to the owned checkpoint; cancellation or process failure can lose edits after the last successful save."
           : "Metadata edits invalidate immutable analysis snapshots and are discarded on close; this is not a saved Ghidra project.",
       ];
+    case "find_native_type_references":
+      return [
+        "The type is selected by exact category path in the Program's data type manager and matched by that identity, through pointers, arrays and typedefs to it: a typedef matches its own uses, not every use of its base type. A field must name a struct or union member or an enum member; a field query matches uses of the type that owns the member, the typedef's base when a typedef is selected. Listing rows come from Ghidra's defined-data type search. Code rows come from decompiled C of the examined functions: field tokens whose owning type is the member owner, and for enums constant tokens typed as the enum. access classifies the field address's p-code uses; it does not establish runtime behavior.",
+        "Candidates are functions whose applied return type, parameters or variables use the type, in entry order; discover_types adds their callers and functions that hold typed data of the type, following Ghidra's own data type reference finder. max_functions bounds decompilation; skipped and failed candidates leave coverage partial, and coverage.failed_functions names up to 16 failed candidates with Ghidra's reason. Decompilations reuse the session's decompiler, its deadline and its cache. Results are reobserved rather than replayed from a snapshot, since they depend on the current decompiler timeout and payload allowance.",
+      ];
     case "set_address_name":
     case "set_addresses_names":
       return [
@@ -312,8 +317,9 @@ export const CAPABILITIES: readonly CapabilityDescriptor[] = Object.freeze(
         : {}),
       available: true,
       reason: null,
-      // Dossier projections consume runtime budgets. Reobserve even an imported
-      // snapshot so a raised or lowered budget cannot replay stale flow coverage.
+      // Dossier projections and type reference searches consume runtime
+      // decompiler budgets (timeout, payload). Reobserve even an imported
+      // snapshot so a raised or lowered budget cannot replay stale coverage.
       // The Java bridge keeps completed decompilations of the current Program
       // state, so reobserving does not run the native decompiler again.
       ...(GHIDRA_MUTATING_OPERATIONS.has(operation) ||
@@ -321,7 +327,8 @@ export const CAPABILITIES: readonly CapabilityDescriptor[] = Object.freeze(
         ? {}
         : {
             cachePolicy:
-              operation === "analyze_function"
+              operation === "analyze_function" ||
+              operation === "find_native_type_references"
                 ? ("live" as const)
                 : ("snapshot" as const),
           }),

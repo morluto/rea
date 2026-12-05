@@ -189,3 +189,12 @@ it("advertises inspect_macho's temporary private operand filesystem writes", () 
     launchesProcess: true,
   });
 });
+
+it("advertises type reference search with the same evidence effects as type inspection", () => {
+  const search = contractNamed("find_native_type_references");
+  expect(search?.effects).toEqual(
+    contractNamed("inspect_native_data_type")?.effects,
+  );
+  expect(search?.effects).toMatchObject({ mutatesTarget: false });
+  expect(search?.annotations).toMatchObject({ destructiveHint: false });
+});

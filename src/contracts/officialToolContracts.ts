@@ -26,6 +26,7 @@ import {
   nativeDataTypeInputSchema,
   NATIVE_DATA_TYPE_SELECTOR_RULE,
 } from "../domain/native/nativeDataType.js";
+import { nativeDataTypeReferencesInputSchema } from "../domain/native/nativeDataTypeReferences.js";
 import { nativeInstructionInputSchema } from "../domain/native/nativeInstruction.js";
 import { functionInstructionInputSchema } from "./functionInstructionContract.js";
 import { HOPPER_MEMORY_TOOL_DEFINITIONS } from "./hopperMemoryContracts.js";
@@ -44,6 +45,7 @@ const OFFICIAL_CLI_CONTRACTS: ReadonlySet<string> = new Set([
   "define_native_data_types",
   "inspect_native_load_image",
   "inspect_native_data_type",
+  "find_native_type_references",
   "inspect_native_instruction",
   "resolve_native_call_targets",
   "list_procedures",
@@ -102,7 +104,7 @@ export const OFFICIAL_TOOL_CONTRACTS = [
       launchesProcess: true,
       writesFilesystem: true,
     }),
-    "Add caller-authored C struct, union, enum and typedef definitions to the analysis database, e.g. declarations `struct session { int id; struct session *next; };`, so annotate_native_function signatures can use them. All are stored or none; a name the database already holds is refused, never replaced. Returns each type's id for inspect_native_data_type, which reports source caller-defined. Changes analysis metadata, never executable bytes; persistence follows annotate_native_function. Windows P0 and providers without this capability are unsupported.",
+    "Add caller-authored C struct, union, enum and typedef definitions to the analysis database, e.g. declarations `struct session { int id; struct session *next; };`, so annotate_native_function signatures can use them; find_native_type_references then lists the code that uses them. All are stored or none; a name the database already holds is refused, never replaced. Returns each type's id for inspect_native_data_type, which reports source caller-defined. Changes analysis metadata, never executable bytes; persistence follows annotate_native_function. Windows P0 and providers without this capability are unsupported.",
     nativeDataTypeDefinitionsInputSchema,
   ),
   official(
@@ -115,8 +117,14 @@ export const OFFICIAL_TOOL_CONTRACTS = [
   official(
     "inspect_native_data_type",
     evidenceEffects,
-    `Inspect one recovered or caller-defined type by exact database category path or defined typed data address. ${NATIVE_DATA_TYPE_SELECTOR_RULE} Returns observed size, alignment, packing, fields, bitfields, enum values, and child type identities; source-level authority and flexible-tail semantics remain unknown unless substantiated.`,
+    `Inspect one recovered or caller-defined type by exact database category path or defined typed data address. ${NATIVE_DATA_TYPE_SELECTOR_RULE} Returns observed size, alignment, packing, fields, bitfields, enum values, and child type identities; source-level authority and flexible-tail semantics remain unknown unless substantiated. Use find_native_type_references for the code that uses a type or field.`,
     nativeDataTypeInputSchema,
+  ),
+  official(
+    "find_native_type_references",
+    evidenceEffects,
+    "Find code and data that use one database type or one of its fields, e.g. type `/rea_caller_defined/session` with field `mask`, after define_native_data_types and annotate_native_function applied it. Returns paged rows with address, containing function, access (read, write, read-write, address-of, declaration or unknown, from decompiler p-code) and source (listing-typed-data, function-signature, requested-procedure, decompiler-discovered). By default only functions whose applied signature or variables use the type are decompiled; discover_types also examines their callers and functions holding typed data of it. max_functions bounds decompilation and coverage reports skipped and failed functions; rows with incomplete coverage, or none, do not prove the type is unused elsewhere. Read-only. Providers without this capability are unsupported.",
+    nativeDataTypeReferencesInputSchema,
   ),
   official(
     "inspect_native_instruction",

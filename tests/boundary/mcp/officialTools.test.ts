@@ -59,6 +59,39 @@ it("returns typed Hopper byte-search unavailability without launching the provid
   });
 });
 
+it("reports type reference search as unavailable for Hopper without launching it", async () => {
+  const [target] = await createBinarySessionTargets();
+  const config = parseConfig({ HOPPER_LAUNCHER_PATH: process.execPath });
+  if (!config.ok) throw config.error;
+  const provider = new HopperProvider(config.value, silentLogger, {}, "linux");
+  const session = composeBinarySession(
+    new AnalysisProviderRegistry([provider]),
+  );
+  const { client } = await createApplicationMcpHarness({
+    session,
+    serverOptions: { logger: silentLogger },
+    clientIdentity: { name: "hopper-type-references", version: "1" },
+  });
+  const opened = await client.callTool({
+    name: "open_binary",
+    arguments: { path: target },
+  });
+  expect(opened.isError).not.toBe(true);
+  const result = await client.callTool({
+    name: "find_native_type_references",
+    arguments: { type: "/rea_caller_defined/session", field: "mask" },
+  });
+  expect(parseMcpToolError(result)).toMatchObject({
+    error: {
+      code: "capability_unavailable",
+      details: {
+        provider_id: "hopper",
+        operation: "find_native_type_references",
+      },
+    },
+  });
+});
+
 it("advertises strict masked-byte arguments and bounded pages", () => {
   const contract = OFFICIAL_TOOL_CONTRACTS.find(
     ({ name }) => name === "search_bytes",

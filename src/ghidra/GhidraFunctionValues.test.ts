@@ -9,9 +9,11 @@ import {
   compactCallTargets,
 } from "../domain/native/nativeInstruction.fixture.js";
 import {
+  parseGhidraFunctionInput,
   parseGhidraFunctionResult,
   type GhidraFunctionOperation,
 } from "./GhidraFunctionValues.js";
+import { sessionMaskReferences } from "../domain/native/nativeDataTypeReferences.fixture.js";
 import {
   ghidraFunctionClassification,
   ghidraFunctionDossier,
@@ -1394,4 +1396,44 @@ it("accepts an address outside every function as an incoming-reference target, w
       observation({ ...ghidraFunctionIdentity(), classification: null }),
     ),
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
+});
+
+describe("Ghidra type reference search values", () => {
+  it("sends every bridge key, with omitted options at their defaults", () => {
+    const parsed = parseGhidraFunctionInput("find_native_type_references", {
+      type: "/rea_caller_defined/session",
+      field: "mask",
+    });
+    expect(parsed).toEqual({
+      ok: true,
+      value: {
+        document: null,
+        type: "/rea_caller_defined/session",
+        field: "mask",
+        procedure: null,
+        discover_types: false,
+        max_functions: 64,
+        limit: 100,
+        cursor: null,
+      },
+    });
+  });
+
+  it("returns the bridge reply unchanged and refuses unaccounted coverage", () => {
+    const reply = jsonValueSchema.parse(sessionMaskReferences());
+    const parsed = parseGhidraFunctionResult(
+      "find_native_type_references",
+      reply,
+    );
+    expect(parsed.ok && parsed.value.value).toEqual(reply);
+    const partial = sessionMaskReferences();
+    const refused = parseGhidraFunctionResult(
+      "find_native_type_references",
+      jsonValueSchema.parse({
+        ...partial,
+        coverage: { ...partial.coverage, functions_failed: 1 },
+      }),
+    );
+    expect(refused.ok).toBe(false);
+  });
 });

@@ -33,6 +33,7 @@ import {
   minimalContractResult,
 } from "../../fixtures/minimalContractResult.js";
 import { minimalMachoImage } from "../../fixtures/nativeHeaders.js";
+import { sessionMaskReferences } from "../../../src/domain/native/nativeDataTypeReferences.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { ownArtifactSession } from "../../support/mcp/artifactSession.js";
@@ -144,6 +145,9 @@ const authoredResults = new Map<string, JsonValue>([
       complete: false,
     },
   ],
+  // Coverage counts must account for every candidate and agree with
+  // `complete`, which a schema-generated reply does not satisfy.
+  ["find_native_type_references", sessionMaskReferences()],
   ["observe_native_ui", nativeUiResult],
   [
     "capture_native_ui_scenario",
