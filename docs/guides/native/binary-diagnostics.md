@@ -342,8 +342,10 @@ and language. Other resource payload formats remain opaque.
 `max_file_bytes`, the [read allowance](../../reference/limits-and-recovery.md#static-reader-read-allowance) for headers, directories and resource
 ranges, defaults to 64 MiB (maximum 512 MiB); `max_entries` defaults to
 16384, the largest stock Windows resource image measured with headroom
-(maximum 65536). CLI options are `--max-file-bytes` and `--max-entries`.
-Metadata is bounded to 8 MiB; exceeding any budget fails without truncation.
+(maximum 65536); `max_metadata_bytes` bounds the complete result and defaults
+to 8 MiB (maximum 256 MiB). CLI options are `--max-file-bytes`,
+`--max-entries` and `--max-metadata-bytes`. Exceeding any budget fails without
+truncation.
 Parser refusals report the exhausted limit and enforced maximum in
 `details.reported_limits`.
 Large Evidence envelopes may require a caller-configured MCP transport receive
