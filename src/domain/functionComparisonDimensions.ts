@@ -417,18 +417,13 @@ const compareRepeatedStringRows = (
     return null;
   const leftByContent = groupStringsByContent(left);
   const rightByContent = groupStringsByContent(right);
-  let changed = !sameMultiset(
-    left.flatMap(({ content }) => (content === null ? [] : [content])),
-    right.flatMap(({ content }) => (content === null ? [] : [content])),
-  );
+  let changed = left.length !== right.length;
+  for (const [content, rows] of leftByContent)
+    changed ||= rows.length !== rightByContent.get(content)?.length;
   const limitations = new Set<string>();
-  for (const content of new Set([
-    ...leftByContent.keys(),
-    ...rightByContent.keys(),
-  ])) {
-    const leftRows = leftByContent.get(content) ?? [];
-    const rightRows = rightByContent.get(content) ?? [];
-    if (leftRows.length !== rightRows.length) continue;
+  for (const [content, leftRows] of leftByContent) {
+    const rightRows = rightByContent.get(content);
+    if (rightRows?.length !== leftRows.length) continue;
     const leftMetadata = leftRows.map(({ metadata }) => metadata);
     const rightMetadata = rightRows.map(({ metadata }) => metadata);
     if (
