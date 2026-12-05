@@ -259,10 +259,14 @@ export type ArReaderLimits = z.output<typeof arReaderLimitsSchema>;
 export const DEFAULT_DOTNET_ASSEMBLY_READER_LIMITS = {
   resource_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
   metadata_bytes: 64 * 1024 * 1024,
+  representation_bytes: 64 * 1024 * 1024,
+  retained_name_bytes: 16 * 1024 * 1024,
 };
 export const dotnetAssemblyReaderLimitsSchema = z.strictObject({
   resource_count: count,
   metadata_bytes: representedBytes,
+  representation_bytes: representedBytes,
+  retained_name_bytes: bytes,
 });
 export type DotnetAssemblyReaderLimits = z.output<
   typeof dotnetAssemblyReaderLimitsSchema
@@ -522,10 +526,14 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
         dotnetAssemblyReaderLimitsSchema.shape.resource_count.exactOptional(),
       metadata_bytes:
         dotnetAssemblyReaderLimitsSchema.shape.metadata_bytes.exactOptional(),
+      representation_bytes:
+        dotnetAssemblyReaderLimitsSchema.shape.representation_bytes.exactOptional(),
+      retained_name_bytes:
+        dotnetAssemblyReaderLimitsSchema.shape.retained_name_bytes.exactOptional(),
     })
     .exactOptional()
     .describe(
-      `.NET assembly manifest resource admission; omitted fields use ${JSON.stringify(DEFAULT_DOTNET_ASSEMBLY_READER_LIMITS)}. Metadata bytes bound the CLI metadata read to list ManifestResource rows; resource bytes are served from the file and not read into memory.`,
+      `.NET assembly manifest resource admission; omitted fields use ${JSON.stringify(DEFAULT_DOTNET_ASSEMBLY_READER_LIMITS)}. Metadata bytes bound the CLI metadata read to list ManifestResource rows; representation bytes bound the decoded metadata rows and names; retained name bytes count every listed resource name, including names several rows share. Resource bytes are served from the file and not read into memory.`,
     ),
   dotnet_resources: z
     .strictObject({

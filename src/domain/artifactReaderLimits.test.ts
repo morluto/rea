@@ -97,6 +97,8 @@ it("resolves .NET assembly resource counts from the shared setting and keeps his
   expect(resolveArtifactReaderLimits(undefined, 12).dotnet_assembly).toEqual({
     resource_count: 12,
     metadata_bytes: 64 * 1024 * 1024,
+    representation_bytes: 64 * 1024 * 1024,
+    retained_name_bytes: 16 * 1024 * 1024,
   });
   expect(
     artifactMemberCountSelected(
