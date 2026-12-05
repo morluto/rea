@@ -5,7 +5,8 @@ and embeds it in its `<Assembly>.g.resources` set. Use
 `rea inspect-baml view.baml --json` or MCP `inspect_baml` to decode one such
 document without loading WPF, .NET or the document's own assemblies.
 
-To reach the BAML of an application:
+`inspect_artifact` recognises a file that starts with the MSBAML header as
+`baml` and proposes `inspect_baml`. To reach the BAML of an application:
 
 ```sh
 rea inspect-artifact App.exe --json
@@ -59,9 +60,14 @@ The per-call budgets are:
 - `max_file_bytes`: 16 MiB by default, up to 64 MiB.
 - `max_records`: 262,144 by default.
 - `max_elements`: 16,384 by default.
+- `max_text_bytes`: 64 MiB of reported names and values by default, counting
+  a declared name again for every record that uses it.
 
-A malformed or truncated stream, a reader version other than 0.96 and an
-exhausted budget fail without partial success. A budget failure names the
+A malformed or truncated stream fails without partial success. This
+includes a property scope outside an element, deferred content past its
+section, and a dictionary key whose value position does not start an
+element. A reader version other than 0.96 and an exhausted budget also fail
+without partial success. A budget failure names the
 parameter to raise.
 
 The record layouts follow dotnet/wpf
