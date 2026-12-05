@@ -38,6 +38,7 @@
 * **artifacts:** inspect SWF and extract embedded payloads ([#15264](https://github.com/morluto/rea/issues/15264)) ([3e3c2ba](https://github.com/morluto/rea/commit/3e3c2ba1cca0b65e53f3e194c70d24cffb75a55a)), refs [#3614](https://github.com/morluto/rea/issues/3614)
 * **artifacts:** inventory Android super image metadata ([#14928](https://github.com/morluto/rea/issues/14928)) ([a5aee4f](https://github.com/morluto/rea/commit/a5aee4f9e954e68496b0e50d377dab79baae29cf))
 * **artifacts:** inventory standalone Unix ar archives offline ([#15224](https://github.com/morluto/rea/issues/15224)) ([bd6ff67](https://github.com/morluto/rea/commit/bd6ff678c4e73aedf2a096e3e8bc35bc5554e6df))
+* **artifacts:** read ESP8266 images when the caller names the chip ([#16662](https://github.com/morluto/rea/issues/16662)) ([639da1a](https://github.com/morluto/rea/commit/639da1a3cf8ec1bf573cc6908db5fc529191d1f7))
 * **build:** add non-turbo source-build path for freebsd ([#15247](https://github.com/morluto/rea/issues/15247)) ([cfaee2f](https://github.com/morluto/rea/commit/cfaee2f5f75e25d55f600a5e3647e580e82bd94f))
 * **config:** persist REA_WABT_BIN_DIRECTORY in the user config file ([30bac88](https://github.com/morluto/rea/commit/30bac88e18d3d79908e388c7c583dd3c4135a0ec))
 * **evidence:** page retained procedure aliases ([#9325](https://github.com/morluto/rea/issues/9325)) ([6a728ba](https://github.com/morluto/rea/commit/6a728ba419aa09867b4adff5477b9fcf99e631c2))
