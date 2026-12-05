@@ -82,10 +82,8 @@ import {
   readGhidraLanguageCatalog,
 } from "./GhidraLanguageCatalog.js";
 import { ghidraFileDialect } from "./GhidraFileArtifacts.js";
-import {
-  ghidraProcessorUnsupportedReason,
-  isGhidraPspTarget,
-} from "./GhidraPspProfile.js";
+import { ghidraProcessorUnsupportedReason } from "./GhidraProcessorAdmission.js";
+import { isGhidraPspTarget } from "./GhidraPspProfile.js";
 import { resolveGhidraExtensions } from "./extensions/GhidraExtensions.js";
 import { GHIDRA_PROVIDER_IDENTITY } from "./GhidraProviderMetadata.js";
 import {
@@ -294,18 +292,18 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       };
     if (hostPlatform === "win32")
       return inspectWindowsP0TargetSupport(target, diagnostics);
-    const mipsReason =
+    const processorReason =
       isGhidraPspTarget(target) &&
       (hostPlatform !== "linux" ||
         (this.installationHost?.architecture ?? HOST_PLATFORM.architecture) !==
           "x64")
         ? "The initial PSP Allegrex profile is verified on Linux x64 only."
         : ghidraProcessorUnsupportedReason(target);
-    if (mipsReason !== null)
+    if (processorReason !== null)
       return {
         status: "unsupported",
         code: "architecture_unsupported",
-        reason: mipsReason,
+        reason: processorReason,
         diagnostics,
       };
     if (

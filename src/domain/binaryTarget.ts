@@ -16,6 +16,7 @@ import {
   type RiscvElfMetadata,
   type UniversalMachOSlice,
   type UniversalMachOSliceIdentity,
+  type XtensaElfMetadata,
 } from "./binaryTargetTypes.js";
 import { err, ok, type Result } from "./result.js";
 import {
@@ -94,6 +95,7 @@ export type ExecutableMetadata =
       readonly format: "elf";
       readonly architecture: "xtensa";
       readonly availableArchitectures: readonly "xtensa"[];
+      readonly xtensa: XtensaElfMetadata;
     }
   | {
       readonly format: "mach-o";
@@ -590,11 +592,13 @@ const parseElf = (
       availableArchitectures: [architecture],
       arm: { elfClass, byteOrder, type, flags },
     });
+  // Header facts only; target resolution adds what `.xtensa.info` declares.
   if (architecture === "xtensa")
     return ok({
       format: "elf",
       architecture,
       availableArchitectures: [architecture],
+      xtensa: { elfClass, byteOrder, type, flags },
     });
   return ok({
     format: "elf",
