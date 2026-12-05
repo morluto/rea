@@ -76,3 +76,15 @@ it("rejects a Resources directory past the end of the file", async () => {
     reason: "The CLI Resources directory cannot be mapped",
   });
 });
+
+it("rejects a CLI header that declares or holds fewer than 72 bytes", async () => {
+  const short = buildManagedPeFixture();
+  short.writeUInt32LE(48, cliHeader(short));
+  expect(await locate(short)).toEqual({
+    state: "malformed",
+    reason: "The CLI header is truncated",
+  });
+  const bytes = buildManagedPeFixture();
+  const cut = bytes.subarray(0, cliHeader(bytes) + 40);
+  expect(await locate(cut)).toMatchObject({ state: "malformed" });
+});

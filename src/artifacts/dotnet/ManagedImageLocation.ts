@@ -91,7 +91,13 @@ export const locateManagedImage = async (
   const cli = readManagedCliHeaderPrefix(
     await read(cliOffset, MANAGED_CLI_HEADER_RESOURCES_PREFIX_BYTES),
   );
-  if (!cli.ok || cli.value.resources === undefined)
+  if (
+    !cli.ok ||
+    cli.value.resources === undefined ||
+    cli.value.headerSize < CLI_HEADER_BYTES ||
+    cli.value.headerSize > cliDirectory.size ||
+    cliOffset + CLI_HEADER_BYTES > fileSize
+  )
     return { state: "malformed", reason: "The CLI header is truncated" };
   const metadataOffset = mapped(
     cli.value.metadata.rva,
