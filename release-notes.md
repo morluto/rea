@@ -1034,6 +1034,7 @@
 * **setup:** reuse configuration cleanup failure handling ([#15856](https://github.com/morluto/rea/issues/15856)) ([552ec32](https://github.com/morluto/rea/commit/552ec327fe4faf5f730d35d5a3bea251c71927f8))
 * **setup:** reuse unresolved registration status projection ([#15742](https://github.com/morluto/rea/issues/15742)) ([cd2f4dd](https://github.com/morluto/rea/commit/cd2f4dd985b3cfb39202bf9fc736c70146ded63d))
 * **setup:** share aggregate uninstall status ([#15629](https://github.com/morluto/rea/issues/15629)) ([52c712c](https://github.com/morluto/rea/commit/52c712c26d0fc6293dc40c7ca4bff11078780886))
+* **setup:** share client inspection result type ([#17220](https://github.com/morluto/rea/issues/17220)) ([1002ac6](https://github.com/morluto/rea/commit/1002ac6fbcb987040b3ca3526ab682a73941a245))
 * **setup:** share Cline editor registration defaults ([#16213](https://github.com/morluto/rea/issues/16213)) ([3b8a105](https://github.com/morluto/rea/commit/3b8a1057dad7865185e02f3d7e8c26b4ef23e2ae))
 * **setup:** share Git client configuration paths ([#15605](https://github.com/morluto/rea/issues/15605)) ([1fe1aa9](https://github.com/morluto/rea/commit/1fe1aa975c151b785bd0948b670ac1cd1d8ad497))
 * **setup:** share installer output normalization ([#15609](https://github.com/morluto/rea/issues/15609)) ([da0760f](https://github.com/morluto/rea/commit/da0760f7f50b0dd8b58db326a49750da01c455bb))
