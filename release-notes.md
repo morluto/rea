@@ -906,6 +906,7 @@
 * **tooling:** share generated artifact check mode ([#16063](https://github.com/morluto/rea/issues/16063)) ([fe64c85](https://github.com/morluto/rea/commit/fe64c8571b38e03c10a00063baed43e75b228a50))
 * **trace:** share required view fields ([#16403](https://github.com/morluto/rea/issues/16403)) ([45c802b](https://github.com/morluto/rea/commit/45c802bcaa57d890d5f9f655182359cda19f27ad))
 * **ubi:** share erased-cache merge traversal ([#16181](https://github.com/morluto/rea/issues/16181)) ([b559cfd](https://github.com/morluto/rea/commit/b559cfdabbcec7d9fb324a1d00ef72b49e9b4f53))
+* **ubi:** share volume record field types ([#16894](https://github.com/morluto/rea/issues/16894)) ([a033f8a](https://github.com/morluto/rea/commit/a033f8a3416d5d5fdc5d90b4707dc0493a7f738b))
 * **uefi:** reuse retained page coverage assembly ([#16784](https://github.com/morluto/rea/issues/16784)) ([ffc3eda](https://github.com/morluto/rea/commit/ffc3eda0ca9c364c594acb89da24311bcfd4abdd))
 * **uefi:** share exact name matching across views ([#15714](https://github.com/morluto/rea/issues/15714)) ([edd86ce](https://github.com/morluto/rea/commit/edd86ceefb5db6bde9a6bd3e7f42fca37f0008b9))
 * **uefi:** share the NVRAM variable payload projection ([#15861](https://github.com/morluto/rea/issues/15861)) ([8aae53b](https://github.com/morluto/rea/commit/8aae53b55ce164cd1e2c6fed04d8d203937f0938))
