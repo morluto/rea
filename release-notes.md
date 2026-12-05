@@ -852,6 +852,7 @@
 * **macho:** share coded segment diagnostics ([#17017](https://github.com/morluto/rea/issues/17017)) ([f1bf91d](https://github.com/morluto/rea/commit/f1bf91df9b4bc03c5994849b9e888f990347c66d))
 * **macho:** share FAT slice identity projection ([#17192](https://github.com/morluto/rea/issues/17192)) ([9ff5cfc](https://github.com/morluto/rea/commit/9ff5cfc3eaf4b11d1e9636376d188bf03edeb615))
 * **macho:** share fixed-width name projection ([#16443](https://github.com/morluto/rea/issues/16443)) ([1e6d476](https://github.com/morluto/rea/commit/1e6d47667e33e82d9c55fbc342c28b2bceb104b0))
+* **macho:** share fixup decode progress fields ([#17214](https://github.com/morluto/rea/issues/17214)) ([3cd232e](https://github.com/morluto/rea/commit/3cd232eeeb0901df248d9db623b20a025be932be))
 * **macho:** share image table declaration checks ([#15551](https://github.com/morluto/rea/issues/15551)) ([78bd463](https://github.com/morluto/rea/commit/78bd463b3e40613fe7c1099e867b4a0447ad6661))
 * **macho:** share legacy pointer resolution ([#16036](https://github.com/morluto/rea/issues/16036)) ([617ef1a](https://github.com/morluto/rea/commit/617ef1a3366aa61470eaccda899cc3f3624502c1))
 * **macos-pkg:** emit retained PackageInfo fields directly ([#16731](https://github.com/morluto/rea/issues/16731)) ([80be901](https://github.com/morluto/rea/commit/80be901897a1c30754cd912c06f9ef19691bf204))
