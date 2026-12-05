@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   inspectNativeDispatchMetadata,
+  projectObjcClassMethods,
   swiftConformanceSchema,
 } from "./objcSwiftMetadata.js";
 
@@ -415,4 +416,35 @@ describe("dispatch implementation composite-key ordering parity", () => {
     expect(project(forward)).toEqual(expected);
     expect(project(reversed)).toEqual(expected);
   });
+});
+
+it("keeps a retained selector ambiguous when its conflicting implementation follows a denied pair", () => {
+  const implementation = (selector: string, address: string) =>
+    inspectNativeDispatchMetadata(
+      [{ address, name: `-[OneOwner ${selector}]` }],
+      1,
+    ).objc_dispatch_implementations[0]!;
+  const flat = [
+    implementation("A", "0x1"),
+    implementation("B", "0x3"),
+    implementation("A", "0x2"),
+  ];
+  const attempted: string[] = [];
+  const projected = projectObjcClassMethods(flat, (selector) => {
+    attempted.push(selector);
+    return attempted.length === 1;
+  });
+  expect(projected).toEqual([
+    {
+      selector: "A",
+      method_type: "instance",
+      address: null,
+      is_required: null,
+      is_optional: null,
+    },
+  ]);
+  expect(attempted).toEqual(["A", "B"]);
+  expect(
+    flat.map(({ implementation_address }) => implementation_address),
+  ).toEqual(["0x1", "0x3", "0x2"]);
 });

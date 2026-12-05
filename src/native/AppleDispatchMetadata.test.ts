@@ -3,8 +3,11 @@ import {
   fatImage,
   fatSliceRange,
 } from "../artifacts/apple/MachoImage.fixture.js";
+import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import { malformedInput } from "../domain/parseFailure.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as jsonOutputSize from "../domain/jsonValueByteLength.js";
+import { NATIVE_COMMAND_OUTPUT_BUDGET_BYTES } from "../domain/native/nativeCommandOutput.js";
 import { machoWithPropertyAttributes } from "../../tests/fixtures/objcPropertyMacho.js";
 import { objcRecordBudgetMacho } from "../../tests/fixtures/objcRecordBudgetMacho.js";
 import { decodeAppleDispatchMetadata } from "./AppleDispatchMetadata.fixture.js";
@@ -138,6 +141,44 @@ const fixture = (
   return bytes;
 };
 const provenance = { path: "/fixture/app", sha256: "a".repeat(64) };
+
+it("reports projected output exhaustion through the named limit and existing recovery", () => {
+  const measuredSize = vi
+    .spyOn(jsonOutputSize, "jsonValueByteLength")
+    .mockReturnValueOnce(NATIVE_COMMAND_OUTPUT_BUDGET_BYTES + 1);
+  try {
+    expect(() =>
+      decodeAppleDispatchMetadata(fixture(), 100, provenance),
+    ).toThrow(
+      expect.objectContaining({
+        _tag: "AnalysisResourceConstraintError",
+        operation: "inspect_native_dispatch_metadata",
+        resource: "capacity",
+        reportedLimits: {
+          max_output_bytes: NATIVE_COMMAND_OUTPUT_BUDGET_BYTES,
+        },
+        recovery: {
+          retryable: false,
+          measuredExhaustion: true,
+          remediationAction:
+            "Reduce max_records to inspect a smaller set of metadata records.",
+        },
+        cause: expect.objectContaining({
+          failure: expect.objectContaining({
+            kind: "limit",
+            format: "macho",
+            limit: {
+              name: "apple-metadata-output-bytes",
+              maximum: NATIVE_COMMAND_OUTPUT_BUDGET_BYTES,
+            },
+          }),
+        }),
+      }),
+    );
+  } finally {
+    measuredSize.mockRestore();
+  }
+});
 
 describe("decoded Objective-C property attributes", () => {
   it("retains quoted class names, ownership and accessors", () => {
@@ -1509,6 +1550,81 @@ describe("Objective-C ivar layout assigned by a Swift metadata initializer", () 
         ({ facet }) => facet === "objc_class_method_ivar_metadata",
       ),
     ).toMatchObject({ status: "complete", reason: null });
+  });
+});
+
+/** A 4,803-byte C++ struct encoding, longer than one 4 KiB page. */
+const longTypeEncoding = `{Wide=${'"m"i'.repeat(1199)}}`;
+
+/**
+ * Fixture whose `state` ivar type is `longTypeEncoding` at the start of the
+ * mapping's second page. Without the terminator, the string runs to the end
+ * of the only mapping.
+ */
+const longStringFixture = (terminated: boolean) => {
+  const page = fixture();
+  const bytes = Buffer.alloc(page.length + longTypeEncoding.length + 1);
+  page.copy(bytes);
+  // __DATA vmsize and filesize cover the appended string.
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  // Root class and metaclass, so superclass bindings add no coverage reasons.
+  bytes.writeUInt32LE(2, 0x300);
+  bytes.writeUInt32LE(3, 0x380);
+  bytes.writeBigUInt64LE(base + BigInt(page.length), 0x518);
+  bytes.write(
+    terminated ? `${longTypeEncoding}\0` : `${longTypeEncoding}i`,
+    page.length,
+  );
+  return decodeAppleDispatchMetadata(bytes, 100, provenance);
+};
+
+describe("Objective-C metadata strings longer than a page", () => {
+  it("decodes a type encoding of any length that ends inside its mapping", () => {
+    const result = longStringFixture(true);
+    expect(longTypeEncoding).toHaveLength(4803);
+    expect(result.objc_classes.map(({ name }) => name)).toEqual([
+      "Fixture",
+      "Fixture",
+    ]);
+    expect(
+      result.objc_ivars.map(
+        ({ name, type_encoding, offset, size, decode }) => ({
+          name,
+          type_encoding,
+          offset,
+          size,
+          decode,
+        }),
+      ),
+    ).toEqual([
+      {
+        name: "state",
+        type_encoding: longTypeEncoding,
+        offset: 8,
+        size: 0,
+        decode: { status: "decoded", reason: null },
+      },
+    ]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({ status: "complete", reason: null });
+  });
+
+  it("reports a string without a terminator before its mapping ends", () => {
+    const result = longStringFixture(false);
+    expect(result.objc_classes).toEqual([]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({
+      status: "partial",
+      reason:
+        "0x100000180: Unterminated or unmapped metadata string 0x100001000",
+    });
   });
 });
 
@@ -3594,6 +3710,7 @@ describe("Objective-C protocol class properties", () => {
     };
     expect(() =>
       decodeObjcDispatchFacets({
+        failure: () => {},
         sections: [{ name: "__objc_protolist", address: 0x1000n, size: 8 }],
         segments: [],
         readers,
@@ -3610,7 +3727,7 @@ describe("Objective-C protocol class properties", () => {
   });
 });
 
-describe("Objective-C class method owner index parity", () => {
+describe("Objective-C class method ownership", () => {
   it("projects instance and class methods accurately across multiple classes without cross-class leakage", () => {
     const result = emptyObjcDispatchResult();
     const classNames = ["Alpha", "Beta", "Alpha"]; // includes duplicate class name edge case
@@ -3685,6 +3802,7 @@ describe("Objective-C class method owner index parity", () => {
     };
     let budget = 1000;
     decodeObjcDispatchFacets({
+      failure: () => {},
       sections,
       segments,
       readers,
@@ -3710,10 +3828,260 @@ describe("Objective-C class method owner index parity", () => {
     expect(result.objc_classes[3]!.methods.map((m) => m.selector)).toEqual([
       "Beta_cls_1",
     ]);
-    // Duplicate class name sees prior entries for same (class_name, method_type), matching filter parity.
     expect(result.objc_classes[4]!.methods.map((m) => m.selector)).toEqual([
-      "Alpha_inst_0",
       "Alpha_inst_2",
     ]);
+  });
+});
+
+it.each([true, false])(
+  "tracks class-list coverage for long strings (terminated=%s)",
+  (terminated) => {
+    const result = longStringFixture(terminated);
+    expect(
+      result.coverage.find(({ facet }) => facet === "objc_class_list"),
+    ).toMatchObject({
+      status: terminated ? "complete" : "partial",
+      examined: 1,
+      decoded: terminated ? 1 : 0,
+    });
+  },
+);
+it("bounds repeated aliases to one long ivar encoding and reports an exhausted decode", () => {
+  const ivarCount = 200;
+  const template = fixture();
+  const ivarList = template.length;
+  const stringOffset = ivarList + 8 + ivarCount * 32;
+  const aliased = `{Wide=${'"m"i'.repeat(20_000)}}`;
+  const bytes = Buffer.alloc(stringOffset + aliased.length + 1);
+  template.copy(bytes);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  bytes.writeBigUInt64LE(base + BigInt(ivarList), 0x330);
+  bytes.writeUInt32LE(32, ivarList);
+  bytes.writeUInt32LE(ivarCount, ivarList + 4);
+  bytes.write(aliased, stringOffset);
+  for (let index = 0; index < ivarCount; index++) {
+    const entry = ivarList + 8 + index * 32;
+    template.copy(bytes, entry, 0x508, 0x528);
+    bytes.writeBigUInt64LE(base + BigInt(stringOffset), entry + 16);
+  }
+  const result = decodeAppleDispatchMetadata(bytes, 20_000, provenance);
+  const decoded = result.objc_ivars.filter(
+    (ivar) =>
+      ivar.decode.status === "decoded" && ivar.type_encoding === aliased,
+  );
+  expect(decoded.length).toBeGreaterThan(0);
+  expect(decoded.length).toBeLessThan(ivarCount);
+  // A value referenced by many records is charged for its repeated serialization.
+  expect(() =>
+    decodeAppleDispatchMetadata(bytes, 20_000, {
+      ...provenance,
+      path: "p".repeat(650_000),
+    }),
+  ).toThrow(AnalysisResourceConstraintError);
+  expect(
+    result.coverage.find(({ facet }) => facet === "metadata_string_budget"),
+  ).toMatchObject({
+    status: "partial",
+    reason: expect.stringContaining("16777216"),
+  });
+});
+
+describe("bounded Objective-C class identity projection", () => {
+  const scan = (bytes: Buffer, slots: number) =>
+    decodeAppleDispatchMetadata(
+      bytes,
+      slots,
+      provenance,
+      "arm64",
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+
+  it("reads verified identities without spending slots on ivars, methods or metaclasses", () => {
+    const bytes = fixture();
+    // Superclass decoding is deliberately unavailable. The class_ro_t name is still local.
+    bytes.writeUInt32LE(0, 0x300);
+    const result = scan(bytes, 1);
+    expect(result.objc_class_list_entries).toEqual([
+      { name: "Fixture", file_declared_address: "0x100000200" },
+    ]);
+    expect(result.objc_dispatch_implementations).toEqual([]);
+    expect(result.objc_ivars).toEqual([]);
+    expect(result.coverage).toContainEqual({
+      facet: "objc_class_list",
+      status: "complete",
+      reason: null,
+      examined: 1,
+      decoded: 1,
+    });
+  });
+
+  it("records unreadable slots and counts duplicates separately from distinct identities", () => {
+    const bytes = fixture();
+    bytes.writeBigUInt64LE(24n, 144);
+    bytes.writeBigUInt64LE(0n, 0x188);
+    bytes.writeBigUInt64LE(base + 0x200n, 0x190);
+    const result = scan(bytes, 3);
+    expect(result.objc_class_list_entries).toHaveLength(1);
+    expect(result.coverage).toContainEqual(
+      expect.objectContaining({
+        facet: "objc_class_list",
+        status: "partial",
+        examined: 3,
+        decoded: 2,
+      }),
+    );
+    expect(scan(bytes, 1).coverage).toContainEqual(
+      expect.objectContaining({
+        facet: "objc_class_list",
+        status: "partial",
+        examined: 1,
+        decoded: 1,
+      }),
+    );
+  });
+});
+
+it("reports the shared metadata string allowance in both full and class-only reads", () => {
+  const slots = 200;
+  const list = 0x1000;
+  const objects = list + slots * 8;
+  const ro = objects + slots * 48;
+  const text = ro + 96;
+  const bytes = Buffer.alloc(text + 100_001);
+  fixture().copy(bytes);
+  const ptr = (at: number, target: number) =>
+    bytes.writeBigUInt64LE(base + BigInt(target), at);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  ptr(136, list);
+  bytes.writeBigUInt64LE(BigInt(slots * 8), 144);
+  bytes.writeUInt32LE(list, 152);
+  bytes.writeUInt32LE(2, ro);
+  ptr(ro + 24, text);
+  bytes.fill(0x41, text, text + 100_000);
+  for (let i = 0; i < slots; i++) {
+    ptr(list + i * 8, objects + i * 48);
+    ptr(objects + i * 48 + 32, ro);
+  }
+  for (const identitiesOnly of [true, false]) {
+    const report = decodeAppleDispatchMetadata(
+      bytes,
+      20_000,
+      provenance,
+      "arm64",
+      undefined,
+      undefined,
+      undefined,
+      identitiesOnly,
+    );
+    expect(
+      report.coverage.find((c) => c.facet === "metadata_string_budget"),
+    ).toMatchObject({ status: "partial" });
+    expect(
+      report.coverage.find((c) => c.facet === "objc_class_list"),
+    ).toMatchObject({ status: "partial" });
+    expect(JSON.stringify(report).length).toBeLessThan(64 * 1024 * 1024);
+  }
+});
+
+const classMethodOwnerFixture = (
+  classCount: number,
+  sharedSelector?: string,
+) => {
+  const template = fixture();
+  const classList = template.length;
+  const classStorage = classList + classCount * 8;
+  const stride = 192;
+  const sharedSelectorOffset = classStorage + classCount * stride;
+  const bytes = Buffer.alloc(
+    sharedSelectorOffset +
+      (sharedSelector === undefined ? 0 : sharedSelector.length + 1),
+  );
+  if (sharedSelector !== undefined)
+    bytes.write(sharedSelector, sharedSelectorOffset);
+  template.copy(bytes);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  const ptr = (at: number, to: number) =>
+    bytes.writeBigUInt64LE(base + BigInt(to), at);
+  ptr(136, classList);
+  bytes.writeBigUInt64LE(BigInt(classCount * 8), 144);
+  bytes.writeUInt32LE(classList, 152);
+  for (let index = 0; index < classCount; index++) {
+    const object = classStorage + index * stride;
+    const ro = object + 40;
+    const method = object + 112;
+    const selector = object + 152;
+    ptr(classList + 8 * index, object);
+    ptr(object + 32, ro);
+    bytes.writeUInt32LE(2, ro);
+    ptr(ro + 24, 0x450);
+    ptr(ro + 32, method);
+    bytes.writeUInt32LE(24, method);
+    bytes.writeUInt32LE(1, method + 4);
+    ptr(
+      method + 8,
+      sharedSelector === undefined ? selector : sharedSelectorOffset,
+    );
+    ptr(method + 16, 0x5c0);
+    ptr(method + 24, 0x780 + index);
+    if (sharedSelector === undefined)
+      bytes.write(`unique_method_${index}:\0`, selector);
+  }
+  return { bytes, classStorage, stride };
+};
+
+it.each([2, 64])(
+  "keeps method ownership linear for %s distinct same-name classes",
+  (classCount) => {
+    const { bytes, classStorage, stride } = classMethodOwnerFixture(classCount);
+    const result = decodeAppleDispatchMetadata(bytes, 20_000, provenance);
+    expect(result.objc_classes).toHaveLength(classCount);
+    expect(result.objc_dispatch_implementations).toHaveLength(classCount);
+    expect(result.objc_classes.flatMap((entry) => entry.methods)).toHaveLength(
+      classCount,
+    );
+    expect(
+      result.objc_classes.map((entry) => ({
+        name: entry.name,
+        address: entry.location?.address,
+        methods: entry.methods.map(({ selector, address }) => ({
+          selector,
+          address,
+        })),
+      })),
+    ).toEqual(
+      Array.from({ length: classCount }, (_, index) => ({
+        name: "Fixture",
+        address: `0x${(base + BigInt(classStorage + index * stride)).toString(16)}`,
+        methods: [
+          {
+            selector: `unique_method_${index}:`,
+            address: Number(base) + 0x780 + index,
+          },
+        ],
+      })),
+    );
+  },
+);
+
+it("charges class-method projection bytes while preserving independently admitted flat rows", () => {
+  const count = 200;
+  const { bytes } = classMethodOwnerFixture(count, "x".repeat(83_810));
+  const result = decodeAppleDispatchMetadata(bytes, 20_000, provenance);
+  expect(result.objc_dispatch_implementations).toHaveLength(count);
+  const nested = result.objc_classes.flatMap((entry) => entry.methods);
+  expect(nested.length).toBeGreaterThan(0);
+  expect(nested.length).toBeLessThan(count);
+  expect(result.objc_classes.at(-1)?.decode).toMatchObject({
+    status: "partial",
+    reason: expect.stringContaining(
+      "class_method_projection_byte_budget_exhausted",
+    ),
   });
 });

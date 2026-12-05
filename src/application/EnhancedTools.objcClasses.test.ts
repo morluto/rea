@@ -1,3 +1,5 @@
+import { enhancedInputSchemas } from "../contracts/enhancedInputs.js";
+import type { z } from "zod";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -16,6 +18,7 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisOutputError,
   AnalysisCancelledError,
+  AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
 import { createAnalysisProfile } from "../domain/analysisProfile.js";
 import type { MachoTargetSelection } from "../domain/apple/machoTargetSelection.js";
@@ -57,13 +60,16 @@ const createPort = (
     sha256: string;
     names: Array<{ address: string; value: string }>;
     nameLimitations: string[];
+    maxRecords: number;
     metadataFailure: AnalysisError;
     bindings: MachoImportBinding[];
+    imageClasses: z.infer<typeof objcSwiftMetadataSchema>["objc_classes"];
+    stringBudget: z.infer<typeof objcSwiftMetadataSchema>["coverage"][number];
     targetSelection: MachoTargetSelection | null;
     nameProfile: boolean;
   }> = {},
 ): AnalysisOperationPort => ({
-  execute: async (operation: AnalysisOperation) => {
+  execute: async (operation: AnalysisOperation, parameters) => {
     if (operation === "list_names")
       return ok(
         createAnalysisExecution(
@@ -90,9 +96,25 @@ const createPort = (
         ),
       );
 
+    expect(parameters).toMatchObject({
+      max_records: nativeOverrides.maxRecords ?? 20_000,
+      objc_class_identities_only: true,
+    });
     if (nativeOverrides.metadataFailure !== undefined)
       return err(nativeOverrides.metadataFailure);
     const result = objcSwiftMetadataSchema.parse({ db_save_result: null });
+    if (nativeOverrides.imageClasses !== undefined) {
+      result.objc_classes = nativeOverrides.imageClasses;
+      result.coverage.push({
+        facet: "objc_class_list",
+        status: "complete",
+        reason: null,
+        examined: 1,
+        decoded: 1,
+      });
+    }
+    if (nativeOverrides.stringBudget !== undefined)
+      result.coverage.push(nativeOverrides.stringBudget);
     if (nativeOverrides.targetSelection !== null)
       result.target_selection = nativeOverrides.targetSelection ?? selection;
     result.objc_class_import_bindings = nativeOverrides.bindings ?? [
@@ -166,7 +188,7 @@ it.each([
   },
 );
 
-it("reports no applicable identity scan when names contain no owned class labels", async () => {
+it("checks file class-list coverage when names contain no owned class labels", async () => {
   const execute = vi.fn(
     createPort({
       names: [
@@ -188,9 +210,11 @@ it("reports no applicable identity scan when names contain no owned class labels
       count: 0,
       classes: [],
       identity_coverage: { status: "not_applicable", reason: null },
+      class_list_coverage: { status: "unknown", reason: expect.any(String) },
+      file_declared_classes: [],
     },
   });
-  expect(execute).toHaveBeenCalledTimes(1);
+  expect(execute).toHaveBeenCalledTimes(2);
   expect(execute.mock.calls[0]?.[0]).toBe("list_names");
 });
 
@@ -264,11 +288,13 @@ describe("Objective-C class import identity composition", () => {
     ).toEqual([
       {
         max_records: 20_000,
+        objc_class_identities_only: true,
         objc_class_import_addresses: ["0x1000", "0x2000"],
         objc_class_import_addresses_complete: true,
       },
       {
         max_records: 20_000,
+        objc_class_identities_only: true,
         objc_class_import_addresses: ["0x1000"],
         objc_class_import_addresses_complete: true,
       },
@@ -507,4 +533,179 @@ describe("EnhancedTools cancellation ownership", () => {
     );
     expect(failed).toEqual({ ok: false, error: physicalFailure });
   });
+});
+
+it.each([true, false])(
+  "lists every matching metadata class separately from provider coordinates only with artifact proof (%s)",
+  async (matching) => {
+    const tools = new EnhancedTools(
+      createPort({
+        names: [],
+        nameProfile: false,
+        ...(matching ? {} : { sha256: "b".repeat(64) }),
+        imageClasses: objcSwiftMetadataSchema.parse({
+          db_save_result: null,
+          objc_classes: [
+            {
+              name: "_TtC7Fixture6Reader",
+              super_class: null,
+              is_meta_class: false,
+              is_root_class: true,
+              ivar_count: 0,
+              instance_size: 8,
+              location: { address: "0x100000200", file_offset: 512 },
+              decode: { status: "decoded", reason: null },
+            },
+            {
+              name: "_TtC7Fixture6Reader",
+              super_class: null,
+              is_meta_class: true,
+              is_root_class: true,
+              ivar_count: 0,
+              instance_size: 8,
+              location: { address: "0x100000280", file_offset: 640 },
+              decode: { status: "decoded", reason: null },
+            },
+          ],
+        }).objc_classes,
+      }),
+    );
+    await expect(
+      tools.executeValidated({
+        name: "get_objc_classes",
+        input: { pattern: "Reader" },
+      }),
+    ).resolves.toMatchObject({
+      ok: true,
+      value: {
+        count: 0,
+        classes: [],
+        file_declared_classes: matching
+          ? [
+              {
+                name: "_TtC7Fixture6Reader",
+                file_declared_address: "0x100000200",
+              },
+            ]
+          : [],
+        class_list_coverage: { status: matching ? "complete" : "unknown" },
+      },
+    });
+  },
+);
+
+it("forwards caller-selected byte and record allowances to the metadata reader", async () => {
+  const port = createPort({ names: [], maxRecords: 128 });
+  const execute = vi.fn(port.execute);
+  await new EnhancedTools({ execute }).executeValidated({
+    name: "get_objc_classes",
+    input: { pattern: "", max_input_bytes: 402653184, max_records: 128 },
+  });
+  expect(execute.mock.calls[1]?.[0]).toBe("inspect_native_dispatch_metadata");
+  expect(execute.mock.calls[1]?.[1]).toMatchObject({
+    max_input_bytes: 402653184,
+    max_records: 128,
+  });
+});
+
+it("withholds joined FAT inventory without exact selection and preserves native input-limit recovery", async () => {
+  const fakeFat = createPort({
+    names: [],
+    nameProfile: false,
+    imageClasses: [],
+    targetSelection: {
+      ...selection,
+      container: "fat",
+      offset: 4096,
+      container_table_sha256: "c".repeat(64),
+    },
+  });
+  const fatTool = new EnhancedTools({
+    execute: async (...args) => {
+      const r = await fakeFat.execute(...args);
+      if (!r.ok || !r.value.subject) return r;
+      return ok({
+        ...r.value,
+        subject: { ...r.value.subject, format: "mach-o-universal" },
+      });
+    },
+  });
+  await expect(
+    fatTool.executeValidated({
+      name: "get_objc_classes",
+      input: { pattern: "" },
+    }),
+  ).resolves.toMatchObject({
+    ok: true,
+    value: {
+      class_list_coverage: { status: "unknown" },
+      file_declared_classes: [],
+    },
+  });
+  const limited = new AnalysisResourceConstraintError(
+    "inspect_native_dispatch_metadata",
+    "memory",
+    "Input too large",
+    {
+      input_bytes: 1,
+      maximum_selectable_input_bytes: 4096,
+      observed_input_bytes: 512,
+    },
+    {
+      retryable: false,
+      remediationAction: "Retry with max_input_bytes of at least 512.",
+    },
+  );
+  const errorTool = new EnhancedTools(
+    createPort({ names: [], metadataFailure: limited }),
+  );
+  const response = await errorTool.executeValidated({
+    name: "get_objc_classes",
+    input: { pattern: "" },
+  });
+  expect(response).toMatchObject({
+    ok: true,
+    value: {
+      metadata_error: {
+        details: {
+          reported_limits: {
+            input_bytes: 1,
+            observed_input_bytes: 512,
+            maximum_selectable_input_bytes: 4096,
+          },
+        },
+      },
+      class_list_coverage: { status: "unknown" },
+    },
+  });
+  expect(JSON.stringify(response)).toContain(
+    "Retry with max_input_bytes of at least 512",
+  );
+});
+
+it("admits the public class-list record allowance from 1 through 20000", () => {
+  const schema = enhancedInputSchemas.get_objc_classes;
+  for (const max_records of [0, 20_001, 1.5])
+    expect(schema.safeParse({ max_records }).success).toBe(false);
+  for (const max_records of [1, 20_000])
+    expect(schema.parse({ max_records }).max_records).toBe(max_records);
+});
+
+it("retains the string budget from the verified native class-list reader", async () => {
+  const metadata_string_budget = {
+    facet: "metadata_string_budget",
+    status: "partial" as const,
+    reason: "Configured read allowance exhausted",
+    examined: 2,
+    decoded: 1,
+  };
+  const tools = new EnhancedTools(
+    createPort({ imageClasses: [], stringBudget: metadata_string_budget }),
+  );
+  await expect(
+    tools.executeValidated({
+      name: "get_objc_classes",
+      input: { pattern: "" },
+    }),
+  ).resolves.toMatchObject({ ok: true, value: { metadata_string_budget } });
 });

@@ -58,7 +58,7 @@ export const ENHANCED_TOOL_CONTRACTS = [
   enhanced(
     "get_objc_classes",
     evidenceEffects,
-    "Find Objective-C class labels, optionally by literal substring. Labels remain separate unless exact selected-image pointer-fixup Evidence establishes the same imported class binding, including library, ordinal, weak status and addend. Missing binding proof remains unknown, partial or unsupported.",
+    "Find Objective-C class labels and verified file-declared classes, optionally by literal substring. max_input_bytes bounds the whole-file Mach-O class-list read. max_records bounds class-list slots and candidate import binding reads. Labels remain separate unless exact selected-image pointer-fixup Evidence establishes the same imported class binding, including library, ordinal, weak status and addend. Missing binding proof remains unknown, partial or unsupported.",
     enhancedInputSchemas.get_objc_classes,
   ),
   enhanced(

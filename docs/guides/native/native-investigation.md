@@ -1284,6 +1284,17 @@ complete observation.
   returns an invalid inventory, the error also keeps the direct operation's
   refusal under `details.diagnostics.binary_metadata_failure`.
 
+The static dispatch reader uses a 16 MiB allowance per inspection for mapped
+strings. It charges repeated observations and the bytes scanned before a
+malformed string fails. When the allowance stops a read,
+`metadata_string_budget` reports partial coverage. The serialized metadata
+result has a separate 64 MiB bound for repeated field values and diagnostics.
+Use a smaller `max_records` if the result exceeds that allowance.
+
+Use `objc_class_identities_only` to read class-list names and addresses without
+decoding members. If native metadata is unavailable, the class-only symbol
+fallback reports class labels and marks file class-list coverage unsupported.
+
 `get_objc_classes` keeps names from the provider inventory. It coalesces rows
 only when their exact selected-image pointer slots decode to the same class
 import, including its binding stream, library ordinal, resolved library, weak status, and addend. Weak streams use
@@ -1299,6 +1310,14 @@ owned selected-image facts: container, byte range, full raw CPU type/subtype,
 and FAT table digest when present. A missing or overridden loader selection
 remains unknown; the result describes agreement on the selected artifact image,
 not an atomic observation of a running process or whole-program class coverage.
+
+For a Mach-O, `get_objc_classes` can also report decoded classes from the
+verified image class list under `file_declared_classes`. These addresses are
+declared in the file. The selected analysis provider supplies the coordinates
+in `classes`. Read `class_list_coverage` to distinguish complete scans from
+unread or truncated class lists. When the verified native reader reports a
+string allowance limit, `metadata_string_budget` retains the read and decode
+counts. Set `max_records` between 1 and 20,000 to bound native class-list slots and candidate import bindings. Omitting it keeps the 20,000 default. Set `max_input_bytes` to admit a larger image within the native metadata reader’s input bound.
 
 ## Native desktop observation
 
@@ -1963,3 +1982,16 @@ unknown because this adapter has no verified origin API. Comparison and matching
 cannot use unknown labels as cross-artifact identity, even when their spelling
 looks meaningful. Original labels remain in Evidence. This qualification does not
 change address equality in a known common native coordinate context.
+
+For a Mach-O class inventory, select `objc_class_identities_only` on
+`inspect_native_dispatch_metadata`. The reader spends one record per
+`__objc_classlist` slot and reports the declared slot count, the examined
+and decoded slot counts, and distinct class names with file-declared
+addresses. A duplicate slot counts toward coverage once per occurrence and
+produces one identity row per address. A missing superclass or undecoded
+member does not erase a verified class name. A null, externally bound, or
+unresolved identity pointer leaves coverage partial. This projection leaves
+protocol, ivar, method and Swift declaration detail unexamined.
+`get_objc_classes` uses this projection for file evidence while retaining
+the provider's separately sourced labels. Universal binaries require matching
+slice selection evidence before the two inventories are returned together.

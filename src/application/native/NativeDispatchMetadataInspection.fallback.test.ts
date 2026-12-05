@@ -100,3 +100,46 @@ it("accepts symbol rows with provider fields the name contract does not name", a
   if (!result.ok) throw result.error;
   expect(JSON.stringify(result.value)).toContain("Widget");
 });
+
+it("keeps file identities unsupported and omits members in class-only fallback", async () => {
+  const direct = new AnalysisCapabilityUnavailableError(
+    "native-macos",
+    "inspect_native_dispatch_metadata",
+    "Class list unavailable",
+  );
+  const analysis: AnalysisOperationPort = {
+    execute: async (operation) =>
+      operation === "list_names"
+        ? ok(
+            createAnalysisExecution(
+              [
+                { address: "0x1000", value: "_OBJC_CLASS_$_Widget" },
+                { address: "0x2000", value: "-[Widget label]" },
+              ],
+              { id: "fixture", name: "Fixture", version: "1" },
+            ),
+          )
+        : err(direct),
+  };
+  const result = await inspectNativeDispatch(analysis, 10, {
+    classIdentitiesOnly: true,
+  });
+  expect(result).toMatchObject({
+    ok: true,
+    value: {
+      result: {
+        objc_classes: [{ name: "Widget", methods: [] }],
+        objc_dispatch_implementations: [],
+        swift_symbols: [],
+        coverage: expect.arrayContaining([
+          expect.objectContaining({
+            facet: "objc_class_list",
+            status: "unsupported",
+            examined: 0,
+            decoded: 0,
+          }),
+        ]),
+      },
+    },
+  });
+});

@@ -23,6 +23,7 @@ import {
   PROVIDER_RETRY_ACTIONS,
 } from "../domain/providerOperationHealth.js";
 import {
+  nativeMetadataCoverageSchema,
   objcClassDiscoveryCoverageSchema,
   objcClassImportIdentitySchema,
 } from "../domain/native/objcSwiftMetadata.js";
@@ -766,5 +767,24 @@ export const objcClassDiscoveryOutput = evidenceResultOf(
       }),
     ),
     identity_coverage: objcClassDiscoveryCoverageSchema,
+    metadata_error: jsonObjectSchema.optional(),
+    file_declared_classes: z
+      .array(
+        z.strictObject({
+          name: z.string().min(1),
+          file_declared_address: z.string().min(1),
+        }),
+      )
+      .optional(),
+    metadata_string_budget: nativeMetadataCoverageSchema
+      .extend({ facet: z.literal("metadata_string_budget") })
+      .optional(),
+    class_list_coverage: objcClassDiscoveryCoverageSchema
+      .extend({
+        total_slots: z.int().nonnegative().optional(),
+        examined: z.int().nonnegative().optional(),
+        decoded: z.int().nonnegative().optional(),
+      })
+      .optional(),
   }),
 );
