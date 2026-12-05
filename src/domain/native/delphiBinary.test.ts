@@ -567,6 +567,59 @@ describe("Delphi VMT scan", () => {
     expect(overlapping).toEqual(alone);
   });
 
+  it("reads a class whose self-pointer a shorter matching header cuts off", async () => {
+    const image = delphiPeFixture({ classes });
+    const [code] = segmentsOf(image);
+    // TObject's self-pointer slot, 88 bytes before its class reference.
+    const slot = image.vmtRva("TObject") - 88 - code!.rva;
+    const short = {
+      ...code!,
+      name: "SHORT",
+      bytes: code!.bytes.subarray(0, slot + 1),
+    };
+    const alone = await scanDelphiVmts(
+      [code!],
+      BigInt(FIXTURE_IMAGE_BASE),
+      4,
+      100,
+      1000,
+    );
+    const cut = await scanDelphiVmts(
+      [short, code!],
+      BigInt(FIXTURE_IMAGE_BASE),
+      4,
+      100,
+      1000,
+    );
+    expect(cut.classes).toEqual(alone.classes);
+  });
+
+  it("yields to cancellation across overlapping sections", async () => {
+    // Each section overlaps the last by one slot, so none starts at offset 0
+    // after the first, and none is long enough to reach a local yield point.
+    const span = 3 * 1024 * 1024;
+    const bytes = Buffer.alloc(span + 4);
+    const sections = [0, 1].map((index) => ({
+      name: `S${String(index)}`,
+      rva: 0x1000 + index * span,
+      fileOffset: index * span,
+      bytes,
+    }));
+    const controller = new AbortController();
+    // Abort after the scan's first yield has passed its check.
+    setImmediate(() => setImmediate(() => controller.abort()));
+    await expect(
+      scanDelphiVmts(
+        sections,
+        BigInt(FIXTURE_IMAGE_BASE),
+        4,
+        100,
+        1000,
+        controller.signal,
+      ),
+    ).rejects.toMatchObject({ name: "AbortError" });
+  });
+
   it("rejects a method entry whose declared size runs past the section", async () => {
     const image = delphiPeFixture({ classes });
     const bytes = Buffer.from(image.bytes);
