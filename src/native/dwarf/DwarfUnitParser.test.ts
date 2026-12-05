@@ -626,6 +626,21 @@ it("decodes every unit of a page whose abbreviation tables exceed one table's bu
   expect(last.units[0]).toEqual(whole.units[2]);
 });
 
+it("counts and pages units past 100000 framed units", () => {
+  // Zero-length units frame the next unit with only their initial length.
+  const count = 100_003;
+  const parsed = walk(Buffer.alloc(count * 4), null, {
+    pageOffset: 100_001,
+    pageLimit: 32,
+  });
+  expect(parsed.total_units).toBe(count);
+  expect(parsed.coverage).toEqual({ status: "complete", reason: null });
+  expect(parsed.units.map((unit) => unit.offset)).toEqual([
+    100_001 * 4,
+    100_002 * 4,
+  ]);
+});
+
 it("names an unavailable .debug_abbrev instead of a malformed table", () => {
   const parsed = walk(compileUnit({ attributes: [] }), null);
   expect(parsed.units[0]).toMatchObject({
