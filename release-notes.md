@@ -1510,6 +1510,7 @@
 * **setup:** reuse Cline setup helpers ([#15773](https://github.com/morluto/rea/issues/15773)) ([d8f79e1](https://github.com/morluto/rea/commit/d8f79e1122360633f91f41a2b378c9a0d107acb0))
 * **setup:** reuse project registration fixtures ([#15476](https://github.com/morluto/rea/issues/15476)) ([93cc3d3](https://github.com/morluto/rea/commit/93cc3d357a07773ab905bdf25145ce2abed04b04))
 * **setup:** reuse Windows npm shim fixtures ([#15587](https://github.com/morluto/rea/issues/15587)) ([5d7a342](https://github.com/morluto/rea/commit/5d7a3422ae6f0b105311fed4eb0b36a3e20fd341))
+* **setup:** share capacity-test registration setup ([#16991](https://github.com/morluto/rea/issues/16991)) ([7800883](https://github.com/morluto/rea/commit/78008836dc8b98df4582f5c826d3959bc4b8a6dd))
 * **setup:** share client descriptor fixtures ([#16103](https://github.com/morluto/rea/issues/16103)) ([48cb818](https://github.com/morluto/rea/commit/48cb8187c8ca5bff264cf2edd162a1bb19398a88))
 * **setup:** share Cursor client descriptors ([#16566](https://github.com/morluto/rea/issues/16566)) ([042f330](https://github.com/morluto/rea/commit/042f3308f63b2f07b561cc9a3c0db65c551954bd))
 * **setup:** share Hermes setup argument fixtures ([#16523](https://github.com/morluto/rea/issues/16523)) ([6195b3d](https://github.com/morluto/rea/commit/6195b3d66bc45e1656813508b640dc52ff397eb0))
