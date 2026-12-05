@@ -7,7 +7,10 @@ import {
   createAnalysisExecution,
   type AnalysisOperationPort,
 } from "../ports/AnalysisProvider.js";
-import { resolveNativeSymbol } from "./NativeSymbolSelection.js";
+import {
+  executeWithNativeSymbolSelection,
+  resolveNativeSymbol,
+} from "./NativeSymbolSelection.js";
 
 const PROVIDER = { id: "fixture", name: "Fixture", version: "1" };
 
@@ -135,5 +138,45 @@ it("refuses a name row without an address it could pass back to the provider", a
         reason: "Invalid symbol inventory entry at index 0",
       },
     },
+  );
+});
+
+it("points an unresolved xrefs name at data inventories, not only procedures", async () => {
+  const analysis: AnalysisOperationPort = {
+    execute: async (operation) =>
+      operation === "list_names"
+        ? ok(createAnalysisExecution([], PROVIDER))
+        : err(
+            new AnalysisInputError(
+              operation,
+              {
+                conformsToInputContract: true,
+                userMessage: "Address format refused.",
+                remediationAction: "Supply a hexadecimal address.",
+              },
+              [{ path: ["address"], reason: "invalid_format" }],
+            ),
+          ),
+  };
+  const refused = await executeWithNativeSymbolSelection(
+    analysis,
+    "xrefs",
+    { address: "nosuchname" },
+    async (parameters) => analysis.execute("xrefs", parameters),
+  );
+  expect(refused).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisInputError",
+      remediationAction: expect.stringMatching(
+        /list_names.*find_xrefs_to_name.*search_strings/iu,
+      ),
+      related: {
+        operations: ["list_names", "find_xrefs_to_name", "search_strings"],
+      },
+    },
+  });
+  expect(refused.ok ? "" : refused.error.remediationAction).not.toMatch(
+    /search_procedures/iu,
   );
 });
