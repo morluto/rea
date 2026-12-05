@@ -351,6 +351,8 @@ const renderPreflight = (actions: readonly SetupAction[]): void => {
   for (const action of actions) {
     writeLine("│");
     writeLine(`│  ${reviewTitle(action)}`);
+    if (action.prerequisite !== undefined)
+      writeLine(`│     Before you approve: ${action.prerequisite}`);
     writeLine(`│     ${reviewTarget(action)}`);
     for (const origin of action.networkOrigins ?? [])
       writeLine(`│     Downloads from: ${origin}`);
@@ -374,8 +376,9 @@ const reviewTitle = (action: SetupAction): string => {
     case "install_hopper":
       return "Install Hopper, a tool for analyzing compiled programs";
     case "install_agentenv":
-    case "pack_build_runtime":
       return `Install ${action.label}`;
+    case "pack_build_runtime":
+      return "Create REA's build-computer archive";
   }
 };
 
@@ -384,9 +387,15 @@ const reviewTarget = (action: SetupAction): string => {
     return `Changes ${action.target} (a backup is kept at ${action.backupPath})`;
   if (action.target === SYSTEM_PACKAGE_MANAGER_TARGET)
     return "Uses your system's package manager";
-  return action.operation === "update"
-    ? `Changes ${action.target}`
-    : `Adds ${action.target}`;
+  // An install can replace an existing copy, such as a changed REA guide.
+  switch (action.operation) {
+    case "create":
+      return `Adds ${action.target}`;
+    case "update":
+      return `Changes ${action.target}`;
+    case "install":
+      return `Adds or updates ${action.target}`;
+  }
 };
 
 const cancelledDecision = (): SetupConfirmationDecision => {

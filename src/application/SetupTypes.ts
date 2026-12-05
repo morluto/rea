@@ -252,6 +252,8 @@ export interface SetupAction {
   readonly networkOrigins?: readonly string[];
   readonly commands?: readonly string[];
   readonly integrity?: string;
+  /** A short action the person must take before approving. */
+  readonly prerequisite?: string;
 }
 
 /** Explicit authorization supplied by an interactive or unattended CLI adapter. */

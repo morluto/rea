@@ -19,6 +19,7 @@ import {
 } from "./SetupTypes.js";
 import {
   appDataRedirection,
+  quitBeforeSetupPrerequisite,
   registrationPersistenceDetail,
   type SetupClient,
 } from "./SupportedClients.js";
@@ -388,21 +389,25 @@ const setupPlan = (input: {
     : []),
   ...input.clients
     .filter(({ client }) => client.format !== "unsupported")
-    .map(({ client, operation, backupPath }): SetupAction => ({
-      id: `configure_client:${client.name}`,
-      kind: "configure_client",
-      label: client.displayName ?? client.name,
-      target: client.configPath,
-      detail: clientConfigurationDetail(
-        client,
-        input.command,
-        clientEnvironment(input, client.name),
-        input.installHopper,
-      ),
-      external: false,
-      operation,
-      ...(backupPath === undefined ? {} : { backupPath }),
-    })),
+    .map(({ client, operation, backupPath }): SetupAction => {
+      const prerequisite = quitBeforeSetupPrerequisite(client);
+      return {
+        id: `configure_client:${client.name}`,
+        kind: "configure_client",
+        label: client.displayName ?? client.name,
+        target: client.configPath,
+        detail: clientConfigurationDetail(
+          client,
+          input.command,
+          clientEnvironment(input, client.name),
+          input.installHopper,
+        ),
+        external: false,
+        operation,
+        ...(backupPath === undefined ? {} : { backupPath }),
+        ...(prerequisite === undefined ? {} : { prerequisite }),
+      };
+    }),
   ...(input.installSkill
     ? input.skillDestinations.map(({ client, path }): SetupAction => ({
         id: client === "shared" ? "install_skill" : `install_skill:${client}`,

@@ -697,7 +697,7 @@ describe("interactive setup journey", () => {
       "Install Hopper, a tool for analyzing compiled programs",
     );
     expect(preflight).toContain(
-      "Adds /isolated/Applications/Hopper Disassembler.app",
+      "Adds or updates /isolated/Applications/Hopper Disassembler.app",
     );
     expect(preflight).toContain("Downloads from: https://www.hopperapp.com");
     expect(preflight).toContain(
@@ -829,6 +829,56 @@ describe("interactive setup client hints", () => {
       expect(result.decision.selectedActionIds).toEqual([]);
     },
   );
+});
+
+describe("setup review", () => {
+  it("shows a client's prerequisite and names what each action does", async () => {
+    const plan = [
+      {
+        id: "configure_client:claude_desktop",
+        kind: "configure_client",
+        label: "Claude Desktop",
+        target: "/isolated/claude_desktop_config.json",
+        detail: "Add the REA MCP registration for Claude Desktop.",
+        external: false,
+        operation: "update",
+        prerequisite:
+          "Quit Claude Desktop fully before you approve (closing its window isn't enough), then start it again after setup.",
+      },
+      { ...actions[1] },
+      {
+        id: "pack_build_runtime",
+        kind: "pack_build_runtime",
+        label: "REA build-computer runtime",
+        target: "/isolated/rea-runtime.tar.xz",
+        detail: "Pack this REA checkout.",
+        external: true,
+        operation: "create",
+        commands: ["npm run pack:build-computer-runtime"],
+      },
+    ];
+    const { stderr } = await execute(
+      process.execPath,
+      [
+        "--input-type=module",
+        "--eval",
+        'import { renderSetupPlan } from "./dist/cli/interactiveSetup.js";\n' +
+          `renderSetupPlan(${JSON.stringify(plan)}, undefined, "Dry run complete.");`,
+      ],
+      { cwd: process.cwd(), env: { ...process.env, NO_COLOR: "1" } },
+    );
+
+    const lines = stderr.split(/\r?\n/u).map((line) => line.trim());
+    const desktop = lines.indexOf("│  Connect REA to Claude Desktop");
+    expect(lines.slice(desktop + 1, desktop + 3)).toEqual([
+      "│     Before you approve: Quit Claude Desktop fully before you approve (closing its window isn't enough), then start it again after setup.",
+      "│     Changes /isolated/claude_desktop_config.json",
+    ]);
+    expect(stderr).toContain(`Adds or updates ${actions[1].target}`);
+    expect(stderr).toContain("Create REA's build-computer archive");
+    expect(stderr).toContain("Adds /isolated/rea-runtime.tar.xz");
+    expect(stderr).not.toContain("Install REA build-computer runtime");
+  });
 });
 
 describe("interactive setup completion", () => {
