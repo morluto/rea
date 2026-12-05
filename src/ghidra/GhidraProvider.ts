@@ -439,7 +439,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
     ) {
       if (
         installation.platform === "win32" ||
-        ghidraPinnedLanguage(target) !== undefined ||
+        ghidraPinnedLanguage(target, "existing-project") !== undefined ||
         !(
           target.format === "elf" ||
           target.format === "pe" ||
@@ -472,6 +472,9 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       options?.signal,
       this.config.ghidraLanguageOverride,
       this.config.ghidraDisabledAnalyzers,
+      this.config.ghidraCheckpointDirectory === undefined
+        ? "fresh-import"
+        : "owned-checkpoint",
     );
     if (!resolved.ok || resolved.value.profile === null) return resolved;
     const override = this.config.ghidraLanguageOverride;
@@ -541,7 +544,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
           target.format === "pe" ||
           isMachOFormat(target.format)
         ) ||
-        ghidraPinnedLanguage(target) !== undefined ||
+        ghidraPinnedLanguage(target, "owned-checkpoint") !== undefined ||
         extensions.value.length !== 0 ||
         baseProfile.parameters.loader !== "auto-from-header" ||
         // A committed ELF image base is an import-time loader option; restoring

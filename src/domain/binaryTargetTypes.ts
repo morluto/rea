@@ -1,3 +1,4 @@
+import type { ArmBuildAttributes } from "./armBuildAttributes.js";
 import type { AnalysisDatabaseEngine } from "./analysisDatabase.js";
 import type { DolHeader } from "./gamecubeDol.js";
 import type {
@@ -140,6 +141,20 @@ export type HeaderArchitecture = Exclude<
   (typeof HEADER_ARCHITECTURE_EXCLUSIONS)[number]
 >;
 
+/**
+ * ARM ELF header facts and the `.ARM.attributes` declarations that select a
+ * profile lane. Recognition does not establish profile support.
+ */
+export interface ArmElfMetadata extends ElfFamilyMetadata {
+  /** Undefined until inspected. */
+  readonly attributes?: ArmElfAttributesObservation;
+}
+
+/** Inspected file-scope attributes, an inspected absence, or why they stay unknown. */
+export type ArmElfAttributesObservation =
+  | { readonly status: "declared"; readonly declarations: ArmBuildAttributes }
+  | { readonly status: "absent" }
+  | { readonly status: "unavailable"; readonly reason: string };
 /** Typed declaration-inspection limitation; consumers switch on `kind`, never prose. */
 export type MipsElfLimitation =
   | {
@@ -419,6 +434,7 @@ type ElfFamilyTarget<Architecture extends BinaryArchitecture> =
  */
 export type BinaryTarget =
   | (ElfFamilyTarget<"mips"> & { readonly mips: MipsElfMetadata })
+  | (ElfFamilyTarget<"arm"> & { readonly arm: ArmElfMetadata })
   | (ElfFamilyTarget<"riscv"> & { readonly riscv: RiscvElfMetadata })
   | (ElfFamilyTarget<"powerpc"> & {
       /** Family identity does not select a processor variant. */
@@ -439,10 +455,13 @@ export type BinaryTarget =
       readonly managed?: never;
     })
   | (ExecutableTarget & {
-      readonly format: "mach-o" | "elf" | "dos-mz" | "dos-com";
+      readonly format: "mach-o" | "dos-mz" | "dos-com";
       readonly universalSlice?: never;
       readonly executableRole?: never;
       readonly managed?: never;
+    })
+  | (ElfFamilyTarget<Exclude<HeaderArchitecture, "arm">> & {
+      readonly universalSlice?: never;
     })
   | (ExecutableTarget & {
       readonly format: "mach-o-universal";
