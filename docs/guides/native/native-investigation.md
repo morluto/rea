@@ -1566,7 +1566,8 @@ parameter is missed; pass `discover_types: true` to also decompile their
 callers and functions holding typed data of the type. Omit `field` to list
 every use of the type, including the signatures and typed data that declare
 it. `coverage` reports how many candidate functions were examined, skipped
-because `max_functions` was reached, or failed to decompile; under partial
+because `max_functions` was reached, or failed to decompile, and
+`coverage.failed_functions` names failed functions with Ghidra's reason; under partial
 coverage, or with discovery off, a missing row leaves the use unknown. Annotate
 a newly found function's signature and repeat the query to widen what the
 default search covers. See [type and field references](../../providers/ghidra-provider.md#type-and-field-references).

@@ -80,6 +80,13 @@ export const MAXIMUM_NATIVE_TYPE_REFERENCE_MAX_FUNCTIONS = 1024;
 /** Rows per find_native_type_references page; the bridge enforces the same range. */
 export const DEFAULT_NATIVE_TYPE_REFERENCE_PAGE = 100;
 export const MAXIMUM_NATIVE_TYPE_REFERENCE_PAGE = 1000;
+/**
+ * Failed candidate functions find_native_type_references names in coverage,
+ * each with a reason of at most the given UTF-16 length. functions_failed
+ * still counts every failure; the bridge enforces the same bounds.
+ */
+export const MAXIMUM_NATIVE_TYPE_REFERENCE_FAILURES = 16;
+export const MAXIMUM_NATIVE_TYPE_REFERENCE_FAILURE_REASON_UTF16 = 1024;
 /** Shorter text cannot hold a prototype or a definition worth refusing by length. */
 export const MINIMUM_GHIDRA_C_TEXT_UTF16 = 16;
 /**

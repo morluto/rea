@@ -115,6 +115,10 @@ single-parameter syntax limit remain fixed ceilings; see
 1024), a decompilation budget that never refuses: candidates past it are
 counted in `coverage.functions_skipped_budget` and `coverage.complete` is
 false. Raise it, or select one function with `procedure`, to examine more.
+Candidates that fail to decompile are counted in `coverage.functions_failed`,
+and the first 16 are named in `coverage.failed_functions` with Ghidra's reason;
+a `decompile_timed_out` entry recovers by raising
+`ghidra.decompile_timeout_seconds`.
 `limit` (default 100, at most 1000) sizes a page of rows; `next_cursor`
 continues. See [type and field references](../providers/ghidra-provider.md#type-and-field-references).
 

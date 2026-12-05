@@ -39,6 +39,46 @@ describe("native data type reference coverage", () => {
     ]);
   });
 
+  it("names each failed candidate with its reason up to the bound", () => {
+    const reply = sessionMaskReferences();
+    const failure = (index: number) => ({
+      procedure: {
+        name: `f${String(index)}`,
+        address: `0x40${String(index).padStart(4, "0")}`,
+      },
+      code: "decompile_timed_out",
+      reason: "Ghidra decompilation exceeded the 30-second configured limit",
+    });
+    const failed = (count: number, named: number) => ({
+      ...reply,
+      coverage: {
+        ...reply.coverage,
+        candidate_functions: reply.coverage.functions_examined + count,
+        functions_failed: count,
+        failed_functions: Array.from({ length: named }, (_, index) =>
+          failure(index),
+        ),
+        complete: false,
+      },
+    });
+    expect(nativeDataTypeReferencesSchema.safeParse(failed(1, 1)).success).toBe(
+      true,
+    );
+    // Every failure is counted; only the first 16 are named.
+    expect(
+      nativeDataTypeReferencesSchema.safeParse(failed(20, 16)).success,
+    ).toBe(true);
+    for (const [count, named] of [
+      [1, 0],
+      [20, 15],
+    ] as const)
+      expect(
+        nativeDataTypeReferencesSchema
+          .safeParse(failed(count, named))
+          .error?.issues.map((issue) => issue.path),
+      ).toEqual([["coverage", "failed_functions"]]);
+  });
+
   it("labels a selected procedure apart from discovered functions", () => {
     const reply = sessionMaskReferences();
     const [first] = reply.references;

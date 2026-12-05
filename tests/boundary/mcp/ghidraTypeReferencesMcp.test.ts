@@ -121,6 +121,65 @@ it("returns budget-truncated rows with partial coverage and refuses coverage tha
   }
 });
 
+it("keeps each failed function and Ghidra's reason beside the partial rows", async () => {
+  const base = sessionMaskReferences();
+  const reason =
+    "Ghidra decompilation of 0x401100 exceeded the 30-second configured decompilation limit (ghidra.decompile_timeout_seconds; launch seed REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS)";
+  const harness = await connectGhidraMcp(
+    "ghidra-type-references-failed",
+    (requested, input) =>
+      Promise.resolve(
+        ok(
+          requested === "find_native_type_references"
+            ? jsonValueSchema.parse({
+                ...base,
+                references: base.references.slice(0, 1),
+                total_references: 1,
+                coverage: {
+                  ...base.coverage,
+                  functions_examined: 1,
+                  functions_failed: 1,
+                  failed_functions: [
+                    {
+                      procedure: { name: "reset", address: "0x401100" },
+                      code: "decompile_timed_out",
+                      reason,
+                    },
+                  ],
+                  complete: false,
+                },
+              })
+            : ghidraFixtureResult(requested, input),
+        ),
+      ),
+  );
+  try {
+    const reply = await harness.mcp.callTool({
+      name: "find_native_type_references",
+      arguments: { type: TYPE, field: "mask" },
+    });
+    expect(reply.isError).not.toBe(true);
+    expect(reply.structuredContent).toMatchObject({
+      normalized_result: {
+        references: [{ procedure: { name: "total" }, access: "read" }],
+        coverage: {
+          functions_failed: 1,
+          failed_functions: [
+            {
+              procedure: { name: "reset", address: "0x401100" },
+              code: "decompile_timed_out",
+              reason,
+            },
+          ],
+          complete: false,
+        },
+      },
+    });
+  } finally {
+    await harness.close();
+  }
+});
+
 it.each([
   {
     remoteCode: "data_type_not_found",

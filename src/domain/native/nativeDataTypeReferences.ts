@@ -2,6 +2,8 @@ import { z } from "zod";
 import {
   DEFAULT_NATIVE_TYPE_REFERENCE_MAX_FUNCTIONS,
   DEFAULT_NATIVE_TYPE_REFERENCE_PAGE,
+  MAXIMUM_NATIVE_TYPE_REFERENCE_FAILURE_REASON_UTF16,
+  MAXIMUM_NATIVE_TYPE_REFERENCE_FAILURES,
   MAXIMUM_NATIVE_TYPE_REFERENCE_MAX_FUNCTIONS,
   MAXIMUM_NATIVE_TYPE_REFERENCE_PAGE,
 } from "../analysisResourceLimits.js";
@@ -122,6 +124,32 @@ export const nativeDataTypeReferencesSchema = z
       functions_examined: z.int().nonnegative(),
       functions_skipped_budget: z.int().nonnegative(),
       functions_failed: z.int().nonnegative(),
+      failed_functions: z
+        .array(
+          z.strictObject({
+            procedure: z.strictObject({
+              name: z.string().min(1),
+              address: z.string().min(1),
+            }),
+            code: z
+              .enum([
+                "decompile_timed_out",
+                "decompile_failed",
+                "no_decompilation",
+              ])
+              .describe(
+                "decompile_timed_out: raise ghidra.decompile_timeout_seconds; decompile_failed: Ghidra's decompiler reported an error; no_decompilation: Ghidra returned no C for the function",
+              ),
+            reason: z
+              .string()
+              .min(1)
+              .max(MAXIMUM_NATIVE_TYPE_REFERENCE_FAILURE_REASON_UTF16),
+          }),
+        )
+        .max(MAXIMUM_NATIVE_TYPE_REFERENCE_FAILURES)
+        .describe(
+          `The first ${String(MAXIMUM_NATIVE_TYPE_REFERENCE_FAILURES)} failed candidates with Ghidra's reason; functions_failed counts them all`,
+        ),
       max_functions: z.int().positive(),
       complete: z
         .boolean()
@@ -144,6 +172,19 @@ export const nativeDataTypeReferencesSchema = z
         path: ["coverage", "candidate_functions"],
         message:
           "Examined, skipped and failed functions must account for every candidate",
+      });
+    if (
+      coverage.failed_functions.length !==
+      Math.min(
+        coverage.functions_failed,
+        MAXIMUM_NATIVE_TYPE_REFERENCE_FAILURES,
+      )
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["coverage", "failed_functions"],
+        message:
+          "failed_functions must name every failed candidate up to its bound",
       });
     if (
       coverage.complete !==

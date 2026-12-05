@@ -1926,9 +1926,16 @@ public final class ReaGhidraBridge extends HeadlessScript {
     private static final int MAX_TYPE_REFERENCE_FUNCTIONS = 1_024;
     /** PTRSUB/PTRADD/CAST/COPY chains followed to the LOAD or STORE that uses a field address. */
     private static final int MAX_FIELD_ACCESS_DEPTH = 8;
+    /** Failed candidate functions named in coverage; the TypeScript schema owns the same bound. */
+    private static final int MAX_TYPE_REFERENCE_FAILURES = 16;
+    /** Longest failure reason kept per failed function, in UTF-16 code units. */
+    private static final int MAX_TYPE_REFERENCE_FAILURE_REASON = 1_024;
 
     /** One observed use of the selected type or field. */
     private record TypeReferenceRow(Address address, Function function, String access, String matched, String source) {}
+
+    /** One candidate function the decompiler did not complete, with Ghidra's reason. */
+    private record TypeReferenceFailure(Function function, String code, String reason) {}
 
     /**
      * Find listing data, applied signatures and decompiled code that use one
@@ -1956,7 +1963,12 @@ public final class ReaGhidraBridge extends HeadlessScript {
         DataType selected = currentProgram.getDataTypeManager().getDataType(typePath);
         if (selected == null)
             throw new RequestFailure("data_type_not_found", "type " + typePath + " is not a category path the analysis database holds");
+        // Members belong to the type a typedef names, so field and enum member
+        // matching unwraps typedefs. A whole-type query keeps the selected
+        // type's identity: a typedef matches its own uses, not every use of
+        // its base type. A field query matches uses of the member owner.
         DataType target = withoutTypedefs(selected);
+        DataType declared = fieldName == null ? selected : target;
         if (fieldName != null && !typeHasMember(target, fieldName))
             throw new RequestFailure(
                 "data_type_field_not_found",
@@ -1973,7 +1985,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             ? new FieldMatcher(target) : new FieldMatcher(target, fieldName);
         if (!(fieldName != null && target instanceof ghidra.program.model.data.Enum))
             ReferenceUtils.findDataTypeMatchesInDefinedData(
-                listing, currentProgram, data -> usesType(data.getDataType(), target), matcher, monitor);
+                listing, currentProgram, data -> usesType(data.getDataType(), declared), matcher, monitor);
         for (LocationReference reference : listing) {
             monitor.checkCancelled();
             Address address = reference.getLocationOfUse();
@@ -1991,14 +2003,15 @@ public final class ReaGhidraBridge extends HeadlessScript {
         for (Function function : functions) {
             monitor.checkCancelled();
             if (function.isThunk()) continue;
-            boolean uses = usesType(function.getReturnType(), target);
+            boolean returns = usesType(function.getReturnType(), declared);
+            boolean uses = returns;
             for (Variable variable : function.getAllVariables()) {
-                if (!usesType(variable.getDataType(), target)) continue;
+                if (!usesType(variable.getDataType(), declared)) continue;
                 uses = true;
                 if (fieldName == null)
                     addTypeReference(rows, new TypeReferenceRow(function.getEntryPoint(), function, "declaration", selected.getName(), "function-signature"));
             }
-            if (fieldName == null && usesType(function.getReturnType(), target))
+            if (fieldName == null && returns)
                 addTypeReference(rows, new TypeReferenceRow(function.getEntryPoint(), function, "declaration", selected.getName(), "function-signature"));
             if (uses) {
                 signatureFunctions.add(function);
@@ -2025,6 +2038,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         int examined = 0;
         int skipped = 0;
         int failed = 0;
+        List<TypeReferenceFailure> failures = new ArrayList<>();
         for (Function function : candidates) {
             monitor.checkCancelled();
             if (examined + failed >= maxFunctions) {
@@ -2032,21 +2046,29 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 continue;
             }
             DecompileResults results;
+            TypeReferenceFailure failure = null;
             try {
                 results = decompile(function);
-            } catch (RequestFailure failure) {
-                if (!failure.code.equals("decompile_failed") && !failure.code.equals("decompile_timed_out")) throw failure;
-                failed++;
-                continue;
+                if (results == null || results.getCCodeMarkup() == null)
+                    failure = new TypeReferenceFailure(function, "no_decompilation",
+                        function.getBody().isEmpty() ? "Ghidra has no function body to decompile."
+                            : "Ghidra completed decompilation without returning C markup.");
+            } catch (RequestFailure decompileFailure) {
+                // Cancellation and other request failures still end the query.
+                if (!decompileFailure.code.equals("decompile_failed") && !decompileFailure.code.equals("decompile_timed_out"))
+                    throw decompileFailure;
+                results = null;
+                failure = new TypeReferenceFailure(function, decompileFailure.code, decompileFailure.getMessage().strip());
             }
-            if (results == null || results.getCCodeMarkup() == null) {
+            if (failure != null) {
                 failed++;
+                if (failures.size() < MAX_TYPE_REFERENCE_FAILURES) failures.add(failure);
                 continue;
             }
             examined++;
             String source = signatureSet.contains(function) ? "function-signature"
                 : function.equals(scope) ? "requested-procedure" : "decompiler-discovered";
-            collectDecompiledTypeReferences(rows, results, function, selected, target, fieldName, source);
+            collectDecompiledTypeReferences(rows, results, function, selected, declared, target, fieldName, source);
         }
 
         List<TypeReferenceRow> ordered = new ArrayList<>(rows.values());
@@ -2085,6 +2107,20 @@ public final class ReaGhidraBridge extends HeadlessScript {
         coverage.addProperty("functions_examined", examined);
         coverage.addProperty("functions_skipped_budget", skipped);
         coverage.addProperty("functions_failed", failed);
+        JsonArray failedFunctions = new JsonArray();
+        for (TypeReferenceFailure failure : failures) {
+            JsonObject item = new JsonObject();
+            JsonObject procedure = new JsonObject();
+            procedure.addProperty("name", failure.function().getName(true));
+            procedure.addProperty("address", canonicalAddress(failure.function().getEntryPoint()));
+            item.add("procedure", procedure);
+            item.addProperty("code", failure.code());
+            String reason = failure.reason().isEmpty() ? "Ghidra reported no reason." : failure.reason();
+            item.addProperty("reason", reason.length() <= MAX_TYPE_REFERENCE_FAILURE_REASON ? reason
+                : reason.substring(0, MAX_TYPE_REFERENCE_FAILURE_REASON - 1) + "\u2026");
+            failedFunctions.add(item);
+        }
+        coverage.add("failed_functions", failedFunctions);
         coverage.addProperty("max_functions", maxFunctions);
         coverage.addProperty("complete", skipped == 0 && failed == 0);
         JsonObject result = new JsonObject();
@@ -2103,7 +2139,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
         if (skipped > 0)
             limitations.add(skipped + " candidate functions were not decompiled because max_functions (" + maxFunctions + ") was reached; raise max_functions or narrow with procedure.");
         if (failed > 0)
-            limitations.add(failed + " candidate functions could not be decompiled and were counted as examined budget without rows.");
+            limitations.add(failed + " candidate functions could not be decompiled and were counted against max_functions without rows" +
+                (failed > failures.size() ? "; coverage.failed_functions names the first " + failures.size() : "; coverage.failed_functions names each one") +
+                " with Ghidra's reason. For decompile_timed_out raise ghidra.decompile_timeout_seconds; for decompile_failed follow the reported payload recovery.");
         result.add("limitations", GSON.toJsonTree(limitations));
         return result;
     }
@@ -2115,22 +2153,48 @@ public final class ReaGhidraBridge extends HeadlessScript {
 
     private static DataType withoutTypedefs(DataType type) {
         DataType current = type;
-        for (int depth = 0; depth < 64 && current instanceof ghidra.program.model.data.TypeDef alias; depth++)
+        Set<DataType> seen = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+        while (current instanceof ghidra.program.model.data.TypeDef alias && seen.add(current))
             current = alias.getDataType();
         return current;
     }
 
-    /** The type itself, or the type reached through pointers, arrays and typedefs. */
-    private static boolean usesType(DataType candidate, DataType target) {
+    /**
+     * The type itself, or the type reached through pointers, arrays and
+     * typedefs. The walk follows the whole chain rather than stopping at a
+     * depth: Ghidra may hold chains deeper than MAX_C_TYPE_DEPTH, the bound
+     * REA applies only to the types it defines. Past that depth it tracks the
+     * types it visited, so a cyclic chain ends instead of looping.
+     */
+    private static boolean usesType(DataType candidate, DataType selected) {
         DataType current = candidate;
-        for (int depth = 0; current != null && depth < 64; depth++) {
-            if (current == target || current.isEquivalent(target)) return true;
+        Set<DataType> seen = null;
+        for (int depth = 0; current != null; depth++) {
+            if (sameDataType(current, selected)) return true;
+            if (depth >= MAX_C_TYPE_DEPTH) {
+                if (seen == null) seen = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+                if (!seen.add(current)) return false;
+            }
             if (current instanceof ghidra.program.model.data.Pointer pointer) current = pointer.getDataType();
             else if (current instanceof ghidra.program.model.data.Array array) current = array.getDataType();
             else if (current instanceof ghidra.program.model.data.TypeDef alias) current = alias.getDataType();
             else return false;
         }
         return false;
+    }
+
+    /**
+     * Identity of a database type: the same object, or the same category path
+     * and name. Structural equivalence is not identity for a named type: a
+     * typedef and its base, or two same-shaped structures in different
+     * categories, are different types. Pointers and arrays are unnamed derived
+     * types, so they compare by what they derive from.
+     */
+    private static boolean sameDataType(DataType candidate, DataType selected) {
+        if (candidate == selected) return true;
+        if (candidate instanceof ghidra.program.model.data.Pointer || candidate instanceof ghidra.program.model.data.Array)
+            return candidate.isEquivalent(selected);
+        return candidate.getDataTypePath().equals(selected.getDataTypePath());
     }
 
     private static boolean typeHasMember(DataType type, String name) {
@@ -2148,6 +2212,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             DecompileResults results,
             Function function,
             DataType selected,
+            DataType declared,
             DataType target,
             String fieldName,
             String source) throws CancelledException {
@@ -2182,9 +2247,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
         Iterator<HighSymbol> symbols = results.getHighFunction().getLocalSymbolMap().getSymbols();
         while (symbols.hasNext()) {
             HighSymbol symbol = symbols.next();
-            if (symbol.getDataType() == null || !usesType(symbol.getDataType(), target)) continue;
-            Address declared = symbol.getPCAddress() != null ? symbol.getPCAddress() : function.getEntryPoint();
-            addTypeReference(rows, new TypeReferenceRow(declared, function, "declaration", selected.getName(), source));
+            if (symbol.getDataType() == null || !usesType(symbol.getDataType(), declared)) continue;
+            Address declaredAt = symbol.getPCAddress() != null ? symbol.getPCAddress() : function.getEntryPoint();
+            addTypeReference(rows, new TypeReferenceRow(declaredAt, function, "declaration", selected.getName(), source));
         }
     }
 

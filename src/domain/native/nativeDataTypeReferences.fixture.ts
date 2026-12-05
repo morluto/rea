@@ -28,6 +28,7 @@ export const sessionMaskReferences = () => ({
     functions_examined: 2,
     functions_skipped_budget: 0,
     functions_failed: 0,
+    failed_functions: [],
     max_functions: 64,
     complete: true,
   },
