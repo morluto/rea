@@ -145,14 +145,17 @@ const RISCV_ABI_NAMES = [
 
 const riscvReg = (r: number): string => RISCV_ABI_NAMES[r] ?? `x${String(r)}`;
 
-const decodeRiscvStream = (options: {
+interface StreamDecoderOptions {
   readonly bytes: Buffer;
   readonly scanOffset: number;
   readonly scanStartAddress: bigint;
-  readonly is64: boolean;
   readonly maxWindow: number;
   readonly emit: (candidate: RawSynthesizedCandidate) => void;
-}): Omit<DisassembledStreamResult, "candidates"> => {
+}
+
+const decodeRiscvStream = (
+  options: StreamDecoderOptions & { readonly is64: boolean },
+): Omit<DisassembledStreamResult, "candidates"> => {
   const { bytes, scanOffset, scanStartAddress, is64, maxWindow, emit } =
     options;
   const maxAddr = is64 ? MASK_64 : MASK_32;
@@ -535,14 +538,9 @@ const MIPS_REG_NAMES = [
 
 const mipsReg = (r: number): string => `$${MIPS_REG_NAMES[r] ?? String(r)}`;
 
-const decodeMips32Stream = (options: {
-  readonly bytes: Buffer;
-  readonly scanOffset: number;
-  readonly scanStartAddress: bigint;
-  readonly littleEndian: boolean;
-  readonly maxWindow: number;
-  readonly emit: (candidate: RawSynthesizedCandidate) => void;
-}): Omit<DisassembledStreamResult, "candidates"> => {
+const decodeMips32Stream = (
+  options: StreamDecoderOptions & { readonly littleEndian: boolean },
+): Omit<DisassembledStreamResult, "candidates"> => {
   const { bytes, scanOffset, scanStartAddress, littleEndian, maxWindow, emit } =
     options;
   const states = new Map<number, TrackedHighState>();
@@ -763,13 +761,9 @@ const decodeMips32Stream = (options: {
 
 const ppcReg = (r: number): string => `r${String(r)}`;
 
-const decodePpc32Stream = (options: {
-  readonly bytes: Buffer;
-  readonly scanOffset: number;
-  readonly scanStartAddress: bigint;
-  readonly maxWindow: number;
-  readonly emit: (candidate: RawSynthesizedCandidate) => void;
-}): Omit<DisassembledStreamResult, "candidates"> => {
+const decodePpc32Stream = (
+  options: StreamDecoderOptions,
+): Omit<DisassembledStreamResult, "candidates"> => {
   const { bytes, scanOffset, scanStartAddress, maxWindow, emit } = options;
   const states = new Map<number, TrackedHighState>();
   // not-an-allowance: instruction counter over bounded scan slice
@@ -1068,13 +1062,9 @@ const decodePpc32Stream = (options: {
 
 const arm64XReg = (r: number): string => (r === 31 ? "xzr" : `x${String(r)}`);
 
-const decodeArm64Stream = (options: {
-  readonly bytes: Buffer;
-  readonly scanOffset: number;
-  readonly scanStartAddress: bigint;
-  readonly maxWindow: number;
-  readonly emit: (candidate: RawSynthesizedCandidate) => void;
-}): Omit<DisassembledStreamResult, "candidates"> => {
+const decodeArm64Stream = (
+  options: StreamDecoderOptions,
+): Omit<DisassembledStreamResult, "candidates"> => {
   const { bytes, scanOffset, scanStartAddress, maxWindow, emit } = options;
   const states = new Map<number, TrackedHighState>();
   // not-an-allowance: instruction counter over bounded scan slice
