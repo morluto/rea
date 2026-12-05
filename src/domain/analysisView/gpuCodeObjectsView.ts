@@ -295,14 +295,12 @@ export const projectGpuCodeObjectsView = (
   }
   const targets = filterSet(view.targets);
   const ids = filterSet(view.ids);
-  const objectIds =
-    view.collection === "kernels" && view.object_ids !== undefined
-      ? new Set(view.object_ids)
-      : undefined;
-  const names =
-    view.collection === "kernels" && view.names !== undefined
-      ? new Set(view.names)
-      : undefined;
+  const objectIds = filterSet(
+    view.collection === "kernels" ? view.object_ids : undefined,
+  );
+  const names = filterSet(
+    view.collection === "kernels" ? view.names : undefined,
+  );
   const rows =
     view.collection === "objects"
       ? report.objects

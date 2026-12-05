@@ -95,8 +95,9 @@ export const opusTagsPacket = (vendor: Buffer): Buffer =>
   ]);
 
 /** Ogg Opus: OpusHead, OpusTags and one audio page (issue #14155 fixture). */
-export const oggOpusFixture = (): Buffer => {
+export const oggOpusFixture = (version = 1): Buffer => {
   const head = opusHeadPacket();
+  head[8] = version;
   const tags = opusTagsPacket(Buffer.from("test", "utf8"));
   return Buffer.concat([
     oggPage(0, 0n, head, 2),

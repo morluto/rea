@@ -66,7 +66,8 @@ const electronRelationshipEvidence = (
 export const electronFindingEvidence = (
   input: Parameters<typeof astObservationEvidence>[0],
   loaderAuthority: ElectronGraphEdgeInput["loaderAuthority"],
-) => electronRelationshipEvidence(input, loaderAuthority, "observation");
+  kind: "observation" | "inference" = "observation",
+) => electronRelationshipEvidence(input, loaderAuthority, kind);
 
 /** Resolve the file or recovered bundle module that owns one finding. */
 export const electronFindingSourceNode = (

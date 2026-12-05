@@ -19,9 +19,12 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   ) as Record<ZipPackageFormat, "archive">),
   asar: "archive",
   ines: "archive",
+  "game-boy-rom": "archive",
+  "gba-rom": "archive",
   nds: "archive",
   "mega-drive-rom": "archive",
   "n64-rom": "archive",
+  "psx-exe": "archive",
   "godot-pck": "archive",
   unityfs: "archive",
   wxapkg: "archive",
@@ -48,6 +51,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   iso9660: "archive",
   "qualcomm-mbn": "archive",
   "apple-img4": "archive",
+  "mql-program": "archive",
   dmg: "archive",
   pkg: "archive",
   "intel-hex": "archive",
@@ -60,6 +64,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   fit: "archive",
   swf: "archive",
   mcuboot: "archive",
+  "esp8266-image": "archive",
   "ntfs-mft": "archive",
   "systemd-journal": "archive",
   "auditd-log": "archive",
@@ -98,12 +103,34 @@ export const targetFormatsOfKind = <Kind extends TargetKind>(
       BINARY_TARGET_FORMAT_KINDS[format] === kind,
   );
 
-/** Formats for which the caller may select the interpretation explicitly. */
+/**
+ * Formats for which the caller may select the interpretation explicitly. DOL
+ * has no magic, so `gamecube-dol` is never auto-detected; an ESP8266 image
+ * shares the 0xE9 magic of ESP32-family images, so `esp8266-image` is never
+ * auto-detected.
+ */
 export const TARGET_FORMAT_HINTS = [
   "dos-com",
   "raw-binary",
   "gamecube-dol",
   "esp-flash-image",
+  "esp8266-image",
 ] as const satisfies readonly TargetFormat[];
 
 export type TargetFormatHint = (typeof TARGET_FORMAT_HINTS)[number];
+
+/**
+ * Explicit formats that select an archive reading the bytes cannot
+ * establish, so artifact inventory reads the root as the caller named it.
+ */
+export const CALLER_SELECTED_ROOT_FORMATS = [
+  "esp8266-image",
+] as const satisfies readonly TargetFormatHint[];
+export type CallerSelectedRootFormat =
+  (typeof CALLER_SELECTED_ROOT_FORMATS)[number];
+
+/** The caller-selected root format a target format names, if any. */
+export const callerSelectedRootFormat = (
+  format: string,
+): CallerSelectedRootFormat | undefined =>
+  CALLER_SELECTED_ROOT_FORMATS.find((selected) => selected === format);

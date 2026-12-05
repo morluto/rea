@@ -62,6 +62,13 @@ export const binaryPlistObjectTable = (
   return bytes;
 };
 
+export const binaryPlistInt64 = (value: bigint): Buffer => {
+  const bytes = Buffer.alloc(9);
+  bytes[0] = 0x13;
+  bytes.writeBigInt64BE(value, 1);
+  return bytes;
+};
+
 /** ASCII string object with a one-byte extended length for longer fixture strings. */
 export const binaryPlistAscii = (value: string): Buffer => {
   const bytes = Buffer.from(value, "ascii");

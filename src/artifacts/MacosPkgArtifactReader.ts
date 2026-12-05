@@ -865,28 +865,11 @@ export class MacosPkgArtifactReader implements ArtifactReader {
           metadataBudget.remainingRecords = Math.max(
             0,
             metadataBudget.remainingRecords -
-              (parsed.value.pkgRefs.length +
+              (parsed.value.pkg_refs.length +
                 parsed.value.choices.length +
-                parsed.value.allowedOsVersions.length),
+                parsed.value.allowed_os_versions.length),
           );
-          metadata.distribution = {
-            title: parsed.value.title,
-            pkg_refs: parsed.value.pkgRefs.map((ref) => ({
-              id: ref.id,
-              version: ref.version,
-              install_kbytes: ref.installKBytes,
-            })),
-            choices: [...parsed.value.choices],
-            allowed_os_versions: parsed.value.allowedOsVersions.map(
-              (range) => ({
-                min: range.min,
-                max: range.max,
-              }),
-            ),
-            installation_check_script_bytes:
-              parsed.value.installationCheckScriptBytes,
-            volume_check_script_bytes: parsed.value.volumeCheckScriptBytes,
-          };
+          metadata.distribution = parsed.value;
         } else
           metadata.refusals.push(
             refusalFromParse(parsed.error, distribution.path),
@@ -919,25 +902,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         0,
         metadataBudget.remainingRecords - (1 + parsed.value.bundles.length),
       );
-      metadata.packages.push({
-        path: pkg.path,
-        identifier: parsed.value.identifier,
-        version: parsed.value.version,
-        install_location: parsed.value.installLocation,
-        auth: parsed.value.auth,
-        postinstall_action: parsed.value.postinstallAction,
-        bundles: parsed.value.bundles.map((bundle) => ({
-          id: bundle.id,
-          path: bundle.path,
-          cf_bundle_identifier: bundle.cfBundleIdentifier,
-          cf_bundle_version: bundle.cfBundleVersion,
-          ...(bundle.cfBundleShortVersion === null
-            ? {}
-            : { cf_bundle_short_version: bundle.cfBundleShortVersion }),
-        })),
-        preinstall: parsed.value.preinstall,
-        postinstall: parsed.value.postinstall,
-      });
+      metadata.packages.push({ path: pkg.path, ...parsed.value });
     }
     metadata.archive_kind =
       metadata.distribution !== null

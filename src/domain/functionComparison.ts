@@ -1,3 +1,9 @@
+import {
+  FUNCTION_COMPARISON_PROFILE,
+  FUNCTION_COMPARISON_PROVIDER,
+} from "./comparisonEvidenceIdentity.js";
+import { createEvidence, type Evidence } from "./evidence.js";
+import { unknownTarget } from "./targetIdentity.js";
 import { canonicalJson } from "./comparisonSemantics.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import {
@@ -76,4 +82,45 @@ export const compareFunctions = (
       ]),
     ].sort((a, b) => compareUnicodeCodePoints(a, b)),
   });
+};
+
+/** Publish the typed comparison and its ordered source Evidence links together. */
+export const compareFunctionSnapshotsWithEvidence = (
+  left: FunctionSnapshot,
+  right: FunctionSnapshot,
+  request: FunctionComparisonRequest = {},
+): { comparison: FunctionComparisonResult; evidence: Evidence } => {
+  const comparison = compareFunctions(left, right, request);
+  const leftId = left.evidence.evidence_id;
+  const rightId = right.evidence.evidence_id;
+  const evidence = createEvidence(
+    unknownTarget("derived-from-linked-evidence"),
+    FUNCTION_COMPARISON_PROVIDER,
+    {
+      predicateType: "rea.function-comparison",
+      operation: "compare_functions",
+      analysisProfile: FUNCTION_COMPARISON_PROFILE,
+      parameters: {
+        left_evidence_id: leftId,
+        right_evidence_id: rightId,
+        ...(comparison.normalized_views === undefined
+          ? {}
+          : { include_normalized_views: true }),
+        // Recorded only when the caller chose it; the default stays omitted.
+        ...(request.maxNamedSymbolCodeUnits === undefined
+          ? {}
+          : { max_named_symbol_code_units: request.maxNamedSymbolCodeUnits }),
+      },
+      result: comparison,
+      confidence: "derived",
+      authority: "analyst-inference",
+      limitations: [
+        ...comparison.limitations,
+        // optional-fact-default: views are absent only when the caller did not request them.
+        ...(comparison.normalized_views?.limitations ?? []),
+      ],
+      evidenceLinks: [leftId, rightId],
+    },
+  );
+  return { comparison, evidence };
 };

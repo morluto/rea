@@ -77,38 +77,24 @@ export interface AndroidSparseHeader {
   readonly imageChecksum: number;
 }
 
-export type AndroidSparseChunk =
-  | {
-      readonly kind: "raw";
-      readonly index: number;
-      readonly fileOffset: number;
-      readonly totalSize: number;
-      readonly outputBytes: number;
-      readonly dataOffset: number;
-    }
-  | {
-      readonly kind: "fill";
-      readonly index: number;
-      readonly fileOffset: number;
-      readonly totalSize: number;
-      readonly outputBytes: number;
-      readonly pattern: Uint8Array;
-    }
-  | {
-      readonly kind: "dont-care";
-      readonly index: number;
-      readonly fileOffset: number;
-      readonly totalSize: number;
-      readonly outputBytes: number;
-    }
-  | {
-      readonly kind: "crc32";
-      readonly index: number;
-      readonly fileOffset: number;
-      readonly totalSize: number;
-      readonly outputBytes: 0;
-      readonly value: number;
-    };
+interface AndroidSparseChunkRange {
+  readonly index: number;
+  readonly fileOffset: number;
+  readonly totalSize: number;
+  readonly outputBytes: number;
+}
+
+export type AndroidSparseChunk = AndroidSparseChunkRange &
+  (
+    | { readonly kind: "raw"; readonly dataOffset: number }
+    | { readonly kind: "fill"; readonly pattern: Uint8Array }
+    | { readonly kind: "dont-care" }
+    | {
+        readonly kind: "crc32";
+        readonly outputBytes: 0;
+        readonly value: number;
+      }
+  );
 
 /** One ordered expansion step. Zero-length chunks are omitted. */
 export type AndroidSparseRun =
@@ -341,12 +327,8 @@ export const parseAndroidSparseHeader = (
 /** Expanded byte count the header declares, before any chunk is walked. */
 export const androidSparseDeclaredExpandedBytes = (
   header: AndroidSparseHeader,
-): Result<number, AndroidSparseImageParseError> => {
-  const expanded = BigInt(header.totalBlocks) * BigInt(header.blockSize);
-  if (expanded > BigInt(Number.MAX_SAFE_INTEGER))
-    return err(expandedCeiling(expanded));
-  return ok(Number(expanded));
-};
+): Result<number, AndroidSparseImageParseError> =>
+  outputBytesFor(header, header.totalBlocks);
 
 /**
  * Parse one chunk header at `fileOffset`.
@@ -553,43 +535,33 @@ export class AndroidSparseImageAccumulator {
     this.#walked += 1;
     this.#blocks += BigInt(chunk.outputBytes) / BigInt(this.#header.blockSize);
     this.#end += chunk.totalSize;
-    if (chunk.kind === "raw") {
-      this.#counts.raw += 1;
-      this.#covered.raw += chunk.outputBytes;
-      if (chunk.outputBytes > 0)
-        this.#runs.push({
-          kind: "raw",
-          offset: chunk.dataOffset,
-          length: chunk.outputBytes,
-        });
-    } else if (chunk.kind === "fill") {
-      this.#counts.fill += 1;
-      this.#covered.fill += chunk.outputBytes;
-      const pattern = Buffer.from(chunk.pattern).toString("hex");
-      if (!this.#fillPatterns.has(pattern)) {
-        if (this.#fillPatterns.size < ANDROID_SPARSE_LISTED_CHUNKS)
-          this.#fillPatterns.add(pattern);
-        else this.#fillPatternsOmitted = true;
-      }
-      if (chunk.outputBytes > 0)
-        this.#runs.push({
-          kind: "fill",
-          pattern: chunk.pattern,
-          length: chunk.outputBytes,
-        });
-    } else if (chunk.kind === "dont-care") {
-      this.#counts.dontCare += 1;
-      this.#covered.dontCare += chunk.outputBytes;
-      if (chunk.outputBytes > 0)
-        this.#runs.push({ kind: "dont-care", length: chunk.outputBytes });
-    } else {
+    if (chunk.kind === "crc32") {
       this.#counts.crc32 += 1;
       if (this.#crc32Chunks.length < ANDROID_SPARSE_LISTED_CHUNKS)
         this.#crc32Chunks.push({
           fileOffset: chunk.fileOffset,
           value: chunk.value,
         });
+      return;
     }
+    const key = chunk.kind === "dont-care" ? "dontCare" : chunk.kind;
+    const length = chunk.outputBytes;
+    this.#counts[key] += 1;
+    this.#covered[key] += length;
+    if (chunk.kind === "fill") {
+      const pattern = Buffer.from(chunk.pattern).toString("hex");
+      if (!this.#fillPatterns.has(pattern)) {
+        if (this.#fillPatterns.size < ANDROID_SPARSE_LISTED_CHUNKS)
+          this.#fillPatterns.add(pattern);
+        else this.#fillPatternsOmitted = true;
+      }
+    }
+    if (length <= 0) return;
+    if (chunk.kind === "raw")
+      this.#runs.push({ kind: "raw", offset: chunk.dataOffset, length });
+    else if (chunk.kind === "fill")
+      this.#runs.push({ kind: "fill", pattern: chunk.pattern, length });
+    else this.#runs.push({ kind: "dont-care", length });
   }
 
   /** Check the walked chunks against the header and build the image. */
@@ -616,9 +588,8 @@ export class AndroidSparseImageAccumulator {
           "total_blks",
         ),
       );
-    const expanded = BigInt(header.totalBlocks) * BigInt(header.blockSize);
-    if (expanded > BigInt(Number.MAX_SAFE_INTEGER))
-      return err(expandedCeiling(expanded));
+    const expanded = androidSparseDeclaredExpandedBytes(header);
+    if (!expanded.ok) return expanded;
     const undecodedFileHeader = this.#undecodedFileHeader;
     const trailingBytes = fileSize - this.#end;
     const limitations: string[] = [
@@ -652,7 +623,7 @@ export class AndroidSparseImageAccumulator {
       );
     return ok({
       header,
-      expandedBytes: Number(expanded),
+      expandedBytes: expanded.value,
       counts,
       coveredBytes: { ...this.#covered },
       fillPatterns,
