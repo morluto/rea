@@ -331,3 +331,21 @@ it("groups many namespaces and objects in linear time", () => {
   expect(decoded.namespaces[0]?.objects[0]?.methods[0]?.name).toBe("run");
   expect(performance.now() - started).toBeLessThan(10_000);
 });
+
+it("matches long underscore-heavy names in time linear in their length", () => {
+  const long = "A_".repeat(2_000);
+  const rows = [
+    { name: "ffi_app_uniffi_contract_version", bytes: x86Return32(26) },
+    ...Array.from({ length: 1_000 }, (_, index) => ({
+      name: `UNIFFI_META_${long}${String(index)}`,
+    })),
+    ...Array.from({ length: 1_000 }, (_, index) => ({
+      name: `uniffi_app_fn_method_${"o_".repeat(2_000)}${String(index)}`,
+    })),
+  ];
+  const { exports, read } = library(rows);
+  const started = performance.now();
+  const decoded = decodeUniffiLibrary(exports, read, "amd64", 64 << 20);
+  expect(decoded.namespaces[0]?.unclassified_symbols).toHaveLength(1_000);
+  expect(performance.now() - started).toBeLessThan(10_000);
+});

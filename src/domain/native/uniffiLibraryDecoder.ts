@@ -125,19 +125,51 @@ const metadataBuffer = (
 };
 
 /**
- * The prefixes of `name` that end just before one of its underscores, from
- * the longest, each as the text after `skip + 1` characters.
+ * Words stored character by character, so the words that start a text at a
+ * given position are found in one pass over the text: the cost grows with the
+ * text's length, not with the number or length of stored words.
  */
-function* underscorePrefixes(
-  name: string,
-  skip: number,
-): Generator<string, void, undefined> {
-  for (
-    let at = name.lastIndexOf("_");
-    at > skip + 1;
-    at = name.lastIndexOf("_", at - 1)
-  )
-    yield name.slice(skip + 1, at);
+class PrefixTrie {
+  readonly #root: TrieNode = { children: new Map(), word: null };
+
+  constructor(words: Iterable<string> = []) {
+    for (const word of words) this.add(word);
+  }
+
+  add(word: string): void {
+    let node = this.#root;
+    for (const character of word) {
+      let child = node.children.get(character);
+      if (child === undefined) {
+        child = { children: new Map(), word: null };
+        node.children.set(character, child);
+      }
+      node = child;
+    }
+    node.word = word;
+  }
+
+  /**
+   * The stored words that `text` spells from `start` and that `text` follows
+   * with an underscore, or ends after when `atEnd` allows; longest first.
+   */
+  wordsAt(text: string, start: number, atEnd = false): string[] {
+    const found: string[] = [];
+    let node: TrieNode | undefined = this.#root;
+    for (let at = start; node !== undefined; at += 1) {
+      const next = text[at];
+      if (node.word !== null && (next === "_" || (atEnd && next === undefined)))
+        found.push(node.word);
+      if (next === undefined) break;
+      node = node.children.get(next);
+    }
+    return found.reverse();
+  }
+}
+
+interface TrieNode {
+  readonly children: Map<string, TrieNode>;
+  word: string | null;
 }
 
 const CALLABLE =
@@ -175,28 +207,32 @@ export const decodeUniffiLibrary = (
   // Namespaces come from their contract-version function, else from the
   // first `_fn_` or `_checksum_` scaffolding name.
   const names = new Set<string>();
+  const namespaceTrie = new PrefixTrie();
+  const addNamespace = (name: string): void => {
+    names.add(name);
+    namespaceTrie.add(name);
+  };
   for (const { name } of exports) {
     const contract = /^ffi_(.+)_uniffi_contract_version$/u.exec(name);
-    if (contract?.[1] !== undefined) names.add(contract[1]);
+    if (contract?.[1] !== undefined) addNamespace(contract[1]);
   }
   /** The longest known namespace `name` starts with after `prefix`. */
-  const namespaceAfter = (name: string, prefix: string): string | undefined => {
-    if (!name.startsWith(prefix)) return undefined;
-    for (const candidate of underscorePrefixes(name, prefix.length - 1))
-      if (names.has(candidate)) return candidate;
-    return undefined;
-  };
+  const namespaceAfter = (name: string, prefix: string): string | undefined =>
+    name.startsWith(prefix)
+      ? namespaceTrie.wordsAt(name, prefix.length)[0]
+      : undefined;
   for (const { name } of exports) {
     const scaffolding = /^uniffi_(.+?)_(?:fn|checksum)_/u.exec(name);
     if (
       scaffolding?.[1] !== undefined &&
       namespaceAfter(name, "uniffi_") === undefined
     )
-      names.add(scaffolding[1]);
+      addNamespace(scaffolding[1]);
   }
   const ordered = [...names];
   /** Upper-cased namespaces, as UNIFFI_META symbol names spell them. */
   const upperNames = new Map(ordered.map((name) => [name.toUpperCase(), name]));
+  const upperNamespaces = new PrefixTrie(upperNames.keys());
 
   interface Draft {
     contract: number | null;
@@ -224,17 +260,22 @@ export const decodeUniffiLibrary = (
       },
     ]),
   );
-  /** The longest namespace spelled between two underscores of a metadata symbol. */
+  /**
+   * A metadata symbol names its namespace right after `UNIFFI_META_`, or
+   * after the NAMESPACE or UDL kind that leads it.
+   */
   const metadataOwner = (symbol: string): string | undefined => {
-    let found: string | undefined;
-    const marks = [...symbol.matchAll(/_/gu)].map(({ index }) => index);
-    for (const [position, start] of marks.entries())
-      for (const end of [...marks.slice(position + 1), symbol.length]) {
-        const owner = upperNames.get(symbol.slice(start + 1, end));
-        if (owner !== undefined && owner.length > (found?.length ?? 0))
-          found = owner;
-      }
-    return found;
+    const starts = [
+      "UNIFFI_META_",
+      "UNIFFI_META_NAMESPACE_",
+      "UNIFFI_META_UDL_",
+    ]
+      .filter((prefix) => symbol.startsWith(prefix))
+      .map(({ length }) => length);
+    const owner = starts
+      .flatMap((start) => upperNamespaces.wordsAt(symbol, start, true))
+      .sort((left, right) => right.length - left.length)[0];
+    return owner === undefined ? undefined : upperNames.get(owner);
   };
   let uniffiExports = 0;
   let unreadableMetadata = 0;
@@ -331,6 +372,7 @@ export const decodeUniffiLibrary = (
         },
       ]),
     );
+    const objectTrie = new PrefixTrie(objectNames);
     const functions: UniffiNamespace["functions"] = [];
     const callbacks: UniffiNamespace["callback_interfaces"] = [];
     for (const { kind, rest, symbol } of draft.callables) {
@@ -355,9 +397,7 @@ export const decodeUniffiLibrary = (
       }
       // Names alone cannot tell `a_b_c` apart as object `a` method `b_c`
       // or object `a_b` method `c`; the longest object is chosen and counted.
-      const owners = [...underscorePrefixes(rest, -1)].filter((object) =>
-        objects.has(object),
-      );
+      const owners = objectTrie.wordsAt(rest, 0);
       if (owners.length > 1) ambiguousOwners += 1;
       const owner = owners[0];
       if (owner === undefined) {
