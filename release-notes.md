@@ -7,6 +7,7 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **ghidra:** Ghidra now refuses Xtensa ELF files whose .xtensa.info section declares absolute literals (USE_ABSOLUTE_LITERALS=1), declares a literal or ABI value other than 0 or 1, cannot be read, or is missing. Main opened them and decoded every L32R as PC-relative. No setting restores the old behavior.
 * **firmware:** inspect_firmware_literal_pools and inspect_firmware_mmio_synthesis (CLI inspect-firmware-literal-pools and inspect-firmware-mmio-synthesis) and the retained view kinds firmware-literal-pools and firmware-mmio-synthesis are replaced by inspect_firmware_mmio (inspect-firmware-mmio) and view kind firmware-mmio. isa becomes architecture, max_svd_nodes becomes max_svd_xml_nodes, and max_references and max_syntheses are removed. Neither old tool has been released.
 * **resources:** On Windows, extract_artifact and other output-tree writers now refuse a path with a segment ending in a dot or space, where they used to write it. To extract the rest of such an archive on Windows, select occurrence_ids that leave those members out, or extract on a non-Windows host. Web script export on Windows writes such URL paths under its isolated layout instead.
 * **pe:** inspect_pe_imports and inspect_pe_resources output is now complete Evidence or, when detail is omitted and the Evidence exceeds the agent result budget, the inspect_analysis_view summary with delivery facts. Callers that need the complete record inline pass detail "complete" (CLI --detail complete); otherwise follow delivery.next.
@@ -176,6 +177,7 @@
 * **frida:** recover detached sessions and report why Frida detached them ([#15357](https://github.com/morluto/rea/issues/15357)) ([4d84c69](https://github.com/morluto/rea/commit/4d84c6919f25880e5032c378b7060610597d7d76))
 * **ghidra:** close rejected shared startup once ([#15399](https://github.com/morluto/rea/issues/15399)) ([517e949](https://github.com/morluto/rea/commit/517e949f547db33b4bc3af5a2d428d3371b211f1))
 * **ghidra:** explain Windows P0 database edit limits ([#15225](https://github.com/morluto/rea/issues/15225)) ([2203740](https://github.com/morluto/rea/commit/220374038be5c7fedb465d81ba21b2c8a2886651))
+* **ghidra:** refuse Xtensa ELF unless .xtensa.info declares PC-relative literals ([#16664](https://github.com/morluto/rea/issues/16664)) ([782b12a](https://github.com/morluto/rea/commit/782b12a8260d48787d63d549f847625f00ea6850))
 * **ghidra:** use host transport defaults for direct clients ([#6410](https://github.com/morluto/rea/issues/6410)) ([54a700e](https://github.com/morluto/rea/commit/54a700e18c1973ab1965d38f36499504ec094730))
 * **glb:** preserve JSON chunk read failures ([#15181](https://github.com/morluto/rea/issues/15181)) ([e9d024a](https://github.com/morluto/rea/commit/e9d024af7784624f291c2f68241d190efcc57cac))
 * **guidance:** report an oversized guide file as over its allowance ([#15568](https://github.com/morluto/rea/issues/15568)) ([a1a0f42](https://github.com/morluto/rea/commit/a1a0f4287cc8e9ee8e4d0f8b3f23269f3696dc3e))
