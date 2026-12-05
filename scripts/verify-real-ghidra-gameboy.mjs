@@ -217,7 +217,7 @@ try {
 } catch (cause) {
   throw fixture.retainedError(
     `Game Boy Ghidra verification failed; retained workspace: ${workspace}`,
-    cause,
+    { cause },
   );
 }
 await fixture.release();
