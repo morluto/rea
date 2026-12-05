@@ -61,6 +61,7 @@
 * **setup:** register Mistral Vibe CLI client ([#15278](https://github.com/morluto/rea/issues/15278)) ([07de725](https://github.com/morluto/rea/commit/07de725f17f2d6a1cf76a9c348cdc9a45bb41f0f))
 * **website:** add a beginner's guide, case-study pictures and FAQ answers ([#16987](https://github.com/morluto/rea/issues/16987)) ([1da3afc](https://github.com/morluto/rea/commit/1da3afc139b862599003ca63869a79e48d8f446d))
 * **website:** add a footer with product and community links ([0a9eb0a](https://github.com/morluto/rea/commit/0a9eb0af6b17a89a03a2ee4bec4582edf173c456))
+* **website:** add a night canal scene behind the homepage hero ([#17275](https://github.com/morluto/rea/issues/17275)) ([5685fb0](https://github.com/morluto/rea/commit/5685fb0538645de695cb43f3155d802d901930bd))
 * **website:** add visuals to the guides and lighten the Contributors page ([#17138](https://github.com/morluto/rea/issues/17138)) ([eccf555](https://github.com/morluto/rea/commit/eccf55555a9fa2ba282c14b98bf853e1066150ea))
 * **website:** improve search reach and complete 27 language editions ([#16783](https://github.com/morluto/rea/issues/16783)) ([ca66ab6](https://github.com/morluto/rea/commit/ca66ab63baceffdc9f22bea9490c07aed179ca54))
 * **website:** lead the homepage with the REA tagline ([#17159](https://github.com/morluto/rea/issues/17159)) ([cb7b2b0](https://github.com/morluto/rea/commit/cb7b2b0c0954625b901fa78b36660b117f01d07f))
