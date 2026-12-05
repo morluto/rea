@@ -67,6 +67,8 @@ import {
   uf2RegionMetadataSchema,
   ubiImageMetadataSchema,
   ubiVolumeMetadataSchema,
+  romfsMetadataSchema,
+  romfsEntryMetadataSchema,
   uImageEntryMetadataSchema,
   uImageMetadataSchema,
 } from "./formatMetadata/firmwareMetadata.js";
@@ -147,6 +149,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   androidSuperPartitionMetadataSchema,
   ubiImageMetadataSchema,
   ubiVolumeMetadataSchema,
+  romfsMetadataSchema,
+  romfsEntryMetadataSchema,
   espImageMetadataSchema,
   espImageSegmentMetadataSchema,
   espImageSignatureBlockMetadataSchema,
@@ -350,6 +354,38 @@ const declarationsByKind: {
     "Partition and extent declarations come from the checksummed metadata. Partition payloads have no independent content comparison.",
   "ubi-image":
     "Its header layout, eraseblock counts and volume table come from the image's own bytes, which content comparison covers.",
+  romfs:
+    "Its superblock facts and walk counts come from the filesystem image's own bytes, which content comparison covers.",
+  /**
+   * What a romfs entry header declares beyond its bytes: its type, executable
+   * bit, and for a hard link the logical path of its target. Header offsets are
+   * layout, so a hard link compares by target path, and an unresolved target
+   * stays unknown. The stored name compares exactly, since the logical path
+   * normalizes it to NFC or replaces an unsafe name. A name stored as
+   * non-UTF-8 bytes also compares by those bytes, so its Latin-1 spelling never
+   * equals the same characters stored as UTF-8.
+   */
+  "romfs-entry": {
+    declaration: (metadata) =>
+      metadata.entry_type === "hardlink"
+        ? {
+            entry_type: metadata.entry_type,
+            executable: metadata.executable,
+            source_name: metadata.source_name,
+            source_name_bytes_hex: metadata.source_name_bytes_hex ?? null,
+            hardlink_target: metadata.hardlink_target ?? null,
+          }
+        : {
+            entry_type: metadata.entry_type,
+            executable: metadata.executable,
+            source_name: metadata.source_name,
+            source_name_bytes_hex: metadata.source_name_bytes_hex ?? null,
+          },
+    unreadable: (metadata) =>
+      metadata.entry_type === "hardlink" && metadata.hardlink_target == null
+        ? ["hardlink_target"]
+        : [],
+  },
   /**
    * How the volume table declares a volume, independent of PEB placement.
    * The volume ID is a lookup identity, so renumbering is a change.

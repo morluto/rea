@@ -5,11 +5,14 @@ import { setImmediate } from "node:timers/promises";
 
 import {
   ArtifactReaderFailure,
+  artifactFixedLimitFailure,
+  artifactParseFailure,
   copyArtifactEntry,
   assertProducedEntry,
   type ArtifactEntry,
   type ArtifactReader,
   type ArtifactReaderTraversal,
+  type ArtifactTraversalOmission,
   type ArtifactTraversalOptions,
   ArtifactResourceScope,
   assertArtifactReadActive,
@@ -24,6 +27,8 @@ import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import type { ArtifactFormatMetadata } from "../domain/artifactFormatMetadata.js";
 import type { ArtifactContainerIntegrityPair } from "../domain/artifactIntegrity.js";
+import type { ArtifactLimitBoundary } from "../domain/artifactOperationError.js";
+import { ParseFailureError } from "../domain/parseFailure.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
 
 /** An entry whose bytes are one range of the carrier. */
@@ -56,6 +61,49 @@ export const positionalRegionEntry = (
   formatMetadata,
 });
 
+/**
+ * The release-fixed allowance a parser limit name reports as. Each format
+ * reader declares `fixedAllowance` inline so its ceiling is registered, with
+ * its reason, under that reader in scripts/verify/fixed-ceiling-registry.json.
+ */
+export interface PositionalParserAllowance {
+  readonly fixedAllowance: { readonly name: string; readonly unit: string };
+  readonly boundary: ArtifactLimitBoundary;
+}
+
+/**
+ * Map a parser failure to a reader failure. A limit named in `allowances`
+ * becomes its release-fixed allowance at the parser's maximum; any other
+ * failure takes the shared parse mapping, so a format reader states only
+ * its table of allowances.
+ */
+export const positionalParseFailure = (
+  failure: unknown,
+  allowances: ReadonlyMap<string, PositionalParserAllowance>,
+  signal?: AbortSignal,
+): unknown => {
+  if (
+    failure instanceof ParseFailureError &&
+    failure.failure.kind === "limit"
+  ) {
+    const { name, maximum } = failure.failure.limit;
+    const allowance = allowances.get(name);
+    if (allowance !== undefined)
+      return artifactFixedLimitFailure(
+        {
+          name: allowance.fixedAllowance.name,
+          kind: "parser",
+          limit: maximum,
+          unit: allowance.fixedAllowance.unit,
+        },
+        failure.message,
+        allowance.boundary,
+        { cause: failure },
+      );
+  }
+  return artifactParseFailure(failure, signal);
+};
+
 /** The entries one preparation established and the coverage to report. */
 export interface PositionalArtifactEntries<
   Metadata = never,
@@ -64,6 +112,8 @@ export interface PositionalArtifactEntries<
   readonly entries: readonly Entry[];
   /** The coverage the preparation established, including complete coverage. */
   readonly coverage: ArtifactReaderTraversal;
+  /** Entries or subtrees deliberately excluded during preparation. */
+  readonly omissions?: readonly ArtifactTraversalOmission[];
   readonly formatMetadata?: Metadata;
   readonly containerIntegrity?: ArtifactContainerIntegrityPair;
   /** Report a stopped traversal after publishing its established prefix. */
@@ -91,6 +141,7 @@ export abstract class PositionalArtifactReader<
     | {
         readonly entries: ReadonlyMap<string, Entry>;
         readonly coverage: ArtifactReaderTraversal;
+        readonly omissions: readonly ArtifactTraversalOmission[];
         readonly terminalFailure: ArtifactReaderFailure | undefined;
         readonly formatMetadata: Metadata | undefined;
         readonly containerIntegrity: ArtifactContainerIntegrityPair | undefined;
@@ -172,6 +223,8 @@ export abstract class PositionalArtifactReader<
       throw invariantViolation(
         "Positional artifact preparation did not complete",
       );
+    for (const omission of prepared.omissions)
+      options?.onOmission?.({ ...omission });
     options?.onCoverage?.({
       ...prepared.coverage,
       limitations: [...prepared.coverage.limitations],
@@ -298,6 +351,7 @@ export abstract class PositionalArtifactReader<
     this.#prepared = {
       entries,
       coverage: prepared.coverage,
+      omissions: prepared.omissions ?? [],
       terminalFailure: prepared.terminalFailure,
       formatMetadata: prepared.formatMetadata,
       containerIntegrity: prepared.containerIntegrity,

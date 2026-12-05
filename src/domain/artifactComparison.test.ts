@@ -937,6 +937,108 @@ it("compares a UBI volume declaration without its PEB placement", () => {
   });
 });
 
+const romfsHardlink: FormatMetadata = {
+  kind: "romfs-entry",
+  header_offset: 0x60,
+  entry_type: "hardlink",
+  spec_info: 0x40,
+  executable: false,
+  header_checksum_valid: true,
+  source_name: "alias",
+  hardlink_target: "etc/a",
+};
+
+it("compares a romfs hard link by its target path, not its header offsets", () => {
+  expect(
+    compareArtifacts(
+      recordObservation(romfsHardlink),
+      recordObservation({
+        ...romfsHardlink,
+        header_offset: 0x80,
+        spec_info: 0x50,
+      }),
+    ),
+  ).toMatchObject({ status: "unchanged", changes: [] });
+  expect(
+    compareArtifacts(
+      recordObservation(romfsHardlink),
+      recordObservation({ ...romfsHardlink, hardlink_target: "etc/b" }),
+    ).changes,
+  ).toEqual([
+    expect.objectContaining({
+      logical_path: "record",
+      classification: "changed",
+      dimensions: ["metadata"],
+    }),
+  ]);
+  // An unresolved target cannot establish equality.
+  expect(
+    compareArtifacts(
+      recordObservation({ ...romfsHardlink, hardlink_target: null }),
+      recordObservation({ ...romfsHardlink, hardlink_target: null }),
+    ),
+  ).toMatchObject({
+    status: "unknown",
+    changes: [{ classification: "unknown", dimensions: ["availability"] }],
+  });
+});
+
+it("compares a romfs name stored as non-UTF-8 bytes by those bytes", () => {
+  const romfsFile: FormatMetadata = {
+    kind: "romfs-entry",
+    header_offset: 0x60,
+    entry_type: "file",
+    spec_info: 0,
+    executable: false,
+    header_checksum_valid: true,
+    source_name: "\u00e9",
+  };
+  // Byte e9 shown as Latin-1 and UTF-8 c3a9 share a display spelling.
+  expect(
+    compareArtifacts(
+      recordObservation({ ...romfsFile, source_name_bytes_hex: "e9" }),
+      recordObservation(romfsFile),
+    ).changes,
+  ).toEqual([
+    expect.objectContaining({
+      logical_path: "record",
+      classification: "changed",
+      dimensions: ["metadata"],
+    }),
+  ]);
+  expect(
+    compareArtifacts(
+      recordObservation({ ...romfsFile, source_name_bytes_hex: "e9" }),
+      recordObservation({ ...romfsFile, source_name_bytes_hex: "e9" }),
+    ),
+  ).toMatchObject({ status: "unchanged", changes: [] });
+});
+
+it("compares a romfs name by its stored spelling, not its NFC path", () => {
+  const romfsFile: FormatMetadata = {
+    kind: "romfs-entry",
+    header_offset: 0x60,
+    entry_type: "file",
+    spec_info: 0,
+    executable: false,
+    header_checksum_valid: true,
+    source_name: "\u00e9",
+  };
+  // Composed and decomposed spellings share the NFC logical path.
+  expect(
+    compareArtifacts(
+      recordObservation(romfsFile),
+      recordObservation({ ...romfsFile, source_name: "e\u0301" }),
+    ).changes,
+  ).toEqual([
+    expect.objectContaining({
+      logical_path: "record",
+      classification: "changed",
+      dimensions: ["metadata"],
+    }),
+  ]);
+});
+
 it("retains a changed declaration when content is unavailable", () => {
   expect(
     compareArtifacts(

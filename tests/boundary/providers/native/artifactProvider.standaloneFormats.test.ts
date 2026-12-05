@@ -34,6 +34,7 @@ import {
 import { espFlashDump } from "../../../../src/domain/firmware/espFlash.fixture.js";
 import { espIdfCrc32 } from "../../../../src/domain/firmware/espNvsItemDecoder.js";
 import { buildMcubootImage } from "../../../../src/domain/firmware/mcuboot.fixture.js";
+import { buildRomfsImage } from "../../../../src/domain/firmware/romfs.fixture.js";
 
 const { runProviderAnalysis } = createDirectAnalysis({});
 
@@ -468,6 +469,58 @@ it("routes an ESP flash dump with a populated NVS partition to inspect_esp_nvs",
       rationale: expect.stringContaining("partition_offset 36864"),
     }),
   ]);
+});
+
+it("inventories a synthetic Linux romfs image regardless of file extension", async () => {
+  const directory = await createTestTempDirectory("rea-romfs-standalone-");
+  const built = buildRomfsImage({
+    volumeName: "embedded-root",
+    entries: [
+      {
+        kind: "directory",
+        name: "etc",
+        children: [{ kind: "file", name: "version", content: "1.0\n" }],
+      },
+      { kind: "symlink", name: "current", target: "/etc/version" },
+      { kind: "character-device", name: "console", major: 5, minor: 1 },
+    ],
+  });
+  const path = await writeBytes("rootfs.bin", () => built.bytes)(directory);
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+
+  expect(inspection.subject.root_format).toBe("romfs");
+  const inventory = inspection.substeps[0]?.evidence.normalized_result;
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "romfs",
+    volume_name: "embedded-root",
+    superblock_checksum: { valid: true, computed_sum: 0 },
+    directory_count: 1,
+    file_count: 1,
+    symlink_count: 1,
+    special_node_count: 1,
+  });
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === "current")
+      ?.link_target,
+  ).toEqual({
+    text: "/etc/version",
+    hex: Buffer.from("/etc/version").toString("hex"),
+  });
+  expect(
+    inventory?.limitations.some((line) =>
+      line.includes("omitted character-device"),
+    ),
+  ).toBe(true);
 });
 
 it("retains the ar prefix and exact reader-limit recovery through public inspection", async () => {

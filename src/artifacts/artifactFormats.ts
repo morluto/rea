@@ -77,6 +77,7 @@ import { ANDROID_SUPER_INVENTORY_SCOPE } from "../domain/firmware/androidSuperIm
 import { SystemdJournalArtifactReader } from "./SystemdJournalArtifactReader.js";
 import { AndroidSparseImageArtifactReader } from "./AndroidSparseImageArtifactReader.js";
 import { UbiImageArtifactReader } from "./UbiImageArtifactReader.js";
+import { RomfsArtifactReader } from "./RomfsArtifactReader.js";
 import { UImageArtifactReader } from "./UImageArtifactReader.js";
 import { BfltArtifactReader } from "./BfltArtifactReader.js";
 import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader.js";
@@ -621,6 +622,20 @@ const NON_ZIP_FORMATS = {
     readerLimitation: UBI_IMAGE_LIMITATIONS.inventoryScope,
     createReader: (path, options) =>
       new UbiImageArtifactReader(path, sourceOf(options)),
+  }),
+  romfs: container("romfs", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "romfs inventory verifies superblock and per-header word-sum checksums, walks directories within fixed depth, entry, filename and path bounds, retains symlink targets without following them, lists hardlinks without dereferencing, omits block/character devices, sockets and FIFOs, and serves regular files as stored byte ranges. Nothing is mounted or executed.",
+    createReader: (path, options) =>
+      new RomfsArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
   }),
   iso9660: container("iso9660", {
     ...EXTRACTABLE_ROLE_CONTAINER,

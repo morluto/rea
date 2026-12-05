@@ -31,6 +31,7 @@ import { hasAndroidVbmetaMagic } from "./firmware/androidVbmeta.js";
 import { hasAndroidSuperGeometry } from "./firmware/androidSuperImage.js";
 import { recognizeAndroidSparseImage } from "./firmware/androidSparseImage.js";
 import { recognizeUbiImage } from "./firmware/ubiImage.js";
+import { hasRomfsMagic } from "./firmware/romfs.js";
 import { claimsExecutableHeader } from "./binaryTarget.js";
 import { hasQualcommMbnHeader } from "./qualcommMbnImage.js";
 import { hasUImageMagic } from "./uimageFormat.js";
@@ -108,6 +109,7 @@ export type RecognizedArtifactFormat = Extract<
   | "android-sparse-image"
   | "android-super-image"
   | "ubi-image"
+  | "romfs"
   | "iso9660"
   | "intel-hex"
   | "srec"
@@ -313,6 +315,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
     },
     when("uf2", hasUf2Block),
     when("bflt", hasBfltMagic),
+    when("romfs", hasRomfsMagic),
     ({ prefix, suffix, fileSize }) => {
       if (!hasDfuSePrefix(prefix)) return undefined;
       if (suffix === undefined)

@@ -374,6 +374,7 @@ export const documentationSections = [
         source: "guides/firmware/ubi-images.md",
         route: "/ubi-images",
       },
+      guideAtRoute("Linux romfs images", "/romfs-images", "guides/firmware/"),
       guideAtRoute("Flattened devicetree inspection", "/devicetree"),
       guideAtRoute("ESP flash images", "/esp-flash-image"),
       {
