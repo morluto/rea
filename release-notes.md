@@ -1189,6 +1189,7 @@
 * **desktop:** share library path expectations ([#16678](https://github.com/morluto/rea/issues/16678)) ([b85c128](https://github.com/morluto/rea/commit/b85c128f81080570cb1219c3f459943503a56690))
 * **desktop:** share package owner fixture replies ([#16586](https://github.com/morluto/rea/issues/16586)) ([275ad75](https://github.com/morluto/rea/commit/275ad756061270e49e25d43fbbd9f930b2a66a8a))
 * **desktop:** share reading-list expected value checks ([#16885](https://github.com/morluto/rea/issues/16885)) ([31f9396](https://github.com/morluto/rea/commit/31f93961ba87eec3217a9a5fd0de0608df1883ec))
+* **desktop:** share single-line expectation fixtures ([#16914](https://github.com/morluto/rea/issues/16914)) ([ca2da39](https://github.com/morluto/rea/commit/ca2da39a1fd96dce39bcd03f199c7a113a98a781))
 * **desktop:** share single-part guest file answer fixtures ([#16704](https://github.com/morluto/rea/issues/16704)) ([0151f94](https://github.com/morluto/rea/commit/0151f94cdafcb2fe0e71409e01ef1ef6885b962d))
 * **desktop:** share state role facts setup ([#16149](https://github.com/morluto/rea/issues/16149)) ([ca71ef2](https://github.com/morluto/rea/commit/ca71ef2d5c93af009a0f1938c12570650d2489e5))
 * **desktop:** share task draft text guard fixtures ([#15827](https://github.com/morluto/rea/issues/15827)) ([1f9136a](https://github.com/morluto/rea/commit/1f9136a01ec9408fc16d56723c6a44aa2ead44b1))
