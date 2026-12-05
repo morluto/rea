@@ -41,6 +41,10 @@ import {
 } from "./firmware/mcuboot.js";
 import { buildMcubootImage } from "./firmware/mcuboot.fixture.js";
 import { twoVolumeUbiImage } from "./firmware/ubiImage.fixture.js";
+import {
+  buildSquashfsImage,
+  sampleSquashfsTree,
+} from "./firmware/squashfsImage.fixture.js";
 import { buildIso9660Image } from "./iso9660/iso9660.fixture.js";
 import { ISO9660_DESCRIPTOR_OFFSET } from "./iso9660/iso9660Structures.js";
 import {
@@ -494,6 +498,23 @@ it.each([8, 12, 19])(
     expect(recognize(bytes)).toMatchObject(recognizedFormat("devicetree"));
   },
 );
+
+it("recognizes a SquashFS 4.0 image and refuses other variants by name", () => {
+  const bytes = buildSquashfsImage(sampleSquashfsTree());
+  expect(recognize(bytes)).toMatchObject({
+    state: "recognized",
+    format: "squashfs",
+  });
+  const bigEndian = Buffer.from(bytes);
+  bigEndian.write("sqsh", 0, "latin1");
+  bigEndian.writeUInt16BE(4, 28);
+  bigEndian.writeUInt16BE(0, 30);
+  expect(recognize(bigEndian)).toMatchObject({
+    state: "refused",
+    format: "squashfs",
+    reason: expect.stringContaining("SquashFS 4.0 big-endian is not supported"),
+  });
+});
 
 it("recognizes a UBI image by its erase-counter header", () => {
   expect(recognize(twoVolumeUbiImage())).toMatchObject(

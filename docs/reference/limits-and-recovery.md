@@ -877,7 +877,9 @@ the source and normalized movie sizes, top-level tag count, binary-data
 occurrence count, and total SymbolClass payload bytes.
 
 `artifact_limits.expanded_bytes` selects aggregate plaintext work for ZIP, Bun,
-SEA, PCK, ISO 9660, Deno, wxapkg, tar, macOS flat `.pkg` (including
+SEA, PCK, ISO 9660, SquashFS (every regular-file name's declared size is
+charged, hard links once per name), Deno, wxapkg, tar, macOS flat `.pkg`
+(including
 `Scripts`/`Payload` cpio archive decoding and scaled cpio member and path-byte
 allowances, plus `Distribution`/`PackageInfo` metadata decoding and scaled
 metadata record and XML-node allowances), Android sparse image and Android DTBO

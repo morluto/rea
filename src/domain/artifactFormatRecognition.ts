@@ -31,6 +31,7 @@ import { hasAndroidVbmetaMagic } from "./firmware/androidVbmeta.js";
 import { hasAndroidSuperGeometry } from "./firmware/androidSuperImage.js";
 import { recognizeAndroidSparseImage } from "./firmware/androidSparseImage.js";
 import { recognizeUbiImage } from "./firmware/ubiImage.js";
+import { recognizeSquashfsImage } from "./firmware/squashfsImage.js";
 import { claimsExecutableHeader } from "./binaryTarget.js";
 import { hasQualcommMbnHeader } from "./qualcommMbnImage.js";
 import { hasUImageMagic } from "./uimageFormat.js";
@@ -108,6 +109,7 @@ export type RecognizedArtifactFormat = Extract<
   | "android-sparse-image"
   | "android-super-image"
   | "ubi-image"
+  | "squashfs"
   | "iso9660"
   | "intel-hex"
   | "srec"
@@ -306,6 +308,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
     when("android-vbmeta", hasAndroidVbmetaMagic),
     whenClaimed("android-ota-payload", recognizeAndroidOtaPayload),
     whenClaimed("ubi-image", recognizeUbiImage),
+    whenClaimed("squashfs", recognizeSquashfsImage),
     whenClaimed("android-sparse-image", recognizeAndroidSparseImage),
     ({ prefix }) => {
       const format = detectHexRecordEncoding(prefix);
