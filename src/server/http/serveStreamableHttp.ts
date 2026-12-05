@@ -118,12 +118,21 @@ export const jsonRpcErrorResponse = (
   status: number,
   code: number,
   message: string,
+  headers: Readonly<Record<string, string>> = {},
 ): Response =>
   Response.json(
     { jsonrpc: "2.0", error: { code, message }, id: null },
-    { status },
+    { status, headers },
   );
 const jsonError = jsonRpcErrorResponse;
+
+/**
+ * Seconds a client should wait before retrying a refused dispatch. The permit
+ * clears when the pending dispatch finishes, which is bounded by the caller's
+ * own upload rather than by a server timer, so one second keeps a retrying
+ * client well inside that window without adding a second bound to enforce.
+ */
+const CAPACITY_RETRY_AFTER_SECONDS = 1;
 
 const protocolOf = (instance: McpServer | Server): Server =>
   "server" in instance ? instance.server : instance;
@@ -586,13 +595,22 @@ export const serveStreamableHttp = async (
       serve: (request, response, context) =>
         serveNodeRequest(target, request, response, context),
       refuse: (reason) =>
-        jsonError(
-          503,
-          -32000,
-          reason === "capacity"
-            ? "HTTP request capacity is full; retry after pending dispatches finish"
-            : "HTTP response cleanup failed; this server is not accepting new requests",
-        ),
+        // Capacity is transient and clears when a pending dispatch finishes, so
+        // it is answered with 429 and Retry-After. A cleanup failure is terminal
+        // for this listener and stays 503, so a client that retries on 503 does
+        // not loop forever against a server that can never admit again.
+        reason === "capacity"
+          ? jsonError(
+              429,
+              -32000,
+              "HTTP request capacity is full; retry after pending dispatches finish",
+              { "retry-after": String(CAPACITY_RETRY_AFTER_SECONDS) },
+            )
+          : jsonError(
+              503,
+              -32000,
+              "HTTP response cleanup failed; this server is not accepting new requests",
+            ),
     },
   );
   const prepareTransportShutdown = stagedClose([
