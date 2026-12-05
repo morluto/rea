@@ -230,7 +230,7 @@ describe("direct CLI cross-reference name resolution", () => {
       },
       details: { operation: "xrefs", issues: [{ path: ["address"] }] },
     });
-    expect(missing.remediation?.action).not.toMatch(/search_procedures/iu);
+    expect(JSON.stringify(missing)).not.toMatch(/search_procedures/iu);
     expect(missing).not.toHaveProperty("recovery");
     expect(JSON.stringify(missing)).toContain("missing_symbol");
     expect(provider.closed()).toBe(2);
