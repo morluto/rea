@@ -340,61 +340,34 @@ type NonExecutableMetadata = {
   readonly managed?: never;
 };
 
-type ExecutableTarget = BinaryTargetIdentity & {
+type ExecutableTarget<
+  Architecture extends BinaryArchitecture = HeaderArchitecture,
+> = BinaryTargetIdentity & {
   readonly kind: "executable";
-  readonly architecture: HeaderArchitecture;
-  readonly availableArchitectures: readonly HeaderArchitecture[];
+  readonly architecture: Architecture;
+  readonly availableArchitectures: readonly Architecture[];
 };
+
+type ElfFamilyTarget<Architecture extends BinaryArchitecture> =
+  ExecutableTarget<Architecture> & {
+    readonly format: "elf";
+    readonly executableRole?: never;
+    readonly managed?: never;
+  };
 
 /**
  * Canonical local target identity and provider-neutral file classification.
  * Each variant carries only metadata established for that exact file kind.
  */
 export type BinaryTarget =
-  | (BinaryTargetIdentity & {
-      readonly kind: "executable";
-      readonly format: "elf";
-      readonly architecture: "mips";
-      readonly availableArchitectures: readonly "mips"[];
-      readonly mips: MipsElfMetadata;
-      readonly executableRole?: never;
-      readonly managed?: never;
-    })
-  | (BinaryTargetIdentity & {
-      readonly kind: "executable";
-      readonly format: "elf";
-      readonly architecture: "riscv";
-      readonly availableArchitectures: readonly "riscv"[];
-      readonly riscv: RiscvElfMetadata;
-      readonly executableRole?: never;
-      readonly managed?: never;
-    })
-  | (BinaryTargetIdentity & {
-      readonly kind: "executable";
-      readonly format: "elf";
-      readonly architecture: "powerpc";
-      readonly availableArchitectures: readonly "powerpc"[];
+  | (ElfFamilyTarget<"mips"> & { readonly mips: MipsElfMetadata })
+  | (ElfFamilyTarget<"riscv"> & { readonly riscv: RiscvElfMetadata })
+  | (ElfFamilyTarget<"powerpc"> & {
       /** Family identity does not select a processor variant. */
       readonly powerpc: ElfFamilyMetadata;
-      readonly executableRole?: never;
-      readonly managed?: never;
     })
-  | (BinaryTargetIdentity & {
-      readonly kind: "executable";
-      readonly format: "elf";
-      readonly architecture: "hexagon";
-      readonly availableArchitectures: readonly "hexagon"[];
-      readonly executableRole?: never;
-      readonly managed?: never;
-    })
-  | (BinaryTargetIdentity & {
-      readonly kind: "executable";
-      readonly format: "elf";
-      readonly architecture: "xtensa";
-      readonly availableArchitectures: readonly "xtensa"[];
-      readonly executableRole?: never;
-      readonly managed?: never;
-    })
+  | ElfFamilyTarget<"hexagon">
+  | ElfFamilyTarget<"xtensa">
   | (BinaryTargetIdentity & {
       readonly kind: "executable";
       readonly format: "mach-o";
