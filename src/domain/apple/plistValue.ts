@@ -79,6 +79,33 @@ export const negativeZeroReal = (): Record<string, JsonValue> => ({
 export const negativeZeroRealLimitation = (count: number): string =>
   `${String(count)} negative-zero real value(s) are reported as { "$plist_type": "real", "value": "-0" } because a JSON number cannot carry the sign of zero.`;
 
+/** Preserve the reader's limitation order for projected scalars. */
+export const projectedScalarLimitations = (
+  projected: Omit<ProjectedPlistValue, "value">,
+  datePrecisionOverlapCount = 0,
+): string[] => {
+  const limitations: string[] = [];
+  const {
+    nonFiniteRealCount,
+    negativeZeroRealCount,
+    unknownDateCount,
+    unknownScalarCount,
+  } = projected;
+  if (nonFiniteRealCount !== 0)
+    limitations.push(nonFiniteRealLimitation(nonFiniteRealCount));
+  if (negativeZeroRealCount !== 0)
+    limitations.push(negativeZeroRealLimitation(negativeZeroRealCount));
+  if (unknownDateCount !== 0)
+    limitations.push(unknownDateLimitation(unknownDateCount));
+  if (datePrecisionOverlapCount !== 0)
+    limitations.push(
+      binaryDatePrecisionOverlapLimitation(datePrecisionOverlapCount),
+    );
+  if (unknownScalarCount !== 0)
+    limitations.push(unknownScalarLimitation(unknownScalarCount));
+  return limitations;
+};
+
 /**
  * Project a decoded plist into JSON. Data, dates, retained big integers and
  * known non-finite reals become explicit `$plist_type` objects. Unresolved XML

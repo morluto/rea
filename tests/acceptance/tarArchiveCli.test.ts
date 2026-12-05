@@ -9,6 +9,7 @@ import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   gzipTarFixture,
+  withGzipComment,
   withGzipExtraField,
   RELEASE_TAR_MEMBERS,
   tarFixture,
@@ -83,6 +84,22 @@ cliTest.for([
   {
     name: "release-with-extra",
     bytes: withGzipExtraField(gzipTarFixture(RELEASE_TAR_MEMBERS), 9000),
+    compression: "gzip",
+  },
+  {
+    name: "release-with-comment",
+    bytes: withGzipComment(
+      gzipTarFixture(RELEASE_TAR_MEMBERS),
+      "C".repeat(14000),
+    ),
+    compression: "gzip",
+  },
+  {
+    name: "release-with-extra-and-comment",
+    bytes: withGzipComment(
+      withGzipExtraField(gzipTarFixture(RELEASE_TAR_MEMBERS), 9000),
+      "C".repeat(3200),
+    ),
     compression: "gzip",
   },
 ] as const)(

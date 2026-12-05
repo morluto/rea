@@ -1189,15 +1189,17 @@ it("compares md5sums lines whose names GNU md5sum escaped", async () => {
   );
 });
 
+const globalPaxHeader = (content: Buffer) => ({
+  name: "./pax_global_header",
+  type: "g" as const,
+  content,
+});
+
 it("applies a global PAX record to every later entry", async () => {
   const report = await parse(
     debPackageFixture({
       dataEntries: [
-        {
-          name: "./pax_global_header",
-          type: "g",
-          content: paxRecord("uid", "3000000"),
-        },
+        globalPaxHeader(paxRecord("uid", "3000000")),
         { name: "./usr/share/doc/one", content: "1" },
         { name: "./usr/share/doc/two", content: "2" },
       ],
@@ -1213,11 +1215,7 @@ it("charges a global PAX value repeated into every row to the data byte budget",
   const owner = "u".repeat(16 * 1024);
   const bytes = debPackageFixture({
     dataEntries: [
-      {
-        name: "./pax_global_header",
-        type: "g",
-        content: paxRecord("uname", owner),
-      },
+      globalPaxHeader(paxRecord("uname", owner)),
       ...Array.from({ length: 8 }, (_, index) => ({
         name: `./usr/share/doc/${String(index)}`,
       })),
@@ -1242,11 +1240,9 @@ it("parses a long global PAX owner once rather than per entry", async () => {
   const uid = `${"0".repeat(4 * 1024 * 1024)}7`;
   const bytes = debPackageFixture({
     dataEntries: [
-      {
-        name: "./pax_global_header",
-        type: "g",
-        content: Buffer.concat([paxRecord("uid", uid), paxRecord("gid", uid)]),
-      },
+      globalPaxHeader(
+        Buffer.concat([paxRecord("uid", uid), paxRecord("gid", uid)]),
+      ),
       ...Array.from({ length: 2048 }, (_, index) => ({
         name: `./usr/share/doc/${String(index)}`,
       })),
@@ -1266,17 +1262,9 @@ it("restores header owners when a later global PAX record clears the override", 
   const report = await parse(
     debPackageFixture({
       dataEntries: [
-        {
-          name: "./pax_global_header",
-          type: "g",
-          content: paxRecord("uname", "alice"),
-        },
+        globalPaxHeader(paxRecord("uname", "alice")),
         { name: "./usr/share/doc/one", content: "1", uname: "builder" },
-        {
-          name: "./pax_global_header",
-          type: "g",
-          content: paxRecord("uname", ""),
-        },
+        globalPaxHeader(paxRecord("uname", "")),
         { name: "./usr/share/doc/two", content: "2", uname: "builder" },
       ],
     }),
@@ -1448,11 +1436,7 @@ it("resolves inherited global PAX size before member framing while preserving lo
 
   const dataTar = Buffer.concat([
     // Global PAX sets size = globalPayload.length for subsequent members.
-    tarMember({
-      name: "./pax_global_header",
-      type: "g",
-      content: paxRecord("size", String(globalPayload.length)),
-    }),
+    tarMember(globalPaxHeader(paxRecord("size", String(globalPayload.length)))),
     // First member declares 0 in ustar header; must frame using global PAX size.
     tarMember({ name: "./usr/share/inherited" }),
     globalBlock,
@@ -1465,11 +1449,7 @@ it("resolves inherited global PAX size before member framing while preserving lo
     tarMember({ name: "./usr/share/local-override" }),
     localBlock,
     // Clear global PAX size so the third member uses its own ustar header size.
-    tarMember({
-      name: "./pax_global_header",
-      type: "g",
-      content: paxRecord("size", ""),
-    }),
+    tarMember(globalPaxHeader(paxRecord("size", ""))),
     tarMember({ name: "./usr/share/header-sized", content: "abc" }),
     Buffer.alloc(1024),
   ]);

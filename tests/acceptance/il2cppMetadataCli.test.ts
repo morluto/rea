@@ -1,3 +1,4 @@
+import { parseMetadata } from "../fixtures/il2cpp/report.js";
 import { fileIdentity } from "../fixtures/evidenceSubject.js";
 import { desktopSummarySchema } from "../../src/domain/analysisView/desktopApplicationView.js";
 import { createHash } from "node:crypto";
@@ -57,11 +58,6 @@ const inspectMetadataWithBinaryArguments = (
   binaryPath: string,
 ) => ["inspect-il2cpp-metadata", path, "--binary", binaryPath, "--json"];
 
-const parseCliMetadata = (value: unknown) =>
-  il2cppMetadataSchema.parse(
-    toolContract("inspect_il2cpp_metadata").outputSchema.parse(value)
-      .normalized_result,
-  );
 const parseMetadataSummary = (value: unknown) =>
   il2cppMetadataSummaryViewResultSchema.parse(
     parseEvidence(value).normalized_result,
@@ -145,7 +141,7 @@ cliTest(
       ],
     });
     expect(produced.exitCode, produced.stderr).toBe(0);
-    const original = parseCliMetadata(produced.json);
+    const original = parseMetadata(produced.json);
     expect(original.binary!.code_gen_modules.length).toBeGreaterThan(0);
     const { call } = await sharedMcp();
     for (const image of [
@@ -303,14 +299,14 @@ cliTest(
         arguments: ["inspect-il2cpp-metadata", path, "--json"],
       });
       expect(output.exitCode, output.stderr).toBe(0);
-      const report = parseCliMetadata(output.json);
+      const report = parseMetadata(output.json);
       expect(report.index_widths.generic_container).toBe(count > 255 ? 2 : 1);
       const response = await call("inspect_il2cpp_metadata", {
         path,
         detail: "complete",
       });
       expect(response.isError).not.toBe(true);
-      expect(parseCliMetadata(response.structuredContent)).toEqual(report);
+      expect(parseMetadata(response.structuredContent)).toEqual(report);
       expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
     }
     for (const [records, declaredCount, declaredBytes] of [
@@ -1014,7 +1010,7 @@ cliTest(
       ],
     });
     expect(result.exitCode, result.stderr).toBe(0);
-    const report = parseCliMetadata(result.json);
+    const report = parseMetadata(result.json);
     expect(report.method_addresses).toEqual(expected);
     expect(report.return_types.map((row) => row.name)).toEqual(
       Array.from({ length: 5 }, () => FIXTURE_RETURN_TYPE_NAME),
@@ -1234,7 +1230,7 @@ cliTest(
       arguments: inspectMetadataWithBinaryArguments(path, binaryPath),
     });
     expect(result.exitCode, result.stderr).toBe(0);
-    const report = parseCliMetadata(result.json);
+    const report = parseMetadata(result.json);
     expect(report.method_addresses[1]).toEqual({
       state: "unknown",
       address: null,
@@ -1253,9 +1249,9 @@ cliTest(
       detail: "complete",
     });
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    expect(
-      parseCliMetadata(response.structuredContent).method_addresses,
-    ).toEqual(report.method_addresses);
+    expect(parseMetadata(response.structuredContent).method_addresses).toEqual(
+      report.method_addresses,
+    );
     await client.ping();
   },
 );
@@ -1273,7 +1269,7 @@ cliTest(
         arguments: inspectMetadataWithBinaryArguments(path, binaryPath),
       });
       expect(output.exitCode, output.stderr).toBe(0);
-      const report = parseCliMetadata(output.json);
+      const report = parseMetadata(output.json);
       expect(report.binary?.artifact).toEqual({
         path: binaryPath,
         sha256: createHash("sha256").update(bytes).digest("hex"),
@@ -1315,7 +1311,7 @@ cliTest(
           detail: "complete",
         });
         expect(response.isError, JSON.stringify(response)).not.toBe(true);
-        expect(parseCliMetadata(response.structuredContent)).toEqual(report);
+        expect(parseMetadata(response.structuredContent)).toEqual(report);
       }
     }
     await client.ping();
@@ -1340,7 +1336,7 @@ cliTest(
         arguments: inspectMetadataWithBinaryArguments(path, binaryPath),
       });
       expect(output.exitCode, output.stderr).toBe(0);
-      const report = parseCliMetadata(output.json);
+      const report = parseMetadata(output.json);
       expect(report.binary).toMatchObject({
         code_gen_modules_field: "0x100000600",
         types_field: "0x100000fb0",
@@ -1368,7 +1364,7 @@ cliTest(
           detail: "complete",
         });
         expect(response.isError, JSON.stringify(response)).not.toBe(true);
-        expect(parseCliMetadata(response.structuredContent)).toEqual(report);
+        expect(parseMetadata(response.structuredContent)).toEqual(report);
       }
       expect(Buffer.compare(await readFile(binaryPath), bytes)).toBe(0);
     }
@@ -1424,7 +1420,7 @@ cliTest(
         arguments: inspectMetadataWithBinaryArguments(path, binaryPath),
       });
       expect(cliResult.exitCode, cliResult.stderr).toBe(0);
-      const cliReport = parseCliMetadata(cliResult.json);
+      const cliReport = parseMetadata(cliResult.json);
       expect(cliReport.return_types[0]?.name).toBe(entry.expected);
       expect(
         cliReport.field_types.some((row) => row.name === entry.expected),
@@ -1439,7 +1435,7 @@ cliTest(
         detail: "complete",
       });
       expect(response.isError, JSON.stringify(response)).not.toBe(true);
-      const mcpReport = parseCliMetadata(response.structuredContent);
+      const mcpReport = parseMetadata(response.structuredContent);
       expect(mcpReport.return_types[0]?.name).toBe(entry.expected);
       expect(
         mcpReport.field_types.some((row) => row.name === entry.expected),
@@ -1473,7 +1469,7 @@ cliTest(
       arguments: inspectMetadataWithBinaryArguments(path, binaryPath),
     });
     expect(result.exitCode, result.stderr).toBe(0);
-    const report = parseCliMetadata(result.json);
+    const report = parseMetadata(result.json);
     expect(report.binary?.code_gen_modules_field).toBeNull();
     expect(
       report.limitations.some((line) =>
@@ -1673,18 +1669,18 @@ cliTest(
 
     const vector = await inspect(makeBinary("vector"));
     expect(vector.exitCode, vector.stderr).toBe(0);
-    const vectorType = parseCliMetadata(vector.json).return_types[0];
+    const vectorType = parseMetadata(vector.json).return_types[0];
     expect(vectorType?.name).toBe("int[]");
 
     const rankOne = await inspect(makeBinary("array", 1));
     expect(rankOne.exitCode, rankOne.stderr).toBe(0);
-    const rankOneType = parseCliMetadata(rankOne.json).return_types[0];
+    const rankOneType = parseMetadata(rankOne.json).return_types[0];
     expect(rankOneType?.name).toBe("int[*]");
     expect(rankOneType?.type).toBe(vectorType?.type);
 
     const rankTwo = await inspect(makeBinary("array", 2));
     expect(rankTwo.exitCode, rankTwo.stderr).toBe(0);
-    expect(parseCliMetadata(rankTwo.json).return_types[0]?.name).toBe("int[,]");
+    expect(parseMetadata(rankTwo.json).return_types[0]?.name).toBe("int[,]");
 
     const malformed = await inspect(makeBinary("array", 0));
     expect(malformed.exitCode).not.toBe(0);
@@ -1771,7 +1767,7 @@ cliTest(
       });
       expect(result.exitCode, result.stderr).toBe(0);
       expect(
-        parseCliMetadata(result.json).generic_method_instances?.map(
+        parseMetadata(result.json).generic_method_instances?.map(
           (row) => row.method,
         ),
       ).toEqual(entry.methods);
@@ -1783,9 +1779,9 @@ cliTest(
       });
       expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
       expect(
-        parseCliMetadata(
-          response.structuredContent,
-        ).generic_method_instances?.map((row) => row.method),
+        parseMetadata(response.structuredContent).generic_method_instances?.map(
+          (row) => row.method,
+        ),
       ).toEqual(entry.methods);
     }
   },

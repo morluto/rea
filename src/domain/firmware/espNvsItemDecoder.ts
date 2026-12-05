@@ -81,28 +81,28 @@ export type PendingNvsEntry = Omit<EspNvsEntry, "namespace"> & {
   readonly keyId: string;
 };
 
-export interface RawBlobChunk {
-  readonly pageIndex: number;
+type NvsSlotSource = Readonly<
+  Pick<
+    PendingNvsEntry,
+    | "page_index"
+    | "entry_index"
+    | "file_offset"
+    | "namespace_id"
+    | "key"
+    | "keyId"
+  >
+>;
+
+export interface RawBlobChunk extends NvsSlotSource {
   readonly pageSeqNo: number;
-  readonly entryIndex: number;
-  readonly fileOffset: number;
-  readonly nsIndex: number;
-  readonly key: string;
-  readonly keyId: string;
   readonly chunkIndex: number;
   readonly span: number;
   readonly payload: Buffer;
   readonly crcValid: boolean;
 }
 
-export interface RawBlobIndex {
-  readonly pageIndex: number;
+export interface RawBlobIndex extends NvsSlotSource {
   readonly pageSeqNo: number;
-  readonly entryIndex: number;
-  readonly fileOffset: number;
-  readonly nsIndex: number;
-  readonly key: string;
-  readonly keyId: string;
   readonly totalSize: number;
   readonly chunkCount: number;
   readonly chunkStart: number;
@@ -292,19 +292,17 @@ export const blobValues = (payload: Buffer) => ({
 const decodeVariableSpanItem = (
   context: SlotContext,
   header: {
-    readonly nsIndex: number;
+    readonly source: NvsSlotSource;
     readonly typeCode: number;
     readonly span: number;
     readonly chunkIndex: number;
-    readonly key: string;
-    readonly keyId: string;
     readonly data8: Uint8Array;
   },
   anomalies: string[],
 ): DecodedSingleSlotResult => {
-  const { nsIndex, typeCode, span, chunkIndex, key, keyId, data8 } = header;
-  const { pageBytes, pageIndex, pageSeqNo, pageFileOffset, entryIndex } =
-    context;
+  const { source, typeCode, span, chunkIndex, data8 } = header;
+  const { key } = source;
+  const { pageBytes, pageSeqNo, entryIndex } = context;
   // The consistency check bounds the declared size by the page.
   const dataSize = readUint16At(data8, 0, true);
   const declaredDataCrc = readUint32At(data8, 4, true);
@@ -314,8 +312,6 @@ const decodeVariableSpanItem = (
     pageBytes.subarray(payloadStart, payloadStart + dataSize),
   );
   const crcValid = espIdfCrc32(payload) === declaredDataCrc;
-  const fileOffset =
-    pageFileOffset + ESP_NVS_ENTRY_DATA_OFFSET + entryIndex * ENTRY_BYTES;
   if (!crcValid)
     anomalies.push(
       `${slotLabel(context, key)} failed its data CRC32${typeCode === ITEM_TYPE.BLOB_DATA ? ` (chunk ${String(chunkIndex)})` : ""}.`,
@@ -325,13 +321,8 @@ const decodeVariableSpanItem = (
     return {
       consumedSlots: span,
       blobChunk: {
-        pageIndex,
+        ...source,
         pageSeqNo,
-        entryIndex,
-        fileOffset,
-        nsIndex,
-        key,
-        keyId,
         chunkIndex,
         span,
         payload,
@@ -354,12 +345,7 @@ const decodeVariableSpanItem = (
   return {
     consumedSlots: span,
     immediateEntry: {
-      page_index: pageIndex,
-      entry_index: entryIndex,
-      file_offset: fileOffset,
-      namespace_id: nsIndex,
-      key,
-      keyId,
+      ...source,
       raw_type_code: typeCode,
       span,
       crc_valid: crcValid,
@@ -455,17 +441,21 @@ export const decodeWrittenNvsSlot = (
     return { consumedSlots: span, damagedItem: true, anomalies };
   }
 
+  const source: NvsSlotSource = {
+    page_index: pageIndex,
+    entry_index: entryIndex,
+    file_offset: slotFileOffset,
+    namespace_id: nsIndex,
+    key,
+    keyId,
+  };
+
   if (typeCode === ITEM_TYPE.BLOB_IDX) {
     return {
       consumedSlots: 1,
       blobIndex: {
-        pageIndex,
+        ...source,
         pageSeqNo,
-        entryIndex,
-        fileOffset: slotFileOffset,
-        nsIndex,
-        key,
-        keyId,
         totalSize: readUint32At(data8, 0, true),
         chunkCount: data8[4]!,
         chunkStart: data8[5]!,
@@ -478,7 +468,7 @@ export const decodeWrittenNvsSlot = (
   if (isVariableLengthType(typeCode)) {
     return decodeVariableSpanItem(
       context,
-      { nsIndex, typeCode, span, chunkIndex, key, keyId, data8 },
+      { source, typeCode, span, chunkIndex, data8 },
       anomalies,
     );
   }
@@ -491,12 +481,7 @@ export const decodeWrittenNvsSlot = (
   return {
     consumedSlots: 1,
     immediateEntry: {
-      page_index: pageIndex,
-      entry_index: entryIndex,
-      file_offset: slotFileOffset,
-      namespace_id: nsIndex,
-      key,
-      keyId,
+      ...source,
       data_type: prim.dataType,
       raw_type_code: typeCode,
       span: 1,

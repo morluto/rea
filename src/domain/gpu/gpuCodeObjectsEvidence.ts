@@ -37,43 +37,31 @@ const gpuParameters = (parameters: GpuCodeObjectsInput) => {
   return selected;
 };
 
-/** One Evidence interpretation for success and observations retained by file finalization failures. */
+/** Commit an artifact identity only when inspection verified the digest. */
 export const createGpuCodeObjectsEvidence = (
-  report: GpuCodeObjects,
+  report: GpuCodeObjects | GpuCodeObjectsPartial,
   provider: EvidenceProvider,
   parameters: GpuCodeObjectsInput,
-): Evidence =>
-  createEvidence(
-    {
-      path: report.artifact.path,
-      sha256: report.artifact.sha256,
-      format: "file",
-    },
+): Evidence => {
+  const { path, sha256 } = report.artifact;
+  return createEvidence(
+    sha256 === null
+      ? unknownTarget("not-observed")
+      : { path, sha256, format: "file" },
     provider,
     {
       operation: "inspect_gpu_code_objects",
       parameters: gpuParameters(parameters),
       result: report,
       confidence: "observed",
-      locations: [{ kind: "artifact-path", path: report.artifact.path }],
-      limitations: report.limitations,
+      locations: [{ kind: "artifact-path", path }],
+      limitations:
+        sha256 === null
+          ? [
+              "The interrupted inspection did not complete final file identity verification; root digest and completeness are unknown.",
+              ...report.limitations,
+            ]
+          : report.limitations,
     },
   );
-
-export const createGpuCodeObjectsPartialEvidence = (
-  report: GpuCodeObjectsPartial,
-  provider: EvidenceProvider,
-  parameters: GpuCodeObjectsInput,
-): Evidence =>
-  createEvidence(unknownTarget("not-observed"), provider, {
-    operation: "inspect_gpu_code_objects",
-    parameters: gpuParameters(parameters),
-    result: report,
-    confidence: "observed",
-
-    locations: [{ kind: "artifact-path", path: report.artifact.path }],
-    limitations: [
-      "The interrupted inspection did not complete final file identity verification; root digest and completeness are unknown.",
-      ...report.limitations,
-    ],
-  });
+};

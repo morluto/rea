@@ -65,6 +65,7 @@ const targets: readonly BinaryTarget[] = [
     format: "elf",
     architecture: "xtensa",
     availableArchitectures: ["xtensa"],
+    xtensa: elf,
   },
   {
     ...executable,

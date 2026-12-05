@@ -8,13 +8,13 @@ import type {
   MacosPkgRefusal,
 } from "../domain/formatMetadata/macosPkgMetadata.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { hasXarMagic } from "../domain/binaryContainer.js";
 import {
   MACOS_PKG_FORMAT,
   MACOS_PKG_MAX_TOC_UNCOMPRESSED_BYTES,
   XAR_HEADER_MIN_BYTES,
   XAR_MAGIC_TEXT,
   XAR_VERSION,
-  hasXarMagic,
   macosPkgCpioBudget,
   macosPkgLimitFailure,
   macosPkgMetadataBudget,
@@ -88,6 +88,24 @@ type StoredEntry = ArtifactEntry & {
       }
     | { readonly kind: "memory"; readonly bytes: Buffer };
 };
+
+const xarEntryMetadata = (
+  file: XarTocFile,
+  data: XarTocFile["data"],
+): MacosPkgEntryMetadata => ({
+  kind: "macos-pkg-entry",
+  role: "xar-file",
+  encoding: data?.encoding ?? null,
+  data_offset: data?.offset ?? null,
+  archived_length: data?.length ?? null,
+  extracted_size: data?.size ?? null,
+  archived_checksum: data?.archivedChecksum ?? null,
+  extracted_checksum: data?.extractedChecksum ?? null,
+  mode: file.mode,
+  uid: null,
+  gid: null,
+  symlink_target: file.link,
+});
 
 const xarExpansionCharge = (entry: StoredEntry): number =>
   entry.origin.kind === "xar" &&
@@ -645,7 +663,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
   ): string | undefined {
     const data = file.data;
     if (data === null) return undefined;
-    const role = "xar-file" as const;
     // Key by TOC occurrence: a later record at the same path is a distinct
     // occurrence, not a replacement of the earlier one.
     const adapterKey = `pkg:xar:${String(tocIndex)}:${file.path}`;
@@ -670,20 +687,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       limitations: [],
       adapterKey,
       ...(linkTarget === undefined ? {} : { linkTarget }),
-      formatMetadata: {
-        kind: "macos-pkg-entry",
-        role,
-        encoding: data.encoding,
-        data_offset: data.offset,
-        archived_length: data.length,
-        extracted_size: data.size,
-        archived_checksum: data.archivedChecksum,
-        extracted_checksum: data.extractedChecksum,
-        mode: file.mode,
-        uid: null,
-        gid: null,
-        symlink_target: file.link,
-      },
+      formatMetadata: xarEntryMetadata(file, data),
       origin: {
         kind: "xar",
         heapOffset: heapStart + data.offset,
@@ -737,20 +741,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
           : [],
       adapterKey,
       ...(linkTarget === undefined ? {} : { linkTarget }),
-      formatMetadata: {
-        kind: "macos-pkg-entry",
-        role: "xar-file",
-        encoding: null,
-        data_offset: null,
-        archived_length: null,
-        extracted_size: null,
-        archived_checksum: null,
-        extracted_checksum: null,
-        mode: file.mode,
-        uid: null,
-        gid: null,
-        symlink_target: file.link,
-      },
+      formatMetadata: xarEntryMetadata(file, null),
       origin: { kind: "memory", bytes },
     });
   }
@@ -874,28 +865,11 @@ export class MacosPkgArtifactReader implements ArtifactReader {
           metadataBudget.remainingRecords = Math.max(
             0,
             metadataBudget.remainingRecords -
-              (parsed.value.pkgRefs.length +
+              (parsed.value.pkg_refs.length +
                 parsed.value.choices.length +
-                parsed.value.allowedOsVersions.length),
+                parsed.value.allowed_os_versions.length),
           );
-          metadata.distribution = {
-            title: parsed.value.title,
-            pkg_refs: parsed.value.pkgRefs.map((ref) => ({
-              id: ref.id,
-              version: ref.version,
-              install_kbytes: ref.installKBytes,
-            })),
-            choices: [...parsed.value.choices],
-            allowed_os_versions: parsed.value.allowedOsVersions.map(
-              (range) => ({
-                min: range.min,
-                max: range.max,
-              }),
-            ),
-            installation_check_script_bytes:
-              parsed.value.installationCheckScriptBytes,
-            volume_check_script_bytes: parsed.value.volumeCheckScriptBytes,
-          };
+          metadata.distribution = parsed.value;
         } else
           metadata.refusals.push(
             refusalFromParse(parsed.error, distribution.path),
@@ -928,25 +902,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         0,
         metadataBudget.remainingRecords - (1 + parsed.value.bundles.length),
       );
-      metadata.packages.push({
-        path: pkg.path,
-        identifier: parsed.value.identifier,
-        version: parsed.value.version,
-        install_location: parsed.value.installLocation,
-        auth: parsed.value.auth,
-        postinstall_action: parsed.value.postinstallAction,
-        bundles: parsed.value.bundles.map((bundle) => ({
-          id: bundle.id,
-          path: bundle.path,
-          cf_bundle_identifier: bundle.cfBundleIdentifier,
-          cf_bundle_version: bundle.cfBundleVersion,
-          ...(bundle.cfBundleShortVersion === null
-            ? {}
-            : { cf_bundle_short_version: bundle.cfBundleShortVersion }),
-        })),
-        preinstall: parsed.value.preinstall,
-        postinstall: parsed.value.postinstall,
-      });
+      metadata.packages.push({ path: pkg.path, ...parsed.value });
     }
     metadata.archive_kind =
       metadata.distribution !== null

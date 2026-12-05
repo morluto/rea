@@ -15,6 +15,7 @@ import {
 } from "./appleBundleAnatomy.js";
 import {
   isSwiftRuntimeLibrary,
+  nativeRuntimeBridgeBasis,
   nativeRuntimeConvention,
 } from "../nativeConvention.js";
 import type { ParsedInventorySet } from "../artifactInventoryEvidence.js";
@@ -349,23 +350,10 @@ const identifyBridgeCandidates = (
     createCandidate: (source_path, item) => ({
       source_path,
       native_path: item.path,
-      basis: bridgeBasis(item.path),
+      basis:
+        nativeRuntimeBridgeBasis(item.path) ?? "javascript-and-native-content",
     }),
   });
-};
-
-const bridgeBasis = (
-  path: string,
-):
-  | "javascript-and-native-content"
-  | "react-native-convention"
-  | "flutter-convention"
-  | "unity-convention" => {
-  const convention = nativeRuntimeConvention(path);
-  if (convention === "react-native") return "react-native-convention";
-  if (convention === "flutter") return "flutter-convention";
-  if (convention === "unity") return "unity-convention";
-  return "javascript-and-native-content";
 };
 
 const projectionLimitations = (facts: {

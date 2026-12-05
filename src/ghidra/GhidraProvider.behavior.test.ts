@@ -630,12 +630,19 @@ describe("Ghidra provider", () => {
 describe("Ghidra Xtensa ELF support", () => {
   it("admits parsed Xtensa targets through profile selection", async () => {
     const parsed = parseExecutableHeader(elf(1, 1, 94), "x64");
-    if (!parsed.ok) throw new Error("Expected valid Xtensa ELF target");
+    if (!parsed.ok || parsed.value.architecture !== "xtensa")
+      throw new Error("Expected valid Xtensa ELF target");
+    // Target resolution adds what `.xtensa.info` declares to the header facts.
     const target: BinaryTarget = {
       path: "/tmp/esp32s3.elf",
       sha256: "a".repeat(64),
       kind: "executable",
       ...parsed.value,
+      xtensa: {
+        ...parsed.value.xtensa,
+        abi: { status: "declared", abi: "windowed" },
+        literals: { status: "declared", literals: "pc-relative" },
+      },
     };
     const ghidra = provider();
     expect(ghidra.inspectTargetSupport(target)).toMatchObject({

@@ -45,8 +45,10 @@ rendering at desktop and mobile widths.
 
 ## Sharing preview
 
-The default preview uses the pixel wordmark, disassembly and workflow panels from
-`artwork/rea-social-preview.png`.
+The default preview uses the pixel wordmark, disassembly, decompiled function,
+hex dump and agent workflow panels from `artwork/rea-social-preview.png`, a
+1200 × 630 source. Sharing sites cache previews by URL, so publish a replaced
+default preview under a new file name in `assets/`.
 The Aegis card uses the demo’s 59-second input, block 1 and code 287082.
 The environment card depicts the guide’s example task and its folder-state
 check. Other previews reuse their guide or case-study figures. Inspect the
