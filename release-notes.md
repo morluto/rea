@@ -735,6 +735,7 @@
 * **javascript:** reuse invalid source-map projection ([#16265](https://github.com/morluto/rea/issues/16265)) ([100dcab](https://github.com/morluto/rea/commit/100dcabeb615dda73d0034e473bd89fcfc9a3938))
 * **javascript:** reuse projected runtime entities for edges ([#16658](https://github.com/morluto/rea/issues/16658)) ([944a998](https://github.com/morluto/rea/commit/944a998caf1a5e9d841297b0d560ff028cd2ab80))
 * **javascript:** reuse registered limit provenance types ([#16913](https://github.com/morluto/rea/issues/16913)) ([c1494f5](https://github.com/morluto/rea/commit/c1494f5aa8b307f8d65c3b8e3e3df0a988900229))
+* **javascript:** reuse semantic call collector output ([#17113](https://github.com/morluto/rea/issues/17113)) ([dbf65d0](https://github.com/morluto/rea/commit/dbf65d093f603599ca550c4711a2a536f13de57d))
 * **javascript:** reuse source-map original evidence ([#15989](https://github.com/morluto/rea/issues/15989)) ([1ef8442](https://github.com/morluto/rea/commit/1ef8442117690d928e580c4857bb0f6108c1cec5))
 * **javascript:** reuse the semantic extractor identity ([#17024](https://github.com/morluto/rea/issues/17024)) ([bac436a](https://github.com/morluto/rea/commit/bac436aba87bbc9c37d4cbfe98ee4f97ecd20ff2))
 * **javascript:** reuse V8 target location typing ([#17004](https://github.com/morluto/rea/issues/17004)) ([a4a5506](https://github.com/morluto/rea/commit/a4a5506ba680dbadf82d881bf5a73b8290c40085))
