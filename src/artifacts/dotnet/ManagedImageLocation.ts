@@ -96,7 +96,7 @@ export const locateManagedImage = async (
     cli.value.resources === undefined ||
     cli.value.headerSize < CLI_HEADER_BYTES ||
     cli.value.headerSize > cliDirectory.size ||
-    cliOffset + CLI_HEADER_BYTES > fileSize
+    cliOffset + cli.value.headerSize > fileSize
   )
     return { state: "malformed", reason: "The CLI header is truncated" };
   const metadataOffset = mapped(

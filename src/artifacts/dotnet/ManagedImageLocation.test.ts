@@ -88,3 +88,17 @@ it("rejects a CLI header that declares or holds fewer than 72 bytes", async () =
   const cut = bytes.subarray(0, cliHeader(bytes) + 40);
   expect(await locate(cut)).toMatchObject({ state: "malformed" });
 });
+
+it("requires the header's whole declared size inside the file", async () => {
+  const bytes = buildManagedPeFixture();
+  const cli = cliHeader(bytes);
+  // PE32 data directory 14 (CLI header) holds its RVA and size.
+  const directory = bytes.readUInt32LE(0x3c) + 24 + 96 + 14 * 8;
+  bytes.writeUInt32LE(96, directory + 4);
+  bytes.writeUInt32LE(96, cli);
+  expect(await locate(bytes)).toMatchObject({ state: "located" });
+  expect(await locate(bytes.subarray(0, cli + 80))).toEqual({
+    state: "malformed",
+    reason: "The CLI header is truncated",
+  });
+});
