@@ -43,3 +43,10 @@ export async function readArtifactEntries<Metadata>(
     await reader.close();
   }
 }
+
+export const entryRegions = (entries: readonly ArtifactEntry[]) =>
+  entries.map(({ path, byteOffset, declaredSize }) => ({
+    path,
+    byteOffset,
+    declaredSize,
+  }));
