@@ -1250,6 +1250,13 @@ offset 0. The MIPS lane admits ELF, and `raw-binary` does not admit
 big-endian MIPS, so REA does not open this image as MIPS. See
 [Nintendo 64 ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/n64-roms.md).
 
+Sony PSP PBP containers (`psp-pbp`, typically `EBOOT.PBP`) are detected from
+the leading `\x00PBP` magic, independent of filename, and use the same
+inspection and extraction workflows. An unencrypted ELF `DATA.PSP` member
+extracts byte-identically for REA's PSP Allegrex Ghidra lane; `~PSP` encrypted
+PRX payloads stay flagged `encrypted: true` and are never decrypted. See
+[Sony PSP PBP containers](https://github.com/morluto/rea/blob/main/docs/guides/firmware/psp-pbp-containers.md).
+
 PlayStation executables (`psx-exe`) are detected from the `PS-X EXE` magic,
 not the filename (`SLUS_000.01`, `PSX.EXE`), and use the same inspection and
 extraction workflows. `root_format_metadata` holds the initial PC and GP,

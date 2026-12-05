@@ -20,6 +20,7 @@ import { type MegaDriveLayout, recognizeMegaDriveRom } from "./megaDriveRom.js";
 import { gameBoyRomRecognition } from "./gameBoyRomHeader.js";
 import { gbaRomRecognition } from "./gbaRomHeader.js";
 import { n64RomRecognition } from "./n64Rom.js";
+import { pspPbpRecognition } from "./pspPbp.js";
 import { psxExeRecognition } from "./psxExe.js";
 import { hasNdsHeader } from "./ndsRom.js";
 import {
@@ -85,6 +86,7 @@ export type RecognizedArtifactFormat = Extract<
   | "nds"
   | "mega-drive-rom"
   | "n64-rom"
+  | "psp-pbp"
   | "psx-exe"
   | "zip"
   | "godot-pck"
@@ -262,6 +264,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
         : { state: "refused", format: "ines", reason: layout.error.detail };
     },
     whenClaimed("n64-rom", n64RomRecognition),
+    whenClaimed("psp-pbp", pspPbpRecognition),
     whenClaimed("psx-exe", psxExeRecognition),
     when("zip", hasZipSignature),
     // A valid ustar or GNU header, or a gzip member whose first block is one.
