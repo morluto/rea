@@ -4,8 +4,18 @@ import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { Evidence } from "../../domain/evidence.js";
 import {
   inspectVisualBasicInputSchema,
+  VB_CONTROL_INFO_BYTES,
+  VB_ENTRY_STUB_BYTES,
+  VB_GUI_TABLE_ENTRY_BYTES,
   VB_HEADER_BYTES,
+  VB_OBJECT_INFO_BYTES,
+  VB_OBJECT_TABLE_BYTES,
+  VB_OPTIONAL_OBJECT_INFO_BYTES,
+  VB_PROC_DSC_INFO_BYTES,
+  VB_PROJECT_INFO_BYTES,
+  VB_PUBLIC_OBJECT_DESCRIPTOR_BYTES,
   visualBasicSchema,
+  type VisualBasicAnsiString,
   type VisualBasicReport,
 } from "../../domain/native/visualBasic.js";
 import type { Result } from "../../domain/result.js";
@@ -72,35 +82,60 @@ const headerRange = (report: VisualBasicReport) =>
         }),
       ];
 
-/** Every reported file offset and range lies inside the artifact. */
+/** Every reported structure, string and range lies inside the artifact. */
 const validReport = (report: VisualBasicReport): boolean => {
   const inside = insideArtifact(report.artifact.bytes);
-  const places = [
-    report.entry,
-    report.header?.place,
-    report.project?.place,
-    report.object_table?.place,
-    ...report.objects.flatMap((object) => [
-      object.descriptor,
-      object.info,
-      object.optional_info,
-      ...object.controls.map((control) => control.place),
-      ...object.methods.map((method) => method.descriptor),
-    ]),
-    ...report.gui_table.map((entry) => entry.place),
-  ];
+  const sized = (
+    place: { readonly offset: number } | null | undefined,
+    bytes: number,
+  ) => (place === null || place === undefined ? [] : [{ ...place, bytes }]);
+  // A name's text or hex is the bytes before its NUL, which may be a zero fill.
+  const named = (name: VisualBasicAnsiString | null) =>
+    name === null
+      ? []
+      : [
+          {
+            offset: name.offset,
+            bytes: Math.max(
+              1,
+              name.text === null ? name.hex!.length / 2 : name.text.length,
+            ),
+          },
+        ];
+  const header = report.header;
   const ranges = [
-    ...report.objects.flatMap((object) =>
-      object.methods.map((method) => method.pcode),
-    ),
-    ...report.gui_table.map((entry) => entry.form_data),
+    ...sized(report.entry, VB_ENTRY_STUB_BYTES),
+    ...sized(header?.place, VB_HEADER_BYTES),
+    ...(header === null
+      ? []
+      : [
+          header.project_description,
+          header.project_exe_name,
+          header.project_help_file,
+          header.project_name,
+        ].flatMap(named)),
+    ...sized(report.project?.place, VB_PROJECT_INFO_BYTES),
+    ...sized(report.object_table?.place, VB_OBJECT_TABLE_BYTES),
+    ...named(report.object_table?.project_name ?? null),
+    ...report.objects.flatMap((object) => [
+      ...sized(object.descriptor, VB_PUBLIC_OBJECT_DESCRIPTOR_BYTES),
+      ...sized(object.info, VB_OBJECT_INFO_BYTES),
+      ...sized(object.optional_info, VB_OPTIONAL_OBJECT_INFO_BYTES),
+      ...named(object.name),
+      ...object.method_names.flatMap(named),
+      ...object.methods.flatMap((method) => [
+        ...sized(method.descriptor, VB_PROC_DSC_INFO_BYTES),
+        ...(method.pcode === null ? [] : [method.pcode]),
+      ]),
+      ...object.controls.flatMap((control) => [
+        ...sized(control.place, VB_CONTROL_INFO_BYTES),
+        ...named(control.name),
+      ]),
+    ]),
+    ...report.gui_table.flatMap((entry) => [
+      ...sized(entry.place, VB_GUI_TABLE_ENTRY_BYTES),
+      ...(entry.form_data === null ? [] : [entry.form_data]),
+    ]),
   ];
-  return (
-    places.every(
-      (place) =>
-        place === null ||
-        place === undefined ||
-        inside({ offset: place.offset, bytes: 0 }),
-    ) && ranges.every((range) => range === null || inside(range))
-  );
+  return ranges.every(inside);
 };
