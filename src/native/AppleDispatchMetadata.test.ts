@@ -3686,7 +3686,7 @@ describe("Objective-C protocol class properties", () => {
   });
 });
 
-describe("Objective-C class method owner index parity", () => {
+describe("Objective-C class method ownership", () => {
   it("projects instance and class methods accurately across multiple classes without cross-class leakage", () => {
     const result = emptyObjcDispatchResult();
     const classNames = ["Alpha", "Beta", "Alpha"]; // includes duplicate class name edge case
@@ -3786,9 +3786,7 @@ describe("Objective-C class method owner index parity", () => {
     expect(result.objc_classes[3]!.methods.map((m) => m.selector)).toEqual([
       "Beta_cls_1",
     ]);
-    // Duplicate class name sees prior entries for same (class_name, method_type), matching filter parity.
     expect(result.objc_classes[4]!.methods.map((m) => m.selector)).toEqual([
-      "Alpha_inst_0",
       "Alpha_inst_2",
     ]);
   });
@@ -3947,4 +3945,101 @@ it("reports the shared metadata string allowance in both full and class-only rea
     ).toMatchObject({ status: "partial" });
     expect(JSON.stringify(report).length).toBeLessThan(64 * 1024 * 1024);
   }
+});
+
+const classMethodOwnerFixture = (
+  classCount: number,
+  sharedSelector?: string,
+) => {
+  const template = fixture();
+  const classList = template.length;
+  const classStorage = classList + classCount * 8;
+  const stride = 192;
+  const sharedSelectorOffset = classStorage + classCount * stride;
+  const bytes = Buffer.alloc(
+    sharedSelectorOffset +
+      (sharedSelector === undefined ? 0 : sharedSelector.length + 1),
+  );
+  if (sharedSelector !== undefined)
+    bytes.write(sharedSelector, sharedSelectorOffset);
+  template.copy(bytes);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  const ptr = (at: number, to: number) =>
+    bytes.writeBigUInt64LE(base + BigInt(to), at);
+  ptr(136, classList);
+  bytes.writeBigUInt64LE(BigInt(classCount * 8), 144);
+  bytes.writeUInt32LE(classList, 152);
+  for (let index = 0; index < classCount; index++) {
+    const object = classStorage + index * stride;
+    const ro = object + 40;
+    const method = object + 112;
+    const selector = object + 152;
+    ptr(classList + 8 * index, object);
+    ptr(object + 32, ro);
+    bytes.writeUInt32LE(2, ro);
+    ptr(ro + 24, 0x450);
+    ptr(ro + 32, method);
+    bytes.writeUInt32LE(24, method);
+    bytes.writeUInt32LE(1, method + 4);
+    ptr(
+      method + 8,
+      sharedSelector === undefined ? selector : sharedSelectorOffset,
+    );
+    ptr(method + 16, 0x5c0);
+    ptr(method + 24, 0x780 + index);
+    if (sharedSelector === undefined)
+      bytes.write(`unique_method_${index}:\0`, selector);
+  }
+  return { bytes, classStorage, stride };
+};
+
+it.each([2, 64])(
+  "keeps method ownership linear for %s distinct same-name classes",
+  (classCount) => {
+    const { bytes, classStorage, stride } = classMethodOwnerFixture(classCount);
+    const result = decodeAppleDispatchMetadata(bytes, 20_000, provenance);
+    expect(result.objc_classes).toHaveLength(classCount);
+    expect(result.objc_dispatch_implementations).toHaveLength(classCount);
+    expect(result.objc_classes.flatMap((entry) => entry.methods)).toHaveLength(
+      classCount,
+    );
+    expect(
+      result.objc_classes.map((entry) => ({
+        name: entry.name,
+        address: entry.location?.address,
+        methods: entry.methods.map(({ selector, address }) => ({
+          selector,
+          address,
+        })),
+      })),
+    ).toEqual(
+      Array.from({ length: classCount }, (_, index) => ({
+        name: "Fixture",
+        address: `0x${(base + BigInt(classStorage + index * stride)).toString(16)}`,
+        methods: [
+          {
+            selector: `unique_method_${index}:`,
+            address: Number(base) + 0x780 + index,
+          },
+        ],
+      })),
+    );
+  },
+);
+
+it("charges class-method projection bytes while preserving independently admitted flat rows", () => {
+  const count = 200;
+  const { bytes } = classMethodOwnerFixture(count, "x".repeat(83_810));
+  const result = decodeAppleDispatchMetadata(bytes, 20_000, provenance);
+  expect(result.objc_dispatch_implementations).toHaveLength(count);
+  const nested = result.objc_classes.flatMap((entry) => entry.methods);
+  expect(nested.length).toBeGreaterThan(0);
+  expect(nested.length).toBeLessThan(count);
+  expect(result.objc_classes.at(-1)?.decode).toMatchObject({
+    status: "partial",
+    reason: expect.stringContaining(
+      "class_method_projection_byte_budget_exhausted",
+    ),
+  });
 });

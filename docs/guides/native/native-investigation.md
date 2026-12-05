@@ -1311,7 +1311,7 @@ For a Mach-O, `get_objc_classes` can also report decoded classes from the
 verified image class list under `file_declared_classes`. These addresses are
 declared in the file. The selected analysis provider supplies the coordinates
 in `classes`. Read `class_list_coverage` to distinguish complete scans from
-unread or truncated class lists. Set `max_input_bytes` to admit a larger image within the native metadata reader’s input bound.
+unread or truncated class lists. Set `max_records` between 1 and 20,000 to bound native class-list slots and candidate import bindings. Omitting it keeps the 20,000 default. Set `max_input_bytes` to admit a larger image within the native metadata reader’s input bound.
 
 ## Native desktop observation
 

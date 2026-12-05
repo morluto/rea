@@ -26,6 +26,12 @@ export const enhancedInputSchemas = {
   get_objc_classes: z.strictObject({
     pattern: z.string().default(""),
     max_input_bytes: nativeDispatchMetadataInputSchema.shape.max_input_bytes,
+    max_records: nativeDispatchMetadataInputSchema.shape.max_records
+      .removeDefault()
+      .optional()
+      .describe(
+        "Maximum native class-list slots and import binding queries. Omitted: 20000.",
+      ),
   }),
   get_objc_protocols: z.strictObject({}),
   batch_decompile: z.strictObject({
