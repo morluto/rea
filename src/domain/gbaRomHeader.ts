@@ -1,4 +1,4 @@
-import { byteToHex } from "../kernel/byteToHex.js";
+import { hexBytes } from "../kernel/byteToHex.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import type {
@@ -54,9 +54,6 @@ const LOGO_SHA256 =
 
 export const GBA_HEADER_ENTRY = "header.bin";
 export const GBA_PROGRAM_ENTRY = "program.bin";
-
-const hexBytes = (bytes: Uint8Array): string =>
-  Array.from(bytes, (byte) => byteToHex(byte)).join("");
 
 const hex = (value: number, digits: number): string =>
   `0x${value.toString(16).padStart(digits, "0")}`;
