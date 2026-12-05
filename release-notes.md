@@ -1563,6 +1563,7 @@
 * **setup:** share Cursor client descriptors ([#16566](https://github.com/morluto/rea/issues/16566)) ([042f330](https://github.com/morluto/rea/commit/042f3308f63b2f07b561cc9a3c0db65c551954bd))
 * **setup:** share Cursor conflict fixtures ([#17032](https://github.com/morluto/rea/issues/17032)) ([16fedbc](https://github.com/morluto/rea/commit/16fedbc1b0a07e095b3540a651085ade2930eec9))
 * **setup:** share Hermes setup argument fixtures ([#16523](https://github.com/morluto/rea/issues/16523)) ([6195b3d](https://github.com/morluto/rea/commit/6195b3d66bc45e1656813508b640dc52ff397eb0))
+* **setup:** share provider settings registration fixtures ([#17060](https://github.com/morluto/rea/issues/17060)) ([ff1a68d](https://github.com/morluto/rea/commit/ff1a68da13e87120b6cfa59f2b7f0f3a2a1d6eb4))
 * **setup:** share stdio configuration fixtures ([#16971](https://github.com/morluto/rea/issues/16971)) ([e140114](https://github.com/morluto/rea/commit/e14011421bf1a9678a8beab70ca8aad5317fc7db))
 * **setup:** share supported Ubuntu fixtures ([#17027](https://github.com/morluto/rea/issues/17027)) ([9c698f2](https://github.com/morluto/rea/commit/9c698f2ac2850aa9e57651595c83ef5633118523))
 * **setup:** share the test-owned home runner ([#15468](https://github.com/morluto/rea/issues/15468)) ([123f357](https://github.com/morluto/rea/commit/123f35749af127b6220fc7d3216df94d497c310f))
