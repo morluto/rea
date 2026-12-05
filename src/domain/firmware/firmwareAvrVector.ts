@@ -185,22 +185,8 @@ export const decodeAvrVectorSlots = (options: {
     ) {
       const hw0 = readUint16At(tableBytes, 0, true);
       const rawWords = [hex16(hw0)];
-      if (isErasedHalfword(hw0)) {
-        slots.push({
-          slot_index: 0,
-          file_offset: vectorTableOffset,
-          slot_address: hex32(tableAddress),
-          irq_number: null,
-          name: "RESET",
-          name_basis: "architecture_manual",
-          peripheral_name: null,
-          ambiguous_profile_names: [],
-          encoding: "zero_or_erased",
-          raw_words: rawWords,
-          decoded_mnemonic: null,
-          target_code_address: null,
-        });
-      } else if (isAvrRjmp(hw0)) {
+      const erased = isErasedHalfword(hw0);
+      if (!erased && isAvrRjmp(hw0)) {
         slots.push(
           decodeOneAvrRjmpSlot({
             slotIndex: 0,
@@ -218,22 +204,8 @@ export const decodeAvrVectorSlots = (options: {
             activeIrqs,
           }),
         );
-      } else if (isAvrReti(hw0)) {
-        slots.push({
-          slot_index: 0,
-          file_offset: vectorTableOffset,
-          slot_address: hex32(tableAddress),
-          irq_number: null,
-          name: "RESET",
-          name_basis: "architecture_manual",
-          peripheral_name: null,
-          ambiguous_profile_names: [],
-          encoding: "reti",
-          raw_words: rawWords,
-          decoded_mnemonic: "reti",
-          target_code_address: null,
-        });
       } else {
+        const reti = !erased && isAvrReti(hw0);
         slots.push({
           slot_index: 0,
           file_offset: vectorTableOffset,
@@ -243,9 +215,9 @@ export const decodeAvrVectorSlots = (options: {
           name_basis: "architecture_manual",
           peripheral_name: null,
           ambiguous_profile_names: [],
-          encoding: "unrecognized",
+          encoding: erased ? "zero_or_erased" : reti ? "reti" : "unrecognized",
           raw_words: rawWords,
-          decoded_mnemonic: null,
+          decoded_mnemonic: reti ? "reti" : null,
           target_code_address: null,
         });
       }

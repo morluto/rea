@@ -120,6 +120,9 @@ export const arInlineName = (bytes: Buffer): Buffer | null => {
 
 type ArNameLookup = Result<Buffer, { readonly kind: "reference" }>;
 
+const GNU_NAME_TERMINATOR = Buffer.from("/\n", "ascii");
+const COFF_NAME_TERMINATOR = Buffer.of(0);
+
 /**
  * Each admitted table owns its parsed entries, including malformed ones.
  * GNU entries end with "/\n". The Microsoft PE/COFF archive format stores
@@ -129,11 +132,11 @@ type ArNameLookup = Result<Buffer, { readonly kind: "reference" }>;
  */
 export class ArNameTable {
   readonly #entries = new Map<number, ArNameLookup>();
-  readonly #separator: number;
+  readonly #terminator: Buffer;
 
   constructor(private readonly table: Buffer) {
     const final = table.at(-1) === 0x0a ? table.at(-2) : table.at(-1);
-    this.#separator = final === 0 ? 0x00 : 0x0a;
+    this.#terminator = final === 0 ? COFF_NAME_TERMINATOR : GNU_NAME_TERMINATOR;
   }
 
   resolve(
@@ -144,9 +147,14 @@ export class ArNameTable {
     | { readonly kind: "reference" }
     | { readonly kind: "limit"; readonly required: number }
   > {
+    const terminatorStart = offset - this.#terminator.length;
     if (
       offset >= this.table.length ||
-      (offset > 0 && this.table[offset - 1] !== this.#separator)
+      (offset !== 0 &&
+        (terminatorStart < 0 ||
+          !this.table
+            .subarray(terminatorStart, offset)
+            .equals(this.#terminator)))
     )
       return err({ kind: "reference" });
     let entry = this.#entries.get(offset);
@@ -161,14 +169,10 @@ export class ArNameTable {
   }
 
   #entry(offset: number): ArNameLookup {
-    const end = this.table.indexOf(this.#separator, offset);
-    if (this.#separator === 0x00)
-      return end > offset
-        ? ok(this.table.subarray(offset, end))
-        : err({ kind: "reference" });
-    return end <= offset || this.table[end - 1] !== 0x2f
-      ? err({ kind: "reference" })
-      : ok(this.table.subarray(offset, end - 1));
+    const end = this.table.indexOf(this.#terminator, offset);
+    return end > offset
+      ? ok(this.table.subarray(offset, end))
+      : err({ kind: "reference" });
   }
 }
 

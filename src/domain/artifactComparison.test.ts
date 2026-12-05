@@ -333,6 +333,11 @@ const packingObservation = (
     nodeChanges,
   );
 
+const unknownAvailabilityChange = () => ({
+  status: "unknown",
+  changes: [{ classification: "unknown", dimensions: ["availability"] }],
+});
+
 it.each([
   [{ artifact_kind: "unknown" }, { artifact_kind: "javascript" }, "verified"],
   [{ artifact_kind: "javascript" }, { artifact_kind: "unknown" }, "verified"],
@@ -363,10 +368,7 @@ it.each([
       packingObservation(undefined, hashStatus, false, left),
       packingObservation(undefined, "verified", false, right),
     );
-    expect(result).toMatchObject({
-      status: "unknown",
-      changes: [{ classification: "unknown", dimensions: ["availability"] }],
-    });
+    expect(result).toMatchObject(unknownAvailabilityChange());
   },
 );
 
@@ -400,10 +402,7 @@ it.each(["media_type", "architecture"] as const)(
         { [field]: "known" },
       ),
     );
-    expect(result).toMatchObject({
-      status: "unknown",
-      changes: [{ classification: "unknown", dimensions: ["availability"] }],
-    });
+    expect(result).toMatchObject(unknownAvailabilityChange());
   },
 );
 
@@ -442,10 +441,7 @@ it.each([
       packingObservation(left),
       packingObservation(right),
     );
-    expect(result).toMatchObject({
-      status: "unknown",
-      changes: [{ classification: "unknown", dimensions: ["availability"] }],
-    });
+    expect(result).toMatchObject(unknownAvailabilityChange());
     expect(result.limitations).toEqual([
       expect.stringContaining("omitted metadata may be a legacy observation"),
     ]);
@@ -547,10 +543,7 @@ it("keeps unavailable content unknown when packing declarations agree", () => {
       packingObservation(true),
       packingObservation(true, "unavailable"),
     ),
-  ).toMatchObject({
-    status: "unknown",
-    changes: [{ classification: "unknown", dimensions: ["availability"] }],
-  });
+  ).toMatchObject(unknownAvailabilityChange());
 });
 
 it("keeps integrity contradictions ahead of packing differences", () => {
@@ -689,10 +682,7 @@ it("keeps an unreadable MetaTrader resource name unknown", () => {
     recordObservation({ ...resource, name: null }, content),
     recordObservation(resource, content),
   );
-  expect(result).toMatchObject({
-    status: "unknown",
-    changes: [{ classification: "unknown", dimensions: ["availability"] }],
-  });
+  expect(result).toMatchObject(unknownAvailabilityChange());
   // Facts that remain readable still compare.
   expect(
     compareArtifacts(
@@ -990,10 +980,7 @@ it.each([
       ? observation({ hash_status: "verified" })
       : declared(other),
   );
-  expect(result).toMatchObject({
-    status: "unknown",
-    changes: [{ classification: "unknown", dimensions: ["availability"] }],
-  });
+  expect(result).toMatchObject(unknownAvailabilityChange());
   expect(result.limitations).toEqual([
     expect.stringMatching(
       /metadata declarations are missing.*complete declaration unavailable/u,
@@ -1174,10 +1161,7 @@ it("compares a node-less record's recorded ASAR storage", () => {
       recordObservation(runtimeOption, { unpacked: true }),
       recordObservation(runtimeOption),
     ),
-  ).toMatchObject({
-    status: "unknown",
-    changes: [{ classification: "unknown", dimensions: ["availability"] }],
-  });
+  ).toMatchObject(unknownAvailabilityChange());
 });
 
 it("names the constraint an unchanged comparison with changes violates", () => {
@@ -1368,10 +1352,7 @@ it.each([null, false, true])(
       packingObservation(undefined, "verified", false, { executable: null }),
       packingObservation(undefined, "verified", false, { executable }),
     );
-    expect(result).toMatchObject({
-      status: "unknown",
-      changes: [{ classification: "unknown", dimensions: ["availability"] }],
-    });
+    expect(result).toMatchObject(unknownAvailabilityChange());
   },
 );
 

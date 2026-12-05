@@ -6,14 +6,15 @@ import {
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
-  parseXmlDocumentWithinNodeLimit,
   xmlChildrenNamed,
   xmlFirstChildNamed,
   xmlFirstChildTrimmedText,
 } from "../xmlDocument.js";
+import { readSvdDeviceElement } from "./firmwareSvdXml.js";
 import {
   DEFAULT_SVD_EXPANDED_CHARS,
   DEFAULT_SVD_XML_NODES,
+  stripSvdLeadingZeros,
 } from "./firmwareMmio.js";
 
 export interface SvdRegisterDescriptor {
@@ -85,14 +86,6 @@ const intervalIndexCache = new WeakMap<
   CachedSvdIndex
 >();
 
-const stripLeadingZeros = (digits: string): string => {
-  let idx = 0;
-  while (idx < digits.length - 1 && digits.charCodeAt(idx) === 0x30) {
-    idx += 1;
-  }
-  return digits.slice(idx);
-};
-
 /** Parse an unsigned integer bounded before `BigInt` allocation to `maxAllowed` (default `2^64 - 1`). */
 const parseBigUint = (
   text: string | null,
@@ -102,14 +95,14 @@ const parseBigUint = (
   const trimmed = text.trim();
   const hexMatch = HEX_UINT.exec(trimmed);
   if (hexMatch !== null) {
-    const sig = stripLeadingZeros(hexMatch[1]!);
+    const sig = stripSvdLeadingZeros(hexMatch[1]!);
     if (sig.length > MAX_HEX_SIGNIFICANT_DIGITS) return null;
     const value = BigInt(`0x${sig}`);
     return value <= maxAllowed ? value : null;
   }
   const decMatch = DEC_UINT.exec(trimmed);
   if (decMatch !== null) {
-    const sig = stripLeadingZeros(decMatch[1]!);
+    const sig = stripSvdLeadingZeros(decMatch[1]!);
     if (sig.length > MAX_DEC_SIGNIFICANT_DIGITS) return null;
     const value = BigInt(sig);
     return value <= maxAllowed ? value : null;
@@ -215,32 +208,9 @@ export const parseSvdPeripheralMap = (
   const maxExpandedChars =
     options?.maxExpandedChars ?? DEFAULT_SVD_EXPANDED_CHARS;
 
-  const docResult = parseXmlDocumentWithinNodeLimit(svdXml, {
-    maximumNodes: maxXmlNodes,
-    lineEndings: "normalize",
-  });
-  if (!docResult.ok) {
-    const failure = docResult.error;
-    if ("kind" in failure && failure.kind === "node-limit") {
-      return err(
-        decodeLimit(
-          "cmsis-svd",
-          `svd_xml exceeded the ${String(failure.maximum)}-node XML ceiling`,
-          { name: "max_svd_xml_nodes", maximum: failure.maximum },
-        ),
-      );
-    }
-    return err(failure);
-  }
-
-  const root = docResult.value.documentElement;
-  if (root === null || root.localName !== "device") {
-    return err(
-      malformedInput("cmsis-svd", "CMSIS-SVD root element must be <device>."),
-    );
-  }
-
-  const peripheralsEl = xmlFirstChildNamed(root, "peripherals");
+  const root = readSvdDeviceElement(svdXml, maxXmlNodes);
+  if (!root.ok) return root;
+  const peripheralsEl = xmlFirstChildNamed(root.value, "peripherals");
   const skipped: string[] = [];
   if (peripheralsEl === undefined) {
     const empty: readonly SvdPeripheralBlock[] = [];
