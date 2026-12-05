@@ -9,6 +9,7 @@ import {
   buildManagedPeFixture,
   buildNativePeFixture,
 } from "../dotnet/ManagedPe.fixture.js";
+import { openRegularFile } from "../filesystem/RegularFile.js";
 import type {
   ArtifactEntry,
   ArtifactReaderTraversal,
@@ -261,4 +262,38 @@ it("skips a row whose name cannot be read and keeps the others", async () => {
       ],
     },
   ]);
+});
+
+it("reads the directories classification located for the same file", async () => {
+  const bytes = buildManagedPeFixture();
+  const path = await createTestTempFile(
+    "rea-dotnet-assembly-",
+    "App.dll",
+    bytes,
+  );
+  const source = await openRegularFile(path, { symlinks: "reject" });
+  const cli = cliHeader(bytes);
+  const metadata = {
+    offset: bytes.indexOf(Buffer.from("BSJB")),
+    size: bytes.readUInt32LE(cli + 12),
+  };
+  // An admission without a Resources directory proves the reader does not
+  // locate the directories again.
+  const reader = new DotnetAssemblyArtifactReader(path, {
+    kind: "dotnet-assembly",
+    source,
+    location: { metadata, resources: null },
+  });
+  try {
+    const entries: ArtifactEntry[] = [];
+    for await (const entry of reader.entries()) entries.push(entry);
+    expect(entries).toEqual([]);
+    expect(reader.formatMetadata()).toMatchObject({
+      embedded_count: 1,
+      resources_directory: null,
+    });
+  } finally {
+    await reader.close();
+    await source.handle.close();
+  }
 });

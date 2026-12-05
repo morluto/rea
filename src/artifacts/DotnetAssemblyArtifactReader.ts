@@ -37,9 +37,11 @@ import {
   PositionalArtifactReader,
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
+import type { DotnetAssemblyAdmission } from "./dotnet/DotnetAssemblyAdmission.js";
 import {
   locateManagedImage,
   type FileRange,
+  type ManagedImageLocationResult,
 } from "./dotnet/ManagedImageLocation.js";
 
 /** ManifestResource is metadata table 0x28. */
@@ -125,13 +127,21 @@ export class DotnetAssemblyArtifactReader extends PositionalArtifactReader<
   ArtifactEntry
 > {
   override readonly format = "dotnet-assembly" as const;
+  /** Classification's location for the same descriptor, used once. */
+  #admitted: ManagedImageLocationResult | undefined;
 
   constructor(
     path: string,
-    admitted?: StableRegularFileDescriptor,
+    admitted?: StableRegularFileDescriptor | DotnetAssemblyAdmission,
     private readonly limits: DotnetAssemblyReaderLimits = DEFAULT_DOTNET_ASSEMBLY_READER_LIMITS,
   ) {
-    super(path, ".NET assembly", admitted);
+    super(
+      path,
+      ".NET assembly",
+      admitted !== undefined && "kind" in admitted ? admitted.source : admitted,
+    );
+    if (admitted !== undefined && "kind" in admitted)
+      this.#admitted = { state: "located", location: admitted.location };
   }
 
   formatMetadata(): DotnetAssemblyMetadata | undefined {
@@ -146,10 +156,13 @@ export class DotnetAssemblyArtifactReader extends PositionalArtifactReader<
   ): Promise<PositionalArtifactEntries<DotnetAssemblyMetadata, ArtifactEntry>> {
     const { handle, initial } = await this.verifyCarrier(signal);
     const fileSize = initial.size;
-    const located = await locateManagedImage(
-      createBoundedArtifactRead(this.format, handle, fileSize, signal),
-      fileSize,
-    );
+    const located =
+      this.#admitted ??
+      (await locateManagedImage(
+        createBoundedArtifactRead(this.format, handle, fileSize, signal),
+        fileSize,
+      ));
+    this.#admitted = undefined;
     this.assertOpen(signal);
     if (located.state === "absent")
       throw unsupportedArtifact(
