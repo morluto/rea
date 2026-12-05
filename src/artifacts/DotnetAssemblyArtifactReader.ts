@@ -160,6 +160,7 @@ export class DotnetAssemblyArtifactReader extends PositionalArtifactReader<
     const bytes = await read(metadata.offset, metadata.size);
     this.assertOpen(signal);
 
+    // Invalid implementation indexes are counted below, not listed one by one.
     const issues: ManagedParseIssue[] = [];
     let rows: ManifestResourceRow[];
     try {
@@ -265,7 +266,6 @@ export class DotnetAssemblyArtifactReader extends PositionalArtifactReader<
       limitations.push(
         `${String(duplicateNames)} resource name(s) repeat an earlier name; only the first is listed.`,
       );
-    for (const issue of issues) limitations.push(issue.detail);
 
     return {
       entries,

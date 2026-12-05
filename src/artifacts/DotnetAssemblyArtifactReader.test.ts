@@ -173,3 +173,19 @@ it("refuses a file that is not a managed image", async () => {
   const result = await inspect(buildNativePeFixture());
   expect(result.failure).toMatchObject({ reason: "unsupported" });
 });
+
+it("counts a row whose implementation index is invalid once", async () => {
+  // Implementation tag 3 names no table.
+  const result = await inspect(
+    buildManagedPeFixture({ resourceImplementationRaw: 3 }),
+  );
+  expect(result.entries).toEqual([]);
+  expect(result.coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        "1 manifest resource row(s) have an invalid implementation index.",
+      ],
+    },
+  ]);
+});
