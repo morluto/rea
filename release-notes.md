@@ -1269,6 +1269,7 @@
 * **domain:** assert the specific refusal behind each bare toThrow ([#15521](https://github.com/morluto/rea/issues/15521)) ([1f47a2c](https://github.com/morluto/rea/commit/1f47a2ca1689d4e967c10d753cde78144b8acd8a))
 * **dos:** share padded MZ image fixture ([#15575](https://github.com/morluto/rea/issues/15575)) ([7c02d53](https://github.com/morluto/rea/commit/7c02d53b1fd4de3508d18fcd9081127751f1a2fd))
 * **dotnet:** reuse managed metadata fixture reader ([#15622](https://github.com/morluto/rea/issues/15622)) ([6cdf88f](https://github.com/morluto/rea/commit/6cdf88f2b371a8f4b4a5c10f496221a458f45ee3))
+* **dotnet:** share bundle extraction setup ([#17019](https://github.com/morluto/rea/issues/17019)) ([0ad4665](https://github.com/morluto/rea/commit/0ad4665e1dd1d98f26dab75a7a100b61454914aa))
 * **dotnet:** share managed artifact inspector fixtures ([#16305](https://github.com/morluto/rea/issues/16305)) ([517e92b](https://github.com/morluto/rea/commit/517e92b26704aee21bc057f46d0b0467d85421f7))
 * **dotnet:** share managed-member inspection fixtures ([#16574](https://github.com/morluto/rea/issues/16574)) ([c8bcb4e](https://github.com/morluto/rea/commit/c8bcb4ef8e4ab3616111a5b26029bcb2315f7abe))
 * **dsh:** share YAML fixture writes ([#16896](https://github.com/morluto/rea/issues/16896)) ([679fa59](https://github.com/morluto/rea/commit/679fa590f6256e0fa51a7c1e68a7ae644931fa40))
