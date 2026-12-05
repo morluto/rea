@@ -3905,3 +3905,46 @@ describe("bounded Objective-C class identity projection", () => {
     );
   });
 });
+
+it("reports the shared metadata string allowance in both full and class-only reads", () => {
+  const slots = 200;
+  const list = 0x1000;
+  const objects = list + slots * 8;
+  const ro = objects + slots * 48;
+  const text = ro + 96;
+  const bytes = Buffer.alloc(text + 100_001);
+  fixture().copy(bytes);
+  const ptr = (at: number, target: number) =>
+    bytes.writeBigUInt64LE(base + BigInt(target), at);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  ptr(136, list);
+  bytes.writeBigUInt64LE(BigInt(slots * 8), 144);
+  bytes.writeUInt32LE(list, 152);
+  bytes.writeUInt32LE(2, ro);
+  ptr(ro + 24, text);
+  bytes.fill(0x41, text, text + 100_000);
+  for (let i = 0; i < slots; i++) {
+    ptr(list + i * 8, objects + i * 48);
+    ptr(objects + i * 48 + 32, ro);
+  }
+  for (const identitiesOnly of [true, false]) {
+    const report = decodeAppleDispatchMetadata(
+      bytes,
+      20_000,
+      provenance,
+      "arm64",
+      undefined,
+      undefined,
+      undefined,
+      identitiesOnly,
+    );
+    expect(
+      report.coverage.find((c) => c.facet === "metadata_string_budget"),
+    ).toMatchObject({ status: "partial" });
+    expect(
+      report.coverage.find((c) => c.facet === "objc_class_list"),
+    ).toMatchObject({ status: "partial" });
+    expect(JSON.stringify(report).length).toBeLessThan(64 * 1024 * 1024);
+  }
+});

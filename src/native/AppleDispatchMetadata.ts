@@ -341,7 +341,18 @@ function finishMetadata(
     ReturnType<typeof createAppleMetadataStringBudget>["partialCoverage"]
   >,
 ): ObjcSwiftMetadata {
-  if (stringCoverage !== undefined) result.coverage.push(stringCoverage);
+  if (stringCoverage !== undefined) {
+    result.coverage.push(stringCoverage);
+    const classList = result.coverage.find(
+      (item) => item.facet === "objc_class_list",
+    );
+    if (
+      result.objc_class_list_entries !== undefined &&
+      classList?.status === "partial"
+    ) {
+      classList.reason += "; see metadata_string_budget";
+    }
+  }
   // Report arrays can re-use decoded values in multiple fields. Check their
   // actual aggregate JSON size before admitting the report to the provider.
   if (
