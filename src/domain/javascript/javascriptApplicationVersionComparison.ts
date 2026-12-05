@@ -8,22 +8,14 @@ import {
   ownedApplicationVersionComparisonResultSchema,
   type ApplicationVersionComparisonResult,
 } from "./javascriptApplicationVersionComparisonSchemas.js";
-import type { JavaScriptApplicationGraph } from "./javascriptApplicationGraph.js";
+import type { ApplicationGraphComparisonSource } from "./javascriptApplicationGraph.js";
 import { classifyJavaScriptApplicationVersions } from "./javascriptApplicationVersionItems.js";
 import { matchJavaScriptApplicationVersions } from "./javascriptApplicationVersionKeys.js";
 
 /** Pure inputs after application-layer Evidence authentication. */
 export interface ApplicationVersionComparisonProjectionInput {
-  readonly left: {
-    readonly evidenceId: string;
-    readonly rootArtifactSha256: string;
-    readonly graph: JavaScriptApplicationGraph;
-  };
-  readonly right: {
-    readonly evidenceId: string;
-    readonly rootArtifactSha256: string;
-    readonly graph: JavaScriptApplicationGraph;
-  };
+  readonly left: ApplicationGraphComparisonSource;
+  readonly right: ApplicationGraphComparisonSource;
   readonly leftNativeEvidence: readonly Evidence[];
   readonly rightNativeEvidence: readonly Evidence[];
 }
