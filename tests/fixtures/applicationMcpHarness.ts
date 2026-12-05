@@ -101,3 +101,13 @@ export async function createApplicationMcpHarness(
     throw cause;
   }
 }
+
+export const connectRetainedFacts = async () => {
+  const harness = await createApplicationMcpHarness({
+    session: createTestBinarySession(() => {
+      throw new Error("Reading retained facts must not start a deep provider");
+    }),
+  });
+  onTestFinished(() => harness.close());
+  return harness;
+};
