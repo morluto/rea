@@ -64,7 +64,6 @@ For new Codex and Claude Code integrations, setup prefers their marketplace
 plugins when the installed client supports them. Existing direct registrations
 and custom providers keep their current setup path. Cursor still uses direct
 setup by default; pass `--cursor-plugin` to install its local plugin instead.
-See the [installation guide](docs/getting-started/installation.md) for details.
 
 To update later, run `npx rea-agents@latest setup` again, or ask your agent to
 update REA. Get REA only from this repository, [rea.tools](https://rea.tools/)
