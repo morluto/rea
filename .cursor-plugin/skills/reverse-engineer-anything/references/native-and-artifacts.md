@@ -953,6 +953,8 @@ when a firmware blob's CPU family, endianness, or Cortex-M `base_address` is
 unknown: it checks CRC-verified uImage headers, embedded ELF `e_machine`
 consensus (`mixed` without a strict majority), 128-byte aligned M-profile vector
 tables, and aligned prologue/return opcode margins without opening a session.
+It also finds an ELF dynamic table left by `objcopy -O binary` from a PIE and
+reports the load base, dynamic symbols and relocations it implies.
 See [firmware CPU candidates](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-architecture-candidates.md).
 Also use `inspect_firmware_vector_table` (`rea inspect-firmware-vector-table PATH --architecture ARCH --base-address HEX`)
 to decode ARM M-profile exception/IRQ tables for the raw-image variant names
