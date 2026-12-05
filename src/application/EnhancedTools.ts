@@ -28,6 +28,7 @@ import {
 } from "../contracts/enhancedInputs.js";
 import {
   AnalysisOutputError,
+  AnalysisResourceConstraintError,
   isAborted,
   cancelledBy,
 } from "../domain/analysisErrorCore.js";
@@ -215,7 +216,7 @@ export class EnhancedTools {
           maxInputBytes: call.input.max_input_bytes,
         });
       case "get_objc_classes":
-        return this.#objcClasses(call.input.pattern, signal);
+        return this.#objcClasses(call.input, signal);
       case "get_objc_protocols":
         return this.#objcProtocols(signal);
       case "batch_decompile":
@@ -291,7 +292,13 @@ export class EnhancedTools {
     return ok(ownedJsonValueSchema.parse(inspected.value));
   }
 
-  async #objcClasses(pattern: string, signal?: AbortSignal): EnhancedResult {
+  async #objcClasses(
+    {
+      pattern,
+      max_input_bytes,
+    }: z.output<typeof enhancedInputSchemas.get_objc_classes>,
+    signal?: AbortSignal,
+  ): EnhancedResult {
     const inventory = await executeFact(
       this.#observed,
       listNamesFact,
@@ -332,11 +339,18 @@ export class EnhancedTools {
         max_records: MAX_DISPATCH_METADATA_RECORDS,
         objc_class_import_addresses: [...scanned.items],
         objc_class_import_addresses_complete: scanned.omitted === 0,
+        ...(max_input_bytes === undefined ? {} : { max_input_bytes }),
       },
       signal,
     );
     if (!bindingsExecution.ok) {
-      if (!permitsCapabilityFallback(bindingsExecution.error))
+      if (
+        !permitsCapabilityFallback(bindingsExecution.error) &&
+        !(
+          bindingsExecution.error instanceof AnalysisResourceConstraintError &&
+          !bindingsExecution.error.cleanupIncomplete
+        )
+      )
         return bindingsExecution;
       return ok({
         ...projectObjcClassCandidates(candidates, {

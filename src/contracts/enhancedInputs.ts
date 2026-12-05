@@ -23,7 +23,10 @@ export type CallRelationshipDirection = z.output<
 export const enhancedInputSchemas = {
   trace_native_values: nativeValueTraceInputSchema,
   inspect_native_dispatch_metadata: nativeDispatchMetadataInputSchema,
-  get_objc_classes: z.strictObject({ pattern: z.string().default("") }),
+  get_objc_classes: z.strictObject({
+    pattern: z.string().default(""),
+    max_input_bytes: nativeDispatchMetadataInputSchema.shape.max_input_bytes,
+  }),
   get_objc_protocols: z.strictObject({}),
   batch_decompile: z.strictObject({
     addresses: z
