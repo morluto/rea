@@ -650,6 +650,7 @@
 * **firmware:** share admitted-file decoder buffering ([#15198](https://github.com/morluto/rea/issues/15198)) ([22511ed](https://github.com/morluto/rea/commit/22511ed8c4a81ac2bdee2545ec9d425e4bab715e))
 * **firmware:** share ARM vector literal rows ([#17080](https://github.com/morluto/rea/issues/17080)) ([0413488](https://github.com/morluto/rea/commit/04134884455fd3fe9dc336d8799f665b10857f69))
 * **firmware:** share CMSIS-SVD XML device admission ([#16778](https://github.com/morluto/rea/issues/16778)) ([ad3014f](https://github.com/morluto/rea/commit/ad3014fddd8d142ae737a654b7251c64ad35608a))
+* **firmware:** share compressed RISC-V access observations ([#17086](https://github.com/morluto/rea/issues/17086)) ([3543aee](https://github.com/morluto/rea/commit/3543aeec776b12f17c6827914cc584ded7b15364))
 * **firmware:** share malformed hex record results ([#16897](https://github.com/morluto/rea/issues/16897)) ([2d74f95](https://github.com/morluto/rea/commit/2d74f95fe5110278b73e295654d97fba71d8f93a))
 * **firmware:** share missing dependency gap projection ([#16290](https://github.com/morluto/rea/issues/16290)) ([4630d8a](https://github.com/morluto/rea/commit/4630d8a7dca1d5d989c509c90e41ca771412d841))
 * **firmware:** share private stream decoder inputs ([#16927](https://github.com/morluto/rea/issues/16927)) ([9ef5466](https://github.com/morluto/rea/commit/9ef54663005d773bf1e85665734edd73805ddb82))
@@ -1150,6 +1151,7 @@
 ### Tests
 
 * **adb:** link stub executables to one launched dispatcher ([#15698](https://github.com/morluto/rea/issues/15698)) ([6bcec12](https://github.com/morluto/rea/commit/6bcec126c7aa820ec2c3d813f040323d65fb4356))
+* **adb:** share package user ID issue fixtures ([#17091](https://github.com/morluto/rea/issues/17091)) ([8569811](https://github.com/morluto/rea/commit/856981118c11fcf5d6eb17a949468d6da0be4f20))
 * **admission:** pin process-capture host, Mach-O target and timer-ceiling admission ([#15397](https://github.com/morluto/rea/issues/15397)) ([3df3253](https://github.com/morluto/rea/commit/3df325342860a429b461b5a33e8cafbc4dda18a7))
 * **analysis-view:** reuse graph binding for source fixtures ([#16338](https://github.com/morluto/rea/issues/16338)) ([1b3e3ee](https://github.com/morluto/rea/commit/1b3e3ee83ed0b9feb35d08c194caffa9d9d42dc3))
 * **analysis-view:** share Go build info fixtures ([#16487](https://github.com/morluto/rea/issues/16487)) ([c9fdde5](https://github.com/morluto/rea/commit/c9fdde5b4ad0940e9843a688b9827d6356f237b8))
