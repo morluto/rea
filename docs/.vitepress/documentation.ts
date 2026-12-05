@@ -437,6 +437,11 @@ export const documentationSections = [
         source: "guides/artifacts/oci-image-layout.md",
         route: "/oci-image-layout",
       },
+      {
+        text: "Roku developer packages",
+        source: "guides/artifacts/roku-package.md",
+        route: "/roku-package",
+      },
     ],
   },
   {

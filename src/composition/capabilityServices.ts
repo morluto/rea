@@ -55,6 +55,7 @@ import { createManagedFeatureInventoryService } from "./managedFeatureInventory.
 import { createDebPackageService } from "./debPackage.js";
 import { createNugetNupkgService } from "./nugetNupkg.js";
 import { createVsixPackageService } from "./vsixPackage.js";
+import { createRokuPackageService } from "./rokuPackage.js";
 import { createOciImageLayoutService } from "./ociImageLayout.js";
 import { createYaraMatchesService } from "./yara.js";
 import { createWebNetworkCaptureService } from "./webNetworkCaptures.js";
@@ -133,6 +134,7 @@ import type { ManagedFeatureInventoryService } from "../application/managed/Mana
 import type { DebPackageService } from "../application/deb/DebPackageService.js";
 import type { NugetNupkgService } from "../application/nuget/NugetNupkgService.js";
 import type { VsixPackageService } from "../application/vsix/VsixPackageService.js";
+import type { RokuPackageService } from "../application/roku/RokuPackageService.js";
 import type { OciImageLayoutService } from "../application/oci/OciImageLayoutService.js";
 import type { YaraMatchesService } from "../application/yara/YaraMatchesService.js";
 import type { BeamService } from "../application/erlang/BeamService.js";
@@ -177,6 +179,7 @@ export interface CapabilityServiceOptions {
   readonly debPackage?: DebPackageService;
   readonly nugetNupkg?: NugetNupkgService;
   readonly vsixPackage?: VsixPackageService;
+  readonly rokuPackage?: RokuPackageService;
   readonly ociImageLayout?: OciImageLayoutService;
   readonly yaraMatches?: YaraMatchesService;
   readonly erlangBeam?: BeamService;
@@ -480,6 +483,9 @@ const modules = {
   ),
   vsixPackage: service(
     ({ options }) => options.vsixPackage ?? createVsixPackageService(),
+  ),
+  rokuPackage: service(
+    ({ options }) => options.rokuPackage ?? createRokuPackageService(),
   ),
   ociImageLayout: service(
     ({ options }) => options.ociImageLayout ?? createOciImageLayoutService(),

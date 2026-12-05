@@ -40,6 +40,7 @@ import * as managedFeatureInventoryModule from "./cli/managedFeatureInventoryCom
 import * as debPackageModule from "./cli/debPackageCommands.js";
 import * as nugetNupkgModule from "./cli/nugetNupkgCommands.js";
 import * as vsixPackageModule from "./cli/vsixPackageCommands.js";
+import * as rokuPackageModule from "./cli/rokuPackageCommands.js";
 import * as ociImageLayoutModule from "./cli/ociImageLayoutCommands.js";
 import * as yaraModule from "./cli/yaraCommands.js";
 import * as erlangModule from "./cli/erlangCommands.js";
@@ -111,6 +112,7 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   debPackage: debPackageModule,
   nugetNupkg: nugetNupkgModule,
   vsixPackage: vsixPackageModule,
+  rokuPackage: rokuPackageModule,
   ociImageLayout: ociImageLayoutModule,
   yara: yaraModule,
   erlang: erlangModule,
