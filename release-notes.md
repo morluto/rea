@@ -498,6 +498,7 @@
 * **config:** share Vibe TOML section writing ([#16239](https://github.com/morluto/rea/issues/16239)) ([45dc99a](https://github.com/morluto/rea/commit/45dc99a88f7e3f45836ded203046f19cc3132839))
 * **contracts:** share API Evidence construction ([#15623](https://github.com/morluto/rea/issues/15623)) ([cab1047](https://github.com/morluto/rea/commit/cab10478700af19157abdf5c436bc729a6ef5cf6))
 * **contracts:** share compact schema alternative traversal ([#16698](https://github.com/morluto/rea/issues/16698)) ([6a8f09a](https://github.com/morluto/rea/commit/6a8f09aafe490c30872ba1cc94fdca8f59a59cf4))
+* **contracts:** share empty Evidence bundle examples ([#17077](https://github.com/morluto/rea/issues/17077)) ([0de82e5](https://github.com/morluto/rea/commit/0de82e59ed71672bc5a27b71d94c36ecd10cda87))
 * **contracts:** share Evidence example construction ([#15526](https://github.com/morluto/rea/issues/15526)) ([a7039c7](https://github.com/morluto/rea/commit/a7039c73e59b1b8daa3e7984806b2ad3ec18946a))
 * **contracts:** share indexed schema traversal ([#15540](https://github.com/morluto/rea/issues/15540)) ([6efdece](https://github.com/morluto/rea/commit/6efdece1bf8c523909346ce5027be0251ee004c0))
 * **contracts:** share verified API document identity ([#15616](https://github.com/morluto/rea/issues/15616)) ([9decdc0](https://github.com/morluto/rea/commit/9decdc0e2f716418ba6e2d8abd85aadde6727c73))
