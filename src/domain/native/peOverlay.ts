@@ -109,6 +109,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "tar",
   "warc",
   "ar",
+  "dotnet-resources",
   "dds",
   "glb",
   "ktx",

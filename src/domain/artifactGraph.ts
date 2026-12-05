@@ -65,6 +65,7 @@ const artifactKindSchema = z.enum([
 /** Recognized storage or application formats; unknown bytes remain explicit. */
 export const ARTIFACT_FORMAT_IDS = [
   "dotnet-bundle",
+  "dotnet-assembly",
   "bun-standalone",
   "deno-standalone",
   "dmg",
@@ -83,6 +84,7 @@ export const ARTIFACT_FORMAT_IDS = [
   "wxapkg",
   "tar",
   "ar",
+  "dotnet-resources",
   "dds",
   "glb",
   "ktx",
@@ -171,6 +173,7 @@ const artifactContentFormatSchema = artifactFormatSchema.extract([
   "wxapkg",
   "tar",
   "ar",
+  "dotnet-resources",
   "dds",
   "glb",
   "ktx",

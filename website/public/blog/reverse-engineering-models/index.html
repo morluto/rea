@@ -262,6 +262,14 @@
             </li>
           </ul>
         </div>
+        <img
+          class="page-art"
+          src="../../assets/art/reverse-engineering-models.jpg"
+          width="1600"
+          height="900"
+          alt=""
+          decoding="async"
+        />
       </div>
       <div class="article-layout">
         <nav class="contents" aria-label="On this page">
@@ -336,6 +344,31 @@
                 matched</strong
               >.
             </p>
+            <figure class="workflow-figure">
+              <p class="figure-title">One TH09 function, two models</p>
+              <ol class="flow-steps">
+                <li>
+                  <span class="flow-label" translate="no">GPT-6-Sol</span
+                  ><span class="flow-node">Record the mismatch</span
+                  ><span class="flow-note"
+                    >Temporary results were stored differently from the
+                    original.</span
+                  >
+                </li>
+                <li>
+                  <span class="flow-label" translate="no">GPT-6.1-Sol</span
+                  ><span class="flow-node">Keep the values alive together</span
+                  ><span class="flow-note"
+                    >A new hypothesis about how long they had to live.</span
+                  >
+                </li>
+                <li>
+                  <span class="flow-label">Compiler</span
+                  ><span class="flow-node">Clean rebuild</span
+                  ><span class="flow-note">The full function matched.</span>
+                </li>
+              </ol>
+            </figure>
             <p>
               What interests me is how the discovery and the tests worked
               together. The lifetime hypothesis gave the agent a new direction;

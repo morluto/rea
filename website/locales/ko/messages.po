@@ -58,9 +58,9 @@ msgstr "작성자: N0zoM1z0 · 2026년 10월 10일"
 #. {ph0}: <span aria-hidden="true">
 #. {ph1}: </span>
 #: website/public/blog/index.html:318
-#: website/public/blog/reverse-engineering-models/index.html:932
+#: website/public/blog/reverse-engineering-models/index.html:965
 #: website/public/blog/touhou-reconstruction/index.html:1129
-#: website/public/contributors/index.html:2298
+#: website/public/contributors/index.html:2526
 #: website/public/examples/dino-lab/index.html:522
 #: website/public/faq/index.html:790
 #: website/public/first-investigation/index.html:584
@@ -70,16 +70,16 @@ msgstr "작성자: N0zoM1z0 · 2026년 10월 10일"
 #: website/public/guides/index.html:380
 #: website/public/guides/javascript/index.html:561
 #: website/public/guides/native/index.html:562
-#: website/public/guides/new-to-ai-agents/index.html:441
-#: website/public/guides/reverse-engineering-with-ai/index.html:432
+#: website/public/guides/new-to-ai-agents/index.html:483
+#: website/public/guides/reverse-engineering-with-ai/index.html:466
 #: website/public/guides/rl-environments/index.html:569
-#: website/public/guides/what-is-reverse-engineering/index.html:419
-#: website/public/index.html:1576 website/public/showcase/aegis/index.html:864
-#: website/public/showcase/ctf/index.html:826
+#: website/public/guides/what-is-reverse-engineering/index.html:461
+#: website/public/index.html:1573 website/public/showcase/aegis/index.html:864
+#: website/public/showcase/ctf/index.html:827
 #: website/public/showcase/dx-ball/index.html:834
 #: website/public/showcase/index.html:443
 #: website/public/showcase/notion/index.html:682
-#: website/public/showcase/th04/index.html:851
+#: website/public/showcase/th04/index.html:852
 #, python-brace-format
 msgctxt "shared"
 msgid "{ph0}↑{ph1} Top"
@@ -5082,7 +5082,7 @@ msgstr "이 프롬프트를 코딩 에이전트에 붙여 넣으세요:"
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:278 website/public/index.html:1372
+#: website/public/index.html:278 website/public/index.html:1369
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
@@ -5090,8 +5090,8 @@ msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}코딩 에이전트"
 
 #: website/public/index.html:283 website/public/index.html:307
 #: website/public/index.html:786 website/public/index.html:866
-#: website/public/index.html:1089 website/public/index.html:1376
-#: website/public/index.html:1462 website/public/index.html:1490
+#: website/public/index.html:1089 website/public/index.html:1373
+#: website/public/index.html:1459 website/public/index.html:1487
 msgctxt "page:index.html"
 msgid "Copy"
 msgstr "복사"
@@ -5439,24 +5439,19 @@ msgctxt "page:index.html"
 msgid "Rebuild Calculator’s % button."
 msgstr "계산기의 % 버튼을 재현해 봅니다"
 
-#: website/public/index.html:1178
+#: website/public/index.html:1192
 msgctxt "page:index.html"
 msgid "Reset"
 msgstr "초기화"
 
-#: website/public/index.html:1186
+#: website/public/index.html:1200
 msgctxt "page:index.html"
 msgid "10% of 200 = 20. Then 200 + 20 = 220."
 msgstr "200의 10% = 20. 따라서 200 + 20 = 220."
 
-#: website/public/index.html:1189
-msgctxt "page:index.html"
-msgid "Interactive illustration of the inspected percentage rule."
-msgstr "분석에서 확인한 백분율 규칙을 직접 조작해 보는 예제입니다."
-
 #. {ph0}: <code>previous = 200</code>
 #. {ph1}: <code>current = 10</code>
-#: website/public/index.html:1197
+#: website/public/index.html:1122
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "For this example, {ph0} and {ph1}."
@@ -5479,7 +5474,7 @@ msgstr ""
 "{ph0}›{ph1}{ph2}REA로 Windows 계산기의 % 버튼을 분석하세요. +와 × 연산 뒤에 적용되는 규칙을 복구하고, 두 "
 "규칙을 모두 사용하는 작은 계산기를 만드세요.{ph3}{ph4}{ph5}"
 
-#: website/public/index.html:1114
+#: website/public/index.html:1128
 msgctxt "page:index.html"
 msgid "With +"
 msgstr "+ 다음에는"
@@ -5487,13 +5482,13 @@ msgstr "+ 다음에는"
 #. {ph0}: <span>
 #. {ph1}: </span >
 #. {ph2}: <code>10% of 200 = 20 → 200 + 20 = 220</code>
-#: website/public/index.html:1115
+#: website/public/index.html:1129
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Take 10% of the first number.{ph1}{ph2}"
 msgstr "{ph0}첫 번째 수의 10%를 구합니다.{ph1}{ph2}"
 
-#: website/public/index.html:1121
+#: website/public/index.html:1135
 msgctxt "page:index.html"
 msgid "With ×"
 msgstr "× 다음에는"
@@ -5501,13 +5496,13 @@ msgstr "× 다음에는"
 #. {ph0}: <span>
 #. {ph1}: </span>
 #. {ph2}: <code>200 × 0.1 = 20</code>
-#: website/public/index.html:1122
+#: website/public/index.html:1136
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Turn 10% into 0.1.{ph1}{ph2}"
 msgstr "{ph0}10%를 0.1로 바꿉니다.{ph1}{ph2}"
 
-#: website/public/index.html:1212
+#: website/public/index.html:1209
 msgctxt "page:index.html"
 msgid "From the installed app to a working % button"
 msgstr "설치된 앱에서 작동하는 % 버튼까지"
@@ -5519,7 +5514,7 @@ msgstr "설치된 앱에서 작동하는 % 버튼까지"
 #. {ph4}: <span class="flow-note" >
 #. {ph5}: <code>100</code>
 #. {ph6}: </span >
-#: website/public/index.html:1225
+#: website/public/index.html:1222
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5536,7 +5531,7 @@ msgstr ""
 #. {ph3}: </span >
 #. {ph4}: <span class="flow-note" >
 #. {ph5}: </span >
-#: website/public/index.html:1233
+#: website/public/index.html:1230
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5547,12 +5542,7 @@ msgstr ""
 "{ph0}03 · 코딩 에이전트의 해석{ph1}{ph2}규칙 설명과 재현{ph3}{ph4}분기를 Microsoft 소스 코드와 대조한 "
 "뒤, 위에서 +와 ×를 시험해 보세요.{ph5}"
 
-#: website/public/index.html:1196
-msgctxt "page:index.html"
-msgid "See the real code and how the answer was checked"
-msgstr "실제 코드 및 답변 확인 방법 보기"
-
-#: website/public/index.html:1268
+#: website/public/index.html:1265
 msgctxt "page:index.html"
 msgid ""
 "Inspected with REA 4.1.0: Windows Calculator 11.2508.4.0, x64. The readable "
@@ -5572,7 +5562,7 @@ msgstr ""
 #. {ph3}: </a >
 #. {ph4}: <a href="guides/native/">
 #. {ph5}: </a>
-#: website/public/index.html:1273
+#: website/public/index.html:1270
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5581,68 +5571,68 @@ msgid ""
 msgstr ""
 "{ph0}백분율 구현{ph1} · {ph2}Microsoft 테스트 사례{ph3} · {ph4}네이티브 분석 설정 가이드{ph5}"
 
-#: website/public/index.html:1407
+#: website/public/index.html:1404
 msgctxt "page:index.html"
 msgid "Try REA on a small app."
 msgstr "작은 앱으로 REA를 써보세요"
 
-#: website/public/index.html:1408
+#: website/public/index.html:1405
 msgctxt "page:index.html"
 msgid ""
 "Download our Notes example, trace its CSV export, and check one changed "
 "input."
 msgstr "Notes 예제를 내려받아 CSV 내보내기를 추적하고, 입력 하나를 바꿔 검증해 보세요."
 
-#: website/public/index.html:1413
+#: website/public/index.html:1410
 msgctxt "page:index.html"
 msgid "Try the guided example"
 msgstr "안내에 따라 예제 실행하기"
 
-#: website/public/index.html:1430
+#: website/public/index.html:1427
 msgctxt "page:index.html"
 msgid "Native binaries"
 msgstr "네이티브 프로그램"
 
-#: website/public/index.html:1431
+#: website/public/index.html:1428
 msgctxt "page:index.html"
 msgid ""
 "Inspect functions, strings, references and call relationships in executables"
 " and libraries."
 msgstr "실행 파일과 라이브러리의 함수, 문자열, 참조, 호출 관계를 살펴봅니다."
 
-#: website/public/index.html:1435
+#: website/public/index.html:1432
 msgctxt "page:index.html"
 msgid "Native analysis guide"
 msgstr "네이티브 프로그램 분석 가이드"
 
-#: website/public/index.html:1438
+#: website/public/index.html:1435
 msgctxt "page:index.html"
 msgid "JavaScript & Electron"
 msgstr "JavaScript & Electron"
 
-#: website/public/index.html:1440
+#: website/public/index.html:1437
 msgctxt "page:index.html"
 msgid "Application workflows"
 msgstr "애플리케이션 워크플로"
 
-#: website/public/index.html:1443
+#: website/public/index.html:1440
 msgctxt "page:index.html"
 msgid "Browser & runtime activity"
 msgstr "브라우저 및 런타임 활동"
 
-#: website/public/index.html:1444
+#: website/public/index.html:1441
 msgctxt "page:index.html"
 msgid ""
 "Capture selected browser or process activity, then compare the results "
 "across runs."
 msgstr "선택한 브라우저나 프로세스의 활동을 캡처하고 실행별 결과를 비교합니다."
 
-#: website/public/index.html:1448
+#: website/public/index.html:1445
 msgctxt "page:index.html"
 msgid "Browser observation guide"
 msgstr "브라우저 관찰 가이드"
 
-#: website/public/index.html:1519
+#: website/public/index.html:1516
 msgctxt "page:index.html"
 msgid "Any questions?"
 msgstr "궁금한 점이 있나요?"
@@ -5679,7 +5669,7 @@ msgctxt "page:index.html"
 msgid "Copy dinosaur analysis prompt"
 msgstr "공룡 분석 프롬프트 복사"
 
-#: website/public/index.html:1135
+#: website/public/index.html:1149
 msgctxt "page:index.html"
 msgid "Choose the calculation"
 msgstr "계산 선택"
@@ -5689,7 +5679,7 @@ msgctxt "page:index.html"
 msgid "Copy Calculator analysis prompt"
 msgstr "계산기 분석 프롬프트 복사"
 
-#: website/public/index.html:1576
+#: website/public/index.html:1573
 msgctxt "page:index.html"
 msgid "Back to top"
 msgstr "맨 위로"
@@ -6565,10 +6555,10 @@ msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}코딩 에이전트"
 
 #: website/public/showcase/ctf/index.html:302
-#: website/public/showcase/ctf/index.html:521
-#: website/public/showcase/ctf/index.html:545
-#: website/public/showcase/ctf/index.html:615
-#: website/public/showcase/ctf/index.html:762
+#: website/public/showcase/ctf/index.html:522
+#: website/public/showcase/ctf/index.html:546
+#: website/public/showcase/ctf/index.html:616
+#: website/public/showcase/ctf/index.html:763
 msgctxt "page:showcase/ctf/index.html"
 msgid "Copy"
 msgstr "복사"
@@ -6653,13 +6643,13 @@ msgstr ""
 
 #. {ph0}: <a href="../../assets/figures/ctf-mask-equation.svg" >
 #. {ph1}: </a >
-#: website/public/showcase/ctf/index.html:427
+#: website/public/showcase/ctf/index.html:428
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid "The seventh check selects just one position. {ph0}Open figure{ph1}."
 msgstr "일곱 번째 검사는 한 위치만 선택합니다. {ph0}그림 열기{ph1}."
 
-#: website/public/showcase/ctf/index.html:434
+#: website/public/showcase/ctf/index.html:435
 msgctxt "page:showcase/ctf/index.html"
 msgid "Read the mask and its target from the binary"
 msgstr "바이너리에서 마스크와 목표값 읽기"
@@ -6668,7 +6658,7 @@ msgstr "바이너리에서 마스크와 목표값 읽기"
 #. {ph1}: <code>eb</code>
 #. {ph2}: <code>code[21] = 55</code>
 #. {ph3}: <code>7</code>
-#: website/public/showcase/ctf/index.html:456
+#: website/public/showcase/ctf/index.html:457
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
@@ -6679,12 +6669,12 @@ msgstr ""
 "명령어 {ph0}은 마스크 바이트를 부호 있는 값으로 읽습니다. 그래서 {ph1}은 −21을 뜻합니다. 목표값은 리틀 엔디언 정수입니다."
 " 이 바이트들로 {ph2}임을 알 수 있으므로 해당 문자는 {ph3}입니다."
 
-#: website/public/showcase/ctf/index.html:465
+#: website/public/showcase/ctf/index.html:466
 msgctxt "page:showcase/ctf/index.html"
 msgid "From instructions to a readable check"
 msgstr "명령어에서 읽기 쉬운 검사 코드로"
 
-#: website/public/showcase/ctf/index.html:466
+#: website/public/showcase/ctf/index.html:467
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
 "Select a step to connect the summing helper and its caller to the same rule "
@@ -6693,7 +6683,7 @@ msgstr "단계를 선택해 합산 보조 함수와 호출 함수가 C 코드의
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/showcase/ctf/index.html:476
+#: website/public/showcase/ctf/index.html:477
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid "{ph0}01{ph1} Start"
@@ -6701,7 +6691,7 @@ msgstr "{ph0}01{ph1} 시작"
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/showcase/ctf/index.html:484
+#: website/public/showcase/ctf/index.html:485
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid "{ph0}02{ph1} Select"
@@ -6709,7 +6699,7 @@ msgstr "{ph0}02{ph1} 선택"
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/showcase/ctf/index.html:492
+#: website/public/showcase/ctf/index.html:493
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid "{ph0}03{ph1} Add"
@@ -6717,7 +6707,7 @@ msgstr "{ph0}03{ph1} 더하기"
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/showcase/ctf/index.html:500
+#: website/public/showcase/ctf/index.html:501
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid "{ph0}04{ph1} Advance"
@@ -6725,18 +6715,18 @@ msgstr "{ph0}04{ph1} 다음 칸으로 이동"
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/showcase/ctf/index.html:508
+#: website/public/showcase/ctf/index.html:509
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid "{ph0}05{ph1} Compare"
 msgstr "{ph0}05{ph1} 비교"
 
-#: website/public/showcase/ctf/index.html:520
+#: website/public/showcase/ctf/index.html:521
 msgctxt "page:showcase/ctf/index.html"
 msgid "REA · selected original instructions"
 msgstr "REA · 원본 명령어 발췌"
 
-#: website/public/showcase/ctf/index.html:544
+#: website/public/showcase/ctf/index.html:545
 msgctxt "page:showcase/ctf/index.html"
 msgid "Readable C · one-check summary"
 msgstr "읽기 쉬운 C 코드 · 검사 하나의 요약"
@@ -6744,7 +6734,7 @@ msgstr "읽기 쉬운 C 코드 · 검사 하나의 요약"
 #. {ph0}: <strong>
 #. {ph1}: </strong>
 #. {ph2}: <code>ECX</code>
-#: website/public/showcase/ctf/index.html:573
+#: website/public/showcase/ctf/index.html:574
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid "{ph0}01 · Start at zero.{ph1} {ph2} holds the running sum."
@@ -6752,7 +6742,7 @@ msgstr "{ph0}01 · 0에서 시작합니다.{ph1} {ph2}에 누적 합을 저장�
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/showcase/ctf/index.html:577
+#: website/public/showcase/ctf/index.html:578
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
@@ -6762,7 +6752,7 @@ msgstr "{ph0}02 · 마스크 칸을 확인합니다.{ph1} 값이 0이면 그 문
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/showcase/ctf/index.html:581
+#: website/public/showcase/ctf/index.html:582
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
@@ -6772,7 +6762,7 @@ msgstr "{ph0}03 · 문자 코드를 더합니다.{ph1} 같은 오프셋에 있�
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/showcase/ctf/index.html:585
+#: website/public/showcase/ctf/index.html:586
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
@@ -6784,7 +6774,7 @@ msgstr "{ph0}04 · 다음 칸으로 이동합니다.{ph1} 원래 루프는 정�
 #. {ph1}: </strong>
 #. {ph2}: <code>EAX</code>
 #. {ph3}: <code>Incorrect!</code>
-#: website/public/showcase/ctf/index.html:590
+#: website/public/showcase/ctf/index.html:591
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
@@ -6794,7 +6784,7 @@ msgstr ""
 "{ph0}05 · 저장된 목표값과 비교합니다.{ph1} 호출 함수는 {ph2}로 합을 전달받습니다. 값이 일치하지 않으면 {ph3}로 "
 "분기합니다."
 
-#: website/public/showcase/ctf/index.html:597
+#: website/public/showcase/ctf/index.html:598
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
 "The instructions come from the summing helper and its caller. The C is an "
@@ -6803,12 +6793,12 @@ msgstr ""
 "명령어는 합산 보조 함수와 호출 함수에서 가져왔습니다. C 코드는 설명용 요약으로, 의미 있는 이름과 36개 칸을 한 번에 순회하는 "
 "루프를 사용했습니다."
 
-#: website/public/showcase/ctf/index.html:605
+#: website/public/showcase/ctf/index.html:606
 msgctxt "page:showcase/ctf/index.html"
 msgid "Solve the 26 equations"
 msgstr "방정식 26개 풀기"
 
-#: website/public/showcase/ctf/index.html:606
+#: website/public/showcase/ctf/index.html:607
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
 "Most masks select several cells. For example, the first check adds 16 "
@@ -6818,13 +6808,13 @@ msgstr ""
 "대부분의 마스크는 여러 칸을 선택합니다. 첫 검사는 문자 코드 16개를 더해 합이 1441인지 확인합니다. 선택 영역들이 겹치므로 작은 "
 "Python 스크립트로 함께 풀 수 있는 연립방정식이 됩니다."
 
-#: website/public/showcase/ctf/index.html:614
+#: website/public/showcase/ctf/index.html:615
 msgctxt "page:showcase/ctf/index.html"
 msgid "Python · solver excerpt"
 msgstr "Python · 솔버 발췌"
 
 #. {ph0}: <code>DUCTF{…}</code>
-#: website/public/showcase/ctf/index.html:642
+#: website/public/showcase/ctf/index.html:643
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
@@ -6836,19 +6826,19 @@ msgstr ""
 "Z3는 이 방정식들을 만족하는 값을 찾는 솔버입니다. 발췌 코드는 추출한 검사를 사용하며, 영문자·숫자·밑줄·중괄호로 이루어진 {ph0}"
 " 플래그를 가정합니다. 전체 다운로드에는 마스크 26개와 목표값이 모두 들어 있습니다."
 
-#: website/public/showcase/ctf/index.html:648
+#: website/public/showcase/ctf/index.html:649
 msgctxt "page:showcase/ctf/index.html"
 msgid "Download the complete solver"
 msgstr "전체 풀이 코드 다운로드"
 
-#: website/public/showcase/ctf/index.html:654
+#: website/public/showcase/ctf/index.html:655
 msgctxt "page:showcase/ctf/index.html"
 msgid "Check the answer with the original program"
 msgstr "원본 프로그램으로 정답 검증"
 
 #. {ph0}: <code>z</code>
 #. {ph1}: <code>y</code>
-#: website/public/showcase/ctf/index.html:655
+#: website/public/showcase/ctf/index.html:656
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
@@ -6859,59 +6849,59 @@ msgstr ""
 "REA의 프로세스 캡처로 원본 실행 파일이 구한 플래그를 받아들이는 것을 기록했습니다. 선택된 문자 하나를 {ph0}에서 {ph1}로 "
 "바꾸면 첫 합계가 1441에서 1440이 되어 프로그램이 거부합니다."
 
-#: website/public/showcase/ctf/index.html:665
+#: website/public/showcase/ctf/index.html:666
 msgctxt "page:showcase/ctf/index.html"
 msgid "Input"
 msgstr "입력"
 
-#: website/public/showcase/ctf/index.html:666
+#: website/public/showcase/ctf/index.html:667
 msgctxt "page:showcase/ctf/index.html"
 msgid "Observed output"
 msgstr "관찰된 출력"
 
-#: website/public/showcase/ctf/index.html:667
+#: website/public/showcase/ctf/index.html:668
 msgctxt "page:showcase/ctf/index.html"
 msgid "Exit code"
 msgstr "종료 코드"
 
-#: website/public/showcase/ctf/index.html:672
+#: website/public/showcase/ctf/index.html:673
 msgctxt "page:showcase/ctf/index.html"
 msgid "Solver's flag"
 msgstr "솔버가 구한 플래그"
 
-#: website/public/showcase/ctf/index.html:677
+#: website/public/showcase/ctf/index.html:678
 msgctxt "page:showcase/ctf/index.html"
 msgid "One character changed"
 msgstr "한 문자 변경"
 
-#: website/public/showcase/ctf/index.html:685
+#: website/public/showcase/ctf/index.html:686
 msgctxt "page:showcase/ctf/index.html"
 msgid "Show the recovered flag and captured output"
 msgstr "복구된 플래그 및 캡처된 출력 표시"
 
-#: website/public/showcase/ctf/index.html:688
+#: website/public/showcase/ctf/index.html:689
 msgctxt "page:showcase/ctf/index.html"
 msgid "REA · original program output"
 msgstr "REA · 원본 프로그램 출력"
 
-#: website/public/showcase/ctf/index.html:689
+#: website/public/showcase/ctf/index.html:690
 msgctxt "page:showcase/ctf/index.html"
 msgid "Copy flag"
 msgstr "플래그 복사"
 
-#: website/public/showcase/ctf/index.html:701
+#: website/public/showcase/ctf/index.html:702
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
 "The recovered value also matches the flag in the organizers' published "
 "challenge metadata, checked after solving the binary."
 msgstr "복구한 값은 주최 측이 공개한 문제 메타데이터의 플래그와도 일치합니다. 이 대조는 바이너리를 푼 뒤에 수행했습니다."
 
-#: website/public/showcase/ctf/index.html:707
+#: website/public/showcase/ctf/index.html:708
 msgctxt "page:showcase/ctf/index.html"
 msgid "Source, target identity and analysis details"
 msgstr "출처, 대상 식별 정보, 분석 세부 사항"
 
-#: website/public/showcase/ctf/index.html:708
+#: website/public/showcase/ctf/index.html:709
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
 "Fresh analysis and two process captures on 8 October 2026, using REA 4.1.0 "
@@ -6921,7 +6911,7 @@ msgstr ""
 "2026년 10월 8일 Linux x64에서 REA 4.1.0과 Ghidra 12.1.4를 사용해 새로 분석하고 프로세스 실행을 두 차례"
 " 캡처했습니다. 바이너리는 심볼 정보가 제거된 x86-64 ELF이며, 크기는 15,248바이트입니다."
 
-#: website/public/showcase/ctf/index.html:719
+#: website/public/showcase/ctf/index.html:720
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
 "The string references, functions and constants were inspected before reading"
@@ -6943,7 +6933,7 @@ msgstr ""
 #. href="https://github.com/morluto/rea/blob/main/website/evidence/ctf-masked-
 #. squares.md" >
 #. {ph5}: </a >
-#: website/public/showcase/ctf/index.html:724
+#: website/public/showcase/ctf/index.html:725
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
@@ -6951,25 +6941,25 @@ msgid ""
 "flag{ph3} · {ph4}REA evidence notes{ph5}"
 msgstr "{ph0}주최 측 소스와 비교{ph1} · {ph2}문제 메타데이터와 플래그{ph3} · {ph4}REA 증거 기록{ph5}"
 
-#: website/public/showcase/ctf/index.html:744
+#: website/public/showcase/ctf/index.html:745
 msgctxt "page:showcase/ctf/index.html"
 msgid "Try it yourself"
 msgstr "직접 해보기"
 
-#: website/public/showcase/ctf/index.html:745
+#: website/public/showcase/ctf/index.html:746
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
 "Download the original challenge and the solver into one folder. Use the "
 "prompt above to investigate with your agent, or run the included script."
 msgstr "원본 문제와 풀이 코드를 한 폴더에 다운로드하세요. 위 프롬프트로 에이전트와 함께 조사하거나, 제공된 스크립트를 실행하세요."
 
-#: website/public/showcase/ctf/index.html:761
+#: website/public/showcase/ctf/index.html:762
 msgctxt "page:showcase/ctf/index.html"
 msgid "Terminal · solve and run"
 msgstr "터미널 · 풀이 및 실행"
 
 #. {ph0}: <code>z3-solver</code>
-#: website/public/showcase/ctf/index.html:778
+#: website/public/showcase/ctf/index.html:779
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
@@ -6980,7 +6970,7 @@ msgstr ""
 "스크립트가 출력하는 후보 플래그를 프로그램 프롬프트에 붙여넣으세요. 풀이에는 Python과 {ph0}가 필요합니다. 원본 실행 파일은 "
 "Linux x86-64에서 실행해야 합니다."
 
-#: website/public/showcase/ctf/index.html:783
+#: website/public/showcase/ctf/index.html:784
 msgctxt "page:showcase/ctf/index.html"
 msgid "Set up REA with your coding agent"
 msgstr "코딩 에이전트와 REA 설정하기"
@@ -7032,37 +7022,37 @@ msgstr ""
 "일곱 번째 마스크는 21칸을 건너뛰고 위치 21을 선택한 뒤 14칸을 건너뜁니다. 이 칸만 합계에 포함됩니다. 필요한 문자 코드는 "
 "55이므로 문자는 7입니다."
 
-#: website/public/showcase/ctf/index.html:471
+#: website/public/showcase/ctf/index.html:472
 msgctxt "page:showcase/ctf/index.html"
 msgid "Follow the CTF check"
 msgstr "CTF 검사 과정 따라가기"
 
-#: website/public/showcase/ctf/index.html:521
+#: website/public/showcase/ctf/index.html:522
 msgctxt "page:showcase/ctf/index.html"
 msgid "Copy CTF assembly"
 msgstr "CTF 어셈블리 복사"
 
-#: website/public/showcase/ctf/index.html:545
+#: website/public/showcase/ctf/index.html:546
 msgctxt "page:showcase/ctf/index.html"
 msgid "Copy readable CTF check"
 msgstr "읽기 쉬운 CTF 검증 코드 복사"
 
-#: website/public/showcase/ctf/index.html:615
+#: website/public/showcase/ctf/index.html:616
 msgctxt "page:showcase/ctf/index.html"
 msgid "Copy CTF solver excerpt"
 msgstr "CTF 풀이 코드 발췌문 복사"
 
-#: website/public/showcase/ctf/index.html:689
+#: website/public/showcase/ctf/index.html:690
 msgctxt "page:showcase/ctf/index.html"
 msgid "Copy recovered flag"
 msgstr "복구한 플래그 복사"
 
-#: website/public/showcase/ctf/index.html:762
+#: website/public/showcase/ctf/index.html:763
 msgctxt "page:showcase/ctf/index.html"
 msgid "Copy CTF solver commands"
 msgstr "CTF 풀이 명령 복사"
 
-#: website/public/showcase/ctf/index.html:826
+#: website/public/showcase/ctf/index.html:827
 msgctxt "page:showcase/ctf/index.html"
 msgid "Back to top"
 msgstr "맨 위로"
@@ -8693,9 +8683,9 @@ msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}코딩 에이전트"
 
 #: website/public/showcase/th04/index.html:305
-#: website/public/showcase/th04/index.html:361
-#: website/public/showcase/th04/index.html:538
-#: website/public/showcase/th04/index.html:572
+#: website/public/showcase/th04/index.html:362
+#: website/public/showcase/th04/index.html:539
+#: website/public/showcase/th04/index.html:573
 msgctxt "page:showcase/th04/index.html"
 msgid "Copy"
 msgstr "복사"
@@ -8737,7 +8727,7 @@ msgstr ""
 
 #. {ph0}: <a href="../../assets/figures/th04-bullet-ring.svg" >
 #. {ph1}: </a >
-#: website/public/showcase/th04/index.html:347
+#: website/public/showcase/th04/index.html:348
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -8745,12 +8735,12 @@ msgid ""
 "40 and template rotation 0. {ph0}Open figure{ph1}"
 msgstr "탄환 수 16, 플레이어 방향 40, 템플릿 회전 0일 때 복구한 각도 계산을 그린 예시입니다. {ph0}그림 열기{ph1}"
 
-#: website/public/showcase/th04/index.html:355
+#: website/public/showcase/th04/index.html:356
 msgctxt "page:showcase/th04/index.html"
 msgid "The firing template in the recovered source"
 msgstr "복구된 소스의 발사 템플릿"
 
-#: website/public/showcase/th04/index.html:360
+#: website/public/showcase/th04/index.html:361
 msgctxt "page:showcase/th04/index.html"
 msgid "Elly's ring attack · source excerpt"
 msgstr "Elly의 원형 탄막 공격 · 소스 발췌"
@@ -8759,7 +8749,7 @@ msgstr "Elly의 원형 탄막 공격 · 소스 발췌"
 #. href="https://github.com/N0zoM1z0/th04/blob/0d72e9801a5c14c10384efcbb6734ceccb74ee63/src/main/boss/elly_phase_ring16.cpp#L26"
 #. >
 #. {ph1}: </a >
-#: website/public/showcase/th04/index.html:375
+#: website/public/showcase/th04/index.html:376
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -8767,13 +8757,13 @@ msgid ""
 "{ph0}Read the attack's source{ph1}."
 msgstr "난이도와 성능 조정 전에 패턴을 선택하는 코드입니다. {ph0}공격 소스 읽기{ph1}."
 
-#: website/public/showcase/th04/index.html:386
+#: website/public/showcase/th04/index.html:387
 msgctxt "page:showcase/th04/index.html"
 msgid "What REA returns"
 msgstr "REA가 반환하는 내용"
 
 #. {ph0}: <code>bullet_velocity_and_angle_set()</code>
-#: website/public/showcase/th04/index.html:387
+#: website/public/showcase/th04/index.html:388
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -8784,19 +8774,19 @@ msgstr ""
 "각 탄환의 속도와 각도를 정하는 함수 {ph0}을 분석합니다. REA는 명령어, 의사 코드, 참조를 반환합니다. 결과의 세 부분으로 이 "
 "패턴을 설명할 수 있습니다."
 
-#: website/public/showcase/th04/index.html:395
+#: website/public/showcase/th04/index.html:396
 msgctxt "page:showcase/th04/index.html"
 msgid "Check the DOS image before reading its code"
 msgstr "코드를 읽기 전에 DOS 이미지 검증"
 
-#: website/public/showcase/th04/index.html:416
+#: website/public/showcase/th04/index.html:417
 msgctxt "page:showcase/th04/index.html"
 msgid ""
 "The check ties the loaded code and relocation records to the supplied "
 "executable. The path above is shortened for display."
 msgstr "로드된 코드와 재배치 기록이 제공된 실행 파일에 대응하는지 검증합니다. 위 경로는 표시를 위해 줄였습니다."
 
-#: website/public/showcase/th04/index.html:422
+#: website/public/showcase/th04/index.html:423
 msgctxt "page:showcase/th04/index.html"
 msgid "Read the ring's multiply and divide"
 msgstr "원형 탄막의 곱셈·나눗셈 읽기"
@@ -8804,7 +8794,7 @@ msgstr "원형 탄막의 곱셈·나눗셈 읽기"
 #. {ph0}: <code>SI</code>
 #. {ph1}: <code>DS:53AF</code>
 #. {ph2}: <code>bullet_template.count</code>
-#: website/public/showcase/th04/index.html:440
+#: website/public/showcase/th04/index.html:441
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -8815,12 +8805,12 @@ msgstr ""
 "{ph0}에는 탄환 인덱스가 있습니다. 시프트로 256을 곱한 뒤, {ph1}에서 읽은 탄환 수로 나눕니다. 유지보수 중인 소스에서는 이"
 " 필드를 {ph2}라고 부릅니다. 전체 과정은 아래에 있습니다."
 
-#: website/public/showcase/th04/index.html:449
+#: website/public/showcase/th04/index.html:450
 msgctxt "page:showcase/th04/index.html"
 msgid "Find where the pattern turns toward the player"
 msgstr "패턴이 플레이어 쪽으로 향하는 위치 찾기"
 
-#: website/public/showcase/th04/index.html:470
+#: website/public/showcase/th04/index.html:471
 msgctxt "page:showcase/th04/index.html"
 msgid ""
 "The instruction operands expose two coordinate differences and a direction "
@@ -8831,12 +8821,12 @@ msgstr ""
 "명령어의 피연산자에서 두 좌표의 차이와 방향 보조 함수를 확인할 수 있습니다. 반환된 각도는 원형 탄막의 상대 각도에 더해집니다. 소스의"
 " 이름은 주소의 의미를 알려주고, REA는 그 뒤의 원본 연산을 확인하게 해줍니다."
 
-#: website/public/showcase/th04/index.html:481
+#: website/public/showcase/th04/index.html:482
 msgctxt "page:showcase/th04/index.html"
 msgid "From assembly to readable C++"
 msgstr "어셈블리에서 읽기 쉬운 C++로"
 
-#: website/public/showcase/th04/index.html:482
+#: website/public/showcase/th04/index.html:483
 msgctxt "page:showcase/th04/index.html"
 msgid ""
 "Select a step to match the original instructions with the angle calculation."
@@ -8848,7 +8838,7 @@ msgstr ""
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/showcase/th04/index.html:493
+#: website/public/showcase/th04/index.html:494
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid "{ph0}01{ph1} Index"
@@ -8856,7 +8846,7 @@ msgstr "{ph0}01{ph1} 인덱스"
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/showcase/th04/index.html:501
+#: website/public/showcase/th04/index.html:502
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid "{ph0}02{ph1} Space"
@@ -8864,7 +8854,7 @@ msgstr "{ph0}02{ph1} 간격 배치"
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/showcase/th04/index.html:509
+#: website/public/showcase/th04/index.html:510
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid "{ph0}03{ph1} Aim"
@@ -8872,7 +8862,7 @@ msgstr "{ph0}03{ph1} 조준"
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/showcase/th04/index.html:517
+#: website/public/showcase/th04/index.html:518
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid "{ph0}04{ph1} Rotate"
@@ -8880,18 +8870,18 @@ msgstr "{ph0}04{ph1} 회전"
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/showcase/th04/index.html:525
+#: website/public/showcase/th04/index.html:526
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid "{ph0}05{ph1} Store"
 msgstr "{ph0}05{ph1} 저장"
 
-#: website/public/showcase/th04/index.html:537
+#: website/public/showcase/th04/index.html:538
 msgctxt "page:showcase/th04/index.html"
 msgid "REA · original 16-bit instructions"
 msgstr "REA · 원본 16비트 명령어"
 
-#: website/public/showcase/th04/index.html:571
+#: website/public/showcase/th04/index.html:572
 msgctxt "page:showcase/th04/index.html"
 msgid "Readable C++ · aimed-ring summary"
 msgstr "읽기 쉬운 C++ · 조준 원형 탄막 요약"
@@ -8899,7 +8889,7 @@ msgstr "읽기 쉬운 C++ · 조준 원형 탄막 요약"
 #. {ph0}: <strong>
 #. {ph1}: </strong>
 #. {ph2}: <code>SI</code>
-#: website/public/showcase/th04/index.html:600
+#: website/public/showcase/th04/index.html:601
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -8913,7 +8903,7 @@ msgstr ""
 #. {ph1}: </strong>
 #. {ph2}: <code>SHL AX,8</code>
 #. {ph3}: <code>IDIV</code>
-#: website/public/showcase/th04/index.html:605
+#: website/public/showcase/th04/index.html:606
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -8928,7 +8918,7 @@ msgstr ""
 #. {ph0}: <strong>
 #. {ph1}: </strong>
 #. {ph2}: <code>AX</code>
-#: website/public/showcase/th04/index.html:612
+#: website/public/showcase/th04/index.html:613
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -8942,7 +8932,7 @@ msgstr ""
 #. {ph0}: <strong>
 #. {ph1}: </strong>
 #. {ph2}: <code>ADD AL,[0x53ad]</code>
-#: website/public/showcase/th04/index.html:618
+#: website/public/showcase/th04/index.html:619
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -8956,7 +8946,7 @@ msgstr ""
 #. {ph0}: <strong>
 #. {ph1}: </strong>
 #. {ph2}: <code>AL</code>
-#: website/public/showcase/th04/index.html:624
+#: website/public/showcase/th04/index.html:625
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -8968,7 +8958,7 @@ msgstr ""
 "{ph0}05 · 최종 각도를 한 바이트에 저장합니다.{ph1} 저장 명령은 {ph2} 값을 생성 각도 필드에 기록합니다. 부호 없는 "
 "바이트로 형 변환할 때와 마찬가지로, 값이 255를 넘으면 0부터 순환합니다. 주변 소스는 이 각도와 속력을 속도 벡터로 변환합니다."
 
-#: website/public/showcase/th04/index.html:633
+#: website/public/showcase/th04/index.html:634
 msgctxt "page:showcase/th04/index.html"
 msgid ""
 "The assembly selects the aimed-ring branch, aim calculation and final store."
@@ -8978,7 +8968,7 @@ msgstr ""
 "어셈블리는 조준 원형 탄막 분기, 조준 계산, 최종 저장을 발췌한 것입니다. 위 C++는 읽기 쉬운 요약입니다. 아래 컴파일러 검증은 "
 "연결된 프로젝트의 실제 유지보수 소스에 적용됩니다."
 
-#: website/public/showcase/th04/index.html:639
+#: website/public/showcase/th04/index.html:640
 msgctxt "page:showcase/th04/index.html"
 msgid "Read the maintained ring and aim source"
 msgstr "원형 탄막과 조준의 유지보수 소스 읽기"
@@ -8995,7 +8985,7 @@ msgstr "원형 탄막과 조준의 유지보수 소스 읽기"
 #. href="https://github.com/N0zoM1z0/th04/blob/0d72e9801a5c14c10384efcbb6734ceccb74ee63/src/main/bullet/types.hpp#L6"
 #. >
 #. {ph5}: </a >
-#: website/public/showcase/th04/index.html:668
+#: website/public/showcase/th04/index.html:669
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -9003,12 +8993,12 @@ msgid ""
 "representation{ph5}"
 msgstr "{ph0}원형 탄막 매크로{ph1} · {ph2}조준·속도 소스{ph3} · {ph4}각도 표현{ph5}"
 
-#: website/public/showcase/th04/index.html:688
+#: website/public/showcase/th04/index.html:689
 msgctxt "page:showcase/th04/index.html"
 msgid "Checking the maintained source"
 msgstr "유지보수 소스 검증"
 
-#: website/public/showcase/th04/index.html:689
+#: website/public/showcase/th04/index.html:690
 msgctxt "page:showcase/th04/index.html"
 msgid ""
 "The TH04 project's recorded checks compile the bullet-generation code, "
@@ -9017,24 +9007,24 @@ msgstr ""
 "TH04 프로젝트에 기록된 검사에서는 버전을 고정한 Turbo C++ 4.0J 도구 모음으로 이 도우미 함수를 포함한 탄환 생성 코드를 "
 "컴파일합니다."
 
-#: website/public/showcase/th04/index.html:696
+#: website/public/showcase/th04/index.html:697
 msgctxt "page:showcase/th04/index.html"
 msgid "2,139 matching bytes"
 msgstr "2,139바이트 일치"
 
-#: website/public/showcase/th04/index.html:697
+#: website/public/showcase/th04/index.html:698
 msgctxt "page:showcase/th04/index.html"
 msgid ""
 "The compiled bullet-generation code matches a 2,139-byte section of the "
 "original executable."
 msgstr "컴파일된 탄환 생성 코드는 원본 실행 파일의 2,139바이트 구간과 일치합니다."
 
-#: website/public/showcase/th04/index.html:703
+#: website/public/showcase/th04/index.html:704
 msgctxt "page:showcase/th04/index.html"
 msgid "Two clean builds"
 msgstr "독립적인 클린 빌드 두 번"
 
-#: website/public/showcase/th04/index.html:704
+#: website/public/showcase/th04/index.html:705
 msgctxt "page:showcase/th04/index.html"
 msgid ""
 "Two separate builds produce the same matching bytes. The recorded input "
@@ -9045,65 +9035,65 @@ msgstr "별도로 빌드한 두 결과가 같은 바이트로 일치합니다. �
 #. href="https://github.com/N0zoM1z0/th04/blob/0d72e9801a5c14c10384efcbb6734ceccb74ee63/docs/reconstruction/product/TH04_SEMANTIC_BULLET_GENERATION_V1236.md#validation"
 #. >
 #. {ph1}: </a >
-#: website/public/showcase/th04/index.html:710
+#: website/public/showcase/th04/index.html:711
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid "Recorded on 3 October 2026. {ph0}Read the compiler checks{ph1}."
 msgstr "2026년 10월 3일 기록. {ph0}컴파일러 검증 읽기{ph1}."
 
-#: website/public/showcase/th04/index.html:718
+#: website/public/showcase/th04/index.html:719
 msgctxt "page:showcase/th04/index.html"
 msgid "Target identity and analysis scope"
 msgstr "대상 식별 정보와 분석 범위"
 
-#: website/public/showcase/th04/index.html:723
+#: website/public/showcase/th04/index.html:724
 msgctxt "page:showcase/th04/index.html"
 msgid "Original target"
 msgstr "원본 대상"
 
 #. {ph0}: <code>MAIN.EXE</code>
-#: website/public/showcase/th04/index.html:724
+#: website/public/showcase/th04/index.html:725
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid "{ph0}, 156,258 bytes, DOS MZ"
 msgstr "{ph0}, 156,258바이트, DOS MZ"
 
-#: website/public/showcase/th04/index.html:727
+#: website/public/showcase/th04/index.html:728
 msgctxt "page:showcase/th04/index.html"
 msgid "Helper entry"
 msgstr "보조 함수 진입점"
 
 #. {ph0}: <code>0x2cfc8</code>
-#: website/public/showcase/th04/index.html:728
+#: website/public/showcase/th04/index.html:729
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid "{ph0} in REA's loaded image"
 msgstr "REA가 로드한 이미지의 {ph0}"
 
-#: website/public/showcase/th04/index.html:731
+#: website/public/showcase/th04/index.html:732
 msgctxt "page:showcase/th04/index.html"
 msgid "Original file offset"
 msgstr "원본 파일 오프셋"
 
 #. {ph0}: <code>0x1e7c8</code>
 #. {ph1}: <code>address_to_file_offset</code>
-#: website/public/showcase/th04/index.html:732
+#: website/public/showcase/th04/index.html:733
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid "{ph0}, returned by {ph1}"
 msgstr "{ph1}이 반환한 {ph0}"
 
-#: website/public/showcase/th04/index.html:738
+#: website/public/showcase/th04/index.html:739
 msgctxt "page:showcase/th04/index.html"
 msgid "Recorded code inspection"
 msgstr "기록된 코드 분석"
 
-#: website/public/showcase/th04/index.html:739
+#: website/public/showcase/th04/index.html:740
 msgctxt "page:showcase/th04/index.html"
 msgid "REA 4.1.0 · 7 October 2026"
 msgstr "REA 4.1.0 · 2026년 10월 7일"
 
-#: website/public/showcase/th04/index.html:744
+#: website/public/showcase/th04/index.html:745
 msgctxt "page:showcase/th04/index.html"
 msgid ""
 "Compiler checks cover the complete bullet-add code section, including this "
@@ -9111,7 +9101,7 @@ msgid ""
 msgstr "컴파일러 검사는 이 도우미 함수를 포함한 전체 탄환 추가 코드 섹션을 다룹니다. MAP 기여분과 겹치는 재배치도 비교합니다."
 
 #. {ph0}: <code>0x1000</code>
-#: website/public/showcase/th04/index.html:749
+#: website/public/showcase/th04/index.html:750
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -9124,7 +9114,7 @@ msgstr ""
 "전체 517바이트 범위 안의 두 구간에 본문 503바이트가 있다고 보고합니다. 위 발췌 명령어는 이 구간에 속합니다."
 
 #. {ph0}: <code>0d72e980</code>
-#: website/public/showcase/th04/index.html:756
+#: website/public/showcase/th04/index.html:757
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -9138,7 +9128,7 @@ msgstr ""
 "사용했으며, 이 페이지는 같은 원본 대상을 REA로 새로 분석한 결과를 추가합니다. 게임의 식별 정보는 저장소 매니페스트로 고정돼 "
 "있지만, 독립적인 무변경 덤프의 출처 확인은 아직 남아 있습니다."
 
-#: website/public/showcase/th04/index.html:764
+#: website/public/showcase/th04/index.html:765
 msgctxt "page:showcase/th04/index.html"
 msgid ""
 "The figure illustrates the angle calculation. Full-game controls, timing and"
@@ -9147,12 +9137,12 @@ msgid ""
 msgstr ""
 "그림은 각도 계산을 설명합니다. 전체 게임의 조작, 타이밍, PC-98 하드웨어 동작은 재구성 프로젝트에서 별도로 런타임 검증합니다."
 
-#: website/public/showcase/th04/index.html:773
+#: website/public/showcase/th04/index.html:774
 msgctxt "page:showcase/th04/index.html"
 msgid "The full TH04 reconstruction"
 msgstr "전체 TH04 재구성"
 
-#: website/public/showcase/th04/index.html:774
+#: website/public/showcase/th04/index.html:775
 msgctxt "page:showcase/th04/index.html"
 msgid ""
 "The project builds the game's four DOS products from maintained C++ and "
@@ -9164,7 +9154,7 @@ msgstr ""
 
 #. {ph0}: <a class="text-link" href="https://github.com/N0zoM1z0/th04" >
 #. {ph1}: </a >
-#: website/public/showcase/th04/index.html:780
+#: website/public/showcase/th04/index.html:781
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid "{ph0}Explore the TH04 repository{ph1}"
@@ -9176,7 +9166,7 @@ msgstr "{ph0}TH04 저장소 살펴보기{ph1}"
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/showcase/th04/index.html:786
+#: website/public/showcase/th04/index.html:787
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -9190,7 +9180,7 @@ msgstr "{ph0}탄환 생성 소스{ph1}{ph2}전체 보조 함수, 다른 패턴 �
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/showcase/th04/index.html:795
+#: website/public/showcase/th04/index.html:796
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -9205,7 +9195,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/showcase/th04/index.html:804
+#: website/public/showcase/th04/index.html:805
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -9245,27 +9235,27 @@ msgstr ""
 "탄환 16개의 원형 탄막을 그린 두 그림입니다. 고정 탄막은 각도 0에서 시작합니다. 플레이어 방향 40을 더하면 모든 방향이 같은 만큼"
 " 회전하며, 강조한 첫 탄환은 플레이어를 향합니다. 둘 다 16각도 단위, 즉 22.5도 간격을 유지합니다."
 
-#: website/public/showcase/th04/index.html:361
+#: website/public/showcase/th04/index.html:362
 msgctxt "page:showcase/th04/index.html"
 msgid "Copy TH04 firing template"
 msgstr "TH04 발사 템플릿 복사"
 
-#: website/public/showcase/th04/index.html:488
+#: website/public/showcase/th04/index.html:489
 msgctxt "page:showcase/th04/index.html"
 msgid "Follow the TH04 aimed-ring calculation"
 msgstr "TH04 조준 원형 탄막 계산 따라가기"
 
-#: website/public/showcase/th04/index.html:538
+#: website/public/showcase/th04/index.html:539
 msgctxt "page:showcase/th04/index.html"
 msgid "Copy TH04 assembly excerpt"
 msgstr "TH04 어셈블리 발췌문 복사"
 
-#: website/public/showcase/th04/index.html:572
+#: website/public/showcase/th04/index.html:573
 msgctxt "page:showcase/th04/index.html"
 msgid "Copy readable aimed-ring calculation"
 msgstr "읽기 쉬운 조준 원형 탄막 계산 복사"
 
-#: website/public/showcase/th04/index.html:851
+#: website/public/showcase/th04/index.html:852
 msgctxt "page:showcase/th04/index.html"
 msgid "Back to top"
 msgstr "맨 위로"
@@ -9937,7 +9927,7 @@ msgctxt "page:guides/native/index.html"
 msgid "Recovered C · excerpt"
 msgstr "복구된 C · 발췌"
 
-#: website/public/index.html:535 website/public/index.html:1299
+#: website/public/index.html:535 website/public/index.html:1296
 msgctxt "page:index.html"
 msgid "Showcases →"
 msgstr "사례 →"
@@ -9947,17 +9937,17 @@ msgctxt "page:index.html"
 msgid "Selected settings from the inspected script"
 msgstr "분석한 스크립트의 주요 설정"
 
-#: website/public/index.html:1203
+#: website/public/index.html:1114
 msgctxt "page:index.html"
 msgid "Readable summary of the % handler"
 msgstr "% 핸들러의 읽기 쉬운 요약"
 
-#: website/public/index.html:1247
+#: website/public/index.html:1244
 msgctxt "page:index.html"
 msgid "REA · selected original instructions"
 msgstr "REA · 선택한 원본 명령어"
 
-#: website/public/index.html:1258
+#: website/public/index.html:1255
 msgctxt "page:index.html"
 msgid "Operator IDs · Microsoft’s source"
 msgstr "연산자 ID · Microsoft 소스 코드"
@@ -10019,27 +10009,27 @@ msgctxt "page:showcase/ctf/index.html"
 msgid "REA → agent · selected instructions"
 msgstr "REA → 에이전트 · 선택한 명령어"
 
-#: website/public/showcase/ctf/index.html:440
+#: website/public/showcase/ctf/index.html:441
 msgctxt "page:showcase/ctf/index.html"
 msgid "Agent → REA · read_bytes"
 msgstr "에이전트 → REA · read_bytes"
 
-#: website/public/showcase/ctf/index.html:447
+#: website/public/showcase/ctf/index.html:448
 msgctxt "page:showcase/ctf/index.html"
 msgid "REA → agent · seventh entries"
 msgstr "REA → 에이전트 · 일곱 번째 항목"
 
-#: website/public/showcase/ctf/index.html:715
+#: website/public/showcase/ctf/index.html:716
 msgctxt "page:showcase/ctf/index.html"
 msgid "Original executable · SHA-256"
 msgstr "원본 실행 파일 · SHA-256"
 
-#: website/public/showcase/ctf/index.html:751
+#: website/public/showcase/ctf/index.html:752
 msgctxt "page:showcase/ctf/index.html"
 msgid "Download the original challenge"
 msgstr "원본 문제 다운로드"
 
-#: website/public/showcase/ctf/index.html:755
+#: website/public/showcase/ctf/index.html:756
 msgctxt "page:showcase/ctf/index.html"
 msgid "Download solver"
 msgstr "풀이 코드 다운로드"
@@ -10219,44 +10209,44 @@ msgctxt "page:showcase/notion/index.html"
 msgid "Analyze your own app"
 msgstr "직접 고른 앱 분석하기"
 
-#: website/public/showcase/th04/index.html:398
+#: website/public/showcase/th04/index.html:399
 msgctxt "page:showcase/th04/index.html"
 msgid "Agent → REA"
 msgstr "에이전트 → REA"
 
-#: website/public/showcase/th04/index.html:407
+#: website/public/showcase/th04/index.html:408
 msgctxt "page:showcase/th04/index.html"
 msgid "REA → agent · selected fields"
 msgstr "REA → 에이전트 · 선택한 필드"
 
 #. {ph0}: <code>analyze_function</code>
-#: website/public/showcase/th04/index.html:426
+#: website/public/showcase/th04/index.html:427
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid "Agent → REA · {ph0}"
 msgstr "에이전트 → REA · {ph0}"
 
-#: website/public/showcase/th04/index.html:432
+#: website/public/showcase/th04/index.html:433
 msgctxt "page:showcase/th04/index.html"
 msgid "REA → agent · instruction excerpt"
 msgstr "REA → 에이전트 · 명령어 발췌문"
 
-#: website/public/showcase/th04/index.html:453
+#: website/public/showcase/th04/index.html:454
 msgctxt "page:showcase/th04/index.html"
 msgid "Same function result · aim excerpt"
 msgstr "같은 함수 결과 · 조준 부분 발췌"
 
-#: website/public/showcase/th04/index.html:462
+#: website/public/showcase/th04/index.html:463
 msgctxt "page:showcase/th04/index.html"
 msgid "Corresponding maintained C++"
 msgstr "대응하는 유지보수 C++ 코드"
 
-#: website/public/showcase/th04/index.html:642
+#: website/public/showcase/th04/index.html:643
 msgctxt "page:showcase/th04/index.html"
 msgid "Ring macro · TH04 branch, excerpt"
 msgstr "원형 탄막 매크로 · TH04 분기 발췌"
 
-#: website/public/showcase/th04/index.html:652
+#: website/public/showcase/th04/index.html:653
 msgctxt "page:showcase/th04/index.html"
 msgid "Angle and velocity · source excerpt"
 msgstr "각도와 속도 벡터 · 소스 발췌"
@@ -10606,7 +10596,7 @@ msgstr "REA · 로드한 {ph0} · 선택한 줄"
 #. {ph5}: <span class="flow-note" >
 #. {ph6}: <code>ms-calculator:</code>
 #. {ph7}: </span >
-#: website/public/index.html:1216
+#: website/public/index.html:1213
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -10797,14 +10787,14 @@ msgid ""
 " result I want from the whole agent."
 msgstr "{ph0}검증을 통과한 재구성 결과를 시간·비용과 함께 측정하세요.{ph1} 제가 에이전트 전체에서 얻고 싶은 결과입니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:268
+#: website/public/blog/reverse-engineering-models/index.html:276
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "In this article"
 msgstr "이 글의 내용"
 
 #. {ph0}: <a href="#model-capability">
 #. {ph1}: </a>
-#: website/public/blog/reverse-engineering-models/index.html:270
+#: website/public/blog/reverse-engineering-models/index.html:278
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "{ph0}What better models changed{ph1}"
@@ -10812,7 +10802,7 @@ msgstr "{ph0}더 나은 모델이 바꾼 것{ph1}"
 
 #. {ph0}: <a href="#specialization">
 #. {ph1}: </a>
-#: website/public/blog/reverse-engineering-models/index.html:271
+#: website/public/blog/reverse-engineering-models/index.html:279
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "{ph0}Why specialize?{ph1}"
@@ -10820,7 +10810,7 @@ msgstr "{ph0}왜 특화 모델인가?{ph1}"
 
 #. {ph0}: <a href="#repository-knowledge">
 #. {ph1}: </a>
-#: website/public/blog/reverse-engineering-models/index.html:272
+#: website/public/blog/reverse-engineering-models/index.html:280
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "{ph0}Where experience lives{ph1}"
@@ -10828,7 +10818,7 @@ msgstr "{ph0}경험을 어디에 담을까?{ph1}"
 
 #. {ph0}: <a href="#learning-search">
 #. {ph1}: </a>
-#: website/public/blog/reverse-engineering-models/index.html:273
+#: website/public/blog/reverse-engineering-models/index.html:281
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "{ph0}Learning the next experiment{ph1}"
@@ -10836,7 +10826,7 @@ msgstr "{ph0}다음 유용한 실험 학습하기{ph1}"
 
 #. {ph0}: <a href="#re-and-rl">
 #. {ph1}: </a>
-#: website/public/blog/reverse-engineering-models/index.html:274
+#: website/public/blog/reverse-engineering-models/index.html:282
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "{ph0}RE and reinforcement learning{ph1}"
@@ -10844,7 +10834,7 @@ msgstr "{ph0}리버스 엔지니어링과 강화 학습{ph1}"
 
 #. {ph0}: <a href="#oracle">
 #. {ph1}: </a>
-#: website/public/blog/reverse-engineering-models/index.html:275
+#: website/public/blog/reverse-engineering-models/index.html:283
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "{ph0}When the oracle is wrong{ph1}"
@@ -10852,7 +10842,7 @@ msgstr "{ph0}오라클이 틀렸을 때{ph1}"
 
 #. {ph0}: <a href="#comparison">
 #. {ph1}: </a>
-#: website/public/blog/reverse-engineering-models/index.html:276
+#: website/public/blog/reverse-engineering-models/index.html:284
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "{ph0}A comparison worth running{ph1}"
@@ -10860,18 +10850,18 @@ msgstr "{ph0}시도해 볼 만한 비교{ph1}"
 
 #. {ph0}: <a href="#future-agent">
 #. {ph1}: </a>
-#: website/public/blog/reverse-engineering-models/index.html:277
+#: website/public/blog/reverse-engineering-models/index.html:285
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "{ph0}What kind of agent?{ph1}"
 msgstr "{ph0}어떤 에이전트가 필요할까?{ph1}"
 
-#: website/public/blog/reverse-engineering-models/index.html:285
+#: website/public/blog/reverse-engineering-models/index.html:293
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "What better models changed"
 msgstr "더 나은 모델이 바꾼 것"
 
-#: website/public/blog/reverse-engineering-models/index.html:286
+#: website/public/blog/reverse-engineering-models/index.html:294
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Since August 2026, I have been exploring how much reverse engineering an "
@@ -10884,7 +10874,7 @@ msgstr ""
 " 경험의 대부분은 게임, 특히 동방 재구성에서 얻었습니다. 모델을 바꿔 가며 작업하는 동안 저장소에는 각 세션이 무엇을 복구했는지 기록이"
 " 쌓였습니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:294
+#: website/public/blog/reverse-engineering-models/index.html:302
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Much of that work aims at exact reconstruction: we compile the maintained "
@@ -10895,12 +10885,12 @@ msgstr ""
 "이 작업의 상당 부분은 정확한 재구성이 목표입니다. 고정된 당시 도구 모음으로 유지보수 소스를 컴파일해 대상 함수를 재현하는지 "
 "확인합니다. 이전에 막혔던 문제를 나중 모델이 해결하면, 소스 변경에서 무엇이 진전을 가능하게 했는지 볼 수 있습니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:301
+#: website/public/blog/reverse-engineering-models/index.html:309
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "The temporary values had to stay alive together"
 msgstr "임시 값들의 수명이 겹쳐야 했습니다"
 
-#: website/public/blog/reverse-engineering-models/index.html:302
+#: website/public/blog/reverse-engineering-models/index.html:310
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Much of a TH09 attack function's logic had already been reconstructed, but "
@@ -10919,7 +10909,7 @@ msgstr ""
 #. href="https://github.com/N0zoM1z0/th09/commit/52929ed7c299f1a5f29cc13964e22510145fd616"
 #. >
 #. {ph3}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:309
+#: website/public/blog/reverse-engineering-models/index.html:317
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -10931,7 +10921,7 @@ msgstr ""
 "일반적인 소스 구성을 여러 가지 시험한 뒤 {ph0}GPT-6-Sol 체크포인트{ph1}에 이 불일치가 기록됐습니다. "
 "{ph2}GPT-6.1-Sol이 문제를 다시 살펴보며{ph3} 임시 값의 수명에 관한 유용한 가설을 찾아냈습니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:323
+#: website/public/blog/reverse-engineering-models/index.html:331
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "The function produced temporary results and copied them into animation "
@@ -10945,7 +10935,7 @@ msgstr ""
 
 #. {ph0}: <strong >
 #. {ph1}: </strong >
-#: website/public/blog/reverse-engineering-models/index.html:330
+#: website/public/blog/reverse-engineering-models/index.html:338
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -10957,7 +10947,7 @@ msgstr ""
 "한 결과는 나중에 충돌 검사에 쓰이는 값과 여전히 저장 공간을 공유했습니다. 그 값에 별도의 수명을 부여하자 남아 있던 겹침이 "
 "해결되었습니다. 여러 차례의 표적 실험 끝에 {ph0}클린 리빌드로 함수 전체가 일치함을 확인했습니다{ph1}."
 
-#: website/public/blog/reverse-engineering-models/index.html:339
+#: website/public/blog/reverse-engineering-models/index.html:372
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "What interests me is how the discovery and the tests worked together. The "
@@ -10967,7 +10957,7 @@ msgstr ""
 "흥미로운 점은 발견과 테스트가 맞물린 방식입니다. 수명 가설은 에이전트에게 새로운 방향을 제시했고, 컴파일러 피드백은 가설을 구체화해 "
 "일치하는 소스 구성을 찾도록 도왔습니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:345
+#: website/public/blog/reverse-engineering-models/index.html:378
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "A different control-flow graph"
 msgstr "다른 제어 흐름 그래프"
@@ -10976,7 +10966,7 @@ msgstr "다른 제어 흐름 그래프"
 #. href="https://github.com/N0zoM1z0/th09/commit/f8d12d72aaf02212ee1b585a8f3f86d7ed000269"
 #. >
 #. {ph1}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:346
+#: website/public/blog/reverse-engineering-models/index.html:379
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -10996,7 +10986,7 @@ msgstr ""
 #. href="https://github.com/N0zoM1z0/th09/commit/5f825b28a862f8e1a6d4aea2f78a42f04c09a1c0"
 #. >
 #. {ph3}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:357
+#: website/public/blog/reverse-engineering-models/index.html:390
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -11012,7 +11002,7 @@ msgstr ""
 
 #. {ph0}: <strong >
 #. {ph1}: </strong >
-#: website/public/blog/reverse-engineering-models/index.html:369
+#: website/public/blog/reverse-engineering-models/index.html:402
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -11024,7 +11014,7 @@ msgstr ""
 "{ph0}표현을 바꾸자 더 생산적인 탐색 공간이 열렸습니다.{ph1} 두 사례는 범용 모델의 역량을 중요하게 볼 이유가 됩니다. "
 "에이전트가 주변 코드를 더 잘 표현할 방법을 찾기 전까지 오랫동안 부분적인 변형만 시도할 수도 있기 때문입니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:378
+#: website/public/blog/reverse-engineering-models/index.html:411
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "At the same time, the later sessions started with earlier source and "
@@ -11036,7 +11026,7 @@ msgstr ""
 "한편 후속 세션은 이전 소스와 실패 기록에서 출발했습니다. 축적된 작업도 이점의 일부였습니다. 이력에서 발견과 검증 과정을 살펴볼 수 "
 "있지만, 모델 자체의 효과와 물려받은 경험의 효과를 구분하려면 조건을 맞춘 비교가 필요합니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:385
+#: website/public/blog/reverse-engineering-models/index.html:418
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "This is where the question becomes interesting to me. Some of the progress "
@@ -11048,12 +11038,12 @@ msgstr ""
 "여기서 질문이 흥미로워집니다. 일부 진전은 새로운 표현을 찾은 덕분이었고, 나머지 작업의 상당 부분은 익숙한 컴파일러로 소스 형태를 "
 "시험하는 일이었습니다. 얼마나 폭넓은 추론이 필요하고, 얼마나 많은 부분을 그 컴파일러와 코드를 반복해서 경험하며 배울 수 있을까요?"
 
-#: website/public/blog/reverse-engineering-models/index.html:395
+#: website/public/blog/reverse-engineering-models/index.html:428
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Why might a specialist do well?"
 msgstr "특화 모델은 왜 잘할 수 있을까요?"
 
-#: website/public/blog/reverse-engineering-models/index.html:396
+#: website/public/blog/reverse-engineering-models/index.html:429
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Touhou gives us a concrete reason to expect that experience to help. Much of"
@@ -11065,7 +11055,7 @@ msgstr ""
 "동방은 경험이 도움이 될 것이라 기대할 구체적인 이유를 제공합니다. 게임 코드 대부분의 저자가 ZUN이므로 반복되는 습관이 있다고 가정할"
 " 만합니다. 저장소의 사례도 이를 뒷받침합니다. 비슷한 루프와 보조 함수 구성이 게임을 넘나들며 가설의 단서가 됐습니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:403
+#: website/public/blog/reverse-engineering-models/index.html:436
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Those source patterns become more specific when we include the compiler. "
@@ -11083,7 +11073,7 @@ msgstr ""
 #. >
 #. {ph3}: <code>Supervisor::LoadDat</code>
 #. {ph4}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:409
+#: website/public/blog/reverse-engineering-models/index.html:442
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -11097,7 +11087,7 @@ msgstr ""
 " 배치가 해결되지 않았지만, 앞서 분석한 배경 함수에서 컴파일러의 선택에 영향을 주는 이름 패턴을 발견했습니다. 이는 "
 "{ph2}{ph3}의 재구성{ph4}에 더 유망한 가설을 제공했습니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:423
+#: website/public/blog/reverse-engineering-models/index.html:456
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Reusing that pattern for the file-size variable produced the required layout"
@@ -11105,7 +11095,7 @@ msgid ""
 msgstr ""
 "파일 크기 변수에도 그 패턴을 재사용하자 저장 공간을 추가하지 않고도 필요한 배치가 만들어졌습니다. 그러자 함수 전체가 일치했습니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:428
+#: website/public/blog/reverse-engineering-models/index.html:461
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "This is the sort of narrow detail a general model may not know when it "
@@ -11115,7 +11105,7 @@ msgstr ""
 "이런 세부 사항은 범용 모델이 처음부터 알기 어렵습니다. 이 컴파일러에 특화된 모델은 비슷한 사례를 많이 접하며 어떤 소스 변형을 먼저 "
 "시험할지 배울 수 있습니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:434
+#: website/public/blog/reverse-engineering-models/index.html:467
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "The opportunity is especially clear in final matching problems where we "
@@ -11131,7 +11121,7 @@ msgstr ""
 #. href="https://github.com/N0zoM1z0/th04/commit/6dce0a79d5b931f0e2a08475b90e0c33d2321b98"
 #. >
 #. {ph1}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:442
+#: website/public/blog/reverse-engineering-models/index.html:475
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -11148,14 +11138,14 @@ msgstr ""
 "필요했습니다. 같은 저자라는 사실은 사전 가정을 주지만 적용 여부는 각 대상에서 확인해야 합니다. 이 맥락을 구별하는 것도 특화 모델이 "
 "배울 일입니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:458
+#: website/public/blog/reverse-engineering-models/index.html:491
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Where should that experience live?"
 msgstr "경험을 어디에 담아야 할까요?"
 
 #. {ph0}: <a href="../touhou-reconstruction/">
 #. {ph1}: </a>
-#: website/public/blog/reverse-engineering-models/index.html:459
+#: website/public/blog/reverse-engineering-models/index.html:492
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -11168,7 +11158,7 @@ msgstr ""
 "패턴을 모델 훈련으로 가르치기 전에 저장소에 이미 쌓인 지식을 살펴보고 싶습니다. {ph0}이전 에세이{ph1}에서는 저장소가 프로젝트의"
 " 작업 기억이 되어 간다고 썼습니다. 여기에는 컴파일러에 관한 교훈과, 그 교훈을 유용하게 만든 소스와 실패한 실험도 담겨 있습니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:468
+#: website/public/blog/reverse-engineering-models/index.html:501
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "By retrieving that record, an agent can start with a known result and "
@@ -11183,7 +11173,7 @@ msgstr ""
 #. href="https://github.com/N0zoM1z0/th09/commit/1eb843383941d00065622a9e353146c4bb96979e"
 #. >
 #. {ph1}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:474
+#: website/public/blog/reverse-engineering-models/index.html:507
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -11199,7 +11189,7 @@ msgstr ""
 
 #. {ph0}: <strong >
 #. {ph1}: </strong >
-#: website/public/blog/reverse-engineering-models/index.html:485
+#: website/public/blog/reverse-engineering-models/index.html:518
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -11213,7 +11203,7 @@ msgstr ""
 "그 사실을 유용한 후보로 만드는 일은 여전히 필요합니다. 후보가 실패하면 그 결과가 다음 시도에 무엇을 뜻하는지 판단해야 합니다. 관련 "
 "패턴을 아는 것은 시작일 뿐입니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:495
+#: website/public/blog/reverse-engineering-models/index.html:528
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "For that reason, I would include a smaller general model with good retrieval"
@@ -11224,12 +11214,12 @@ msgstr ""
 "그래서 비교에는 검색을 잘 활용하는 작은 범용 모델도 포함하고 싶습니다. 같은 경험 자료를 주면 학습이 후보 생성, 피드백 후의 판단, "
 "혹은 둘 모두를 얼마나 개선하는지 구분할 수 있습니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:503
+#: website/public/blog/reverse-engineering-models/index.html:536
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Learning the next useful experiment"
 msgstr "다음 유용한 실험 학습하기"
 
-#: website/public/blog/reverse-engineering-models/index.html:504
+#: website/public/blog/reverse-engineering-models/index.html:537
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Those decisions after feedback are what I would most like to study. In "
@@ -11240,7 +11230,7 @@ msgstr ""
 "제가 가장 연구하고 싶은 것은 피드백 이후의 판단입니다. 에이전트 중심 재구성에서 모델은 설명을 제안하고 프로그램과 대조해 검증합니다. "
 "후보가 실패해도 결과는 남은 가능성을 좁히고 다음에 유용할 실험을 제시할 수 있습니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:511
+#: website/public/blog/reverse-engineering-models/index.html:544
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Consider the temporary-results example again. Its final source shows the "
@@ -11251,67 +11241,67 @@ msgstr ""
 "임시 결과 사례를 다시 보세요. 최종 소스는 성공한 구성을 보여주지만 거기에 도달한 과정에는 더 많은 정보가 있습니다. 아래 실험들은 "
 "무엇을 더 바꿔야 하는지 알아내는 데 도움이 됐습니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:524
+#: website/public/blog/reverse-engineering-models/index.html:557
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Experiment"
 msgstr "실험"
 
-#: website/public/blog/reverse-engineering-models/index.html:525
+#: website/public/blog/reverse-engineering-models/index.html:558
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "What its result taught us"
 msgstr "결과에서 배운 점"
 
-#: website/public/blog/reverse-engineering-models/index.html:530
+#: website/public/blog/reverse-engineering-models/index.html:563
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Try a different way to copy the results"
 msgstr "다른 방식으로 결과 복사"
 
-#: website/public/blog/reverse-engineering-models/index.html:531
+#: website/public/blog/reverse-engineering-models/index.html:564
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "The copy code changes, but the function still differs."
 msgstr "복사 코드는 바뀌지만 함수는 여전히 다릅니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:536
+#: website/public/blog/reverse-engineering-models/index.html:569
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Use the returned values directly"
 msgstr "반환된 값을 직접 사용"
 
-#: website/public/blog/reverse-engineering-models/index.html:537
+#: website/public/blog/reverse-engineering-models/index.html:570
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Copying follows the original pattern, but temporary storage still differs."
 msgstr "복사는 원본 패턴을 따르지만 임시 저장 공간은 여전히 다릅니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:543
+#: website/public/blog/reverse-engineering-models/index.html:576
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Keep the temporary results alive together"
 msgstr "임시 결과들의 수명을 겹치게 유지"
 
-#: website/public/blog/reverse-engineering-models/index.html:544
+#: website/public/blog/reverse-engineering-models/index.html:577
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "They get separate storage, but one still overlaps a value used later for "
 "collision checks."
 msgstr "별도 저장 공간이 생기지만 하나는 이후 충돌 판정에 쓰는 값과 여전히 겹칩니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:550
+#: website/public/blog/reverse-engineering-models/index.html:583
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Keep the collision-check value separate"
 msgstr "충돌 판정 값을 별도로 유지"
 
-#: website/public/blog/reverse-engineering-models/index.html:551
+#: website/public/blog/reverse-engineering-models/index.html:584
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "A clean rebuild confirms the complete match."
 msgstr "클린 빌드로 함수 전체의 일치를 확인합니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:556
+#: website/public/blog/reverse-engineering-models/index.html:589
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Selected experiments from the attack-function reconstruction above, grouped "
 "by what they taught us."
 msgstr "위 공격 함수 재구성 실험에서 배운 내용을 기준으로 묶은 사례입니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:560
+#: website/public/blog/reverse-engineering-models/index.html:593
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "A training record that keeps this sequence can teach more than the final "
@@ -11324,7 +11314,7 @@ msgstr ""
 
 #. {ph0}: <strong >
 #. {ph1}: </strong >
-#: website/public/blog/reverse-engineering-models/index.html:567
+#: website/public/blog/reverse-engineering-models/index.html:600
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -11336,7 +11326,7 @@ msgstr ""
 "{ph0}모델이 피드백을 활용하는 법을 배우면 좋겠습니다.{ph1} 변화 없는 결과는 변형을 재고할 이유가 되고, 달라진 불일치는 다른 "
 "원인을 가리킬 수 있습니다. 부분 수정에서 더 이상 정보를 얻지 못하면 소스 표현을 다시 생각하거나 증거를 재검토할 수 있어야 합니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:576
+#: website/public/blog/reverse-engineering-models/index.html:609
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Learning to make those choices requires autonomy. Sometimes the useful next "
@@ -11347,12 +11337,12 @@ msgstr ""
 "이런 선택을 배우려면 자율성이 필요합니다. 다음에는 코드를 또 수정해 컴파일하기보다 다른 호출 함수를 살펴보는 편이 유용할 수도 "
 "있습니다. 정해진 재작성 순서를 강제하면 그 선택과 함께 우리가 학습시키려는 행동의 일부도 사라집니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:585
+#: website/public/blog/reverse-engineering-models/index.html:618
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Why RE is interesting for reinforcement learning"
 msgstr "리버스 엔지니어링이 강화 학습에 흥미로운 이유"
 
-#: website/public/blog/reverse-engineering-models/index.html:586
+#: website/public/blog/reverse-engineering-models/index.html:619
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Bounded reconstruction gives us a practical environment for studying these "
@@ -11363,7 +11353,7 @@ msgstr ""
 "범위를 정한 재구성은 이런 선택을 연구할 실용적인 환경입니다. 대상과 컴파일러를 고정하면 많은 소스 실험에서 빠르고 반복 가능한 피드백을"
 " 얻습니다. 에이전트는 후보를 컴파일하고 불일치를 살핀 뒤 그 관찰로 다음 단계를 고를 수 있습니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:593
+#: website/public/blog/reverse-engineering-models/index.html:626
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Reinforcement learning could train that decision-making process through the "
@@ -11378,7 +11368,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <a href="https://arxiv.org/html/2606.16162v1">
 #. {ph3}: </a>
-#: website/public/blog/reverse-engineering-models/index.html:599
+#: website/public/blog/reverse-engineering-models/index.html:632
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -11397,7 +11387,7 @@ msgstr ""
 #. href="https://github.com/N0zoM1z0/th08/commit/af9cb1d3e839b15a78b47ac1701506083cc82847"
 #. >
 #. {ph1}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:611
+#: website/public/blog/reverse-engineering-models/index.html:644
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -11411,7 +11401,7 @@ msgstr ""
 "{ph0}충돌 판정 차이를 추적하다 원본의 부동소수점 계산 방식에 도달했습니다{ph1}. 에이전트는 유용한 수정을 시험하기 전에 무엇을 "
 "측정할지 알아내야 했습니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:622
+#: website/public/blog/reverse-engineering-models/index.html:655
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "This suggests another role for a broadly capable model: helping make the "
@@ -11421,12 +11411,12 @@ msgstr ""
 "이는 폭넓은 역량을 가진 모델의 또 다른 역할을 보여줍니다. 문제를 검증 가능한 형태로 만드는 일입니다. 검증 수단을 마련한 뒤에는 "
 "학습된 탐색 전략으로 어디까지 갈 수 있는지 살펴볼 수 있습니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:630
+#: website/public/blog/reverse-engineering-models/index.html:663
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "When the oracle is wrong"
 msgstr "오라클이 틀렸을 때"
 
-#: website/public/blog/reverse-engineering-models/index.html:631
+#: website/public/blog/reverse-engineering-models/index.html:664
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Once we train against that check, its coverage becomes part of what the "
@@ -11436,7 +11426,7 @@ msgstr ""
 "검사를 기준으로 학습시키면 그 검증 범위도 모델이 배우는 내용의 일부가 됩니다. 저는 이 참조 기준이나 검사기를 오라클이라고 부릅니다. "
 "답이 매번 같더라도 그 답이 무엇을 검증하는지 이해해야 합니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:637
+#: website/public/blog/reverse-engineering-models/index.html:670
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "TH08 showed how much can hide outside that coverage. Some reconstructed "
@@ -11456,7 +11446,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <code>1.0f</code>
 #. {ph3}: <code>32.0f</code>
-#: website/public/blog/reverse-engineering-models/index.html:646
+#: website/public/blog/reverse-engineering-models/index.html:679
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -11469,7 +11459,7 @@ msgstr ""
 
 #. {ph0}: <strong >
 #. {ph1}: </strong >
-#: website/public/blog/reverse-engineering-models/index.html:656
+#: website/public/blog/reverse-engineering-models/index.html:689
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -11483,7 +11473,7 @@ msgstr ""
 
 #. {ph0}: <a href="https://arxiv.org/html/2609.05370v1" >
 #. {ph1}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:666
+#: website/public/blog/reverse-engineering-models/index.html:699
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -11497,7 +11487,7 @@ msgstr ""
 "발견했습니다. 따라서 테스트 통과는 실행한 사례 범위에서 해석해야 합니다. 명령어 일치도 실제로 확인한 바이트와 데이터 범위에서 해석해야"
 " 하는 것과 같습니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:676
+#: website/public/blog/reverse-engineering-models/index.html:709
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Before using either kind of check as a reward, I would test it with "
@@ -11512,7 +11502,7 @@ msgstr ""
 
 #. {ph0}: <strong >
 #. {ph1}: </strong >
-#: website/public/blog/reverse-engineering-models/index.html:684
+#: website/public/blog/reverse-engineering-models/index.html:717
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -11523,12 +11513,12 @@ msgstr ""
 "{ph0}학습 모델과 오라클의 개선은 같은 연구 과제입니다.{ph1} 모델이 주어진 피드백을 더 잘 최적화할수록 그 피드백 자체를 "
 "이해하는 일도 중요해집니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:694
+#: website/public/blog/reverse-engineering-models/index.html:727
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "A comparison worth running"
 msgstr "시도해 볼 만한 비교"
 
-#: website/public/blog/reverse-engineering-models/index.html:695
+#: website/public/blog/reverse-engineering-models/index.html:728
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "With those checks in place, I would start the comparison on a fixed VC7.1 "
@@ -11541,7 +11531,7 @@ msgstr ""
 "측정합니다. 작은 모델에 저장소 지식을 더해 검색의 효과를 봅니다. 이어서 지도 학습으로 특화한 버전과 RL 학습 버전으로 훈련이 더하는"
 " 효과를 살펴봅니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:703
+#: website/public/blog/reverse-engineering-models/index.html:736
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "To make those comparisons informative, each model would receive the same "
@@ -11552,7 +11542,7 @@ msgstr ""
 "유의미한 비교를 위해 각 모델에 같은 대상 증거와 도구를 제공합니다. 훈련 효과를 비교할 때는 기반 모델과 활용 가능한 지식도 "
 "고정합니다. 반복 실험으로 믿을 만한 탐색 전략과 우연히 성공한 후보를 구별할 수 있습니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:710
+#: website/public/blog/reverse-engineering-models/index.html:743
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "I would then separate two starting conditions: reconstructing a function "
@@ -11564,7 +11554,7 @@ msgstr ""
 "출발 조건도 둘로 나누고 싶습니다. 명령어에서 함수를 재구성하는 과제와, 유지보수 소스에 남은 마지막 차이를 맞추는 과제입니다. 특화 "
 "모델은 후자에 뛰어나고 범용 모델은 거기에 도달하기 위한 작업 대부분을 수행할 수도 있습니다. 따로 측정하면 역할 분담이 드러납니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:718
+#: website/public/blog/reverse-engineering-models/index.html:751
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Both tasks need genuinely held-out examples. Because related Touhou games "
@@ -11575,7 +11565,7 @@ msgstr ""
 "두 과제 모두 학습에서 확실히 제외된 예제가 필요합니다. 관련 동방 게임은 엔진 코드를 공유하므로 게임 이름만 제외하면 거의 같은 함수가"
 " 학습에 남을 수 있습니다. 대신 소스 계열 전체를 분리하고, 검증된 정답을 학습과 검색 양쪽에서 제외하고 싶습니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:725
+#: website/public/blog/reverse-engineering-models/index.html:758
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "On those examples, the outcome would be complete, independently validated "
@@ -11587,7 +11577,7 @@ msgstr ""
 "측정할 성과는 전체가 독립적으로 검증된 일치 결과입니다. 후보 제안 수나 컴파일 횟수를 같게 제한하면 탐색 품질을 비교할 수 있습니다. "
 "컴파일을 포함한 경과 시간과 총비용은 그 품질이 효율적인 작업으로 이어지는지 알려줍니다. 훈련 비용도 따로 계산해야 합니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:733
+#: website/public/blog/reverse-engineering-models/index.html:766
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Both views matter because a cheaper proposal can become an expensive "
@@ -11602,7 +11592,7 @@ msgstr ""
 #. href="https://github.com/N0zoM1z0/th09/commit/ab72fd77728293fc0beacfc656ca701b0e266016"
 #. >
 #. {ph1}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:739
+#: website/public/blog/reverse-engineering-models/index.html:772
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -11619,7 +11609,7 @@ msgstr ""
 "유망해 보였지만, 전체 비교에서는 여전히 큰 차이가 있었습니다. 명령어 배치가 바뀌어 근본 문제는 그대로인데 더 가까워 보일 수도 "
 "있습니다. 이런 진단은 다음 실험을 안내하지만, “더 가까워짐”에 주는 보상도 전체 수용 기준과 대조해 검증하고 싶습니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:754
+#: website/public/blog/reverse-engineering-models/index.html:787
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "I would be interested in the pattern across these results. If a specialist "
@@ -11631,12 +11621,12 @@ msgstr ""
 "결과 전반의 패턴도 궁금합니다. 특화 모델이 익숙한 컴파일러 계열에서 잘한다면 도구 모음이 바뀌어도 우위가 유지될까요? 두 모델 모두 "
 "검색을 잘 활용하면 학습은 얼마나 더 도움이 될까요? 각 모델이 어디서 가장 유용한지 판단할 단서가 됩니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:763
+#: website/public/blog/reverse-engineering-models/index.html:796
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "What kind of agent does this suggest?"
 msgstr "어떤 에이전트가 필요할까?"
 
-#: website/public/blog/reverse-engineering-models/index.html:764
+#: website/public/blog/reverse-engineering-models/index.html:797
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "If the models turn out to help at different stages, a useful arrangement "
@@ -11649,7 +11639,7 @@ msgstr ""
 "컴파일러 탐색으로 좁혀지면 특화 모델에 후보를 요청합니다. 결과가 이해되지 않으면 범용 에이전트가 대상 증거로 돌아가거나 측정 자체를 "
 "조사합니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:772
+#: website/public/blog/reverse-engineering-models/index.html:805
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "In that arrangement, specialization becomes a tool the agent can choose as "
@@ -11659,7 +11649,7 @@ msgstr ""
 "이 구성에서는 특화 모델이 조사 진행에 따라 선택할 수 있는 도구가 됩니다. 에이전트는 앞선 돌파구를 가능하게 했던 방향 전환의 자유를 "
 "유지합니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:777
+#: website/public/blog/reverse-engineering-models/index.html:810
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "This follows naturally from the industrial shift I described in the previous"
@@ -11670,7 +11660,7 @@ msgstr ""
 "이는 앞선 에세이에서 설명한 산업적 전환과 자연스럽게 이어집니다. 훨씬 많은 실험을 실행할 수 있으면 작업을 조직하는 방식도 달라집니다."
 " 어떤 판단에 폭넓은 역량이 필요하고 어떤 판단은 특정 분야의 반복 경험으로 나아지는지 물어볼 이유도 생깁니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:784
+#: website/public/blog/reverse-engineering-models/index.html:817
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "For now, the strongest general model has earned its place in my workflow by "
@@ -11684,7 +11674,7 @@ msgstr ""
 
 #. {ph0}: <strong >
 #. {ph1}: </strong >
-#: website/public/blog/reverse-engineering-models/index.html:792
+#: website/public/blog/reverse-engineering-models/index.html:825
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -11693,12 +11683,12 @@ msgid ""
 msgstr ""
 "{ph0}저장소를 통해 이 질문을 검증할 수 있습니다.{ph1} 그 기록으로 비교 실험을 구성하고 무엇을 배우게 될지 살펴보고 싶습니다."
 
-#: website/public/blog/reverse-engineering-models/index.html:802
+#: website/public/blog/reverse-engineering-models/index.html:835
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Evidence and model attribution"
 msgstr "증거와 사용 모델 명시"
 
-#: website/public/blog/reverse-engineering-models/index.html:810
+#: website/public/blog/reverse-engineering-models/index.html:843
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "The examples describe historical function-level comparisons recorded in the "
@@ -11710,7 +11700,7 @@ msgstr ""
 
 #. {ph0}: <code>gpt-dots</code>
 #. {ph1}: <code>gpt-web</code>
-#: website/public/blog/reverse-engineering-models/index.html:816
+#: website/public/blog/reverse-engineering-models/index.html:849
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -11734,7 +11724,7 @@ msgstr ""
 #. href="https://github.com/N0zoM1z0/th09/commit/52929ed7c299f1a5f29cc13964e22510145fd616"
 #. >
 #. {ph5}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:825
+#: website/public/blog/reverse-engineering-models/index.html:858
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -11756,7 +11746,7 @@ msgstr "{ph0}TH09 임시 값의 수명:{ph1} {ph2}이전 맥락 검토{ph3}와 {
 #. href="https://github.com/N0zoM1z0/th09/commit/5f825b28a862f8e1a6d4aea2f78a42f04c09a1c0"
 #. >
 #. {ph7}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:837
+#: website/public/blog/reverse-engineering-models/index.html:870
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -11780,7 +11770,7 @@ msgstr ""
 #. href="https://github.com/N0zoM1z0/th09/commit/1eb843383941d00065622a9e353146c4bb96979e"
 #. >
 #. {ph7}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:853
+#: website/public/blog/reverse-engineering-models/index.html:886
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -11805,7 +11795,7 @@ msgstr ""
 #. href="https://github.com/N0zoM1z0/th09/commit/ab72fd77728293fc0beacfc656ca701b0e266016"
 #. >
 #. {ph7}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:869
+#: website/public/blog/reverse-engineering-models/index.html:902
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -11816,7 +11806,7 @@ msgstr ""
 "{ph0}검증과 진단:{ph1} {ph2}TH08 부동소수점 리터럴 점검{ph3}, {ph4}TH08 수치 조사{ph5}, "
 "{ph6}TH09 리플레이 저장 재구성{ph7}."
 
-#: website/public/blog/reverse-engineering-models/index.html:886
+#: website/public/blog/reverse-engineering-models/index.html:919
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "The proposed specialist and RL comparisons are future experiments. The "
@@ -11838,22 +11828,22 @@ msgid ""
 " and learning to propose better hypotheses from compiler feedback."
 msgstr "동방 재구성에서 배운 범용·특화 모델의 역할과, 컴파일러 피드백으로 더 나은 가설을 제안하도록 학습하는 방법."
 
-#: website/public/blog/reverse-engineering-models/index.html:267
+#: website/public/blog/reverse-engineering-models/index.html:275
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "On this page"
 msgstr "이 페이지 목차"
 
-#: website/public/blog/reverse-engineering-models/index.html:280
+#: website/public/blog/reverse-engineering-models/index.html:288
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Models and reverse engineering essay"
 msgstr "모델과 리버스 엔지니어링 에세이"
 
-#: website/public/blog/reverse-engineering-models/index.html:518
+#: website/public/blog/reverse-engineering-models/index.html:551
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Selected reconstruction experiments"
 msgstr "주요 재구성 실험"
 
-#: website/public/blog/reverse-engineering-models/index.html:932
+#: website/public/blog/reverse-engineering-models/index.html:965
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Back to top"
 msgstr "맨 위로"
@@ -11862,7 +11852,7 @@ msgstr "맨 위로"
 #. href="https://github.com/morluto/rea/blob/main/website/evidence/reverse-
 #. engineering-models.md" >
 #. {ph1}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:803
+#: website/public/blog/reverse-engineering-models/index.html:836
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -11878,52 +11868,52 @@ msgctxt "page:index.html"
 msgid "{ph0}Showcases{ph1}"
 msgstr "{ph0}사례{ph1}"
 
-#: website/public/index.html:1293
+#: website/public/index.html:1290
 msgctxt "page:index.html"
 msgid "REA case studies."
 msgstr "REA 사례"
 
-#: website/public/index.html:1303
+#: website/public/index.html:1300
 msgctxt "page:index.html"
 msgid "Android · APK analysis"
 msgstr "Android · APK 분석"
 
-#: website/public/index.html:1304
+#: website/public/index.html:1301
 msgctxt "page:index.html"
 msgid "How an authenticator generates a login code"
 msgstr "인증 앱이 로그인 코드를 만드는 방법"
 
-#: website/public/index.html:1309
+#: website/public/index.html:1306
 msgctxt "page:index.html"
 msgid "Read the Android case study"
 msgstr "Android 사례 읽기"
 
-#: website/public/index.html:1314
+#: website/public/index.html:1311
 msgctxt "page:index.html"
 msgid "Electron · Feature tracing"
 msgstr "Electron · 기능 추적"
 
-#: website/public/index.html:1315
+#: website/public/index.html:1312
 msgctxt "page:index.html"
 msgid "How Notion copies text and HTML"
 msgstr "Notion이 텍스트와 HTML을 복사하는 방법"
 
-#: website/public/index.html:1320
+#: website/public/index.html:1317
 msgctxt "page:index.html"
 msgid "Read the Notion case study"
 msgstr "Notion 사례 읽기"
 
-#: website/public/index.html:1325
+#: website/public/index.html:1322
 msgctxt "page:index.html"
 msgid "Native · Reconstruction"
 msgstr "네이티브 · 재구성"
 
-#: website/public/index.html:1326
+#: website/public/index.html:1323
 msgctxt "page:index.html"
 msgid "DX-Ball's sound-pan calculation"
 msgstr "DX-Ball의 사운드 패닝 계산"
 
-#: website/public/index.html:1331
+#: website/public/index.html:1328
 msgctxt "page:index.html"
 msgid "Read the DX-Ball case study"
 msgstr "DX-Ball 사례 읽기"
@@ -13159,20 +13149,20 @@ msgid ""
 "13."
 msgstr "속도는 6에서 시작합니다. 속도가 13 미만이고 충돌하지 않은 경우, 갱신할 때마다 0.001씩 더합니다."
 
-#: website/public/index.html:1294
+#: website/public/index.html:1291
 msgctxt "page:index.html"
 msgid ""
 "Explore a feature in a released app or game, with code and checked results."
 msgstr "출시된 앱이나 게임의 기능을 코드와 검증 결과와 함께 살펴보세요."
 
-#: website/public/index.html:1305
+#: website/public/index.html:1302
 msgctxt "page:index.html"
 msgid ""
 "Trace Aegis's six-digit login code through its released APK, then move a "
 "demo clock to see why it changes every 30 seconds."
 msgstr "Aegis의 배포 APK에서 여섯 자리 로그인 코드를 추적하고 데모 시계를 움직여 30초마다 바뀌는 이유를 확인하세요."
 
-#: website/public/index.html:1316
+#: website/public/index.html:1313
 msgctxt "page:index.html"
 msgid ""
 "Follow Notion's packaged JavaScript to the system clipboard and see how a "
@@ -13180,19 +13170,19 @@ msgid ""
 msgstr ""
 "Notion에 패키징된 JavaScript에서 시스템 클립보드까지 추적하며 복사가 서식 있는 블록 데이터를 보존하는 방식을 살펴보세요."
 
-#: website/public/index.html:1327
+#: website/public/index.html:1324
 msgctxt "page:index.html"
 msgid ""
 "Recover how a ball's position becomes left/right sound in a 1996 Windows "
 "game."
 msgstr "1996년 Windows 게임에서 공의 위치가 좌우 소리로 바뀌는 방식을 복원합니다."
 
-#: website/public/index.html:1422
+#: website/public/index.html:1419
 msgctxt "page:index.html"
 msgid "Choose your target."
 msgstr "조사 대상을 선택하세요"
 
-#: website/public/index.html:1423
+#: website/public/index.html:1420
 msgctxt "page:index.html"
 msgid ""
 "These guides cover setup and a first investigation for each kind of "
@@ -13218,13 +13208,13 @@ msgstr ""
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:1457
+#: website/public/index.html:1454
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Example prompt · Website"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}프롬프트 예시 · 웹사이트"
 
-#: website/public/index.html:1480
+#: website/public/index.html:1477
 msgctxt "page:index.html"
 msgid "Yes, this one."
 msgstr "바로 이 사이트입니다."
@@ -13237,7 +13227,7 @@ msgstr "바로 이 사이트입니다."
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:1485
+#: website/public/index.html:1482
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -13250,7 +13240,7 @@ msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}예제 프롬프트 · 게임 �
 #. {ph3}: </span >
 #. {ph4}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph5}: </span>
-#: website/public/index.html:1499
+#: website/public/index.html:1496
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -13263,18 +13253,18 @@ msgstr ""
 
 #. {ph0}: <a href="showcase/dx-ball/">
 #. {ph1}: </a>
-#: website/public/index.html:1508
+#: website/public/index.html:1505
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}See the DX-Ball case study →{ph1}"
 msgstr "{ph0}DX-Ball 사례 보기 →{ph1}"
 
-#: website/public/index.html:1462
+#: website/public/index.html:1459
 msgctxt "page:index.html"
 msgid "Copy website project prompt"
 msgstr "웹사이트 프로젝트 프롬프트 복사"
 
-#: website/public/index.html:1490
+#: website/public/index.html:1487
 msgctxt "page:index.html"
 msgid "Copy game reconstruction prompt"
 msgstr "게임 재구성 프롬프트 복사"
@@ -13286,7 +13276,7 @@ msgstr "게임 재구성 프롬프트 복사"
 #. {ph4}: </span >
 #. {ph5}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph6}: </span>
-#: website/public/index.html:1471
+#: website/public/index.html:1468
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -13294,7 +13284,7 @@ msgid ""
 "me.{ph4}{ph5}{ph6}"
 msgstr "{ph0}›{ph1}{ph2}REA로 {ph3}을 분석해 줘. 이 웹사이트를 복제해 줘.{ph4}{ph5}{ph6}"
 
-#: website/public/index.html:1452
+#: website/public/index.html:1449
 msgctxt "page:index.html"
 msgid "Try a larger project"
 msgstr "더 큰 프로젝트 시도하기"
@@ -13404,12 +13394,12 @@ msgid ""
 "different rules:"
 msgstr "REA는 에이전트가 % 버튼의 코드를 읽도록 돕습니다. 이 코드는 서로 다른 두 규칙을 적용합니다."
 
-#: website/public/index.html:1129
+#: website/public/index.html:1143
 msgctxt "page:index.html"
 msgid "3. Try the % button"
 msgstr "3. % 버튼 시험하기"
 
-#: website/public/index.html:1130
+#: website/public/index.html:1144
 msgctxt "page:index.html"
 msgid "We recreated both rules below. Choose + or ×, press %, then press =."
 msgstr "아래에 두 규칙을 다시 구현했습니다. + 또는 ×를 고르고, %를 누른 뒤 =를 누르세요."
@@ -13537,7 +13527,7 @@ msgctxt "page:contributors/index.html"
 msgid "Find a contributor"
 msgstr "기여자 찾기"
 
-#: website/public/contributors/index.html:2257
+#: website/public/contributors/index.html:2485
 msgctxt "page:contributors/index.html"
 msgid "No matching contributors. Try another username."
 msgstr "일치하는 기여자가 없습니다. 다른 사용자 이름으로 검색해 보세요."
@@ -13558,7 +13548,7 @@ msgctxt "page:contributors/index.html"
 msgid "GitHub username"
 msgstr "GitHub 사용자 이름"
 
-#: website/public/contributors/index.html:2298
+#: website/public/contributors/index.html:2526
 msgctxt "page:contributors/index.html"
 msgid "Back to top"
 msgstr "맨 위로"
@@ -14119,12 +14109,12 @@ msgctxt "page:index.html"
 msgid "{ph0}RL environments{ph1}"
 msgstr "{ph0}RL 환경{ph1}"
 
-#: website/public/index.html:1343
+#: website/public/index.html:1340
 msgctxt "page:index.html"
 msgid "Build RL environments."
 msgstr "RL 환경 만들기"
 
-#: website/public/index.html:1344
+#: website/public/index.html:1341
 msgctxt "page:index.html"
 msgid ""
 "Turn a recorded web app session into a runnable environment for training and"
@@ -14135,7 +14125,7 @@ msgstr "기록한 웹 앱 세션을 AI 에이전트 학습과 테스트를 위�
 #. {ph1}: </a >
 #. {ph2}: <a href="https://x.com/reatools/status/2112574822584918075?s=20" >
 #. {ph3}: </a >
-#: website/public/index.html:1358
+#: website/public/index.html:1355
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Build an RL environment{ph1} · {ph2}Watch the demo on X{ph3}"
@@ -14222,7 +14212,7 @@ msgctxt "page:showcase/index.html"
 msgid "{ph0}Read the guide{ph1} · {ph2}Watch the video{ph3}"
 msgstr "{ph0}환경 만들기 가이드{ph1} · {ph2}X에서 데모 보기{ph3}"
 
-#: website/public/index.html:1369
+#: website/public/index.html:1366
 msgctxt "page:index.html"
 msgid "With REA set up in your agent, give it a task like this:"
 msgstr "에이전트에 REA를 설정했다면 다음과 같은 작업을 맡겨 보세요:"
@@ -14235,7 +14225,7 @@ msgstr "에이전트에 REA를 설정했다면 다음과 같은 작업을 맡겨
 #. {ph5}: </span >
 #. {ph6}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph7}: </span>
-#: website/public/index.html:1385
+#: website/public/index.html:1382
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -14249,12 +14239,12 @@ msgstr ""
 "이름 변경, 삭제를 포함해 주세요. 테스트 폴더를 만들고 삭제해도 됩니다. 기존 데이터는 변경하지 마세요. {ph4}라는 폴더에 "
 "저장하고, 사용 가능한 작업을 확인한 뒤 실행 방법을 알려 주세요.{ph5}{ph6}{ph7}"
 
-#: website/public/index.html:1397
+#: website/public/index.html:1394
 msgctxt "page:index.html"
 msgid "Example prompt. Replace the URL and folder tasks with your own."
 msgstr "프롬프트 예시입니다. URL과 폴더 작업을 자신의 앱에 맞게 바꾸세요."
 
-#: website/public/index.html:1376
+#: website/public/index.html:1373
 msgctxt "page:index.html"
 msgid "Copy example prompt"
 msgstr "프롬프트 복사"
@@ -14316,7 +14306,7 @@ msgid ""
 "runs."
 msgstr "REA는 에이전트가 코드를 읽고 프로그램이 실행 중에 어떤 동작을 하는지 살펴볼 수 있도록 도와줍니다."
 
-#: website/public/index.html:1349
+#: website/public/index.html:1346
 msgctxt "page:index.html"
 msgid ""
 "Your agent records the browser's requests and the app's responses. REA uses "
@@ -14326,21 +14316,21 @@ msgstr ""
 "에이전트가 브라우저의 요청과 앱의 응답을 기록합니다. REA는 이 데이터로 로컬 환경을 만들어, 원래 앱을 실행하지 않고도 에이전트가 "
 "작업을 연습할 수 있게 합니다."
 
-#: website/public/index.html:1354
+#: website/public/index.html:1351
 msgctxt "page:index.html"
 msgid ""
 "To support folder deletion, the recording must show the folder before "
 "deletion and confirm it is gone afterward."
 msgstr "폴더 삭제를 지원하려면 기록에 삭제 전 폴더가 포함되어야 하며, 삭제 후에는 폴더가 없다는 사실을 확인할 수 있어야 합니다."
 
-#: website/public/index.html:1439
+#: website/public/index.html:1436
 msgctxt "page:index.html"
 msgid "Follow the code inside a JavaScript desktop app."
 msgstr "JavaScript 데스크톱 앱 내부의 코드를 따라가 보세요."
 
 #. {ph0}: <a href="faq/">
 #. {ph1}: </a>
-#: website/public/index.html:1521
+#: website/public/index.html:1518
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Read the FAQ{ph1} for setup help and common questions."
@@ -14348,7 +14338,7 @@ msgstr "설정 도움말과 자주 묻는 질문은 {ph0}FAQ{ph1}에서 확인�
 
 #. {ph0}: <a href="https://discord.gg/GkcryMnJDM">
 #. {ph1}: </a>
-#: website/public/index.html:1525
+#: website/public/index.html:1522
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Join Discord{ph1} to get help and discuss your investigations."
@@ -14356,7 +14346,7 @@ msgstr "{ph0}Discord에 참여{ph1}해 도움을 받고 분석 내용을 이야�
 
 #. {ph0}: <a href="https://github.com/morluto/rea/issues/new/choose" >
 #. {ph1}: </a >
-#: website/public/index.html:1529
+#: website/public/index.html:1526
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "Report a bug or request a feature in {ph0}GitHub issues{ph1}."
@@ -14515,9 +14505,9 @@ msgstr ""
 "업데이트를 부탁할 수도 있습니다."
 
 #: website/public/blog/index.html:292
-#: website/public/blog/reverse-engineering-models/index.html:906
+#: website/public/blog/reverse-engineering-models/index.html:939
 #: website/public/blog/touhou-reconstruction/index.html:1103
-#: website/public/contributors/index.html:2272
+#: website/public/contributors/index.html:2500
 #: website/public/examples/dino-lab/index.html:496
 #: website/public/faq/index.html:764
 #: website/public/first-investigation/index.html:558
@@ -14527,16 +14517,16 @@ msgstr ""
 #: website/public/guides/index.html:354
 #: website/public/guides/javascript/index.html:535
 #: website/public/guides/native/index.html:536
-#: website/public/guides/new-to-ai-agents/index.html:415
-#: website/public/guides/reverse-engineering-with-ai/index.html:406
+#: website/public/guides/new-to-ai-agents/index.html:457
+#: website/public/guides/reverse-engineering-with-ai/index.html:440
 #: website/public/guides/rl-environments/index.html:543
-#: website/public/guides/what-is-reverse-engineering/index.html:393
-#: website/public/index.html:1550 website/public/showcase/aegis/index.html:838
-#: website/public/showcase/ctf/index.html:800
+#: website/public/guides/what-is-reverse-engineering/index.html:435
+#: website/public/index.html:1547 website/public/showcase/aegis/index.html:838
+#: website/public/showcase/ctf/index.html:801
 #: website/public/showcase/dx-ball/index.html:808
 #: website/public/showcase/index.html:417
 #: website/public/showcase/notion/index.html:656
-#: website/public/showcase/th04/index.html:825
+#: website/public/showcase/th04/index.html:826
 msgctxt "shared"
 msgid ""
 "Understand how any app works, with your coding agent. Free and open source "
@@ -14544,9 +14534,9 @@ msgid ""
 msgstr "코딩 에이전트와 함께 어떤 앱이든 작동 방식을 이해하세요. macOS, Windows, Linux용 무료 오픈 소스입니다."
 
 #: website/public/blog/index.html:295
-#: website/public/blog/reverse-engineering-models/index.html:909
+#: website/public/blog/reverse-engineering-models/index.html:942
 #: website/public/blog/touhou-reconstruction/index.html:1106
-#: website/public/contributors/index.html:2275
+#: website/public/contributors/index.html:2503
 #: website/public/examples/dino-lab/index.html:499
 #: website/public/faq/index.html:767
 #: website/public/first-investigation/index.html:561
@@ -14556,16 +14546,16 @@ msgstr "코딩 에이전트와 함께 어떤 앱이든 작동 방식을 이해�
 #: website/public/guides/index.html:357
 #: website/public/guides/javascript/index.html:538
 #: website/public/guides/native/index.html:539
-#: website/public/guides/new-to-ai-agents/index.html:418
-#: website/public/guides/reverse-engineering-with-ai/index.html:409
+#: website/public/guides/new-to-ai-agents/index.html:460
+#: website/public/guides/reverse-engineering-with-ai/index.html:443
 #: website/public/guides/rl-environments/index.html:546
-#: website/public/guides/what-is-reverse-engineering/index.html:396
-#: website/public/index.html:1553 website/public/showcase/aegis/index.html:841
-#: website/public/showcase/ctf/index.html:803
+#: website/public/guides/what-is-reverse-engineering/index.html:438
+#: website/public/index.html:1550 website/public/showcase/aegis/index.html:841
+#: website/public/showcase/ctf/index.html:804
 #: website/public/showcase/dx-ball/index.html:811
 #: website/public/showcase/index.html:420
 #: website/public/showcase/notion/index.html:659
-#: website/public/showcase/th04/index.html:828
+#: website/public/showcase/th04/index.html:829
 msgctxt "shared"
 msgid "Product"
 msgstr "제품"
@@ -14573,9 +14563,9 @@ msgstr "제품"
 #. {ph0}: <a href="../get-started/">
 #. {ph1}: </a>
 #: website/public/blog/index.html:297
-#: website/public/blog/reverse-engineering-models/index.html:911
+#: website/public/blog/reverse-engineering-models/index.html:944
 #: website/public/blog/touhou-reconstruction/index.html:1108
-#: website/public/contributors/index.html:2277
+#: website/public/contributors/index.html:2505
 #: website/public/examples/dino-lab/index.html:501
 #: website/public/faq/index.html:769
 #: website/public/first-investigation/index.html:563
@@ -14585,16 +14575,16 @@ msgstr "제품"
 #: website/public/guides/index.html:359
 #: website/public/guides/javascript/index.html:540
 #: website/public/guides/native/index.html:541
-#: website/public/guides/new-to-ai-agents/index.html:420
-#: website/public/guides/reverse-engineering-with-ai/index.html:411
+#: website/public/guides/new-to-ai-agents/index.html:462
+#: website/public/guides/reverse-engineering-with-ai/index.html:445
 #: website/public/guides/rl-environments/index.html:548
-#: website/public/guides/what-is-reverse-engineering/index.html:398
-#: website/public/index.html:1555 website/public/showcase/aegis/index.html:843
-#: website/public/showcase/ctf/index.html:805
+#: website/public/guides/what-is-reverse-engineering/index.html:440
+#: website/public/index.html:1552 website/public/showcase/aegis/index.html:843
+#: website/public/showcase/ctf/index.html:806
 #: website/public/showcase/dx-ball/index.html:813
 #: website/public/showcase/index.html:422
 #: website/public/showcase/notion/index.html:661
-#: website/public/showcase/th04/index.html:830
+#: website/public/showcase/th04/index.html:831
 #, python-brace-format
 msgctxt "shared"
 msgid "{ph0}Get started{ph1}"
@@ -14603,9 +14593,9 @@ msgstr "{ph0}시작하기{ph1}"
 #. {ph0}: <a href="../guides/">
 #. {ph1}: </a>
 #: website/public/blog/index.html:298
-#: website/public/blog/reverse-engineering-models/index.html:912
+#: website/public/blog/reverse-engineering-models/index.html:945
 #: website/public/blog/touhou-reconstruction/index.html:1109
-#: website/public/contributors/index.html:2278
+#: website/public/contributors/index.html:2506
 #: website/public/examples/dino-lab/index.html:502
 #: website/public/faq/index.html:770
 #: website/public/first-investigation/index.html:564
@@ -14615,16 +14605,16 @@ msgstr "{ph0}시작하기{ph1}"
 #: website/public/guides/index.html:360
 #: website/public/guides/javascript/index.html:541
 #: website/public/guides/native/index.html:542
-#: website/public/guides/new-to-ai-agents/index.html:421
-#: website/public/guides/reverse-engineering-with-ai/index.html:412
+#: website/public/guides/new-to-ai-agents/index.html:463
+#: website/public/guides/reverse-engineering-with-ai/index.html:446
 #: website/public/guides/rl-environments/index.html:549
-#: website/public/guides/what-is-reverse-engineering/index.html:399
-#: website/public/index.html:1556 website/public/showcase/aegis/index.html:844
-#: website/public/showcase/ctf/index.html:806
+#: website/public/guides/what-is-reverse-engineering/index.html:441
+#: website/public/index.html:1553 website/public/showcase/aegis/index.html:844
+#: website/public/showcase/ctf/index.html:807
 #: website/public/showcase/dx-ball/index.html:814
 #: website/public/showcase/index.html:423
 #: website/public/showcase/notion/index.html:662
-#: website/public/showcase/th04/index.html:831
+#: website/public/showcase/th04/index.html:832
 #, python-brace-format
 msgctxt "shared"
 msgid "{ph0}Guides{ph1}"
@@ -14633,9 +14623,9 @@ msgstr "{ph0}가이드{ph1}"
 #. {ph0}: <a href="../showcase/">
 #. {ph1}: </a>
 #: website/public/blog/index.html:299
-#: website/public/blog/reverse-engineering-models/index.html:913
+#: website/public/blog/reverse-engineering-models/index.html:946
 #: website/public/blog/touhou-reconstruction/index.html:1110
-#: website/public/contributors/index.html:2279
+#: website/public/contributors/index.html:2507
 #: website/public/examples/dino-lab/index.html:503
 #: website/public/faq/index.html:771
 #: website/public/first-investigation/index.html:565
@@ -14645,16 +14635,16 @@ msgstr "{ph0}가이드{ph1}"
 #: website/public/guides/index.html:361
 #: website/public/guides/javascript/index.html:542
 #: website/public/guides/native/index.html:543
-#: website/public/guides/new-to-ai-agents/index.html:422
-#: website/public/guides/reverse-engineering-with-ai/index.html:413
+#: website/public/guides/new-to-ai-agents/index.html:464
+#: website/public/guides/reverse-engineering-with-ai/index.html:447
 #: website/public/guides/rl-environments/index.html:550
-#: website/public/guides/what-is-reverse-engineering/index.html:400
-#: website/public/index.html:1557 website/public/showcase/aegis/index.html:845
-#: website/public/showcase/ctf/index.html:807
+#: website/public/guides/what-is-reverse-engineering/index.html:442
+#: website/public/index.html:1554 website/public/showcase/aegis/index.html:845
+#: website/public/showcase/ctf/index.html:808
 #: website/public/showcase/dx-ball/index.html:815
 #: website/public/showcase/index.html:424
 #: website/public/showcase/notion/index.html:663
-#: website/public/showcase/th04/index.html:832
+#: website/public/showcase/th04/index.html:833
 #, python-brace-format
 msgctxt "shared"
 msgid "{ph0}Showcases{ph1}"
@@ -14663,9 +14653,9 @@ msgstr "{ph0}사례{ph1}"
 #. {ph0}: <a href="https://github.com/morluto/rea/tree/main/docs">
 #. {ph1}: </a>
 #: website/public/blog/index.html:301
-#: website/public/blog/reverse-engineering-models/index.html:915
+#: website/public/blog/reverse-engineering-models/index.html:948
 #: website/public/blog/touhou-reconstruction/index.html:1112
-#: website/public/contributors/index.html:2281
+#: website/public/contributors/index.html:2509
 #: website/public/examples/dino-lab/index.html:505
 #: website/public/faq/index.html:773
 #: website/public/first-investigation/index.html:567
@@ -14675,25 +14665,25 @@ msgstr "{ph0}사례{ph1}"
 #: website/public/guides/index.html:363
 #: website/public/guides/javascript/index.html:544
 #: website/public/guides/native/index.html:545
-#: website/public/guides/new-to-ai-agents/index.html:424
-#: website/public/guides/reverse-engineering-with-ai/index.html:415
+#: website/public/guides/new-to-ai-agents/index.html:466
+#: website/public/guides/reverse-engineering-with-ai/index.html:449
 #: website/public/guides/rl-environments/index.html:552
-#: website/public/guides/what-is-reverse-engineering/index.html:402
-#: website/public/index.html:1559 website/public/showcase/aegis/index.html:847
-#: website/public/showcase/ctf/index.html:809
+#: website/public/guides/what-is-reverse-engineering/index.html:444
+#: website/public/index.html:1556 website/public/showcase/aegis/index.html:847
+#: website/public/showcase/ctf/index.html:810
 #: website/public/showcase/dx-ball/index.html:817
 #: website/public/showcase/index.html:426
 #: website/public/showcase/notion/index.html:665
-#: website/public/showcase/th04/index.html:834
+#: website/public/showcase/th04/index.html:835
 #, python-brace-format
 msgctxt "shared"
 msgid "{ph0}Docs{ph1}"
 msgstr "{ph0}문서{ph1}"
 
 #: website/public/blog/index.html:305
-#: website/public/blog/reverse-engineering-models/index.html:919
+#: website/public/blog/reverse-engineering-models/index.html:952
 #: website/public/blog/touhou-reconstruction/index.html:1116
-#: website/public/contributors/index.html:2285
+#: website/public/contributors/index.html:2513
 #: website/public/examples/dino-lab/index.html:509
 #: website/public/faq/index.html:777
 #: website/public/first-investigation/index.html:571
@@ -14703,16 +14693,16 @@ msgstr "{ph0}문서{ph1}"
 #: website/public/guides/index.html:367
 #: website/public/guides/javascript/index.html:548
 #: website/public/guides/native/index.html:549
-#: website/public/guides/new-to-ai-agents/index.html:428
-#: website/public/guides/reverse-engineering-with-ai/index.html:419
+#: website/public/guides/new-to-ai-agents/index.html:470
+#: website/public/guides/reverse-engineering-with-ai/index.html:453
 #: website/public/guides/rl-environments/index.html:556
-#: website/public/guides/what-is-reverse-engineering/index.html:406
-#: website/public/index.html:1563 website/public/showcase/aegis/index.html:851
-#: website/public/showcase/ctf/index.html:813
+#: website/public/guides/what-is-reverse-engineering/index.html:448
+#: website/public/index.html:1560 website/public/showcase/aegis/index.html:851
+#: website/public/showcase/ctf/index.html:814
 #: website/public/showcase/dx-ball/index.html:821
 #: website/public/showcase/index.html:430
 #: website/public/showcase/notion/index.html:669
-#: website/public/showcase/th04/index.html:838
+#: website/public/showcase/th04/index.html:839
 msgctxt "shared"
 msgid "Community"
 msgstr "커뮤니티"
@@ -14720,9 +14710,9 @@ msgstr "커뮤니티"
 #. {ph0}: <a href="https://x.com/intent/follow?screen_name=reatools">
 #. {ph1}: </a>
 #: website/public/blog/index.html:309
-#: website/public/blog/reverse-engineering-models/index.html:923
+#: website/public/blog/reverse-engineering-models/index.html:956
 #: website/public/blog/touhou-reconstruction/index.html:1120
-#: website/public/contributors/index.html:2289
+#: website/public/contributors/index.html:2517
 #: website/public/examples/dino-lab/index.html:513
 #: website/public/faq/index.html:781
 #: website/public/first-investigation/index.html:575
@@ -14732,16 +14722,16 @@ msgstr "커뮤니티"
 #: website/public/guides/index.html:371
 #: website/public/guides/javascript/index.html:552
 #: website/public/guides/native/index.html:553
-#: website/public/guides/new-to-ai-agents/index.html:432
-#: website/public/guides/reverse-engineering-with-ai/index.html:423
+#: website/public/guides/new-to-ai-agents/index.html:474
+#: website/public/guides/reverse-engineering-with-ai/index.html:457
 #: website/public/guides/rl-environments/index.html:560
-#: website/public/guides/what-is-reverse-engineering/index.html:410
-#: website/public/index.html:1567 website/public/showcase/aegis/index.html:855
-#: website/public/showcase/ctf/index.html:817
+#: website/public/guides/what-is-reverse-engineering/index.html:452
+#: website/public/index.html:1564 website/public/showcase/aegis/index.html:855
+#: website/public/showcase/ctf/index.html:818
 #: website/public/showcase/dx-ball/index.html:825
 #: website/public/showcase/index.html:434
 #: website/public/showcase/notion/index.html:673
-#: website/public/showcase/th04/index.html:842
+#: website/public/showcase/th04/index.html:843
 #, python-brace-format
 msgctxt "shared"
 msgid "{ph0}X{ph1}"
@@ -14750,9 +14740,9 @@ msgstr "{ph0}X{ph1}"
 #. {ph0}: <a href="../contributors/">
 #. {ph1}: </a>
 #: website/public/blog/index.html:310
-#: website/public/blog/reverse-engineering-models/index.html:924
+#: website/public/blog/reverse-engineering-models/index.html:957
 #: website/public/blog/touhou-reconstruction/index.html:1121
-#: website/public/contributors/index.html:2290
+#: website/public/contributors/index.html:2518
 #: website/public/examples/dino-lab/index.html:514
 #: website/public/faq/index.html:782
 #: website/public/first-investigation/index.html:576
@@ -14762,16 +14752,16 @@ msgstr "{ph0}X{ph1}"
 #: website/public/guides/index.html:372
 #: website/public/guides/javascript/index.html:553
 #: website/public/guides/native/index.html:554
-#: website/public/guides/new-to-ai-agents/index.html:433
-#: website/public/guides/reverse-engineering-with-ai/index.html:424
+#: website/public/guides/new-to-ai-agents/index.html:475
+#: website/public/guides/reverse-engineering-with-ai/index.html:458
 #: website/public/guides/rl-environments/index.html:561
-#: website/public/guides/what-is-reverse-engineering/index.html:411
-#: website/public/index.html:1568 website/public/showcase/aegis/index.html:856
-#: website/public/showcase/ctf/index.html:818
+#: website/public/guides/what-is-reverse-engineering/index.html:453
+#: website/public/index.html:1565 website/public/showcase/aegis/index.html:856
+#: website/public/showcase/ctf/index.html:819
 #: website/public/showcase/dx-ball/index.html:826
 #: website/public/showcase/index.html:435
 #: website/public/showcase/notion/index.html:674
-#: website/public/showcase/th04/index.html:843
+#: website/public/showcase/th04/index.html:844
 #, python-brace-format
 msgctxt "shared"
 msgid "{ph0}Contributors{ph1}"
@@ -14780,9 +14770,9 @@ msgstr "{ph0}기여자{ph1}"
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/LICENSE">
 #. {ph1}: </a>
 #: website/public/blog/index.html:314
-#: website/public/blog/reverse-engineering-models/index.html:928
+#: website/public/blog/reverse-engineering-models/index.html:961
 #: website/public/blog/touhou-reconstruction/index.html:1125
-#: website/public/contributors/index.html:2294
+#: website/public/contributors/index.html:2522
 #: website/public/examples/dino-lab/index.html:518
 #: website/public/faq/index.html:786
 #: website/public/first-investigation/index.html:580
@@ -14792,16 +14782,16 @@ msgstr "{ph0}기여자{ph1}"
 #: website/public/guides/index.html:376
 #: website/public/guides/javascript/index.html:557
 #: website/public/guides/native/index.html:558
-#: website/public/guides/new-to-ai-agents/index.html:437
-#: website/public/guides/reverse-engineering-with-ai/index.html:428
+#: website/public/guides/new-to-ai-agents/index.html:479
+#: website/public/guides/reverse-engineering-with-ai/index.html:462
 #: website/public/guides/rl-environments/index.html:565
-#: website/public/guides/what-is-reverse-engineering/index.html:415
-#: website/public/index.html:1572 website/public/showcase/aegis/index.html:860
-#: website/public/showcase/ctf/index.html:822
+#: website/public/guides/what-is-reverse-engineering/index.html:457
+#: website/public/index.html:1569 website/public/showcase/aegis/index.html:860
+#: website/public/showcase/ctf/index.html:823
 #: website/public/showcase/dx-ball/index.html:830
 #: website/public/showcase/index.html:439
 #: website/public/showcase/notion/index.html:678
-#: website/public/showcase/th04/index.html:847
+#: website/public/showcase/th04/index.html:848
 #, python-brace-format
 msgctxt "shared"
 msgid "{ph0}MIT license{ph1}"
@@ -15509,12 +15499,12 @@ msgstr ""
 "{ph0}내부를 살펴볼 도구.{ph1} 채팅 모델만으로는 추측밖에 할 수 없습니다. REA는 앱 파일 읽기, 프로그램의 기계어 명령 "
 "읽기, 웹사이트 동작 기록 같은 무료 도구를 에이전트에 제공하며, 모두 내 컴퓨터에서 실행됩니다."
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:282
+#: website/public/guides/reverse-engineering-with-ai/index.html:316
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid "What it can work out"
 msgstr "알아낼 수 있는 것"
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:283
+#: website/public/guides/reverse-engineering-with-ai/index.html:317
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid "Each of these started with one plain question:"
 msgstr "모두 간단한 질문 하나에서 시작했습니다."
@@ -15523,7 +15513,7 @@ msgstr "모두 간단한 질문 하나에서 시작했습니다."
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/reverse-engineering-with-ai/index.html:285
+#: website/public/guides/reverse-engineering-with-ai/index.html:319
 #, python-brace-format
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
@@ -15536,7 +15526,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/reverse-engineering-with-ai/index.html:290
+#: website/public/guides/reverse-engineering-with-ai/index.html:324
 #, python-brace-format
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
@@ -15548,7 +15538,7 @@ msgstr "{ph0}크롬 공룡 게임은 왜 점점 빨라질까?{ph1}{ph2}브라우
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/reverse-engineering-with-ai/index.html:295
+#: website/public/guides/reverse-engineering-with-ai/index.html:329
 #, python-brace-format
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
@@ -15561,7 +15551,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/reverse-engineering-with-ai/index.html:300
+#: website/public/guides/reverse-engineering-with-ai/index.html:334
 #, python-brace-format
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
@@ -15574,7 +15564,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/guides/reverse-engineering-with-ai/index.html:305
+#: website/public/guides/reverse-engineering-with-ai/index.html:339
 #, python-brace-format
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
@@ -15583,12 +15573,12 @@ msgid ""
 msgstr ""
 "{ph0}클릭하면 이 웹사이트는 무엇을 보낼까?{ph1}{ph2}클릭 한 번, 기록된 요청 하나, 그리고 그 뒤의 코드.{ph3}"
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:315
+#: website/public/guides/reverse-engineering-with-ai/index.html:349
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid "Checking its answers"
 msgstr "답 확인하기"
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:316
+#: website/public/guides/reverse-engineering-with-ai/index.html:350
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
 "An AI can sound sure and still be wrong, so treat its first answer as a good"
@@ -15598,7 +15588,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/guides/reverse-engineering-with-ai/index.html:321
+#: website/public/guides/reverse-engineering-with-ai/index.html:355
 #, python-brace-format
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
@@ -15608,7 +15598,7 @@ msgstr "{ph0}어디서 답을 찾았는지 물어보세요.{ph1} 쓸모 있는 �
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/guides/reverse-engineering-with-ai/index.html:325
+#: website/public/guides/reverse-engineering-with-ai/index.html:359
 #, python-brace-format
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
@@ -15621,7 +15611,7 @@ msgstr ""
 #. {ph1}: </strong>
 #. {ph2}: <a href="../../first-investigation/">
 #. {ph3}: </a>
-#: website/public/guides/reverse-engineering-with-ai/index.html:329
+#: website/public/guides/reverse-engineering-with-ai/index.html:363
 #, python-brace-format
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
@@ -15632,26 +15622,26 @@ msgstr ""
 "{ph0}예측을 시험해 보세요.{ph1} 특정 상황에서 프로그램이 어떻게 동작할지 물은 뒤 직접 실행해 보세요. {ph2}첫 "
 "실습{ph3}도 바로 이런 확인으로 마무리됩니다."
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:338
+#: website/public/guides/reverse-engineering-with-ai/index.html:372
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid "Limits"
 msgstr "한계"
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:340
+#: website/public/guides/reverse-engineering-with-ai/index.html:374
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
 "REA reads and observes programs. It does not change them or break copy "
 "protection."
 msgstr "REA는 프로그램을 읽고 관찰하기만 합니다. 프로그램을 변경하거나 복제 방지 장치를 풀지 않습니다."
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:344
+#: website/public/guides/reverse-engineering-with-ai/index.html:378
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
 "Large or deliberately scrambled programs take longer, and some questions "
 "stay open until you find another way to check them."
 msgstr "크거나 일부러 난독화한 프로그램은 시간이 더 걸리며, 다른 확인 방법을 찾기 전까지 답이 나오지 않는 질문도 있습니다."
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:348
+#: website/public/guides/reverse-engineering-with-ai/index.html:382
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
 "REA runs on your computer. What your agent sends to its AI model is covered "
@@ -15660,7 +15650,7 @@ msgstr "REA는 내 컴퓨터에서 실행됩니다. 에이전트가 AI 모델에
 
 #. {ph0}: <a href="../what-is-reverse-engineering/#legal" >
 #. {ph1}: </a >
-#: website/public/guides/reverse-engineering-with-ai/index.html:352
+#: website/public/guides/reverse-engineering-with-ai/index.html:386
 #, python-brace-format
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
@@ -15668,12 +15658,12 @@ msgid ""
 "legal?{ph1}"
 msgstr "분석하는 소프트웨어의 라이선스를 존중하세요. {ph0}리버스 엔지니어링은 합법인가요?{ph1}"
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:361
+#: website/public/guides/reverse-engineering-with-ai/index.html:395
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid "Start"
 msgstr "시작하기"
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:362
+#: website/public/guides/reverse-engineering-with-ai/index.html:396
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
 "REA is free and open source for macOS, Windows and Linux. Run this in a "
@@ -15682,12 +15672,12 @@ msgstr ""
 "REA는 macOS, Windows, Linux용 무료 오픈 소스입니다. 터미널에서 다음 명령을 실행하거나, 에이전트에게 대신 실행해 "
 "달라고 요청하세요."
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:368
+#: website/public/guides/reverse-engineering-with-ai/index.html:402
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid "Terminal · set up REA"
 msgstr "터미널 · REA 설정"
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:369
+#: website/public/guides/reverse-engineering-with-ai/index.html:403
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid "Copy"
 msgstr "복사"
@@ -15696,7 +15686,7 @@ msgstr "복사"
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/reverse-engineering-with-ai/index.html:381
+#: website/public/guides/reverse-engineering-with-ai/index.html:415
 #, python-brace-format
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
@@ -15707,7 +15697,7 @@ msgstr "{ph0}REA 시작하기{ph1}{ph2}에이전트를 위한 단계별 설정.{
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/guides/reverse-engineering-with-ai/index.html:385
+#: website/public/guides/reverse-engineering-with-ai/index.html:419
 #, python-brace-format
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
@@ -15729,12 +15719,12 @@ msgstr ""
 "AI 에이전트가 앱, 게임, 웹사이트를 리버스 엔지니어링하는 방법. 알아낼 수 있는 것, 답을 확인하는 방법, 무료 도구로 시작하는 "
 "방법을 소개합니다."
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:369
+#: website/public/guides/reverse-engineering-with-ai/index.html:403
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid "Copy REA setup command"
 msgstr "REA 설정 명령 복사"
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:432
+#: website/public/guides/reverse-engineering-with-ai/index.html:466
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid "Back to top"
 msgstr "맨 위로"
@@ -15766,15 +15756,15 @@ msgid ""
 "finished thing, without the original plans."
 msgstr "리버스 엔지니어링은 원래 설계도 없이 완성된 결과물을 살펴보며 그 작동 원리를 알아내는 일입니다."
 
-#: website/public/guides/what-is-reverse-engineering/index.html:234
-#: website/public/guides/what-is-reverse-engineering/index.html:233
+#: website/public/guides/what-is-reverse-engineering/index.html:242
+#: website/public/guides/what-is-reverse-engineering/index.html:241
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "On this page"
 msgstr "이 페이지 목차"
 
 #. {ph0}: <a href="#meaning">
 #. {ph1}: </a>
-#: website/public/guides/what-is-reverse-engineering/index.html:236
+#: website/public/guides/what-is-reverse-engineering/index.html:244
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "{ph0}The idea{ph1}"
@@ -15782,7 +15772,7 @@ msgstr "{ph0}기본 개념{ph1}"
 
 #. {ph0}: <a href="#software">
 #. {ph1}: </a>
-#: website/public/guides/what-is-reverse-engineering/index.html:237
+#: website/public/guides/what-is-reverse-engineering/index.html:245
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "{ph0}Reverse engineering software{ph1}"
@@ -15790,7 +15780,7 @@ msgstr "{ph0}소프트웨어 리버스 엔지니어링{ph1}"
 
 #. {ph0}: <a href="#why">
 #. {ph1}: </a>
-#: website/public/guides/what-is-reverse-engineering/index.html:238
+#: website/public/guides/what-is-reverse-engineering/index.html:246
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "{ph0}Why people do it{ph1}"
@@ -15798,7 +15788,7 @@ msgstr "{ph0}왜 하는가{ph1}"
 
 #. {ph0}: <a href="#how">
 #. {ph1}: </a>
-#: website/public/guides/what-is-reverse-engineering/index.html:239
+#: website/public/guides/what-is-reverse-engineering/index.html:247
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "{ph0}How it works{ph1}"
@@ -15806,7 +15796,7 @@ msgstr "{ph0}어떻게 하는가{ph1}"
 
 #. {ph0}: <a href="#legal">
 #. {ph1}: </a>
-#: website/public/guides/what-is-reverse-engineering/index.html:240
+#: website/public/guides/what-is-reverse-engineering/index.html:248
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "{ph0}Is it legal?{ph1}"
@@ -15814,18 +15804,18 @@ msgstr "{ph0}합법인가요?{ph1}"
 
 #. {ph0}: <a href="#ai">
 #. {ph1}: </a>
-#: website/public/guides/what-is-reverse-engineering/index.html:241
+#: website/public/guides/what-is-reverse-engineering/index.html:249
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "{ph0}Where AI comes in{ph1}"
 msgstr "{ph0}AI의 역할{ph1}"
 
-#: website/public/guides/what-is-reverse-engineering/index.html:246
+#: website/public/guides/what-is-reverse-engineering/index.html:254
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "The idea"
 msgstr "기본 개념"
 
-#: website/public/guides/what-is-reverse-engineering/index.html:247
+#: website/public/guides/what-is-reverse-engineering/index.html:255
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
 "Normal engineering goes from a plan to a product. Reverse engineering goes "
@@ -15834,7 +15824,7 @@ msgstr ""
 "일반적인 엔지니어링은 설계에서 제품으로 나아갑니다. 리버스 엔지니어링은 그 반대로, 제품에서 출발해 그것이 어떻게 만들어졌는지 거슬러 "
 "올라갑니다."
 
-#: website/public/guides/what-is-reverse-engineering/index.html:252
+#: website/public/guides/what-is-reverse-engineering/index.html:260
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
 "You have probably done it already. Tasting a dish and guessing the recipe is"
@@ -15844,12 +15834,12 @@ msgstr ""
 "아마 이미 해 본 적이 있을 겁니다. 음식을 맛보고 레시피를 짐작하는 것도 리버스 엔지니어링입니다. 고장 난 시계를 열어 어느 부품이 "
 "멈췄는지 보는 것, 마술을 몇 번이고 다시 보며 속임수를 찾아내는 것도 마찬가지입니다."
 
-#: website/public/guides/what-is-reverse-engineering/index.html:260
+#: website/public/guides/what-is-reverse-engineering/index.html:268
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "Reverse engineering software"
 msgstr "소프트웨어 리버스 엔지니어링"
 
-#: website/public/guides/what-is-reverse-engineering/index.html:261
+#: website/public/guides/what-is-reverse-engineering/index.html:269
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
 "Apps, games and websites are built from source code that people can read. "
@@ -15862,7 +15852,7 @@ msgstr ""
 " 묶인 앱, 프로세서용 명령으로 변환된 프로그램, 빨리 불러오도록 압축된 스크립트 같은 것이죠. 읽기 쉬운 소스 코드는 만든 회사에 남아"
 " 있습니다."
 
-#: website/public/guides/what-is-reverse-engineering/index.html:268
+#: website/public/guides/what-is-reverse-engineering/index.html:276
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
 "Software reverse engineering answers questions about the program you "
@@ -15873,14 +15863,14 @@ msgstr ""
 "소프트웨어 리버스 엔지니어링은 실제로 내가 가진 프로그램에 대한 질문에 답합니다. 이 앱은 내 메모를 어디에 저장할까? 버튼을 누르면 이"
 " 웹사이트는 무엇을 보낼까? 이 게임은 왜 빨라질까? 답은 프로그램 안에 있고, 리버스 엔지니어링은 그것을 읽어 내는 방법입니다."
 
-#: website/public/guides/what-is-reverse-engineering/index.html:277
+#: website/public/guides/what-is-reverse-engineering/index.html:285
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "Why people do it"
 msgstr "왜 하는가"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/guides/what-is-reverse-engineering/index.html:279
+#: website/public/guides/what-is-reverse-engineering/index.html:287
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
@@ -15894,7 +15884,7 @@ msgstr "{ph0}자주 쓰는 앱을 이해하기 위해.{ph1} 무엇을 저장하�
 #. {ph3}: </a>
 #. {ph4}: <a href="../../showcase/th04/">
 #. {ph5}: </a>
-#: website/public/guides/what-is-reverse-engineering/index.html:283
+#: website/public/guides/what-is-reverse-engineering/index.html:291
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
@@ -15907,7 +15897,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/guides/what-is-reverse-engineering/index.html:289
+#: website/public/guides/what-is-reverse-engineering/index.html:297
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
@@ -15918,7 +15908,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/guides/what-is-reverse-engineering/index.html:293
+#: website/public/guides/what-is-reverse-engineering/index.html:301
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
@@ -15929,7 +15919,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/guides/what-is-reverse-engineering/index.html:297
+#: website/public/guides/what-is-reverse-engineering/index.html:305
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
@@ -15938,12 +15928,12 @@ msgid ""
 msgstr ""
 "{ph0}배우고 즐기기 위해.{ph1} 퍼즐 대회(CTF), 게임 모드, 그리고 무언가가 어떻게 만들어졌는지에 대한 순수한 호기심."
 
-#: website/public/guides/what-is-reverse-engineering/index.html:305
+#: website/public/guides/what-is-reverse-engineering/index.html:313
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "How it works"
 msgstr "어떻게 하는가"
 
-#: website/public/guides/what-is-reverse-engineering/index.html:306
+#: website/public/guides/what-is-reverse-engineering/index.html:314
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "There are three main ways to look at a program:"
 msgstr "프로그램을 살펴보는 방법은 크게 세 가지입니다."
@@ -15952,7 +15942,7 @@ msgstr "프로그램을 살펴보는 방법은 크게 세 가지입니다."
 #. {ph1}: </strong>
 #. {ph2}: <a href="../browser/">
 #. {ph3}: </a>
-#: website/public/guides/what-is-reverse-engineering/index.html:308
+#: website/public/guides/what-is-reverse-engineering/index.html:316
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
@@ -15967,7 +15957,7 @@ msgstr ""
 #. {ph1}: </strong>
 #. {ph2}: <a href="../../first-investigation/">
 #. {ph3}: </a>
-#: website/public/guides/what-is-reverse-engineering/index.html:314
+#: website/public/guides/what-is-reverse-engineering/index.html:322
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
@@ -15982,7 +15972,7 @@ msgstr ""
 #. {ph1}: </strong>
 #. {ph2}: <a href="../native/">
 #. {ph3}: </a>
-#: website/public/guides/what-is-reverse-engineering/index.html:320
+#: website/public/guides/what-is-reverse-engineering/index.html:328
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
@@ -15993,7 +15983,7 @@ msgstr ""
 "{ph0}기계어 명령을 읽습니다.{ph1} 프로세서용으로 만들어진 프로그램은 디스어셈블러와 디컴파일러라는 도구로 읽을 수 있는 단계로 "
 "되돌릴 수 있습니다. {ph2}네이티브 가이드{ph3}에서 계산 하나를 단계별로 살펴봅니다."
 
-#: website/public/guides/what-is-reverse-engineering/index.html:328
+#: website/public/guides/what-is-reverse-engineering/index.html:336
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
 "Each step gives clues, not certainty. Good reverse engineering checks its "
@@ -16003,12 +15993,12 @@ msgstr ""
 "각 단계는 단서를 줄 뿐 확실한 답을 주지는 않습니다. 좋은 리버스 엔지니어링은 예를 들어 프로그램의 동작을 예측한 뒤 실제로 실행해 "
 "보는 식으로 자신의 설명을 검증합니다."
 
-#: website/public/guides/what-is-reverse-engineering/index.html:335
+#: website/public/guides/what-is-reverse-engineering/index.html:343
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "Is it legal?"
 msgstr "합법인가요?"
 
-#: website/public/guides/what-is-reverse-engineering/index.html:336
+#: website/public/guides/what-is-reverse-engineering/index.html:344
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
 "Often, yes, but it depends on where you live, what you do with what you "
@@ -16022,21 +16012,21 @@ msgstr ""
 "프로그램 간 연동, 문제 해결, 보안 연구, 학습을 위한 리버스 엔지니어링을 허용합니다. 하지만 복제 방지 장치를 푸는 것, 다른 사람의"
 " 코드를 내 제품에 베끼는 것, 동의한 라이선스를 무시하는 것은 다른 문제가 될 수 있습니다."
 
-#: website/public/guides/what-is-reverse-engineering/index.html:345
+#: website/public/guides/what-is-reverse-engineering/index.html:353
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
 "This page is not legal advice. If you plan to publish or sell what you "
 "build, check the licence and the law where you live first."
 msgstr "이 페이지는 법률 자문이 아닙니다. 만든 것을 공개하거나 판매할 계획이라면 먼저 라이선스와 거주 지역의 법을 확인하세요."
 
-#: website/public/guides/what-is-reverse-engineering/index.html:351
+#: website/public/guides/what-is-reverse-engineering/index.html:359
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "Where AI comes in"
 msgstr "AI의 역할"
 
 #. {ph0}: <a href="../reverse-engineering-with-ai/" >
 #. {ph1}: </a >
-#: website/public/guides/what-is-reverse-engineering/index.html:352
+#: website/public/guides/what-is-reverse-engineering/index.html:360
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
@@ -16053,7 +16043,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/guides/what-is-reverse-engineering/index.html:362
+#: website/public/guides/what-is-reverse-engineering/index.html:404
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
@@ -16065,7 +16055,7 @@ msgstr "{ph0}작은 앱으로 해 보기{ph1}{ph2}내보낸 메모가 어디로 
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/what-is-reverse-engineering/index.html:369
+#: website/public/guides/what-is-reverse-engineering/index.html:411
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
@@ -16078,7 +16068,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/what-is-reverse-engineering/index.html:374
+#: website/public/guides/what-is-reverse-engineering/index.html:416
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
@@ -16098,7 +16088,7 @@ msgid ""
 "finished thing. A plain-English guide with examples, uses and limits."
 msgstr "리버스 엔지니어링은 완성된 결과물을 살펴보며 작동 원리를 알아내는 일입니다. 예시, 쓰임새, 한계를 쉽게 설명합니다."
 
-#: website/public/guides/what-is-reverse-engineering/index.html:419
+#: website/public/guides/what-is-reverse-engineering/index.html:461
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "Back to top"
 msgstr "맨 위로"
@@ -16418,15 +16408,15 @@ msgstr ""
 "REA를 쓰는 데 코딩 실력은 필요 없습니다. 필요한 것은 코딩 에이전트, 즉 내 컴퓨터에서 일할 수 있는 AI 도우미입니다. 이 "
 "페이지에서는 그게 무슨 뜻인지, 어떻게 시작하는지 설명합니다."
 
-#: website/public/guides/new-to-ai-agents/index.html:235
-#: website/public/guides/new-to-ai-agents/index.html:234
+#: website/public/guides/new-to-ai-agents/index.html:243
+#: website/public/guides/new-to-ai-agents/index.html:242
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "On this page"
 msgstr "이 페이지 목차"
 
 #. {ph0}: <a href="#what">
 #. {ph1}: </a>
-#: website/public/guides/new-to-ai-agents/index.html:237
+#: website/public/guides/new-to-ai-agents/index.html:245
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "{ph0}What is a coding agent?{ph1}"
@@ -16434,7 +16424,7 @@ msgstr "{ph0}코딩 에이전트란?{ph1}"
 
 #. {ph0}: <a href="#need">
 #. {ph1}: </a>
-#: website/public/guides/new-to-ai-agents/index.html:239
+#: website/public/guides/new-to-ai-agents/index.html:247
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "{ph0}What you need{ph1}"
@@ -16442,7 +16432,7 @@ msgstr "{ph0}필요한 것{ph1}"
 
 #. {ph0}: <a href="#rea">
 #. {ph1}: </a>
-#: website/public/guides/new-to-ai-agents/index.html:240
+#: website/public/guides/new-to-ai-agents/index.html:248
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "{ph0}How REA fits in{ph1}"
@@ -16450,7 +16440,7 @@ msgstr "{ph0}REA의 역할{ph1}"
 
 #. {ph0}: <a href="#safe">
 #. {ph1}: </a>
-#: website/public/guides/new-to-ai-agents/index.html:241
+#: website/public/guides/new-to-ai-agents/index.html:249
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "{ph0}Is it safe?{ph1}"
@@ -16458,7 +16448,7 @@ msgstr "{ph0}안전한가요?{ph1}"
 
 #. {ph0}: <a href="#ask">
 #. {ph1}: </a>
-#: website/public/guides/new-to-ai-agents/index.html:242
+#: website/public/guides/new-to-ai-agents/index.html:250
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "{ph0}Good first questions{ph1}"
@@ -16466,18 +16456,18 @@ msgstr "{ph0}처음 해 보기 좋은 질문{ph1}"
 
 #. {ph0}: <a href="#next">
 #. {ph1}: </a>
-#: website/public/guides/new-to-ai-agents/index.html:243
+#: website/public/guides/new-to-ai-agents/index.html:251
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "{ph0}Next step{ph1}"
 msgstr "{ph0}다음 단계{ph1}"
 
-#: website/public/guides/new-to-ai-agents/index.html:248
+#: website/public/guides/new-to-ai-agents/index.html:256
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "What is a coding agent?"
 msgstr "코딩 에이전트란?"
 
-#: website/public/guides/new-to-ai-agents/index.html:249
+#: website/public/guides/new-to-ai-agents/index.html:257
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
 "A chatbot answers in a chat window. A coding agent can also do things on "
@@ -16487,7 +16477,7 @@ msgstr ""
 "챗봇은 채팅 창에서 답만 합니다. 코딩 에이전트는 내 컴퓨터에서 직접 일도 할 수 있습니다. 파일을 열고, 프로그램을 실행하고, 결과를 "
 "살펴본 뒤 무엇을 알아냈는지 알려 줍니다."
 
-#: website/public/guides/new-to-ai-agents/index.html:254
+#: website/public/guides/new-to-ai-agents/index.html:262
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
 "You talk to it in plain words, the way you would ask a person. It works in "
@@ -16500,7 +16490,7 @@ msgstr "사람에게 묻듯이 평범한 말로 이야기하면 됩니다. 에�
 #. {ph3}: <span translate="no">Cursor</span>
 #. {ph4}: <span translate="no">VS Code</span>
 #. {ph5}: <span translate="no">Claude Desktop</span>
-#: website/public/guides/new-to-ai-agents/index.html:258
+#: website/public/guides/new-to-ai-agents/index.html:266
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
@@ -16511,17 +16501,17 @@ msgstr ""
 "널리 쓰이는 에이전트로는 {ph0}, {ph1}, {ph2}가 있습니다. 터미널 창에서 실행되는 것도 있고, {ph3}나 {ph4} 같은"
 " 코드 편집기, 또는 {ph5} 같은 데스크톱 앱 안에서 쓰는 것도 있습니다."
 
-#: website/public/guides/new-to-ai-agents/index.html:308
+#: website/public/guides/new-to-ai-agents/index.html:316
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "What you need"
 msgstr "필요한 것"
 
-#: website/public/guides/new-to-ai-agents/index.html:310
+#: website/public/guides/new-to-ai-agents/index.html:318
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "A computer running Windows, macOS or Linux."
 msgstr "Windows, macOS, Linux 중 하나가 설치된 컴퓨터."
 
-#: website/public/guides/new-to-ai-agents/index.html:311
+#: website/public/guides/new-to-ai-agents/index.html:319
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
 "An account with the company behind your agent. Check its plans before you "
@@ -16529,7 +16519,7 @@ msgid ""
 msgstr "에이전트를 만든 회사의 계정. 시작하기 전에 요금제를 확인하세요. 유료 구독이 필요한 에이전트도 있습니다."
 
 #. {ph0}: <span translate="no">Node.js</span>
-#: website/public/guides/new-to-ai-agents/index.html:315
+#: website/public/guides/new-to-ai-agents/index.html:323
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
@@ -16537,17 +16527,17 @@ msgid ""
 " it and install it."
 msgstr "{ph0}: REA에 필요한 무료 프로그램입니다. 설치되어 있는지 확인하는 방법과 설치 방법은 설정 가이드에 있습니다."
 
-#: website/public/guides/new-to-ai-agents/index.html:320
+#: website/public/guides/new-to-ai-agents/index.html:328
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "REA itself is free and open source."
 msgstr "REA 자체는 무료 오픈 소스입니다."
 
-#: website/public/guides/new-to-ai-agents/index.html:323
+#: website/public/guides/new-to-ai-agents/index.html:331
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "How REA fits in"
 msgstr "REA의 역할"
 
-#: website/public/guides/new-to-ai-agents/index.html:324
+#: website/public/guides/new-to-ai-agents/index.html:332
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
 "On its own, an agent can't easily see inside a finished app. REA gives it "
@@ -16559,7 +16549,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/guides/new-to-ai-agents/index.html:330
+#: website/public/guides/new-to-ai-agents/index.html:372
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
@@ -16569,7 +16559,7 @@ msgstr "{ph0}에이전트를 설치하고 로그인합니다.{ph1} 각 에이전
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/guides/new-to-ai-agents/index.html:334
+#: website/public/guides/new-to-ai-agents/index.html:376
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
@@ -16580,7 +16570,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/guides/new-to-ai-agents/index.html:338
+#: website/public/guides/new-to-ai-agents/index.html:380
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
@@ -16588,12 +16578,12 @@ msgid ""
 " does it get faster?”"
 msgstr "{ph0}질문합니다.{ph1} 예: “REA로 이 게임을 살펴봐 줘. 왜 점점 빨라지지?”"
 
-#: website/public/guides/new-to-ai-agents/index.html:345
+#: website/public/guides/new-to-ai-agents/index.html:387
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "Is it safe?"
 msgstr "안전한가요?"
 
-#: website/public/guides/new-to-ai-agents/index.html:346
+#: website/public/guides/new-to-ai-agents/index.html:388
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
 "You stay in charge. Most agents ask before they run a command or change a "
@@ -16603,7 +16593,7 @@ msgstr ""
 "결정은 내가 합니다. 대부분의 에이전트는 명령을 실행하거나 파일을 바꾸기 전에 먼저 묻고, 언제든 거절할 수 있습니다. REA 설정은 "
 "바꿀 내용을 모두 보여 주고 먼저 승인을 요청합니다."
 
-#: website/public/guides/new-to-ai-agents/index.html:351
+#: website/public/guides/new-to-ai-agents/index.html:393
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
 "REA does its analysis on your own computer. Your agent still sends your "
@@ -16616,7 +16606,7 @@ msgstr ""
 
 #. {ph0}: <a href="../what-is-reverse-engineering/#legal" >
 #. {ph1}: </a >
-#: website/public/guides/new-to-ai-agents/index.html:357
+#: website/public/guides/new-to-ai-agents/index.html:399
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
@@ -16624,7 +16614,7 @@ msgid ""
 "is legal{ph1}."
 msgstr "살펴볼 권리가 있는 소프트웨어만 살펴보세요. {ph0}리버스 엔지니어링이 합법인 경우 알아보기{ph1}."
 
-#: website/public/guides/new-to-ai-agents/index.html:365
+#: website/public/guides/new-to-ai-agents/index.html:407
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "Good first questions"
 msgstr "처음 해 보기 좋은 질문"
@@ -16633,7 +16623,7 @@ msgstr "처음 해 보기 좋은 질문"
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/new-to-ai-agents/index.html:367
+#: website/public/guides/new-to-ai-agents/index.html:409
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
@@ -16645,7 +16635,7 @@ msgstr "{ph0}Chrome 공룡 게임은 왜 점점 빨라질까?{ph1}{ph2}규칙을
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/new-to-ai-agents/index.html:372
+#: website/public/guides/new-to-ai-agents/index.html:414
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
@@ -16657,7 +16647,7 @@ msgstr "{ph0}이 앱은 내 메모를 어디에 저장할까?{ph1}{ph2}첫 시�
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/new-to-ai-agents/index.html:377
+#: website/public/guides/new-to-ai-agents/index.html:419
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
@@ -16665,12 +16655,12 @@ msgid ""
 " requests a page makes.{ph3}"
 msgstr "{ph0}버튼을 누르면 이 웹사이트는 무엇을 보낼까?{ph1}{ph2}페이지가 보내는 요청을 지켜보세요.{ph3}"
 
-#: website/public/guides/new-to-ai-agents/index.html:385
+#: website/public/guides/new-to-ai-agents/index.html:427
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "Next step"
 msgstr "다음 단계"
 
-#: website/public/guides/new-to-ai-agents/index.html:386
+#: website/public/guides/new-to-ai-agents/index.html:428
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
 "The step-by-step guide walks you through every click, from opening a "
@@ -16679,7 +16669,7 @@ msgstr "단계별 가이드가 터미널을 여는 것부터 첫 답을 얻기�
 
 #. {ph0}: <a class="button" href="../../get-started/" >
 #. {ph1}: </a >
-#: website/public/guides/new-to-ai-agents/index.html:390
+#: website/public/guides/new-to-ai-agents/index.html:432
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "{ph0}Follow the step-by-step setup guide →{ph1}"
@@ -16687,7 +16677,7 @@ msgstr "{ph0}단계별 설정 가이드 따라 하기 →{ph1}"
 
 #. {ph0}: <a href="../what-is-reverse-engineering/" >
 #. {ph1}: </a >
-#: website/public/guides/new-to-ai-agents/index.html:395
+#: website/public/guides/new-to-ai-agents/index.html:437
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "Want the background first? {ph0}What is reverse engineering?{ph1}"
@@ -16707,7 +16697,7 @@ msgstr ""
 "AI 에이전트를 써 본 적이 없나요? 코딩 에이전트가 무엇인지, 무엇이 필요한지, REA로 첫 질문을 하는 방법을 알아보세요. 코딩은 "
 "필요 없습니다."
 
-#: website/public/guides/new-to-ai-agents/index.html:441
+#: website/public/guides/new-to-ai-agents/index.html:483
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "Back to top"
 msgstr "맨 위로"
@@ -16723,18 +16713,18 @@ msgstr "AI 에이전트를 한 번도 써 본 적이 없나요? {ph0}입문자 �
 
 #. {ph0}: <a href="#pick">
 #. {ph1}: </a>
-#: website/public/guides/new-to-ai-agents/index.html:238
+#: website/public/guides/new-to-ai-agents/index.html:246
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "{ph0}Which one should I pick?{ph1}"
 msgstr "{ph0}무엇을 골라야 하나요?{ph1}"
 
-#: website/public/guides/new-to-ai-agents/index.html:269
+#: website/public/guides/new-to-ai-agents/index.html:277
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "Which one should I pick?"
 msgstr "무엇을 골라야 하나요?"
 
-#: website/public/guides/new-to-ai-agents/index.html:270
+#: website/public/guides/new-to-ai-agents/index.html:278
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
 "An agent is the app you talk to. The AI model is the brain it uses. Start "
@@ -16746,7 +16736,7 @@ msgstr "에이전트는 내가 말을 거는 앱이고, AI 모델은 에이전�
 #. {ph2}: <a href="../../get-started/#client-codex" >
 #. {ph3}: <span translate="no">Codex</span>
 #. {ph4}: </a >
-#: website/public/guides/new-to-ai-agents/index.html:275
+#: website/public/guides/new-to-ai-agents/index.html:283
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
@@ -16762,7 +16752,7 @@ msgstr "{ph0}ChatGPT를 쓴다면:{ph1} {ph2}{ph3}{ph4}는 ChatGPT 계정으로 
 #. {ph5}: <a href="../../get-started/#client-claude-desktop" >
 #. {ph6}: <span translate="no">Claude Desktop</span>
 #. {ph7}: </a >
-#: website/public/guides/new-to-ai-agents/index.html:282
+#: website/public/guides/new-to-ai-agents/index.html:290
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
@@ -16777,7 +16767,7 @@ msgstr ""
 #. {ph2}: <a href="../../get-started/#client-opencode" >
 #. {ph3}: <span translate="no">OpenCode</span>
 #. {ph4}: </a >
-#: website/public/guides/new-to-ai-agents/index.html:294
+#: website/public/guides/new-to-ai-agents/index.html:302
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
@@ -16786,7 +16776,7 @@ msgid ""
 msgstr ""
 "{ph0}AI 모델을 직접 고르고 싶다면:{ph1} {ph2}{ph3}{ph4}에서는 여러 회사의 모델 계정을 연결할 수 있습니다."
 
-#: website/public/guides/new-to-ai-agents/index.html:302
+#: website/public/guides/new-to-ai-agents/index.html:310
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
 "Not sure? Pick any of them. REA works the same way in each, and you can "
@@ -16988,6 +16978,262 @@ msgstr "Notion Desktop 7.6.1 · Electron · JavaScript · REA"
 msgctxt "page:showcase/th04/index.html"
 msgid "Touhou 4: Lotus Land Story · PC-98 · 16-bit DOS · C++ and assembly"
 msgstr "동방환상향(TH04) · PC-98 · 16비트 DOS · C++와 어셈블리"
+
+#: website/public/blog/reverse-engineering-models/index.html:348
+msgctxt "page:blog/reverse-engineering-models/index.html"
+msgid "One TH09 function, two models"
+msgstr "TH09 함수 하나, 모델 둘"
+
+#. {ph0}: <span class="flow-label" translate="no">GPT-6-Sol</span >
+#. {ph1}: <span class="flow-node">
+#. {ph2}: </span >
+#. {ph3}: <span class="flow-note" >
+#. {ph4}: </span >
+#: website/public/blog/reverse-engineering-models/index.html:350
+#, python-brace-format
+msgctxt "page:blog/reverse-engineering-models/index.html"
+msgid ""
+"{ph0}{ph1}Record the mismatch{ph2}{ph3}Temporary results were stored "
+"differently from the original.{ph4}"
+msgstr "{ph0}{ph1}차이를 기록{ph2}{ph3}임시 결과가 원본과 다르게 저장되고 있었습니다.{ph4}"
+
+#. {ph0}: <span class="flow-label" translate="no">GPT-6.1-Sol</span >
+#. {ph1}: <span class="flow-node">
+#. {ph2}: </span >
+#. {ph3}: <span class="flow-note" >
+#. {ph4}: </span >
+#: website/public/blog/reverse-engineering-models/index.html:358
+#, python-brace-format
+msgctxt "page:blog/reverse-engineering-models/index.html"
+msgid ""
+"{ph0}{ph1}Keep the values alive together{ph2}{ph3}A new hypothesis about how"
+" long they had to live.{ph4}"
+msgstr "{ph0}{ph1}값을 함께 살려 두기{ph2}{ph3}값이 얼마나 오래 살아 있어야 하는지에 대한 새 가설.{ph4}"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note">
+#. {ph5}: </span>
+#: website/public/blog/reverse-engineering-models/index.html:365
+#, python-brace-format
+msgctxt "page:blog/reverse-engineering-models/index.html"
+msgid ""
+"{ph0}Compiler{ph1}{ph2}Clean rebuild{ph3}{ph4}The full function "
+"matched.{ph5}"
+msgstr "{ph0}컴파일러{ph1}{ph2}깨끗한 재빌드{ph3}{ph4}함수 전체가 일치했습니다.{ph5}"
+
+#: website/public/guides/new-to-ai-agents/index.html:338
+msgctxt "page:guides/new-to-ai-agents/index.html"
+msgid "From your question to an answer"
+msgstr "질문에서 답까지"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note" >
+#. {ph5}: </span >
+#: website/public/guides/new-to-ai-agents/index.html:340
+#, python-brace-format
+msgctxt "page:guides/new-to-ai-agents/index.html"
+msgid ""
+"{ph0}You{ph1}{ph2}Ask a question{ph3}{ph4}In plain words, about an app, game"
+" or website.{ph5}"
+msgstr "{ph0}나{ph1}{ph2}질문하기{ph3}{ph4}앱, 게임, 웹사이트에 대해 쉬운 말로.{ph5}"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note" >
+#. {ph5}: </span >
+#: website/public/guides/new-to-ai-agents/index.html:347
+#, python-brace-format
+msgctxt "page:guides/new-to-ai-agents/index.html"
+msgid ""
+"{ph0}Your agent{ph1}{ph2}Decides what to check{ph3}{ph4}Codex, Claude Code, "
+"OpenCode or another agent.{ph5}"
+msgstr ""
+"{ph0}내 에이전트{ph1}{ph2}무엇을 확인할지 정하기{ph3}{ph4}Codex, Claude Code, OpenCode 또는 "
+"다른 에이전트.{ph5}"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note" >
+#. {ph5}: </span >
+#: website/public/guides/new-to-ai-agents/index.html:354
+#, python-brace-format
+msgctxt "page:guides/new-to-ai-agents/index.html"
+msgid ""
+"{ph0}REA{ph1}{ph2}Looks inside the app{ph3}{ph4}It reads files and machine "
+"instructions, or records what a website does, on your computer.{ph5}"
+msgstr ""
+"{ph0}REA{ph1}{ph2}앱 안을 살펴보기{ph3}{ph4}내 컴퓨터에서 파일과 기계어 명령을 읽거나 웹사이트가 하는 일을 "
+"기록합니다.{ph5}"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note" >
+#. {ph5}: </span >
+#: website/public/guides/new-to-ai-agents/index.html:362
+#, python-brace-format
+msgctxt "page:guides/new-to-ai-agents/index.html"
+msgid ""
+"{ph0}Your agent{ph1}{ph2}Answers you{ph3}{ph4}With the evidence REA found, "
+"so you can check it.{ph5}"
+msgstr ""
+"{ph0}내 에이전트{ph1}{ph2}답하기{ph3}{ph4}REA가 찾은 근거와 함께 답하므로 직접 확인할 수 있습니다.{ph5}"
+
+#: website/public/guides/reverse-engineering-with-ai/index.html:281
+msgctxt "page:guides/reverse-engineering-with-ai/index.html"
+msgid "From your question to an answer"
+msgstr "질문에서 답까지"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note" >
+#. {ph5}: </span >
+#: website/public/guides/reverse-engineering-with-ai/index.html:283
+#, python-brace-format
+msgctxt "page:guides/reverse-engineering-with-ai/index.html"
+msgid ""
+"{ph0}You{ph1}{ph2}Ask a question{ph3}{ph4}In plain words, about an app, game"
+" or website.{ph5}"
+msgstr "{ph0}나{ph1}{ph2}질문하기{ph3}{ph4}앱, 게임, 웹사이트에 대해 쉬운 말로.{ph5}"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note" >
+#. {ph5}: </span >
+#: website/public/guides/reverse-engineering-with-ai/index.html:290
+#, python-brace-format
+msgctxt "page:guides/reverse-engineering-with-ai/index.html"
+msgid ""
+"{ph0}Your agent{ph1}{ph2}Decides what to check{ph3}{ph4}Codex, Claude Code, "
+"OpenCode or another agent.{ph5}"
+msgstr ""
+"{ph0}내 에이전트{ph1}{ph2}무엇을 확인할지 정하기{ph3}{ph4}Codex, Claude Code, OpenCode 또는 "
+"다른 에이전트.{ph5}"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note" >
+#. {ph5}: </span >
+#: website/public/guides/reverse-engineering-with-ai/index.html:297
+#, python-brace-format
+msgctxt "page:guides/reverse-engineering-with-ai/index.html"
+msgid ""
+"{ph0}REA{ph1}{ph2}Looks inside the app{ph3}{ph4}It reads files and machine "
+"instructions, or records what a website does, on your computer.{ph5}"
+msgstr ""
+"{ph0}REA{ph1}{ph2}앱 안을 살펴보기{ph3}{ph4}내 컴퓨터에서 파일과 기계어 명령을 읽거나 웹사이트가 하는 일을 "
+"기록합니다.{ph5}"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note" >
+#. {ph5}: </span >
+#: website/public/guides/reverse-engineering-with-ai/index.html:305
+#, python-brace-format
+msgctxt "page:guides/reverse-engineering-with-ai/index.html"
+msgid ""
+"{ph0}Your agent{ph1}{ph2}Answers you{ph3}{ph4}With the evidence REA found, "
+"so you can check it.{ph5}"
+msgstr ""
+"{ph0}내 에이전트{ph1}{ph2}답하기{ph3}{ph4}REA가 찾은 근거와 함께 답하므로 직접 확인할 수 있습니다.{ph5}"
+
+#: website/public/guides/what-is-reverse-engineering/index.html:370
+msgctxt "page:guides/what-is-reverse-engineering/index.html"
+msgid "From your question to an answer"
+msgstr "질문에서 답까지"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note" >
+#. {ph5}: </span >
+#: website/public/guides/what-is-reverse-engineering/index.html:372
+#, python-brace-format
+msgctxt "page:guides/what-is-reverse-engineering/index.html"
+msgid ""
+"{ph0}You{ph1}{ph2}Ask a question{ph3}{ph4}In plain words, about an app, game"
+" or website.{ph5}"
+msgstr "{ph0}나{ph1}{ph2}질문하기{ph3}{ph4}앱, 게임, 웹사이트에 대해 쉬운 말로.{ph5}"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note" >
+#. {ph5}: </span >
+#: website/public/guides/what-is-reverse-engineering/index.html:379
+#, python-brace-format
+msgctxt "page:guides/what-is-reverse-engineering/index.html"
+msgid ""
+"{ph0}Your agent{ph1}{ph2}Decides what to check{ph3}{ph4}Codex, Claude Code, "
+"OpenCode or another agent.{ph5}"
+msgstr ""
+"{ph0}내 에이전트{ph1}{ph2}무엇을 확인할지 정하기{ph3}{ph4}Codex, Claude Code, OpenCode 또는 "
+"다른 에이전트.{ph5}"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note" >
+#. {ph5}: </span >
+#: website/public/guides/what-is-reverse-engineering/index.html:386
+#, python-brace-format
+msgctxt "page:guides/what-is-reverse-engineering/index.html"
+msgid ""
+"{ph0}REA{ph1}{ph2}Looks inside the app{ph3}{ph4}It reads files and machine "
+"instructions, or records what a website does, on your computer.{ph5}"
+msgstr ""
+"{ph0}REA{ph1}{ph2}앱 안을 살펴보기{ph3}{ph4}내 컴퓨터에서 파일과 기계어 명령을 읽거나 웹사이트가 하는 일을 "
+"기록합니다.{ph5}"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note" >
+#. {ph5}: </span >
+#: website/public/guides/what-is-reverse-engineering/index.html:394
+#, python-brace-format
+msgctxt "page:guides/what-is-reverse-engineering/index.html"
+msgid ""
+"{ph0}Your agent{ph1}{ph2}Answers you{ph3}{ph4}With the evidence REA found, "
+"so you can check it.{ph5}"
+msgstr ""
+"{ph0}내 에이전트{ph1}{ph2}답하기{ph3}{ph4}REA가 찾은 근거와 함께 답하므로 직접 확인할 수 있습니다.{ph5}"
+
+#: website/public/index.html:1207
+msgctxt "page:index.html"
+msgid "See how the answer was checked"
+msgstr "답을 어떻게 확인했는지 보기"
+
+#~ msgctxt "page:index.html"
+#~ msgid "Interactive illustration of the inspected percentage rule."
+#~ msgstr "분석에서 확인한 백분율 규칙을 직접 조작해 보는 예제입니다."
+
+#~ msgctxt "page:index.html"
+#~ msgid "See the real code and how the answer was checked"
+#~ msgstr "실제 코드 및 답변 확인 방법 보기"
 
 #~ msgctxt "page:blog/touhou-reconstruction/index.html"
 #~ msgid "Essay · Touhou reconstruction"

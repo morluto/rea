@@ -1,4 +1,3 @@
-import type { FileHandle } from "node:fs/promises";
 import type { Readable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 
@@ -55,7 +54,10 @@ import {
   artifactReadCancelledBy,
   type ArtifactReaderFailure,
 } from "../resources/index.js";
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import {
+  createExactArtifactRead,
+  readArtifactFileBytes,
+} from "./ArtifactFileRange.js";
 import {
   decodedArtifactMemberSource,
   type ArtifactMemberLifecycle,
@@ -192,16 +194,13 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
     const { handle, initial } = await this.verifyCarrier(signal);
     const fileSize = initial.size;
     const available = Math.max(0, fileSize - ISO9660_DESCRIPTOR_OFFSET);
-    const descriptorBytes = await readArtifactFileBytes(
-      "iso9660",
-      handle,
+    const read = createExactArtifactRead("iso9660", handle, fileSize, signal);
+    const descriptorBytes = await read(
       ISO9660_DESCRIPTOR_OFFSET,
       Math.min(
         this.limits.descriptor_count * ISO9660_SECTOR_BYTES,
         available - (available % ISO9660_SECTOR_BYTES),
       ),
-      fileSize,
-      signal,
     );
     this.assertOpen(signal);
     const volume = unwrap(
@@ -211,7 +210,7 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
         this.limits.descriptor_count,
       ),
     );
-    const tree = await this.#traverse(handle, fileSize, volume, signal);
+    const tree = await this.#traverse(read, fileSize, volume, signal);
     return {
       entries: tree.entries,
       formatMetadata: toMetadata(volume, tree),
@@ -223,7 +222,7 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
   }
 
   async #traverse(
-    handle: Pick<FileHandle, "read">,
+    read: ReturnType<typeof createExactArtifactRead>,
     fileSize: number,
     volume: Iso9660VolumeDescriptorSet,
     signal?: AbortSignal,
@@ -261,14 +260,7 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
       const directory = stack.pop()!;
       const extent = tree.directoryExtent(directory);
       this.assertOpen(signal);
-      const bytes = await readArtifactFileBytes(
-        "iso9660",
-        handle,
-        extent.dataOffset,
-        extent.dataLength,
-        fileSize,
-        signal,
-      );
+      const bytes = await read(extent.dataOffset, extent.dataLength);
       this.assertOpen(signal);
       const members = groupIso9660Members(
         parseIso9660DirectoryExtent(
