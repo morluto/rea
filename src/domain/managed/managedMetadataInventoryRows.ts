@@ -215,6 +215,12 @@ export type ManagedMetadataTypeNameLookup = (
   row: number,
 ) => string | null;
 
+interface ResolvedTypeName {
+  readonly fullName: string;
+  readonly depth: number;
+  readonly utf8Bytes: number;
+}
+
 /** Resolve the display name from the same validated nesting facts used by member parsing. */
 export const managedMetadataTypeNames = (
   bytes: Buffer,
@@ -232,27 +238,13 @@ export const managedMetadataTypeNames = (
     managedDecodeBudget(layout).reserve(parsedTypes.types.length * 128, null);
     for (const { row, type } of parsedTypes.types) definitions.set(row, type);
   }
-  const cache = new Map<
-    string,
-    {
-      readonly fullName: string;
-      readonly depth: number;
-      readonly utf8Bytes: number;
-    } | null
-  >();
+  const cache = new Map<string, ResolvedTypeName | null>();
   const depthLimit = Symbol("type-name-depth-limit");
   const resolve = (
     table: 1 | 2,
     row: number,
     active: ReadonlySet<string> = new Set(),
-  ):
-    | {
-        readonly fullName: string;
-        readonly depth: number;
-        readonly utf8Bytes: number;
-      }
-    | null
-    | typeof depthLimit => {
+  ): ResolvedTypeName | null | typeof depthLimit => {
     const key = `${String(table)}:${String(row)}`;
     if (cache.has(key)) return cache.get(key) ?? null;
     const descriptor = layout.table(table);

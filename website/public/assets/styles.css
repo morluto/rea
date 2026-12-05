@@ -1783,12 +1783,20 @@ pre code {
   gap: clamp(2.75rem, 5vw, 4rem);
 }
 .home-intro {
-  max-width: 48rem;
+  max-width: 56rem;
   text-align: center;
+}
+/* A question to the reader between the introduction and the buttons. */
+.home-question {
+  margin-block: 1.4rem 0;
+  color: var(--ink);
+  font-size: 1.35rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 .home-intro h1 {
   margin-inline: auto;
-  font-size: clamp(2.8rem, 6vw, 4.75rem);
+  font-size: clamp(2.4rem, 5.6vw, 4.5rem);
   line-height: 1.04;
   letter-spacing: -0.035em;
   text-wrap: balance;
