@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { readGhidraLanguageCatalog } from "../../../src/ghidra/GhidraLanguageCatalog.js";
 import { catalogLanguage } from "../../fixtures/ghidraLanguageCatalog.js";
+import { simulatedLanguageModule } from "../../../src/ghidra/GhidraInstallation.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const LIMIT = 4 * 1024 * 1024;
@@ -46,8 +47,10 @@ afterEach(() => {
 
 it("reads an exact-limit definition while skipping its oversized sibling with bounded I/O", async () => {
   const root = await createTestTempDirectory("rea-ghidra-ldefs-bound-");
-  const directory = join(root, "Ghidra/Processors/x86/data/languages");
-  await mkdir(directory, { recursive: true });
+  const directory = await simulatedLanguageModule(
+    root,
+    "Ghidra/Processors/x86",
+  );
   const definition = (id: string, size: number) => {
     const bytes = Buffer.alloc(size, 0x20);
     bytes.write(
@@ -78,8 +81,10 @@ it("reads an exact-limit definition while skipping its oversized sibling with bo
 
 it("follows a symlinked definition file", async () => {
   const root = await createTestTempDirectory("rea-ghidra-ldefs-symlink-");
-  const languages = join(root, "Ghidra/Processors/link/data/languages");
-  await mkdir(languages, { recursive: true });
+  const languages = await simulatedLanguageModule(
+    root,
+    "Ghidra/Processors/link",
+  );
   const source = join(root, "source.xml");
   const document =
     '<language_definitions><language id="link:LE:32:default"/></language_definitions>';
@@ -103,8 +108,10 @@ it.skipIf(process.platform === "win32")(
   "refuses a non-regular definition without waiting for a writer",
   async () => {
     const root = await createTestTempDirectory("rea-ghidra-ldefs-fifo-");
-    const languages = join(root, "Ghidra/Processors/pipe/data/languages");
-    await mkdir(languages, { recursive: true });
+    const languages = await simulatedLanguageModule(
+      root,
+      "Ghidra/Processors/pipe",
+    );
     execFileSync("mkfifo", [join(languages, "pipe.ldefs")]);
     const resources = new ArtifactResourceScope();
     await expect(

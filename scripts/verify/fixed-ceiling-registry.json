@@ -332,7 +332,7 @@
     },
     "\"The Ghidra language-definition read allowance\"": {
       "class": "protocol",
-      "reason": "Bounds Ghidra's own processor language XML descriptors (.ldefs, .pspec and .cspec) in the bring-your-own installation; no analysis input passes through them."
+      "reason": "Bounds Ghidra's own processor language descriptors (.ldefs, .pspec and .cspec XML, and the Module.manifest files that decide which .ldefs files Ghidra reads) in the bring-your-own installation; no analysis input passes through them."
     }
   },
   "src/ghidra/GhidraSessionErrorProjection.ts": {

@@ -114,6 +114,7 @@ import {
   AnalysisCancelledError,
 } from "../domain/analysisErrorCore.js";
 import type { GhidraInstallationHost } from "./GhidraInstallation.js";
+import { simulatedLanguageModule } from "./GhidraInstallation.fixture.js";
 import {
   GHIDRA_MUTATING_OPERATIONS,
   GHIDRA_SESSION_CAPABILITIES,
@@ -870,11 +871,10 @@ describe("Ghidra platform support", () => {
       const directory = await createTestTempDirectory(
         "rea-arm-profile-language-",
       );
-      const languages = join(
+      const languages = await simulatedLanguageModule(
         directory,
-        "Ghidra/Processors/fixture/data/languages",
+        "Ghidra/Processors/fixture",
       );
-      await mkdir(languages, { recursive: true });
       await writeFile(
         join(languages, "fixture.ldefs"),
         `<language_definitions><language processor="${architecture === "arm" ? "ARM" : "AARCH64"}" endian="little" size="${architecture === "arm" ? 32 : 64}" variant="fixture" id="${languageId}"><compiler name="Visual Studio" spec="fixture.cspec" id="windows"/></language></language_definitions>`,

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { tmpdir } from "node:os";
 import { join, parse, relative } from "node:path";
@@ -77,6 +77,20 @@ export const simulatedInstallDirectory = async (
   const directory = await createSimulatedInstallDirectory(prefix);
   onTestFinished(directory.dispose);
   return directory.path;
+};
+
+/**
+ * Create an installation module and return its `data/languages` folder.
+ * Ghidra reads `.ldefs` files only from folders with a Module.manifest.
+ */
+export const simulatedLanguageModule = async (
+  installDir: string,
+  module: string,
+): Promise<string> => {
+  const languages = join(installDir, module, "data", "languages");
+  await mkdir(languages, { recursive: true });
+  await writeFile(join(installDir, module, "Module.manifest"), "");
+  return languages;
 };
 
 /** A confirmed absent Java command for installation admission fixtures. */

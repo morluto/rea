@@ -613,21 +613,23 @@ The lane checks:
 
 - `architecture: null` and the unverified `provider_language` in the summary,
   in Evidence subjects and in the `segments` load image;
-- the committed `language_definition`: the four files' paths and SHA-256
-  digests against the installation;
+- the committed `language_definition`: its `installation` root, and the four
+  files' paths and SHA-256 digests against the installation;
 - every fixture instruction's mnemonic (Ghidra prefixes an instruction in a
   SuperH-4 delay slot with `_`), procedures, the call and its destination, and
   decompilation of the SuperH-4 routine;
 - CLI/MCP parity;
 - refusals before Ghidra starts, while the session is kept: images that do not
-  fit the 6809's declared 16-bit address size, an unknown language ID, an
-  undeclared compiler spec, a language beside `architecture`, and no
-  `provider_id`;
+  fit the 6809's declared 16-bit address size, an unknown language ID (with
+  the folders REA reads and the module copy that adds it), an undeclared
+  compiler spec, a language beside `architecture`, and no `provider_id`;
 - refusals at import, from the preparation script: `z80:LE:16:default`, whose
   `io` space is a second loaded space, and `avr8:LE:16:default`, whose default
   space is word-addressed;
 - in the copy of the installation, a SuperH-4 community module installed under
-  its own language ID: its snapshot replays while the definition is unchanged;
+  its own language ID, with an AppleDouble `._` file beside its `.ldefs`
+  file that Ghidra and REA skip: its snapshot replays while the definition is
+  unchanged;
   after its `.cspec` changes in place, the snapshot is refused and the profile
   and coordinate context change; restoring the file restores the identity;
 - unchanged source bytes and owned cleanup.

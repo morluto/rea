@@ -510,6 +510,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       const refused = admitGhidraLanguageOverride(
         override,
         catalog,
+        installation.installDir,
         installation.providerVersion,
       );
       if (refused !== null) return err(refused);

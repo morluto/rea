@@ -292,12 +292,27 @@ Ghidra limitations.
 - Windows Ghidra P0 does not admit provider languages.
 
 Before Ghidra starts, REA reads the installation's language catalog: the
-`.ldefs` files in `Ghidra/Processors` and `Ghidra/Extensions`. REA refuses the
-request unless all of these are true:
+`.ldefs` files that Ghidra 12.2 finds in the installation's modules. A module
+is a folder with a `Module.manifest` file, up to three levels below the
+installation's `Ghidra` or `GPL` folder, for example `Ghidra/Processors/x86`
+or `Ghidra/Extensions/<name>`. Ghidra searches the module's `data` folder at
+any depth. It skips the folder names that it excludes (such as `test` and
+`src`) and the names that the manifest lists as `DATA SEARCH IGNORE DIR`. It
+also skips the AppleDouble `._` files that macOS adds when it copies or
+archives files.
+
+REA does not read modules in Ghidra's user settings `Extensions` folder, where
+Ghidra's GUI installs extensions, because REA starts Ghidra with private
+settings. To use such a module, copy its folder, with its `Module.manifest`,
+into the installation's `Ghidra/Extensions` folder.
+
+REA refuses the request unless all of these are true:
 
 - Exactly one `.ldefs` entry defines the language ID, and the entry declares
-  the compiler spec. REA reads every `.ldefs` file up to 4 MiB; a larger one is
-  not examined and could define the same ID, so REA refuses the request.
+  the compiler spec. REA reads every `.ldefs` and `Module.manifest` file up
+  to 4 MiB. A larger `.ldefs` file, or the `.ldefs` files of a module whose
+  manifest is larger, are not examined and could define the same ID, so REA
+  refuses the request.
 - The `.sla`, `.pspec` and `.cspec` files that the entry names exist beside its
   `.ldefs` file. REA refuses a missing `.sla`, because Ghidra would compile it
   into its installation when it loads the language. REA reads a `.pspec` or
@@ -318,11 +333,25 @@ These are `load_selection_rejected` refusals. A catalog refusal names
 `provider_language` in `details.field`; an image that does not fit names no
 field, because the language or the base may be the wrong one.
 
+Some catalog refusals cannot be fixed by a different argument alone, so
+`remediation.action` names the fix and `details.diagnostics` gives the
+folders and files:
+
+| Refusal                           | Fix in `remediation.action`                                                                                                              |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| No module defines the ID          | Copy the module into the installation's `Ghidra/Extensions` folder.                                                                      |
+| More than one module defines it   | Remove all but one of the modules.                                                                                                       |
+| The `.sla` file is missing        | Compile it with Ghidra's `support/sleigh`, when its `.slaspec` is beside the `.ldefs` file; otherwise install a module that includes it. |
+| A `.pspec` or `.cspec` is missing | Install the complete module.                                                                                                             |
+
+Each also allows another language.
+
 A definition file that is larger than its read limit gives a
 `resource_constraint` refusal instead. `details.refusal` names the fixed
 allowance, its `limit` in bytes and the recovery. `details.diagnostics` gives
-the file's `path` and `role`, or for `.ldefs` files the number that REA did not
-examine. This release has no setting that raises these limits.
+the file's `path` and `role`, or for `.ldefs` and `Module.manifest` files the
+number that REA did not examine. This release has no setting that raises these
+limits.
 
 Ghidra starts with the first analysis call. After it imports the file and
 before analysis, REA's preparation script refuses the import unless all of
@@ -370,9 +399,12 @@ and the SHA-256 digests of the four definition files:
   `base_address` keeps no `raw_load`. REA versions that read only `version: 1`
   refuse these snapshots.
 - The analysis profile commits `language_selection:
-  "caller-provider-language"` and `language_definition` (`version: 1`): the
-  declared address size and, for each file, its path in the installation and
-  its SHA-256.
+  "caller-provider-language"` and `language_definition` (`version: 1`):
+  `root`, the folder that the file paths are relative to; the declared address
+  size; and, for each file, its path in that folder and its SHA-256. In this
+  release `root` is always `installation`, the Ghidra installation folder.
+  Another folder, such as Ghidra's user settings folder, would be a new `root`
+  value, not a new `version`; readers refuse a value that they do not know.
 - Function coordinates are keyed by the base and the provider language, as a
   variant load's are by its base and variant, so `compare_functions` matches
   every entry of one image. `function_coordinate_context` adds the four

@@ -1,5 +1,6 @@
 import { sha256Hex } from "../kernel/sha256Hex.js";
-import { readdir } from "node:fs/promises";
+import type { Dirent } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { z } from "zod";
 import { digestSchema } from "../domain/digests.js";
@@ -47,8 +48,16 @@ export const GHIDRA_LANGUAGE_DEFINITION_FILES = [
 export type GhidraLanguageDefinitionRole =
   (typeof GHIDRA_LANGUAGE_DEFINITION_FILES)[number]["role"];
 
+/**
+ * The folder a definition's paths are relative to. `installation` is the
+ * Ghidra installation directory. A value never changes meaning, and readers
+ * refuse a value they do not know, so another folder (Ghidra's user settings
+ * folder) is a new value, not a new `version`.
+ */
+export const GHIDRA_LANGUAGE_DEFINITION_ROOTS = ["installation"] as const;
+
 const definitionFileSchema = z.strictObject({
-  /** Path inside the installation directory, with "/" separators. */
+  /** Path inside the definition's root folder, with "/" separators. */
   path: z.string().min(1),
   sha256: digestSchema,
 });
@@ -56,12 +65,13 @@ const definitionFileSchema = z.strictObject({
 /**
  * Version 1 of the catalog entry a caller-selected language resolves to. A
  * community module can change in place under the same language ID, so
- * identity covers these bytes, not only the ID. `address_bits` is the
- * entry's declared size; the import check requires the default address space
- * to match it.
+ * identity covers these bytes, not only the ID. All four files sit in one
+ * folder, so one `root` covers them. `address_bits` is the entry's declared
+ * size; the import check requires the default address space to match it.
  */
 export const ghidraLanguageDefinitionSchema = z.strictObject({
   version: z.literal(1),
+  root: z.enum(GHIDRA_LANGUAGE_DEFINITION_ROOTS),
   address_bits: z.int().min(1).max(64),
   files: z.strictObject({
     ldefs: definitionFileSchema,
@@ -97,14 +107,49 @@ export interface GhidraCatalogLanguage extends GhidraLanguageDefinition {
 
 interface GhidraLanguageCatalog {
   readonly definitions: readonly GhidraCatalogLanguage[];
+  /**
+   * Files over the read allowance: `.ldefs` files, and manifests whose
+   * modules were not searched. Either may hide a definition.
+   */
   readonly oversizedFiles: readonly string[];
 }
 
-// Language definitions are small XML files; refuse anything implausibly large.
+// Language definitions and module manifests are small text files; refuse
+// anything implausibly large.
 const MAX_LDEFS_BYTES = 4 * 1024 * 1024;
-// Processor modules ship under Processors; installed extensions may add more.
-const LANGUAGE_ROOTS = ["Ghidra/Processors", "Ghidra/Extensions"] as const;
 const CATALOG_CONCURRENCY = 8;
+
+/*
+ * Where a release Ghidra 12.2 finds `.ldefs` files in its installation
+ * (ModuleUtilities.findModuleRootDirectories and GModule). A module is a folder
+ * that contains a Module.manifest, at most three levels below `Ghidra` or
+ * `GPL`, not inside another module or a folder named `build`. Ghidra searches
+ * each module's `data` and `build/data` folders recursively, skips excluded
+ * folder names and the manifest's DATA SEARCH IGNORE DIR names at any depth,
+ * skips AppleDouble `._` files, and keeps names that end with `.ldefs`.
+ * Symbolic links are followed. Ghidra also reads modules from its user settings
+ * Extensions folder; REA starts Ghidra with private settings, so it reads only
+ * the installation.
+ */
+const MODULE_SEARCH_ROOTS = ["GPL", "Ghidra"] as const;
+const MAX_MODULE_DEPTH = 3;
+const MODULE_MANIFEST = "Module.manifest";
+const EXCLUDED_DATA_DIRECTORIES: ReadonlySet<string> = new Set([
+  ".svn",
+  "bin",
+  "classes",
+  "developer_scripts",
+  "ghidra_scripts",
+  "help",
+  "os",
+  "resources",
+  "src",
+  "test",
+]);
+const DATA_SEARCH_IGNORE_DIR = "DATA SEARCH IGNORE DIR:";
+const MODULE_FILE_LICENSE = "MODULE FILE LICENSE:";
+// Ghidra decodes a manifest as UTF-8 with replacement and keeps a BOM.
+const MANIFEST_TEXT = new TextDecoder("utf-8", { ignoreBOM: true });
 
 /** Parse the `<language>` elements of one `.ldefs` document. */
 const parseGhidraLanguageDefinitions = (
@@ -148,27 +193,6 @@ const parseGhidraLanguageDefinitions = (
     });
   }
   return definitions;
-};
-
-const languageDirectories = async (
-  installDir: string,
-  signal: AbortSignal | undefined,
-): Promise<string[]> => {
-  const directories: string[] = [];
-  for (const root of LANGUAGE_ROOTS) {
-    assertArtifactReadActive(signal);
-    let modules: string[];
-    try {
-      modules = await readdir(join(installDir, root));
-    } catch (cause: unknown) {
-      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-        continue;
-      throw cause;
-    }
-    for (const module of modules.sort())
-      directories.push(join(installDir, root, module, "data", "languages"));
-  }
-  return directories;
 };
 
 /**
@@ -276,40 +300,215 @@ const runBoundedWorkers = async (
   if (failures.length > 0) throw mergeCatalogFailures(failures);
 };
 
-const discoverLanguageDefinitionFiles = async (
-  directories: readonly string[],
+/** Failures for which Java's File.exists and File.isDirectory answer false. */
+const isAbsentPath = (cause: unknown): boolean =>
+  cause instanceof Error &&
+  "code" in cause &&
+  (cause.code === "ENOENT" ||
+    cause.code === "ENOTDIR" ||
+    cause.code === "ELOOP" ||
+    cause.code === "ENAMETOOLONG");
+
+/**
+ * One folder entry. Symbolic links are followed, as Java's File.isDirectory
+ * and File.exists do; a link whose target is absent is `dangling`.
+ */
+interface FolderEntry {
+  readonly path: string;
+  readonly name: string;
+  readonly kind: "folder" | "other" | "dangling";
+}
+
+/**
+ * A folder's entries in name order. An absent folder has none; a folder that
+ * cannot be read throws.
+ */
+const listFolder = async (
+  folder: string,
+  signal: AbortSignal | undefined,
+): Promise<FolderEntry[]> => {
+  assertArtifactReadActive(signal);
+  let entries: Dirent[];
+  try {
+    entries = await readdir(folder, { withFileTypes: true });
+  } catch (cause: unknown) {
+    if (isAbsentPath(cause)) return [];
+    throw cause;
+  }
+  entries.sort((left, right) =>
+    left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
+  );
+  const listed: FolderEntry[] = [];
+  for (const entry of entries) {
+    const { name } = entry;
+    const path = join(folder, name);
+    let kind: FolderEntry["kind"] = entry.isDirectory() ? "folder" : "other";
+    if (entry.isSymbolicLink())
+      try {
+        kind = (await stat(path)).isDirectory() ? "folder" : "other";
+      } catch (cause: unknown) {
+        if (!isAbsentPath(cause)) throw cause;
+        kind = "dangling";
+      }
+    listed.push({ path, name, kind });
+  }
+  return listed;
+};
+
+const subfolders = (entries: readonly FolderEntry[]): string[] =>
+  entries
+    .filter(({ kind, name }) => kind === "folder" && name !== "build")
+    .map(({ path }) => path);
+
+/**
+ * Module folders of the installation, by Ghidra's module search. Each
+ * candidate is listed once: it is a module if it holds a Module.manifest, and
+ * otherwise its folders are the next candidates.
+ */
+const findModuleRoots = async (
+  installDir: string,
   signal: AbortSignal | undefined,
 ): Promise<string[]> => {
-  const slots: string[][] = Array.from(
-    { length: directories.length },
-    () => [],
+  const listAll = async (folders: readonly string[]) => {
+    const listings: FolderEntry[][] = folders.map(() => []);
+    await runBoundedWorkers(
+      folders.length,
+      CATALOG_CONCURRENCY,
+      async (index) => {
+        listings[index] = await listFolder(folders[index]!, signal);
+      },
+    );
+    return listings;
+  };
+  const modules: string[] = [];
+  let candidates = (
+    await listAll(MODULE_SEARCH_ROOTS.map((root) => join(installDir, root)))
+  ).flatMap(subfolders);
+  for (
+    let depth = 1;
+    depth <= MAX_MODULE_DEPTH && candidates.length > 0;
+    depth++
+  ) {
+    const listings = await listAll(candidates);
+    const next: string[] = [];
+    listings.forEach((entries, index) => {
+      if (
+        entries.some(
+          ({ name, kind }) => name === MODULE_MANIFEST && kind !== "dangling",
+        )
+      )
+        modules.push(candidates[index]!);
+      else if (depth < MAX_MODULE_DEPTH) next.push(...subfolders(entries));
+    });
+    candidates = next;
+  }
+  return modules.sort();
+};
+
+/** Java's String.trim: strips code units up to U+0020 at both ends. */
+const javaTrim = (value: string): string => {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) <= 0x20) start++;
+  while (end > start && value.charCodeAt(end - 1) <= 0x20) end--;
+  return value.slice(start, end);
+};
+
+/**
+ * The DATA SEARCH IGNORE DIR names of a manifest, as ModuleManifestFile reads
+ * them. A `MODULE FILE LICENSE:` value without a space makes Ghidra discard
+ * the whole manifest, so it ignores no folder names.
+ */
+const parseDataSearchIgnoreDirs = (text: string): ReadonlySet<string> => {
+  const ignored = new Set<string>();
+  for (const line of text.split(/\r\n|\r|\n/u)) {
+    const trimmed = javaTrim(line);
+    if (trimmed.startsWith(MODULE_FILE_LICENSE)) {
+      if (!javaTrim(trimmed.slice(MODULE_FILE_LICENSE.length)).includes(" "))
+        return new Set();
+    } else if (trimmed.startsWith(DATA_SEARCH_IGNORE_DIR))
+      ignored.add(javaTrim(trimmed.slice(DATA_SEARCH_IGNORE_DIR.length)));
+  }
+  return ignored;
+};
+
+/** A module's ignored data folder names; undefined when its manifest is oversized. */
+const readDataSearchIgnoreDirs = (
+  manifest: string,
+  resources: ArtifactResourceScope,
+  signal: AbortSignal | undefined,
+): Promise<ReadonlySet<string> | undefined> =>
+  withArtifactRegularFile(
+    manifest,
+    resources,
+    signal,
+    async ({ handle: file }) => {
+      const bytes = await readBoundedFileBytes(file, MAX_LDEFS_BYTES, {
+        signal,
+        cancellationFailure: (reason) =>
+          new RegularFileOperationCancelled(reason),
+      });
+      return bytes === undefined
+        ? undefined
+        : parseDataSearchIgnoreDirs(MANIFEST_TEXT.decode(bytes));
+    },
+    "follow",
   );
+
+/** The `.ldefs` files Ghidra finds in one module. */
+const findModuleDefinitionFiles = async (
+  moduleRoot: string,
+  ignored: ReadonlySet<string>,
+  signal: AbortSignal | undefined,
+): Promise<string[]> => {
+  const files: string[] = [];
+  const search = async (folder: string): Promise<void> => {
+    for (const { path, name, kind } of await listFolder(folder, signal)) {
+      if (kind === "folder") {
+        if (!EXCLUDED_DATA_DIRECTORIES.has(name) && !ignored.has(name))
+          await search(path);
+      } else if (!name.startsWith("._") && name.endsWith(".ldefs"))
+        files.push(path);
+    }
+  };
+  // An absent build folder lists as empty, as Ghidra skips it.
+  for (const root of [moduleRoot, join(moduleRoot, "build")])
+    await search(join(root, "data"));
+  return files;
+};
+
+/**
+ * The `.ldefs` files of every installation module, and the manifests over the
+ * read allowance, whose modules remain unexamined.
+ */
+const discoverLanguageDefinitionFiles = async (
+  installDir: string,
+  resources: ArtifactResourceScope,
+  signal: AbortSignal | undefined,
+): Promise<{ files: string[]; oversizedManifests: string[] }> => {
+  const modules = await findModuleRoots(installDir, signal);
+  const files: string[][] = modules.map(() => []);
+  const oversizedManifests: string[] = [];
   await runBoundedWorkers(
-    directories.length,
+    modules.length,
     CATALOG_CONCURRENCY,
     async (index) => {
-      assertArtifactReadActive(signal);
-      const directory = directories[index]!;
-      let entries: string[];
-      try {
-        entries = await readdir(directory);
-      } catch (cause: unknown) {
-        // A module may contain no language directory; inability to read one is not absence.
-        if (
-          cause instanceof Error &&
-          "code" in cause &&
-          (cause.code === "ENOENT" || cause.code === "ENOTDIR")
-        )
-          return;
-        throw cause;
-      }
-      const ldefs: string[] = [];
-      for (const entry of entries.sort())
-        if (entry.endsWith(".ldefs")) ldefs.push(join(directory, entry));
-      slots[index] = ldefs;
+      const manifest = join(modules[index]!, MODULE_MANIFEST);
+      const ignored = await readDataSearchIgnoreDirs(
+        manifest,
+        resources,
+        signal,
+      );
+      if (ignored === undefined) oversizedManifests.push(manifest);
+      else
+        files[index] = await findModuleDefinitionFiles(
+          modules[index]!,
+          ignored,
+          signal,
+        );
     },
   );
-  return slots.flat();
+  return { files: files.flat(), oversizedManifests: oversizedManifests.sort() };
 };
 
 /**
@@ -323,8 +522,11 @@ export const readGhidraLanguageCatalog = (
   signal?: AbortSignal,
 ): Promise<GhidraLanguageCatalog> =>
   resources.run(async () => {
-    const directories = await languageDirectories(installDir, signal);
-    const files = await discoverLanguageDefinitionFiles(directories, signal);
+    const { files, oversizedManifests } = await discoverLanguageDefinitionFiles(
+      installDir,
+      resources,
+      signal,
+    );
     // An empty scan starts no definition reads that could observe cancellation.
     assertArtifactReadActive(signal);
     const results = new Array<readonly GhidraCatalogLanguage[] | undefined>(
@@ -343,9 +545,19 @@ export const readGhidraLanguageCatalog = (
     );
     return {
       definitions: results.flatMap((result) => result ?? []),
-      oversizedFiles: files.filter((_, index) => results[index] === undefined),
+      oversizedFiles: [
+        ...oversizedManifests,
+        ...files.filter((_, index) => results[index] === undefined),
+      ],
     };
   });
+
+/** Why no installation module defines a language ID, and where a module goes. */
+const unknownLanguageFacts = (installDir: string) => ({
+  scope:
+    "REA reads the modules installed under the installation's Ghidra folder (such as Ghidra/Processors and Ghidra/Extensions) and GPL folder, not modules in Ghidra's user settings Extensions folder, where Ghidra's GUI installs extensions",
+  extensionsDir: join(installDir, "Ghidra", "Extensions"),
+});
 
 /**
  * Check a configured import language against the installation before launch,
@@ -354,6 +566,7 @@ export const readGhidraLanguageCatalog = (
 export const admitGhidraLanguageOverride = (
   override: GhidraLanguageOverride,
   catalog: GhidraLanguageCatalog,
+  installDir: string,
   providerVersion: string,
 ): ConfigurationError | AnalysisResourceConstraintError | null => {
   const language = catalog.definitions.find(
@@ -371,6 +584,7 @@ export const admitGhidraLanguageOverride = (
           setting: "REA_GHIDRA_LANGUAGE_ID",
         },
       );
+    const { scope, extensionsDir } = unknownLanguageFacts(installDir);
     return new ConfigurationError("Invalid REA environment configuration", {
       settings: [
         {
@@ -378,6 +592,8 @@ export const admitGhidraLanguageOverride = (
           constraint: `is not a language defined by Ghidra ${providerVersion}`,
         },
       ],
+      remediationAction: `Set REA_GHIDRA_LANGUAGE_ID, in the environment that starts REA, to a language the installation defines, or copy the module folder that defines ${override.languageId}, with its Module.manifest, into ${extensionsDir}; then rerun. ${scope}.`,
+      diagnostics: { install_dir: installDir, extensions_dir: extensionsDir },
     });
   }
   const compilerSpecIds = language.compilers.map((compiler) => compiler.id);
@@ -463,11 +679,58 @@ const definitionSizeRefusal = (
  * allowance, which carries the limit and its recovery.
  */
 export type GhidraLanguageDefinitionRefusal =
-  | { readonly kind: "selection"; readonly reason: string }
+  | {
+      readonly kind: "selection";
+      readonly reason: string;
+      /** The next step, when it is not to correct the selection. */
+      readonly recovery?: SelectionRecovery;
+    }
   | { readonly kind: "limit"; readonly error: AnalysisResourceConstraintError };
 
-const selectionRefused = (reason: string) =>
-  err({ kind: "selection", reason } as const);
+interface SelectionRecovery {
+  readonly action: string;
+  readonly diagnostics: NonNullable<AnalysisErrorOptions["diagnostics"]>;
+}
+
+const selectionRefused = (reason: string, recovery?: SelectionRecovery) =>
+  err({
+    kind: "selection",
+    reason,
+    ...(recovery === undefined ? {} : { recovery }),
+  } as const);
+
+/**
+ * Ghidra compiles `<name>.slaspec` beside the `.ldefs` file into a missing
+ * `<name>.sla` (SleighLanguageFile.fromSlaFilename); support/sleigh is the
+ * same compiler.
+ */
+const missingSlaRecovery = (
+  installDir: string,
+  directory: string,
+  slaName: string,
+  siblings: ReadonlySet<string>,
+): SelectionRecovery => {
+  const slaspecName = slaName.endsWith(".sla")
+    ? `${slaName.slice(0, -".sla".length)}.slaspec`
+    : undefined;
+  const slaPath = join(directory, slaName);
+  if (slaspecName === undefined || !siblings.has(slaspecName))
+    return {
+      action: `Install a module that includes ${slaName}${slaspecName === undefined ? "" : ` or ${slaspecName}`}, or select another language, and retry.`,
+      diagnostics: { sla_path: slaPath, input: "provider_language" },
+    };
+  const slaspecPath = join(directory, slaspecName);
+  const compiler = join(installDir, "support", "sleigh");
+  return {
+    action: `Compile the module's SLEIGH specification with ${compiler} ${slaspecPath}, which writes ${slaPath}, then retry.`,
+    diagnostics: {
+      sla_path: slaPath,
+      slaspec_path: slaspecPath,
+      compiler,
+      input: "provider_language",
+    },
+  };
+};
 
 /** Ghidra resolves these names beside the `.ldefs` file; REA resolves nothing else. */
 const isSiblingFileName = (name: string): boolean =>
@@ -528,7 +791,7 @@ export const resolveGhidraLanguageDefinition = (
         kind: "limit",
         error: definitionSizeRefusal(
           "ldefs",
-          `REA cannot confirm that ${languageId} has exactly one .ldefs entry, because installed .ldefs files exceeded the size limit and were not examined.`,
+          `REA cannot confirm that ${languageId} has exactly one .ldefs entry, because installed .ldefs or Module.manifest files exceeded the size limit and were not examined.`,
           {
             path: unexamined,
             oversized_definition_count: catalog.oversizedFiles.length,
@@ -540,16 +803,34 @@ export const resolveGhidraLanguageDefinition = (
       (language) => language.id === languageId,
     );
     const language = matches[0];
-    if (language === undefined)
+    if (language === undefined) {
+      const { scope, extensionsDir } = unknownLanguageFacts(installDir);
       return selectionRefused(
-        `${languageId} is not a language defined by Ghidra ${providerVersion}`,
+        `${languageId} is not a language defined by Ghidra ${providerVersion}. ${scope}`,
+        {
+          action: `Select a provider_language the installation defines, or copy the module folder that defines ${languageId}, with its Module.manifest, into ${extensionsDir} and retry.`,
+          diagnostics: {
+            install_dir: installDir,
+            extensions_dir: extensionsDir,
+            input: "provider_language",
+          },
+        },
       );
-    if (matches.length > 1)
+    }
+    if (matches.length > 1) {
+      const ldefsPaths = matches.map((match) => installPath(match.ldefsPath));
       return selectionRefused(
-        `${languageId} is defined by more than one .ldefs entry (${matches
-          .map((match) => installPath(match.ldefsPath))
-          .join(", ")}); REA cannot tell which one Ghidra loads`,
+        `${languageId} is defined by more than one .ldefs entry (${ldefsPaths.join(", ")}); REA cannot tell which one Ghidra loads`,
+        {
+          action: `Remove all but one of the modules that define ${languageId} from the installation, or select another language, and retry.`,
+          diagnostics: {
+            install_dir: installDir,
+            ldefs_paths: ldefsPaths,
+            input: "provider_language",
+          },
+        },
       );
+    }
     const compiler = language.compilers.find(
       (candidate) => candidate.id === compilerSpecId,
     );
@@ -586,13 +867,23 @@ export const resolveGhidraLanguageDefinition = (
         return selectionRefused(
           `${languageId} names its ${role} file ${JSON.stringify(name)}; REA resolves definition files only beside the .ldefs file`,
         );
+      const path = join(directory, name);
       if (!siblings.has(name))
         return selectionRefused(
           role === "sla"
-            ? `${languageId} has no compiled SLEIGH file ${name}. Ghidra would compile it into its installation when it loads the language, and REA does not change the installation; compile the module first`
+            ? `${languageId} has no compiled SLEIGH file ${name}. Ghidra would compile it into its installation when it loads the language, and REA does not change the installation`
             : `${languageId} names ${role} file ${name}, which is not beside its .ldefs file`,
+          role === "sla"
+            ? missingSlaRecovery(installDir, directory, name, siblings)
+            : {
+                action: `Install the complete module that defines ${languageId}, or select another language, and retry.`,
+                diagnostics: {
+                  path,
+                  role,
+                  input: "provider_language",
+                },
+              },
         );
-      const path = join(directory, name);
       const { maxBytes } = definitionReadAllowance(role);
       const digest = await digestFile(path, maxBytes, resources, signal);
       if (digest === undefined)
@@ -609,6 +900,7 @@ export const resolveGhidraLanguageDefinition = (
     return ok(
       ghidraLanguageDefinitionSchema.parse({
         version: 1,
+        root: "installation",
         address_bits: language.size,
         files,
       }),

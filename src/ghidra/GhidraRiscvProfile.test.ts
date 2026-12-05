@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   afterAll,
@@ -45,6 +45,7 @@ import {
 import {
   createSimulatedInstallDirectory,
   ghidraProfileInstallationHost as host,
+  simulatedLanguageModule,
 } from "./GhidraInstallation.fixture.js";
 import { ghidraPinnedLanguage } from "./GhidraAnalysisProfile.js";
 
@@ -131,8 +132,10 @@ beforeAll(async () => {
   );
   installDir = directory.path;
   disposeInstallDir = directory.dispose;
-  const languages = join(installDir, "Ghidra/Processors/RISCV/data/languages");
-  await mkdir(languages, { recursive: true });
+  const languages = await simulatedLanguageModule(
+    installDir,
+    "Ghidra/Processors/RISCV",
+  );
   await writeFile(join(languages, "riscv.ldefs"), RISCV_LDEFS);
 });
 afterAll(async () => {

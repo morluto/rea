@@ -269,6 +269,7 @@ describe("Ghidra caller-selected raw language", () => {
         applyProcessorLabels: false,
         languageDefinition: {
           version: 1,
+          root: "installation",
           address_bits: 32,
           files: Object.fromEntries(
             GHIDRA_LANGUAGE_DEFINITION_FILES.map(({ role }) => [

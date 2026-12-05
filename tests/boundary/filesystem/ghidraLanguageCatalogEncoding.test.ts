@@ -1,9 +1,10 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { readGhidraLanguageCatalog } from "../../../src/ghidra/GhidraLanguageCatalog.js";
 import { catalogLanguage } from "../../fixtures/ghidraLanguageCatalog.js";
+import { simulatedLanguageModule } from "../../../src/ghidra/GhidraInstallation.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const xml = `<language_definitions>
@@ -16,8 +17,10 @@ const xml = `<language_definitions>
 </language_definitions>`;
 const languageDirectory = async () => {
   const root = await createTestTempDirectory("rea-ghidra-xml-encoding-");
-  const directory = join(root, "Ghidra/Processors/toy/data/languages");
-  await mkdir(directory, { recursive: true });
+  const directory = await simulatedLanguageModule(
+    root,
+    "Ghidra/Processors/toy",
+  );
   return { root, directory };
 };
 

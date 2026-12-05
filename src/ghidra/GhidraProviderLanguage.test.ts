@@ -11,7 +11,10 @@ import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { functionCoordinateContextsEqual } from "../domain/native/functionCoordinateContext.js";
 import { providerLanguageRawTarget } from "../domain/rawBinary.fixture.js";
 import { silentLogger } from "../logger.js";
-import { ghidraProfileInstallationHost as host } from "./GhidraInstallation.fixture.js";
+import {
+  ghidraProfileInstallationHost as host,
+  simulatedLanguageModule,
+} from "./GhidraInstallation.fixture.js";
 import { resolveGhidraLanguageDefinition } from "./GhidraLanguageCatalog.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { GhidraProvider } from "./GhidraProvider.js";
@@ -41,6 +44,18 @@ const COMMUNITY_LDEFS = `<?xml version="1.0" encoding="UTF-8"?>
             version="1.0" slafile="uncompiled.sla" processorspec="f5.pspec"
             id="F5N:LE:32:default">
     <description>Sources only</description>
+    <compiler name="default" spec="f5.cspec" id="default"/>
+  </language>
+  <language processor="F5M" endian="little" size="32" variant="default"
+            version="1.0" slafile="missing.sla" processorspec="f5.pspec"
+            id="F5M:LE:32:default">
+    <description>Neither compiled nor compilable</description>
+    <compiler name="default" spec="f5.cspec" id="default"/>
+  </language>
+  <language processor="F5P" endian="little" size="32" variant="default"
+            version="1.0" slafile="f5.sla" processorspec="absent.pspec"
+            id="F5P:LE:32:default">
+    <description>Incomplete module</description>
     <compiler name="default" spec="f5.cspec" id="default"/>
   </language>
   <language processor="F5U" endian="little" size="32" variant="default"
@@ -77,22 +92,36 @@ const FILES = {
   "f5.pspec": "<processor_spec/>",
   "f5.cspec": "<compiler_spec/>",
 } as const;
+// Ghidra would compile this into uncompiled.sla on first load.
+const UNCOMPILED_SLASPEC = "define endian=little;";
 
 const sha256 = (text: string): string =>
   createHash("sha256").update(text).digest("hex");
 const MODULE = "Ghidra/Processors/F5/data/languages";
+const DUPLICATE = "Ghidra/Extensions/F5D/data/languages";
+
+const writeCommunityModule = async (root: string): Promise<void> => {
+  const languages = await simulatedLanguageModule(root, "Ghidra/Processors/F5");
+  await writeFile(join(languages, "f5.ldefs"), COMMUNITY_LDEFS);
+  for (const [name, text] of Object.entries(FILES))
+    await writeFile(join(languages, name), text);
+  await writeFile(join(languages, "uncompiled.slaspec"), UNCOMPILED_SLASPEC);
+};
 
 let installDir = "";
 beforeAll(async () => {
   installDir = await mkdtemp(join(tmpdir(), "rea-ghidra-provider-language-"));
-  await mkdir(join(installDir, MODULE), { recursive: true });
-  await writeFile(join(installDir, MODULE, "f5.ldefs"), COMMUNITY_LDEFS);
-  for (const [name, text] of Object.entries(FILES))
-    await writeFile(join(installDir, MODULE, name), text);
-  const duplicate = join(installDir, "Ghidra/Extensions/F5D/data/languages");
-  await mkdir(duplicate, { recursive: true });
+  await writeCommunityModule(installDir);
+  const duplicate = await simulatedLanguageModule(
+    installDir,
+    "Ghidra/Extensions/F5D",
+  );
   await writeFile(join(duplicate, "dup.ldefs"), DUPLICATE_LDEFS);
 });
+
+// What an unknown ID's refusal says REA reads, and does not read.
+const SCOPE =
+  "REA reads the modules installed under the installation's Ghidra folder (such as Ghidra/Processors and Ghidra/Extensions) and GPL folder, not modules in Ghidra's user settings Extensions folder, where Ghidra's GUI installs extensions";
 afterAll(async () => {
   if (installDir !== "") await rm(installDir, { recursive: true, force: true });
 });
@@ -111,6 +140,7 @@ describe("Ghidra provider language catalog resolution", () => {
       ok: true,
       value: {
         version: 1,
+        root: "installation",
         address_bits: 32,
         files: {
           ldefs: {
@@ -131,46 +161,117 @@ describe("Ghidra provider language catalog resolution", () => {
     });
   });
 
+  // A refusal names its own recovery where correcting the selection is not
+  // the only fix; the rest keep the generic one.
+  const unknown = (languageId: string) => ({
+    reason: `${languageId} is not a language defined by Ghidra 12.1.4. ${SCOPE}`,
+    recovery: {
+      action: `Select a provider_language the installation defines, or copy the module folder that defines ${languageId}, with its Module.manifest, into ${join(installDir, "Ghidra", "Extensions")} and retry.`,
+      diagnostics: {
+        install_dir: installDir,
+        extensions_dir: join(installDir, "Ghidra", "Extensions"),
+        input: "provider_language",
+      },
+    },
+  });
+  const languages = () => join(installDir, MODULE);
   it.each([
-    [
-      "Absent:LE:32:default",
-      "default",
-      "Absent:LE:32:default is not a language defined by Ghidra 12.1.4",
-    ],
-    [
-      "F5H:LE:32:default",
-      "default",
-      "F5H:LE:32:default is not a language defined by Ghidra 12.1.4",
-    ],
+    ["Absent:LE:32:default", "default", () => unknown("Absent:LE:32:default")],
+    ["F5H:LE:32:default", "default", () => unknown("F5H:LE:32:default")],
     [
       "F5D:LE:32:default",
       "default",
-      `F5D:LE:32:default is defined by more than one .ldefs entry (${MODULE}/f5.ldefs, Ghidra/Extensions/F5D/data/languages/dup.ldefs); REA cannot tell which one Ghidra loads`,
+      () => ({
+        reason: `F5D:LE:32:default is defined by more than one .ldefs entry (${DUPLICATE}/dup.ldefs, ${MODULE}/f5.ldefs); REA cannot tell which one Ghidra loads`,
+        recovery: {
+          action:
+            "Remove all but one of the modules that define F5D:LE:32:default from the installation, or select another language, and retry.",
+          diagnostics: {
+            install_dir: installDir,
+            ldefs_paths: [`${DUPLICATE}/dup.ldefs`, `${MODULE}/f5.ldefs`],
+            input: "provider_language",
+          },
+        },
+      }),
     ],
     [
       "F5SH:LE:32:community",
       "gcc",
-      "compiler_spec_id must be one of F5SH:LE:32:community's compiler specs: default",
+      () => ({
+        reason:
+          "compiler_spec_id must be one of F5SH:LE:32:community's compiler specs: default",
+      }),
     ],
     [
       "F5N:LE:32:default",
       "default",
-      "F5N:LE:32:default has no compiled SLEIGH file uncompiled.sla. Ghidra would compile it into its installation when it loads the language, and REA does not change the installation; compile the module first",
+      () => ({
+        reason:
+          "F5N:LE:32:default has no compiled SLEIGH file uncompiled.sla. Ghidra would compile it into its installation when it loads the language, and REA does not change the installation",
+        recovery: {
+          action: `Compile the module's SLEIGH specification with ${join(installDir, "support", "sleigh")} ${join(languages(), "uncompiled.slaspec")}, which writes ${join(languages(), "uncompiled.sla")}, then retry.`,
+          diagnostics: {
+            sla_path: join(languages(), "uncompiled.sla"),
+            slaspec_path: join(languages(), "uncompiled.slaspec"),
+            compiler: join(installDir, "support", "sleigh"),
+            input: "provider_language",
+          },
+        },
+      }),
+    ],
+    [
+      "F5M:LE:32:default",
+      "default",
+      () => ({
+        reason:
+          "F5M:LE:32:default has no compiled SLEIGH file missing.sla. Ghidra would compile it into its installation when it loads the language, and REA does not change the installation",
+        recovery: {
+          action:
+            "Install a module that includes missing.sla or missing.slaspec, or select another language, and retry.",
+          diagnostics: {
+            sla_path: join(languages(), "missing.sla"),
+            input: "provider_language",
+          },
+        },
+      }),
+    ],
+    [
+      "F5P:LE:32:default",
+      "default",
+      () => ({
+        reason:
+          "F5P:LE:32:default names pspec file absent.pspec, which is not beside its .ldefs file",
+        recovery: {
+          action:
+            "Install the complete module that defines F5P:LE:32:default, or select another language, and retry.",
+          diagnostics: {
+            path: join(languages(), "absent.pspec"),
+            role: "pspec",
+            input: "provider_language",
+          },
+        },
+      }),
     ],
     [
       "F5U:LE:32:default",
       "default",
-      'F5U:LE:32:default names its sla file "../f5.sla"; REA resolves definition files only beside the .ldefs file',
+      () => ({
+        reason:
+          'F5U:LE:32:default names its sla file "../f5.sla"; REA resolves definition files only beside the .ldefs file',
+      }),
     ],
     [
       "F5Z:LE:128:default",
       "default",
-      "F5Z:LE:128:default declares no address size from 1 to 64 bits in its .ldefs entry",
+      () => ({
+        reason:
+          "F5Z:LE:128:default declares no address size from 1 to 64 bits in its .ldefs entry",
+      }),
     ],
-  ])("refuses %s with %s", async (languageId, compilerSpecId, reason) => {
+  ])("refuses %s with %s", async (languageId, compilerSpecId, refusal) => {
     expect(await resolve(languageId, compilerSpecId)).toEqual({
       ok: false,
-      error: { kind: "selection", reason },
+      error: { kind: "selection", ...refusal() },
     });
   });
 });
@@ -206,6 +307,17 @@ describe("Ghidra provider language catalog bounds", () => {
   // reports the limit and its recovery, not a load selection to correct.
   it.each([
     {
+      name: "an unexamined module manifest",
+      file: "Ghidra/Extensions/Huge/Module.manifest",
+      limit: LDEFS_LIMIT,
+      boundary: "language_definition_bytes",
+      allowance: definitionAllowance,
+      // The module's ignored folders are unknown, so its .ldefs files are
+      // unexamined too.
+      languages: ["F5SH:LE:32:community", "Absent:LE:32:default"],
+      diagnostics: { oversized_definition_count: 1 },
+    },
+    {
       name: "an unexamined .ldefs",
       file: "Ghidra/Extensions/Huge/data/languages/huge.ldefs",
       limit: LDEFS_LIMIT,
@@ -238,10 +350,8 @@ describe("Ghidra provider language catalog bounds", () => {
     "refuses $name over its fixed read allowance",
     async ({ file, limit, boundary, allowance, languages, diagnostics }) => {
       const root = await createTestTempDirectory("rea-ghidra-language-bound-");
-      await mkdir(join(root, MODULE), { recursive: true });
-      await writeFile(join(root, MODULE, "f5.ldefs"), COMMUNITY_LDEFS);
-      for (const [name, text] of Object.entries(FILES))
-        await writeFile(join(root, MODULE, name), text);
+      await writeCommunityModule(root);
+      await simulatedLanguageModule(root, "Ghidra/Extensions/Huge");
       const path = join(root, file);
       await mkdir(dirname(path), { recursive: true });
       await writeFile(path, "");
@@ -297,6 +407,7 @@ describe("Ghidra provider language profile", () => {
       language_selection: "caller-provider-language",
       language_definition: {
         version: 1,
+        root: "installation",
         address_bits: 32,
         files: { sla: { sha256: sha256(FILES["f5.sla"]) } },
       },
@@ -353,12 +464,21 @@ describe("Ghidra provider language profile", () => {
       target("Absent:LE:32:default", { entryPoint: "0x0" }),
     );
     if (resolved.ok) throw new Error("expected a refusal");
+    const extensionsDir = join(installDir, "Ghidra", "Extensions");
     expect(projectAnalysisError(resolved.error)).toMatchObject({
       code: "invalid_request",
+      remediation: {
+        action: `Select a provider_language the installation defines, or copy the module folder that defines Absent:LE:32:default, with its Module.manifest, into ${extensionsDir} and retry.`,
+      },
       details: {
-        reason: "Absent:LE:32:default is not a language defined by Ghidra 12.2",
+        reason: `Absent:LE:32:default is not a language defined by Ghidra 12.2. ${SCOPE}`,
         constraint: "load_selection_rejected",
         field: "provider_language",
+        diagnostics: {
+          install_dir: installDir,
+          extensions_dir: extensionsDir,
+          input: "provider_language",
+        },
       },
     });
   });

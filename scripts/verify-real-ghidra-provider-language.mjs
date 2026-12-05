@@ -160,6 +160,7 @@ await withServer(ghidra, async ({ call, refuse, fail }) => {
   assert.equal(parameters.processor_labels, "not-applied");
   assert.equal(parameters.architecture, null);
   const definition = parameters.language_definition;
+  assert.equal(definition.root, "installation");
   assert.equal(definition.address_bits, 32);
   const languages = "Ghidra/Processors/SuperH4/data/languages";
   for (const [role, name] of [
@@ -355,8 +356,9 @@ await withServer(ghidra, async ({ call, refuse, fail }) => {
         provider_language: { ...SH4, language_id: "Absent:LE:32:default" },
         entry_point: "0x0",
       },
+      // The refusal says which modules REA reads and how to add one.
       new RegExp(
-        `Absent:LE:32:default is not a language defined by Ghidra ${SUPPORTED_GHIDRA_VERSION.replaceAll(".", "\\.")}`,
+        `Absent:LE:32:default is not a language defined by Ghidra ${SUPPORTED_GHIDRA_VERSION.replaceAll(".", "\\.")}\\. REA reads the modules installed under the installation's Ghidra folder .*not modules in Ghidra's user settings Extensions folder.*copy the module folder that defines Absent:LE:32:default, with its Module\\.manifest, into [^ ]*/Ghidra/Extensions and retry`,
         "u",
       ),
     ],
@@ -462,6 +464,16 @@ await writeFile(
 </language_definitions>
 `,
 );
+// The AppleDouble file macOS adds beside a file it archives or copies to a
+// foreign volume. Ghidra skips ._ files, so REA must too.
+await writeFile(
+  join(community, "._ReaF5Community.ldefs"),
+  Buffer.concat([
+    Buffer.from("0005160700020000", "hex"),
+    Buffer.from("Mac OS X        "),
+    Buffer.alloc(32),
+  ]),
+);
 const COMMUNITY = {
   provider: "ghidra",
   language_id: "ReaF5SH4:LE:32:community",
@@ -530,6 +542,7 @@ await withServer(copy, async ({ call, refuse }) => {
   await call("close_binary");
   report.community_module = {
     language_id: COMMUNITY.language_id,
+    apple_double_sibling_skipped: true,
     snapshot_replayed_before_change: true,
     snapshot_refused_after_change: true,
     profile_digest_changed: true,

@@ -471,17 +471,34 @@ const resolveProviderLanguageDefinition = async (
       ),
     );
   }
-  const refused = (reason: string, field?: "provider_language") =>
+  const refused = (
+    reason: string,
+    field?: "provider_language",
+    recovery?: Extract<
+      GhidraLanguageDefinitionRefusal,
+      { kind: "selection" }
+    >["recovery"],
+  ) =>
     err(
       new BinaryTargetError(target.path, reason, {
         constraint: "load_selection_rejected",
         ...(field === undefined ? {} : { field }),
+        ...(recovery === undefined
+          ? {}
+          : {
+              remediationAction: recovery.action,
+              diagnostics: recovery.diagnostics,
+            }),
       }),
     );
   if (!resolved.ok)
     return resolved.error.kind === "limit"
       ? err(resolved.error.error)
-      : refused(resolved.error.reason, "provider_language");
+      : refused(
+          resolved.error.reason,
+          "provider_language",
+          resolved.error.recovery,
+        );
   const bits = resolved.value.address_bits;
   // The language or the base may be the wrong one, so neither is named.
   if (BigInt(lastAddress) >> BigInt(bits) !== 0n)

@@ -92,6 +92,7 @@ async function languageInstalled(languageId) {
     const refusal = admitGhidraLanguageOverride(
       { languageId },
       catalog,
+      installation.installDir,
       installation.providerVersion,
     );
     if (refusal instanceof AnalysisResourceConstraintError) throw refusal;
