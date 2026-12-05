@@ -506,6 +506,7 @@ it("orders canonical numeric graph depths before nonnumeric keys across pages", 
       value.parent_operation !== "get_call_graph"
     )
       throw new Error("Expected graph page");
+    expect(value.items.rows.length).toBeGreaterThan(0);
     expect(value.items.rows.every((row) => row.source_index === 0)).toBe(true);
     expect(value.coverage).toMatchObject({
       total: 8,

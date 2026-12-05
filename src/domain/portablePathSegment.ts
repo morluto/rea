@@ -25,6 +25,14 @@ const WINDOWS_RESERVED_FILENAME_CHARACTER = /[*?"<>|]/u;
 export const hasWindowsReservedFilenameCharacter = (name: string): boolean =>
   WINDOWS_RESERVED_FILENAME_CHARACTER.test(name);
 
+/**
+ * Whether a name ends in a dot or space. Win32 path normalization drops them,
+ * so a name such as `name.` that the filesystem stores literally (Node writes
+ * through `\\?\` paths) is opened as `name` by other Win32 programs.
+ */
+export const hasWindowsTrailingDotOrSpace = (name: string): boolean =>
+  /[. ]$/u.test(name);
+
 /** Windows device-name stems shared by path and bundle-name validation. */
 export const WINDOWS_DEVICE_NAME_STEMS =
   "con|conin\\$|conout\\$|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]";
@@ -53,4 +61,4 @@ export const isPortablePathSegment = (segment: string): boolean =>
   windowsDestinationPathIssue(segment) === undefined &&
   !WINDOWS_RESERVED_FILENAME_CHARACTER.test(segment) &&
   !WINDOWS_RESERVED_DEVICE_NAME.test(segment) &&
-  !/[. ]$/u.test(segment);
+  !hasWindowsTrailingDotOrSpace(segment);

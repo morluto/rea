@@ -10,6 +10,8 @@ import {
   modelMetadataSchema,
   modelTensorSchema,
   modelSourceSchema,
+  pickleSchema,
+  pytorchSchema,
   type ModelArtifact,
 } from "../model/modelArtifact.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
@@ -23,7 +25,7 @@ import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
 import { ok, type Result } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -34,12 +36,33 @@ import {
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { evidenceFileTarget } from "../evidence.js";
+import { boundedList } from "../boundedList.js";
 
 const HEADLINE_TEXT_LIMIT = 512;
 
+/** Compact pickle facts: per-callable groups stay inline; every reference stays in complete Evidence. */
+const pickleSummarySchema = pickleSchema
+  .omit({ references: true, opcodes: true })
+  .extend({ reference_count: z.number().int().nonnegative() });
+/** Archive records are one per storage; the summary previews the first ones and counts the rest. */
+const SUMMARY_RECORD_LIMIT = 16;
+const pytorchSummarySchema = pytorchSchema.omit({ storages: true }).extend({
+  storage_count: z.number().int().nonnegative(),
+  record_count: z.number().int().nonnegative(),
+  records_omitted: z.number().int().nonnegative(),
+});
+
 export const modelArtifactSummarySchema = modelArtifactObjectSchema
-  .omit({ metadata: true, tensors: true, totals: true })
+  .omit({
+    metadata: true,
+    tensors: true,
+    totals: true,
+    pickle: true,
+    pytorch: true,
+  })
   .extend({
+    pickle: pickleSummarySchema.optional(),
+    pytorch: pytorchSummarySchema.optional(),
     totals: modelArtifactObjectSchema.shape.totals.omit({ by_type: true }),
     counts: z.strictObject({
       metadata: z.number().int().nonnegative(),
@@ -63,6 +86,8 @@ const summarizeModel = (
     tensors,
     metadata,
     totals: { by_type, ...totals },
+    pickle,
+    pytorch,
     ...identity
   } = report;
   const headlineKeys = new Set([
@@ -82,6 +107,29 @@ const summarizeModel = (
     headlineKeys.add(`${architecture}.context_length`);
   return {
     ...identity,
+    ...(pickle === undefined
+      ? {}
+      : {
+          pickle: {
+            streams: pickle.streams,
+            callables: pickle.callables,
+            reference_count: pickle.references.length,
+          },
+        }),
+    ...(pytorch === undefined
+      ? {}
+      : {
+          pytorch: {
+            layout: pytorch.layout,
+            archive_prefix: pytorch.archive_prefix,
+            ...(({ items, omitted }) => ({
+              records: [...items],
+              records_omitted: omitted,
+            }))(boundedList(pytorch.records, SUMMARY_RECORD_LIMIT)),
+            record_count: pytorch.records.length,
+            storage_count: pytorch.storages.length,
+          },
+        }),
     totals,
     counts: {
       tensors: tensors.length,
@@ -141,8 +189,7 @@ type Checked = {
   model: z.infer<typeof modelContextSchema>;
   names: Map<string, number>;
   keys: Map<string, number>;
-  typeRows: z.infer<typeof modelTypeRowSchema>[];
-  types: Map<string, number>;
+  typeIndices: Map<string, number>;
 };
 const checked = new WeakMap<object, Checked>();
 const readReport = createAnalysisViewResultReader(modelArtifactSchema);
@@ -169,8 +216,7 @@ const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
     report,
     summary,
     model,
-    typeRows: report.totals.by_type.map((row, index) => ({ index, ...row })),
-    types: new Map(
+    typeIndices: new Map(
       report.totals.by_type.map((row, index) => [row.type, index]),
     ),
     names: new Map(report.tensors.map((row) => [row.name, row.index])),
@@ -183,26 +229,18 @@ const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
 /** Historical pages never reopen weights or report a scoped header digest as full-file identity. */
 export const projectModelArtifactView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "model-artifact")
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof modelArtifactViewRequestSchema>
+  >(admitted, "summary", "model-artifact");
+  if (view === undefined)
     return invalidAnalysisView(
       "Model Evidence supports summary and model-artifact metadata/tensor/type pages",
     );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof modelArtifactViewRequestSchema>
-  >(view, "summary", "model-artifact");
   const parsed = read(parent);
   if (!parsed.ok) return parsed;
-  const {
-    report,
-    summary,
-    model,
-    names,
-    keys,
-    types: typeIndices,
-    typeRows,
-  } = parsed.value;
+  const { report, summary, model, names, keys, typeIndices } = parsed.value;
   const shared = {
     ...viewParentIdentity(parent, "inspect_model_artifact"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
@@ -231,33 +269,19 @@ export const projectModelArtifactView = (
       },
       coverage: completeWithinViewCoverage(1),
     });
-  const rows =
+  const [rows, selectedNames, lookup] =
     view.collection === "tensors"
-      ? report.tensors
+      ? ([report.tensors, view.names, names] as const)
       : view.collection === "metadata"
-        ? report.metadata
-        : typeRows;
-  const selectedNames =
-    view.collection === "tensors"
-      ? view.names
-      : view.collection === "metadata"
-        ? view.keys
-        : view.types;
-  const lookup =
-    view.collection === "tensors"
-      ? names
-      : view.collection === "metadata"
-        ? keys
-        : typeIndices;
+        ? ([report.metadata, view.keys, keys] as const)
+        : ([report.totals.by_type, view.types, typeIndices] as const);
   const indices = filterSet(view.indices);
-  const types =
-    view.collection === "tensors" && view.types !== undefined
-      ? new Set(view.types)
-      : undefined;
-  const storageStates =
-    view.collection === "tensors" && view.storage_validation !== undefined
-      ? new Set(view.storage_validation)
-      : undefined;
+  const types = filterSet(
+    view.collection === "tensors" ? view.types : undefined,
+  );
+  const storageStates = filterSet(
+    view.collection === "tensors" ? view.storage_validation : undefined,
+  );
   const fields = filterSet<string>(view.fields);
   const projectRow = (row: (typeof rows)[number], index: number) =>
     fields === undefined

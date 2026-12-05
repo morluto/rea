@@ -945,7 +945,10 @@ portableTar(
       expect(targetCloseAttempts).toBeGreaterThanOrEqual(2);
       expect(events).not.toContain("temporary-root-close");
       const attemptsBeforeClose = targetCloseAttempts;
-      await expect(f.publisher.close()).rejects.toThrow();
+      await expect(f.publisher.close()).rejects.toMatchObject({
+        reason: "unavailable",
+        cleanup: { reason: "Fixture extracted launcher close unavailable" },
+      });
       expect(targetCloseAttempts).toBeGreaterThan(attemptsBeforeClose);
       expect(events).not.toContain("temporary-root-close");
       expect(temporaryRoot).toBeDefined();

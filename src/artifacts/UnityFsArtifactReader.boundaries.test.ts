@@ -1,6 +1,7 @@
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import {
   artifactPreparationRecoveryCases,
+  artifactSourcePreparationBoundaryCases,
   boundedArchiveStreamCases,
 } from "../../tests/fixtures/artifactReaderLifecycle.js";
 import { truncate, writeFile } from "node:fs/promises";
@@ -13,7 +14,6 @@ import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgem
 import { buildUnityFs } from "../../tests/fixtures/unityfs.js";
 import { openRegularFile } from "../filesystem/RegularFile.js";
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
-import { ArtifactFileSource } from "../resources/index.js";
 
 const fixture = (bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-unity-boundary-", "bundle", bytes);
@@ -37,70 +37,10 @@ const repeatedBlock = (data: Buffer): Buffer => {
   ]);
 };
 
-it("retries UnityFs preparation cancelled during file reading", async () => {
-  const path = await fixture(buildUnityFs([{ path: "a", data: "x" }]));
-  const admitted = await openRegularFile(path, { symlinks: "reject" });
-  const reader = new UnityFsArtifactReader(path, admitted);
-  const controller = new AbortController();
-  const reason = { stage: "header read" };
-  const nativeRead = admitted.handle.read.bind(admitted.handle);
-  const read = vi.spyOn(admitted.handle, "read").mockImplementation((async (
-    ...args: unknown[]
-  ) => {
-    const result = await Reflect.apply(nativeRead, admitted.handle, args);
-    controller.abort(reason);
-    return result;
-  }) as typeof admitted.handle.read);
-  try {
-    await expect(
-      (async () => {
-        for await (const _ of reader.entries(controller.signal)) {
-        }
-      })(),
-    ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
-    read.mockRestore();
-    expect((await collectEntries(reader)).map((entry) => entry.path)).toEqual([
-      "a",
-    ]);
-  } finally {
-    read.mockRestore();
-    await reader.close();
-    await admitted.handle.close();
-  }
-});
-
-it("does not publish UnityFs entries when final source verification fails", async () => {
-  const path = await fixture(buildUnityFs([{ path: "a", data: "x" }]));
-  const control = new UnityFsArtifactReader(path);
-  const reader = new UnityFsArtifactReader(path);
-  const expected = (await collectEntries(control))[0]!;
-  const nativeRead = ArtifactFileSource.prototype.read;
-  const physical = Object.assign(
-    new Error("final source verification failed"),
-    { code: "EIO" },
-  );
-  let calls = 0;
-  const read = vi
-    .spyOn(ArtifactFileSource.prototype, "read")
-    .mockImplementation(function (this: ArtifactFileSource, ...args) {
-      calls += 1;
-      if (calls === 2) return Promise.reject(physical);
-      return nativeRead.apply(this, args);
-    });
-  try {
-    await expect(collectEntries(reader)).rejects.toBe(physical);
-    await expect(reader.open(expected)).rejects.toMatchObject({
-      reason: "integrity",
-    });
-    read.mockRestore();
-    expect((await collectEntries(reader)).map((entry) => entry.path)).toEqual([
-      "a",
-    ]);
-  } finally {
-    read.mockRestore();
-    await reader.close();
-    await control.close();
-  }
+artifactSourcePreparationBoundaryCases({
+  label: "UnityFs",
+  image: () => buildUnityFs([{ path: "a", data: "x" }]),
+  createReader: (path, admitted) => new UnityFsArtifactReader(path, admitted),
 });
 
 describe("UnityFS declared container bounds", () => {
@@ -489,79 +429,56 @@ describe("UnityFS stream ownership and immutable cache", () => {
     }
   });
 
-  it("preserves cancellation occurring inside the LZ4 decoder", async () => {
-    const data = Buffer.alloc(8 * 1024 * 1024, 0x61);
-    const path = await fixture(
-      buildUnityFs([{ path: "x", data }], {
-        blockSize: data.length,
-        encodeBlock: repeatedBlock,
-      }),
-    );
-    const admitted = await openRegularFile(path, { symlinks: "reject" });
-    const reader = new UnityFsArtifactReader(path, admitted);
-    const controller = new AbortController();
-    const reason = new Error("cancel during block decode");
-    const nativeRead = admitted.handle.read.bind(admitted.handle);
-    const [entry] = await collectEntries(reader);
-    const reads = vi.spyOn(admitted.handle, "read").mockImplementation((async (
-      ...args: unknown[]
-    ) => {
-      const result = await Reflect.apply(nativeRead, admitted.handle, args);
-      globalThis.setImmediate(() => {
-        controller.abort(reason);
-      });
-      return result;
-    }) as typeof admitted.handle.read);
-    try {
-      await expect(
-        buffer(await reader.open(entry!, controller.signal)),
-      ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
-    } finally {
+  it.each([
+    {
+      decoder: "LZ4",
+      encoding: { encodeBlock: repeatedBlock },
+      cancelMessage: "cancel during block decode",
+    },
+    {
+      decoder: "LZMA",
+      encoding: { blockCompression: 1 as const },
+      cancelMessage: "cancel during lzma block decode",
+    },
+  ])(
+    "preserves cancellation occurring inside the $decoder decoder",
+    async ({ encoding, cancelMessage }) => {
+      const data = Buffer.alloc(8 * 1024 * 1024, 0x61);
+      const path = await fixture(
+        buildUnityFs([{ path: "x", data }], {
+          blockSize: data.length,
+          ...encoding,
+        }),
+      );
+      const admitted = await openRegularFile(path, { symlinks: "reject" });
+      const reader = new UnityFsArtifactReader(path, admitted);
+      const controller = new AbortController();
+      const reason = new Error(cancelMessage);
+      const nativeRead = admitted.handle.read.bind(admitted.handle);
+      const [entry] = await collectEntries(reader);
+      const reads = vi
+        .spyOn(admitted.handle, "read")
+        .mockImplementation((async (...args: unknown[]) => {
+          const result = await Reflect.apply(nativeRead, admitted.handle, args);
+          globalThis.setImmediate(() => {
+            controller.abort(reason);
+          });
+          return result;
+        }) as typeof admitted.handle.read);
       try {
-        await reader.close();
+        await expect(
+          buffer(await reader.open(entry!, controller.signal)),
+        ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
       } finally {
-        reads.mockRestore();
-        await admitted.handle.close();
+        try {
+          await reader.close();
+        } finally {
+          reads.mockRestore();
+          await admitted.handle.close();
+        }
       }
-    }
-  });
-
-  it("preserves cancellation occurring inside the LZMA decoder", async () => {
-    const data = Buffer.alloc(8 * 1024 * 1024, 0x61);
-    const path = await fixture(
-      buildUnityFs([{ path: "x", data }], {
-        blockSize: data.length,
-        blockCompression: 1,
-      }),
-    );
-    const admitted = await openRegularFile(path, { symlinks: "reject" });
-    const reader = new UnityFsArtifactReader(path, admitted);
-    const controller = new AbortController();
-    const reason = new Error("cancel during lzma block decode");
-    const nativeRead = admitted.handle.read.bind(admitted.handle);
-    const [entry] = await collectEntries(reader);
-    const reads = vi.spyOn(admitted.handle, "read").mockImplementation((async (
-      ...args: unknown[]
-    ) => {
-      const result = await Reflect.apply(nativeRead, admitted.handle, args);
-      globalThis.setImmediate(() => {
-        controller.abort(reason);
-      });
-      return result;
-    }) as typeof admitted.handle.read);
-    try {
-      await expect(
-        buffer(await reader.open(entry!, controller.signal)),
-      ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
-    } finally {
-      try {
-        await reader.close();
-      } finally {
-        reads.mockRestore();
-        await admitted.handle.close();
-      }
-    }
-  });
+    },
+  );
 });
 
 describe("UnityFS stream capacity and cache ownership", () => {

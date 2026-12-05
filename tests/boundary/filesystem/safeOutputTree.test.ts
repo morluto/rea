@@ -317,7 +317,9 @@ describe("safe artifact output tree identity", () => {
         })
         .catch((cause: unknown) => cause);
       expect(writeFailure).toBeInstanceOf(ArtifactReaderFailure);
-      await expect(access(join(outside, "escaped.txt"))).rejects.toThrow();
+      await expect(access(join(outside, "escaped.txt"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
       await expect(tree.commit()).rejects.toBeInstanceOf(ArtifactReaderFailure);
       const cleanupFailure = await tree
         .rollback()
@@ -364,7 +366,9 @@ describe("safe artifact output tree identity", () => {
         })
         .catch((cause: unknown) => cause);
       expect(writeFailure).toBeInstanceOf(ArtifactReaderFailure);
-      await expect(access(join(outside, "escaped.txt"))).rejects.toThrow();
+      await expect(access(join(outside, "escaped.txt"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
       expect(await readFile(join(outside, "sentinel.txt"), "utf8")).toBe(
         "keep",
       );
@@ -462,7 +466,7 @@ describe("safe artifact output tree", () => {
       status: "complete",
       residualPaths: [],
     });
-    await expect(access(output)).rejects.toThrow();
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
     expect(await readdir(parent)).toEqual([]);
   });
 
@@ -517,7 +521,9 @@ describe("safe artifact output tree", () => {
           cleanup: { resources: [output] },
         });
         expect(await readdir(output)).toEqual(["blocked"]);
-        await expect(access(completed)).rejects.toThrow();
+        await expect(access(completed)).rejects.toMatchObject({
+          code: "ENOENT",
+        });
         expect(await readFile(join(blocked, "file.txt"), "utf8")).toBe(blocked);
         await expect(
           tree.write("new/file.txt", Readable.from(Buffer.from("late")), {
@@ -573,6 +579,10 @@ it.each([
   { path: 'Quoted".txt', kind: "reserved name character" },
   { path: "Piped|.txt", kind: "reserved name character" },
   { path: "nested/Angled<name>.txt", kind: "reserved name character" },
+  { path: "dir/name.", kind: "trailing dot or space" },
+  { path: "dir/space ", kind: "trailing dot or space" },
+  { path: "dotted./file.txt", kind: "trailing dot or space" },
+  { path: "spaced /file.txt", kind: "trailing dot or space" },
 ])(
   "refuses Windows $kind before materializing $path",
   async ({ path, kind }) => {
@@ -586,7 +596,9 @@ it.each([
         ? `Windows destination cannot materialize artifact path as a regular file: ${path}; ':' denotes alternate data stream syntax.`
         : kind === "control character"
           ? `Windows destination cannot materialize artifact path: ${JSON.stringify(path)}; Windows names cannot contain U+0001-U+001F.`
-          : `Destination filesystem cannot represent ${JSON.stringify(path)}.`;
+          : kind === "reserved name character"
+            ? `Destination filesystem cannot represent ${JSON.stringify(path)}.`
+            : `Destination filesystem cannot represent ${JSON.stringify(path)}. Windows paths drop a trailing dot or space from a name, so other programs would open a different file or none. Leave this path out of the selection, or write the output on a non-Windows host.`;
     try {
       const writing = tree.write(path, source, {
         sha256: createHash("sha256").update(bytes).digest("hex"),
@@ -594,7 +606,10 @@ it.each([
       });
       // `PublishWebScripts` falls back to an isolated path on this class, so the
       // type is part of the contract and not only the message.
-      if (kind === "reserved name character")
+      if (
+        kind === "reserved name character" ||
+        kind === "trailing dot or space"
+      )
         await expect(writing).rejects.toBeInstanceOf(
           DestinationPathUnrepresentableFailure,
         );
@@ -611,28 +626,31 @@ it.each([
   },
 );
 
-it.each(["My Report.txt", "a.b.c", "naïve.txt", "CONIN$notes.txt"])(
-  "materializes the portable Windows name %j",
-  async (path) => {
-    const parent = await createTestTempDirectory("rea-safe-output-portable-");
-    const tree = await SafeOutputTree.create(
-      join(parent, "published"),
-      "win32",
-    );
-    const bytes = Buffer.from("regular file content");
-    try {
-      await expect(
-        tree.write(path, Readable.from(bytes), {
-          sha256: createHash("sha256").update(bytes).digest("hex"),
-          bytes: bytes.byteLength,
-        }),
-      ).resolves.toMatchObject({ relativePath: path });
-    } finally {
-      expect(await tree.rollback()).toEqual({
-        status: "complete",
-        residualPaths: [],
-      });
-    }
-    expect(await readdir(parent)).toEqual([]);
-  },
-);
+it.each([
+  "My Report.txt",
+  "a.b.c",
+  "naïve.txt",
+  "CONIN$notes.txt",
+  // Device names stay accepted: Node creates them as ordinary files.
+  "drivers/aux.c",
+  "docs/CON",
+  ".hidden",
+])("materializes the Windows-representable name %j", async (path) => {
+  const parent = await createTestTempDirectory("rea-safe-output-portable-");
+  const tree = await SafeOutputTree.create(join(parent, "published"), "win32");
+  const bytes = Buffer.from("regular file content");
+  try {
+    await expect(
+      tree.write(path, Readable.from(bytes), {
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        bytes: bytes.byteLength,
+      }),
+    ).resolves.toMatchObject({ relativePath: path });
+  } finally {
+    expect(await tree.rollback()).toEqual({
+      status: "complete",
+      residualPaths: [],
+    });
+  }
+  expect(await readdir(parent)).toEqual([]);
+});

@@ -258,7 +258,12 @@ it.each(["read", "capacity", "completed"] as const)(
         throw new Error("Expected attributed failure");
       expect(failure.cleanupIncomplete).toBe(true);
       expect(failure.cleanupResources).toEqual([path]);
-      await expect(resources.close()).rejects.toThrow();
+      await expect(resources.close()).rejects.toMatchObject({
+        cleanup: {
+          reason: "controlled metadata close refusal",
+          resources: [path],
+        },
+      });
       expect(closes).toBe(2);
       await rename(path, join(root, "retired.properties"));
       await writeFile(path, "application.version=replacement\n");

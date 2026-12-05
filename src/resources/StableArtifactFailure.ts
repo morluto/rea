@@ -18,7 +18,10 @@ import {
   completedStableArtifactObservation,
   type CompletedStableArtifact,
 } from "./StableArtifactObservation.js";
-import { isSelectedRegularFileError } from "../filesystem/RegularFile.js";
+import {
+  isSelectedRegularFileError,
+  RejectedRegularFileSymlink,
+} from "../filesystem/RegularFile.js";
 import {
   AnalysisAccessDeniedError,
   AnalysisArtifactChangedError,
@@ -152,14 +155,23 @@ export const projectSelectedArtifactFileFailure = (
     });
   if (isSelectedRegularFileError(cause)) {
     // The path is well formed; the host refused it as a regular file.
-    const message = `Selected ${description} could not be read (${String(cause.code)}): ${path}.`;
+    // A rejected symlink names itself; other refusals name the errno.
+    const message =
+      cause instanceof RejectedRegularFileSymlink
+        ? cause.message
+        : `Selected ${description} could not be read (${String(cause.code)}): ${path}.`;
     return new AnalysisInputError(
       operation,
       {
         ...options,
         cause,
         userMessage: message,
-        remediationAction: `Select an existing, readable regular file as ${requestFieldPath(field).join(".")}, then retry.`,
+        // A selected symlink whose regular-file target was verified names it.
+        remediationAction:
+          cause instanceof RejectedRegularFileSymlink &&
+          cause.resolvedPath !== undefined
+            ? regularFileSymlinkRecovery(cause.resolvedPath)
+            : `Select an existing, readable regular file as ${requestFieldPath(field).join(".")}, then retry.`,
         conformsToInputContract: true,
       },
       [

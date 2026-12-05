@@ -1390,7 +1390,10 @@ it.each(["setup", "uninstall"] as const)(
             {},
             ["new-rea", "mcp"],
           ),
-        ).rejects.toThrow();
+        ).rejects.toMatchObject({
+          _tag: "ConfigurationError",
+          cleanup: { reason: "injected staging directory removal failure" },
+        });
       } else {
         expect(
           (

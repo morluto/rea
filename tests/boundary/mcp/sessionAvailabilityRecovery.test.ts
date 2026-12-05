@@ -119,7 +119,10 @@ it("restores MCP tool availability after cancelling a target switch", async () =
       { name: "open_binary", arguments: { path: second } },
       { signal: controller.signal },
     );
-    const cancelled = expect(switching).rejects.toThrow();
+    const cancelled = expect(switching).rejects.toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining("AbortError"),
+    });
     await providerClose.reached(switching, "provider close");
     controller.abort();
     await cancellationObserved.promise;

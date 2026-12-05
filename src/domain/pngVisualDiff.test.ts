@@ -1,8 +1,10 @@
 import { crc32, deflateSync } from "node:zlib";
 
 import { describe, expect, it } from "vitest";
+import type { z } from "zod";
 
 import { readPngHeaderDimensions } from "./pngHeader.js";
+import { pngChunk } from "../../tests/fixtures/pngChunk.js";
 import { comparePngScreenshots, isOneColourPng } from "./pngVisualDiff.js";
 import {
   AnalysisResourceConstraintError,
@@ -15,6 +17,10 @@ import {
   webScreenshotDiffSchema,
 } from "./webScreenshot.js";
 
+const compareFixture = (
+  input: z.input<typeof compareWebScreenshotsInputSchema>,
+) => comparePngScreenshots(compareWebScreenshotsInputSchema.parse(input));
+
 describe("PNG header admission", () => {
   it.each([16, 20])(
     "shares dimension admission with header sniffing at %s",
@@ -26,12 +32,10 @@ describe("PNG header admission", () => {
         expect(readPngHeaderDimensions(bytes)).toBeUndefined();
         const image = createWebScreenshotArtifact(bytes);
         expect(() =>
-          comparePngScreenshots(
-            compareWebScreenshotsInputSchema.parse({
-              before: image,
-              after: image,
-            }),
-          ),
+          compareFixture({
+            before: image,
+            after: image,
+          }),
         ).toThrow("Invalid PNG header");
       }
     },
@@ -46,12 +50,10 @@ describe("PNG header admission", () => {
       expect(readPngHeaderDimensions(bytes)).toBeUndefined();
       const image = createWebScreenshotArtifact(bytes);
       expect(() =>
-        comparePngScreenshots(
-          compareWebScreenshotsInputSchema.parse({
-            before: image,
-            after: image,
-          }),
-        ),
+        compareFixture({
+          before: image,
+          after: image,
+        }),
       ).toThrow("Invalid PNG header");
     },
   );
@@ -61,9 +63,7 @@ describe("PNG visual diff", () => {
   it("reports exact changed-pixel and channel metrics", () => {
     const before = artifact(1, 1, [0, 0, 0, 255]);
     const after = artifact(1, 1, [10, 0, 0, 255]);
-    const result = comparePngScreenshots(
-      compareWebScreenshotsInputSchema.parse({ before, after }),
-    );
+    const result = compareFixture({ before, after });
 
     expect(result).toMatchObject({
       status: "different",
@@ -79,49 +79,33 @@ describe("PNG visual diff", () => {
     const one = artifact(1, 1, [0, 0, 0, 255]);
     const near = artifact(1, 1, [2, 0, 0, 255]);
     expect(
-      comparePngScreenshots(
-        compareWebScreenshotsInputSchema.parse({
-          before: one,
-          after: near,
-          channel_threshold: 2,
-        }),
-      ).status,
+      compareFixture({
+        before: one,
+        after: near,
+        channel_threshold: 2,
+      }).status,
     ).toBe("identical");
     expect(
-      comparePngScreenshots(
-        compareWebScreenshotsInputSchema.parse({
-          before: one,
-          after: artifact(2, 1, [0, 0, 0, 255, 0, 0, 0, 255]),
-        }),
-      ),
+      compareFixture({
+        before: one,
+        after: artifact(2, 1, [0, 0, 0, 255, 0, 0, 0, 255]),
+      }),
     ).toMatchObject({ status: "dimension_mismatch", compared_pixels: 0 });
   });
 
   it("preserves RGB transparent-color samples when comparing RGBA pixels", () => {
-    const header = Buffer.alloc(13);
-    header.writeUInt32BE(2, 0);
-    header.writeUInt32BE(1, 4);
-    header[8] = 8;
-    header[9] = 2;
     const transparent = Buffer.alloc(6);
     transparent.writeUInt16BE(10, 0);
     transparent.writeUInt16BE(20, 2);
     transparent.writeUInt16BE(30, 4);
     const rgb = createWebScreenshotArtifact(
-      Buffer.concat([
-        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-        chunk("IHDR", header),
-        chunk("tRNS", transparent),
-        chunk("IDAT", deflateSync(Buffer.from([0, 10, 20, 30, 10, 20, 31]))),
-        chunk("IEND", Buffer.alloc(0)),
-      ]),
+      encodePng(2, 1, [0, 10, 20, 30, 10, 20, 31], {
+        colorType: 2,
+        transparency: transparent,
+      }),
     );
     const rgba = artifact(2, 1, [10, 20, 30, 0, 10, 20, 31, 255]);
-    expect(
-      comparePngScreenshots(
-        compareWebScreenshotsInputSchema.parse({ before: rgb, after: rgba }),
-      ),
-    ).toMatchObject({
+    expect(compareFixture({ before: rgb, after: rgba })).toMatchObject({
       status: "identical",
       changed_pixels: 0,
       maximum_channel_delta: 0,
@@ -134,12 +118,10 @@ describe("PNG visual diff", () => {
     key.writeUInt16BE(0xfe14, 2);
     key.writeUInt16BE(0xff1e, 4);
     const rgb = transparencyArtifact(2, key, [10, 20, 30]);
-    const result = comparePngScreenshots(
-      compareWebScreenshotsInputSchema.parse({
-        before: rgb,
-        after: artifact(1, 1, [10, 20, 30, 0]),
-      }),
-    );
+    const result = compareFixture({
+      before: rgb,
+      after: artifact(1, 1, [10, 20, 30, 0]),
+    });
     expect(result).toMatchObject({ status: "identical", changed_pixels: 0 });
     expect(result.limitations).toContainEqual(
       expect.stringMatching(
@@ -150,39 +132,31 @@ describe("PNG visual diff", () => {
 
   it.each([0, 5, 7])("rejects an RGB tRNS chunk of length %i", (length) => {
     const image = transparencyArtifact(2, Buffer.alloc(length), [10, 20, 30]);
-    expect(() =>
-      comparePngScreenshots(
-        compareWebScreenshotsInputSchema.parse({ before: image, after: image }),
-      ),
-    ).toThrow("Unsupported PNG transparency");
+    expect(() => compareFixture({ before: image, after: image })).toThrow(
+      "Unsupported PNG transparency",
+    );
   });
 
   it("rejects tRNS on an RGBA image instead of dropping its transparency data", () => {
     const image = transparencyArtifact(6, Buffer.alloc(6), [10, 20, 30, 255]);
-    expect(() =>
-      comparePngScreenshots(
-        compareWebScreenshotsInputSchema.parse({ before: image, after: image }),
-      ),
-    ).toThrow("Unsupported PNG transparency");
+    expect(() => compareFixture({ before: image, after: image })).toThrow(
+      "Unsupported PNG transparency",
+    );
   });
 
   it("rejects malformed PNG dimensions after validating image data", () => {
     const image = artifact(2, 1, [0, 0, 0, 255]);
     expect(() =>
-      comparePngScreenshots(
-        compareWebScreenshotsInputSchema.parse({
-          before: image,
-          after: image,
-        }),
-      ),
+      compareFixture({
+        before: image,
+        after: image,
+      }),
     ).toThrow("Unexpected PNG size");
   });
 
   it("rejects metrics that cannot represent their comparison status", () => {
     const image = artifact(1, 1, [0, 0, 0, 255]);
-    const result = comparePngScreenshots(
-      compareWebScreenshotsInputSchema.parse({ before: image, after: image }),
-    );
+    const result = compareFixture({ before: image, after: image });
 
     expect(
       webScreenshotDiffSchema.safeParse({
@@ -225,11 +199,9 @@ describe("isOneColourPng", () => {
 describe("PNG comparison memory budget", () => {
   it("admits compacted scanlines while still validating the inflated length", () => {
     const image = createWebScreenshotArtifact(headerOnlyPng(4480, 4000));
-    expect(() =>
-      comparePngScreenshots(
-        compareWebScreenshotsInputSchema.parse({ before: image, after: image }),
-      ),
-    ).toThrow("Unexpected PNG size");
+    expect(() => compareFixture({ before: image, after: image })).toThrow(
+      "Unexpected PNG size",
+    );
   });
 
   it("classifies legal huge dimensions as a memory constraint before inflate", () => {
@@ -293,12 +265,10 @@ describe("PNG chunk integrity", () => {
       );
       const image = createWebScreenshotArtifact(bytes);
       expect(() =>
-        comparePngScreenshots(
-          compareWebScreenshotsInputSchema.parse({
-            before: image,
-            after: image,
-          }),
-        ),
+        compareFixture({
+          before: image,
+          after: image,
+        }),
       ).toThrow("Invalid PNG chunk checksum");
     },
   );
@@ -308,16 +278,14 @@ describe("PNG chunk integrity", () => {
     const image = createWebScreenshotArtifact(
       Buffer.concat([
         Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-        chunk("IHDR", header),
-        chunk("IDAT", Buffer.from("bad")),
-        chunk("IEND", Buffer.alloc(0)),
+        pngChunk("IHDR", header),
+        pngChunk("IDAT", Buffer.from("bad")),
+        pngChunk("IEND", Buffer.alloc(0)),
       ]),
     );
-    expect(() =>
-      comparePngScreenshots(
-        compareWebScreenshotsInputSchema.parse({ before: image, after: image }),
-      ),
-    ).toThrow("Invalid PNG image data");
+    expect(() => compareFixture({ before: image, after: image })).toThrow(
+      "Invalid PNG image data",
+    );
   });
 
   it("rejects high-bit bytes in a CRC-valid PNG chunk name", () => {
@@ -329,12 +297,10 @@ describe("PNG chunk integrity", () => {
       Buffer.concat([bytes.subarray(0, 8), headerChunk, bytes.subarray(33)]),
     );
     expect(() =>
-      comparePngScreenshots(
-        compareWebScreenshotsInputSchema.parse({
-          before: malformed,
-          after: malformed,
-        }),
-      ),
+      compareFixture({
+        before: malformed,
+        after: malformed,
+      }),
     ).toThrow("Invalid PNG chunk type");
   });
 
@@ -347,34 +313,30 @@ describe("PNG chunk integrity", () => {
     ]);
     const unknown = Buffer.concat([
       bytes.subarray(0, 33),
-      chunk("ABCD", Buffer.alloc(0)),
+      pngChunk("ABCD", Buffer.alloc(0)),
       bytes.subarray(33),
     ]);
     for (const malformed of [duplicate, unknown]) {
       const image = createWebScreenshotArtifact(malformed);
       expect(() =>
-        comparePngScreenshots(
-          compareWebScreenshotsInputSchema.parse({
-            before: image,
-            after: image,
-          }),
-        ),
+        compareFixture({
+          before: image,
+          after: image,
+        }),
       ).toThrow(/Invalid PNG header order|Unsupported critical PNG chunk/u);
     }
     const ancillary = createWebScreenshotArtifact(
       Buffer.concat([
         bytes.subarray(0, 33),
-        chunk("tEXt", Buffer.from("Comment\0original capture")),
+        pngChunk("tEXt", Buffer.from("Comment\0original capture")),
         bytes.subarray(33),
       ]),
     );
     expect(
-      comparePngScreenshots(
-        compareWebScreenshotsInputSchema.parse({
-          before: ancillary,
-          after: createWebScreenshotArtifact(bytes),
-        }),
-      ).status,
+      compareFixture({
+        before: ancillary,
+        after: createWebScreenshotArtifact(bytes),
+      }).status,
     ).toBe("identical");
   });
 
@@ -384,21 +346,19 @@ describe("PNG chunk integrity", () => {
       Buffer.concat([bytes, Buffer.from([0])]),
     );
     expect(() =>
-      comparePngScreenshots(
-        compareWebScreenshotsInputSchema.parse({
-          before: trailing,
-          after: trailing,
-        }),
-      ),
+      compareFixture({
+        before: trailing,
+        after: trailing,
+      }),
     ).toThrow("Invalid PNG end chunk");
 
     const grayscaleHeader = Buffer.from(bytes.subarray(16, 29));
     grayscaleHeader[9] = 0;
     const grayscaleBytes = Buffer.concat([
       Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-      chunk("IHDR", grayscaleHeader),
-      chunk("IDAT", deflateSync(Buffer.from([0, 30]))),
-      chunk("IEND", Buffer.alloc(0)),
+      pngChunk("IHDR", grayscaleHeader),
+      pngChunk("IDAT", deflateSync(Buffer.from([0, 30]))),
+      pngChunk("IEND", Buffer.alloc(0)),
     ]);
     expect(readPngHeaderDimensions(grayscaleBytes)).toEqual({
       width: 1,
@@ -406,12 +366,10 @@ describe("PNG chunk integrity", () => {
     });
     const grayscale = createWebScreenshotArtifact(grayscaleBytes);
     expect(() =>
-      comparePngScreenshots(
-        compareWebScreenshotsInputSchema.parse({
-          before: grayscale,
-          after: grayscale,
-        }),
-      ),
+      compareFixture({
+        before: grayscale,
+        after: grayscale,
+      }),
     ).toThrow(AnalysisTargetFailureError);
   });
 });
@@ -420,13 +378,13 @@ describe("PNG chunk ordering", () => {
   it("rejects malformed palettes, interrupted data and misplaced transparency while retaining valid chunks", () => {
     const header = Buffer.from(png(1, 1, [10, 20, 30, 255]).subarray(16, 29));
     header[9] = 2;
-    const ihdr = chunk("IHDR", header);
+    const ihdr = pngChunk("IHDR", header);
     const compressed = deflateSync(Buffer.from([0, 10, 20, 30]));
-    const idat = chunk("IDAT", compressed);
-    const iend = chunk("IEND", Buffer.alloc(0));
-    const palette = chunk("PLTE", Buffer.from([10, 20, 30]));
-    const transparency = chunk("tRNS", Buffer.from([0, 10, 0, 20, 0, 30]));
-    const ancillary = chunk("tEXt", Buffer.from("Comment\0retained"));
+    const idat = pngChunk("IDAT", compressed);
+    const iend = pngChunk("IEND", Buffer.alloc(0));
+    const palette = pngChunk("PLTE", Buffer.from([10, 20, 30]));
+    const transparency = pngChunk("tRNS", Buffer.from([0, 10, 0, 20, 0, 30]));
+    const ancillary = pngChunk("tEXt", Buffer.from("Comment\0retained"));
     const image = (...chunks: readonly Buffer[]) =>
       createWebScreenshotArtifact(
         Buffer.concat([
@@ -436,7 +394,7 @@ describe("PNG chunk ordering", () => {
       );
     const original = image(ihdr, idat, iend);
     const cases = [
-      [ihdr, chunk("PLTE", Buffer.alloc(1)), idat, iend],
+      [ihdr, pngChunk("PLTE", Buffer.alloc(1)), idat, iend],
       [ihdr, palette, palette, idat, iend],
       [ihdr, idat, palette, iend],
       [ihdr, transparency, palette, idat, iend],
@@ -444,22 +402,20 @@ describe("PNG chunk ordering", () => {
       [ihdr, idat, transparency, iend],
       [
         ihdr,
-        chunk("IDAT", compressed.subarray(0, 6)),
+        pngChunk("IDAT", compressed.subarray(0, 6)),
         ancillary,
-        chunk("IDAT", compressed.subarray(6)),
+        pngChunk("IDAT", compressed.subarray(6)),
         iend,
       ],
-      [ihdr, idat, chunk("IEND", Buffer.from([1]))],
+      [ihdr, idat, pngChunk("IEND", Buffer.from([1]))],
     ];
     for (const chunks of cases) {
       const malformed = image(...chunks);
       expect(() =>
-        comparePngScreenshots(
-          compareWebScreenshotsInputSchema.parse({
-            before: malformed,
-            after: original,
-          }),
-        ),
+        compareFixture({
+          before: malformed,
+          after: original,
+        }),
       ).toThrow(
         /Invalid PNG palette|Invalid PNG transparency order|Nonconsecutive PNG image data|Invalid PNG end chunk/u,
       );
@@ -468,37 +424,33 @@ describe("PNG chunk ordering", () => {
     indexedHeader[8] = 1;
     indexedHeader[9] = 3;
     const emptyTransparency = image(
-      chunk("IHDR", indexedHeader),
-      chunk("PLTE", Buffer.from([10, 20, 30])),
-      chunk("tRNS", Buffer.alloc(0)),
-      chunk("IDAT", deflateSync(Buffer.from([0, 0]))),
+      pngChunk("IHDR", indexedHeader),
+      pngChunk("PLTE", Buffer.from([10, 20, 30])),
+      pngChunk("tRNS", Buffer.alloc(0)),
+      pngChunk("IDAT", deflateSync(Buffer.from([0, 0]))),
       iend,
     );
     expect(() =>
-      comparePngScreenshots(
-        compareWebScreenshotsInputSchema.parse({
-          before: emptyTransparency,
-          after: original,
-        }),
-      ),
+      compareFixture({
+        before: emptyTransparency,
+        after: original,
+      }),
     ).toThrow("Unsupported PNG transparency");
     for (const valid of [
       image(ihdr, palette, idat, iend),
       image(ihdr, ancillary, idat, iend),
       image(
         ihdr,
-        chunk("IDAT", compressed.subarray(0, 6)),
-        chunk("IDAT", compressed.subarray(6)),
+        pngChunk("IDAT", compressed.subarray(0, 6)),
+        pngChunk("IDAT", compressed.subarray(6)),
         iend,
       ),
     ]) {
       expect(
-        comparePngScreenshots(
-          compareWebScreenshotsInputSchema.parse({
-            before: valid,
-            after: original,
-          }),
-        ).status,
+        compareFixture({
+          before: valid,
+          after: original,
+        }).status,
       ).toBe("identical");
     }
   });
@@ -512,67 +464,43 @@ const png = (
   height: number,
   pixels: readonly number[],
 ): Buffer => {
+  const rows: number[] = [];
+  for (let row = 0; row < height; row += 1)
+    rows.push(0, ...pixels.slice(row * width * 4, (row + 1) * width * 4));
+  return encodePng(width, height, rows);
+};
+
+const headerOnlyPng = (width: number, height: number): Buffer =>
+  encodePng(width, height, [0]);
+
+const encodePng = (
+  width: number,
+  height: number,
+  scanlines: readonly number[],
+  format?: { colorType: number; transparency: Buffer },
+): Buffer => {
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
   header[8] = 8;
-  header[9] = 6;
-  const rows: number[] = [];
-  for (let row = 0; row < height; row += 1)
-    rows.push(0, ...pixels.slice(row * width * 4, (row + 1) * width * 4));
+  header[9] = format?.colorType ?? 6;
   return Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    chunk("IHDR", header),
-    chunk("IDAT", deflateSync(Buffer.from(rows))),
-    chunk("IEND", Buffer.alloc(0)),
+    pngChunk("IHDR", header),
+    ...(format === undefined ? [] : [pngChunk("tRNS", format.transparency)]),
+    pngChunk("IDAT", deflateSync(Buffer.from(scanlines))),
+    pngChunk("IEND", Buffer.alloc(0)),
   ]);
-};
-
-const headerOnlyPng = (width: number, height: number): Buffer => {
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(width, 0);
-  header.writeUInt32BE(height, 4);
-  header.set([8, 6, 0, 0, 0], 8);
-  return Buffer.concat([
-    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    chunk("IHDR", header),
-    chunk("IDAT", deflateSync(Buffer.from([0]))),
-    chunk("IEND", Buffer.alloc(0)),
-  ]);
-};
-
-const chunk = (type: string, data: Buffer): Buffer => {
-  const result = Buffer.alloc(12 + data.byteLength);
-  result.writeUInt32BE(data.byteLength, 0);
-  result.write(type, 4, 4, "ascii");
-  data.copy(result, 8);
-  result.writeUInt32BE(
-    crc32(result.subarray(4, 8 + data.byteLength)),
-    8 + data.byteLength,
-  );
-  return result;
 };
 
 const transparencyArtifact = (
   colorType: number,
   transparency: Buffer,
   pixels: readonly number[],
-) => {
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(1, 0);
-  header.writeUInt32BE(1, 4);
-  header[8] = 8;
-  header[9] = colorType;
-  return createWebScreenshotArtifact(
-    Buffer.concat([
-      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-      chunk("IHDR", header),
-      chunk("tRNS", transparency),
-      chunk("IDAT", deflateSync(Buffer.from([0, ...pixels]))),
-      chunk("IEND", Buffer.alloc(0)),
-    ]),
+) =>
+  createWebScreenshotArtifact(
+    encodePng(1, 1, [0, ...pixels], { colorType, transparency }),
   );
-};
 
 describe("PNG scanline reconstruction", () => {
   // Independent PNG encodings, decoded byte-for-byte with Pillow 13.0.0.
@@ -653,11 +581,7 @@ describe("PNG scanline reconstruction", () => {
         [decoded, reference],
         [reference, decoded],
       ] as const) {
-        expect(
-          comparePngScreenshots(
-            compareWebScreenshotsInputSchema.parse({ before, after }),
-          ),
-        ).toMatchObject({
+        expect(compareFixture({ before, after })).toMatchObject({
           status: "identical",
           compared_pixels: 12,
           changed_pixels: 0,

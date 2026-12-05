@@ -137,14 +137,12 @@ const parseAtoms = (
   payload: Buffer,
   maxAtoms: number,
   format: "Atom" | "AtU8",
-): {
-  readonly atoms: NonNullable<ErlangBeam["atoms"]>;
-  readonly trailingBytes: number;
-} => {
+) => {
   if (payload.length < 4) failTruncated("BEAM atom table is truncated.");
   // Only AtU8 supports OTP 28+'s negated count and compact name lengths.
   // Historical Atom uses an unsigned count and single-byte lengths.
-  const encoding = format === "AtU8" ? "utf8" : "latin1";
+  const encoding: NonNullable<ErlangBeam["atom_encoding"]> =
+    format === "AtU8" ? "utf8" : "latin1";
   const rawCount = new BinaryReader(payload, false, "beam").u32(0);
   const declared = format === "AtU8" ? rawCount | 0 : rawCount;
   const compact = format === "AtU8" && declared < 0;
@@ -176,10 +174,15 @@ const parseAtoms = (
       `BEAM atom table exceeds the ${String(maxAtoms)}-atom budget.`,
       { name: "max_atoms", maximum: maxAtoms, required: count },
     );
-  return { atoms, trailingBytes: payload.length - at };
+  return { atoms, format, encoding, trailingBytes: payload.length - at };
 };
 
-const frameRows = (payload: Buffer, width: number, label: string) => {
+const frameRows = (
+  payload: Buffer | undefined,
+  width: number,
+  label: string,
+) => {
+  if (payload === undefined) return null;
   if (payload.length < 4) failTruncated(`BEAM ${label} table is truncated.`);
   const reader = new BinaryReader(payload, false, "beam");
   const count = reader.u32(0);
@@ -191,9 +194,11 @@ const frameRows = (payload: Buffer, width: number, label: string) => {
 };
 
 const mapRows = <Row>(
-  { reader, count, rowBytes }: ReturnType<typeof frameRows>,
+  table: ReturnType<typeof frameRows>,
   project: (reader: BinaryReader, start: number) => Row,
-): Row[] => {
+): Row[] | null => {
+  if (table === null) return null;
+  const { reader, count, rowBytes } = table;
   const rows: Row[] = [];
   for (let index = 0; index < count; index += 1)
     rows.push(project(reader, 4 + index * rowBytes));
@@ -244,35 +249,23 @@ const buildErlangBeamReport = (
   const legacyAtomChunk = payloads.get("Atom");
   // Historical OTP selects Atom when AtU8 has no payload. Without a legacy
   // table, a present empty AtU8 still fails its required count header.
-  const useUtf8Atoms =
-    utf8AtomChunk !== undefined &&
-    (utf8AtomChunk.payload.length > 0 || legacyAtomChunk === undefined);
-  const atomChunk = useUtf8Atoms ? utf8AtomChunk : legacyAtomChunk;
-  const atomFormat =
-    atomChunk === undefined ? null : useUtf8Atoms ? "AtU8" : "Atom";
-  const atomEncoding =
-    atomFormat === null ? null : atomFormat === "AtU8" ? "utf8" : "latin1";
   const atomTable =
-    atomChunk === undefined || atomFormat === null
-      ? null
-      : parseAtoms(atomChunk.payload, input.max_atoms, atomFormat);
+    utf8AtomChunk !== undefined &&
+    (utf8AtomChunk.payload.length > 0 || legacyAtomChunk === undefined)
+      ? parseAtoms(utf8AtomChunk.payload, input.max_atoms, "AtU8")
+      : legacyAtomChunk === undefined
+        ? null
+        : parseAtoms(legacyAtomChunk.payload, input.max_atoms, "Atom");
   const atoms = atomTable?.atoms ?? null;
-  const exportChunk = payloads.get("ExpT");
-  const importChunk = payloads.get("ImpT");
-  const lambdaChunk = payloads.get("FunT");
-  const exportTable =
-    exportChunk === undefined
-      ? null
-      : frameRows(exportChunk.payload, 3, "export");
-  const importTable =
-    importChunk === undefined
-      ? null
-      : frameRows(importChunk.payload, 3, "import");
+  const exportTable = frameRows(payloads.get("ExpT")?.payload, 3, "export");
+  const importTable = frameRows(payloads.get("ImpT")?.payload, 3, "import");
   // OTP skips the optional lambda parser for a zero-byte selected chunk.
-  const lambdaTable =
-    lambdaChunk === undefined || lambdaChunk.payload.length === 0
-      ? null
-      : frameRows(lambdaChunk.payload, 6, "lambda");
+  const lambdaPayload = payloads.get("FunT")?.payload;
+  const lambdaTable = frameRows(
+    lambdaPayload?.length === 0 ? undefined : lambdaPayload,
+    6,
+    "lambda",
+  );
   const tableRows =
     (exportTable?.count ?? 0) +
     (importTable?.count ?? 0) +
@@ -287,48 +280,34 @@ const buildErlangBeamReport = (
         required: tableRows,
       },
     );
-  const exports =
-    exportTable === null
-      ? null
-      : mapRows(exportTable, (reader, start) => {
-          const functionIndex = reader.u32(start);
-          return {
-            function_index: functionIndex,
-            function: atomAt(atoms, functionIndex),
-            arity: reader.u32(start + 4),
-            label: reader.u32(start + 8),
-          };
-        });
-  const imports =
-    importTable === null
-      ? null
-      : mapRows(importTable, (reader, start) => {
-          const moduleIndex = reader.u32(start);
-          const functionIndex = reader.u32(start + 4);
-          return {
-            module_index: moduleIndex,
-            module: atomAt(atoms, moduleIndex),
-            function_index: functionIndex,
-            function: atomAt(atoms, functionIndex),
-            arity: reader.u32(start + 8),
-          };
-        });
+  const readFunctionRow = (reader: BinaryReader, start: number) => {
+    const functionIndex = reader.u32(start);
+    return {
+      function_index: functionIndex,
+      function: atomAt(atoms, functionIndex),
+      arity: reader.u32(start + 4),
+      label: reader.u32(start + 8),
+    };
+  };
+  const exports = mapRows(exportTable, readFunctionRow);
+  const imports = mapRows(importTable, (reader, start) => {
+    const moduleIndex = reader.u32(start);
+    const functionIndex = reader.u32(start + 4);
+    return {
+      module_index: moduleIndex,
+      module: atomAt(atoms, moduleIndex),
+      function_index: functionIndex,
+      function: atomAt(atoms, functionIndex),
+      arity: reader.u32(start + 8),
+    };
+  });
   // A four-byte zero count remains a decoded, explicitly empty table.
-  const lambdas =
-    lambdaTable === null
-      ? null
-      : mapRows(lambdaTable, (reader, start) => {
-          const functionIndex = reader.u32(start);
-          return {
-            function_index: functionIndex,
-            function: atomAt(atoms, functionIndex),
-            arity: reader.u32(start + 4),
-            label: reader.u32(start + 8),
-            index: reader.u32(start + 12),
-            free_vars: reader.u32(start + 16),
-            old_unique: reader.u32(start + 20),
-          };
-        });
+  const lambdas = mapRows(lambdaTable, (reader, start) => ({
+    ...readFunctionRow(reader, start),
+    index: reader.u32(start + 12),
+    free_vars: reader.u32(start + 16),
+    old_unique: reader.u32(start + 20),
+  }));
   const codeChunk = payloads.get("Code");
   const code =
     codeChunk === undefined
@@ -343,7 +322,7 @@ const buildErlangBeamReport = (
       `The declared FOR1 form ends at offset ${String(formEnd)}; ${String(trailingBytes)} trailing ${trailingBytes === 1 ? "byte was" : "bytes were"} not examined.`,
     );
   const tableTails = [
-    [atomFormat, atomTable?.trailingBytes ?? 0],
+    [atomTable?.format ?? null, atomTable?.trailingBytes ?? 0],
     ["ExpT", exportTable?.trailingBytes ?? 0],
     ["ImpT", importTable?.trailingBytes ?? 0],
     ["FunT", lambdaTable?.trailingBytes ?? 0],
@@ -359,7 +338,7 @@ const buildErlangBeamReport = (
     form: { location: { offset: 0, bytes: formEnd }, size: formSize },
     chunks,
     atoms,
-    atom_encoding: atomEncoding,
+    atom_encoding: atomTable?.encoding ?? null,
     exports,
     imports,
     lambdas,
@@ -451,30 +430,26 @@ export const parseErlangBeamFromHandle = async (
       );
     const name = chunkHeader.subarray(0, 4).toString("latin1");
     let sha256: string;
+    let payload: Buffer | undefined;
     if (RETAINED_TABLE_CHUNKS.has(name)) {
-      const payload =
+      payload =
         size === 0
           ? Buffer.alloc(0)
           : await readAdmittedRange("BEAM", handle, payloadOffset, size);
       sha256 = sha256Hex(payload);
-      payloads.set(name, { payload, payloadLength: size, offset: at });
-    } else if (name === "Code") {
+    } else {
+      const isCode = name === "Code";
       const streamed = await streamChunkDigest(
         handle,
         payloadOffset,
         size,
-        CODE_HEADER_BYTES,
+        isCode ? CODE_HEADER_BYTES : 0,
       );
       sha256 = streamed.sha256;
-      payloads.set(name, {
-        payload: streamed.prefix,
-        payloadLength: size,
-        offset: at,
-      });
-    } else {
-      const streamed = await streamChunkDigest(handle, payloadOffset, size, 0);
-      sha256 = streamed.sha256;
+      if (isCode) payload = streamed.prefix;
     }
+    if (payload !== undefined)
+      payloads.set(name, { payload, payloadLength: size, offset: at });
     chunks.push({
       index: chunks.length,
       name,

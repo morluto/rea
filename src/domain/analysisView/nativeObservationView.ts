@@ -12,7 +12,7 @@ import {
 } from "../native/nativeObservation.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -119,13 +119,23 @@ const readContext = (
         ),
       );
 };
-const selectedRows = <Value>(
+const selectedRows = <Value, Row>(
   values: readonly Value[],
   selection: { readonly offset: number; readonly limit: number },
+  project: (value: Value, sourceIndex: number) => Row,
 ) =>
   values
     .slice(selection.offset, selection.offset + selection.limit)
-    .map((value, index) => ({ source_index: selection.offset + index, value }));
+    .map((value, index) => project(value, selection.offset + index));
+
+const recordRow = <Value>(record: Value, source_index: number) => ({
+  source_index,
+  record,
+});
+const textRow = (text: string, source_index: number) => ({
+  source_index,
+  text,
+});
 
 const observationRows = (
   source: NativeObservation,
@@ -133,41 +143,32 @@ const observationRows = (
 ) => {
   switch (source.operation) {
     case "procedure_address":
-      return {
-        parent_operation: source.operation,
-        total: 1,
-        items: {
-          type: "addresses" as const,
-          rows: selectedRows([source.result], view).map((row) => ({
-            source_index: row.source_index,
-            address: row.value,
-          })),
-        },
-      };
     case "procedure_callees":
     case "procedure_callers":
-    case "xrefs":
+    case "xrefs": {
+      const addresses =
+        source.operation === "procedure_address"
+          ? [source.result]
+          : source.result;
       return {
         parent_operation: source.operation,
-        total: source.result.length,
+        total: addresses.length,
         items: {
           type: "addresses" as const,
-          rows: selectedRows(source.result, view).map((row) => ({
-            source_index: row.source_index,
-            address: row.value,
+          rows: selectedRows(addresses, view, (address, source_index) => ({
+            source_index,
+            address,
           })),
         },
       };
+    }
     case "resolve_containing_procedure":
       return {
         parent_operation: source.operation,
         total: 1,
         items: {
           type: "resolutions" as const,
-          rows: selectedRows([source.result], view).map((row) => ({
-            source_index: row.source_index,
-            record: row.value,
-          })),
+          rows: selectedRows([source.result], view, recordRow),
         },
       };
     case "get_call_graph":
@@ -203,10 +204,8 @@ const contextRows = (
               },
             ],
             view,
-          ).map((row) => ({
-            source_index: row.source_index,
-            record: row.value,
-          })),
+            recordRow,
+          ),
         },
       };
     }
@@ -217,10 +216,7 @@ const contextRows = (
         total: 1,
         items: {
           type: "analysis-profile" as const,
-          rows: selectedRows([source.analysis_profile], view).map((row) => ({
-            source_index: row.source_index,
-            record: row.value,
-          })),
+          rows: selectedRows([source.analysis_profile], view, recordRow),
         },
       };
     case "limitations":
@@ -230,10 +226,7 @@ const contextRows = (
         total: source.limitations.length,
         items: {
           type: "limitations" as const,
-          rows: selectedRows(source.limitations, view).map((row) => ({
-            source_index: row.source_index,
-            text: row.value,
-          })),
+          rows: selectedRows(source.limitations, view, textRow),
         },
       };
     case "result-limitations":
@@ -246,10 +239,7 @@ const contextRows = (
           rows:
             source.result_limitations === null
               ? null
-              : selectedRows(source.result_limitations, view).map((row) => ({
-                  source_index: row.source_index,
-                  text: row.value,
-                })),
+              : selectedRows(source.result_limitations, view, textRow),
         },
       };
   }
@@ -258,21 +248,17 @@ const contextRows = (
 /** Select recorded native facts without repeating provider profiles or complete caveat inventories. */
 export const projectNativeObservationView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (
-    view.kind !== "summary" &&
-    view.kind !== "native-observation" &&
-    view.kind !== "native-context"
-  )
-    return invalidAnalysisView(
-      "Use summary, native-observation or native-context with this source.",
-    );
-  assertOwnedView<
+  const view = ownedView<
     | SummaryAnalysisView
     | z.output<typeof nativeObservationViewRequestSchema>
     | z.output<typeof nativeContextViewRequestSchema>
-  >(view, "summary", "native-observation", "native-context");
+  >(admitted, "summary", "native-observation", "native-context");
+  if (view === undefined)
+    return invalidAnalysisView(
+      "Use summary, native-observation or native-context with this source.",
+    );
   const source = readSource(parent);
   if (!source.ok) return source;
   const context = readContext(parent, source.value);

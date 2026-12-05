@@ -7,9 +7,8 @@ import { freezeOwnedJsonTreeSnapshot } from "../../../src/domain/immutableJson.j
 import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, onTestFinished } from "vitest";
-import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { expect, it } from "vitest";
+import { connectRetainedFacts } from "../../fixtures/applicationMcpHarness.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
@@ -34,16 +33,6 @@ app.whenReady().then(() => new BrowserWindow({
   webPreferences: { preload: path.join(__dirname, "preload.js") },
 }));`;
 
-const connect = async () => {
-  const harness = await createApplicationMcpHarness({
-    session: createTestBinarySession(() => {
-      throw new Error("Reading retained facts must not start a deep provider");
-    }),
-  });
-  onTestFinished(() => harness.close());
-  return harness;
-};
-
 it("counts distinct retained IPC channels per operation and reads one group's observations", async () => {
   const root = await createTestTempDirectory("rea-js-fact-groups-");
   await Promise.all([
@@ -54,7 +43,7 @@ it("counts distinct retained IPC channels per operation and reads one group's ob
     writeFile(join(root, "main.js"), main),
     writeFile(join(root, "preload.js"), preload),
   ]);
-  const harness = await connect();
+  const harness = await connectRetainedFacts();
   const analyzed = await harness.client.callTool({
     name: "analyze_javascript_application",
     arguments: { input_path: root, detail: "summary" },

@@ -95,7 +95,7 @@ it.skipIf(process.platform === "win32")(
     expect((await f.client.start()).ok).toBe(true);
     expect((await f.client.close()).ok).toBe(true);
     for (const root of f.launcher.runtimeRoots)
-      await expect(access(root)).rejects.toThrow();
+      await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
 const profile = createAnalysisProfile(
@@ -403,7 +403,7 @@ it.skipIf(process.platform === "win32")(
     expect(refused.error.cleanupResources).toEqual([]);
     for (const launcher of launchers)
       for (const root of launcher.runtimeRoots)
-        await expect(access(root)).rejects.toThrow();
+        await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" });
     // A reopened session restores the winner's generation.
     const reopened = await peer(f);
     expect(reopened.selection.state.kind).toBe("retained");
@@ -686,7 +686,9 @@ it.skipIf(process.platform === "win32").each([false, true])(
         const edited = join(f.root, "edited.gzf");
         await writeFile(edited, "edited by another session");
         await writer.publish(edited);
-        await expect(access(session.packedProgram!.path)).rejects.toThrow();
+        await expect(access(session.packedProgram!.path)).rejects.toMatchObject(
+          { code: "ENOENT" },
+        );
         return err(
           new GhidraLaunchError(
             "Ghidra checkpoint changed before its private import; reopen the target.",
@@ -836,10 +838,14 @@ it.skipIf(process.platform === "win32")(
     expect((await f.client.start()).ok).toBe(true);
     const manifestPath = join(f.selection.directory, "current.json");
     const before = await readFile(manifestPath, "utf8");
-    await f.client.callTool("set_address_name", {
-      address: "0x1000",
-      name: "changed",
-    });
+    expect(
+      (
+        await f.client.callTool("set_address_name", {
+          address: "0x1000",
+          name: "changed",
+        })
+      ).ok,
+    ).toBe(true);
     const actual =
       await vi.importActual<typeof import("node:fs/promises")>(
         "node:fs/promises",
@@ -897,9 +903,9 @@ it.skipIf(process.platform === "win32")(
     expect((await f.client.close()).ok).toBe(true);
     await expect(
       access(join(f.selection.directory, "current.json")),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
     for (const root of f.launcher.runtimeRoots)
-      await expect(access(root)).rejects.toThrow();
+      await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" });
     expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
   },
 );
@@ -991,10 +997,14 @@ it.skipIf(process.platform === "win32")(
   async () => {
     const f = await fixture("checkpoint_hold_close_hang_tool");
     expect((await f.client.start()).ok).toBe(true);
-    await f.client.callTool("set_address_name", {
-      address: "0x1000",
-      name: "changed",
-    });
+    expect(
+      (
+        await f.client.callTool("set_address_name", {
+          address: "0x1000",
+          name: "changed",
+        })
+      ).ok,
+    ).toBe(true);
     const controller = new AbortController();
     const active = f.client.callTool(
       "list_documents",

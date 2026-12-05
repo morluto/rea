@@ -1,6 +1,7 @@
 import { invariantViolation } from "../domain/internalInvariant.js";
 import {
   hasWindowsReservedFilenameCharacter,
+  hasWindowsTrailingDotOrSpace,
   windowsDestinationPathIssue,
 } from "../domain/portablePathSegment.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -904,6 +905,14 @@ const normalizeDestinationPath = (
     // itself, before any extraction path is created.
     if (hasWindowsReservedFilenameCharacter(path))
       throw new DestinationPathUnrepresentableFailure(path, {});
+    // Node creates these names literally; other Win32 programs resolve them
+    // without the trailing character.
+    if (path.split("/").some(hasWindowsTrailingDotOrSpace))
+      throw new DestinationPathUnrepresentableFailure(
+        path,
+        {},
+        "Windows paths drop a trailing dot or space from a name, so other programs would open a different file or none. Leave this path out of the selection, or write the output on a non-Windows host.",
+      );
   }
   return path;
 };

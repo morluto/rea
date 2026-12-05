@@ -123,7 +123,9 @@ explicit path or endpoint and do not need it.
   Binwalk or Unblob. Extraction needs a caller-selected new absolute output
   directory. See the [firmware guide](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-analysis.md).
 - ESP32-family app or bootloader image (`0xE9` magic): `inspect_artifact`
-  without a provider; see the ESP section of `references/native-and-artifacts.md`.
+  without a provider. An ESP8266 image shares the magic: open it with
+  `format: "esp8266-image"`. See the ESP section of
+  `references/native-and-artifacts.md`.
 - .NET NativeAOT PE/ELF: native Ghidra analysis. Native code can yield pseudocode;
   consult the NativeAOT workflow in `references/native-and-artifacts.md` for
   optional metadata recovery and its supported host/layout boundary.
@@ -370,6 +372,27 @@ before abandoning deep analysis or repeating the same cold import. The default
 330 seconds can be changed for new startup attempts through
 `update_analysis_settings` using `ghidra.startup_timeout_ms`. Changing the
 server's launch environment instead requires a new REA process.
+
+## Continue when no route recognizes the file
+
+A `file_format_rejected` refusal means no REA format route reads the file, not
+that it cannot be analyzed. Keep working and keep the facts attributable:
+
+1. Start from `details.file_bytes` and `details.leading_bytes`, and identify
+   the magic from published specifications where you can.
+2. Run `inspect_byte_entropy` for the SHA-256 and its high- and low-entropy
+   ranges, as places to inspect. Entropy measures byte distribution only: it
+   does not establish plaintext, compression or encryption.
+   Use `inspect_yara_matches` when rules apply. Open with `raw-binary` only for
+   headerless machine code with a known architecture and entry point.
+3. When REA has no tool for the next step, continue with read-only local
+   means, such as a hex dump, `strings` or a short script that reads the file.
+   Never run the target. Compare several samples and any known inputs, such as
+   sources or build settings, before naming a field.
+4. Cite offsets and the SHA-256, and label each fact observed, derived or
+   inferred. Do not present a guessed layout as parsed.
+5. Offer a format request with the leading bytes, the layout found and where
+   samples come from, without attaching private samples.
 
 ## Work summary-first
 

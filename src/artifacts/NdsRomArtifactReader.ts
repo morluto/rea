@@ -19,7 +19,7 @@ import {
   artifactParseFailure,
   artifactReaderLimitFailure,
 } from "../resources/index.js";
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
   PositionalArtifactReader,
   positionalRegionEntry,
@@ -44,27 +44,19 @@ export class NdsRomArtifactReader extends PositionalArtifactReader<NdsMetadata> 
   }
 
   formatMetadata(): NdsMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : structuredClone(metadata);
+    return this.snapshotMetadata(structuredClone);
   }
 
   protected override async prepareEntries(
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<NdsMetadata>> {
     const { handle, initial } = await this.verifyCarrier(signal);
-    const read = (offset: number, length: number): Promise<Buffer> =>
-      readArtifactFileBytes(
-        this.format,
-        handle,
-        offset,
-        length,
-        initial.size,
-        signal,
-      );
+    const fileSize = initial.size;
+    const read = createExactArtifactRead(this.format, handle, fileSize, signal);
     let layout: ReturnType<typeof parseNdsLayout>;
     try {
       const header = parseNdsHeader(
-        await read(0, Math.min(NDS_HEADER_BYTES, initial.size)),
+        await read(0, Math.min(NDS_HEADER_BYTES, fileSize)),
       );
       const tableLimitations: string[] = [];
       const table = async (
@@ -72,7 +64,7 @@ export class NdsRomArtifactReader extends PositionalArtifactReader<NdsMetadata> 
         declared: { readonly offset: number; readonly length: number },
         ceiling: number,
       ): Promise<Buffer | undefined> => {
-        const range = ndsTableReadRange(name, declared, initial.size, ceiling);
+        const range = ndsTableReadRange(name, declared, fileSize, ceiling);
         tableLimitations.push(...range.limitations);
         if (range.offset === undefined) return undefined;
         return read(range.offset, range.length);
@@ -96,7 +88,7 @@ export class NdsRomArtifactReader extends PositionalArtifactReader<NdsMetadata> 
       layout = parseNdsLayout(
         header,
         tables,
-        initial.size,
+        fileSize,
         tableLimitations,
         this.layoutLimits,
       );
@@ -137,7 +129,7 @@ export class NdsRomArtifactReader extends PositionalArtifactReader<NdsMetadata> 
     // hashed and extractable separately, so admit aggregate readable bytes
     // before building entries or reading member content.
     const expansionBudget =
-      this.expandedBytes ?? artifactExpansionBudgetBytes(initial.size);
+      this.expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
     let declaredBytes = 0n;
     for (const region of layout.regions) declaredBytes += BigInt(region.length);
     if (declaredBytes > BigInt(expansionBudget))
