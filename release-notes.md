@@ -1005,6 +1005,7 @@
 * **zip:** reuse the textual view format predicate ([#15952](https://github.com/morluto/rea/issues/15952)) ([6932f97](https://github.com/morluto/rea/commit/6932f97bf466ce2da8ab652f7c5ad4a3cfa8aa6a))
 * **zip:** share local record projection ([#15716](https://github.com/morluto/rea/issues/15716)) ([1010b14](https://github.com/morluto/rea/commit/1010b14e8e503e266633cb012773376b59459f3c))
 * **zstandard:** share node decoder options ([#15680](https://github.com/morluto/rea/issues/15680)) ([8c63052](https://github.com/morluto/rea/commit/8c630520bdc89799c371bfc8ca9112f010f2783a))
+* **zstd:** share frame read request construction ([#16912](https://github.com/morluto/rea/issues/16912)) ([54ea50a](https://github.com/morluto/rea/commit/54ea50acd3a67193d1899d476a88572eba444f7d))
 * **zstd:** share prepared frame finalization ([#15600](https://github.com/morluto/rea/issues/15600)) ([135356a](https://github.com/morluto/rea/commit/135356a75090e75121243bbefb178e744143f8f2))
 
 
