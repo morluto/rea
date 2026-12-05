@@ -361,24 +361,6 @@ it("names the bound a refused retained read crossed: REA's string limit before t
   const paging =
     "Page its exact JSON with next, an inspect_analysis_view evidence-json cursor, following coverage.next_offset.";
 
-  // The byte budget holds the record, but REA's string limit does not: the
-  // refusal names that limit, which no response budget raises.
-  const roomy = 64 * 1024 * 1024;
-  const long = refusal(roomy, completeBytes);
-  expect(long.data).toEqual({
-    uri: uri.href,
-    reason: "response-budget",
-    constraint: "string-length",
-    result_budget_bytes: roomy,
-    next,
-  });
-  expect(long.message).toContain(
-    `REA's reserved single-string limit is ${String(completeBytes)} UTF-16 code units`,
-  );
-  expect(long.message).toContain("REA_MCP_MAX_RESPONSE_BYTES does not raise");
-  expect(long.message).not.toContain(`${String(roomy)} bytes`);
-  expect(long.message).toContain(paging);
-
   // A budget the record exceeds is named, worded as before.
   const narrow = refusal(completeBytes);
   expect(narrow.data).toMatchObject({
@@ -389,6 +371,25 @@ it("names the bound a refused retained read crossed: REA's string limit before t
   expect(narrow.message).toBe(
     `Evidence ${evidence.evidence_id} is larger than one MCP response on this connection (${String(completeBytes)} bytes). ${paging}`,
   );
+
+  // The byte budget holds the record, but REA's string limit does not: the
+  // refusal names that limit, which no response budget raises, and pages the
+  // record with the same cursor.
+  const roomy = 64 * 1024 * 1024;
+  const long = refusal(roomy, completeBytes);
+  expect(long.data).toEqual({
+    uri: uri.href,
+    reason: "response-budget",
+    constraint: "string-length",
+    result_budget_bytes: roomy,
+    next: narrow.data.next,
+  });
+  expect(long.message).toContain(
+    `REA's reserved single-string limit is ${String(completeBytes)} UTF-16 code units`,
+  );
+  expect(long.message).toContain("REA_MCP_MAX_RESPONSE_BYTES does not raise");
+  expect(long.message).not.toContain(`${String(roomy)} bytes`);
+  expect(long.message).toContain(paging);
 
   // One part that crosses both bounds names the string limit.
   const both = refusal(2048, 2048);
