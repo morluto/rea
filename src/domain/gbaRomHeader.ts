@@ -121,15 +121,9 @@ const logoMatches = (header: Uint8Array): boolean => {
  * value 0x96 at 0xB2, and either the boot logo or a matching complement
  * check. A prefix shorter than the header does not claim the format.
  */
-export const hasGbaRomHeader = (prefix: Uint8Array): boolean => {
-  if (prefix.length < GBA_HEADER_BYTES) return false;
-  if (!isArmBranch(headerReader(prefix).u32(GBA_FIELD.entry))) return false;
-  if (prefix[GBA_FIELD.fixedValue] !== GBA_FIXED_VALUE) return false;
-  return (
-    logoMatches(prefix) ||
-    gbaComplementCheck(prefix) === prefix[GBA_FIELD.complement]
-  );
-};
+export const hasGbaRomHeader = (prefix: Uint8Array): boolean =>
+  prefix.length >= GBA_HEADER_BYTES &&
+  gbaRomRecognition(prefix, prefix.length)?.state === "recognized";
 
 export type GbaRomClaim =
   | { readonly state: "recognized" }
@@ -152,7 +146,11 @@ export const gbaRomRecognition = (
       state: "refused",
       reason: `GBA cartridge header ends at ${hex(GBA_HEADER_BYTES, 2)}; the file ends at offset ${hex(fileSize, 2)}`,
     };
-  return hasGbaRomHeader(prefix) ? { state: "recognized" } : undefined;
+  return prefix.length >= GBA_HEADER_BYTES &&
+    (logoMatches(prefix) ||
+      gbaComplementCheck(prefix) === prefix[GBA_FIELD.complement])
+    ? { state: "recognized" }
+    : undefined;
 };
 
 export interface GbaRomRegion {
