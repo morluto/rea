@@ -17,6 +17,7 @@ import { mqlProgram } from "../../../../src/domain/mqlProgram.fixture.js";
 import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
 import { psxExe } from "../../../../src/domain/psxExe.fixture.js";
 import { windowsShortcutBytes } from "../../../fixtures/binaryDiagnostics/windowsShortcut.js";
+import { prefetchFixture } from "../../../../src/artifacts/windows/Prefetch.fixture.js";
 import { baml, bamlDocument, knownType } from "../../../fixtures/baml.js";
 import { createSqliteDatabaseFixture } from "../../../fixtures/sqlite/database.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
@@ -198,6 +199,29 @@ it.each([
     });
   },
 );
+
+it("inventories a Prefetch header through the public artifact route", async () => {
+  // The header-only v23 capture is the whole format surface this reader
+  // decodes, so this case checks the resolver, the container route and the
+  // Evidence identity together rather than only the reader.
+  const directory = await createTestTempDirectory("rea-standalone-format-");
+  const path = join(directory, "GOOGLE.EXE-1.pf");
+  await writeFile(path, prefetchFixture({ version: "23" }));
+
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+  expect(inspection.subject.root_format).toBe("windows-prefetch");
+  expect(evidence.subject?.identity).toMatchObject({
+    kind: "file",
+    format: "windows-prefetch",
+  });
+});
 
 it("keeps bytes that only resemble a pyc frame unsupported", async () => {
   const directory = await createTestTempDirectory("rea-standalone-format-");

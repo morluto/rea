@@ -184,6 +184,23 @@ it("calls a truncated newer-generation capture truncated, not unsupported", asyn
   }
 });
 
+it("rejects an executable name that is not well-formed UTF-16", async () => {
+  // A damaged capture can hold a lone surrogate in the 60-byte name field. A
+  // lenient decode would replace it with U+FFFD and publish the name as intact.
+  const reader = await readerFor(
+    prefetchFixture({ version: "23", name: "\uDC00GOOGLE.EXE" }),
+  );
+  try {
+    await expect(inventory(reader)).rejects.toMatchObject({
+      reason: "malformed",
+      message: expect.stringContaining("ill-formed UTF-16") as unknown,
+    });
+    expect(reader.formatMetadata()).toBeUndefined();
+  } finally {
+    await reader.close();
+  }
+});
+
 it("recognizes a checksum-bearing MAM header as the same container", async () => {
   // The wrapper sets the high bit of the compression byte when it records a
   // checksum; the low seven bits still select XPRESS Huffman, so this is the

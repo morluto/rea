@@ -176,12 +176,26 @@ export const prefetchFileBytesSchema = z
   .int()
   .min(COMMON_HEADER_BYTES);
 
+// A strict decoder is required: `Buffer.toString("utf16le")` substitutes U+FFFD
+// for lone surrogates, which would publish a damaged capture as an intact name.
+const STRICT_UTF16LE = new TextDecoder("utf-16le", { fatal: true });
+
 /** The executable name is a NUL-terminated UTF-16LE string in a 60-byte field. */
 const utf16Name = (bytes: Buffer): string | null => {
   let end = 0;
   while (end + 1 < bytes.length && (bytes[end] !== 0 || bytes[end + 1] !== 0))
     end += 2;
-  const text = bytes.toString("utf16le", 0, end);
+  let text: string;
+  try {
+    text = STRICT_UTF16LE.decode(bytes.subarray(0, end));
+  } catch (cause: unknown) {
+    if (!(cause instanceof TypeError)) throw cause;
+    throw malformedInput(
+      FORMAT,
+      "The executable name holds ill-formed UTF-16.",
+      { cause },
+    );
+  }
   return text.length === 0 ? null : text;
 };
 
