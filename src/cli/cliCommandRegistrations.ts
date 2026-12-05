@@ -105,6 +105,7 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./pythonPycCommands.js"),
     "registerPythonPycCommands",
   ),
+  baml: cliRegistrar(() => import("./bamlCommands.js"), "registerBamlCommands"),
   debPackage: cliRegistrar(
     () => import("./debPackageCommands.js"),
     "registerDebPackageCommands",
@@ -340,6 +341,7 @@ const CLI_FAMILY_REGISTRATIONS: {
     "gpu",
     "rust",
     "pythonPyc",
+    "baml",
     "debPackage",
     "nugetNupkg",
     "vsixPackage",

@@ -16,7 +16,7 @@ import unittest
 from unittest.mock import patch
 from http.server import ThreadingHTTPServer
 from urllib.error import HTTPError
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qsl, urljoin, urlsplit
 from urllib.request import build_opener, ProxyHandler, urlopen
 import xml.etree.ElementTree as ET
 
@@ -433,6 +433,9 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertEqual([node.attrs["data-contributor"] for node in cards], ["Amber", "beta", "Zulu"])
             links = [node.attrs["href"] for node in doc.nodes if node.attrs.get("class") == "contributor-card"]
             self.assertCountEqual(links, [person["html_url"] for person in people])
+            avatars = [node.attrs["src"] for node in doc.nodes if node.tag == "img"]
+            self.assertTrue(avatars)
+            self.assertTrue(all(dict(parse_qsl(urlsplit(src).query)).get("s") == "112" for src in avatars))
             self.assertEqual(WEBSITE.sync_pages(root), [])
             translated_units = [unit[1] for unit in prose_units(source, "contributors/index.html")]
             for person in people:
@@ -1068,7 +1071,8 @@ class WebsiteTranslationChecks(unittest.TestCase):
                         toggle = [node for node in doc.nodes if "data-theme-toggle" in node.attrs]
                         self.assertEqual(len(toggle), 1)
                         self.assertEqual(toggle[0].tag, "button")
-                        self.assertIn("hidden", toggle[0].attrs)
+                        # Shown from the first paint; the stylesheet hides it without scripts.
+                        self.assertNotIn("hidden", toggle[0].attrs)
 
 
 if __name__ == "__main__":

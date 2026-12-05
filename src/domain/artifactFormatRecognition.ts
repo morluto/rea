@@ -1,3 +1,4 @@
+import { hasBamlHeader } from "./managed/baml.js";
 import { LABVIEW_RSRC_MAGIC } from "./labview/labviewArtifact.js";
 import type { ArtifactFormatId } from "./artifactGraph.js";
 import { hasAndroidBootImageMagic } from "./androidBootImageFormat.js";
@@ -53,6 +54,7 @@ import {
 } from "./firmware/devicetreeHeader.js";
 import { hasEspNvsHeader } from "./firmware/espNvsParser.js";
 import { arArchiveKind } from "./arFormat.js";
+import { hasDotnetResourcesHeader } from "./managed/dotnetResources.js";
 import { hasDebPackageHeader } from "./deb/debPackage.js";
 import { observePythonBytecodePrefix } from "./python/pythonBytecodeIdentity.js";
 import { hasEvtxHeader } from "./evtxArchive/evtxArchiveFormat.js";
@@ -90,6 +92,7 @@ export type RecognizedArtifactFormat = Extract<
   | "wxapkg"
   | "tar"
   | "ar"
+  | "dotnet-resources"
   | "dds"
   | "glb"
   | "ktx"
@@ -139,6 +142,7 @@ export const STANDALONE_ARTIFACT_FORMATS = [
   "sqlite",
   "windows-shortcut",
   "python-pyc",
+  "baml",
   "devicetree",
   "esp-nvs",
   "deb",
@@ -383,12 +387,14 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
     when("windows-shortcut", hasWindowsShortcutHeader),
     when("deb", hasDebPackageHeader),
     when("ar", (prefix) => arArchiveKind(prefix) !== undefined),
+    when("dotnet-resources", hasDotnetResourcesHeader),
     ({ prefix, fileSize }) =>
       hasEspNvsHeader(prefix, fileSize)
         ? { state: "recognized", format: "esp-nvs" }
         : undefined,
     // Only a pinned CPython magic claims the format; a CR LF trailer alone
     // is too weak a signature for arbitrary bytes.
+    when("baml", hasBamlHeader),
     when("python-pyc", (prefix) => {
       const observed = observePythonBytecodePrefix(prefix);
       return observed.state === "framed" && observed.identity !== null;

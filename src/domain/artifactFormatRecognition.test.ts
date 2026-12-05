@@ -13,6 +13,10 @@ import { buildFv } from "../../tests/fixtures/uefiImage.js";
 import { buildGodotPck } from "../../tests/fixtures/godotPck.js";
 import { DEB_AR_HEADER_BYTES, DEB_AR_MAGIC } from "./deb/debPackage.js";
 import {
+  dotnetResourcesFile,
+  resourceString,
+} from "../../tests/fixtures/dotnetResources.js";
+import {
   recognizeArtifactFormat,
   recognizesArtifactPrefix,
   type RecognizedArtifactFormat,
@@ -699,6 +703,17 @@ it("recognizes ordinary and thin ar without mistaking late Debian markers for pa
     Buffer.from("!<thin>\n"),
   ])
     expect(recognize(bytes)).toMatchObject(recognizedFormat("ar"));
+});
+
+it("recognizes a .NET resource set by its magic and ResourceManager header", () => {
+  const set = dotnetResourcesFile({ title: resourceString("Listary") });
+  expect(recognize(set)).toMatchObject(recognizedFormat("dotnet-resources"));
+  // A bare magic without a usable ResourceManager header is not claimed.
+  const header = Buffer.alloc(12);
+  header.writeUInt32LE(0xbeefcace, 0);
+  expect(recognize(header)).not.toMatchObject(
+    recognizedFormat("dotnet-resources"),
+  );
 });
 
 it("recognizes a standalone ESP-IDF NVS partition and ignores erased or unaligned files", () => {

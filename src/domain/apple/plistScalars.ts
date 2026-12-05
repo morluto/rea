@@ -157,28 +157,6 @@ const binaryPlistContainerRecord = (
   return record;
 };
 
-/** Select a width that can address the appended clone records and table. */
-export const binaryPlistCloneOffsetWidth = (
-  currentWidth: number,
-  firstCloneOffset: number,
-  cloneRecordLengths: readonly number[],
-): number | undefined => {
-  const tableOffset =
-    firstCloneOffset +
-    cloneRecordLengths.reduce((sum, length) => sum + length, 0);
-  const widths = [1, 2, 4, 8];
-  if (
-    widths.includes(currentWidth) &&
-    (currentWidth === 8 || tableOffset < 2 ** (currentWidth * 8))
-  )
-    return currentWidth;
-  return widths.find((width) =>
-    width === 8
-      ? tableOffset <= Number.MAX_SAFE_INTEGER
-      : tableOffset < 2 ** (width * 8),
-  );
-};
-
 const APPLE_EPOCH_MILLISECONDS = 978_307_200_000;
 
 /** Whether Date's millisecond projection would lose finite, in-range source seconds. */
