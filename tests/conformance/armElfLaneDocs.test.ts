@@ -45,19 +45,17 @@ it("documents every float ABI reading and its DWARF prototype", async () => {
     resolve("docs/providers/ghidra-arm.md"),
     "utf8",
   );
-  const prototypes: Partial<
-    Record<string, { readonly callingConvention: string }>
-  > = GHIDRA_ARM_ELF_DWARF_PROTOTYPES;
   expect(
     tableRows(content, /^\|\s*`[a-z]+`\s*\|\s*[^|-]/u).map(
       ([abi, , prototype]) => [abi, prototype],
     ),
   ).toEqual(
-    ARM_ELF_FLOAT_ABIS.map((abi) => [
-      `\`${abi}\``,
-      prototypes[abi] === undefined
-        ? "default"
-        : `\`${prototypes[abi].callingConvention}\``,
-    ]),
+    ARM_ELF_FLOAT_ABIS.map((abi) => {
+      const prototype = GHIDRA_ARM_ELF_DWARF_PROTOTYPES[abi];
+      return [
+        `\`${abi}\``,
+        prototype === null ? "default" : `\`${prototype.callingConvention}\``,
+      ];
+    }),
   );
 });

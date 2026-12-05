@@ -40,22 +40,25 @@ export const GHIDRA_ARM_ELF_LANES = {
 } as const satisfies Record<ArchitectureVariant, string>;
 
 /**
- * Prototypes of Ghidra's ARM compiler specification that the DWARF analyzer
- * gives the signatures it imports, by float ABI; the analyzer's default stays
- * for any other. `ARM.cspec` defines `__stdcall_softfp` for `-mfloat-abi=soft`
- * and `softfp`: floating-point arguments and results pass in core registers,
- * as the base standard declares.
+ * The prototype of Ghidra's ARM compiler specification that the DWARF analyzer
+ * gives the signatures it imports, by float ABI; `null` keeps the analyzer's
+ * default. `ARM.cspec` defines `__stdcall_softfp` for `-mfloat-abi=soft` and
+ * `softfp`: floating-point arguments and results pass in core registers, as
+ * the base standard declares.
  */
 export const GHIDRA_ARM_ELF_DWARF_PROTOTYPES = {
+  vfp: null,
   base: {
     callingConvention: "__stdcall_softfp",
     commitment: "dwarf-default-stdcall-softfp",
   },
-} as const satisfies Partial<
-  Record<
-    ArmElfFloatAbi,
-    { readonly callingConvention: string; readonly commitment: string }
-  >
+  compatible: null,
+  toolchain: null,
+  unresolved: null,
+  undeclared: null,
+} as const satisfies Record<
+  ArmElfFloatAbi,
+  { readonly callingConvention: string; readonly commitment: string } | null
 >;
 
 /**
@@ -164,16 +167,6 @@ const floatAbi = (arm: ArmElfMetadata): ArmElfFloatAbi =>
       : null,
   );
 
-const DWARF_PROTOTYPES: Partial<
-  Record<
-    ArmElfFloatAbi,
-    { readonly callingConvention: string; readonly commitment: string }
-  >
-> = GHIDRA_ARM_ELF_DWARF_PROTOTYPES;
-
-/** The prototype DWARF signatures use for this image's float ABI, if not the default. */
-const dwarfPrototype = (arm: ArmElfMetadata) => DWARF_PROTOTYPES[floatAbi(arm)];
-
 /** Profile parameters that bind a committed lane to the target. */
 const LANE_COMMITMENTS = [
   "arm_support_lane",
@@ -203,7 +196,7 @@ export const ghidraArmProfileParameters = (
     return {};
   const { arm } = target;
   const labels = ghidraVariantProcessorLabels(lane.profile.variant);
-  const prototype = dwarfPrototype(arm);
+  const prototype = GHIDRA_ARM_ELF_DWARF_PROTOTYPES[floatAbi(arm)];
   return {
     arm_elf: {
       elf_class: arm.elfClass,
@@ -218,7 +211,7 @@ export const ghidraArmProfileParameters = (
     },
     arm_support_lane: lane.lane,
     ...(labels === undefined ? {} : { processor_labels: labels }),
-    ...(prototype === undefined
+    ...(prototype === null
       ? {}
       : { arm_float_prototype: prototype.commitment }),
   };
@@ -251,7 +244,7 @@ export const ghidraArmDwarfCallingConvention = (
   parameters: Readonly<Record<string, unknown>>,
 ): string | undefined =>
   Object.values(GHIDRA_ARM_ELF_DWARF_PROTOTYPES).find(
-    ({ commitment }) => commitment === parameters.arm_float_prototype,
+    (prototype) => prototype?.commitment === parameters.arm_float_prototype,
   )?.callingConvention;
 
 /** What ReaGhidraDwarfCallingConvention.java reports during the handshake. */
