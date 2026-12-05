@@ -31,21 +31,22 @@ const retained = (evidence: Evidence) => ({
   evidence_id: evidence.evidence_id,
 });
 
+const inspectRetainedView = async (
+  call: McpCall,
+  source: ReturnType<typeof retained>,
+  view: Record<string, unknown>,
+) => asView(await call("inspect_analysis_view", { source, view }));
+
 const checkRetainedPages = async (call: McpCall, parent: Evidence) => {
   const report = apiContractSchema.parse(parent.normalized_result);
   const rows = [];
   for (let offset = 0; offset < 19; offset += 5) {
-    const page = asView(
-      await call("inspect_analysis_view", {
-        source: retained(parent),
-        view: {
-          kind: "api-contract",
-          collection: "operations",
-          offset,
-          limit: 5,
-        },
-      }),
-    );
+    const page = await inspectRetainedView(call, retained(parent), {
+      kind: "api-contract",
+      collection: "operations",
+      offset,
+      limit: 5,
+    });
     expect(page.kind).toBe("api-contract");
     if (page.kind !== "api-contract")
       throw new Error("Expected operation page");
@@ -54,18 +55,13 @@ const checkRetainedPages = async (call: McpCall, parent: Evidence) => {
     expect(page.coverage.exhausted).toBe(offset + 5 >= 19);
   }
   expect(rows).toEqual(report.operations);
-  const selected = asView(
-    await call("inspect_analysis_view", {
-      source: retained(parent),
-      view: {
-        kind: "api-contract",
-        collection: "operations",
-        paths: ["/pet/{petId}"],
-        methods: ["GET"],
-        fields: [],
-      },
-    }),
-  );
+  const selected = await inspectRetainedView(call, retained(parent), {
+    kind: "api-contract",
+    collection: "operations",
+    paths: ["/pet/{petId}"],
+    methods: ["GET"],
+    fields: [],
+  });
   expect(selected.kind).toBe("api-contract");
   if (selected.kind !== "api-contract")
     throw new Error("Expected selected page");
@@ -91,30 +87,24 @@ const checkRetainedPages = async (call: McpCall, parent: Evidence) => {
     { paths: [] },
     { declared_ids: [] },
   ]) {
-    const empty = asView(
-      await call("inspect_analysis_view", {
-        source: retained(parent),
-        view: { kind: "api-contract", collection: "operations", ...filter },
-      }),
-    );
+    const empty = await inspectRetainedView(call, retained(parent), {
+      kind: "api-contract",
+      collection: "operations",
+      ...filter,
+    });
     expect(empty).toMatchObject({
       items: [],
       coverage: { total: 0, exhausted: true },
       source_coverage: report.source_coverage,
     });
   }
-  const batch = asView(
-    await call("inspect_analysis_view", {
-      source: retained(parent),
-      view: {
-        kind: "api-contract",
-        collection: "operations",
-        operation_keys: report.operations
-          .slice(0, 2)
-          .map((row) => row.operation_key),
-      },
-    }),
-  );
+  const batch = await inspectRetainedView(call, retained(parent), {
+    kind: "api-contract",
+    collection: "operations",
+    operation_keys: report.operations
+      .slice(0, 2)
+      .map((row) => row.operation_key),
+  });
   expect(batch).toMatchObject({
     items: report.operations.slice(0, 2),
     coverage: { total: 2 },
@@ -303,6 +293,87 @@ cliTest(
 );
 
 cliTest(
+  "lists operations from same-document Path Items through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-path-item-reference-");
+    const path = join(root, "contract.json");
+    await writeFile(
+      path,
+      JSON.stringify({
+        openapi: "3.1.0",
+        info: { title: "Fixture", version: "1" },
+        paths: {
+          "/direct": { get: { operationId: "direct" } },
+          "/shared": { $ref: "#/components/pathItems/Shared" },
+        },
+        components: {
+          pathItems: {
+            Shared: {
+              get: { operationId: "readShared" },
+              post: { operationId: "createShared" },
+            },
+          },
+        },
+      }),
+    );
+    const { call } = await connectLocalToolsMcp({
+      REA_MCP_TOOL_FAMILIES: "application,session",
+    });
+    const complete = await call("inspect_api_contract", {
+      path,
+      detail: "complete",
+    });
+    expect(complete.isError, JSON.stringify(complete.content)).not.toBe(true);
+    const parent = parseEvidence(complete.structuredContent);
+    const report = apiContractSchema.parse(parent.normalized_result);
+    expect(
+      report.operations.map(({ path, method, source_pointer }) => [
+        path,
+        method,
+        source_pointer,
+      ]),
+    ).toEqual([
+      ["/direct", "GET", "/paths/~1direct/get"],
+      ["/shared", "GET", "/components/pathItems/Shared/get"],
+      ["/shared", "POST", "/components/pathItems/Shared/post"],
+    ]);
+    expect(report.summary).toMatchObject({
+      declared: 3,
+      unresolved_path_items: 0,
+    });
+    const referencePage = await inspectRetainedView(call, retained(parent), {
+      kind: "api-contract",
+      collection: "path-item-references",
+    });
+    expect(referencePage).toMatchObject({
+      items: [
+        {
+          state: "resolved",
+          source_pointer: "/paths/~1shared/$ref",
+          target_pointer: "/components/pathItems/Shared",
+        },
+      ],
+    });
+    // Unresolved references stay findable without paging resolved ones.
+    expect(
+      await inspectRetainedView(call, retained(parent), {
+        kind: "api-contract",
+        collection: "path-item-references",
+        states: ["unresolved", "malformed"],
+      }),
+    ).toMatchObject({ items: [], coverage: { total: 0, exhausted: true } });
+    const cliResult = await cli.run({
+      arguments: ["inspect-api-contract", path, "--json"],
+    });
+    expect(cliResult.exitCode, cliResult.stderr).toBe(0);
+    expect(parseEvidence(cliResult.json)).toEqual({
+      ...parent,
+      caller_input_path: path,
+    });
+  },
+);
+
+cliTest(
   "keeps unresolved references, malformed siblings and partial coverage offline",
   async ({ cli }) => {
     let requests = 0;
@@ -352,31 +423,34 @@ cliTest(
       diagnostics: 1,
     });
     const source = retained(parent);
-    const refs = asView(
-      await call("inspect_analysis_view", {
-        source,
-        view: {
-          kind: "api-contract",
-          collection: "path-item-references",
-          limit: 64,
-        },
-      }),
-    );
+    const refs = await inspectRetainedView(call, source, {
+      kind: "api-contract",
+      collection: "path-item-references",
+      limit: 64,
+    });
     expect(refs).toMatchObject({
       items: [{ reference: "#/paths/~1pet" }, { reference }],
       coverage: { exhausted: true },
       source_coverage: { status: "partial" },
     });
-    const diagnostics = asView(
-      await call("inspect_analysis_view", {
-        source,
-        view: {
-          kind: "api-contract",
-          collection: "diagnostics",
-          codes: ["invalid-operation"],
-        },
-      }),
-    );
+    for (const fields of [[], ["reference"]]) {
+      const narrow = await inspectRetainedView(call, source, {
+        kind: "api-contract",
+        collection: "path-item-references",
+        fields,
+      });
+      expect(narrow).toMatchObject({
+        items: report.path_item_references.map(({ reference_id, reason }) => ({
+          reference_id,
+          reason,
+        })),
+      });
+    }
+    const diagnostics = await inspectRetainedView(call, source, {
+      kind: "api-contract",
+      collection: "diagnostics",
+      codes: ["invalid-operation"],
+    });
     expect(diagnostics).toMatchObject({
       items: [
         { code: "invalid-operation", source_pointer: "/paths/~1broken/get" },

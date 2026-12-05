@@ -80,6 +80,22 @@ export const selectedViewPage = <
   coverage: pageViewCoverage(offset, rows.length, total),
 });
 
+/** Project a byte-limited items page while retaining its request context. */
+export const byteBoundedItemsPage = <
+  Context extends { readonly view: { readonly offset: number } },
+  Page extends {
+    readonly rows: readonly unknown[];
+    readonly total: number;
+    readonly byte_limited: boolean;
+  },
+>(
+  context: Context,
+  page: Page,
+) => {
+  const { items, coverage } = selectedViewPage(context.view.offset, page);
+  return { ...context, items, byte_limited: page.byte_limited, coverage };
+};
+
 /** Per-field repeated MCP message budget, independent of the selected page. */
 export const ANALYSIS_VIEW_MESSAGE_BYTE_LIMIT = 256 * 1024;
 

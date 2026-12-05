@@ -1801,20 +1801,7 @@ it("extracts an environment state identically from retained, portable and file M
   }
   expect(outputs[0]).toEqual(outputs[1]);
   expect(outputs[2]).toEqual(outputs[0]);
-  const hidden = createEvidence(
-    {
-      path: capture.artifact.path,
-      sha256: capture.artifact.sha256!,
-      format: "file",
-    },
-    { id: "fixture", name: "fixture", version: "1" },
-    {
-      operation: "inspect_web_network_capture",
-      parameters: { sensitive_value_count: 1 },
-      result: capture,
-      confidence: "observed",
-    },
-  );
+  const hidden = analysisViewCaptureEvidence(capture, 1);
   const refused = await client.callTool({
     name: "inspect_analysis_view",
     arguments: { source: { kind: "inline", evidence: hidden }, view },
@@ -2065,20 +2052,7 @@ it("projects an environment manifest identically from retained, portable and fil
       ]),
     },
   });
-  const hidden = createEvidence(
-    {
-      path: capture.artifact.path,
-      sha256: capture.artifact.sha256!,
-      format: "file",
-    },
-    { id: "fixture", name: "fixture", version: "1" },
-    {
-      operation: "inspect_web_network_capture",
-      parameters: { sensitive_value_count: 1 },
-      result: capture,
-      confidence: "observed",
-    },
-  );
+  const hidden = analysisViewCaptureEvidence(capture, 1);
   const refused = await client.callTool({
     name: "inspect_analysis_view",
     arguments: { source: { kind: "inline", evidence: hidden }, view },

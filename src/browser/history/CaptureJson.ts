@@ -228,6 +228,17 @@ class StrictCaptureJsonParser {
     this.malformed();
   }
 
+  #readDigits(): void {
+    const start = this.#pos;
+    const text = this.text;
+    let digit = text.charCodeAt(this.#pos);
+    while (digit >= 0x30 && digit <= 0x39) {
+      this.#pos++;
+      digit = text.charCodeAt(this.#pos);
+    }
+    if (this.#pos === start) this.malformed();
+  }
+
   readNumber(skip: boolean): LosslessNumber | void {
     const text = this.text;
     const len = this.#length;
@@ -244,30 +255,13 @@ class StrictCaptureJsonParser {
       )
         this.malformed();
     } else if (first >= 0x31 && first <= 0x39) {
-      this.#pos++;
-      while (
-        this.#pos < len &&
-        text.charCodeAt(this.#pos) >= 0x30 &&
-        text.charCodeAt(this.#pos) <= 0x39
-      )
-        this.#pos++;
+      this.#readDigits();
     } else {
       this.malformed();
     }
     if (this.#pos < len && text.charCodeAt(this.#pos) === 0x2e) {
       this.#pos++;
-      if (
-        this.#pos >= len ||
-        text.charCodeAt(this.#pos) < 0x30 ||
-        text.charCodeAt(this.#pos) > 0x39
-      )
-        this.malformed();
-      while (
-        this.#pos < len &&
-        text.charCodeAt(this.#pos) >= 0x30 &&
-        text.charCodeAt(this.#pos) <= 0x39
-      )
-        this.#pos++;
+      this.#readDigits();
     }
     if (
       this.#pos < len &&
@@ -281,18 +275,7 @@ class StrictCaptureJsonParser {
           text.charCodeAt(this.#pos) === 0x2d)
       )
         this.#pos++;
-      if (
-        this.#pos >= len ||
-        text.charCodeAt(this.#pos) < 0x30 ||
-        text.charCodeAt(this.#pos) > 0x39
-      )
-        this.malformed();
-      while (
-        this.#pos < len &&
-        text.charCodeAt(this.#pos) >= 0x30 &&
-        text.charCodeAt(this.#pos) <= 0x39
-      )
-        this.#pos++;
+      this.#readDigits();
     }
     if (skip) return;
     return new LosslessNumber(detachAsciiSlice(text, start, this.#pos));

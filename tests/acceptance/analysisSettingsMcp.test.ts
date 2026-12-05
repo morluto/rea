@@ -17,21 +17,22 @@ import { artifactInspectionResultSchema } from "../../src/domain/artifactInspect
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { callOk } from "../support/mcp/toolResult.js";
 
+const answerAsar = () => {
+  const payload = Buffer.from("answer");
+  return Buffer.concat([
+    asarHeaderBytes(
+      JSON.stringify({
+        files: { "answer.txt": { size: payload.length, offset: "0" } },
+      }),
+    ),
+    payload,
+  ]);
+};
+
 it("recovers expanded ASAR listing admission on the same MCP connection independently of header bytes", async () => {
   const root = await createTestTempDirectory("rea-listing-settings-");
   const archive = join(root, "small.asar");
-  const payload = Buffer.from("answer");
-  await writeFile(
-    archive,
-    Buffer.concat([
-      asarHeaderBytes(
-        JSON.stringify({
-          files: { "answer.txt": { size: payload.length, offset: "0" } },
-        }),
-      ),
-      payload,
-    ]),
-  );
+  await writeFile(archive, answerAsar());
   const { client, call } = await connectLocalToolsMcp();
   try {
     await callOk(call, "open_binary", { path: archive });
@@ -428,18 +429,7 @@ it("starts with invalid runtime seeds and recovers ASAR and capture work on the 
   const root = await createTestTempDirectory("rea-invalid-runtime-seeds-");
   const archive = join(root, "small.asar");
   const capture = join(root, "capture.har");
-  const payload = Buffer.from("answer");
-  await writeFile(
-    archive,
-    Buffer.concat([
-      asarHeaderBytes(
-        JSON.stringify({
-          files: { "answer.txt": { size: payload.length, offset: "0" } },
-        }),
-      ),
-      payload,
-    ]),
-  );
+  await writeFile(archive, answerAsar());
   await writeFile(
     capture,
     JSON.stringify({

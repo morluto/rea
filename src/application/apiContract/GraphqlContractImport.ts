@@ -1,10 +1,7 @@
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import { version } from "graphql";
 import type { ArtifactResourceScope } from "../../resources/index.js";
-import {
-  primaryAnalysisError,
-  type AnalysisError,
-} from "../../domain/analysisErrorBase.js";
+import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import { fileSnapshotPartialObservationSchema } from "../../domain/fileSnapshotObservation.js";
 import {
@@ -16,7 +13,11 @@ import { graphqlContractSchema } from "../../domain/apiContract/graphqlContract.
 import { GraphqlInventory } from "../../domain/apiContract/GraphqlInventory.js";
 import { parseGraphqlContractSteps } from "../../domain/apiContract/parseGraphqlContract.js";
 import { err, ok, type Result } from "../../domain/result.js";
-import { completeProviderEvidence } from "../ProviderOperationExecution.js";
+import {
+  artifactFailureObservation,
+  completeProviderEvidence,
+  retainProjectedArtifactObservation,
+} from "../ProviderOperationExecution.js";
 import { completeApiContractSteps } from "./ApiContractTraversal.js";
 import { apiContractEvidence } from "./ApiContractEvidence.js";
 import {
@@ -61,9 +62,7 @@ const retainFailure = (
   artifact: ApiContractArtifact,
   operationArtifact: ApiContractArtifact | null,
 ) => {
-  const prior =
-    failure.partialObservation ??
-    primaryAnalysisError(failure).partialObservation;
+  const prior = artifactFailureObservation(failure);
   const parsed = graphqlContractSchema.safeParse(prior);
   const snapshot = fileSnapshotPartialObservationSchema.safeParse(prior);
   const secondary =
@@ -87,15 +86,7 @@ const retainFailure = (
         input.operations_path !== undefined,
       ).finish(true);
   const projected = apiContractEvidence(input, report);
-  let current: AnalysisError | undefined = failure;
-  while (current !== undefined) {
-    if (
-      current.partialObservation === prior ||
-      current.partialObservation === undefined
-    )
-      current.partialObservation = projected;
-    current = current.cleanupPrimary;
-  }
+  retainProjectedArtifactObservation(failure, prior, projected);
   return err(failure);
 };
 

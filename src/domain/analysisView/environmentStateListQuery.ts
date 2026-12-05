@@ -1,4 +1,5 @@
 import { appendToMapList } from "../appendToMapList.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
 import type { JsonValue } from "../jsonValue.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
 import { literalSubstringPredicate } from "../analysisSearch.js";
@@ -214,6 +215,13 @@ const readCall = (
     : call;
 };
 
+type QueryPage = {
+  readonly page: StateEntity[];
+  readonly total: number;
+  /** The matches whose place in the answer state order decides: all without a sort, else those the sort leaves tied. */
+  readonly positional: readonly StateEntity[] | "all";
+};
+
 /** Entities in the order a sort value names, ties in state order, and those whose place state order decides: all without a sort, else those tied with a neighbour; undefined when it names no field. */
 const sorted = (
   matched: StateEntity[],
@@ -222,7 +230,7 @@ const sorted = (
 ):
   | {
       readonly entities: StateEntity[];
-      readonly positional: readonly StateEntity[] | "all";
+      readonly positional: QueryPage["positional"];
     }
   | undefined => {
   // Nothing to order: an emptied collection answers no entities rather than a recording.
@@ -271,14 +279,7 @@ export const evaluateQuery = (
   parameters: Readonly<Record<string, QueryParameter>>,
   values: ReadonlyMap<string, string>,
   entities: readonly StateEntity[],
-):
-  | {
-      readonly page: StateEntity[];
-      readonly total: number;
-      /** The matches whose place in the answer state order decides: all without a sort, else those the sort leaves tied. */
-      readonly positional: readonly StateEntity[] | "all";
-    }
-  | undefined => {
+): QueryPage | undefined => {
   const call = readCall(parameters, values);
   if (call === undefined) return undefined;
   const selection = sorted(
@@ -311,14 +312,7 @@ export const answerQuery = (
   query: Pick<ListQuery, "parameters">,
   values: ReadonlyMap<string, string>,
   entities: readonly StateEntity[],
-):
-  | {
-      readonly page: StateEntity[];
-      readonly total: number;
-      readonly positional: readonly StateEntity[] | "all";
-      readonly whole: boolean;
-    }
-  | undefined => {
+): (QueryPage & { readonly whole: boolean }) | undefined => {
   const result = evaluateQuery(query.parameters, values, entities);
   return result === undefined
     ? undefined
@@ -503,23 +497,17 @@ const mergeRoles = (
   // Entries become own members even for names such as `__proto__`, which assignment would treat as the prototype.
   const merged: [string, QueryParameter][] = [];
   for (const [name, seen] of roles) {
-    const active = seen.filter((role) => role.role !== "inert");
-    if (active.length === 0) {
+    if (seen.every((role) => role.role === "inert")) {
       merged.push([
         name,
         {
           role: "inert",
-          values: [
-            ...new Set(
-              seen.flatMap((role) =>
-                role.role === "inert" ? role.values : [],
-              ),
-            ),
-          ].sort(compare),
+          values: uniqueSorted(seen.flatMap((role) => role.values)),
         },
       ]);
       continue;
     }
+    const active = seen.filter((role) => role.role !== "inert");
     const [first] = active;
     if (first!.role === "search") {
       if (active.every((role) => role.role === "search"))
@@ -527,13 +515,7 @@ const mergeRoles = (
           name,
           {
             role: "search",
-            fields: [
-              ...new Set(
-                active.flatMap((role) =>
-                  role.role === "search" ? role.fields : [],
-                ),
-              ),
-            ].sort(compare),
+            fields: uniqueSorted(active.flatMap((role) => role.fields)),
           },
         ]);
       continue;

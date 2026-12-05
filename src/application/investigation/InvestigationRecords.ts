@@ -3,11 +3,9 @@ import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import type { Evidence } from "../../domain/evidence.js";
 import type { EvidenceBundle } from "../../domain/evidenceBundle.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import type { UnknownRegistryError } from "../../domain/unknownRegistryError.js";
 import type {
   RecordUnknownInput,
   ResidualUnknown,
-  UnknownStatus,
   UpdateUnknownInput,
 } from "../../domain/residualUnknown.js";
 import type { Result } from "../../domain/result.js";
@@ -188,11 +186,7 @@ export class InvestigationRecords
 
   /** Return detached current Unknown revisions matching the selected filters. */
   listUnknowns(
-    filters: {
-      readonly status?: UnknownStatus;
-      readonly severity?: ResidualUnknown["severity"];
-      readonly domain?: string;
-    } = {},
+    filters: Parameters<UnknownRegistryPort["listUnknowns"]>[0] = {},
   ): ResidualUnknown[] {
     return this.#evidence.listUnknowns(filters);
   }
@@ -202,14 +196,7 @@ export class InvestigationRecords
   }
 
   /** Verify registry consistency without asserting the answer is true. */
-  verifyUnknownResolution(unknownId: string): Result<
-    {
-      readonly valid: boolean;
-      readonly truthVerified: boolean;
-      readonly unknown: ResidualUnknown;
-    },
-    UnknownRegistryError
-  > {
+  verifyUnknownResolution(unknownId: string) {
     return this.#evidence.verifyUnknownResolution(unknownId);
   }
 }

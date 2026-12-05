@@ -17,18 +17,6 @@ import { boundedViewLimitations } from "./analysisViewCoverage.js";
 const SUMMARY_TEXT_UNITS = 200;
 const SUMMARY_DESCRIPTION_UNITS = 400;
 
-const truncateSummaryText = (
-  value: string,
-  limit: number,
-): { readonly text: string; readonly truncated: boolean } => {
-  if (value.length <= limit) return { text: value, truncated: false };
-  let end = limit;
-  const last = value.charCodeAt(end - 1);
-  if (end > 0 && last >= 0xd800 && last <= 0xdbff) end--;
-  if (end === 0) end = limit;
-  return { text: value.slice(0, end), truncated: true };
-};
-
 /** Package identity and counts; member rows and full text stay in the complete parent. */
 export const vsixPackageSummarySchema = vsixPackageSchema
   .pick({
@@ -75,9 +63,11 @@ export const projectVsixPackageView = (
     value: string,
     limit: number = SUMMARY_TEXT_UNITS,
   ): string => {
-    const bounded = truncateSummaryText(value, limit);
-    if (bounded.truncated) textTruncated = true;
-    return bounded.text;
+    if (value.length <= limit) return value;
+    textTruncated = true;
+    const last = value.charCodeAt(limit - 1);
+    const end = last >= 0xd800 && last <= 0xdbff ? limit - 1 : limit;
+    return value.slice(0, end);
   };
   const boundNullable = (
     value: string | null,
@@ -118,21 +108,13 @@ export const projectVsixPackageView = (
     disagreement: report.engine.disagreement,
   };
   const summaryTargetPlatform = boundNullable(report.target_platform);
+  const boundEntryPoint = (entry: typeof report.entry_points.main) =>
+    entry === null
+      ? null
+      : { path: boundText(entry.path), present: entry.present };
   const summaryEntryPoints = {
-    main:
-      report.entry_points.main === null
-        ? null
-        : {
-            path: boundText(report.entry_points.main.path),
-            present: report.entry_points.main.present,
-          },
-    browser:
-      report.entry_points.browser === null
-        ? null
-        : {
-            path: boundText(report.entry_points.browser.path),
-            present: report.entry_points.browser.present,
-          },
+    main: boundEntryPoint(report.entry_points.main),
+    browser: boundEntryPoint(report.entry_points.browser),
   };
   let eagerActivationEventCount = 0;
   for (const event of report.activation_events) {

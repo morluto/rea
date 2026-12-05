@@ -433,6 +433,53 @@ describe("artifact Mach-O slices under record-and-continue", () => {
     });
   });
 
+  it.each([0, 23])(
+    "keeps the FAT table when a PowerPC slice needs lipo (trailer %i)",
+    async (trailerSize) => {
+      // FAT32 header and one row, followed immediately by a big-endian MH_OBJECT.
+      const words = [
+        0xcafebabe, 1, 18, 0, 28, 28, 2, 0xfeedface, 18, 0, 1, 0, 0, 0,
+      ];
+      const bytes = Buffer.alloc(56 + trailerSize);
+      words.forEach((word, index) => bytes.writeUInt32BE(word, index * 4));
+      const { entries, coverage } = await recordedEntries(
+        bytes,
+        "architecture ppc\n cputype 18\n cpusubtype 0\n offset 28\n size 28\n align 2^2 (4)\n",
+      );
+      expect(entries.map(({ path }) => path)).toEqual(["slices/ppc"]);
+      expect(coverage).toEqual([
+        trailerSize === 0
+          ? { status: "complete", limitations: [] }
+          : {
+              status: "unknown",
+              limitations: [
+                expect.stringContaining(
+                  "23 byte(s) in 1 range(s), the first at offset 56",
+                ),
+              ],
+            },
+      ]);
+    },
+  );
+
+  it("distinguishes an unverified prefix from a measured trailer when only lipo has ranges", async () => {
+    const { coverage } = await recordedEntries(
+      new Uint8Array(64),
+      "architecture ppc\n cputype 18\n cpusubtype 0\n offset 28\n size 28\n align 2^2 (4)\n",
+    );
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          expect.stringContaining("FAT table extent is unknown"),
+          expect.stringContaining(
+            "8 byte(s) in 1 range(s), the first at offset 56",
+          ),
+        ],
+      },
+    ]);
+  });
+
   it("reports unknown coverage when lipo's counts disagree and no FAT parse is available", async () => {
     // A big-endian 32-bit Mach-O header: REA's structural reader declines it.
     const powerpc = new Uint8Array(4096);

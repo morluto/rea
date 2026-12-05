@@ -413,6 +413,10 @@ it("reads a Joliet surrogate pair and rejects an unpaired surrogate at its unit"
   const high = layout.jolietRecords.get(name)! + 33 + 2;
   bytes.writeUInt16BE(0x63, high + 2);
   await rejectsAt(bytes, "malformed", high, "file_identifier");
+  // Restore the pair and put an isolated low surrogate after it.
+  bytes.writeUInt16BE(0xde00, high + 2);
+  bytes.writeUInt16BE(0xdfff, high + 4);
+  await rejectsAt(bytes, "malformed", high + 4, "file_identifier");
 });
 
 it.each([true, false])(
