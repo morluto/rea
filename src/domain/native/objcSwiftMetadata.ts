@@ -236,15 +236,24 @@ export const projectObjcClassMethods = (
     string,
     Map<ObjcMethod["method_type"], ObjcMethod>
   >();
+  let admissionOpen = true;
   for (const implementation of implementations) {
     let kinds = bySelector.get(implementation.selector);
-    const address = parseMetadataAddress(implementation.implementation_address);
     const previous = kinds?.get(implementation.method_type);
     if (previous !== undefined) {
-      if (previous.address !== address) previous.address = null;
+      if (
+        previous.address !==
+        parseMetadataAddress(implementation.implementation_address)
+      )
+        previous.address = null;
       continue;
     }
-    if (admit !== undefined && !admit(implementation.selector)) break;
+    if (!admissionOpen) continue;
+    if (admit !== undefined && !admit(implementation.selector)) {
+      // Remaining flat rows can still contradict a retained method.
+      admissionOpen = false;
+      continue;
+    }
     if (kinds === undefined) {
       kinds = new Map();
       bySelector.set(implementation.selector, kinds);
@@ -252,7 +261,7 @@ export const projectObjcClassMethods = (
     const method = {
       selector: implementation.selector,
       method_type: implementation.method_type,
-      address,
+      address: parseMetadataAddress(implementation.implementation_address),
       is_required: null,
       is_optional: null,
     };
