@@ -6,7 +6,7 @@ import {
 } from "./ElfDependencies.fixture.js";
 import { inspectElfDependenciesInputSchema } from "../../domain/native/elfDependencies.js";
 import { digestCanonicalValue } from "../../domain/canonicalDigest.js";
-import { projectAnalysisView } from "../../domain/analysisView/analysisView.js";
+import { projectView } from "../../../tests/fixtures/projectAnalysisView.js";
 import type { AnalysisViewParent } from "../../domain/analysisView/analysisViewParent.js";
 import { analysisViewRequestSchema } from "../../domain/analysisView/analysisViewRequest.js";
 
@@ -30,14 +30,8 @@ const parent = (report: unknown): AnalysisViewParent => ({
   limitations: [],
 });
 
-const project = (report: unknown, input: unknown) => {
-  const result = projectAnalysisView(
-    parent(report),
-    analysisViewRequestSchema.parse(input),
-  );
-  if (!result.ok) throw result.error;
-  return result.value;
-};
+const project = (report: unknown, input: unknown) =>
+  projectView(parent(report), input);
 
 const report = await decode(
   elfDependencyFixture({ needed: ["libc.so.6", "libc.so.6", "libm.so.6"] }),
