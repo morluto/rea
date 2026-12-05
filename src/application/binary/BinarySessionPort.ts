@@ -7,7 +7,7 @@ import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import type { AnalysisSnapshot } from "../../domain/analysisSnapshot.js";
 import type { AnalysisProfileCommitment } from "../../domain/analysisProfile.js";
-import type { BinarySessionDetail } from "../../contracts/sessionStatusContract.js";
+import type { BinarySessionStatusOptions } from "./BinarySessionStatus.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { AnalysisCleanupRetry } from "../../domain/analysisErrorRecovery.js";
 import type { Result } from "../../domain/result.js";
@@ -137,11 +137,7 @@ export interface BinarySessionPort
     },
   ): Promise<Result<ClosedWithSnapshot, AnalysisError>>;
   /** Default complete detail; summary omits provider diagnostics and candidate capabilities. */
-  status(options?: {
-    readonly signal?: AbortSignal;
-    readonly detail?: BinarySessionDetail;
-    readonly refreshCandidates?: boolean;
-  }): Promise<JsonValue>;
+  status(options?: BinarySessionStatusOptions): Promise<JsonValue>;
   activeTarget(): BinaryTarget | undefined;
   /** What the session holds now, as session admission reads it. */
   sessionLane(): SessionLane;
