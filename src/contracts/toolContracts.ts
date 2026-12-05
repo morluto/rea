@@ -14,6 +14,7 @@ import { IL2CPP_TOOL_CONTRACTS } from "./il2cpp/il2cppToolContracts.js";
 import { RUST_TOOL_CONTRACTS } from "./rust/rustToolContracts.js";
 import { LABVIEW_TOOL_CONTRACTS } from "./labview/labviewToolContracts.js";
 import { PYTHON_PYC_TOOL_CONTRACTS } from "./python/pythonPycToolContracts.js";
+import { BAML_TOOL_CONTRACTS } from "./managed/bamlToolContracts.js";
 import { DEB_PACKAGE_TOOL_CONTRACTS } from "./deb/debPackageToolContracts.js";
 import { NUGET_NUPKG_TOOL_CONTRACTS } from "./nuget/nupkgToolContracts.js";
 import { VSIX_PACKAGE_TOOL_CONTRACTS } from "./vsix/vsixPackageToolContracts.js";
@@ -82,6 +83,7 @@ const CATALOG_CONTRACT_GROUPS = {
   DEB_PACKAGE_TOOL_CONTRACTS,
   NUGET_NUPKG_TOOL_CONTRACTS,
   VSIX_PACKAGE_TOOL_CONTRACTS,
+  BAML_TOOL_CONTRACTS,
   OCI_IMAGE_LAYOUT_TOOL_CONTRACTS,
   YARA_TOOL_CONTRACTS,
   ERLANG_BEAM_TOOL_CONTRACTS,

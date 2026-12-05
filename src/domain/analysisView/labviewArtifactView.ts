@@ -7,7 +7,7 @@ import {
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -54,22 +54,15 @@ export const labviewArtifactViewItemsSchema = z.union([
   ),
 ]);
 
-const {
-  artifact,
-  container,
-  labview_version,
-  version_coverage,
-  block_diagram,
-  front_panel,
-} = labviewArtifactSchema.shape;
-
 const context = {
-  artifact,
-  container,
-  labview_version,
-  version_coverage,
-  block_diagram,
-  front_panel,
+  ...labviewArtifactSchema.pick({
+    artifact: true,
+    container: true,
+    labview_version: true,
+    version_coverage: true,
+    block_diagram: true,
+    front_panel: true,
+  }).shape,
   block_count: count,
   section_count: count,
 };
@@ -130,15 +123,15 @@ const sectionIndex = (report: LabviewReport): SectionIndex => {
  */
 export const projectLabviewArtifactView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "labview-artifact")
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof labviewArtifactViewRequestSchema>
+  >(admitted, "summary", "labview-artifact");
+  if (view === undefined)
     return invalidAnalysisView(
       "LabVIEW artifact Evidence supports summary and labview-artifact views.",
     );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof labviewArtifactViewRequestSchema>
-  >(view, "summary", "labview-artifact");
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const r = parsed.value;

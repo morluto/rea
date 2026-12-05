@@ -19,6 +19,7 @@ import {
   buildFv,
   buildImage,
   buildSection,
+  guidBytes,
 } from "../../tests/fixtures/uefiImage.js";
 import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
@@ -486,24 +487,9 @@ it("publishes distinct AMI NVAR link, attributes, GUID index and data digest", a
 
 it("publishes an EDK2 variable store and keeps an unusable store signature from reading as absence", async () => {
   const root = await createTestTempDirectory("rea-edk2-store-");
-  const guid = (text: string): Buffer => {
-    const [a, b, c, d, e] = text.split("-") as [
-      string,
-      string,
-      string,
-      string,
-      string,
-    ];
-    const out = Buffer.alloc(16);
-    out.writeUInt32LE(Number.parseInt(a, 16), 0);
-    out.writeUInt16LE(Number.parseInt(b, 16), 4);
-    out.writeUInt16LE(Number.parseInt(c, 16), 6);
-    Buffer.from(`${d}${e}`, "hex").copy(out, 8);
-    return out;
-  };
   // gEfiVariableGuid store holding one added variable, then erased space.
   const store = Buffer.alloc(0x100, 0xff);
-  guid("ddcf3616-3275-4164-98b6-fe85707ffe7d").copy(store, 0);
+  guidBytes("ddcf3616-3275-4164-98b6-fe85707ffe7d").copy(store, 0);
   store.writeUInt32LE(0x100, 16);
   store.writeUInt8(0x5a, 20);
   store.writeUInt8(0xfe, 21);
@@ -514,7 +500,7 @@ it("publishes an EDK2 variable store and keeps an unusable store signature from 
   store.writeUInt32LE(0x7, 32);
   store.writeUInt32LE(name.length, 36);
   store.writeUInt32LE(data.length, 40);
-  guid("8be4df61-93ca-11d2-aa0d-00e098032b8c").copy(store, 44);
+  guidBytes("8be4df61-93ca-11d2-aa0d-00e098032b8c").copy(store, 44);
   name.copy(store, 60);
   data.copy(store, 60 + name.length);
   const storePath = join(root, "vars.fd");

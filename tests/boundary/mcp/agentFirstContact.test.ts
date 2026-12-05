@@ -456,8 +456,8 @@ it("names the next step when a schema-valid selection cannot be used", async () 
     [
       "inspect_labview_artifact",
       { path: text },
-      "invalid_request",
-      /^Select a LabVIEW VI, control, library or a PE/u,
+      "unsupported_target",
+      /^The selected target's labview form is outside what inspect_labview_artifact reads\./u,
     ],
   ];
   for (const [tool, args, code, remediation] of cases) {

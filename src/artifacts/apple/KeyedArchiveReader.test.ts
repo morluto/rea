@@ -299,7 +299,15 @@ describe("inert keyed archive decoding", () => {
         offset: 0,
         limit: 1,
       }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        _tag: "ParseFailureError",
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: "plist",
+        }),
+      }),
+    );
     expect(() =>
       decodeKeyedArchiveBytes(Buffer.from(build({ ...archive, $top: {} })), {
         offset: 0,

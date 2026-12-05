@@ -155,7 +155,12 @@ it.each(
       expect(result.error.cleanupIncomplete).toBe(true);
       expect(result.error.cleanupResources).toEqual([path]);
       expect(resources.hasPending).toBe(true);
-      await expect(resources.retryCleanup()).rejects.toThrow();
+      await expect(resources.retryCleanup()).rejects.toMatchObject({
+        cleanup: {
+          reason: "controlled profile close failure",
+          resources: [path],
+        },
+      });
       expect(closes).toBe(2);
       let extraOpens = 0;
       controls.file = () => {

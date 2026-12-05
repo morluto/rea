@@ -252,7 +252,7 @@ it("omits an oversized HTTP error body before retaining or redacting it", async 
 it("rejects redirects instead of forwarding transport credentials to another endpoint", async () => {
   const destination = await fixture();
   const { connection } = await fixture({ redirectUrl: destination.url });
-  await expect(connection.connect()).rejects.toThrow();
+  await expect(connection.connect()).rejects.toThrow("fetch failed");
   expect(destination.headers).toEqual([]);
 });
 
@@ -274,7 +274,14 @@ it("reads native metadata resources and complete JSON text through the real SDK 
     path: "/fixture/input.i64",
     sha256: "a".repeat(64),
   });
-  await expect(connection.readResource?.("ida://other")).rejects.toThrow();
+  await expect(connection.readResource?.("ida://other")).rejects.toMatchObject({
+    issues: [
+      expect.objectContaining({
+        code: "invalid_value",
+        path: ["contents", 0, "uri"],
+      }),
+    ],
+  });
   expect(methods).toContain("resources/read");
 });
 

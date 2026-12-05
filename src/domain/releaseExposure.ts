@@ -483,7 +483,7 @@ export interface ReleaseExposureOwnerFacts {
   /** Images named as the Electron host. Others may be helpers with no fuses. */
   readonly electron_host_paths?: readonly string[];
   /**
-   * False when desktop discovery stopped before it listed every ASAR layout,
+   * False when desktop discovery stopped before it listed every Electron layout,
    * so a layout it never reached may hold a host whose fuses were not read.
    */
   readonly electron_layouts_complete?: boolean;

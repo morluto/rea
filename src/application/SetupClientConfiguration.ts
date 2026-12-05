@@ -2,7 +2,9 @@ import type { ArtifactResourceScope } from "../resources/index.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { readClientPolicyBlock } from "./GeminiClientSettings.js";
 import {
+  throwCleanupFailure,
   readClientConfigurationFiles,
+  selectKiroAgentConfigurationPath,
   inlineRegistrationEnvironment,
   inlineRegistrationOrigins,
   inlineCaution,
@@ -16,7 +18,6 @@ import {
 } from "./ClientConfigurationFiles.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { ConfigurationError } from "../domain/configurationErrors.js";
-import { isKiroAgentConfigurationPath } from "./SupportedClientLocations.js";
 import {
   effectiveClientServer,
   clientServerListedDisabled,
@@ -129,26 +130,9 @@ const kiroRegistrationClient = async (
     throwCleanupFailure(files.error);
     return err(files.error.detail);
   }
-  const agents = [
-    ...new Set(
-      files.value.flatMap((source) => {
-        if (
-          source.sourcePath === undefined ||
-          !isKiroAgentConfigurationPath(source.sourcePath, platform)
-        )
-          return [];
-        return effectiveClientServer(source, PRODUCT_IDENTITY.mcpServerKey) ===
-          undefined
-          ? []
-          : [source.sourcePath];
-      }),
-    ),
-  ];
-  if (agents.length > 1)
-    return err(
-      `Kiro defines ${PRODUCT_IDENTITY.mcpServerKey} in more than one agent file (${agents.join(", ")}). Kiro loads the selected agent, so the registration stays unchanged until one agent file defines it.`,
-    );
-  const target = agents[0] ?? client.configPath;
+  const agent = selectKiroAgentConfigurationPath(files.value, client, platform);
+  if (!agent.ok) return err(agent.error.detail);
+  const target = agent.value ?? client.configPath;
   return ok(
     target === client.configPath &&
       (client.configPaths === undefined ||
@@ -266,7 +250,12 @@ const configureClientDocument = async (
   const original = snapshot?.text;
   const document = parseClientConfiguration(
     original ??
-      (format === "toml" || format === "grok" || format === "dsh" ? "" : "{}"),
+      (format === "toml" ||
+      format === "grok" ||
+      format === "vibe" ||
+      format === "dsh"
+        ? ""
+        : "{}"),
     format,
   );
   if (!document.ok) return { status: "failed", reason: "readback" };
@@ -1156,10 +1145,6 @@ const inspectClientDocument = async (
   };
 };
 
-const throwCleanupFailure = (error: ClientConfigurationFileError): void => {
-  if (error.cleanupFailure !== undefined) throw error.cleanupFailure;
-};
-
 /** Setup cannot write around a read-only inline layer that overrides REA. */
 const inlineOverrideBlocker = (
   client: SetupClient,
@@ -1274,6 +1259,13 @@ const registrationOwnershipBlocker = (
     !Object.hasOwn(fragment, "command");
   if (Object.hasOwn(parsed.servers, name) && !inheritsLauncher)
     entries.push({ value: parsed.servers[name], paths: [client.configPath] });
+  if (parsed.dialect === "vibe")
+    entries.push(
+      ...shadowedClientServers(original, parsed, name).servers.map((value) => ({
+        value,
+        paths: [client.configPath],
+      })),
+    );
   if (legacyClientServerPath(parsed, name) !== undefined) {
     entries.push({
       value: parsed.legacyServers[name],
@@ -1444,6 +1436,9 @@ const registrationCurrent = (
 ): boolean =>
   parsed.requiresRewrite !== true &&
   (parsed.dialect !== "dsh" || dshDocument(parsed.document).ready) &&
+  (parsed.dialect !== "vibe" ||
+    (parsed.duplicateServers?.[PRODUCT_IDENTITY.mcpServerKey]?.length ?? 0) ===
+      0) &&
   clientConfigurationValuesEqual(
     parsed.servers[PRODUCT_IDENTITY.mcpServerKey],
     desired,

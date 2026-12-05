@@ -1,9 +1,5 @@
 import type { Logger } from "pino";
 
-import {
-  ArtifactResourceScope,
-  projectArtifactCloseFailure,
-} from "../resources/index.js";
 import { EVTX_ARCHIVE_TOOL_CONTRACTS } from "../contracts/evtxArchiveToolContracts.js";
 import {
   EVTX_ARCHIVE_OPERATION as operation,
@@ -13,7 +9,7 @@ import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import {
   deliverWithService,
-  type EvidenceInspectionService,
+  createArtifactInspectionService,
 } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
@@ -45,10 +41,11 @@ export const registerEvtxArchiveCommand = (
   );
 
 /** One-shot log inspection that owns the file it opens. */
-const createEvtxArchiveService = (): EvidenceInspectionService => {
-  const resources = new ArtifactResourceScope();
-  return {
-    inspect: async (input, { signal }) => {
+const createEvtxArchiveService = () =>
+  createArtifactInspectionService(
+    EVTX_ARCHIVE_PROVIDER,
+    operation,
+    async (input, resources, signal) => {
       const { inspectEvtxArchiveEvidence } =
         await import("../application/evtxArchive/EvtxArchiveService.js");
       const inspected = await inspectEvtxArchiveEvidence(input, resources, {
@@ -58,13 +55,4 @@ const createEvtxArchiveService = (): EvidenceInspectionService => {
         ? { ok: true, value: inspected.value.evidence }
         : inspected;
     },
-    close: () =>
-      resources.close().catch((cause: unknown) => {
-        throw projectArtifactCloseFailure(
-          cause,
-          EVTX_ARCHIVE_PROVIDER.id,
-          operation,
-        );
-      }),
-  };
-};
+  );

@@ -53,13 +53,18 @@ describe("flattened devicetree", () => {
     },
   );
   it.each([
-    ["truncated header", (b: Buffer) => b.subarray(0, 32)],
+    [
+      "truncated header",
+      (b: Buffer) => b.subarray(0, 32),
+      "Truncated FDT header",
+    ],
     [
       "overlapping blocks",
       (b: Buffer) => {
         b.writeUInt32BE(72, 12);
         return b;
       },
+      "Overlapping FDT blocks",
     ],
     [
       "unterminated node",
@@ -67,6 +72,7 @@ describe("flattened devicetree", () => {
         b.fill(65, 76, b.readUInt32BE(12));
         return b;
       },
+      "Unterminated FDT name",
     ],
     [
       "bad string offset",
@@ -74,6 +80,7 @@ describe("flattened devicetree", () => {
         b.writeUInt32BE(0xffffffff, 88);
         return b;
       },
+      "FDT property string offset out of range",
     ],
     [
       "misaligned structure",
@@ -81,6 +88,7 @@ describe("flattened devicetree", () => {
         b.writeUInt32BE(73, 8);
         return b;
       },
+      "Misaligned FDT block",
     ],
     [
       "missing end",
@@ -88,9 +96,16 @@ describe("flattened devicetree", () => {
         b.writeUInt32BE(4, b.readUInt32BE(12) - 4);
         return b;
       },
+      "Missing FDT_END",
     ],
-  ] as const)("rejects %s", (_name, mutate) =>
-    expect(() => parse(mutate(devicetreeFixture()))).toThrow(),
+  ] as const)("rejects %s", (_name, mutate, message) =>
+    expect(() => parse(mutate(devicetreeFixture()))).toThrow(
+      expect.objectContaining({
+        _tag: "ParseFailureError",
+        kind: "malformed",
+        message,
+      }),
+    ),
   );
   it.each([16, 17])(
     "checks padding and required closing tokens before the v%s property limit",
@@ -458,6 +473,14 @@ it("accounts for string values serialized again in the summary", () => {
     }),
   ).not.toThrow();
 });
+it("rejects duplicate property-free sibling paths", () => {
+  const bytes = devicetreeFixture({
+    name: "",
+    children: [{ name: "empty" }, { name: "empty" }],
+  });
+  expect(() => parse(bytes)).toThrow("Duplicate FDT node path");
+});
+
 it("retains undecodable alias identities and labels the summary derived", () => {
   const report = parse(
     devicetreeFixture({
@@ -571,21 +594,27 @@ const propertyAt = (report: Devicetree, path: string, name: string) =>
 // Capability notes are always recorded. One extra line is the undecoded fact.
 const CAPABILITY_NOTES = 2;
 
-it("reports partial coverage when a reg property was not decoded", () => {
-  const report = devicetreeSchema.parse(
+const coverageReport = (
+  addressCells: number,
+  deviceProperties: () => NonNullable<FixtureNode["properties"]>,
+) =>
+  devicetreeSchema.parse(
     parse(
       devicetreeFixture({
         name: "",
         properties: {
           compatible: dtString("test,board"),
-          // Cell counts above four stay outside the decoded reg range.
-          "#address-cells": cells(5),
+          "#address-cells": cells(addressCells),
           "#size-cells": cells(1),
         },
-        children: [{ name: "dev@1000", properties: { reg: cells(0, 1) } }],
+        children: [{ name: "dev@1000", properties: deviceProperties() }],
       }),
     ),
   );
+
+it("reports partial coverage when a reg property was not decoded", () => {
+  // Cell counts above four stay outside the decoded reg range.
+  const report = coverageReport(5, () => ({ reg: cells(0, 1) }));
   expect(propertyAt(report, "/dev@1000", "reg")?.derived.reg).toBeNull();
   expect(report.coverage).toEqual({
     status: "partial",
@@ -596,19 +625,7 @@ it("reports partial coverage when a reg property was not decoded", () => {
 });
 
 it("keeps complete coverage when nothing was left undecoded", () => {
-  const report = devicetreeSchema.parse(
-    parse(
-      devicetreeFixture({
-        name: "",
-        properties: {
-          compatible: dtString("test,board"),
-          "#address-cells": cells(1),
-          "#size-cells": cells(1),
-        },
-        children: [{ name: "dev@1000", properties: { reg: cells(0, 1) } }],
-      }),
-    ),
-  );
+  const report = coverageReport(1, () => ({ reg: cells(0, 1) }));
   expect(propertyAt(report, "/dev@1000", "reg")?.derived.reg).toEqual([
     { address: "0x0", size: "0x1" },
   ]);
@@ -621,24 +638,10 @@ it("keeps complete coverage when nothing was left undecoded", () => {
 });
 
 it("reports partial coverage when a phandle is not a single cell", () => {
-  const report = devicetreeSchema.parse(
-    parse(
-      devicetreeFixture({
-        name: "",
-        properties: {
-          compatible: dtString("test,board"),
-          "#address-cells": cells(1),
-          "#size-cells": cells(1),
-        },
-        children: [
-          {
-            name: "dev@1000",
-            properties: { reg: cells(0, 1), phandle: cells(1, 2) },
-          },
-        ],
-      }),
-    ),
-  );
+  const report = coverageReport(1, () => ({
+    reg: cells(0, 1),
+    phandle: cells(1, 2),
+  }));
   expect(propertyAt(report, "/dev@1000", "phandle")?.derived.cells).toBeNull();
   expect(propertyAt(report, "/dev@1000", "reg")?.derived.reg).toEqual([
     { address: "0x0", size: "0x1" },
@@ -652,28 +655,11 @@ it("reports partial coverage when a phandle is not a single cell", () => {
 });
 
 it("reports partial coverage when phandle and linux,phandle disagree", () => {
-  const report = devicetreeSchema.parse(
-    parse(
-      devicetreeFixture({
-        name: "",
-        properties: {
-          compatible: dtString("test,board"),
-          "#address-cells": cells(1),
-          "#size-cells": cells(1),
-        },
-        children: [
-          {
-            name: "dev@1000",
-            properties: {
-              reg: cells(0, 1),
-              phandle: cells(7),
-              "linux,phandle": cells(9),
-            },
-          },
-        ],
-      }),
-    ),
-  );
+  const report = coverageReport(1, () => ({
+    reg: cells(0, 1),
+    phandle: cells(7),
+    "linux,phandle": cells(9),
+  }));
   expect(propertyAt(report, "/dev@1000", "phandle")?.derived.cells).toEqual([
     7,
   ]);

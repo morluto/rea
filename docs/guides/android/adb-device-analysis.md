@@ -126,6 +126,12 @@ Screen capture validates the PNG signature, IHDR framing and checksum, dimension
 and encoding fields before publishing. Evidence records that pixel data remains
 undecoded.
 
+`start_adb_app` starts only a complete `package/activity` component belonging to
+the selected package. A malformed, empty, or different-package resolution is
+reported as unreadable output with the original streams, before `am start` is
+called. Only the device's explicit `No activity found` verdict establishes that
+no launcher was resolved.
+
 When `push_adb_file` receives an existing directory, adb places the local file
 inside it under the local basename; Evidence reports that effective file path
 while retaining the caller's directory path in the input parameters. The
@@ -162,10 +168,11 @@ and during shutdown.
 Package, process, directory, feature, and service listings accept an optional
 positive integer `limit` and a zero-based `offset` among parsed rows. Use
 `--limit` and `--offset` on the CLI. Omitting both returns the full parsed
-listing. Paging trims the returned rows after ADB captures the listing. When
-paging omits rows, `coverage` is `partial` and the limitation reports the
-returned count, total parsed count, and selected page. Unparsed output can
-also make coverage partial. Repeat the operation with the next offset to
+listing. Paging trims the returned rows after ADB captures the listing. Every
+listing reports `page`: `offset`, `limit` (null when omitted), `returned`,
+`total` parsed rows and `next_offset` (null when no rows remain). A selected
+page is not lost coverage; `coverage` is `partial` only when output could not
+be parsed. Repeat the operation with `offset` set to `next_offset` to
 continue. Each call captures a new listing, so rows may shift if device state
 changes between calls.
 

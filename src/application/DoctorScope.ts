@@ -52,6 +52,34 @@ export const normalizeDoctorScope = (
   target: target ?? null,
 });
 
+/** Evaluate audit-wide health while treating unconfigured providers as optional. */
+export const doctorHealthy = (
+  checks: readonly DoctorCheck[],
+  providers: DoctorProviderState,
+): boolean => {
+  const { providerInspections } = providers;
+  const requiredChecksPass = checks.every(({ name, ok }) => {
+    if (isDesktopBuildCheck(name) || ok) return true;
+    // Validate the supplied setting independently of provider discovery.
+    if (
+      providerInspections === undefined ||
+      name === "hopper-startup-timeout" ||
+      !isProviderCheck(name, providerInspections)
+    )
+      return false;
+    if (isHopperCheck(name)) return !providers.hopperConfigured;
+    return !providerInspections.some(
+      ({ id, configured }) => configured && doctorProviderCheckName(id, name),
+    );
+  });
+  return (
+    requiredChecksPass &&
+    (providerInspections === undefined ||
+      providers.hopperAvailable ||
+      providerInspections.some(({ available }) => available))
+  );
+};
+
 /** Partition diagnostics into required and informational scope checks. */
 export const scopeDoctorChecks = (
   input: DoctorScopeInput,
@@ -154,11 +182,13 @@ const registrationEnvironmentInScope = (
   );
 };
 
+const isHopperCheck = (name: string): boolean => name.startsWith("hopper");
+
 const isProviderCheck = (
   name: string,
   inspections: readonly DoctorProviderInspection[] | undefined,
 ): boolean =>
-  name.startsWith("hopper") ||
+  isHopperCheck(name) ||
   inspections?.some(({ id }) => doctorProviderCheckName(id, name)) === true;
 
 const selectedProviderChecksFor = (
@@ -168,7 +198,7 @@ const selectedProviderChecksFor = (
 ): readonly DoctorCheck[] => {
   const selected = checks.filter(({ name }) =>
     providerId === "hopper"
-      ? name.startsWith("hopper")
+      ? isHopperCheck(name)
       : doctorProviderCheckName(providerId, name),
   );
   const available =

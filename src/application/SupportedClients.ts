@@ -69,6 +69,7 @@ import {
   kiloLayeredLocation,
   kiloCandidatePaths,
   kiloDiscoveryPaths,
+  vibeLocation,
   MASTRA_CODE_CONFIGURATION_PATH,
   MCPORTER_STDIO_INCOMPATIBILITIES,
   type ClientDefinitionInput,
@@ -172,6 +173,7 @@ export interface SetupClient {
     | "fx"
     | "goose"
     | "kilo"
+    | "vibe"
     | "unsupported";
 }
 
@@ -217,19 +219,12 @@ export interface ClientSystemPaths {
  * A user-scope location decided by which configuration layers exist, which
  * only an asynchronous probe can observe.
  */
-export interface ClientLayeredLocation {
-  readonly configPath: string;
+export interface ClientLayeredLocation extends Pick<
+  SetupClient,
+  "configPath" | "inlineConfiguration" | "readUpperLayers" | "readOnlyFiles"
+> {
   /** Every file layer in load order, including `configPath`. */
   readonly configPaths: readonly string[];
-  readonly inlineConfiguration?: ClientInlineConfiguration;
-  /** Reads file-backed upper layers again, since they can change after selection. */
-  readonly readUpperLayers?: (
-    resources?: ArtifactResourceScope,
-  ) => Promise<
-    Result<ClientInlineConfiguration | undefined, ClientPathFailure>
-  >;
-  /** Files no write target may reach, whether or not they exist yet. */
-  readonly readOnlyFiles?: readonly string[];
 }
 
 /** One resolved configuration location and its detection evidence. */
@@ -607,6 +602,15 @@ const defineClient = <const Definition extends ClientDefinitionInput>(
 const cortexConfigPath = (context: ClientPathContext): string =>
   join(devinDirectory(context), "mcp_config.json");
 
+const typeAndUrlMcpConnection = {
+  kind: "flat",
+  fields: ["type", "url"],
+  stdio: [
+    { kind: "optional-enum", field: "type", values: ["stdio"] },
+    { kind: "present", field: "url" },
+  ],
+} as const satisfies ClientRegistrationConnectionProfile;
+
 const cortexMcpConnection = {
   kind: "flat",
   fields: ["serverUrl", "url", "transport"],
@@ -633,19 +637,33 @@ const CLINE_DEADLINES = [
   },
 ] as const satisfies readonly ClientDeadline[];
 
+const clineEditorClient = <
+  const Name extends string,
+  const DisplayName extends string,
+>(
+  name: Name,
+  displayName: DisplayName,
+  editor: string,
+) => {
+  const markerPath = clineSettingsDirectory(editor);
+  return defineClient({
+    name,
+    deadlines: CLINE_DEADLINES,
+    registrationConnection: { kind: "cline" },
+    displayName,
+    configPath: (context: ClientPathContext) =>
+      join(markerPath(context), "cline_mcp_settings.json"),
+    markerPath,
+    format: "json",
+  });
+};
+
 /** Stable product metadata used to derive setup discovery and documentation. */
 export const SUPPORTED_CLIENT_DEFINITIONS = [
   defineClient({
     name: "claude_code",
     mcpAdd: { projectPaths: [".mcp.json"] },
-    registrationConnection: {
-      kind: "flat",
-      fields: ["type", "url"],
-      stdio: [
-        { kind: "optional-enum", field: "type", values: ["stdio"] },
-        { kind: "present", field: "url" },
-      ],
-    },
+    registrationConnection: typeAndUrlMcpConnection,
     displayName: "Claude Code",
     skillPath: (context: ClientPathContext) =>
       join(claudeCodeMarkerDirectory(context), "skills"),
@@ -706,14 +724,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   defineClient({
     name: "cursor",
     mcpAdd: { projectPaths: [".cursor/mcp.json"] },
-    registrationConnection: {
-      kind: "flat",
-      fields: ["type", "url"],
-      stdio: [
-        { kind: "optional-enum", field: "type", values: ["stdio"] },
-        { kind: "present", field: "url" },
-      ],
-    },
+    registrationConnection: typeAndUrlMcpConnection,
     displayName: "Cursor",
     configPath: [".cursor", "mcp.json"],
     markerPath: [".cursor"],
@@ -1132,14 +1143,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
       aliases: ["droid", "factory"],
       projectPaths: [".factory/mcp.json"],
     },
-    registrationConnection: {
-      kind: "flat",
-      fields: ["type", "url"],
-      stdio: [
-        { kind: "optional-enum", field: "type", values: ["stdio"] },
-        { kind: "present", field: "url" },
-      ],
-    },
+    registrationConnection: typeAndUrlMcpConnection,
     displayName: "Factory Droid",
     skillPath: (context: ClientPathContext) =>
       join(factoryDirectory(context), "skills"),
@@ -1150,14 +1154,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "zcode",
-    registrationConnection: {
-      kind: "flat",
-      fields: ["type", "url"],
-      stdio: [
-        { kind: "optional-enum", field: "type", values: ["stdio"] },
-        { kind: "present", field: "url" },
-      ],
-    },
+    registrationConnection: typeAndUrlMcpConnection,
     zcodeFallbackPath: ({ home }: ClientPathContext) =>
       join(home, ".agents", "mcp.json"),
     displayName: "ZCode",
@@ -1197,14 +1194,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
   }),
   defineClient({
     name: "freebuff",
-    registrationConnection: {
-      kind: "flat",
-      fields: ["type", "url"],
-      stdio: [
-        { kind: "optional-enum", field: "type", values: ["stdio"] },
-        { kind: "present", field: "url" },
-      ],
-    },
+    registrationConnection: typeAndUrlMcpConnection,
     displayName: "FreeBuff",
     // FreeBuff discovers personal skills in the shared user agents directory.
     skillPath: ({ home }: ClientPathContext) => join(home, ".agents", "skills"),
@@ -1231,69 +1221,18 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     markerPath: clineVscodeSettingsDirectory,
     format: "json",
   }),
-  defineClient({
-    name: "cline_vscode_insiders",
-    deadlines: CLINE_DEADLINES,
-    registrationConnection: { kind: "cline" },
-    displayName: "Cline in VS Code Insiders",
-    configPath: (context: ClientPathContext) =>
-      join(
-        clineSettingsDirectory("Code - Insiders")(context),
-        "cline_mcp_settings.json",
-      ),
-    markerPath: clineSettingsDirectory("Code - Insiders"),
-    format: "json",
-  }),
-  defineClient({
-    name: "cline_vscodium",
-    deadlines: CLINE_DEADLINES,
-    registrationConnection: { kind: "cline" },
-    displayName: "Cline in VSCodium",
-    configPath: (context: ClientPathContext) =>
-      join(
-        clineSettingsDirectory("VSCodium")(context),
-        "cline_mcp_settings.json",
-      ),
-    markerPath: clineSettingsDirectory("VSCodium"),
-    format: "json",
-  }),
-  defineClient({
-    name: "cline_cursor",
-    deadlines: CLINE_DEADLINES,
-    registrationConnection: { kind: "cline" },
-    displayName: "Cline in Cursor",
-    configPath: (context: ClientPathContext) =>
-      join(
-        clineSettingsDirectory("Cursor")(context),
-        "cline_mcp_settings.json",
-      ),
-    markerPath: clineSettingsDirectory("Cursor"),
-    format: "json",
-  }),
-  defineClient({
-    name: "cline_windsurf",
-    deadlines: CLINE_DEADLINES,
-    registrationConnection: { kind: "cline" },
-    displayName: "Cline in Windsurf",
-    configPath: (context: ClientPathContext) =>
-      join(
-        clineSettingsDirectory("Windsurf")(context),
-        "cline_mcp_settings.json",
-      ),
-    markerPath: clineSettingsDirectory("Windsurf"),
-    format: "json",
-  }),
+  clineEditorClient(
+    "cline_vscode_insiders",
+    "Cline in VS Code Insiders",
+    "Code - Insiders",
+  ),
+  clineEditorClient("cline_vscodium", "Cline in VSCodium", "VSCodium"),
+  clineEditorClient("cline_cursor", "Cline in Cursor", "Cursor"),
+  clineEditorClient("cline_windsurf", "Cline in Windsurf", "Windsurf"),
   defineClient({
     name: "kiro",
     mcpAdd: { aliases: ["kiro"], projectPaths: [".kiro/settings/mcp.json"] },
-    registrationConnection: {
-      kind: "flat",
-      fields: ["type", "url"],
-      stdio: [
-        { kind: "optional-enum", field: "type", values: ["stdio"] },
-        { kind: "present", field: "url" },
-      ],
-    },
+    registrationConnection: typeAndUrlMcpConnection,
     // The IDE, CLI and web clients share the user file.
     displayName: "Kiro",
     location: kiroLocation,
@@ -1454,6 +1393,23 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     discoveryPaths: kiloDiscoveryPaths,
     layeredLocation: kiloLayeredLocation,
     format: "kilo",
+  }),
+  defineClient({
+    // Mistral Vibe CLI discovers personal skills in the shared ~/.agents/skills
+    // directory (as well as ~/.vibe/skills). Keep REA's existing shared
+    // destination instead of managing another skill copy.
+    name: "vibe",
+    registrationConnection: {
+      kind: "flat",
+      fields: ["url"],
+      stdio: [
+        { kind: "required-enum", field: "transport", values: ["stdio"] },
+        { kind: "present", field: "url" },
+      ],
+    },
+    displayName: "Mistral Vibe CLI",
+    location: vibeLocation,
+    format: "vibe",
   }),
   defineClient({
     name: "grok_bot",

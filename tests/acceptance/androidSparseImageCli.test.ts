@@ -123,7 +123,7 @@ cliTest(
     });
     expect(refused.exitCode).toBe(1);
     expect(refused.json).toMatchObject({
-      code: "partial",
+      code: "resource_constraint",
       retryable: false,
       details: {
         reader_limit: {

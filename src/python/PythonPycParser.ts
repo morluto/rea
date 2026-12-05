@@ -22,7 +22,6 @@ import { PYTHON_PYC_FORMAT, pythonPycLimit } from "./PythonPyc.errors.js";
 import { pythonPycBytecodeIdentity } from "./PythonPycBytecodeEquality.js";
 import {
   asBytes,
-  asString,
   asStringWithRaw,
   asTuple,
   emptyPythonPycWork,
@@ -531,13 +530,16 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
         varnames.display.length,
       );
     }
-    const filename = asString(this.readObject(depth + 1), "co_filename");
+    const filename = asStringWithRaw(
+      this.readObject(depth + 1),
+      "co_filename",
+    ).value;
     const nameObject = this.readObject(depth + 1);
     const codeName = asStringWithRaw(nameObject, "co_name");
     const name = codeName.value;
     const qualname =
       this.layout === "py311"
-        ? asString(this.readObject(depth + 1), "co_qualname")
+        ? asStringWithRaw(this.readObject(depth + 1), "co_qualname").value
         : null;
     const firstlineno = this.i32();
     const linetable = asBytes(this.readObject(depth + 1), "co_linetable");

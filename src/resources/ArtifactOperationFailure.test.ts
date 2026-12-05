@@ -264,7 +264,7 @@ it("preserves adjustable reader admission facts and gives cleanup priority", () 
   );
   // The same arguments hit the same limit: the caller raises it first.
   expect(adjustable).toMatchObject({
-    code: "partial",
+    code: "resource_constraint",
     retryable: false,
     details: {
       reader_limit: {
@@ -389,7 +389,7 @@ it("keeps a fixed reader ceiling's refusal through cleanup wrapping and public p
       ),
     ),
   ).toMatchObject({
-    code: "partial",
+    code: "resource_constraint",
     retryable: false,
     message: failure.message,
     details: { refusal },

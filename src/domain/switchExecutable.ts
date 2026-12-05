@@ -42,18 +42,21 @@ export interface NsoSegment {
   readonly truncated: boolean;
 }
 
-export interface NsoHeader {
-  readonly format: "nso";
+interface SwitchModuleHeader<Segment> {
   readonly version: number;
   readonly flags: number;
-  /** Flag bits outside the six that name compression and hash checks. */
-  readonly unknownFlags: number;
   readonly moduleId: string;
   readonly bssSize: number;
   readonly embedded: SwitchExtent;
   readonly dynstr: SwitchExtent;
   readonly dynsym: SwitchExtent;
-  readonly segments: readonly NsoSegment[];
+  readonly segments: readonly Segment[];
+}
+
+export interface NsoHeader extends SwitchModuleHeader<NsoSegment> {
+  readonly format: "nso";
+  /** Flag bits outside the six that name compression and hash checks. */
+  readonly unknownFlags: number;
 }
 
 export interface NroSegment {
@@ -64,19 +67,11 @@ export interface NroSegment {
   readonly truncated: boolean;
 }
 
-export interface NroHeader {
+export interface NroHeader extends SwitchModuleHeader<NroSegment> {
   readonly format: "nro";
-  readonly version: number;
-  readonly flags: number;
   /** Total NRO image size; an asset section, when present, starts here. */
   readonly size: number;
   readonly mod0Offset: number;
-  readonly moduleId: string;
-  readonly bssSize: number;
-  readonly embedded: SwitchExtent;
-  readonly dynstr: SwitchExtent;
-  readonly dynsym: SwitchExtent;
-  readonly segments: readonly NroSegment[];
 }
 
 export type SwitchAssetName = "icon" | "nacp" | "romfs";
@@ -108,6 +103,35 @@ export const hasNsoMagic = (prefix: Buffer): boolean =>
 export const hasNroMagic = (prefix: Buffer): boolean =>
   ascii(prefix, NRO_MAGIC_OFFSET, "NRO0");
 
+const readSwitchHeader = (
+  bytes: Buffer,
+  fileSize: number,
+  format: "nso" | "nro",
+): Result<BinaryReader, ParseFailureError> => {
+  const label = format.toUpperCase();
+  if (!(format === "nso" ? hasNsoMagic(bytes) : hasNroMagic(bytes)))
+    return fail({
+      kind: "malformed",
+      format,
+      detail: `${label} magic ${label}0 is missing`,
+      offset: format === "nso" ? 0 : NRO_MAGIC_OFFSET,
+      field: "magic",
+    });
+  const requiredBytes = format === "nso" ? NSO_HEADER_SIZE : NRO_HEADER_SIZE;
+  if (bytes.length < requiredBytes || fileSize < requiredBytes) {
+    const availableBytes = Math.min(bytes.length, fileSize);
+    return fail({
+      kind: "truncated",
+      format,
+      detail: `${label} header is truncated: ${String(availableBytes)} of ${String(requiredBytes)} bytes`,
+      offset: 0,
+      field: "header",
+      extent: { availableBytes, requiredBytes },
+    });
+  }
+  return ok(new BinaryReader(bytes, true, format));
+};
+
 const extent = (reader: BinaryReader, at: number): SwitchExtent => ({
   offset: reader.u32(at),
   size: reader.u32(at + 4),
@@ -118,26 +142,9 @@ export const parseNsoHeader = (
   bytes: Buffer,
   fileSize: number,
 ): Result<NsoHeader, ParseFailureError> => {
-  if (!hasNsoMagic(bytes))
-    return fail({
-      kind: "malformed",
-      format: "nso",
-      detail: "NSO magic NSO0 is missing",
-      offset: 0,
-      field: "magic",
-    });
-  if (bytes.length < NSO_HEADER_SIZE || fileSize < NSO_HEADER_SIZE) {
-    const availableBytes = Math.min(bytes.length, fileSize);
-    return fail({
-      kind: "truncated",
-      format: "nso",
-      detail: `NSO header is truncated: ${String(availableBytes)} of ${String(NSO_HEADER_SIZE)} bytes`,
-      offset: 0,
-      field: "header",
-      extent: { availableBytes, requiredBytes: NSO_HEADER_SIZE },
-    });
-  }
-  const reader = new BinaryReader(bytes, true, "nso");
+  const header = readSwitchHeader(bytes, fileSize, "nso");
+  if (!header.ok) return header;
+  const reader = header.value;
   const flags = reader.u32(0x0c);
   const segments = SWITCH_SEGMENT_NAMES.map((name, index): NsoSegment => {
     const at = 0x10 + index * 0x10;
@@ -215,26 +222,9 @@ export const parseNroHeader = (
   bytes: Buffer,
   fileSize: number,
 ): Result<NroHeader, ParseFailureError> => {
-  if (!hasNroMagic(bytes))
-    return fail({
-      kind: "malformed",
-      format: "nro",
-      detail: "NRO magic NRO0 is missing",
-      offset: NRO_MAGIC_OFFSET,
-      field: "magic",
-    });
-  if (bytes.length < NRO_HEADER_SIZE || fileSize < NRO_HEADER_SIZE) {
-    const availableBytes = Math.min(bytes.length, fileSize);
-    return fail({
-      kind: "truncated",
-      format: "nro",
-      detail: `NRO header is truncated: ${String(availableBytes)} of ${String(NRO_HEADER_SIZE)} bytes`,
-      offset: 0,
-      field: "header",
-      extent: { availableBytes, requiredBytes: NRO_HEADER_SIZE },
-    });
-  }
-  const reader = new BinaryReader(bytes, true, "nro");
+  const header = readSwitchHeader(bytes, fileSize, "nro");
+  if (!header.ok) return header;
+  const reader = header.value;
   const size = reader.u32(0x18);
   if (size < NRO_HEADER_SIZE)
     return fail({

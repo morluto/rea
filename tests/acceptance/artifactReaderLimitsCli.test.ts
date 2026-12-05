@@ -246,7 +246,7 @@ for (const reader of readers)
     });
     expect(refused.exitCode).toBe(1);
     expect(refused.json).toMatchObject({
-      code: "partial",
+      code: "resource_constraint",
       retryable: false,
       details: {
         reader_limit: {
@@ -297,7 +297,7 @@ test("admits the same SEA carrier above the legacy 4096-argument ceiling", async
   const refused = await cli.run({ arguments: command });
   expect(refused.exitCode).toBe(1);
   expect(refused.json).toMatchObject({
-    code: "partial",
+    code: "resource_constraint",
     details: {
       reader_limit: {
         parameter: "artifact_limits.node_sea.argument_count",
@@ -331,7 +331,7 @@ test("admits the same vbmeta image above the default 4096-descriptor admission",
   const refused = await cli.run({ arguments: command });
   expect(refused.exitCode).toBe(1);
   expect(refused.json).toMatchObject({
-    code: "partial",
+    code: "resource_constraint",
     retryable: false,
     details: {
       reader_limit: {
@@ -381,7 +381,7 @@ test("applies the selected reader budget before extraction and preserves its out
   });
   expect(refused.exitCode).toBe(1);
   expect(refused.json).toMatchObject({
-    code: "partial",
+    code: "resource_constraint",
     details: {
       reader_limit: { parameter: "artifact_limits.dotnet_bundle.entry_count" },
     },
@@ -497,6 +497,8 @@ test("admits explicit member counts without reading an invalid artifact.member_c
         deno: { vfs_entries: 2 },
         zip: { member_count: 2 },
         ar: { header_count: 2 },
+        dotnet_resources: { resource_count: 2 },
+        dotnet_assembly: { resource_count: 2 },
       }),
     ],
     environment,

@@ -16,11 +16,10 @@ chunk it was found in, its byte offset inside that 64 KiB chunk, the
 with all seven fractional digits, and the
 byte extent the record declares. Each chunk reports its position in the file
 as `chunk_number`, the event numbers and timestamps of its first and last
-record, and whether its header checksum matched. When the inventory stops
-inside a chunk — the `max_records` allowance runs out, or a damaged record
-ends the walk — the records after that point were never examined, so the
-chunk's `last_event_record_id` and `last_timestamp_ms` are `null` rather than
-the last record that was listed.
+record, and whether its header checksum matched. When a damaged record ends
+the walk inside a chunk, the records after that point were never examined, so
+the chunk's `last_event_record_id` and `last_timestamp_ms` are `null` rather
+than the last record that was listed.
 
 The channel, provider, event ID, level, `EventData` values and user identifiers
 live inside the embedded event XML, which this version does not decode: they
@@ -28,15 +27,44 @@ are absent rather than inferred from the record number. Typed payload values,
 event templates, substitution arrays and per-record checksums are likewise not
 resolved.
 
+## Page through the records
+
+Every record in the file is walked and counted, but one call lists at most
+`max_records` of them (default and maximum 20,000), starting at the zero-based
+file-order ordinal `offset` (default 0). The ceiling bounds the retained
+Evidence, which grows by roughly 240 bytes of JSON per listed record. Chunk
+facts and diagnostics always cover the whole file.
+
+`page` reports `offset`, `limit` (the effective `max_records`), `returned`,
+`total` records in the file and `next_offset` (null when no records remain).
+When records remain, a `record-limit-reached` diagnostic names the
+`offset=` value for the next call. The file tail starts at the larger of 0 and
+`page.total` minus `max_records`. For a 33,227-record log:
+
+```sh
+rea inspect-evtx-archive ./Application.evtx --offset 13227 --max-records 20000 --json
+```
+
+File order is oldest first only in a log that has not wrapped. A wrapped log
+reuses its oldest chunks, so newer records can sit in earlier slots. In that
+case, use the record identifiers in `chunks[]` to find the newest chunk; the
+ordinal of its first record is the sum of `events` over the chunks before it.
+
+Each page is separate Evidence, because `offset` and `max_records` are part
+of the request.
+
 ## Sources and coverage
 
 `source_coverage` states what the inventory examined. `event_xml` and
 `typed_payload_values` are always `not-decoded`; `templates` is always
 `not-resolved`. `record_checksums` is always `not-verified` and `network` is
-always `not-contacted`. `status` is `complete-within-scope` only when every chunk was
-read without any diagnostic; a limit, a truncated record, an undecodable chunk
-or a chunk whose first record identifier disagrees with the identifier in that record
-makes it `partial` and each cause appears in `diagnostics`.
+always `not-contacted`. `status` describes parse loss, not the selected page: it
+is `complete-within-scope` only when every chunk was read without a structural
+diagnostic. A diagnostic limit, a truncated record, an undecodable chunk or a
+chunk whose first record identifier disagrees with the identifier in that
+record makes it `partial`, and each cause appears in `diagnostics`. Records
+left out by `offset` or `max_records` were examined and do not make it
+`partial`.
 
 A chunk is numbered by its physical position in the file, never by a value
 stored in the chunk. The first event record number at `0x08` and the first
@@ -45,8 +73,10 @@ identifier and the first record's own identifier is reported as
 `first-record-id-mismatch`.
 
 The declared file chunk count and the physical chunk-slot count are reported
-separately. A disagreement is partial coverage; readable chunks are still
-inventoried. Both endpoint identifiers are checked after a complete chunk walk,
+separately. Logs exported with `wevtutil epl` keep zero-filled slots after the
+declared chunks; those slots are unused space and do not affect coverage. Any
+other disagreement, including a nonzero slot after the declared chunks, is
+partial coverage; readable chunks are still inventoried. Both endpoint identifiers are checked after a complete chunk walk,
 and each record must carry a matching trailing size. Child identifiers include
 the source digest, so identical paths or positions do not conflate different logs.
 
@@ -69,15 +99,15 @@ its neighbours are still read.
 
 `max_file_bytes` (64 MiB) bounds the read. A file over that limit is refused
 with a resource error before parsing starts, so it yields no inventory at all.
-`max_records` (20000) bounds the number of records decoded; reaching it returns
-a partial inventory carrying a diagnostic instead of silently truncating.
-Diagnostic growth is bounded separately, because one malformed
+`max_records` (20000) bounds the records listed per call; see
+[Page through the records](#page-through-the-records). Diagnostic growth is bounded separately, because one malformed
 chunk can contain many bad records.
 
 ## Retain the complete inventory with a summary
 
 Use `--detail summary --evidence_output /absolute/new-evidence.bundle.json`
-for counts, artifact identity and source coverage in the reply. The bundle
+for counts, the record `page`, artifact identity and source coverage in the
+reply. The bundle
 retains the complete parent Evidence, including the inventoried records and
 diagnostics. The summary names that parent and its digest. Complete summary
 projection does not imply complete source coverage; format limits, omissions

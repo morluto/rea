@@ -1,4 +1,4 @@
-import { insideArtifact } from "./artifactRange.js";
+import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { PeLoadConfigPort } from "../../ports/binaryDiagnostics/PeLoadConfigPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -45,11 +45,7 @@ export class PeLoadConfigService {
             ...structureRange(value.load_config),
             ...structureRange(value.tls),
             ...(value.tls?.callback_array_locations ?? []).map(
-              ({ offset, bytes }) => ({
-                kind: "file-offset-range" as const,
-                start: offset,
-                end: offset + bytes,
-              }),
+              artifactRangeLocation,
             ),
           ]),
       },
@@ -59,17 +55,14 @@ export class PeLoadConfigService {
   }
 }
 
-const fileRange = (
-  directory: { file_offset: number; size: number } | null,
-): { kind: "file-offset-range"; start: number; end: number }[] =>
+const fileRange = (directory: { file_offset: number; size: number } | null) =>
   directory === null
     ? []
     : [
-        {
-          kind: "file-offset-range",
-          start: directory.file_offset,
-          end: directory.file_offset + directory.size,
-        },
+        artifactRangeLocation({
+          offset: directory.file_offset,
+          bytes: directory.size,
+        }),
       ];
 
 /** The structure span read, when it differs from the declared directory range. */
@@ -80,17 +73,11 @@ const structureRange = (
       | { readonly offset: number; readonly bytes: number }
       | undefined;
   } | null,
-): { kind: "file-offset-range"; start: number; end: number }[] =>
+) =>
   table?.structure_location === undefined ||
   table.structure_location.bytes === table.directory.size
     ? []
-    : [
-        {
-          kind: "file-offset-range",
-          start: table.structure_location.offset,
-          end: table.structure_location.offset + table.structure_location.bytes,
-        },
-      ];
+    : [artifactRangeLocation(table.structure_location)];
 
 const validReport = (
   report: PeLoadConfig,
