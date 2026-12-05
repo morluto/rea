@@ -1,10 +1,6 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
-import {
-  FILE_STRING_ENCODINGS,
-  fileStringsSchema,
-  type FileStrings,
-} from "../native/fileStrings.js";
+import { fileStringsSchema, type FileStrings } from "../native/fileStrings.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -37,17 +33,7 @@ export const fileStringsViewRequestSchema = z.strictObject({
 /** Shared facts of the parent scan, without its string rows. */
 const fileStringsContextSchema = fileStringsSchema
   .omit({ strings: true, limitations: true })
-  .extend({
-    string_count: z.number().int().nonnegative(),
-    encoding_counts: z
-      .array(
-        z.strictObject({
-          encoding: z.enum(FILE_STRING_ENCODINGS),
-          count: z.number().int().nonnegative(),
-        }),
-      )
-      .describe("Strings found per selected encoding"),
-  });
+  .extend({ string_count: z.number().int().nonnegative() });
 
 export const fileStringsSummarySchema = fileStringsContextSchema.extend({
   strings: fileStringsSchema.shape.strings.describe(
@@ -81,12 +67,8 @@ export const projectFileStringsView = (
     window: report.window,
     min_length: report.min_length,
     encodings: report.encodings,
+    encoding_counts: report.encoding_counts,
     string_count: report.strings.length,
-    encoding_counts: report.encodings.map((encoding) => ({
-      encoding,
-      count: report.strings.filter((entry) => entry.encoding === encoding)
-        .length,
-    })),
   };
   const shared = {
     ...viewParentIdentity(parent, "inspect_file_strings"),

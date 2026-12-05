@@ -487,7 +487,8 @@ rea inspect-file-strings ./firmware.bin --offset 4096 --length 65536 --json
 ```
 
 Complete Evidence includes `artifact` (original path, byte size and SHA-256),
-`window`, `min_length`, `encodings`, `strings` and `limitations`. Each string
+`window`, `min_length`, `encodings`, per-encoding `encoding_counts`, `strings`
+and `limitations`. Each string
 reports its file `offset`, `byte_length`, `encoding`, `length` in characters
 and `value`:
 
@@ -514,7 +515,8 @@ reads as UTF-16BE one byte later.
 `offset` and `length` select a byte window as for byte entropy; explicit windows
 past EOF fail. A string that touches a window edge which is not a file edge
 carries `window_edge` (`start`, `end` or `both`) because it may continue
-outside the window. A `value` keeps at most 256 characters and then carries
+outside the window. This includes a window edge that splits a UTF-8 character
+or a UTF-16 code unit next to the string. A `value` keeps at most 256 characters and then carries
 `value_truncated: true`; its `offset`, `byte_length` and `length` still cover
 the whole string. SHA-256 always covers the whole file. File identity, size and
 timestamps are checked across the read.

@@ -179,6 +179,106 @@ describe("createFileStringScanner", () => {
       ).map((entry) => entry.value),
     ).toEqual(["aaaa", "bbbb"]);
   });
+
+  it("marks a string cut inside a character at either window edge", () => {
+    const euro = Buffer.concat([ascii("abcd"), Buffer.from("€z", "utf8")]);
+    expect(
+      scan(euro, { encodings: ["utf-8"], window: { offset: 0, length: 6 } }),
+    ).toEqual({
+      strings: [
+        {
+          offset: 0,
+          byte_length: 4,
+          encoding: "utf-8",
+          length: 4,
+          value: "abcd",
+          window_edge: "end",
+        },
+      ],
+      counts: { "utf-8": 1, "utf-16le": 0, "utf-16be": 0 },
+    });
+    const lead = Buffer.concat([Buffer.from("x€", "utf8"), ascii("abcd")]);
+    const started = scan(lead, {
+      encodings: ["utf-8"],
+      window: { offset: 2, length: lead.length - 2 },
+    });
+    if (!("strings" in started)) throw new Error("unexpected overflow");
+    expect(started.strings).toEqual([
+      expect.objectContaining({
+        offset: 4,
+        value: "abcd",
+        window_edge: "start",
+      }),
+    ]);
+    const wide = utf16le("abcdef");
+    const cutEnd = scan(wide, {
+      encodings: ["utf-16le"],
+      minLength: 3,
+      window: { offset: 0, length: 7 },
+    });
+    if (!("strings" in cutEnd)) throw new Error("unexpected overflow");
+    expect(cutEnd.strings).toEqual([
+      expect.objectContaining({ offset: 0, value: "abc", window_edge: "end" }),
+    ]);
+    const cutStart = scan(wide, {
+      encodings: ["utf-16le"],
+      minLength: 3,
+      window: { offset: 1, length: 11 },
+    });
+    if (!("strings" in cutStart)) throw new Error("unexpected overflow");
+    expect(cutStart.strings).toEqual([
+      expect.objectContaining({
+        offset: 2,
+        value: "bcdef",
+        window_edge: "start",
+      }),
+    ]);
+    // A window edge on a character boundary marks only a string it touches.
+    const whole = scan(euro, { encodings: ["utf-8"] });
+    if (!("strings" in whole)) throw new Error("unexpected overflow");
+    expect(whole.strings[0]).not.toHaveProperty("window_edge");
+  });
+
+  it("names a fitting window that a mixed-encoding retry admits", () => {
+    // Deterministic mix of ASCII, UTF-16LE, UTF-16BE and separator bytes.
+    let seed = 7;
+    const next = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed;
+    };
+    const parts: Buffer[] = [];
+    for (let index = 0; index < 400; index += 1) {
+      const text = "word".repeat(1 + (next() % 3)).slice(0, 4 + (next() % 6));
+      const kind = next() % 3;
+      parts.push(
+        kind === 0
+          ? ascii(text)
+          : kind === 1
+            ? utf16le(text)
+            : Buffer.from(text, "utf16le").swap16(),
+        Buffer.from([0x01, 0x02, 0x01].slice(0, 1 + (next() % 3))),
+      );
+    }
+    const bytes = Buffer.concat(parts);
+    const encodings: FileStringEncoding[] = ["utf-8", "utf-16le", "utf-16be"];
+    const maxStrings = 50;
+    const fits = new Set<number>();
+    for (const chunk of [1, 3, 64, bytes.length]) {
+      const refused = scan(bytes, { encodings, maxStrings, chunk });
+      if (!("overflow" in refused)) throw new Error("expected overflow");
+      const fitting = refused.overflow.completeBefore;
+      fits.add(fitting);
+      const retried = scan(bytes, {
+        encodings,
+        maxStrings,
+        chunk,
+        window: { offset: 0, length: fitting },
+      });
+      expect(retried).toHaveProperty("strings");
+    }
+    // Read boundaries do not move the fitting window.
+    expect(fits.size).toBe(1);
+  });
 });
 
 describe("inspectFileStringsInputSchema", () => {
