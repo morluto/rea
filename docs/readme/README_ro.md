@@ -77,7 +77,7 @@ rezultatul.
 
 ### Jocul cu dinozaurul: schimbă cât de repede merge
 
-<a href="https://rea.tools/ro/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Jocul cu dinozaurul reconstruit, în mijlocul unei sărituri, cu un cursor pentru viteză, lângă răspunsul agentului: viteza pornește de la 6 și crește cu 0,001 la fiecare actualizare, până la 13." width="800" /></a>
+<a href="https://rea.tools/ro/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Jocul cu dinozaurul reconstruit, în mijlocul unei sărituri, cu un cursor pentru viteză, lângă răspunsul agentului: viteza pornește de la 6 și crește cu 0,001 la fiecare actualizare, cât timp este sub 13." width="800" /></a>
 
 Găsește regula care face jocul să se accelereze, apoi reconstruiește-l cu un
 cursor pentru viteză. [Joacă jocul reconstruit](https://rea.tools/ro/examples/dino-lab/)

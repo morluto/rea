@@ -76,7 +76,7 @@ para ver las pruebas que devolvió REA y cómo se comprobó el resultado.
 
 ### Juego del dinosaurio: cambiar su velocidad
 
-<a href="https://rea.tools/es/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="El juego del dinosaurio reconstruido en pleno salto con un control de velocidad, junto a la respuesta del agente: la velocidad empieza en 6 y aumenta 0,001 en cada actualización, hasta 13." width="800" /></a>
+<a href="https://rea.tools/es/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="El juego del dinosaurio reconstruido en pleno salto con un control de velocidad, junto a la respuesta del agente: la velocidad empieza en 6 y aumenta 0,001 en cada actualización, mientras esté por debajo de 13." width="800" /></a>
 
 Encuentra la regla que hace que el juego se acelere y reconstrúyelo con un
 control de velocidad. [Juega al juego reconstruido](https://rea.tools/es/examples/dino-lab/)

@@ -75,7 +75,7 @@ bằng chứng REA đưa ra và cách kết quả được kiểm chứng.
 
 ### Trò chơi khủng long: thay đổi tốc độ chạy
 
-<a href="https://rea.tools/vi/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Trò chơi khủng long được làm lại, đang giữa cú nhảy, có thanh trượt tốc độ, bên cạnh câu trả lời của tác nhân: tốc độ bắt đầu ở 6 và tăng thêm 0,001 sau mỗi lần cập nhật, tối đa là 13." width="800" /></a>
+<a href="https://rea.tools/vi/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Trò chơi khủng long được làm lại, đang giữa cú nhảy, có thanh trượt tốc độ, bên cạnh câu trả lời của tác nhân: tốc độ bắt đầu ở 6 và tăng thêm 0,001 sau mỗi lần cập nhật, miễn là vẫn dưới 13." width="800" /></a>
 
 Tìm quy tắc khiến trò chơi nhanh dần, rồi làm lại trò chơi với một thanh trượt
 tốc độ. [Chơi bản làm lại](https://rea.tools/vi/examples/dino-lab/)

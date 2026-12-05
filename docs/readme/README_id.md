@@ -78,7 +78,7 @@ untuk melihat bukti yang dikembalikan REA dan bagaimana hasilnya diperiksa.
 
 ### Gim dinosaurus: ubah kecepatannya
 
-<a href="https://rea.tools/id/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Gim dinosaurus yang dibuat ulang sedang melompat, dengan penggeser kecepatan, di samping jawaban agen: kecepatan dimulai dari 6 dan bertambah 0,001 setiap pembaruan, hingga 13." width="800" /></a>
+<a href="https://rea.tools/id/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Gim dinosaurus yang dibuat ulang sedang melompat, dengan penggeser kecepatan, di samping jawaban agen: kecepatan dimulai dari 6 dan bertambah 0,001 setiap pembaruan, selama masih di bawah 13." width="800" /></a>
 
 Temukan aturan yang membuat gim makin cepat, lalu buat ulang gimnya dengan
 penggeser kecepatan.

@@ -54,7 +54,7 @@ npx rea-agents setup
 
 ### 恐龙游戏：改变它的运行速度
 
-<a href="https://rea.tools/zh-CN/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="重建的恐龙游戏正在跳跃，旁边有速度滑块，以及智能体的回答：速度从 6 开始，每次更新增加 0.001，最高到 13。" width="800" /></a>
+<a href="https://rea.tools/zh-CN/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="重建的恐龙游戏正在跳跃，旁边有速度滑块，以及智能体的回答：速度从 6 开始，只要低于 13，每次更新增加 0.001。" width="800" /></a>
 
 找到让游戏加速的规则，然后带着速度滑块把它重建出来。
 [试玩重建的游戏](https://rea.tools/zh-CN/examples/dino-lab/)

@@ -80,7 +80,7 @@ setup പ്രവർത്തിക്കും; local MCP servers പിന്
 
 ### ദിനോസർ game: അത് ഓടുന്ന വേഗത മാറ്റുക
 
-<a href="https://rea.tools/ml/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Speed slider ഉള്ള, പുനർനിർമ്മിച്ച ദിനോസർ game ചാട്ടത്തിനിടയിൽ; അരികിൽ agent-ന്റെ ഉത്തരം: വേഗത 6-ൽ തുടങ്ങി ഓരോ update-ലും 0.001 വീതം കൂടി 13 വരെ എത്തുന്നു." width="800" /></a>
+<a href="https://rea.tools/ml/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Speed slider ഉള്ള, പുനർനിർമ്മിച്ച ദിനോസർ game ചാട്ടത്തിനിടയിൽ; അരികിൽ agent-ന്റെ ഉത്തരം: വേഗത 6-ൽ തുടങ്ങി 13-ൽ താഴെയായിരിക്കുന്നിടത്തോളം ഓരോ update-ലും 0.001 വീതം കൂടുന്നു." width="800" /></a>
 
 Game-ന്റെ വേഗത കൂട്ടുന്ന നിയമം കണ്ടെത്തി, ഒരു speed slider-ഓടെ അത് വീണ്ടും
 നിർമ്മിക്കുക. [പുനർനിർമ്മിച്ച game കളിക്കൂ](https://rea.tools/ml/examples/dino-lab/)

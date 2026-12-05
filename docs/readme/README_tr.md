@@ -75,7 +75,7 @@ kanıtları ve sonucun nasıl doğrulandığını görmek için örnek çalışm
 
 ### Dinozor oyunu: koşma hızını değiştirin
 
-<a href="https://rea.tools/tr/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Hız kaydırıcısı eklenmiş, yeniden yapılmış dinozor oyunu zıplarken; yanında ajanın yanıtı: hız 6'dan başlar, her güncellemede 0,001 artar ve en fazla 13'e çıkar." width="800" /></a>
+<a href="https://rea.tools/tr/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Hız kaydırıcısı eklenmiş, yeniden yapılmış dinozor oyunu zıplarken; yanında ajanın yanıtı: hız 6'dan başlar, 13'ün altında olduğu sürece her güncellemede 0,001 artar." width="800" /></a>
 
 Oyunu hızlandıran kuralı bulun, ardından oyunu bir hız kaydırıcısıyla yeniden yapın.
 [Yeniden yapılan oyunu oynayın](https://rea.tools/tr/examples/dino-lab/)

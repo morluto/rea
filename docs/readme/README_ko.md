@@ -71,7 +71,7 @@ Ghidra, IDA 또는 Kuna를 사용할 수 있고, 설정 과정에서 물어본 �
 
 ### 공룡 게임: 달리는 속도 바꾸기
 
-<a href="https://rea.tools/ko/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="속도 슬라이더가 달린 재구현 공룡 게임이 점프하는 장면과 에이전트의 답: 속도는 6에서 시작해 업데이트마다 0.001씩 늘어나 최대 13까지 올라갑니다." width="800" /></a>
+<a href="https://rea.tools/ko/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="속도 슬라이더가 달린 재구현 공룡 게임이 점프하는 장면과 에이전트의 답: 속도는 6에서 시작해 13보다 낮은 동안 업데이트마다 0.001씩 늘어납니다." width="800" /></a>
 
 게임이 빨라지는 규칙을 찾은 다음, 속도 슬라이더를 넣어 다시 만듭니다.
 [재구현한 게임 해 보기](https://rea.tools/ko/examples/dino-lab/)

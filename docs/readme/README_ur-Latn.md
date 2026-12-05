@@ -77,7 +77,7 @@ natija kaise check hua, yeh dekhne ke liye case study parhein.
 
 ### Dinosaur game: iski raftar badlein
 
-<a href="https://rea.tools/ur-Latn/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Dobara banaya gaya dinosaur game chhalang ke beech, speed slider ke saath, aur saath mein agent ka jawab: raftar 6 se shuru hoti hai aur har update par 0.001 barhti hai, 13 tak." width="800" /></a>
+<a href="https://rea.tools/ur-Latn/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Dobara banaya gaya dinosaur game chhalang ke beech, speed slider ke saath, aur saath mein agent ka jawab: raftar 6 se shuru hoti hai aur jab tak 13 se kam ho, har update par 0.001 barhti hai." width="800" /></a>
 
 Woh qaida dhoondein jo game ko tez karta hai, phir use speed slider ke saath
 dobara banayein.

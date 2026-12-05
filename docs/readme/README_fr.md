@@ -78,7 +78,7 @@ vérifié.
 
 ### Jeu du dinosaure : changer sa vitesse
 
-<a href="https://rea.tools/fr/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Le jeu du dinosaure reconstruit, en plein saut, avec un curseur de vitesse, à côté de la réponse de l'agent : la vitesse commence à 6 et augmente de 0,001 à chaque mise à jour, jusqu'à 13." width="800" /></a>
+<a href="https://rea.tools/fr/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Le jeu du dinosaure reconstruit, en plein saut, avec un curseur de vitesse, à côté de la réponse de l'agent : la vitesse commence à 6 et augmente de 0,001 à chaque mise à jour, tant qu'elle reste sous 13." width="800" /></a>
 
 Trouvez la règle qui fait accélérer le jeu, puis reconstruisez-le avec un
 curseur de vitesse. [Jouer au jeu reconstruit](https://rea.tools/fr/examples/dino-lab/)

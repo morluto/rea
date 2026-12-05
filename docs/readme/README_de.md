@@ -79,7 +79,7 @@ Fallstudie siehst du, welche Belege REA geliefert hat und wie das Ergebnis
 
 ### Dinosaurier-Spiel: die Geschwindigkeit ändern
 
-<a href="https://rea.tools/de/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Das nachgebaute Dinosaurier-Spiel mitten im Sprung mit einem Geschwindigkeitsregler, daneben die Antwort des Agenten: Die Geschwindigkeit beginnt bei 6 und steigt bei jeder Aktualisierung um 0,001, bis höchstens 13." width="800" /></a>
+<a href="https://rea.tools/de/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Das nachgebaute Dinosaurier-Spiel mitten im Sprung mit einem Geschwindigkeitsregler, daneben die Antwort des Agenten: Die Geschwindigkeit beginnt bei 6 und steigt bei jeder Aktualisierung um 0,001, solange sie unter 13 liegt." width="800" /></a>
 
 Finde die Regel, durch die das Spiel schneller wird, und baue es dann mit einem
 Geschwindigkeitsregler nach.

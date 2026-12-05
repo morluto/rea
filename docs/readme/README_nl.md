@@ -76,7 +76,7 @@ welk bewijs REA teruggaf en hoe het resultaat is gecontroleerd.
 
 ### Dinosaurusgame: verander hoe snel hij loopt
 
-<a href="https://rea.tools/nl/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="De nagebouwde dinosaurusgame midden in een sprong met een snelheidsschuif, naast het antwoord van de agent: de snelheid begint bij 6 en groeit elke update met 0,001, tot maximaal 13." width="800" /></a>
+<a href="https://rea.tools/nl/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="De nagebouwde dinosaurusgame midden in een sprong met een snelheidsschuif, naast het antwoord van de agent: de snelheid begint bij 6 en groeit elke update met 0,001, zolang die onder 13 ligt." width="800" /></a>
 
 Vind de regel die de game sneller maakt en bouw hem daarna na met een
 snelheidsschuif. [Speel de nagebouwde game](https://rea.tools/nl/examples/dino-lab/)

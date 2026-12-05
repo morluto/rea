@@ -73,7 +73,7 @@ the evidence REA returned and how the result was checked.
 
 ### Dinosaur game: change how fast it runs
 
-<a href="https://rea.tools/examples/dino-lab/"><img src="docs/assets/readme/dino.jpg" alt="The rebuilt dinosaur game mid-jump with a speed slider, next to the agent's answer: the speed starts at 6 and grows by 0.001 each update, up to 13." width="800" /></a>
+<a href="https://rea.tools/examples/dino-lab/"><img src="docs/assets/readme/dino.jpg" alt="The rebuilt dinosaur game mid-jump with a speed slider, next to the agent's answer: the speed starts at 6 and grows by 0.001 each update while it is below 13." width="800" /></a>
 
 Find the rule that makes the game speed up, then rebuild it with a speed slider.
 [Play the rebuilt game](https://rea.tools/examples/dino-lab/)

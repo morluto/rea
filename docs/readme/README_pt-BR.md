@@ -76,7 +76,7 @@ para ver as evidências que o REA retornou e como o resultado foi verificado.
 
 ### Jogo do dinossauro: mude a velocidade do jogo
 
-<a href="https://rea.tools/pt-BR/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="O jogo do dinossauro reconstruído no meio de um pulo, com um controle deslizante de velocidade, ao lado da resposta do agente: a velocidade começa em 6 e aumenta 0,001 a cada atualização, até 13." width="800" /></a>
+<a href="https://rea.tools/pt-BR/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="O jogo do dinossauro reconstruído no meio de um pulo, com um controle deslizante de velocidade, ao lado da resposta do agente: a velocidade começa em 6 e aumenta 0,001 a cada atualização, enquanto estiver abaixo de 13." width="800" /></a>
 
 Encontre a regra que acelera o jogo e depois reconstrua-o com um controle
 deslizante de velocidade. [Jogue o jogo reconstruído](https://rea.tools/pt-BR/examples/dino-lab/)

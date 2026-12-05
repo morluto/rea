@@ -80,7 +80,7 @@ wyniku.
 
 ### Gra z dinozaurem: zmień szybkość gry
 
-<a href="https://rea.tools/pl/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Odtworzona gra z dinozaurem w trakcie skoku, z suwakiem szybkości, obok odpowiedzi agenta: szybkość zaczyna się od 6 i rośnie o 0,001 przy każdej aktualizacji, maksymalnie do 13." width="800" /></a>
+<a href="https://rea.tools/pl/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="Odtworzona gra z dinozaurem w trakcie skoku, z suwakiem szybkości, obok odpowiedzi agenta: szybkość zaczyna się od 6 i rośnie o 0,001 przy każdej aktualizacji, dopóki jest poniżej 13." width="800" /></a>
 
 Znajdź regułę, która przyspiesza grę, a potem odtwórz ją z suwakiem szybkości.
 [Zagraj w odtworzoną grę](https://rea.tools/pl/examples/dino-lab/)

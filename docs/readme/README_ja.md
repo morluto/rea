@@ -54,7 +54,7 @@ npx rea-agents setup
 
 ### 恐竜ゲーム：走る速さを変える
 
-<a href="https://rea.tools/ja/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="速度スライダー付きで作り直した恐竜ゲームがジャンプしている画面と、エージェントの答え：速度は 6 から始まり、更新ごとに 0.001 ずつ上がって最大 13 になる。" width="800" /></a>
+<a href="https://rea.tools/ja/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="速度スライダー付きで作り直した恐竜ゲームがジャンプしている画面と、エージェントの答え：速度は 6 から始まり、13 未満のあいだ、更新ごとに 0.001 ずつ上がる。" width="800" /></a>
 
 ゲームが速くなっていくルールを見つけ、速度スライダー付きで作り直します。
 [作り直したゲームで遊ぶ](https://rea.tools/ja/examples/dino-lab/)
