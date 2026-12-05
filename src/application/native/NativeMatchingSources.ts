@@ -13,6 +13,12 @@ import {
   resolveEvidenceInput,
   type EvidenceLookup,
 } from "../EvidenceInputResolver.js";
+import {
+  admitFormatSymbolObservation,
+  INDEPENDENT_SYMBOL_OBSERVATION_OPERATIONS,
+  isIndependentSymbolObservationOperation,
+  type AdmittedFormatSymbolObservation,
+} from "../../domain/native/formatSymbolEvidence.js";
 import type { NativeMatchingAdmission } from "./NativeMatchingAdmission.js";
 
 import { nativeMatchingInputError } from "./NativeMatchingInputError.js";
@@ -38,6 +44,7 @@ const OBSERVATION_ROLE: MatchingSourceRole = {
     "procedure_info",
     "read_bytes",
     "analyze_function",
+    ...INDEPENDENT_SYMBOL_OBSERVATION_OPERATIONS,
   ],
   borrowable: false,
 };
@@ -52,6 +59,8 @@ export const resolveNativeMatchingSources = async (
   readonly right: Evidence;
   readonly leftObservations: readonly Evidence[];
   readonly rightObservations: readonly Evidence[];
+  readonly leftFormatObservations: readonly AdmittedFormatSymbolObservation[];
+  readonly rightFormatObservations: readonly AdmittedFormatSymbolObservation[];
   readonly directLinks: readonly string[];
   readonly sources: readonly Evidence[];
 }> => {
@@ -126,11 +135,37 @@ export const resolveNativeMatchingSources = async (
     inputs: readonly unknown[],
     field: "left_observations" | "right_observations",
     inventory: Evidence,
-  ): Promise<Evidence[]> => {
-    const result: Evidence[] = [];
+  ): Promise<{
+    readonly records: Evidence[];
+    readonly formatObservations: AdmittedFormatSymbolObservation[];
+  }> => {
+    const records: Evidence[] = [];
+    const formatObservations: AdmittedFormatSymbolObservation[] = [];
     const seen = new Set<string>();
     for (const [index, input] of inputs.entries()) {
       const record = await select(input, [field, index], OBSERVATION_ROLE);
+      if (seen.has(record.evidence_id)) continue;
+      if (isIndependentSymbolObservationOperation(record.operation)) {
+        const admitted = admitFormatSymbolObservation(record, inventory);
+        if (!admitted.ok) {
+          if (admitted.error.kind === "integrity") throw admitted.error.error;
+          throw new AnalysisInputError(
+            admission.operation,
+            { userMessage: admitted.error.message },
+            [
+              {
+                path: [field, index],
+                reason: "invalid_value",
+                message: admitted.error.message,
+              },
+            ],
+          );
+        }
+        seen.add(record.evidence_id);
+        records.push(record);
+        formatObservations.push(admitted.value);
+        continue;
+      }
       if (
         digestCanonicalValue(record.subject) !==
           digestCanonicalValue(inventory.subject) ||
@@ -149,19 +184,17 @@ export const resolveNativeMatchingSources = async (
           [{ path: [field, index], reason: "invalid_value", message }],
         );
       }
-      if (!seen.has(record.evidence_id)) {
-        seen.add(record.evidence_id);
-        result.push(record);
-      }
+      seen.add(record.evidence_id);
+      records.push(record);
     }
-    return result;
+    return { records, formatObservations };
   };
-  const leftObservations = await observations(
+  const leftResolved = await observations(
     input.left_observations,
     "left_observations",
     left,
   );
-  const rightObservations = await observations(
+  const rightResolved = await observations(
     input.right_observations,
     "right_observations",
     right,
@@ -179,8 +212,10 @@ export const resolveNativeMatchingSources = async (
   return {
     left,
     right,
-    leftObservations,
-    rightObservations,
+    leftObservations: leftResolved.records,
+    rightObservations: rightResolved.records,
+    leftFormatObservations: leftResolved.formatObservations,
+    rightFormatObservations: rightResolved.formatObservations,
     directLinks,
     sources: [...sources.values()],
   };

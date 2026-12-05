@@ -6,6 +6,7 @@ import { elf } from "../../../src/domain/binaryTarget.fixture.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { parseEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { nativeFunctionMatchingSchema } from "../../../src/domain/native/functionMatching.js";
+import { elfExportImage } from "../../fixtures/binaryDiagnostics/nativeExports.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -211,6 +212,192 @@ describe("match-native-functions inventory refusal", () => {
           },
         },
       });
+    },
+  );
+});
+
+describe("match-native-functions independent format symbol evidence", () => {
+  cliTest(
+    "corroborates ELF function exports from inspect-native-exports through CLI source bundles and MCP retained evidence while rejecting data exports",
+    async ({ cli }) => {
+      const root = await createTestTempDirectory("rea-format-symbols-cli-");
+      const buildSide = async (
+        name: string,
+        adjustAddress: bigint,
+        dataAddress: bigint,
+      ) => {
+        const directory = join(root, name);
+        await mkdir(directory);
+        const kuna = await writeFakeKuna(directory, {
+          inventoryImports: false,
+          functions: [
+            { name: "adjust", addr: `0x${adjustAddress.toString(16)}` },
+            { name: "global_count", addr: `0x${dataAddress.toString(16)}` },
+          ],
+        });
+        const target = join(directory, `${name}.elf`);
+        const binary = elfExportImage({
+          symbols: [
+            { name: "adjust", type: 2, value: adjustAddress, size: 16n },
+            { name: "global_count", type: 1, value: dataAddress, size: 4n },
+          ],
+        });
+        await writeFile(target, Buffer.concat([binary, Buffer.from(name)]));
+        const inventoryBundle = join(directory, "inventory.json");
+        const listed = await cli.run({
+          arguments: [
+            "list-procedures",
+            target,
+            "--provider",
+            "kuna",
+            "--detail",
+            "summary",
+            "--evidence_output",
+            inventoryBundle,
+            "--json",
+          ],
+          cwd: root,
+          environment: kunaEnvironment({ directory, kuna }),
+        });
+        expect(listed.exitCode, listed.stderr).toBe(0);
+        const inventoryId = (
+          parseEvidence((listed.json as { summary: unknown }).summary)
+            .normalized_result as { parent_evidence_id: string }
+        ).parent_evidence_id;
+
+        const exportsBundle = join(directory, "exports.json");
+        const inspected = await cli.run({
+          arguments: [
+            "inspect-native-exports",
+            target,
+            "--evidence_output",
+            exportsBundle,
+            "--json",
+          ],
+          cwd: root,
+          environment: { REA_LOG_LEVEL: "silent" },
+        });
+        expect(inspected.exitCode, inspected.stderr).toBe(0);
+        const exportsId = parseEvidence(inspected.json).evidence_id;
+        return { inventoryBundle, inventoryId, exportsBundle, exportsId };
+      };
+
+      const left = await buildSide("left", 0x1000n, 0x3000n);
+      const right = await buildSide("right", 0x2000n, 0x4000n);
+
+      const requestPath = join(root, "request.json");
+      const matchingBundlePath = join(root, "matching-bundle.json");
+      await writeFile(
+        requestPath,
+        JSON.stringify({
+          left: { kind: "retained-evidence", evidence_id: left.inventoryId },
+          right: { kind: "retained-evidence", evidence_id: right.inventoryId },
+          left_observations: [
+            { kind: "retained-evidence", evidence_id: left.exportsId },
+          ],
+          right_observations: [
+            { kind: "retained-evidence", evidence_id: right.exportsId },
+          ],
+          detail: "complete",
+        }),
+      );
+
+      const matched = await cli.run({
+        arguments: [
+          "match-native-functions",
+          requestPath,
+          "--source_bundle",
+          left.inventoryBundle,
+          "--source_bundle",
+          left.exportsBundle,
+          "--source_bundle",
+          right.inventoryBundle,
+          "--source_bundle",
+          right.exportsBundle,
+          "--evidence_output",
+          matchingBundlePath,
+          "--json",
+        ],
+        cwd: root,
+        environment: { REA_LOG_LEVEL: "silent" },
+      });
+      expect(matched.exitCode, matched.stderr).toBe(0);
+      const cliReport = nativeFunctionMatchingSchema.parse(
+        parseEvidence(matched.json).normalized_result,
+      );
+      expect(cliReport.summary).toEqual({
+        matched: 1,
+        only_left: 1,
+        only_right: 1,
+        unresolved: 0,
+      });
+      expect(
+        cliReport.matches.find((row) => row.state === "matched"),
+      ).toMatchObject({
+        basis: "exact-symbol",
+        left: [
+          {
+            name: "adjust",
+            evidence_links: expect.arrayContaining([
+              left.inventoryId,
+              left.exportsId,
+            ]),
+          },
+        ],
+        right: [
+          {
+            name: "adjust",
+            evidence_links: expect.arrayContaining([
+              right.inventoryId,
+              right.exportsId,
+            ]),
+          },
+        ],
+      });
+      expect(
+        cliReport.matches
+          .flatMap((row) => row.left)
+          .find((member) => member.name === "global_count")?.limitations,
+      ).toContainEqual(
+        expect.stringMatching(/non-function or outside pure-instruction code/u),
+      );
+      const retainedBundle = parseEvidenceBundle(
+        JSON.parse(await readFile(matchingBundlePath, "utf8")),
+      );
+      expect(
+        new Set(retainedBundle.records.map((record) => record.evidence_id)),
+      ).toEqual(
+        new Set([
+          parseEvidence(matched.json).evidence_id,
+          left.inventoryId,
+          left.exportsId,
+          right.inventoryId,
+          right.exportsId,
+        ]),
+      );
+
+      // Replay the retained bundle through MCP with retained-evidence references.
+      const { call } = await connectLocalToolsMcp();
+      const imported = await call("import_evidence_bundle", {
+        path: matchingBundlePath,
+      });
+      expect(imported.isError, JSON.stringify(imported)).not.toBe(true);
+      const mcpMatched = await call("match_native_functions", {
+        left: { kind: "retained-evidence", evidence_id: left.inventoryId },
+        right: { kind: "retained-evidence", evidence_id: right.inventoryId },
+        left_observations: [
+          { kind: "retained-evidence", evidence_id: left.exportsId },
+        ],
+        right_observations: [
+          { kind: "retained-evidence", evidence_id: right.exportsId },
+        ],
+        detail: "complete",
+      });
+      expect(mcpMatched.isError, JSON.stringify(mcpMatched)).not.toBe(true);
+      const mcpReport = nativeFunctionMatchingSchema.parse(
+        parseEvidence(mcpMatched.structuredContent).normalized_result,
+      );
+      expect(mcpReport.summary).toEqual(cliReport.summary);
     },
   );
 });

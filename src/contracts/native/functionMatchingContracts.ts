@@ -22,12 +22,12 @@ export const matchNativeFunctionsInputSchema = z.strictObject({
   left_observations: observations
     .default([])
     .describe(
-      "Optional same-context list_names, procedure_info, read_bytes or analyze_function Evidence",
+      "Optional same-context list_names, procedure_info, read_bytes or analyze_function Evidence, or same-target format-owned symbol Evidence (inspect_macho, inspect_macho_function_starts, inspect_binary_layout or ELF inspect_native_exports)",
     ),
   right_observations: observations
     .default([])
     .describe(
-      "Optional same-context list_names, procedure_info, read_bytes or analyze_function Evidence",
+      "Optional same-context list_names, procedure_info, read_bytes or analyze_function Evidence, or same-target format-owned symbol Evidence (inspect_macho, inspect_macho_function_starts, inspect_binary_layout or ELF inspect_native_exports)",
     ),
   detail: z.enum(["summary", "complete"]).default("summary"),
 });
