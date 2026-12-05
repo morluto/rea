@@ -23,10 +23,11 @@ import {
 } from "../tests/conformance/ghidra/riscv-fixture.mjs";
 import {
   RISCV_ABIS,
+  RISCV_FAR_CALLERS,
   assertRiscvCallSites,
   assertRiscvCaller,
+  assertRiscvFarCall,
   assertRiscvStorage,
-  assertRiscvTerminalCall,
   inspectRiscvCallSites,
   inspectRiscvFarCalls,
 } from "../tests/conformance/ghidra/riscv-checks.mjs";
@@ -369,11 +370,27 @@ try {
     );
     assertRiscvCallSites(abi, sites.calls);
     if (variant === "soft") {
-      // -mno-relax keeps the call to the no-return function as one auipc+jalr pair.
+      // -mno-relax keeps each call to the no-return function as an auipc and a jalr.
       const { calls } = await inspectRiscvFarCalls(fixture.path, execOwned);
       assert.deepEqual(
-        calls.map((value) => BigInt(value.target)),
-        [BigInt(fixture.symbols.rea_riscv_stop)],
+        Object.fromEntries(
+          calls.map(({ caller, target, window, entered }) => [
+            caller,
+            { target: BigInt(target), window, entered },
+          ]),
+        ),
+        Object.fromEntries(
+          Object.entries(RISCV_FAR_CALLERS).map(
+            ([caller, { window, entered }]) => [
+              caller,
+              {
+                target: BigInt(fixture.symbols.rea_riscv_stop),
+                window,
+                entered,
+              },
+            ],
+          ),
+        ),
       );
       farCalls = { fixture: fixture.path, calls };
     }
@@ -610,34 +627,37 @@ try {
       }
       // Only DWARF declares rea_riscv_stop no-return, so the stripped build has no flag to apply.
       if (fixture.path === farCalls.fixture) {
-        const [far] = farCalls.calls;
-        const instruction = await call("inspect_native_instruction", {
-          address: far.jalr,
-        });
-        const stopCaller = functionDossierSchema.parse(
-          await call("analyze_function", {
-            procedure: fixture.symbols.rea_riscv_stop_caller,
-            detail: "complete",
-          }),
-        );
-        assertRiscvTerminalCall({
-          call: far,
-          callee: {
-            name: "rea_riscv_stop",
-            address: fixture.symbols.rea_riscv_stop,
-          },
-          instruction,
-          dossier: stopCaller,
-        });
-        noReturn = {
-          call: far,
-          listing_flow: instruction.flow.classification_evidence.map(
-            ({ value }) => value,
-          ),
-          limitations: stopCaller.limitations.filter((value) =>
-            value.includes("rea_riscv_stop"),
-          ),
-        };
+        noReturn = [];
+        for (const far of farCalls.calls) {
+          const instruction = await call("inspect_native_instruction", {
+            address: far.jalr,
+          });
+          const caller = functionDossierSchema.parse(
+            await call("analyze_function", {
+              procedure: fixture.symbols[far.caller],
+              detail: "complete",
+            }),
+          );
+          assertRiscvFarCall({
+            call: far,
+            callee: {
+              name: "rea_riscv_stop",
+              address: fixture.symbols.rea_riscv_stop,
+            },
+            instruction,
+            dossier: caller,
+            terminal: RISCV_FAR_CALLERS[far.caller].terminal,
+          });
+          noReturn.push({
+            call: far,
+            listing_flow: instruction.flow.classification_evidence.map(
+              ({ value }) => value,
+            ),
+            limitations: caller.limitations.filter((value) =>
+              value.includes("rea_riscv_stop"),
+            ),
+          });
+        }
       }
       storage = {
         abi: abiName,

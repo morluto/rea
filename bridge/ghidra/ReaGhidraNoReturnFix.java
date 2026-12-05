@@ -27,7 +27,13 @@ import java.util.TreeSet;
 public final class ReaGhidraNoReturnFix extends GhidraScript {
   private static final Set<String> RETURNING_IMPORTS = Set.of(
       "malloc", "__tls_get_addr", "memcpy", "memset", "strlen", "__errno_location");
-  /** Instructions, counting the call, that may define a computed call's target (auipc+jalr is 2). */
+  /**
+   * Instructions, counting the call, that may define a computed call's target. This bounds what
+   * the proof trusts, not the work it does: every instruction after the oldest must have no
+   * incoming reference, and an indirect jump that Ghidra did not resolve leaves none, so a longer
+   * window trusts more entries it cannot see. Four holds auipc+jalr (2), auipc+addi+jalr (3) and
+   * one other instruction between them; ESP-IDF's calls between flash and IRAM are adjacent pairs.
+   */
   private static final int TARGET_INSTRUCTIONS = 4;
   /** P-code definitions that one target proof may evaluate. */
   private static final int TARGET_DEFINITIONS = 16;

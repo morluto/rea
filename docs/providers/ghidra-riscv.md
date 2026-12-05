@@ -487,8 +487,8 @@ The lane builds fifteen fixtures from committed freestanding C and assembly sour
 - An RV32 soft-float build of `riscv-float-abi.c` with ESP32-C3's
   `-march=rv32imc_zicsr_zifencei -mabi=ilp32`, and an RV32 single-float build
   with ESP32-H4's `-march=rv32imafc_zicsr_zifencei -mabi=ilp32f`, both typed
-  with DWARF. The soft-float build also links `riscv-noreturn.c`, compiled
-  separately with `-mno-relax`.
+  with DWARF. The soft-float build also links `riscv-noreturn.c` and
+  `riscv-noreturn-proof.S`, each compiled separately with `-mno-relax`.
 - The same objects of each linked with `--strip-all`. Every allocated section
   keeps its address and bytes, so the typed build's symbols locate its
   functions.
@@ -559,6 +559,13 @@ For the soft- and single-float builds the lane also checks:
   as in ESP-IDF's calls between flash and IRAM. In the typed soft-float build,
   Ghidra's Listing ends that computed call, its basic block has no successor,
   and the caller's terminal-call limitation names `rea_riscv_stop`.
+- The same reading finds the calls of `riscv-noreturn-proof.S`: one whose
+  `auipc` and `jalr` span four instructions, one that spans five, and one whose
+  `jalr` a jump also reaches from a second `auipc` with the same target.
+  Ghidra's Listing ends the four-instruction call in the same way. The other
+  two keep their fallthrough and their reference to `rea_riscv_stop`, and no
+  terminal-call limitation names them, because the repair's proof holds at
+  most four instructions that no other code enters.
 - The unmodelled build is admitted by its headers, then refused over MCP and
   the CLI with the bridge's reason, which names its refused signatures and not
   the `float[2]` or bit-field functions.

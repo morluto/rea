@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   RISCV_ABIS,
+  RISCV_FAR_CALLERS,
   assertRiscvAbiTableConsistent,
   assertRiscvCallSites,
   assertRiscvCaller,
+  assertRiscvFarCall,
   assertRiscvStorage,
-  assertRiscvTerminalCall,
   parseRiscvCallSites,
   parseRiscvFarCalls,
   riscvStorageLocations,
@@ -597,7 +598,40 @@ const FAR_LISTING = `
 1168c: ret
 `;
 const FAR_PAIR = "11678: auipc ra, 0x0\n1167c: jalr -0x34(ra) <rea_riscv_stop>";
-const FAR_CALL = { auipc: "0x11678", jalr: "0x1167c", target: "0x11644" };
+const FAR_CALL = {
+  caller: undefined,
+  auipc: "0x11678",
+  jalr: "0x1167c",
+  target: "0x11644",
+  window: 2,
+  entered: false,
+  fallthrough: "0x11680",
+};
+// The same build's listing of the callers in riscv-noreturn-proof.S.
+const PROOF_LISTING = `
+0001168e <rea_riscv_window4_caller>:
+1168e: auipc t1, 0x0
+11692: addi a1, a1, 0x1
+11694: addi a2, a2, 0x1
+11696: jalr -0x4a(t1) <rea_riscv_stop>
+1169a: ret
+0001169c <rea_riscv_window5_caller>:
+1169c: auipc t1, 0x0
+116a0: addi a1, a1, 0x1
+116a2: addi a2, a2, 0x1
+116a4: addi a3, a3, 0x1
+116a6: jalr -0x58(t1) <rea_riscv_stop>
+116aa: ret
+000116ac <rea_riscv_join_caller>:
+116ac: beqz a0, 0x116ba <rea_riscv_join_caller+0xe>
+116ae: auipc t1, 0x0
+116b2: addi t1, t1, -0x6a
+116b6: jalr t1
+116b8: ret
+116ba: auipc t1, 0x0
+116be: addi t1, t1, -0x76
+116c2: j 0x116b6 <rea_riscv_join_caller+0xa>
+`;
 const STOP = { name: "rea_riscv_stop", address: "0x11644" };
 const TERMINAL_LIMITATION =
   "Ghidra Listing reports a terminal call at 0x1167c to 0x11644 rea_riscv_stop (external=false, thunk=false, hasNoReturn=true); fallthrough is excluded by Ghidra's flow model. This records Ghidra's FunctionManager flag, not an independent verification that the callee cannot return.";
@@ -641,19 +675,18 @@ const reading = (
   },
 });
 const REPAIRED = reading("COMPUTED_CALL_TERMINATOR", [], [TERMINAL_LIMITATION]);
-// The returning-imports-decoded-return-v2 repair left the call returning.
+// Recorded without the computed-call pass: the Listing kept the fallthrough.
 const RETURNING = reading("COMPUTED_CALL", ["0x11680"], []);
 
 describe("RISC-V unrelaxed call to a no-return function", () => {
   it("computes each auipc+jalr target from the pair's immediates", () => {
-    const call = { auipc: "0x11678", jalr: "0x1167c", target: "0x11644" };
-    expect(parseRiscvFarCalls(FAR_LISTING)).toEqual([call]);
+    expect(parseRiscvFarCalls(FAR_LISTING)).toEqual([FAR_CALL]);
     // `-M no-aliases` names the link register; the call is the same.
     expect(
       parseRiscvFarCalls(
         FAR_LISTING.replace("jalr -0x34(ra)", "jalr ra, -0x34(ra)"),
       ),
-    ).toEqual([call]);
+    ).toEqual([FAR_CALL]);
     // A negative upper immediate wraps within the 32-bit address space.
     expect(
       parseRiscvFarCalls(
@@ -662,7 +695,7 @@ describe("RISC-V unrelaxed call to a no-return function", () => {
           "11678: auipc ra, 0xfffff\n1167c: jalr 0x10(ra)",
         ),
       ),
-    ).toEqual([{ ...call, target: "0x10688" }]);
+    ).toEqual([{ ...FAR_CALL, target: "0x10688" }]);
   });
 
   it("ignores relaxed, indirect and unlinked calls", () => {
@@ -684,24 +717,90 @@ describe("RISC-V unrelaxed call to a no-return function", () => {
     expect(parseRiscvFarCalls(LISTING)).toEqual([]);
   });
 
+  it("measures each proof caller's window and the jumps into it", () => {
+    const calls = parseRiscvFarCalls(PROOF_LISTING);
+    expect(calls.map(({ target }) => target)).toEqual([
+      "0x11644",
+      "0x11644",
+      "0x11644",
+    ]);
+    expect(
+      Object.fromEntries(
+        calls.map(({ caller, window, entered }) => [
+          caller,
+          { window, entered },
+        ]),
+      ),
+    ).toEqual(
+      Object.fromEntries(
+        Object.entries(RISCV_FAR_CALLERS)
+          .filter(([caller]) => caller !== "rea_riscv_stop_caller")
+          .map(([caller, { window, entered }]) => [
+            caller,
+            { window, entered },
+          ]),
+      ),
+    );
+    expect(calls[2]).toMatchObject({ jalr: "0x116b6", fallthrough: "0x116b8" });
+    // Another write to the base register between them ends the computed value.
+    expect(
+      parseRiscvFarCalls(
+        PROOF_LISTING.replace("addi a2, a2, 0x1", "lw t1, 0x0(sp)"),
+      ).map(({ caller }) => caller),
+    ).toEqual(["rea_riscv_window5_caller", "rea_riscv_join_caller"]);
+  });
+
   it("accepts the repaired terminal call and refuses the returning one", () => {
-    expect(() => assertRiscvTerminalCall(REPAIRED)).not.toThrow();
-    expect(() => assertRiscvTerminalCall(RETURNING)).toThrow(/Listing flow/u);
+    const terminal = { terminal: true };
+    expect(() =>
+      assertRiscvFarCall({ ...REPAIRED, ...terminal }),
+    ).not.toThrow();
+    expect(() => assertRiscvFarCall({ ...RETURNING, ...terminal })).toThrow(
+      /Listing flow/u,
+    );
     // Each fact is checked on its own.
     expect(() =>
-      assertRiscvTerminalCall(
-        reading("COMPUTED_CALL_TERMINATOR", ["0x11680"], [TERMINAL_LIMITATION]),
-      ),
+      assertRiscvFarCall({
+        ...reading(
+          "COMPUTED_CALL_TERMINATOR",
+          ["0x11680"],
+          [TERMINAL_LIMITATION],
+        ),
+        ...terminal,
+      }),
     ).toThrow(/successors/u);
     expect(() =>
-      assertRiscvTerminalCall(reading("COMPUTED_CALL_TERMINATOR", [], [])),
+      assertRiscvFarCall({
+        ...reading("COMPUTED_CALL_TERMINATOR", [], []),
+        ...terminal,
+      }),
     ).toThrow(/No limitation/u);
     expect(() =>
-      assertRiscvTerminalCall({
+      assertRiscvFarCall({
         ...REPAIRED,
+        ...terminal,
         callee: { ...STOP, address: "0x11660" },
       }),
     ).toThrow(/target/u);
+  });
+
+  it("accepts a call the proof refuses only while it falls through", () => {
+    const returning = { terminal: false };
+    expect(() =>
+      assertRiscvFarCall({ ...RETURNING, ...returning }),
+    ).not.toThrow();
+    expect(() => assertRiscvFarCall({ ...REPAIRED, ...returning })).toThrow(
+      /Listing flow/u,
+    );
+    expect(() =>
+      assertRiscvFarCall({ ...reading("COMPUTED_CALL", [], []), ...returning }),
+    ).toThrow(/successors/u);
+    expect(() =>
+      assertRiscvFarCall({
+        ...reading("COMPUTED_CALL", ["0x11680"], [TERMINAL_LIMITATION]),
+        ...returning,
+      }),
+    ).toThrow(/A limitation/u);
   });
 });
 

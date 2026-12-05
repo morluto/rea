@@ -42,12 +42,29 @@ export interface RiscvCallSite {
   /** Caller memory at the call, by offset from the caller's incoming `sp`. */
   readonly memory: ReadonlyMap<number, { word?: number; stack?: number }>;
 }
-/** An `auipc`+`jalr` call; the target comes from the pair's immediates. */
+/** A `jalr` call whose target an `auipc` computes, through any `addi`. */
 export interface RiscvFarCall {
+  readonly caller: string | undefined;
   readonly auipc: string;
   readonly jalr: string;
   readonly target: string;
+  /** Instructions from the `auipc` to the `jalr`, counting both. */
+  readonly window: number;
+  /** A branch or jump reaches one of them after the `auipc`. */
+  readonly entered: boolean;
+  readonly fallthrough?: string;
 }
+/** What the repair's proof sees at each unrelaxed call, and its outcome. */
+export const RISCV_FAR_CALLERS: Readonly<
+  Record<
+    string,
+    {
+      readonly window: number;
+      readonly entered: boolean;
+      readonly terminal: boolean;
+    }
+  >
+>;
 export function riscvStorageLocations(storage: string): readonly string[];
 export function assertRiscvAbiTableConsistent(name: RiscvAbiName): void;
 export function parseRiscvCallSites(listing: string): readonly RiscvCallSite[];
@@ -75,8 +92,9 @@ export function inspectRiscvFarCalls(
   version: string | undefined;
   calls: readonly RiscvFarCall[];
 }>;
-export function assertRiscvTerminalCall(observation: {
+export function assertRiscvFarCall(observation: {
   readonly call: RiscvFarCall;
+  readonly terminal: boolean;
   readonly callee: { readonly name: string; readonly address: string };
   readonly instruction: {
     readonly address: string;

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { FIXTURE_TOOLS, fixtureCommand } from "./fixture-toolchain.mjs";
@@ -26,8 +26,8 @@ const BUILDS = {
   // ESP-IDF's ESP32-C2 and C3 base string, built ilp32 as ESP-IDF does.
   soft: {
     sources: FLOAT_ABI_SOURCES,
-    // Compiled alone with -mno-relax, so the linker keeps its auipc+jalr calls.
-    unrelaxed: ["../c/riscv-noreturn.c"],
+    // Compiled alone with -mno-relax, so the linker keeps their auipc+jalr calls.
+    unrelaxed: ["../c/riscv-noreturn.c", "./riscv-noreturn-proof.S"],
     march: () => "rv32imc_zicsr_zifencei",
     mabi: () => "ilp32",
     flags: 1,
@@ -236,7 +236,7 @@ export async function buildRiscvFixture(directory, bits, buildOptions = {}) {
     "-c",
     sourcePath,
     "-o",
-    path.replace(/\.elf$/u, `-${basename(sourcePath, ".c")}.o`),
+    path.replace(/\.elf$/u, `-${basename(sourcePath, extname(sourcePath))}.o`),
   ]);
   const args = [
     ...target,
