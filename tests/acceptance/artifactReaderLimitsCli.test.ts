@@ -498,6 +498,7 @@ test("admits explicit member counts without reading an invalid artifact.member_c
         zip: { member_count: 2 },
         ar: { header_count: 2 },
         dotnet_resources: { resource_count: 2 },
+        dotnet_assembly: { resource_count: 2 },
       }),
     ],
     environment,

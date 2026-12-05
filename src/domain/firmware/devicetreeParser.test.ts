@@ -594,21 +594,27 @@ const propertyAt = (report: Devicetree, path: string, name: string) =>
 // Capability notes are always recorded. One extra line is the undecoded fact.
 const CAPABILITY_NOTES = 2;
 
-it("reports partial coverage when a reg property was not decoded", () => {
-  const report = devicetreeSchema.parse(
+const coverageReport = (
+  addressCells: number,
+  deviceProperties: () => NonNullable<FixtureNode["properties"]>,
+) =>
+  devicetreeSchema.parse(
     parse(
       devicetreeFixture({
         name: "",
         properties: {
           compatible: dtString("test,board"),
-          // Cell counts above four stay outside the decoded reg range.
-          "#address-cells": cells(5),
+          "#address-cells": cells(addressCells),
           "#size-cells": cells(1),
         },
-        children: [{ name: "dev@1000", properties: { reg: cells(0, 1) } }],
+        children: [{ name: "dev@1000", properties: deviceProperties() }],
       }),
     ),
   );
+
+it("reports partial coverage when a reg property was not decoded", () => {
+  // Cell counts above four stay outside the decoded reg range.
+  const report = coverageReport(5, () => ({ reg: cells(0, 1) }));
   expect(propertyAt(report, "/dev@1000", "reg")?.derived.reg).toBeNull();
   expect(report.coverage).toEqual({
     status: "partial",
@@ -619,19 +625,7 @@ it("reports partial coverage when a reg property was not decoded", () => {
 });
 
 it("keeps complete coverage when nothing was left undecoded", () => {
-  const report = devicetreeSchema.parse(
-    parse(
-      devicetreeFixture({
-        name: "",
-        properties: {
-          compatible: dtString("test,board"),
-          "#address-cells": cells(1),
-          "#size-cells": cells(1),
-        },
-        children: [{ name: "dev@1000", properties: { reg: cells(0, 1) } }],
-      }),
-    ),
-  );
+  const report = coverageReport(1, () => ({ reg: cells(0, 1) }));
   expect(propertyAt(report, "/dev@1000", "reg")?.derived.reg).toEqual([
     { address: "0x0", size: "0x1" },
   ]);
@@ -644,24 +638,10 @@ it("keeps complete coverage when nothing was left undecoded", () => {
 });
 
 it("reports partial coverage when a phandle is not a single cell", () => {
-  const report = devicetreeSchema.parse(
-    parse(
-      devicetreeFixture({
-        name: "",
-        properties: {
-          compatible: dtString("test,board"),
-          "#address-cells": cells(1),
-          "#size-cells": cells(1),
-        },
-        children: [
-          {
-            name: "dev@1000",
-            properties: { reg: cells(0, 1), phandle: cells(1, 2) },
-          },
-        ],
-      }),
-    ),
-  );
+  const report = coverageReport(1, () => ({
+    reg: cells(0, 1),
+    phandle: cells(1, 2),
+  }));
   expect(propertyAt(report, "/dev@1000", "phandle")?.derived.cells).toBeNull();
   expect(propertyAt(report, "/dev@1000", "reg")?.derived.reg).toEqual([
     { address: "0x0", size: "0x1" },
@@ -675,28 +655,11 @@ it("reports partial coverage when a phandle is not a single cell", () => {
 });
 
 it("reports partial coverage when phandle and linux,phandle disagree", () => {
-  const report = devicetreeSchema.parse(
-    parse(
-      devicetreeFixture({
-        name: "",
-        properties: {
-          compatible: dtString("test,board"),
-          "#address-cells": cells(1),
-          "#size-cells": cells(1),
-        },
-        children: [
-          {
-            name: "dev@1000",
-            properties: {
-              reg: cells(0, 1),
-              phandle: cells(7),
-              "linux,phandle": cells(9),
-            },
-          },
-        ],
-      }),
-    ),
-  );
+  const report = coverageReport(1, () => ({
+    reg: cells(0, 1),
+    phandle: cells(7),
+    "linux,phandle": cells(9),
+  }));
   expect(propertyAt(report, "/dev@1000", "phandle")?.derived.cells).toEqual([
     7,
   ]);

@@ -185,9 +185,9 @@ msgstr "N0zoM1z0 · 2026 ഒക്ടോബർ 10"
 #. {ph0}: <span aria-hidden="true">
 #. {ph1}: </span>
 #: website/public/blog/index.html:318
-#: website/public/blog/reverse-engineering-models/index.html:932
+#: website/public/blog/reverse-engineering-models/index.html:965
 #: website/public/blog/touhou-reconstruction/index.html:1129
-#: website/public/contributors/index.html:2298
+#: website/public/contributors/index.html:2526
 #: website/public/examples/dino-lab/index.html:522
 #: website/public/faq/index.html:790
 #: website/public/first-investigation/index.html:584
@@ -197,16 +197,16 @@ msgstr "N0zoM1z0 · 2026 ഒക്ടോബർ 10"
 #: website/public/guides/index.html:380
 #: website/public/guides/javascript/index.html:561
 #: website/public/guides/native/index.html:562
-#: website/public/guides/new-to-ai-agents/index.html:441
-#: website/public/guides/reverse-engineering-with-ai/index.html:432
+#: website/public/guides/new-to-ai-agents/index.html:483
+#: website/public/guides/reverse-engineering-with-ai/index.html:466
 #: website/public/guides/rl-environments/index.html:569
-#: website/public/guides/what-is-reverse-engineering/index.html:419
-#: website/public/index.html:1576 website/public/showcase/aegis/index.html:864
-#: website/public/showcase/ctf/index.html:826
+#: website/public/guides/what-is-reverse-engineering/index.html:461
+#: website/public/index.html:1573 website/public/showcase/aegis/index.html:864
+#: website/public/showcase/ctf/index.html:827
 #: website/public/showcase/dx-ball/index.html:834
 #: website/public/showcase/index.html:443
 #: website/public/showcase/notion/index.html:682
-#: website/public/showcase/th04/index.html:851
+#: website/public/showcase/th04/index.html:852
 #, python-brace-format
 msgctxt "shared"
 msgid "{ph0}↑{ph1} Top"
@@ -460,14 +460,14 @@ msgstr ""
 "{ph0}അംഗീകരിക്കപ്പെട്ട പുനർനിർമ്മാണം സമയവും ചെലവുമായി താരതമ്യം ചെയ്ത് "
 "അളക്കുക.{ph1} ഏജന്റിൽ നിന്ന് മൊത്തത്തിൽ ഞാൻ ആഗ്രഹിക്കുന്ന ഫലം അതാണ്."
 
-#: website/public/blog/reverse-engineering-models/index.html:268
+#: website/public/blog/reverse-engineering-models/index.html:276
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "In this article"
 msgstr "ഈ ലേഖനത്തിൽ"
 
 #. {ph0}: <a href="#model-capability">
 #. {ph1}: </a>
-#: website/public/blog/reverse-engineering-models/index.html:270
+#: website/public/blog/reverse-engineering-models/index.html:278
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "{ph0}What better models changed{ph1}"
@@ -475,7 +475,7 @@ msgstr "{ph0}മികച്ച മോഡലുകൾ എന്ത് മാറ�
 
 #. {ph0}: <a href="#specialization">
 #. {ph1}: </a>
-#: website/public/blog/reverse-engineering-models/index.html:271
+#: website/public/blog/reverse-engineering-models/index.html:279
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "{ph0}Why specialize?{ph1}"
@@ -483,7 +483,7 @@ msgstr "{ph0}എന്തിന് സ്പെഷ്യലൈസ് ചെയ�
 
 #. {ph0}: <a href="#repository-knowledge">
 #. {ph1}: </a>
-#: website/public/blog/reverse-engineering-models/index.html:272
+#: website/public/blog/reverse-engineering-models/index.html:280
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "{ph0}Where experience lives{ph1}"
@@ -491,7 +491,7 @@ msgstr "{ph0}അനുഭവം എവിടെ സൂക്ഷിക്കണ�
 
 #. {ph0}: <a href="#learning-search">
 #. {ph1}: </a>
-#: website/public/blog/reverse-engineering-models/index.html:273
+#: website/public/blog/reverse-engineering-models/index.html:281
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "{ph0}Learning the next experiment{ph1}"
@@ -499,7 +499,7 @@ msgstr "{ph0}അടുത്ത പരീക്ഷണം പഠിക്കൽ{p
 
 #. {ph0}: <a href="#re-and-rl">
 #. {ph1}: </a>
-#: website/public/blog/reverse-engineering-models/index.html:274
+#: website/public/blog/reverse-engineering-models/index.html:282
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "{ph0}RE and reinforcement learning{ph1}"
@@ -507,7 +507,7 @@ msgstr "{ph0}RE-യും റീഇൻഫോഴ്സ്മെന്റ് ല�
 
 #. {ph0}: <a href="#oracle">
 #. {ph1}: </a>
-#: website/public/blog/reverse-engineering-models/index.html:275
+#: website/public/blog/reverse-engineering-models/index.html:283
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "{ph0}When the oracle is wrong{ph1}"
@@ -515,7 +515,7 @@ msgstr "{ph0}ഒറാക്കിൾ തെറ്റുമ്പോൾ{ph1}"
 
 #. {ph0}: <a href="#comparison">
 #. {ph1}: </a>
-#: website/public/blog/reverse-engineering-models/index.html:276
+#: website/public/blog/reverse-engineering-models/index.html:284
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "{ph0}A comparison worth running{ph1}"
@@ -523,18 +523,18 @@ msgstr "{ph0}നടത്തേണ്ട ഒരു താരതമ്യം{ph1}
 
 #. {ph0}: <a href="#future-agent">
 #. {ph1}: </a>
-#: website/public/blog/reverse-engineering-models/index.html:277
+#: website/public/blog/reverse-engineering-models/index.html:285
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "{ph0}What kind of agent?{ph1}"
 msgstr "{ph0}ഏതുതരം ഏജന്റ്?{ph1}"
 
-#: website/public/blog/reverse-engineering-models/index.html:285
+#: website/public/blog/reverse-engineering-models/index.html:293
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "What better models changed"
 msgstr "മികച്ച മോഡലുകൾ എന്ത് മാറ്റി"
 
-#: website/public/blog/reverse-engineering-models/index.html:286
+#: website/public/blog/reverse-engineering-models/index.html:294
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Since August 2026, I have been exploring how much reverse engineering an "
@@ -550,7 +550,7 @@ msgstr ""
 "മാറ്റിക്കൊണ്ടിരുന്നപ്പോൾ, ഓരോ സെഷനും എന്ത് വീണ്ടെടുക്കാൻ കഴിഞ്ഞു എന്നതിന്റെ "
 "രേഖ റിപ്പോസിറ്ററികൾ സൂക്ഷിച്ചിട്ടുണ്ട്."
 
-#: website/public/blog/reverse-engineering-models/index.html:294
+#: website/public/blog/reverse-engineering-models/index.html:302
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Much of that work aims at exact reconstruction: we compile the maintained "
@@ -564,12 +564,12 @@ msgstr ""
 "മുമ്പത്തെ ജോലി സ്തംഭിച്ചിടത്ത് പിന്നീടുള്ള ഒരു മോഡൽ വിജയിക്കുമ്പോൾ, ആ "
 "പുരോഗതി സാധ്യമാക്കിയത് എന്താണെന്ന് സോഴ്സ് മാറ്റങ്ങൾ കാണിക്കുന്നു."
 
-#: website/public/blog/reverse-engineering-models/index.html:301
+#: website/public/blog/reverse-engineering-models/index.html:309
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "The temporary values had to stay alive together"
 msgstr "താൽക്കാലിക മൂല്യങ്ങൾ ഒരുമിച്ച് ജീവനോടെ നിൽക്കണമായിരുന്നു"
 
-#: website/public/blog/reverse-engineering-models/index.html:302
+#: website/public/blog/reverse-engineering-models/index.html:310
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Much of a TH09 attack function's logic had already been reconstructed, but "
@@ -591,7 +591,7 @@ msgstr ""
 #. href="https://github.com/N0zoM1z0/th09/commit/52929ed7c299f1a5f29cc13964e22510145fd616"
 #. >
 #. {ph3}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:309
+#: website/public/blog/reverse-engineering-models/index.html:317
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -605,7 +605,7 @@ msgstr ""
 "പ്രശ്നത്തിലേക്ക് മടങ്ങിയപ്പോൾ{ph3}, ആ താൽക്കാലിക മൂല്യങ്ങൾ എത്രനേരം ജീവനോടെ "
 "നിൽക്കണം എന്നതിനെക്കുറിച്ച് ഉപകാരപ്രദമായ ഒരു അനുമാനം അത് കണ്ടെത്തി."
 
-#: website/public/blog/reverse-engineering-models/index.html:323
+#: website/public/blog/reverse-engineering-models/index.html:331
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "The function produced temporary results and copied them into animation "
@@ -622,7 +622,7 @@ msgstr ""
 
 #. {ph0}: <strong >
 #. {ph1}: </strong >
-#: website/public/blog/reverse-engineering-models/index.html:330
+#: website/public/blog/reverse-engineering-models/index.html:338
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -636,7 +636,7 @@ msgstr ""
 "ബാക്കിയുള്ള ഓവർലാപ്പ് പരിഹരിച്ചു. ലക്ഷ്യമിട്ട പല പരീക്ഷണങ്ങൾക്ക് ശേഷം, "
 "{ph0}പൂർണ്ണ ഫംഗ്ഷൻ യോജിക്കുന്നുവെന്ന് ഒരു ക്ലീൻ റീബിൽഡ് സ്ഥിരീകരിച്ചു{ph1}."
 
-#: website/public/blog/reverse-engineering-models/index.html:339
+#: website/public/blog/reverse-engineering-models/index.html:372
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "What interests me is how the discovery and the tests worked together. The "
@@ -648,7 +648,7 @@ msgstr ""
 "കംപൈലർ ഫീഡ്ബാക്ക് ആ അനുമാനത്തെ യോജിക്കുന്ന ഒരു സോഴ്സ് ക്രമീകരണമാക്കി "
 "മിനുക്കാൻ സഹായിച്ചു."
 
-#: website/public/blog/reverse-engineering-models/index.html:345
+#: website/public/blog/reverse-engineering-models/index.html:378
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "A different control-flow graph"
 msgstr "വ്യത്യസ്തമായ ഒരു കൺട്രോൾ-ഫ്ലോ ഗ്രാഫ്"
@@ -657,7 +657,7 @@ msgstr "വ്യത്യസ്തമായ ഒരു കൺട്രോൾ-ഫ
 #. href="https://github.com/N0zoM1z0/th09/commit/f8d12d72aaf02212ee1b585a8f3f86d7ed000269"
 #. >
 #. {ph1}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:346
+#: website/public/blog/reverse-engineering-models/index.html:379
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -680,7 +680,7 @@ msgstr ""
 #. href="https://github.com/N0zoM1z0/th09/commit/5f825b28a862f8e1a6d4aea2f78a42f04c09a1c0"
 #. >
 #. {ph3}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:357
+#: website/public/blog/reverse-engineering-models/index.html:390
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -698,7 +698,7 @@ msgstr ""
 
 #. {ph0}: <strong >
 #. {ph1}: </strong >
-#: website/public/blog/reverse-engineering-models/index.html:369
+#: website/public/blog/reverse-engineering-models/index.html:402
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -712,7 +712,7 @@ msgstr ""
 "നൽകുന്നു: ചുറ്റുമുള്ള ജോലി പ്രകടിപ്പിക്കാൻ മികച്ച ഒരു വഴി കണ്ടെത്തുന്നതിന് "
 "മുമ്പ് ഒരു ഏജന്റിന് ഏറെനേരം ലോക്കൽ വ്യതിയാനങ്ങൾ പരീക്ഷിച്ചുകൊണ്ടിരിക്കാം."
 
-#: website/public/blog/reverse-engineering-models/index.html:378
+#: website/public/blog/reverse-engineering-models/index.html:411
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "At the same time, the later sessions started with earlier source and "
@@ -727,7 +727,7 @@ msgstr ""
 "അനുവദിക്കുന്നു; മോഡലിന്റെ സ്വാധീനവും അതിന് പൈതൃകമായി ലഭിച്ച അനുഭവവും "
 "വേർതിരിക്കാൻ നിയന്ത്രിതമായ ഒരു താരതമ്യം സഹായിക്കും."
 
-#: website/public/blog/reverse-engineering-models/index.html:385
+#: website/public/blog/reverse-engineering-models/index.html:418
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "This is where the question becomes interesting to me. Some of the progress "
@@ -743,12 +743,12 @@ msgstr ""
 "കംപൈലറുമായും കോഡുമായുമുള്ള ആവർത്തിച്ചുള്ള അനുഭവത്തിലൂടെ ഒരു മോഡലിന് "
 "എത്രത്തോളം പഠിക്കാം?"
 
-#: website/public/blog/reverse-engineering-models/index.html:395
+#: website/public/blog/reverse-engineering-models/index.html:428
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Why might a specialist do well?"
 msgstr "ഒരു സ്പെഷ്യലിസ്റ്റ് നന്നായി ചെയ്യാൻ സാധ്യതയുള്ളത് എന്തുകൊണ്ട്?"
 
-#: website/public/blog/reverse-engineering-models/index.html:396
+#: website/public/blog/reverse-engineering-models/index.html:429
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Touhou gives us a concrete reason to expect that experience to help. Much of"
@@ -764,7 +764,7 @@ msgstr ""
 "ബന്ധപ്പെട്ട ലൂപ്പുകളും ഹെൽപ്പർ ക്രമീകരണങ്ങളും ഗെയിമുകളിലുടനീളം അനുമാനങ്ങൾ "
 "നൽകിയിട്ടുണ്ട്."
 
-#: website/public/blog/reverse-engineering-models/index.html:403
+#: website/public/blog/reverse-engineering-models/index.html:436
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Those source patterns become more specific when we include the compiler. "
@@ -784,7 +784,7 @@ msgstr ""
 #. >
 #. {ph3}: <code>Supervisor::LoadDat</code>
 #. {ph4}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:409
+#: website/public/blog/reverse-engineering-models/index.html:442
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -801,7 +801,7 @@ msgstr ""
 "പാറ്റേൺ വെളിപ്പെടുത്തിയിരുന്നു. അത് {ph2}{ph3}-ന്റെ പുനർനിർമ്മാണത്തിന്{ph4} "
 "കൂടുതൽ പ്രതീക്ഷ നൽകുന്ന ഒരു അനുമാനം നൽകി."
 
-#: website/public/blog/reverse-engineering-models/index.html:423
+#: website/public/blog/reverse-engineering-models/index.html:456
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Reusing that pattern for the file-size variable produced the required layout"
@@ -810,7 +810,7 @@ msgstr ""
 "ഫയൽ-സൈസ് വേരിയബിളിന് ആ പാറ്റേൺ വീണ്ടും ഉപയോഗിച്ചപ്പോൾ അധിക സംഭരണം ചേർക്കാതെ "
 "ആവശ്യമായ ലേഔട്ട് ലഭിച്ചു. തുടർന്ന് പൂർണ്ണ ഫംഗ്ഷൻ യോജിച്ചു."
 
-#: website/public/blog/reverse-engineering-models/index.html:428
+#: website/public/blog/reverse-engineering-models/index.html:461
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "This is the sort of narrow detail a general model may not know when it "
@@ -822,7 +822,7 @@ msgstr ""
 " കേസുകൾ കാണാനും ഏത് സോഴ്സ് വ്യതിയാനങ്ങൾ ആദ്യം ടെസ്റ്റ് ചെയ്യണമെന്ന് "
 "പഠിക്കാനും കഴിയും."
 
-#: website/public/blog/reverse-engineering-models/index.html:434
+#: website/public/blog/reverse-engineering-models/index.html:467
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "The opportunity is especially clear in final matching problems where we "
@@ -842,7 +842,7 @@ msgstr ""
 #. href="https://github.com/N0zoM1z0/th04/commit/6dce0a79d5b931f0e2a08475b90e0c33d2321b98"
 #. >
 #. {ph1}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:442
+#: website/public/blog/reverse-engineering-models/index.html:475
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -863,14 +863,14 @@ msgstr ""
 "അത് ബാധകമാണോ എന്ന് ഓരോ ടാർഗെറ്റും പറയുന്നു. ആ സന്ദർഭങ്ങൾ വേർതിരിച്ചറിയുന്നത്"
 " ഒരു സ്പെഷ്യലിസ്റ്റ് പഠിക്കേണ്ടതിന്റെ ഭാഗമാണ്."
 
-#: website/public/blog/reverse-engineering-models/index.html:458
+#: website/public/blog/reverse-engineering-models/index.html:491
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Where should that experience live?"
 msgstr "ആ അനുഭവം എവിടെ സൂക്ഷിക്കണം?"
 
 #. {ph0}: <a href="../touhou-reconstruction/">
 #. {ph1}: </a>
-#: website/public/blog/reverse-engineering-models/index.html:459
+#: website/public/blog/reverse-engineering-models/index.html:492
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -886,7 +886,7 @@ msgstr ""
 "മാറുന്നതിനെക്കുറിച്ച് ഞാൻ എഴുതിയിരുന്നു. ആ മെമ്മറിയിൽ കംപൈലർ പാഠങ്ങളും, അവയെ"
 " ഉപകാരപ്രദമാക്കിയ സോഴ്സും പരാജയപ്പെട്ട പരീക്ഷണങ്ങളും ഉൾപ്പെടുന്നു."
 
-#: website/public/blog/reverse-engineering-models/index.html:468
+#: website/public/blog/reverse-engineering-models/index.html:501
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "By retrieving that record, an agent can start with a known result and "
@@ -903,7 +903,7 @@ msgstr ""
 #. href="https://github.com/N0zoM1z0/th09/commit/1eb843383941d00065622a9e353146c4bb96979e"
 #. >
 #. {ph1}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:474
+#: website/public/blog/reverse-engineering-models/index.html:507
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -922,7 +922,7 @@ msgstr ""
 
 #. {ph0}: <strong >
 #. {ph1}: </strong >
-#: website/public/blog/reverse-engineering-models/index.html:485
+#: website/public/blog/reverse-engineering-models/index.html:518
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -939,7 +939,7 @@ msgstr ""
 "അടുത്ത ശ്രമത്തിന് ആ ഫലം എന്താണ് അർത്ഥമാക്കുന്നതെന്ന് മോഡൽ തീരുമാനിക്കണം. "
 "പ്രസക്തമായ പാറ്റേൺ അറിയുന്നത് ആ പ്രക്രിയയുടെ തുടക്കം മാത്രമാണ്."
 
-#: website/public/blog/reverse-engineering-models/index.html:495
+#: website/public/blog/reverse-engineering-models/index.html:528
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "For that reason, I would include a smaller general model with good retrieval"
@@ -952,12 +952,12 @@ msgstr ""
 "കൂട്ടിച്ചേർക്കുന്നു എന്ന് തിരിച്ചറിയാൻ സഹായിക്കും: മികച്ച കാൻഡിഡേറ്റ് "
 "നിർമ്മാണം, ഫീഡ്ബാക്കിന് ശേഷമുള്ള മികച്ച തീരുമാനങ്ങൾ, അല്ലെങ്കിൽ രണ്ടും."
 
-#: website/public/blog/reverse-engineering-models/index.html:503
+#: website/public/blog/reverse-engineering-models/index.html:536
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Learning the next useful experiment"
 msgstr "അടുത്ത ഉപകാരപ്രദമായ പരീക്ഷണം പഠിക്കൽ"
 
-#: website/public/blog/reverse-engineering-models/index.html:504
+#: website/public/blog/reverse-engineering-models/index.html:537
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Those decisions after feedback are what I would most like to study. In "
@@ -971,7 +971,7 @@ msgstr ""
 "പരാജയപ്പെടുമ്പോഴും, ഫലത്തിന് ബാക്കിയുള്ള സാധ്യതകൾ ചുരുക്കാനും കൂടുതൽ "
 "ഉപകാരപ്രദമായ അടുത്ത പരീക്ഷണം നിർദ്ദേശിക്കാനും കഴിയും."
 
-#: website/public/blog/reverse-engineering-models/index.html:511
+#: website/public/blog/reverse-engineering-models/index.html:544
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Consider the temporary-results example again. Its final source shows the "
@@ -983,32 +983,32 @@ msgstr ""
 "ക്രമീകരണം കാണിക്കുന്നു, പക്ഷേ ആ സോഴ്സിലേക്കുള്ള വഴിയിൽ കൂടുതൽ വിവരങ്ങളുണ്ട്."
 " ഇനിയും എന്ത് മാറണമെന്ന് തിരിച്ചറിയാൻ താഴെയുള്ള ഓരോ പരീക്ഷണവും സഹായിച്ചു."
 
-#: website/public/blog/reverse-engineering-models/index.html:524
+#: website/public/blog/reverse-engineering-models/index.html:557
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Experiment"
 msgstr "പരീക്ഷണം"
 
-#: website/public/blog/reverse-engineering-models/index.html:525
+#: website/public/blog/reverse-engineering-models/index.html:558
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "What its result taught us"
 msgstr "അതിന്റെ ഫലം ഞങ്ങളെ പഠിപ്പിച്ചത്"
 
-#: website/public/blog/reverse-engineering-models/index.html:530
+#: website/public/blog/reverse-engineering-models/index.html:563
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Try a different way to copy the results"
 msgstr "ഫലങ്ങൾ കോപ്പി ചെയ്യാൻ മറ്റൊരു വഴി പരീക്ഷിക്കുക"
 
-#: website/public/blog/reverse-engineering-models/index.html:531
+#: website/public/blog/reverse-engineering-models/index.html:564
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "The copy code changes, but the function still differs."
 msgstr "കോപ്പി കോഡ് മാറുന്നു, പക്ഷേ ഫംഗ്ഷൻ അപ്പോഴും വ്യത്യസ്തമാണ്."
 
-#: website/public/blog/reverse-engineering-models/index.html:536
+#: website/public/blog/reverse-engineering-models/index.html:569
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Use the returned values directly"
 msgstr "റിട്ടേൺ ചെയ്ത മൂല്യങ്ങൾ നേരിട്ട് ഉപയോഗിക്കുക"
 
-#: website/public/blog/reverse-engineering-models/index.html:537
+#: website/public/blog/reverse-engineering-models/index.html:570
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Copying follows the original pattern, but temporary storage still differs."
@@ -1016,12 +1016,12 @@ msgstr ""
 "കോപ്പി ചെയ്യൽ ഒറിജിനൽ പാറ്റേൺ പിന്തുടരുന്നു, പക്ഷേ താൽക്കാലിക സംഭരണം "
 "അപ്പോഴും വ്യത്യസ്തമാണ്."
 
-#: website/public/blog/reverse-engineering-models/index.html:543
+#: website/public/blog/reverse-engineering-models/index.html:576
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Keep the temporary results alive together"
 msgstr "താൽക്കാലിക ഫലങ്ങൾ ഒരുമിച്ച് ജീവനോടെ നിലനിർത്തുക"
 
-#: website/public/blog/reverse-engineering-models/index.html:544
+#: website/public/blog/reverse-engineering-models/index.html:577
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "They get separate storage, but one still overlaps a value used later for "
@@ -1030,17 +1030,17 @@ msgstr ""
 "അവയ്ക്ക് പ്രത്യേക സംഭരണം ലഭിക്കുന്നു, പക്ഷേ ഒന്ന് അപ്പോഴും പിന്നീട് "
 "കൂട്ടിയിടി പരിശോധനകൾക്ക് ഉപയോഗിക്കുന്ന ഒരു മൂല്യവുമായി ഓവർലാപ്പ് ചെയ്യുന്നു."
 
-#: website/public/blog/reverse-engineering-models/index.html:550
+#: website/public/blog/reverse-engineering-models/index.html:583
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Keep the collision-check value separate"
 msgstr "കൂട്ടിയിടി-പരിശോധനാ മൂല്യം വേറിട്ട് നിർത്തുക"
 
-#: website/public/blog/reverse-engineering-models/index.html:551
+#: website/public/blog/reverse-engineering-models/index.html:584
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "A clean rebuild confirms the complete match."
 msgstr "ഒരു ക്ലീൻ റീബിൽഡ് പൂർണ്ണ മാച്ച് സ്ഥിരീകരിക്കുന്നു."
 
-#: website/public/blog/reverse-engineering-models/index.html:556
+#: website/public/blog/reverse-engineering-models/index.html:589
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Selected experiments from the attack-function reconstruction above, grouped "
@@ -1049,7 +1049,7 @@ msgstr ""
 "മുകളിലെ ആക്രമണ-ഫംഗ്ഷൻ പുനർനിർമ്മാണത്തിൽ നിന്ന് തിരഞ്ഞെടുത്ത പരീക്ഷണങ്ങൾ, അവ "
 "ഞങ്ങളെ പഠിപ്പിച്ചതനുസരിച്ച് തരംതിരിച്ചത്."
 
-#: website/public/blog/reverse-engineering-models/index.html:560
+#: website/public/blog/reverse-engineering-models/index.html:593
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "A training record that keeps this sequence can teach more than the final "
@@ -1065,7 +1065,7 @@ msgstr ""
 
 #. {ph0}: <strong >
 #. {ph1}: </strong >
-#: website/public/blog/reverse-engineering-models/index.html:567
+#: website/public/blog/reverse-engineering-models/index.html:600
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -1080,7 +1080,7 @@ msgstr ""
 "എഡിറ്റുകൾ വിവരം നൽകാതാകുമ്പോൾ, ഏജന്റിന് സോഴ്സ് പ്രാതിനിധ്യം വീണ്ടും "
 "പരിഗണിക്കാനോ തെളിവുകൾ വീണ്ടും പരിശോധിക്കാനോ കഴിയണം."
 
-#: website/public/blog/reverse-engineering-models/index.html:576
+#: website/public/blog/reverse-engineering-models/index.html:609
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Learning to make those choices requires autonomy. Sometimes the useful next "
@@ -1094,12 +1094,12 @@ msgstr ""
 "തിരഞ്ഞെടുപ്പും, മോഡൽ പഠിക്കണമെന്ന് നമ്മൾ ആഗ്രഹിക്കുന്ന പെരുമാറ്റത്തിന്റെ ഒരു"
 " ഭാഗവും ഇല്ലാതാക്കും."
 
-#: website/public/blog/reverse-engineering-models/index.html:585
+#: website/public/blog/reverse-engineering-models/index.html:618
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Why RE is interesting for reinforcement learning"
 msgstr "റീഇൻഫോഴ്സ്മെന്റ് ലേണിംഗിന് RE എന്തുകൊണ്ട് രസകരമാണ്"
 
-#: website/public/blog/reverse-engineering-models/index.html:586
+#: website/public/blog/reverse-engineering-models/index.html:619
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Bounded reconstruction gives us a practical environment for studying these "
@@ -1113,7 +1113,7 @@ msgstr ""
 "ഏജന്റിന് ഒരു കാൻഡിഡേറ്റ് കംപൈൽ ചെയ്ത്, പൊരുത്തക്കേട് പരിശോധിച്ച്, ആ "
 "നിരീക്ഷണം ഉപയോഗിച്ച് അടുത്ത ഘട്ടം തിരഞ്ഞെടുക്കാം."
 
-#: website/public/blog/reverse-engineering-models/index.html:593
+#: website/public/blog/reverse-engineering-models/index.html:626
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Reinforcement learning could train that decision-making process through the "
@@ -1131,7 +1131,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <a href="https://arxiv.org/html/2606.16162v1">
 #. {ph3}: </a>
-#: website/public/blog/reverse-engineering-models/index.html:599
+#: website/public/blog/reverse-engineering-models/index.html:632
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -1154,7 +1154,7 @@ msgstr ""
 #. href="https://github.com/N0zoM1z0/th08/commit/af9cb1d3e839b15a78b47ac1701506083cc82847"
 #. >
 #. {ph1}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:611
+#: website/public/blog/reverse-engineering-models/index.html:644
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -1172,7 +1172,7 @@ msgstr ""
 "ടെസ്റ്റ് ചെയ്യുന്നതിന് മുമ്പ്, എന്താണ് അളക്കേണ്ടതെന്ന് ഏജന്റിന് "
 "കണ്ടെത്തേണ്ടിയിരുന്നു."
 
-#: website/public/blog/reverse-engineering-models/index.html:622
+#: website/public/blog/reverse-engineering-models/index.html:655
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "This suggests another role for a broadly capable model: helping make the "
@@ -1184,12 +1184,12 @@ msgstr ""
 "പഠിച്ചെടുത്ത ഒരു തിരയൽ നയത്തിന് അതുപയോഗിച്ച് എത്രത്തോളം മുന്നോട്ട് പോകാം "
 "എന്ന് അന്വേഷിക്കാം."
 
-#: website/public/blog/reverse-engineering-models/index.html:630
+#: website/public/blog/reverse-engineering-models/index.html:663
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "When the oracle is wrong"
 msgstr "ഒറാക്കിൾ തെറ്റുമ്പോൾ"
 
-#: website/public/blog/reverse-engineering-models/index.html:631
+#: website/public/blog/reverse-engineering-models/index.html:664
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Once we train against that check, its coverage becomes part of what the "
@@ -1201,7 +1201,7 @@ msgstr ""
 "വിളിക്കുന്നു. അത് ആവർത്തിക്കാവുന്ന ഉത്തരം നൽകിയാലും, ആ ഉത്തരം എന്തൊക്കെ "
 "ഉൾക്കൊള്ളുന്നു എന്ന് നമ്മൾ മനസ്സിലാക്കേണ്ടതുണ്ട്."
 
-#: website/public/blog/reverse-engineering-models/index.html:637
+#: website/public/blog/reverse-engineering-models/index.html:670
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "TH08 showed how much can hide outside that coverage. Some reconstructed "
@@ -1225,7 +1225,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <code>1.0f</code>
 #. {ph3}: <code>32.0f</code>
-#: website/public/blog/reverse-engineering-models/index.html:646
+#: website/public/blog/reverse-engineering-models/index.html:679
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -1239,7 +1239,7 @@ msgstr ""
 
 #. {ph0}: <strong >
 #. {ph1}: </strong >
-#: website/public/blog/reverse-engineering-models/index.html:656
+#: website/public/blog/reverse-engineering-models/index.html:689
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -1256,7 +1256,7 @@ msgstr ""
 
 #. {ph0}: <a href="https://arxiv.org/html/2609.05370v1" >
 #. {ph1}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:666
+#: website/public/blog/reverse-engineering-models/index.html:699
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -1273,7 +1273,7 @@ msgstr ""
 " ഒരു ഇൻസ്ട്രക്ഷൻ മാച്ച് അത് പരിശോധിക്കുന്ന ബൈറ്റുകളുടെയും ഡാറ്റയുടെയും "
 "അടിസ്ഥാനത്തിൽ വായിക്കേണ്ടതുപോലെ."
 
-#: website/public/blog/reverse-engineering-models/index.html:676
+#: website/public/blog/reverse-engineering-models/index.html:709
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Before using either kind of check as a reward, I would test it with "
@@ -1291,7 +1291,7 @@ msgstr ""
 
 #. {ph0}: <strong >
 #. {ph1}: </strong >
-#: website/public/blog/reverse-engineering-models/index.html:684
+#: website/public/blog/reverse-engineering-models/index.html:717
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -1304,12 +1304,12 @@ msgstr ""
 "ചെയ്യുന്നതിൽ ലേണർ മെച്ചപ്പെടുന്തോറും, ആ ഫീഡ്ബാക്ക് മനസ്സിലാക്കുന്നതും കൂടുതൽ"
 " പ്രധാനമാകുന്നു."
 
-#: website/public/blog/reverse-engineering-models/index.html:694
+#: website/public/blog/reverse-engineering-models/index.html:727
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "A comparison worth running"
 msgstr "നടത്തേണ്ട ഒരു താരതമ്യം"
 
-#: website/public/blog/reverse-engineering-models/index.html:695
+#: website/public/blog/reverse-engineering-models/index.html:728
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "With those checks in place, I would start the comparison on a fixed VC7.1 "
@@ -1325,7 +1325,7 @@ msgstr ""
 "സ്പെഷ്യലൈസേഷനും RL-പരിശീലിപ്പിച്ച ഒരു പതിപ്പും ട്രെയിനിംഗ് എന്ത് "
 "കൂട്ടിച്ചേർക്കുന്നു എന്ന് പരിശോധിക്കാൻ അനുവദിക്കും."
 
-#: website/public/blog/reverse-engineering-models/index.html:703
+#: website/public/blog/reverse-engineering-models/index.html:736
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "To make those comparisons informative, each model would receive the same "
@@ -1339,7 +1339,7 @@ msgstr ""
 "വിശ്വസനീയമായ ഒരു തിരയൽ തന്ത്രത്തെ ഭാഗ്യം കൊണ്ട് കിട്ടിയ ഒരു കാൻഡിഡേറ്റിൽ "
 "നിന്ന് വേർതിരിക്കാൻ സഹായിക്കും."
 
-#: website/public/blog/reverse-engineering-models/index.html:710
+#: website/public/blog/reverse-engineering-models/index.html:743
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "I would then separate two starting conditions: reconstructing a function "
@@ -1354,7 +1354,7 @@ msgstr ""
 "മികച്ചതായിരിക്കാം, അതിലേക്ക് എത്താൻ വേണ്ട ജോലിയുടെ വലിയൊരു ഭാഗം ഒരു ജനറൽ "
 "മോഡൽ ചെയ്യുമ്പോൾ. അവ വെവ്വേറെ അളന്നാൽ ആ ജോലിവിഭജനം വ്യക്തമാകും."
 
-#: website/public/blog/reverse-engineering-models/index.html:718
+#: website/public/blog/reverse-engineering-models/index.html:751
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Both tasks need genuinely held-out examples. Because related Touhou games "
@@ -1368,7 +1368,7 @@ msgstr ""
 "പകരം, ഞാൻ സോഴ്സ് കുടുംബങ്ങളെ മാറ്റിനിർത്തുകയും അവയുടെ അംഗീകരിച്ച ഉത്തരങ്ങൾ "
 "ട്രെയിനിംഗിൽ നിന്നും റിട്രീവലിൽ നിന്നും ഒഴിവാക്കുകയും ചെയ്യും."
 
-#: website/public/blog/reverse-engineering-models/index.html:725
+#: website/public/blog/reverse-engineering-models/index.html:758
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "On those examples, the outcome would be complete, independently validated "
@@ -1384,7 +1384,7 @@ msgstr ""
 "ഉണ്ടാക്കുന്നുണ്ടോ എന്ന് പറയും. ട്രെയിനിംഗ് ചെലവുകൾക്കും പ്രത്യേക കണക്ക് "
 "വേണം."
 
-#: website/public/blog/reverse-engineering-models/index.html:733
+#: website/public/blog/reverse-engineering-models/index.html:766
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "Both views matter because a cheaper proposal can become an expensive "
@@ -1401,7 +1401,7 @@ msgstr ""
 #. href="https://github.com/N0zoM1z0/th09/commit/ab72fd77728293fc0beacfc656ca701b0e266016"
 #. >
 #. {ph1}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:739
+#: website/public/blog/reverse-engineering-models/index.html:772
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -1424,7 +1424,7 @@ msgstr ""
 "\"കൂടുതൽ അടുത്തെത്തുന്നതിന്\" നൽകുന്ന ഏത് റിവാർഡും പൂർണ്ണ അംഗീകാര "
 "പരിശോധനയ്‌ക്കെതിരെ ഞാൻ സാധൂകരിക്കും."
 
-#: website/public/blog/reverse-engineering-models/index.html:754
+#: website/public/blog/reverse-engineering-models/index.html:787
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "I would be interested in the pattern across these results. If a specialist "
@@ -1439,12 +1439,12 @@ msgstr ""
 "ട്രെയിനിംഗ് ഇനിയും എത്രത്തോളം കൂട്ടിച്ചേർക്കുന്നു? ഓരോ തരം മോഡലും എവിടെയാണ് "
 "ഏറ്റവും ഉപകാരപ്രദമെന്ന് തീരുമാനിക്കാൻ ഉത്തരങ്ങൾ സഹായിക്കും."
 
-#: website/public/blog/reverse-engineering-models/index.html:763
+#: website/public/blog/reverse-engineering-models/index.html:796
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "What kind of agent does this suggest?"
 msgstr "ഇത് ഏതുതരം ഏജന്റിനെയാണ് സൂചിപ്പിക്കുന്നത്?"
 
-#: website/public/blog/reverse-engineering-models/index.html:764
+#: website/public/blog/reverse-engineering-models/index.html:797
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "If the models turn out to help at different stages, a useful arrangement "
@@ -1460,7 +1460,7 @@ msgstr ""
 "അർത്ഥമില്ലാതാകുമ്പോൾ, വിശാല ഏജന്റിന് ടാർഗെറ്റ് തെളിവുകളിലേക്ക് മടങ്ങുകയോ "
 "അളവിനെ തന്നെ അന്വേഷിക്കുകയോ ചെയ്യാം."
 
-#: website/public/blog/reverse-engineering-models/index.html:772
+#: website/public/blog/reverse-engineering-models/index.html:805
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "In that arrangement, specialization becomes a tool the agent can choose as "
@@ -1471,7 +1471,7 @@ msgstr ""
 "ടൂളായി സ്പെഷ്യലൈസേഷൻ മാറുന്നു. മുമ്പത്തെ വഴിത്തിരിവുകൾ സാധ്യമാക്കിയ, ദിശ "
 "മാറ്റാനുള്ള സ്വാതന്ത്ര്യം ഏജന്റ് നിലനിർത്തുന്നു."
 
-#: website/public/blog/reverse-engineering-models/index.html:777
+#: website/public/blog/reverse-engineering-models/index.html:810
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "This follows naturally from the industrial shift I described in the previous"
@@ -1485,7 +1485,7 @@ msgstr ""
 "വേണം, ഏതൊക്കെ ഒരു പ്രത്യേക കരകൗശലത്തിലെ ആവർത്തിച്ചുള്ള അനുഭവത്തിലൂടെ "
 "മെച്ചപ്പെടുന്നു എന്ന് ചോദിക്കാനും അത് കാരണം നൽകുന്നു."
 
-#: website/public/blog/reverse-engineering-models/index.html:784
+#: website/public/blog/reverse-engineering-models/index.html:817
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "For now, the strongest general model has earned its place in my workflow by "
@@ -1502,7 +1502,7 @@ msgstr ""
 
 #. {ph0}: <strong >
 #. {ph1}: </strong >
-#: website/public/blog/reverse-engineering-models/index.html:792
+#: website/public/blog/reverse-engineering-models/index.html:825
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -1513,7 +1513,7 @@ msgstr ""
 "ആ രേഖ ഉപയോഗിച്ച് താരതമ്യം നിർമ്മിച്ച് നമ്മൾ എന്ത് പഠിക്കുന്നു എന്ന് കാണാൻ "
 "ഞാൻ ആഗ്രഹിക്കുന്നു."
 
-#: website/public/blog/reverse-engineering-models/index.html:802
+#: website/public/blog/reverse-engineering-models/index.html:835
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Evidence and model attribution"
 msgstr "തെളിവുകളും മോഡൽ ആട്രിബ്യൂഷനും"
@@ -1522,7 +1522,7 @@ msgstr "തെളിവുകളും മോഡൽ ആട്രിബ്യൂ�
 #. href="https://github.com/morluto/rea/blob/main/website/evidence/reverse-
 #. engineering-models.md" >
 #. {ph1}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:803
+#: website/public/blog/reverse-engineering-models/index.html:836
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -1532,7 +1532,7 @@ msgstr ""
 "{ph0}വിശദമായ തെളിവ് കുറിപ്പുകളിൽ{ph1} രേഖപ്പെടുത്തിയ താരതമ്യങ്ങളും പരീക്ഷണ "
 "സന്ദർഭവും ഉൾപ്പെടുന്നു."
 
-#: website/public/blog/reverse-engineering-models/index.html:810
+#: website/public/blog/reverse-engineering-models/index.html:843
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "The examples describe historical function-level comparisons recorded in the "
@@ -1546,7 +1546,7 @@ msgstr ""
 
 #. {ph0}: <code>gpt-dots</code>
 #. {ph1}: <code>gpt-web</code>
-#: website/public/blog/reverse-engineering-models/index.html:816
+#: website/public/blog/reverse-engineering-models/index.html:849
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -1572,7 +1572,7 @@ msgstr ""
 #. href="https://github.com/N0zoM1z0/th09/commit/52929ed7c299f1a5f29cc13964e22510145fd616"
 #. >
 #. {ph5}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:825
+#: website/public/blog/reverse-engineering-models/index.html:858
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -1596,7 +1596,7 @@ msgstr ""
 #. href="https://github.com/N0zoM1z0/th09/commit/5f825b28a862f8e1a6d4aea2f78a42f04c09a1c0"
 #. >
 #. {ph7}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:837
+#: website/public/blog/reverse-engineering-models/index.html:870
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -1621,7 +1621,7 @@ msgstr ""
 #. href="https://github.com/N0zoM1z0/th09/commit/1eb843383941d00065622a9e353146c4bb96979e"
 #. >
 #. {ph7}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:853
+#: website/public/blog/reverse-engineering-models/index.html:886
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -1647,7 +1647,7 @@ msgstr ""
 #. href="https://github.com/N0zoM1z0/th09/commit/ab72fd77728293fc0beacfc656ca701b0e266016"
 #. >
 #. {ph7}: </a >
-#: website/public/blog/reverse-engineering-models/index.html:869
+#: website/public/blog/reverse-engineering-models/index.html:902
 #, python-brace-format
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
@@ -1659,7 +1659,7 @@ msgstr ""
 "ഓഡിറ്റ്{ph3}, {ph4}TH08 സംഖ്യാ അന്വേഷണം{ph5}, {ph6}TH09 റീപ്ലേ-സേവ് "
 "പുനർനിർമ്മാണം{ph7}."
 
-#: website/public/blog/reverse-engineering-models/index.html:886
+#: website/public/blog/reverse-engineering-models/index.html:919
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid ""
 "The proposed specialist and RL comparisons are future experiments. The "
@@ -1685,22 +1685,22 @@ msgstr ""
 "അനുമാനങ്ങൾ പഠിക്കൽ എന്നിവയെക്കുറിച്ച് Touhou പുനർനിർമ്മാണം എന്നെ "
 "പഠിപ്പിച്ചത്."
 
-#: website/public/blog/reverse-engineering-models/index.html:267
+#: website/public/blog/reverse-engineering-models/index.html:275
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "On this page"
 msgstr "ഈ പേജിൽ"
 
-#: website/public/blog/reverse-engineering-models/index.html:280
+#: website/public/blog/reverse-engineering-models/index.html:288
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Models and reverse engineering essay"
 msgstr "മോഡലുകളും റിവേഴ്സ് എഞ്ചിനീയറിംഗും: ലേഖനം"
 
-#: website/public/blog/reverse-engineering-models/index.html:518
+#: website/public/blog/reverse-engineering-models/index.html:551
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Selected reconstruction experiments"
 msgstr "തിരഞ്ഞെടുത്ത പുനർനിർമ്മാണ പരീക്ഷണങ്ങൾ"
 
-#: website/public/blog/reverse-engineering-models/index.html:932
+#: website/public/blog/reverse-engineering-models/index.html:965
 msgctxt "page:blog/reverse-engineering-models/index.html"
 msgid "Back to top"
 msgstr "മുകളിലേക്ക് മടങ്ങുക"
@@ -3389,7 +3389,7 @@ msgctxt "page:contributors/index.html"
 msgid "Find a contributor"
 msgstr "ഒരു സംഭാവകനെ കണ്ടെത്തുക"
 
-#: website/public/contributors/index.html:2257
+#: website/public/contributors/index.html:2485
 msgctxt "page:contributors/index.html"
 msgid "No matching contributors. Try another username."
 msgstr "പൊരുത്തപ്പെടുന്ന സംഭാവകർ ഇല്ല. മറ്റൊരു യൂസർനെയിം പരീക്ഷിക്കുക."
@@ -3412,7 +3412,7 @@ msgctxt "page:contributors/index.html"
 msgid "GitHub username"
 msgstr "GitHub യൂസർനെയിം"
 
-#: website/public/contributors/index.html:2298
+#: website/public/contributors/index.html:2526
 msgctxt "page:contributors/index.html"
 msgid "Back to top"
 msgstr "മുകളിലേക്ക് മടങ്ങുക"
@@ -8768,7 +8768,7 @@ msgstr "ഇത് നിങ്ങളുടെ കോഡിംഗ് ഏജന്
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:278 website/public/index.html:1372
+#: website/public/index.html:278 website/public/index.html:1369
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
@@ -8776,8 +8776,8 @@ msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}നിങ്ങളുടെ ക�
 
 #: website/public/index.html:283 website/public/index.html:307
 #: website/public/index.html:786 website/public/index.html:866
-#: website/public/index.html:1089 website/public/index.html:1376
-#: website/public/index.html:1462 website/public/index.html:1490
+#: website/public/index.html:1089 website/public/index.html:1373
+#: website/public/index.html:1459 website/public/index.html:1487
 msgctxt "page:index.html"
 msgid "Copy"
 msgstr "കോപ്പി"
@@ -9431,7 +9431,7 @@ msgstr ""
 "% ബട്ടണിന് പിന്നിലെ കോഡ് വായിക്കാൻ REA ഏജന്റിനെ സഹായിക്കുന്നു. അത് രണ്ട് "
 "വ്യത്യസ്ത നിയമങ്ങൾ ഉപയോഗിക്കുന്നു:"
 
-#: website/public/index.html:1114
+#: website/public/index.html:1128
 msgctxt "page:index.html"
 msgid "With +"
 msgstr "+ ഉള്ളപ്പോൾ"
@@ -9439,13 +9439,13 @@ msgstr "+ ഉള്ളപ്പോൾ"
 #. {ph0}: <span>
 #. {ph1}: </span >
 #. {ph2}: <code>10% of 200 = 20 → 200 + 20 = 220</code>
-#: website/public/index.html:1115
+#: website/public/index.html:1129
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Take 10% of the first number.{ph1}{ph2}"
 msgstr "{ph0}ആദ്യ സംഖ്യയുടെ 10% എടുക്കുക.{ph1}{ph2}"
 
-#: website/public/index.html:1121
+#: website/public/index.html:1135
 msgctxt "page:index.html"
 msgid "With ×"
 msgstr "× ഉള്ളപ്പോൾ"
@@ -9453,58 +9453,48 @@ msgstr "× ഉള്ളപ്പോൾ"
 #. {ph0}: <span>
 #. {ph1}: </span>
 #. {ph2}: <code>200 × 0.1 = 20</code>
-#: website/public/index.html:1122
+#: website/public/index.html:1136
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Turn 10% into 0.1.{ph1}{ph2}"
 msgstr "{ph0}10%-നെ 0.1 ആക്കുക.{ph1}{ph2}"
 
-#: website/public/index.html:1129
+#: website/public/index.html:1143
 msgctxt "page:index.html"
 msgid "3. Try the % button"
 msgstr "3. % ബട്ടൺ പരീക്ഷിക്കൂ"
 
-#: website/public/index.html:1130
+#: website/public/index.html:1144
 msgctxt "page:index.html"
 msgid "We recreated both rules below. Choose + or ×, press %, then press =."
 msgstr ""
 "രണ്ട് നിയമങ്ങളും ഞങ്ങൾ താഴെ പുനഃസൃഷ്ടിച്ചിട്ടുണ്ട്. + അല്ലെങ്കിൽ × "
 "തിരഞ്ഞെടുക്കുക, % അമർത്തുക, എന്നിട്ട് = അമർത്തുക."
 
-#: website/public/index.html:1178
+#: website/public/index.html:1192
 msgctxt "page:index.html"
 msgid "Reset"
 msgstr "റീസെറ്റ്"
 
-#: website/public/index.html:1186
+#: website/public/index.html:1200
 msgctxt "page:index.html"
 msgid "10% of 200 = 20. Then 200 + 20 = 220."
 msgstr "200-ന്റെ 10% = 20. അപ്പോൾ 200 + 20 = 220."
 
-#: website/public/index.html:1189
-msgctxt "page:index.html"
-msgid "Interactive illustration of the inspected percentage rule."
-msgstr "പരിശോധിച്ച ശതമാന നിയമത്തിന്റെ ഇന്ററാക്ടീവ് ചിത്രീകരണം."
-
-#: website/public/index.html:1196
-msgctxt "page:index.html"
-msgid "See the real code and how the answer was checked"
-msgstr "യഥാർത്ഥ കോഡും ഉത്തരം എങ്ങനെ പരിശോധിച്ചു എന്നതും കാണുക"
-
 #. {ph0}: <code>previous = 200</code>
 #. {ph1}: <code>current = 10</code>
-#: website/public/index.html:1197
+#: website/public/index.html:1122
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "For this example, {ph0} and {ph1}."
 msgstr "ഈ ഉദാഹരണത്തിൽ, {ph0}, {ph1}."
 
-#: website/public/index.html:1203
+#: website/public/index.html:1114
 msgctxt "page:index.html"
 msgid "Readable summary of the % handler"
 msgstr "% ഹാൻഡ്‌ലറിന്റെ എളുപ്പം വായിക്കാവുന്ന സംഗ്രഹം"
 
-#: website/public/index.html:1212
+#: website/public/index.html:1209
 msgctxt "page:index.html"
 msgid "From the installed app to a working % button"
 msgstr "ഇൻസ്റ്റാൾ ചെയ്ത ആപ്പിൽ നിന്ന് പ്രവർത്തിക്കുന്ന % ബട്ടണിലേക്ക്"
@@ -9517,7 +9507,7 @@ msgstr "ഇൻസ്റ്റാൾ ചെയ്ത ആപ്പിൽ നിന
 #. {ph5}: <span class="flow-note" >
 #. {ph6}: <code>ms-calculator:</code>
 #. {ph7}: </span >
-#: website/public/index.html:1216
+#: website/public/index.html:1213
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -9536,7 +9526,7 @@ msgstr ""
 #. {ph4}: <span class="flow-note" >
 #. {ph5}: <code>100</code>
 #. {ph6}: </span >
-#: website/public/index.html:1225
+#: website/public/index.html:1222
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -9554,7 +9544,7 @@ msgstr ""
 #. {ph3}: </span >
 #. {ph4}: <span class="flow-note" >
 #. {ph5}: </span >
-#: website/public/index.html:1233
+#: website/public/index.html:1230
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -9566,17 +9556,17 @@ msgstr ""
 "വിശദീകരിച്ച് പുനഃസൃഷ്ടിക്കുന്നു{ph3}{ph4}Microsoft-ന്റെ സോഴ്സുമായി ബ്രാഞ്ച് "
 "ഒത്തുനോക്കുന്നു, എന്നിട്ട് മുകളിൽ + ഉം × ഉം പരീക്ഷിക്കുക.{ph5}"
 
-#: website/public/index.html:1247
+#: website/public/index.html:1244
 msgctxt "page:index.html"
 msgid "REA · selected original instructions"
 msgstr "REA · തിരഞ്ഞെടുത്ത ഒറിജിനൽ ഇൻസ്ട്രക്ഷനുകൾ"
 
-#: website/public/index.html:1258
+#: website/public/index.html:1255
 msgctxt "page:index.html"
 msgid "Operator IDs · Microsoft’s source"
 msgstr "ഓപ്പറേറ്റർ ID-കൾ · Microsoft-ന്റെ സോഴ്സ്"
 
-#: website/public/index.html:1268
+#: website/public/index.html:1265
 msgctxt "page:index.html"
 msgid ""
 "Inspected with REA 4.1.0: Windows Calculator 11.2508.4.0, x64. The readable "
@@ -9597,7 +9587,7 @@ msgstr ""
 #. {ph3}: </a >
 #. {ph4}: <a href="guides/native/">
 #. {ph5}: </a>
-#: website/public/index.html:1273
+#: website/public/index.html:1270
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -9607,12 +9597,12 @@ msgstr ""
 "{ph0}ശതമാനത്തിന്റെ ഇംപ്ലിമെന്റേഷൻ{ph1} · {ph2}Microsoft-ന്റെ ടെസ്റ്റ് "
 "കേസുകൾ{ph3} · {ph4}നേറ്റീവ് സെറ്റപ്പ് ഗൈഡ്{ph5}"
 
-#: website/public/index.html:1293
+#: website/public/index.html:1290
 msgctxt "page:index.html"
 msgid "REA case studies."
 msgstr "REA കേസ് സ്റ്റഡികൾ."
 
-#: website/public/index.html:1294
+#: website/public/index.html:1291
 msgctxt "page:index.html"
 msgid ""
 "Explore a feature in a released app or game, with code and checked results."
@@ -9620,22 +9610,22 @@ msgstr ""
 "പുറത്തിറങ്ങിയ ഒരു ആപ്പിലെയോ ഗെയിമിലെയോ ഫീച്ചർ, കോഡും പരിശോധിച്ച ഫലങ്ങളും "
 "സഹിതം അടുത്തറിയൂ."
 
-#: website/public/index.html:535 website/public/index.html:1299
+#: website/public/index.html:535 website/public/index.html:1296
 msgctxt "page:index.html"
 msgid "Showcases →"
 msgstr "ഷോകേസുകൾ →"
 
-#: website/public/index.html:1303
+#: website/public/index.html:1300
 msgctxt "page:index.html"
 msgid "Android · APK analysis"
 msgstr "Android · APK വിശകലനം"
 
-#: website/public/index.html:1304
+#: website/public/index.html:1301
 msgctxt "page:index.html"
 msgid "How an authenticator generates a login code"
 msgstr "ഒരു ഓതന്റിക്കേറ്റർ ലോഗിൻ കോഡ് ഉണ്ടാക്കുന്നത് എങ്ങനെ"
 
-#: website/public/index.html:1305
+#: website/public/index.html:1302
 msgctxt "page:index.html"
 msgid ""
 "Trace Aegis's six-digit login code through its released APK, then move a "
@@ -9645,22 +9635,22 @@ msgstr ""
 "എന്നിട്ട് ഓരോ 30 സെക്കൻഡിലും അത് മാറുന്നത് എന്തുകൊണ്ടെന്ന് കാണാൻ ഒരു ഡെമോ "
 "ക്ലോക്ക് നീക്കുക."
 
-#: website/public/index.html:1309
+#: website/public/index.html:1306
 msgctxt "page:index.html"
 msgid "Read the Android case study"
 msgstr "Android കേസ് സ്റ്റഡി വായിക്കൂ"
 
-#: website/public/index.html:1314
+#: website/public/index.html:1311
 msgctxt "page:index.html"
 msgid "Electron · Feature tracing"
 msgstr "Electron · ഫീച്ചർ ട്രേസിംഗ്"
 
-#: website/public/index.html:1315
+#: website/public/index.html:1312
 msgctxt "page:index.html"
 msgid "How Notion copies text and HTML"
 msgstr "Notion ടെക്സ്റ്റും HTML-ഉം കോപ്പി ചെയ്യുന്നത് എങ്ങനെ"
 
-#: website/public/index.html:1316
+#: website/public/index.html:1313
 msgctxt "page:index.html"
 msgid ""
 "Follow Notion's packaged JavaScript to the system clipboard and see how a "
@@ -9669,22 +9659,22 @@ msgstr ""
 "Notion-ന്റെ പാക്കേജ് ചെയ്ത JavaScript സിസ്റ്റം ക്ലിപ്പ്ബോർഡ് വരെ പിന്തുടരുക,"
 " ഒരു കോപ്പി റിച്ച് ബ്ലോക്ക് ഡാറ്റ എങ്ങനെ സംരക്ഷിക്കുന്നു എന്ന് കാണുക."
 
-#: website/public/index.html:1320
+#: website/public/index.html:1317
 msgctxt "page:index.html"
 msgid "Read the Notion case study"
 msgstr "Notion കേസ് സ്റ്റഡി വായിക്കൂ"
 
-#: website/public/index.html:1325
+#: website/public/index.html:1322
 msgctxt "page:index.html"
 msgid "Native · Reconstruction"
 msgstr "നേറ്റീവ് · പുനർനിർമ്മാണം"
 
-#: website/public/index.html:1326
+#: website/public/index.html:1323
 msgctxt "page:index.html"
 msgid "DX-Ball's sound-pan calculation"
 msgstr "DX-Ball-ന്റെ സൗണ്ട്-പാൻ കണക്കുകൂട്ടൽ"
 
-#: website/public/index.html:1327
+#: website/public/index.html:1324
 msgctxt "page:index.html"
 msgid ""
 "Recover how a ball's position becomes left/right sound in a 1996 Windows "
@@ -9693,17 +9683,17 @@ msgstr ""
 "1996-ലെ ഒരു Windows ഗെയിമിൽ പന്തിന്റെ സ്ഥാനം ഇടത്/വലത് ശബ്ദമായി മാറുന്നത് "
 "എങ്ങനെ എന്ന് കണ്ടെത്തുക."
 
-#: website/public/index.html:1331
+#: website/public/index.html:1328
 msgctxt "page:index.html"
 msgid "Read the DX-Ball case study"
 msgstr "DX-Ball കേസ് സ്റ്റഡി വായിക്കൂ"
 
-#: website/public/index.html:1407
+#: website/public/index.html:1404
 msgctxt "page:index.html"
 msgid "Try REA on a small app."
 msgstr "ഒരു ചെറിയ ആപ്പിൽ REA പരീക്ഷിക്കൂ."
 
-#: website/public/index.html:1408
+#: website/public/index.html:1405
 msgctxt "page:index.html"
 msgid ""
 "Download our Notes example, trace its CSV export, and check one changed "
@@ -9712,17 +9702,17 @@ msgstr ""
 "ഞങ്ങളുടെ Notes ഉദാഹരണം ഡൗൺലോഡ് ചെയ്യുക, അതിന്റെ CSV എക്സ്പോർട്ട് ട്രേസ് "
 "ചെയ്യുക, മാറ്റം വരുത്തിയ ഒരു ഇൻപുട്ട് പരിശോധിക്കുക."
 
-#: website/public/index.html:1413
+#: website/public/index.html:1410
 msgctxt "page:index.html"
 msgid "Try the guided example"
 msgstr "ഗൈഡഡ് ഉദാഹരണം പരീക്ഷിക്കൂ"
 
-#: website/public/index.html:1422
+#: website/public/index.html:1419
 msgctxt "page:index.html"
 msgid "Choose your target."
 msgstr "നിങ്ങളുടെ ടാർഗെറ്റ് തിരഞ്ഞെടുക്കുക."
 
-#: website/public/index.html:1423
+#: website/public/index.html:1420
 msgctxt "page:index.html"
 msgid ""
 "These guides cover setup and a first investigation for each kind of "
@@ -9730,12 +9720,12 @@ msgid ""
 msgstr ""
 "ഓരോ തരം സോഫ്റ്റ്‌വെയറിനുമുള്ള സെറ്റപ്പും ആദ്യ അന്വേഷണവും ഈ ഗൈഡുകളിലുണ്ട്."
 
-#: website/public/index.html:1430
+#: website/public/index.html:1427
 msgctxt "page:index.html"
 msgid "Native binaries"
 msgstr "നേറ്റീവ് ബൈനറികൾ"
 
-#: website/public/index.html:1431
+#: website/public/index.html:1428
 msgctxt "page:index.html"
 msgid ""
 "Inspect functions, strings, references and call relationships in executables"
@@ -9744,27 +9734,27 @@ msgstr ""
 "എക്സിക്യൂട്ടബിളുകളിലെയും ലൈബ്രറികളിലെയും ഫംഗ്ഷനുകൾ, സ്ട്രിംഗുകൾ, റഫറൻസുകൾ, "
 "കോൾ ബന്ധങ്ങൾ എന്നിവ പരിശോധിക്കുക."
 
-#: website/public/index.html:1435
+#: website/public/index.html:1432
 msgctxt "page:index.html"
 msgid "Native analysis guide"
 msgstr "നേറ്റീവ് വിശകലന ഗൈഡ്"
 
-#: website/public/index.html:1438
+#: website/public/index.html:1435
 msgctxt "page:index.html"
 msgid "JavaScript & Electron"
 msgstr "JavaScript & Electron"
 
-#: website/public/index.html:1440
+#: website/public/index.html:1437
 msgctxt "page:index.html"
 msgid "Application workflows"
 msgstr "ആപ്ലിക്കേഷൻ വർക്ക്ഫ്ലോകൾ"
 
-#: website/public/index.html:1443
+#: website/public/index.html:1440
 msgctxt "page:index.html"
 msgid "Browser & runtime activity"
 msgstr "ബ്രൗസർ & റൺടൈം പ്രവർത്തനം"
 
-#: website/public/index.html:1444
+#: website/public/index.html:1441
 msgctxt "page:index.html"
 msgid ""
 "Capture selected browser or process activity, then compare the results "
@@ -9773,12 +9763,12 @@ msgstr ""
 "തിരഞ്ഞെടുത്ത ബ്രൗസർ അല്ലെങ്കിൽ പ്രോസസ് പ്രവർത്തനം റെക്കോർഡ് ചെയ്യുക, "
 "എന്നിട്ട് വിവിധ റണ്ണുകളിലെ ഫലങ്ങൾ താരതമ്യം ചെയ്യുക."
 
-#: website/public/index.html:1448
+#: website/public/index.html:1445
 msgctxt "page:index.html"
 msgid "Browser observation guide"
 msgstr "ബ്രൗസർ നിരീക്ഷണ ഗൈഡ്"
 
-#: website/public/index.html:1452
+#: website/public/index.html:1449
 msgctxt "page:index.html"
 msgid "Try a larger project"
 msgstr "ഒരു വലിയ പ്രോജക്റ്റ് പരീക്ഷിക്കൂ"
@@ -9791,7 +9781,7 @@ msgstr "ഒരു വലിയ പ്രോജക്റ്റ് പരീക്
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:1457
+#: website/public/index.html:1454
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Example prompt · Website"
@@ -9805,7 +9795,7 @@ msgstr ""
 #. {ph4}: </span >
 #. {ph5}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph6}: </span>
-#: website/public/index.html:1471
+#: website/public/index.html:1468
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -9815,7 +9805,7 @@ msgstr ""
 "{ph0}›{ph1}{ph2}REA ഉപയോഗിച്ച് {ph3} പരിശോധിക്കുക. ഈ വെബ്സൈറ്റ് എനിക്കായി "
 "ക്ലോൺ ചെയ്യുക.{ph4}{ph5}{ph6}"
 
-#: website/public/index.html:1480
+#: website/public/index.html:1477
 msgctxt "page:index.html"
 msgid "Yes, this one."
 msgstr "അതെ, ഇതുതന്നെ."
@@ -9828,7 +9818,7 @@ msgstr "അതെ, ഇതുതന്നെ."
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:1485
+#: website/public/index.html:1482
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -9843,7 +9833,7 @@ msgstr ""
 #. {ph3}: </span >
 #. {ph4}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph5}: </span>
-#: website/public/index.html:1499
+#: website/public/index.html:1496
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -9857,13 +9847,13 @@ msgstr ""
 
 #. {ph0}: <a href="showcase/dx-ball/">
 #. {ph1}: </a>
-#: website/public/index.html:1508
+#: website/public/index.html:1505
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}See the DX-Ball case study →{ph1}"
 msgstr "{ph0}DX-Ball കേസ് സ്റ്റഡി കാണൂ →{ph1}"
 
-#: website/public/index.html:1519
+#: website/public/index.html:1516
 msgctxt "page:index.html"
 msgid "Any questions?"
 msgstr "എന്തെങ്കിലും ചോദ്യങ്ങളുണ്ടോ?"
@@ -9912,22 +9902,22 @@ msgctxt "page:index.html"
 msgid "Copy Calculator analysis prompt"
 msgstr "കാൽക്കുലേറ്റർ വിശകലന പ്രോംപ്റ്റ് കോപ്പി ചെയ്യുക"
 
-#: website/public/index.html:1135
+#: website/public/index.html:1149
 msgctxt "page:index.html"
 msgid "Choose the calculation"
 msgstr "കണക്കുകൂട്ടൽ തിരഞ്ഞെടുക്കുക"
 
-#: website/public/index.html:1462
+#: website/public/index.html:1459
 msgctxt "page:index.html"
 msgid "Copy website project prompt"
 msgstr "വെബ്സൈറ്റ് പ്രോജക്റ്റ് പ്രോംപ്റ്റ് കോപ്പി ചെയ്യുക"
 
-#: website/public/index.html:1490
+#: website/public/index.html:1487
 msgctxt "page:index.html"
 msgid "Copy game reconstruction prompt"
 msgstr "ഗെയിം പുനർനിർമ്മാണ പ്രോംപ്റ്റ് കോപ്പി ചെയ്യുക"
 
-#: website/public/index.html:1576
+#: website/public/index.html:1573
 msgctxt "page:index.html"
 msgid "Back to top"
 msgstr "മുകളിലേക്ക് മടങ്ങുക"
@@ -10910,10 +10900,10 @@ msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}നിങ്ങളുടെ കോഡിംഗ് ഏജന്റ്"
 
 #: website/public/showcase/ctf/index.html:302
-#: website/public/showcase/ctf/index.html:521
-#: website/public/showcase/ctf/index.html:545
-#: website/public/showcase/ctf/index.html:615
-#: website/public/showcase/ctf/index.html:762
+#: website/public/showcase/ctf/index.html:522
+#: website/public/showcase/ctf/index.html:546
+#: website/public/showcase/ctf/index.html:616
+#: website/public/showcase/ctf/index.html:763
 msgctxt "page:showcase/ctf/index.html"
 msgid "Copy"
 msgstr "കോപ്പി"
@@ -11024,7 +11014,7 @@ msgstr ""
 
 #. {ph0}: <a href="../../assets/figures/ctf-mask-equation.svg" >
 #. {ph1}: </a >
-#: website/public/showcase/ctf/index.html:427
+#: website/public/showcase/ctf/index.html:428
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid "The seventh check selects just one position. {ph0}Open figure{ph1}."
@@ -11032,17 +11022,17 @@ msgstr ""
 "ഏഴാമത്തെ പരിശോധന ഒരു സ്ഥാനം മാത്രം തിരഞ്ഞെടുക്കുന്നു. {ph0}ചിത്രം "
 "തുറക്കുക{ph1}."
 
-#: website/public/showcase/ctf/index.html:434
+#: website/public/showcase/ctf/index.html:435
 msgctxt "page:showcase/ctf/index.html"
 msgid "Read the mask and its target from the binary"
 msgstr "മാസ്കും അതിന്റെ ലക്ഷ്യവും ബൈനറിയിൽ നിന്ന് വായിക്കുക"
 
-#: website/public/showcase/ctf/index.html:440
+#: website/public/showcase/ctf/index.html:441
 msgctxt "page:showcase/ctf/index.html"
 msgid "Agent → REA · read_bytes"
 msgstr "ഏജന്റ് → REA · read_bytes"
 
-#: website/public/showcase/ctf/index.html:447
+#: website/public/showcase/ctf/index.html:448
 msgctxt "page:showcase/ctf/index.html"
 msgid "REA → agent · seventh entries"
 msgstr "REA → ഏജന്റ് · ഏഴാമത്തെ എൻട്രികൾ"
@@ -11051,7 +11041,7 @@ msgstr "REA → ഏജന്റ് · ഏഴാമത്തെ എൻട്ര�
 #. {ph1}: <code>eb</code>
 #. {ph2}: <code>code[21] = 55</code>
 #. {ph3}: <code>7</code>
-#: website/public/showcase/ctf/index.html:456
+#: website/public/showcase/ctf/index.html:457
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
@@ -11064,12 +11054,12 @@ msgstr ""
 " ഈ ബൈറ്റുകൾ ഒരുമിച്ച് {ph2} എന്ന് ഏജന്റിനോട് പറയുന്നു, അതിനാൽ ആ അക്ഷരം {ph3}"
 " ആണ്."
 
-#: website/public/showcase/ctf/index.html:465
+#: website/public/showcase/ctf/index.html:466
 msgctxt "page:showcase/ctf/index.html"
 msgid "From instructions to a readable check"
 msgstr "ഇൻസ്ട്രക്ഷനുകളിൽ നിന്ന് വായിക്കാവുന്ന പരിശോധനയിലേക്ക്"
 
-#: website/public/showcase/ctf/index.html:466
+#: website/public/showcase/ctf/index.html:467
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
 "Select a step to connect the summing helper and its caller to the same rule "
@@ -11080,7 +11070,7 @@ msgstr ""
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/showcase/ctf/index.html:476
+#: website/public/showcase/ctf/index.html:477
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid "{ph0}01{ph1} Start"
@@ -11088,7 +11078,7 @@ msgstr "{ph0}01{ph1} തുടക്കം"
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/showcase/ctf/index.html:484
+#: website/public/showcase/ctf/index.html:485
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid "{ph0}02{ph1} Select"
@@ -11096,7 +11086,7 @@ msgstr "{ph0}02{ph1} തിരഞ്ഞെടുക്കുക"
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/showcase/ctf/index.html:492
+#: website/public/showcase/ctf/index.html:493
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid "{ph0}03{ph1} Add"
@@ -11104,7 +11094,7 @@ msgstr "{ph0}03{ph1} കൂട്ടുക"
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/showcase/ctf/index.html:500
+#: website/public/showcase/ctf/index.html:501
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid "{ph0}04{ph1} Advance"
@@ -11112,18 +11102,18 @@ msgstr "{ph0}04{ph1} മുന്നോട്ട്"
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/showcase/ctf/index.html:508
+#: website/public/showcase/ctf/index.html:509
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid "{ph0}05{ph1} Compare"
 msgstr "{ph0}05{ph1} താരതമ്യം"
 
-#: website/public/showcase/ctf/index.html:520
+#: website/public/showcase/ctf/index.html:521
 msgctxt "page:showcase/ctf/index.html"
 msgid "REA · selected original instructions"
 msgstr "REA · തിരഞ്ഞെടുത്ത ഒറിജിനൽ ഇൻസ്ട്രക്ഷനുകൾ"
 
-#: website/public/showcase/ctf/index.html:544
+#: website/public/showcase/ctf/index.html:545
 msgctxt "page:showcase/ctf/index.html"
 msgid "Readable C · one-check summary"
 msgstr "വായിക്കാവുന്ന C · ഒരു പരിശോധനയുടെ സംഗ്രഹം"
@@ -11131,7 +11121,7 @@ msgstr "വായിക്കാവുന്ന C · ഒരു പരിശോ�
 #. {ph0}: <strong>
 #. {ph1}: </strong>
 #. {ph2}: <code>ECX</code>
-#: website/public/showcase/ctf/index.html:573
+#: website/public/showcase/ctf/index.html:574
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid "{ph0}01 · Start at zero.{ph1} {ph2} holds the running sum."
@@ -11140,7 +11130,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/showcase/ctf/index.html:577
+#: website/public/showcase/ctf/index.html:578
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
@@ -11152,7 +11142,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/showcase/ctf/index.html:581
+#: website/public/showcase/ctf/index.html:582
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
@@ -11164,7 +11154,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/showcase/ctf/index.html:585
+#: website/public/showcase/ctf/index.html:586
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
@@ -11179,7 +11169,7 @@ msgstr ""
 #. {ph1}: </strong>
 #. {ph2}: <code>EAX</code>
 #. {ph3}: <code>Incorrect!</code>
-#: website/public/showcase/ctf/index.html:590
+#: website/public/showcase/ctf/index.html:591
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
@@ -11189,7 +11179,7 @@ msgstr ""
 "{ph0}05 · സൂക്ഷിച്ച ലക്ഷ്യവുമായി താരതമ്യം ചെയ്യുക.{ph1} കോളർക്ക് തുക {ph2}-ൽ"
 " ലഭിക്കുന്നു. പൊരുത്തക്കേടുണ്ടെങ്കിൽ {ph3}-ലേക്ക് ജമ്പ് ചെയ്യുന്നു."
 
-#: website/public/showcase/ctf/index.html:597
+#: website/public/showcase/ctf/index.html:598
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
 "The instructions come from the summing helper and its caller. The C is an "
@@ -11199,12 +11189,12 @@ msgstr ""
 "വിവരണാത്മക പേരുകളും 36 സെല്ലുകളുടെ ഒറ്റ ലൂപ്പുമുള്ള ഒരു വിശദീകരണ സംഗ്രഹമാണ് "
 "C."
 
-#: website/public/showcase/ctf/index.html:605
+#: website/public/showcase/ctf/index.html:606
 msgctxt "page:showcase/ctf/index.html"
 msgid "Solve the 26 equations"
 msgstr "26 സമവാക്യങ്ങൾ പരിഹരിക്കുക"
 
-#: website/public/showcase/ctf/index.html:606
+#: website/public/showcase/ctf/index.html:607
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
 "Most masks select several cells. For example, the first check adds 16 "
@@ -11216,13 +11206,13 @@ msgstr ""
 "ഓവർലാപ്പ് ചെയ്യുന്ന തിരഞ്ഞെടുപ്പുകൾ ഒരു ചെറിയ Python സ്ക്രിപ്റ്റിന് "
 "ഒരുമിച്ച് പരിഹരിക്കാവുന്ന സമവാക്യങ്ങൾ നൽകുന്നു."
 
-#: website/public/showcase/ctf/index.html:614
+#: website/public/showcase/ctf/index.html:615
 msgctxt "page:showcase/ctf/index.html"
 msgid "Python · solver excerpt"
 msgstr "Python · സോൾവർ ഭാഗം"
 
 #. {ph0}: <code>DUCTF{…}</code>
-#: website/public/showcase/ctf/index.html:642
+#: website/public/showcase/ctf/index.html:643
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
@@ -11236,19 +11226,19 @@ msgstr ""
 "അണ്ടർസ്കോറുകൾ, ബ്രേസുകൾ എന്നിവയുള്ള {ph0} രൂപത്തിലാണെന്ന് അനുമാനിക്കുന്നു. "
 "പൂർണ്ണ ഡൗൺലോഡിൽ 26 മാസ്കുകളും ലക്ഷ്യങ്ങളും ഉണ്ട്."
 
-#: website/public/showcase/ctf/index.html:648
+#: website/public/showcase/ctf/index.html:649
 msgctxt "page:showcase/ctf/index.html"
 msgid "Download the complete solver"
 msgstr "പൂർണ്ണ സോൾവർ ഡൗൺലോഡ് ചെയ്യുക"
 
-#: website/public/showcase/ctf/index.html:654
+#: website/public/showcase/ctf/index.html:655
 msgctxt "page:showcase/ctf/index.html"
 msgid "Check the answer with the original program"
 msgstr "ഒറിജിനൽ പ്രോഗ്രാം ഉപയോഗിച്ച് ഉത്തരം പരിശോധിക്കുക"
 
 #. {ph0}: <code>z</code>
 #. {ph1}: <code>y</code>
-#: website/public/showcase/ctf/index.html:655
+#: website/public/showcase/ctf/index.html:656
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
@@ -11261,47 +11251,47 @@ msgstr ""
 "ആക്കി മാറ്റിയാൽ ആദ്യ തുക 1441-ന് പകരം 1440 ആകുന്നു, പ്രോഗ്രാം അത് "
 "നിരസിക്കുന്നു."
 
-#: website/public/showcase/ctf/index.html:665
+#: website/public/showcase/ctf/index.html:666
 msgctxt "page:showcase/ctf/index.html"
 msgid "Input"
 msgstr "ഇൻപുട്ട്"
 
-#: website/public/showcase/ctf/index.html:666
+#: website/public/showcase/ctf/index.html:667
 msgctxt "page:showcase/ctf/index.html"
 msgid "Observed output"
 msgstr "നിരീക്ഷിച്ച ഔട്ട്പുട്ട്"
 
-#: website/public/showcase/ctf/index.html:667
+#: website/public/showcase/ctf/index.html:668
 msgctxt "page:showcase/ctf/index.html"
 msgid "Exit code"
 msgstr "എക്സിറ്റ് കോഡ്"
 
-#: website/public/showcase/ctf/index.html:672
+#: website/public/showcase/ctf/index.html:673
 msgctxt "page:showcase/ctf/index.html"
 msgid "Solver's flag"
 msgstr "സോൾവറിന്റെ ഫ്ലാഗ്"
 
-#: website/public/showcase/ctf/index.html:677
+#: website/public/showcase/ctf/index.html:678
 msgctxt "page:showcase/ctf/index.html"
 msgid "One character changed"
 msgstr "ഒരു അക്ഷരം മാറ്റിയത്"
 
-#: website/public/showcase/ctf/index.html:685
+#: website/public/showcase/ctf/index.html:686
 msgctxt "page:showcase/ctf/index.html"
 msgid "Show the recovered flag and captured output"
 msgstr "കണ്ടെത്തിയ ഫ്ലാഗും ക്യാപ്ചർ ചെയ്ത ഔട്ട്പുട്ടും കാണിക്കുക"
 
-#: website/public/showcase/ctf/index.html:688
+#: website/public/showcase/ctf/index.html:689
 msgctxt "page:showcase/ctf/index.html"
 msgid "REA · original program output"
 msgstr "REA · ഒറിജിനൽ പ്രോഗ്രാം ഔട്ട്പുട്ട്"
 
-#: website/public/showcase/ctf/index.html:689
+#: website/public/showcase/ctf/index.html:690
 msgctxt "page:showcase/ctf/index.html"
 msgid "Copy flag"
 msgstr "ഫ്ലാഗ് കോപ്പി ചെയ്യുക"
 
-#: website/public/showcase/ctf/index.html:701
+#: website/public/showcase/ctf/index.html:702
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
 "The recovered value also matches the flag in the organizers' published "
@@ -11310,12 +11300,12 @@ msgstr ""
 "കണ്ടെത്തിയ മൂല്യം സംഘാടകർ പ്രസിദ്ധീകരിച്ച ചലഞ്ച് മെറ്റാഡാറ്റയിലെ ഫ്ലാഗുമായും"
 " യോജിക്കുന്നു; ബൈനറി പരിഹരിച്ച ശേഷമാണ് ഇത് പരിശോധിച്ചത്."
 
-#: website/public/showcase/ctf/index.html:707
+#: website/public/showcase/ctf/index.html:708
 msgctxt "page:showcase/ctf/index.html"
 msgid "Source, target identity and analysis details"
 msgstr "സ്രോതസ്സ്, ടാർഗെറ്റ് ഐഡന്റിറ്റി, വിശകലന വിവരങ്ങൾ"
 
-#: website/public/showcase/ctf/index.html:708
+#: website/public/showcase/ctf/index.html:709
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
 "Fresh analysis and two process captures on 8 October 2026, using REA 4.1.0 "
@@ -11326,12 +11316,12 @@ msgstr ""
 "പുതിയ വിശകലനവും രണ്ട് പ്രോസസ് ക്യാപ്ചറുകളും നടത്തി. ബൈനറി 15,248 ബൈറ്റുള്ള, "
 "strip ചെയ്ത ഒരു x86-64 ELF ആണ്."
 
-#: website/public/showcase/ctf/index.html:715
+#: website/public/showcase/ctf/index.html:716
 msgctxt "page:showcase/ctf/index.html"
 msgid "Original executable · SHA-256"
 msgstr "ഒറിജിനൽ എക്സിക്യൂട്ടബിൾ · SHA-256"
 
-#: website/public/showcase/ctf/index.html:719
+#: website/public/showcase/ctf/index.html:720
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
 "The string references, functions and constants were inspected before reading"
@@ -11354,7 +11344,7 @@ msgstr ""
 #. href="https://github.com/morluto/rea/blob/main/website/evidence/ctf-masked-
 #. squares.md" >
 #. {ph5}: </a >
-#: website/public/showcase/ctf/index.html:724
+#: website/public/showcase/ctf/index.html:725
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
@@ -11364,12 +11354,12 @@ msgstr ""
 "{ph0}സംഘാടകരുടെ സോഴ്സുമായി താരതമ്യം ചെയ്യുക{ph1} · {ph2}ചലഞ്ച് "
 "മെറ്റാഡാറ്റയും ഫ്ലാഗും{ph3} · {ph4}REA തെളിവ് കുറിപ്പുകൾ{ph5}"
 
-#: website/public/showcase/ctf/index.html:744
+#: website/public/showcase/ctf/index.html:745
 msgctxt "page:showcase/ctf/index.html"
 msgid "Try it yourself"
 msgstr "സ്വയം പരീക്ഷിക്കൂ"
 
-#: website/public/showcase/ctf/index.html:745
+#: website/public/showcase/ctf/index.html:746
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
 "Download the original challenge and the solver into one folder. Use the "
@@ -11379,23 +11369,23 @@ msgstr ""
 "അന്വേഷിക്കാൻ മുകളിലെ പ്രോംപ്റ്റ് ഉപയോഗിക്കുക, അല്ലെങ്കിൽ ഉൾപ്പെടുത്തിയ "
 "സ്ക്രിപ്റ്റ് റൺ ചെയ്യുക."
 
-#: website/public/showcase/ctf/index.html:751
+#: website/public/showcase/ctf/index.html:752
 msgctxt "page:showcase/ctf/index.html"
 msgid "Download the original challenge"
 msgstr "ഒറിജിനൽ ചലഞ്ച് ഡൗൺലോഡ് ചെയ്യുക"
 
-#: website/public/showcase/ctf/index.html:755
+#: website/public/showcase/ctf/index.html:756
 msgctxt "page:showcase/ctf/index.html"
 msgid "Download solver"
 msgstr "സോൾവർ ഡൗൺലോഡ് ചെയ്യുക"
 
-#: website/public/showcase/ctf/index.html:761
+#: website/public/showcase/ctf/index.html:762
 msgctxt "page:showcase/ctf/index.html"
 msgid "Terminal · solve and run"
 msgstr "ടെർമിനൽ · പരിഹരിച്ച് റൺ ചെയ്യുക"
 
 #. {ph0}: <code>z3-solver</code>
-#: website/public/showcase/ctf/index.html:778
+#: website/public/showcase/ctf/index.html:779
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid ""
@@ -11407,7 +11397,7 @@ msgstr ""
 "പ്രോംപ്റ്റിൽ പേസ്റ്റ് ചെയ്യുക. പരിഹരിക്കാൻ Python-ഉം {ph0}-ഉം വേണം. ഒറിജിനൽ "
 "എക്സിക്യൂട്ടബിൾ റൺ ചെയ്യാൻ Linux x86-64 വേണം."
 
-#: website/public/showcase/ctf/index.html:783
+#: website/public/showcase/ctf/index.html:784
 msgctxt "page:showcase/ctf/index.html"
 msgid "Set up REA with your coding agent"
 msgstr "കോഡിംഗ് ഏജന്റിനൊപ്പം REA സെറ്റപ്പ് ചെയ്യുക"
@@ -11460,37 +11450,37 @@ msgstr ""
 "ഒഴിവാക്കുന്നു. ആ സെൽ മാത്രമാണ് തുകയിലേക്ക് ചേരുന്നത്. അതിന് വേണ്ട ക്യാരക്ടർ "
 "കോഡ് 55 ആണ്, അതായത് അക്ഷരം 7 ആണ്."
 
-#: website/public/showcase/ctf/index.html:471
+#: website/public/showcase/ctf/index.html:472
 msgctxt "page:showcase/ctf/index.html"
 msgid "Follow the CTF check"
 msgstr "CTF പരിശോധന പിന്തുടരുക"
 
-#: website/public/showcase/ctf/index.html:521
+#: website/public/showcase/ctf/index.html:522
 msgctxt "page:showcase/ctf/index.html"
 msgid "Copy CTF assembly"
 msgstr "CTF അസംബ്ലി കോപ്പി ചെയ്യുക"
 
-#: website/public/showcase/ctf/index.html:545
+#: website/public/showcase/ctf/index.html:546
 msgctxt "page:showcase/ctf/index.html"
 msgid "Copy readable CTF check"
 msgstr "വായിക്കാവുന്ന CTF പരിശോധന കോപ്പി ചെയ്യുക"
 
-#: website/public/showcase/ctf/index.html:615
+#: website/public/showcase/ctf/index.html:616
 msgctxt "page:showcase/ctf/index.html"
 msgid "Copy CTF solver excerpt"
 msgstr "CTF സോൾവർ ഭാഗം കോപ്പി ചെയ്യുക"
 
-#: website/public/showcase/ctf/index.html:689
+#: website/public/showcase/ctf/index.html:690
 msgctxt "page:showcase/ctf/index.html"
 msgid "Copy recovered flag"
 msgstr "കണ്ടെത്തിയ ഫ്ലാഗ് കോപ്പി ചെയ്യുക"
 
-#: website/public/showcase/ctf/index.html:762
+#: website/public/showcase/ctf/index.html:763
 msgctxt "page:showcase/ctf/index.html"
 msgid "Copy CTF solver commands"
 msgstr "CTF സോൾവർ കമാൻഡുകൾ കോപ്പി ചെയ്യുക"
 
-#: website/public/showcase/ctf/index.html:826
+#: website/public/showcase/ctf/index.html:827
 msgctxt "page:showcase/ctf/index.html"
 msgid "Back to top"
 msgstr "മുകളിലേക്ക് മടങ്ങുക"
@@ -13443,9 +13433,9 @@ msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}നിങ്ങളുടെ കോഡിംഗ് ഏജന്റ്"
 
 #: website/public/showcase/th04/index.html:305
-#: website/public/showcase/th04/index.html:361
-#: website/public/showcase/th04/index.html:538
-#: website/public/showcase/th04/index.html:572
+#: website/public/showcase/th04/index.html:362
+#: website/public/showcase/th04/index.html:539
+#: website/public/showcase/th04/index.html:573
 msgctxt "page:showcase/th04/index.html"
 msgid "Copy"
 msgstr "കോപ്പി"
@@ -13491,7 +13481,7 @@ msgstr ""
 
 #. {ph0}: <a href="../../assets/figures/th04-bullet-ring.svg" >
 #. {ph1}: </a >
-#: website/public/showcase/th04/index.html:347
+#: website/public/showcase/th04/index.html:348
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -13501,12 +13491,12 @@ msgstr ""
 "എണ്ണം 16, കളിക്കാരന്റെ ദിശ 40, ടെംപ്ലേറ്റ് റൊട്ടേഷൻ 0 എന്നിവയ്ക്കായി "
 "കണ്ടെത്തിയ ആംഗിൾ ഗണിതത്തിന്റെ ഒരു ചിത്രീകരണം. {ph0}ചിത്രം തുറക്കുക{ph1}"
 
-#: website/public/showcase/th04/index.html:355
+#: website/public/showcase/th04/index.html:356
 msgctxt "page:showcase/th04/index.html"
 msgid "The firing template in the recovered source"
 msgstr "കണ്ടെത്തിയ സോഴ്സിലെ ഫയറിംഗ് ടെംപ്ലേറ്റ്"
 
-#: website/public/showcase/th04/index.html:360
+#: website/public/showcase/th04/index.html:361
 msgctxt "page:showcase/th04/index.html"
 msgid "Elly's ring attack · source excerpt"
 msgstr "Elly-യുടെ വളയ ആക്രമണം · സോഴ്സ് ഭാഗം"
@@ -13515,7 +13505,7 @@ msgstr "Elly-യുടെ വളയ ആക്രമണം · സോഴ്സ് 
 #. href="https://github.com/N0zoM1z0/th04/blob/0d72e9801a5c14c10384efcbb6734ceccb74ee63/src/main/boss/elly_phase_ring16.cpp#L26"
 #. >
 #. {ph1}: </a >
-#: website/public/showcase/th04/index.html:375
+#: website/public/showcase/th04/index.html:376
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -13525,13 +13515,13 @@ msgstr ""
 "ഡിഫിക്കൽറ്റി, പെർഫോമൻസ് ട്യൂണിംഗിന് മുമ്പ് ഈ വരികൾ പാറ്റേൺ "
 "തിരഞ്ഞെടുക്കുന്നു. {ph0}ആക്രമണത്തിന്റെ സോഴ്സ് വായിക്കുക{ph1}."
 
-#: website/public/showcase/th04/index.html:386
+#: website/public/showcase/th04/index.html:387
 msgctxt "page:showcase/th04/index.html"
 msgid "What REA returns"
 msgstr "REA എന്ത് നൽകുന്നു"
 
 #. {ph0}: <code>bullet_velocity_and_angle_set()</code>
-#: website/public/showcase/th04/index.html:387
+#: website/public/showcase/th04/index.html:388
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -13543,22 +13533,22 @@ msgstr ""
 "ഞങ്ങൾ പരിശോധിക്കുന്നു. REA അതിന്റെ ഇൻസ്ട്രക്ഷനുകൾ, സ്യൂഡോകോഡ്, റഫറൻസുകൾ "
 "എന്നിവ നൽകുന്നു. ആ ഫലത്തിലെ മൂന്ന് ഭാഗങ്ങൾ പാറ്റേൺ വിശദീകരിക്കുന്നു."
 
-#: website/public/showcase/th04/index.html:395
+#: website/public/showcase/th04/index.html:396
 msgctxt "page:showcase/th04/index.html"
 msgid "Check the DOS image before reading its code"
 msgstr "കോഡ് വായിക്കുന്നതിന് മുമ്പ് DOS ഇമേജ് പരിശോധിക്കുക"
 
-#: website/public/showcase/th04/index.html:398
+#: website/public/showcase/th04/index.html:399
 msgctxt "page:showcase/th04/index.html"
 msgid "Agent → REA"
 msgstr "ഏജന്റ് → REA"
 
-#: website/public/showcase/th04/index.html:407
+#: website/public/showcase/th04/index.html:408
 msgctxt "page:showcase/th04/index.html"
 msgid "REA → agent · selected fields"
 msgstr "REA → ഏജന്റ് · തിരഞ്ഞെടുത്ത ഫീൽഡുകൾ"
 
-#: website/public/showcase/th04/index.html:416
+#: website/public/showcase/th04/index.html:417
 msgctxt "page:showcase/th04/index.html"
 msgid ""
 "The check ties the loaded code and relocation records to the supplied "
@@ -13567,19 +13557,19 @@ msgstr ""
 "ഈ പരിശോധന ലോഡ് ചെയ്ത കോഡും റീലൊക്കേഷൻ രേഖകളും നൽകിയ എക്സിക്യൂട്ടബിളുമായി "
 "ബന്ധിപ്പിക്കുന്നു. മുകളിലെ പാത്ത് പ്രദർശനത്തിനായി ചുരുക്കിയതാണ്."
 
-#: website/public/showcase/th04/index.html:422
+#: website/public/showcase/th04/index.html:423
 msgctxt "page:showcase/th04/index.html"
 msgid "Read the ring's multiply and divide"
 msgstr "വളയത്തിന്റെ ഗുണനവും ഹരണവും വായിക്കുക"
 
 #. {ph0}: <code>analyze_function</code>
-#: website/public/showcase/th04/index.html:426
+#: website/public/showcase/th04/index.html:427
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid "Agent → REA · {ph0}"
 msgstr "ഏജന്റ് → REA · {ph0}"
 
-#: website/public/showcase/th04/index.html:432
+#: website/public/showcase/th04/index.html:433
 msgctxt "page:showcase/th04/index.html"
 msgid "REA → agent · instruction excerpt"
 msgstr "REA → ഏജന്റ് · ഇൻസ്ട്രക്ഷൻ ഭാഗം"
@@ -13587,7 +13577,7 @@ msgstr "REA → ഏജന്റ് · ഇൻസ്ട്രക്ഷൻ ഭാ�
 #. {ph0}: <code>SI</code>
 #. {ph1}: <code>DS:53AF</code>
 #. {ph2}: <code>bullet_template.count</code>
-#: website/public/showcase/th04/index.html:440
+#: website/public/showcase/th04/index.html:441
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -13600,22 +13590,22 @@ msgstr ""
 "പരിപാലിക്കുന്ന സോഴ്സ് ആ ഫീൽഡിന് {ph2} എന്ന് പേരിടുന്നു. പൂർണ്ണ ക്രമം താഴെ "
 "കാണാം."
 
-#: website/public/showcase/th04/index.html:449
+#: website/public/showcase/th04/index.html:450
 msgctxt "page:showcase/th04/index.html"
 msgid "Find where the pattern turns toward the player"
 msgstr "പാറ്റേൺ കളിക്കാരന് നേരെ തിരിയുന്നത് എവിടെയെന്ന് കണ്ടെത്തുക"
 
-#: website/public/showcase/th04/index.html:453
+#: website/public/showcase/th04/index.html:454
 msgctxt "page:showcase/th04/index.html"
 msgid "Same function result · aim excerpt"
 msgstr "അതേ ഫംഗ്ഷൻ ഫലം · ലക്ഷ്യം വെക്കൽ ഭാഗം"
 
-#: website/public/showcase/th04/index.html:462
+#: website/public/showcase/th04/index.html:463
 msgctxt "page:showcase/th04/index.html"
 msgid "Corresponding maintained C++"
 msgstr "അനുബന്ധ പരിപാലിക്കുന്ന C++"
 
-#: website/public/showcase/th04/index.html:470
+#: website/public/showcase/th04/index.html:471
 msgctxt "page:showcase/th04/index.html"
 msgid ""
 "The instruction operands expose two coordinate differences and a direction "
@@ -13628,12 +13618,12 @@ msgstr ""
 " കൂട്ടുന്നു. സോഴ്സ് പേരുകൾ ആ അഡ്രസ്സുകളെ വായിക്കാവുന്നതാക്കുന്നു; അവയ്ക്ക് "
 "പിന്നിലെ ഒറിജിനൽ പ്രവർത്തനങ്ങൾ പരിശോധിക്കാൻ REA ഏജന്റിനെ അനുവദിക്കുന്നു."
 
-#: website/public/showcase/th04/index.html:481
+#: website/public/showcase/th04/index.html:482
 msgctxt "page:showcase/th04/index.html"
 msgid "From assembly to readable C++"
 msgstr "അസംബ്ലിയിൽ നിന്ന് വായിക്കാവുന്ന C++-ലേക്ക്"
 
-#: website/public/showcase/th04/index.html:482
+#: website/public/showcase/th04/index.html:483
 msgctxt "page:showcase/th04/index.html"
 msgid ""
 "Select a step to match the original instructions with the angle calculation."
@@ -13647,7 +13637,7 @@ msgstr ""
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/showcase/th04/index.html:493
+#: website/public/showcase/th04/index.html:494
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid "{ph0}01{ph1} Index"
@@ -13655,7 +13645,7 @@ msgstr "{ph0}01{ph1} ഇൻഡക്സ്"
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/showcase/th04/index.html:501
+#: website/public/showcase/th04/index.html:502
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid "{ph0}02{ph1} Space"
@@ -13663,7 +13653,7 @@ msgstr "{ph0}02{ph1} അകലം"
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/showcase/th04/index.html:509
+#: website/public/showcase/th04/index.html:510
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid "{ph0}03{ph1} Aim"
@@ -13671,7 +13661,7 @@ msgstr "{ph0}03{ph1} ലക്ഷ്യം"
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/showcase/th04/index.html:517
+#: website/public/showcase/th04/index.html:518
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid "{ph0}04{ph1} Rotate"
@@ -13679,18 +13669,18 @@ msgstr "{ph0}04{ph1} തിരിക്കൽ"
 
 #. {ph0}: <span>
 #. {ph1}: </span>
-#: website/public/showcase/th04/index.html:525
+#: website/public/showcase/th04/index.html:526
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid "{ph0}05{ph1} Store"
 msgstr "{ph0}05{ph1} സൂക്ഷിക്കൽ"
 
-#: website/public/showcase/th04/index.html:537
+#: website/public/showcase/th04/index.html:538
 msgctxt "page:showcase/th04/index.html"
 msgid "REA · original 16-bit instructions"
 msgstr "REA · ഒറിജിനൽ 16-ബിറ്റ് ഇൻസ്ട്രക്ഷനുകൾ"
 
-#: website/public/showcase/th04/index.html:571
+#: website/public/showcase/th04/index.html:572
 msgctxt "page:showcase/th04/index.html"
 msgid "Readable C++ · aimed-ring summary"
 msgstr "വായിക്കാവുന്ന C++ · ലക്ഷ്യം വെച്ച വളയത്തിന്റെ സംഗ്രഹം"
@@ -13698,7 +13688,7 @@ msgstr "വായിക്കാവുന്ന C++ · ലക്ഷ്യം വ
 #. {ph0}: <strong>
 #. {ph1}: </strong>
 #. {ph2}: <code>SI</code>
-#: website/public/showcase/th04/index.html:600
+#: website/public/showcase/th04/index.html:601
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -13713,7 +13703,7 @@ msgstr ""
 #. {ph1}: </strong>
 #. {ph2}: <code>SHL AX,8</code>
 #. {ph3}: <code>IDIV</code>
-#: website/public/showcase/th04/index.html:605
+#: website/public/showcase/th04/index.html:606
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -13729,7 +13719,7 @@ msgstr ""
 #. {ph0}: <strong>
 #. {ph1}: </strong>
 #. {ph2}: <code>AX</code>
-#: website/public/showcase/th04/index.html:612
+#: website/public/showcase/th04/index.html:613
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -13744,7 +13734,7 @@ msgstr ""
 #. {ph0}: <strong>
 #. {ph1}: </strong>
 #. {ph2}: <code>ADD AL,[0x53ad]</code>
-#: website/public/showcase/th04/index.html:618
+#: website/public/showcase/th04/index.html:619
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -13759,7 +13749,7 @@ msgstr ""
 #. {ph0}: <strong>
 #. {ph1}: </strong>
 #. {ph2}: <code>AL</code>
-#: website/public/showcase/th04/index.html:624
+#: website/public/showcase/th04/index.html:625
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -13773,7 +13763,7 @@ msgstr ""
 "255 കഴിഞ്ഞാൽ മൂല്യങ്ങൾ ചുറ്റിത്തിരിയുന്നു. ചുറ്റുമുള്ള സോഴ്സ് ഈ ആംഗിളും "
 "വേഗതയും വെലോസിറ്റിയായി മാറ്റുന്നു."
 
-#: website/public/showcase/th04/index.html:633
+#: website/public/showcase/th04/index.html:634
 msgctxt "page:showcase/th04/index.html"
 msgid ""
 "The assembly selects the aimed-ring branch, aim calculation and final store."
@@ -13785,17 +13775,17 @@ msgstr ""
 "സംഗ്രഹമാണ്. താഴെയുള്ള കംപൈലർ പരിശോധനകൾ ലിങ്ക് ചെയ്ത പ്രോജക്റ്റിലെ "
 "പരിപാലിക്കുന്ന സോഴ്സിന് ബാധകമാണ്."
 
-#: website/public/showcase/th04/index.html:639
+#: website/public/showcase/th04/index.html:640
 msgctxt "page:showcase/th04/index.html"
 msgid "Read the maintained ring and aim source"
 msgstr "പരിപാലിക്കുന്ന വളയ, ലക്ഷ്യ സോഴ്സ് വായിക്കുക"
 
-#: website/public/showcase/th04/index.html:642
+#: website/public/showcase/th04/index.html:643
 msgctxt "page:showcase/th04/index.html"
 msgid "Ring macro · TH04 branch, excerpt"
 msgstr "റിംഗ് മാക്രോ · TH04 ബ്രാഞ്ച്, ഭാഗം"
 
-#: website/public/showcase/th04/index.html:652
+#: website/public/showcase/th04/index.html:653
 msgctxt "page:showcase/th04/index.html"
 msgid "Angle and velocity · source excerpt"
 msgstr "ആംഗിളും വെലോസിറ്റിയും · സോഴ്സ് ഭാഗം"
@@ -13812,7 +13802,7 @@ msgstr "ആംഗിളും വെലോസിറ്റിയും · സോ�
 #. href="https://github.com/N0zoM1z0/th04/blob/0d72e9801a5c14c10384efcbb6734ceccb74ee63/src/main/bullet/types.hpp#L6"
 #. >
 #. {ph5}: </a >
-#: website/public/showcase/th04/index.html:668
+#: website/public/showcase/th04/index.html:669
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -13822,12 +13812,12 @@ msgstr ""
 "{ph0}റിംഗ് മാക്രോ{ph1} · {ph2}ലക്ഷ്യം, വെലോസിറ്റി സോഴ്സ്{ph3} · {ph4}ആംഗിൾ "
 "പ്രാതിനിധ്യം{ph5}"
 
-#: website/public/showcase/th04/index.html:688
+#: website/public/showcase/th04/index.html:689
 msgctxt "page:showcase/th04/index.html"
 msgid "Checking the maintained source"
 msgstr "പരിപാലിക്കുന്ന സോഴ്സ് പരിശോധിക്കുന്നു"
 
-#: website/public/showcase/th04/index.html:689
+#: website/public/showcase/th04/index.html:690
 msgctxt "page:showcase/th04/index.html"
 msgid ""
 "The TH04 project's recorded checks compile the bullet-generation code, "
@@ -13837,12 +13827,12 @@ msgstr ""
 "ബുള്ളറ്റ്-ജനറേഷൻ കോഡ്, ഉറപ്പിച്ച Turbo C++ 4.0J ടൂൾചെയിൻ ഉപയോഗിച്ച് കംപൈൽ "
 "ചെയ്യുന്നു."
 
-#: website/public/showcase/th04/index.html:696
+#: website/public/showcase/th04/index.html:697
 msgctxt "page:showcase/th04/index.html"
 msgid "2,139 matching bytes"
 msgstr "യോജിക്കുന്ന 2,139 ബൈറ്റുകൾ"
 
-#: website/public/showcase/th04/index.html:697
+#: website/public/showcase/th04/index.html:698
 msgctxt "page:showcase/th04/index.html"
 msgid ""
 "The compiled bullet-generation code matches a 2,139-byte section of the "
@@ -13851,12 +13841,12 @@ msgstr ""
 "കംപൈൽ ചെയ്ത ബുള്ളറ്റ്-ജനറേഷൻ കോഡ് ഒറിജിനൽ എക്സിക്യൂട്ടബിളിലെ 2,139 ബൈറ്റുള്ള"
 " ഒരു ഭാഗവുമായി യോജിക്കുന്നു."
 
-#: website/public/showcase/th04/index.html:703
+#: website/public/showcase/th04/index.html:704
 msgctxt "page:showcase/th04/index.html"
 msgid "Two clean builds"
 msgstr "രണ്ട് ക്ലീൻ ബിൽഡുകൾ"
 
-#: website/public/showcase/th04/index.html:704
+#: website/public/showcase/th04/index.html:705
 msgctxt "page:showcase/th04/index.html"
 msgid ""
 "Two separate builds produce the same matching bytes. The recorded input "
@@ -13870,66 +13860,66 @@ msgstr ""
 #. href="https://github.com/N0zoM1z0/th04/blob/0d72e9801a5c14c10384efcbb6734ceccb74ee63/docs/reconstruction/product/TH04_SEMANTIC_BULLET_GENERATION_V1236.md#validation"
 #. >
 #. {ph1}: </a >
-#: website/public/showcase/th04/index.html:710
+#: website/public/showcase/th04/index.html:711
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid "Recorded on 3 October 2026. {ph0}Read the compiler checks{ph1}."
 msgstr ""
 "2026 ഒക്ടോബർ 3-ന് രേഖപ്പെടുത്തിയത്. {ph0}കംപൈലർ പരിശോധനകൾ വായിക്കുക{ph1}."
 
-#: website/public/showcase/th04/index.html:718
+#: website/public/showcase/th04/index.html:719
 msgctxt "page:showcase/th04/index.html"
 msgid "Target identity and analysis scope"
 msgstr "ടാർഗെറ്റ് ഐഡന്റിറ്റിയും വിശകലന പരിധിയും"
 
-#: website/public/showcase/th04/index.html:723
+#: website/public/showcase/th04/index.html:724
 msgctxt "page:showcase/th04/index.html"
 msgid "Original target"
 msgstr "ഒറിജിനൽ ടാർഗെറ്റ്"
 
 #. {ph0}: <code>MAIN.EXE</code>
-#: website/public/showcase/th04/index.html:724
+#: website/public/showcase/th04/index.html:725
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid "{ph0}, 156,258 bytes, DOS MZ"
 msgstr "{ph0}, 156,258 ബൈറ്റുകൾ, DOS MZ"
 
-#: website/public/showcase/th04/index.html:727
+#: website/public/showcase/th04/index.html:728
 msgctxt "page:showcase/th04/index.html"
 msgid "Helper entry"
 msgstr "ഹെൽപ്പർ എൻട്രി"
 
 #. {ph0}: <code>0x2cfc8</code>
-#: website/public/showcase/th04/index.html:728
+#: website/public/showcase/th04/index.html:729
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid "{ph0} in REA's loaded image"
 msgstr "REA ലോഡ് ചെയ്ത ഇമേജിൽ {ph0}"
 
-#: website/public/showcase/th04/index.html:731
+#: website/public/showcase/th04/index.html:732
 msgctxt "page:showcase/th04/index.html"
 msgid "Original file offset"
 msgstr "ഒറിജിനൽ ഫയൽ ഓഫ്‌സെറ്റ്"
 
 #. {ph0}: <code>0x1e7c8</code>
 #. {ph1}: <code>address_to_file_offset</code>
-#: website/public/showcase/th04/index.html:732
+#: website/public/showcase/th04/index.html:733
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid "{ph0}, returned by {ph1}"
 msgstr "{ph0}, {ph1} നൽകിയത്"
 
-#: website/public/showcase/th04/index.html:738
+#: website/public/showcase/th04/index.html:739
 msgctxt "page:showcase/th04/index.html"
 msgid "Recorded code inspection"
 msgstr "രേഖപ്പെടുത്തിയ കോഡ് പരിശോധന"
 
-#: website/public/showcase/th04/index.html:739
+#: website/public/showcase/th04/index.html:740
 msgctxt "page:showcase/th04/index.html"
 msgid "REA 4.1.0 · 7 October 2026"
 msgstr "REA 4.1.0 · 2026 ഒക്ടോബർ 7"
 
-#: website/public/showcase/th04/index.html:744
+#: website/public/showcase/th04/index.html:745
 msgctxt "page:showcase/th04/index.html"
 msgid ""
 "Compiler checks cover the complete bullet-add code section, including this "
@@ -13940,7 +13930,7 @@ msgstr ""
 "താരതമ്യം ചെയ്യുന്നു."
 
 #. {ph0}: <code>0x1000</code>
-#: website/public/showcase/th04/index.html:749
+#: website/public/showcase/th04/index.html:750
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -13955,7 +13945,7 @@ msgstr ""
 "തിരഞ്ഞെടുത്ത ഇൻസ്ട്രക്ഷനുകൾ ആ റേഞ്ചുകളിലാണ്."
 
 #. {ph0}: <code>0d72e980</code>
-#: website/public/showcase/th04/index.html:756
+#: website/public/showcase/th04/index.html:757
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -13972,7 +13962,7 @@ msgstr ""
 "മാനിഫെസ്റ്റ് ഉറപ്പിക്കുന്നു; സ്വതന്ത്ര pristine-dump ഉറവിട സ്ഥിരീകരണം ഇനിയും"
 " ബാക്കിയാണ്."
 
-#: website/public/showcase/th04/index.html:764
+#: website/public/showcase/th04/index.html:765
 msgctxt "page:showcase/th04/index.html"
 msgid ""
 "The figure illustrates the angle calculation. Full-game controls, timing and"
@@ -13983,12 +13973,12 @@ msgstr ""
 "ടൈമിംഗ്, PC-98 ഹാർഡ്‌വെയർ പെരുമാറ്റം എന്നിവയ്ക്ക് പുനർനിർമ്മാണ പ്രോജക്റ്റിൽ "
 "പ്രത്യേക റൺടൈം പരിശോധനകളുണ്ട്."
 
-#: website/public/showcase/th04/index.html:773
+#: website/public/showcase/th04/index.html:774
 msgctxt "page:showcase/th04/index.html"
 msgid "The full TH04 reconstruction"
 msgstr "പൂർണ്ണ TH04 പുനർനിർമ്മാണം"
 
-#: website/public/showcase/th04/index.html:774
+#: website/public/showcase/th04/index.html:775
 msgctxt "page:showcase/th04/index.html"
 msgid ""
 "The project builds the game's four DOS products from maintained C++ and "
@@ -14002,7 +13992,7 @@ msgstr ""
 
 #. {ph0}: <a class="text-link" href="https://github.com/N0zoM1z0/th04" >
 #. {ph1}: </a >
-#: website/public/showcase/th04/index.html:780
+#: website/public/showcase/th04/index.html:781
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid "{ph0}Explore the TH04 repository{ph1}"
@@ -14014,7 +14004,7 @@ msgstr "{ph0}TH04 റിപ്പോസിറ്ററി കാണുക{ph1}"
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/showcase/th04/index.html:786
+#: website/public/showcase/th04/index.html:787
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -14030,7 +14020,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/showcase/th04/index.html:795
+#: website/public/showcase/th04/index.html:796
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -14046,7 +14036,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/showcase/th04/index.html:804
+#: website/public/showcase/th04/index.html:805
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid ""
@@ -14093,27 +14083,27 @@ msgstr ""
 "ചൂണ്ടുന്നു. രണ്ടിലും 16 ആംഗിൾ യൂണിറ്റിന്റെ, അഥവാ 22.5 ഡിഗ്രിയുടെ, അകലം "
 "നിലനിൽക്കുന്നു."
 
-#: website/public/showcase/th04/index.html:361
+#: website/public/showcase/th04/index.html:362
 msgctxt "page:showcase/th04/index.html"
 msgid "Copy TH04 firing template"
 msgstr "TH04 ഫയറിംഗ് ടെംപ്ലേറ്റ് കോപ്പി ചെയ്യുക"
 
-#: website/public/showcase/th04/index.html:488
+#: website/public/showcase/th04/index.html:489
 msgctxt "page:showcase/th04/index.html"
 msgid "Follow the TH04 aimed-ring calculation"
 msgstr "TH04 ലക്ഷ്യം വെച്ച വളയ കണക്കുകൂട്ടൽ പിന്തുടരുക"
 
-#: website/public/showcase/th04/index.html:538
+#: website/public/showcase/th04/index.html:539
 msgctxt "page:showcase/th04/index.html"
 msgid "Copy TH04 assembly excerpt"
 msgstr "TH04 അസംബ്ലി ഭാഗം കോപ്പി ചെയ്യുക"
 
-#: website/public/showcase/th04/index.html:572
+#: website/public/showcase/th04/index.html:573
 msgctxt "page:showcase/th04/index.html"
 msgid "Copy readable aimed-ring calculation"
 msgstr "വായിക്കാവുന്ന ലക്ഷ്യ-വളയ കണക്കുകൂട്ടൽ കോപ്പി ചെയ്യുക"
 
-#: website/public/showcase/th04/index.html:851
+#: website/public/showcase/th04/index.html:852
 msgctxt "page:showcase/th04/index.html"
 msgid "Back to top"
 msgstr "മുകളിലേക്ക് മടങ്ങുക"
@@ -15223,12 +15213,12 @@ msgctxt "page:index.html"
 msgid "{ph0}RL environments{ph1}"
 msgstr "{ph0}RL പരിതസ്ഥിതികൾ{ph1}"
 
-#: website/public/index.html:1343
+#: website/public/index.html:1340
 msgctxt "page:index.html"
 msgid "Build RL environments."
 msgstr "RL പരിതസ്ഥിതികൾ നിർമ്മിക്കുക"
 
-#: website/public/index.html:1344
+#: website/public/index.html:1341
 msgctxt "page:index.html"
 msgid ""
 "Turn a recorded web app session into a runnable environment for training and"
@@ -15241,7 +15231,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <a href="https://x.com/reatools/status/2112574822584918075?s=20" >
 #. {ph3}: </a >
-#: website/public/index.html:1358
+#: website/public/index.html:1355
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Build an RL environment{ph1} · {ph2}Watch the demo on X{ph3}"
@@ -15330,7 +15320,7 @@ msgctxt "page:showcase/index.html"
 msgid "{ph0}Read the guide{ph1} · {ph2}Watch the video{ph3}"
 msgstr "{ph0}പരിതസ്ഥിതി നിർമ്മാണ മാർഗ്ഗദർശി{ph1} · {ph2}X-ൽ ഡെമോ കാണുക{ph3}"
 
-#: website/public/index.html:1369
+#: website/public/index.html:1366
 msgctxt "page:index.html"
 msgid "With REA set up in your agent, give it a task like this:"
 msgstr ""
@@ -15345,7 +15335,7 @@ msgstr ""
 #. {ph5}: </span >
 #. {ph6}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph7}: </span>
-#: website/public/index.html:1385
+#: website/public/index.html:1382
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -15362,14 +15352,14 @@ msgstr ""
 "സംരക്ഷിച്ച് ഏതെല്ലാം പ്രവർത്തനങ്ങൾ ലഭ്യമാണെന്നും എങ്ങനെ "
 "പ്രവർത്തിപ്പിക്കണമെന്നും പറയുക.{ph5}{ph6}{ph7}"
 
-#: website/public/index.html:1397
+#: website/public/index.html:1394
 msgctxt "page:index.html"
 msgid "Example prompt. Replace the URL and folder tasks with your own."
 msgstr ""
 "ഉദാഹരണ പ്രോംപ്റ്റ്. URL-ഉം ഫോൾഡർ ജോലികളും നിങ്ങളുടെ ആപ്പിന് അനുസരിച്ച് "
 "മാറ്റുക."
 
-#: website/public/index.html:1376
+#: website/public/index.html:1373
 msgctxt "page:index.html"
 msgid "Copy example prompt"
 msgstr "പ്രോംപ്റ്റ് പകർത്തുക"
@@ -15436,7 +15426,7 @@ msgstr ""
 "കോഡ് വായിക്കാനും പ്രോഗ്രാം റൺ ചെയ്യുമ്പോൾ എന്ത് ചെയ്യുന്നു എന്ന് കാണാനും REA"
 " നിങ്ങളുടെ ഏജന്റിനെ സഹായിക്കുന്നു."
 
-#: website/public/index.html:1349
+#: website/public/index.html:1346
 msgctxt "page:index.html"
 msgid ""
 "Your agent records the browser's requests and the app's responses. REA uses "
@@ -15447,7 +15437,7 @@ msgstr ""
 "റെക്കോർഡ് ചെയ്യുന്നു. ഒറിജിനൽ ആപ്പ് റൺ ചെയ്യാതെ ഏജന്റുകൾക്ക് ടാസ്കുകൾ "
 "പരിശീലിക്കാവുന്ന ഒരു ലോക്കൽ എൻവയോൺമെന്റ് നിർമ്മിക്കാൻ REA അവ ഉപയോഗിക്കുന്നു."
 
-#: website/public/index.html:1354
+#: website/public/index.html:1351
 msgctxt "page:index.html"
 msgid ""
 "To support folder deletion, the recording must show the folder before "
@@ -15456,14 +15446,14 @@ msgstr ""
 "ഫോൾഡർ ഡിലീറ്റ് ചെയ്യൽ പിന്തുണയ്ക്കാൻ, ഡിലീറ്റ് ചെയ്യുന്നതിന് മുമ്പ് ഫോൾഡർ "
 "ഉണ്ടായിരുന്നുവെന്നും ശേഷം അത് ഇല്ലാതായെന്നും റെക്കോർഡിംഗ് കാണിക്കണം."
 
-#: website/public/index.html:1439
+#: website/public/index.html:1436
 msgctxt "page:index.html"
 msgid "Follow the code inside a JavaScript desktop app."
 msgstr "ഒരു JavaScript ഡെസ്ക്ടോപ്പ് ആപ്പിനുള്ളിലെ കോഡ് പിന്തുടരുക."
 
 #. {ph0}: <a href="faq/">
 #. {ph1}: </a>
-#: website/public/index.html:1521
+#: website/public/index.html:1518
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Read the FAQ{ph1} for setup help and common questions."
@@ -15471,7 +15461,7 @@ msgstr "സെറ്റപ്പ് സഹായത്തിനും സാധ�
 
 #. {ph0}: <a href="https://discord.gg/GkcryMnJDM">
 #. {ph1}: </a>
-#: website/public/index.html:1525
+#: website/public/index.html:1522
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Join Discord{ph1} to get help and discuss your investigations."
@@ -15481,7 +15471,7 @@ msgstr ""
 
 #. {ph0}: <a href="https://github.com/morluto/rea/issues/new/choose" >
 #. {ph1}: </a >
-#: website/public/index.html:1529
+#: website/public/index.html:1526
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "Report a bug or request a feature in {ph0}GitHub issues{ph1}."
@@ -15658,9 +15648,9 @@ msgstr ""
 "ചെയ്യാം."
 
 #: website/public/blog/index.html:292
-#: website/public/blog/reverse-engineering-models/index.html:906
+#: website/public/blog/reverse-engineering-models/index.html:939
 #: website/public/blog/touhou-reconstruction/index.html:1103
-#: website/public/contributors/index.html:2272
+#: website/public/contributors/index.html:2500
 #: website/public/examples/dino-lab/index.html:496
 #: website/public/faq/index.html:764
 #: website/public/first-investigation/index.html:558
@@ -15670,16 +15660,16 @@ msgstr ""
 #: website/public/guides/index.html:354
 #: website/public/guides/javascript/index.html:535
 #: website/public/guides/native/index.html:536
-#: website/public/guides/new-to-ai-agents/index.html:415
-#: website/public/guides/reverse-engineering-with-ai/index.html:406
+#: website/public/guides/new-to-ai-agents/index.html:457
+#: website/public/guides/reverse-engineering-with-ai/index.html:440
 #: website/public/guides/rl-environments/index.html:543
-#: website/public/guides/what-is-reverse-engineering/index.html:393
-#: website/public/index.html:1550 website/public/showcase/aegis/index.html:838
-#: website/public/showcase/ctf/index.html:800
+#: website/public/guides/what-is-reverse-engineering/index.html:435
+#: website/public/index.html:1547 website/public/showcase/aegis/index.html:838
+#: website/public/showcase/ctf/index.html:801
 #: website/public/showcase/dx-ball/index.html:808
 #: website/public/showcase/index.html:417
 #: website/public/showcase/notion/index.html:656
-#: website/public/showcase/th04/index.html:825
+#: website/public/showcase/th04/index.html:826
 msgctxt "shared"
 msgid ""
 "Understand how any app works, with your coding agent. Free and open source "
@@ -15690,9 +15680,9 @@ msgstr ""
 "സൗജന്യവും ഓപ്പൺ സോഴ്സും."
 
 #: website/public/blog/index.html:295
-#: website/public/blog/reverse-engineering-models/index.html:909
+#: website/public/blog/reverse-engineering-models/index.html:942
 #: website/public/blog/touhou-reconstruction/index.html:1106
-#: website/public/contributors/index.html:2275
+#: website/public/contributors/index.html:2503
 #: website/public/examples/dino-lab/index.html:499
 #: website/public/faq/index.html:767
 #: website/public/first-investigation/index.html:561
@@ -15702,16 +15692,16 @@ msgstr ""
 #: website/public/guides/index.html:357
 #: website/public/guides/javascript/index.html:538
 #: website/public/guides/native/index.html:539
-#: website/public/guides/new-to-ai-agents/index.html:418
-#: website/public/guides/reverse-engineering-with-ai/index.html:409
+#: website/public/guides/new-to-ai-agents/index.html:460
+#: website/public/guides/reverse-engineering-with-ai/index.html:443
 #: website/public/guides/rl-environments/index.html:546
-#: website/public/guides/what-is-reverse-engineering/index.html:396
-#: website/public/index.html:1553 website/public/showcase/aegis/index.html:841
-#: website/public/showcase/ctf/index.html:803
+#: website/public/guides/what-is-reverse-engineering/index.html:438
+#: website/public/index.html:1550 website/public/showcase/aegis/index.html:841
+#: website/public/showcase/ctf/index.html:804
 #: website/public/showcase/dx-ball/index.html:811
 #: website/public/showcase/index.html:420
 #: website/public/showcase/notion/index.html:659
-#: website/public/showcase/th04/index.html:828
+#: website/public/showcase/th04/index.html:829
 msgctxt "shared"
 msgid "Product"
 msgstr "ഉൽപ്പന്നം"
@@ -15719,9 +15709,9 @@ msgstr "ഉൽപ്പന്നം"
 #. {ph0}: <a href="../get-started/">
 #. {ph1}: </a>
 #: website/public/blog/index.html:297
-#: website/public/blog/reverse-engineering-models/index.html:911
+#: website/public/blog/reverse-engineering-models/index.html:944
 #: website/public/blog/touhou-reconstruction/index.html:1108
-#: website/public/contributors/index.html:2277
+#: website/public/contributors/index.html:2505
 #: website/public/examples/dino-lab/index.html:501
 #: website/public/faq/index.html:769
 #: website/public/first-investigation/index.html:563
@@ -15731,16 +15721,16 @@ msgstr "ഉൽപ്പന്നം"
 #: website/public/guides/index.html:359
 #: website/public/guides/javascript/index.html:540
 #: website/public/guides/native/index.html:541
-#: website/public/guides/new-to-ai-agents/index.html:420
-#: website/public/guides/reverse-engineering-with-ai/index.html:411
+#: website/public/guides/new-to-ai-agents/index.html:462
+#: website/public/guides/reverse-engineering-with-ai/index.html:445
 #: website/public/guides/rl-environments/index.html:548
-#: website/public/guides/what-is-reverse-engineering/index.html:398
-#: website/public/index.html:1555 website/public/showcase/aegis/index.html:843
-#: website/public/showcase/ctf/index.html:805
+#: website/public/guides/what-is-reverse-engineering/index.html:440
+#: website/public/index.html:1552 website/public/showcase/aegis/index.html:843
+#: website/public/showcase/ctf/index.html:806
 #: website/public/showcase/dx-ball/index.html:813
 #: website/public/showcase/index.html:422
 #: website/public/showcase/notion/index.html:661
-#: website/public/showcase/th04/index.html:830
+#: website/public/showcase/th04/index.html:831
 #, python-brace-format
 msgctxt "shared"
 msgid "{ph0}Get started{ph1}"
@@ -15749,9 +15739,9 @@ msgstr "{ph0}തുടങ്ങാം{ph1}"
 #. {ph0}: <a href="../guides/">
 #. {ph1}: </a>
 #: website/public/blog/index.html:298
-#: website/public/blog/reverse-engineering-models/index.html:912
+#: website/public/blog/reverse-engineering-models/index.html:945
 #: website/public/blog/touhou-reconstruction/index.html:1109
-#: website/public/contributors/index.html:2278
+#: website/public/contributors/index.html:2506
 #: website/public/examples/dino-lab/index.html:502
 #: website/public/faq/index.html:770
 #: website/public/first-investigation/index.html:564
@@ -15761,16 +15751,16 @@ msgstr "{ph0}തുടങ്ങാം{ph1}"
 #: website/public/guides/index.html:360
 #: website/public/guides/javascript/index.html:541
 #: website/public/guides/native/index.html:542
-#: website/public/guides/new-to-ai-agents/index.html:421
-#: website/public/guides/reverse-engineering-with-ai/index.html:412
+#: website/public/guides/new-to-ai-agents/index.html:463
+#: website/public/guides/reverse-engineering-with-ai/index.html:446
 #: website/public/guides/rl-environments/index.html:549
-#: website/public/guides/what-is-reverse-engineering/index.html:399
-#: website/public/index.html:1556 website/public/showcase/aegis/index.html:844
-#: website/public/showcase/ctf/index.html:806
+#: website/public/guides/what-is-reverse-engineering/index.html:441
+#: website/public/index.html:1553 website/public/showcase/aegis/index.html:844
+#: website/public/showcase/ctf/index.html:807
 #: website/public/showcase/dx-ball/index.html:814
 #: website/public/showcase/index.html:423
 #: website/public/showcase/notion/index.html:662
-#: website/public/showcase/th04/index.html:831
+#: website/public/showcase/th04/index.html:832
 #, python-brace-format
 msgctxt "shared"
 msgid "{ph0}Guides{ph1}"
@@ -15779,9 +15769,9 @@ msgstr "{ph0}ഗൈഡുകൾ{ph1}"
 #. {ph0}: <a href="../showcase/">
 #. {ph1}: </a>
 #: website/public/blog/index.html:299
-#: website/public/blog/reverse-engineering-models/index.html:913
+#: website/public/blog/reverse-engineering-models/index.html:946
 #: website/public/blog/touhou-reconstruction/index.html:1110
-#: website/public/contributors/index.html:2279
+#: website/public/contributors/index.html:2507
 #: website/public/examples/dino-lab/index.html:503
 #: website/public/faq/index.html:771
 #: website/public/first-investigation/index.html:565
@@ -15791,16 +15781,16 @@ msgstr "{ph0}ഗൈഡുകൾ{ph1}"
 #: website/public/guides/index.html:361
 #: website/public/guides/javascript/index.html:542
 #: website/public/guides/native/index.html:543
-#: website/public/guides/new-to-ai-agents/index.html:422
-#: website/public/guides/reverse-engineering-with-ai/index.html:413
+#: website/public/guides/new-to-ai-agents/index.html:464
+#: website/public/guides/reverse-engineering-with-ai/index.html:447
 #: website/public/guides/rl-environments/index.html:550
-#: website/public/guides/what-is-reverse-engineering/index.html:400
-#: website/public/index.html:1557 website/public/showcase/aegis/index.html:845
-#: website/public/showcase/ctf/index.html:807
+#: website/public/guides/what-is-reverse-engineering/index.html:442
+#: website/public/index.html:1554 website/public/showcase/aegis/index.html:845
+#: website/public/showcase/ctf/index.html:808
 #: website/public/showcase/dx-ball/index.html:815
 #: website/public/showcase/index.html:424
 #: website/public/showcase/notion/index.html:663
-#: website/public/showcase/th04/index.html:832
+#: website/public/showcase/th04/index.html:833
 #, python-brace-format
 msgctxt "shared"
 msgid "{ph0}Showcases{ph1}"
@@ -15809,9 +15799,9 @@ msgstr "{ph0}ഉദാഹരണങ്ങൾ{ph1}"
 #. {ph0}: <a href="https://github.com/morluto/rea/tree/main/docs">
 #. {ph1}: </a>
 #: website/public/blog/index.html:301
-#: website/public/blog/reverse-engineering-models/index.html:915
+#: website/public/blog/reverse-engineering-models/index.html:948
 #: website/public/blog/touhou-reconstruction/index.html:1112
-#: website/public/contributors/index.html:2281
+#: website/public/contributors/index.html:2509
 #: website/public/examples/dino-lab/index.html:505
 #: website/public/faq/index.html:773
 #: website/public/first-investigation/index.html:567
@@ -15821,25 +15811,25 @@ msgstr "{ph0}ഉദാഹരണങ്ങൾ{ph1}"
 #: website/public/guides/index.html:363
 #: website/public/guides/javascript/index.html:544
 #: website/public/guides/native/index.html:545
-#: website/public/guides/new-to-ai-agents/index.html:424
-#: website/public/guides/reverse-engineering-with-ai/index.html:415
+#: website/public/guides/new-to-ai-agents/index.html:466
+#: website/public/guides/reverse-engineering-with-ai/index.html:449
 #: website/public/guides/rl-environments/index.html:552
-#: website/public/guides/what-is-reverse-engineering/index.html:402
-#: website/public/index.html:1559 website/public/showcase/aegis/index.html:847
-#: website/public/showcase/ctf/index.html:809
+#: website/public/guides/what-is-reverse-engineering/index.html:444
+#: website/public/index.html:1556 website/public/showcase/aegis/index.html:847
+#: website/public/showcase/ctf/index.html:810
 #: website/public/showcase/dx-ball/index.html:817
 #: website/public/showcase/index.html:426
 #: website/public/showcase/notion/index.html:665
-#: website/public/showcase/th04/index.html:834
+#: website/public/showcase/th04/index.html:835
 #, python-brace-format
 msgctxt "shared"
 msgid "{ph0}Docs{ph1}"
 msgstr "{ph0}ഡോക്യുമെന്റേഷൻ{ph1}"
 
 #: website/public/blog/index.html:305
-#: website/public/blog/reverse-engineering-models/index.html:919
+#: website/public/blog/reverse-engineering-models/index.html:952
 #: website/public/blog/touhou-reconstruction/index.html:1116
-#: website/public/contributors/index.html:2285
+#: website/public/contributors/index.html:2513
 #: website/public/examples/dino-lab/index.html:509
 #: website/public/faq/index.html:777
 #: website/public/first-investigation/index.html:571
@@ -15849,16 +15839,16 @@ msgstr "{ph0}ഡോക്യുമെന്റേഷൻ{ph1}"
 #: website/public/guides/index.html:367
 #: website/public/guides/javascript/index.html:548
 #: website/public/guides/native/index.html:549
-#: website/public/guides/new-to-ai-agents/index.html:428
-#: website/public/guides/reverse-engineering-with-ai/index.html:419
+#: website/public/guides/new-to-ai-agents/index.html:470
+#: website/public/guides/reverse-engineering-with-ai/index.html:453
 #: website/public/guides/rl-environments/index.html:556
-#: website/public/guides/what-is-reverse-engineering/index.html:406
-#: website/public/index.html:1563 website/public/showcase/aegis/index.html:851
-#: website/public/showcase/ctf/index.html:813
+#: website/public/guides/what-is-reverse-engineering/index.html:448
+#: website/public/index.html:1560 website/public/showcase/aegis/index.html:851
+#: website/public/showcase/ctf/index.html:814
 #: website/public/showcase/dx-ball/index.html:821
 #: website/public/showcase/index.html:430
 #: website/public/showcase/notion/index.html:669
-#: website/public/showcase/th04/index.html:838
+#: website/public/showcase/th04/index.html:839
 msgctxt "shared"
 msgid "Community"
 msgstr "കമ്മ്യൂണിറ്റി"
@@ -15866,9 +15856,9 @@ msgstr "കമ്മ്യൂണിറ്റി"
 #. {ph0}: <a href="https://x.com/intent/follow?screen_name=reatools">
 #. {ph1}: </a>
 #: website/public/blog/index.html:309
-#: website/public/blog/reverse-engineering-models/index.html:923
+#: website/public/blog/reverse-engineering-models/index.html:956
 #: website/public/blog/touhou-reconstruction/index.html:1120
-#: website/public/contributors/index.html:2289
+#: website/public/contributors/index.html:2517
 #: website/public/examples/dino-lab/index.html:513
 #: website/public/faq/index.html:781
 #: website/public/first-investigation/index.html:575
@@ -15878,16 +15868,16 @@ msgstr "കമ്മ്യൂണിറ്റി"
 #: website/public/guides/index.html:371
 #: website/public/guides/javascript/index.html:552
 #: website/public/guides/native/index.html:553
-#: website/public/guides/new-to-ai-agents/index.html:432
-#: website/public/guides/reverse-engineering-with-ai/index.html:423
+#: website/public/guides/new-to-ai-agents/index.html:474
+#: website/public/guides/reverse-engineering-with-ai/index.html:457
 #: website/public/guides/rl-environments/index.html:560
-#: website/public/guides/what-is-reverse-engineering/index.html:410
-#: website/public/index.html:1567 website/public/showcase/aegis/index.html:855
-#: website/public/showcase/ctf/index.html:817
+#: website/public/guides/what-is-reverse-engineering/index.html:452
+#: website/public/index.html:1564 website/public/showcase/aegis/index.html:855
+#: website/public/showcase/ctf/index.html:818
 #: website/public/showcase/dx-ball/index.html:825
 #: website/public/showcase/index.html:434
 #: website/public/showcase/notion/index.html:673
-#: website/public/showcase/th04/index.html:842
+#: website/public/showcase/th04/index.html:843
 #, python-brace-format
 msgctxt "shared"
 msgid "{ph0}X{ph1}"
@@ -15896,9 +15886,9 @@ msgstr "{ph0}X{ph1}"
 #. {ph0}: <a href="../contributors/">
 #. {ph1}: </a>
 #: website/public/blog/index.html:310
-#: website/public/blog/reverse-engineering-models/index.html:924
+#: website/public/blog/reverse-engineering-models/index.html:957
 #: website/public/blog/touhou-reconstruction/index.html:1121
-#: website/public/contributors/index.html:2290
+#: website/public/contributors/index.html:2518
 #: website/public/examples/dino-lab/index.html:514
 #: website/public/faq/index.html:782
 #: website/public/first-investigation/index.html:576
@@ -15908,16 +15898,16 @@ msgstr "{ph0}X{ph1}"
 #: website/public/guides/index.html:372
 #: website/public/guides/javascript/index.html:553
 #: website/public/guides/native/index.html:554
-#: website/public/guides/new-to-ai-agents/index.html:433
-#: website/public/guides/reverse-engineering-with-ai/index.html:424
+#: website/public/guides/new-to-ai-agents/index.html:475
+#: website/public/guides/reverse-engineering-with-ai/index.html:458
 #: website/public/guides/rl-environments/index.html:561
-#: website/public/guides/what-is-reverse-engineering/index.html:411
-#: website/public/index.html:1568 website/public/showcase/aegis/index.html:856
-#: website/public/showcase/ctf/index.html:818
+#: website/public/guides/what-is-reverse-engineering/index.html:453
+#: website/public/index.html:1565 website/public/showcase/aegis/index.html:856
+#: website/public/showcase/ctf/index.html:819
 #: website/public/showcase/dx-ball/index.html:826
 #: website/public/showcase/index.html:435
 #: website/public/showcase/notion/index.html:674
-#: website/public/showcase/th04/index.html:843
+#: website/public/showcase/th04/index.html:844
 #, python-brace-format
 msgctxt "shared"
 msgid "{ph0}Contributors{ph1}"
@@ -15926,9 +15916,9 @@ msgstr "{ph0}സംഭാവകർ{ph1}"
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/LICENSE">
 #. {ph1}: </a>
 #: website/public/blog/index.html:314
-#: website/public/blog/reverse-engineering-models/index.html:928
+#: website/public/blog/reverse-engineering-models/index.html:961
 #: website/public/blog/touhou-reconstruction/index.html:1125
-#: website/public/contributors/index.html:2294
+#: website/public/contributors/index.html:2522
 #: website/public/examples/dino-lab/index.html:518
 #: website/public/faq/index.html:786
 #: website/public/first-investigation/index.html:580
@@ -15938,16 +15928,16 @@ msgstr "{ph0}സംഭാവകർ{ph1}"
 #: website/public/guides/index.html:376
 #: website/public/guides/javascript/index.html:557
 #: website/public/guides/native/index.html:558
-#: website/public/guides/new-to-ai-agents/index.html:437
-#: website/public/guides/reverse-engineering-with-ai/index.html:428
+#: website/public/guides/new-to-ai-agents/index.html:479
+#: website/public/guides/reverse-engineering-with-ai/index.html:462
 #: website/public/guides/rl-environments/index.html:565
-#: website/public/guides/what-is-reverse-engineering/index.html:415
-#: website/public/index.html:1572 website/public/showcase/aegis/index.html:860
-#: website/public/showcase/ctf/index.html:822
+#: website/public/guides/what-is-reverse-engineering/index.html:457
+#: website/public/index.html:1569 website/public/showcase/aegis/index.html:860
+#: website/public/showcase/ctf/index.html:823
 #: website/public/showcase/dx-ball/index.html:830
 #: website/public/showcase/index.html:439
 #: website/public/showcase/notion/index.html:678
-#: website/public/showcase/th04/index.html:847
+#: website/public/showcase/th04/index.html:848
 #, python-brace-format
 msgctxt "shared"
 msgid "{ph0}MIT license{ph1}"
@@ -16725,12 +16715,12 @@ msgstr ""
 "ചെയ്യാനുമുള്ള സൗജന്യ ടൂളുകൾ REA നിങ്ങളുടെ ഏജന്റിന് നൽകുന്നു, എല്ലാം "
 "നിങ്ങളുടെ സ്വന്തം കമ്പ്യൂട്ടറിൽ."
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:282
+#: website/public/guides/reverse-engineering-with-ai/index.html:316
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid "What it can work out"
 msgstr "അതിന് എന്ത് കണ്ടെത്താം"
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:283
+#: website/public/guides/reverse-engineering-with-ai/index.html:317
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid "Each of these started with one plain question:"
 msgstr "ഇവ ഓരോന്നും ലളിതമായ ഒരു ചോദ്യത്തിൽ നിന്നാണ് തുടങ്ങിയത്:"
@@ -16739,7 +16729,7 @@ msgstr "ഇവ ഓരോന്നും ലളിതമായ ഒരു ചോ�
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/reverse-engineering-with-ai/index.html:285
+#: website/public/guides/reverse-engineering-with-ai/index.html:319
 #, python-brace-format
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
@@ -16753,7 +16743,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/reverse-engineering-with-ai/index.html:290
+#: website/public/guides/reverse-engineering-with-ai/index.html:324
 #, python-brace-format
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
@@ -16767,7 +16757,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/reverse-engineering-with-ai/index.html:295
+#: website/public/guides/reverse-engineering-with-ai/index.html:329
 #, python-brace-format
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
@@ -16782,7 +16772,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/reverse-engineering-with-ai/index.html:300
+#: website/public/guides/reverse-engineering-with-ai/index.html:334
 #, python-brace-format
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
@@ -16796,7 +16786,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/guides/reverse-engineering-with-ai/index.html:305
+#: website/public/guides/reverse-engineering-with-ai/index.html:339
 #, python-brace-format
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
@@ -16807,12 +16797,12 @@ msgstr ""
 "അയയ്ക്കുന്നത്?{ph1}{ph2}ഒരു ക്ലിക്ക്, റെക്കോർഡ് ചെയ്ത ഒരു അഭ്യർത്ഥന, അതിന് "
 "പിന്നിലെ കോഡ്.{ph3}"
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:315
+#: website/public/guides/reverse-engineering-with-ai/index.html:349
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid "Checking its answers"
 msgstr "ഉത്തരങ്ങൾ പരിശോധിക്കൽ"
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:316
+#: website/public/guides/reverse-engineering-with-ai/index.html:350
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
 "An AI can sound sure and still be wrong, so treat its first answer as a good"
@@ -16823,7 +16813,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/guides/reverse-engineering-with-ai/index.html:321
+#: website/public/guides/reverse-engineering-with-ai/index.html:355
 #, python-brace-format
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
@@ -16836,7 +16826,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/guides/reverse-engineering-with-ai/index.html:325
+#: website/public/guides/reverse-engineering-with-ai/index.html:359
 #, python-brace-format
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
@@ -16850,7 +16840,7 @@ msgstr ""
 #. {ph1}: </strong>
 #. {ph2}: <a href="../../first-investigation/">
 #. {ph3}: </a>
-#: website/public/guides/reverse-engineering-with-ai/index.html:329
+#: website/public/guides/reverse-engineering-with-ai/index.html:363
 #, python-brace-format
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
@@ -16862,12 +16852,12 @@ msgstr ""
 "എന്ത് ചെയ്യുമെന്ന് ചോദിക്കുക, എന്നിട്ട് അത് റൺ ചെയ്യുക. {ph2}ആദ്യ ശ്രമ "
 "പരിശീലനം{ph3} അവസാനിക്കുന്നത് കൃത്യമായി ഇത്തരമൊരു പരിശോധനയോടെയാണ്."
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:338
+#: website/public/guides/reverse-engineering-with-ai/index.html:372
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid "Limits"
 msgstr "പരിമിതികൾ"
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:340
+#: website/public/guides/reverse-engineering-with-ai/index.html:374
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
 "REA reads and observes programs. It does not change them or break copy "
@@ -16876,7 +16866,7 @@ msgstr ""
 "REA പ്രോഗ്രാമുകൾ വായിക്കുകയും നിരീക്ഷിക്കുകയും ചെയ്യുന്നു. അത് അവയെ "
 "മാറ്റുകയോ കോപ്പി പ്രൊട്ടക്ഷൻ തകർക്കുകയോ ചെയ്യുന്നില്ല."
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:344
+#: website/public/guides/reverse-engineering-with-ai/index.html:378
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
 "Large or deliberately scrambled programs take longer, and some questions "
@@ -16886,7 +16876,7 @@ msgstr ""
 "മറ്റൊരു വഴിയിലൂടെ പരിശോധിക്കാൻ കഴിയുന്നതുവരെ ചില ചോദ്യങ്ങൾ ഉത്തരമില്ലാതെ "
 "തുടരും."
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:348
+#: website/public/guides/reverse-engineering-with-ai/index.html:382
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
 "REA runs on your computer. What your agent sends to its AI model is covered "
@@ -16897,7 +16887,7 @@ msgstr ""
 
 #. {ph0}: <a href="../what-is-reverse-engineering/#legal" >
 #. {ph1}: </a >
-#: website/public/guides/reverse-engineering-with-ai/index.html:352
+#: website/public/guides/reverse-engineering-with-ai/index.html:386
 #, python-brace-format
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
@@ -16907,12 +16897,12 @@ msgstr ""
 "നിങ്ങൾ പഠിക്കുന്ന സോഫ്റ്റ്‌വെയറിന്റെ ലൈസൻസ് മാനിക്കുക. {ph0}റിവേഴ്സ് "
 "എഞ്ചിനീയറിംഗ് നിയമപരമാണോ?{ph1}"
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:361
+#: website/public/guides/reverse-engineering-with-ai/index.html:395
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid "Start"
 msgstr "തുടങ്ങാം"
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:362
+#: website/public/guides/reverse-engineering-with-ai/index.html:396
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
 "REA is free and open source for macOS, Windows and Linux. Run this in a "
@@ -16922,12 +16912,12 @@ msgstr ""
 "സോഫ്റ്റ്‌വെയറാണ്. ഇത് ഒരു ടെർമിനലിൽ റൺ ചെയ്യുക, അല്ലെങ്കിൽ നിങ്ങൾക്കായി റൺ "
 "ചെയ്യാൻ ഏജന്റിനോട് ആവശ്യപ്പെടുക:"
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:368
+#: website/public/guides/reverse-engineering-with-ai/index.html:402
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid "Terminal · set up REA"
 msgstr "ടെർമിനൽ · REA സെറ്റപ്പ് ചെയ്യുക"
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:369
+#: website/public/guides/reverse-engineering-with-ai/index.html:403
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid "Copy"
 msgstr "കോപ്പി"
@@ -16936,7 +16926,7 @@ msgstr "കോപ്പി"
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/reverse-engineering-with-ai/index.html:381
+#: website/public/guides/reverse-engineering-with-ai/index.html:415
 #, python-brace-format
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
@@ -16949,7 +16939,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/guides/reverse-engineering-with-ai/index.html:385
+#: website/public/guides/reverse-engineering-with-ai/index.html:419
 #, python-brace-format
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid ""
@@ -16974,12 +16964,12 @@ msgstr ""
 "AI ഏജന്റുകൾ ആപ്പുകളും ഗെയിമുകളും വെബ്സൈറ്റുകളും റിവേഴ്സ് എഞ്ചിനീയർ ചെയ്യുന്ന"
 " വിധം: എന്ത് കണ്ടെത്താം, ഉത്തരങ്ങൾ എങ്ങനെ പരിശോധിക്കാം, എങ്ങനെ തുടങ്ങാം."
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:369
+#: website/public/guides/reverse-engineering-with-ai/index.html:403
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid "Copy REA setup command"
 msgstr "REA സെറ്റപ്പ് കമാൻഡ് കോപ്പി ചെയ്യുക"
 
-#: website/public/guides/reverse-engineering-with-ai/index.html:432
+#: website/public/guides/reverse-engineering-with-ai/index.html:466
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
 msgid "Back to top"
 msgstr "മുകളിലേക്ക് മടങ്ങുക"
@@ -17013,15 +17003,15 @@ msgstr ""
 "യഥാർത്ഥ പ്ലാനുകൾ ഇല്ലാതെ, പൂർത്തിയായ ഒരു വസ്തുവിനെ പഠിച്ച് അത് എങ്ങനെ "
 "പ്രവർത്തിക്കുന്നു എന്ന് കണ്ടെത്തുന്നതാണ് റിവേഴ്സ് എഞ്ചിനീയറിംഗ്."
 
-#: website/public/guides/what-is-reverse-engineering/index.html:234
-#: website/public/guides/what-is-reverse-engineering/index.html:233
+#: website/public/guides/what-is-reverse-engineering/index.html:242
+#: website/public/guides/what-is-reverse-engineering/index.html:241
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "On this page"
 msgstr "ഈ പേജിൽ"
 
 #. {ph0}: <a href="#meaning">
 #. {ph1}: </a>
-#: website/public/guides/what-is-reverse-engineering/index.html:236
+#: website/public/guides/what-is-reverse-engineering/index.html:244
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "{ph0}The idea{ph1}"
@@ -17029,7 +17019,7 @@ msgstr "{ph0}ആശയം{ph1}"
 
 #. {ph0}: <a href="#software">
 #. {ph1}: </a>
-#: website/public/guides/what-is-reverse-engineering/index.html:237
+#: website/public/guides/what-is-reverse-engineering/index.html:245
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "{ph0}Reverse engineering software{ph1}"
@@ -17037,7 +17027,7 @@ msgstr "{ph0}സോഫ്റ്റ്‌വെയർ റിവേഴ്സ് �
 
 #. {ph0}: <a href="#why">
 #. {ph1}: </a>
-#: website/public/guides/what-is-reverse-engineering/index.html:238
+#: website/public/guides/what-is-reverse-engineering/index.html:246
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "{ph0}Why people do it{ph1}"
@@ -17045,7 +17035,7 @@ msgstr "{ph0}ആളുകൾ എന്തിന് ഇത് ചെയ്യു�
 
 #. {ph0}: <a href="#how">
 #. {ph1}: </a>
-#: website/public/guides/what-is-reverse-engineering/index.html:239
+#: website/public/guides/what-is-reverse-engineering/index.html:247
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "{ph0}How it works{ph1}"
@@ -17053,7 +17043,7 @@ msgstr "{ph0}ഇത് എങ്ങനെ പ്രവർത്തിക്ക�
 
 #. {ph0}: <a href="#legal">
 #. {ph1}: </a>
-#: website/public/guides/what-is-reverse-engineering/index.html:240
+#: website/public/guides/what-is-reverse-engineering/index.html:248
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "{ph0}Is it legal?{ph1}"
@@ -17061,18 +17051,18 @@ msgstr "{ph0}ഇത് നിയമപരമാണോ?{ph1}"
 
 #. {ph0}: <a href="#ai">
 #. {ph1}: </a>
-#: website/public/guides/what-is-reverse-engineering/index.html:241
+#: website/public/guides/what-is-reverse-engineering/index.html:249
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "{ph0}Where AI comes in{ph1}"
 msgstr "{ph0}AI-യുടെ പങ്ക്{ph1}"
 
-#: website/public/guides/what-is-reverse-engineering/index.html:246
+#: website/public/guides/what-is-reverse-engineering/index.html:254
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "The idea"
 msgstr "ആശയം"
 
-#: website/public/guides/what-is-reverse-engineering/index.html:247
+#: website/public/guides/what-is-reverse-engineering/index.html:255
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
 "Normal engineering goes from a plan to a product. Reverse engineering goes "
@@ -17082,7 +17072,7 @@ msgstr ""
 "റിവേഴ്സ് എഞ്ചിനീയറിംഗ് മറുദിശയിലാണ്: ഉൽപ്പന്നത്തിൽ നിന്ന് തുടങ്ങി അത് എങ്ങനെ"
 " ഉണ്ടാക്കി എന്നതിലേക്ക് പിന്നോട്ട് പോകുന്നു."
 
-#: website/public/guides/what-is-reverse-engineering/index.html:252
+#: website/public/guides/what-is-reverse-engineering/index.html:260
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
 "You have probably done it already. Tasting a dish and guessing the recipe is"
@@ -17094,12 +17084,12 @@ msgstr ""
 "തുറന്ന് ഏത് ഭാഗമാണ് നിന്നുപോയതെന്ന് നോക്കുന്നതും, ഒരു മാജിക് ട്രിക്ക് ആ "
 "നീക്കം പിടികിട്ടുന്നതുവരെ വീണ്ടും വീണ്ടും കാണുന്നതും അങ്ങനെ തന്നെ."
 
-#: website/public/guides/what-is-reverse-engineering/index.html:260
+#: website/public/guides/what-is-reverse-engineering/index.html:268
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "Reverse engineering software"
 msgstr "സോഫ്റ്റ്‌വെയർ റിവേഴ്സ് എഞ്ചിനീയറിംഗ്"
 
-#: website/public/guides/what-is-reverse-engineering/index.html:261
+#: website/public/guides/what-is-reverse-engineering/index.html:269
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
 "Apps, games and websites are built from source code that people can read. "
@@ -17115,7 +17105,7 @@ msgstr ""
 "ചുരുക്കിയ സ്ക്രിപ്റ്റുകൾ. വായിക്കാവുന്ന സോഴ്സ് കോഡ് അത് നിർമ്മിച്ച "
 "കമ്പനിയുടെ കൈയിൽ തന്നെ ഇരിക്കും."
 
-#: website/public/guides/what-is-reverse-engineering/index.html:268
+#: website/public/guides/what-is-reverse-engineering/index.html:276
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
 "Software reverse engineering answers questions about the program you "
@@ -17129,14 +17119,14 @@ msgstr ""
 "അയയ്ക്കുന്നു? ഈ ഗെയിമിന്റെ വേഗത കൂടുന്നത് എന്തുകൊണ്ട്? ഉത്തരം "
 "പ്രോഗ്രാമിനുള്ളിലുണ്ട്; അത് വായിക്കാനുള്ള വഴിയാണ് റിവേഴ്സ് എഞ്ചിനീയറിംഗ്."
 
-#: website/public/guides/what-is-reverse-engineering/index.html:277
+#: website/public/guides/what-is-reverse-engineering/index.html:285
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "Why people do it"
 msgstr "ആളുകൾ എന്തിന് ഇത് ചെയ്യുന്നു"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/guides/what-is-reverse-engineering/index.html:279
+#: website/public/guides/what-is-reverse-engineering/index.html:287
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
@@ -17152,7 +17142,7 @@ msgstr ""
 #. {ph3}: </a>
 #. {ph4}: <a href="../../showcase/th04/">
 #. {ph5}: </a>
-#: website/public/guides/what-is-reverse-engineering/index.html:283
+#: website/public/guides/what-is-reverse-engineering/index.html:291
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
@@ -17166,7 +17156,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/guides/what-is-reverse-engineering/index.html:289
+#: website/public/guides/what-is-reverse-engineering/index.html:297
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
@@ -17178,7 +17168,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/guides/what-is-reverse-engineering/index.html:293
+#: website/public/guides/what-is-reverse-engineering/index.html:301
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
@@ -17190,7 +17180,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/guides/what-is-reverse-engineering/index.html:297
+#: website/public/guides/what-is-reverse-engineering/index.html:305
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
@@ -17200,12 +17190,12 @@ msgstr ""
 "{ph0}പഠിക്കാനും കളിക്കാനും.{ph1} പസിൽ മത്സരങ്ങൾ (CTF-കൾ), ഗെയിം മോഡുകൾ, ഒരു "
 "കാര്യം എങ്ങനെ നിർമ്മിച്ചു എന്നറിയാനുള്ള ജിജ്ഞാസ."
 
-#: website/public/guides/what-is-reverse-engineering/index.html:305
+#: website/public/guides/what-is-reverse-engineering/index.html:313
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "How it works"
 msgstr "ഇത് എങ്ങനെ പ്രവർത്തിക്കുന്നു"
 
-#: website/public/guides/what-is-reverse-engineering/index.html:306
+#: website/public/guides/what-is-reverse-engineering/index.html:314
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "There are three main ways to look at a program:"
 msgstr "ഒരു പ്രോഗ്രാമിനെ നോക്കാൻ മൂന്ന് പ്രധാന വഴികളുണ്ട്:"
@@ -17214,7 +17204,7 @@ msgstr "ഒരു പ്രോഗ്രാമിനെ നോക്കാൻ മ
 #. {ph1}: </strong>
 #. {ph2}: <a href="../browser/">
 #. {ph3}: </a>
-#: website/public/guides/what-is-reverse-engineering/index.html:308
+#: website/public/guides/what-is-reverse-engineering/index.html:316
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
@@ -17231,7 +17221,7 @@ msgstr ""
 #. {ph1}: </strong>
 #. {ph2}: <a href="../../first-investigation/">
 #. {ph3}: </a>
-#: website/public/guides/what-is-reverse-engineering/index.html:314
+#: website/public/guides/what-is-reverse-engineering/index.html:322
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
@@ -17248,7 +17238,7 @@ msgstr ""
 #. {ph1}: </strong>
 #. {ph2}: <a href="../native/">
 #. {ph3}: </a>
-#: website/public/guides/what-is-reverse-engineering/index.html:320
+#: website/public/guides/what-is-reverse-engineering/index.html:328
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
@@ -17261,7 +17251,7 @@ msgstr ""
 "വായിക്കാവുന്ന ഘട്ടങ്ങളാക്കി തിരികെ മാറ്റാം. {ph2}നേറ്റീവ് ഗൈഡ്{ph3} ഒരു "
 "കണക്കുകൂട്ടലിലൂടെ കൊണ്ടുപോകുന്നു."
 
-#: website/public/guides/what-is-reverse-engineering/index.html:328
+#: website/public/guides/what-is-reverse-engineering/index.html:336
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
 "Each step gives clues, not certainty. Good reverse engineering checks its "
@@ -17272,12 +17262,12 @@ msgstr ""
 "അതിന്റെ വിശദീകരണം പരിശോധിക്കുന്നു, ഉദാഹരണത്തിന് പ്രോഗ്രാം എന്ത് ചെയ്യുമെന്ന്"
 " പ്രവചിച്ച് അത് റൺ ചെയ്തുനോക്കി."
 
-#: website/public/guides/what-is-reverse-engineering/index.html:335
+#: website/public/guides/what-is-reverse-engineering/index.html:343
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "Is it legal?"
 msgstr "ഇത് നിയമപരമാണോ?"
 
-#: website/public/guides/what-is-reverse-engineering/index.html:336
+#: website/public/guides/what-is-reverse-engineering/index.html:344
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
 "Often, yes, but it depends on where you live, what you do with what you "
@@ -17295,7 +17285,7 @@ msgstr ""
 "മറ്റൊരാളുടെ കോഡ് നിങ്ങളുടെ ഉൽപ്പന്നത്തിലേക്ക് പകർത്തുന്നതും നിങ്ങൾ ഒപ്പിട്ട "
 "ലൈസൻസ് അവഗണിക്കുന്നതും വ്യത്യസ്തമായ കാര്യമായേക്കാം."
 
-#: website/public/guides/what-is-reverse-engineering/index.html:345
+#: website/public/guides/what-is-reverse-engineering/index.html:353
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
 "This page is not legal advice. If you plan to publish or sell what you "
@@ -17305,14 +17295,14 @@ msgstr ""
 "ഉദ്ദേശിക്കുന്നുണ്ടെങ്കിൽ, ആദ്യം ലൈസൻസും നിങ്ങളുടെ നാട്ടിലെ നിയമവും "
 "പരിശോധിക്കുക."
 
-#: website/public/guides/what-is-reverse-engineering/index.html:351
+#: website/public/guides/what-is-reverse-engineering/index.html:359
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "Where AI comes in"
 msgstr "AI-യുടെ പങ്ക്"
 
 #. {ph0}: <a href="../reverse-engineering-with-ai/" >
 #. {ph1}: </a >
-#: website/public/guides/what-is-reverse-engineering/index.html:352
+#: website/public/guides/what-is-reverse-engineering/index.html:360
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
@@ -17332,7 +17322,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/guides/what-is-reverse-engineering/index.html:362
+#: website/public/guides/what-is-reverse-engineering/index.html:404
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
@@ -17346,7 +17336,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/what-is-reverse-engineering/index.html:369
+#: website/public/guides/what-is-reverse-engineering/index.html:411
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
@@ -17361,7 +17351,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/what-is-reverse-engineering/index.html:374
+#: website/public/guides/what-is-reverse-engineering/index.html:416
 #, python-brace-format
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid ""
@@ -17386,7 +17376,7 @@ msgstr ""
 "കണ്ടെത്തുന്നതാണ് റിവേഴ്സ് എഞ്ചിനീയറിംഗ്. ഉദാഹരണങ്ങളും ഉപയോഗങ്ങളും "
 "പരിമിതികളുമുള്ള ലളിതമായ ഗൈഡ്."
 
-#: website/public/guides/what-is-reverse-engineering/index.html:419
+#: website/public/guides/what-is-reverse-engineering/index.html:461
 msgctxt "page:guides/what-is-reverse-engineering/index.html"
 msgid "Back to top"
 msgstr "മുകളിലേക്ക് മടങ്ങുക"
@@ -17743,15 +17733,15 @@ msgstr ""
 "ഏജന്റ് ആണ്: നിങ്ങളുടെ കമ്പ്യൂട്ടറിൽ പ്രവർത്തിക്കാൻ കഴിയുന്ന ഒരു AI സഹായി. "
 "അതിന്റെ അർത്ഥം എന്താണെന്നും എങ്ങനെ തുടങ്ങാമെന്നും ഈ പേജ് വിശദീകരിക്കുന്നു."
 
-#: website/public/guides/new-to-ai-agents/index.html:235
-#: website/public/guides/new-to-ai-agents/index.html:234
+#: website/public/guides/new-to-ai-agents/index.html:243
+#: website/public/guides/new-to-ai-agents/index.html:242
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "On this page"
 msgstr "ഈ പേജിൽ"
 
 #. {ph0}: <a href="#what">
 #. {ph1}: </a>
-#: website/public/guides/new-to-ai-agents/index.html:237
+#: website/public/guides/new-to-ai-agents/index.html:245
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "{ph0}What is a coding agent?{ph1}"
@@ -17759,7 +17749,7 @@ msgstr "{ph0}എന്താണ് കോഡിംഗ് ഏജന്റ്?{ph1
 
 #. {ph0}: <a href="#need">
 #. {ph1}: </a>
-#: website/public/guides/new-to-ai-agents/index.html:239
+#: website/public/guides/new-to-ai-agents/index.html:247
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "{ph0}What you need{ph1}"
@@ -17767,7 +17757,7 @@ msgstr "{ph0}നിങ്ങൾക്ക് വേണ്ടത്{ph1}"
 
 #. {ph0}: <a href="#rea">
 #. {ph1}: </a>
-#: website/public/guides/new-to-ai-agents/index.html:240
+#: website/public/guides/new-to-ai-agents/index.html:248
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "{ph0}How REA fits in{ph1}"
@@ -17775,7 +17765,7 @@ msgstr "{ph0}REA എവിടെ വരുന്നു{ph1}"
 
 #. {ph0}: <a href="#safe">
 #. {ph1}: </a>
-#: website/public/guides/new-to-ai-agents/index.html:241
+#: website/public/guides/new-to-ai-agents/index.html:249
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "{ph0}Is it safe?{ph1}"
@@ -17783,7 +17773,7 @@ msgstr "{ph0}ഇത് സുരക്ഷിതമാണോ?{ph1}"
 
 #. {ph0}: <a href="#ask">
 #. {ph1}: </a>
-#: website/public/guides/new-to-ai-agents/index.html:242
+#: website/public/guides/new-to-ai-agents/index.html:250
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "{ph0}Good first questions{ph1}"
@@ -17791,18 +17781,18 @@ msgstr "{ph0}തുടക്കത്തിന് നല്ല ചോദ്യ�
 
 #. {ph0}: <a href="#next">
 #. {ph1}: </a>
-#: website/public/guides/new-to-ai-agents/index.html:243
+#: website/public/guides/new-to-ai-agents/index.html:251
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "{ph0}Next step{ph1}"
 msgstr "{ph0}അടുത്ത ഘട്ടം{ph1}"
 
-#: website/public/guides/new-to-ai-agents/index.html:248
+#: website/public/guides/new-to-ai-agents/index.html:256
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "What is a coding agent?"
 msgstr "എന്താണ് കോഡിംഗ് ഏജന്റ്?"
 
-#: website/public/guides/new-to-ai-agents/index.html:249
+#: website/public/guides/new-to-ai-agents/index.html:257
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
 "A chatbot answers in a chat window. A coding agent can also do things on "
@@ -17813,7 +17803,7 @@ msgstr ""
 " കമ്പ്യൂട്ടറിൽ കാര്യങ്ങൾ ചെയ്യാനും കഴിയും: ഫയലുകൾ തുറക്കുക, പ്രോഗ്രാമുകൾ "
 "പ്രവർത്തിപ്പിക്കുക, ഫലങ്ങൾ നോക്കുക, എന്നിട്ട് കണ്ടെത്തിയത് നിങ്ങളോട് പറയുക."
 
-#: website/public/guides/new-to-ai-agents/index.html:254
+#: website/public/guides/new-to-ai-agents/index.html:262
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
 "You talk to it in plain words, the way you would ask a person. It works in "
@@ -17829,7 +17819,7 @@ msgstr ""
 #. {ph3}: <span translate="no">Cursor</span>
 #. {ph4}: <span translate="no">VS Code</span>
 #. {ph5}: <span translate="no">Claude Desktop</span>
-#: website/public/guides/new-to-ai-agents/index.html:258
+#: website/public/guides/new-to-ai-agents/index.html:266
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
@@ -17841,17 +17831,17 @@ msgstr ""
 "പ്രവർത്തിക്കുന്നു. മറ്റു ചിലത് {ph3} അല്ലെങ്കിൽ {ph4} പോലുള്ള കോഡ് "
 "എഡിറ്ററിനുള്ളിലോ {ph5} പോലുള്ള ഡെസ്ക്ടോപ്പ് ആപ്പിലോ ആണ്."
 
-#: website/public/guides/new-to-ai-agents/index.html:308
+#: website/public/guides/new-to-ai-agents/index.html:316
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "What you need"
 msgstr "നിങ്ങൾക്ക് വേണ്ടത്"
 
-#: website/public/guides/new-to-ai-agents/index.html:310
+#: website/public/guides/new-to-ai-agents/index.html:318
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "A computer running Windows, macOS or Linux."
 msgstr "Windows, macOS അല്ലെങ്കിൽ Linux ഉള്ള ഒരു കമ്പ്യൂട്ടർ."
 
-#: website/public/guides/new-to-ai-agents/index.html:311
+#: website/public/guides/new-to-ai-agents/index.html:319
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
 "An account with the company behind your agent. Check its plans before you "
@@ -17862,7 +17852,7 @@ msgstr ""
 "വേണം."
 
 #. {ph0}: <span translate="no">Node.js</span>
-#: website/public/guides/new-to-ai-agents/index.html:315
+#: website/public/guides/new-to-ai-agents/index.html:323
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
@@ -17873,17 +17863,17 @@ msgstr ""
 "പരിശോധിക്കാമെന്നും എങ്ങനെ ഇൻസ്റ്റാൾ ചെയ്യാമെന്നും സെറ്റപ്പ് ഗൈഡ് "
 "കാണിക്കുന്നു."
 
-#: website/public/guides/new-to-ai-agents/index.html:320
+#: website/public/guides/new-to-ai-agents/index.html:328
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "REA itself is free and open source."
 msgstr "REA തന്നെ സൗജന്യവും ഓപ്പൺ സോഴ്സുമാണ്."
 
-#: website/public/guides/new-to-ai-agents/index.html:323
+#: website/public/guides/new-to-ai-agents/index.html:331
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "How REA fits in"
 msgstr "REA എവിടെ വരുന്നു"
 
-#: website/public/guides/new-to-ai-agents/index.html:324
+#: website/public/guides/new-to-ai-agents/index.html:332
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
 "On its own, an agent can't easily see inside a finished app. REA gives it "
@@ -17897,7 +17887,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/guides/new-to-ai-agents/index.html:330
+#: website/public/guides/new-to-ai-agents/index.html:372
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
@@ -17909,7 +17899,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/guides/new-to-ai-agents/index.html:334
+#: website/public/guides/new-to-ai-agents/index.html:376
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
@@ -17922,7 +17912,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/guides/new-to-ai-agents/index.html:338
+#: website/public/guides/new-to-ai-agents/index.html:380
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
@@ -17932,12 +17922,12 @@ msgstr ""
 "{ph0}നിങ്ങളുടെ ചോദ്യം ചോദിക്കുക.{ph1} ഉദാഹരണത്തിന്: “REA ഉപയോഗിച്ച് ഈ ഗെയിം "
 "പരിശോധിക്കൂ. ഇത് എന്തുകൊണ്ടാണ് വേഗം കൂടുന്നത്?”"
 
-#: website/public/guides/new-to-ai-agents/index.html:345
+#: website/public/guides/new-to-ai-agents/index.html:387
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "Is it safe?"
 msgstr "ഇത് സുരക്ഷിതമാണോ?"
 
-#: website/public/guides/new-to-ai-agents/index.html:346
+#: website/public/guides/new-to-ai-agents/index.html:388
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
 "You stay in charge. Most agents ask before they run a command or change a "
@@ -17949,7 +17939,7 @@ msgstr ""
 "REA-യുടെ സെറ്റപ്പ് അത് വരുത്തുന്ന ഓരോ മാറ്റവും കാണിച്ച് ആദ്യം നിങ്ങളുടെ "
 "അനുമതി ചോദിക്കുന്നു."
 
-#: website/public/guides/new-to-ai-agents/index.html:351
+#: website/public/guides/new-to-ai-agents/index.html:393
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
 "REA does its analysis on your own computer. Your agent still sends your "
@@ -17964,7 +17954,7 @@ msgstr ""
 
 #. {ph0}: <a href="../what-is-reverse-engineering/#legal" >
 #. {ph1}: </a >
-#: website/public/guides/new-to-ai-agents/index.html:357
+#: website/public/guides/new-to-ai-agents/index.html:399
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
@@ -17974,7 +17964,7 @@ msgstr ""
 "പരിശോധിക്കാൻ അനുവാദമുള്ള സോഫ്റ്റ്‌വെയർ മാത്രം പരിശോധിക്കുക. {ph0}റിവേഴ്സ് "
 "എഞ്ചിനീയറിംഗ് എപ്പോഴാണ് നിയമപരമെന്ന് വായിക്കുക{ph1}."
 
-#: website/public/guides/new-to-ai-agents/index.html:365
+#: website/public/guides/new-to-ai-agents/index.html:407
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "Good first questions"
 msgstr "തുടക്കത്തിന് നല്ല ചോദ്യങ്ങൾ"
@@ -17983,7 +17973,7 @@ msgstr "തുടക്കത്തിന് നല്ല ചോദ്യങ്�
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/new-to-ai-agents/index.html:367
+#: website/public/guides/new-to-ai-agents/index.html:409
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
@@ -17997,7 +17987,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/new-to-ai-agents/index.html:372
+#: website/public/guides/new-to-ai-agents/index.html:414
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
@@ -18011,7 +18001,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/new-to-ai-agents/index.html:377
+#: website/public/guides/new-to-ai-agents/index.html:419
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
@@ -18021,12 +18011,12 @@ msgstr ""
 "{ph0}ബട്ടൺ അമർത്തുമ്പോൾ ഈ വെബ്സൈറ്റ് എന്താണ് അയയ്ക്കുന്നത്?{ph1}{ph2}ഒരു "
 "പേജ് അയയ്ക്കുന്ന അഭ്യർത്ഥനകൾ കാണുക.{ph3}"
 
-#: website/public/guides/new-to-ai-agents/index.html:385
+#: website/public/guides/new-to-ai-agents/index.html:427
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "Next step"
 msgstr "അടുത്ത ഘട്ടം"
 
-#: website/public/guides/new-to-ai-agents/index.html:386
+#: website/public/guides/new-to-ai-agents/index.html:428
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
 "The step-by-step guide walks you through every click, from opening a "
@@ -18037,7 +18027,7 @@ msgstr ""
 
 #. {ph0}: <a class="button" href="../../get-started/" >
 #. {ph1}: </a >
-#: website/public/guides/new-to-ai-agents/index.html:390
+#: website/public/guides/new-to-ai-agents/index.html:432
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "{ph0}Follow the step-by-step setup guide →{ph1}"
@@ -18045,7 +18035,7 @@ msgstr "{ph0}ഘട്ടം ഘട്ടമായുള്ള സെറ്റ�
 
 #. {ph0}: <a href="../what-is-reverse-engineering/" >
 #. {ph1}: </a >
-#: website/public/guides/new-to-ai-agents/index.html:395
+#: website/public/guides/new-to-ai-agents/index.html:437
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "Want the background first? {ph0}What is reverse engineering?{ph1}"
@@ -18066,7 +18056,7 @@ msgstr ""
 "വേണമെന്നും REA ഉപയോഗിച്ച് ആദ്യ ചോദ്യം എങ്ങനെ ചോദിക്കാമെന്നും അറിയൂ. കോഡിംഗ് "
 "അറിയേണ്ടതില്ല."
 
-#: website/public/guides/new-to-ai-agents/index.html:441
+#: website/public/guides/new-to-ai-agents/index.html:483
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "Back to top"
 msgstr "മുകളിലേക്ക് മടങ്ങുക"
@@ -18084,18 +18074,18 @@ msgstr ""
 
 #. {ph0}: <a href="#pick">
 #. {ph1}: </a>
-#: website/public/guides/new-to-ai-agents/index.html:238
+#: website/public/guides/new-to-ai-agents/index.html:246
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "{ph0}Which one should I pick?{ph1}"
 msgstr "{ph0}ഏത് തിരഞ്ഞെടുക്കണം?{ph1}"
 
-#: website/public/guides/new-to-ai-agents/index.html:269
+#: website/public/guides/new-to-ai-agents/index.html:277
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid "Which one should I pick?"
 msgstr "ഏത് തിരഞ്ഞെടുക്കണം?"
 
-#: website/public/guides/new-to-ai-agents/index.html:270
+#: website/public/guides/new-to-ai-agents/index.html:278
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
 "An agent is the app you talk to. The AI model is the brain it uses. Start "
@@ -18109,7 +18099,7 @@ msgstr ""
 #. {ph2}: <a href="../../get-started/#client-codex" >
 #. {ph3}: <span translate="no">Codex</span>
 #. {ph4}: </a >
-#: website/public/guides/new-to-ai-agents/index.html:275
+#: website/public/guides/new-to-ai-agents/index.html:283
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
@@ -18127,7 +18117,7 @@ msgstr ""
 #. {ph5}: <a href="../../get-started/#client-claude-desktop" >
 #. {ph6}: <span translate="no">Claude Desktop</span>
 #. {ph7}: </a >
-#: website/public/guides/new-to-ai-agents/index.html:282
+#: website/public/guides/new-to-ai-agents/index.html:290
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
@@ -18143,7 +18133,7 @@ msgstr ""
 #. {ph2}: <a href="../../get-started/#client-opencode" >
 #. {ph3}: <span translate="no">OpenCode</span>
 #. {ph4}: </a >
-#: website/public/guides/new-to-ai-agents/index.html:294
+#: website/public/guides/new-to-ai-agents/index.html:302
 #, python-brace-format
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
@@ -18153,7 +18143,7 @@ msgstr ""
 "{ph0}AI മോഡൽ സ്വയം തിരഞ്ഞെടുക്കണോ:{ph1} {ph2}{ph3}{ph4} ഉപയോഗിച്ച് പല "
 "കമ്പനികളുടെയും മോഡൽ അക്കൗണ്ട് ബന്ധിപ്പിക്കാം."
 
-#: website/public/guides/new-to-ai-agents/index.html:302
+#: website/public/guides/new-to-ai-agents/index.html:310
 msgctxt "page:guides/new-to-ai-agents/index.html"
 msgid ""
 "Not sure? Pick any of them. REA works the same way in each, and you can "
@@ -18375,6 +18365,283 @@ msgstr "Notion Desktop 7.6.1 · Electron · JavaScript · REA"
 msgctxt "page:showcase/th04/index.html"
 msgid "Touhou 4: Lotus Land Story · PC-98 · 16-bit DOS · C++ and assembly"
 msgstr "Touhou 4: Lotus Land Story · PC-98 · 16-ബിറ്റ് DOS · C++, അസംബ്ലി"
+
+#: website/public/blog/reverse-engineering-models/index.html:348
+msgctxt "page:blog/reverse-engineering-models/index.html"
+msgid "One TH09 function, two models"
+msgstr "TH09-ലെ ഒരു ഫംഗ്ഷൻ, രണ്ട് മോഡലുകൾ"
+
+#. {ph0}: <span class="flow-label" translate="no">GPT-6-Sol</span >
+#. {ph1}: <span class="flow-node">
+#. {ph2}: </span >
+#. {ph3}: <span class="flow-note" >
+#. {ph4}: </span >
+#: website/public/blog/reverse-engineering-models/index.html:350
+#, python-brace-format
+msgctxt "page:blog/reverse-engineering-models/index.html"
+msgid ""
+"{ph0}{ph1}Record the mismatch{ph2}{ph3}Temporary results were stored "
+"differently from the original.{ph4}"
+msgstr ""
+"{ph0}{ph1}വ്യത്യാസം രേഖപ്പെടുത്തുന്നു{ph2}{ph3}താൽക്കാലിക ഫലങ്ങൾ ഒറിജിനലിൽ "
+"നിന്ന് വ്യത്യസ്തമായി സൂക്ഷിച്ചിരുന്നു.{ph4}"
+
+#. {ph0}: <span class="flow-label" translate="no">GPT-6.1-Sol</span >
+#. {ph1}: <span class="flow-node">
+#. {ph2}: </span >
+#. {ph3}: <span class="flow-note" >
+#. {ph4}: </span >
+#: website/public/blog/reverse-engineering-models/index.html:358
+#, python-brace-format
+msgctxt "page:blog/reverse-engineering-models/index.html"
+msgid ""
+"{ph0}{ph1}Keep the values alive together{ph2}{ph3}A new hypothesis about how"
+" long they had to live.{ph4}"
+msgstr ""
+"{ph0}{ph1}മൂല്യങ്ങളെ ഒരുമിച്ച് നിലനിർത്തുന്നു{ph2}{ph3}അവ എത്ര നേരം "
+"നിലനിൽക്കണം എന്നതിനെക്കുറിച്ചുള്ള പുതിയ അനുമാനം.{ph4}"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note">
+#. {ph5}: </span>
+#: website/public/blog/reverse-engineering-models/index.html:365
+#, python-brace-format
+msgctxt "page:blog/reverse-engineering-models/index.html"
+msgid ""
+"{ph0}Compiler{ph1}{ph2}Clean rebuild{ph3}{ph4}The full function "
+"matched.{ph5}"
+msgstr ""
+"{ph0}കംപൈലർ{ph1}{ph2}ശുദ്ധമായ ബിൽഡ്{ph3}{ph4}മുഴുവൻ ഫംഗ്ഷനും "
+"പൊരുത്തപ്പെട്ടു.{ph5}"
+
+#: website/public/guides/new-to-ai-agents/index.html:338
+msgctxt "page:guides/new-to-ai-agents/index.html"
+msgid "From your question to an answer"
+msgstr "നിങ്ങളുടെ ചോദ്യത്തിൽ നിന്ന് ഉത്തരത്തിലേക്ക്"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note" >
+#. {ph5}: </span >
+#: website/public/guides/new-to-ai-agents/index.html:340
+#, python-brace-format
+msgctxt "page:guides/new-to-ai-agents/index.html"
+msgid ""
+"{ph0}You{ph1}{ph2}Ask a question{ph3}{ph4}In plain words, about an app, game"
+" or website.{ph5}"
+msgstr ""
+"{ph0}നിങ്ങൾ{ph1}{ph2}ഒരു ചോദ്യം ചോദിക്കുന്നു{ph3}{ph4}ലളിതമായ വാക്കുകളിൽ, "
+"ഒരു ആപ്പ്, ഗെയിം അല്ലെങ്കിൽ വെബ്സൈറ്റിനെക്കുറിച്ച്.{ph5}"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note" >
+#. {ph5}: </span >
+#: website/public/guides/new-to-ai-agents/index.html:347
+#, python-brace-format
+msgctxt "page:guides/new-to-ai-agents/index.html"
+msgid ""
+"{ph0}Your agent{ph1}{ph2}Decides what to check{ph3}{ph4}Codex, Claude Code, "
+"OpenCode or another agent.{ph5}"
+msgstr ""
+"{ph0}നിങ്ങളുടെ ഏജന്റ്{ph1}{ph2}എന്ത് പരിശോധിക്കണമെന്ന് "
+"തീരുമാനിക്കുന്നു{ph3}{ph4}Codex, Claude Code, OpenCode അല്ലെങ്കിൽ മറ്റൊരു "
+"ഏജന്റ്.{ph5}"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note" >
+#. {ph5}: </span >
+#: website/public/guides/new-to-ai-agents/index.html:354
+#, python-brace-format
+msgctxt "page:guides/new-to-ai-agents/index.html"
+msgid ""
+"{ph0}REA{ph1}{ph2}Looks inside the app{ph3}{ph4}It reads files and machine "
+"instructions, or records what a website does, on your computer.{ph5}"
+msgstr ""
+"{ph0}REA{ph1}{ph2}ആപ്പിനുള്ളിൽ നോക്കുന്നു{ph3}{ph4}നിങ്ങളുടെ കമ്പ്യൂട്ടറിൽ "
+"ഫയലുകളും മെഷീൻ നിർദ്ദേശങ്ങളും വായിക്കുന്നു, അല്ലെങ്കിൽ വെബ്സൈറ്റ് "
+"ചെയ്യുന്നത് രേഖപ്പെടുത്തുന്നു.{ph5}"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note" >
+#. {ph5}: </span >
+#: website/public/guides/new-to-ai-agents/index.html:362
+#, python-brace-format
+msgctxt "page:guides/new-to-ai-agents/index.html"
+msgid ""
+"{ph0}Your agent{ph1}{ph2}Answers you{ph3}{ph4}With the evidence REA found, "
+"so you can check it.{ph5}"
+msgstr ""
+"{ph0}നിങ്ങളുടെ ഏജന്റ്{ph1}{ph2}നിങ്ങൾക്ക് ഉത്തരം നൽകുന്നു{ph3}{ph4}REA "
+"കണ്ടെത്തിയ തെളിവുകൾ സഹിതം, നിങ്ങൾക്ക് പരിശോധിക്കാൻ.{ph5}"
+
+#: website/public/guides/reverse-engineering-with-ai/index.html:281
+msgctxt "page:guides/reverse-engineering-with-ai/index.html"
+msgid "From your question to an answer"
+msgstr "നിങ്ങളുടെ ചോദ്യത്തിൽ നിന്ന് ഉത്തരത്തിലേക്ക്"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note" >
+#. {ph5}: </span >
+#: website/public/guides/reverse-engineering-with-ai/index.html:283
+#, python-brace-format
+msgctxt "page:guides/reverse-engineering-with-ai/index.html"
+msgid ""
+"{ph0}You{ph1}{ph2}Ask a question{ph3}{ph4}In plain words, about an app, game"
+" or website.{ph5}"
+msgstr ""
+"{ph0}നിങ്ങൾ{ph1}{ph2}ഒരു ചോദ്യം ചോദിക്കുന്നു{ph3}{ph4}ലളിതമായ വാക്കുകളിൽ, "
+"ഒരു ആപ്പ്, ഗെയിം അല്ലെങ്കിൽ വെബ്സൈറ്റിനെക്കുറിച്ച്.{ph5}"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note" >
+#. {ph5}: </span >
+#: website/public/guides/reverse-engineering-with-ai/index.html:290
+#, python-brace-format
+msgctxt "page:guides/reverse-engineering-with-ai/index.html"
+msgid ""
+"{ph0}Your agent{ph1}{ph2}Decides what to check{ph3}{ph4}Codex, Claude Code, "
+"OpenCode or another agent.{ph5}"
+msgstr ""
+"{ph0}നിങ്ങളുടെ ഏജന്റ്{ph1}{ph2}എന്ത് പരിശോധിക്കണമെന്ന് "
+"തീരുമാനിക്കുന്നു{ph3}{ph4}Codex, Claude Code, OpenCode അല്ലെങ്കിൽ മറ്റൊരു "
+"ഏജന്റ്.{ph5}"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note" >
+#. {ph5}: </span >
+#: website/public/guides/reverse-engineering-with-ai/index.html:297
+#, python-brace-format
+msgctxt "page:guides/reverse-engineering-with-ai/index.html"
+msgid ""
+"{ph0}REA{ph1}{ph2}Looks inside the app{ph3}{ph4}It reads files and machine "
+"instructions, or records what a website does, on your computer.{ph5}"
+msgstr ""
+"{ph0}REA{ph1}{ph2}ആപ്പിനുള്ളിൽ നോക്കുന്നു{ph3}{ph4}നിങ്ങളുടെ കമ്പ്യൂട്ടറിൽ "
+"ഫയലുകളും മെഷീൻ നിർദ്ദേശങ്ങളും വായിക്കുന്നു, അല്ലെങ്കിൽ വെബ്സൈറ്റ് "
+"ചെയ്യുന്നത് രേഖപ്പെടുത്തുന്നു.{ph5}"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note" >
+#. {ph5}: </span >
+#: website/public/guides/reverse-engineering-with-ai/index.html:305
+#, python-brace-format
+msgctxt "page:guides/reverse-engineering-with-ai/index.html"
+msgid ""
+"{ph0}Your agent{ph1}{ph2}Answers you{ph3}{ph4}With the evidence REA found, "
+"so you can check it.{ph5}"
+msgstr ""
+"{ph0}നിങ്ങളുടെ ഏജന്റ്{ph1}{ph2}നിങ്ങൾക്ക് ഉത്തരം നൽകുന്നു{ph3}{ph4}REA "
+"കണ്ടെത്തിയ തെളിവുകൾ സഹിതം, നിങ്ങൾക്ക് പരിശോധിക്കാൻ.{ph5}"
+
+#: website/public/guides/what-is-reverse-engineering/index.html:370
+msgctxt "page:guides/what-is-reverse-engineering/index.html"
+msgid "From your question to an answer"
+msgstr "നിങ്ങളുടെ ചോദ്യത്തിൽ നിന്ന് ഉത്തരത്തിലേക്ക്"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note" >
+#. {ph5}: </span >
+#: website/public/guides/what-is-reverse-engineering/index.html:372
+#, python-brace-format
+msgctxt "page:guides/what-is-reverse-engineering/index.html"
+msgid ""
+"{ph0}You{ph1}{ph2}Ask a question{ph3}{ph4}In plain words, about an app, game"
+" or website.{ph5}"
+msgstr ""
+"{ph0}നിങ്ങൾ{ph1}{ph2}ഒരു ചോദ്യം ചോദിക്കുന്നു{ph3}{ph4}ലളിതമായ വാക്കുകളിൽ, "
+"ഒരു ആപ്പ്, ഗെയിം അല്ലെങ്കിൽ വെബ്സൈറ്റിനെക്കുറിച്ച്.{ph5}"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note" >
+#. {ph5}: </span >
+#: website/public/guides/what-is-reverse-engineering/index.html:379
+#, python-brace-format
+msgctxt "page:guides/what-is-reverse-engineering/index.html"
+msgid ""
+"{ph0}Your agent{ph1}{ph2}Decides what to check{ph3}{ph4}Codex, Claude Code, "
+"OpenCode or another agent.{ph5}"
+msgstr ""
+"{ph0}നിങ്ങളുടെ ഏജന്റ്{ph1}{ph2}എന്ത് പരിശോധിക്കണമെന്ന് "
+"തീരുമാനിക്കുന്നു{ph3}{ph4}Codex, Claude Code, OpenCode അല്ലെങ്കിൽ മറ്റൊരു "
+"ഏജന്റ്.{ph5}"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note" >
+#. {ph5}: </span >
+#: website/public/guides/what-is-reverse-engineering/index.html:386
+#, python-brace-format
+msgctxt "page:guides/what-is-reverse-engineering/index.html"
+msgid ""
+"{ph0}REA{ph1}{ph2}Looks inside the app{ph3}{ph4}It reads files and machine "
+"instructions, or records what a website does, on your computer.{ph5}"
+msgstr ""
+"{ph0}REA{ph1}{ph2}ആപ്പിനുള്ളിൽ നോക്കുന്നു{ph3}{ph4}നിങ്ങളുടെ കമ്പ്യൂട്ടറിൽ "
+"ഫയലുകളും മെഷീൻ നിർദ്ദേശങ്ങളും വായിക്കുന്നു, അല്ലെങ്കിൽ വെബ്സൈറ്റ് "
+"ചെയ്യുന്നത് രേഖപ്പെടുത്തുന്നു.{ph5}"
+
+#. {ph0}: <span class="flow-label">
+#. {ph1}: </span >
+#. {ph2}: <span class="flow-node">
+#. {ph3}: </span >
+#. {ph4}: <span class="flow-note" >
+#. {ph5}: </span >
+#: website/public/guides/what-is-reverse-engineering/index.html:394
+#, python-brace-format
+msgctxt "page:guides/what-is-reverse-engineering/index.html"
+msgid ""
+"{ph0}Your agent{ph1}{ph2}Answers you{ph3}{ph4}With the evidence REA found, "
+"so you can check it.{ph5}"
+msgstr ""
+"{ph0}നിങ്ങളുടെ ഏജന്റ്{ph1}{ph2}നിങ്ങൾക്ക് ഉത്തരം നൽകുന്നു{ph3}{ph4}REA "
+"കണ്ടെത്തിയ തെളിവുകൾ സഹിതം, നിങ്ങൾക്ക് പരിശോധിക്കാൻ.{ph5}"
+
+#: website/public/index.html:1207
+msgctxt "page:index.html"
+msgid "See how the answer was checked"
+msgstr "ഉത്തരം എങ്ങനെ പരിശോധിച്ചുവെന്ന് കാണുക"
+
+#~ msgctxt "page:index.html"
+#~ msgid "Interactive illustration of the inspected percentage rule."
+#~ msgstr "പരിശോധിച്ച ശതമാന നിയമത്തിന്റെ ഇന്ററാക്ടീവ് ചിത്രീകരണം."
+
+#~ msgctxt "page:index.html"
+#~ msgid "See the real code and how the answer was checked"
+#~ msgstr "യഥാർത്ഥ കോഡും ഉത്തരം എങ്ങനെ പരിശോധിച്ചു എന്നതും കാണുക"
 
 #~ msgctxt "page:blog/reverse-engineering-models/index.html"
 #~ msgid "Essay"

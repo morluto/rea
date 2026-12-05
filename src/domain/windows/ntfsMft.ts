@@ -159,23 +159,23 @@ export interface MftMetadata extends Required<
   readonly file_name_count: number;
 }
 
-const failure = (
-  message: string,
-  boundary?: RegionDecodeFailure["boundary"],
-): RegionDecodeFailure => ({
+const failure = (message: string): RegionDecodeFailure => ({
   kind: "malformed",
   message,
-  ...(boundary === undefined ? {} : { boundary }),
 });
 
-const limit = (
-  message: string,
-  boundary?: RegionDecodeFailure["boundary"],
-): RegionDecodeFailure => ({
+const limit = (message: string): RegionDecodeFailure => ({
   kind: "limit",
   message,
-  ...(boundary === undefined ? {} : { boundary }),
+  boundary: "file-size",
 });
+
+const shortHeader = (fileBytes: number) =>
+  failure(
+    `file is ${String(fileBytes)} bytes, shorter than one ${String(NTFS_MFT_MIN_RECORD_BYTES)}-byte record header`,
+  );
+const missingRecordSignature = () =>
+  failure("record 0 does not begin with the FILE signature");
 
 const parseRecordFlags = (raw: number): MftRecord["flags"] => {
   const names: string[] = [];
@@ -438,13 +438,8 @@ export const parseMftIndex = (
   recordLimit = MFT_INLINE_HEADER_LIMIT,
 ): Result<MftIndex, RegionDecodeFailure> => {
   if (bytes.length < NTFS_MFT_MIN_RECORD_BYTES)
-    return err(
-      failure(
-        `file is ${String(bytes.length)} bytes, shorter than one ${String(NTFS_MFT_MIN_RECORD_BYTES)}-byte record header`,
-      ),
-    );
-  if (!hasMftFileRecordSignature(bytes))
-    return err(failure("record 0 does not begin with the FILE signature"));
+    return err(shortHeader(bytes.length));
+  if (!hasMftFileRecordSignature(bytes)) return err(missingRecordSignature());
 
   const inventory = new MftInventoryAccumulator(bytes.length, bytes);
   const { recordBytes } = inventory;
@@ -926,9 +921,7 @@ class StreamingMftDecoder implements MftDecoder {
       if (this.#headerFill < NTFS_MFT_MIN_RECORD_BYTES) return ok(undefined);
 
       if (!hasMftFileRecordSignature(this.#headerPrefix)) {
-        this.#earlyFailure = failure(
-          "record 0 does not begin with the FILE signature",
-        );
+        this.#earlyFailure = missingRecordSignature();
         return ok(undefined);
       }
       this.#inventory = new MftInventoryAccumulator(
@@ -995,11 +988,7 @@ class StreamingMftDecoder implements MftDecoder {
     if (this.#written !== this.#fileBytes)
       return err(failure("stream ended before the admitted file length"));
     if (this.#fileBytes < NTFS_MFT_MIN_RECORD_BYTES)
-      return err(
-        failure(
-          `file is ${String(this.#fileBytes)} bytes, shorter than one ${String(NTFS_MFT_MIN_RECORD_BYTES)}-byte record header`,
-        ),
-      );
+      return err(shortHeader(this.#fileBytes));
     if (this.#earlyFailure !== undefined) return err(this.#earlyFailure);
 
     const inventory = this.#inventory!;
@@ -1035,6 +1024,5 @@ export const createMftDecoder = (
     : err(
         limit(
           `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(MFT_MAX_FILE_BYTES)}-byte (512 MiB) ceiling`,
-          "file-size",
         ),
       );
