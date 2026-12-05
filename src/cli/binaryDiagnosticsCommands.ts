@@ -439,7 +439,7 @@ export const registerBinaryDiagnosticsCommands = (
       evidenceDelivery: true,
       fields: { path: { description: "Local PE or ELF library" } },
     },
-    inspectWithService(
+    deliverWithService(
       async () =>
         (
           await import("../composition/binaryDiagnostics/uniffiLibrary.js")
