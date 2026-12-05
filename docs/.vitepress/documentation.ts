@@ -459,6 +459,10 @@ export const documentationSections = [
         "/python-packaged-applications",
       ),
       guideAtRoute("Debian package inspection", "/deb-package"),
+      guideAtRoute(
+        "Nuitka compiled Python applications",
+        "/nuitka-python-applications",
+      ),
       guideAtRoute("CPython pyc inspection", "/python-pyc"),
       guideAtRoute("Erlang BEAM files", "/erlang-beam"),
       guideAtRoute("Godot PCK archives", "/godot-pck"),

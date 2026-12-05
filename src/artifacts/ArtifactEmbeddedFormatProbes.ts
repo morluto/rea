@@ -24,7 +24,11 @@ import {
   type ManagedImageLocationResult,
 } from "./dotnet/ManagedImageLocation.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
-import { ArtifactReaderFailure, abortIfNeeded } from "../resources/index.js";
+import {
+  ArtifactReaderFailure,
+  abortIfNeeded,
+  artifactReaderLimitFailure,
+} from "../resources/index.js";
 import { locateGodotPck, type GodotPckLocation } from "./GodotPckLocation.js";
 import {
   locateNodeSea,
@@ -36,12 +40,25 @@ import {
   type PyInstallerCookieObservation,
 } from "./pyinstaller/CArchiveLayout.js";
 import { pyInstallerReaderFailure } from "./pyinstaller/PyInstallerFailure.js";
+import { classifyNuitkaStructure } from "./nuitka/NuitkaStructureClassifier.js";
+import type {
+  NuitkaStructureProbe,
+  NuitkaLocatedStructure,
+} from "../domain/nuitka/NuitkaStructureProbe.js";
+import { parseKaxKayStream } from "../domain/nuitka/NuitkaKaxKayStreamParser.js";
+import { NUITKA_KAX_MAGIC } from "../domain/nuitka/NuitkaWireFormat.js";
 
 const NODE_SEA_ISOLATED_LIMIT_PARAMETERS = new Set([
   "artifact_limits.node_sea.recognition_header_count",
   "artifact_limits.node_sea.recognition_load_command_bytes",
   "artifact_limits.node_sea.blob_bytes",
 ]);
+const NUITKA_EXPANDED_LIMIT_PARAMETER = "artifact_limits.nuitka.expanded_bytes";
+
+/** True for a Nuitka verdict the file size alone produced: no byte of the
+ * image was examined, so the verdict says nothing about this image. */
+export const gatedBySize = (nuitka: NuitkaStructureProbe): boolean =>
+  nuitka.status === "limited" && nuitka.sizeGated === true;
 
 /** Completed observations and explicit recognition limits; null alone is examined absence. */
 export interface ArtifactEmbeddedFormatProbeFacts {
@@ -55,6 +72,7 @@ export interface ArtifactEmbeddedFormatProbeFacts {
   readonly dotnetBundleHeaderOffset?: number | null;
   readonly managedImage?: ManagedImageLocationResult;
   readonly pyInstaller?: PyInstallerCookieObservation;
+  readonly nuitka?: NuitkaStructureProbe;
 }
 
 /** Share format observations only across admissions of the same unchanged regular file. */
@@ -86,6 +104,7 @@ export class ArtifactEmbeddedFormatProbes {
         bunStandalone: _bun,
         nodeSea: _sea,
         nodeSeaRecognitionFailure: _seaLimit,
+        nuitka: _nuitka,
         ...facts
       } = previous;
       this.#facts = { ...facts, readerLimits: limits };
@@ -232,8 +251,14 @@ export class ArtifactEmbeddedFormatProbes {
     return observed;
   }
 
+  /**
+   * Recognition gaps that leave coverage unknown: a verdict the budget
+   * stopped after it examined bytes of this image, or an unresolved
+   * conflict. A Nuitka verdict the file size alone produced is disclosed by
+   * `recognitionNotes` instead.
+   */
   recognitionLimitations(): string[] {
-    const { bunStandalone, nodeSeaRecognitionFailure } = this.#facts;
+    const { bunStandalone, nodeSeaRecognitionFailure, nuitka } = this.#facts;
     return [
       ...(bunStandalone?.status === "limited"
         ? [
@@ -245,7 +270,113 @@ export class ArtifactEmbeddedFormatProbes {
         : [
             `Node SEA recognition remains unknown: ${nodeSeaRecognitionFailure.message}`,
           ]),
+      ...(nuitka === undefined || gatedBySize(nuitka)
+        ? []
+        : nuitka.status === "limited"
+          ? [`Nuitka structure recognition remains unknown: ${nuitka.message}`]
+          : nuitka.status === "unsupported" || nuitka.status === "conflict"
+            ? [`Nuitka structure recognition is unresolved: ${nuitka.message}`]
+            : []),
     ];
+  }
+
+  /**
+   * Recognition skipped before any byte of this image was examined: the
+   * whole-image size gate. The gap is still disclosed, so an image that may
+   * carry a Nuitka payload is never reported as examined, but it says
+   * nothing about how much of the artifact was inventoried and so does not
+   * make coverage unknown. Without it every ordinary executable above
+   * `artifact_limits.nuitka.metadata_read_bytes` lost its coverage.
+   */
+  recognitionNotes(): string[] {
+    const { nuitka } = this.#facts;
+    return nuitka !== undefined &&
+      nuitka.status === "limited" &&
+      gatedBySize(nuitka)
+      ? [`Nuitka structure recognition remains unknown: ${nuitka.message}`]
+      : [];
+  }
+
+  async nuitka(): Promise<NuitkaStructureProbe> {
+    abortIfNeeded(this.signal);
+    if (this.#facts.nuitka !== undefined) return this.#facts.nuitka;
+    // A changed Nuitka reader limit never reuses the cached verdict; the
+    // constructor already dropped the fact in that case.
+    const probe = await classifyNuitkaStructure(
+      this.source.handle,
+      this.source.initial.size,
+      this.signal,
+      {
+        metadataReadBytes: this.limits.nuitka.metadata_read_bytes,
+        expandedBytes: this.limits.nuitka.expanded_bytes,
+        memberCount: this.limits.nuitka.member_count,
+      },
+    );
+    // A confirmed carrier whose decompression exceeds the budget is a
+    // refused admission, never an unknown package: the reader would have
+    // refused it the same way once recognition had located the structure.
+    if (
+      probe.status === "limited" &&
+      probe.limit === NUITKA_EXPANDED_LIMIT_PARAMETER
+    )
+      throw artifactReaderLimitFailure(
+        NUITKA_EXPANDED_LIMIT_PARAMETER,
+        this.limits.nuitka.expanded_bytes,
+        "bytes",
+        undefined,
+        "capacity",
+      );
+    this.#facts = { ...this.#facts, nuitka: probe };
+    return probe;
+  }
+
+  /**
+   * Whether one confirmed range claim lies fully inside a KAX/KAY member's
+   * stored data span, which proves the claim is a nested member format
+   * rather than a same-level overlap. Any read, budget or parse failure
+   * keeps the claim (fail-closed conflict), and TOC layouts never prove
+   * nesting here because their body accounting does not fix member
+   * boundaries without the load phase.
+   */
+  async nestedInNuitkaStreamMember(
+    claim: { readonly offset: number; readonly length: number | null },
+    structure: Extract<NuitkaLocatedStructure, { layout: "kax-kay-stream" }>,
+  ): Promise<boolean> {
+    if (claim.length === null) return false;
+    const start = claim.offset - structure.payloadOffset;
+    const end = start + claim.length;
+    if (start < 0 || end > structure.payloadLength) return false;
+    const budget = this.limits.nuitka.metadata_read_bytes;
+    if (structure.payloadLength > budget) return false;
+    const payload = Buffer.alloc(structure.payloadLength);
+    const read = await this.source.handle.read(
+      payload,
+      0,
+      structure.payloadLength,
+      structure.payloadOffset,
+    );
+    if (read.bytesRead !== structure.payloadLength) return false;
+    const parsed = parseKaxKayStream({
+      payload,
+      dialect: structure.dialect,
+      closedCarrier: structure.carrier === "pe-resource",
+      carrierLength: structure.payloadLength,
+    });
+    if (parsed.status !== "parsed") return false;
+    // Member content offsets live in the parser's post-magic stream
+    // coordinates; only the plaintext (KAX and per-file KAY) layouts keep
+    // them comparable to payload offsets. A KAY global frame stores
+    // members inside a compressed stream whose span positions cannot be
+    // mapped back, so nesting stays unproven there (fail-closed).
+    if (parsed.archiveMode === "single-stream") return false;
+    const streamStart = NUITKA_KAX_MAGIC.length;
+    return parsed.entries.some((entry) => {
+      const span = entry.contentOffset;
+      const length = entry.compressedSize ?? entry.declaredSize;
+      if (span === null || length === null) return false;
+      const spanStart = span + streamStart;
+      return start >= spanStart && end <= spanStart + length;
+    });
   }
 
   completedFacts(): ArtifactEmbeddedFormatProbeFacts {

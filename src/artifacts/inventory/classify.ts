@@ -11,6 +11,7 @@ import {
   abortIfNeeded,
   assertArtifactSelectedSource,
   malformedArtifact,
+  unsupportedArtifact,
 } from "../../resources/index.js";
 import { nesContainerFormat } from "../../domain/inesContainer.js";
 import {
@@ -34,6 +35,7 @@ import {
 import type { BunStandaloneProbe } from "../bun/BunModuleGraphLayout.js";
 import type { NodeSeaLocation } from "../nodeSea/NodeSeaLocation.js";
 import type { PyInstallerCookie } from "../pyinstaller/CArchiveLayout.js";
+import type { NuitkaLocatedStructure } from "../../domain/nuitka/NuitkaStructureProbe.js";
 import {
   assertStableRegularFileIdentity,
   RegularFileChangedError,
@@ -95,6 +97,9 @@ type RootInventoryClassification = RootClassification & {
   readonly rootSource: RootInventorySource | undefined;
   readonly readerAdmission: ArtifactReaderAdmission | undefined;
   readonly recognitionLimitations?: readonly string[];
+  /** Disclosed recognition gaps that leave coverage alone, such as a Nuitka
+   * verdict the file size alone produced (`recognitionNotes`). */
+  readonly recognitionNotes?: readonly string[];
 };
 
 /** The admitted descriptor and the single owner that can confirm its close. */
@@ -213,6 +218,7 @@ export const classifyAndHashRootForInventory = async (
     const retainSource =
       artifactFormatDescriptor(format)?.retainClassifiedSource === true;
     const recognitionLimitations = probes.recognitionLimitations();
+    const recognitionNotes = probes.recognitionNotes();
     outcome = {
       kind: "completed",
       value: {
@@ -221,6 +227,7 @@ export const classifyAndHashRootForInventory = async (
         ...(recognitionLimitations.length === 0
           ? {}
           : { recognitionLimitations }),
+        ...(recognitionNotes.length === 0 ? {} : { recognitionNotes }),
         rootSource: retainSource ? source : undefined,
         readerAdmission:
           typeof classified !== "string"
@@ -264,7 +271,47 @@ export type EmbeddedExecutablePackage =
       >;
     }
   | { readonly format: "dotnet-bundle"; readonly headerOffset: number }
-  | { readonly format: "pyinstaller"; readonly cookie: PyInstallerCookie };
+  | { readonly format: "pyinstaller"; readonly cookie: PyInstallerCookie }
+  | {
+      readonly format: "nuitka";
+      readonly structure: NuitkaLocatedStructure;
+      /** Independent fat-slice structures, when the container carries more
+       * than one self-consistent Nuitka carrier. */
+      readonly slices?: readonly NuitkaLocatedStructure[];
+    };
+
+/** One confirmed format claim over a byte range, for conflict checking. */
+interface ConfirmedRangeClaim {
+  readonly format: string;
+  readonly offset: number;
+  /** `null` keeps an unknown extent; overlap is then point containment. */
+  readonly length: number | null;
+  readonly evidence: readonly string[];
+}
+
+type NuitkaPayloadLocatedStructure = Exclude<
+  NuitkaLocatedStructure,
+  { layout: "metadata-only" }
+>;
+
+const claimsOverlappingNuitka = (
+  claims: readonly ConfirmedRangeClaim[],
+  structure: NuitkaPayloadLocatedStructure,
+): ConfirmedRangeClaim[] => {
+  const start = structure.payloadOffset;
+  const end = structure.payloadOffset + structure.payloadLength;
+  return claims.filter((claim) =>
+    claim.length === null
+      ? claim.offset >= start && claim.offset < end
+      : claim.offset < end && claim.offset + claim.length > start,
+  );
+};
+
+/** A claim's range for a detail message; `..?` keeps an unknown extent. */
+const describeRangeClaim = (claim: ConfirmedRangeClaim): string =>
+  `${claim.format} at ${claim.offset}..${
+    claim.length === null ? "?" : claim.offset + claim.length
+  } (${claim.evidence.join(", ")})`;
 
 export type EmbeddedExecutablePackageProbe =
   | {
@@ -307,14 +354,89 @@ export const classifyEmbeddedExecutablePackage = async (
     };
   const packaged = await probes.pyInstaller();
   abortIfNeeded(signal);
-  if (nativeFormat !== "mach-o-universal") {
-    const headerOffset = await probes.dotnetBundle();
-    if (headerOffset !== undefined)
-      return {
-        status: "present",
-        package: { format: "dotnet-bundle", headerOffset },
-      };
+  const nuitka = await probes.nuitka();
+  const dotnetHeader =
+    nativeFormat === "mach-o-universal"
+      ? undefined
+      : await probes.dotnetBundle();
+  if (nuitka.status === "located") {
+    const { structure } = nuitka;
+    // A metadata-only module/accelerated structure owns no byte range: it
+    // takes the root only when no other payload claim exists;
+    // otherwise the confirmed payload claim keeps the existing priority.
+    if (structure.layout === "metadata-only") {
+      if (packaged === undefined && dotnetHeader === undefined)
+        return {
+          status: "present",
+          package: { format: "nuitka", structure },
+        };
+    } else {
+      // A packaged claim fully inside one KAX/KAY member's stored data span
+      // is that member's nested format (annotated by the member annotator),
+      // not a same-level overlap; unprovable nesting stays a conflict.
+      const nestedPackaged =
+        packaged !== undefined &&
+        structure.layout === "kax-kay-stream" &&
+        (await probes.nestedInNuitkaStreamMember(
+          { offset: packaged.archiveStart, length: packaged.packageLength },
+          structure,
+        ));
+      const claims: ConfirmedRangeClaim[] = [
+        ...(packaged === undefined || nestedPackaged
+          ? []
+          : [
+              {
+                format: "pyinstaller",
+                offset: packaged.archiveStart,
+                length: packaged.packageLength,
+                evidence: ["carchive-cookie"],
+              },
+            ]),
+        ...(dotnetHeader === undefined
+          ? []
+          : [
+              {
+                format: "dotnet-bundle",
+                offset: dotnetHeader,
+                length: null,
+                evidence: ["managed-bundle-header"],
+              },
+            ]),
+      ];
+      const overlapping = claimsOverlappingNuitka(claims, structure);
+      if (overlapping.length > 0) {
+        // Overlapping confirmed ranges whose nesting no member boundary proves
+        // are outside what this reader decodes; recognition never picks one by
+        // priority.
+        throw unsupportedArtifact(
+          "nuitka",
+          `Embedded format ranges overlap without provable nesting: nuitka (${structure.layout}, carrier ${structure.carrier}) payload at ${structure.payloadOffset}..${structure.payloadOffset + structure.payloadLength} and ${overlapping.map(describeRangeClaim).join(", ")}.`,
+          {
+            offset: structure.payloadOffset,
+            field: "payload",
+            undecodedContent: true,
+          },
+        );
+      }
+      // Non-overlapping claims keep the existing priority below; with no
+      // other confirmed payload claim the located Nuitka structure owns
+      // the root.
+      if (claims.length === 0)
+        return {
+          status: "present",
+          package: {
+            format: "nuitka",
+            structure,
+            ...(nuitka.slices === undefined ? {} : { slices: nuitka.slices }),
+          },
+        };
+    }
   }
+  if (nativeFormat !== "mach-o-universal" && dotnetHeader !== undefined)
+    return {
+      status: "present",
+      package: { format: "dotnet-bundle", headerOffset: dotnetHeader },
+    };
   if (packaged !== undefined)
     return {
       status: "present",
@@ -541,6 +663,14 @@ const classifyRootFormat = async (
         kind: "dotnet-bundle",
         source,
         headerOffset: embedded.headerOffset,
+      };
+    if (embedded?.format === "nuitka")
+      return {
+        kind: "nuitka",
+        source,
+        structure: embedded.structure,
+        ...(embedded.slices === undefined ? {} : { slices: embedded.slices }),
+        metadataBytesUsed: embedded.structure.metadataBytesUsed,
       };
     // A valid cookie also proves enough bytes for a thin Mach-O identity;
     // PE and universal Mach-O classification already require stronger proof.

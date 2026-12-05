@@ -1,10 +1,14 @@
-import { expect, it } from "vitest";
+import { constants as bufferConstants } from "node:buffer";
+
+import { describe, expect, it } from "vitest";
 
 import {
   artifactMemberCountSelected,
   DEFAULT_ANDROID_VBMETA_READER_LIMITS,
   DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS,
+  DEFAULT_NUITKA_READER_LIMITS,
   DEFAULT_ZIP_READER_LIMITS,
+  artifactReaderLimitMaximum,
   artifactReaderLimitsInputSchema,
   artifactReaderLimitsSchema,
   resolveArtifactReaderLimits,
@@ -109,4 +113,109 @@ it("resolves .NET assembly resource counts from the shared setting and keeps his
   const { dotnet_assembly: _omitted, ...recorded } =
     resolveArtifactReaderLimits();
   expect(artifactReaderLimitsSchema.parse(recorded)).toEqual(recorded);
+});
+
+describe("nuitka reader limits", () => {
+  it("declares the contract defaults", () => {
+    expect(DEFAULT_NUITKA_READER_LIMITS).toEqual({
+      payload_bytes: 512 * 1024 * 1024,
+      member_bytes: 512 * 1024 * 1024,
+      expanded_bytes: 2 * 1024 * 1024 * 1024,
+      member_count: 100_000,
+      metadata_read_bytes: 64 * 1024 * 1024,
+      representation_bytes: 256 * 1024 * 1024,
+      constant_value_bytes: 64 * 1024 * 1024,
+      module_count: 100_000,
+      constant_count: 1_000_000,
+      constant_nesting_depth: 64,
+      path_parts: 256,
+      path_nodes: 250_000,
+    });
+  });
+
+  it("resolves the complete nuitka group from defaults", () => {
+    expect(
+      artifactReaderLimitsSchema.parse(resolveArtifactReaderLimits()).nuitka,
+    ).toEqual(DEFAULT_NUITKA_READER_LIMITS);
+  });
+
+  it("keeps caller-selected nuitka fields over defaults", () => {
+    const resolved = resolveArtifactReaderLimits({
+      nuitka: { member_count: 1, constant_nesting_depth: 2 },
+    });
+    expect(resolved.nuitka.member_count).toBe(1);
+    expect(resolved.nuitka.constant_nesting_depth).toBe(2);
+    expect(resolved.nuitka.payload_bytes).toBe(
+      DEFAULT_NUITKA_READER_LIMITS.payload_bytes,
+    );
+  });
+
+  it("falls back to the global expanded_bytes only when the nuitka field is omitted", () => {
+    const fallback = resolveArtifactReaderLimits({ expanded_bytes: 4096 });
+    expect(fallback.nuitka.expanded_bytes).toBe(4096);
+    const explicit = resolveArtifactReaderLimits({
+      nuitka: { expanded_bytes: 8192 },
+      expanded_bytes: 4096,
+    });
+    expect(explicit.nuitka.expanded_bytes).toBe(8192);
+    const independent = resolveArtifactReaderLimits({
+      nuitka: { member_count: 1 },
+    });
+    expect(independent.nuitka.expanded_bytes).toBe(
+      DEFAULT_NUITKA_READER_LIMITS.expanded_bytes,
+    );
+  });
+
+  it("leaves the global expanded_bytes selection untouched", () => {
+    const resolved = resolveArtifactReaderLimits({ expanded_bytes: 4096 });
+    expect(resolved.expanded_bytes).toBe(4096);
+  });
+
+  it("rejects unknown nuitka fields and groups", () => {
+    expect(
+      artifactReaderLimitsInputSchema.safeParse({
+        nuitka: { payload_bytes: 1, unknown: 1 },
+      }).success,
+    ).toBe(false);
+    expect(
+      artifactReaderLimitsInputSchema.safeParse({ nuitkaa: {} }).success,
+    ).toBe(false);
+  });
+
+  it("rejects illegal nuitka values", () => {
+    for (const value of [0, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(
+        artifactReaderLimitsInputSchema.safeParse({
+          nuitka: { payload_bytes: value },
+        }).success,
+      ).toBe(false);
+    }
+    expect(
+      artifactReaderLimitsInputSchema.safeParse({
+        nuitka: {
+          representation_bytes: bufferConstants.MAX_STRING_LENGTH + 1,
+        },
+      }).success,
+    ).toBe(false);
+    expect(
+      artifactReaderLimitsInputSchema.safeParse({
+        nuitka: { constant_value_bytes: 0 },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("reports the contract maximum for each nuitka field", () => {
+    expect(
+      artifactReaderLimitMaximum("artifact_limits.nuitka.representation_bytes"),
+    ).toBe(bufferConstants.MAX_STRING_LENGTH);
+    expect(
+      artifactReaderLimitMaximum("artifact_limits.nuitka.constant_value_bytes"),
+    ).toBe(bufferConstants.MAX_STRING_LENGTH);
+    expect(
+      artifactReaderLimitMaximum("artifact_limits.nuitka.payload_bytes"),
+    ).toBe(Number.MAX_SAFE_INTEGER);
+    expect(
+      artifactReaderLimitMaximum("artifact_limits.nuitka.member_count"),
+    ).toBe(0x7fffffff);
+  });
 });

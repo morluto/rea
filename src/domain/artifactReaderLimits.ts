@@ -87,6 +87,36 @@ export const nodeSeaReaderLimitsSchema = z.strictObject({
 });
 export type NodeSeaReaderLimits = z.output<typeof nodeSeaReaderLimitsSchema>;
 
+export const DEFAULT_NUITKA_READER_LIMITS = {
+  payload_bytes: 512 * 1024 * 1024,
+  member_bytes: 512 * 1024 * 1024,
+  expanded_bytes: 2 * 1024 * 1024 * 1024,
+  member_count: 100_000,
+  metadata_read_bytes: 64 * 1024 * 1024,
+  representation_bytes: 256 * 1024 * 1024,
+  constant_value_bytes: 64 * 1024 * 1024,
+  module_count: 100_000,
+  constant_count: 1_000_000,
+  constant_nesting_depth: 64,
+  path_parts: 256,
+  path_nodes: 250_000,
+};
+export const nuitkaReaderLimitsSchema = z.strictObject({
+  payload_bytes: bytes,
+  member_bytes: bytes,
+  expanded_bytes: bytes,
+  member_count: count,
+  metadata_read_bytes: bytes,
+  representation_bytes: representedBytes,
+  constant_value_bytes: representedBytes,
+  module_count: count,
+  constant_count: count,
+  constant_nesting_depth: count,
+  path_parts: count,
+  path_nodes: count,
+});
+export type NuitkaReaderLimits = z.output<typeof nuitkaReaderLimitsSchema>;
+
 export const DEFAULT_GODOT_READER_LIMITS = {
   directory_bytes: 64 * 1024 * 1024,
 };
@@ -570,6 +600,32 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `Kubernetes audit log admission; omitted fields use ${JSON.stringify(DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS)}. Line bytes bound one JSON record before decoding.`,
     ),
+  nuitka: z
+    .strictObject({
+      payload_bytes:
+        nuitkaReaderLimitsSchema.shape.payload_bytes.exactOptional(),
+      member_bytes: nuitkaReaderLimitsSchema.shape.member_bytes.exactOptional(),
+      expanded_bytes:
+        nuitkaReaderLimitsSchema.shape.expanded_bytes.exactOptional(),
+      member_count: nuitkaReaderLimitsSchema.shape.member_count.exactOptional(),
+      metadata_read_bytes:
+        nuitkaReaderLimitsSchema.shape.metadata_read_bytes.exactOptional(),
+      representation_bytes:
+        nuitkaReaderLimitsSchema.shape.representation_bytes.exactOptional(),
+      constant_value_bytes:
+        nuitkaReaderLimitsSchema.shape.constant_value_bytes.exactOptional(),
+      module_count: nuitkaReaderLimitsSchema.shape.module_count.exactOptional(),
+      constant_count:
+        nuitkaReaderLimitsSchema.shape.constant_count.exactOptional(),
+      constant_nesting_depth:
+        nuitkaReaderLimitsSchema.shape.constant_nesting_depth.exactOptional(),
+      path_parts: nuitkaReaderLimitsSchema.shape.path_parts.exactOptional(),
+      path_nodes: nuitkaReaderLimitsSchema.shape.path_nodes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `Nuitka admission; omitted fields use ${JSON.stringify(DEFAULT_NUITKA_READER_LIMITS)}. Applies regardless of whether the target is a Nuitka artifact; a missing nuitka expanded_bytes falls back to the selected global expanded_bytes, other fields have no global fallback.`,
+    ),
   expanded_bytes: bytes
     .exactOptional()
     .describe(
@@ -599,6 +655,7 @@ const readerLimitGroups = {
   dotnet_resources: dotnetResourcesReaderLimitsSchema,
   tar: tarReaderLimitsSchema,
   kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema,
+  nuitka: nuitkaReaderLimitsSchema,
 } as const;
 
 const resolvedArtifactReaderLimitsSchema = z.strictObject({
@@ -623,6 +680,7 @@ export const artifactReaderLimitsSchema =
     dotnet_resources: dotnetResourcesReaderLimitsSchema.exactOptional(),
     zip: zipReaderLimitsSchema.exactOptional(),
     kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema.exactOptional(),
+    nuitka: nuitkaReaderLimitsSchema.exactOptional(),
   });
 
 /**
@@ -712,6 +770,14 @@ export const resolveArtifactReaderLimits = (
   kubernetes_audit_log: {
     ...DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS,
     ...selected?.kubernetes_audit_log,
+  },
+  nuitka: {
+    ...DEFAULT_NUITKA_READER_LIMITS,
+    ...selected?.nuitka,
+    ...(selected?.nuitka?.expanded_bytes === undefined &&
+    selected?.expanded_bytes !== undefined
+      ? { expanded_bytes: selected.expanded_bytes }
+      : {}),
   },
   ...(selected?.expanded_bytes === undefined
     ? {}

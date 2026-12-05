@@ -6,6 +6,15 @@ import {
 import type { InesInventory } from "../../domain/inesContainer.js";
 import type { ArtifactEmbeddedFormatProbeFacts } from "../ArtifactEmbeddedFormatProbes.js";
 import { compareUnicodeCodePoints } from "../../domain/unicodeCodePointOrder.js";
+import { NuitkaArtifactReader } from "../nuitka/NuitkaArtifactReader.js";
+import {
+  classifyNuitkaStandaloneDirectory,
+  type NuitkaStandaloneMemberEvidence,
+} from "../nuitka/NuitkaStandaloneClassifier.js";
+import type {
+  NuitkaInventory,
+  NuitkaMetadata,
+} from "../../domain/nuitka/nuitkaFacts.js";
 
 import { AsarArtifactReader } from "../AsarArtifactReader.js";
 import {
@@ -26,6 +35,7 @@ import {
   hashStableRootArtifact,
   hashStableRootArtifactHandle,
   hostExecutableMarking,
+  unsupportedArtifact,
 } from "../../resources/index.js";
 import {
   artifactInventoryResultSchema,
@@ -54,6 +64,8 @@ import {
   type PendingIntegrityContradiction,
 } from "./scanReader.js";
 import type { ArtifactInventoryOptions } from "./types.js";
+import { nuitkaAnnotationBudgets } from "../nuitka/NuitkaStandaloneAnnotation.js";
+import { DEFAULT_NUITKA_READER_LIMITS } from "../../domain/artifactReaderLimits.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 import type { DirectoryRootDigest } from "../../domain/directoryTreeDigest.js";
 
@@ -124,6 +136,7 @@ const scanCanonical = async (
     rootSource,
     readerAdmission,
     recognitionLimitations,
+    recognitionNotes,
   } = await classifyAndHashRootForInventory(
     path,
     metadata.isDirectory(),
@@ -164,6 +177,11 @@ const scanCanonical = async (
       options.integrity,
       options.asarHeaderAdmission,
       options.acquisitionLimits,
+      // Member annotation spends the caller's Nuitka limits: its failures
+      // name artifact_limits.nuitka.metadata_read_bytes.
+      nuitkaAnnotationBudgets(
+        options.readerLimits?.nuitka ?? DEFAULT_NUITKA_READER_LIMITS,
+      ),
     );
     const snapshot = await buildInventorySnapshot(
       {
@@ -177,6 +195,7 @@ const scanCanonical = async (
         reader,
         signal: options.signal,
         recognitionLimitations,
+        recognitionNotes,
         treeDigest,
       },
       terminalLimit,
@@ -244,6 +263,13 @@ const scanCanonical = async (
               `DMG child traversal was unavailable: ${cause.message}`,
             ],
           },
+          // No member was visited, so nothing was annotated.
+          nuitkaStandalone: {
+            truncated: false,
+            limitations: [],
+            annotated: [],
+          },
+          nuitkaEmbedded: { truncated: false, limitations: [], annotated: [] },
         });
       } catch (failure: unknown) {
         rootFailure = failure;
@@ -430,6 +456,9 @@ interface SnapshotBuildInput extends Omit<
   "rootDigest" | "terminalLimit"
 > {
   readonly recognitionLimitations?: readonly string[] | undefined;
+  /** Recognition gaps disclosed without touching coverage (a Nuitka
+   * verdict the file size alone produced). */
+  readonly recognitionNotes?: readonly string[] | undefined;
   readonly resourceScope: ArtifactInventoryOptions["resourceScope"];
   readonly path: string;
   readonly metadata: Stats;
@@ -463,7 +492,10 @@ const buildInventorySnapshot = async (
     path,
     formatMetadata: reader?.formatMetadata?.(),
   });
-  rootOccurrence.limitations.push(...(input.recognitionLimitations ?? []));
+  rootOccurrence.limitations.push(
+    ...(input.recognitionLimitations ?? []),
+    ...(input.recognitionNotes ?? []),
+  );
   for (const occurrence of input.occurrences)
     if (
       occurrence.parent_occurrence_id === null &&
@@ -526,6 +558,10 @@ const buildInventorySnapshot = async (
     throw failure.retainSecondaryFailure(terminalLimit);
   }
 
+  const nuitka =
+    (await nuitkaInventoryFacts(reader, rootOccurrence, signal)) ??
+    nuitkaScopedInventoryFacts(input);
+
   const graphSha256 = artifactGraphDigest({
     nodes: orderedNodes,
     occurrences: orderedOccurrences,
@@ -570,6 +606,7 @@ const buildInventorySnapshot = async (
       ? {}
       : { root_digest: input.treeDigest }),
     ...(ines === undefined ? {} : { ines }),
+    ...(nuitka === undefined ? {} : { nuitka }),
     nodes: orderedNodes,
     occurrences: orderedOccurrences,
     edges: orderedEdges,
@@ -582,10 +619,226 @@ const buildInventorySnapshot = async (
         ...traversal.limitations,
         ...relationshipLimitations,
         ...(input.recognitionLimitations ?? []),
+        ...(input.recognitionNotes ?? []),
+        ...(input.nuitkaStandalone?.limitations ?? []),
+        ...(input.nuitkaEmbedded?.limitations ?? []),
       ],
       integrityContradictions,
       input.caseCollisionLimitation,
     ),
+  };
+};
+
+/**
+ * Aggregates the reader's root Nuitka draft into the inventory facts
+ * The root occurrence owns every
+ * `subject_occurrence_ids`/`owner_occurrence_id` reference (filled after
+ * the occurrence rekey, so no reference dangles), `module_ref` is
+ * assigned in `(subject_occurrence_id, record_index)` order — the root
+ * scope has a single subject, so record order decides — and constants are
+ * sorted by `(module_ref, index)`.
+ */
+const nuitkaInventoryFacts = async (
+  reader: ArtifactReader | undefined,
+  rootOccurrence: ArtifactOccurrence,
+  signal: AbortSignal | undefined,
+): Promise<NuitkaInventory | undefined> => {
+  if (!(reader instanceof NuitkaArtifactReader)) return undefined;
+  const draft = await reader.nuitkaInventoryDraft(signal);
+  if (draft === undefined) return undefined;
+  const subjectId = rootOccurrence.occurrence_id;
+  const modules = [...draft.modules]
+    .sort((left, right) => left.record_index - right.record_index)
+    .map((module, module_ref) => ({
+      ...module,
+      module_ref,
+      owner_occurrence_id: subjectId,
+    }));
+  const moduleRefByName = new Map(
+    modules
+      .filter((module) => module.module_name !== null)
+      .map((module) => [module.module_name, module.module_ref]),
+  );
+  const unattributed = draft.constants.filter(
+    (constant) => !moduleRefByName.has(constant.module_name),
+  ).length;
+  const constants = draft.constants
+    .flatMap((constant) => {
+      const module_ref = moduleRefByName.get(constant.module_name);
+      return module_ref === undefined
+        ? []
+        : [
+            {
+              module_ref,
+              index: constant.index,
+              decoded: constant.decoded,
+              source_offset: constant.source_offset,
+              value: constant.value,
+              repeats_previous: constant.repeats_previous,
+              limitations: [...constant.limitations],
+            },
+          ];
+    })
+    .sort(
+      (left, right) =>
+        left.module_ref - right.module_ref || left.index - right.index,
+    );
+  // Constants that name no aggregated module are a listing this reader does
+  // not decode; publishing their dangling references would invent structure.
+  if (unattributed > 0)
+    throw unsupportedArtifact(
+      "nuitka",
+      `${unattributed} decoded Nuitka constant fact(s) reference no aggregated module; the aggregation refuses to publish dangling references`,
+    );
+  return {
+    format_id: "nuitka",
+    scope: "root",
+    subject_occurrence_ids: [subjectId],
+    layout_family: draft.layout_family,
+    carrier: draft.carrier,
+    compile_mode: draft.compile_mode,
+    nuitka_version: draft.nuitka_version,
+    python_version: draft.python_version,
+    entry_module: draft.entry_module,
+    payload: draft.payload,
+    constants_blob: draft.constants_blob,
+    standalone: null,
+    modules,
+    constants,
+    unattributed_constant_blobs: [...draft.unattributed_constant_blobs],
+    module_listing: { ...draft.module_listing },
+    constant_decoding: { ...draft.constant_decoding },
+    limitations: [...draft.limitations],
+    unknowns: [...draft.unknowns],
+  };
+};
+
+/**
+ * Aggregates annotated Nuitka members into directory/members scope facts.
+ * Runs after the occurrence rekey, so the
+ * annotated occurrences carry their final IDs and every reference in
+ * `subject_occurrence_ids`, `standalone.*_occurrence_ids` and the facts
+ * resolves against the published graph. Only verifiable member evidence
+ * feeds the classifier — roles without evidence stay unknown, and the
+ * directory root itself is never a subject. Layout-level fields agree only
+ * when every subject agrees; a disagreement keeps them `null`/`unknown`
+ * with a limitation instead of picking one subject's answer.
+ */
+const nuitkaScopedInventoryFacts = (
+  input: Pick<SnapshotBuildInput, "nuitkaStandalone" | "nuitkaEmbedded">,
+): NuitkaInventory | undefined => {
+  const standalone = input.nuitkaStandalone;
+  const embedded = input.nuitkaEmbedded;
+  const scope =
+    (standalone?.annotated.length ?? 0) > 0
+      ? "directory"
+      : (embedded?.annotated.length ?? 0) > 0
+        ? "members"
+        : null;
+  if (scope === null) return undefined;
+  const subjects =
+    scope === "directory" ? standalone!.annotated : embedded!.annotated;
+  const metadata = new Map<string, NuitkaMetadata>();
+  for (const occurrence of subjects) {
+    const facts = occurrence.format_metadata;
+    if (facts?.kind !== "nuitka") continue;
+    metadata.set(occurrence.occurrence_id, facts);
+  }
+  if (metadata.size === 0) return undefined;
+
+  const limitations = [
+    ...(scope === "directory"
+      ? (standalone?.limitations ?? [])
+      : (embedded?.limitations ?? [])),
+  ];
+  const evidence = (occurrenceId: string): NuitkaStandaloneMemberEvidence => {
+    const occurrence = subjects.find(
+      (candidate) => candidate.occurrence_id === occurrenceId,
+    )!;
+    const logicalPath = occurrence.logical_path;
+    return {
+      occurrence_id: occurrenceId,
+      nuitka: metadata.get(occurrenceId) ?? null,
+      declared_entry_module: null,
+      declared_module_name: null,
+      imported_names: [],
+      resolved_name: logicalPath.slice(logicalPath.lastIndexOf("/") + 1),
+      declared_data_source: null,
+    };
+  };
+  const classification = classifyNuitkaStandaloneDirectory(
+    [...metadata.keys()].sort(compareUnicodeCodePoints).map(evidence),
+  );
+
+  // Layout-level fields only survive aggregation when every subject's
+  // confirmed carrier metadata states the same value.
+  const values = [...metadata.values()];
+  const uniform = <T>(
+    field: string,
+    pick: (facts: NuitkaMetadata) => T,
+  ): T | null => {
+    const observed = new Set(values.map((facts) => pick(facts)));
+    if (observed.size > 1) {
+      limitations.push(
+        `${values.length} Nuitka subjects disagree on ${field}; the ${scope === "directory" ? "directory-level" : "aggregate"} field stays unknown.`,
+      );
+      return null;
+    }
+    return observed.values().next().value ?? null;
+  };
+  const payloadUniform = (): NuitkaInventory["payload"] => {
+    // Metadata-only members carry no payload: there is nothing to state.
+    if (values.every((facts) => facts.payload_size === null)) return null;
+    const observed = new Set(
+      values.map(
+        (facts) =>
+          `${String(facts.payload_size)}|${facts.payload_archive_mode}|${facts.payload_checksum_layout}`,
+      ),
+    );
+    if (observed.size > 1) {
+      limitations.push(
+        `${values.length} Nuitka subjects disagree on payload; the ${scope === "directory" ? "directory-level" : "aggregate"} payload facts stay unknown.`,
+      );
+      return null;
+    }
+    const facts = values[0]!;
+    return {
+      size: facts.payload_size ?? 0,
+      archive_mode: facts.payload_archive_mode,
+      checksum_layout: facts.payload_checksum_layout,
+    };
+  };
+
+  return {
+    format_id: "nuitka",
+    scope,
+    subject_occurrence_ids: [...metadata.keys()].sort(compareUnicodeCodePoints),
+    layout_family: uniform("layout_family", (facts) => facts.layout_family),
+    carrier: uniform("carrier", (facts) => facts.carrier),
+    compile_mode: classification.compile_mode,
+    nuitka_version: uniform("nuitka_version", (facts) => facts.nuitka_version),
+    python_version: uniform("python_version", (facts) => facts.python_version),
+    entry_module: uniform("entry_module", (facts) => facts.entry_module),
+    payload: payloadUniform(),
+    constants_blob: null,
+    standalone: scope === "directory" ? classification.facts : null,
+    modules: [],
+    constants: [],
+    unattributed_constant_blobs: [],
+    module_listing: {
+      status: "unknown",
+      examined_count: 0,
+      limitations: [],
+    },
+    constant_decoding: {
+      status: "undecoded",
+      decoded_count: 0,
+      partial_count: 0,
+      undecoded_count: 0,
+      limitations: [],
+    },
+    limitations,
+    unknowns: [],
   };
 };
 

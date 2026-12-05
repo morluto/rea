@@ -1379,3 +1379,61 @@ It requires WABT configuration and makes no host tool installation.
 Source-owned provider tests separately exercise cancellation, deadline propagation,
 malformed producer output and cleanup uncertainty; shared owned-command tests
 exercise actual subprocess timeout and cancellation.
+
+### Nuitka compiled artifacts
+
+`npm run verify:nuitka:artifacts` reads real local Nuitka artifacts through the
+built CLI's `inspect-artifact` and `extract-artifact`. It is a read-only local
+lane, not a CI gate: it never executes, loads or modifies a sample, and samples
+are never committed. For each artifact it asserts the carrier (Mach-O, ELF or
+PE section, PE resource or certificate-table overlay), the dialect, CRC presence
+(caching builds carry `with-crc32`, everything else `without-crc32`; compression
+does not decide it), the archive mode, the TOC variant, fat slices, the
+signature boundary and the metadata-only refusal of module and standalone
+executables. Categories without a sample are reported as unverified, and the
+conclusions cover only the samples found. Exit codes: `0` all passed, `1` at
+least one failure or an unconfirmed cleanup, `2` nothing verified.
+
+Samples come from `--samples <dir>` (repeatable), `REA_NUITKA_ARTIFACT_DIR` and
+the known `/tmp/nuitka-verify*` locations. A generator `manifest.json` is the
+authoritative candidate list; without one the directories are walked and the
+category follows the path name, with each `*.dist` directory contributing its
+accelerated executable. A develop-build TOC sample is not generated; supply one
+through `--samples`. Windows harness samples arrive as zips that the script
+does not unpack: extract them outside the repository first. Some harness zips
+hold non-ASCII member names without the UTF-8 flag; `unzip` stops on them, so
+extract with a tool that decodes those names.
+
+`node scripts/fixtures/nuitka/generate.mjs` builds samples for one-off local
+verification with `python -m nuitka` in a caller-provided environment. It pins
+Nuitka 4.3.5, `zstandard` and CPython 3.13, installs nothing, never runs what it
+builds, and writes only to `REA_NUITKA_ARTIFACT_DIR` or the system temp
+directory, never into the repository. A missing dependency prints the required
+command and exits non-zero. Each command it starts runs through the verifier
+command owner; a build that exceeds 20 minutes is recorded as skipped and is
+not retried.
+
+- **macOS host lane** (default on macOS): `REA_NUITKA_PYTHON` points at a
+  CPython 3.13 venv with `nuitka==4.3.5` and `zstandard`.
+- **Linux lanes**: Docker with an image that has `gcc`, `libc6-dev`, `patchelf`
+  and `zstandard`. `python:3.13-slim` lacks the toolchain, so build an image
+  first and pass it as `REA_NUITKA_DOCKER_IMAGE`; a locally built image is
+  identified by its local ID. An arm64 host builds `linux/amd64` emulated.
+- **fat Mach-O** (optional): `REA_NUITKA_X86_64_PYTHON` points at an x86_64
+  CPython 3.13; both slices are merged with `lipo -create`.
+- **Windows**: built by a Windows-side harness, not by this script.
+
+Variants are `onefile`, `onefile-caching`, `onefile-archive`,
+`onefile-archive-caching`, `onefile-datafile`, `onefile-datadir-symlink`,
+`standalone` and `module`. `--only <variant>`, `--host`, `--docker-only` and
+`--linux-arch arm64|amd64|both` select the lanes and `--dry-run` prints the
+plan. Byte digests are not reproducible across hosts; verification asserts
+structural facts. `<out>/manifest.json` records the versions, the image digest
+and each artifact's path, digest, size and architecture.
+
+Nuitka copies included data-file symlinks as regular files, so a normal build
+never produces a `flags=2` member. The onefile payload writer still encodes
+real links: point `attachOnefilePayload` at a distribution directory that
+contains symlinks, with `as_archive=True` and `file_checksums=False`. The
+result is a plain KAY stream without a carrier, so read it with the domain
+parser or append it behind a real carrier for a one-off check.
