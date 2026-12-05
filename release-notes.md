@@ -645,6 +645,7 @@
 * **evidence:** reuse observed file reports for binary metadata ([#15161](https://github.com/morluto/rea/issues/15161)) ([546f94f](https://github.com/morluto/rea/commit/546f94f76678879c088e1779784a3c389ff2bcd1))
 * **evidence:** reuse reconstruction ledger canonical ordering ([#16549](https://github.com/morluto/rea/issues/16549)) ([0cce417](https://github.com/morluto/rea/commit/0cce4177856335944cad50a90b6afe559f7f2120))
 * **evidence:** reuse runtime mapping canonical ordering ([#16544](https://github.com/morluto/rea/issues/16544)) ([fdd43a5](https://github.com/morluto/rea/commit/fdd43a5a920b9fca65b4c70b92a223c9268c4dc1))
+* **evidence:** reuse summary excerpt cut points ([#17221](https://github.com/morluto/rea/issues/17221)) ([6086f1b](https://github.com/morluto/rea/commit/6086f1b7440a741840fc081cc9819a271fd29442))
 * **evidence:** share artifact inventory index lookup ([#16498](https://github.com/morluto/rea/issues/16498)) ([19c113a](https://github.com/morluto/rea/commit/19c113a89351bdd8fd1062639b6fb1025eaaeded))
 * **evidence:** share bundle comparison change keys ([#16570](https://github.com/morluto/rea/issues/16570)) ([23c684e](https://github.com/morluto/rea/commit/23c684e226e14702d553f558b67ce59911e797c0))
 * **evidence:** share bundle comparison source index ([#16519](https://github.com/morluto/rea/issues/16519)) ([a59694d](https://github.com/morluto/rea/commit/a59694d492413750108b205ac5b2a332e5a29230))
