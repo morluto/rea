@@ -1,0 +1,175 @@
+import { buffer } from "node:stream/consumers";
+import { expect, it } from "vitest";
+import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
+import {
+  DEFAULT_DOTNET_ASSEMBLY_READER_LIMITS,
+  type DotnetAssemblyReaderLimits,
+} from "../domain/artifactReaderLimits.js";
+import {
+  buildManagedPeFixture,
+  buildNativePeFixture,
+} from "../dotnet/ManagedPe.fixture.js";
+import type {
+  ArtifactEntry,
+  ArtifactReaderTraversal,
+} from "../resources/index.js";
+import { DotnetAssemblyArtifactReader } from "./DotnetAssemblyArtifactReader.js";
+
+const inspect = async (
+  bytes: Buffer,
+  limits?: Partial<DotnetAssemblyReaderLimits>,
+) => {
+  const path = await createTestTempFile(
+    "rea-dotnet-assembly-",
+    "App.dll",
+    bytes,
+  );
+  const reader = new DotnetAssemblyArtifactReader(path, undefined, {
+    ...DEFAULT_DOTNET_ASSEMBLY_READER_LIMITS,
+    ...limits,
+  });
+  const entries: ArtifactEntry[] = [];
+  const coverage: ArtifactReaderTraversal[] = [];
+  try {
+    let failure: unknown;
+    try {
+      for await (const entry of reader.entries(undefined, {
+        onCoverage: (value) => coverage.push(value),
+      }))
+        entries.push(entry);
+    } catch (cause) {
+      failure = cause;
+    }
+    const contents = new Map<string, Buffer>();
+    for (const entry of entries)
+      contents.set(entry.path, await buffer(await reader.open(entry)));
+    return {
+      entries,
+      failure,
+      coverage,
+      contents,
+      metadata: reader.formatMetadata(),
+    };
+  } finally {
+    await reader.close();
+  }
+};
+
+/** The fixture's CLI header: size 72, runtime 2.5, metadata at RVA 0x2100. */
+const cliHeader = (bytes: Buffer): number =>
+  bytes.indexOf(Buffer.of(72, 0, 0, 0, 2, 0, 5, 0, 0, 0x21, 0, 0));
+
+it("lists an embedded manifest resource as its stored bytes", async () => {
+  const data = Buffer.from("resource payload");
+  const result = await inspect(buildManagedPeFixture({ resourceData: data }));
+  expect(result.failure).toBeUndefined();
+  expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  expect(result.entries).toHaveLength(1);
+  expect(result.entries[0]).toMatchObject({
+    path: "Fixture.resources",
+    kind: "file",
+    declaredSize: data.length,
+    executable: null,
+    formatMetadata: {
+      kind: "dotnet-assembly-resource",
+      resource_name: "Fixture.resources",
+      token: "0x28000001",
+      visibility: "private",
+      declared_offset: 0,
+    },
+  });
+  expect(result.contents.get("Fixture.resources")?.equals(data)).toBe(true);
+  expect(result.metadata).toMatchObject({
+    kind: "dotnet-assembly",
+    resource_count: 1,
+    embedded_count: 1,
+    linked_resources: [],
+    resources_directory: { size: 4 + data.length },
+  });
+});
+
+it("names a linked resource without listing bytes it does not hold", async () => {
+  // Implementation coded index: AssemblyRef (tag 1), row 1.
+  const result = await inspect(
+    buildManagedPeFixture({
+      resourceImplementationRaw: (1 << 2) | 1,
+      references: ["Satellite"],
+    }),
+  );
+  expect(result.entries).toEqual([]);
+  expect(result.metadata).toMatchObject({
+    resource_count: 1,
+    embedded_count: 0,
+    linked_resources: [
+      {
+        resource_name: "Fixture.resources",
+        token: "0x28000001",
+        implementation_token: "0x23000001",
+      },
+    ],
+  });
+  expect(result.coverage).toEqual([
+    {
+      status: "complete",
+      limitations: [
+        "1 manifest resource(s) are linked from another file or assembly; their bytes are not in this module.",
+      ],
+    },
+  ]);
+});
+
+it("skips a resource whose length overruns the Resources directory", async () => {
+  const bytes = buildManagedPeFixture({ resourceData: Buffer.from("abc") });
+  const cli = cliHeader(bytes);
+  // Shrink the directory below the resource it declares.
+  bytes.writeUInt32LE(5, cli + 28);
+  const result = await inspect(bytes);
+  expect(result.entries).toEqual([]);
+  expect(result.coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        "1 embedded resource(s) lie outside the CLI Resources directory.",
+      ],
+    },
+  ]);
+});
+
+it("lists nothing when the CLI header declares no Resources directory", async () => {
+  const bytes = buildManagedPeFixture();
+  const cli = cliHeader(bytes);
+  bytes.writeUInt32LE(0, cli + 24);
+  bytes.writeUInt32LE(0, cli + 28);
+  const result = await inspect(bytes);
+  expect(result.entries).toEqual([]);
+  expect(result.metadata).toMatchObject({ resources_directory: null });
+  expect(result.coverage[0]?.status).toBe("unknown");
+});
+
+it("refuses resource rows or metadata over their limits", async () => {
+  const bytes = buildManagedPeFixture();
+  const count = await inspect(bytes, { resource_count: 0 });
+  expect(count.failure).toMatchObject({
+    reason: "limit",
+    readerLimit: {
+      parameter: "artifact_limits.dotnet_assembly.resource_count",
+      effective_value: 0,
+      required_value: 1,
+      unit: "count",
+    },
+  });
+  const metadata = await inspect(bytes, { metadata_bytes: 16 });
+  expect(metadata.failure).toMatchObject({
+    reason: "limit",
+    readerLimit: {
+      parameter: "artifact_limits.dotnet_assembly.metadata_bytes",
+      effective_value: 16,
+      unit: "bytes",
+    },
+  });
+});
+
+it("refuses a file that is not a managed image", async () => {
+  const result = await inspect(buildNativePeFixture());
+  expect(result.failure).toMatchObject({ reason: "unsupported" });
+});
