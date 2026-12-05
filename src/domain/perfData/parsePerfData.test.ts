@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   PERF_DATA_DEFAULT_MAX_IDENTIFIERS,
+  PERF_DATA_MAX_EVENTS,
   perfDataSchema,
 } from "./perfData.js";
 import { parsePerfData } from "./parsePerfData.js";
@@ -280,7 +281,21 @@ describe("parsePerfData rejection diagnostics", () => {
     );
     expect(archive.events).toHaveLength(2);
     expect(archive.diagnostics).toEqual([
-      expect.objectContaining({ code: "event-limit-reached" }),
+      expect.objectContaining({
+        code: "event-limit-reached",
+        // AGENTS.md: the control that stopped work carries its bound and the
+        // recovery, so a caller can tell that raising max_events finishes this.
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_events",
+          effective_value: 2,
+          unit: "count",
+          minimum: 1,
+          maximum: PERF_DATA_MAX_EVENTS,
+          default_value: PERF_DATA_MAX_EVENTS,
+          applies_at: "next_call",
+        },
+      }),
     ]);
     expect(archive.source_coverage.status).toBe("partial");
     // The third entry's ids were never read, so the retained count is a prefix

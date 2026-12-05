@@ -9,6 +9,7 @@ import {
   PERF_DATA_OPERATION,
   PERF_DATA_DEFAULT_MAX_IDENTIFIERS,
   PERF_DATA_MAX_IDENTIFIERS,
+  PERF_DATA_MAX_EVENTS,
   PERF_DATA_MAX_DIAGNOSTICS,
   type PerfData,
   type PerfDataArtifact,
@@ -288,6 +289,16 @@ const readEvents = (
           null,
           "event-limit-reached",
           `Stopped at max_events=${state.maxEvents}; later event attributes are not listed.`,
+          {
+            control_kind: "parameter",
+            parameter: "max_events",
+            effective_value: state.maxEvents,
+            unit: "count",
+            minimum: 1,
+            maximum: PERF_DATA_MAX_EVENTS,
+            default_value: PERF_DATA_MAX_EVENTS,
+            applies_at: "next_call",
+          },
         );
       state.eventLimitReported = true;
       // The unread entries can carry identifiers this pass never saw, so the
