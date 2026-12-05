@@ -4,6 +4,7 @@ import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { coverageStatusSchema } from "../coverage.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
+import { maxStructureBytesSchema } from "./nativeStructureBudget.js";
 
 /** Format identity for typed UniFFI library parse failures. */
 export const UNIFFI_LIBRARY_FORMAT = "uniffi-library";
@@ -48,6 +49,7 @@ const budget = (name: UniffiLibraryBudget) => {
 };
 
 export const uniffiLibraryLimitsSchema = z.strictObject({
+  max_structure_bytes: maxStructureBytesSchema,
   max_file_bytes: budget("max_file_bytes").describe(
     "Maximum selected file size in bytes; exceeding the budget fails without partial success",
   ),
