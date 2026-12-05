@@ -34,6 +34,7 @@ import {
   requireMcpOutput,
   requireMcpToolError,
 } from "./lib/mcp-verifier-results.mjs";
+import { linkedSessionLimitationReader } from "./lib/linked-session-limitations.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { bindVerifierCommandInterruption } from "./lib/verifier-command-interruption.mjs";
 import {
@@ -869,24 +870,33 @@ try {
     esp.linkerSymbols._flash_rodata_dummy_start?.section,
     reservation.index,
   );
-  /** MCP calls on an ESP layout, collecting the limitations Ghidra reports. */
-  const layoutCaller =
-    (fixture, limitations) =>
-    async (name, args = {}) => {
-      const reply = await client.callTool(
+  /**
+   * MCP calls on an ESP layout, collecting the limitations Ghidra reports.
+   * The MCP session states session limitations, the load layout and the
+   * preparation outcome among them, once in a record that each result links.
+   */
+  const layoutCaller = (fixture, limitations) => {
+    const reply = async (name, args) => {
+      const result = await client.callTool(
         { name, arguments: args },
         { timeout: 240000, signal: commandInterruption.signal },
       );
-      const lifecycle = ["open_binary", "close_binary"].includes(name);
-      const admitted = lifecycle
-        ? requireMcpLifecycleResult(reply, name)
-        : parseEvidence(requireMcpOutput(reply, name));
-      const validate = validators.get(name);
-      assert.ok(
-        validate(JSON.parse(mcpTextValue(reply))),
-        `${name}: ${JSON.stringify(validate.errors)}`,
-      );
-      if (lifecycle) return admitted;
+      // A tool error fails at admission, with its message.
+      if (result.isError !== true) {
+        const validate = validators.get(name);
+        assert.ok(
+          validate(JSON.parse(mcpTextValue(result))),
+          `${name}: ${JSON.stringify(validate.errors)}`,
+        );
+      }
+      return result;
+    };
+    const delivered = linkedSessionLimitationReader(reply);
+    return async (name, args = {}) => {
+      const result = await reply(name, args);
+      if (["open_binary", "close_binary"].includes(name))
+        return requireMcpLifecycleResult(result, name);
+      const admitted = parseEvidence(requireMcpOutput(result, name));
       assert.equal(admitted.subject.identity.sha256, fixture.sha256);
       if (admitted.provider.id === "ghidra") {
         assert.deepEqual(
@@ -897,11 +907,12 @@ try {
             reservation: fixture.riscv.sectionOverlap.reservation,
           },
         );
-        for (const limitation of admitted.limitations)
+        for (const limitation of await delivered(admitted))
           limitations.add(limitation);
       }
       return admitted.normalized_result;
     };
+  };
   const espLimitations = new Set();
   const espCall = layoutCaller(esp, espLimitations);
   await espCall("open_binary", { path: esp.path, provider_id: "ghidra" });
