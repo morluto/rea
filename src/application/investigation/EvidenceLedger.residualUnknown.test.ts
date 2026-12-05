@@ -97,6 +97,41 @@ const update = (
     ...overrides,
   });
 
+it.each(["record", "atomic"] as const)(
+  "reports the current head revision when %s creation collides after an update",
+  (mode) => {
+    const store = ledger();
+    const request = input(
+      "Does duplicate recovery retain the current revision?",
+    );
+    const created = store.recordUnknown(request, mutation("created"));
+    if (!created.ok) throw created.error;
+    const updated = store.updateUnknown(
+      update(created.value),
+      mutation("updated"),
+    );
+    if (!updated.ok) throw updated.error;
+    const before = store.export();
+    const duplicate =
+      mode === "record"
+        ? store.recordUnknown(request, mutation("duplicate"))
+        : store.recordWithUnknown(
+            evidence("addition"),
+            request,
+            mutation("duplicate"),
+          );
+    expect(duplicate.ok).toBe(false);
+    if (duplicate.ok)
+      throw new Error("expected duplicate creation to be refused");
+    expect(projectAnalysisError(duplicate.error).details).toMatchObject({
+      reason: "already-exists",
+      existing_unknown_id: updated.value.unknown_id,
+      current_revision: updated.value.revision,
+    });
+    expect(store.export()).toEqual(before);
+  },
+);
+
 describe("residual unknown registry reads and identity", () => {
   it("seals mutation Evidence without freezing caller-owned inputs", () => {
     const store = ledger();

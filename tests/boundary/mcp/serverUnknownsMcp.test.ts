@@ -554,7 +554,11 @@ it("reports contradictory unknown input as a correctable request", async () => {
     code: "invalid_request",
     category: "invalid_input",
     retryable: false,
-    details: { reason: "already-exists" },
+    details: {
+      reason: "already-exists",
+      existing_unknown_id: created.unknown_id,
+      current_revision: created.revision,
+    },
   });
   const evidenceId = created.mutation_evidence_ids[0];
 

@@ -5,7 +5,10 @@ import type { AnalysisInputError } from "../analysisErrorCore.js";
 import type { ParsedInventorySet } from "../artifactInventoryEvidence.js";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import { nativeRuntimeConvention } from "../nativeConvention.js";
+import {
+  nativeRuntimeBridgeBasis,
+  nativeRuntimeConvention,
+} from "../nativeConvention.js";
 import {
   projectedBridgeCandidateSchema,
   invalidInventoryRootFormat,
@@ -193,10 +196,8 @@ const classify = (all: readonly Component[]) => {
 const bridgeBasis = (
   path: string,
 ): AndroidApplicationProjectionResult["bridge_candidates"][number]["basis"] => {
-  const convention = nativeRuntimeConvention(path);
-  if (convention === "react-native") return "react-native-convention";
-  if (convention === "flutter") return "flutter-convention";
-  if (convention === "unity") return "unity-convention";
+  const convention = nativeRuntimeBridgeBasis(path);
+  if (convention !== null) return convention;
   if (/(?:^|\/)lib\/[^/]+\/lib[^/]+\.so$/iu.test(path))
     return "jni-library-convention";
   return "managed-and-native-content";

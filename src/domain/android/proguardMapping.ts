@@ -1,3 +1,5 @@
+import type { z } from "zod";
+import type { androidMappingReportSchema } from "./androidMapping.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { err, ok, type Result } from "../result.js";
 import { dexDescriptorSchema, dexTypeSchema } from "./dexTypes.js";
@@ -23,12 +25,11 @@ export type ProguardMappingFailure =
       readonly line: number;
     };
 
+type MappingReport = z.output<typeof androidMappingReportSchema>;
+
 /** Why one mapping line could not be used; raw line text is never retained. */
 export type ProguardMalformedReason =
-  | "class-line"
-  | "member-line"
-  | "member-without-class"
-  | "metadata";
+  MappingReport["malformed"][number]["reason"];
 
 /** A mapping-derived class name; never an observed DEX identity. */
 export interface MappedClass {
@@ -71,28 +72,13 @@ interface ClassRecord {
 
 /** Facts parsed from one R8/ProGuard mapping file. */
 export interface ProguardMapping {
-  readonly reported: {
-    readonly compiler: string | null;
-    readonly compiler_version: string | null;
-    readonly min_api: string | null;
-    readonly map_version: string | null;
-    readonly pg_map_id: string | null;
-    readonly pg_map_hash: string | null;
-  };
+  readonly reported: Readonly<MappingReport["reported"]>;
   /** Class records keyed by residual (obfuscated) binary name. */
   readonly classes: ReadonlyMap<string, readonly ClassRecord[]>;
   /** One agreed residual binary name per original class; null means conflict. */
   readonly residualAliases: ReadonlyMap<string, string | null>;
-  readonly records: {
-    readonly classes: number;
-    readonly fields: number;
-    readonly methods: number;
-    readonly malformed: number;
-  };
-  readonly malformed: readonly {
-    readonly line: number;
-    readonly reason: ProguardMalformedReason;
-  }[];
+  readonly records: Readonly<MappingReport["records"]>;
+  readonly malformed: readonly Readonly<MappingReport["malformed"][number]>[];
 }
 
 interface AmbiguousMapping<Mapped> {
@@ -196,18 +182,11 @@ interface ParseState {
   readonly projectionBytes: Map<string, number>;
   failure: ProguardMappingFailure | undefined;
   line: number;
-  readonly reported: {
-    -readonly [Key in keyof ProguardMapping["reported"]]: string | null;
-  };
+  readonly reported: MappingReport["reported"];
   readonly classes: Map<string, ClassRecord[]>;
   readonly residualAliases: Map<string, string | null>;
-  readonly records: {
-    classes: number;
-    fields: number;
-    methods: number;
-    malformed: number;
-  };
-  readonly malformed: { line: number; reason: ProguardMalformedReason }[];
+  readonly records: MappingReport["records"];
+  readonly malformed: MappingReport["malformed"];
   /** undefined before any class; null after a malformed class line. */
   current: ClassRecord | null | undefined;
   group: MethodGroup | undefined;
