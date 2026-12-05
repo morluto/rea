@@ -1052,6 +1052,7 @@
 * **switch:** share fixed header admission ([#15672](https://github.com/morluto/rea/issues/15672)) ([f65df94](https://github.com/morluto/rea/commit/f65df94ce8df3722402f895c4a209a3bd7d9cc9d))
 * **switch:** share NSO and NRO header fields ([#16954](https://github.com/morluto/rea/issues/16954)) ([d98d463](https://github.com/morluto/rea/commit/d98d463ccf7f71588c2761260c00a609e0ef00cd))
 * **target:** reuse registry format types ([#17146](https://github.com/morluto/rea/issues/17146)) ([37b5460](https://github.com/morluto/rea/commit/37b546070f5a0d0918dc4be38eef35087a12f719))
+* **tar:** reuse the octal accumulator for blank fields ([#17202](https://github.com/morluto/rea/issues/17202)) ([73141c7](https://github.com/morluto/rea/commit/73141c7e98e72702e54e4f183ad482e92d9ee212))
 * **tar:** share gzip carrier tail accounting ([#15885](https://github.com/morluto/rea/issues/15885)) ([2601a0f](https://github.com/morluto/rea/commit/2601a0f615ff6cf9b9c14d25d1460065ec513081))
 * **tar:** share malformed member diagnostics ([#17047](https://github.com/morluto/rea/issues/17047)) ([9dfbd5f](https://github.com/morluto/rea/commit/9dfbd5f981eafda8280f6f28327b9aef7d2a3c23))
 * **test:** centralize conformance fixture output paths ([#16092](https://github.com/morluto/rea/issues/16092)) ([d45cb80](https://github.com/morluto/rea/commit/d45cb8016a16b1e2d04d0736d0f0885b98af8682))
