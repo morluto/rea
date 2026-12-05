@@ -303,7 +303,12 @@ export const ENTRY_FILES = Object.freeze(
         // Build-computer composition (`capabilityServices`) wires `readHostFile` into `DesktopBuildComputers`.
         "HostFileRead.ts",
       ],
-      dotnet: ["ManagedStaticProvider.ts", "ManagedStaticProviderMetadata.ts"],
+      dotnet: [
+        "ManagedStaticProvider.ts",
+        "ManagedStaticProviderMetadata.ts",
+        "baml/BamlProvider.ts",
+        "baml/BamlProviderIdentity.ts",
+      ],
       electron: ["ElectronFuseProvider.ts", "ElectronFuseProviderIdentity.ts"],
       erlang: ["BeamProvider.ts", "ErlangBeamProviderIdentity.ts"],
       evm: ["EvmoleInterfaceProvider.ts", "EvmoleProviderIdentity.ts"],
