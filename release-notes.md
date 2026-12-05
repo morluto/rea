@@ -1553,6 +1553,7 @@
 * **managed:** reuse native metadata fixture layout ([#15940](https://github.com/morluto/rea/issues/15940)) ([f16d8ab](https://github.com/morluto/rea/commit/f16d8abbcbf6dd1b6ea98c83657580c006188702))
 * **managed:** share available metadata heap fixtures ([#16289](https://github.com/morluto/rea/issues/16289)) ([2f69bbd](https://github.com/morluto/rea/commit/2f69bbd44205013c4a7ec58a7379f0998f2bfac6))
 * **managed:** share member Evidence fixtures ([#17079](https://github.com/morluto/rea/issues/17079)) ([28f4ef2](https://github.com/morluto/rea/commit/28f4ef26b3a508a2913479e45b760250d57ecda7))
+* **managed:** share partial coverage expectations ([#17216](https://github.com/morluto/rea/issues/17216)) ([8382c42](https://github.com/morluto/rea/commit/8382c42e8b1da59334f1036e6f0fadc465afb246))
 * **managed:** share structured MCP test calls ([#16615](https://github.com/morluto/rea/issues/16615)) ([c150d7e](https://github.com/morluto/rea/commit/c150d7ec66c5c33dcf69b6e02996d49a53942b4f))
 * **maven:** share retained metadata Evidence assertions ([#16205](https://github.com/morluto/rea/issues/16205)) ([714f1a1](https://github.com/morluto/rea/commit/714f1a114495c39ad10eb1eeb2f462d764eae0eb))
 * **mcp:** cancel analyze_javascript_application through an MCP client ([#16476](https://github.com/morluto/rea/issues/16476)) ([5919dc9](https://github.com/morluto/rea/commit/5919dc983ac68ddf5baae9913c92be384be070df))
