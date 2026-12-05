@@ -1375,6 +1375,7 @@
 * **packages:** reuse late cancellation evidence fixture ([#15720](https://github.com/morluto/rea/issues/15720)) ([449fef2](https://github.com/morluto/rea/commit/449fef2c03be551ce0e4a32f6ff5beb823f320e8))
 * **pcap:** share empty capture fixture fields ([#15707](https://github.com/morluto/rea/issues/15707)) ([c40e85a](https://github.com/morluto/rea/commit/c40e85a9cf39edf095e4572132c5a0b1b6dcd4a0))
 * **pe:** share named resource fixtures ([#16267](https://github.com/morluto/rea/issues/16267)) ([ee85bd9](https://github.com/morluto/rea/commit/ee85bd9b8fdec669d14de1e2d481ad10bfd7047c))
+* **pi:** share empty-environment registration reads ([#16893](https://github.com/morluto/rea/issues/16893)) ([09b2812](https://github.com/morluto/rea/commit/09b2812cf3ebf0d2eaa0da7ae3029372d5aa6910))
 * **pi:** share registration JSON fixture writes ([#15883](https://github.com/morluto/rea/issues/15883)) ([996ab21](https://github.com/morluto/rea/commit/996ab21e101b2c51fc557b8688bb5dda18895691))
 * **playwright:** share trace decoder resource scopes ([#15995](https://github.com/morluto/rea/issues/15995)) ([6e689d2](https://github.com/morluto/rea/commit/6e689d262790faed797b29c0c75b21dc650ba2ee))
 * **plist:** reuse binary object table fixtures ([#15584](https://github.com/morluto/rea/issues/15584)) ([823981d](https://github.com/morluto/rea/commit/823981d1c5c982c02765c23dc93c3301f513bb94))
