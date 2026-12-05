@@ -260,3 +260,17 @@ it.skipIf(process.platform === "win32")(
     }
   },
 );
+
+it("correlates an unknown-work startup heartbeat only when a queue run ID is available", () => {
+  const legacy = progress.ghidraStartupHeartbeat(2);
+  expect(legacy).not.toHaveProperty("runId");
+  expect(legacy).toMatchObject({
+    phase: "ghidra_startup",
+    completed: 0,
+    total: null,
+  });
+  expect(progress.ghidraStartupHeartbeat(2, "queue-run")).toEqual({
+    ...legacy,
+    runId: "queue-run",
+  });
+});

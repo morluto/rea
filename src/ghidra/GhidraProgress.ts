@@ -99,6 +99,18 @@ export async function tailGhidraProgress(
   );
 }
 
+/** Unknown startup work still carries the admitted run identity in queue mode. */
+export const ghidraStartupHeartbeat = (
+  elapsedSeconds: number,
+  queueRunId?: string,
+): ProgressUpdate => ({
+  phase: "ghidra_startup",
+  completed: 0,
+  total: null,
+  message: `Waiting for Ghidra startup (${String(elapsedSeconds)}s elapsed); import, auto-analysis and bridge readiness may still be pending`,
+  ...(queueRunId === undefined ? {} : { runId: queueRunId }),
+});
+
 /** Readiness receipts describe the startup boundary and the verified source it consumed. */
 export async function reportGhidraQueueBoundary(
   progress: ProgressReporter,
