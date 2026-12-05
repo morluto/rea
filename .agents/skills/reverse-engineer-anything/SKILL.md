@@ -309,7 +309,7 @@ explicit path or endpoint and do not need it.
   `SM83:LE:16:default` language; Z80 is not interchangeable. Entry is `0x100`;
   later physical banks use `ROM_NNN:0x4000` overlays. Use address-space-qualified
   analysis seeds for known bank code and retain unknown bank-switch/far-call
-  targets. See the [Game Boy ROM guide](https://github.com/morluto/rea/blob/main/docs/gameboy-roms.md).
+  targets. See the [Game Boy ROM guide](https://github.com/morluto/rea/blob/main/docs/providers/ghidra-gameboy.md).
 - Native executable, library, or analysis database: `open_binary`, then
   use focused analysis tools directly; call `binary_overview` when metadata or
   inventory context is useful and available from the selected provider. If

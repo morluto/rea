@@ -1,11 +1,9 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../dist/domain/evidence.js";
@@ -18,6 +16,7 @@ import {
   completeVerifierRun,
   assertVerifierCleanupComplete,
 } from "./lib/verifier-run.mjs";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 
@@ -29,7 +28,6 @@ if (
   throw new Error(
     "Set GHIDRA_INSTALL_DIR to a Linux/macOS Ghidra installation with SM83:LE:16:default, then run this verifier without arguments",
   );
-const execute = promisify(execFile);
 const run = createVerifierRun();
 const fixture = await VerifierFixture.open({
   prefix: "rea-gameboy-proof-",
@@ -56,6 +54,7 @@ const baseEnv = {
 delete baseEnv.REA_GHIDRA_SEED_FILE;
 delete baseEnv.REA_GHIDRA_LANGUAGE_ID;
 delete baseEnv.REA_GHIDRA_COMPILER_SPEC_ID;
+const commands = await createVerifierCommands();
 const cases = [];
 let completed;
 try {
@@ -64,7 +63,7 @@ try {
     const dmgPath = join(workspace, "dmg.gb");
     const dmg = buildGameBoyRom({ banks: 2 });
     await writeFile(dmgPath, dmg);
-    const { stdout } = await execute(
+    const { stdout } = await commands.exec(
       process.execPath,
       [
         entrypoint,
@@ -203,6 +202,7 @@ try {
     assert.deepEqual(await readFile(path), rom);
     assert.deepEqual(await readdir(runtime), []);
   }, [
+    () => fixture.closeEarly([() => commands.close()]),
     async () => {
       completed = await completeVerifierRun(run);
       assertVerifierCleanupComplete(completed.process_lineage);

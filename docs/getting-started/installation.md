@@ -1934,7 +1934,7 @@ are separate costs; reusing a project avoids import/analysis, not all startup.
 Use the [heap/CPU controls](#ghidra-heap-and-cpu-controls) appropriate to the target.
 
 For explicitly selected Game Boy and Game Boy Color cartridges, see
-[Game Boy ROMs](../gameboy-roms.md). This route requires a caller-installed SM83
+[Game Boy ROMs](../providers/ghidra-gameboy.md). This route requires a caller-installed SM83
 processor language and preserves physical ROM banks as separate overlays.
 
 ### Ghidra import language and analysis seeds

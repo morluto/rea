@@ -29,7 +29,8 @@ SM83 and cartridge entry `0x100`.
 ## Prerequisites
 
 Supply a supported Linux or macOS Ghidra installation and full JDK as described
-in [installation](getting-started/installation.md#ghidra), with an installed language declaring
+in [installation](../getting-started/installation.md#ghidra), with an installed
+language declaring
 `SM83:LE:16:default` and compiler specification `default`. Stock Ghidra does not
 include this CPU. REA reports the missing prerequisite before importing a ROM.
 It does not install or modify Ghidra or Java.
