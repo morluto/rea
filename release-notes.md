@@ -1542,6 +1542,7 @@
 * **unknowns:** verify duplicate recovery facts over MCP ([2f83551](https://github.com/morluto/rea/commit/2f83551fb53a365bf14f9015b22b81e56ba09394))
 * **utf8:** share excerpt assertions ([#16456](https://github.com/morluto/rea/issues/16456)) ([a1ffdf1](https://github.com/morluto/rea/commit/a1ffdf1716bfe5430e0fc900e5b17ffd6e65a93c))
 * **views:** share retained view success projection ([#16846](https://github.com/morluto/rea/issues/16846)) ([48fc711](https://github.com/morluto/rea/commit/48fc7116fb772e11f91d3099f5665dcb19e95e96))
+* **vsix:** share base manifest fixture fields ([#16998](https://github.com/morluto/rea/issues/16998)) ([e59773a](https://github.com/morluto/rea/commit/e59773a6c6b4d2ec8bc9c8e54ca525611f448a54))
 * **vsix:** share main manifest fixtures ([#16285](https://github.com/morluto/rea/issues/16285)) ([8375d83](https://github.com/morluto/rea/commit/8375d83dc25bb93ebd787f96818ed85cee6736a3))
 * **vsix:** share missing directory entry-point expectations ([#16793](https://github.com/morluto/rea/issues/16793)) ([016dd50](https://github.com/morluto/rea/commit/016dd501c7fbf229b6b94ab8b3970b6a93f20b89))
 * **vsix:** share the inspection report fixture ([#15729](https://github.com/morluto/rea/issues/15729)) ([b0a6081](https://github.com/morluto/rea/commit/b0a6081ef2e8e334bcb7f77e4916ba824a73eaee))
