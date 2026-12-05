@@ -628,7 +628,8 @@ const createAnalysisViewEvidence = (
       operation: INSPECT_ANALYSIS_VIEW_OPERATION,
       parameters: {
         parent_evidence_id: parent.evidence_id,
-        view: input.view,
+        view:
+          result.kind === "capture-response-search" ? result.view : input.view,
       },
       result,
       rawResult: null,

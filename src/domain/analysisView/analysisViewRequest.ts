@@ -71,6 +71,7 @@ import { wasmViewRequestSchema } from "./wasmArtifactView.js";
 import { machoViewRequestSchema } from "./machoView.js";
 import { interfaceBuilderViewRequestSchema } from "./interfaceBuilderView.js";
 import { captureViewRequestSchema } from "./webNetworkCaptureView.js";
+import { captureResponseSearchRequestSchema } from "./captureResponseSearchView.js";
 import { environmentManifestViewRequestSchema } from "./environmentManifestView.js";
 import { environmentStateViewRequestSchema } from "./environmentStateView.js";
 import { environmentCoverageViewRequestSchema } from "./environmentCoverageView.js";
@@ -165,6 +166,7 @@ export const analysisViewRequestSchema = z.discriminatedUnion("kind", [
   environmentStateViewRequestSchema,
   environmentCoverageViewRequestSchema,
   captureViewRequestSchema,
+  captureResponseSearchRequestSchema,
   browserScenarioViewRequestSchema,
   protobufViewRequestSchema,
   qlogViewRequestSchema,

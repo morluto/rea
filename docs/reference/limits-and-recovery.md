@@ -31,6 +31,12 @@ cannot partially apply. Clients coordinating writes can supply
 
 ### Precedence and lifetime
 
+For the `inspect_analysis_view` HAR `capture-response-search` view,
+`max_body_bytes` sets the decoded-byte budget per response for that call
+(default 16 MiB). The result records the effective value. If
+`source_records.over_body_limit` is positive, raise the value to search
+larger retained responses.
+
 Where a setting supports an explicit per-call argument, precedence is:
 
 1. The caller's explicit argument.

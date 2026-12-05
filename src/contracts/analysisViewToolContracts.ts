@@ -38,6 +38,12 @@ export const ANALYSIS_VIEW_TOOL_CONTRACTS = [
     inputSchema: inspectAnalysisViewInputSchema,
     outputSchema: evidenceResultOf(analysisViewResultSchema),
     examples: [
+      retainedViewExample("Locate a literal in retained HAR response bodies", {
+        kind: "capture-response-search",
+        literal: "example message",
+        offset: 0,
+        limit: 20,
+      }),
       retainedViewExample(
         "Page endpoint observations from retained web bundle analysis Evidence",
         {

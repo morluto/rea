@@ -1,5 +1,9 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
+  captureResponseSearchRequestSchema,
+  projectCaptureResponseSearch,
+} from "./captureResponseSearchView.js";
+import {
   PLACEHOLDER_COVERAGE,
   selectByteBoundedViewRows,
 } from "./byteBoundedViewRows.js";
@@ -494,12 +498,20 @@ export const projectWebNetworkCaptureView = (
   const view = ownedView<
     | SummaryAnalysisView
     | z.output<typeof captureViewRequestSchema>
+    | z.output<typeof captureResponseSearchRequestSchema>
     | z.output<typeof protobufViewRequestSchema>
     | z.output<typeof qlogViewRequestSchema>
-  >(admitted, "summary", "capture", "protobuf", "qlog");
+  >(
+    admitted,
+    "summary",
+    "capture",
+    "capture-response-search",
+    "protobuf",
+    "qlog",
+  );
   if (view === undefined)
     return invalidAnalysisView(
-      "Historical captures support summary, capture record pages, qlog fact pages and admitted api-surface, environment-manifest, environment-state or environment-coverage views.",
+      "Historical captures support summary, capture record pages, HAR response text search, qlog fact pages and admitted api-surface, environment-manifest, environment-state or environment-coverage views.",
     );
   const parsed = parseCaptureParent(parent);
   if (!parsed.ok) return parsed;
@@ -529,6 +541,20 @@ export const projectWebNetworkCaptureView = (
         "Decoding covers selected retained bodies only. Exhausting wire fields does not establish schema completeness or business meaning; compressed bodies and unsupported schema facets remain unknown.",
       ],
     });
+  if (view.kind === "capture-response-search") {
+    if (report.format !== "har")
+      return invalidAnalysisView(
+        "Response text search requires retained HAR Evidence.",
+        "kind",
+      );
+    return projectCaptureResponseSearch(report, view, {
+      ...shared,
+      limitations: [
+        ...shared.limitations,
+        "Only complete retained text responses within max_body_bytes were searched. Raise max_body_bytes to include larger bodies. Match pagination does not establish coverage of unavailable or unselected bodies.",
+      ],
+    });
+  }
   if (view.kind === "summary") {
     const protobufSummary = summarizeProtobuf(report.records);
     return ok({

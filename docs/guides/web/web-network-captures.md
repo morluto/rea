@@ -49,6 +49,17 @@ until it is null. `total_records` counts the original
 capture while `retained_records` and page coverage count records in the parent.
 An exhausted page does not establish absence from unselected records.
 
+For a HAR parent, use `{"kind":"capture-response-search","literal":"example message","offset":0,"limit":20}`
+as the view to locate case-sensitive text in retained response bodies. Each
+matching record appears once in retained order, with its original ordinal and
+a pointer into the parent. The result records a UTF-16LE SHA-256 fingerprint
+of the literal and omits response excerpts. `coverage` pages matching records.
+`source_records` counts original, retained, searched, unavailable and oversized
+records. Encoded responses require retained, strictly decodable UTF-8 bytes.
+The per-call `max_body_bytes` defaults to 16 MiB. If `over_body_limit` is
+positive, a larger budget can search those complete retained bodies. An empty
+match list covers only the bodies counted as searched.
+
 Views do not reopen the file or rerun its decoder. They remain historical
 Evidence if the source changes or disappears; inspect the capture again to
 observe new bytes. The inspection tool's default `detail: "complete"` preserves

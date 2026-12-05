@@ -1395,6 +1395,29 @@ it("projects an actual HAR capture retained by the public MCP workflow", async (
       }),
     ]),
   });
+  const search = await client.callTool({
+    name: "inspect_analysis_view",
+    arguments: {
+      source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+      view: { kind: "capture-response-search", literal: "雪😀", offset: 12 },
+    },
+  });
+  expect(search.isError).not.toBe(true);
+  expect(parseEvidence(search.structuredContent)).toMatchObject({
+    evidence_links: [parent.evidence_id],
+    normalized_result: {
+      items: [
+        {
+          record_ordinal: 12,
+          body_pointer:
+            "/normalized_result/records/12/reported/response/content/text",
+        },
+      ],
+      coverage: { total: 13, exhausted: true },
+      source_records: { total: 13, retained: 13, searched: 13 },
+    },
+  });
+  expect(JSON.stringify(search)).not.toContain("雪😀");
 });
 
 const PUBLISHED_EXAMPLES: readonly (readonly [

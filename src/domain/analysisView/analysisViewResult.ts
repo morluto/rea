@@ -1,3 +1,4 @@
+import { captureResponseSearchResultFields } from "./captureResponseSearchView.js";
 import {
   NATIVE_INVENTORY_OPERATIONS,
   nativeInventoryOperationSchema,
@@ -1001,6 +1002,11 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     view: captureViewRequestSchema,
     items: captureViewItemsSchema,
     ...viewResultBase,
+    parent_operation: z.literal("inspect_web_network_capture"),
+  }),
+  z.strictObject({
+    ...viewResultBase,
+    ...captureResponseSearchResultFields,
     parent_operation: z.literal("inspect_web_network_capture"),
   }),
   z.strictObject({
