@@ -72,6 +72,11 @@ import {
   espNvsViewRequestSchema,
 } from "./espNvsView.js";
 import {
+  firmwareHardwareFootprintSummarySchema,
+  firmwareHardwareFootprintViewItemsSchema,
+  firmwareHardwareFootprintViewRequestSchema,
+} from "./firmwareHardwareFootprintView.js";
+import {
   firmwareVectorTableSummarySchema,
   firmwareVectorTableViewItemsSchema,
   firmwareVectorTableViewRequestSchema,
@@ -246,6 +251,7 @@ import {
   firmwareMmioPageViewResultSchema,
   firmwareMmioSummaryViewResultSchema,
 } from "./summarySchemas/firmwareMmioSummarySchema.js";
+import { firmwareHardwareFootprintSummaryViewResultSchema } from "./summarySchemas/firmwareHardwareFootprintSummarySchema.js";
 import { firmwareVectorTableSummaryViewResultSchema } from "./summarySchemas/firmwareVectorTableSummarySchema.js";
 import { labviewArtifactSummaryViewResultSchema } from "./summarySchemas/labviewArtifactSummarySchema.js";
 import {
@@ -381,6 +387,7 @@ export {
   espNvsSummaryViewResultSchema,
   firmwareMmioPageViewResultSchema,
   firmwareMmioSummaryViewResultSchema,
+  firmwareHardwareFootprintSummaryViewResultSchema,
   firmwareVectorTableSummaryViewResultSchema,
   labviewArtifactSummaryViewResultSchema,
   elfDependenciesSummaryViewResultSchema,
@@ -850,6 +857,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     evtxArchiveSummaryViewResultSchema,
     espNvsSummaryViewResultSchema,
     firmwareMmioSummaryViewResultSchema,
+    firmwareHardwareFootprintSummaryViewResultSchema,
     firmwareVectorTableSummaryViewResultSchema,
     labviewArtifactSummaryViewResultSchema,
     uefiFirmwareSummaryViewResultSchema,
@@ -933,6 +941,14 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     view: firmwareVectorTableViewRequestSchema,
     vector_table: firmwareVectorTableSummarySchema,
     items: firmwareVectorTableViewItemsSchema,
+  }),
+  z.strictObject({
+    ...viewResultBase,
+    kind: z.literal("firmware-hardware-footprint"),
+    parent_operation: z.literal("inspect_firmware_hardware_footprint"),
+    view: firmwareHardwareFootprintViewRequestSchema,
+    hardware_footprint: firmwareHardwareFootprintSummarySchema,
+    items: firmwareHardwareFootprintViewItemsSchema,
   }),
   z.strictObject({
     ...viewResultBase,

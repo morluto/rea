@@ -110,6 +110,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 ## Firmware
 
 - [Firmware analysis](guides/firmware/firmware-analysis.md)
+- [Bare-metal hardware footprint triage](guides/firmware/firmware-hardware-footprint.md)
 - [Firmware interrupt and trap vector tables](guides/firmware/firmware-vector-tables.md)
 - [Firmware CPU and load-base candidates](guides/firmware/firmware-architecture-candidates.md)
 - [Firmware MMIO access disassembly](guides/firmware/firmware-mmio.md)

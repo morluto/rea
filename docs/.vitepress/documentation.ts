@@ -345,6 +345,11 @@ export const documentationSections = [
         route: "/firmware-architecture-candidates",
       },
       {
+        text: "Bare-metal hardware footprint triage",
+        source: "guides/firmware/firmware-hardware-footprint.md",
+        route: "/firmware-hardware-footprint",
+      },
+      {
         text: "Firmware MMIO access disassembly",
         source: "guides/firmware/firmware-mmio.md",
         route: "/firmware-mmio",

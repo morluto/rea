@@ -319,6 +319,7 @@ export const ENTRY_FILES = Object.freeze(
         "architectureCandidates/FirmwareArchitectureCandidatesProvider.ts",
         "devicetree/DevicetreeProvider.ts",
         "espNvs/EspNvsProvider.ts",
+        "hardwareFootprint/FirmwareHardwareFootprintProvider.ts",
         "mmio/FirmwareMmioProvider.ts",
         "vectorTable/FirmwareVectorTableProvider.ts",
       ],
