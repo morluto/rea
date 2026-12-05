@@ -20,7 +20,7 @@ import {
   compareBundles,
   type BundleRecordPair,
 } from "../domain/bundleComparison.js";
-import { ArtifactResourceScope } from "../resources/index.js";
+import { ArtifactResourceScope, writeTextParts } from "../resources/index.js";
 import {
   readEvidenceBundle,
   readImmutableEvidenceBundle,
@@ -30,10 +30,19 @@ import {
 } from "./EvidenceBundleFiles.js";
 import { inspectEvidenceBundle } from "./investigation/InspectEvidenceBundle.js";
 import {
+  latestUnknownRevisions,
+  renderEvidenceReportMarkdown,
+  type EvidenceReportPresentation,
+} from "./EvidenceReportMarkdown.js";
+import { absoluteCallerPath } from "../filesystem/callerPath.js";
+import {
   finalizedResult,
   runOwned,
   type RunOwnedOptions,
 } from "../providers/runOwned.js";
+
+/** Operation name of the CLI-only Evidence report. */
+const EVIDENCE_REPORT_OPERATION = "evidence_report";
 
 /** Validate a standalone bundle and report its complete record/revision counts. */
 export const importEvidenceBundleCommand = async (
@@ -183,22 +192,32 @@ export const evidenceDeliveryCommitted = (error: AnalysisError): boolean =>
   (error instanceof EvidenceFileError && error.published !== undefined);
 
 /** Publish a completed bundle and retry its exact staged-output cleanup owner. */
-const persistEvidenceBundleCommand = async (
+const persistEvidenceBundleCommand = (
   bundle: EvidenceBundle,
   outputPath: string,
   overwrite: boolean,
   signal?: AbortSignal,
   operation?: string,
+): Promise<Result<PublishedEvidenceFile, AnalysisError>> =>
+  publishWithCleanupRetry((resources) =>
+    writeEvidenceBundle(
+      bundle,
+      outputPath,
+      overwrite,
+      resources,
+      signal,
+      operation,
+    ),
+  );
+
+/** Run one atomic publication and retry its exact staged-output cleanup owner. */
+const publishWithCleanupRetry = async (
+  write: (
+    resources: ArtifactResourceScope,
+  ) => Promise<Result<PublishedEvidenceFile, AnalysisError>>,
 ): Promise<Result<PublishedEvidenceFile, AnalysisError>> => {
   const resources = new ArtifactResourceScope();
-  const written = await writeEvidenceBundle(
-    bundle,
-    outputPath,
-    overwrite,
-    resources,
-    signal,
-    operation,
-  );
+  const written = await write(resources);
   if (written.ok) return written;
 
   // Confirmed release resolves the bound error to its primary outcome; a
@@ -250,6 +269,71 @@ export const compareEvidenceBundlesCommand = async (input: {
     "compare_bundles",
     input.signal,
   );
+};
+
+/** Render a validated bundle as a Markdown report and publish it atomically. */
+export const writeEvidenceReportCommand = async (input: {
+  readonly sourcePath: string;
+  readonly outputPath: string;
+  readonly overwrite: boolean;
+  /** Adapter wording for the validated bundle's absolute path. */
+  readonly presentation: (
+    bundlePath: string,
+  ) => Omit<EvidenceReportPresentation, "bundlePath">;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<Result<JsonValue, AnalysisError>> => {
+  const { sourcePath, outputPath, overwrite, signal } = input;
+  const loaded = await withBundleReadResources(
+    (resources) =>
+      readImmutableEvidenceBundle(
+        sourcePath,
+        signal,
+        resources,
+        EVIDENCE_REPORT_OPERATION,
+      ),
+    EVIDENCE_REPORT_OPERATION,
+    signal,
+  );
+  if (!loaded.ok) return loaded;
+  const bundle = loaded.value;
+  const bundlePath = absoluteCallerPath(sourcePath);
+  const report = renderEvidenceReportMarkdown(bundle, {
+    bundlePath,
+    ...input.presentation(bundlePath),
+  });
+  const written = await finalizeBundleWork(
+    () =>
+      publishWithCleanupRetry((resources) =>
+        writeTextParts(
+          [report],
+          outputPath,
+          // The report never replaces the bundle it summarizes.
+          overwrite
+            ? { except: [bundlePath], role: "the source Evidence bundle" }
+            : false,
+          resources,
+          signal === undefined
+            ? undefined
+            : { signal, operation: EVIDENCE_REPORT_OPERATION },
+        ),
+      ),
+    {
+      providerId: "rea",
+      operation: EVIDENCE_REPORT_OPERATION,
+      signal,
+      close: dispatchQueuedInterrupts,
+      diagnostics: (receipt) => ({ evidence_report: { ...receipt } }),
+    },
+  );
+  return written.ok
+    ? ok({
+        path: written.value.path,
+        bytes: written.value.bytes,
+        records: bundle.records.length,
+        // Questions in the report: the latest revision of each question.
+        unknowns: latestUnknownRevisions(bundle.unknowns).length,
+      })
+    : written;
 };
 
 const projectWrite = (
