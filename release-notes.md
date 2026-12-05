@@ -1292,6 +1292,7 @@
 * **api-contract:** report only the invalid field when format is omitted ([37000bb](https://github.com/morluto/rea/commit/37000bb7376f44f42d09bf95819c23ede79a8e30))
 * **api-contract:** share retained view fixture calls ([#16335](https://github.com/morluto/rea/issues/16335)) ([aef3fb7](https://github.com/morluto/rea/commit/aef3fb790dd5c9a718204c736caed5a919261e48))
 * **apktool:** share decoded string assertions ([#16003](https://github.com/morluto/rea/issues/16003)) ([1018ea6](https://github.com/morluto/rea/commit/1018ea65f4efa2c3d52ba350ea96229a1169aba7))
+* **apktool:** share string table reader fixture setup ([#17302](https://github.com/morluto/rea/issues/17302)) ([ee0f62d](https://github.com/morluto/rea/commit/ee0f62d13b42696260532356198f369d3ecb739a))
 * **apple:** share aggregate decode coverage assertions ([#17007](https://github.com/morluto/rea/issues/17007)) ([923b89c](https://github.com/morluto/rea/commit/923b89c0920d94d96d70f065f3375213d19106b3))
 * **apple:** share archive CLI projection fixtures ([#16304](https://github.com/morluto/rea/issues/16304)) ([77235a7](https://github.com/morluto/rea/commit/77235a7fd365e66828bc5c70f0b620d7f279e98e))
 * **apple:** share asset catalog fixture inputs ([#17102](https://github.com/morluto/rea/issues/17102)) ([bc6f999](https://github.com/morluto/rea/commit/bc6f999b8b3152f1df95ad16cdb514b06aa110c7))
