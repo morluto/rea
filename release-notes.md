@@ -384,6 +384,7 @@
 * **apple:** share the asset catalog reader type ([#17164](https://github.com/morluto/rea/issues/17164)) ([96c5aef](https://github.com/morluto/rea/commit/96c5aef6156d1c73050d2fc14feb2196de3dfe2d))
 * **apple:** share XAR table size limit results ([#17006](https://github.com/morluto/rea/issues/17006)) ([969b4e3](https://github.com/morluto/rea/commit/969b4e3859dd778e6ba73390f152734e9cc1705f))
 * **application:** share paired retained Evidence examples ([#16631](https://github.com/morluto/rea/issues/16631)) ([f48a6ca](https://github.com/morluto/rea/commit/f48a6ca4f3829faf21675587b4b2b3f6e8a45f90))
+* **architecture:** share ARM M-profile rows ([#17233](https://github.com/morluto/rea/issues/17233)) ([c0c857f](https://github.com/morluto/rea/commit/c0c857f454a8454a6aa3bc3e23fb470729558046))
 * **architecture:** share module boundary decisions ([#16006](https://github.com/morluto/rea/issues/16006)) ([d167474](https://github.com/morluto/rea/commit/d16747462d239026a3460ef6f2ef538494e5e13a))
 * **artifacts:** build comparison example Evidence once per side ([#16676](https://github.com/morluto/rea/issues/16676)) ([4f01844](https://github.com/morluto/rea/commit/4f01844c1f43bf3bd9fb9a76f7700cc60a1a19ee))
 * **artifact:** simplify comparison exclusion reasons ([#16458](https://github.com/morluto/rea/issues/16458)) ([8ed9546](https://github.com/morluto/rea/commit/8ed9546809e288066cba9a4d65b728d3d1f98b72))
