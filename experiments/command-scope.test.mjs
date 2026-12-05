@@ -72,7 +72,7 @@ test("rejects unsafe batch tokens before preparation or launch", async () => {
   let preparations = 0;
   let launches = 0;
   await assert.rejects(
-    withCommands((run) => run("C:\\sdk\\apksigner.bat", ["a&b.apk"]), {
+    withCommands((run) => run("C:\\sdk\\apksigner.bat", ["a%b%c"]), {
       platform: "win32",
       prepareOwnership: async () => {
         preparations++;
