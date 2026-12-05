@@ -1,3 +1,4 @@
+import type { LogicalPathFields } from "./logicalPathRoot.js";
 import { z } from "zod";
 
 import { browserCompletenessSchema } from "./browserCompleteness.js";
@@ -11,6 +12,17 @@ export const WEB_SCRIPT_CAPTURE_PRODUCERS = [
   "inspect_web_page",
   "capture_browser_scenario",
 ] as const;
+
+/** Filesystem facts owned by the web-script export contract. */
+export const WEB_SCRIPT_EXPORT_LOGICAL_PATH_FIELDS = {
+  parameters: [["capture_path"], ["output_directory"]],
+  result: [
+    ["capture_path"],
+    ["output_directory"],
+    ["analysis_input", "input_path"],
+    ["manifest", "path"],
+  ],
+} as const satisfies LogicalPathFields;
 
 /** Export already captured scripts into one absent, caller-selected directory. */
 export const exportWebScriptsInputSchema = z

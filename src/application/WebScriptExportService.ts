@@ -45,6 +45,7 @@ import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import {
+  WEB_SCRIPT_EXPORT_LOGICAL_PATH_FIELDS,
   exportWebScriptsInputSchema,
   WEB_SCRIPT_CAPTURE_PRODUCERS,
   type ExportWebScriptsInput,
@@ -162,6 +163,7 @@ export const exportWebScripts = async (
         {
           predicateType: "rea.web-script-export",
           operation: OPERATION,
+          logicalPathFields: WEB_SCRIPT_EXPORT_LOGICAL_PATH_FIELDS,
           parameters: {
             ...(input.capture_path === undefined
               ? {}
