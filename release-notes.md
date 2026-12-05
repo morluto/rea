@@ -568,6 +568,7 @@
 * **dwarf:** derive the compile-unit draft from its schema ([#16690](https://github.com/morluto/rea/issues/16690)) ([64f2e3e](https://github.com/morluto/rea/commit/64f2e3e93204371b8a85c8ad9c3b1ed7d6b81135))
 * **dwarf:** reuse file inspection evidence ([#15585](https://github.com/morluto/rea/issues/15585)) ([1497102](https://github.com/morluto/rea/commit/14971020db80a68cb21f7ee4a11a8768d4e8c776))
 * **dwarf:** share section and image metadata types ([#16985](https://github.com/morluto/rea/issues/16985)) ([27d1f06](https://github.com/morluto/rea/commit/27d1f06a8f788a6423e12268fc1559b788d7b908))
+* **electron:** reuse AST edge input fields ([#17092](https://github.com/morluto/rea/issues/17092)) ([1212407](https://github.com/morluto/rea/commit/1212407b96bb2a68606a9cd08916772dd7285310))
 * **electron:** share ESM native binding projection ([#16397](https://github.com/morluto/rea/issues/16397)) ([8eb8ea6](https://github.com/morluto/rea/commit/8eb8ea6873efce8e82e5ccdd93381fa336c84811))
 * **electron:** share finding Evidence classification ([#16610](https://github.com/morluto/rea/issues/16610)) ([37881b8](https://github.com/morluto/rea/commit/37881b864fd7805c2b3db917e65100df07d46856))
 * **electron:** share finding location types ([#16904](https://github.com/morluto/rea/issues/16904)) ([d17c2d5](https://github.com/morluto/rea/commit/d17c2d5b25d7cb5e815087d0d07893f38e9ae021))
