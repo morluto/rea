@@ -1117,6 +1117,8 @@ const acquireExportLease = async (
             { holder_process_id: acquisition.owner.processId },
             {
               retryable: true,
+              // An occupied directory lease frees when the active export finishes.
+              measuredExhaustion: true,
               remediationAction:
                 "Wait for the other decompile_all run on this output directory to finish, then retry with resume.",
             },

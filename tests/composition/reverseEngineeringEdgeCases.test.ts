@@ -444,11 +444,16 @@ it("rejects work after reaching the concurrent provider-operation limit", async 
     if (!rejected.ok) {
       expect(rejected.error._tag).toBe("AnalysisResourceConstraintError");
       expect(rejected.error).toBeInstanceOf(AnalysisResourceConstraintError);
-      if (rejected.error instanceof AnalysisResourceConstraintError)
+      if (rejected.error instanceof AnalysisResourceConstraintError) {
+        expect(rejected.error.retryable).toBe(true);
+        expect(rejected.error.recovery).toMatchObject({
+          measuredExhaustion: true,
+        });
         expect(rejected.error.reportedLimits).toMatchObject({
           max_concurrent_operations: 8,
           active_operations: 8,
         });
+      }
     }
     expect(providerCalls).toBe(0);
 
