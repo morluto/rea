@@ -416,6 +416,7 @@ export const projectArtifactInventoryView = (
     inventory.manifest.root_format === "qualcomm-mbn" ||
     inventory.manifest.root_format === "apple-img4" ||
     inventory.manifest.root_format === "mql-program" ||
+    inventory.manifest.root_format === "esp8266-image" ||
     inventory.manifest.root_format === "android-ota-payload" ||
     inventory.manifest.root_format === "android-vbmeta" ||
     inventory.manifest.root_format === "android-dtbo" ||
