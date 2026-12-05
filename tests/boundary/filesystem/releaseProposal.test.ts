@@ -67,6 +67,9 @@ beforeAll(async () => {
 
 afterEach(() => vi.restoreAllMocks());
 
+const spyOnReleaseSleep = () =>
+  vi.spyOn(githubRuntime, "sleepInMs").mockResolvedValue(undefined);
+
 it("preserves the existing overflow notes if their replacement fails", async () => {
   const write = vi
     .fn()
@@ -155,9 +158,7 @@ function respond(value: unknown, status = 200) {
 it.each([true, false])(
   "handles an HTTP 200 Git blob without content (recovers: %s)",
   async (recovers) => {
-    const sleep = vi
-      .spyOn(githubRuntime, "sleepInMs")
-      .mockResolvedValue(undefined);
+    const sleep = spyOnReleaseSleep();
     const path = "CHANGELOG.md";
     const contents = "# Changelog\n";
     let reads = 0;
@@ -197,9 +198,7 @@ it.each([true, false])(
 it.each([0, 12])(
   "checks an empty Git blob response declaring size %s",
   async (size) => {
-    const sleep = vi
-      .spyOn(githubRuntime, "sleepInMs")
-      .mockResolvedValue(undefined);
+    const sleep = spyOnReleaseSleep();
     let reads = 0;
     const github = await upstream.GitHub.create({
       owner: "fixture",
@@ -244,9 +243,7 @@ it.each([
 ])(
   "retries release note reads with HTTP responses $statuses",
   async ({ statuses, expectedReads, status }) => {
-    const sleep = vi
-      .spyOn(githubRuntime, "sleepInMs")
-      .mockResolvedValue(undefined);
+    const sleep = spyOnReleaseSleep();
     const branch = "proposal--release-notes";
     const path = "release-notes.md";
     const notes = "Existing release notes";
@@ -1095,9 +1092,7 @@ it.each([
 ])(
   "retries the same history cursor after $name and discards partial data",
   async ({ error, status, html, disconnect }) => {
-    const sleep = vi
-      .spyOn(githubRuntime, "sleepInMs")
-      .mockResolvedValue(undefined);
+    const sleep = spyOnReleaseSleep();
     const commits = Array.from({ length: 11 }, (_, index) => ({
       sha: index.toString(16).padStart(40, "0"),
       message: `fix: unreleased change ${index}`,
@@ -1131,9 +1126,7 @@ it.each([
 );
 
 it("does not retry canonical internal errors outside commit-history reads", async () => {
-  const sleep = vi
-    .spyOn(githubRuntime, "sleepInMs")
-    .mockResolvedValue(undefined);
+  const sleep = spyOnReleaseSleep();
   const fixture = await releaseFixture({ releaseFailures: [[internalError]] });
   await expect(fixture.manifest.createPullRequests()).rejects.toMatchObject({
     name: "GraphqlResponseError",
@@ -1170,9 +1163,7 @@ it.each([
   },
   { name: "empty errors", errors: [] },
 ])("does not retry $name GraphQL failures", async ({ errors }) => {
-  const sleep = vi
-    .spyOn(githubRuntime, "sleepInMs")
-    .mockResolvedValue(undefined);
+  const sleep = spyOnReleaseSleep();
   const fixture = await releaseFixture({ historyFailures: [{ errors }] });
   await expect(fixture.manifest.createPullRequests()).rejects.toMatchObject({
     name: "GraphqlResponseError",
@@ -1188,9 +1179,7 @@ it.each([
 });
 
 it("does not mistake an HTTP 500 response for a history transport disconnect", async () => {
-  const sleep = vi
-    .spyOn(githubRuntime, "sleepInMs")
-    .mockResolvedValue(undefined);
+  const sleep = spyOnReleaseSleep();
   const fixture = await releaseFixture({
     historyFailures: [{ errors: [], html: "other side closed", status: 500 }],
   });
@@ -1203,9 +1192,7 @@ it("does not mistake an HTTP 500 response for a history transport disconnect", a
 });
 
 it("exhausts bounded history retries without creating a partial proposal", async () => {
-  const sleep = vi
-    .spyOn(githubRuntime, "sleepInMs")
-    .mockResolvedValue(undefined);
+  const sleep = spyOnReleaseSleep();
   const fixture = await releaseFixture({
     historyFailures: Array.from({ length: 6 }, () => ({
       errors: [internalError],
