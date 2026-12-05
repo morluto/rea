@@ -430,30 +430,26 @@ export const parseErlangBeamFromHandle = async (
       );
     const name = chunkHeader.subarray(0, 4).toString("latin1");
     let sha256: string;
+    let payload: Buffer | undefined;
     if (RETAINED_TABLE_CHUNKS.has(name)) {
-      const payload =
+      payload =
         size === 0
           ? Buffer.alloc(0)
           : await readAdmittedRange("BEAM", handle, payloadOffset, size);
       sha256 = sha256Hex(payload);
-      payloads.set(name, { payload, payloadLength: size, offset: at });
-    } else if (name === "Code") {
+    } else {
+      const isCode = name === "Code";
       const streamed = await streamChunkDigest(
         handle,
         payloadOffset,
         size,
-        CODE_HEADER_BYTES,
+        isCode ? CODE_HEADER_BYTES : 0,
       );
       sha256 = streamed.sha256;
-      payloads.set(name, {
-        payload: streamed.prefix,
-        payloadLength: size,
-        offset: at,
-      });
-    } else {
-      const streamed = await streamChunkDigest(handle, payloadOffset, size, 0);
-      sha256 = streamed.sha256;
+      if (isCode) payload = streamed.prefix;
     }
+    if (payload !== undefined)
+      payloads.set(name, { payload, payloadLength: size, offset: at });
     chunks.push({
       index: chunks.length,
       name,
