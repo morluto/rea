@@ -8,13 +8,14 @@ import {
   outro,
 } from "@clack/prompts";
 
-import type {
-  SetupAction,
-  SetupConfirmationDecision,
-  SetupConfirmationContext,
-  SetupClientState,
-  SetupProgressEvent,
-  SetupResult,
+import {
+  SYSTEM_PACKAGE_MANAGER_TARGET,
+  type SetupAction,
+  type SetupConfirmationDecision,
+  type SetupConfirmationContext,
+  type SetupClientState,
+  type SetupProgressEvent,
+  type SetupResult,
 } from "../application/SetupTypes.js";
 import { SUPPORTED_CLIENT_DEFINITIONS } from "../application/SupportedClients.js";
 import { invokingPackageRunner } from "../application/ClientRegistrationIdentity.js";
@@ -340,28 +341,52 @@ const humanList = (values: readonly string[]): string => {
   return `${values.slice(0, -1).join(", ")}, and ${values.at(-1)}`;
 };
 
+/**
+ * The review a person approves: what changes, where, and what is downloaded
+ * or run. Each action's full detail and integrity stay in the JSON plan.
+ */
 const renderPreflight = (actions: readonly SetupAction[]): void => {
   writeLine("│");
-  writeLine("◆  Ready to review");
+  writeLine("◆  Setup will make these changes");
   for (const action of actions) {
     writeLine("│");
-    writeLine(`│  ${action.operation.toUpperCase()}  ${action.label}`);
-    writeLine(`│          ${action.target}`);
-    if (action.backupPath !== undefined)
-      writeLine(`│          backup: ${action.backupPath}`);
+    writeLine(`│  ${reviewTitle(action)}`);
+    writeLine(`│     ${reviewTarget(action)}`);
     for (const origin of action.networkOrigins ?? [])
-      writeLine(`│          network: ${origin}`);
-    if (action.integrity !== undefined)
-      writeLine(`│          integrity: ${action.integrity}`);
+      writeLine(`│     Downloads from: ${origin}`);
     for (const command of action.commands ?? [])
-      writeLine(`│          command: ${command}`);
-    writeLine(`│          ${action.detail}`);
-    if (action.external) writeLine("│          external software");
+      writeLine(`│     Runs: ${command}`);
   }
   writeLine("│");
   writeLine(
-    "│  REA will preserve unrelated configuration and will not install or upgrade Node.js, npm, Homebrew, Java, or Ghidra.",
+    "│  Your other settings stay as they are. Setup won't install or update Node.js, npm, Homebrew, Java, or Ghidra.",
   );
+};
+
+const reviewTitle = (action: SetupAction): string => {
+  switch (action.kind) {
+    case "configure_client":
+      return `Connect REA to ${action.label}`;
+    case "install_skill":
+      return action.id === "install_skill:claude_code"
+        ? "Add REA's guide for Claude Code"
+        : "Add REA's guide for your AI agents";
+    case "install_hopper":
+      return "Install Hopper, a tool for analyzing compiled programs";
+    case "install_agentenv":
+    case "pack_build_runtime":
+      return `Install ${action.label}`;
+  }
+};
+
+const reviewTarget = (action: SetupAction): string => {
+  if (action.backupPath !== undefined)
+    return `Changes ${action.target} (a backup is kept at ${action.backupPath})`;
+  if (action.target === SYSTEM_PACKAGE_MANAGER_TARGET)
+    return "Uses your system's package manager";
+  return action.operation === "update"
+    ? `Changes ${action.target}`
+    : `Adds ${action.target}`;
 };
 
 const cancelledDecision = (): SetupConfirmationDecision => {

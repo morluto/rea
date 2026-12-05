@@ -9,12 +9,13 @@ import {
 } from "./LinuxHopper.js";
 import { macHopperInstallDisclosure } from "./MacHopper.js";
 import { macHopperUserApplicationPath } from "../hopperPaths/MacHopperPaths.js";
-import type {
-  ClientConfigurationInspection,
-  SetupAction,
-  SetupClientState,
-  SetupHost,
-  SetupProviderEnvironment,
+import {
+  SYSTEM_PACKAGE_MANAGER_TARGET,
+  type ClientConfigurationInspection,
+  type SetupAction,
+  type SetupClientState,
+  type SetupHost,
+  type SetupProviderEnvironment,
 } from "./SetupTypes.js";
 import {
   appDataRedirection,
@@ -367,7 +368,7 @@ const setupPlan = (input: {
           target:
             input.platform === "darwin"
               ? macHopperUserApplicationPath(input.homeDirectory)
-              : "system package manager",
+              : SYSTEM_PACKAGE_MANAGER_TARGET,
           detail:
             input.platform === "linux"
               ? `Download the current official Hopper demo, verify its PGP publisher and launcher bytes, and retain archive, public-key.asc and release.json under ${input.hopperCacheDirectory ?? `${input.homeDirectory}/.cache/rea/hopper-releases`}/<launcher-sha256> for offline verification. Preserve replaced damaged evidence beside it as <launcher-sha256>.backup-<id>. Install Hopper plus its Xvfb demo-session dependencies${input.linuxPackageFamily === "deb" ? ", including the shared library matching the distribution Python interpreter" : ""}. REA uses a private display and selects Hopper's offered demo mode for each analysis session.`

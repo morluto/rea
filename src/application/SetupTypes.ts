@@ -231,6 +231,9 @@ export interface SetupClientState {
     | "unknown";
 }
 
+/** Hopper's Linux install target: packages, not a single path. */
+export const SYSTEM_PACKAGE_MANAGER_TARGET = "system package manager";
+
 /** One concrete setup mutation disclosed before approval. */
 export interface SetupAction {
   readonly id: string;
