@@ -16,7 +16,12 @@ bases, and instruction-signature margins before choosing `open_binary` inputs.
 For bare-metal ARM M-profile and RISC-V images with a known load base, use
 [`inspect_firmware_vector_table`](firmware-vector-tables.md) to decode system
 exception vectors, external IRQ handler addresses, and optional CMSIS-SVD
-interrupt bindings without opening a session.
+interrupt bindings without opening a session, and use
+[`inspect_firmware_mmio`](firmware-mmio.md) to find the peripheral addresses
+that ARM, Xtensa, RISC-V, MIPS32, PowerPC, and ARM64 images access. Once a firmware or kernel target is open in a native provider, use
+[`inspect_procedure_hardware_instructions`](hardware-instruction-channels.md) to
+extract privileged system-register, CSR, special-register, barrier, and x86 port
+I/O instructions from disassembled procedures.
 
 On Linux, Binwalk and Unblob run as REA-owned processes and require a
 procps-compatible system `ps`; see the shared
@@ -517,8 +522,11 @@ Use `inspect-artifact` / `inspect_artifact` on an ESP32-family app or
 bootloader image, such as an OTA download or app partition, for its chip,
 classified segments, checksum and SHA-256 results, descriptor and Secure Boot
 v2 signature blocks. `extract-artifact` / `extract_artifact` writes one file
-per segment and signature block. Reading is portable and needs no external
-tool. See [ESP images](../../esp-image.md).
+per segment and signature block. For an ESP8266 image, name the chip with
+`--target-format esp8266-image` or `open_binary` `format: "esp8266-image"`;
+REA reads its header, segments and checksum, and never detects one, because
+it shares the ESP32 magic. Reading is portable and needs no external tool.
+See [ESP images](../../esp-image.md).
 
 ## Inspect ESP flash dumps
 

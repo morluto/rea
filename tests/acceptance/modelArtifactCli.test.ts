@@ -24,6 +24,11 @@ import {
   safetensorsFixture,
 } from "../fixtures/model/model.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import {
+  SAMPLE_TENSORS,
+  stateDictPickle,
+  storedZip,
+} from "../fixtures/model/pytorch.js";
 import { cliTest, createSharedMcpSession } from "../support/cli/cliFixture.js";
 
 /** A malformed model header is a target refusal on both adapters. */
@@ -43,6 +48,18 @@ const modelMcp = createSharedMcpSession(async (registerCleanup) => {
   return call;
 });
 afterAll(() => modelMcp.close());
+
+const completeModelArguments = (
+  path: string,
+  ...options: [] | [flag: "--hash", value: "full"]
+) => [
+  "inspect-model-artifact",
+  path,
+  "--detail",
+  "complete",
+  ...options,
+  "--json",
+];
 
 const parseModelView = (
   response: {
@@ -112,13 +129,7 @@ cliTest(
       }).bytes;
       await writeFile(path, bytes);
       const response = await cli.run({
-        arguments: [
-          "inspect-model-artifact",
-          path,
-          "--detail",
-          "complete",
-          "--json",
-        ],
+        arguments: completeModelArguments(path),
       });
       expect(response.exitCode, response.stderr).toBe(0);
       const report = modelArtifactSchema.parse(
@@ -164,15 +175,7 @@ cliTest(
       const bytes = Buffer.concat([fixture.bytes, Buffer.alloc(16)]);
       await writeFile(path, bytes);
       const cliResult = await cli.run({
-        arguments: [
-          "inspect-model-artifact",
-          path,
-          "--detail",
-          "complete",
-          "--hash",
-          "full",
-          "--json",
-        ],
+        arguments: completeModelArguments(path, "--hash", "full"),
       });
       expect(cliResult.exitCode, cliResult.stderr).toBe(0);
       const report = modelArtifactSchema.parse(
@@ -398,13 +401,7 @@ cliTest(
       });
       await writeFile(path, fixture.bytes);
       const response = await cli.run({
-        arguments: [
-          "inspect-model-artifact",
-          path,
-          "--detail",
-          "complete",
-          "--json",
-        ],
+        arguments: completeModelArguments(path),
       });
       expect(response.exitCode, response.stderr).toBe(0);
       const report = modelArtifactSchema.parse(
@@ -487,15 +484,7 @@ cliTest(
     );
     await writeFile(path, fixture.bytes);
     const result = await cli.run({
-      arguments: [
-        "inspect-model-artifact",
-        path,
-        "--detail",
-        "complete",
-        "--hash",
-        "full",
-        "--json",
-      ],
+      arguments: completeModelArguments(path, "--hash", "full"),
     });
     expect(result.exitCode, result.stderr).toBe(0);
     const report = modelArtifactSchema.parse(
@@ -927,13 +916,7 @@ cliTest(
       const path = join(root, `${format}.arbitrary`);
       await writeFile(path, fixture.bytes);
       const result = await cli.run({
-        arguments: [
-          "inspect-model-artifact",
-          path,
-          "--detail",
-          "complete",
-          "--json",
-        ],
+        arguments: completeModelArguments(path),
       });
       expect(result.exitCode, result.stderr).toBe(0);
       const evidence = INSPECT_MODEL_ARTIFACT_CONTRACT.outputSchema.parse(
@@ -1022,13 +1005,7 @@ cliTest(
       const path = join(root, name);
       await writeFile(path, bytes);
       const result = await cli.run({
-        arguments: [
-          "inspect-model-artifact",
-          path,
-          "--detail",
-          "complete",
-          "--json",
-        ],
+        arguments: completeModelArguments(path),
       });
       expect(result.exitCode, result.stderr).toBe(0);
       const report = modelArtifactSchema.parse(
@@ -1071,13 +1048,7 @@ cliTest(
       ).bytes,
     );
     const mapCli = await cli.run({
-      arguments: [
-        "inspect-model-artifact",
-        mapPath,
-        "--detail",
-        "complete",
-        "--json",
-      ],
+      arguments: completeModelArguments(mapPath),
     });
     expect(mapCli.exitCode, mapCli.stderr).toBe(0);
     const mapReport = modelArtifactSchema.parse(
@@ -1156,15 +1127,7 @@ cliTest(
       const path = join(root, name);
       await writeFile(path, bytes);
       const cliResult = await cli.run({
-        arguments: [
-          "inspect-model-artifact",
-          path,
-          "--detail",
-          "complete",
-          "--hash",
-          "full",
-          "--json",
-        ],
+        arguments: completeModelArguments(path, "--hash", "full"),
       });
       expect(cliResult.exitCode, cliResult.stderr).toBe(0);
       const report = modelArtifactSchema.parse(
@@ -1329,3 +1292,33 @@ cliTest(
     expect(JSON.stringify(result.json)).not.toContain("ENOENT");
   },
 );
+
+it("previews PyTorch archive records in the MCP summary and counts the rest", async () => {
+  const root = await createTestTempDirectory("rea-model-pytorch-records-");
+  const path = join(root, "checkpoint.pt");
+  await writeFile(
+    path,
+    storedZip([
+      ["archive/data.pkl", stateDictPickle(SAMPLE_TENSORS)],
+      ["archive/data/0", Buffer.alloc(24)],
+      ["archive/data/1", Buffer.alloc(8)],
+      ...Array.from(
+        { length: 30 },
+        (_, index) =>
+          [`archive/extra/${String(index)}`, Buffer.alloc(1)] as const,
+      ),
+    ]),
+  );
+  const call = await modelMcp.session.call();
+  const response = await call("inspect_model_artifact", { path });
+  expect(response.isError, JSON.stringify(response)).not.toBe(true);
+  const { summary } = modelArtifactSummaryViewResultSchema.parse(
+    parseEvidence(response.structuredContent).normalized_result,
+  );
+  expect(summary.pytorch).toMatchObject({
+    record_count: 31,
+    records_omitted: 15,
+    storage_count: 2,
+  });
+  expect(summary.pytorch?.records).toHaveLength(16);
+});

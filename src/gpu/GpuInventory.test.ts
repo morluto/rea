@@ -8,6 +8,12 @@ import {
   cudaFixture,
 } from "../../tests/fixtures/gpu/codeObjects.js";
 
+const inspectKernelFixture = async (bytes: Buffer) => {
+  const inventory = new GpuInventory({ path: "/fixture", analysis: "kernels" });
+  await inventory.inspect(new GpuBufferSource(bytes, "fixture"));
+  return inventory;
+};
+
 it.each(["cuda", "ccob", "ccob-v1"] as const)(
   "refuses oversized %s output before reading compressed input",
   async (kind) => {
@@ -153,8 +159,7 @@ it.each(["zlib", "zstd"] as const)(
 
 it("classifies an over-limit kernel symbol name as capacity", async () => {
   const bytes = cubinFixture({ name: "x".repeat(65_536) });
-  const inventory = new GpuInventory({ path: "/fixture", analysis: "kernels" });
-  await inventory.inspect(new GpuBufferSource(bytes, "fixture"));
+  const inventory = await inspectKernelFixture(bytes);
   expect(inventory.objects[0]).toMatchObject({
     inspection: "capacity",
     limitations: expect.arrayContaining([
@@ -173,11 +178,7 @@ it.each(["standalone", "embedded"] as const)(
       kind === "standalone"
         ? ptx
         : cudaFixture("none", [{ kind: 1, target: 75, bytes: ptx }]);
-    const inventory = new GpuInventory({
-      path: "/fixture",
-      analysis: "kernels",
-    });
-    await inventory.inspect(new GpuBufferSource(bytes, "fixture"));
+    const inventory = await inspectKernelFixture(bytes);
     expect(inventory.objects.find(({ kind }) => kind === "ptx")).toMatchObject({
       inspection: "malformed",
       payload_target: "sm_80",
@@ -197,8 +198,7 @@ it("names an unreadable shared section name instead of returning a bare null cou
   const table = Number(bytes.readBigUInt64LE(40));
   const sections = bytes.readUInt16LE(60);
   bytes.writeUInt32LE(0xffff, table + (sections - 1) * 64);
-  const inventory = new GpuInventory({ path: "/fixture", analysis: "kernels" });
-  await inventory.inspect(new GpuBufferSource(bytes, "fixture"));
+  const inventory = await inspectKernelFixture(bytes);
   expect(inventory.kernels[0]).toMatchObject({
     shared_bytes: null,
     limitations: expect.arrayContaining([
@@ -212,8 +212,7 @@ it("marks conflicting CUDA .nv.shared sections partial with null shared_bytes an
     shared: 64,
     extraSharedSections: [{ suffix: ".1", size: 128 }],
   });
-  const inventory = new GpuInventory({ path: "/fixture", analysis: "kernels" });
-  await inventory.inspect(new GpuBufferSource(bytes, "fixture"));
+  const inventory = await inspectKernelFixture(bytes);
   expect(inventory.objects[0]).toMatchObject({ inspection: "partial" });
   expect(inventory.kernels).toHaveLength(1);
   expect(inventory.kernels[0]).toMatchObject({
@@ -242,11 +241,7 @@ it.each([
 ] as const)(
   "clears register provenance when CUDA register declarations conflict ($label)",
   async ({ bytes }) => {
-    const inventory = new GpuInventory({
-      path: "/fixture",
-      analysis: "kernels",
-    });
-    await inventory.inspect(new GpuBufferSource(bytes, "fixture"));
+    const inventory = await inspectKernelFixture(bytes);
     expect(inventory.objects[0]).toMatchObject({ inspection: "partial" });
     expect(inventory.kernels).toHaveLength(1);
     expect(inventory.kernels[0]).toMatchObject({
@@ -267,11 +262,7 @@ it("keeps non-conflicting CUDA register fallbacks, agreeing declarations, and al
     globalRegisterValues: [],
     textRegisters: 24,
   });
-  const textOnlyInventory = new GpuInventory({
-    path: "/fixture",
-    analysis: "kernels",
-  });
-  await textOnlyInventory.inspect(new GpuBufferSource(textOnly, "fixture"));
+  const textOnlyInventory = await inspectKernelFixture(textOnly);
   expect(textOnlyInventory.objects[0]).toMatchObject({
     inspection: "complete",
   });
@@ -286,11 +277,7 @@ it("keeps non-conflicting CUDA register fallbacks, agreeing declarations, and al
     textRegisters: 16,
     shared: 64,
   });
-  const agreeingInventory = new GpuInventory({
-    path: "/fixture",
-    analysis: "kernels",
-  });
-  await agreeingInventory.inspect(new GpuBufferSource(agreeing, "fixture"));
+  const agreeingInventory = await inspectKernelFixture(agreeing);
   expect(agreeingInventory.objects[0]).toMatchObject({
     inspection: "complete",
   });
@@ -304,11 +291,7 @@ it("keeps non-conflicting CUDA register fallbacks, agreeing declarations, and al
     shared: 64,
     extraSharedSections: [{ suffix: "", size: 64 }],
   });
-  const aliasedInventory = new GpuInventory({
-    path: "/fixture",
-    analysis: "kernels",
-  });
-  await aliasedInventory.inspect(new GpuBufferSource(aliasedShared, "fixture"));
+  const aliasedInventory = await inspectKernelFixture(aliasedShared);
   expect(aliasedInventory.objects[0]).toMatchObject({
     inspection: "complete",
   });

@@ -23,7 +23,9 @@ recognized, and inspection refuses it as truncated with the bytes it needs.
 
 ## What each format reports
 
-- **Ogg Opus**: stream serials and page sequences for the examined
+- **Ogg Opus**: OpusHead versions 0–15 share the compatible major version
+  defined by [RFC 7845 section 5.1](https://www.rfc-editor.org/rfc/rfc7845.html#section-5.1);
+  versions 16 and above are refused. The reader reports stream serials and page sequences for the examined
   identification and comment pages; OpusHead channel count, pre-skip, input
   sample rate, output gain and mapping family. For families 1, 2 and 255,
   `channel_mapping_table` contains the declared stream count, coupled

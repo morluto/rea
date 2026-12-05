@@ -10,6 +10,7 @@ import {
 import { AnalysisInputError } from "./analysisErrorCore.js";
 import type { ResidualUnknown } from "./residualUnknown.js";
 import { digestSchema, prefixedDigestSchema } from "./../domain/digests.js";
+import { compareAsciiStrings, uniqueSorted } from "./canonicalOrdering.js";
 import { comparisonStatusSchema } from "./comparisonStatus.js";
 import { localPathStringSchema } from "./localPath.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
@@ -96,7 +97,8 @@ export const compareBundles = (
   const recordResult = compareRecords(left, right, recordPairs);
   const unknownResult = compareUnknowns(left, right);
   const changes = [...recordResult.changes, ...unknownResult.changes].sort(
-    compareChanges,
+    (left, right) =>
+      compareAsciiStrings(changeSortKey(left), changeSortKey(right)),
   );
   const unresolved = changes.filter(
     ({ conclusion_kind: kind }) => kind !== "observed_change",
@@ -292,28 +294,16 @@ const unknownChange = (
 });
 
 const historyEvidenceIds = (history: readonly ResidualUnknown[]): string[] =>
-  [...new Set(history.flatMap(referencedEvidenceIds))].sort(ascii);
+  uniqueSorted(history.flatMap(referencedEvidenceIds));
 
 const bundleDigest = (bundle: EvidenceBundle): string =>
   sha256Hex(serializeValidatedEvidenceBundle(bundle));
 
-const ascii = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
-
-const compareChanges = (left: BundleChange, right: BundleChange): number =>
-  ascii(
-    [
-      left.entity,
-      left.key,
-      left.classification,
-      left.left_digest ?? "",
-      left.right_digest ?? "",
-    ].join("\u0000"),
-    [
-      right.entity,
-      right.key,
-      right.classification,
-      right.left_digest ?? "",
-      right.right_digest ?? "",
-    ].join("\u0000"),
-  );
+const changeSortKey = (change: BundleChange): string =>
+  [
+    change.entity,
+    change.key,
+    change.classification,
+    change.left_digest ?? "",
+    change.right_digest ?? "",
+  ].join("\u0000");

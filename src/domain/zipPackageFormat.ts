@@ -15,6 +15,7 @@ import {
   ZIP64_LOCATOR,
   readZip64DirectoryRecord,
   readZip64Locator,
+  zip64EndRecordOffsets,
   zip64EndUsesSingleVolume,
   zip64LocatorUsesSingleVolume,
   zipEndOfCentralDirectoryCandidates,
@@ -98,15 +99,7 @@ const trailingDirectory = async (
           0,
         );
   if (locator !== undefined) {
-    const fallback = locatorAt - ZIP64_END.fixedBytes;
-    // A declared pointer covers adjusted offsets and variable-size records;
-    // the fixed-record fallback covers an unchanged archive after a prefix.
-    for (const at of [
-      locator.recordOffset <= BigInt(fallback)
-        ? Number(locator.recordOffset)
-        : -1,
-      fallback,
-    ]) {
+    for (const at of zip64EndRecordOffsets(locator.recordOffset, locatorAt)) {
       if (at < 0) continue;
       const record = readZip64DirectoryRecord(
         new BinaryReader(

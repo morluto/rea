@@ -119,8 +119,7 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
   }
 
   formatMetadata(): Iso9660Metadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : { ...metadata };
+    return this.snapshotMetadata((metadata) => ({ ...metadata }));
   }
 
   /** Interleaved file units require a different walk from ordered extents. */

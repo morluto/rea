@@ -100,6 +100,18 @@ export const withGzipExtraField = (gzip: Buffer, size: number): Buffer => {
   return Buffer.concat([header, extra, gzip.subarray(10)]);
 };
 
+/** Add a gzip comment to a gzipSync fixture, after any extra field. */
+export const withGzipComment = (gzip: Buffer, comment: string): Buffer => {
+  const prefixEnd = gzip[3] === 4 ? 12 + gzip.readUInt16LE(10) : 10;
+  const header = Buffer.from(gzip.subarray(0, prefixEnd));
+  header[3] = header[3]! | 0x10;
+  return Buffer.concat([
+    header,
+    Buffer.from(`${comment}\u0000`, "latin1"),
+    gzip.subarray(prefixEnd),
+  ]);
+};
+
 /** A small release-like tree: a `./` root, a directory, an executable and a symlink. */
 export const RELEASE_TAR_MEMBERS: readonly TarFixtureMember[] = [
   { name: "./", type: "5", mode: 0o755 },

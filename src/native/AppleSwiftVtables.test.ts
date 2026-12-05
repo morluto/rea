@@ -19,6 +19,15 @@ import type {
   SwiftDispatchReaders,
 } from "./AppleSwiftDispatchFacets.js";
 import { issue } from "../domain/apple/appleDispatchDecodeFacts.js";
+import type { DispatchFacet } from "../domain/apple/appleDispatchDecodeFacts.js";
+
+const emptyFacet = (facet: DispatchFacet) => ({
+  facet,
+  examined: 0,
+  decoded: 0,
+  exhaustive: true,
+  issues: [],
+});
 
 it("propagates unexpected conformance reader failures", () => {
   const failure = new Error("conformance reader invariant failed");
@@ -292,20 +301,8 @@ it("counts examined slots and reports an unresolved async slot", () => {
       unreadRebaseBytes: 0,
       hasUnresolvedLegacyBytes: () => false,
     },
-    declarations: {
-      facet: "swift_declarations",
-      examined: 0,
-      decoded: 0,
-      exhaustive: true,
-      issues: [],
-    },
-    swift: {
-      facet: "swift_conformances_static_witness_slots",
-      examined: 0,
-      decoded: 0,
-      exhaustive: true,
-      issues: [],
-    },
+    declarations: emptyFacet("swift_declarations"),
+    swift: emptyFacet("swift_conformances_static_witness_slots"),
     vtables: facts,
   });
 
@@ -549,27 +546,9 @@ describe("Swift vtable coverage facts: unsupported pointer fixup coverage", () =
         unreadRebaseBytes: 0,
         hasUnresolvedLegacyBytes: () => false,
       },
-      declarations: {
-        facet: "swift_declarations",
-        examined: 0,
-        decoded: 0,
-        exhaustive: true,
-        issues: [],
-      },
-      swift: {
-        facet: "swift_conformances_static_witness_slots",
-        examined: 0,
-        decoded: 0,
-        exhaustive: true,
-        issues: [],
-      },
-      vtables: {
-        facet: "swift_class_vtable_descriptors",
-        examined: 0,
-        decoded: 0,
-        exhaustive: true,
-        issues: [],
-      },
+      declarations: emptyFacet("swift_declarations"),
+      swift: emptyFacet("swift_conformances_static_witness_slots"),
+      vtables: emptyFacet("swift_class_vtable_descriptors"),
     });
 
     expect(
