@@ -1286,6 +1286,7 @@
 * assert the CLI-only option and DOL detection cases that checked nothing ([#15570](https://github.com/morluto/rea/issues/15570)) ([751b97a](https://github.com/morluto/rea/commit/751b97ad125a789b37be407a5974e3a4c040b13e))
 * assert the refusal each Ghidra verifier and process check expects ([#15523](https://github.com/morluto/rea/issues/15523)) ([23d743f](https://github.com/morluto/rea/commit/23d743f945c75823739ce92c67236de123dd25fd))
 * assert the refusal each MCP, boundary and verifier check expects ([#15531](https://github.com/morluto/rea/issues/15531)) ([fb5b6d4](https://github.com/morluto/rea/commit/fb5b6d4abb7591d50b5fd13214047c86a6367624))
+* **baml:** reuse fixture integer encoders ([#17219](https://github.com/morluto/rea/issues/17219)) ([1348737](https://github.com/morluto/rea/commit/134873789e1bd68ad4d5264af89b283a96e0fa16))
 * **beam:** reuse the CLI Evidence reader ([#15171](https://github.com/morluto/rea/issues/15171)) ([9732225](https://github.com/morluto/rea/commit/97322254dd95fee5dbfb72c2cf65de61ee2e282c))
 * **binary-layout:** reuse shared report fixture ([#15516](https://github.com/morluto/rea/issues/15516)) ([7f54880](https://github.com/morluto/rea/commit/7f548808cbd17355cfe9256e5b550c279e23ab10))
 * **binary:** share ARM64 host fixtures ([#17065](https://github.com/morluto/rea/issues/17065)) ([9a72145](https://github.com/morluto/rea/commit/9a7214567453cf27674ef3d37fcc88f9773c5abb))
