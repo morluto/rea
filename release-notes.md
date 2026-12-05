@@ -1692,6 +1692,7 @@
 * **snapshot:** share procedure cache fixtures ([#17109](https://github.com/morluto/rea/issues/17109)) ([b495bfc](https://github.com/morluto/rea/commit/b495bfcd1d50db25290e65cfd84ecb6a0a9fac43))
 * **sourcemaps:** share flat source map fixtures ([#16726](https://github.com/morluto/rea/issues/16726)) ([1e1d1b3](https://github.com/morluto/rea/commit/1e1d1b3f9372acd94ed0574a38598c2374071e99))
 * **sqlite:** share catalog selection fixtures ([#17099](https://github.com/morluto/rea/issues/17099)) ([9536c19](https://github.com/morluto/rea/commit/9536c1983604c83eab5b81254faf86de2c92ebec))
+* **sqlite:** share CLI fixture options ([#17197](https://github.com/morluto/rea/issues/17197)) ([482ffeb](https://github.com/morluto/rea/commit/482ffeb9bf60badbf2060ba3d88a26197a416913))
 * **sqlite:** share exact schema-name parity assertions ([#15877](https://github.com/morluto/rea/issues/15877)) ([9df3dd2](https://github.com/morluto/rea/commit/9df3dd2fbab4d1ec568284c7e0d5ef05041d1a71))
 * **sqlite:** share inspection fixture requests ([#16119](https://github.com/morluto/rea/issues/16119)) ([58a2256](https://github.com/morluto/rea/commit/58a22567423d42e0d477e32547f89216d80ad250))
 * **sqlite:** share row assertion projection ([#16817](https://github.com/morluto/rea/issues/16817)) ([3b690f6](https://github.com/morluto/rea/commit/3b690f65233ccc1d914ed9eac2074913da5d9013))
