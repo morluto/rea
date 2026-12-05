@@ -232,8 +232,7 @@ export const readClientConfigurationFiles = async (
     });
   const validateEnvironment = environmentValidation !== "diagnostic";
   const openCode = client.format === "opencode";
-  const deferFragmentValidation =
-    openCode || client.name === "kiro";
+  const deferFragmentValidation = openCode || client.name === "kiro";
   const documents = await readUserConfigurationSources(
     client,
     resources,

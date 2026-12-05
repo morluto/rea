@@ -5,17 +5,17 @@ Setup previews configuration changes and asks for approval before applying them.
 New to REA? The [step-by-step guide on rea.tools](https://rea.tools/get-started/)
 walks through setup for your computer and agent; this page is the full reference.
 
-| Task                                  | Section                                                                                                             |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Connect an agent                      | [Start setup](#start-setup), then [review changes](#review-setup-changes)                                           |
-| Run REA without registering MCP       | [One-off CLI use](#one-off-cli-use)                                                                                 |
-| Install a Claude Code/Codex plugin    | [Agent plugins and marketplaces](#agent-plugins-and-marketplaces)                                                   |
-| Install the Cursor Marketplace plugin | [Cursor Marketplace](#cursor-marketplace)                                                                           |
-| Run unreleased code                   | [Run REA from a checkout](#run-rea-from-a-checkout)                                                                 |
-| Diagnose one task                     | [Scoped readiness checks](#check-readiness-for-your-task)                                                           |
-| Configure an analysis engine          | [Hopper](#hopper), [Ghidra](#ghidra), the [IDA guide](../providers/ida-provider.md), the [JEB guide](../providers/jeb-analysis.md), or [Kuna](../providers/kuna-provider.md) |
-| Update or remove REA                  | [Maintenance](#diagnose-update-and-remove)                                                                          |
-| Resolve a client-specific problem     | [Client configuration](client-configuration.md)                                                                     |
+| Task                                  | Section                                                                                                                                                            |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Connect an agent                      | [Start setup](#start-setup), then [review changes](#review-setup-changes)                                                                                          |
+| Run REA without registering MCP       | [One-off CLI use](#one-off-cli-use)                                                                                                                                |
+| Install a Claude Code/Codex plugin    | [Agent plugins and marketplaces](#agent-plugins-and-marketplaces)                                                                                                  |
+| Install the Cursor Marketplace plugin | [Cursor Marketplace](#cursor-marketplace)                                                                                                                          |
+| Run unreleased code                   | [Run REA from a checkout](#run-rea-from-a-checkout)                                                                                                                |
+| Diagnose one task                     | [Scoped readiness checks](#check-readiness-for-your-task)                                                                                                          |
+| Configure an analysis engine          | [Hopper](#hopper), [Ghidra](#ghidra), the [IDA guide](../providers/ida-provider.md), the [JEB guide](../providers/jeb-analysis.md), or [Kuna](../kuna-provider.md) |
+| Update or remove REA                  | [Maintenance](#diagnose-update-and-remove)                                                                                                                         |
+| Resolve a client-specific problem     | [Client configuration](client-configuration.md)                                                                                                                    |
 
 ## One-off CLI use
 
