@@ -201,6 +201,25 @@ const resourceConstraintRecoveryFrom = (
   };
 };
 
+/** Refuse before a caller-selectable budget would be exceeded. */
+export const parameterBudgetConstraint = (
+  operation: string,
+  resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
+  reason: string,
+  reportedLimits: Readonly<Record<string, JsonValue>>,
+  limit: AnalysisParameterLimit,
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    resource,
+    reason,
+    reportedLimits,
+    {
+      limit,
+      retryable: false,
+    },
+  );
+
 /**
  * Re-attribute a resource refusal to another operation. Recovery and the
  * structured setting limit travel with it; a new error that keeps only the

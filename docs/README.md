@@ -132,6 +132,8 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [UF2 and DfuSe images](uf2-dfuse.md)
 - [U-Boot legacy uImage containers](uimage.md)
 - [uClinux bFLT flat executables](bflt-executables.md)
+- [Structured raster discovery and export](guides/firmware/structured-raster-discovery.md)
+- [Experimental explicit-layout raster preview](guides/firmware/raw-raster-preview.md)
 
 ## HarmonyOS packages
 

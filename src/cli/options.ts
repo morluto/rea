@@ -5,6 +5,29 @@ import { decimalTokenPattern } from "./decimalTokenPattern.js";
 
 /** Decimal integer argv text. Leading zeros stay decimal; `0x` and exponent spellings do not. */
 const DECIMAL_INTEGER_TOKEN = /^[0-9]+$/u;
+const DECIMAL_NUMBER_TOKEN = /^[0-9]+(?:\.[0-9]+)?$/u;
+const UNIT_INTERVAL_TOKEN = /^(?:0+(?:\.[0-9]+)?|0*1(?:\.0+)?)$/u;
+const UPPER_HALF_UNIT_INTERVAL_TOKEN = /^(?:0+\.[5-9][0-9]*|0*1(?:\.0+)?)$/u;
+
+const fractionalTokenPattern = (domain: z.ZodNumber): RegExp => {
+  if (domain.maxValue === 1) {
+    if (domain.minValue === 0) return UNIT_INTERVAL_TOKEN;
+    if (domain.minValue === 0.5) return UPPER_HALF_UNIT_INTERVAL_TOKEN;
+  }
+  const minimum = domain.minValue;
+  if (
+    domain.maxValue === Infinity &&
+    minimum !== null &&
+    minimum > 0 &&
+    Number.isSafeInteger(minimum)
+  ) {
+    // A whole-number floor bounds the integer part, not the decimal suffix.
+    // Keep exclusive bounds and other refinements in the domain parser.
+    const integerPart = decimalTokenPattern(z.number().min(minimum));
+    return new RegExp(`^${integerPart.slice(1, -1)}(?:\\.[0-9]+)?$`, "u");
+  }
+  return DECIMAL_NUMBER_TOKEN;
+};
 
 type DecimalWrapper =
   | { readonly kind: "default"; readonly value: number | null }
@@ -14,9 +37,14 @@ type DecimalWrapper =
     };
 
 const decimalToken = (domain: z.ZodNumber) =>
-  declaredCheckedPattern(
-    z.string().regex(DECIMAL_INTEGER_TOKEN, "Expected a decimal integer"),
-    new RegExp(decimalTokenPattern(domain), "u"),
+  (domain.isInt
+    ? declaredCheckedPattern(
+        z.string().regex(DECIMAL_INTEGER_TOKEN, "Expected a decimal integer"),
+        new RegExp(decimalTokenPattern(domain), "u"),
+      )
+    : z
+        .string()
+        .regex(fractionalTokenPattern(domain), "Expected a decimal number")
   )
     .pipe(z.coerce.number<string>())
     .pipe(domain);
