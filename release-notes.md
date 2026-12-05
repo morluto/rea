@@ -735,6 +735,7 @@
 * **javascript:** share static finding source lookup ([#16210](https://github.com/morluto/rea/issues/16210)) ([c98e199](https://github.com/morluto/rea/commit/c98e199c526c46ea6f52e48c2df960f0c7b2292b))
 * **javascript:** share static request receiver recognition ([#16684](https://github.com/morluto/rea/issues/16684)) ([283b445](https://github.com/morluto/rea/commit/283b4458d0a2e3f8d17bcf9658e1bea36d2741d1))
 * **javascript:** share transfer read result typing ([#16981](https://github.com/morluto/rea/issues/16981)) ([d464573](https://github.com/morluto/rea/commit/d464573d4e1b21eaba887eadaa46b71536511e24))
+* **javascript:** share unknown export comparison rows ([#17015](https://github.com/morluto/rea/issues/17015)) ([25c3b3b](https://github.com/morluto/rea/commit/25c3b3b48ca951eed4ec8d09468bda1ae4e3382e))
 * **javascript:** share unresolved module target projection ([#15979](https://github.com/morluto/rea/issues/15979)) ([e0a1522](https://github.com/morluto/rea/commit/e0a152291174991fc34da9e32a310f213415877b))
 * **javascript:** share workflow graph input validation ([#15864](https://github.com/morluto/rea/issues/15864)) ([9ec3ca8](https://github.com/morluto/rea/commit/9ec3ca87bc524f0e2089387e2bf582ba07b9ea5c))
 * **javascript:** tally export shape changes in one pass ([#15924](https://github.com/morluto/rea/issues/15924)) ([01d98ff](https://github.com/morluto/rea/commit/01d98ffe142b11092f1ade4db8654b5a06915dfc))
