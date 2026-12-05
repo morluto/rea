@@ -167,13 +167,20 @@ class PrefixIndex {
    * Up to `limit` stored words that `text` spells from `start` and follows
    * with an underscore, or ends after when `atEnd` allows; longest first.
    */
-  wordsAt(text: string, start: number, atEnd = false, limit = 2): string[] {
+  wordsAt(
+    text: string,
+    start: number,
+    atEnd = false,
+    limit = 2,
+    /** Only spans ending here are candidates; checked before any comparison. */
+    endsWell: (end: number) => boolean = () => true,
+  ): string[] {
     const hits: { readonly end: number; readonly key: number }[] = [];
     let first = 0;
     let second = 0;
     for (let at = start; ; at += 1) {
       const end = at === text.length;
-      if (at > start && (end ? atEnd : text[at] === "_")) {
+      if (at > start && (end ? atEnd : text[at] === "_") && endsWell(at)) {
         const key = hashKey(first, second);
         if (this.#words.has(key)) hits.push({ end: at, key });
       }
@@ -253,14 +260,23 @@ export const decodeUniffiLibrary = (
    */
   const namespaceAfter = (name: string, prefix: string): string | undefined => {
     if (!name.startsWith(prefix)) return undefined;
-    const candidates = namespaceIndex.wordsAt(name, prefix.length, false, 4);
-    const fits = (namespace: string): boolean => {
-      const tail = prefix.length + namespace.length + 1;
-      return prefix === "uniffi_"
-        ? name.startsWith("fn_", tail) || name.startsWith("checksum_", tail)
-        : true;
-    };
-    return candidates.find(fits) ?? candidates[0];
+    // Every span followed by a scaffolding shape is a candidate, however
+    // many there are; the shape is checked before any word is compared.
+    const shaped =
+      prefix === "uniffi_"
+        ? namespaceIndex.wordsAt(
+            name,
+            prefix.length,
+            false,
+            1,
+            (end) =>
+              name.startsWith("_fn_", end) ||
+              name.startsWith("_checksum_", end),
+          )
+        : [];
+    return (
+      shaped[0] ?? namespaceIndex.wordsAt(name, prefix.length, false, 1)[0]
+    );
   };
   for (const { name } of exports) {
     const scaffolding = /^uniffi_(.+?)_(?:fn|checksum)_/u.exec(name);

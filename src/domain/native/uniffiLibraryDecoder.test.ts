@@ -408,3 +408,26 @@ it("carries the export reader's issues when its table is partial", () => {
     ),
   ]);
 });
+
+it("finds the shaped namespace among any number of longer matches", () => {
+  // `app` plus five longer namespaces that also prefix `uniffi_app_fn_...`.
+  const longer = [
+    "app_fn",
+    "app_fn_func",
+    "app_fn_func_a",
+    "app_fn_func_a_b",
+    "app_fn_func_a_b_c",
+  ];
+  const { exports, read } = library([
+    { name: "ffi_app_uniffi_contract_version", bytes: x86Return32(26) },
+    ...longer.map((name) => ({
+      name: `ffi_${name}_uniffi_contract_version`,
+      bytes: x86Return32(26),
+    })),
+    { name: "uniffi_app_fn_func_a_b_c_d" },
+  ]);
+  const decoded = decodeUniffiLibrary(exports, read, "amd64", 1 << 20);
+  expect(
+    decoded.namespaces.find(({ name }) => name === "app")?.functions,
+  ).toMatchObject([{ name: "a_b_c_d" }]);
+});
