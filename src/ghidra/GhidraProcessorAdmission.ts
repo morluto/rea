@@ -1,4 +1,5 @@
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
+import { ghidraLoongArchUnsupportedReason } from "./GhidraLoongArchProfile.js";
 import { ghidraMipsUnsupportedReason } from "./GhidraMipsProfile.js";
 import { ghidraPowerPcUnsupportedReason } from "./GhidraPowerPcProfile.js";
 import {
@@ -25,6 +26,8 @@ export const ghidraProcessorUnsupportedReason = (
       return ghidraRiscvUnsupportedReason(target);
     case "xtensa":
       return ghidraXtensaUnsupportedReason(target);
+    case "loongarch":
+      return ghidraLoongArchUnsupportedReason(target);
     case "mips":
       // PSP has its own verified interpretation; generic MIPS rules remain unchanged.
       return target.format === "elf" && isGhidraPspTarget(target)

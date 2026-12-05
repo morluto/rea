@@ -23,6 +23,11 @@ export const FIXTURE_TOOLS = Object.freeze({
   riscvReadelf: { variable: "REA_RISCV_READELF", fallback: "llvm-readelf" },
   riscvObjdump: { variable: "REA_RISCV_OBJDUMP", fallback: "llvm-objdump" },
   xtensaReadelf: { variable: "REA_XTENSA_READELF", fallback: "readelf" },
+  loongarchGcc: {
+    variable: "REA_LOONGARCH_GCC",
+    fallback: "loongarch64-linux-gnu-gcc",
+  },
+  loongarchReadelf: { variable: "REA_LOONGARCH_READELF", fallback: "readelf" },
   // The PSPSDK build runs these by name; no variable selects them.
   make: { fallback: "make" },
   pspConfig: { fallback: "psp-config" },
@@ -152,6 +157,16 @@ export const LANE_TOOLCHAINS = Object.freeze({
   ],
   // The C fixture's compiler is optional and caller-selected (REA_XTENSA_CC).
   xtensa: [runs(tools.xtensaReadelf, gnuOrLlvmReadelf)],
+  loongarch: [
+    // A GNU cross compiler names its configured target; a host gcc answers
+    // --version but cannot emit LoongArch code.
+    runs(
+      tools.loongarchGcc,
+      /^loongarch64(?:-[a-z0-9]+)*-linux-gnu(?:-[a-z0-9.]+)?\s*$/u,
+      ["-dumpmachine"],
+    ),
+    runs(tools.loongarchReadelf, gnuReadelf),
+  ],
   // The ESP image and flash lanes build ESP32-C3 ELF files with the same
   // RISC-V Clang, linking through --ld-path; esptool is checked by the lane.
   esp: [
