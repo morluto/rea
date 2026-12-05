@@ -60,6 +60,7 @@ import {
   RELEASE_EXPOSURE_PROVIDER,
   ESP_NVS_PROVIDER,
   FIRMWARE_MMIO_PROVIDER,
+  FIRMWARE_REGISTER_BITFIELDS_PROVIDER,
   FIRMWARE_VECTOR_TABLE_PROVIDER,
   WEB_SCRIPT_EXPORT_PROVIDER,
   WINDOWS_SHORTCUT_PROVIDER,
@@ -347,6 +348,13 @@ export const CAPABILITY_DECLARATIONS = {
     providers: [
       providerBinding(FIRMWARE_VECTOR_TABLE_PROVIDER, [
         "inspect_firmware_vector_table",
+      ]),
+    ],
+  },
+  firmwareRegisterBitfields: {
+    providers: [
+      providerBinding(FIRMWARE_REGISTER_BITFIELDS_PROVIDER, [
+        "inspect_firmware_register_bitfields",
       ]),
     ],
   },

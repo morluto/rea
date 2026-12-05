@@ -355,6 +355,11 @@ export const documentationSections = [
         route: "/firmware-mmio",
       },
       {
+        text: "Firmware register bitfields and RMW",
+        source: "guides/firmware/firmware-register-bitfields.md",
+        route: "/firmware-register-bitfields",
+      },
+      {
         text: "Non-MMIO hardware instruction channels",
         source: "guides/firmware/hardware-instruction-channels.md",
         route: "/hardware-instruction-channels",

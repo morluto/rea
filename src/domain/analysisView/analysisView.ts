@@ -19,6 +19,7 @@ import { projectNativeInstructionReferencesView } from "./nativeInstructionRefer
 import { projectNativeValueTraceView } from "./nativeValueTraceView.js";
 import { projectDevicetreeView } from "./devicetreeView.js";
 import { projectEspNvsView } from "./espNvsView.js";
+import { projectFirmwareRegisterBitfieldsView } from "./firmwareRegisterBitfieldsView.js";
 import { projectFirmwareMmioView } from "./firmwareMmioView.js";
 import { projectFirmwareVectorTableView } from "./firmwareVectorTableView.js";
 import { projectLabviewArtifactView } from "./labviewArtifactView.js";
@@ -210,6 +211,10 @@ const retainedViewProjectors = new Map<string, RetainedViewProjector>([
   retain("inspect_erlang_beam", projectErlangBeamView),
   retain("inspect_devicetree", projectDevicetreeView),
   retain("inspect_esp_nvs", projectEspNvsView),
+  retain(
+    "inspect_firmware_register_bitfields",
+    projectFirmwareRegisterBitfieldsView,
+  ),
   retain("inspect_firmware_mmio", projectFirmwareMmioView),
   retain("inspect_firmware_vector_table", projectFirmwareVectorTableView),
   retain("inspect_labview_artifact", projectLabviewArtifactView),
