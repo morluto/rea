@@ -33,7 +33,10 @@ import {
 import { ProviderSelectionError } from "./providerSelectionError.js";
 import { ProviderAdapterError } from "./providerAdapterError.js";
 import { isDoctorProviderId } from "./doctorProviderIds.js";
-import { UnknownRegistryError } from "./unknownRegistryError.js";
+import {
+  UnknownRegistryError,
+  type UnknownRegistryFacts,
+} from "./unknownRegistryError.js";
 import { analysisErrorRefusal } from "./analysisErrorRefusal.js";
 import { classifyAnalysisError } from "./analysisErrorClassification.js";
 import {
@@ -101,6 +104,33 @@ export const MCP_TRANSPORT_EVIDENCE_RECORDS = `Request fewer records with get_ev
 /** Next step when one MCP frame cannot carry a selected page of link rows. */
 export const MCP_TRANSPORT_EVIDENCE_LINKS =
   "Request fewer rows with get_evidence_bundle detail: links, a smaller limit or an exact evidence_id filter, then follow next_offset.";
+
+/**
+ * A duplicate record_unknown already holds the id and revision the caller
+ * needs next; name them rather than only saying "reuse it".
+ */
+const alreadyExistsUnknownMessage = (facts: UnknownRegistryFacts): string => {
+  const id = facts.existingUnknownId;
+  const revision = facts.currentRevision;
+  if (id === undefined)
+    return "This residual unknown already exists in the session. Reuse it or call update_unknown with its current expected_revision; do not repeat record_unknown.";
+  return revision === undefined
+    ? `This residual unknown already exists in the session as ${id}. Reuse that unknown_id or call update_unknown with its current expected_revision; do not repeat record_unknown.`
+    : `This residual unknown already exists in the session as ${id} at revision ${String(revision)}. Reuse that unknown_id or call update_unknown with expected_revision ${String(revision)}; do not repeat record_unknown.`;
+};
+
+/** Point the caller at the stored unknown_id instead of inventing another. */
+const alreadyExistsUnknownRemediation = (
+  facts: UnknownRegistryFacts,
+): string => {
+  const id = facts.existingUnknownId;
+  const revision = facts.currentRevision;
+  if (id === undefined)
+    return "Reuse the existing unknown_id from details.existing_unknown_id, or call update_unknown with its current expected_revision after reviewing it with list_unknowns; do not repeat record_unknown.";
+  return revision === undefined
+    ? `Reuse unknown_id ${id}, or call update_unknown with its current expected_revision after reviewing it with list_unknowns; do not repeat record_unknown.`
+    : `Reuse unknown_id ${id}, or call update_unknown with expected_revision ${String(revision)} after reviewing it with list_unknowns; do not repeat record_unknown.`;
+};
 
 /** Name the next step that is true for how long the caller keeps REA's runtime and session. */
 export const analysisErrorRemediationAction = (
@@ -335,6 +365,11 @@ export const analysisErrorRemediationAction = (
     return "Check that the unknown_id belongs to this session, then retry.";
   if (
     error instanceof UnknownRegistryError &&
+    error.reason === "already-exists"
+  )
+    return alreadyExistsUnknownRemediation(error.facts);
+  if (
+    error instanceof UnknownRegistryError &&
     error.reason === "revision-conflict"
   )
     return error.facts.currentRevision === undefined
@@ -520,7 +555,7 @@ const outcomeUserMessage = (error: AnalysisError): string => {
     error instanceof UnknownRegistryError &&
     error.reason === "already-exists"
   )
-    return "This residual unknown already exists in the session. Reuse it or call update_unknown with its current expected_revision; do not repeat record_unknown.";
+    return alreadyExistsUnknownMessage(error.facts);
   if (error instanceof UnknownRegistryError && error.reason === "not-found")
     return "The requested residual unknown does not exist in this session. Check the unknown_id and try again.";
   if (error instanceof UnknownRegistryError && error.constraint !== undefined)
