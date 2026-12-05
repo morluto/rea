@@ -4,7 +4,7 @@ import type { CliSessionTarget } from "./contractCliDescriptionTypes.js";
 /** Help of the flags that bind a native target interpretation. */
 const NATIVE_OPEN_HELP = {
   format:
-    "Explicit interpretation: dos-com or raw-binary (headerless), or gamecube-dol (GameCube/Wii DOL, never auto-detected); omission preserves header-based detection",
+    "Explicit interpretation: gameboy-rom (Game Boy/Color cartridge, SM83, entry 0x100), dos-com or raw-binary (headerless), or gamecube-dol (GameCube/Wii DOL, never auto-detected); omission preserves header-based detection",
   architecture:
     "Caller-supplied CPU family; required with --target-format raw-binary, must be omitted with gamecube-dol",
   entryPoint:
@@ -46,7 +46,7 @@ export const nativeTarget = (
           }),
       format: {
         name: "target-format",
-        values: ["dos-com", "raw-binary", "gamecube-dol"],
+        values: ["dos-com", "raw-binary", "gamecube-dol", "gameboy-rom"],
         description: NATIVE_OPEN_HELP.format,
       },
       architecture: { description: NATIVE_OPEN_HELP.architecture },

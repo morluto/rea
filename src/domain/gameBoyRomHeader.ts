@@ -120,6 +120,11 @@ const SPECIAL_ROM_BYTES: Readonly<Record<number, number>> = {
   0x54: 96 * 16 * 1024,
 };
 
+export const gameBoyDeclaredRomBytes = (sizeCode: number): number | null =>
+  sizeCode <= MAX_ROM_SIZE_CODE
+    ? 0x8000 << sizeCode
+    : (SPECIAL_ROM_BYTES[sizeCode] ?? null);
+
 const testLogos = new Set<string>();
 const testTopHalves = new Set<string>();
 
@@ -152,7 +157,7 @@ export const handheldText = (bytes: Uint8Array): string => {
   return text;
 };
 
-const logoStatus = (
+export const gameBoyLogoStatus = (
   prefix: Uint8Array,
 ): GameBoyRomMetadata["nintendo_logo"] => {
   const logo = prefix.subarray(
@@ -197,7 +202,7 @@ export const gameBoyRomRecognition = (
   fileSize: number,
 ): GameBoyRomClaim | undefined => {
   if (prefix.length < GAME_BOY_RECOGNITION_BYTES) return undefined;
-  if (logoStatus(prefix) === "mismatch") return undefined;
+  if (gameBoyLogoStatus(prefix) === "mismatch") return undefined;
   if (fileSize < GAME_BOY_HEADER_END)
     return {
       state: "refused",
@@ -324,7 +329,7 @@ export const parseGameBoyRom = (
   );
   const byte = (offset: number): number => reader.u8(offset);
 
-  const nintendoLogo = logoStatus(header);
+  const nintendoLogo = gameBoyLogoStatus(header);
   if (nintendoLogo === "top-half")
     limitations.push(
       "Logo bytes 0x11C..0x134 differ from the boot logo. The Game Boy Color boot ROM compares only 0x104..0x11C; the original Game Boy compares all 48 bytes.",
@@ -352,10 +357,7 @@ export const parseGameBoyRom = (
     );
 
   const romSizeCode = byte(GAME_BOY_FIELD.romSize);
-  const declaredRomBytes =
-    romSizeCode <= MAX_ROM_SIZE_CODE
-      ? 0x8000 << romSizeCode
-      : (SPECIAL_ROM_BYTES[romSizeCode] ?? null);
+  const declaredRomBytes = gameBoyDeclaredRomBytes(romSizeCode);
   if (declaredRomBytes === null)
     limitations.push(
       `ROM size code ${hex(romSizeCode, 2)} is outside the documented table, so the declared ROM size is unknown.`,

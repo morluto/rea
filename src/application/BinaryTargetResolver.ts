@@ -4,6 +4,10 @@ import { BINARY_TARGET_FORMAT_KINDS } from "../domain/targetFormats.js";
 import type { TargetFormatsOfKind } from "../domain/targetFormats.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
+  parseGameBoyHeader,
+  GAME_BOY_HEADER_SIZE,
+} from "../domain/gameBoyRom.js";
+import {
   artifactNameForClassification,
   namedArtifactFormat,
 } from "../domain/artifactNameSelection.js";
@@ -389,6 +393,38 @@ const readOpenedBinaryTarget = async (
         field: pairing.field,
       }),
     );
+  if (formatHint === "gameboy-rom") {
+    if (targetKind !== undefined && targetKind !== "executable")
+      return err(
+        new BinaryTargetError(
+          path,
+          "gameboy-rom requires an executable target kind",
+          { constraint: "load_selection_rejected" },
+        ),
+      );
+    const bytes = await readLeadingBytes(
+      handle,
+      Math.min(metadata.size, GAME_BOY_HEADER_SIZE),
+      path,
+      signal,
+    );
+    const parsed = parseGameBoyHeader(Buffer.from(bytes), metadata.size);
+    if (!parsed.ok)
+      return err(
+        new BinaryTargetError(path, parsed.error, {
+          constraint: "file_format_rejected",
+        }),
+      );
+    return ok({
+      ...(await identity()),
+      kind: "executable",
+      format: "gameboy-rom",
+      architecture: "sm83",
+      availableArchitectures: ["sm83"],
+      entryPoint: "0x100",
+      gameBoy: parsed.value,
+    });
+  }
   if (formatHint === "gamecube-dol") {
     if (targetKind !== undefined && targetKind !== "executable")
       return err(

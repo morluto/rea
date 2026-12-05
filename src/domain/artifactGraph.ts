@@ -115,6 +115,7 @@ export const ARTIFACT_FORMAT_IDS = [
   "dos-com",
   "raw-binary",
   "gamecube-dol",
+  "gameboy-rom",
   "hopper",
   "analysis-database",
   ...ZIP_APPLICATION_PACKAGE_FORMATS,

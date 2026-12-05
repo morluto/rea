@@ -67,7 +67,7 @@ export const providerSchema = z.strictObject({
 const SELECTION_FORMATS: Readonly<
   Record<FileTargetSelection["kind"], readonly string[]>
 > = {
-  "entry-point": ["raw-binary", "gamecube-dol"],
+  "entry-point": ["raw-binary", "gamecube-dol", "gameboy-rom"],
   "esp-flash": ["esp-flash-image"],
   "universal-slice": ["mach-o-universal"],
 };

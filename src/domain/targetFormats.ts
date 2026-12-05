@@ -14,6 +14,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "dos-com": "executable",
   "raw-binary": "executable",
   "gamecube-dol": "executable",
+  "gameboy-rom": "executable",
   ...(Object.fromEntries(
     ZIP_PACKAGE_FORMATS.map((format) => [format, "archive"]),
   ) as Record<ZipPackageFormat, "archive">),
@@ -114,6 +115,7 @@ export const TARGET_FORMAT_HINTS = [
   "dos-com",
   "raw-binary",
   "gamecube-dol",
+  "gameboy-rom",
   "esp-flash-image",
   "esp8266-image",
 ] as const satisfies readonly TargetFormat[];

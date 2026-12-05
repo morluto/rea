@@ -11,6 +11,7 @@ import {
 } from "./GhidraLiteralSearch.js";
 import { ghidraCheckpointSelectionSchema } from "./GhidraCheckpoint.js";
 import { DEFAULT_GHIDRA_CANCEL_GRACE } from "../config/ghidraCancelGrace.js";
+import { ghidraGameBoyLimitations } from "./GhidraGameBoyProfile.js";
 import { ghidraProjectHistoryEvidence } from "./GhidraProjectHistory.js";
 import type { Evidence, EvidenceLocation } from "../domain/evidence.js";
 import { ghidraProjectCommitmentSchema } from "./GhidraProjectSnapshot.js";
@@ -552,7 +553,15 @@ export const createGhidraProviderClient = (input: {
   if (
     !sameGhidraLanguageOverride(
       parameterLanguage,
-      config.ghidraLanguageOverride ?? targetLanguage,
+      config.ghidraLanguageOverride === undefined
+        ? targetLanguage
+        : target.format === "gameboy-rom"
+          ? {
+              ...config.ghidraLanguageOverride,
+              compilerSpecId:
+                config.ghidraLanguageOverride.compilerSpecId ?? "default",
+            }
+          : config.ghidraLanguageOverride,
     )
   )
     return err(
@@ -621,6 +630,9 @@ export const createGhidraProviderClient = (input: {
         )
       : undefined;
   const targetLimitations = [
+    ...(target.format === "gameboy-rom"
+      ? ghidraGameBoyLimitations(target)
+      : []),
     ...(target.format === "dos-mz"
       ? [
           "DOS MZ uses 16-bit x86 real mode with the Ghidra load segment 0x1000. Returned addresses are linear byte coordinates; they do not identify a unique segment:offset alias.",
@@ -778,16 +790,18 @@ export const createGhidraProviderClient = (input: {
                 : {}),
             },
           }),
-      ...(target.format === "gamecube-dol"
-        ? {
-            gamecubeDol: {
-              ...ghidraDolLanguage(importLanguage),
-              sectionFile: ghidraDolSectionFile(target.dol),
-            },
-          }
-        : importLanguage === undefined
-          ? {}
-          : { languageOverride: importLanguage }),
+      ...(target.format === "gameboy-rom"
+        ? { gameBoy: { romBanks: target.gameBoy.romBanks } }
+        : target.format === "gamecube-dol"
+          ? {
+              gamecubeDol: {
+                ...ghidraDolLanguage(importLanguage),
+                sectionFile: ghidraDolSectionFile(target.dol),
+              },
+            }
+          : importLanguage === undefined
+            ? {}
+            : { languageOverride: importLanguage }),
       ...(config.ghidraDisabledAnalyzers === undefined
         ? {}
         : { disabledAnalyzers: config.ghidraDisabledAnalyzers }),

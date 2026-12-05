@@ -1,4 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
+import { buildGameBoyRom } from "../../../tests/conformance/ghidra/gameboy-fixture.mjs";
+import { parseGameBoyHeader } from "../../domain/gameBoyRom.js";
 
 import {
   analysisSnapshotSchema,
@@ -33,6 +35,8 @@ type TargetFixtures = {
 const identity = { path: "/fixture/target", sha256: "a".repeat(64) } as const;
 const archive = { ...identity, kind: "archive" } as const;
 const artifact = { ...identity, kind: "artifact" } as const;
+const gameBoyHeader = parseGameBoyHeader(buildGameBoyRom({ banks: 2 }), 0x8000);
+if (!gameBoyHeader.ok) throw new Error(gameBoyHeader.error);
 
 const singleArchitectureTarget = <
   Format extends TargetFormat,
@@ -53,6 +57,11 @@ const singleArchitectureTarget = <
   }) as const;
 
 const TARGETS: TargetFixtures = {
+  "gameboy-rom": {
+    ...singleArchitectureTarget("gameboy-rom", "sm83"),
+    entryPoint: "0x100",
+    gameBoy: gameBoyHeader.value,
+  },
   "mach-o": singleArchitectureTarget("mach-o", "arm64"),
   "mach-o-universal": {
     ...identity,

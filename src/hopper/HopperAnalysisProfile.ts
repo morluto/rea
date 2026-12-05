@@ -218,6 +218,7 @@ const HOPPER_ARCHITECTURE_FLAGS = {
   m68k: "raw-only",
   hexagon: null,
   xtensa: null,
+  sm83: null,
   "8051": "raw-only",
 } as const satisfies Record<BinaryArchitecture, string | null>;
 
@@ -257,7 +258,7 @@ export const hopperLoaderArgsForTarget = (
   if (target.kind === "database") return ok([]);
   if (target.kind !== "executable")
     return err(new ProviderAdapterError("hopper", "resolve_analysis_profile"));
-  if (target.format === "raw-binary")
+  if (target.format === "raw-binary" || target.format === "gameboy-rom")
     return err(new ProviderAdapterError("hopper", "resolve_analysis_profile"));
   const architecture = target.architecture;
   if (isHopperDeclinedArchitecture(architecture))

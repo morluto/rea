@@ -286,7 +286,7 @@ export const binaryTargetSelection = (
 ): FileTargetSelection | null =>
   target.format === "raw-binary"
     ? rawBinarySelection(target.rawLoad)
-    : target.format === "gamecube-dol"
+    : target.format === "gamecube-dol" || target.format === "gameboy-rom"
       ? { kind: "entry-point", entry_point: target.entryPoint }
       : target.format === "esp-flash-image"
         ? {

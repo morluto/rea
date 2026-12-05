@@ -70,23 +70,26 @@ const SNAPSHOT_SELECTION_KINDS: Partial<
 > = {
   "raw-binary": "entry-point",
   "gamecube-dol": "entry-point",
+  "gameboy-rom": "entry-point",
   // The caller's inputs select how the dump is read, so they are identity.
   "esp-flash-image": "esp-flash",
   "mach-o-universal": "universal-slice",
 };
-const RAW_ONLY = new Set<string>(RAW_ONLY_ARCHITECTURES);
+const EXPLICIT_ONLY = new Set<string>([...RAW_ONLY_ARCHITECTURES, "sm83"]);
 /** Whether a format admits an architecture, as `binaryTargetIdentity` produces it. */
 const snapshotArchitectureAllowed = (
   format: SnapshotFormat,
   architecture: string | null,
 ): boolean =>
-  format === "raw-binary"
-    ? architecture !== null
-    : format === "gamecube-dol"
-      ? architecture === "powerpc"
-      : format === "esp-flash-image"
-        ? architecture === null
-        : architecture === null || !RAW_ONLY.has(architecture);
+  format === "gameboy-rom"
+    ? architecture === "sm83"
+    : format === "raw-binary"
+      ? architecture !== null
+      : format === "gamecube-dol"
+        ? architecture === "powerpc"
+        : format === "esp-flash-image"
+          ? architecture === null
+          : architecture === null || !EXPLICIT_ONLY.has(architecture);
 /**
  * The persisted target: the path-free identity `binaryTargetIdentity`
  * produces, plus the binary kind that query IDs commit to.

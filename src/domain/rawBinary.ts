@@ -605,6 +605,20 @@ export const rawBinarySelectionError = (input: {
       : hasVectorTable
         ? "vector_table_address"
         : undefined;
+  if (input.format === "gameboy-rom") {
+    const field = hasArchitecture
+      ? "architecture"
+      : hasEntry
+        ? "entry_point"
+        : rawOnlyField;
+    return field === undefined
+      ? undefined
+      : {
+          field,
+          message:
+            "format=gameboy-rom fixes SM83 and entry 0x100; omit architecture and raw load options",
+        };
+  }
   if (input.format === "gamecube-dol") {
     // The DOL header fixes architecture; entry_point is checked against it at admission.
     if (hasArchitecture)
