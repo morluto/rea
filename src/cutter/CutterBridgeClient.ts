@@ -67,6 +67,10 @@ import {
   parseBridgeMaxRequestBytes,
   type BridgeMaxRequestBytes,
 } from "../config/bridgeMaxRequestBytes.js";
+import {
+  DEFAULT_BRIDGE_MAX_REPLY,
+  type BridgeMaxReplyBytes,
+} from "../config/bridgeMaxReplyBytes.js";
 import { DEFAULT_BRIDGE_MAX_REQUEST_BYTES } from "../domain/analysisResourceLimits.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { currentAnalysisOperationSnapshot } from "../domain/analysisOperationSnapshot.js";
@@ -370,6 +374,18 @@ export class CutterBridgeClient {
         new ConfigurationError("Invalid REA environment configuration")
       );
     return this.#launchRequestBytes;
+  }
+
+  /** Ceiling for the authenticated reply frame of this call. */
+  #replyLimit(): BridgeMaxReplyBytes {
+    const snapshot = currentAnalysisOperationSnapshot();
+    const override =
+      snapshot === undefined
+        ? this.#read?.().overrides["bridge.max_reply_bytes"]
+        : snapshot.overrides["bridge.max_reply_bytes"];
+    if (override !== undefined)
+      return { maximumBytes: override, source: "runtime" };
+    return DEFAULT_BRIDGE_MAX_REPLY;
   }
 
   async retryDescriptorCleanup(): Promise<void> {
@@ -1083,7 +1099,7 @@ export class CutterBridgeClient {
         host: descriptor.host,
         port: descriptor.port,
       });
-      const frames = new CutterBridgeResponseFrames(this.#requestLimit());
+      const frames = new CutterBridgeResponseFrames(this.#replyLimit());
       let settled = false;
       const settle = (
         outcome:
@@ -1162,7 +1178,7 @@ export class CutterBridgeClient {
         host: descriptor.host,
         port: descriptor.port,
       });
-      const frames = new CutterBridgeResponseFrames(this.#requestLimit());
+      const frames = new CutterBridgeResponseFrames(this.#replyLimit());
       let completion: (() => void) | undefined;
       let requestSent = false;
       let authenticated = false;
