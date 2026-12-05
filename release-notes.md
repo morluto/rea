@@ -1045,6 +1045,7 @@
 * **rom:** share Mega Drive external RAM descriptor fields ([#16984](https://github.com/morluto/rea/issues/16984)) ([2b0f0fa](https://github.com/morluto/rea/commit/2b0f0fa154ddb747db2ccd71ac57171766c6191f))
 * **rust:** index compiler paths by first observation ([#16768](https://github.com/morluto/rea/issues/16768)) ([25def6f](https://github.com/morluto/rea/commit/25def6f31f596e800a13b397000cc7b0fa5e97d2))
 * **rust:** reuse indexed dependency row projection ([#16020](https://github.com/morluto/rea/issues/16020)) ([edb3b9a](https://github.com/morluto/rea/commit/edb3b9a99600ae69c9ac8863eb4c0949e1fa2268))
+* **rust:** share auditable metadata field validation ([#17263](https://github.com/morluto/rea/issues/17263)) ([a118169](https://github.com/morluto/rea/commit/a1181695ab614e0e53e979cf85ba228375062a28))
 * **rust:** share view page assembly ([#15651](https://github.com/morluto/rea/issues/15651)) ([2f304e5](https://github.com/morluto/rea/commit/2f304e5c293d86ed23fd153c3a526cfa0ba46d2b))
 * **sbom:** share CycloneDX projection result type ([#16429](https://github.com/morluto/rea/issues/16429)) ([6697cfb](https://github.com/morluto/rea/commit/6697cfbee0a68dce09981fa111978438b5eedf48))
 * **session:** reuse port lifecycle option types ([#17090](https://github.com/morluto/rea/issues/17090)) ([ce6a324](https://github.com/morluto/rea/commit/ce6a324eeee04b8ea1f69d9a59f9e19bdc3f2c38))
