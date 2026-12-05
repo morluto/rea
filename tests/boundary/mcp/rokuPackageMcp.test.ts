@@ -1,0 +1,125 @@
+import { rokuPackageSchema } from "../../../src/domain/roku/rokuPackage.js";
+import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect } from "vitest";
+import { ROKU_PACKAGE_TOOL_CONTRACTS } from "../../../src/contracts/roku/rokuPackageToolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { createServer } from "../../../src/server/createServer.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { rokuPackageFixture } from "../../../src/roku/RokuPackage.fixture.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
+import {
+  testDeliveryEnvironment,
+  type TestDelivery,
+} from "../../support/completeEvidenceByDefault.js";
+
+const rokuContract = contractNamed(
+  ROKU_PACKAGE_TOOL_CONTRACTS,
+  "inspect_roku_package",
+);
+const completeRokuEvidenceSchema = rokuContract.outputSchema.safeExtend({
+  normalized_result: rokuPackageSchema,
+});
+
+const connect = async (
+  mcp: TestMcp,
+  delivery: TestDelivery = "completeEvidenceByDefault",
+) => {
+  const session = createTestBinarySession(() => {
+    throw new Error("Roku package inspection must not start a deep provider");
+  });
+  const environment = testDeliveryEnvironment(process.env, delivery);
+  const client = await mcp.connect(
+    createServer({ kind: "session", session }, { environment }),
+    undefined,
+    undefined,
+    delivery,
+  );
+  return { client, session };
+};
+
+mcpTest(
+  "advertises inspect_roku_package and reads the channel manifest",
+  async ({ mcp }) => {
+    const { client, session } = await connect(mcp);
+    try {
+      const advertised = (await client.listTools()).tools.find(
+        (tool) => tool.name === "inspect_roku_package",
+      );
+      expect(advertised?.annotations).toMatchObject({
+        readOnlyHint: false,
+        idempotentHint: true,
+      });
+      const root = await createTestTempDirectory("rea-roku-mcp-");
+      const path = join(root, "channel.zip");
+      await writeFile(path, await rokuPackageFixture());
+      const response = await client.callTool({
+        name: "inspect_roku_package",
+        arguments: { path },
+      });
+      expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+      const evidence = completeRokuEvidenceSchema.parse(
+        response.structuredContent,
+      );
+      expect(evidence.normalized_result.identity?.title).toBe("Demo Channel");
+      expect(evidence.normalized_result.entry_points).toEqual([
+        { name: "Main", path: "source/main.brs", line: 2 },
+      ]);
+    } finally {
+      await session.close();
+    }
+  },
+);
+
+mcpTest(
+  "summarizes a large package by default and retains complete Evidence",
+  async ({ mcp }) => {
+    const { client, session } = await connect(mcp, "budgeted");
+    try {
+      const root = await createTestTempDirectory("rea-roku-mcp-");
+      const path = join(root, "large.zip");
+      const members = Object.fromEntries(
+        Array.from({ length: 400 }, (_, index) => [
+          `images/generated/tile-${index}.png`,
+          "x",
+        ]),
+      );
+      await writeFile(path, await rokuPackageFixture(members));
+      const summarized = await client.callTool({
+        name: "inspect_roku_package",
+        arguments: { path },
+      });
+      const summary = rokuContract.outputSchema.parse(
+        budgetedSummaryOf(summarized),
+      );
+      expect(summary.operation).toBe("inspect_analysis_view");
+      const view = summary.normalized_result;
+      if (!("kind" in view) || view.kind !== "summary")
+        throw new Error("Expected the retained Roku summary");
+      expect(view).toMatchObject({
+        parent_operation: "inspect_roku_package",
+        summary: {
+          identity: { title: "Demo Channel", version: "2.1.00042" },
+          component_count: 2,
+          function_count: 4,
+          network_use_count: 2,
+        },
+      });
+      const complete = await client.callTool({
+        name: "inspect_roku_package",
+        arguments: { path, detail: "complete" },
+      });
+      const evidence = completeRokuEvidenceSchema.parse(
+        complete.structuredContent,
+      );
+      expect(evidence.evidence_id).toBe(view.parent_evidence_id);
+      expect(evidence.normalized_result.contents).toHaveLength(
+        view.summary.content_count,
+      );
+    } finally {
+      await session.close();
+    }
+  },
+);

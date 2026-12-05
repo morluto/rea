@@ -82,6 +82,7 @@ export const UNIT_LAYERS = Object.freeze(
       "native",
       "nuget",
       "vsix",
+      "roku",
       "objdump",
       "oci",
       "pcap",
@@ -406,6 +407,7 @@ export const ENTRY_FILES = Object.freeze(
       ],
       nuget: ["NugetNupkgProvider.ts", "NugetNupkgProviderIdentity.ts"],
       vsix: ["VsixPackageProvider.ts", "VsixPackageProviderIdentity.ts"],
+      roku: ["RokuPackageProvider.ts", "RokuPackageProviderIdentity.ts"],
       objdump: ["ObjdumpCommand.ts", "ObjdumpProviderIdentity.ts"],
       oci: ["OciImageLayoutProvider.ts", "OciImageLayoutProviderIdentity.ts"],
       pcap: [

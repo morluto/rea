@@ -534,23 +534,41 @@ const bfltProbes = (
 };
 
 // A ZIP whose root holds `extension.vsixmanifest` is a VS Code extension
-// package; the VSIX reader decodes its manifests without installing it.
+// package; the VSIX reader decodes its manifests without installing it. A
+// ZIP whose root holds `manifest` beside `source/*.brs` is a Roku developer
+// package.
 const zipPackageProbes = (
   inventory: ArtifactInventoryResult,
-): ArtifactInspectionResult["next_probes"] =>
-  inventory.occurrences.some(
-    ({ logical_path, entry_kind }) =>
-      logical_path === "extension.vsixmanifest" && entry_kind === "file",
+): ArtifactInspectionResult["next_probes"] => {
+  const files = inventory.occurrences.filter(
+    ({ entry_kind }) => entry_kind === "file",
+  );
+  const probes: ArtifactInspectionResult["next_probes"] = [];
+  if (
+    files.some(({ logical_path }) => logical_path === "extension.vsixmanifest")
   )
-    ? [
-        {
-          operation: "inspect_vsix_package",
-          rationale:
-            "Decode the VS Code extension manifests, activation events and native members without installing or running the extension.",
-          authority: "artifact-bytes",
-        },
-      ]
-    : [];
+    probes.push({
+      operation: "inspect_vsix_package",
+      rationale:
+        "Decode the VS Code extension manifests, activation events and native members without installing or running the extension.",
+      authority: "artifact-bytes",
+    });
+  if (
+    files.some(({ logical_path }) => logical_path === "manifest") &&
+    files.some(
+      ({ logical_path }) =>
+        logical_path.startsWith("source/") &&
+        logical_path.toLowerCase().endsWith(".brs"),
+    )
+  )
+    probes.push({
+      operation: "inspect_roku_package",
+      rationale:
+        "Read the Roku channel manifest, SceneGraph components and BrightScript entry points without sideloading or running the channel.",
+      authority: "artifact-bytes",
+    });
+  return probes;
+};
 
 // An ESP image that its reader found at the start of a flash dump read from
 // a later address is better read as that dump.

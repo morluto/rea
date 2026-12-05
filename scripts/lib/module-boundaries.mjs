@@ -24,6 +24,7 @@ const MIGRATED_PROVIDER_ROOTS = new Set([
   "deb",
   "nuget",
   "vsix",
+  "roku",
   "oci",
   "rust",
   "wasm",

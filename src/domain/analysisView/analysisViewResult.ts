@@ -324,6 +324,7 @@ import {
   sourceToBundleSummaryViewResultSchema,
 } from "./summarySchemas/sourceToBundleSummarySchemas.js";
 import { vsixPackageSummaryViewResultSchema } from "./summarySchemas/vsixPackageSummarySchema.js";
+import { rokuPackageSummaryViewResultSchema } from "./summarySchemas/rokuPackageSummarySchema.js";
 import { wasmArtifactSummaryViewResultSchema } from "./summarySchemas/wasmArtifactSummarySchema.js";
 import {
   webBundlePageViewResultSchema,
@@ -437,6 +438,7 @@ export {
   uefiFirmwareSummaryViewResultSchema,
   vsixPackageSummaryViewResultSchema,
   wasmArtifactSummaryViewResultSchema,
+  rokuPackageSummaryViewResultSchema,
   webBundlePageViewResultSchema,
   webBundleSummaryViewResultSchema,
   webPagePageViewResultSchema,
@@ -462,6 +464,7 @@ const viewResultBase = {
     "inspect_nuget_nupkg",
     "inspect_vsix_package",
     "inspect_oci_image_layout",
+    "inspect_roku_package",
     "inspect_erlang_beam",
     "inspect_devicetree",
     "inspect_esp_nvs",
@@ -909,6 +912,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     nugetNupkgSummaryViewResultSchema,
     vsixPackageSummaryViewResultSchema,
     ociImageLayoutSummaryViewResultSchema,
+    rokuPackageSummaryViewResultSchema,
   ]),
   z.strictObject({
     ...viewResultBase,
