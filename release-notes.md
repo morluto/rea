@@ -1584,6 +1584,7 @@
 * **mips:** share an in-memory ELF metadata reader ([#16787](https://github.com/morluto/rea/issues/16787)) ([0d8d45a](https://github.com/morluto/rea/commit/0d8d45a16c6a5840ac679d9e8b7ed67167763667))
 * **mips:** share endian writers for ELF fixtures ([#16942](https://github.com/morluto/rea/issues/16942)) ([2ce38c0](https://github.com/morluto/rea/commit/2ce38c0cd0e9e641b8effddef80535aedf7f86d5))
 * **model:** share cancellation read spy ([#15782](https://github.com/morluto/rea/issues/15782)) ([34abfa1](https://github.com/morluto/rea/commit/34abfa167c366bd9cc0fe5dd952b32247220bbbe))
+* **model:** share header inspection fixture setup ([#17208](https://github.com/morluto/rea/issues/17208)) ([47655f9](https://github.com/morluto/rea/commit/47655f94c273ab0bc280033fe253a84131b07618))
 * **model:** share model Evidence view assertions ([#15866](https://github.com/morluto/rea/issues/15866)) ([190fe62](https://github.com/morluto/rea/commit/190fe6275d92ea7245983489379bce35bf6740c0))
 * **model:** share model header fixture reads ([#15929](https://github.com/morluto/rea/issues/15929)) ([911cbf9](https://github.com/morluto/rea/commit/911cbf9142e0a26f77c0561dad67fe519ea9bb81))
 * **n64:** reuse the artifact reader fixture ([#15471](https://github.com/morluto/rea/issues/15471)) ([14b006a](https://github.com/morluto/rea/commit/14b006a5175fd1f94e624edb6240da7fa74f9cfc))
