@@ -28,6 +28,7 @@ import type { PeUnwindRangesService } from "../application/binaryDiagnostics/PeU
 import type { PeOverlayService } from "../application/binaryDiagnostics/PeOverlayService.js";
 import type { PeResourcesService } from "../application/binaryDiagnostics/PeResourcesService.js";
 import type { RecordedCrashService } from "../application/binaryDiagnostics/RecordedCrashService.js";
+import type { UniffiLibraryService } from "../application/binaryDiagnostics/UniffiLibraryService.js";
 import type { WindowsShortcutService } from "../application/binaryDiagnostics/WindowsShortcutService.js";
 import type { DebPackageService } from "../application/deb/DebPackageService.js";
 import type { BeamService } from "../application/erlang/BeamService.js";
@@ -85,6 +86,9 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
   peResources: ((service) => ({
     inspect_pe_resources: applicationSummary(service),
   })) satisfies Bind<PeResourcesService>,
+  uniffiLibrary: ((service) => ({
+    inspect_uniffi_library: applicationSummary(service),
+  })) satisfies Bind<UniffiLibraryService>,
   labviewArtifact: ((service) => ({
     inspect_labview_artifact: applicationSummary(service),
   })) satisfies Bind<LabviewArtifactService>,

@@ -217,9 +217,7 @@ const projectPlistJsonAttempt = (
   attempt: Result<unknown, unknown>,
   xmlConversion: string | undefined,
 ): Result<ParsedPlist, PlistParseError> => {
-  let literals: PlistNumberLiterals | undefined;
-  let exactIntegerCount = 0;
-  let ambiguousNumberCount = 0;
+  let numbers: ReturnType<typeof nativePlistNumbers>;
   let negativeZeroRealCount = 0;
   const project = (item: unknown, depth: number): unknown => {
     if (depth > MAX_NATIVE_PLIST_NESTING_DEPTH)
@@ -229,21 +227,8 @@ const projectPlistJsonAttempt = (
       negativeZeroRealCount += 1;
       return negativeZeroReal();
     }
-    if (item instanceof PlistJsonIntegerLiteral) {
-      const source = resolvePlistNumberSource(
-        item.value,
-        literals,
-        item.digits,
-      );
-      if (source.kind === "integer") {
-        exactIntegerCount += 1;
-        return { $plist_type: "integer", decimal: source.decimal };
-      }
-      // An integral <real> decodes exactly; only its JSON spelling is integral.
-      if (source.kind === "real") return item.value;
-      ambiguousNumberCount += 1;
-      return item.value;
-    }
+    if (item instanceof PlistJsonIntegerLiteral)
+      return numbers.project(item.value, item.digits);
     if (Array.isArray(item))
       return item.map((child) => project(child, depth + 1));
     if (item !== null && typeof item === "object")
@@ -258,11 +243,12 @@ const projectPlistJsonAttempt = (
   let value: unknown;
   try {
     // Preserve XML-before-JSON failure precedence during final projection.
-    literals =
+    numbers = nativePlistNumbers(
       xmlConversion === undefined
         ? undefined
         : parseXmlPropertyList(xmlConversion, MAX_NATIVE_PLIST_NESTING_DEPTH)
-            .numberLiterals;
+            .numberLiterals,
+    );
     if (!attempt.ok) return err(plistOutputError(attempt.error));
     value = project(attempt.value, 0);
   } catch (cause: unknown) {
@@ -273,10 +259,7 @@ const projectPlistJsonAttempt = (
     bundle: projectPlistBundle(value),
     limitations: [
       ...negativeZeroLimitations(negativeZeroRealCount),
-      ...(literals?.incomplete === true
-        ? [incompletePlistNumberLimitation]
-        : []),
-      ...numberLimitations(exactIntegerCount, ambiguousNumberCount),
+      ...numbers.limitations(),
     ],
   });
 };
@@ -346,25 +329,16 @@ const projectPlistXml = (
   }
   // The XML decoder turns <integer> and <real> into numbers before REA sees
   // them, rounding integers beyond the exact range.
-  let exactIntegerCount = 0;
-  let ambiguousNumberCount = 0;
-  const value = mapJsonNumbers(projected.value, (item) => {
-    if (!literals.integers.has(item)) return item;
-    const source = resolvePlistNumberSource(item, literals);
-    if (source.kind !== "integer") {
-      ambiguousNumberCount += 1;
-      return item;
-    }
-    exactIntegerCount += 1;
-    return { $plist_type: "integer", decimal: source.decimal };
-  });
+  const numbers = nativePlistNumbers(literals);
+  const value = mapJsonNumbers(projected.value, (item) =>
+    literals.integers.has(item) ? numbers.project(item) : item,
+  );
   return ok({
     value,
     bundle: projectPlistBundle(value),
     limitations: [
       ...projectedScalarLimitations(projected),
-      ...(literals.incomplete ? [incompletePlistNumberLimitation] : []),
-      ...numberLimitations(exactIntegerCount, ambiguousNumberCount),
+      ...numbers.limitations(),
       ...plistDuplicateKeyLimitations(duplicateKeys),
     ],
   });
@@ -430,21 +404,34 @@ export const parsePlistBinary = (
 const negativeZeroLimitations = (count: number): string[] =>
   count === 0 ? [] : [negativeZeroRealLimitation(count)];
 
-const numberLimitations = (
-  exactIntegerCount: number,
-  ambiguousNumberCount: number,
-): string[] => [
-  ...(exactIntegerCount === 0
-    ? []
-    : [
-        `${String(exactIntegerCount)} integer value(s) exceed the exact range of a JSON number and are reported as { "$plist_type": "integer", "decimal": "<exact digits>" }.`,
-      ]),
-  ...(ambiguousNumberCount === 0
-    ? []
-    : [
-        `${String(ambiguousNumberCount)} number(s) beyond the exact range of a JSON number are reported as decoded because the XML literal they came from, a rounded <integer> or a <real>, cannot be identified.`,
-      ]),
-];
+const nativePlistNumbers = (literals: PlistNumberLiterals | undefined) => {
+  let exactIntegerCount = 0;
+  let ambiguousNumberCount = 0;
+  return {
+    project(value: number, digits?: string): JsonValue {
+      const source = resolvePlistNumberSource(value, literals, digits);
+      if (source.kind === "integer") {
+        exactIntegerCount++;
+        return { $plist_type: "integer", decimal: source.decimal };
+      }
+      if (source.kind === "unknown") ambiguousNumberCount++;
+      return value;
+    },
+    limitations: () => [
+      ...(literals?.incomplete ? [incompletePlistNumberLimitation] : []),
+      ...(exactIntegerCount === 0
+        ? []
+        : [
+            `${String(exactIntegerCount)} integer value(s) exceed the exact range of a JSON number and are reported as { "$plist_type": "integer", "decimal": "<exact digits>" }.`,
+          ]),
+      ...(ambiguousNumberCount === 0
+        ? []
+        : [
+            `${String(ambiguousNumberCount)} number(s) beyond the exact range of a JSON number are reported as decoded because the XML literal they came from, a rounded <integer> or a <real>, cannot be identified.`,
+          ]),
+    ],
+  };
+};
 
 const mapJsonNumbers = (
   value: JsonValue,

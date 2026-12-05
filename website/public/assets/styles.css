@@ -1785,8 +1785,87 @@ pre code {
   gap: clamp(2.75rem, 5vw, 4rem);
 }
 .home-intro {
+  position: relative;
+  isolation: isolate;
   max-width: 56rem;
   text-align: center;
+}
+/* The scene spans the window; keep it from widening the page. */
+main:has(.home-art) {
+  overflow-x: clip;
+}
+/* A night scene behind the introduction: a paper boat on a canal becomes a
+   ship of light. Dark theme only, since the scene is a night sky. */
+.home-art {
+  display: none;
+}
+:root[data-theme="dark"] .home-art {
+  display: block;
+  position: absolute;
+  z-index: -1;
+  top: -5rem;
+  bottom: -3rem;
+  left: 50%;
+  width: 100vw;
+  translate: -50% 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.home-art::before,
+.home-art video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 15% bottom;
+  /* Dim the picture itself so its colour survives behind white text. */
+  filter: brightness(0.62) saturate(1.12);
+}
+.home-art::before {
+  content: "";
+  background: url("hero/paper-boat-start.jpg") 15% bottom / cover no-repeat;
+}
+.home-art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to bottom,
+    var(--page),
+    transparent 18%,
+    transparent 70%,
+    var(--page)
+  );
+}
+:root[data-theme="dark"] .home-intro :is(h1, .lede, .home-question) {
+  text-shadow:
+    0 1px 2px rgb(0 0 0 / 45%),
+    0 2px 24px rgb(0 0 0 / 55%);
+}
+:root[data-theme="dark"] .home-intro .lede {
+  color: rgb(236 240 244 / 88%);
+}
+/* Over the scene, the outlined links get a frosted fill so they stay legible
+   when the picture behind them is busy. */
+:root[data-theme="dark"] .home-intro .community-links a {
+  border-color: rgb(237 242 246 / 16%);
+  background: rgb(11 14 17 / 55%);
+  color: rgb(237 242 246 / 82%);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+:root[data-theme="dark"] .home-intro .community-links a:hover {
+  border-color: rgb(237 242 246 / 32%);
+  color: var(--ink);
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-art video {
+    display: none;
+  }
+  .home-art::before {
+    background-image: url("hero/paper-boat-end.jpg");
+  }
 }
 /* A question to the reader between the introduction and the buttons. */
 .home-question {
@@ -2630,6 +2709,24 @@ pre code {
   }
   .home-hero {
     padding-block: 2.8rem;
+  }
+  /* On phones the scene sits under the text instead of behind the headline. */
+  :root[data-theme="dark"] .home-art {
+    top: -2.8rem;
+  }
+  .home-art::before,
+  .home-art video {
+    top: auto;
+    height: 55%;
+  }
+  .home-art::after {
+    background: linear-gradient(
+      to bottom,
+      var(--page) 45%,
+      transparent 62%,
+      transparent 85%,
+      var(--page)
+    );
   }
   .percent-figure,
   .dino-demo {

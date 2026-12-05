@@ -120,6 +120,11 @@ export const documentationSections = [
         route: "/kernel-build-config",
       },
       {
+        text: "UniFFI libraries",
+        source: "guides/native/uniffi-libraries.md",
+        route: "/uniffi-libraries",
+      },
+      {
         text: "Recorded crash evidence",
         source: "guides/native/recorded-crashes.md",
         route: "/recorded-crashes",
