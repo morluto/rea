@@ -196,6 +196,22 @@ labelled derived. A missing optional section is observed absence of that
 structure. See
 [Windows Shell Link shortcuts](https://github.com/morluto/rea/blob/main/docs/guides/native/windows-shortcut.md).
 
+## Windows Prefetch files
+
+Use `inspect_artifact` on a local `.pf` file when the question concerns recorded
+program execution. No Windows host, live endpoint, or program execution is
+required; the CLI equivalent is `inspect-artifact PATH`. Recognition is the
+uncompressed version DWORD plus `SCCA` prefix (v17, v23 and v26 share it), or a
+`MAM`-compressed container, so the file name does not matter. For v17 and v23
+the root reports the recorded executable name, its name-hash as lowercase hex,
+the run count, `declared_file_size` beside the observed size, and whether a
+last-run FILETIME is present. The timestamp value, volume list and read-ahead
+file list are not decoded and stay in the limitation rather than as empty
+values; a run count records prefetching, not that a user ran the program. One
+occurrence (the root) is reported and there are no openable members. MAM
+containers are typed `unsupported`, and complete MAM headers are not decoded.
+See [Windows Prefetch files](https://github.com/morluto/rea/blob/main/docs/guides/native/windows-prefetch.md).
+
 ## PE TLS callbacks and load configuration
 
 Use `inspect_pe_load_config` for an explicit local PE32/PE32+ image when the
