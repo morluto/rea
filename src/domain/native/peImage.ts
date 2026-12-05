@@ -106,6 +106,10 @@ export type PeImage = BinaryContainer & {
     BinaryContainer["pe_data_directories"]
   >;
   readonly pe_optional_header_file_offset: number;
+  /** File offset where the optional header's data-directory table starts.
+   * A consumer reading a fixed directory slot does so at the offset this
+   * owner decided, even when `NumberOfRvaAndSizes` omits that slot. */
+  readonly pe_data_directory_table_offset: number;
   /** SizeOfHeaders as declared; `pe_header_mapping` keeps the file-backed part. */
   readonly pe_size_of_headers: number;
   /** Declared values the loader ignores or caps, read as the loader reads them. */
@@ -297,6 +301,7 @@ const buildPeImage = (
     pe_file_alignment: fileAlignment,
     pe_data_directories: dataDirectories,
     pe_optional_header_file_offset: optional,
+    pe_data_directory_table_offset: optional + factsValue.directoryOffset,
     pe_size_of_headers: sizeOfHeaders,
     pe_header_anomalies: anomalies,
     dll_characteristics: dllCharacteristics,

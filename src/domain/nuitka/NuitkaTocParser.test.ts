@@ -317,4 +317,30 @@ describe("nuitka TOC entry parser: fail-closed boundaries", () => {
     // parser must not report the 16-byte reading alongside it.
     expect(result.entryLayout).toBe("toc-without-crc32");
   });
+
+  it("charges every rejected record walk to the shared read budget", () => {
+    // A TOC head whose body is a run of 20-byte records without LAST: the
+    // walk reads to the declared TOC end before rejecting. The shared
+    // allowance must stop it, not the fixed size ceiling.
+    const tocBytes = 16_000;
+    const record = Buffer.alloc(20);
+    record.writeBigUInt64LE(1n, 4);
+    record.fill(0x01, 12, 19);
+    const records = Buffer.alloc(tocBytes);
+    for (let at = 0; at < tocBytes; at += record.length)
+      record.copy(records, at);
+    const header = Buffer.alloc(16);
+    header.writeBigUInt64LE(BigInt(tocBytes), 0);
+    const payload = Buffer.concat([header, records]);
+    const budget = { remainingBytes: 256 };
+
+    const result = parseNuitkaToc(payload, headerFacts(payload), {
+      readBudget: budget,
+    });
+
+    expect(result.status).toBe("budget");
+    if (result.status !== "budget") return;
+    expect(result.budget).toBe("candidate_walk");
+    expect(budget.remainingBytes).toBe(0);
+  });
 });

@@ -17,9 +17,8 @@ import {
   readPeResourceDirectoryFacts,
   readPeResourceEntryFacts,
 } from "../../domain/pe/peResourceTreeFacts.js";
-import { readPeImageHeaders } from "../../domain/pe/peImageHeaders.js";
 import { readPeResourceLayout } from "../../domain/pe/peResourceLayout.js";
-import { readPeSectionHeader } from "../../domain/peSectionHeader.js";
+import type { PeImage } from "../../domain/native/peImage.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
 import { BinaryReader } from "../../domain/binaryContainer.js";
 import { readElfHeaderFacts } from "../../domain/elfFixedHeader.js";
@@ -31,15 +30,27 @@ import {
   readFatContainerTable,
   readMachoHeaderPrefixFacts,
 } from "../../domain/apple/machoContainer.js";
+import { LC } from "../../domain/apple/machoLoadCommandCodes.js";
+import {
+  MachoLoadCommandCursor,
+  readMachoLoadCommandTableHeader,
+} from "../../domain/apple/machoLoadCommands.js";
+import {
+  admitMachoSectionPayload,
+  machoSectionBacking,
+  machoSectionHeaderSize,
+  readMachoSectionHeader,
+} from "../../domain/apple/machoSectionHeader.js";
+import {
+  admitMachoSegmentCommand,
+  machoSegmentSectionTableFits,
+  readMachoSegmentHeader,
+} from "../../domain/apple/machoSegmentHeader.js";
 import { NUITKA_CONSTANTS_RESOURCE_TYPE_RCDATA } from "../../domain/nuitka/NuitkaWireFormat.js";
 import { NuitkaRangeReader } from "./NuitkaRangeReader.js";
 
 const PE_RESOURCE_TYPE_RCDATA = NUITKA_CONSTANTS_RESOURCE_TYPE_RCDATA;
-const PE_SECTION_HEADER_BYTES = 40;
 const MACHO_HEADER_BYTES = 32;
-const MACHO_LC_SEGMENT_64 = 0x19;
-const MACHO_SEGMENT_COMMAND_BYTES = 72;
-const MACHO_SECTION_COMMAND_BYTES = 80;
 const ELF_SHT_PROGBITS = 1;
 
 /** A byte range inside the image, `offset` (inclusive) to `endOffset`
@@ -225,38 +236,19 @@ export const peResourceDataSpan = (
  * resource directory, which the resource-directory walk owns. Whether a
  * declared range lies inside the file is the caller's decision, because an
  * overlay-carrier section may legitimately end at the physical file end.
- * `headers` spared a repeat read when the caller already decoded them;
- * `undefined` when the section table does not decode. */
+ * The PE image owner supplies the parsed section facts; this module never
+ * re-decodes the section table. */
 export const peFileBackedSectionSpans = (
-  image: Buffer,
-  reader: NuitkaRangeReader,
-  headers?: ReturnType<typeof readPeImageHeaders>,
-): readonly NuitkaSectionSpan[] | undefined => {
-  let parsed: ReturnType<typeof readPeImageHeaders>;
-  try {
-    parsed = headers ?? readPeImageHeaders(image);
-  } catch (cause) {
-    if (cause instanceof ParseFailureError) return undefined;
-    throw cause;
-  }
-  if (headers === undefined) reader.account(parsed.headerSize);
+  peImage: PeImage,
+): readonly NuitkaSectionSpan[] => {
   const spans: NuitkaSectionSpan[] = [];
-  for (let index = 0; index < parsed.sectionCount; index += 1) {
-    const row = readPeSectionHeader(
-      parsed.sectionTable.subarray(
-        index * PE_SECTION_HEADER_BYTES,
-        (index + 1) * PE_SECTION_HEADER_BYTES,
-      ),
-    );
-    // A section table that does not decode is not a usable container.
-    if (!row.ok) return undefined;
-    const section = row.value;
+  for (const section of peImage.sections) {
     if (section.size === 0 || section.name === ".rsrc") continue;
     spans.push({
-      offset: section.offset,
+      offset: section.raw_offset,
       size: section.size,
-      endOffset: section.offset + section.size,
-      machine: parsed.machine,
+      endOffset: section.raw_offset + section.size,
+      machine: peImage.pe_machine,
     });
   }
   return spans;
@@ -346,9 +338,10 @@ const machoFixedName = (bytes: Buffer, at: number, width: number): string => {
   return bytes.toString("latin1", at, nul < 0 ? at + width : at + nul);
 };
 
-/** The 64-bit sections named in `names` inside one Mach-O slice. Load
- * commands are read once within the slice bounds; the returned offsets are
- * absolute, with the slice base already added. */
+/** The 64-bit sections named in `names` inside one Mach-O slice. The
+ * container-owned header and command helpers admit every command against
+ * its owning `cmdsize` and the slice's own `sizeofcmds`; the returned
+ * offsets are absolute, with the slice base already added. */
 export const machoNamedSectionSpans = (
   image: Buffer,
   reader: NuitkaRangeReader,
@@ -358,53 +351,76 @@ export const machoNamedSectionSpans = (
   readonly spans: readonly NuitkaSectionSpan[];
   readonly limited: boolean;
 } => {
+  if (slice.size < MACHO_HEADER_BYTES) return { spans: [], limited: false };
   const header = reader.read(slice.offset, MACHO_HEADER_BYTES);
   if (header === undefined)
     return { spans: [], limited: reader.lastReadStoppedByBudget };
-  const facts = readMachoHeaderPrefixFacts(header);
-  // Only 64-bit images carry Nuitka payloads; others are skip.
-  if (facts.format === null || !facts.format.wide)
+  // The declared command table is admitted against the fat slice's own
+  // extent, never the whole container file.
+  const parsedTable = readMachoLoadCommandTableHeader(header, slice.size);
+  if (!parsedTable.ok || parsedTable.value === null)
     return { spans: [], limited: false };
-  const little = facts.format.littleEndian;
-  const fields = new BinaryReader(header, little, "Mach-O");
-  const ncmds = fields.u32(16);
-  const sizeofcmds = fields.u32(20);
+  const table = parsedTable.value;
+  // Only 64-bit images carry Nuitka payloads; others are skipped.
+  if (!table.wide) return { spans: [], limited: false };
   const commands = reader.read(
-    slice.offset + facts.format.headerSize,
-    sizeofcmds,
+    slice.offset + table.headerSize,
+    table.commandBytes,
   );
   if (commands === undefined)
     return { spans: [], limited: reader.lastReadStoppedByBudget };
-  const commandReader = new BinaryReader(commands, little, "Mach-O");
+  const cursor = new MachoLoadCommandCursor(table);
   const spans: NuitkaSectionSpan[] = [];
-  let cursor = 0;
-  for (let index = 0; index < ncmds; index += 1) {
-    if (cursor + 8 > commands.length) break;
-    const cmd = commandReader.u32(cursor);
-    const cmdsize = commandReader.u32(cursor + 4);
-    if (cmdsize < 8 || cursor + cmdsize > commands.length) break;
-    if (cmd === MACHO_LC_SEGMENT_64 && cmdsize >= MACHO_SEGMENT_COMMAND_BYTES) {
-      const nsects = commandReader.u32(cursor + 64);
-      for (let sect = 0; sect < nsects; sect += 1) {
-        const at =
-          cursor +
-          MACHO_SEGMENT_COMMAND_BYTES +
-          sect * MACHO_SECTION_COMMAND_BYTES;
-        if (at + MACHO_SECTION_COMMAND_BYTES > commands.length) break;
-        if (!names.includes(machoFixedName(commands, at, 16))) continue;
-        const size = Number(commandReader.word(at + 40, 64));
-        const offset = commandReader.u32(at + 48);
-        if (size <= 0 || offset > slice.size || size > slice.size - offset)
-          continue;
-        spans.push({
-          offset: slice.offset + offset,
-          size,
-          endOffset: slice.offset + offset + size,
-          machine: null,
-        });
-      }
+  while (cursor.nextOffset !== null) {
+    const read = cursor.read(commands.subarray(cursor.nextOffset));
+    // A command table that does not frame is not a usable container.
+    if (!read.ok) break;
+    const { command, offset, size } = read.value;
+    if (command !== LC.SEGMENT_64) continue;
+    const parsedSegment = readMachoSegmentHeader(
+      commands.subarray(offset, offset + size),
+      true,
+      table.littleEndian,
+    );
+    if (!parsedSegment.ok) continue;
+    const segment = parsedSegment.value;
+    // Every section record must fit the segment's own cmdsize, and the
+    // segment's file extent must fit this slice.
+    if (!machoSegmentSectionTableFits(segment, size, true)) continue;
+    if (!admitMachoSegmentCommand(segment, size, 64, slice.size).ok) continue;
+    const sectionBytes = machoSectionHeaderSize(true);
+    for (let index = 0; index < segment.sectionCount; index += 1) {
+      const sectionAt = offset + segment.headerSize + index * sectionBytes;
+      const sectionBytesSlice = commands.subarray(
+        sectionAt,
+        sectionAt + sectionBytes,
+      );
+      if (sectionBytesSlice.length < sectionBytes) break;
+      if (!names.includes(machoFixedName(commands, sectionAt, 16))) continue;
+      const parsedSection = readMachoSectionHeader(
+        sectionBytesSlice,
+        true,
+        table.littleEndian,
+      );
+      if (!parsedSection.ok) continue;
+      const section = parsedSection.value;
+      // The section must be file-backed inside its own segment and slice;
+      // zero-fill and out-of-segment records never become Nuitka spans.
+      if (section.size === 0n) continue;
+      if (!machoSectionBacking(section, segment).onDisk) continue;
+      if (!admitMachoSectionPayload(section, slice.size).ok) continue;
+      if (section.size > BigInt(Number.MAX_SAFE_INTEGER)) continue;
+      const sizeNumber = Number(section.size);
+      spans.push({
+        offset: slice.offset + section.offset,
+        size: sizeNumber,
+        endOffset: slice.offset + section.offset + sizeNumber,
+        machine: null,
+      });
     }
-    cursor += cmdsize;
   }
+  // A table whose command count and sizeofcmds do not agree is not a usable
+  // container; the helper owns both checks and no span survives it.
+  if (!cursor.finish().ok) return { spans: [], limited: false };
   return { spans, limited: false };
 };

@@ -25,6 +25,7 @@ import {
   NUITKA_KAY_MAX_DECOMPRESSED_BYTES,
   parseKaxKayStream,
   probeKaxKayStreamFirstRecord,
+  walkNuitkaMemberStream,
 } from "./NuitkaKaxKayStreamParser.js";
 import type {
   NuitkaStreamMember,
@@ -369,6 +370,134 @@ describe("nuitka KAX/KAY stream parser: trailer and CRC evidence grading", () =>
     expect(result.checksumLayout).toBe("with-crc32");
   });
 
+  it("accepts an empty member's stored CRC 1 as the producer's zero-to-one value", () => {
+    // `crc32 or 1`: the empty member computes 0 and a caching build stores
+    // 1. The read must compare the stored form, not the raw computed zero.
+    const payload = kaxPayload(
+      posix([
+        {
+          name: "empty.bin",
+          flags: 0,
+          content: Buffer.alloc(0),
+          crc32: 1,
+        },
+      ]),
+    );
+
+    const result = parseKaxKayStream({
+      payload,
+      dialect: "posix",
+      closedCarrier: true,
+    });
+
+    expect(result.status).toBe("parsed");
+    if (result.status !== "parsed") return;
+    expect(result.checksumLayout).toBe("with-crc32");
+    expect(result.entries[0]?.crcStatus).toBe("declared");
+    expect(result.entries[0]?.crc32).toBe(1);
+    expect("mismatches" in result).toBe(false);
+  });
+
+  it("does not let an unchecked CRC reading override the alternate count stop", () => {
+    // The wrong no-CRC reading starts four bytes early and returns one
+    // shifted member; the complete three-member no-CRC reading hits the
+    // record cap. The unverified reading must not win that stop.
+    const members = [
+      {
+        name: "one.bin",
+        flags: 0,
+        content: Buffer.from("0000000044415441", "hex"),
+      },
+      { name: "next", flags: 0, content: Buffer.alloc(1) },
+      { name: "third", flags: 0, content: Buffer.alloc(1) },
+    ];
+    const trailing = {
+      name: "trailing.bin",
+      flags: 0,
+      content: Buffer.alloc(1),
+    };
+    const kax = kaxPayload({
+      dialect: "posix",
+      members,
+      tailAfterTerminate: Buffer.concat([
+        posixStreamRecord(trailing),
+        streamTerminator("posix"),
+      ]),
+    });
+    const kay = Buffer.concat([
+      NUITKA_KAY_MAGIC,
+      zstdCompressSync(
+        Buffer.concat([
+          ...members.map((member) => posixStreamRecord(member)),
+          streamTerminator("posix"),
+          posixStreamRecord(trailing),
+        ]),
+      ),
+    ]);
+
+    for (const payload of [kax, kay]) {
+      const result = parseKaxKayStream({
+        payload,
+        dialect: "posix",
+        closedCarrier: false,
+        maxRecords: 2,
+      });
+
+      expect(result.status).toBe("format-error");
+      if (result.status !== "format-error") continue;
+      expect(result.failure.kind).toBe("limit");
+    }
+  });
+
+  it("keeps a verified CRC reading when trailing bytes stop the alternate", () => {
+    // The no-CRC interpretation starts four bytes early and continues into
+    // section bytes after the terminator, hitting the record cap. The
+    // checksummed reading stops at the real terminator and must win.
+    const content = Buffer.alloc(4);
+    const member = {
+      name: "only.bin",
+      flags: 0,
+      content,
+      crc32: fixtureCrc32(content),
+    };
+    const extra = { name: "next", flags: 0, content: Buffer.alloc(1) };
+    const kax = kaxPayload({
+      dialect: "posix",
+      members: [member],
+      checksums: true,
+      tailAfterTerminate: Buffer.concat([
+        posixStreamRecord(extra),
+        streamTerminator("posix"),
+      ]),
+    });
+    const kay = Buffer.concat([
+      NUITKA_KAY_MAGIC,
+      zstdCompressSync(
+        Buffer.concat([
+          posixStreamRecord(member),
+          streamTerminator("posix"),
+          posixStreamRecord(extra),
+        ]),
+      ),
+    ]);
+
+    for (const payload of [kax, kay]) {
+      const result = parseKaxKayStream({
+        payload,
+        dialect: "posix",
+        closedCarrier: false,
+        maxRecords: 2,
+      });
+
+      expect(result.status).toBe("parsed");
+      if (result.status !== "parsed") continue;
+      expect(result.checksumLayout).toBe("with-crc32");
+      expect(result.entries.map((entry) => entry.sourceName)).toEqual([
+        "only.bin",
+      ]);
+    }
+  });
+
   it("does not count member-content trailing zeros as stream padding", async () => {
     const payload = kaxPayload(
       posix([
@@ -702,6 +831,119 @@ describe("nuitka legacy version shapes", () => {
     expect(result.archiveMode).toBe("none");
     expect(result.entries[0]?.executable).toBe(true);
     expectSupportedBoundary("kax-kay-stream");
+  });
+});
+
+describe("nuitka member stream identification walk", () => {
+  it("shares one byte allowance across repeated partial walks", () => {
+    // A stream with records but no terminator consumes its whole extent and
+    // ends malformed. Two such walks must draw from the same allowance, so
+    // the second stops as `budget` instead of rescanning the bytes.
+    const bytes = Buffer.concat(
+      Array.from({ length: 100 }, () =>
+        posixStreamRecord(dataMember("a", "x")),
+      ),
+    );
+    const budget = { remainingBytes: bytes.length + 16 };
+
+    const first = walkNuitkaMemberStream(
+      bytes,
+      0,
+      bytes.length,
+      { dialect: "posix", withCrc: false, perFile: false },
+      budget,
+    );
+    const second = walkNuitkaMemberStream(
+      bytes,
+      0,
+      bytes.length,
+      { dialect: "posix", withCrc: false, perFile: false },
+      budget,
+    );
+
+    expect(first.status).toBe("malformed");
+    expect(second.status).toBe("budget");
+    expect(budget.remainingBytes).toBe(0);
+  });
+
+  it("charges a failed name search against the shared walk allowance", () => {
+    // A rejected walk that never frames a record must still spend the bytes
+    // its name search examined; otherwise every repeated KAX-shaped site
+    // rescans the remaining section for free.
+    const bytes = Buffer.from("KAXunterminated", "latin1");
+    const layout = {
+      dialect: "posix" as const,
+      withCrc: false,
+      perFile: false,
+    };
+    const budget = { remainingBytes: bytes.length + 1 };
+
+    const first = walkNuitkaMemberStream(
+      bytes,
+      0,
+      bytes.length,
+      layout,
+      budget,
+    );
+    const second = walkNuitkaMemberStream(
+      bytes,
+      0,
+      bytes.length,
+      layout,
+      budget,
+    );
+
+    expect(first.status).toBe("malformed");
+    expect(second.status).toBe("budget");
+    expect(budget.remainingBytes).toBe(0);
+  });
+
+  it("walks a POSIX symlink record by its target name", () => {
+    const bytes = Buffer.concat([
+      posixStreamRecord({
+        name: "link",
+        flags: 0b10,
+        linkTarget: "target.bin",
+      }),
+      streamTerminator("posix"),
+    ]);
+
+    const result = walkNuitkaMemberStream(bytes, 0, bytes.length, {
+      dialect: "posix",
+      withCrc: false,
+      perFile: false,
+    });
+
+    expect(result).toEqual({
+      status: "terminated",
+      terminatorEnd: bytes.length,
+    });
+  });
+
+  it("keeps invalid symlink target bytes as reversible hex", () => {
+    // 0xff is not valid UTF-8: the decoded text escapes it, while the exact
+    // target bytes must survive for later comparison.
+    const payload = kaxPayload(
+      posix([
+        {
+          name: "link",
+          flags: 0b10,
+          linkTargetBytes: Buffer.from([0x66, 0x6f, 0x6f, 0xff]),
+        },
+      ]),
+    );
+
+    const result = parseKaxKayStream({
+      payload,
+      dialect: "posix",
+      closedCarrier: true,
+    });
+
+    expect(result.status).toBe("parsed");
+    if (result.status !== "parsed") return;
+    const link = result.entries[0];
+    expect(link?.linkTarget).toBe("foo\\xff");
+    expect(link?.linkTargetHex).toBe("666f6fff00");
   });
 });
 

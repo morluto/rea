@@ -142,3 +142,37 @@ it("keeps a directory's own probes when its members carry Nuitka facts", () => {
   expect(mixed.slice(0, plain.length)).toEqual(plain);
   expect(mixed).toContain("open_binary");
 });
+
+it("proposes extraction for a fat KAX/KAY root with no single payload", () => {
+  const base = artifactInventoryResultSchema.parse(carrier.normalized_result);
+  const normalized = {
+    ...base,
+    ...(nuitkaFacts === undefined
+      ? {}
+      : {
+          nuitka: {
+            ...nuitkaFacts,
+            scope: "root" as const,
+            layout_family: "kax-kay-stream" as const,
+            payload: null,
+          },
+        }),
+  };
+  const fatInspection = createArtifactInspection({
+    ...carrier,
+    normalized_result: normalized,
+    evidence_id: `ev_${digestCanonicalValue(
+      evidenceSemanticContent({
+        ...carrier,
+        normalized_result: normalized,
+      }),
+      "Evidence",
+    )}`,
+  });
+
+  // Each slice owns its payload, so the root has none; the extractable
+  // members still make extraction the next step.
+  expect(fatInspection.next_probes.map((probe) => probe.operation)).toContain(
+    "extract_artifact",
+  );
+});

@@ -10,11 +10,35 @@ import { peResourceFixture } from "../../domain/pe/peResources.fixture.js";
 import {
   carrierRegionBytes,
   elfRoDataRegionBytes,
+  NUITKA_KAY_MAGIC,
+  NUITKA_ZSTD_FRAME_MAGIC,
 } from "../../domain/nuitka/NuitkaStream.fixture.js";
 
 export * from "../../domain/nuitka/NuitkaStream.fixture.js";
 
 const PE_HEADER_BYTES = 0x400;
+
+/** KAY per-file stream whose declared frame fails to decompress: the carrier
+ * locator accepts the framing, the classifier's head probe refuses it. */
+export const corruptKayPerFilePayload = (): Buffer => {
+  const frame = Buffer.concat([
+    NUITKA_ZSTD_FRAME_MAGIC,
+    Buffer.from([0xde, 0xad, 0xbe, 0xef]),
+  ]);
+  const size = Buffer.alloc(8);
+  size.writeBigUInt64LE(4n);
+  const frameLength = Buffer.alloc(4);
+  frameLength.writeUInt32LE(frame.length);
+  return Buffer.concat([
+    NUITKA_KAY_MAGIC,
+    Buffer.from("one.bin\0", "latin1"),
+    Buffer.from([0]),
+    size,
+    frameLength,
+    frame,
+    Buffer.from([0]),
+  ]);
+};
 
 /**
  * Minimal PE64 image with one file-backed `.rdata` section: the
@@ -24,7 +48,11 @@ const PE_HEADER_BYTES = 0x400;
 export const peRdataCarrier = (
   payload: Buffer,
   context: { readonly before?: Buffer; readonly after?: Buffer } = {},
-  options: { readonly coffCharacteristics?: number } = {},
+  options: {
+    readonly coffCharacteristics?: number;
+    /** Override the declared SizeOfHeaders the fixture writes. */
+    readonly sizeOfHeaders?: number;
+  } = {},
 ): { readonly bytes: Buffer; readonly payloadOffset: number } => {
   const section = carrierRegionBytes(payload, context);
   const coffAt = 0x80 + 4;
@@ -42,7 +70,7 @@ export const peRdataCarrier = (
   bytes.writeUInt16LE(options.coffCharacteristics ?? 0, coffAt + 18);
   bytes.writeUInt16LE(optionalSize, 0x80 + 20);
   bytes.writeUInt16LE(0x20b, optionalAt);
-  bytes.writeUInt32LE(sectionRva, optionalAt + 60);
+  bytes.writeUInt32LE(options.sizeOfHeaders ?? sectionRva, optionalAt + 60);
   bytes.writeUInt32LE(0, optionalAt + 108);
   bytes.write(".rdata", sectionHeaderAt, "ascii");
   bytes.writeUInt32LE(section.length, sectionHeaderAt + 8);
@@ -253,6 +281,7 @@ export const machoConstCarrier = (
 };
 
 const FAT_MAGIC = 0xcafebabe;
+const FAT_MAGIC_64 = 0xcafebabf;
 const FAT_ARCH_BYTES = 20;
 const FAT_ALIGN = 8;
 
@@ -264,10 +293,21 @@ const FAT_ALIGN = 8;
 export const fatMachoCarrier = (
   slices: readonly {
     readonly cpuType: typeof MACHO_CPUTYPE_ARM64 | typeof MACHO_CPUTYPE_X64;
+    /** Fat-table CPU subtype; it sits at file byte 12, where a thin Mach-O
+     * header keeps its filetype, so a test can make the two disagree. */
+    readonly cpuSubtype?: number;
     readonly image: Buffer;
   }[],
+  options: { readonly fat64?: boolean; readonly swapped?: boolean } = {},
 ): { readonly bytes: Buffer; readonly sliceOffsets: readonly number[] } => {
-  const headerSize = 8 + slices.length * FAT_ARCH_BYTES;
+  // FAT64 widens the arch record to 32 bytes with 64-bit offset and size and
+  // spells the magic CA FE BA BF; the record layout otherwise matches. A
+  // swapped container writes the whole table little-endian, so its subtype
+  // word reads back like a thin little-endian Mach-O header at that offset.
+  const fat64 = options.fat64 === true;
+  const swapped = options.swapped === true;
+  const archBytes = fat64 ? 32 : FAT_ARCH_BYTES;
+  const headerSize = 8 + slices.length * archBytes;
   const offsets: number[] = [];
   // Slices honor the declared alignment exponent (2^12 pages, as in real
   // universal binaries); the table itself packs at 8 bytes.
@@ -278,15 +318,30 @@ export const fatMachoCarrier = (
     cursor += slice.image.length;
   }
   const bytes = Buffer.alloc(Math.max(cursor, headerSize));
-  bytes.writeUInt32BE(FAT_MAGIC, 0);
-  bytes.writeUInt32BE(slices.length, 4);
+  const writeU32 = (value: number, at: number): void => {
+    if (swapped) bytes.writeUInt32LE(value, at);
+    else bytes.writeUInt32BE(value, at);
+  };
+  const writeU64 = (value: bigint, at: number): void => {
+    if (swapped) bytes.writeBigUInt64LE(value, at);
+    else bytes.writeBigUInt64BE(value, at);
+  };
+  writeU32(fat64 ? FAT_MAGIC_64 : FAT_MAGIC, 0);
+  writeU32(slices.length, 4);
   slices.forEach((slice, index) => {
-    const at = 8 + index * FAT_ARCH_BYTES;
-    bytes.writeUInt32BE(slice.cpuType, at);
-    bytes.writeUInt32BE(0, at + 4); // cpusubtype
-    bytes.writeUInt32BE(offsets[index] ?? 0, at + 8);
-    bytes.writeUInt32BE(slice.image.length, at + 12);
-    bytes.writeUInt32BE(12, at + 16); // align (2^12)
+    const at = 8 + index * archBytes;
+    writeU32(slice.cpuType, at);
+    writeU32(slice.cpuSubtype ?? 0, at + 4); // cpusubtype
+    if (fat64) {
+      writeU64(BigInt(offsets[index] ?? 0), at + 8);
+      writeU64(BigInt(slice.image.length), at + 16);
+      writeU32(12, at + 24); // align (2^12)
+      writeU32(0, at + 28); // reserved
+      return;
+    }
+    writeU32(offsets[index] ?? 0, at + 8);
+    writeU32(slice.image.length, at + 12);
+    writeU32(12, at + 16); // align (2^12)
   });
   slices.forEach((slice, index) => {
     (slice.image as Buffer).copy(bytes, offsets[index] ?? 0);

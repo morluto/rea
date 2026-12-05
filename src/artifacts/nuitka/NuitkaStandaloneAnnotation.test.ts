@@ -14,6 +14,7 @@ import {
   type ArtifactEntry,
 } from "../../resources/index.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import { asarHeaderBytes } from "../../../tests/fixtures/asarHeader.js";
 import { minimalElfImage } from "../../../tests/fixtures/nativeHeaders.js";
 import { createOccurrence } from "../inventory/ArtifactGraphConstruction.js";
 import type { ArtifactOccurrence } from "../../domain/artifactGraph.js";
@@ -23,6 +24,7 @@ import {
   bytecodeChunkPart,
   carrierRegionBytes,
   constantValuesChunkPart,
+  corruptKayPerFilePayload,
   elfRoDataCarrier,
   headerlessIncbinRegion,
   kaxPayload,
@@ -36,7 +38,9 @@ import {
   IN_MEMORY_SCAN_ALLOWANCE,
   annotateStandaloneDirectoryMember,
   nuitkaAnnotationBudgets,
+  nuitkaMemberMetadata,
 } from "./NuitkaStandaloneAnnotation.js";
+import type { NuitkaCarrierCandidate } from "./NuitkaCarrierLocator.js";
 
 const nuitkaKaxPayload = (): Buffer =>
   kaxPayload({
@@ -109,6 +113,29 @@ describe("NuitkaStandaloneAnnotation per-member annotation", () => {
       expect(metadata.payload_size).toBe(nuitkaKaxPayload().length);
       expect(metadata.trailing_carrier_bytes).toBeGreaterThanOrEqual(0);
       expect(metadata.machine).not.toBeNull();
+    } finally {
+      await reader.close();
+    }
+  });
+
+  it("keeps a member unannotated when its per-file frame is corrupt", async () => {
+    // The locator accepts the outer KAY framing; the classifier's head
+    // probe refuses the corrupt frame, so annotation must not claim it.
+    const { reader, entries } = await fixture({
+      "corrupt.bin": elfRoDataCarrier(corruptKayPerFilePayload()).bytes,
+    });
+    try {
+      const entry = entries.get("corrupt.bin");
+      if (entry === undefined) throw new Error("fixture omitted corrupt.bin");
+      const occurrence = occurrenceFor(entry);
+      const outcome = await annotateStandaloneDirectoryMember({
+        reader,
+        entry,
+        occurrence,
+        budgets: annotationBudgets(),
+      });
+      expect(outcome.status).toBe("absent");
+      expect(occurrence.artifact_format).not.toBe("nuitka");
     } finally {
       await reader.close();
     }
@@ -725,5 +752,80 @@ describe("Nuitka recognition size gate", () => {
     expect(snapshot.manifest.root_format).not.toBe("nuitka");
     expect(snapshot.coverage.status).toBe("complete");
     expect(disclosed(snapshot)).toBe(true);
+  });
+});
+
+describe("member metadata offsets", () => {
+  it("keeps member TOC offsets on the payload origin used by root inspection", () => {
+    const candidate: NuitkaCarrierCandidate = {
+      carrier: "elf-section",
+      payloadOffset: 4096,
+      payloadLength: 512,
+      layout: "toc",
+      magic: null,
+      resourceId: null,
+      certificateTableOffset: null,
+      machine: null,
+      toc: {
+        tocOffset: 16,
+        tocSize: 64,
+        bodyOffset: 80,
+        bodySize: 400,
+        storedBodySize: 400,
+        entryLayout: "toc-without-crc32",
+        compression: "none",
+        debugPrefix: false,
+        headerByteLength: 16,
+        entries: [],
+      },
+    };
+
+    const metadata = nuitkaMemberMetadata(candidate, 4608);
+
+    // Root inspection publishes toc_offset 16 for this same payload. Adding
+    // payload_offset here published a second origin under one field name, so
+    // the same executable inspected directly and inside an archive disagreed.
+    expect(metadata.toc_offset).toBe(16);
+    expect(metadata.body_offset).toBe(80);
+    // The payload's own location inside the member image is still available.
+    expect(metadata.payload_offset).toBe(4096);
+  });
+});
+
+describe("NuitkaStandaloneAnnotation mixed directory and embedded subjects", () => {
+  it("collects embedded subjects alongside directory members in one scan", async () => {
+    const nested = compiledModuleBytes();
+    const archive = Buffer.concat([
+      asarHeaderBytes(
+        JSON.stringify({
+          files: { "nested.bin": { size: nested.length, offset: "0" } },
+        }),
+      ),
+      nested,
+    ]);
+    const { root } = await fixture({
+      "hello.bin": compiledModuleBytes(),
+      "bundle.asar": archive,
+    });
+    const scope = new ArtifactResourceScope();
+    try {
+      const snapshot = await scanCanonicalArtifactInventoryInScope(
+        root,
+        { resourceScope: scope, integrity: "fail" },
+        undefined,
+        root,
+      );
+
+      // The direct native file and the module inside the traversed ASAR are
+      // both confirmed subjects. Choosing only the standalone list dropped
+      // the embedded one from the summary and undercounted the subjects.
+      expect(snapshot.nuitka?.subject_occurrence_ids).toHaveLength(2);
+      // Standalone roles still belong to directory members only.
+      expect(snapshot.nuitka?.standalone?.module_occurrence_ids).toHaveLength(
+        1,
+      );
+    } finally {
+      await scope.close();
+    }
   });
 });

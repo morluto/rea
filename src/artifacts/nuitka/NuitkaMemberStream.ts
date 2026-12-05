@@ -117,6 +117,11 @@ const crcVerifiedPipe = (
     },
   });
   source.on("error", (cause: unknown) => verified.destroy(asFailure(cause)));
+  // The returned stream owns the whole chain: a consumer that closes the
+  // verified stage early must not leave the file-range reader draining.
+  verified.once("close", () => {
+    if (!source.destroyed) source.destroy();
+  });
   return source.pipe(verified);
 };
 
@@ -253,6 +258,7 @@ export const nuitkaPerFileFrameMemberStream = (
   const source = fileRangeStream(handle, frameOffset, frameLength, signal);
   const failTyped = (cause: unknown): void => {
     const failure = asFailure(cause);
+    if (!source.destroyed) source.destroy(failure);
     inflate.destroy(failure);
     guard.destroy(failure);
   };
@@ -263,7 +269,14 @@ export const nuitkaPerFileFrameMemberStream = (
       }),
     );
   signal.addEventListener("abort", onAbort, { once: true });
-  guard.once("close", () => signal.removeEventListener("abort", onAbort));
+  // The returned stream owns every stage: closing it early (a replay stop, a
+  // write failure, or a limit) releases the native decompressor and the
+  // upstream file-range reader instead of waiting for garbage collection.
+  guard.once("close", () => {
+    signal.removeEventListener("abort", onAbort);
+    if (!source.destroyed) source.destroy();
+    if (!inflate.destroyed) inflate.destroy();
+  });
   inflate.on("error", failTyped);
   source.on("error", failTyped);
   source.pipe(inflate);

@@ -680,6 +680,44 @@ it("surfaces a stopped Nuitka recognition as a reader limit instead of no pack",
   }
 });
 
+it("keeps the named Nuitka reader limit and its recovery fields", async () => {
+  const directory = await createTestTempDirectory(
+    "rea-extraction-nuitka-limit-fields-",
+  );
+  const path = join(directory, "target.elf");
+  await writeFile(path, Buffer.from("native bytes"));
+  const resourceScope = new ArtifactResourceScope();
+  nuitkaProbe.value = {
+    status: "limited",
+    limit: "artifact_limits.nuitka.member_count",
+    message: "member count budget exhausted",
+  } as never;
+  pyInstallerCookie.value = Promise.resolve({
+    ok: true,
+    value: { state: "absent" },
+  });
+  try {
+    await expect(
+      extractArtifact(
+        nuitkaProbeInput(path, join(directory, "out"), resourceScope),
+      ),
+    ).rejects.toMatchObject({
+      reason: "limit",
+      message: expect.stringContaining("member count budget exhausted"),
+      readerLimit: expect.objectContaining({
+        parameter: "artifact_limits.nuitka.member_count",
+        effective_value: 100_000,
+        unit: "count",
+        can_increase: true,
+      }),
+    });
+  } finally {
+    pyInstallerCookie.value = undefined;
+    nuitkaProbe.value = undefined;
+    await resourceScope.close();
+  }
+});
+
 it("examines the other pack formats before a stopped Nuitka recognition refuses extraction", async () => {
   const directory = await createTestTempDirectory(
     "rea-extraction-nuitka-limited-pack-",

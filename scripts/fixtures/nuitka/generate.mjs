@@ -66,7 +66,15 @@ const DEFAULT_DOCKER_IMAGE = "python:3.13-slim";
 // overrides the image, the inspected digest wins and a mismatch warns.
 const PINNED_DOCKER_IMAGE_DIGEST =
   "sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90";
-const BUILD_TIMEOUT_MS = 20 * 60 * 1000;
+const BUILD_TIMEOUT_MS = Number(
+  process.env.REA_NUITKA_BUILD_TIMEOUT_MS ?? 20 * 60 * 1000,
+);
+if (!Number.isSafeInteger(BUILD_TIMEOUT_MS) || BUILD_TIMEOUT_MS <= 0)
+  throw new Error("REA_NUITKA_BUILD_TIMEOUT_MS must be a positive integer");
+const BUILD_TIMEOUT_LABEL =
+  BUILD_TIMEOUT_MS >= 60_000 && BUILD_TIMEOUT_MS % 60_000 === 0
+    ? `${BUILD_TIMEOUT_MS / 60_000} minutes`
+    : `${BUILD_TIMEOUT_MS / 1000} seconds`;
 
 const HELLO_SOURCE = `\
 import sys
@@ -80,7 +88,8 @@ def main() -> int:
 if __name__ == "__main__":
     raise SystemExit(main())
 `;
-const DATA_FILE_NAME = "数据-非ASCII.txt";
+// A plain English data-file name exercises the include-data-file carrier.
+const DATA_FILE_NAME = "data-file.txt";
 const DATA_FILE_BODY = "rea nuitka data fixture\n";
 const DATA_DIR_NAME = "datadir";
 
@@ -133,6 +142,7 @@ Environment:
   REA_NUITKA_PYTHON        Host lane: python 3.13 interpreter with nuitka==4.3.5 + zstandard.
   REA_NUITKA_X86_64_PYTHON Host lane: optional x86_64 python for a fat Mach-O slice.
   REA_NUITKA_DOCKER_IMAGE  Docker lane image (default ${DEFAULT_DOCKER_IMAGE}, digest-pinned).
+  REA_NUITKA_BUILD_TIMEOUT_MS  Per-command deadline in milliseconds (default 1200000).
 
 Nuitka, zstandard and CPython are bring-your-own; this script never installs
 them. Artifacts are written outside the repository and never executed.
@@ -353,6 +363,7 @@ async function checkHostPython() {
     );
   return {
     python,
+    pythonVersion: version.stdout.trim(),
     nuitkaVersion: reported,
     zstandardVersion: zstd.stdout.trim(),
   };
@@ -409,6 +420,7 @@ async function checkDockerLane() {
     image,
   ]);
   const digest = inspected.stdout.trim().split("\n")[0] ?? "";
+  let identity = digest;
   if (inspected.status === 0 && digest.includes("sha256:")) {
     if (image === DEFAULT_DOCKER_IMAGE && digest !== PINNED_DOCKER_IMAGE_DIGEST)
       console.warn(
@@ -429,15 +441,18 @@ async function checkDockerLane() {
       "{{.Id}}",
       image,
     ]);
-    const id = local.stdout.trim();
-    if (local.status !== 0 || !id.startsWith("sha256:"))
+    identity = local.stdout.trim();
+    if (local.status !== 0 || !identity.startsWith("sha256:"))
       fail(
         `docker image ${image} is not available locally; build or pull it first.`,
       );
-    console.info(`using locally built image ${image} (${id.slice(0, 19)})`);
+    console.info(
+      `using locally built image ${image} (${identity.slice(0, 19)})`,
+    );
   }
   // python:3.13-slim ships no gcc/patchelf, so it cannot compile; a missing
-  // toolchain prints the command and this script installs nothing.
+  // toolchain prints the command and this script installs nothing. The
+  // versions printed here are the ones the manifest records, not constants.
   const deps = await run(
     "docker",
     [
@@ -446,34 +461,59 @@ async function checkDockerLane() {
       image,
       "python",
       "-c",
-      "import shutil,sys;print('gcc',bool(shutil.which('gcc')));print('patchelf',bool(shutil.which('patchelf')));import zstandard;print('zstandard',zstandard.__version__)",
+      "import shutil,sys,importlib.metadata as m,zstandard;print('gcc',bool(shutil.which('gcc')));print('patchelf',bool(shutil.which('patchelf')));print('nuitka',m.version('nuitka'));print('python',sys.version.split()[0]);print('zstandard',zstandard.__version__)",
     ],
     { timeout: 60_000 },
   );
   const out = deps.stdout ?? "";
   const has = (name) => new RegExp(`${name} True`).test(out);
+  const version = (name) =>
+    out.match(new RegExp(`^${name} (\\S+)$`, "m"))?.[1] ?? null;
+  const toolchain = {
+    nuitka: version("nuitka"),
+    python: version("python"),
+    zstandard: version("zstandard"),
+  };
   if (
     deps.status !== 0 ||
     !has("gcc") ||
     !has("patchelf") ||
-    !out.includes("zstandard")
+    toolchain.nuitka === null ||
+    toolchain.python === null ||
+    toolchain.zstandard === null
   )
     fail(
-      `container image ${image} lacks the toolchain (gcc=${has("gcc")} patchelf=${has("patchelf")} zstandard=${out.includes("zstandard")}). ` +
+      `container image ${image} lacks the toolchain (gcc=${has("gcc")} patchelf=${has("patchelf")} nuitka=${toolchain.nuitka ?? "missing"} python=${toolchain.python ?? "missing"} zstandard=${toolchain.zstandard ?? "missing"}). ` +
         `This script does not install anything; prepare an image first, e.g.:\n` +
         `  docker build -t rea-nuitka-builder --build-arg BASE=${image} - <<'EOF'\n` +
         `ARG BASE\nFROM \${BASE}\nRUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev patchelf && rm -rf /var/lib/apt/lists/*\nRUN pip install nuitka==${NUITKA_VERSION} zstandard\nEOF\n` +
         `then set REA_NUITKA_DOCKER_IMAGE=rea-nuitka-builder.`,
     );
-  return image;
+  if (toolchain.nuitka !== NUITKA_VERSION)
+    fail(
+      `container image ${image} has nuitka ${toolchain.nuitka}, not ${NUITKA_VERSION}.`,
+    );
+  if (!toolchain.python.startsWith(PYTHON_VERSION))
+    fail(
+      `container image ${image} has Python ${toolchain.python}, not ${PYTHON_VERSION}.`,
+    );
+  return { image, identity, toolchain };
 }
 
 async function buildDocker(variant, platform, env) {
   const outputDir = join(env.outDir, `linux-${platform.arch}`, variant.name);
   await mkdir(outputDir, { recursive: true });
+  const containerName = `rea-nuitka-${process.pid}-${platform.arch}-${variant.name}`;
+  // The daemon owns the build once `docker run` starts it. Record its ID in
+  // a file so cleanup survives the client's process group being killed.
+  const containerIdFile = join(env.outDir, `.${containerName}.cid`);
+  await rm(containerIdFile, { force: true });
   const args = [
     "run",
-    "--rm",
+    "--name",
+    containerName,
+    "--cidfile",
+    containerIdFile,
     "--platform",
     platform.docker,
     "-v",
@@ -488,14 +528,28 @@ async function buildDocker(variant, platform, env) {
       `/out/linux-${platform.arch}/${variant.name}`,
     ),
   ];
-  const result = await run("docker", args, {
-    maxBuffer: 64 * 1024 * 1024,
-  });
+  let result;
+  try {
+    result = await run("docker", args, {
+      maxBuffer: 64 * 1024 * 1024,
+    });
+  } finally {
+    // `--rm` only removes a container after it exits; the timeout kills the
+    // docker client, not this daemon-owned build. Remove the same container
+    // on every exit path: the recorded ID wins, the name is the fallback.
+    const recorded = existsSync(containerIdFile)
+      ? readFileSync(containerIdFile, "utf8").trim()
+      : "";
+    const owned = recorded === "" ? containerName : recorded;
+    await run("docker", ["stop", owned], { timeout: 30_000 });
+    await run("docker", ["rm", "-f", owned], { timeout: 30_000 });
+    await rm(containerIdFile, { force: true });
+  }
   if (result.error?.code === "ETIMEDOUT")
     return {
       variant: variant.name,
       platform: platform.label,
-      skipped: `linux/${platform.arch} build exceeded ${BUILD_TIMEOUT_MS / 60000} minutes and was skipped`,
+      skipped: `linux/${platform.arch} build exceeded ${BUILD_TIMEOUT_LABEL} and was skipped`,
     };
   if (result.status !== 0)
     return {
@@ -638,8 +692,14 @@ async function main() {
   }
 
   const records = [];
+  let hostToolchain = null;
   if (planInfo.hostLane) {
     const host = await checkHostPython();
+    hostToolchain = {
+      nuitka: host.nuitkaVersion,
+      python: host.pythonVersion,
+      zstandard: host.zstandardVersion,
+    };
     console.log(
       `host python: ${host.python} (nuitka ${host.nuitkaVersion}, zstandard ${host.zstandardVersion})`,
     );
@@ -648,17 +708,28 @@ async function main() {
     if (!options.only || options.only === "onefile")
       records.push(await buildFatMachO({ outDir, sources }));
   }
+  let dockerLane = null;
   if (planInfo.dockerLanes.length > 0) {
-    const image = await checkDockerLane();
+    dockerLane = await checkDockerLane();
     for (const lane of planInfo.dockerLanes)
       for (const variant of planInfo.variants)
-        records.push(await buildDocker(variant, lane, { outDir, image }));
+        records.push(
+          await buildDocker(variant, lane, {
+            outDir,
+            image: dockerLane.image,
+          }),
+        );
   }
 
   const manifest = {
-    nuitka: NUITKA_VERSION,
-    python: PYTHON_VERSION,
-    dockerImage: process.env.REA_NUITKA_DOCKER_IMAGE ?? DEFAULT_DOCKER_IMAGE,
+    nuitka:
+      dockerLane?.toolchain.nuitka ?? hostToolchain?.nuitka ?? NUITKA_VERSION,
+    python:
+      dockerLane?.toolchain.python ?? hostToolchain?.python ?? PYTHON_VERSION,
+    dockerImage: dockerLane?.image ?? null,
+    dockerImageDigest: dockerLane?.identity ?? null,
+    dockerToolchain: dockerLane?.toolchain ?? null,
+    hostToolchain,
     dockerImageDigestPinned: PINNED_DOCKER_IMAGE_DIGEST,
     generatedAt: new Date().toISOString(),
     note: "One-off local evidence; byte digests are not reproducible across hosts, structural facts are the assertion target.",

@@ -48,6 +48,7 @@ import {
 } from "../../lib/verifier-run.mjs";
 import { createVerifierCommands } from "../../lib/verify-commands.mjs";
 import { VerifierFixture } from "../../lib/verifier-fixture.mjs";
+import { collectFromManifest } from "../../lib/nuitka-artifact-manifest.mjs";
 
 const repoRoot = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -246,23 +247,6 @@ function collectArtifactPaths(dir, out = []) {
     }
   }
   return out;
-}
-
-/** The generate script records every final artifact in a manifest; when one
- * is present it is the authoritative candidate list, so build intermediates
- * (onefile's leftover `hello.dist`, `*.build/blobs`) never enter it. */
-function collectFromManifest(root) {
-  const manifestPath = join(root, "manifest.json");
-  if (!existsSync(manifestPath)) return undefined;
-  try {
-    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-    const paths = (manifest.records ?? [])
-      .map((record) => record.artifact?.path)
-      .filter((path) => typeof path === "string" && existsSync(path));
-    return paths.length > 0 ? paths : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 /** Checks that the built CLI runs; a missing build points at npm run
@@ -854,8 +838,8 @@ function assertArtifact(category, artifactPath, inspect) {
     );
   }
 
-  // TOC variant: only develop 4.4rc12 has a TOC, and body accounting must be
-  // present.
+  // TOC variant: Nuitka 4.4 onefile artifacts carry a TOC, and body
+  // accounting must be present.
   if (category === "toc") {
     assert(
       "toc-present",

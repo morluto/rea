@@ -26,6 +26,7 @@ import { errorMessage } from "../../kernel/errorMessage.js";
 
 import { BinaryReader } from "../binaryContainer.js";
 import {
+  ParseFailureError,
   decodeLimit,
   malformedInput,
   parseFailureFromCause,
@@ -45,6 +46,7 @@ import {
   NUITKA_U32_SIZE,
   NUITKA_U64_SIZE,
   NUITKA_ZSTD_FRAME_MAGIC,
+  nuitkaStoredCrc32,
   type NuitkaNameDialect,
 } from "./NuitkaWireFormat.js";
 import { zstdOutputLimitReached } from "./zstdOutputLimit.js";
@@ -61,6 +63,7 @@ const KAY_GLOBAL_FRAME_LIMIT: LimitRef = {
  * not evidence about the bytes, so it outranks every structural verdict. */
 export const NUITKA_MEMBER_COUNT_LIMIT_NAME = "Nuitka member records";
 export const NUITKA_EXPANDED_BYTES_LIMIT_NAME = "expanded bytes";
+export const NUITKA_MEMBER_BYTES_LIMIT_NAME = "Nuitka member bytes";
 
 const NAME_DIALECTS: readonly NuitkaNameDialect[] = ["posix", "windows"];
 
@@ -70,6 +73,7 @@ export interface NuitkaStreamMember {
   readonly executable: boolean | null;
   readonly symlink: boolean | null;
   readonly linkTarget: string | null;
+  readonly linkTargetHex?: string | null;
   readonly checksumDeclared: boolean;
   readonly crc32: number | null;
   readonly crcStatus: "declared" | "not-declared" | "absent";
@@ -141,6 +145,9 @@ export interface NuitkaStreamParseRequest {
   /** Expanded bytes the caller still admits; a per-file frame that declares
    * more stops before it is inflated. */
   readonly expandedBytesRemaining?: number;
+  /** Per-member decompressed bytes the caller admits; checked before a
+   * per-file frame is inflated. */
+  readonly maxMemberBytes?: number;
 }
 
 export type NuitkaStreamProbeResult =
@@ -193,6 +200,8 @@ interface StreamBudget {
   readonly maxRecords: number;
   /** Expanded bytes the caller still admits for per-file frames. */
   readonly expandedBytesRemaining?: number;
+  /** Per-member decompressed bytes the caller admits. */
+  readonly maxMemberBytes?: number;
 }
 
 const WINDOWS_TERMINATOR_LENGTH = 2;
@@ -204,14 +213,30 @@ const findNameTerminator = (
   bytes: Buffer,
   start: number,
   dialect: NuitkaNameDialect,
-): { nameEnd: number; cursorAfter: number } | null => {
+  end: number = bytes.length,
+): {
+  nameEnd: number;
+  cursorAfter: number;
+  scannedBytes: number;
+} | null => {
+  const limit = Math.min(end, bytes.length);
   if (dialect === "posix") {
-    const index = bytes.indexOf(0, start);
-    return index === -1 ? null : { nameEnd: index, cursorAfter: index + 1 };
+    const index = bytes.subarray(start, limit).indexOf(0);
+    return index === -1
+      ? null
+      : {
+          nameEnd: start + index,
+          cursorAfter: start + index + 1,
+          scannedBytes: index + 1,
+        };
   }
-  for (let index = start; index + 1 < bytes.length; index += 2) {
+  for (let index = start; index + 1 < limit; index += 2) {
     if (bytes[index] === 0 && bytes[index + 1] === 0)
-      return { nameEnd: index, cursorAfter: index + WINDOWS_TERMINATOR_LENGTH };
+      return {
+        nameEnd: index,
+        cursorAfter: index + WINDOWS_TERMINATOR_LENGTH,
+        scannedBytes: index - start + WINDOWS_TERMINATOR_LENGTH,
+      };
   }
   return null;
 };
@@ -267,39 +292,96 @@ const inflateMemberFrame = (
   }
 };
 
-const readMemberRecord = (
+/** Bytes the candidate walks may examine in total. The shared object lets a
+ * recognition call bound every rejected candidate, not only the first two
+ * successful ones. */
+export interface NuitkaMemberStreamWalkBudget {
+  remainingBytes: number;
+}
+
+/** A candidate walk exhausted its shared work allowance. It is not evidence
+ * about the input, so it must not read as a malformed record. */
+const NUITKA_WALK_BUDGET_EXCEEDED = Symbol("nuitka walk budget exceeded");
+
+/** The record framing every KAX/KAY reading shares: name, POSIX flags, a
+ * symlink target, the declared size/CRC, and the stored per-file frame span.
+ * It advances past the record without materializing content, so carrier
+ * identification and the full reader interpret one record layout. */
+export interface NuitkaMemberRecordFraming {
+  readonly emptyName: boolean;
+  readonly nameEnd: number;
+  readonly flags: number | null;
+  readonly symlink: boolean;
+  readonly linkTarget: string | null;
+  /** Reversible hex of the target bytes including the NUL. */
+  readonly linkTargetHex: string | null;
+  readonly declaredSize: number | null;
+  readonly declaredCrc: number | null;
+  readonly frameLength: number | null;
+  readonly contentOffset: number | null;
+  readonly cursorAfter: number;
+}
+
+const readNuitkaMemberRecordFraming = (
   reader: BinaryReader,
   cursor: number,
-  entryIndex: number,
   layout: StreamLayout,
-  expandedBytesRemaining: number | undefined,
-): {
-  member: NuitkaStreamMember | null;
-  cursorAfter: number;
-  mismatch: NuitkaStreamMismatch | null;
-} => {
+  end: number,
+  budget?: NuitkaMemberStreamWalkBudget,
+): NuitkaMemberRecordFraming => {
   const { dialect } = layout;
   const bytes = reader.bytes;
-  const name = findNameTerminator(bytes, cursor, dialect);
-  if (name === null)
+  const spend = (count: number): void => {
+    if (budget === undefined) return;
+    if (count > budget.remainingBytes) {
+      budget.remainingBytes = 0;
+      throw NUITKA_WALK_BUDGET_EXCEEDED;
+    }
+    budget.remainingBytes -= count;
+  };
+  const nameLimit = Math.min(end, bytes.length);
+  const name = findNameTerminator(bytes, cursor, dialect, nameLimit);
+  if (name === null) {
+    spend(Math.max(0, nameLimit - cursor));
     throw truncatedInput(NUITKA_FORMAT, "member name is not NUL-terminated", {
       offset: cursor,
       field: "member name",
     });
+  }
+  spend(name.scannedBytes);
+  if (name.cursorAfter > end)
+    throw truncatedInput(NUITKA_FORMAT, "member name overruns the stream", {
+      offset: cursor,
+      field: "member name",
+    });
   if (name.nameEnd === cursor)
-    return { member: null, cursorAfter: name.cursorAfter, mismatch: null };
+    return {
+      emptyName: true,
+      nameEnd: cursor,
+      flags: null,
+      symlink: false,
+      linkTarget: null,
+      linkTargetHex: null,
+      declaredSize: null,
+      declaredCrc: null,
+      frameLength: null,
+      contentOffset: null,
+      cursorAfter: name.cursorAfter,
+    };
   const terminatorLength = streamTerminatorLength(dialect);
-  const nameBytes = reader.range(
-    cursor,
-    name.nameEnd + terminatorLength - cursor,
-    "member name",
-  );
   let cursorAfter = name.cursorAfter;
   let flags: number | null = null;
   let symlink = false;
   let linkTarget: string | null = null;
+  let linkTargetHex: string | null = null;
   if (dialect === "posix") {
+    if (cursorAfter >= end)
+      throw truncatedInput(NUITKA_FORMAT, "member flags byte is truncated", {
+        offset: cursorAfter,
+        field: "member flags",
+      });
     flags = reader.u8(cursorAfter);
+    spend(1);
     if ((flags & ~NUITKA_POSIX_FLAGS_MASK) !== 0)
       throw malformedInput(
         NUITKA_FORMAT,
@@ -311,15 +393,29 @@ const readMemberRecord = (
   }
   let declaredSize: number | null = null;
   let declaredCrc: number | null = null;
-  let compressedSize: number | null = null;
+  let frameLength: number | null = null;
   let contentOffset: number | null = null;
-  let content: Buffer | null = null;
   if (symlink) {
-    const linkName = findNameTerminator(bytes, cursorAfter, dialect);
-    if (linkName === null)
+    const linkName = findNameTerminator(bytes, cursorAfter, dialect, nameLimit);
+    if (linkName === null) {
+      spend(Math.max(0, nameLimit - cursorAfter));
       throw truncatedInput(
         NUITKA_FORMAT,
         "symlink target name is not NUL-terminated",
+        { offset: cursorAfter, field: "symlink target" },
+      );
+    }
+    spend(linkName.scannedBytes);
+    if (linkName.nameEnd === cursorAfter)
+      throw truncatedInput(
+        NUITKA_FORMAT,
+        "symlink target name is not NUL-terminated",
+        { offset: cursorAfter, field: "symlink target" },
+      );
+    if (linkName.cursorAfter > end)
+      throw truncatedInput(
+        NUITKA_FORMAT,
+        "symlink target name overruns the stream",
         { offset: cursorAfter, field: "symlink target" },
       );
     const linkBytes = reader.range(
@@ -327,10 +423,18 @@ const readMemberRecord = (
       linkName.nameEnd + terminatorLength - cursorAfter,
       "symlink target name",
     );
-    linkTarget = decodeNuitkaName(linkBytes, dialect).name;
+    const decodedTarget = decodeNuitkaName(linkBytes, dialect);
+    linkTarget = decodedTarget.name;
+    linkTargetHex = decodedTarget.hex;
     cursorAfter = linkName.cursorAfter;
   } else {
+    if (end - cursorAfter < NUITKA_U64_SIZE)
+      throw truncatedInput(NUITKA_FORMAT, "member size field is truncated", {
+        offset: cursorAfter,
+        field: "member size",
+      });
     const size = reader.word(cursorAfter, 64);
+    spend(NUITKA_U64_SIZE);
     if (size > BigInt(Number.MAX_SAFE_INTEGER))
       throw unsupportedInput(
         NUITKA_FORMAT,
@@ -344,32 +448,137 @@ const readMemberRecord = (
     declaredSize = Number(size);
     cursorAfter += NUITKA_U64_SIZE;
     if (layout.withCrc) {
+      if (end - cursorAfter < NUITKA_U32_SIZE)
+        throw truncatedInput(NUITKA_FORMAT, "member CRC field is truncated", {
+          offset: cursorAfter,
+          field: "member crc32",
+        });
       declaredCrc = reader.u32(cursorAfter);
+      spend(NUITKA_U32_SIZE);
       cursorAfter += NUITKA_U32_SIZE;
     }
     if (layout.perFile) {
+      if (end - cursorAfter < NUITKA_U32_SIZE)
+        throw truncatedInput(
+          NUITKA_FORMAT,
+          "member zstd frame length is truncated",
+          { offset: cursorAfter, field: "member zstd frame" },
+        );
+      frameLength = reader.u32(cursorAfter);
+      spend(NUITKA_U32_SIZE);
       const frameStart = cursorAfter + NUITKA_U32_SIZE;
-      const frameLength = reader.u32(cursorAfter);
-      const frame = reader.range(frameStart, frameLength, "member zstd frame");
-      compressedSize = frameLength;
-      contentOffset = frameStart;
-      cursorAfter = frameStart + frameLength;
-      content = inflateMemberFrame(
-        frame,
-        declaredSize,
-        expandedBytesRemaining,
-        frameStart,
-      );
-      if (content.length !== declaredSize)
+      if (frameLength > end - frameStart)
+        throw truncatedInput(NUITKA_FORMAT, "member zstd frame is truncated", {
+          offset: frameStart,
+          field: "member zstd frame",
+        });
+      if (
+        frameLength < NUITKA_ZSTD_FRAME_MAGIC.length ||
+        !bytes
+          .subarray(frameStart, frameStart + NUITKA_ZSTD_FRAME_MAGIC.length)
+          .equals(NUITKA_ZSTD_FRAME_MAGIC)
+      )
         throw malformedInput(
           NUITKA_FORMAT,
-          `member zstd frame decompressed to ${content.length} bytes instead of the declared ${declaredSize}`,
+          "member zstd frame does not start with the zstd magic",
           { offset: frameStart, field: "member zstd frame" },
         );
+      spend(NUITKA_ZSTD_FRAME_MAGIC.length);
+      contentOffset = frameStart;
+      cursorAfter = frameStart + frameLength;
     } else {
-      content = reader.range(cursorAfter, declaredSize, "member content");
+      if (declaredSize > end - cursorAfter)
+        throw truncatedInput(NUITKA_FORMAT, "member content is truncated", {
+          offset: cursorAfter,
+          field: "member content",
+        });
       contentOffset = cursorAfter;
       cursorAfter += declaredSize;
+    }
+  }
+  return {
+    emptyName: false,
+    nameEnd: name.nameEnd,
+    flags,
+    symlink,
+    linkTarget,
+    linkTargetHex,
+    declaredSize,
+    declaredCrc,
+    frameLength,
+    contentOffset,
+    cursorAfter,
+  };
+};
+
+const readMemberRecord = (
+  reader: BinaryReader,
+  cursor: number,
+  entryIndex: number,
+  layout: StreamLayout,
+  expandedBytesRemaining: number | undefined,
+  maxMemberBytes: number | undefined,
+): {
+  member: NuitkaStreamMember | null;
+  cursorAfter: number;
+  mismatch: NuitkaStreamMismatch | null;
+} => {
+  const { dialect } = layout;
+  const bytes = reader.bytes;
+  const framing = readNuitkaMemberRecordFraming(
+    reader,
+    cursor,
+    layout,
+    bytes.length,
+  );
+  if (framing.emptyName)
+    return { member: null, cursorAfter: framing.cursorAfter, mismatch: null };
+  const terminatorLength = streamTerminatorLength(dialect);
+  const nameBytes = reader.range(
+    cursor,
+    framing.nameEnd + terminatorLength - cursor,
+    "member name",
+  );
+  let content: Buffer | null = null;
+  if (!framing.symlink) {
+    if (layout.perFile) {
+      if (
+        maxMemberBytes !== undefined &&
+        framing.declaredSize! > maxMemberBytes
+      )
+        throw decodeLimit(
+          NUITKA_FORMAT,
+          `member declares ${String(framing.declaredSize)} bytes, beyond the ${String(maxMemberBytes)}-byte member_bytes limit`,
+          {
+            name: NUITKA_MEMBER_BYTES_LIMIT_NAME,
+            maximum: maxMemberBytes,
+            required: framing.declaredSize!,
+          },
+          { offset: framing.contentOffset!, field: "member zstd frame" },
+        );
+      const frame = reader.range(
+        framing.contentOffset!,
+        framing.frameLength!,
+        "member zstd frame",
+      );
+      content = inflateMemberFrame(
+        frame,
+        framing.declaredSize!,
+        expandedBytesRemaining,
+        framing.contentOffset!,
+      );
+      if (content.length !== framing.declaredSize)
+        throw malformedInput(
+          NUITKA_FORMAT,
+          `member zstd frame decompressed to ${content.length} bytes instead of the declared ${framing.declaredSize}`,
+          { offset: framing.contentOffset!, field: "member zstd frame" },
+        );
+    } else {
+      content = reader.range(
+        framing.contentOffset!,
+        framing.declaredSize!,
+        "member content",
+      );
     }
   }
   const decoded = decodeNuitkaName(nameBytes, dialect);
@@ -378,41 +587,146 @@ const readMemberRecord = (
   let checksumDeclared = false;
   // A symlink stores its target name only: the layout's CRC field does not
   // exist for it, so no checksum fact is declared.
-  if (layout.withCrc && !symlink) {
+  if (layout.withCrc && !framing.symlink) {
     checksumDeclared = true;
-    if (declaredCrc === NUITKA_CRC_UNUSABLE_VALUE) {
+    if (framing.declaredCrc === NUITKA_CRC_UNUSABLE_VALUE) {
       crcStatus = "not-declared";
     } else {
       crcStatus = "declared";
-      crc32Value = declaredCrc;
+      crc32Value = framing.declaredCrc;
     }
   }
   const member: NuitkaStreamMember = {
     entryIndex,
-    flags,
-    executable: flags === null ? null : (flags & NUITKA_FLAG_EXECUTABLE) !== 0,
-    symlink: flags === null ? null : symlink,
-    linkTarget,
+    flags: framing.flags,
+    executable:
+      framing.flags === null
+        ? null
+        : (framing.flags & NUITKA_FLAG_EXECUTABLE) !== 0,
+    symlink: framing.flags === null ? null : framing.symlink,
+    linkTarget: framing.linkTarget,
+    linkTargetHex: framing.linkTargetHex,
     checksumDeclared,
     crc32: crc32Value,
     crcStatus,
-    declaredSize,
+    declaredSize: framing.declaredSize,
     sourceName: decoded.name,
     sourceNameHex: decoded.hex,
-    compressedSize,
-    contentOffset,
+    compressedSize: framing.frameLength,
+    contentOffset: framing.contentOffset,
   };
+  const actualCrc32 = content === null ? null : crc32(content) >>> 0;
   const mismatch =
     crcStatus === "declared" &&
-    content !== null &&
-    crc32(content) >>> 0 !== declaredCrc
+    actualCrc32 !== null &&
+    nuitkaStoredCrc32(actualCrc32) !== framing.declaredCrc
       ? {
           entryIndex,
-          declaredCrc32: declaredCrc!,
-          actualCrc32: crc32(content) >>> 0,
+          declaredCrc32: framing.declaredCrc!,
+          actualCrc32,
         }
       : null;
-  return { member, cursorAfter, mismatch };
+  return { member, cursorAfter: framing.cursorAfter, mismatch };
+};
+
+/** One structural walk over a KAX/KAY member stream for carrier
+ * identification: every record uses the domain framing above, so a symlink
+ * record is admitted the same way the full reader admits it, and no member
+ * content is materialized or inflated. */
+export type NuitkaMemberStreamWalk =
+  | { readonly status: "terminated"; readonly terminatorEnd: number }
+  | { readonly status: "malformed" }
+  | { readonly status: "budget" };
+
+/** One member's stored data span, resolved from framing without reading or
+ * inflating its content. */
+export interface NuitkaMemberSpan {
+  readonly contentOffset: number;
+  readonly contentLength: number;
+}
+
+export type NuitkaMemberSpanScan =
+  | {
+      readonly status: "complete";
+      readonly spans: readonly NuitkaMemberSpan[];
+      readonly terminatorEnd: number;
+    }
+  | { readonly status: "malformed" }
+  | { readonly status: "budget" };
+
+/** Enumerate stored member spans without materializing content. The same
+ * framing owner drives this that drives carrier admission, so a containment
+ * check cannot inflate a per-file frame outside the caller's budget. */
+export const scanNuitkaMemberSpans = (
+  bytes: Buffer,
+  start: number,
+  end: number,
+  layout: StreamLayout,
+  maxRecords: number,
+  budget?: NuitkaMemberStreamWalkBudget,
+  collectSpans = true,
+): NuitkaMemberSpanScan => {
+  const reader = new BinaryReader(bytes, true, "nuitka");
+  let cursor = start;
+  let members = 0;
+  const spans: NuitkaMemberSpan[] = [];
+  for (;;) {
+    try {
+      if (budget !== undefined && budget.remainingBytes <= 0)
+        return { status: "budget" };
+      const framing = readNuitkaMemberRecordFraming(
+        reader,
+        cursor,
+        layout,
+        end,
+        budget,
+      );
+      if (framing.emptyName)
+        return members >= 1
+          ? {
+              status: "complete",
+              spans,
+              terminatorEnd: framing.cursorAfter,
+            }
+          : { status: "malformed" };
+      if (members >= maxRecords) return { status: "budget" };
+      if (collectSpans && !framing.symlink && framing.contentOffset !== null) {
+        const contentLength = framing.frameLength ?? framing.declaredSize;
+        if (contentLength !== null && contentLength > 0)
+          spans.push({
+            contentOffset: framing.contentOffset,
+            contentLength,
+          });
+      }
+      members += 1;
+      cursor = framing.cursorAfter;
+    } catch (error) {
+      if (error === NUITKA_WALK_BUDGET_EXCEEDED) return { status: "budget" };
+      if (error instanceof ParseFailureError) return { status: "malformed" };
+      throw error;
+    }
+  }
+};
+
+export const walkNuitkaMemberStream = (
+  bytes: Buffer,
+  start: number,
+  end: number,
+  layout: StreamLayout,
+  budget?: NuitkaMemberStreamWalkBudget,
+): NuitkaMemberStreamWalk => {
+  const scanned = scanNuitkaMemberSpans(
+    bytes,
+    start,
+    end,
+    layout,
+    Number.POSITIVE_INFINITY,
+    budget,
+    false,
+  );
+  return scanned.status === "complete"
+    ? { status: "terminated", terminatorEnd: scanned.terminatorEnd }
+    : { status: scanned.status };
 };
 
 const readStream = (
@@ -449,6 +763,7 @@ const readStream = (
         entryIndex,
         layout,
         expandedBytesRemaining,
+        budget.maxMemberBytes,
       );
       if (record.member === null)
         return {
@@ -830,6 +1145,9 @@ export const parseKaxKayStream = (
     ...(request.expandedBytesRemaining === undefined
       ? {}
       : { expandedBytesRemaining: request.expandedBytesRemaining }),
+    ...(request.maxMemberBytes === undefined
+      ? {}
+      : { maxMemberBytes: request.maxMemberBytes }),
   };
   const stripped = stripPayloadLengthTrailer(payload, request.carrierLength);
   const body = stripped.payload;
@@ -889,8 +1207,19 @@ export const parseKaxKayStream = (
         0,
       );
 
+  // A fully CRC-verified reading is complete evidence even when the wrong
+  // no-CRC interpretation ran into its record cap. A reading whose checksum
+  // fields are all unusable is still only an alternate interpretation; it
+  // may win only when no alternate reading stopped at a budget.
   const withCrcConsistent = withCrc.ok && withCrc.mismatches.length === 0;
-  if (withCrcConsistent)
+  const withCrcHasUsableChecksum =
+    withCrc.ok &&
+    withCrc.entries.some((entry) => entry.crcStatus === "declared");
+  const budgetStop = budgetStopOf([withoutCrc, withCrc]);
+  if (
+    withCrcConsistent &&
+    (withCrcHasUsableChecksum || budgetStop === undefined)
+  )
     return {
       status: "parsed",
       magic: isKax ? "KAX" : "KAY",
@@ -902,6 +1231,13 @@ export const parseKaxKayStream = (
       decompressedBytes,
       ...(kayGlobalFrame === undefined ? {} : { kayGlobalFrame }),
     };
+  if (budgetStop !== undefined)
+    return formatError(
+      budgetStop.offset +
+        (archiveMode === "single-stream" ? 0 : NUITKA_KAY_MAGIC.length),
+      budgetStop.entryIndex,
+      budgetStop.failure,
+    );
   // The layout is chosen before the mismatch policy applies: a reading that
   // is consistent without CRC fields is the stream's layout whatever the
   // policy is. Only when no reading is consistent does a with-CRC reading
@@ -918,14 +1254,6 @@ export const parseKaxKayStream = (
       decompressedBytes,
       ...(kayGlobalFrame === undefined ? {} : { kayGlobalFrame }),
     };
-  const budgetStop = budgetStopOf([withoutCrc, withCrc]);
-  if (budgetStop !== undefined)
-    return formatError(
-      budgetStop.offset +
-        (archiveMode === "single-stream" ? 0 : NUITKA_KAY_MAGIC.length),
-      budgetStop.entryIndex,
-      budgetStop.failure,
-    );
   if (withCrc.ok && request.crcMismatchPolicy === "record-and-continue")
     return {
       status: "parsed",
@@ -1029,10 +1357,12 @@ const firstRecordReadings = (
   dialect: NuitkaNameDialect,
   perFile: boolean,
   expandedBytesRemaining?: number,
+  maxMemberBytes?: number,
 ): readonly [StreamReading | StreamFailure, StreamReading | StreamFailure] => {
   const budget: StreamBudget = {
     maxRecords: 1,
     ...(expandedBytesRemaining === undefined ? {} : { expandedBytesRemaining }),
+    ...(maxMemberBytes === undefined ? {} : { maxMemberBytes }),
   };
   return [
     readStream(plain, 0, { dialect, withCrc: true, perFile }, budget),
@@ -1132,6 +1462,7 @@ export const probeKaxKayStreamFirstRecord = async (
     dialect,
     perFile,
     request.expandedBytesRemaining,
+    request.maxMemberBytes,
   );
   if (perFile && withCrc.ok && withCrc.entries.length > 0)
     expandedBytesUsed = withCrc.entries[0]!.declaredSize ?? 0;

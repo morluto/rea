@@ -19,10 +19,14 @@ import {
   type NuitkaFixtureConstant,
 } from "./NuitkaStream.fixture.js";
 import {
+  NUITKA_CONST_TAG,
   NUITKA_CONSTANTS_VALUE_COUNT_BYTES,
   NUITKA_GLOBAL_CONSTANTS_CHUNK_NAME,
 } from "./NuitkaWireFormat.js";
-import { NUITKA_CONST_INT_MAX_DECIMAL_DIGITS } from "./NuitkaConstantValueReader.js";
+import {
+  NUITKA_CONST_INT_MAX_DECIMAL_DIGITS,
+  skipNuitkaConstantValue,
+} from "./NuitkaConstantValueReader.js";
 import type { NuitkaConstantValue } from "./nuitkaFacts.js";
 
 const DECODER_SPECIFIER: string = "./NuitkaModuleDecoder.js";
@@ -99,6 +103,17 @@ type NuitkaModuleDecoderModule = {
 const loadDecoder = async (): Promise<NuitkaModuleDecoderModule> =>
   (await import(DECODER_SPECIFIER)) as NuitkaModuleDecoderModule;
 
+/** The limits every decode-limit case starts from; a case raises the one
+ * it names. Declared before the suites: a `describe` callback reads it while
+ * the file loads, ahead of any declaration further down. */
+const LIMITS = {
+  module_count: 100,
+  constant_count: 100,
+  constant_value_bytes: 100,
+  constant_nesting_depth: 64,
+  representation_bytes: 256 * 1024 * 1024,
+};
+
 const chunk = (name: string, part: Buffer): NuitkaFixtureChunk => ({
   name,
   part,
@@ -158,6 +173,29 @@ const doubleBits = (value: number): string => {
 };
 
 describe("constants blob chunk stream decoding", () => {
+  it("keeps a named builtin with invalid UTF-8 undecoded instead of publishing it complete", async () => {
+    // 0xff is not valid UTF-8. Two such names would otherwise both become
+    // `name: null` and compare equal while the value claimed to be complete.
+    const part = rawPart(
+      1,
+      Buffer.concat([
+        Buffer.from([NUITKA_CONST_TAG.builtinNamed]),
+        Buffer.from([0xff, 0x00]),
+      ]),
+    );
+
+    const result = await decode(moduleBlobWith(part));
+
+    expect(result.moduleListing).toBe("decoded");
+    expect(result.constantsPartial).toBe(true);
+    expect(result.constants).toHaveLength(1);
+    expect(result.constants[0]?.decoded).toBe("undecoded");
+    expect(result.constants[0]?.value).not.toMatchObject({
+      value_kind: "builtin",
+    });
+    expect(result.limitations.join("\n")).toContain("not valid UTF-8");
+  });
+
   it("decodes a complete stream and reports the bytecode chunk without its content or a code-object count", async () => {
     const { decodeNuitkaConstantsBlob } = await loadDecoder();
     const bytecodeContent = Buffer.alloc(48, 0xbc);
@@ -194,6 +232,22 @@ describe("constants blob chunk stream decoding", () => {
       bytecodeContent.toString("hex"),
     );
     expect(result.limitations.join("\n")).toMatch(/declares 3 values/);
+  });
+
+  it("keeps a malformed chunk name unknown instead of publishing U+FFFD", async () => {
+    // `0xff` is not valid UTF-8. Decoding it with replacement characters
+    // would publish a name the bytes do not contain.
+    const part = constantValuesChunkPart([]);
+    const size = Buffer.alloc(4);
+    size.writeUInt32LE(part.length);
+    const stream = Buffer.concat([Buffer.from([0xff, 0x00]), size, part]);
+
+    const result = await decode(stream);
+
+    expect(result.moduleListing).toBe("unknown");
+    expect(result.chunkCount).toBeNull();
+    expect(result.chunks).toEqual([]);
+    expect(result.limitations.join("\n")).toContain("not valid UTF-8");
   });
 
   it("reads a chunk named module_table as an ordinary module", async () => {
@@ -1698,15 +1752,6 @@ describe("protection and incomplete-stream fail-closed", () => {
   });
 });
 
-/** The limits every decode-limit case starts from; a case raises the one
- * it names. */
-const LIMITS = {
-  module_count: 100,
-  constant_count: 100,
-  constant_value_bytes: 100,
-  constant_nesting_depth: 64,
-  representation_bytes: 256 * 1024 * 1024,
-};
 const none = (): NuitkaFixtureConstant => ({ kind: "none" });
 const list = (
   elements: readonly NuitkaFixtureConstant[],
@@ -1945,6 +1990,67 @@ describe("constants blob decode limits: integers and nesting", () => {
     expect(result.constants[0]?.decoded).toBe("partial");
     expect(result.decodingLimitations.join("\n")).toMatch(
       /2-level nesting ceiling/,
+    );
+  });
+});
+
+describe("unpublished constant walk", () => {
+  const budget = { maxValueBytes: 65536, maxDepth: 64 };
+
+  it("advances over a value without materializing its representation", () => {
+    const part = constantValuesChunkPart([
+      { kind: "text", value: "x".repeat(300) },
+      { kind: "previous" },
+    ]);
+
+    const read = skipNuitkaConstantValue(
+      part,
+      NUITKA_CONSTANTS_VALUE_COUNT_BYTES,
+      budget,
+    );
+    expect("failure" in read).toBe(false);
+    if ("failure" in read) return;
+    // Only the kind survives: the 300-character text is never built.
+    expect(read.kept).toEqual({ nestedKind: "text" });
+
+    // A `previous` tag repeats that kept shape and costs its own byte, so an
+    // unpublished chunk with repeats still walks to its end tag.
+    const repeated = skipNuitkaConstantValue(
+      part,
+      read.next,
+      budget,
+      read.kept,
+    );
+    expect("failure" in repeated).toBe(false);
+    if ("failure" in repeated) return;
+    expect(repeated.kept).toEqual({ nestedKind: "text" });
+    expect(repeated.next).toBe(read.next + 1);
+    expect(repeated.repeatsPrevious).toBe(true);
+    expect(part[repeated.next]).toBe(NUITKA_CONST_TAG.end);
+  });
+
+  it("walks a name-based chunk with repeats and publishes no constant rows", async () => {
+    const { decodeNuitkaConstantsBlob } = await loadDecoder();
+    const stream = constantsStream([
+      chunk(NUITKA_BYTECODE_CHUNK_NAME, bytecodeChunkPart(0)),
+      chunk(
+        NUITKA_GLOBAL_CONSTANTS_CHUNK_NAME,
+        constantValuesChunkPart([
+          { kind: "text", value: "x".repeat(300) },
+          { kind: "previous" },
+          { kind: "previous" },
+        ]),
+      ),
+      chunk("hello", constantValuesChunkPart([{ kind: "none" }])),
+    ]);
+
+    const result = await decodeNuitkaConstantsBlob(stream);
+
+    expect(result.limit).toBeNull();
+    expect(result.constantsPartial).toBe(false);
+    expect(result.constants.map((fact) => fact.moduleRef)).toEqual(["hello"]);
+    expect(result.decodingLimitations.join("\n")).toMatch(
+      /belong to no module/,
     );
   });
 });

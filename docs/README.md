@@ -153,7 +153,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Model file declarations](model-artifacts.md)
 - [Python packaged applications](python-packaged-applications.md)
 - [Debian package inspection](deb-package.md)
-- [Nuitka compiled Python applications](nuitka-python-applications.md)
+- [Nuitka compiled Python applications](guides/artifacts/nuitka-python-applications.md)
 - [CPython pyc inspection](python-pyc.md)
 - [Erlang BEAM files](erlang-beam.md)
 - [Godot PCK archives](godot-pck.md)

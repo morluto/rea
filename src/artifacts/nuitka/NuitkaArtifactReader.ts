@@ -35,12 +35,15 @@ import { ParseFailureError } from "../../domain/parseFailure.js";
 import { invariantViolation } from "../../domain/internalInvariant.js";
 import {
   NUITKA_EXPANDED_BYTES_LIMIT_NAME,
+  NUITKA_MEMBER_BYTES_LIMIT_NAME,
   NUITKA_MEMBER_COUNT_LIMIT_NAME,
   parseKaxKayStream,
 } from "../../domain/nuitka/NuitkaKaxKayStreamParser.js";
+import { nuitkaStoredCrc32 } from "../../domain/nuitka/NuitkaWireFormat.js";
 import type { NuitkaStreamMember } from "../../domain/nuitka/NuitkaKaxKayStreamParser.js";
 import type { NuitkaTocEntryFacts } from "../../domain/nuitka/NuitkaTocParser.js";
 import type { NuitkaLocatedStructure } from "../../domain/nuitka/NuitkaStructureProbe.js";
+import { observedSymlinkTarget } from "../../domain/symlinkTarget.js";
 import { Budget } from "../../domain/budget.js";
 import type { NuitkaReaderLimits } from "../../domain/artifactReaderLimits.js";
 import type { ArtifactIntegrityPolicyName } from "../../domain/artifactIntegrityPolicy.js";
@@ -115,7 +118,9 @@ export const nuitkaMemberCrcVerifier = (
   const hex = (value: number): string =>
     `0x${value.toString(16).padStart(CRC32_HEX_DIGITS, "0")}`;
   return (actualCrc32: number): void => {
-    if (actualCrc32 === declaredCrc32) {
+    // The producer stores `crc32 or 1`: an empty member computes 0 and is
+    // stored as 1. The observed pair keeps the raw computed value.
+    if (nuitkaStoredCrc32(actualCrc32) === declaredCrc32) {
       record({
         entryIndex,
         path,
@@ -148,20 +153,6 @@ export const nuitkaMemberCrcVerifier = (
 
 const KAX_KAY_MAGIC_LENGTH = 3;
 const PAYLOAD_LENGTH_TRAILER_SIZE = 8;
-
-/** Fat slice members sit under their own prefix so no member record is
- * merged across slices; `null` keeps a thin image's paths unchanged. */
-const prefixEntries = (
-  entries: readonly ArtifactEntry[],
-  name: string | null,
-): readonly ArtifactEntry[] =>
-  name === null
-    ? entries
-    : entries.map((entry) => ({
-        ...entry,
-        path: `slices/${name}/${entry.path}`,
-        adapterKey: `nuitka:${name}:${entry.adapterKey}`,
-      }));
 
 interface LoadedMember {
   readonly member: NuitkaStreamMember;
@@ -198,6 +189,18 @@ const contentOrigin = (
 ): NuitkaEntryMetadata["content_origin"] => {
   if (magic === "KAX") return "kax-stream";
   return archiveMode === "per-file-zstd" ? "kay-per-file" : "kay-stream";
+};
+
+/** Target bytes for the shared symlink field. The wire spelling is
+ * NUL-terminated and stays complete in the entry metadata's
+ * `link_target_hex`; the shared field carries the target bytes only, so the
+ * same link compares equal across readers. */
+const symlinkTargetBytes = (text: string, wireHex: string | null): Buffer => {
+  if (wireHex === null) return Buffer.from(text, "utf8");
+  const wire = Buffer.from(wireHex, "hex");
+  return wire.length > 0 && wire[wire.length - 1] === 0
+    ? wire.subarray(0, wire.length - 1)
+    : wire;
 };
 
 const entryMetadata = (
@@ -239,6 +242,7 @@ const tocMemberView = (
   executable: entry.executable,
   symlink: entry.symlink,
   linkTarget: entry.linkTarget,
+  linkTargetHex: entry.linkTargetHex,
   checksumDeclared: entry.crc32 !== null && entry.crc32 !== 0,
   crc32: entry.crc32,
   crcStatus:
@@ -354,7 +358,9 @@ const draftFromDecode = (
     if (chunk === undefined) return null;
     return {
       carrier: blobCarrier,
-      offset: chunk.offset,
+      // The decoder reports chunk offsets relative to the blob; the public
+      // facts carry absolute file positions, as the root blob does.
+      offset: location.blobOffset + chunk.offset,
       size: chunk.size,
       crc32: location.declaredCrc32,
       crc_status: decode.crcStatus,
@@ -511,6 +517,29 @@ export class NuitkaArtifactReader implements ArtifactReader {
   #chargeExpanded = (bytes: number): void => {
     this.#expandedBudget.charge(bytes, this.#expandedLimitFailure);
   };
+
+  /** Inflate a retained frame under the remaining expanded allowance. The
+   * parser's fixed-ceiling report is a parser limit; callers need the public
+   * adjustable `artifact_limits.nuitka.expanded_bytes` refusal instead. */
+  #inflateFrameWithinBudget = (frame: Buffer): Buffer => {
+    const remaining = this.#expandedBudget.remaining;
+    if (remaining <= 0) throw this.#expandedLimitFailure();
+    try {
+      return inflateKayGlobalFrame(frame, remaining);
+    } catch (cause) {
+      // `NuitkaMemberStream.inflateKayGlobalFrame` reports its cap as a
+      // fixed parser allowance; our cap is the adjustable reader budget.
+      if (cause instanceof ArtifactReaderFailure && cause.reason === "limit")
+        throw this.#expandedLimitFailure();
+      if (
+        cause instanceof ParseFailureError &&
+        cause.failure.kind === "limit" &&
+        cause.failure.limit.name === NUITKA_EXPANDED_BYTES_LIMIT_NAME
+      )
+        throw this.#expandedLimitFailure();
+      throw cause;
+    }
+  };
   #loaded:
     | {
         readonly signal: AbortSignal | undefined;
@@ -522,8 +551,11 @@ export class NuitkaArtifactReader implements ArtifactReader {
    * keyed by frame position; each value is the retained plaintext. */
   readonly #kayGlobalFrames = new Map<string, Promise<Buffer>>();
   /** Representation bytes the member paths retained under
-   * `representation_bytes`; the constants share that allowance with them. */
-  #retainedRepresentationBytes = 0;
+   * `representation_bytes`; one reader-wide counter keeps the constants and
+   * every fat slice inside the same allowance. */
+  #retainedRepresentationBytes = 0; // not-an-allowance: aggregate tally checked by #admitProjectionPath
+  /** Final logical path nodes retained by every projected slice. */
+  readonly #projectionNodes = new Set<string>();
   #metadata: NuitkaMetadata | undefined;
   #closed = false;
 
@@ -545,7 +577,9 @@ export class NuitkaArtifactReader implements ArtifactReader {
     let inflating = this.#kayGlobalFrames.get(key);
     if (inflating === undefined) {
       inflating = readKayGlobalFrame(handle, frameAt, frameLength, active)
-        .then(inflateKayGlobalFrame)
+        // The remaining allowance binds the inflate itself, before its
+        // output exists; the charge below records the output that fit.
+        .then((frame) => this.#inflateFrameWithinBudget(frame))
         .then((plain) => {
           this.#chargeExpanded(plain.length);
           return plain;
@@ -696,6 +730,7 @@ export class NuitkaArtifactReader implements ArtifactReader {
         ...(location.declaredSize === null
           ? {}
           : { declaredSize: location.declaredSize }),
+        protection: location.protection,
         limits: this.#limits,
         retainedRepresentationBytes: this.#retainedRepresentationBytes,
       },
@@ -983,6 +1018,11 @@ export class NuitkaArtifactReader implements ArtifactReader {
   }
 
   async #parseAttempt(signal?: AbortSignal): Promise<LoadedInventory> {
+    // A cancelled attempt may have admitted part of a projection before a
+    // retry starts; the reader-wide budgets describe only the retained
+    // inventory, never a discarded attempt.
+    this.#projectionNodes.clear();
+    this.#retainedRepresentationBytes = 0;
     const structure = this.#admission.structure;
     // Structured payload_bytes admission before any payload byte is read.
     if (structure.layout === "metadata-only")
@@ -1027,7 +1067,10 @@ export class NuitkaArtifactReader implements ArtifactReader {
       { status: "parsed" }
     >[] = [];
     let memberTotal = 0;
-    let decompressedTotal = 0;
+    // Fat slices share one expanded allowance: each slice receives what the
+    // previous slices have not spent, never a fresh copy of the same
+    // remaining budget. Charging each successful parse before the next
+    // stream starts is what makes the next admission bound match.
     for (const stream of streams) {
       const parsed = await this.#parseStream(stream, signal, {
         memberAllowance: this.#limits.member_count - memberTotal,
@@ -1035,7 +1078,7 @@ export class NuitkaArtifactReader implements ArtifactReader {
       });
       parsedStreams.push(parsed);
       memberTotal += parsed.entries.length;
-      decompressedTotal += parsed.decompressedBytes;
+      this.#chargeExpanded(parsed.decompressedBytes);
     }
     if (memberTotal === 0)
       throw malformedArtifact(
@@ -1054,10 +1097,8 @@ export class NuitkaArtifactReader implements ArtifactReader {
         "capacity",
       );
     // Load-phase decompression (per-file frames, KAY global frames) joins
-    // the same expanded_bytes ledger as recognition and content streams.
-    // Per-file frames were admitted against the remaining budget before
-    // each inflate; a KAY global frame is bounded by its fixed allowance.
-    this.#chargeExpanded(decompressedTotal);
+    // the same expanded_bytes ledger as recognition and content streams;
+    // each parsed stream was charged before the next one drew its bound.
     return this.#projectStreams(streams, parsedStreams);
   }
 
@@ -1115,6 +1156,7 @@ export class NuitkaArtifactReader implements ArtifactReader {
       // without reading the rest of an oversized stream.
       maxRecords: budgets.memberAllowance + 1,
       expandedBytesRemaining: budgets.expandedBytesRemaining,
+      maxMemberBytes: this.#limits.member_bytes,
     });
     if (parsed.status === "format-error") {
       const { failure } = parsed;
@@ -1131,6 +1173,14 @@ export class NuitkaArtifactReader implements ArtifactReader {
               ? undefined
               : budgets.memberAllowance + parsed.entryIndex + 1,
             "capacity",
+          );
+        if (failure.limit.name === NUITKA_MEMBER_BYTES_LIMIT_NAME)
+          throw artifactReaderLimitFailure(
+            "artifact_limits.nuitka.member_bytes",
+            this.#limits.member_bytes,
+            "bytes",
+            failure.limit.required,
+            "file-size",
           );
         if (failure.limit.name === NUITKA_EXPANDED_BYTES_LIMIT_NAME)
           throw this.#expandedLimitFailure();
@@ -1240,8 +1290,37 @@ export class NuitkaArtifactReader implements ArtifactReader {
     return parsed;
   }
 
+  /** One reader-wide path admission: both retained-memory budgets are
+   * charged as each final logical path is admitted, across every fat slice,
+   * so slices cannot each pass the same allowance independently. */
+  #admitProjectionPath(path: string, retainedBytes: number): void {
+    this.#retainedRepresentationBytes += retainedBytes;
+    if (this.#retainedRepresentationBytes > this.#limits.representation_bytes)
+      throw artifactReaderLimitFailure(
+        "artifact_limits.nuitka.representation_bytes",
+        this.#limits.representation_bytes,
+        "bytes",
+        this.#retainedRepresentationBytes,
+        "memory",
+      );
+    const segments = path.split("/");
+    for (let depth = 1; depth <= segments.length; depth += 1) {
+      this.#projectionNodes.add(segments.slice(0, depth).join("/"));
+      if (this.#projectionNodes.size > this.#limits.path_nodes)
+        throw artifactReaderLimitFailure(
+          "artifact_limits.nuitka.path_nodes",
+          this.#limits.path_nodes,
+          "count",
+          this.#projectionNodes.size,
+          "memory",
+        );
+    }
+  }
+
   /** Shared member→entry projection for both layout families: safe path
-   * mapping, derived directories, path-node and representation limits. */
+   * mapping, derived directories, path-node and representation limits. The
+   * final path includes the fat-slice prefix, so the reader-wide budgets
+   * count exactly what the merged inventory retains. */
   #projectEntries(
     members: readonly NuitkaStreamMember[],
     dialect: "posix" | "windows",
@@ -1249,41 +1328,14 @@ export class NuitkaArtifactReader implements ArtifactReader {
     fileOffsetFor: (member: NuitkaStreamMember) => number | null,
     linkTargetHexFor: (member: NuitkaStreamMember) => string | null = () =>
       null,
+    prefixName: string | null = null,
   ): {
     entries: readonly ArtifactEntry[];
     derivedDirectories: readonly string[];
   } {
     const entries: ArtifactEntry[] = [];
     const memberPaths: string[] = [];
-    const nodes = new Set<string>();
-    let representationBytes = 0;
-    // Both retained-memory budgets are charged as each path is admitted, so
-    // the projection stops at the first member or derived directory beyond
-    // the allowance instead of after every entry was already built. The
-    // `__nuitka_unsafe__` bucket is part of the path namespace as well.
-    const admitPath = (path: string, retainedBytes: number): void => {
-      representationBytes += retainedBytes;
-      if (representationBytes > this.#limits.representation_bytes)
-        throw artifactReaderLimitFailure(
-          "artifact_limits.nuitka.representation_bytes",
-          this.#limits.representation_bytes,
-          "bytes",
-          representationBytes,
-          "memory",
-        );
-      const segments = path.split("/");
-      for (let depth = 1; depth <= segments.length; depth += 1) {
-        nodes.add(segments.slice(0, depth).join("/"));
-        if (nodes.size > this.#limits.path_nodes)
-          throw artifactReaderLimitFailure(
-            "artifact_limits.nuitka.path_nodes",
-            this.#limits.path_nodes,
-            "count",
-            nodes.size,
-            "memory",
-          );
-      }
-    };
+    const prefix = prefixName === null ? "" : `slices/${prefixName}/`;
     for (const member of members) {
       const mapped = safeNuitkaLogicalPath(
         member.sourceName,
@@ -1292,10 +1344,12 @@ export class NuitkaArtifactReader implements ArtifactReader {
       );
       // path_parts admission: too many logical components map
       // to an indexed safe path with a limitation instead of failing whole.
-      let path = mapped.path;
+      let path = `${prefix}${mapped.path}`;
       let mappedReason = mapped.reason;
-      if (splitNuitkaPath(path, dialect).length > this.#limits.path_parts) {
-        path = `__nuitka_unsafe__/${member.entryIndex}-${member.sourceNameHex.slice(0, 8)}`;
+      if (
+        splitNuitkaPath(mapped.path, dialect).length > this.#limits.path_parts
+      ) {
+        path = `${prefix}__nuitka_unsafe__/${member.entryIndex}-${member.sourceNameHex.slice(0, 8)}`;
         mappedReason =
           "path components exceed artifact_limits.nuitka.path_parts";
       }
@@ -1303,7 +1357,7 @@ export class NuitkaArtifactReader implements ArtifactReader {
         member,
         dialect,
         origin,
-        linkTargetHexFor(member),
+        linkTargetHexFor(member) ?? member.linkTargetHex ?? null,
       );
       const limitations: string[] = [];
       if (mappedReason !== null)
@@ -1315,8 +1369,8 @@ export class NuitkaArtifactReader implements ArtifactReader {
         limitations.push(ZERO_CRC_LIMITATION);
       const symlink = member.symlink === true;
       // Retained representation per member: source spelling, its reversible
-      // hex form, the logical path, and a symlink target.
-      admitPath(
+      // hex form, the final logical path, and a symlink target.
+      this.#admitProjectionPath(
         path,
         Buffer.byteLength(member.sourceName) +
           member.sourceNameHex.length +
@@ -1332,9 +1386,19 @@ export class NuitkaArtifactReader implements ArtifactReader {
         kind: symlink ? "symlink" : "file",
         declaredSize: member.declaredSize,
         compressedSize: member.compressedSize,
-        executable: member.executable ?? false,
+        executable: member.executable,
         encrypted: false,
         byteOffset: fileOffsetFor(member),
+        ...(member.linkTarget === null
+          ? {}
+          : {
+              linkTarget: observedSymlinkTarget(
+                symlinkTargetBytes(member.linkTarget, metadata.link_target_hex),
+              ),
+            }),
+        ...(member.compressedSize === null
+          ? {}
+          : { byteLength: member.compressedSize }),
         // A declared CRC32 is carried as the entry's integrity claim, so the
         // inventory derives `hash_status` (and an integrity contradiction
         // under record-and-continue) from the member's own content.
@@ -1348,12 +1412,15 @@ export class NuitkaArtifactReader implements ArtifactReader {
         formatMetadata: nuitkaEntryMetadataSchema.parse(metadata),
         unpacked: false,
         limitations,
-        adapterKey: `nuitka:${member.entryIndex}`,
+        adapterKey:
+          prefixName === null
+            ? `nuitka:${member.entryIndex}`
+            : `nuitka:${prefixName}:${member.entryIndex}`,
       });
     }
     const derivedDirectories = deriveParentDirectories(memberPaths);
     for (const directory of derivedDirectories) {
-      admitPath(directory, Buffer.byteLength(directory));
+      this.#admitProjectionPath(directory, Buffer.byteLength(directory));
       entries.push({
         path: directory,
         kind: "directory",
@@ -1368,7 +1435,6 @@ export class NuitkaArtifactReader implements ArtifactReader {
         adapterKey: `nuitka:directory:${directory}`,
       });
     }
-    this.#retainedRepresentationBytes = representationBytes;
     return { entries, derivedDirectories };
   }
 
@@ -1393,9 +1459,7 @@ export class NuitkaArtifactReader implements ArtifactReader {
     if (structures.length === 1) return projected[0]!;
     return {
       ...this.#mergeSliceInventories(projected, names),
-      metadata: this.#fatRootMetadataOf(
-        this.#projectStream(null, structures[0]!, parsedStreams[0]!).metadata,
-      ),
+      metadata: this.#fatRootMetadataOf(projected[0]!.metadata),
       structure: structures[0]!,
       trailerStripped: parsedStreams[0]!.trailerStripped,
     };
@@ -1417,7 +1481,9 @@ export class NuitkaArtifactReader implements ArtifactReader {
       const slice = projected[index]!;
       // The artifact path tree keeps only directories as containers, so a
       // parsed fat slice is a directory carrying the slice payload facts,
-      // never a leaf that owns member paths.
+      // never a leaf that owns member paths. Its path is retained once for
+      // all slices under the reader-wide budgets.
+      this.#admitProjectionPath(slicePath, Buffer.byteLength(slicePath));
       sliceEntries.push({
         path: slicePath,
         kind: "directory",
@@ -1432,18 +1498,20 @@ export class NuitkaArtifactReader implements ArtifactReader {
         limitations: [],
         adapterKey: `nuitka:slice:${name}`,
       });
-      memberEntries.push(
-        ...slice.entries.filter(
-          (entry) => !(entry.kind === "directory" && entry.path === slicePath),
-        ),
-      );
+      for (const entry of slice.entries)
+        if (!(entry.kind === "directory" && entry.path === slicePath))
+          memberEntries.push(entry);
       for (const [key, value] of slice.members) members.set(key, value);
       limitations.push(...slice.coverage.limitations);
     }
-    const seenPaths = new Set<string>();
+    // Repeated same-kind member paths are real stored files and must stay
+    // separate occurrences. Only the derived slice directories are
+    // deduplicated across the merged projection.
+    const seenDirectories = new Set<string>();
     const merged = [...sliceEntries, ...memberEntries].filter((entry) => {
-      if (seenPaths.has(entry.path)) return false;
-      seenPaths.add(entry.path);
+      if (entry.kind !== "directory") return true;
+      if (seenDirectories.has(entry.path)) return false;
+      seenDirectories.add(entry.path);
       return true;
     });
     return {
@@ -1531,8 +1599,9 @@ export class NuitkaArtifactReader implements ArtifactReader {
         member.contentOffset === null || parsed.archiveMode === "single-stream"
           ? null
           : magicAt + member.contentOffset,
+      undefined,
+      name,
     );
-    const prefixed = prefixEntries(entries, name);
     const coverage: ArtifactReaderTraversal = {
       status: "complete",
       limitations: [
@@ -1579,13 +1648,13 @@ export class NuitkaArtifactReader implements ArtifactReader {
       evidence_source: evidenceSource(structure.carrier),
     };
     return {
-      entries: prefixed,
-      entryByKey: indexEntries(prefixed),
+      entries,
+      entryByKey: indexEntries(entries),
       coverage,
       metadata: nuitkaMetadataSchema.parse(metadata),
       structure,
       members: this.#membersOf(
-        prefixed,
+        entries,
         parsed.entries,
         structure.payloadOffset,
         structure.payloadLength,
@@ -1679,8 +1748,8 @@ export class NuitkaArtifactReader implements ArtifactReader {
           ? null
           : bodyAt + member.contentOffset,
       (member) => linkTargetHexByIndex.get(member.entryIndex) ?? null,
+      name,
     );
-    const prefixed = prefixEntries(entries, name);
     const coverage: ArtifactReaderTraversal = {
       status: "complete",
       limitations: [
@@ -1728,13 +1797,13 @@ export class NuitkaArtifactReader implements ArtifactReader {
       evidence_source: evidenceSource(structure.carrier),
     };
     return {
-      entries: prefixed,
-      entryByKey: indexEntries(prefixed),
+      entries,
+      entryByKey: indexEntries(entries),
       coverage,
       metadata: nuitkaMetadataSchema.parse(metadata),
       structure,
       members: this.#membersOf(
-        prefixed,
+        entries,
         members,
         structure.payloadOffset,
         structure.payloadLength,

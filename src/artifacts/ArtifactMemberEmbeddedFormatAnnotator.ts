@@ -33,6 +33,7 @@ import {
   type ArtifactEntry,
 } from "../resources/index.js";
 import type { ArtifactOccurrence } from "../domain/artifactGraph.js";
+import { DEFAULT_NUITKA_READER_LIMITS } from "../domain/artifactReaderLimits.js";
 import type { NuitkaNestedFormat } from "../domain/nuitka/nuitkaFacts.js";
 import {
   sameArtifactMemberIdentity,
@@ -44,11 +45,13 @@ import {
   locateNuitkaCarriers,
   type NuitkaCarrierLocation,
 } from "./nuitka/NuitkaCarrierLocator.js";
+import { confirmNuitkaStreamCandidate } from "./nuitka/NuitkaStructureClassifier.js";
 import {
   IN_MEMORY_SCAN_ALLOWANCE,
   locateNuitkaMetadataOnlyMember,
   nuitkaMemberMetadata,
 } from "./nuitka/NuitkaStandaloneAnnotation.js";
+import { claimInsideNuitkaStreamPayload } from "./ArtifactEmbeddedFormatProbes.js";
 import {
   observePyInstallerCookie,
   readCArchiveToc,
@@ -178,6 +181,23 @@ const tailWindowHandle = (
 const claimsOverlap = (a: EmbeddedClaim, b: EmbeddedClaim): boolean =>
   a.start < b.end && b.start < a.end;
 
+/** Whether `outer` accounts for every byte of `inner`: the inner product is
+ * content stored by the outer format, not a competing root claim. */
+const claimContains = (outer: EmbeddedClaim, inner: EmbeddedClaim): boolean =>
+  outer.start <= inner.start && inner.end <= outer.end;
+
+/** The owning claim for an overlapping pair: a claim that accounts for the
+ * other's entire range is the container, and the inner product is content
+ * stored by it. Partial overlap without an owner stays a real conflict. */
+const claimOwner = (
+  first: EmbeddedClaim,
+  second: EmbeddedClaim,
+): { readonly owner: EmbeddedClaim; readonly inner: EmbeddedClaim } | null => {
+  if (claimContains(first, second)) return { owner: first, inner: second };
+  if (claimContains(second, first)) return { owner: second, inner: first };
+  return null;
+};
+
 export class ArtifactMemberEmbeddedFormatAnnotator {
   readonly #entry: ArtifactEntry;
   readonly #occurrence: ArtifactOccurrence;
@@ -225,42 +245,61 @@ export class ArtifactMemberEmbeddedFormatAnnotator {
     // the sniff pending buffer: the declared-extent comparison below needs
     // the whole stream accounted, not only the post-decision tail.
     this.#observedBytes += chunk.length;
-    // Retained windows must own their bytes: member streams reuse chunk
-    // buffers, so a view over the caller's buffer would be overwritten.
-    const bytes = Buffer.from(chunk);
-    const accepted = this.#decideSniff(bytes);
-    if (accepted === undefined) return;
+    if (!this.#sniffDecided) {
+      const needed = 4 - this.#sniffPending.length;
+      if (needed > 0) {
+        const piece = chunk.subarray(0, Math.min(needed, chunk.length));
+        this.#sniffPending = Buffer.concat([
+          this.#sniffPending,
+          Buffer.from(piece),
+        ]);
+        if (this.#sniffPending.length < 4) return;
+        if (!looksLikeNativeImage(this.#sniffPending)) {
+          this.#rejectSniff();
+          return;
+        }
+        this.#sniffDecided = true;
+        const prefix = this.#sniffPending;
+        this.#sniffPending = Buffer.alloc(0);
+        this.#retainDecided(prefix, chunk.subarray(piece.length));
+        return;
+      }
+      this.#sniffDecided = true;
+    }
+    this.#retainDecided(Buffer.alloc(0), chunk);
+  }
+
+  /** Retain only the bytes the configured window can keep. The accepted
+   * prefix is at most four bytes; `rest` stays a view until a bounded copy
+   * is made, so a whole-member KAY chunk never gets copied twice. */
+  #retainDecided(prefix: Buffer, rest: Uint8Array): void {
     const declaredSize = this.#entry.declaredSize;
     if (declaredSize !== null && declaredSize > this.#windowBytes) {
-      this.#retainTail(accepted);
+      // Keep only the last window of a large member. A whole-member KAY
+      // chunk copies just its final tail; smaller chunks stay as separate
+      // owned pieces for #retainTail to trim without concatenating them.
+      if (rest.length >= this.#tailKeepBytes) {
+        this.#retainTail(
+          Buffer.from(rest.subarray(rest.length - this.#tailKeepBytes)),
+        );
+      } else {
+        if (prefix.length > 0) this.#retainTail(prefix);
+        if (rest.length > 0) this.#retainTail(Buffer.from(rest));
+      }
       return;
     }
-    if (this.#fullWindowBytes + accepted.length > this.#windowBytes) {
+    if (
+      this.#fullWindowBytes + prefix.length + rest.length >
+      this.#windowBytes
+    ) {
       this.#dormant = true;
       this.#fullWindow = [];
       this.#fullWindowBytes = 0;
       return;
     }
-    this.#fullWindow.push(accepted);
-    this.#fullWindowBytes += accepted.length;
-  }
-
-  /** The bytes to retain once the sniff decides: `undefined` while more
-   * bytes are needed or after rejection. A header that arrived across several
-   * short chunks is returned accumulated, so the retained image starts at the
-   * member's first byte instead of at the chunk that completed the sniff. */
-  #decideSniff(bytes: Buffer): Buffer | undefined {
-    if (this.#sniffDecided) return bytes;
-    this.#sniffPending = Buffer.concat([this.#sniffPending, bytes]);
-    if (this.#sniffPending.length < 4) return undefined;
-    this.#sniffDecided = true;
-    if (!looksLikeNativeImage(this.#sniffPending)) {
-      this.#rejectSniff();
-      return undefined;
-    }
-    const accepted = this.#sniffPending;
-    this.#sniffPending = Buffer.alloc(0);
-    return accepted;
+    if (prefix.length > 0) this.#fullWindow.push(prefix);
+    if (rest.length > 0) this.#fullWindow.push(Buffer.from(rest));
+    this.#fullWindowBytes += prefix.length + rest.length;
   }
 
   #rejectSniff(): void {
@@ -283,7 +322,7 @@ export class ArtifactMemberEmbeddedFormatAnnotator {
         this.#tailBytes -= head.length;
         excess -= head.length;
       } else {
-        this.#tailChunks[0] = head.subarray(head.length - excess);
+        this.#tailChunks[0] = head.subarray(excess);
         this.#tailBytes -= excess;
         return;
       }
@@ -344,6 +383,7 @@ export class ArtifactMemberEmbeddedFormatAnnotator {
       pyInstaller === undefined ? [] : [pyInstaller],
       nuitka === undefined ? [] : [nuitka],
       memberLength,
+      image,
     );
   }
 
@@ -357,14 +397,15 @@ export class ArtifactMemberEmbeddedFormatAnnotator {
     const tail = Buffer.concat(this.#tailChunks);
     const windowStart = memberLength - tail.length;
     const claims: EmbeddedClaim[] = [];
-    // The retained tail is probed as a complete image; a confirmed cookie's
-    // absolute offsets are then corrected back into member coordinates.
+    // The retained tail is probed at its real member coordinates. Passing the
+    // tail length would make a cookie whose archive starts before the window
+    // compute a negative archive start and drop the claim.
     const claimed = await this.#pyInstallerClaimFromHandle(
-      tailWindowHandle(tail, 0),
+      tailWindowHandle(tail, windowStart),
+      memberLength,
       tail.length,
     );
-    if (claimed !== undefined)
-      claims.push(this.#retailoredClaim(claimed, windowStart));
+    if (claimed !== undefined) claims.push(claimed);
     const replay = await this.#replayTailRevealedPayload(tail, memberLength);
     if (replay !== undefined && "limited" in replay)
       return this.#limitedOutcome(replay.parameter);
@@ -373,23 +414,6 @@ export class ArtifactMemberEmbeddedFormatAnnotator {
     const limitation = `Nested format not fully examined for ${this.#entry.path}: only the retained tail and one bounded replay were examined above the ${String(this.#windowBytes)}-byte annotation window; the confirmed claim covers that evidence.`;
     this.#occurrence.limitations.push(limitation);
     return this.#combineClaims(claims, [], memberLength);
-  }
-
-  /** Rewrites tail-relative absolute offsets into member coordinates. */
-  #retailoredClaim(claim: EmbeddedClaim, windowStart: number): EmbeddedClaim {
-    if (claim.format !== "pyinstaller") return claim;
-    const metadata = claim.metadata;
-    if (metadata.kind !== "pyinstaller") return claim;
-    return {
-      ...claim,
-      start: windowStart + claim.start,
-      end: windowStart + claim.end,
-      metadata: {
-        ...metadata,
-        archive_start: windowStart + metadata.archive_start,
-        cookie_offset: windowStart + metadata.cookie_offset,
-      },
-    };
   }
 
   /** One bounded replay when the appended-tail
@@ -491,12 +515,14 @@ export class ArtifactMemberEmbeddedFormatAnnotator {
   async #pyInstallerClaimFromHandle(
     handle: Pick<FileHandle, "read">,
     memberLength: number,
+    tailBytes?: number,
   ): Promise<EmbeddedClaim | undefined> {
     abortIfNeeded(this.#signal);
     const observed = await observePyInstallerCookie(
       handle as FileHandle,
       memberLength,
       this.#signal,
+      tailBytes,
     );
     if (!observed.ok) return undefined;
     if (observed.value.state !== "located") return undefined;
@@ -586,6 +612,37 @@ export class ArtifactMemberEmbeddedFormatAnnotator {
       return undefined;
     const candidate = location.candidates[0];
     if (candidate === undefined) return undefined;
+    // A located candidate only proves the outer framing; the classifier's
+    // bounded head checks are what refuse a corrupt per-file zstd frame.
+    // Reusing them keeps a nested member's label equal to direct inspection.
+    if (candidate.layout !== "toc") {
+      const confirmation = await confirmNuitkaStreamCandidate(
+        image,
+        candidate,
+        {
+          expandedBytesRemaining: this.#budgets.expandedBytes.remaining,
+          memberCount: DEFAULT_NUITKA_READER_LIMITS.member_count,
+          memberBytes: DEFAULT_NUITKA_READER_LIMITS.member_bytes,
+          ...(this.#signal === undefined ? {} : { signal: this.#signal }),
+        },
+      );
+      if (confirmation.status === "limited")
+        return {
+          limited: true,
+          parameter:
+            confirmation.limit === "artifact_limits.nuitka.expanded_bytes"
+              ? ANNOTATION_EXPANDED_LIMIT_PARAMETER
+              : ANNOTATION_METADATA_LIMIT_PARAMETER,
+        };
+      if (
+        !this.#budgets.expandedBytes.tryCharge(confirmation.expandedBytesUsed)
+      )
+        return {
+          limited: true,
+          parameter: ANNOTATION_EXPANDED_LIMIT_PARAMETER,
+        };
+      if (confirmation.status !== "located") return undefined;
+    }
     return {
       format: "nuitka",
       start: candidate.payloadOffset,
@@ -594,16 +651,75 @@ export class ArtifactMemberEmbeddedFormatAnnotator {
     };
   }
 
+  /** The owner's member-containment decision for a PyInstaller archive
+   * stored inside a Nuitka member. The range is checked against the parsed
+   * member content spans, not merely against the payload envelope. */
+  #nestedMemberOwner(
+    image: Buffer | undefined,
+    first: EmbeddedClaim,
+    second: EmbeddedClaim,
+  ): { readonly owner: EmbeddedClaim; readonly inner: EmbeddedClaim } | null {
+    if (image === undefined) return null;
+    const nuitka =
+      first.format === "nuitka"
+        ? first
+        : second.format === "nuitka"
+          ? second
+          : undefined;
+    const inner = nuitka === first ? second : first;
+    if (nuitka === undefined || inner.format !== "pyinstaller") return null;
+    const metadata = nuitka.metadata;
+    if (
+      metadata.kind !== "nuitka" ||
+      metadata.payload_offset === null ||
+      metadata.payload_size === null ||
+      metadata.payload_size > IN_MEMORY_SCAN_ALLOWANCE
+    )
+      return null;
+    const start = inner.start - metadata.payload_offset;
+    const length = inner.end - inner.start;
+    if (length <= 0 || start < 0 || start + length > metadata.payload_size)
+      return null;
+    const payload = image.subarray(
+      metadata.payload_offset,
+      metadata.payload_offset + metadata.payload_size,
+    );
+    return claimInsideNuitkaStreamPayload(
+      payload,
+      { offset: start, length },
+      DEFAULT_NUITKA_READER_LIMITS.member_count,
+    )
+      ? { owner: nuitka, inner }
+      : null;
+  }
+
   #combineClaims(
     pyInstaller: readonly EmbeddedClaim[],
     nuitka: readonly EmbeddedClaim[],
     memberLength: number,
+    image?: Buffer,
   ): EmbeddedMemberAnnotationOutcome {
     const claims = [...pyInstaller, ...nuitka];
     if (claims.length === 0) return { status: "absent" };
     const [first, second] = claims;
     if (first !== undefined && second !== undefined) {
       if (claimsOverlap(first, second)) {
+        // A format that owns the other's range keeps every confirmed fact:
+        // the inner product is content stored by the outer container (a
+        // PyInstaller archive stored inside a Nuitka payload, or vice versa),
+        // exactly as the root classification treats a member's contents.
+        // `#writeClaim` preserves a member's `nuitka-entry` declaration and
+        // records the owner as that member's nested format.
+        const nested = this.#nestedMemberOwner(image, first, second);
+        const contained =
+          nested ??
+          (first.format === "nuitka" || second.format === "nuitka"
+            ? null
+            : claimOwner(first, second));
+        if (contained !== null) {
+          this.#writeClaim(contained.owner);
+          return { status: "annotated" };
+        }
         const limitation = `Nested format claims from ${first.format} and ${second.format} overlap inside ${this.#entry.path} (${String(first.start)}..${String(first.end)} vs ${String(second.start)}..${String(second.end)} of ${String(memberLength)} bytes); the member stays unannotated (format_conflict).`;
         this.#occurrence.limitations.push(limitation);
         return { status: "conflict", limitation };

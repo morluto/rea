@@ -21,7 +21,12 @@ import {
   type MemberRangeBudgets,
 } from "../ArtifactMemberRangeReader.js";
 import { Budget } from "../../domain/budget.js";
-import type { NuitkaReaderLimits } from "../../domain/artifactReaderLimits.js";
+import {
+  DEFAULT_NUITKA_READER_LIMITS,
+  type NuitkaReaderLimits,
+} from "../../domain/artifactReaderLimits.js";
+import type { FileHandle } from "node:fs/promises";
+
 import {
   ArtifactReaderFailure,
   DirectoryArtifactReader,
@@ -33,7 +38,11 @@ import {
   type NuitkaCarrierLocation,
   type NuitkaCarrierCandidate,
 } from "./NuitkaCarrierLocator.js";
-import { classifyNuitkaMetadataOnly } from "./NuitkaStructureClassifier.js";
+import {
+  classifyNuitkaMetadataOnly,
+  confirmNuitkaStreamCandidate,
+} from "./NuitkaStructureClassifier.js";
+import { observePyInstallerCookie } from "../pyinstaller/CArchiveLayout.js";
 import {
   nuitkaMetadataSchema,
   type NuitkaMetadata,
@@ -137,11 +146,13 @@ export const nuitkaMemberMetadata = (
           ? "with-crc32"
           : "without-crc32",
     payload_encrypted: false,
-    toc_offset:
-      toc === undefined ? null : candidate.payloadOffset + toc.tocOffset,
+    // TOC and body offsets keep the payload origin they have in root
+    // inspection; `payload_offset` already locates that payload inside the
+    // member image, so adding it here would publish a second origin under
+    // the same field names.
+    toc_offset: toc === undefined ? null : toc.tocOffset,
     toc_size: toc === undefined ? null : toc.tocSize,
-    body_offset:
-      toc === undefined ? null : candidate.payloadOffset + toc.bodyOffset,
+    body_offset: toc === undefined ? null : toc.bodyOffset,
     body_size: toc === undefined ? null : toc.bodySize,
     zero_padding_bytes: 0,
     trailing_carrier_bytes:
@@ -272,6 +283,32 @@ const recognizeMemberImage = async (
  * write it on the occurrence: the scan caller discloses the stop at
  * snapshot level only when the scan already confirmed Nuitka evidence,
  * so ordinary directories keep their `main`-era silent inventory. */
+/** In-memory read handle for the package probe; it owns no file resource. */
+const imageHandle = (image: Buffer): Pick<FileHandle, "read"> => {
+  const read = async (
+    buffer: Buffer,
+    offset: number,
+    length: number,
+    position: number,
+  ) => ({
+    bytesRead: image.subarray(position, position + length).copy(buffer, offset),
+    buffer,
+  });
+  return { read } as Pick<FileHandle, "read">;
+};
+
+const hasCompetingPyInstallerArchive = async (
+  image: Buffer,
+  signal?: AbortSignal,
+): Promise<boolean> => {
+  const observed = await observePyInstallerCookie(
+    imageHandle(image) as FileHandle,
+    image.length,
+    signal,
+  );
+  return observed.ok && observed.value.state === "located";
+};
+
 export const annotateStandaloneDirectoryMember = async (input: {
   readonly reader: Pick<DirectoryArtifactReader, "inspectFile">;
   readonly entry: ArtifactEntry;
@@ -344,6 +381,11 @@ export const annotateStandaloneDirectoryMember = async (input: {
     if (metadataOnly.status === "limited")
       return exhausted(ANNOTATION_TRUNCATION_LIMIT_PARAMETER);
     if (metadataOnly.status === "absent") return { status: "absent" };
+    if (await hasCompetingPyInstallerArchive(image, signal)) {
+      const limitation = `Directory member ${entry.path} carries both Nuitka evidence and a confirmed PyInstaller CArchive; the competing format claims stay unasserted.`;
+      occurrence.limitations.push(limitation);
+      return { status: "conflict", limitation };
+    }
     occurrence.artifact_format = "nuitka";
     occurrence.format_metadata = metadataOnly.metadata;
     occurrence.limitations.push(...metadataOnly.limitations);
@@ -362,6 +404,31 @@ export const annotateStandaloneDirectoryMember = async (input: {
   }
   const candidate = location.candidates[0];
   if (candidate === undefined) return { status: "absent" };
+  // The locator confirms the outer framing only; a corrupt per-file zstd
+  // frame still has to pass the classifier's bounded head checks, exactly
+  // as it would when the same bytes are inspected directly.
+  if (candidate.layout !== "toc") {
+    const confirmation = await confirmNuitkaStreamCandidate(image, candidate, {
+      expandedBytesRemaining: budgets.expandedBytes.remaining,
+      memberCount: DEFAULT_NUITKA_READER_LIMITS.member_count,
+      memberBytes: DEFAULT_NUITKA_READER_LIMITS.member_bytes,
+      ...(signal === undefined ? {} : { signal }),
+    });
+    if (confirmation.status === "limited")
+      return exhausted(
+        confirmation.limit === "artifact_limits.nuitka.expanded_bytes"
+          ? ANNOTATION_EXPANDED_LIMIT_PARAMETER
+          : ANNOTATION_TRUNCATION_LIMIT_PARAMETER,
+      );
+    if (!budgets.expandedBytes.tryCharge(confirmation.expandedBytesUsed))
+      return exhausted(ANNOTATION_EXPANDED_LIMIT_PARAMETER);
+    if (confirmation.status !== "located") return { status: "absent" };
+  }
+  if (await hasCompetingPyInstallerArchive(image, signal)) {
+    const limitation = `Directory member ${entry.path} carries both a Nuitka carrier and a confirmed PyInstaller CArchive; the competing format claims stay unasserted.`;
+    occurrence.limitations.push(limitation);
+    return { status: "conflict", limitation };
+  }
   occurrence.artifact_format = "nuitka";
   occurrence.format_metadata = nuitkaMemberMetadata(candidate, member.length);
   return { status: "annotated" };

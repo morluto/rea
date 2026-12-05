@@ -729,15 +729,23 @@ const nuitkaScopedInventoryFacts = (
 ): NuitkaInventory | undefined => {
   const standalone = input.nuitkaStandalone;
   const embedded = input.nuitkaEmbedded;
+  const directorySubjects = standalone?.annotated ?? [];
+  const embeddedSubjects = embedded?.annotated ?? [];
   const scope =
-    (standalone?.annotated.length ?? 0) > 0
+    directorySubjects.length > 0
       ? "directory"
-      : (embedded?.annotated.length ?? 0) > 0
+      : embeddedSubjects.length > 0
         ? "members"
         : null;
   if (scope === null) return undefined;
-  const subjects =
-    scope === "directory" ? standalone!.annotated : embedded!.annotated;
+  // One directory scan can fill both lists: direct native files are
+  // standalone subjects while a traversed ASAR contributes embedded ones.
+  // Every confirmed subject joins the summary, so none loses its occurrence
+  // ID or its say in the shared layout facts.
+  const subjects = [...directorySubjects, ...embeddedSubjects];
+  const subjectsById = new Map(
+    subjects.map((occurrence) => [occurrence.occurrence_id, occurrence]),
+  );
   const metadata = new Map<string, NuitkaMetadata>();
   for (const occurrence of subjects) {
     const facts = occurrence.format_metadata;
@@ -747,14 +755,14 @@ const nuitkaScopedInventoryFacts = (
   if (metadata.size === 0) return undefined;
 
   const limitations = [
-    ...(scope === "directory"
-      ? (standalone?.limitations ?? [])
-      : (embedded?.limitations ?? [])),
+    ...(standalone?.limitations ?? []),
+    ...(embedded?.limitations ?? []),
   ];
   const evidence = (occurrenceId: string): NuitkaStandaloneMemberEvidence => {
-    const occurrence = subjects.find(
-      (candidate) => candidate.occurrence_id === occurrenceId,
-    )!;
+    // The map makes evidence assembly linear in the annotated members;
+    // rescanning `subjects` per ID was quadratic for ZIPs holding many
+    // differently named copies of one Nuitka module.
+    const occurrence = subjectsById.get(occurrenceId)!;
     const logicalPath = occurrence.logical_path;
     return {
       occurrence_id: occurrenceId,
@@ -766,8 +774,19 @@ const nuitkaScopedInventoryFacts = (
       declared_data_source: null,
     };
   };
+  // Standalone roles belong to directory members only. An embedded subject
+  // still counts as a subject and still joins the shared layout agreement,
+  // but it never becomes the directory's entry, module or runtime role.
+  const roleIds = new Set(
+    (scope === "directory" ? directorySubjects : embeddedSubjects).map(
+      (occurrence) => occurrence.occurrence_id,
+    ),
+  );
   const classification = classifyNuitkaStandaloneDirectory(
-    [...metadata.keys()].sort(compareUnicodeCodePoints).map(evidence),
+    [...metadata.keys()]
+      .filter((occurrenceId) => roleIds.has(occurrenceId))
+      .sort(compareUnicodeCodePoints)
+      .map(evidence),
   );
 
   // Layout-level fields only survive aggregation when every subject's
