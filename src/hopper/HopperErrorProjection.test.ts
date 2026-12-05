@@ -151,6 +151,48 @@ describe("analysis error projection: Hopper provider failures", () => {
       message: expect.stringContaining("Hopper analysis failed"),
     });
   });
+
+  it("names list_documents when an invalid_request names the document", () => {
+    expect(
+      projectAnalysisError(
+        new HopperRemoteError(7, "Unknown document Missing.doc", {
+          diagnosticType: "invalid_request",
+          operation: "xrefs",
+        }),
+      ),
+    ).toMatchObject({
+      code: "invalid_request",
+      remediation: {
+        action: expect.stringMatching(/list_documents.*document field/iu),
+      },
+      details: {
+        diagnostic_type: "invalid_request",
+        field: "document",
+        related_operations: ["list_documents"],
+      },
+    });
+  });
+
+  it("still names list_documents for a generic Hopper invalid_request", () => {
+    expect(
+      projectAnalysisError(
+        new HopperRemoteError(7, "Bad address spelling", {
+          diagnosticType: "invalid_request",
+        }),
+      ),
+    ).toMatchObject({
+      remediation: {
+        action: expect.stringMatching(/list_documents.*document/iu),
+      },
+    });
+    expect(
+      projectAnalysisError(
+        new HopperRemoteError(7, "Bad address spelling", {
+          diagnosticType: "invalid_request",
+        }),
+      ).details,
+    ).not.toHaveProperty("field");
+  });
 });
 
 describe("analysis error projection: Hopper startup failures", () => {
