@@ -24,6 +24,9 @@ export const apiContractEvidence = (
         path: input.path,
         format: input.format,
         max_file_bytes: input.max_file_bytes,
+        ...(input.format === "graphql-sdl"
+          ? {}
+          : { max_alias_expansions: input.max_alias_expansions }),
         ...(operationsPath === undefined
           ? {}
           : { operations_path: operationsPath }),
