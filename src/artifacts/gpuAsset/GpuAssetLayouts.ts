@@ -17,6 +17,7 @@ import { BinaryReader } from "../../domain/binaryContainer.js";
 import { boundedList } from "../../domain/boundedList.js";
 import { parseLastWinsJson } from "../../domain/jsonDuplicateMember.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
+import { asRecord } from "../../kernel/isRecord.js";
 
 export type GpuAssetRegion = AssetRegion<GpuAssetRegionMetadata["role"]>;
 export type GpuAssetLayout<Metadata> = AssetLayout<Metadata, GpuAssetRegion>;
@@ -33,26 +34,6 @@ const MAX_GLB_IMAGES = 4096;
  */
 const MAX_GLB_CHUNKS = 1024;
 
-// DXGI_FORMAT values (dxgiformat.h) with a derived storage size.
-const DXGI_BLOCK_BYTES = new Map<number, number>([
-  ...[70, 71, 72, 79, 80, 81].map((id) => [id, 8] as const),
-  ...[73, 74, 75, 76, 77, 78, 82, 83, 84, 94, 95, 96, 97, 98, 99].map(
-    (id) => [id, 16] as const,
-  ),
-]);
-const dxgiRange = (first: number, last: number): number[] =>
-  Array.from({ length: last - first + 1 }, (_, index) => first + index);
-// Formats with a fixed number of bytes per texel.
-const DXGI_PIXEL_BYTES = new Map<number, number>([
-  ...dxgiRange(1, 4).map((id) => [id, 16] as const),
-  ...dxgiRange(5, 8).map((id) => [id, 12] as const),
-  ...dxgiRange(9, 22).map((id) => [id, 8] as const),
-  ...[...dxgiRange(23, 47), 67, ...dxgiRange(87, 93)].map(
-    (id) => [id, 4] as const,
-  ),
-  ...[...dxgiRange(48, 59), 85, 86, 115].map((id) => [id, 2] as const),
-  ...dxgiRange(60, 65).map((id) => [id, 1] as const),
-]);
 const DXGI_NAMES = new Map<number, string>([
   [2, "R32G32B32A32_FLOAT"],
   [10, "R16G16B16A16_FLOAT"],
@@ -78,19 +59,6 @@ const DXGI_NAMES = new Map<number, string>([
   [98, "BC7_UNORM"],
   [99, "BC7_UNORM_SRGB"],
 ]);
-const FOURCC_BLOCK_BYTES = new Map<string, number>([
-  ["DXT1", 8],
-  ["DXT2", 16],
-  ["DXT3", 16],
-  ["DXT4", 16],
-  ["DXT5", 16],
-  ["ATI1", 8],
-  ["BC4U", 8],
-  ["BC4S", 8],
-  ["ATI2", 16],
-  ["BC5U", 16],
-  ["BC5S", 16],
-]);
 const DDPF_FOURCC = 0x4;
 const DDPF_UNCOMPRESSED = 0x2 | 0x40 | 0x200 | 0x20000;
 const DDSCAPS2_CUBEMAP = 0x200;
@@ -105,11 +73,42 @@ interface DdsStorageUnit {
   readonly bytes: number;
 }
 
-const PACKED_RGB_PAIR: DdsStorageUnit = { width: 2, height: 1, bytes: 4 };
-const DXGI_PACKED_UNITS = new Map<number, DdsStorageUnit>([
+const dxgiRange = (first: number, last: number): number[] =>
+  Array.from({ length: last - first + 1 }, (_, index) => first + index);
+const storageUnits = (
+  formats: readonly (number | string)[],
+  width: number,
+  height: number,
+  bytes: number,
+) => {
+  const unit = { width, height, bytes };
+  return formats.map((format) => [format, unit] as const);
+};
+
+// DXGI IDs and legacy FourCC codes with a known storage size.
+const DDS_STORAGE_UNITS = new Map<number | string, DdsStorageUnit>([
+  ...storageUnits([...dxgiRange(70, 72), ...dxgiRange(79, 81)], 4, 4, 8),
+  ...storageUnits(["DXT1", "ATI1", "BC4U", "BC4S"], 4, 4, 8),
+  ...storageUnits(
+    [...dxgiRange(73, 78), ...dxgiRange(82, 84), ...dxgiRange(94, 99)],
+    4,
+    4,
+    16,
+  ),
+  ...storageUnits(
+    ["DXT2", "DXT3", "DXT4", "DXT5", "ATI2", "BC5U", "BC5S"],
+    4,
+    4,
+    16,
+  ),
+  ...storageUnits(dxgiRange(1, 4), 1, 1, 16),
+  ...storageUnits(dxgiRange(5, 8), 1, 1, 12),
+  ...storageUnits(dxgiRange(9, 22), 1, 1, 8),
+  ...storageUnits([...dxgiRange(23, 47), 67, ...dxgiRange(87, 93)], 1, 1, 4),
+  ...storageUnits([...dxgiRange(48, 59), 85, 86, 115], 1, 1, 2),
+  ...storageUnits(dxgiRange(60, 65), 1, 1, 1),
   [66, { width: 8, height: 1, bytes: 1 }],
-  [68, PACKED_RGB_PAIR],
-  [69, PACKED_RGB_PAIR],
+  ...storageUnits([68, 69, "RGBG", "GRGB"], 2, 1, 4),
 ]);
 
 const ddsStorageUnit = (
@@ -117,24 +116,10 @@ const ddsStorageUnit = (
   flags: number,
   bits: number,
 ): DdsStorageUnit | undefined => {
-  if (format === null) {
-    return (flags & DDPF_UNCOMPRESSED) !== 0 && bits > 0 && bits % 8 === 0
-      ? { width: 1, height: 1, bytes: bits / 8 }
-      : undefined;
-  }
-  const dxgi = typeof format === "number";
-  const blockBytes = dxgi
-    ? DXGI_BLOCK_BYTES.get(format)
-    : FOURCC_BLOCK_BYTES.get(format);
-  if (blockBytes !== undefined)
-    return { width: 4, height: 4, bytes: blockBytes };
-  if (!dxgi) {
-    return format === "RGBG" || format === "GRGB" ? PACKED_RGB_PAIR : undefined;
-  }
-  const pixelBytes = DXGI_PIXEL_BYTES.get(format);
-  return pixelBytes === undefined
-    ? DXGI_PACKED_UNITS.get(format)
-    : { width: 1, height: 1, bytes: pixelBytes };
+  if (format !== null) return DDS_STORAGE_UNITS.get(format);
+  return (flags & DDPF_UNCOMPRESSED) !== 0 && bits > 0 && bits % 8 === 0
+    ? { width: 1, height: 1, bytes: bits / 8 }
+    : undefined;
 };
 
 /** Packed rows round up to whole storage units at every mip level. */
@@ -301,12 +286,6 @@ const GLB_MIME_EXTENSIONS = new Map([
 
 const arrayOf = (value: unknown): readonly unknown[] =>
   Array.isArray(value) ? value : [];
-const asRecord = (
-  value: unknown,
-): Readonly<Record<string, unknown>> | undefined =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
 const indexOf = (value: unknown): number | undefined =>
   Number.isSafeInteger(value) && (value as number) >= 0
     ? (value as number)
@@ -357,8 +336,7 @@ export const glbLayout = async (
   const end = Math.min(declaredLength, fileSize);
   let jsonStatus: GlbMetadata["json_status"] = "invalid";
   let json: Readonly<Record<string, unknown>> = {};
-  let binOffset: number | undefined;
-  let binLength = 0;
+  let bin: GlbMetadata["chunks"][number] | undefined;
   let regionsExamined: GpuAssetLayout<GlbMetadata>["regionsExamined"] =
     "complete";
   let at = 12;
@@ -379,39 +357,31 @@ export const glbLayout = async (
       throw malformed("glb", "the first GLB chunk is not JSON", at);
     if (length % 4 !== 0)
       throw malformed("glb", "GLB chunk length is not 4-byte aligned", at);
-    if (at + 8 + length > declaredLength)
+    const offset = at + 8;
+    if (offset + length > declaredLength)
       throw malformed("glb", "GLB chunk crosses the declared GLB length", at);
-    const typeName =
-      type === GLB_JSON
-        ? "JSON"
-        : type === GLB_BIN
-          ? "BIN"
-          : type.toString(16).padStart(8, "0");
-    chunks.push({ type: typeName, offset: at + 8, length });
+    const kind =
+      type === GLB_JSON ? "JSON" : type === GLB_BIN ? "BIN" : undefined;
+    const record = {
+      type: kind ?? type.toString(16).padStart(8, "0"),
+      offset,
+      length,
+    };
+    chunks.push(record);
     regions.push({
-      path:
-        type === GLB_JSON
-          ? `chunks/${String(index)}.json`
-          : `chunks/${String(index)}.bin`,
+      path: `chunks/${String(index)}.${kind === "JSON" ? "json" : "bin"}`,
       role:
-        type === GLB_JSON
-          ? "json-chunk"
-          : type === GLB_BIN
-            ? "bin-chunk"
-            : "chunk",
+        kind === "JSON" ? "json-chunk" : kind === "BIN" ? "bin-chunk" : "chunk",
       index,
-      offset: at + 8,
+      offset,
       length,
     });
-    if (index === 0 && at + 8 + length <= fileSize) {
-      const parsed = await readGlbJsonChunk(read, at + 8, length);
+    if (index === 0 && offset + length <= fileSize) {
+      const parsed = await readGlbJsonChunk(read, offset, length);
       jsonStatus = parsed.status;
       json = parsed.json;
     }
-    if (type === GLB_BIN && binOffset === undefined) {
-      binOffset = at + 8;
-      binLength = length;
-    }
+    if (kind === "BIN") bin ??= record;
     at += 8 + length;
   }
   // A chunk table that stops short of a physically present declared end
@@ -445,7 +415,9 @@ export const glbLayout = async (
   const bufferLength = indexOf(asRecord(buffers[0])?.["byteLength"]);
   // The BIN chunk can include alignment padding past the embedded buffer.
   const embeddedByteLimit =
-    bufferLength === undefined ? undefined : Math.min(bufferLength, binLength);
+    bufferLength === undefined
+      ? undefined
+      : Math.min(bufferLength, bin?.length ?? 0);
   if (images.omitted > 0)
     limitations.push(
       `The GLB declares ${String(images.omitted)} image(s) past the ${String(MAX_GLB_IMAGES)}-image listing allowance; their bytes stay inside the BIN chunk region.`,
@@ -485,7 +457,7 @@ export const glbLayout = async (
       view["byteOffset"] === undefined ? 0 : indexOf(view["byteOffset"]);
     const length = indexOf(view["byteLength"]);
     if (
-      binOffset === undefined ||
+      bin === undefined ||
       bufferIndex !== 0 ||
       embeddedByteLimit === undefined ||
       start === undefined ||
@@ -504,7 +476,7 @@ export const glbLayout = async (
       path: `images/${String(index)}.${extension}`,
       role: "image",
       index,
-      offset: binOffset + start,
+      offset: bin.offset + start,
       length,
     });
   });

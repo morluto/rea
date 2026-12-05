@@ -48,8 +48,7 @@ export class AndroidVbmetaArtifactReader extends PositionalArtifactReader<Androi
   }
 
   formatMetadata(): AndroidVbmetaMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : structuredClone(metadata);
+    return this.snapshotMetadata(structuredClone);
   }
 
   protected override async prepareEntries(
