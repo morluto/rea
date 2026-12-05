@@ -274,6 +274,114 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
     });
   });
 
+  it("does not classify arm64 SRAM globals above 0xf0000000 as MMIO when the image runs from that window", () => {
+    // Image linked at 0xff100000; its .bss global sits past the file end at 0xff110130.
+    // ADRP x8, 0xff110000 (imm21 = 0x10 -> 0x90000088); LDR w9, [x8, #0x130] -> 0xb9413109
+    const sram = Buffer.alloc(8, 0);
+    sram.writeUInt32LE(0x9000_0088, 0);
+    sram.writeUInt32LE(0xb941_3109, 4);
+
+    const sramRes = parseFirmwareMmioSynthesis({
+      artifact: {
+        path: "/tmp/sram.bin",
+        sha256: "f".repeat(64),
+        bytes: sram.length,
+      },
+      architecture: "arm64",
+      baseAddressHex: "0xff100000",
+      scanOffset: 0,
+      maxScanBytes: 4096,
+      maxWindowInstructions: 16,
+      mmioOnly: false,
+      scanBytes: sram,
+      svdSupplied: false,
+      svdPeripherals: [],
+      svdSkipped: [],
+    });
+    expect(sramRes.ok).toBe(true);
+    if (!sramRes.ok) return;
+    expect(sramRes.value.counts.mmio_accesses).toBe(0);
+    expect(sramRes.value.accesses).toHaveLength(1);
+    expect(sramRes.value.accesses[0]).toMatchObject({
+      address: "0xff110130",
+      region_kind: "other",
+    });
+
+    // Control: the high window still counts as MMIO for an image based below it.
+    // ADRP x0, 0xfe000000 (imm21 = 0xfe000 -> 0x907f0000); LDR w1, [x0] -> 0xb9400001
+    const low = Buffer.alloc(8, 0);
+    low.writeUInt32LE(0x907f_0000, 0);
+    low.writeUInt32LE(0xb940_0001, 4);
+    const lowRes = parseFirmwareMmioSynthesis({
+      artifact: {
+        path: "/tmp/low.bin",
+        sha256: "f".repeat(64),
+        bytes: low.length,
+      },
+      architecture: "arm64",
+      baseAddressHex: "0x00000000",
+      scanOffset: 0,
+      maxScanBytes: 4096,
+      maxWindowInstructions: 16,
+      mmioOnly: true,
+      scanBytes: low,
+      svdSupplied: false,
+      svdPeripherals: [],
+      svdSkipped: [],
+    });
+    expect(lowRes.ok).toBe(true);
+    if (!lowRes.ok) return;
+    expect(lowRes.value.accesses).toHaveLength(1);
+    expect(lowRes.value.accesses[0]).toMatchObject({
+      address: "0xfe000000",
+      region_kind: "architectural_mmio",
+    });
+
+    // Control: an SVD peripheral in the window still binds for the SRAM image.
+    const svd = parseSvdPeripheralMap(`
+      <device>
+        <peripherals>
+          <peripheral>
+            <name>UART9</name>
+            <baseAddress>0xff110000</baseAddress>
+            <addressBlock><offset>0</offset><size>0x1000</size></addressBlock>
+            <registers>
+              <register><name>DR</name><addressOffset>0x130</addressOffset><size>32</size></register>
+            </registers>
+          </peripheral>
+        </peripherals>
+      </device>
+    `);
+    expect(svd.ok).toBe(true);
+    if (!svd.ok) return;
+    const svdRes = parseFirmwareMmioSynthesis({
+      artifact: {
+        path: "/tmp/sram.bin",
+        sha256: "f".repeat(64),
+        bytes: sram.length,
+      },
+      architecture: "arm64",
+      baseAddressHex: "0xff100000",
+      scanOffset: 0,
+      maxScanBytes: 4096,
+      maxWindowInstructions: 16,
+      mmioOnly: true,
+      scanBytes: sram,
+      svdSupplied: true,
+      svdPeripherals: svd.value.peripherals,
+      svdSkipped: svd.value.skipped,
+    });
+    expect(svdRes.ok).toBe(true);
+    if (!svdRes.ok) return;
+    expect(svdRes.value.accesses).toHaveLength(1);
+    expect(svdRes.value.accesses[0]).toMatchObject({
+      address: "0xff110130",
+      region_kind: "svd_peripheral",
+      peripheral_name: "UART9",
+      register_name: "DR",
+    });
+  });
+
   it("resolves chained SVD derivedFrom, preserves addressBlock gaps, rejects cycles, and enforces override expansion budgets", () => {
     const svd = parseSvdPeripheralMap(`
       <device>
