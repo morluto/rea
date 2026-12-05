@@ -97,7 +97,13 @@ export const locateManagedImage = async (
     cli.value.metadata.rva,
     cli.value.metadata.size,
   );
-  if (metadataOffset === undefined || cli.value.metadata.size === 0)
+  // A section may declare raw data past the end of the file.
+  const inFile = (offset: number, size: number) => offset + size <= fileSize;
+  if (
+    metadataOffset === undefined ||
+    cli.value.metadata.size === 0 ||
+    !inFile(metadataOffset, cli.value.metadata.size)
+  )
     return {
       state: "malformed",
       reason: "The CLI metadata directory cannot be mapped",
@@ -112,7 +118,7 @@ export const locateManagedImage = async (
       },
     };
   const resourcesOffset = mapped(rva, size);
-  if (resourcesOffset === undefined)
+  if (resourcesOffset === undefined || !inFile(resourcesOffset, size))
     return {
       state: "malformed",
       reason: "The CLI Resources directory cannot be mapped",

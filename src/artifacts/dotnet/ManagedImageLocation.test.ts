@@ -65,3 +65,14 @@ it("rejects an unmappable metadata directory", async () => {
   bytes.writeUInt32LE(0x7fff_0000, cliHeader(bytes) + 8);
   expect(await locate(bytes)).toMatchObject({ state: "malformed" });
 });
+
+it("rejects a Resources directory past the end of the file", async () => {
+  const bytes = buildManagedPeFixture();
+  const located = await locate(bytes);
+  if (located.state !== "located") throw new Error(located.state);
+  const end = located.location.resources!.offset + 2;
+  expect(await locate(bytes.subarray(0, end))).toEqual({
+    state: "malformed",
+    reason: "The CLI Resources directory cannot be mapped",
+  });
+});
