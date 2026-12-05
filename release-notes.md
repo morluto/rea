@@ -564,6 +564,7 @@
 * **dotnet:** share inline metadata string reads ([#15889](https://github.com/morluto/rea/issues/15889)) ([ccf6c6d](https://github.com/morluto/rea/commit/ccf6c6d1b82c3f86ea41c1f204ed3b29c52daaa2))
 * **dotnet:** share managed signature decode issue classification ([#15689](https://github.com/morluto/rea/issues/15689)) ([c7cb5b1](https://github.com/morluto/rea/commit/c7cb5b15058f903081aeff5338fc6765efbdde3b))
 * **dotnet:** share partial metadata failure projection ([#15723](https://github.com/morluto/rea/issues/15723)) ([3c79efe](https://github.com/morluto/rea/commit/3c79efe7197365cb477d431caf6d4f953b1b878d))
+* **dotnet:** share serialized resource value construction ([#17114](https://github.com/morluto/rea/issues/17114)) ([b989672](https://github.com/morluto/rea/commit/b989672bf095209747095f80256140278bf33359))
 * **dtbo:** consolidate header diagnostics ([#15774](https://github.com/morluto/rea/issues/15774)) ([a4c5180](https://github.com/morluto/rea/commit/a4c51800280b7a4f4c915422c9576107b12808e9))
 * **dtbo:** share malformed field failures ([#17063](https://github.com/morluto/rea/issues/17063)) ([5a48a94](https://github.com/morluto/rea/commit/5a48a94961146801e70b52fee6e7ce6b0b962989))
 * **dtbo:** share truncated field diagnostics ([#17098](https://github.com/morluto/rea/issues/17098)) ([40109b8](https://github.com/morluto/rea/commit/40109b81c80407654192f7620f337926e071ce40))
@@ -1670,6 +1671,7 @@
 
 * **hooks:** check the advertised-schema summary before pushing source changes ([#15428](https://github.com/morluto/rea/issues/15428)) ([866ff01](https://github.com/morluto/rea/commit/866ff0104f26dbed9c2efad3b3428ced7a33f3c9))
 * **test-selection:** run every portable test when error classification changes ([#15705](https://github.com/morluto/rea/issues/15705)) ([df081bf](https://github.com/morluto/rea/commit/df081bf7ac61538275ebe28e46e8d00d38910dd6))
+* **website:** refresh the contributor list weekly ([#17116](https://github.com/morluto/rea/issues/17116)) ([bce9e5d](https://github.com/morluto/rea/commit/bce9e5dbe97f20d21c818b7a595d34dfe569ed56))
 
 ---
 This PR was generated with [Release Please](https://github.com/googleapis/release-please). See [documentation](https://github.com/googleapis/release-please#release-please).
