@@ -1408,7 +1408,9 @@ it.each(["chunk", "headers"])(
       await waitFor(() => {
         expect(cancelled).toBe(1);
       });
-      expect((await fetch(new URL("/health", served.url))).status).toBe(503);
+      // A busy dispatch is transient, so it is answered 429 with Retry-After
+      // rather than the 503 this listener uses for a terminal cleanup failure.
+      expect((await fetch(new URL("/health", served.url))).status).toBe(429);
       let closed = false;
       closing = served.prepareShutdown().then(() => {
         closed = true;
@@ -1538,14 +1540,17 @@ it("retains plain-response admission until asynchronous cancellation settles", a
   });
   const response = await fetch(new URL("/stream", served.url));
   try {
-    expect((await fetch(new URL("/health", served.url))).status).toBe(503);
+    // The held permit is a transient capacity refusal, not a terminal failure.
+    expect((await fetch(new URL("/health", served.url))).status).toBe(429);
     await response.body?.cancel();
     // The client-side cancel has already settled; only the deadline bounds this wait.
     await streamCancel.reached(
       new Promise(() => {}),
       "server stream cancellation",
     );
-    expect((await fetch(new URL("/health", served.url))).status).toBe(503);
+    // Still transient after the cancel: the permit returns once the stream's
+    // cancellation settles, so this stays a retryable 429 rather than 503.
+    expect((await fetch(new URL("/health", served.url))).status).toBe(429);
     expect(health).not.toHaveBeenCalled();
     streamCancel.release();
     await waitFor(async () => {
@@ -1746,7 +1751,8 @@ it("retains admission for an unread upload attached to a long response", async (
     await waitFor(() => {
       expect(received).toBe(true);
     });
-    expect((await fetch(new URL("/health", served.url))).status).toBe(503);
+    // The unread upload holds the only permit, so this is a transient refusal.
+    expect((await fetch(new URL("/health", served.url))).status).toBe(429);
     upload.destroy();
     await waitFor(async () => {
       expect((await fetch(new URL("/health", served.url))).status).toBe(200);
@@ -1794,7 +1800,7 @@ it("bounds HTTP input dispatch globally and releases admission when an upload le
     // A plain route observes the same budget while both sessionless MCP probes
     // wait for the rest of their bodies. Idle SSE connections consume no permit.
     await waitFor(async () => {
-      expect((await fetch(new URL("/health", served.url))).status).toBe(503);
+      expect((await fetch(new URL("/health", served.url))).status).toBe(429);
     });
     const refused = await rawHttpRequest(new URL(served.url), {
       method: "POST",
@@ -1804,7 +1810,10 @@ it("bounds HTTP input dispatch globally and releases admission when an upload le
         "content-length": String(4 * 1024 * 1024),
       },
     });
-    expect(refused.status).toBe(503);
+    // Capacity is transient, so the refusal is retryable and says so. The
+    // terminal cleanup failure below keeps 503 and sends no Retry-After.
+    expect(refused.status).toBe(429);
+    expect(refused.headers["retry-after"]).toBe("1");
     expect(refused.headers.connection).toBe("close");
     uploads[0]?.destroy();
     await pending[0];
