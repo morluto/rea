@@ -457,6 +457,55 @@ describe("Delphi VMT scan", () => {
     ]);
   });
 
+  it("reads tables in time independent of the section count", async () => {
+    const methods = Array.from(
+      { length: 3_000 },
+      (_, index) => `Method${index.toString()}`,
+    );
+    const image = delphiPeFixture({
+      classes: [{ name: "TObject", methods }],
+    });
+    // A PE's 16-bit section count, as tiny sections listed before the code.
+    const tiny: DelphiImageSegment[] = Array.from(
+      { length: 65_535 },
+      (_, index) => ({
+        name: `.s${index.toString()}`,
+        rva: 0x4000_0000 + index * 2,
+        fileOffset: 0,
+        bytes: Buffer.alloc(1),
+      }),
+    );
+    const started = performance.now();
+    const scan = await scanDelphiVmts(
+      [...tiny, ...segmentsOf(image)],
+      BigInt(FIXTURE_IMAGE_BASE),
+      4,
+      100,
+      10_000,
+    );
+    expect(scan.classes[0]?.published_methods).toHaveLength(3_000);
+    expect(performance.now() - started).toBeLessThan(750);
+  });
+
+  it("does not read a class from sections that map its RVA to different bytes", async () => {
+    const image = delphiPeFixture({ classes: [{ name: "TObject" }] });
+    const [code] = segmentsOf(image);
+    const conflicting = Buffer.from(code!.bytes);
+    conflicting.write(
+      "XObject",
+      conflicting.indexOf("\u0007TObject") + 1,
+      "latin1",
+    );
+    const scan = await scanDelphiVmts(
+      [code!, { ...code!, name: "ALIAS", bytes: conflicting }],
+      BigInt(FIXTURE_IMAGE_BASE),
+      4,
+      100,
+      1000,
+    );
+    expect(scan.classes).toEqual([]);
+  });
+
   it("rejects a method entry whose declared size runs past the section", async () => {
     const image = delphiPeFixture({ classes });
     const bytes = Buffer.from(image.bytes);
