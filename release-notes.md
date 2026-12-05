@@ -1409,6 +1409,7 @@
 * **mcp:** share server result readers ([#15174](https://github.com/morluto/rea/issues/15174)) ([0460fb7](https://github.com/morluto/rea/commit/0460fb757a990d30233524a6dbce4d9fb1b17fea))
 * **mcp:** share source publication recovery setup ([#16203](https://github.com/morluto/rea/issues/16203)) ([b911b39](https://github.com/morluto/rea/commit/b911b391e8b4ec975ca3c8a545baaf0d831cb560))
 * **mcp:** share source publication router fixtures ([#16526](https://github.com/morluto/rea/issues/16526)) ([e8ca68f](https://github.com/morluto/rea/commit/e8ca68f6371e36677ed950488dd5c8274ae115d5))
+* **mcp:** share summary Evidence envelope fixtures ([#16982](https://github.com/morluto/rea/issues/16982)) ([d2ab2d3](https://github.com/morluto/rea/commit/d2ab2d3de48b0e15681ffebed29bb9ef34deba67))
 * **mcp:** share the analysis settings ASAR fixture ([#16545](https://github.com/morluto/rea/issues/16545)) ([1fb434f](https://github.com/morluto/rea/commit/1fb434f637709543110f9f9417dbcbc779b7041e))
 * **mcp:** share web bundle view fixture calls ([#16352](https://github.com/morluto/rea/issues/16352)) ([80108ae](https://github.com/morluto/rea/commit/80108ae89e6df3ee5a979ac22329f5c9c60ec287))
 * **mcp:** verify canonical EVM detail guidance ([#16843](https://github.com/morluto/rea/issues/16843)) ([7885379](https://github.com/morluto/rea/commit/78853792fbf8a5ed036127802105f923302c80ac))
