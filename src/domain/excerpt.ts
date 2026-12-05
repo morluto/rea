@@ -54,7 +54,7 @@ export const quotedExcerpt = (text: string, maximum: number): ExcerptText =>
       );
 
 /** Where a cut to `maximum` code units ends without splitting a surrogate pair. */
-const excerptEnd = (text: string, maximum: number): number =>
+export const excerptEnd = (text: string, maximum: number): number =>
   maximum > 0 && /[\uD800-\uDBFF]/u.test(text.charAt(maximum - 1))
     ? maximum - 1
     : Math.max(0, maximum);
