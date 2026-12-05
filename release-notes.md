@@ -307,6 +307,7 @@
 
 ### Code Refactoring
 
+* **adb:** share paged listing result fields ([#17069](https://github.com/morluto/rea/issues/17069)) ([521d31a](https://github.com/morluto/rea/commit/521d31ab5cfa7f51b911298d880f12080e3cedd3))
 * **adb:** share parsed package fields ([#17036](https://github.com/morluto/rea/issues/17036)) ([ca665ed](https://github.com/morluto/rea/commit/ca665ed83fdf512d08b4e486e0803f6af17d0680))
 * **analysis-view:** derive firmware summary from report schema ([#16346](https://github.com/morluto/rea/issues/16346)) ([744ed63](https://github.com/morluto/rea/commit/744ed63c1b30439e695905ed861b05bcffd4091d))
 * **analysis-view:** pick the firmware-mmio page context from the report schema ([78fed40](https://github.com/morluto/rea/commit/78fed40e50749be0f18a18f8178d5fb41dd4f45d))
@@ -856,6 +857,7 @@
 * **nds:** share the path allowance diagnostic ([#16943](https://github.com/morluto/rea/issues/16943)) ([e929d71](https://github.com/morluto/rea/commit/e929d712d56264eae3c4693751d540307869db2b))
 * **nib:** share hierarchy collection lookup ([#16247](https://github.com/morluto/rea/issues/16247)) ([7f72b78](https://github.com/morluto/rea/commit/7f72b78d4773568bb147390cf367482ee9bfd771))
 * **nib:** share length-prefixed name parsing ([#15758](https://github.com/morluto/rea/issues/15758)) ([fcac9c0](https://github.com/morluto/rea/commit/fcac9c09d73a51a37127f6afb06a746e6f8f2ad8))
+* **nib:** share malformed archive diagnostics ([#17070](https://github.com/morluto/rea/issues/17070)) ([ee740b5](https://github.com/morluto/rea/commit/ee740b5152a77880c9e469cd976d49594fba248b))
 * **node-sea:** share budgeted table text reading ([#15776](https://github.com/morluto/rea/issues/15776)) ([3f8d97f](https://github.com/morluto/rea/commit/3f8d97f4bb6774adba739e4c50fb87af5c0c8b63))
 * **node-sea:** share ELF note table scanning ([#15644](https://github.com/morluto/rea/issues/15644)) ([374f392](https://github.com/morluto/rea/commit/374f392e1556098cc239b793a7dfbc1cbbe3cb1f))
 * **ntfs:** derive attribute coverage from the recorded issue ([#16983](https://github.com/morluto/rea/issues/16983)) ([c809ee5](https://github.com/morluto/rea/commit/c809ee5405f073eeef4e16c76e1d20a5426f8be9))
