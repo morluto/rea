@@ -88,7 +88,7 @@ export const registerBinaryDiagnosticsCommands = (
     contract("identify_native_toolchain"),
     {
       description:
-        "Identify a Nim, Zig, GHC, OCaml or D toolchain from markers in the image",
+        "Identify a Nim, Zig, GHC, OCaml, D or Fortran toolchain from markers in the image",
       ...singleCallerPath,
       fields: {
         path: {
