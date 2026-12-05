@@ -1295,6 +1295,7 @@
 * **apple:** share Interface Builder bundle fixture requests ([#16802](https://github.com/morluto/rea/issues/16802)) ([0e70592](https://github.com/morluto/rea/commit/0e70592b3312b5c06e2286b3417e3b429ff654a7))
 * **apple:** share Interface Builder document setup ([#15990](https://github.com/morluto/rea/issues/15990)) ([43f5417](https://github.com/morluto/rea/commit/43f5417cc2e990ae4cc229adefe4ee7bbedcffa4))
 * **apple:** share inventory projection fixture setup ([#16393](https://github.com/morluto/rea/issues/16393)) ([902892d](https://github.com/morluto/rea/commit/902892d45c07f24ccf4962a3a0d46a84b59c7a4a))
+* **apple:** share keyed archive integer fixture layout ([#17291](https://github.com/morluto/rea/issues/17291)) ([b1dc661](https://github.com/morluto/rea/commit/b1dc661a761cf577df597c1afe1770c9c0b78444))
 * **apple:** share keyed archive scalar parity fixtures ([#16190](https://github.com/morluto/rea/issues/16190)) ([dc6bf4a](https://github.com/morluto/rea/commit/dc6bf4a30651bf1e26c7c0fe06b775c8459eb3f2))
 * **apple:** share keyed nib fixture envelopes ([#17122](https://github.com/morluto/rea/issues/17122)) ([ba02e58](https://github.com/morluto/rea/commit/ba02e58f0f99be9ef20e99760e4547ec873eddef))
 * **apple:** share single-object Nib archive fixtures ([#16685](https://github.com/morluto/rea/issues/16685)) ([5fbe7ca](https://github.com/morluto/rea/commit/5fbe7ca210efd4f3dbbf283aeddb26e5ba7d6343))
