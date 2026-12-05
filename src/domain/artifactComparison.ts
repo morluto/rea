@@ -211,17 +211,13 @@ export const compareArtifacts = (
     status:
       !leftComplete || !rightComplete
         ? "truncated"
-        : changes.some(
-              ({ classification }) => classification === "contradiction",
-            )
+        : summary.contradiction > 0
           ? "contradiction"
-          : !fullyCovered
+          : !fullyCovered || summary.unknown > 0
             ? "unknown"
-            : changes.some(({ classification }) => classification === "unknown")
-              ? "unknown"
-              : changes.length === 0
-                ? "unchanged"
-                : "changed",
+            : changes.length === 0
+              ? "unchanged"
+              : "changed",
     left_manifest_id: left.inventory.manifest.manifest_id,
     right_manifest_id: right.inventory.manifest.manifest_id,
     summary,
@@ -535,9 +531,9 @@ const classifyPath = (input: ClassifyPathInput): ArtifactChange | null => {
     right === undefined
   ) {
     const dimensions: ArtifactChange["dimensions"] = [];
-    if (occurrence.kind) dimensions.push("kind");
-    if (occurrence.format) dimensions.push("format");
-    if (occurrence.executable) dimensions.push("executable");
+    if (occurrence.kind === "changed") dimensions.push("kind");
+    if (occurrence.format === "changed") dimensions.push("format");
+    if (occurrence.executable === "changed") dimensions.push("executable");
     if (input.relations === "changed") dimensions.push("relations");
     if (occurrence.metadata || declaredDigestsDiffer(input))
       dimensions.push("metadata");
@@ -554,11 +550,11 @@ const classifyPath = (input: ClassifyPathInput): ArtifactChange | null => {
   if (
     input.rootContentIdentityUnknown ||
     declarationUnknown(input.metadata) ||
-    occurrence.kindUnknown ||
-    occurrence.formatUnknown ||
-    occurrence.executableUnknown ||
+    occurrence.kind === "unknown" ||
+    occurrence.format === "unknown" ||
+    occurrence.executable === "unknown" ||
     input.relations === "unknown" ||
-    differsWithUnknown(left.format, right.format) ||
+    compareClassification(left.format, right.format) === "unknown" ||
     differsWithMissing(left.media_type, right.media_type) ||
     differsWithMissing(left.architecture, right.architecture)
   ) {
@@ -609,13 +605,16 @@ const declaredFactChanged = (metadata: OccurrenceMetadata): boolean =>
 const declarationUnknown = (metadata: OccurrenceMetadata): boolean =>
   Object.values(metadata).includes("unknown");
 
-/** Unknown classifications and absent node metadata cannot establish a difference. */
-const differsWithUnknown = (
+/** Compare observed classifications, preserving uncertainty across unequal values. */
+const compareClassification = (
   left: string | null | undefined,
   right: string | null | undefined,
-): boolean =>
-  left !== right &&
-  (left == null || right == null || left === "unknown" || right === "unknown");
+): FactComparison =>
+  left === right
+    ? "unchanged"
+    : left == null || right == null || left === "unknown" || right === "unknown"
+      ? "unknown"
+      : "changed";
 
 const differsWithMissing = (
   left: string | null | undefined,
@@ -634,42 +633,20 @@ const compareExecutable = (
       : "changed";
 
 /** Occurrence facts remain independently comparable when content is unavailable. */
-const occurrenceDifferences = (input: {
+const occurrenceDifferences = ({
+  metadata,
+  leftOccurrence: left,
+  rightOccurrence: right,
+}: {
   readonly metadata: OccurrenceMetadata;
   readonly leftOccurrence: ArtifactOccurrence | undefined;
   readonly rightOccurrence: ArtifactOccurrence | undefined;
 }) => ({
-  kind:
-    input.leftOccurrence?.artifact_kind !==
-      input.rightOccurrence?.artifact_kind &&
-    !differsWithUnknown(
-      input.leftOccurrence?.artifact_kind,
-      input.rightOccurrence?.artifact_kind,
-    ),
-  kindUnknown: differsWithUnknown(
-    input.leftOccurrence?.artifact_kind,
-    input.rightOccurrence?.artifact_kind,
-  ),
-  format:
-    input.leftOccurrence?.artifact_format !==
-      input.rightOccurrence?.artifact_format &&
-    !differsWithUnknown(
-      input.leftOccurrence?.artifact_format,
-      input.rightOccurrence?.artifact_format,
-    ),
-  formatUnknown: differsWithUnknown(
-    input.leftOccurrence?.artifact_format,
-    input.rightOccurrence?.artifact_format,
-  ),
-  executable:
-    compareExecutable(input.leftOccurrence, input.rightOccurrence) ===
-    "changed",
-  executableUnknown:
-    compareExecutable(input.leftOccurrence, input.rightOccurrence) ===
-    "unknown",
+  kind: compareClassification(left?.artifact_kind, right?.artifact_kind),
+  format: compareClassification(left?.artifact_format, right?.artifact_format),
+  executable: compareExecutable(left, right),
   metadata:
-    declaredFactChanged(input.metadata) ||
-    input.leftOccurrence?.entry_kind !== input.rightOccurrence?.entry_kind,
+    declaredFactChanged(metadata) || left?.entry_kind !== right?.entry_kind,
 });
 
 const compareAsarPacking = (
@@ -847,15 +824,14 @@ const changedDimensions = (
     boolean,
   ][] = [
     ["content", input.compareRootContentDigest && left.sha256 !== right.sha256],
-    ["kind", occurrence.kind],
+    ["kind", occurrence.kind === "changed"],
     [
       "format",
-      (left.format !== right.format &&
-        !differsWithUnknown(left.format, right.format)) ||
-        occurrence.format,
+      compareClassification(left.format, right.format) === "changed" ||
+        occurrence.format === "changed",
     ],
     ["size", left.size !== right.size],
-    ["executable", occurrence.executable],
+    ["executable", occurrence.executable === "changed"],
     ["relations", input.relations === "changed"],
     ["metadata", occurrence.metadata || metadataChanged(left, right)],
   ];

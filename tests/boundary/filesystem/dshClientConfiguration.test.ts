@@ -35,6 +35,9 @@ const command = currentClientRegistrationCommand({
   platform: process.platform,
 });
 
+const writeDshYamlRows = (path: string, document: readonly unknown[]) =>
+  writeFile(path, stringifyYaml(document));
+
 beforeEach(clearClientLocationEnvironment);
 afterEach(() => vi.unstubAllEnvs());
 
@@ -227,12 +230,9 @@ describe("DeepSeek Harness Cordis patch registration", () => {
       ...entry.config,
       env: { GHIDRA_INSTALL_DIR: "/caller/nondefault/ghidra" },
     };
-    await writeFile(
-      client.configPath,
-      stringifyYaml([
-        { insert: [{ ...entry, name: "not-the-harness-client", config }] },
-      ]),
-    );
+    await writeDshYamlRows(client.configPath, [
+      { insert: [{ ...entry, name: "not-the-harness-client", config }] },
+    ]);
     expect(
       (await configureClientConfiguration(client, {}, command)).status,
     ).toBe("configured");
@@ -328,11 +328,11 @@ describe("DeepSeek Harness registration identity", () => {
   it("reports a foreign server name as stale on an otherwise aligned row", async () => {
     const { home, client } = await harnessClient();
     const entry = canonicalEntry();
-    await writeFile(client.configPath, stringifyYaml([{ insert: [entry] }]));
+    await writeDshYamlRows(client.configPath, [{ insert: [entry] }]);
     expect(await dshStatus(home)).toMatchObject({ state: "aligned", command });
 
     entry.config.serverName = "other";
-    await writeFile(client.configPath, stringifyYaml([{ insert: [entry] }]));
+    await writeDshYamlRows(client.configPath, [{ insert: [entry] }]);
     expect(await dshStatus(home)).toMatchObject({ state: "stale", command });
   });
 
@@ -632,10 +632,9 @@ describe("DeepSeek Harness expression-backed structure", () => {
 describe("DeepSeek Harness registration state", () => {
   it("diagnoses a disabled entry as stale and re-enables it on repair", async () => {
     const { home, client } = await harnessClient();
-    await writeFile(
-      client.configPath,
-      stringifyYaml([{ insert: [{ ...canonicalEntry(), disabled: true }] }]),
-    );
+    await writeDshYamlRows(client.configPath, [
+      { insert: [{ ...canonicalEntry(), disabled: true }] },
+    ]);
     expect(await dshStatus(home)).toMatchObject({ state: "stale", command });
 
     expect(
@@ -653,7 +652,7 @@ describe("DeepSeek Harness registration state", () => {
   it("inserts an otherwise matching direct-only registration", async () => {
     const { home, client } = await harnessClient();
     const entry = canonicalEntry();
-    await writeFile(client.configPath, stringifyYaml([entry]));
+    await writeDshYamlRows(client.configPath, [entry]);
     expect(await dshStatus(home)).toMatchObject({ state: "missing" });
     expect(
       (await configureClientConfiguration(client, {}, command)).status,
@@ -709,19 +708,16 @@ describe("DeepSeek Harness tool call timeout", () => {
   it("preserves a caller-selected positive timeout through a refresh", async () => {
     const { home, client } = await harnessClient();
     const entry = canonicalEntry();
-    await writeFile(
-      client.configPath,
-      stringifyYaml([
-        {
-          insert: [
-            {
-              ...entry,
-              config: { ...entry.config, toolCallTimeoutMs: 900_000 },
-            },
-          ],
-        },
-      ]),
-    );
+    await writeDshYamlRows(client.configPath, [
+      {
+        insert: [
+          {
+            ...entry,
+            config: { ...entry.config, toolCallTimeoutMs: 900_000 },
+          },
+        ],
+      },
+    ]);
     expect(
       (await configureClientConfiguration(client, {}, command)).status,
     ).toBe("unchanged");
@@ -735,19 +731,16 @@ describe("DeepSeek Harness tool call timeout", () => {
   it("raises a configured timeout shorter than REA's recommendation", async () => {
     const { home, client } = await harnessClient();
     const entry = canonicalEntry();
-    await writeFile(
-      client.configPath,
-      stringifyYaml([
-        {
-          insert: [
-            {
-              ...entry,
-              config: { ...entry.config, toolCallTimeoutMs: 300_000 },
-            },
-          ],
-        },
-      ]),
-    );
+    await writeDshYamlRows(client.configPath, [
+      {
+        insert: [
+          {
+            ...entry,
+            config: { ...entry.config, toolCallTimeoutMs: 300_000 },
+          },
+        ],
+      },
+    ]);
     expect(await dshStatus(home)).toMatchObject({
       state: "stale",
       advisory:
@@ -796,19 +789,16 @@ describe("DeepSeek Harness tool call timeout repair", () => {
   it("repairs a malformed literal timeout with the recommended deadline", async () => {
     const { client } = await harnessClient();
     const entry = canonicalEntry();
-    await writeFile(
-      client.configPath,
-      stringifyYaml([
-        {
-          insert: [
-            {
-              ...entry,
-              config: { ...entry.config, toolCallTimeoutMs: '"450000"' },
-            },
-          ],
-        },
-      ]),
-    );
+    await writeDshYamlRows(client.configPath, [
+      {
+        insert: [
+          {
+            ...entry,
+            config: { ...entry.config, toolCallTimeoutMs: '"450000"' },
+          },
+        ],
+      },
+    ]);
     expect(
       (await configureClientConfiguration(client, {}, command)).status,
     ).toBe("configured");
@@ -863,7 +853,7 @@ describe("DeepSeek Harness canonical row repair", () => {
   it("normalizes two individually aligned insertions", async () => {
     const { home, client } = await harnessClient();
     const row = { insert: [canonicalEntry()] };
-    await writeFile(client.configPath, stringifyYaml([row]));
+    await writeDshYamlRows(client.configPath, [row]);
     expect(await dshStatus(home)).toMatchObject({ state: "aligned", command });
 
     await writeFile(
@@ -2638,17 +2628,14 @@ ${row("second-launcher")}`,
 
   it("drops an emptied operation that targets REA's own row", async () => {
     const { home, client } = await harnessClient();
-    await writeFile(
-      client.configPath,
-      stringifyYaml([
-        { insert: [{ id: "user-a", name: "plugin-a" }] },
-        {
-          id: "rea-mcp",
-          config: { serverName: "rea" },
-          insert: [canonicalEntry()],
-        },
-      ]),
-    );
+    await writeDshYamlRows(client.configPath, [
+      { insert: [{ id: "user-a", name: "plugin-a" }] },
+      {
+        id: "rea-mcp",
+        config: { serverName: "rea" },
+        insert: [canonicalEntry()],
+      },
+    ]);
 
     const host = systemUninstallHost(home);
     expect((await host.removeClient(client)).status).toBe("removed");
@@ -2665,13 +2652,10 @@ ${row("second-launcher")}`,
     "drops an emptied operation left with only its target selector $selector",
     async ({ selector }) => {
       const { home, client } = await harnessClient();
-      await writeFile(
-        client.configPath,
-        stringifyYaml([
-          { insert: [{ id: "user-a", name: "plugin-a" }] },
-          { ...selector, insert: [canonicalEntry()] },
-        ]),
-      );
+      await writeDshYamlRows(client.configPath, [
+        { insert: [{ id: "user-a", name: "plugin-a" }] },
+        { ...selector, insert: [canonicalEntry()] },
+      ]);
 
       expect(
         (await systemUninstallHost(home).removeClient(client)).status,
@@ -2684,13 +2668,10 @@ ${row("second-launcher")}`,
 
   it("still drops an insert-only operation that REA's row emptied", async () => {
     const { home, client } = await harnessClient();
-    await writeFile(
-      client.configPath,
-      stringifyYaml([
-        { insert: [{ id: "user-a", name: "plugin-a" }] },
-        { insert: [canonicalEntry()] },
-      ]),
-    );
+    await writeDshYamlRows(client.configPath, [
+      { insert: [{ id: "user-a", name: "plugin-a" }] },
+      { insert: [canonicalEntry()] },
+    ]);
 
     expect((await systemUninstallHost(home).removeClient(client)).status).toBe(
       "removed",
