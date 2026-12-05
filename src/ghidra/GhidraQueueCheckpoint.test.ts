@@ -46,7 +46,7 @@ it.skipIf(process.platform === "win32")(
       for (const [time, queue] of [
         ["1000000000000", "original queue"],
         ["1000000000001", "corrupt queue"],
-      ]) {
+      ] as const) {
         const generation = join(
           attempt!.snapshots,
           "checkpoint-" + time + "-00000000-0000-0000-0000-000000000000",
