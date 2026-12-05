@@ -3710,6 +3710,7 @@ describe("Objective-C protocol class properties", () => {
     };
     expect(() =>
       decodeObjcDispatchFacets({
+        failure: () => {},
         sections: [{ name: "__objc_protolist", address: 0x1000n, size: 8 }],
         segments: [],
         readers,
@@ -3801,6 +3802,7 @@ describe("Objective-C class method ownership", () => {
     };
     let budget = 1000;
     decodeObjcDispatchFacets({
+      failure: () => {},
       sections,
       segments,
       readers,

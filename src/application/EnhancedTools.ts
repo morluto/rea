@@ -425,7 +425,13 @@ export class EnhancedTools {
           "The metadata reader reported no class-list coverage.",
         );
       const { facet: _facet, ...class_list_coverage } = coverage;
+      const metadataStringBudget = native.data.result.coverage.find(
+        ({ facet }) => facet === "metadata_string_budget",
+      );
       return {
+        ...(metadataStringBudget === undefined
+          ? {}
+          : { metadata_string_budget: metadataStringBudget }),
         class_list_coverage: {
           ...class_list_coverage,
           ...(native.data.result.objc_class_list_slots !== undefined

@@ -60,9 +60,9 @@ export const createObjcProtocolReader = (input: {
     i32(address: bigint): number;
   };
   result: ObjcSwiftMetadata;
-  failures: string[];
+  failure: (...parts: string[]) => void;
 }) => {
-  const { readers: read, result, failures } = input;
+  const { readers: read, result, failure } = input;
   const visited = new Set<bigint>();
   const name = (address: bigint) => read.string(read.pointer(address + 8n));
   /** Own the list pointer field as well as the list's count and entries. */
@@ -168,8 +168,11 @@ export const createObjcProtocolReader = (input: {
       };
       const adopted = yield* protocolEntries(address + 16n, onTruncated);
       if (!adopted.ok)
-        failures.push(
-          `Protocol 0x${address.toString(16)} adopted protocol list: ${adopted.error.reason}`,
+        failure(
+          "Protocol 0x",
+          address.toString(16),
+          " adopted protocol list: ",
+          adopted.error.reason,
         );
       if (protocolName.length === 0)
         throw malformedInput("macho", "Objective-C protocol has an empty name");
@@ -207,8 +210,13 @@ export const createObjcProtocolReader = (input: {
         ),
       ];
       for (const message of skipped)
-        failures.push(
-          `Protocol 0x${address.toString(16)}: Objective-C protocol ${protocolName} ${message}`,
+        failure(
+          "Protocol 0x",
+          address.toString(16),
+          ": Objective-C protocol ",
+          protocolName,
+          " ",
+          message,
         );
       let properties: ObjcSwiftMetadata["objc_protocols"][number]["properties"] =
         [];
@@ -237,8 +245,13 @@ export const createObjcProtocolReader = (input: {
       if (classPropertyReason !== null)
         propertyReasons.push(classPropertyReason);
       for (const message of propertyReasons)
-        failures.push(
-          `Protocol 0x${address.toString(16)}: Objective-C protocol ${protocolName} properties: ${message}`,
+        failure(
+          "Protocol 0x",
+          address.toString(16),
+          ": Objective-C protocol ",
+          protocolName,
+          " properties: ",
+          message,
         );
       const decodeReasons = [
         ...propertyReasons,
@@ -269,9 +282,7 @@ export const createObjcProtocolReader = (input: {
       });
     } catch (cause) {
       if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
-      failures.push(
-        `Protocol 0x${address.toString(16)}: ${errorMessage(cause)}`,
-      );
+      failure("Protocol 0x", address.toString(16), ": ", errorMessage(cause));
     }
   }
 

@@ -23,6 +23,7 @@ import {
   PROVIDER_RETRY_ACTIONS,
 } from "../domain/providerOperationHealth.js";
 import {
+  nativeMetadataCoverageSchema,
   objcClassDiscoveryCoverageSchema,
   objcClassImportIdentitySchema,
 } from "../domain/native/objcSwiftMetadata.js";
@@ -774,6 +775,9 @@ export const objcClassDiscoveryOutput = evidenceResultOf(
           file_declared_address: z.string().min(1),
         }),
       )
+      .optional(),
+    metadata_string_budget: nativeMetadataCoverageSchema
+      .extend({ facet: z.literal("metadata_string_budget") })
       .optional(),
     class_list_coverage: objcClassDiscoveryCoverageSchema
       .extend({

@@ -73,7 +73,7 @@ const resolveSuperclass = (
   read: ObjcDispatchReaders,
   address: bigint,
   className: string,
-  failures: string[],
+  failure: (...parts: string[]) => void,
 ): { name: string | null; address: string | null } => {
   const external = boundClassName(read, address + 8n);
   if (external !== undefined) return { name: external, address: null };
@@ -86,8 +86,13 @@ const resolveSuperclass = (
     };
   } catch (cause: unknown) {
     if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
-    failures.push(
-      `Superclass pointer ${hex(superclass)} of ${className} could not be decoded: ${errorMessage(cause)}`,
+    failure(
+      "Superclass pointer ",
+      hex(superclass),
+      " of ",
+      className,
+      " could not be decoded: ",
+      errorMessage(cause),
     );
     return { name: null, address: hex(superclass) };
   }
@@ -101,8 +106,8 @@ export const decodeObjcDispatchFacets = (input: {
   budget: DispatchRecordBudget;
   maxListSlots: number;
   result: ObjcSwiftMetadata;
+  failure: (...parts: string[]) => void;
 }): {
-  failures: string[];
   categoryIssues: DecodeIssue[];
   examined: number;
   categoriesExamined: number;
@@ -117,8 +122,8 @@ export const decodeObjcDispatchFacets = (input: {
     budget,
     maxListSlots,
     result,
+    failure,
   } = input;
-  const failures: string[] = [];
   const categoryIssues: DecodeIssue[] = [];
   let classObjectsExamined = 0;
   const maximumProjectedMethodBytes = NATIVE_COMMAND_OUTPUT_BUDGET_BYTES / 4;
@@ -249,7 +254,7 @@ export const decodeObjcDispatchFacets = (input: {
       u64: read.u64,
     },
     result,
-    failures,
+    failure,
   });
   // Each list scan has its own slot bound: zero and duplicate pointers do
   // not produce records, but still consume pointer-reading work. The bound
@@ -270,7 +275,7 @@ export const decodeObjcDispatchFacets = (input: {
       } catch (cause: unknown) {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
         const admitted = budget.admit();
-        failures.push(`${hex(field)}: ${errorMessage(cause)}`);
+        failure(`${hex(field)}: ${errorMessage(cause)}`);
         return err(admitted ? "unmapped" : "exhausted");
       }
     };
@@ -302,7 +307,7 @@ export const decodeObjcDispatchFacets = (input: {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
         // record() admits the slot itself before decoding, so admitting
         // again here would count one protocol twice.
-        failures.push(`${hex(field)}: ${errorMessage(cause)}`);
+        failure(`${hex(field)}: ${errorMessage(cause)}`);
       }
     }
   }
@@ -317,11 +322,9 @@ export const decodeObjcDispatchFacets = (input: {
     const roFlags = read.u32(ro);
     const root = (roFlags & 2) !== 0;
     const swiftInitialized = (roFlags & RO_HAS_SWIFT_INITIALIZER) !== 0;
-    const superclass = resolveSuperclass(read, address, name, failures);
+    const superclass = resolveSuperclass(read, address, name, failure);
     if (superclass.name === null && superclass.address === null && !root)
-      failures.push(
-        `Superclass of ${name} requires external binding resolution`,
-      );
+      failure("Superclass of ", name, " requires external binding resolution");
     const ivarList = read.pointer(ro + 48n);
     let ivarCount: number | null = meta ? null : 0;
     let classListTruncated = false;
@@ -351,7 +354,7 @@ export const decodeObjcDispatchFacets = (input: {
           if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
           // Unresolved offsets are recorded; the cause adds no identity.
           void cause;
-          failures.push(`Unresolved ivar offset pointer ${hex(encodedOffset)}`);
+          failure(`Unresolved ivar offset pointer ${hex(encodedOffset)}`);
         }
         const ivarName = read.string(read.pointer(entry + 8n));
         if (ivarName.length === 0)
@@ -437,9 +440,7 @@ export const decodeObjcDispatchFacets = (input: {
     });
     const adoptedProtocols = protocolReader.readList(ro + 40n, onTruncated);
     if (!adoptedProtocols.ok)
-      failures.push(
-        `Protocol list of ${name}: ${adoptedProtocols.error.reason}`,
-      );
+      failure("Protocol list of ", name, ": ", adoptedProtocols.error.reason);
     const protocols = adoptedProtocols.ok
       ? adoptedProtocols.value
       : adoptedProtocols.error.names;
@@ -482,7 +483,7 @@ export const decodeObjcDispatchFacets = (input: {
         readClass(read.pointer(address), true);
       } catch (cause) {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
-        failures.push(`Metaclass of ${name}: ${errorMessage(cause)}`);
+        failure("Metaclass of ", name, ": ", errorMessage(cause));
       }
     }
   };
@@ -529,7 +530,7 @@ export const decodeObjcDispatchFacets = (input: {
         // boundary it would break before appending the failure reason, and
         // with larger limits malformed classes would starve valid ones.
         unreadSlots++;
-        failures.push(`${hex(field)}: ${errorMessage(cause)}`);
+        failure(`${hex(field)}: ${errorMessage(cause)}`);
       }
     }
   }
@@ -549,7 +550,6 @@ export const decodeObjcDispatchFacets = (input: {
     localClassName: (address) => readLocalClass(read, address).name,
   });
   return {
-    failures,
     categoryIssues,
     examined: classObjectsExamined,
     categoriesExamined,
