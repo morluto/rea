@@ -140,6 +140,19 @@ describe("parseCliArgv", () => {
     expect(bound(["--limit=4", "--limit=8"], decimal).options).toEqual({
       limit: 8,
     });
+
+    const widths = {
+      options: z.object({
+        bits: cliDecimalField(z.literal([4, 8, 16, 32, 64]).optional()),
+      }),
+    };
+    expect(failure(["--bits=17", "--bits=16"], widths)).toMatchObject({
+      kind: "validation",
+      fieldErrors: [{ path: "bits", code: "invalid_union" }],
+    });
+    expect(bound(["--bits=8", "--bits=16"], widths).options).toEqual({
+      bits: 16,
+    });
   });
 
   it.each([
