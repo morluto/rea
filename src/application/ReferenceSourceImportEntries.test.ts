@@ -9,6 +9,18 @@ import {
 } from "../domain/referenceSourceGraph.js";
 import type { ReferenceSourceRead } from "../reference/ReferenceSourceReaderTypes.js";
 
+const expectedInternalEdge = (
+  fromPath: string,
+  to: string,
+  kind: "requires" | "imports",
+) => ({
+  from_path: fromPath,
+  to,
+  kind,
+  resolution: "internal",
+  parse_state: "parsed",
+});
+
 const sourceFile = (
   path: string,
   content: string,
@@ -146,20 +158,8 @@ it("resolves immediately invoked loaders from their proven source bases", () => 
   expect(
     parsed.relationships.filter(({ kind }) => kind === "requires"),
   ).toEqual([
-    {
-      from_path: "main.cjs",
-      to: "dep.cjs",
-      kind: "requires",
-      resolution: "internal",
-      parse_state: "parsed",
-    },
-    {
-      from_path: "main.mjs",
-      to: "sub/dep.cjs",
-      kind: "requires",
-      resolution: "internal",
-      parse_state: "parsed",
-    },
+    expectedInternalEdge("main.cjs", "dep.cjs", "requires"),
+    expectedInternalEdge("main.mjs", "sub/dep.cjs", "requires"),
   ]);
 });
 
@@ -281,55 +281,27 @@ it("resolves declared package mains and index fallback from source-owned fields"
     else Object.defineProperty(Object.prototype, "main", previous);
   }
 
-  expect(parsed.relationships).toContainEqual({
-    from_path: "main.cjs",
-    to: "fallback/index.js",
-    kind: "requires",
-    resolution: "internal",
-    parse_state: "parsed",
-  });
-  expect(parsed.relationships).toContainEqual({
-    from_path: "main.cjs",
-    to: "pkg/actual.js",
-    kind: "requires",
-    resolution: "internal",
-    parse_state: "parsed",
-  });
-  expect(parsed.relationships).toContainEqual({
-    from_path: "main.cjs",
-    to: "dep.js",
-    kind: "requires",
-    resolution: "internal",
-    parse_state: "parsed",
-  });
-  expect(parsed.relationships).toContainEqual({
-    from_path: "main.cts",
-    to: "typed/index.ts",
-    kind: "requires",
-    resolution: "internal",
-    parse_state: "parsed",
-  });
-  expect(parsed.relationships).toContainEqual({
-    from_path: "main.cts",
-    to: "typed.js",
-    kind: "requires",
-    resolution: "internal",
-    parse_state: "parsed",
-  });
-  expect(parsed.relationships).toContainEqual({
-    from_path: "main.cts",
-    to: "json-package/data.json",
-    kind: "requires",
-    resolution: "internal",
-    parse_state: "parsed",
-  });
-  expect(parsed.relationships).toContainEqual({
-    from_path: "main.cts",
-    to: "emitted.ts",
-    kind: "requires",
-    resolution: "internal",
-    parse_state: "parsed",
-  });
+  expect(parsed.relationships).toContainEqual(
+    expectedInternalEdge("main.cjs", "fallback/index.js", "requires"),
+  );
+  expect(parsed.relationships).toContainEqual(
+    expectedInternalEdge("main.cjs", "pkg/actual.js", "requires"),
+  );
+  expect(parsed.relationships).toContainEqual(
+    expectedInternalEdge("main.cjs", "dep.js", "requires"),
+  );
+  expect(parsed.relationships).toContainEqual(
+    expectedInternalEdge("main.cts", "typed/index.ts", "requires"),
+  );
+  expect(parsed.relationships).toContainEqual(
+    expectedInternalEdge("main.cts", "typed.js", "requires"),
+  );
+  expect(parsed.relationships).toContainEqual(
+    expectedInternalEdge("main.cts", "json-package/data.json", "requires"),
+  );
+  expect(parsed.relationships).toContainEqual(
+    expectedInternalEdge("main.cts", "emitted.ts", "requires"),
+  );
 });
 
 it("matches package manifests by exact or unique canonical directory identity", () => {
@@ -381,34 +353,10 @@ it("resolves extensionless imports and requires to .mts and .cts files and direc
   const parsed = parseReferenceSourceEntries(read, []);
   expect(parsed.relationships).toEqual(
     expect.arrayContaining([
-      {
-        from_path: "src/index.ts",
-        to: "src/esm.mts",
-        kind: "imports",
-        resolution: "internal",
-        parse_state: "parsed",
-      },
-      {
-        from_path: "src/index.ts",
-        to: "src/pkg-esm/index.mts",
-        kind: "imports",
-        resolution: "internal",
-        parse_state: "parsed",
-      },
-      {
-        from_path: "src/index.ts",
-        to: "src/cjs.cts",
-        kind: "requires",
-        resolution: "internal",
-        parse_state: "parsed",
-      },
-      {
-        from_path: "src/index.ts",
-        to: "src/pkg-cjs/index.cts",
-        kind: "requires",
-        resolution: "internal",
-        parse_state: "parsed",
-      },
+      expectedInternalEdge("src/index.ts", "src/esm.mts", "imports"),
+      expectedInternalEdge("src/index.ts", "src/pkg-esm/index.mts", "imports"),
+      expectedInternalEdge("src/index.ts", "src/cjs.cts", "requires"),
+      expectedInternalEdge("src/index.ts", "src/pkg-cjs/index.cts", "requires"),
     ]),
   );
 });
