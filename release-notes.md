@@ -1334,6 +1334,7 @@
 * **cyclonedx:** share complete Go report fixtures ([#15976](https://github.com/morluto/rea/issues/15976)) ([adc8321](https://github.com/morluto/rea/commit/adc83212af83df6afba0a937feb9ac75fbb46f5a))
 * **datetime:** share explicit spelling fixtures ([#15933](https://github.com/morluto/rea/issues/15933)) ([e8cc27f](https://github.com/morluto/rea/commit/e8cc27f1e814b6437ae7851a98c08a3c173b8316))
 * **deb:** share data TAR fixture wrapper ([#15830](https://github.com/morluto/rea/issues/15830)) ([1c464a5](https://github.com/morluto/rea/commit/1c464a504f01d43cb1655e6bf3aa497d9166967f))
+* **deb:** share data-entry fixture setup ([#17169](https://github.com/morluto/rea/issues/17169)) ([ddb177e](https://github.com/morluto/rea/commit/ddb177ea91d61be0a76407f657cc2fb9d6571d2a))
 * **deb:** share global PAX header fixtures ([#16299](https://github.com/morluto/rea/issues/16299)) ([13762a3](https://github.com/morluto/rea/commit/13762a3eb9e8c2b2732069917c61185195372ade))
 * **deb:** share package service fixture setup ([#16094](https://github.com/morluto/rea/issues/16094)) ([620ba57](https://github.com/morluto/rea/commit/620ba57b522989572c97e94c21b67ad8fc34d994))
 * **deb:** share XZ decoder call tracking ([#15890](https://github.com/morluto/rea/issues/15890)) ([93a81f0](https://github.com/morluto/rea/commit/93a81f06ff590f75150dc8bec74258b853346b32))
