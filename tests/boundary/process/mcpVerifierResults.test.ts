@@ -78,6 +78,7 @@ const summaryCandidate = {
   availability: { status: "available", code: null, reason: null },
   target_support: { status: "unknown", code: null, reason: "No target." },
   selected: false,
+  eligibility: "unevaluated",
 };
 const emptyTools = {
   client_requirements: {

@@ -25,6 +25,7 @@ import {
 import {
   AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
+  AnalysisResourceConstraintError,
   isAborted,
   cancelledBy,
   OwnerCancellation,
@@ -50,6 +51,8 @@ import type {
   BinarySessionPort,
   BinaryOpenResult,
   OpenSelectionReceipt,
+  BinarySessionStatusOptions,
+  BinarySessionStatusSnapshot,
 } from "./BinarySessionPort.js";
 import { binaryTargetSummary } from "./BinaryTargetSummary.js";
 import {
@@ -76,7 +79,7 @@ import {
   requiresNativeSourceAdmissionBeforeReplay,
   snapshotNotSavedLimitation,
 } from "./AnalysisSnapshotCache.js";
-import type { BinarySessionDetail } from "../../contracts/sessionStatusContract.js";
+import { pendingProviderCandidates } from "./AutoProviderSelectionPolicy.js";
 import {
   resolveSessionOpen,
   resolveSessionTarget,
@@ -95,6 +98,10 @@ import {
   type EngineCloseReport,
 } from "../../domain/engineCloseReport.js";
 import { closeAnalysisClient } from "../../providers/AnalysisClientCleanup.js";
+import {
+  createProviderSelectionEvidence,
+  type ProviderSelectionEvidenceOmission,
+} from "./ProviderSelectionEvidence.js";
 import { bundleExecutableProvenance } from "../../domain/apple/bundleExecutableProvenance.js";
 import {
   analysisErrorWithCleanupDependencies,
@@ -140,6 +147,9 @@ interface SessionBinding extends SessionRun {
   readonly target: BinaryTarget;
   readonly profile: AnalysisProfileCommitment | null;
   readonly profilelessWorkflowProfile?: AnalysisProfileCommitment;
+  readonly selectionEvidenceOmission?:
+    | ProviderSelectionEvidenceOmission
+    | undefined;
   nativeSourceAdmitted: boolean;
 }
 
@@ -404,10 +414,20 @@ export class BinarySession
    * falls through and a real client is started; an aborted caller leaves the
    * session untouched. Returns the fast-path result, or undefined to fall
    * through to the slow path.
+   *
+   * A caller can also express a new selection without changing the target or its
+   * analysis profile: asking explicitly for the provider that automatic
+   * selection already bound is the common case. The engine work is identical, so
+   * the client, its run ID, the snapshot binding, and any in-flight state are all
+   * retained and no provider is restarted. Only the selection fact changes, and
+   * it is still recorded and adopted — otherwise `selection_source` keeps
+   * reporting the earlier automatic decision and the caller's explicit choice
+   * leaves no Evidence at all.
    */
   async #tryRetainedFastPath(
     retained: SessionBinding,
     target: BinaryTarget,
+    route: SessionProviderRoute,
     options: Pick<BinarySessionOpenOptions, "signal" | "snapshot">,
   ): Promise<Result<BinaryTarget, AnalysisError> | undefined> {
     const live = await this.#retainedClientLive(retained.client, options);
@@ -418,8 +438,13 @@ export class BinarySession
       const imported = this.importAnalysisSnapshot(options.snapshot);
       if (!imported.ok) return imported;
     }
-    // Refresh selection facts from this open while keeping the live engine.
-    this.#active = { ...retained, target };
+    let selectionEvidenceOmission = retained.selectionEvidenceOmission;
+    if (route !== retained.route || selectionEvidenceOmission !== undefined) {
+      const recorded = this.#recordProviderSelection(target, route);
+      if (!recorded.ok) return recorded;
+      selectionEvidenceOmission = recorded.value;
+    }
+    this.#active = { ...retained, target, route, selectionEvidenceOmission };
     return ok(target);
   }
 
@@ -652,6 +677,7 @@ export class BinarySession
       const fastPath = await this.#tryRetainedFastPath(
         retained,
         target,
+        route,
         options,
       );
       if (fastPath !== undefined) return fastPath;
@@ -782,6 +808,16 @@ export class BinarySession
         return err(await this.#failedOpen(run, previous, imported.error));
       }
     }
+    const recorded = this.#recordProviderSelection(target, route);
+    if (!recorded.ok) {
+      this.#active = undefined;
+      return err(await this.#failedOpen(run, previous, recorded.error));
+    }
+    if (recorded.value !== undefined)
+      this.#active = {
+        ...this.#active,
+        selectionEvidenceOmission: recorded.value,
+      };
     return ok(target);
   }
 
@@ -899,6 +935,40 @@ export class BinarySession
         );
       return ok(value);
     });
+  }
+
+  /**
+   * Retain the deterministic selection decision for an admitted target.
+   *
+   * Both admission paths record it: the slow path for a newly built route, and
+   * the retained fast path when the caller expressed a different selection that
+   * reuses the live client. Neither path invents a second record for the same
+   * decision — an equivalent reopen resolves an identical selection, whose
+   * Evidence identity already exists, so the ledger reports a duplicate. The
+   * record carries no analysis profile and is never registered in the snapshot
+   * cache, so it can neither replay provider results nor claim provider-produced
+   * observations.
+   */
+  #recordProviderSelection(
+    target: BinaryTarget,
+    route: SessionProviderRoute,
+  ): Result<ProviderSelectionEvidenceOmission | undefined, AnalysisError> {
+    const selection = route.selection;
+    if (selection === undefined || selection.candidates.length === 0)
+      return ok(undefined);
+    const created = createProviderSelectionEvidence(target, selection);
+    if (!created.ok) return created;
+    const recorded = this.recordEvidence(created.value);
+    if (recorded.ok) return ok(undefined);
+    const failure = recorded.error;
+    // Target admission has its own authority and cleanup. The bounded
+    // investigation ledger can refuse this optional history independently.
+    if (
+      failure instanceof AnalysisResourceConstraintError &&
+      (failure.resource === "capacity" || failure.resource === "memory")
+    )
+      return ok(failure.resource);
+    return recorded;
   }
 
   /**
@@ -1355,24 +1425,22 @@ export class BinarySession
   }
 
   /** Describe the active binary session. */
-  status(
-    options: {
-      readonly signal?: AbortSignal;
-      readonly detail?: BinarySessionDetail;
-      readonly refreshCandidates?: boolean;
-    } = {},
-  ): Promise<JsonValue> {
+  async status(options?: BinarySessionStatusOptions): Promise<JsonValue> {
+    return (await this.statusSnapshot(options)).status;
+  }
+
+  statusSnapshot(
+    options: BinarySessionStatusOptions = {},
+  ): Promise<BinarySessionStatusSnapshot> {
     return options.refreshCandidates === true
       ? this.#serialize(() => this.#status(options), { abortPrompts: false })
       : this.#status(options);
   }
 
   /** Keep an explicit candidate refresh ordered with target transitions. */
-  #status(options: {
-    readonly signal?: AbortSignal;
-    readonly detail?: BinarySessionDetail;
-    readonly refreshCandidates?: boolean;
-  }): Promise<JsonValue> {
+  async #status(
+    options: BinarySessionStatusOptions,
+  ): Promise<BinarySessionStatusSnapshot> {
     const resourceRun = this.#activeBundleResources;
     const run =
       this.#active ??
@@ -1381,7 +1449,9 @@ export class BinarySession
       this.#pendingCleanup?.run;
     const client = run?.client;
     const cleanupRetry = this.#statusCleanupRetry();
-    return binarySessionStatus({
+    const route = this.#currentRoute();
+    const selectionEvidenceOmission = this.#active?.selectionEvidenceOmission;
+    const status = await binarySessionStatus({
       ...options,
       investigation: this.investigationStatistics(),
       target: this.#active?.target,
@@ -1391,7 +1461,10 @@ export class BinarySession
             bundleResourceRoot: resourceRun.root,
             resourceCapabilities: resourceRun.capabilities,
           }),
-      route: this.#currentRoute(),
+      route,
+      ...(selectionEvidenceOmission === undefined
+        ? {}
+        : { selectionEvidenceOmission }),
       router: this.#providerRouter,
       runtimeUnavailability: this.#runtimeAvailability.entries,
       runId: run?.runId,
@@ -1403,6 +1476,10 @@ export class BinarySession
         this.#externalMutationCleanupFailure?.cleanupIncomplete === true ||
         this.#retainsCloseCleanup(),
     });
+    return {
+      status,
+      pendingProviderCandidates: pendingProviderCandidates(route.selection),
+    };
   }
 
   /** Return the immutable artifact identity captured before its provider started. */

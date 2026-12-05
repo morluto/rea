@@ -10,6 +10,7 @@ import type { JsonValue } from "../../domain/jsonValue.js";
 import type { AnalysisSnapshot } from "../../domain/analysisSnapshot.js";
 import type { AnalysisProfileCommitment } from "../../domain/analysisProfile.js";
 import type { AnalysisProviderSelector } from "../../domain/providerSelection.js";
+import type { AnalysisProviderCandidateStatus } from "./AnalysisProviderRegistry.js";
 import type { BinarySessionDetail } from "../../contracts/sessionStatusContract.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { AnalysisCleanupRetry } from "../../domain/analysisErrorRecovery.js";
@@ -63,6 +64,18 @@ export type BinaryOpenResult =
     };
 
 /** Target lifecycle used by CLI and MCP without exposing a concrete provider. */
+export interface BinarySessionStatusOptions {
+  readonly signal?: AbortSignal;
+  readonly detail?: BinarySessionDetail;
+  readonly refreshCandidates?: boolean;
+}
+
+export interface BinarySessionStatusSnapshot {
+  readonly status: JsonValue;
+  /** Selection-time facts for operation advice, including in summary mode. */
+  readonly pendingProviderCandidates: readonly AnalysisProviderCandidateStatus[];
+}
+
 export interface BinarySessionPort
   extends AnalysisOperationPort, InvestigationRecordPort {
   retainedEvidenceCount(): number;
@@ -148,11 +161,10 @@ export interface BinarySessionPort
     },
   ): Promise<Result<ClosedWithSnapshot, AnalysisError>>;
   /** Default complete detail; summary omits provider diagnostics and candidate capabilities. */
-  status(options?: {
-    readonly signal?: AbortSignal;
-    readonly detail?: BinarySessionDetail;
-    readonly refreshCandidates?: boolean;
-  }): Promise<JsonValue>;
+  status(options?: BinarySessionStatusOptions): Promise<JsonValue>;
+  statusSnapshot(
+    options?: BinarySessionStatusOptions,
+  ): Promise<BinarySessionStatusSnapshot>;
   activeTarget(): BinaryTarget | undefined;
   /** What the session holds now, as session admission reads it. */
   sessionLane(): SessionLane;

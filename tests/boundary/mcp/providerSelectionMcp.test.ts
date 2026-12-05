@@ -412,7 +412,7 @@ describe("provider selection over MCP", () => {
     const session = composeBinarySession(
       new AnalysisProviderRegistry([
         candidate("beta", starts),
-        candidate("alpha", starts),
+        candidate("alpha", starts, true, true),
       ]),
     );
     const server = createServer(
@@ -461,9 +461,34 @@ describe("provider selection over MCP", () => {
     expect(malformed.isError).toBe(true);
     expect(starts).toEqual([]);
 
-    const ambiguous = await mcp.callTool({
+    const pending = await mcp.callTool({
       name: "open_binary",
       arguments: { path: target },
+    });
+    expect(pending.isError).not.toBe(true);
+    for (const detail of ["summary", "complete"] as const) {
+      const status = await sessionStatusOf(mcp, { detail });
+      expect(status.parsed).toMatchObject({
+        open: true,
+        analysis_provider_selection_state: "selection_required",
+        analysis_provider_binding: null,
+        analysis_provider_candidates: [
+          { provider: { id: "alpha", version: "1" }, eligibility: "eligible" },
+          { provider: { id: "beta", version: "1" }, eligibility: "eligible" },
+        ],
+      });
+      expect(
+        expandToolAvailability(status.parsed.tool_availability).find(
+          ({ name }) => name === "read_bytes",
+        ),
+      ).toMatchObject({
+        reason: "provider_selection_required",
+        remediation: expect.stringMatching(/one of: alpha\.$/u),
+      });
+    }
+    const ambiguous = await mcp.callTool({
+      name: "read_bytes",
+      arguments: { address: "0x1000", length: 4 },
     });
     expect(ambiguous.isError).toBe(true);
     expect(structured(ambiguous)).toMatchObject({
@@ -472,9 +497,7 @@ describe("provider selection over MCP", () => {
         details: {
           selection_reason: "ambiguous",
           requested_provider_id: "auto",
-          candidate_ids: ["alpha", "beta"],
-          target_at_open_completion: null,
-          provider_id_at_open_completion: null,
+          candidate_ids: ["alpha"],
         },
       },
     });
@@ -577,10 +600,12 @@ it("offers admitted providers and retains unconfigured rejections", async () => 
   await server.connect(serverTransport);
   await mcp.connect(clientTransport);
 
-  const ambiguous = await mcp.callTool({
+  const pending = await mcp.callTool({
     name: "open_binary",
     arguments: { path: target },
   });
+  expect(pending.isError).not.toBe(true);
+  const ambiguous = await mcp.callTool({ name: "address_name", arguments: {} });
   expect(ambiguous.isError).toBe(true);
   expect(structured(ambiguous)).toMatchObject({
     error: {
@@ -676,6 +701,7 @@ const candidateStatus = (candidates: unknown) =>
         ({
           provider,
           selected,
+          eligibility,
           selection_source,
           availability,
           target_support,
@@ -694,6 +720,7 @@ const candidateStatus = (candidates: unknown) =>
           return {
             provider,
             selected,
+            eligibility,
             selection_source,
             availability: state(availability),
             target_support: state(target_support),
@@ -1291,6 +1318,7 @@ const candidate = (
   id: string,
   starts: string[],
   available = true,
+  readsBytes = false,
 ): AnalysisProviderCandidate => {
   const identity: ProviderIdentity = {
     id,
@@ -1299,7 +1327,12 @@ const candidate = (
   };
   return {
     identity: () => identity,
-    capabilities: () => [capability(identity)],
+    capabilities: () => [
+      capability(identity),
+      ...(readsBytes
+        ? [{ ...capability(identity), operation: "read_bytes" as const }]
+        : []),
+    ],
     inspectAvailability: () =>
       available
         ? {

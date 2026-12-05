@@ -132,6 +132,7 @@ const candidate = (
     diagnostics: {},
   },
   selected: true,
+  eligibility: "eligible",
   capabilities,
   selectionSource: "auto-single-candidate",
   rejections: [],
@@ -703,6 +704,7 @@ const rejectedCandidate = (
     diagnostics: { architecture: "arm64" },
   },
   selected: false,
+  eligibility: "ineligible",
   selectionSource: null,
   rejections: [
     {
@@ -727,6 +729,7 @@ describe("binary session summary projection", () => {
   it("keeps each candidate's status, code and reason in summary without diagnostics or capability sets", async () => {
     const pending: AnalysisProviderCandidateStatus = {
       ...candidate(providerA, selectedCapabilities),
+      eligibility: "unevaluated",
       availability: {
         status: "unknown",
         code: null,
@@ -767,6 +770,7 @@ describe("binary session summary projection", () => {
           reason: "No target is open.",
         },
         selected: true,
+        eligibility: "unevaluated",
         selection_source: "auto-single-candidate",
         rejections: [],
       },
@@ -783,6 +787,7 @@ describe("binary session summary projection", () => {
           reason: support.reason,
         },
         selected: false,
+        eligibility: "ineligible",
         selection_source: null,
         rejections: [
           {

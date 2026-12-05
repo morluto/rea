@@ -233,11 +233,12 @@ it("tags nonretainable native output only when it is materialized, without extra
   try {
     const opened = await session.open(path, { providerId: "ghidra" });
     if (!opened.ok) throw opened.error;
+    const admittedRecords = session.exportEvidenceBundle().records;
     const parameters = { address: "0x1000" };
     const executed = await session.execute("read_bytes", parameters);
     if (!executed.ok) throw executed.error;
     expect(executed.value.evidenceId).toBeUndefined();
-    expect(session.exportEvidenceBundle().records).toHaveLength(0);
+    expect(session.exportEvidenceBundle().records).toEqual(admittedRecords);
     // Materialize after the active route is gone: provenance belongs to the dispatch.
     expect((await session.close()).ok).toBe(true);
     const materialized = completedOperationEvidence(
@@ -253,7 +254,7 @@ it("tags nonretainable native output only when it is materialized, without extra
     expect(materialized.value.provider_selection?.selection_source).toBe(
       "request",
     );
-    expect(session.exportEvidenceBundle().records).toHaveLength(0);
+    expect(session.exportEvidenceBundle().records).toEqual(admittedRecords);
   } finally {
     await session.dispose();
   }
@@ -391,6 +392,7 @@ it.each(["ghidra", "managed-static"])(
     try {
       const opened = await session.open(path, { providerId: id });
       if (!opened.ok) throw opened.error;
+      const admittedRecords = session.exportEvidenceBundle().records;
       const parameters = { address: "0x1000", length: 1 };
       let issued: AnalysisExecution | undefined;
       const composed = await executeComposedWorkflow(
@@ -412,7 +414,7 @@ it.each(["ghidra", "managed-static"])(
         id === "ghidra" ? "request" : undefined,
       );
       expect(composed.value.evidenceLinks).toContain(source.evidence_id);
-      expect(session.exportEvidenceBundle().records).toHaveLength(0);
+      expect(session.exportEvidenceBundle().records).toEqual(admittedRecords);
       if (issued === undefined)
         throw new Error("Expected the workflow's completed execution");
       const rematerialized = completedOperationEvidence(
@@ -603,6 +605,9 @@ it.each(["ghidra", "artifact-graph"])(
     try {
       const opened = await session.open(path, { providerId: id });
       if (!opened.ok) throw opened.error;
+      expect(await session.status()).toMatchObject({
+        analysis_provider_selection_evidence_omitted: "capacity",
+      });
       const source = createEvidence(
         opened.value,
         provider.identity(),
@@ -659,6 +664,9 @@ it("omits recovery before materialization when authentication headroom is exhaus
   try {
     const opened = await session.open(path, { providerId: "ghidra" });
     if (!opened.ok) throw opened.error;
+    expect(await session.status()).toMatchObject({
+      analysis_provider_selection_evidence_omitted: "memory",
+    });
     sources.push(
       createEvidence(
         opened.value,
@@ -677,6 +685,33 @@ it("omits recovery before materialization when authentication headroom is exhaus
       reason: "insufficient-authentication-headroom",
     });
     expect(session.exportEvidenceBundle().records).toHaveLength(0);
+  } finally {
+    await session.dispose();
+  }
+});
+
+it("retries selection Evidence retention on a reopen after memory pressure clears", async () => {
+  const [path] = await createBinarySessionTargets();
+  let availableAuthenticationBytes = 0;
+  const records = new InvestigationRecords({
+    availableAuthenticationBytes: () => availableAuthenticationBytes,
+  });
+  const { session } = fixture("ghidra", [], "inline", [], records);
+  try {
+    const opened = await session.open(path, { providerId: "ghidra" });
+    if (!opened.ok) throw opened.error;
+    expect(await session.status()).toMatchObject({
+      analysis_provider_selection_evidence_omitted: "memory",
+    });
+    availableAuthenticationBytes = Number.MAX_SAFE_INTEGER;
+    const reopened = await session.open(path);
+    if (!reopened.ok) throw reopened.error;
+    expect(await session.status()).not.toHaveProperty(
+      "analysis_provider_selection_evidence_omitted",
+    );
+    expect(session.exportEvidenceBundle().records).toMatchObject([
+      { predicate_type: "rea.provider-selection" },
+    ]);
   } finally {
     await session.dispose();
   }
@@ -801,6 +836,7 @@ it("includes native selection in the session's first retained-record admission",
   try {
     const opened = await session.open(path, { providerId: "ghidra" });
     if (!opened.ok) throw opened.error;
+    const admittedRecords = session.exportEvidenceBundle().records;
     const refused = await session.execute("address_name", {
       address: "0x1000",
       document: "fixture",
@@ -809,7 +845,7 @@ it("includes native selection in the session's first retained-record admission",
       ok: false,
       error: { _tag: "AnalysisResourceConstraintError", resource: "memory" },
     });
-    expect(session.exportEvidenceBundle().records).toHaveLength(0);
+    expect(session.exportEvidenceBundle().records).toEqual(admittedRecords);
   } finally {
     admission.mockRestore();
     await session.dispose();
@@ -848,6 +884,7 @@ it.each(["recover", "omit", "normal"] as const)(
     try {
       const opened = await session.open(path, { providerId: "ghidra" });
       if (!opened.ok) throw opened.error;
+      const admittedRecords = session.exportEvidenceBundle().records;
       const parameters = { address: "0x1000", name: "renamed" };
       const result = await session.execute("set_address_name", parameters);
       expect(
@@ -910,7 +947,7 @@ it.each(["recover", "omit", "normal"] as const)(
           },
         });
       }
-      expect(session.exportEvidenceBundle().records).toHaveLength(0);
+      expect(session.exportEvidenceBundle().records).toEqual(admittedRecords);
     } finally {
       admission.mockRestore();
       await session.dispose();

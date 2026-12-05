@@ -1340,7 +1340,11 @@ With complete detail, the `effects` and `annotations` arrays list the true
 members of their fixed vocabularies. A known member omitted from either array is false. This applies
 only to these closed flag sets; it does not make an omitted tool, provider, mode,
 or limitation false. Keep availability reasons, remediation, client-feature
-requirements, and mode facts inline with the grouped tool names. The optional
+requirements, and mode facts inline with the grouped tool names.
+`provider_selection_required` names eligible providers that can supply the
+requested operation's missing prerequisites. Both detail levels use the
+admitted selection and include operations the current route already supplies
+through auxiliary providers. The optional
 inputs `expected_package_version`, `expected_catalog_digest`, and
 `expected_server_path` compare the live session with the caller's expectations.
 
@@ -1378,8 +1382,9 @@ new analysis profile or start a provider client. Later transitions and analysis
 calls wait for the inspection to finish, including cleanup. Current-route capabilities
 remain those of the bound session. Candidate statuses can still be unknown when
 an inspection cannot complete.
-`open_binary` with an explicit `provider_id` performs a new selection. Reopening
-the same target without `provider_id` reuses its current route. A changed route
+`open_binary` with a concrete `provider_id` performs a new selection. Reopening
+the same target without `provider_id` reuses its current route. Explicit `auto`
+also reuses the route when it was resolved with `auto`. A changed route
 can retire the previous engine and its ephemeral edits. Each candidate's capability sets, returned with complete detail,
 describe that possible provider;
 they do not select it. The top-level `capabilities` describe the current route,
@@ -1390,13 +1395,38 @@ analysis client. `open_binary.provider_id` accepts a concrete provider ID or
 `auto`; it uses the same parser and selection policy as CLI `--provider` and
 `REA_ANALYSIS_PROVIDER`. A successful deep open exposes one immutable provider,
 concrete version, selection source, and complete analysis profile through
-`analysis_provider_binding`. Ambiguity and unknown, unavailable, or unsupported
-choices return typed selection details. A selected provider is never replaced
+`analysis_provider_binding`. Unknown, unavailable, or unsupported choices
+return typed selection details. A selected provider is never replaced
 automatically after a runtime failure. When the bound route does not declare an
 operation, its error points to `binary_session` with `detail: "complete"` for
 candidate capabilities and an explicit `open_binary` provider choice. A
 candidate's availability does not guarantee support for the selected target;
 switching may discard provider session edits, and retained Evidence does not restore them.
+
+`analysis_provider_selection_state` is `bound` when an engine is selected,
+`selection_required` when multiple providers qualify, and `unbound` when no
+deep binding is needed or eligible. It is `null` before target selection.
+Per-candidate `eligibility` is `eligible` after a matching profile is resolved,
+`ineligible` after a failed prerequisite, or `unevaluated` when eligibility was
+omitted, as in target-free discovery, status refresh or auxiliary-only admission.
+Eligible candidates carry their resolved provider version in identity and capabilities.
+
+`open_binary` admits a target with pending selection without starting a deep
+engine. Reopen that target with a concrete `provider_id` before a deep operation.
+While selection is pending, an operation with eligible providers returns
+`details.selection_reason: "ambiguous"` and names the candidates that can supply it.
+
+Each distinct decision involving configured candidates retains one
+`rea.provider-selection` Evidence record with
+the selector, decision rule, provider and candidate facts. Its authority is
+`analyst-inference`, confidence is `derived`, and `caller_rationale` is `null`.
+Equivalent reopens reuse the Evidence identity. A new choice for the same
+live provider updates the selection and retains the engine, run ID and snapshot.
+If the investigation's capacity or memory budget is exhausted, target
+admission continues and `analysis_provider_selection_evidence_omitted` reports
+the limiting resource. A subsequent open can retry retaining the decision.
+Selection Evidence carries no analysis profile and is separate from the provider
+provenance attached to fresh analysis observations.
 
 When the selected provider reports `release_verification` in its binding,
 the status compares its reported release version at binding with the provider's

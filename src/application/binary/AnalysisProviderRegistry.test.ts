@@ -221,7 +221,12 @@ describe("inspection without deep binding", () => {
     });
     expect(await registry.select(DATABASE_TARGET, "auto")).toMatchObject({
       ok: true,
-      value: { binding: null },
+      value: {
+        binding: null,
+        selectionState: "unbound",
+        // No deep profile was resolved, so the record must say why.
+        unboundReason: "auxiliary-inspection",
+      },
     });
     expect(await registry.select(DATABASE_TARGET, "missing")).toMatchObject({
       ok: false,
@@ -229,15 +234,21 @@ describe("inspection without deep binding", () => {
     });
   });
 
-  it("preserves ordinary ambiguity when auxiliary inspection does not cover the target", async () => {
+  it("reports a selection-required state when auxiliary inspection does not cover the target", async () => {
     const registry = new AnalysisProviderRegistry(
       [candidate("alpha").provider, candidate("beta").provider],
       "auto",
       () => false,
     );
+    // Two eligible providers: the target is admitted without a binding and the
+    // tie is reported as a pending choice rather than rejected as ambiguity.
     expect(await registry.select(DATABASE_TARGET)).toMatchObject({
-      ok: false,
-      error: { reason: "ambiguous" },
+      ok: true,
+      value: {
+        selectionState: "selection_required",
+        binding: null,
+        requestedProviderId: "auto",
+      },
     });
     const controller = new AbortController();
     controller.abort();
@@ -250,6 +261,152 @@ describe("inspection without deep binding", () => {
 });
 
 describe("analysis provider registry: selection failures", () => {
+  it("offers only admitted providers for ambiguous automatic selection", async () => {
+    const alpha = candidate("alpha");
+    const beta = candidate("beta");
+    const ghidra = candidate("ghidra", {
+      available: false,
+      unconfigured: true,
+    });
+    const kuna = candidate("kuna", {
+      available: false,
+      unconfigured: true,
+    });
+    const registry = new AnalysisProviderRegistry([
+      alpha.provider,
+      beta.provider,
+      ghidra.provider,
+      kuna.provider,
+    ]);
+
+    const pending = await registry.select(DATABASE_TARGET);
+    if (!pending.ok) throw pending.error;
+    // The tie is admitted without a binding; unconfigured engines stay
+    // ineligible instead of being offered as choices.
+    expect(pending.value).toMatchObject({
+      requestedProviderId: "auto",
+      selectionState: "selection_required",
+      binding: null,
+      candidates: [
+        { provider: { id: "alpha" }, eligibility: "eligible" },
+        { provider: { id: "beta" }, eligibility: "eligible" },
+        { provider: { id: "ghidra" }, eligibility: "ineligible" },
+        { provider: { id: "kuna" }, eligibility: "ineligible" },
+      ],
+    });
+    // The typed deep-operation error keeps the admitted choices and the
+    // unconfigured rejections apart.
+    expect(
+      projectAnalysisError(
+        registry.unboundOperationError("address_name", pending.value),
+      ),
+    ).toMatchObject({
+      details: {
+        selection_reason: "ambiguous",
+        candidate_ids: ["alpha", "beta"],
+        rejections: [
+          { provider_id: "ghidra", code: "not_configured" },
+          { provider_id: "kuna", code: "not_configured" },
+        ],
+      },
+    });
+
+    for (const selected of [
+      await registry.select(DATABASE_TARGET, "alpha"),
+      await registry.select(DATABASE_TARGET, "beta"),
+    ])
+      expect(selected).toMatchObject({ ok: true });
+    expect([
+      ...alpha.created,
+      ...beta.created,
+      ...ghidra.created,
+      ...kuna.created,
+    ]).toEqual([]);
+  });
+});
+
+describe("analysis provider registry: selection failure details", () => {
+  it("returns actionable unknown, unavailable, and unsupported failures", async () => {
+    const unavailable = candidate("alpha", { available: false });
+    const registry = new AnalysisProviderRegistry([unavailable.provider]);
+
+    const unknown = await registry.select(DATABASE_TARGET, "missing");
+    expect(unknown.ok).toBe(false);
+    if (!unknown.ok)
+      expect(projectAnalysisError(unknown.error)).toMatchObject({
+        details: {
+          selection_reason: "unknown_provider",
+          requested_provider_id: "missing",
+          candidate_ids: ["alpha"],
+        },
+      });
+
+    const rejected = await registry.select(DATABASE_TARGET, "alpha");
+    expect(rejected.ok).toBe(false);
+    if (!rejected.ok)
+      expect(projectAnalysisError(rejected.error)).toMatchObject({
+        code: "provider_unavailable",
+        details: {
+          rejections: [
+            {
+              provider_id: "alpha",
+              code: "runtime_missing",
+              diagnostics: { executable_path: "/opt/alpha/bin/analyze" },
+            },
+          ],
+        },
+      });
+
+    const unsupported = await new AnalysisProviderRegistry([
+      candidate("alpha", { available: false }).provider,
+    ]).select(ARTIFACT_TARGET, "alpha");
+    if (unsupported.ok)
+      throw new Error("expected unsupported target rejection");
+    expect(unsupported.error).toBeInstanceOf(ProviderSelectionError);
+    if (
+      !unsupported.ok &&
+      unsupported.error instanceof ProviderSelectionError
+    ) {
+      expect(unsupported.error).toMatchObject({
+        reason: "target_unsupported",
+      });
+      expect(unsupported.error.rejections.map(({ code }) => code)).toEqual([
+        "runtime_missing",
+        "target_kind_unsupported",
+      ]);
+    }
+  });
+
+  it("keeps artifact-only targets unbound under auto or environment preference", async () => {
+    const alpha = candidate("alpha");
+    const environment = new AnalysisProviderRegistry([alpha.provider], "alpha");
+    const automatic = new AnalysisProviderRegistry([alpha.provider]);
+
+    for (const registry of [environment, automatic]) {
+      const selected = await registry.select(ARTIFACT_TARGET);
+      expect(selected).toMatchObject({
+        ok: true,
+        value: {
+          binding: null,
+          candidates: [
+            {
+              selected: false,
+              targetSupport: {
+                status: "unsupported",
+                code: "target_kind_unsupported",
+              },
+            },
+          ],
+        },
+      });
+    }
+    const explicit = await automatic.select(ARTIFACT_TARGET, "alpha");
+    if (explicit.ok) throw new Error("expected provider selection rejection");
+    expect(explicit.error).toBeInstanceOf(ProviderSelectionError);
+    if (explicit.error instanceof ProviderSelectionError)
+      expect(explicit.error.reason).toBe("target_unsupported");
+  });
+
   it("rejects an unknown environment preference even when every candidate rejects the target", async () => {
     const alpha = candidate("alpha");
     const misconfigured = new AnalysisProviderRegistry(
@@ -499,10 +656,11 @@ describe("analysis provider registry: rejection diagnostics", () => {
       alpha.provider,
     ]);
 
-    const ambiguous = await registry.select(DATABASE_TARGET);
-    if (ambiguous.ok) throw new Error("Expected automatic selection ambiguity");
-    expect(ambiguous.error).toBeInstanceOf(ProviderSelectionError);
-    expect(ambiguous.error).toMatchObject({
+    const pending = await registry.select(DATABASE_TARGET);
+    if (!pending.ok) throw pending.error;
+    expect(pending.value.selectionState).toBe("selection_required");
+    const error = registry.unboundOperationError("address_name", pending.value);
+    expect(error).toMatchObject({
       reason: "ambiguous",
       requestedProviderId: "auto",
       candidateIds: ["alpha", "beta"],
@@ -520,7 +678,7 @@ describe("analysis provider registry: rejection diagnostics", () => {
         },
       ],
     });
-    expect(projectAnalysisError(ambiguous.error)).toMatchObject({
+    expect(projectAnalysisError(error)).toMatchObject({
       details: {
         selection_reason: "ambiguous",
         candidate_ids: ["alpha", "beta"],
@@ -901,6 +1059,229 @@ describe("analysis provider registry: profile and cleanup failures", () => {
         expect(await registry.closeOwnedResources()).toEqual(ok(null));
       },
     ]);
+  });
+});
+
+describe("analysis provider registry: agent-driven selection", () => {
+  it("admits a target for explicit selection when two providers are eligible", async () => {
+    // Registration order must not affect the admitted state or the reporting.
+    for (const providers of [
+      [candidate("beta"), candidate("alpha")],
+      [candidate("alpha"), candidate("beta")],
+    ]) {
+      const registry = new AnalysisProviderRegistry(
+        providers.map(({ provider }) => provider),
+      );
+      const selected = await registry.select(DATABASE_TARGET);
+      expect(selected).toMatchObject({
+        ok: true,
+        value: {
+          requestedProviderId: "auto",
+          binding: null,
+          selectionState: "selection_required",
+          candidates: [
+            {
+              provider: { id: "alpha" },
+              eligibility: "eligible",
+              selected: false,
+            },
+            {
+              provider: { id: "beta" },
+              eligibility: "eligible",
+              selected: false,
+            },
+          ],
+        },
+      });
+      for (const { created } of providers) expect(created).toEqual([]);
+    }
+  });
+
+  it("treats three eligible candidates as selection-required with stable ordering", async () => {
+    const registry = new AnalysisProviderRegistry(
+      ["gamma", "alpha", "beta"].map((id) => candidate(id).provider),
+    );
+    const selected = await registry.select(DATABASE_TARGET);
+    if (!selected.ok) throw selected.error;
+    expect(selected.value.selectionState).toBe("selection_required");
+    expect(selected.value.binding).toBeNull();
+    expect(
+      selected.value.candidates.map(({ provider }) => provider.id),
+    ).toEqual(["alpha", "beta", "gamma"]);
+    expect(
+      selected.value.candidates.map(({ eligibility }) => eligibility),
+    ).toEqual(["eligible", "eligible", "eligible"]);
+  });
+
+  it("keeps an available but target-incompatible provider unbound", async () => {
+    const alpha = candidate("alpha");
+    const registry = new AnalysisProviderRegistry([alpha.provider]);
+    const selected = await registry.select(ARTIFACT_TARGET);
+    if (!selected.ok) throw selected.error;
+    expect(selected.value).toMatchObject({
+      selectionState: "unbound",
+      binding: null,
+      candidates: [
+        {
+          eligibility: "ineligible",
+          targetSupport: {
+            status: "unsupported",
+            code: "target_kind_unsupported",
+          },
+        },
+      ],
+    });
+    expect(alpha.created).toEqual([]);
+
+    const operation = registry.unboundOperationError(
+      "address_name",
+      selected.value,
+    );
+    expect(operation).toMatchObject({
+      reason: "target_unsupported",
+      operation: "address_name",
+      candidateIds: ["alpha"],
+    });
+  });
+
+  it("keeps unavailable and unresolvable providers unbound and ineligible", async () => {
+    const unavailable = candidate("alpha", { available: false });
+    const unresolved = candidate("beta", { profile: "missing" });
+    const invalid = candidate("gamma", { profile: "error" });
+    const registry = new AnalysisProviderRegistry([
+      unavailable.provider,
+      unresolved.provider,
+      invalid.provider,
+    ]);
+
+    const selected = await registry.select(DATABASE_TARGET);
+    if (!selected.ok) throw selected.error;
+    expect(selected.value.selectionState).toBe("unbound");
+    expect(selected.value.binding).toBeNull();
+    expect(
+      selected.value.candidates.map(({ provider, eligibility }) => ({
+        id: provider.id,
+        eligibility,
+      })),
+    ).toEqual([
+      { id: "alpha", eligibility: "ineligible" },
+      { id: "beta", eligibility: "ineligible" },
+      { id: "gamma", eligibility: "ineligible" },
+    ]);
+    expect(
+      selected.value.candidates.map(({ availability }) => availability.code),
+    ).toEqual(["runtime_missing", "version_unresolved", "version_unresolved"]);
+    for (const fixture of [unavailable, unresolved, invalid])
+      expect(fixture.created).toEqual([]);
+
+    // A prerequisite or profile failure is not the same as awaiting a choice.
+    expect(
+      registry.unboundOperationError("address_name", selected.value),
+    ).toMatchObject({ reason: "provider_unavailable" });
+  });
+
+  it("reports ambiguous only at the operation boundary before a choice", async () => {
+    const registry = new AnalysisProviderRegistry([
+      candidate("alpha").provider,
+      candidate("beta").provider,
+    ]);
+    const selected = await registry.select(DATABASE_TARGET);
+    if (!selected.ok) throw selected.error;
+
+    const operation = registry.unboundOperationError(
+      "address_name",
+      selected.value,
+    );
+    expect(operation).toMatchObject({
+      _tag: "ProviderSelectionError",
+      reason: "ambiguous",
+      requestedProviderId: "auto",
+      operation: "address_name",
+      candidateIds: ["alpha", "beta"],
+    });
+    expect(operation.userMessage).toContain("Choose one with provider_id");
+  });
+});
+
+describe("analysis provider registry: selection precedence", () => {
+  it("keeps explicit and configured preferences ahead of automatic selection", async () => {
+    const registry = new AnalysisProviderRegistry(
+      [candidate("alpha").provider, candidate("beta").provider],
+      "beta",
+    );
+
+    // An explicit concrete request wins over the configured preference.
+    expect(await registry.select(DATABASE_TARGET, "alpha")).toMatchObject({
+      ok: true,
+      value: {
+        selectionState: "bound",
+        binding: {
+          identity: { id: "alpha" },
+          selectionSource: "request",
+        },
+      },
+    });
+    // The configured preference wins when the request omits a selector.
+    expect(await registry.select(DATABASE_TARGET)).toMatchObject({
+      ok: true,
+      value: {
+        selectionState: "bound",
+        binding: {
+          identity: { id: "beta" },
+          selectionSource: "environment",
+        },
+      },
+    });
+    // An explicit `auto` still asks REA to decide, so it reports the tie.
+    expect(await registry.select(DATABASE_TARGET, "auto")).toMatchObject({
+      ok: true,
+      value: {
+        selectionState: "selection_required",
+        binding: null,
+        requestedProviderId: "auto",
+      },
+    });
+  });
+
+  it("cancels automatic evaluation before admitting a selection-required target", async () => {
+    const alpha = candidate("alpha");
+    const controller = new AbortController();
+    const beta = candidate("beta");
+    const interrupting: AnalysisProviderCandidate = {
+      ...beta.provider,
+      resolveAnalysisProfile: (target, options) => {
+        controller.abort();
+        return beta.provider.resolveAnalysisProfile(target, options);
+      },
+    };
+    const selected = await new AnalysisProviderRegistry([
+      alpha.provider,
+      interrupting,
+    ]).select(DATABASE_TARGET, undefined, { signal: controller.signal });
+
+    expect(selected).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisCancelledError", operation: "open_binary" },
+    });
+    expect(alpha.created).toEqual([]);
+    expect(beta.created).toEqual([]);
+  });
+
+  it("rejects unknown and unsupported explicit providers without fallback", async () => {
+    const registry = new AnalysisProviderRegistry([
+      candidate("alpha").provider,
+      candidate("beta").provider,
+    ]);
+    const unknown = await registry.select(DATABASE_TARGET, "missing");
+    expect(unknown).toMatchObject({
+      ok: false,
+      error: { reason: "unknown_provider", operation: "open_binary" },
+    });
+    const unsupported = await registry.select(ARTIFACT_TARGET, "alpha");
+    expect(unsupported).toMatchObject({
+      ok: false,
+      error: { reason: "target_unsupported", operation: "open_binary" },
+    });
   });
 });
 

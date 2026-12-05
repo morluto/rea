@@ -359,6 +359,12 @@ const analysisProviderSelectionSource = z.enum([
   "auto-single-candidate",
 ]);
 
+const providerCandidateEligibility = z
+  .enum(["eligible", "ineligible", "unevaluated"])
+  .describe(
+    "Eligibility for this target. Eligible requires availability, target compatibility, and a validated profile. Unevaluated means the profile was not checked.",
+  );
+
 const providerSelectionRejection = z.object({
   provider_id: z.string(),
   origin: z.enum(["availability", "target"]),
@@ -374,6 +380,7 @@ export const analysisProviderCandidate = z.object({
   availability: providerAvailability,
   target_support: providerTargetSupport,
   selected: z.boolean(),
+  eligibility: providerCandidateEligibility,
   selection_source: analysisProviderSelectionSource.nullable(),
   rejections: z.array(providerSelectionRejection),
   capabilities: z.array(providerCapabilitySet),
@@ -393,6 +400,7 @@ export const analysisProviderCandidateSummary = z.strictObject({
     providerTargetSupportStates.unsupported.strict(),
   ]),
   selected: z.boolean(),
+  eligibility: providerCandidateEligibility,
   selection_source: analysisProviderSelectionSource.nullable(),
   rejections: z.array(
     z.strictObject({
@@ -485,6 +493,7 @@ export const toolUnavailabilityReason = z.enum([
   "target_required",
   "provider_missing",
   "provider_unavailable",
+  "provider_selection_required",
   "target_unsupported",
   "unsupported_host",
 ]);
@@ -641,10 +650,22 @@ export const sessionProviderFacts = z
     analysis_run: analysisRun,
     analysis_activity: analysisActivity,
     provider_operation_health: providerOperationHealth,
+    analysis_provider_selection_state: z
+      .enum(["bound", "unbound", "selection_required"])
+      .nullable()
+      .describe(
+        "Deterministic outcome of deep-provider selection for the reported target. null means no target has been resolved on this route. selection_required means more than one configured provider is eligible and the caller must reopen the target with an explicit provider_id.",
+      ),
     analysis_provider_candidates_observed: z
       .enum(["status_request", "target_selection", "not_applicable"])
       .describe(
         "When provider candidate observations were collected: this status request, the retained target selection, or not applicable to a resource-only session.",
+      ),
+    analysis_provider_selection_evidence_omitted: z
+      .enum(["capacity", "memory"])
+      .optional()
+      .describe(
+        "The investigation budget that prevented retention of the active provider selection decision.",
       ),
     analysis_provider_binding: z
       .object({
