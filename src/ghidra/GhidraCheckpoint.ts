@@ -3,7 +3,15 @@ import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellati
 import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, open, realpath, rename, rm } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  realpath,
+  rename,
+  rm,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
@@ -23,9 +31,12 @@ import {
   mapArtifactFileFailure,
 } from "../resources/index.js";
 import {
+  NonRegularFileReadError,
+  RejectedRegularFileSymlink,
   sameRegularFileState,
   RegularFileChangedError,
 } from "../filesystem/RegularFile.js";
+import { RegularFileCapacityError } from "../filesystem/readStableFileBytes.js";
 import {
   acquireOwnedLease,
   LEASE_OWNER_PROBE_ABORTED,
@@ -44,6 +55,7 @@ import {
   copyGhidraRegularFile,
   ghidraFileDialect,
   readGhidraProfileArtifact,
+  writeGhidraProfileArtifact,
 } from "./GhidraFileArtifacts.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
@@ -67,6 +79,13 @@ const manifestSchema = z
   .strict();
 const stateSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("initial-analysis") }).strict(),
+  z
+    .object({
+      kind: z.literal("interrupted"),
+      sha256: digest,
+      queue_sha256: digest,
+    })
+    .strict(),
   z.object({ kind: z.literal("retained"), sha256: digest }).strict(),
 ]);
 const checkpointState = (
@@ -84,6 +103,7 @@ export const ghidraCheckpointSelectionSchema = z
     target_sha256: digest,
     base_profile_digest: digest,
     state: stateSchema,
+    queue_build: digest.optional(),
   })
   .strict();
 export type GhidraCheckpointSelection = z.infer<
@@ -92,6 +112,13 @@ export type GhidraCheckpointSelection = z.infer<
 export interface GhidraPackedProgram {
   readonly path: string;
   readonly sha256: string;
+  readonly queue?: { readonly path: string; readonly sha256: string };
+}
+
+export interface GhidraQueueAttempt {
+  readonly directory: string;
+  readonly snapshots: string;
+  readonly journal: string;
 }
 
 const missing = (cause: unknown): boolean => {
@@ -308,6 +335,109 @@ const sameSource = (
     ? left === right
     : left.file === right.file && left.sha256 === right.sha256;
 
+const generationPattern = /^checkpoint-\d{13}-[a-f0-9-]{36}$/u;
+const attemptPattern = /^attempt-[a-f0-9-]{36}$/u;
+
+async function directories(path: string, pattern: RegExp): Promise<string[]> {
+  try {
+    return (await readdir(path, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory() && pattern.test(entry.name))
+      .map((entry) => entry.name);
+  } catch (cause: unknown) {
+    if (missing(cause)) return [];
+    throw cause;
+  }
+}
+
+async function readInterruptedQueue(
+  selection: Omit<GhidraCheckpointSelection, "state">,
+  resources: ArtifactResourceScope,
+  signal?: AbortSignal,
+): Promise<GhidraPackedProgram | undefined> {
+  if (selection.queue_build === undefined) return undefined;
+  const root = join(selection.directory, "queue");
+  const generations: { name: string; directory: string }[] = [];
+  for (const attempt of await directories(root, attemptPattern)) {
+    const snapshots = join(root, attempt, "snapshots");
+    for (const name of await directories(snapshots, generationPattern))
+      generations.push({ name, directory: join(snapshots, name) });
+  }
+  generations.sort((a, b) => b.name.localeCompare(a.name));
+  for (const { directory } of generations) {
+    assertArtifactReadActive(signal);
+    try {
+      const checksums = await readGhidraProfileArtifact(
+        join(directory, "sha256"),
+        256,
+        resources,
+        signal,
+        (bytes) => bytes.toString("ascii").trim().split(/\r?\n/u),
+      );
+      const [sha256, queueSha256] = checksums;
+      if (
+        checksums.length !== 2 ||
+        !digest.safeParse(sha256).success ||
+        !digest.safeParse(queueSha256).success ||
+        sha256 === undefined ||
+        queueSha256 === undefined
+      )
+        continue;
+      const path = join(directory, "target.bin.gzf");
+      const queuePath = join(directory, "queue.gz");
+      if (
+        (await hashGhidraPackedProgram(path, resources, signal)) === sha256 &&
+        (await hashGhidraPackedProgram(queuePath, resources, signal)) ===
+          queueSha256
+      )
+        return {
+          path,
+          sha256,
+          queue: { path: queuePath, sha256: queueSha256 },
+        };
+    } catch (cause: unknown) {
+      const { cause: physical } = artifactFilePrimaryFacts(cause);
+      // An invalid generation can leave an older pair usable. Operational
+      // failures still belong to the current admission.
+      if (
+        signal?.aborted === true ||
+        resources.hasPending ||
+        (!missing(cause) &&
+          !(physical instanceof NonRegularFileReadError) &&
+          !(physical instanceof RejectedRegularFileSymlink) &&
+          !(physical instanceof RegularFileCapacityError))
+      )
+        throw cause;
+    }
+  }
+  if (generations.length !== 0)
+    throw failure(
+      selection.directory,
+      "no interrupted analysis database and queue pair passed integrity verification",
+    );
+  return undefined;
+}
+
+async function readGeneration(
+  selection: Omit<GhidraCheckpointSelection, "state">,
+  resources: ArtifactResourceScope,
+  signal?: AbortSignal,
+) {
+  const source = await readSource(selection, resources, signal);
+  const interrupted =
+    source === null
+      ? await readInterruptedQueue(selection, resources, signal)
+      : undefined;
+  const state: GhidraCheckpointSelection["state"] =
+    interrupted?.queue === undefined
+      ? checkpointState(source)
+      : {
+          kind: "interrupted",
+          sha256: interrupted.sha256,
+          queue_sha256: interrupted.queue.sha256,
+        };
+  return { state, source, interrupted };
+}
+
 /** Resolve storage and content identity once for the shared CLI/MCP analysis profile. */
 export async function resolveGhidraCheckpoint(
   root: string,
@@ -315,17 +445,29 @@ export async function resolveGhidraCheckpoint(
   profile: AnalysisProfileCommitment,
   resources: ArtifactResourceScope,
   signal?: AbortSignal,
+  options: { readonly queueBuild?: string } = {},
 ): Promise<GhidraCheckpointSelection> {
-  const key = sha256Hex(JSON.stringify([targetSha256, profile.digest]));
+  const key = sha256Hex(
+    JSON.stringify([
+      targetSha256,
+      profile.digest,
+      ...(options.queueBuild === undefined
+        ? []
+        : ["queue", options.queueBuild]),
+    ]),
+  );
   const selection = {
     directory: appendCallerPath(root, key),
     key,
     target_sha256: targetSha256,
     base_profile_digest: profile.digest,
+    ...(options.queueBuild === undefined
+      ? {}
+      : { queue_build: options.queueBuild }),
   };
   return {
     ...selection,
-    state: checkpointState(await readSource(selection, resources, signal)),
+    state: (await readGeneration(selection, resources, signal)).state,
   };
 }
 
@@ -338,12 +480,14 @@ export async function resolveGhidraCheckpoint(
  */
 export class GhidraCheckpoint {
   #lease: OwnedLease | undefined;
+  #queueLease: OwnedLease | undefined;
   /** Physical directory and lease owner of the admitted session. */
   #admission:
     | { readonly directory: string; readonly runId: string }
     | undefined;
   /** The source this session's Program derives from; null before any publication. */
   #source: CheckpointSource | null | undefined;
+  #queueAttempt: GhidraQueueAttempt | undefined;
   #state: GhidraCheckpointSelection["state"];
   readonly #pendingRemoval = new Set<string>();
   /** Reported by every removal failure until a retry removes every file. */
@@ -358,13 +502,20 @@ export class GhidraCheckpoint {
     this.#state = selection.state;
   }
   get hasResources(): boolean {
-    return this.#lease !== undefined || this.#pendingRemoval.size > 0;
+    return (
+      this.#lease !== undefined ||
+      this.#queueLease !== undefined ||
+      this.#pendingRemoval.size > 0
+    );
   }
   get cleanupResources(): readonly string[] {
     return [
       ...(this.#lease === undefined
         ? []
         : [this.#lease.socketPath ?? this.selection.directory]),
+      ...(this.#queueLease === undefined
+        ? []
+        : [this.#queueLease.socketPath ?? this.selection.directory]),
       ...this.#pendingRemoval,
     ];
   }
@@ -374,6 +525,9 @@ export class GhidraCheckpoint {
       source: this.#source ?? null,
       source_verified: this.#source !== undefined,
       state: this.#state,
+      ...(this.#queueAttempt === undefined
+        ? {}
+        : { queue_attempt: { ...this.#queueAttempt } }),
       pending_cleanup: [...this.#pendingRemoval],
     };
   }
@@ -398,21 +552,76 @@ export class GhidraCheckpoint {
     const directory = await realpath(this.selection.directory);
     this.#admission = undefined;
     this.#source = undefined;
-    const current = await readSource(this.selection, this.resources, signal);
-    const generation = checkpointState(current);
-    const aligned =
-      generation.kind === "initial-analysis"
-        ? this.#state.kind === "initial-analysis"
-        : this.#state.kind === "retained" &&
-          this.#state.sha256 === generation.sha256;
-    if (!aligned)
+    if (
+      this.selection.queue_build !== undefined &&
+      (await readManifest(this.selection, this.resources, signal)) === null
+    ) {
+      this.#queueLease = await this.#acquireLease(
+        { directory, runId },
+        signal,
+        "ghidra-queue-checkpoint-v1",
+      );
+    }
+    const generation = await readGeneration(
+      this.selection,
+      this.resources,
+      signal,
+    );
+    if (JSON.stringify(generation.state) !== JSON.stringify(this.#state))
       throw new GhidraCheckpointSupersededError(directory, "restore");
     assertArtifactReadActive(signal);
     this.#admission = { directory, runId };
-    this.#source = current;
-    return current === null
-      ? undefined
-      : { path: join(directory, current.file), sha256: current.sha256 };
+    this.#source = generation.source;
+    return generation.source === null
+      ? generation.interrupted
+      : {
+          path: join(directory, generation.source.file),
+          sha256: generation.source.sha256,
+        };
+  }
+
+  async beginQueueAttempt(
+    runId: string,
+    signal?: AbortSignal,
+  ): Promise<GhidraQueueAttempt | undefined> {
+    if (this.selection.queue_build === undefined) return undefined;
+    if (this.#admission === undefined)
+      throw failure(
+        this.selection.directory,
+        "an admitted checkpoint lease is required",
+      );
+    if (this.#source === null && this.#queueLease === undefined)
+      throw failure(
+        this.selection.directory,
+        "a queue writer lease is required",
+      );
+    assertArtifactReadActive(signal);
+    const directory = join(
+      this.selection.directory,
+      "queue",
+      `attempt-${randomUUID()}`,
+    );
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    this.#queueAttempt = {
+      directory,
+      snapshots: join(directory, "snapshots"),
+      journal: join(directory, "work"),
+    };
+    if (this.#source === null)
+      await mkdir(this.#queueAttempt.snapshots, { mode: 0o700 });
+    await writeGhidraProfileArtifact(
+      join(directory, "run.json"),
+      JSON.stringify({
+        run_id: runId,
+        queue_build: this.selection.queue_build,
+        target_sha256: this.selection.target_sha256,
+        base_profile_digest: this.selection.base_profile_digest,
+        source: this.#state,
+      }) + "\n",
+      this.resources,
+      signal,
+    );
+    return this.#queueAttempt;
   }
 
   /**
@@ -433,10 +642,17 @@ export class GhidraCheckpoint {
         );
   }
 
+  async close(): Promise<void> {
+    await this.retryCleanup();
+    await this.#queueLease?.release();
+    this.#queueLease = undefined;
+  }
+
   /** Wait a bounded time for another session's publication to finish. */
   async #acquireLease(
     admission: { readonly directory: string; readonly runId: string },
     signal?: AbortSignal,
+    leaseKind = "ghidra-checkpoint-v1",
   ): Promise<OwnedLease> {
     const deadline = Deadline.after(this.saveWait.waitMs);
     // An owner that releases while a probe reads its identity, or another
@@ -471,7 +687,7 @@ export class GhidraCheckpoint {
       try {
         acquired = await acquireOwnedLease({
           identity: {
-            kind: "ghidra-checkpoint-v1",
+            kind: leaseKind,
             directory: admission.directory,
           },
           runId: admission.runId,
