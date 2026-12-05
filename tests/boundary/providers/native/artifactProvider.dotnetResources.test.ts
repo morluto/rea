@@ -145,3 +145,47 @@ it("refuses a set over the resource count and names the limit to raise", async (
       .root_format,
   ).toBe("dotnet-resources");
 });
+
+it("inventories flat names that collide as paths and extracts one at a time", async () => {
+  const directory = await createTestTempDirectory("rea-dotnet-resources-");
+  const path = join(directory, "Flat.resources");
+  await writeFile(
+    path,
+    dotnetResourcesFile({
+      a: resourceString("parent"),
+      "a/b": resourceString("child"),
+    }),
+  );
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inventory = artifactInventoryResultSchema.parse(
+    artifactInspectionResultSchema
+      .parse(evidence.normalized_result)
+      .substeps.find((step) => step.operation === "inventory_artifact")
+      ?.evidence.normalized_result,
+  );
+  const child = inventory.occurrences.find(
+    ({ logical_path }) => logical_path === "a/b",
+  );
+  expect(
+    inventory.occurrences.some(({ logical_path }) => logical_path === "a"),
+  ).toBe(true);
+  expect(child).toBeDefined();
+  const target = await parseBinaryTarget(path);
+  if (!target.ok) throw target.error;
+  const output = join(directory, "output");
+  const result = await withArtifactClient(target.value, (client) =>
+    client.execute(
+      "extract_artifact",
+      artifactExtractionExecutionSchema.parse({
+        output_root: output,
+        occurrence_ids: [child!.occurrence_id],
+      }),
+    ),
+  );
+  if (!result.ok) throw result.error;
+  expect(await readFile(join(output, "a/b"), "utf8")).toBe("child");
+});
