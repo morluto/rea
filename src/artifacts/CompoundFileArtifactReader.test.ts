@@ -851,6 +851,43 @@ it("does not publish a clamped size as the declared size", async () => {
   );
 });
 
+it("reports a complete chain that is not contiguous instead of calling it complete", async () => {
+  // Nine filled 512-byte sectors through 3,5,…,19 hold the 4608 bytes the
+  // stream declares, so nothing is missing; the sectors are not consecutive,
+  // so the member has no single byte range. Without a limitation the traversal
+  // would claim complete coverage of a member whose bytes it cannot open.
+  const fat = Array.from<number>({ length: 128 }).fill(FREE);
+  fat[0] = END;
+  fat[1] = END;
+  for (const sector of [3, 5, 7, 9, 11, 13, 15, 17]) fat[sector] = sector + 2;
+  fat[19] = END;
+  const path = await write(
+    "fragmented.automaticDestinations-ms",
+    compoundFile({
+      entries: rootWith(1, [
+        { name: "Fragmented", type: 2, start: 3, size: 4608 },
+      ]),
+      fat,
+      totalSectors: 24,
+    }),
+  );
+  const inventory = await scanCanonicalArtifactInventory(path);
+  expect(await rootMetadata(inventory, path)).toMatchObject({
+    broken_chain_count: 0,
+  });
+  expect(inventory.limitations).toContainEqual(
+    expect.stringMatching(/complete allocation chain.*not consecutive/u),
+  );
+  expect(inventory.coverage).toMatchObject({ status: "unknown" });
+  const listed = inventory.occurrences.find(
+    (row) => row.logical_path === "Fragmented",
+  );
+  expect(listed).toMatchObject({
+    entry_kind: "metadata",
+    source_location: null,
+  });
+});
+
 it("leaves a stream whose chain reaches the directory unresolved", async () => {
   const path = await write(
     "overlap.automaticDestinations-ms",

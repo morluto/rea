@@ -1043,6 +1043,7 @@ export const parseCompoundFile = (
   // order owns the sectors; a later chain that reaches one of them is left
   // unresolved instead of being read as its own member.
   const ownedSectors = new Map<number, number>();
+  let fragmentedChains = 0;
   const entries: CompoundFileDirectoryEntry[] = raw.map((entry, index) => {
     const parent = parents.get(index) ?? null;
     const path = paths.get(index) ?? null;
@@ -1111,6 +1112,10 @@ export const parseCompoundFile = (
       : null;
     if (!inspected) chainBudgetHits += 1;
     else if (!complete) brokenChains += 1;
+    // A complete chain whose sectors are not consecutive has its bytes in the
+    // file but no single range to open, so the inventory is not complete for
+    // that member even though nothing about the chain is broken.
+    else if (!contiguous) fragmentedChains += 1;
     const structuralOverlap = inspected
       ? chain.sectors.some((sector) => structuralSectors.has(sector))
       : null;
@@ -1165,6 +1170,12 @@ export const parseCompoundFile = (
   if (brokenChains !== 0)
     limitations.push(
       `${String(brokenChains)} stream(s) declare more bytes than their allocation chain reaches; their bytes are incomplete or the chain is broken`,
+    );
+  // Fragmented is not broken: the bytes are all there, but they are not one
+  // range, so the member is listed without a byte range rather than skipped.
+  if (fragmentedChains !== 0)
+    limitations.push(
+      `${String(fragmentedChains)} stream(s) have a complete allocation chain whose sectors are not consecutive; their bytes are in the file but have no contiguous range, so the member is listed without one`,
     );
   if (firstMiniFatSector !== CFB_END_OF_CHAIN && declaredMiniFatSectors === 0)
     limitations.push(
