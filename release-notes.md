@@ -598,6 +598,7 @@
 * **evtx:** share archive result construction ([#16264](https://github.com/morluto/rea/issues/16264)) ([7c7cd6b](https://github.com/morluto/rea/commit/7c7cd6bc4accd664658f38f3c9d9e7e21739215b))
 * **evtx:** share artifact summary projection helpers ([#15783](https://github.com/morluto/rea/issues/15783)) ([11ff41d](https://github.com/morluto/rea/commit/11ff41ddbbe0830972dc0b292751a89f463b1948))
 * **exports:** share exact and prefix name identity checks ([#16137](https://github.com/morluto/rea/issues/16137)) ([538e388](https://github.com/morluto/rea/commit/538e388e7428e56dcdf4ce531545c9016f8bf40a))
+* **filesystem:** share Error-only missing-path checks ([#16870](https://github.com/morluto/rea/issues/16870)) ([2009922](https://github.com/morluto/rea/commit/20099225331f41100899737f4d3d0c86cc6621ec))
 * **filesystem:** share reported missing-file checks ([#16865](https://github.com/morluto/rea/issues/16865)) ([0af8817](https://github.com/morluto/rea/commit/0af8817643d3a7d9f5169563d8e16fe7eb284138))
 * **firmware:** aggregate source spans with address runs ([#16165](https://github.com/morluto/rea/issues/16165)) ([6da69f7](https://github.com/morluto/rea/commit/6da69f7f842912da6cbf50c48f35284e7ef6af57))
 * **firmware:** derive the vector table summary schema ([#16070](https://github.com/morluto/rea/issues/16070)) ([c9b9376](https://github.com/morluto/rea/commit/c9b9376fc647b976a2878927eec70c22663be4d1))
