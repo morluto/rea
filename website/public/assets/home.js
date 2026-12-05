@@ -150,5 +150,72 @@ function initializeHomeNavigation() {
   updateLayout();
 }
 
+// The showcase tabs move on by themselves until someone picks one.
+function initializeShowcaseTabs() {
+  const root = document.querySelector("[data-showcase-tabs]");
+  if (root === null) return;
+  const tabs = [...root.querySelectorAll('[role="tab"]')];
+  const progress = root.querySelector(".showcase-progress");
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const duration = 7000;
+  let current = 0;
+  let animation = null;
+
+  const select = (index, focus) => {
+    current = (index + tabs.length) % tabs.length;
+    tabs.forEach((tab, position) => {
+      const selected = position === current;
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      document.getElementById(tab.getAttribute("aria-controls")).hidden =
+        !selected;
+    });
+    if (focus) tabs[current].focus();
+  };
+
+  const stop = () => {
+    animation?.cancel();
+    animation = null;
+  };
+
+  const play = () => {
+    stop();
+    if (still.matches) return;
+    animation = progress.animate(
+      [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }],
+      { duration, easing: "linear" },
+    );
+    animation.onfinish = () => {
+      select(current + 1, false);
+      play();
+    };
+  };
+
+  tabs.forEach((tab, index) => {
+    tab.addEventListener("click", () => {
+      stop();
+      select(index, false);
+    });
+    tab.addEventListener("keydown", (event) => {
+      const step =
+        { ArrowRight: 1, ArrowLeft: -1 }[event.key] ??
+        (event.key === "Home"
+          ? -current
+          : event.key === "End"
+            ? tabs.length - 1 - current
+            : 0);
+      if (step === 0) return;
+      event.preventDefault();
+      stop();
+      select(current + step, true);
+    });
+  });
+  root.addEventListener("pointerenter", () => animation?.pause());
+  root.addEventListener("pointerleave", () => animation?.play());
+  root.addEventListener("focusin", stop);
+  play();
+}
+
 initializePercentDemo();
 initializeHomeNavigation();
+initializeShowcaseTabs();

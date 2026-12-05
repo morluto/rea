@@ -45,6 +45,8 @@ REA під'єднує вашого агента до інструментів д
 агента та дасть текст, який можна вставити, щоб агент налаштував REA замість
 вас.
 
+Ніколи не користувалися ШІ-агентом? Почніть із [посібника для новачків](https://rea.tools/uk/guides/new-to-ai-agents/). Уперше чуєте цей термін? Прочитайте, [що таке реверс-інжиніринг](https://rea.tools/uk/guides/what-is-reverse-engineering/).
+
 Коли [Node.js](https://rea.tools/uk/get-started/#install-node) встановлено,
 виконайте цю команду з довіреної теки поза проєктом, який плануєте аналізувати:
 
@@ -121,6 +123,8 @@ npx rea-agents setup
 [Прочитати дослідження](https://rea.tools/uk/showcase/th04/) ·
 [Репозиторій реконструкції](https://github.com/N0zoM1z0/th04)
 
+[Усі приклади](https://rea.tools/uk/showcase/)
+
 Дослідили з REA щось цікаве? Поділіться цим в
 [issue](https://github.com/morluto/rea/issues) або
 [pull request](https://github.com/morluto/rea/pulls): вкажіть ціль, ваше
@@ -153,7 +157,7 @@ REA працює з нативними бінарними файлами, зас
 
 Для нативної декомпіляції виберіть засіб аналізу, який підтримує формат вашої
 цілі й вашу операційну систему. Див.
-[вибір засобу глибокого аналізу](../reference/supported-targets.md#choosing-a-deep-analysis-provider).
+[вибір засобу глибокого аналізу](../reference/supported-targets.md#choosing-a-deep-analysis-provider). Уже користуєтеся Ghidra чи IDA? Див. [Ghidra та IDA разом із ШІ-агентом](https://rea.tools/uk/guides/ghidra-ida-ai-agent/).
 
 ## Також у комплекті
 

@@ -44,6 +44,10 @@ evidence and limitations behind each conclusion.
 walks through each step for your computer and agent, and gives you a prompt
 you can paste so your agent sets REA up for you.
 
+Never used an AI agent? Start with the
+[beginner's guide](https://rea.tools/guides/new-to-ai-agents/). New to the
+term? Read [what reverse engineering is](https://rea.tools/guides/what-is-reverse-engineering/).
+
 With [Node.js](https://rea.tools/get-started/#install-node) installed, run this
 from a trusted folder outside the project you plan to analyze:
 
@@ -117,6 +121,8 @@ Find how the PC-98 game spaces a ring of bullets and aims it at the player.
 [Read the case study](https://rea.tools/showcase/th04/) ·
 [Reconstruction repository](https://github.com/N0zoM1z0/th04)
 
+[See all case studies](https://rea.tools/showcase/)
+
 Used REA on something interesting? Share it in an
 [issue](https://github.com/morluto/rea/issues) or a
 [pull request](https://github.com/morluto/rea/pulls) with the target, your
@@ -147,6 +153,7 @@ and the [guides](https://rea.tools/guides/).
 
 For native decompilation, choose a provider that supports your target format
 and host OS. See [choosing a deep analysis provider](docs/reference/supported-targets.md#choosing-a-deep-analysis-provider).
+Already use Ghidra or IDA? See [use Ghidra or IDA with an AI agent](https://rea.tools/guides/ghidra-ida-ai-agent/).
 
 ## Also in the box
 
