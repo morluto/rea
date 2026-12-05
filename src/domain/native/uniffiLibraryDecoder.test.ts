@@ -349,3 +349,39 @@ it("matches long underscore-heavy names in time linear in their length", () => {
   expect(decoded.namespaces[0]?.unclassified_symbols).toHaveLength(1_000);
   expect(performance.now() - started).toBeLessThan(10_000);
 });
+
+it("reads constants from a 32-bit x86 library", () => {
+  const image = peExportImage({
+    bits: 32,
+    functions: [{ rva: 0x3fa }],
+    names: [{ name: "ffi_app_uniffi_contract_version", index: 0 }],
+  });
+  x86Return32(26).copy(image, 0x3fa);
+  const decoded = readUniffiLibrary(
+    image,
+    { path: "/x/app.dll", sha256: "0".repeat(64), bytes: image.length },
+    { max_entries: 16, max_structure_bytes: 1 << 20, max_text_bytes: 1 << 20 },
+  );
+  expect(decoded.architecture).toBe("386");
+  expect(decoded.namespaces[0]?.contract_version).toBe(26);
+});
+
+it("keeps a namespace's functions when another namespace ends in _fn", () => {
+  const { exports, read } = library([
+    { name: "ffi_app_uniffi_contract_version", bytes: x86Return32(26) },
+    { name: "ffi_app_fn_uniffi_contract_version", bytes: x86Return32(26) },
+    { name: "uniffi_app_fn_func_version" },
+    { name: "uniffi_app_fn_fn_func_build" },
+  ]);
+  const decoded = decodeUniffiLibrary(exports, read, "amd64", 1 << 20);
+  expect(
+    decoded.namespaces.map(({ name, functions, unclassified_symbols }) => [
+      name,
+      functions.map(({ name: function_ }) => function_),
+      unclassified_symbols,
+    ]),
+  ).toEqual([
+    ["app", ["version"], []],
+    ["app_fn", ["build"], []],
+  ]);
+});

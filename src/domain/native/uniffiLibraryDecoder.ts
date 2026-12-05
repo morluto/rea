@@ -1,10 +1,13 @@
 import {
   BinaryFormatFailure,
+  BinaryMappingFailure,
   BinaryReader,
+  createFileMappingIndex,
   DEFAULT_NATIVE_STRUCTURE_BYTES,
+  hasElfMagic,
   imageFileMappings,
 } from "../binaryContainer.js";
-import { resolveMappedFileOffset } from "../virtualFileMapping.js";
+import { readElfImage } from "./elfImage.js";
 import { parseNativeExports } from "./nativeExportParser.js";
 import { readBinaryContainer } from "./readBinaryContainer.js";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
@@ -36,7 +39,8 @@ const METADATA_FIELDS: Readonly<
 const METADATA_WINDOW_BYTES = 1024;
 const BODY_WINDOW_BYTES = 16;
 
-const X86 = new Set(["amd64", "x86_64", "x86", "i386", "i686"]);
+// The shared native readers name 32-bit x86 `386`.
+const X86 = new Set(["amd64", "x86_64", "x86", "386", "i386", "i686"]);
 const ARM64 = new Set(["arm64", "aarch64"]);
 /** `endbr64` and `endbr32`, which CET builds put before a function body. */
 const ENDBR = [0xfa, 0xfb];
@@ -241,11 +245,22 @@ export const decodeUniffiLibrary = (
     const contract = /^ffi_(.+)_uniffi_contract_version$/u.exec(name);
     if (contract?.[1] !== undefined) addNamespace(contract[1]);
   }
-  /** The longest known namespace `name` starts with after `prefix`. */
-  const namespaceAfter = (name: string, prefix: string): string | undefined =>
-    name.startsWith(prefix)
-      ? namespaceIndex.wordsAt(name, prefix.length)[0]
-      : undefined;
+  /**
+   * The known namespace `name` starts with after `prefix`: the longest one
+   * whose remainder has a scaffolding shape, so a namespace ending in `_fn`
+   * cannot take another namespace's `fn_` symbols.
+   */
+  const namespaceAfter = (name: string, prefix: string): string | undefined => {
+    if (!name.startsWith(prefix)) return undefined;
+    const candidates = namespaceIndex.wordsAt(name, prefix.length, false, 4);
+    const fits = (namespace: string): boolean => {
+      const tail = prefix.length + namespace.length + 1;
+      return prefix === "uniffi_"
+        ? name.startsWith("fn_", tail) || name.startsWith("checksum_", tail)
+        : true;
+    };
+    return candidates.find(fits) ?? candidates[0];
+  };
   for (const { name } of exports) {
     const scaffolding = /^uniffi_(.+?)_(?:fn|checksum)_/u.exec(name);
     if (
@@ -523,7 +538,11 @@ export const readUniffiLibrary = (
     "max_entries" | "max_structure_bytes" | "max_text_bytes"
   >,
 ): UniffiLibrary => {
-  const container = readBinaryContainer(bytes, "inspect_uniffi_library");
+  const structureBytes =
+    limits.max_structure_bytes ?? DEFAULT_NATIVE_STRUCTURE_BYTES;
+  const container = hasElfMagic(bytes)
+    ? readElfImage(bytes, "inspect_uniffi_library", { structureBytes })
+    : readBinaryContainer(bytes, "inspect_uniffi_library");
   if (container.format !== "pe" && container.format !== "elf")
     throw new BinaryFormatFailure(
       "unsupported",
@@ -531,24 +550,28 @@ export const readUniffiLibrary = (
     );
   const table = parseNativeExports(bytes, artifact, {
     rows: limits.max_entries,
-    structureBytes:
-      limits.max_structure_bytes ?? DEFAULT_NATIVE_STRUCTURE_BYTES,
+    structureBytes,
     textBytes: limits.max_text_bytes,
   });
-  const mappings = imageFileMappings(container);
+  // One index answers every read, with the zero-filled ranges that make an
+  // overlapping file mapping ambiguous.
+  const mappings = createFileMappingIndex(
+    imageFileMappings(container),
+    container.zero_fills,
+  );
   // A body or metadata buffer may end near its mapping's end: read the
-  // longest mapped prefix.
+  // longest mapped prefix. An ambiguous address reads as unknown.
   const read: UniffiByteRead = (address, length) => {
-    let low = 0;
-    let high = length;
-    while (low < high) {
-      const size = Math.ceil((low + high) / 2);
-      if (resolveMappedFileOffset(mappings, address, size).ok) low = size;
-      else high = size - 1;
+    let mapped: ReturnType<typeof mappings.prefix>;
+    try {
+      mapped = mappings.prefix(address, length);
+    } catch (cause: unknown) {
+      if (cause instanceof BinaryMappingFailure) return null;
+      throw cause;
     }
-    if (low === 0) return null;
-    const offset = resolveMappedFileOffset(mappings, address, low);
-    return offset.ok ? bytes.subarray(offset.value, offset.value + low) : null;
+    return mapped === null || mapped.size === 0
+      ? null
+      : bytes.subarray(mapped.offset, mapped.offset + mapped.size);
   };
   const exports: UniffiExport[] = [];
   for (const row of table.exports) {
