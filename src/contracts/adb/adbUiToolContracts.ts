@@ -16,7 +16,6 @@ const uiObservationEffects = toolEffects({
   mutatesSession: true,
   launchesProcess: true,
   accessesNetwork: true,
-  writesFilesystem: true,
   idempotent: false,
 });
 export const ADB_UI_TOOL_CONTRACTS = [
@@ -83,7 +82,7 @@ export const ADB_UI_TOOL_CONTRACTS = [
 const proposedActionEffects: ToolEffects = {
   mutatesTarget: true,
   mutatesSession: true,
-  writesFilesystem: true,
+  writesFilesystem: false,
   launchesProcess: true,
   accessesNetwork: true,
   mutatesDevice: true,
