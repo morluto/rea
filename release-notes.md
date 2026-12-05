@@ -683,6 +683,7 @@
 * **inventory:** share page result projection ([#15909](https://github.com/morluto/rea/issues/15909)) ([e31cdb4](https://github.com/morluto/rea/commit/e31cdb45c9dc47c90b1f32e363bf124c7a3129b2))
 * **inventory:** share scan result collections ([#16437](https://github.com/morluto/rea/issues/16437)) ([6dda69d](https://github.com/morluto/rea/commit/6dda69dc1d162d1b00034e5d3950e2957c6d35da))
 * **investigation:** finish linked Evidence through one path ([#15860](https://github.com/morluto/rea/issues/15860)) ([761b7a4](https://github.com/morluto/rea/commit/761b7a439a6e084744f4b23e9518d296103f3338))
+* **investigation:** reuse Unknown registry read contracts ([#16972](https://github.com/morluto/rea/issues/16972)) ([56e38d0](https://github.com/morluto/rea/commit/56e38d08483492e3f6e6bbb9dcb4a05747bb6679))
 * **investigation:** share retained evidence resolution ([#16229](https://github.com/morluto/rea/issues/16229)) ([18dad5a](https://github.com/morluto/rea/commit/18dad5a9e1ae6a5a44f10555787fdac89cc1ce4b))
 * **iso9660:** reuse unpaired surrogate matcher ([#15902](https://github.com/morluto/rea/issues/15902)) ([8333d1c](https://github.com/morluto/rea/commit/8333d1c655a07176f9c1f03826409eb576381abc))
 * **iso9660:** share timestamp formatting ([#16226](https://github.com/morluto/rea/issues/16226)) ([dc6f34c](https://github.com/morluto/rea/commit/dc6f34cad7ad3afc508a4f334c092540a8f6386e))
