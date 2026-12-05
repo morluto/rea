@@ -1399,6 +1399,7 @@
 * **dotnet:** share bundle extraction setup ([#17019](https://github.com/morluto/rea/issues/17019)) ([0ad4665](https://github.com/morluto/rea/commit/0ad4665e1dd1d98f26dab75a7a100b61454914aa))
 * **dotnet:** share managed artifact inspector fixtures ([#16305](https://github.com/morluto/rea/issues/16305)) ([517e92b](https://github.com/morluto/rea/commit/517e92b26704aee21bc057f46d0b0467d85421f7))
 * **dotnet:** share managed-member inspection fixtures ([#16574](https://github.com/morluto/rea/issues/16574)) ([c8bcb4e](https://github.com/morluto/rea/commit/c8bcb4ef8e4ab3616111a5b26029bcb2315f7abe))
+* **dotnet:** share small CIL exception sections ([#17203](https://github.com/morluto/rea/issues/17203)) ([cf89054](https://github.com/morluto/rea/commit/cf890541da00b0ff2c8724af8dea174cc7131220))
 * **dsh:** share YAML fixture writes ([#16896](https://github.com/morluto/rea/issues/16896)) ([679fa59](https://github.com/morluto/rea/commit/679fa590f6256e0fa51a7c1e68a7ae644931fa40))
 * **dwarf:** share compile-unit abbreviation fixtures ([#16282](https://github.com/morluto/rea/issues/16282)) ([eb77942](https://github.com/morluto/rea/commit/eb779420bcdb23b12b3a3cefa9ca5a009f5c7a00))
 * **electron:** report no issue for an omitted include_script_sources ([8be56fc](https://github.com/morluto/rea/commit/8be56fc60980bc181059074ac275b2f91e4d1f60))
