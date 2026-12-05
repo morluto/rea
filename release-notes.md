@@ -606,6 +606,7 @@
 * **firmware:** share admitted-file decoder buffering ([#15198](https://github.com/morluto/rea/issues/15198)) ([22511ed](https://github.com/morluto/rea/commit/22511ed8c4a81ac2bdee2545ec9d425e4bab715e))
 * **firmware:** share CMSIS-SVD XML device admission ([#16778](https://github.com/morluto/rea/issues/16778)) ([ad3014f](https://github.com/morluto/rea/commit/ad3014fddd8d142ae737a654b7251c64ad35608a))
 * **firmware:** share missing dependency gap projection ([#16290](https://github.com/morluto/rea/issues/16290)) ([4630d8a](https://github.com/morluto/rea/commit/4630d8a7dca1d5d989c509c90e41ca771412d841))
+* **firmware:** share sparse-image chunk accounting ([#16877](https://github.com/morluto/rea/issues/16877)) ([6cd4770](https://github.com/morluto/rea/commit/6cd4770f0b8564a095725cbbc14fe9951796117f))
 * **firmware:** share SVD child text projection ([#16634](https://github.com/morluto/rea/issues/16634)) ([ced3d78](https://github.com/morluto/rea/commit/ced3d7837c4fefca9152cdba3deadadcd80f85a6))
 * **firmware:** share SVD leading-zero normalization ([#16742](https://github.com/morluto/rea/issues/16742)) ([f47c701](https://github.com/morluto/rea/commit/f47c701b150636ed18935bbeb785a73740e4ffa8))
 * **firmware:** share the AVR RESET slot projection ([#16692](https://github.com/morluto/rea/issues/16692)) ([700167c](https://github.com/morluto/rea/commit/700167cf82dad34197fedf25fc511ee9d106c798))
