@@ -11,6 +11,7 @@ import {
   ArtifactResourceScope,
   closeArtifactResources,
   projectStableArtifactFailure,
+  stagedArtifactFileFailure,
   withStableArtifactHandle,
 } from "../../resources/index.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
@@ -101,6 +102,7 @@ export class DelphiBinaryProvider {
 
   async inspect(input: InspectDelphiBinaryInput, options?: ExecutionOptions) {
     let completed: DelphiBinaryReport | undefined;
+    let stagedFailure: { readonly cause: unknown } | undefined;
     let observed:
       | { readonly sha256: string; readonly bytes: number }
       | undefined;
@@ -122,6 +124,8 @@ export class DelphiBinaryProvider {
             },
             onVerifiedResult: (value) => {
               completed = value.report;
+              if (value.failure !== undefined)
+                stagedFailure = { cause: value.failure };
             },
           },
           async (handle): Promise<StagedReport> => {
@@ -164,7 +168,18 @@ export class DelphiBinaryProvider {
       if (staged.failure !== undefined) throw staged.failure;
       return ok(staged.report);
     } catch (cause) {
-      return err(delphiBinaryFailure(cause, input, observed, completed));
+      // A failure staged with its verified report stays primary when closing
+      // the file then fails or is cancelled.
+      return err(
+        delphiBinaryFailure(
+          stagedFailure === undefined
+            ? cause
+            : stagedArtifactFileFailure(cause, stagedFailure.cause),
+          input,
+          observed,
+          completed,
+        ),
+      );
     }
   }
 }

@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import {
   delphiBinarySchema,
@@ -12,6 +12,7 @@ import {
   packageInfoPayload,
   PF_DELPHI_EXE,
 } from "../../domain/native/delphiBinary.fixture.js";
+import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 import { DelphiBinaryProvider } from "./DelphiBinaryProvider.js";
 
 const inspect = async (bytes: Buffer, input: Record<string, unknown> = {}) => {
@@ -217,6 +218,62 @@ describe("Delphi binary provider", () => {
       located: 2,
       decoded: 1,
     });
+  });
+
+  it("keeps a read-budget refusal primary when closing the file then fails", async () => {
+    const large = dfmStream({
+      className: "TForm2",
+      name: "Form2",
+      properties: [["Glyph.Data", { binary: Buffer.alloc(64 * 1024) }]],
+    });
+    const image = delphiPeFixture({
+      classes: [{ name: "TObject", unit: "System" }],
+      resources: [
+        {
+          name: "PACKAGEINFO",
+          payload: packageInfoPayload(PF_DELPHI_EXE, [], ["System"]),
+        },
+        { name: "TFORM2", payload: large },
+      ],
+    });
+    const root = await createTestTempDirectory("rea-delphi-provider-");
+    const path = join(root, "app.exe");
+    await writeFile(path, image.bytes);
+    const originalClose = OwnedFileHandle.prototype.close;
+    let failClose = true;
+    const close = vi
+      .spyOn(OwnedFileHandle.prototype, "close")
+      .mockImplementation(async function (this: OwnedFileHandle) {
+        if (failClose) throw new Error("Fixture descriptor close unavailable");
+        return originalClose.call(this);
+      });
+    const provider = new DelphiBinaryProvider();
+    try {
+      const result = await provider.inspect(
+        inspectDelphiBinaryInputSchema.parse({
+          path,
+          max_file_bytes: image.bytes.length - 32 * 1024,
+        }),
+      );
+      if (result.ok) throw new Error("Expected the form read to be refused");
+      // The close failure is reported, with the refusal as its primary error.
+      expect(result.error).toMatchObject({
+        cleanupIncomplete: true,
+        diagnostics: {
+          primary_error: {
+            code: "resource_constraint",
+            message: expect.stringContaining("max_file_bytes read allowance"),
+          },
+        },
+      });
+      expect(
+        delphiBinarySchema.parse(result.error.partialObservation).package_info,
+      ).toMatchObject({ status: "decoded" });
+    } finally {
+      failClose = false;
+      await provider.close();
+      close.mockRestore();
+    }
   });
 
   it("keeps nothing but the file identity when cancelled", async () => {
