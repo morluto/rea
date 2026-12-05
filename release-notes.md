@@ -1210,6 +1210,7 @@
 * **cli:** share failure-output fixture setup ([#16344](https://github.com/morluto/rea/issues/16344)) ([085ffaf](https://github.com/morluto/rea/commit/085ffaf5f388f48b7cbb0c562ce2c0b10896d51a))
 * **cli:** share failure-output metadata fixtures ([#16875](https://github.com/morluto/rea/issues/16875)) ([264db87](https://github.com/morluto/rea/commit/264db8736457a839a7340c2588d7d9020186bfdb))
 * **cli:** share filtered rows command fixtures ([#16301](https://github.com/morluto/rea/issues/16301)) ([753feb5](https://github.com/morluto/rea/commit/753feb550d16f87e823fbae091df95f8d437ae3a))
+* **cli:** share fresh providers filter fixtures ([#17020](https://github.com/morluto/rea/issues/17020)) ([a86d043](https://github.com/morluto/rea/commit/a86d043048cae3c0285ecb76e0bf44a36dfd62bb))
 * **cli:** share Go binary inspection fixtures ([#16536](https://github.com/morluto/rea/issues/16536)) ([c15d9f2](https://github.com/morluto/rea/commit/c15d9f2905a82f9eda003a5ffacce5a8b14bed87))
 * **cli:** share instructions completion fixtures ([#16330](https://github.com/morluto/rea/issues/16330)) ([34599ec](https://github.com/morluto/rea/commit/34599ec5ff58ece3a9fa38c5d050f1e4fbfb0320))
 * **cli:** share literal Evidence bundle arguments ([#16291](https://github.com/morluto/rea/issues/16291)) ([cf54d0a](https://github.com/morluto/rea/commit/cf54d0af983711776974189e766e813a26ad1b28))
