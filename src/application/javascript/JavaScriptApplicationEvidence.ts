@@ -100,6 +100,7 @@ const recordedParameterKeys = [
   "semantic_analysis",
   "format",
   "integrity_policy",
+  "timeout_policy",
   "max_semantic_nodes",
   "max_semantic_nodes_per_file",
   "max_semantic_unknowns",
