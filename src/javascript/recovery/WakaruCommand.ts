@@ -42,13 +42,16 @@ import { errorMessage } from "../../kernel/errorMessage.js";
 
 const OPERATION = "recover_javascript_sources";
 const WAKARU_REQUIREMENT =
-  "Provide an absolute REA_WAKARU_COMMAND pointing to a Wakaru ^1.13.0 Linux x64 binary (verified with 1.14.0); no tool is installed by REA. See docs/guides/javascript/javascript-recovery.md#install-wakaru.";
+  "Provide an absolute REA_WAKARU_COMMAND pointing to a Wakaru ^1.13.0 binary (verified with 1.14.0); no tool is installed by REA. See docs/guides/javascript/javascript-recovery.md#install-wakaru.";
 
-/** Wakaru recovery runs only on Linux x64; discovery and execution share this check. */
-export const wakaruHostSupported = (
-  platform: NodeJS.Platform,
-  arch: string,
-): boolean => platform === "linux" && arch === "x64";
+/**
+ * The capability gate is the caller-supplied binary, not the host platform:
+ * Wakaru ships native binaries for Linux and macOS, and the version probe at
+ * execution time admits only ^1.13.0.
+ */
+export const wakaruCommandConfigured = (
+  environment: Readonly<Record<string, string | undefined>>,
+): boolean => isAbsolute(environment.REA_WAKARU_COMMAND ?? "");
 
 /** Inject the owned process launcher while retaining production protocol parsing. */
 export type WakaruLauncher = (
@@ -90,20 +93,11 @@ export class WakaruCleanupFailure extends ProviderCleanupError {
 /** Resolve and fingerprint explicitly configured tools; acquire nothing at startup. */
 export const resolveWakaruCommand = async (
   environment: Readonly<Record<string, string | undefined>>,
-  /** The host Wakaru runs on; it is admitted on Linux x64 only. */
+  /** The host Wakaru runs on; the prlimit ceilings are required on Linux only. */
   host: HostPlatform,
   resources?: ArtifactResourceScope,
   signal?: AbortSignal,
 ) => {
-  // No setting makes another host supported, so the host is refused before
-  // the configuration is read.
-  if (!wakaruHostSupported(host.platform, host.architecture)) {
-    const reason = `Wakaru recovery runs only on Linux x64; this host is ${host.platform} ${host.architecture}`;
-    throw new AnalysisCapabilityUnavailableError("wakaru", OPERATION, reason, {
-      userMessage: `${reason}.`,
-      remediationAction: `Run ${OPERATION} on a Linux x64 host with REA_WAKARU_COMMAND set; no setting enables it on this host.`,
-    });
-  }
   const configured = environment.REA_WAKARU_COMMAND;
   if (configured === undefined || !isAbsolute(configured))
     throw new AnalysisCapabilityUnavailableError(
@@ -121,15 +115,8 @@ export const resolveWakaruCommand = async (
       signal,
       resources,
     );
-    const limiter =
-      environment.REA_JAVASCRIPT_PRLIMIT_COMMAND ?? "/usr/bin/prlimit";
-    if (!isAbsolute(limiter))
-      throw new TypeError("REA_JAVASCRIPT_PRLIMIT_COMMAND must be absolute");
-    const limiterSelection = await selectArtifactCommandPath(limiter, signal);
-    await access(limiterSelection.resolvedPath, constants.X_OK);
-    if (!(await stat(limiter)).isFile())
-      throw new TypeError(`Resource limiter is not a regular file: ${limiter}`);
-    return { command: selection, limiter: limiterSelection, ...fingerprint };
+    const limiter = await resolveWakaruLimiter(environment, host, signal);
+    return { command: selection, limiter, ...fingerprint };
   } catch (cause: unknown) {
     if (
       cause instanceof AnalysisCancelledError ||
@@ -146,9 +133,36 @@ export const resolveWakaruCommand = async (
   }
 };
 
+/**
+ * util-linux prlimit bounds the Wakaru worker on Linux. Elsewhere it is
+ * optional: a missing limiter runs the worker directly, and the result
+ * records that the prlimit ceilings did not apply.
+ */
+const resolveWakaruLimiter = async (
+  environment: Readonly<Record<string, string | undefined>>,
+  host: HostPlatform,
+  signal?: AbortSignal,
+) => {
+  const limiter =
+    environment.REA_JAVASCRIPT_PRLIMIT_COMMAND ?? "/usr/bin/prlimit";
+  try {
+    if (!isAbsolute(limiter))
+      throw new TypeError("REA_JAVASCRIPT_PRLIMIT_COMMAND must be absolute");
+    const limiterSelection = await selectArtifactCommandPath(limiter, signal);
+    await access(limiterSelection.resolvedPath, constants.X_OK);
+    if (!(await stat(limiter)).isFile())
+      throw new TypeError(`Resource limiter is not a regular file: ${limiter}`);
+    return limiterSelection;
+  } catch (cause: unknown) {
+    if (host.platform === "linux") throw cause;
+    return null;
+  }
+};
+
 type WakaruCommandContext = {
   command: string;
-  limiter: string;
+  /** Null on a non-Linux host without prlimit: the worker runs unenforced. */
+  limiter: string | null;
   arguments: readonly string[];
   cwd: string;
   deadline: number;
@@ -164,18 +178,21 @@ export const runWakaruCommand = async (context: WakaruCommandContext) => {
   checkRecoveryDeadline(context.deadline, context.signal);
   const runId = `rea-wakaru-${randomUUID()}`;
   const spawned = await (context.launcher ?? spawnOwnedProviderProcess)({
-    command: context.limiter,
-    arguments: [
-      ...prlimitArgumentVector(
-        {
-          address_space_bytes: RECOVERY_LIMITS.addressSpaceBytes,
-          file_bytes: RECOVERY_LIMITS.outputBytes,
-          cpu_seconds: RECOVERY_LIMITS.cpuSeconds,
-        },
-        context.command,
-      ),
-      ...context.arguments,
-    ],
+    command: context.limiter ?? context.command,
+    arguments:
+      context.limiter === null
+        ? [...context.arguments]
+        : [
+            ...prlimitArgumentVector(
+              {
+                address_space_bytes: RECOVERY_LIMITS.addressSpaceBytes,
+                file_bytes: RECOVERY_LIMITS.outputBytes,
+                cpu_seconds: RECOVERY_LIMITS.cpuSeconds,
+              },
+              context.command,
+            ),
+            ...context.arguments,
+          ],
     expectedCommand: null,
     runId,
     cwd: context.cwd,
@@ -192,7 +209,9 @@ export const runWakaruCommand = async (context: WakaruCommandContext) => {
         cause,
         diagnostics: {
           reason:
-            "Failed to launch configured Wakaru through util-linux prlimit",
+            context.limiter === null
+              ? "Failed to launch configured Wakaru"
+              : "Failed to launch configured Wakaru through util-linux prlimit",
           command: context.command,
           detail: errorMessage(cause),
         },

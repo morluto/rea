@@ -690,7 +690,7 @@ const HOST_FEATURES: Readonly<
   javascriptRecovery: {
     enabled: (policy) => policy.javascriptRecoveryEnabled,
     remediation:
-      "On Linux x64, provide an absolute REA_WAKARU_COMMAND for Wakaru ^1.13.0 (verified with 1.14.0) and util-linux prlimit; see docs/guides/javascript/javascript-recovery.md#install-wakaru. No binary target is required.",
+      "Provide an absolute REA_WAKARU_COMMAND for Wakaru ^1.13.0 (verified with 1.14.0); on Linux, util-linux prlimit is also required. On another host the Wakaru worker runs without the prlimit resource ceilings when prlimit is unavailable, and the result records that; see docs/guides/javascript/javascript-recovery.md#install-wakaru. No binary target is required.",
   },
   binaryLayout: {
     enabled: (policy) => policy.binaryLayoutEnabled,

@@ -60,7 +60,7 @@ import { createWebSourceLocationService } from "./webSourceLocations.js";
 import { createWebModuleTraceService } from "./webModules.js";
 import { createWebRuntimeService } from "./webRuntime.js";
 import { createJavaScriptRecoveryProvider } from "./javascriptRecovery.js";
-import { wakaruHostSupported } from "../javascript/recovery/WakaruCommand.js";
+import { wakaruCommandConfigured } from "../javascript/recovery/WakaruCommand.js";
 import { ArtifactResourceScope } from "../resources/index.js";
 import { createReverseEngineeringService } from "./reverseEngineering.js";
 import type {
@@ -486,18 +486,16 @@ const modules = {
         architecture: arch,
       }),
     (value) => value.close?.() ?? Promise.resolve(),
-    ({ environment, options, platform, arch }) => ({
+    ({ environment, options }) => ({
       hostUnsupported: {
-        javascriptRecovery: outsideHost(
-          options.javascriptRecovery,
-          wakaruHostSupported(platform, arch),
-        ),
+        // The capability gate is the caller-supplied Wakaru binary, not the
+        // host platform, so no host is unsupported here.
+        javascriptRecovery: outsideHost(options.javascriptRecovery, true),
       },
       optionalFeatures: {
         javascriptRecoveryEnabled:
           options.javascriptRecovery !== undefined ||
-          (wakaruHostSupported(platform, arch) &&
-            isAbsolute(environment.REA_WAKARU_COMMAND ?? "")),
+          wakaruCommandConfigured(environment),
       },
     }),
   ),
