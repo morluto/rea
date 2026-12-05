@@ -329,6 +329,7 @@
 * **analysis:** share mapping limitation representation ([#16394](https://github.com/morluto/rea/issues/16394)) ([0f3e495](https://github.com/morluto/rea/commit/0f3e4955ac26038d852049b25577f92f2b8fa1e0))
 * **analysis:** share unknown relationship endpoint construction ([#16377](https://github.com/morluto/rea/issues/16377)) ([8bb23fb](https://github.com/morluto/rea/commit/8bb23fb25170b471068c70432615c50999fc8b4f))
 * **analysis:** share unknown return-field projection ([#16409](https://github.com/morluto/rea/issues/16409)) ([f7de74a](https://github.com/morluto/rea/commit/f7de74a2ac5791ac233f243fd3b6daffa98e8742))
+* **android:** centralize sparse image parse failures ([#17055](https://github.com/morluto/rea/issues/17055)) ([383f52b](https://github.com/morluto/rea/commit/383f52b3eb47f05bd79757597b4bccf2c5f25a12))
 * **android:** classify runtime families with components ([#16630](https://github.com/morluto/rea/issues/16630)) ([dbd1495](https://github.com/morluto/rea/commit/dbd14959ca887d8ce7d2fd59f51dff0ab9373203))
 * **android:** consolidate boot OS metadata decoding ([#16682](https://github.com/morluto/rea/issues/16682)) ([6bd33dc](https://github.com/morluto/rea/commit/6bd33dcc7f0626ab308939ec461338c6c30dace7))
 * **android:** derive ProGuard report facts from schema ([#16660](https://github.com/morluto/rea/issues/16660)) ([246553a](https://github.com/morluto/rea/commit/246553a77982e863cb527b08812e4ba43a87410d))
