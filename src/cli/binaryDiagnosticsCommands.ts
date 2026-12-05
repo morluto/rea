@@ -450,6 +450,25 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_visual_basic"),
+    {
+      description:
+        "Read the VB header, project, objects, forms, controls and P-code method ranges of a VB5/VB6 executable",
+      ...singleCallerPath,
+      evidenceDelivery: true,
+      fields: { path: { description: "Local VB5/VB6 PE executable" } },
+    },
+    deliverWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/visualBasic.js")
+        ).createVisualBasicService(),
+      "rea-visual-basic",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("inspect_devicetree"),
     {
       description: "Inspect a flattened devicetree blob without executing it",

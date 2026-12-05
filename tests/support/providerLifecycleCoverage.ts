@@ -1307,6 +1307,19 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     typedFailures("tests/boundary/filesystem/dwarfUnits.test.ts"),
   ),
+  "rea-visual-basic": inProcess(
+    covered(
+      test(
+        "tests/acceptance/visualBasicCli.test.ts",
+        "reads a Visual Basic 6 executable through the public CLI",
+      ),
+      test(
+        "tests/boundary/mcp/visualBasicMcp.test.ts",
+        "advertises inspect_visual_basic and reads its project",
+      ),
+    ),
+    typedFailures("tests/boundary/filesystem/visualBasic.test.ts"),
+  ),
   "rea-native-toolchain": inProcess(
     covered(
       test(

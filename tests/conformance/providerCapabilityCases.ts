@@ -61,6 +61,12 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
       "tests/boundary/mcp/dwarfUnitsMcp.test.ts",
     ],
   },
+  visualBasic: {
+    cases: [
+      "tests/acceptance/visualBasicCli.test.ts",
+      "tests/boundary/mcp/visualBasicMcp.test.ts",
+    ],
+  },
   nativeToolchain: {
     cases: [
       "tests/acceptance/nativeToolchainCli.test.ts",

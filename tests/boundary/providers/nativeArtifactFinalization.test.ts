@@ -17,6 +17,9 @@ import { inspectNativeExportsInputSchema } from "../../../src/domain/native/nati
 import { inspectAppleIpsInputSchema } from "../../../src/domain/native/appleIps.js";
 import { inspectWindowsShortcutInputSchema } from "../../../src/domain/native/windowsShortcut.js";
 import { inspectApkSignatureInputSchema } from "../../../src/domain/apkSignature/apkSignatureQuery.js";
+import { inspectVisualBasicInputSchema } from "../../../src/domain/native/visualBasic.js";
+import { VisualBasicProvider } from "../../../src/native/pe/VisualBasicProvider.js";
+import { visualBasicFixture } from "../../../src/native/pe/VisualBasic.fixture.js";
 import { PeResourcesProvider } from "../../../src/native/pe/PeResourcesProvider.js";
 import { PeCertificatesProvider } from "../../../src/native/pe/PeCertificatesProvider.js";
 import { PeImportsProvider } from "../../../src/native/pe/PeImportsProvider.js";
@@ -65,6 +68,17 @@ const cases = [
   {
     name: "PE imports",
     make: inspectionFactory(PeImportsProvider, inspectPeImportsInputSchema),
+  },
+  {
+    name: "Visual Basic",
+    fixture: () => visualBasicFixture().bytes,
+    report: {
+      verdict: { status: "identified" },
+      objects: expect.arrayContaining([
+        expect.objectContaining({ kind: "form" }),
+      ]),
+    },
+    make: inspectionFactory(VisualBasicProvider, inspectVisualBasicInputSchema),
   },
   {
     name: "ELF notes",

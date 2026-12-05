@@ -242,6 +242,10 @@ explicit path or endpoint and do not need it.
     ([certificates](https://github.com/morluto/rea/blob/main/docs/pe-certificates.md),
     [imports](https://github.com/morluto/rea/blob/main/docs/pe-imports.md),
     [load configuration](https://github.com/morluto/rea/blob/main/docs/pe-load-config.md)).
+  - Visual Basic 5/6 `.exe`: `inspect_visual_basic` reads the project,
+    objects, methods and controls and says native or P-code; P-code is
+    located, not decompiled
+    ([Visual Basic guide](https://github.com/morluto/rea/blob/main/docs/guides/native/visual-basic.md)).
   - Windows `.lnk` shortcut: `inspect_windows_shortcut`; the target is not
     resolved ([shortcut guide](https://github.com/morluto/rea/blob/main/docs/guides/native/windows-shortcut.md)).
   - ELF, PE and Mach-O hardening: `inspect_binary_hardening`; use
