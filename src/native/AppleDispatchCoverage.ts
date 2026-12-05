@@ -57,9 +57,12 @@ export const pushDispatchCoverage = (input: {
   } = input;
   const classRecords: string[] = [];
   let decodedClasses = 0;
+  let decodedNonMetaClasses = 0;
   for (const record of result.objc_classes) {
-    if (record.decode?.status === "decoded") decodedClasses++;
-    else
+    if (record.decode?.status === "decoded") {
+      decodedClasses++;
+      if (record.is_meta_class === false) decodedNonMetaClasses++;
+    } else
       classRecords.push(
         `class ${record.name}: ${record.decode?.reason ?? record.decode?.status ?? "decode_status_missing"}`,
       );
@@ -101,6 +104,9 @@ export const pushDispatchCoverage = (input: {
     decoded: decodedClasses,
   });
   const classListReasons = [
+    ...(decodedNonMetaClasses < classList.examined && classList.unread === 0
+      ? ["class_records_partial_or_repeated"]
+      : []),
     ...(classList.truncated ? ["max_records_reached"] : []),
     ...(classList.unread > 0 ? ["class_objects_unreadable"] : []),
   ];
@@ -109,10 +115,7 @@ export const pushDispatchCoverage = (input: {
     status: classListReasons.length ? "partial" : "complete",
     reason: classListReasons.join(", ") || null,
     examined: classList.examined,
-    decoded: result.objc_classes.filter(
-      ({ is_meta_class, decode }) =>
-        is_meta_class === false && decode?.status === "decoded",
-    ).length,
+    decoded: decodedNonMetaClasses,
   });
   let decodedRelativePointers = 0;
   for (const item of result.relative_pointers) {

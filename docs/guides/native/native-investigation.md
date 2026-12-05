@@ -1976,3 +1976,16 @@ unknown because this adapter has no verified origin API. Comparison and matching
 cannot use unknown labels as cross-artifact identity, even when their spelling
 looks meaningful. Original labels remain in Evidence. This qualification does not
 change address equality in a known common native coordinate context.
+
+For a Mach-O class inventory, select `objc_class_identities_only` on
+`inspect_native_dispatch_metadata`. The reader spends one record per
+`__objc_classlist` slot and reports the declared slot count, the examined
+and decoded slot counts, and distinct class names with file-declared
+addresses. A duplicate slot counts toward coverage once per occurrence and
+produces one identity row per address. A missing superclass or undecoded
+member does not erase a verified class name. A null, externally bound, or
+unresolved identity pointer leaves coverage partial. This projection leaves
+protocol, ivar, method and Swift declaration detail unexamined.
+`get_objc_classes` uses this projection for file evidence while retaining
+the provider's separately sourced labels. Universal binaries require matching
+slice selection evidence before the two inventories are returned together.
