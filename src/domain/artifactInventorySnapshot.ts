@@ -17,6 +17,7 @@ export interface ArtifactInventorySnapshot {
   >;
   readonly integrity_contradictions: readonly IntegrityContradiction[];
   readonly ines?: ArtifactInventoryResult["ines"];
+  readonly nuitka?: ArtifactInventoryResult["nuitka"];
   readonly coverage: ArtifactInventoryCoverage;
   readonly limitations: readonly string[];
 }

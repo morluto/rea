@@ -10,4 +10,11 @@ export const ARTIFACT_INVENTORY_VIEW_CAVEATS = Object.freeze({
   /** Added for ordinary root formats by b395190e4. */
   unknownContentHashes:
     "Content hashes are unknown for some recorded files; missing node IDs do not prove content absence.",
+  /** Added for Nuitka inventory views. */
+  nuitkaModuleListingUnknown:
+    "The Nuitka module listing is unknown; missing module rows do not prove module absence.",
+  nuitkaProtectionRestrictsContent:
+    "Nuitka constant content is withheld because the protection status is not confirmed open-source.",
+  nuitkaPartialDecode:
+    "Some Nuitka constants are only partially decoded or undecoded; missing values do not prove absence.",
 });
