@@ -96,20 +96,11 @@ export interface FatContainerTruncation {
 }
 
 export type FatContainerHeader =
-  | { readonly state: "not-fat" }
-  | { readonly state: "needs-data"; readonly requiredBytes: number }
-  | { readonly state: "malformed"; readonly reason: string }
+  | Exclude<FatContainerTable, { readonly state: "parsed" }>
   | FatContainerTruncation
-  | {
-      readonly state: "parsed";
-      readonly magic: number;
-      readonly count: number;
-      readonly wide: boolean;
-      readonly littleEndian: boolean;
-      readonly tableEnd: number;
-      readonly slices: readonly FatSliceDeclaration[];
+  | (Extract<FatContainerTable, { readonly state: "parsed" }> & {
       readonly rangeIssues: readonly (FatSliceRangeFailure | null)[];
-    };
+    });
 
 /** Exact slice-header observations collected by a complete, bounded reader. */
 export interface FatSliceHeaderEvidence {
