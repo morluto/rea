@@ -126,18 +126,14 @@ try {
       });
       assert.equal(opened.architecture, "sm83");
       assert.equal(opened.entry_point, "0x100");
-      const image = await call("inspect_native_load_image", {
-        detail: "complete",
-      });
+      const image = await call("inspect_native_load_image");
       assertImage(image, rom, 4);
       // Check actual SM83-specific decoding, not a matching processor label alone.
       const ldh = await call("inspect_native_instruction", {
-        detail: "complete",
         address: "0x152",
       });
       assert.match(ldh.mnemonic, /LDH/iu);
       const swap = await call("inspect_native_instruction", {
-        detail: "complete",
         address: "0x158",
       });
       assert.match(swap.mnemonic, /SWAP/iu);
@@ -164,12 +160,10 @@ try {
           Buffer.from([0x3e, bank, 0xc9]).toString("hex"),
         );
         const pseudo = await call("procedure_pseudo_code", {
-          detail: "complete",
           procedure: address,
         });
         assert.ok(pseudo.length > 0, `No pseudocode for bank ${bank}`);
         const filePseudo = await call("procedure_pseudo_code", {
-          detail: "complete",
           procedure: `file-offset:0x${(bank * 0x4000).toString(16)}`,
         });
         assert.equal(filePseudo, pseudo);
