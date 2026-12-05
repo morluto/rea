@@ -569,6 +569,7 @@
 * **docs:** share product catalog reference checks ([#16340](https://github.com/morluto/rea/issues/16340)) ([d422981](https://github.com/morluto/rea/commit/d422981f4d8a1835f621cb503f21d068dc5bfa98))
 * **doctor:** share provider check classification ([#15754](https://github.com/morluto/rea/issues/15754)) ([8412025](https://github.com/morluto/rea/commit/8412025724edbb4c153b22f98820a915c00bacbe))
 * **dol:** reuse validated header sections ([#15978](https://github.com/morluto/rea/issues/15978)) ([1085c14](https://github.com/morluto/rea/commit/1085c1449114172510c483942674cdc1080ee61d))
+* **domain:** derive projected error tags from the schema ([#17182](https://github.com/morluto/rea/issues/17182)) ([b37f453](https://github.com/morluto/rea/commit/b37f453baeff81a0e5c516a6a0c63e8d76051c3f))
 * **domain:** reuse graph projection and validation helpers ([#15173](https://github.com/morluto/rea/issues/15173)) ([5a213e4](https://github.com/morluto/rea/commit/5a213e43cac104918ce22f322121d6af4de77627))
 * **domain:** share exact timestamp fraction trimming ([#17158](https://github.com/morluto/rea/issues/17158)) ([137b69e](https://github.com/morluto/rea/commit/137b69ed504640459fd8a37e3afc019d622bb92c))
 * **domain:** share string and name comparison results ([#16334](https://github.com/morluto/rea/issues/16334)) ([7e1cb05](https://github.com/morluto/rea/commit/7e1cb05849f70ec0090d282f347682e602ea02b0))
