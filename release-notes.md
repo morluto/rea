@@ -1546,6 +1546,7 @@
 * **native:** give the unaligned FAT slice case its spare byte explicitly ([0bfff49](https://github.com/morluto/rea/commit/0bfff49176c0df91947f574c77f3dc6bb7bd19f0)), refs [#15534](https://github.com/morluto/rea/issues/15534)
 * **native:** reuse the analysis view projection fixture ([#16957](https://github.com/morluto/rea/issues/16957)) ([aa70cd6](https://github.com/morluto/rea/commit/aa70cd60c52b01b073df3858b9661d69e1b77f3e))
 * **native:** share dispatch environment fixtures ([#16357](https://github.com/morluto/rea/issues/16357)) ([059f129](https://github.com/morluto/rea/commit/059f12937787933db2b63c4f56da0fd85479b2ab))
+* **native:** share dossier comparison fixtures ([#17153](https://github.com/morluto/rea/issues/17153)) ([8c6af2c](https://github.com/morluto/rea/commit/8c6af2c9c759a1fb3414741a60b075160a42aa53))
 * **native:** share ELF text initializer expectations ([#16635](https://github.com/morluto/rea/issues/16635)) ([41c3963](https://github.com/morluto/rea/commit/41c3963cff16097a5510884427b6b67d834f8314))
 * **native:** share empty Swift dispatch coverage fixtures ([#16473](https://github.com/morluto/rea/issues/16473)) ([803ec4a](https://github.com/morluto/rea/commit/803ec4aca8a8168f6387b10b1f644ba2a5c6097a))
 * **native:** share Objective-C dispatch projection fixtures ([#15892](https://github.com/morluto/rea/issues/15892)) ([65b4706](https://github.com/morluto/rea/commit/65b4706819762a06d4d81c0f349b3ab7fbf1a8eb))
