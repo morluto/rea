@@ -1466,6 +1466,7 @@
 * **setup:** share the test-owned home runner ([#15468](https://github.com/morluto/rea/issues/15468)) ([123f357](https://github.com/morluto/rea/commit/123f35749af127b6220fc7d3216df94d497c310f))
 * **setup:** share Vibe registration status fixtures ([#16605](https://github.com/morluto/rea/issues/16605)) ([941f9d3](https://github.com/morluto/rea/commit/941f9d30740ac5145a9d7874f72411fbe8afe234))
 * **setup:** use owned launchers in uninstall fixtures ([#15296](https://github.com/morluto/rea/issues/15296)) ([fcdb137](https://github.com/morluto/rea/commit/fcdb1371205c576b1c0300066a7f44aeb20f7110))
+* share artifact entry and coverage collection ([#16937](https://github.com/morluto/rea/issues/16937)) ([f97e823](https://github.com/morluto/rea/commit/f97e823e7d4cc5ad008001b2447c2ac0a9568366))
 * share the cooperative iterator completion helper ([#16923](https://github.com/morluto/rea/issues/16923)) ([3314cf2](https://github.com/morluto/rea/commit/3314cf250d2475c3f7a1cbc516584c6a9967380b))
 * share unrelated TOML value assertions ([#16928](https://github.com/morluto/rea/issues/16928)) ([2ee94d4](https://github.com/morluto/rea/commit/2ee94d4a18ec77d0ef8271cc26390ff83d549429))
 * **snapshot:** reuse cached execution fixtures ([#16031](https://github.com/morluto/rea/issues/16031)) ([372be8c](https://github.com/morluto/rea/commit/372be8c5d0840c5ad1388c4b66679ba6d12d232a))
