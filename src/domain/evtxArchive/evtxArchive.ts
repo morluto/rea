@@ -31,11 +31,18 @@ export const evtxArchiveArtifactSchema = z.strictObject({
 export type EvtxArchiveArtifact = z.output<typeof evtxArchiveArtifactSchema>;
 
 /**
- * One record as its 24-byte header states it. The channel, provider, event ID
- * and payload live in the embedded XML, which this step does not decode, so
- * they are absent rather than inferred from the record number.
+ * One record: its 24-byte header, plus the fields its embedded XML states.
+ * Every XML field stays null when the document omits it or cannot be read, and
+ * `xml_problem` names why; nothing is inferred from the record number.
  */
 const recordIdSchema = z.string().regex(/^(0|[1-9][0-9]{0,19})$/u);
+
+/**
+ * A numeric XML field as the document writes it. Providers have emitted text
+ * here (a leading zero, a word), so this must not reject a value the reader
+ * preserves; callers compare it as text.
+ */
+const decimalTextSchema = z.string();
 
 export const evtxEventSchema = z.strictObject({
   event_id: prefixedDigestSchema("evtx_event"),
@@ -51,6 +58,73 @@ export const evtxEventSchema = z.strictObject({
   header_timestamp_ms: z.int().nullable(),
   /** Bytes the record occupies, as its header states. */
   record_bytes: z.int().nonnegative(),
+  /**
+   * Everything below is from the record's embedded event XML, not its header.
+   * Each is absent on a report saved before the reader decoded XML; absent is
+   * unknown, distinct from the null a read document uses for an omitted field.
+   */
+  channel: z.string().nullable().optional(),
+  provider_name: z.string().nullable().optional(),
+  provider_guid: z.string().nullable().optional(),
+  /** `EventID`; null when absent, and text when the log states non-decimal text. */
+  xml_event_id: decimalTextSchema.nullable().optional(),
+  version: decimalTextSchema.nullable().optional(),
+  level: decimalTextSchema.nullable().optional(),
+  task: decimalTextSchema.nullable().optional(),
+  opcode: decimalTextSchema.nullable().optional(),
+  keywords: z.string().nullable().optional(),
+  /** `TimeCreated/@SystemTime`, as written, with its fractional precision. */
+  event_timestamp: z.string().nullable().optional(),
+  computer: z.string().nullable().optional(),
+  /** `EventRecordID` the XML states; it may disagree with the header's. */
+  xml_record_id: decimalTextSchema.nullable().optional(),
+  activity_id: z.string().nullable().optional(),
+  related_activity_id: z.string().nullable().optional(),
+  process_id: decimalTextSchema.nullable().optional(),
+  thread_id: decimalTextSchema.nullable().optional(),
+  /** `Security/@UserID`, as written, when present. Absent on reports saved before it was read. */
+  user_id: z.string().nullable().optional(),
+  /** `UserData`'s child element local name; its fields are not decoded. */
+  user_data_element: z.string().nullable().optional(),
+  /** `EventData` values in document order, with their `Name` where one is set. */
+  data: z
+    .array(
+      z.strictObject({
+        name: z.string().nullable(),
+        value: z.string().nullable(),
+      }),
+    )
+    .optional(),
+  /** Why this record's XML is absent from the fields above; null when decoded. */
+  xml_problem: z
+    .enum([
+      "not-utf8",
+      "binary-xml",
+      "empty",
+      "not-well-formed",
+      "element-depth-limit",
+      "node-limit",
+      "doctype-refused",
+      "missing-event-element",
+      "missing-system-element",
+      "repeated-system-element",
+    ])
+    // Reports saved before the reader decoded XML carried neither this field nor
+    // the XML facts above; absent is unknown, not a decoded document.
+    .nullable()
+    .optional(),
+  /**
+   * The node ceiling and the count that reached it, when `xml_problem` is
+   * `node-limit`. The ceiling is a fixed resource policy, so it names no
+   * control that would raise it; it is the measured limit that stopped the read.
+   */
+  xml_node_limit: z
+    .strictObject({
+      maximum: z.int().positive(),
+      required: z.int().positive(),
+    })
+    .nullable()
+    .optional(),
 });
 export type EvtxEvent = z.output<typeof evtxEventSchema>;
 
@@ -121,17 +195,38 @@ export const evtxArchiveSchema = z.strictObject({
   summary: z.strictObject({
     chunks: z.int().nonnegative(),
     events: z.int().nonnegative(),
+    /** Listed records whose embedded XML could not be decoded. */
+    events_without_xml: z.int().nonnegative(),
     diagnostics: z.int().nonnegative(),
   }),
   /** What this inventory did and did not examine, stated rather than implied. */
   source_coverage: z.strictObject({
     scope: z.literal("record-headers"),
     status: z.enum(["complete-within-scope", "partial"]),
-    event_xml: z.literal("not-decoded"),
-    typed_payload_values: z.literal("not-decoded"),
+    /**
+     * `decoded` when every listed record's XML was read and `partial` when some
+     * were not. Reports saved before the reader decoded XML state `not-decoded`.
+     */
+    event_xml: z.enum(["decoded", "partial", "not-decoded"]),
+    /**
+     * `decoded` once an `EventData` value actually carries text: every string
+     * here is the document's own text. `not-decoded` while the list is empty.
+     */
+    typed_payload_values: z.enum(["decoded", "not-decoded"]),
     templates: z.literal("not-resolved"),
     record_checksums: z.literal("not-verified"),
     network: z.literal("not-contacted"),
+    /**
+     * Whether the node projection ceiling refused any listed record, so a
+     * partial `event_xml` names the ceiling as its cause. It reports the fixed
+     * policy, which no setting raises; the per-record `xml_node_limit` carries
+     * the ceiling and the count that reached it.
+     */
+    xml_projection_limit: z.enum([
+      "not-reached",
+      "refused-some-records",
+      "refused-every-undecoded-record",
+    ]),
   }),
   limitations: z.array(z.string()),
 });

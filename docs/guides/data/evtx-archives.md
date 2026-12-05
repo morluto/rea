@@ -22,10 +22,37 @@ the chunk's `last_event_record_id` and `last_timestamp_ms` are `null` rather
 than the last record that was listed.
 
 The channel, provider, event ID, level, `EventData` values and user identifiers
-live inside the embedded event XML, which this version does not decode: they
-are absent rather than inferred from the record number. Typed payload values,
-event templates, substitution arrays and per-record checksums are likewise not
+live inside the embedded event XML, which every listed record's document is
+read for. Each event reports `channel`, `provider_name`, `provider_guid`,
+`xml_event_id`, `version`, `level`, `task`, `opcode`, `keywords`,
+`event_timestamp` (`TimeCreated/@SystemTime`), `computer`, `xml_record_id`,
+`activity_id`, `related_activity_id`, `process_id`, `thread_id`, `user_id`
+(`Security/@UserID`) and its `EventData` values in document order. Nothing is
+inferred from the record number: a field the document omits is `null`, and
+`xml_event_id` / `xml_record_id` / `process_id` and the other numeric fields
+keep the document's text, because providers have emitted non-decimal text
+there. The `EventRecordID` the XML states is reported separately from the
+record header's `event_record_id`; they can disagree.
+
+A record whose XML is empty, not decodable text, ill-formed, carries a
+DOCTYPE, or has no `Event`/`System` element keeps its header facts and reports
+the reason in `xml_problem`; its XML-derived fields stay `null`. One such
+record does not end the walk or discard its neighbours. `summary.events_without_xml`
+counts them, and `source_coverage.event_xml` is `decoded` only when every
+listed record's document was read. Typed payload values, event templates,
+substitution arrays, `UserData` contents and per-record checksums are not
 resolved.
+
+An ordinary Windows record's payload is a BinXML token stream, not serialized
+XML, so its document is reported as `xml_problem: "binary-xml"` — unsupported
+here, distinct from `not-utf8`, which names a payload that is neither text nor
+a token stream. A record's XML that would project more than 8,192
+document-tree nodes (nodes, not records) is reported as `xml_problem:
+"node-limit"` with `xml_node_limit: { maximum, required }`, carrying the ceiling
+and the count that reached it; `source_coverage.xml_projection_limit` says
+whether the ceiling refused any listed record. Handling the ceiling is the
+record's own `Data` shape, not `max_records`, which pages records rather than
+bounding one record's nodes.
 
 ## Page through the records
 
@@ -55,16 +82,22 @@ of the request.
 
 ## Sources and coverage
 
-`source_coverage` states what the inventory examined. `event_xml` and
-`typed_payload_values` are always `not-decoded`; `templates` is always
-`not-resolved`. `record_checksums` is always `not-verified` and `network` is
-always `not-contacted`. `status` describes parse loss, not the selected page: it
-is `complete-within-scope` only when every chunk was read without a structural
-diagnostic. A diagnostic limit, a truncated record, an undecodable chunk or a
-chunk whose first record identifier disagrees with the identifier in that
-record makes it `partial`, and each cause appears in `diagnostics`. Records
-left out by `offset` or `max_records` were examined and do not make it
-`partial`.
+`source_coverage` states what the inventory examined. `event_xml` is `decoded`
+when every listed record's embedded document was read and `partial` when at
+least one reported an `xml_problem`; `typed_payload_values` is `decoded` when a
+listed record carried at least one readable `<Data>` value and `not-decoded`
+otherwise, and `templates` is always `not-resolved`. `xml_projection_limit` is
+`not-reached` unless the node ceiling refused a listed record, in which case it
+is `refused-every-undecoded-record` when the ceiling is the only reason a listed
+document was not read and `refused-some-records` when some were refused for
+another reason too. `record_checksums` is
+always `not-verified` and `network` is always `not-contacted`. `status`
+describes parse loss, not the selected page: it is `complete-within-scope` only
+when every chunk was read without a structural diagnostic. A diagnostic limit,
+a truncated record, an undecodable chunk or a chunk whose first record
+identifier disagrees with the identifier in that record makes it `partial`, and
+each cause appears in `diagnostics`. Records left out by `offset` or
+`max_records` were examined and do not make it `partial`.
 
 A chunk is numbered by its physical position in the file, never by a value
 stored in the chunk. The first event record number at `0x08` and the first
