@@ -1640,6 +1640,7 @@
 * **reconstruction:** share unchanged comparison summaries ([#17030](https://github.com/morluto/rea/issues/17030)) ([2e583f0](https://github.com/morluto/rea/commit/2e583f0b607c17c5857e22521bf57d386dfa28ac))
 * **redaction:** pin overlap, failure, marker-join and header-case redaction ([#15390](https://github.com/morluto/rea/issues/15390)) ([2375aca](https://github.com/morluto/rea/commit/2375aca0aadbcd067f48f6445c3eb4ae8e4367d6))
 * **reference-source:** share file entry fixtures ([#16099](https://github.com/morluto/rea/issues/16099)) ([64fcc7f](https://github.com/morluto/rea/commit/64fcc7f65fd57fb36bf2a32415b5ea15c3109fd7))
+* **reference:** share Git identity expectations ([#17190](https://github.com/morluto/rea/issues/17190)) ([11cb967](https://github.com/morluto/rea/commit/11cb967d329e3836eaa17eb4d9589a66c4dc1e29))
 * **reference:** share source relationship fixtures ([#17148](https://github.com/morluto/rea/issues/17148)) ([bd110e4](https://github.com/morluto/rea/commit/bd110e475299cf28df3e65fa2ef45535602c4f60))
 * **reference:** share successful source read fixtures ([#15927](https://github.com/morluto/rea/issues/15927)) ([b25f05e](https://github.com/morluto/rea/commit/b25f05e886d2c8a8907274abc70f2cd40790c6b8))
 * **reference:** share uncounted source read fixtures ([#17023](https://github.com/morluto/rea/issues/17023)) ([0623b0d](https://github.com/morluto/rea/commit/0623b0dca7e22341b94400043db71b54cffc9437))
