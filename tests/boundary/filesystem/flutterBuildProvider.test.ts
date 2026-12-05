@@ -768,6 +768,11 @@ it("cancels before creating any snapshot root", async () => {
       bytes: libapp(REFERENCE_HASH),
     },
   ]);
+  const removed: string[] = [];
+  interceptFlutterRootRemoval(async (path) => {
+    removed.push(path);
+    await realRm(path, { recursive: true, force: true });
+  });
   const controller = new AbortController();
   controller.abort();
   const provider = new FlutterBuildProvider();
@@ -775,8 +780,15 @@ it("cancels before creating any snapshot root", async () => {
     { operation: "identify_flutter_build", input: { path: apk } },
     { signal: controller.signal },
   );
-  expect(result.ok).toBe(false);
+  expect(result).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisCancelledError", cleanupIncomplete: false },
+  });
+  if (result.ok) throw new Error("cancelled analysis succeeded");
+  expect(result.error.cause).toBe(controller.signal.reason);
   await provider.close();
+  // No snapshot root was created, so neither the failure nor close removes one.
+  expect(removed).toEqual([]);
 });
 
 it("identifies an ELF header split across the library stream", async () => {

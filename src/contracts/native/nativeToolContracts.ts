@@ -64,7 +64,7 @@ const native = <
     description,
     kind: "native-provider",
     cli: true,
-    requiresActiveTarget: true,
+    availability: "active-target",
     ...(retainedSummary === undefined ? {} : { retainedSummary }),
     inputSchema: strictInputSchema,
     outputSchema,

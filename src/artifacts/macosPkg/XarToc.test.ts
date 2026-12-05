@@ -1,9 +1,11 @@
 import { expect, it } from "vitest";
 
 import {
+  MACOS_PKG_MAX_TOC_FILES,
   MACOS_PKG_MAX_TOC_PATH_BYTES,
   MACOS_PKG_MAX_TOC_XML_NODES,
 } from "../../domain/macosPkgFormat.js";
+import { XML_ELEMENT_DEPTH_LIMIT } from "../../domain/xmlDocument.js";
 import { parseXarTocXml } from "./XarToc.js";
 
 const toc = (body: string): Buffer =>
@@ -30,6 +32,46 @@ it("refuses TOC XML past the node allowance before building a DOM", () => {
       limit: {
         name: "macos_pkg_toc_xml_nodes",
         maximum: MACOS_PKG_MAX_TOC_XML_NODES,
+      },
+    },
+  });
+});
+
+it("refuses TOC files past the file allowance without claiming a total", () => {
+  const files = Array.from(
+    { length: MACOS_PKG_MAX_TOC_FILES + 8 },
+    (_, index) =>
+      `<file id="${String(index + 1)}"><name>f${String(index)}</name><type>file</type></file>`,
+  ).join("");
+  const parsed = parseXarTocXml(toc(files));
+  expect(parsed.ok).toBe(false);
+  if (parsed.ok) return;
+  expect(parsed.error).toMatchObject({
+    kind: "limit",
+    failure: {
+      limit: { name: "macos_pkg_toc_files", maximum: MACOS_PKG_MAX_TOC_FILES },
+    },
+  });
+  // The walk stops at the first excess file, so the TOC's count is unknown.
+  expect(parsed.error).not.toHaveProperty("failure.limit.required");
+});
+
+it("returns the syntax depth limit for a TOC instead of a malformed document", () => {
+  const parsed = parseXarTocXml(
+    toc(
+      "<e>".repeat(XML_ELEMENT_DEPTH_LIMIT) +
+        "</e>".repeat(XML_ELEMENT_DEPTH_LIMIT),
+    ),
+  );
+  expect(parsed.ok).toBe(false);
+  if (parsed.ok) return;
+  expect(parsed.error).toMatchObject({
+    kind: "limit",
+    failure: {
+      format: "xml",
+      limit: {
+        name: "xml-element-depth",
+        maximum: XML_ELEMENT_DEPTH_LIMIT,
       },
     },
   });

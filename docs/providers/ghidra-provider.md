@@ -2,8 +2,10 @@
 
 REA imports one target into an ephemeral Ghidra database. Linux/macOS support
 read-only analysis and atomic function-name/entry-comment edits; Windows P0 is
-read-only. GUI controls and writes to caller-selected source databases are unavailable.
-Executable bytes remain unchanged.
+read-only. The [Windows database-edit boundary and WSL2 fallback](windows-ghidra-p0.md#database-edit-boundary)
+explain unavailable annotation, name and type-definition calls. GUI controls and
+writes to caller-selected source databases are unavailable. Executable bytes
+remain unchanged.
 
 An opt-in [owned Program checkpoint](../getting-started/installation.md#automatically-checkpoint-an-owned-ghidra-program)
 retains analysis across Linux/macOS processes. It saves initial completed analysis
@@ -35,8 +37,19 @@ at the selected installation metadata.
 
 Xtensa ELF files (`EM_XTENSA = 94`) use the header-selected Ghidra import
 language and report the canonical `xtensa` architecture in CLI/MCP results.
-Processor extensions and calling-convention compatibility remain specific to
-the selected Ghidra language; family recognition alone does not establish them.
+Ghidra opens an Xtensa ELF only when its `.xtensa.info` section declares
+PC-relative literals (`USE_ABSOLUTE_LITERALS=0`) and the windowed (`ABI=0`) or
+call0 (`ABI=1`) ABI. GNU as writes this section and GNU ld keeps it in the
+linked file. REA refuses a file that declares absolute literals, because
+Ghidra's Xtensa language computes every L32R address from the instruction's
+address and never reads `LITBASE`. It also refuses a file whose section is
+missing or unreadable or declares other values. No setting changes this check.
+A call0 file opens with a limitation: Ghidra's default calling convention
+assumes that a8-a11, not a12-a15, keep their values across a call. A `0`
+declaration states the toolchain's literal mode; it does not prove that
+hand-written code never sets `LITBASE`. Processor extensions and
+calling-convention compatibility remain specific to the selected Ghidra
+language; family recognition alone does not establish them.
 
 Retained process diagnostics can report termination by `SIGKILL`; the signal alone
 cannot establish an OOM kill. REA gives neutral recovery guidance and preserves the

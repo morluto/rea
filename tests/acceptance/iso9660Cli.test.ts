@@ -20,14 +20,22 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-iso9660-cli-");
     const setup = pe(0x14c);
-    const readme = Buffer.from("installer readme\n");
+    const readme = Buffer.concat([
+      Buffer.alloc(128 * 1024, 0x41),
+      Buffer.from("installer readme\n"),
+    ]);
     const source = join(root, "installer.iso");
     const { bytes } = buildIso9660Image({
       joliet: true,
       elTorito: true,
       volumeIdentifier: "INSTALLER",
       files: [
-        { path: "README.TXT", bytes: readme },
+        {
+          path: "README.TXT",
+          bytes: readme,
+          extents: [128 * 1024, 17],
+          fragmented: true,
+        },
         {
           path: "bin/setup.exe",
           bytes: setup,
@@ -65,6 +73,13 @@ cliTest(
     expect(
       graph.occurrences.find((row) => row.logical_path === "bin/setup.exe"),
     ).toMatchObject({ artifact_format: "pe", hash_status: "verified" });
+    expect(
+      graph.occurrences.find((row) => row.logical_path === "README.TXT"),
+    ).toMatchObject({
+      hash_status: "verified",
+      source_location: { length: 128 * 1024 },
+      format_metadata: { extent_layout: "fragmented", extent_count: 2 },
+    });
     const extracted = await cli.run({
       arguments: ["extract-artifact", source, "--json"],
       environment: { TMPDIR: root, TMP: root, TEMP: root },

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { writeFileSync } from "node:fs";
+import { basename } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 // Drives one real staged Evidence publication at an exact lifecycle point.
 // "cleanup" queues the signal after the committed output's staging directory
@@ -21,6 +23,15 @@ let cleanupFailures = input.cleanup_failures ?? 0;
 assert.ok(Number.isSafeInteger(cleanupFailures) && cleanupFailures >= 0);
 let rmFailures = input.rm_failures ?? 0;
 assert.ok(Number.isSafeInteger(rmFailures) && rmFailures >= 0);
+// Holds each mkdtemp under a named prefix for `ms`, so a shorter deadline
+// armed before it always fires first.
+const mkdtempDelay = input.mkdtemp_delay;
+if (mkdtempDelay !== undefined)
+  assert.ok(
+    typeof mkdtempDelay.prefix === "string" &&
+      Number.isSafeInteger(mkdtempDelay.ms) &&
+      mkdtempDelay.ms > 0,
+  );
 
 const require = createRequire(import.meta.url);
 const fs = require("node:fs/promises");
@@ -100,6 +111,11 @@ fs.rm = async (...arguments_) => {
 
 const stage = fs.mkdtemp;
 fs.mkdtemp = async (...arguments_) => {
+  if (
+    mkdtempDelay !== undefined &&
+    basename(String(arguments_[0])).startsWith(mkdtempDelay.prefix)
+  )
+    await delay(mkdtempDelay.ms);
   const directory = await stage(...arguments_);
   if (phase === "staging" && !signalled && owned(directory)) {
     signalled = true;

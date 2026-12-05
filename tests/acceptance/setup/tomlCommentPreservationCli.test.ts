@@ -4,6 +4,7 @@ import { parse as parseToml } from "smol-toml";
 import { expect } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { unrelatedValues } from "../../fixtures/unrelatedTomlValues.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 const scenarios = [
@@ -59,17 +60,6 @@ const scenarios = [
     comments: ["# about rea", "# trailing note without a line break"],
   },
 ] as const;
-
-/** Read unrelated values independently of the installed launcher's spelling. */
-const unrelatedValues = (text: string) => {
-  const document = parseToml(text);
-  const servers = document.mcp_servers;
-  if (typeof servers === "object" && servers !== null) {
-    Reflect.deleteProperty(servers, "rea");
-    if (Object.keys(servers).length === 0) delete document.mcp_servers;
-  }
-  return document;
-};
 
 cliTest(
   "TOML setup and uninstall keep comments around middle and final registrations",

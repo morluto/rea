@@ -13,6 +13,7 @@ import {
   twoVolumeUbiImage,
   ubiImage,
   ubiImageWithEmbeddedPebHeaders,
+  ubiImageWithLayoutPadding,
   ubiImageWithStaticGeometryEvidence,
   ubiLayoutPebs,
 } from "../domain/firmware/ubiImage.fixture.js";
@@ -26,19 +27,26 @@ import {
 const fixture = (bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-ubi-image-boundary-", "nand.ubi", bytes);
 
+const expectMalformedImage = async (
+  reader: UbiImageArtifactReader,
+  message: string,
+): Promise<void> => {
+  try {
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "malformed",
+      message: expect.stringContaining(message),
+    });
+  } finally {
+    await reader.close();
+  }
+};
+
 it("refuses a PEB size that does not divide the file as a format failure", async () => {
   const image = twoVolumeUbiImage();
   const reader = new UbiImageArtifactReader(
     await fixture(image.subarray(0, image.length - 512)),
   );
-  try {
-    await expect(collectEntries(reader)).rejects.toMatchObject({
-      reason: "malformed",
-      message: expect.stringContaining("is not a multiple"),
-    });
-  } finally {
-    await reader.close();
-  }
+  await expectMalformedImage(reader, "is not a multiple");
 });
 
 it("refuses to expose rootfs from a truncated dump with embedded PEB headers", async () => {
@@ -46,14 +54,7 @@ it("refuses to expose rootfs from a truncated dump with embedded PEB headers", a
   const reader = new UbiImageArtifactReader(
     await fixture(image.subarray(0, 73_728)),
   );
-  try {
-    await expect(collectEntries(reader)).rejects.toMatchObject({
-      reason: "malformed",
-      message: expect.stringContaining("32768-byte eraseblock size"),
-    });
-  } finally {
-    await reader.close();
-  }
+  await expectMalformedImage(reader, "32768-byte eraseblock size");
 });
 
 it("refuses a header layout change between eraseblocks", async () => {
@@ -80,14 +81,7 @@ it("refuses an eraseblock size measured across a skipped eraseblock", async () =
       ubiImage([layout0!, { kind: "erased" }, layout1!, { kind: "free" }]),
     ),
   );
-  try {
-    await expect(collectEntries(reader)).rejects.toMatchObject({
-      reason: "malformed",
-      message: expect.stringContaining("eraseblock size is ambiguous"),
-    });
-  } finally {
-    await reader.close();
-  }
+  await expectMalformedImage(reader, "eraseblock size is ambiguous");
 });
 
 it("refuses an eraseblock size that also fits with erased eraseblocks between", async () => {
@@ -117,53 +111,12 @@ it("refuses an eraseblock size that also fits with erased eraseblocks between", 
       ),
     ),
   );
-  try {
-    await expect(collectEntries(reader)).rejects.toMatchObject({
-      reason: "malformed",
-      message: expect.stringContaining("also fits a 32768-byte eraseblock"),
-    });
-  } finally {
-    await reader.close();
-  }
+  await expectMalformedImage(reader, "also fits a 32768-byte eraseblock");
 });
 
 it("reads an eraseblock size whose volume table padding rules out a smaller one", async () => {
-  // With alignment 10240 and data_pad 4096, 128 KiB (LEB 126976) matches
-  // while every smaller divisor (64/32/16/8 KiB) requires different padding.
-  const geometry = {
-    pebSize: 128 * 1024,
-    vidHeaderOffset: 2048,
-    dataOffset: 4096,
-  };
   const reader = new UbiImageArtifactReader(
-    await fixture(
-      ubiImage(
-        [
-          ...ubiLayoutPebs(
-            [
-              {
-                id: 0,
-                name: "rootfs",
-                type: "dynamic",
-                reservedPebs: 1,
-                alignment: 10_240,
-                dataPad: 4096,
-              },
-            ],
-            geometry,
-          ),
-          {
-            kind: "leb",
-            volId: 0,
-            lnum: 0,
-            data: Buffer.from("ROOTFS"),
-            sqnum: 2n,
-            dataPad: 4096,
-          },
-        ],
-        geometry,
-      ),
-    ),
+    await fixture(ubiImageWithLayoutPadding(10_240, 4096)),
   );
   try {
     expect(await collectEntries(reader)).toHaveLength(1);
@@ -186,14 +139,7 @@ it("refuses two copies of one LEB that share a sequence number", async () => {
   const reader = new UbiImageArtifactReader(
     await fixture(ubiImage([...ubiLayoutPebs(records), copy(1), copy(2)])),
   );
-  try {
-    await expect(collectEntries(reader)).rejects.toMatchObject({
-      reason: "malformed",
-      message: expect.stringContaining("so neither copy is newer"),
-    });
-  } finally {
-    await reader.close();
-  }
+  await expectMalformedImage(reader, "so neither copy is newer");
 });
 
 it("reads eraseblocks whose image sequence is zero alongside a nonzero one", async () => {
@@ -485,16 +431,10 @@ it("refuses a header on a smaller eraseblock grid beyond the spacing check", asy
       ]),
     ),
   );
-  try {
-    await expect(collectEntries(reader)).rejects.toMatchObject({
-      reason: "malformed",
-      message: expect.stringContaining(
-        "erase-counter header at offset 22528 contradicts the 4096-byte eraseblock size",
-      ),
-    });
-  } finally {
-    await reader.close();
-  }
+  await expectMalformedImage(
+    reader,
+    "erase-counter header at offset 22528 contradicts the 4096-byte eraseblock size",
+  );
 });
 
 it("reads a static volume whose payload holds EC headers no smaller LEB could hold", async () => {
@@ -729,14 +669,7 @@ it("refuses a retry that would swallow neighboring eraseblock boundaries inside 
     g,
   );
   const reader = new UbiImageArtifactReader(await fixture(bytes));
-  try {
-    await expect(collectEntries(reader)).rejects.toMatchObject({
-      reason: "malformed",
-      message: expect.stringContaining("no valid volume table"),
-    });
-  } finally {
-    await reader.close();
-  }
+  await expectMalformedImage(reader, "no valid volume table");
 });
 
 it("reads a dynamic first LEB holding a nested mapped image with matching headers", async () => {

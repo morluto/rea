@@ -107,7 +107,7 @@ cliTest(
     });
     expect(capped.exitCode).toBe(1);
     expect(capped.json).toMatchObject({
-      code: "partial",
+      code: "resource_constraint",
       details: {
         reason: "limit",
         boundary: "capacity",

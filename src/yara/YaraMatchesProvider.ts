@@ -279,6 +279,8 @@ const pathInputRefusal = (
     OPERATION,
     {
       conformsToInputContract: true,
+      userMessage:
+        "yara cannot be given these paths: its output is line-oriented, and a Windows path must not depend on the working drive.",
       remediationAction: `${remediation} Then retry.`,
     },
     issues,

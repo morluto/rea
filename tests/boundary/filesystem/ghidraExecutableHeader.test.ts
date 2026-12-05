@@ -206,7 +206,12 @@ it.each(["completed", "physical", "close"] as const)(
             reason: physical.message,
           },
         });
-      await expect(resources.close()).rejects.toThrow();
+      await expect(resources.close()).rejects.toMatchObject({
+        cleanup: {
+          reason: "controlled header close failure",
+          resources: [path],
+        },
+      });
       expect(closes).toBe(2);
       await rename(path, join(root, "retired"));
       await writeFile(path, "replacement");

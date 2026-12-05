@@ -301,26 +301,21 @@ export const environmentToolArguments = (
   body = WRITE_METHODS.has(tool.method),
 ): EnvironmentToolArguments => {
   const taken = new Set<string>();
-  const path = new Map<string, string>();
-  for (const [index, param] of tool.params.entries()) {
-    const preferred =
-      param.name.length <= MAX_ARGUMENT_NAME_CHARS
-        ? param.name
-        : `path_${String(index + 1)}`;
-    const argument = freeName(taken, preferred, "path_");
-    taken.add(argument);
-    path.set(param.name, argument);
-  }
-  const query = new Map<string, string>();
-  for (const [index, name] of tool.query_parameter_names.entries()) {
+  const reserveName = (name: string, index: number, prefix: string): string => {
     const preferred =
       name.length <= MAX_ARGUMENT_NAME_CHARS
         ? name
-        : `query_${String(index + 1)}`;
-    const argument = freeName(taken, preferred, "query_");
+        : `${prefix}${String(index + 1)}`;
+    const argument = freeName(taken, preferred, prefix);
     taken.add(argument);
-    query.set(name, argument);
-  }
+    return argument;
+  };
+  const path = new Map<string, string>();
+  for (const [index, param] of tool.params.entries())
+    path.set(param.name, reserveName(param.name, index, "path_"));
+  const query = new Map<string, string>();
+  for (const [index, name] of tool.query_parameter_names.entries())
+    query.set(name, reserveName(name, index, "query_"));
   return {
     path,
     query,

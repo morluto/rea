@@ -22,16 +22,18 @@ const attributesByTag = (items: readonly JsonValue[]) => {
   return byTag;
 };
 
-/** The identifiers every member holds, numbering them 1..N or 0..N-1 in document order. */
-const sequenceKeys = (members: readonly Record<string, string>[]) => {
-  const [first] = members;
-  return Object.keys(first ?? {}).filter(
-    (key) =>
-      isIdentifyingAttribute(key) &&
-      [0, 1].some((start) =>
-        members.every((member, index) => member[key] === String(start + index)),
-      ),
-  );
+const sequenceStarts = (members: readonly Record<string, string>[]) => {
+  const starts = new Map<string, "0" | "1">();
+  for (const [key, start] of Object.entries(members[0] ?? {})) {
+    if ((start !== "0" && start !== "1") || !isIdentifyingAttribute(key))
+      continue;
+    const offset = Number(start);
+    if (
+      members.every((member, index) => member[key] === String(offset + index))
+    )
+      starts.set(key, start);
+  }
+  return starts;
 };
 
 /** Each member another attribute's value names alone among `members`, by that attribute and value. */
@@ -95,57 +97,32 @@ const shifted = (
 };
 
 /**
- * Identifiers an app numbers by position, as Planner numbers its tasks 1..N
- * on every save: at both ends the members with a tag hold it as 1..N or
- * 0..N-1 in document order, and inserting or removing members `shifted` the
- * numbers of those after them. Such an identifier says where a member is, not
- * which one it is.
+ * Classify consecutive identifiers once for a pair of member lists.
+ * Positional identifiers must shift when members are added or removed.
+ * Saved positions require zero-based numbering in both versions.
  */
-export const positionalKeys = (
+export const memberPositionKeys = (
   newer: readonly JsonValue[],
   older: readonly JsonValue[],
-): ReadonlySet<string> => {
+) => {
   const before = attributesByTag(older);
-  const keys = new Set<string>();
-  for (const [tag, members] of attributesByTag(newer)) {
-    const old = before.get(tag) ?? [];
-    const sequenced = new Set(sequenceKeys(old));
-    for (const key of sequenceKeys(members))
-      if (sequenced.has(key) && shifted(members, old, key))
-        keys.add(tagKey(tag, key));
-  }
-  return keys;
-};
-
-/**
- * Identifiers numbering a list's members of a tag 0..N-1 in document order at
- * both ends, where members came or went, as Parley numbers its entries by
- * where they are saved: a place among the members as much as a name, which a
- * member with a child's text to name it by ranks after that text.
- */
-export const savePositionKeys = (
-  newer: readonly JsonValue[],
-  older: readonly JsonValue[],
-): ReadonlySet<string> => {
-  const before = attributesByTag(older);
-  const fromZero = (members: readonly Record<string, string>[]) =>
-    Object.keys(members[0] ?? {}).filter(
-      (key) =>
-        isIdentifyingAttribute(key) &&
-        members.every((member, index) => member[key] === String(index)),
-    );
-  const keys = new Set<string>();
+  const positional = new Set<string>();
+  const saved = new Set<string>();
   for (const [tag, members] of attributesByTag(newer)) {
     const old = before.get(tag) ?? [];
     if (old.length === members.length) continue;
-    const numbered = new Set(fromZero(old));
-    for (const key of fromZero(members))
-      if (numbered.has(key)) keys.add(tagKey(tag, key));
+    const oldStarts = sequenceStarts(old);
+    for (const [key, start] of sequenceStarts(members)) {
+      const oldStart = oldStarts.get(key);
+      if (oldStart === undefined) continue;
+      if (start === "0" && oldStart === "0") saved.add(tagKey(tag, key));
+      if (shifted(members, old, key)) positional.add(tagKey(tag, key));
+    }
   }
-  return keys;
+  return { positional, saved };
 };
 
-/** Whether `positionalKeys` holds an identifier of members with a tag. */
+/** Whether the set holds an identifier of members with a tag. */
 export const isPositionalKey = (
   keys: ReadonlySet<string>,
   tag: string,

@@ -1,5 +1,9 @@
 import { gunzipSync } from "node:zlib";
 
+import { BinaryReader } from "../../domain/binaryContainer.js";
+import type { CPIO_COMPRESSIONS } from "../../domain/formatMetadata/macosPkgMetadata.js";
+import { withoutCurrentDirectoryPrefix } from "../../resources/index.js";
+
 import {
   MACOS_PKG_FORMAT,
   MACOS_PKG_MAX_CPIO_ARCHIVE_BYTES,
@@ -43,11 +47,7 @@ export interface CpioMember {
   readonly contents: Buffer | null;
 }
 
-export type PayloadCompression =
-  | "gzip-cpio-odc"
-  | "cpio-odc"
-  | "pbzx"
-  | "unsupported";
+export type PayloadCompression = (typeof CPIO_COMPRESSIONS)[number];
 
 export const detectPayloadCompression = (bytes: Buffer): PayloadCompression => {
   if (bytes.length >= 4 && bytes.subarray(0, 4).equals(PBZX_MAGIC))
@@ -106,182 +106,187 @@ export const isInstallScriptName = (name: string): boolean => {
   return base === "preinstall" || base === "postinstall";
 };
 
-const parseCpioOdcInto = (
-  bytes: Buffer,
-  members: CpioMember[],
-  remainingMembers: number = MACOS_PKG_MAX_CPIO_MEMBERS,
-  packageMaxMembers: number = Math.max(
-    MACOS_PKG_MAX_CPIO_MEMBERS,
-    Math.floor(remainingMembers),
-  ),
-): Result<readonly CpioMember[], MacosPkgParseError> => {
-  const effectiveMax = Math.max(0, Math.floor(packageMaxMembers));
-  const memberLimit = Math.max(
-    0,
-    Math.min(Math.floor(remainingMembers), effectiveMax),
-  );
-  let cursor = 0;
-  for (;;) {
-    if (cursor + CPIO_ODC_HEADER_BYTES > bytes.length)
-      return err(
-        truncatedInput(MACOS_PKG_FORMAT, "cpio odc header is truncated", {
-          field: "cpio",
-          offset: cursor,
-        }),
-      );
-    const header = bytes.subarray(cursor, cursor + CPIO_ODC_HEADER_BYTES);
-    const magic = header.subarray(0, 6).toString("ascii");
-    if (magic !== CPIO_ODC_MAGIC)
-      return err(
-        malformedInput(
-          MACOS_PKG_FORMAT,
-          `cpio odc magic mismatch at offset ${String(cursor)}`,
-          { field: "cpio", offset: cursor },
-        ),
-      );
-    const mode = octalField(header, 18, 6, "mode");
-    if (!mode.ok) return mode;
-    const uid = octalField(header, 24, 6, "uid");
-    if (!uid.ok) return uid;
-    const gid = octalField(header, 30, 6, "gid");
-    if (!gid.ok) return gid;
-    const namesize = octalField(header, 59, 6, "namesize");
-    if (!namesize.ok) return namesize;
-    const filesize = octalField(header, 65, 11, "filesize");
-    if (!filesize.ok) return filesize;
-    if (namesize.value < 1 || namesize.value > MACOS_PKG_MAX_CPIO_NAME_BYTES)
-      return err(
-        macosPkgLimitFailure(
-          `cpio odc namesize ${String(namesize.value)} is outside the ${String(MACOS_PKG_MAX_CPIO_NAME_BYTES)}-byte allowance`,
-          {
-            name: "macos_pkg_cpio_name_bytes",
-            maximum: MACOS_PKG_MAX_CPIO_NAME_BYTES,
-            required: namesize.value,
-          },
-          "namesize",
-        ),
-      );
-    cursor += CPIO_ODC_HEADER_BYTES;
-    const nameOffset = cursor;
-    if (cursor + namesize.value > bytes.length)
-      return err(
-        truncatedInput(MACOS_PKG_FORMAT, "cpio odc name is truncated", {
-          field: "name",
-          offset: cursor,
-        }),
-      );
-    const nameBytes = bytes.subarray(cursor, cursor + namesize.value);
-    cursor += namesize.value;
-    const nul = nameBytes.indexOf(0);
-    const rawNameBytes = nameBytes.subarray(
-      0,
-      nul === -1 ? nameBytes.length : nul,
-    );
-    let name: string;
-    try {
-      name = decodeStrictUtf8(rawNameBytes, "preserve");
-    } catch (cause: unknown) {
-      return err(
-        malformedInput(
-          MACOS_PKG_FORMAT,
-          `cpio odc member name at offset ${String(nameOffset)} is not valid UTF-8`,
-          { field: "name", offset: nameOffset, cause },
-        ),
-      );
-    }
-    if (name === TRAILER) {
-      if (nul !== nameBytes.length - 1)
-        return err(
-          malformedInput(
-            MACOS_PKG_FORMAT,
-            "cpio odc trailer name is not exactly NUL-terminated",
-            { field: "name", offset: nameOffset },
-          ),
-        );
-      if (filesize.value !== 0)
-        return err(
-          malformedInput(
-            MACOS_PKG_FORMAT,
-            "cpio odc trailer declares a non-zero size",
-            {
-              field: "cpio",
-              offset: cursor,
-            },
-          ),
-        );
-      // Writers may pad the last output block with zeros. Other bytes are
-      // outside the archive we inventoried, even if they form another cpio.
-      let offset = cursor;
-      while (offset < bytes.length && bytes[offset] === 0) offset++;
-      if (offset < bytes.length)
-        return err(
-          malformedInput(
-            MACOS_PKG_FORMAT,
-            `cpio odc has non-zero data at offset ${String(offset)} after its trailer; remaining bytes were not inventoried`,
-            { field: "cpio", offset },
-          ),
-        );
-      return ok(members);
-    }
-    if (cursor + filesize.value > bytes.length)
-      return err(
-        truncatedInput(
-          MACOS_PKG_FORMAT,
-          `cpio odc member ${name} is truncated`,
-          { field: "filesize", offset: cursor },
-        ),
-      );
-    if (members.length >= memberLimit)
-      return err(
-        macosPkgLimitFailure(
-          memberLimit < effectiveMax
-            ? `cpio odc archives exceed the ${String(effectiveMax)}-member package allowance; raise artifact_limits.expanded_bytes to admit more cpio members`
-            : `cpio odc archive declares more than ${String(effectiveMax)} members; raise artifact_limits.expanded_bytes to admit more cpio members`,
-          {
-            name: "macos_pkg_cpio_members",
-            maximum: effectiveMax,
-            required: effectiveMax - memberLimit + members.length + 1,
-          },
-          "cpio",
-        ),
-      );
-    const kind = memberKind(mode.value);
-    const body = bytes.subarray(cursor, cursor + filesize.value);
-    cursor += filesize.value;
-    let symlinkTarget: string | null = null;
-    let contents: Buffer | null = null;
-    if (kind === "symlink") {
-      if (body.length > MACOS_PKG_MAX_SYMLINK_TARGET_BYTES)
-        return err(
-          macosPkgLimitFailure(
-            `cpio odc symlink target for ${name} exceeds ${String(MACOS_PKG_MAX_SYMLINK_TARGET_BYTES)} bytes`,
-            {
-              name: "macos_pkg_symlink_target_bytes",
-              maximum: MACOS_PKG_MAX_SYMLINK_TARGET_BYTES,
-              required: body.length,
-            },
-            "link",
-          ),
-        );
-      contents = Buffer.from(body);
-      symlinkTarget = observedSymlinkTarget(contents).text;
-    } else if (kind === "file") contents = Buffer.from(body);
-    members.push({
-      name,
-      kind,
-      mode: mode.value,
-      uid: uid.value,
-      gid: gid.value,
-      size: filesize.value,
-      symlinkTarget,
-      contents,
-    });
+interface LinkRecord {
+  readonly index: number;
+  readonly linkCount: number;
+}
+
+/** pkgbuild can give an AppleDouble header file the same inode as its data file. */
+const hasAppleDoubleHeader = (contents: Buffer | null): boolean => {
+  if (contents === null || contents.length < 26) return false;
+  const reader = new BinaryReader(contents, false, MACOS_PKG_FORMAT);
+  if (reader.u32(0) !== 0x00051607 || reader.u32(4) !== 0x00020000)
+    return false;
+
+  // RFC 1740 Appendix B: descriptors are 12 bytes and omit the data fork.
+  const tableEnd = 26 + 12 * reader.u16(24);
+  if (tableEnd > contents.length) return false;
+  for (let entry = 26; entry < tableEnd; entry += 12) {
+    const id = reader.u32(entry);
+    const start = reader.u32(entry + 4);
+    const length = reader.u32(entry + 8);
+    if (id <= 1 || start < tableEnd || start + length > contents.length)
+      return false;
   }
+  return true;
+};
+
+interface LinkMember {
+  readonly index: number;
+  readonly name: string;
+  readonly base: string | null;
+  readonly metadataHeader: boolean;
+  readonly linkCount: number;
+}
+
+const withholdEmptyLinks = (
+  members: CpioMember[],
+  records: readonly LinkRecord[],
+): void => {
+  for (const { index } of records) {
+    const member = members[index]!;
+    if (member.size === 0) members[index] = { ...member, contents: null };
+  }
+};
+
+const resolveLinkGroup = (
+  members: CpioMember[],
+  group: readonly LinkMember[],
+): number => {
+  const bodies = group.map(({ index }) => members[index]!.contents!);
+  const body = bodies.find((contents) => contents.length > 0);
+  if (body === undefined) return 0;
+  const agrees = bodies.every(
+    (contents) => contents.length === 0 || contents.equals(body),
+  );
+  let aliasBytes = 0;
+  for (const { index } of group) {
+    const member = members[index]!;
+    if (member.size !== 0) continue;
+    if (agrees) {
+      members[index] = { ...member, size: body.length, contents: body };
+      aliasBytes += body.length;
+    } else {
+      members[index] = { ...member, contents: null };
+    }
+  }
+  return aliasBytes;
+};
+
+/** All records in a run share the inode's link count, mode and ownership. */
+const resolveLinkRun = (
+  members: CpioMember[],
+  run: readonly LinkMember[],
+  metadataFor: ReadonlySet<string>,
+): number => {
+  const count = run[0]!.linkCount;
+  // A header whose sibling is absent makes the subsequent group boundaries
+  // uncertain, but cannot move a boundary already completed before it.
+  const orphan = run.findIndex((record) => record.metadataHeader);
+  const prefix = orphan < 0 ? run : run.slice(0, orphan);
+  if (orphan >= 0) withholdEmptyLinks(members, run.slice(orphan + 1));
+  let data = prefix;
+  if (prefix.some(({ name }) => metadataFor.has(name))) {
+    const possibleMetadata = prefix.filter(
+      ({ index, base }) => base !== null && members[index]!.size === 0,
+    );
+    if (possibleMetadata.length > 0) {
+      const sidecars = new Set(possibleMetadata);
+      data = prefix.filter((record) => !sidecars.has(record));
+      const names = new Set(data.map(({ name }) => name));
+      // Empty ._ files can also be ordinary hard links. With inode reuse,
+      // the same headers can encode two different assignments of file bytes.
+      if (
+        data.length !== count ||
+        names.size !== data.length ||
+        new Set(possibleMetadata.map(({ base }) => base)).size !==
+          possibleMetadata.length ||
+        possibleMetadata.some(
+          ({ base }) => !names.has(base!) || metadataFor.has(base!),
+        )
+      ) {
+        // Groups completed before the first possible sidecar have the same
+        // boundary under either interpretation.
+        const firstOptional = prefix.indexOf(possibleMetadata[0]!);
+        const boundary = firstOptional - (firstOptional % count);
+        if (data.some(({ index }) => members[index]!.size > 0))
+          withholdEmptyLinks(members, prefix.slice(boundary));
+        data = prefix.slice(0, boundary);
+      }
+    }
+  }
+  if (orphan >= 0 && data.length % count !== 0)
+    withholdEmptyLinks(
+      members,
+      data.slice(data.length - (data.length % count)),
+    );
+  let aliasBytes = 0;
+  for (let start = 0; start + count <= data.length; start += count)
+    aliasBytes += resolveLinkGroup(members, data.slice(start, start + count));
+  return aliasBytes;
+};
+
+const resolveHardLinks = (
+  members: CpioMember[],
+  records: readonly LinkRecord[],
+): number => {
+  const links = records.map(({ index, linkCount }) => {
+    const member = members[index]!;
+    const name = withoutCurrentDirectoryPrefix(member.name);
+    const leaf = name.lastIndexOf("/") + 1;
+    const base = name.startsWith("._", leaf)
+      ? name.slice(0, leaf) + name.slice(leaf + 2)
+      : null;
+    const metadataHeader =
+      base !== null && hasAppleDoubleHeader(member.contents);
+    return { index, linkCount, name, base, metadataHeader };
+  });
+  const names = new Set(
+    links.filter((record) => !record.metadataHeader).map(({ name }) => name),
+  );
+  const metadataFor = new Set<string>();
+  const regular = links.filter((record) => {
+    if (
+      !record.metadataHeader ||
+      record.base === null ||
+      !names.has(record.base)
+    )
+      return true;
+    metadataFor.add(record.base);
+    return false;
+  });
+  let aliasBytes = 0;
+  for (let first = 0; first < regular.length;) {
+    const record = regular[first]!;
+    const member = members[record.index]!;
+    let end = first + 1;
+    while (end < regular.length) {
+      const next = regular[end]!;
+      const other = members[next.index]!;
+      if (
+        next.linkCount !== record.linkCount ||
+        other.mode !== member.mode ||
+        other.uid !== member.uid ||
+        other.gid !== member.gid
+      )
+        break;
+      end++;
+    }
+    aliasBytes += resolveLinkRun(
+      members,
+      regular.slice(first, end),
+      metadataFor,
+    );
+    first = end;
+  }
+  return aliasBytes;
 };
 
 export interface CpioOdcPrefix {
   /** Members read completely before the archive ended or failed. */
   readonly members: readonly CpioMember[];
+  /** Logical bytes exposed through resolved hard-link aliases. */
+  readonly aliasBytes: number;
   /** The parse failure, or null when the trailer and padding were valid. */
   readonly failure: MacosPkgParseError | null;
 }
@@ -299,13 +304,187 @@ export const parseCpioOdcPrefix = (
   ),
 ): CpioOdcPrefix => {
   const members: CpioMember[] = [];
-  const parsed = parseCpioOdcInto(
-    bytes,
-    members,
-    remainingMembers,
-    packageMaxMembers,
+  const hardLinks = new Map<string, LinkRecord[]>();
+  const finish = (failure: CpioOdcPrefix["failure"]): CpioOdcPrefix => {
+    // Some writers store a hard-linked body only once. Resolve aliases
+    // within this archive, sharing the retained byte buffer.
+    let aliasBytes = 0;
+    for (const records of hardLinks.values())
+      aliasBytes += resolveHardLinks(members, records);
+    return { members, aliasBytes, failure };
+  };
+  const effectiveMax = Math.max(0, Math.floor(packageMaxMembers));
+  const memberLimit = Math.max(
+    0,
+    Math.min(Math.floor(remainingMembers), effectiveMax),
   );
-  return { members, failure: parsed.ok ? null : parsed.error };
+  let cursor = 0;
+  for (;;) {
+    if (cursor + CPIO_ODC_HEADER_BYTES > bytes.length)
+      return finish(
+        truncatedInput(MACOS_PKG_FORMAT, "cpio odc header is truncated", {
+          field: "cpio",
+          offset: cursor,
+        }),
+      );
+    const header = bytes.subarray(cursor, cursor + CPIO_ODC_HEADER_BYTES);
+    const magic = header.subarray(0, 6).toString("ascii");
+    if (magic !== CPIO_ODC_MAGIC)
+      return finish(
+        malformedInput(
+          MACOS_PKG_FORMAT,
+          `cpio odc magic mismatch at offset ${String(cursor)}`,
+          { field: "cpio", offset: cursor },
+        ),
+      );
+    const mode = octalField(header, 18, 6, "mode");
+    if (!mode.ok) return finish(mode.error);
+    const uid = octalField(header, 24, 6, "uid");
+    if (!uid.ok) return finish(uid.error);
+    const gid = octalField(header, 30, 6, "gid");
+    if (!gid.ok) return finish(gid.error);
+    const namesize = octalField(header, 59, 6, "namesize");
+    if (!namesize.ok) return finish(namesize.error);
+    const filesize = octalField(header, 65, 11, "filesize");
+    if (!filesize.ok) return finish(filesize.error);
+    if (namesize.value < 1 || namesize.value > MACOS_PKG_MAX_CPIO_NAME_BYTES)
+      return finish(
+        macosPkgLimitFailure(
+          `cpio odc namesize ${String(namesize.value)} is outside the ${String(MACOS_PKG_MAX_CPIO_NAME_BYTES)}-byte allowance`,
+          {
+            name: "macos_pkg_cpio_name_bytes",
+            maximum: MACOS_PKG_MAX_CPIO_NAME_BYTES,
+            required: namesize.value,
+          },
+          "namesize",
+        ),
+      );
+    cursor += CPIO_ODC_HEADER_BYTES;
+    const nameOffset = cursor;
+    if (cursor + namesize.value > bytes.length)
+      return finish(
+        truncatedInput(MACOS_PKG_FORMAT, "cpio odc name is truncated", {
+          field: "name",
+          offset: cursor,
+        }),
+      );
+    const nameBytes = bytes.subarray(cursor, cursor + namesize.value);
+    cursor += namesize.value;
+    const nul = nameBytes.indexOf(0);
+    const rawNameBytes = nameBytes.subarray(
+      0,
+      nul === -1 ? nameBytes.length : nul,
+    );
+    let name: string;
+    try {
+      name = decodeStrictUtf8(rawNameBytes, "preserve");
+    } catch (cause: unknown) {
+      return finish(
+        malformedInput(
+          MACOS_PKG_FORMAT,
+          `cpio odc member name at offset ${String(nameOffset)} is not valid UTF-8`,
+          { field: "name", offset: nameOffset, cause },
+        ),
+      );
+    }
+    if (name === TRAILER) {
+      if (nul !== nameBytes.length - 1)
+        return finish(
+          malformedInput(
+            MACOS_PKG_FORMAT,
+            "cpio odc trailer name is not exactly NUL-terminated",
+            { field: "name", offset: nameOffset },
+          ),
+        );
+      if (filesize.value !== 0)
+        return finish(
+          malformedInput(
+            MACOS_PKG_FORMAT,
+            "cpio odc trailer declares a non-zero size",
+            {
+              field: "cpio",
+              offset: cursor,
+            },
+          ),
+        );
+      // Writers may pad the last output block with zeros. Other bytes are
+      // outside the archive we inventoried, even if they form another cpio.
+      let offset = cursor;
+      while (offset < bytes.length && bytes[offset] === 0) offset++;
+      if (offset < bytes.length)
+        return finish(
+          malformedInput(
+            MACOS_PKG_FORMAT,
+            `cpio odc has non-zero data at offset ${String(offset)} after its trailer; remaining bytes were not inventoried`,
+            { field: "cpio", offset },
+          ),
+        );
+      return finish(null);
+    }
+    if (cursor + filesize.value > bytes.length)
+      return finish(
+        truncatedInput(
+          MACOS_PKG_FORMAT,
+          `cpio odc member ${name} is truncated`,
+          { field: "filesize", offset: cursor },
+        ),
+      );
+    if (members.length >= memberLimit)
+      return finish(
+        macosPkgLimitFailure(
+          memberLimit < effectiveMax
+            ? `cpio odc archives exceed the ${String(effectiveMax)}-member package allowance; raise artifact_limits.expanded_bytes to admit more cpio members`
+            : `cpio odc archive declares more than ${String(effectiveMax)} members; raise artifact_limits.expanded_bytes to admit more cpio members`,
+          { name: "macos_pkg_cpio_members", maximum: effectiveMax },
+          "cpio",
+        ),
+      );
+    const kind = memberKind(mode.value);
+    const body = bytes.subarray(cursor, cursor + filesize.value);
+    cursor += filesize.value;
+    let symlinkTarget: string | null = null;
+    let contents: Buffer | null = null;
+    if (kind === "symlink") {
+      if (body.length > MACOS_PKG_MAX_SYMLINK_TARGET_BYTES)
+        return finish(
+          macosPkgLimitFailure(
+            `cpio odc symlink target for ${name} exceeds ${String(MACOS_PKG_MAX_SYMLINK_TARGET_BYTES)} bytes`,
+            {
+              name: "macos_pkg_symlink_target_bytes",
+              maximum: MACOS_PKG_MAX_SYMLINK_TARGET_BYTES,
+              required: body.length,
+            },
+            "link",
+          ),
+        );
+      contents = Buffer.from(body);
+      symlinkTarget = observedSymlinkTarget(contents).text;
+    } else if (kind === "file") contents = Buffer.from(body);
+    if (kind === "file" && contents !== null) {
+      const links = octalField(header, 36, 6, "nlink");
+      if (!links.ok) return finish(links.error);
+      const device = octalField(header, 6, 6, "dev");
+      if (!device.ok) return finish(device.error);
+      const inode = octalField(header, 12, 6, "ino");
+      if (!inode.ok) return finish(inode.error);
+      if (links.value > 1) {
+        const key = `${String(device.value)}:${String(inode.value)}`;
+        const records = hardLinks.get(key) ?? [];
+        records.push({ index: members.length, linkCount: links.value });
+        hardLinks.set(key, records);
+      }
+    }
+    members.push({
+      name,
+      kind,
+      mode: mode.value,
+      uid: uid.value,
+      gid: gid.value,
+      size: filesize.value,
+      symlinkTarget,
+      contents,
+    });
+  }
 };
 
 /**
@@ -363,6 +542,7 @@ export interface ArchiveInventory {
   readonly compression: PayloadCompression;
   readonly members: readonly CpioMember[];
   readonly decodedBytes: number;
+  readonly aliasBytes: number;
   /** Set when members were read but the archive tail was damaged. */
   readonly partialFailure: MacosPkgParseError | null;
 }
@@ -380,6 +560,7 @@ const inventoryParsedArchive = (
     compression,
     members: parsed.members,
     decodedBytes,
+    aliasBytes: parsed.aliasBytes,
     partialFailure: parsed.failure,
   });
 };

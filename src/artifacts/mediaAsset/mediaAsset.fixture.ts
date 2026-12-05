@@ -70,15 +70,19 @@ export const oggPage = (
   return page;
 };
 
-/** An OpusHead packet: version 1, stereo, pre-skip 312, 48 kHz, gain 0. */
-export const opusHeadPacket = (): Buffer =>
+/** OpusHead v1, with a caller-selected raw channel mapping after the fixed fields. */
+export const opusHeadPacket = (
+  channelCount = 2,
+  mappingFamily = 0,
+  mappingBytes: readonly number[] = [],
+): Buffer =>
   Buffer.concat([
     Buffer.from("OpusHead", "latin1"),
-    Buffer.from([1, 2]),
+    Buffer.from([1, channelCount]),
     u16(312),
     u32(48_000),
     i16(0),
-    Buffer.from([0]),
+    Buffer.from([mappingFamily, ...mappingBytes]),
   ]);
 
 /** An OpusTags packet with the given vendor bytes and no comments. */
@@ -91,21 +95,10 @@ export const opusTagsPacket = (vendor: Buffer): Buffer =>
   ]);
 
 /** Ogg Opus: OpusHead, OpusTags and one audio page (issue #14155 fixture). */
-export const oggOpusFixture = (): Buffer => {
-  const head = Buffer.concat([
-    Buffer.from("OpusHead", "latin1"),
-    Buffer.from([1, 2]),
-    u16(312),
-    u32(48_000),
-    i16(0),
-    Buffer.from([0]),
-  ]);
-  const tags = Buffer.concat([
-    Buffer.from("OpusTags", "latin1"),
-    u32(4),
-    Buffer.from("test", "utf8"),
-    u32(0),
-  ]);
+export const oggOpusFixture = (version = 1): Buffer => {
+  const head = opusHeadPacket();
+  head[8] = version;
+  const tags = opusTagsPacket(Buffer.from("test", "utf8"));
   return Buffer.concat([
     oggPage(0, 0n, head, 2),
     oggPage(1, 0n, tags, 0),
@@ -118,21 +111,9 @@ export const oggOpusFixture = (): Buffer => {
  * the first tags page), then one audio page whose payload is a marker.
  */
 export const oggOpusSpannedTagsFixture = (): Buffer => {
-  const head = Buffer.concat([
-    Buffer.from("OpusHead", "latin1"),
-    Buffer.from([1, 2]),
-    u16(312),
-    u32(48_000),
-    i16(0),
-    Buffer.from([0]),
-  ]);
+  const head = opusHeadPacket();
   const vendor = Buffer.alloc(280, 0x41);
-  const tags = Buffer.concat([
-    Buffer.from("OpusTags", "latin1"),
-    u32(vendor.length),
-    vendor,
-    u32(0),
-  ]);
+  const tags = opusTagsPacket(vendor);
   const firstTags = tags.subarray(0, 255);
   const restTags = tags.subarray(255);
   const audioMarker = Buffer.from([0xab, 0xcd, 0xef]);
@@ -153,10 +134,7 @@ export const oggOpusManyTagsPagesFixture = (tagPages = 48): Buffer => {
   const vendor = Buffer.from("short", "utf8");
   const pagePayload = 16 * 255;
   const tags = Buffer.concat([
-    Buffer.from("OpusTags", "latin1"),
-    u32(vendor.length),
-    vendor,
-    u32(0),
+    opusTagsPacket(vendor),
     Buffer.alloc(tagPages * pagePayload, 0x5a),
   ]);
   const pages: Buffer[] = [oggPage(0, 0n, opusHeadPacket(), 2)];

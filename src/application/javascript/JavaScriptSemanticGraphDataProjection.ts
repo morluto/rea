@@ -43,22 +43,14 @@ export const projectSemanticConfiguration = (
       source: config,
       target,
       relation: configurationRelation(operation),
-      ...builtinSemanticRelation(
-        context.file,
-        operation,
-        operation.resolution === "complete" ? "resolved" : "candidate",
-      ),
+      ...builtinSemanticRelation(context.file, operation),
     });
     if (operation.kind === "default" && operation.sourceConfigId !== null)
       addSemanticGraphRelation(context.state, {
         source: configNodes.get(operation.sourceConfigId),
         target: config,
         relation: "overrides",
-        ...builtinSemanticRelation(
-          context.file,
-          operation,
-          operation.resolution === "complete" ? "resolved" : "candidate",
-        ),
+        ...builtinSemanticRelation(context.file, operation),
       });
     if (operation.resolution !== "complete")
       addDataUnknown({
@@ -95,11 +87,7 @@ const addConfigurationNode = (
     roleKey: operation.configId,
     location: operation.location,
     label: operation.key ?? operation.kind,
-    functionNodeId:
-      operation.ownerCallableId === null
-        ? null
-        : (context.callableNodes.get(operation.ownerCallableId)?.node_id ??
-          null),
+    functionNodeId: context.callableNodeId(operation.ownerCallableId),
     ...builtinSemanticNode(context.file, operation, {
       key: operation.key,
       source_kind: operation.kind,
@@ -169,11 +157,7 @@ const addRequestNode = (
       operation.endpoint.length <= operation.method.length
         ? operation.endpoint
         : operation.method,
-    functionNodeId:
-      operation.ownerCallableId === null
-        ? null
-        : (context.callableNodes.get(operation.ownerCallableId)?.node_id ??
-          null),
+    functionNodeId: context.callableNodeId(operation.ownerCallableId),
     ...builtinSemanticNode(context.file, operation, {
       endpoint: operation.endpoint,
       method: operation.method,
@@ -187,11 +171,7 @@ const projectRequestConstruction = (
   request: JavaScriptSemanticGraphNode,
 ): void => {
   const callSite = context.callSiteAt(operation.location);
-  const authority = builtinSemanticRelation(
-    context.file,
-    operation,
-    operation.resolution === "complete" ? "resolved" : "candidate",
-  );
+  const authority = builtinSemanticRelation(context.file, operation);
   addSemanticGraphRelation(context.state, {
     source: callSite,
     target: request,
@@ -227,11 +207,7 @@ const projectResponseConsumer = (
   response: JavaScriptSemanticGraphNode,
   requestNodes: ReadonlyMap<string, JavaScriptSemanticGraphNode>,
 ): void => {
-  const authority = builtinSemanticRelation(
-    context.file,
-    operation,
-    operation.resolution === "complete" ? "resolved" : "candidate",
-  );
+  const authority = builtinSemanticRelation(context.file, operation);
   const evidence =
     authority.evidence ??
     inferredSemanticEvidenceAt(context.file, operation.location);
@@ -315,11 +291,7 @@ const addBoundaryNode = (
     roleKey: operation.boundaryId,
     location: operation.location,
     label: operation.method,
-    functionNodeId:
-      operation.ownerCallableId === null
-        ? null
-        : (context.callableNodes.get(operation.ownerCallableId)?.node_id ??
-          null),
+    functionNodeId: context.callableNodeId(operation.ownerCallableId),
     properties: {
       boundary_kind: operation.kind,
       field: operation.method,

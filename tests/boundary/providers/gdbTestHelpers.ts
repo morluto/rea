@@ -177,5 +177,9 @@ export const createGdbFixtureOwner = (
     managers.length = 0;
     await removeFiles();
   };
-  return { spawnProcess, cleanup };
+  /** Each still-owned fake GDB process, for asserting what a close stopped. */
+  const ownedProcesses = (): readonly ProviderProcessSupervisor[] => [
+    ...processes,
+  ];
+  return { spawnProcess, cleanup, ownedProcesses };
 };

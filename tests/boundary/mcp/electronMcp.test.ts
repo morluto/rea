@@ -87,7 +87,7 @@ it("retains failed JavaScript inventory cleanup through server shutdown retries"
       },
     });
     expect(owners.size).toBe(1);
-    await expect(server.close()).rejects.toThrow();
+    await expect(server.close()).rejects.toThrow("REA session cleanup failed");
     blocked = false;
     await server.close();
     expect(owners.size).toBe(1);
@@ -842,6 +842,22 @@ it("reports every unresolved Electron path without starting a provider", async (
   });
   expect(capture).not.toHaveBeenCalled();
   await client.ping();
+});
+
+it("reports no issue for an omitted include_script_sources", async () => {
+  const client = await activePathAdmissionClient(vi.fn());
+  const result = await client.callTool({
+    name: "inspect_electron_page",
+    arguments: { cdp_endpoint: "ftp://127.0.0.1:9222" },
+  });
+  const { issues } = parseMcpToolError(result).error.details ?? {};
+  expect(issues).toEqual([
+    expect.objectContaining({
+      path: ["cdp_endpoint"],
+      reason: "invalid_value",
+    }),
+    { path: ["target_id"], reason: "missing_argument", expected: "string" },
+  ]);
 });
 
 it("refuses an Electron wait longer than Node can schedule", async () => {

@@ -1,6 +1,6 @@
+import { readArtifactEntries } from "../../tests/fixtures/artifactEntries.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { buffer } from "node:stream/consumers";
 
 import { describe, expect, it } from "vitest";
 
@@ -14,10 +14,6 @@ import {
   createTestTempFile,
 } from "../../tests/fixtures/temporaryDirectory.js";
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
-import type {
-  ArtifactEntry,
-  ArtifactReaderTraversal,
-} from "../resources/index.js";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../contracts/artifactComparisonExample.js";
 import { compareArtifacts } from "../domain/artifactComparison.js";
 import { artifactInventoryResultSchema } from "../domain/artifactGraph.js";
@@ -35,20 +31,7 @@ const write = (bytes: Buffer, name = "game.nds"): Promise<string> =>
 
 const read = async (bytes: Buffer) => {
   const reader = new NdsRomArtifactReader(await write(bytes));
-  const coverage: ArtifactReaderTraversal[] = [];
-  const entries: ArtifactEntry[] = [];
-  try {
-    for await (const entry of reader.entries(undefined, {
-      onCoverage: (value) => coverage.push(value),
-    }))
-      entries.push(entry);
-    const contents = new Map<string, Buffer>();
-    for (const entry of entries)
-      contents.set(entry.path, await buffer(await reader.open(entry)));
-    return { entries, coverage, contents, metadata: reader.formatMetadata() };
-  } finally {
-    await reader.close();
-  }
+  return readArtifactEntries(reader);
 };
 
 describe("Nintendo DS ROM reader", () => {
@@ -88,6 +71,26 @@ describe("Nintendo DS ROM reader", () => {
         .get("overlays/arm9/overlay_0000.bin")
         ?.equals(NDS_FIXTURE_FILES.overlay),
     ).toBe(true);
+  });
+
+  it("reports incomplete name coverage when a declared directory is unreachable", async () => {
+    const rom = ndsRomFixture();
+    const root = NDS_FIXTURE.fnt + rom.readUInt32LE(NDS_FIXTURE.fnt);
+    // Keep the first root file and terminate before the subdirectory link.
+    rom[root + 11] = 0;
+
+    const result = await read(rom);
+
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "DS FNT has 1 declared directory row(s) not reached from the root.",
+        ],
+      },
+    ]);
+    expect(result.contents.get("fat/00002.bin")).toBeDefined();
+    expect(result.contents.has("data/data/a.bin")).toBe(false);
   });
 
   it("classifies a DS ROM as an archive target by its header", async () => {
