@@ -53,6 +53,7 @@ import {
 } from "./firmware/devicetreeHeader.js";
 import { hasEspNvsHeader } from "./firmware/espNvsParser.js";
 import { arArchiveKind } from "./arFormat.js";
+import { hasDotnetResourcesHeader } from "./managed/dotnetResources.js";
 import { hasDebPackageHeader } from "./deb/debPackage.js";
 import { observePythonBytecodePrefix } from "./python/pythonBytecodeIdentity.js";
 import { hasEvtxHeader } from "./evtxArchive/evtxArchiveFormat.js";
@@ -90,6 +91,7 @@ export type RecognizedArtifactFormat = Extract<
   | "wxapkg"
   | "tar"
   | "ar"
+  | "dotnet-resources"
   | "dds"
   | "glb"
   | "ktx"
@@ -383,6 +385,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
     when("windows-shortcut", hasWindowsShortcutHeader),
     when("deb", hasDebPackageHeader),
     when("ar", (prefix) => arArchiveKind(prefix) !== undefined),
+    when("dotnet-resources", hasDotnetResourcesHeader),
     ({ prefix, fileSize }) =>
       hasEspNvsHeader(prefix, fileSize)
         ? { state: "recognized", format: "esp-nvs" }
