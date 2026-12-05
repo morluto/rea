@@ -1851,8 +1851,12 @@ the ordinary REA Evidence format.
 
 Repeat the original command to restore the newest verified database/queue pair
 after an interruption. REA matches the target SHA-256, analysis profile,
-protocol and installed Base, Generic and Decompiler JAR digests before it
-selects a checkpoint. A valid older generation can recover from corruption of
+protocol and the contents of the installed module tree before it selects
+a checkpoint. The fingerprint covers installed JARs, module metadata,
+patched files, processor data and native helpers under `Ghidra/`, including
+Objective-C, Swift and extensions installed in that tree. External tool data,
+the JDK, and resources outside the inspected module tree have their own
+lifecycle. Keep those inputs stable for recovery. A valid older generation can recover from corruption of
 the newest. A completed Program takes precedence. An interruption during import
 can require reimport, and an interrupted callback starts from its saved
 scheduler boundary. Worker-private state depends on analyzer support in Ghidra.
