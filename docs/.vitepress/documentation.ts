@@ -576,6 +576,11 @@ export const documentationSections = [
         route: "/pcap-analysis",
       },
       {
+        text: "Offline Cargo manifests",
+        source: "guides/data/cargo-manifests.md",
+        route: "/cargo-manifests",
+      },
+      {
         text: "Offline Windows event logs",
         source: "guides/data/evtx-archives.md",
         route: "/evtx-archives",
