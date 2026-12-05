@@ -423,7 +423,7 @@ const timeoutControl = ({ timeoutMs }: DiffAllowance): string =>
  */
 const diffStopReason = (allowance: DiffAllowance, elapsedMs: number): string =>
   elapsedMs <= allowance.timeoutMs.value
-    ? `The line diff needs more than its allowance of ${editsControl(allowance)}, so normalized equality was not established. Raise max_normalized_diff_edits in the next compare_functions call; no restart is needed. It does not raise the time allowance of ${timeoutControl(allowance)}, which a longer diff may reach next.`
+    ? `The line diff needs more than its allowance of ${editsControl(allowance)}, so normalized equality was not established. Raise max_normalized_diff_edits in the next compare_functions call; no restart is needed, and it does not raise normalized_diff_timeout_ms, which a longer diff may reach next.`
     : `The line diff stopped after its time allowance of ${timeoutControl(allowance)} had passed; its allowance of ${editsControl(allowance)} may also have been reached, so normalized equality was not established. Raise normalized_diff_timeout_ms in the next compare_functions call, and max_normalized_diff_edits if the diff still stops; no restart is needed.`;
 
 /** Both sides' projected text, or why normalization was skipped. */

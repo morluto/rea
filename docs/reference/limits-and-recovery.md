@@ -126,10 +126,11 @@ the line diff of each view, which has its own per-call allowances:
 and assembly each get the full allowances, both have floor 1, and both need
 `include_normalized_views: true`. A diff that stops leaves its view `unknown` with
 both digests and the masking record. Within its time allowance only the edit
-allowance can stop it, so the limitation names that parameter; once the time
-allowance has passed it names both, since either may have stopped it. Each
-named allowance comes with its effective value, source, default and range, and
-the next call can raise it with no restart.
+allowance can stop it, so the limitation names that parameter and says that
+raising it does not raise `normalized_diff_timeout_ms`; once the time allowance
+has passed it names both, since either may have stopped it. Each allowance that
+may have stopped the diff comes with its effective value, source, default and
+range, and the next call can raise it with no restart.
 
 `inspect_elf_notes` and `inspect_elf_debug_link` refuse a file above
 `max_file_bytes`, a decoded section-name table above it, or more notes than

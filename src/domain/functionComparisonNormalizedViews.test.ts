@@ -357,14 +357,16 @@ describe("normalized view line-diff allowances", () => {
       right_digest: expect.any(String),
       masking: { policy: "rea-address-normalized-text-v1" },
       limitations: expect.arrayContaining([
-        diffAllowanceFacts([
-          ["max_normalized_diff_edits", "1 line edits", "request"],
-          ["normalized_diff_timeout_ms", "600000 ms", "request"],
-        ]),
+        statesFacts(
+          "max_normalized_diff_edits",
+          "1 line edits",
+          "source request",
+        ),
       ]),
     });
-    // Within its time allowance only the edit bound can stop the diff.
-    expect(stopped?.limitations.join("\n")).not.toContain("had passed");
+    // Within its time allowance only the edit bound can stop the diff, so the
+    // time allowance's effective value is not reported as a possible stop.
+    expect(stopped?.limitations.join("\n")).not.toMatch(/\b600000\b/u);
   });
 
   it.each([
@@ -403,14 +405,14 @@ describe("normalized view line-diff allowances", () => {
         status: "unknown",
         text_delta: null,
         limitations: expect.arrayContaining([
-          diffAllowanceFacts([
-            ["normalized_diff_timeout_ms", value, source],
-            [
-              "max_normalized_diff_edits",
-              `${String(DEFAULT_NORMALIZED_DIFF_EDITS)} line edits`,
-              "default",
-            ],
-          ]),
+          statesFacts(
+            "normalized_diff_timeout_ms",
+            value,
+            `source ${source}`,
+            "max_normalized_diff_edits",
+            `${String(DEFAULT_NORMALIZED_DIFF_EDITS)} line edits`,
+            "source default",
+          ),
         ]),
       });
     },
@@ -1970,22 +1972,11 @@ describe("normalized view opt-in integrity", () => {
   );
 });
 
-/** The line-diff allowances one limitation reports: each value with its control and source. */
-const diffAllowanceFacts = (
-  allowances: readonly (readonly [
-    parameter: string,
-    value: string,
-    source: "default" | "request",
-  ])[],
-) =>
+/** A limitation that states every given fact, in whatever wording and order. */
+const statesFacts = (...facts: readonly string[]) =>
   expect.stringMatching(
     new RegExp(
-      `^${allowances
-        .map(
-          ([parameter, value, source]) =>
-            String.raw`(?=.*\b${value} \(${parameter}, source ${source}\b)`,
-        )
-        .join("")}`,
+      `^${facts.map((fact) => String.raw`(?=.*\b${fact}\b)`).join("")}`,
       "su",
     ),
   );
