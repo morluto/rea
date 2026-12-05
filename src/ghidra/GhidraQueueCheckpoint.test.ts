@@ -160,3 +160,47 @@ it("requires the installed protocol and binds generation identity to installed a
     expect(await resolveGhidraQueueBuild(root, resources)).toBe(old);
   }
 });
+
+it.each([
+  ["fresh_analysis", undefined],
+  [
+    "completed_cache",
+    { path: "/checkpoint/program.gzf", sha256: sha("packed") },
+  ],
+  [
+    "pending_queue",
+    {
+      path: "/checkpoint/program.gzf",
+      sha256: sha("packed"),
+      queue: { path: "/checkpoint/queue.gz", sha256: sha("queue") },
+    },
+  ],
+] as const)(
+  "reports readiness and preserves %s provenance for a fast startup",
+  async (kind, source) => {
+    const updates: unknown[] = [];
+    const reporter = {
+      report: async (update: unknown) => {
+        updates.push(update);
+      },
+    };
+    await progress.reportGhidraQueueBoundary(reporter, "run", "starting");
+    await progress.reportGhidraQueueBoundary(reporter, "run", "ready", source);
+    expect(updates).toEqual([
+      expect.objectContaining({
+        phase: "ghidra_startup",
+        runId: "run",
+        total: null,
+      }),
+      expect.objectContaining({
+        phase: "ghidra_ready",
+        terminal: true,
+        runId: "run",
+        completed: 1,
+        total: 1,
+        checkpointSource: kind,
+        ...(source === undefined ? {} : { checkpointSha256: source.sha256 }),
+      }),
+    ]);
+  },
+);
