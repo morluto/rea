@@ -813,6 +813,7 @@
 * **packages:** share package inspection budget contracts ([#15158](https://github.com/morluto/rea/issues/15158)) ([18f1086](https://github.com/morluto/rea/commit/18f108675693ffe0f0be609de8041a803a1f5602))
 * **parsers:** share ascii hex digit decoding ([#15669](https://github.com/morluto/rea/issues/15669)) ([c99dd57](https://github.com/morluto/rea/commit/c99dd5703935bc1cab8d5ae622e3a1fbe29fc44a))
 * **pcap:** reuse joined DNS frame membership ([#16127](https://github.com/morluto/rea/issues/16127)) ([06f5729](https://github.com/morluto/rea/commit/06f57297c4b8a5e2179dac9142ea5eccd6ac327e))
+* **pcap:** share passive metadata counter updates ([#16881](https://github.com/morluto/rea/issues/16881)) ([7ecdf9e](https://github.com/morluto/rea/commit/7ecdf9e138c59ffbe1ebe1e2a00772dc6be5e084))
 * **pe:** reuse load-config evidence range projection ([#15692](https://github.com/morluto/rea/issues/15692)) ([017c2de](https://github.com/morluto/rea/commit/017c2de642e10307120f6718055b9937a2e71d31))
 * **pe:** share bounded resource count row construction ([#16591](https://github.com/morluto/rea/issues/16591)) ([09c84ec](https://github.com/morluto/rea/commit/09c84ecaffc003a8066de15a4e053dd2e92cdfbd))
 * **pe:** share import descriptor walking ([#16225](https://github.com/morluto/rea/issues/16225)) ([a52d543](https://github.com/morluto/rea/commit/a52d543f735f8471606366f80fb2fb95b08d90fc))
