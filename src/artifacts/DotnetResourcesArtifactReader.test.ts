@@ -263,11 +263,11 @@ it("refuses a set over its resource count or header bytes", async () => {
   });
 });
 
-it("rejects a truncated header as malformed", async () => {
+it("rejects a header cut short by the end of the file as truncated", async () => {
   const bytes = dotnetResourcesFile({ a: resourceString("value") });
   const result = await inspect(bytes.subarray(0, 40));
   expect(result.entries).toEqual([]);
-  expect(result.failure).toMatchObject({ reason: "malformed" });
+  expect(result.failure).toMatchObject({ reason: "truncated" });
 });
 
 it("bounds names that several table entries share and keeps the prefix", async () => {
@@ -290,7 +290,9 @@ it("bounds names that several table entries share and keeps the prefix", async (
     readerLimit: {
       parameter: "artifact_limits.dotnet_resources.retained_name_bytes",
       effective_value: 8,
-      required_value: 12,
+      // Every reference counts: four 4-byte names need 16 bytes.
+      required_value: 16,
+      unit: "bytes",
     },
   });
   expect(result.coverage[0]?.status).toBe("unknown");

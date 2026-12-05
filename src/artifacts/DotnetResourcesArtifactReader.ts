@@ -9,16 +9,21 @@ import {
   readDotnetResourceName,
   readDotnetResourceSetHeader,
   readDotnetResourceValue,
+  dotnetResourcesLimitName,
   type DotnetResourceNameRecord,
   type DotnetResourceSetHeader,
-  type DotnetResourcesEntryMetadata,
-  type DotnetResourcesMetadata,
 } from "../domain/managed/dotnetResources.js";
+import type {
+  DotnetResourcesEntryMetadata,
+  DotnetResourcesMetadata,
+} from "../domain/formatMetadata/dotnetResourcesMetadata.js";
+import { BinaryReader } from "../domain/binaryContainer.js";
+import { ParseFailureError } from "../domain/parseFailure.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   ArtifactReaderFailure,
   artifactReaderLimitFailure,
-  malformedArtifact,
+  artifactParseFailure,
   normalizeArtifactPath,
   type ArtifactEntry,
 } from "../resources/index.js";
@@ -27,6 +32,12 @@ import {
   PositionalArtifactReader,
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
+
+const LIMIT_FIELDS = [
+  "resource_count",
+  "type_count",
+  "header_bytes",
+] as const satisfies readonly (keyof DotnetResourcesReaderLimits)[];
 
 /** First header read; larger headers grow the read up to `header_bytes`. */
 const INITIAL_HEADER_READ = 64 * 1024;
@@ -49,23 +60,36 @@ const logicalResourcePath = (name: string): string | null => {
 /** Serve entry heads from windows of the data section, read in offset order. */
 class DataWindow {
   #start = 0;
-  #bytes: Buffer = Buffer.alloc(0);
+  #reader: BinaryReader | undefined;
 
   constructor(
     private readonly read: Read,
     private readonly end: number,
+    private readonly format: string,
   ) {}
 
-  async head(offset: number, length: number): Promise<Buffer> {
-    const end = offset + length;
-    if (offset < this.#start || end > this.#start + this.#bytes.length) {
+  /** A reader holding `[offset, offset + length)` and the offset within it. */
+  async head(
+    offset: number,
+    length: number,
+  ): Promise<{ readonly reader: BinaryReader; readonly at: number }> {
+    const held = this.#reader?.bytes.length ?? 0;
+    if (
+      this.#reader === undefined ||
+      offset < this.#start ||
+      offset + length > this.#start + held
+    ) {
       this.#start = offset;
-      this.#bytes = await this.read(
-        offset,
-        Math.min(this.end - offset, Math.max(length, DATA_WINDOW_BYTES)),
+      this.#reader = new BinaryReader(
+        await this.read(
+          offset,
+          Math.min(this.end - offset, Math.max(length, DATA_WINDOW_BYTES)),
+        ),
+        true,
+        this.format,
       );
     }
-    return this.#bytes.subarray(offset - this.#start, end - this.#start);
+    return { reader: this.#reader, at: offset - this.#start };
   }
 }
 
@@ -101,9 +125,11 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
     required: number,
   ): ArtifactReaderFailure {
     return artifactReaderLimitFailure(
-      `artifact_limits.dotnet_resources.${field}`,
+      dotnetResourcesLimitName(field),
       this.limits[field],
-      field === "header_bytes" ? "bytes" : "count",
+      field === "header_bytes" || field === "retained_name_bytes"
+        ? "bytes"
+        : "count",
       required,
     );
   }
@@ -112,6 +138,7 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
   async #header(
     read: Read,
     fileSize: number,
+    signal: AbortSignal | undefined,
   ): Promise<DotnetResourceSetHeader> {
     let length = Math.min(
       fileSize,
@@ -119,24 +146,40 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
       this.limits.header_bytes,
     );
     for (;;) {
-      const parsed = readDotnetResourceSetHeader(
-        await read(0, length),
-        fileSize,
-        this.limits,
-      );
-      if (parsed.ok) return parsed.value;
-      const failure = parsed.error;
-      if (failure.kind === "malformed")
-        throw malformedArtifact(this.format, failure.reason);
-      if (failure.kind === "limit")
-        throw this.#limit(failure.field, failure.required);
-      if (failure.required > this.limits.header_bytes)
-        throw this.#limit("header_bytes", failure.required);
-      length = Math.min(
-        fileSize,
-        this.limits.header_bytes,
-        Math.max(failure.required, length * 2),
-      );
+      try {
+        return readDotnetResourceSetHeader(
+          await read(0, length),
+          fileSize,
+          this.limits,
+        );
+      } catch (cause: unknown) {
+        if (!(cause instanceof ParseFailureError)) throw cause;
+        const { failure } = cause;
+        // The header continues past the prefix but inside the set: read more.
+        if (
+          failure.kind === "truncated" &&
+          failure.extent !== undefined &&
+          length < fileSize &&
+          failure.extent.requiredBytes <= fileSize
+        ) {
+          if (failure.extent.requiredBytes > this.limits.header_bytes)
+            throw this.#limit("header_bytes", failure.extent.requiredBytes);
+          length = Math.min(
+            fileSize,
+            this.limits.header_bytes,
+            Math.max(failure.extent.requiredBytes, length * 2),
+          );
+          continue;
+        }
+        if (failure.kind === "limit") {
+          const field = LIMIT_FIELDS.find(
+            (name) => dotnetResourcesLimitName(name) === failure.limit.name,
+          );
+          if (field !== undefined)
+            throw this.#limit(field, Number(failure.limit.required));
+        }
+        throw artifactParseFailure(cause, signal);
+      }
     }
   }
 
@@ -148,12 +191,16 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
     const { handle, initial } = await this.verifyCarrier(signal);
     const fileSize = initial.size;
     const read = createExactArtifactRead(this.format, handle, fileSize, signal);
-    const header = await this.#header(read, fileSize);
+    const header = await this.#header(read, fileSize, signal);
     this.assertOpen(signal);
 
-    const nameSection = await read(
-      header.nameSectionOffset,
-      header.dataSectionOffset - header.nameSectionOffset,
+    const nameSection = new BinaryReader(
+      await read(
+        header.nameSectionOffset,
+        header.dataSectionOffset - header.nameSectionOffset,
+      ),
+      true,
+      this.format,
     );
     const dataBytes = fileSize - header.dataSectionOffset;
     // Every record with a data offset bounds its neighbors' data, whether or
@@ -180,15 +227,21 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
     const records: NamedRecord[] = [];
     let undecodableNames = 0;
     let hashMismatches = 0;
+    // Several table entries may share one stored name; each retains a copy,
+    // so the allowance counts every reference. The full need is known before
+    // any name is decoded.
+    const requiredNameBytes = located.reduce(
+      (total, { nameBytes }) => total + nameBytes.length,
+      0,
+    );
+    const terminalFailure =
+      requiredNameBytes > this.limits.retained_name_bytes
+        ? this.#limit("retained_name_bytes", requiredNameBytes)
+        : undefined;
     let retainedNameBytes = 0;
-    let terminalFailure: ArtifactReaderFailure | undefined;
     for (const { index, nameBytes, dataOffset } of located) {
-      // Several table entries may share one stored name; each retains a copy.
       retainedNameBytes += nameBytes.length;
-      if (retainedNameBytes > this.limits.retained_name_bytes) {
-        terminalFailure = this.#limit("retained_name_bytes", retainedNameBytes);
-        break;
-      }
+      if (retainedNameBytes > this.limits.retained_name_bytes) break;
       const name = decodeDotnetResourceName(nameBytes);
       if (name === null) {
         undecodableNames += 1;
@@ -212,7 +265,7 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
     );
     records.sort((left, right) => left.dataOffset - right.dataOffset);
 
-    const window = new DataWindow(read, fileSize);
+    const window = new DataWindow(read, fileSize, this.format);
     const entries: ArtifactEntry[] = [];
     let malformedValues = 0;
     let unsafeNames = 0;
@@ -221,11 +274,13 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
       this.assertOpen(signal);
       const offset = header.dataSectionOffset + record.dataOffset;
       const extent = extentOf.get(record.dataOffset)!;
+      const { reader, at } = await window.head(
+        offset,
+        Math.min(extent, DOTNET_RESOURCE_VALUE_HEAD_BYTES),
+      );
       const value = readDotnetResourceValue(
-        await window.head(
-          offset,
-          Math.min(extent, DOTNET_RESOURCE_VALUE_HEAD_BYTES),
-        ),
+        reader,
+        at,
         extent,
         header.version,
         header.typeNames,
