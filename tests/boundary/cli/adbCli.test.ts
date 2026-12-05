@@ -6,6 +6,7 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
+import { toolSetupRemediation } from "../../../src/domain/toolSetupRemediation.js";
 import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
 import { basename, dirname, join } from "node:path";
@@ -239,12 +240,12 @@ it.each([
   [
     ["inspect-adb-client", "--json"],
     MISSING_ADB,
-    `The selected adb binary was not found: ${MISSING_ADB}. Set REA_ADB_PATH`,
+    `The selected adb binary was not found: ${MISSING_ADB}. ${toolSetupRemediation("adb", "Set REA_ADB_PATH")}`,
   ],
   [
     ["list-adb-devices", "--json"],
     MISSING_ADB,
-    `The selected adb binary was not found: ${MISSING_ADB}. Set REA_ADB_PATH`,
+    `The selected adb binary was not found: ${MISSING_ADB}. ${toolSetupRemediation("adb", "Set REA_ADB_PATH")}`,
   ],
   [
     ["list-adb-devices", "--json"],
@@ -306,7 +307,7 @@ printf 'Android Debug Bridge version 1.0.41\\nVersion 34.0.5-cli\\n'
       });
       expectConfigurationRefusal(
         refused,
-        `The selected adb binary was not found: ${binary}. Set REA_ADB_PATH`,
+        `The selected adb binary was not found: ${binary}. ${toolSetupRemediation("adb", "Set REA_ADB_PATH")}`,
       );
       const { details } = JSON.parse(refused.stdout) as {
         details: { diagnostics: Record<string, unknown> };
@@ -538,7 +539,7 @@ it.each([16, 17])(
     if (count === 16) {
       expectConfigurationRefusal(
         result,
-        `The selected adb binary was not found: ${missingAdb}. Set REA_ADB_PATH`,
+        `The selected adb binary was not found: ${missingAdb}. ${toolSetupRemediation("adb", "Set REA_ADB_PATH")}`,
       );
     } else {
       expect(JSON.parse(result.stdout)).toMatchObject({

@@ -1,5 +1,6 @@
 // Imported directly by pre-install fixture scripts; keep this module dependency-free.
 import { readFileSync } from "node:fs";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 
 /** Audited upstream release; source remains unmodified in the Git submodule. */
 export const JADX_RELEASE = Object.freeze({
@@ -154,7 +155,10 @@ export const jadxBridgeIdentity =
   };
 
 /** Remediation when `REA_JADX_MCP_JAR` is missing or not an absolute path. */
-export const JADX_JAR_CONFIGURATION_REMEDIATION = `Download the jadx-headless-mcp ${JADX_RELEASE.version} release JAR from ${JADX_RELEASE.url}, verify SHA-256 ${JADX_RELEASE.sha256}, and set REA_JADX_MCP_JAR to its absolute path. REA does not download or install it.`;
+export const JADX_JAR_CONFIGURATION_REMEDIATION = toolSetupRemediation(
+  "jadx",
+  `Download the jadx-headless-mcp ${JADX_RELEASE.version} release JAR from ${JADX_RELEASE.url}, verify SHA-256 ${JADX_RELEASE.sha256}, and set REA_JADX_MCP_JAR to its absolute path. REA does not download or install it.`,
+);
 
 /** Remediation when the selected Java runtime cannot satisfy the JADX bridge. */
 export const JADX_JAVA_RUNTIME_REMEDIATION =

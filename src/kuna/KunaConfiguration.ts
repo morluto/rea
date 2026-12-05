@@ -289,6 +289,10 @@ export const readKunaConfiguration = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
 ): Result<KunaConfiguration, KunaConfigurationFailure> => {
+  // Host support comes first: no setting makes this host usable, so an
+  // unset command must not read as a repair the person could make.
+  if (platform !== "darwin" && platform !== "linux")
+    return failure("unsupported_host", KUNA_UNSUPPORTED_HOST_REMEDIATION);
   const command = environment.REA_KUNA_COMMAND;
   if (command === undefined || command.length === 0)
     return failure("not_configured", "REA_KUNA_COMMAND is not set.");
@@ -298,8 +302,6 @@ export const readKunaConfiguration = (
       `REA_KUNA_COMMAND must be an absolute path; received ${command}. ${KUNA_COMMAND_REMEDIATION}`,
       "REA_KUNA_COMMAND",
     );
-  if (platform !== "darwin" && platform !== "linux")
-    return failure("unsupported_host", KUNA_UNSUPPORTED_HOST_REMEDIATION);
 
   const cacheRoot = environment.REA_KUNA_CACHE_DIR;
   if (cacheRoot !== undefined && !isAbsolute(cacheRoot))

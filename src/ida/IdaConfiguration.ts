@@ -1,4 +1,5 @@
 import { WindowsChangeTimeConfigurationError } from "../config/windowsChangeTimeSettle.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
@@ -419,5 +420,7 @@ export const idaConfigurationError = (
   });
 
 /** Remediation when no IDA registration is selected: what IDA is, then how. */
-export const IDA_NOT_CONFIGURED_REMEDIATION =
-  "IDA is Hex-Rays' reverse-engineering tool that turns compiled programs into readable code; setting it up installs IDA and its MCP server. Set REA_IDA_MCP_CONFIG to your upstream IDA MCP registration JSON; see docs/providers/ida-provider.md.";
+export const IDA_NOT_CONFIGURED_REMEDIATION = toolSetupRemediation(
+  "ida",
+  "Set REA_IDA_MCP_CONFIG to your upstream IDA MCP registration JSON; see docs/providers/ida-provider.md.",
+);

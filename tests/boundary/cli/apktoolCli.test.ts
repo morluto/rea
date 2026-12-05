@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { toolSetupRemediation } from "../../../src/domain/toolSetupRemediation.js";
 
 import {
   expectConfigurationRefusal,
@@ -14,12 +15,12 @@ it.each([
   [
     ["inspect-apktool-client", "--json"],
     MISSING_APKTOOL,
-    `The selected apktool launcher was not found: ${MISSING_APKTOOL}. Set REA_APKTOOL_COMMAND`,
+    `The selected apktool launcher was not found: ${MISSING_APKTOOL}. ${toolSetupRemediation("apktool", "Set REA_APKTOOL_COMMAND")}`,
   ],
   [
     ["decode-android-resources", "/targets/app.apk", "--json"],
     MISSING_APKTOOL,
-    `The selected apktool launcher was not found: ${MISSING_APKTOOL}. Set REA_APKTOOL_COMMAND`,
+    `The selected apktool launcher was not found: ${MISSING_APKTOOL}. ${toolSetupRemediation("apktool", "Set REA_APKTOOL_COMMAND")}`,
   ],
   [
     ["decode-android-resources", "/targets/app.apk", "--json"],

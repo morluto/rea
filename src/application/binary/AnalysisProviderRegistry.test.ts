@@ -706,7 +706,7 @@ describe("analysis provider registry: rejection origins", () => {
     );
     expect(action).not.toContain("delta");
     expect(action).toContain(
-      "then ask whether they want one set up; installing software is their decision.",
+      "Ask the person which one, if any, they want set up. If they agree,",
     );
     expect(action).toContain(
       "Without a provider, open_binary and inspect_artifact still identify the file",
@@ -792,9 +792,19 @@ describe("analysis provider registry: rejection origins", () => {
         diagnostics: { target_kind: "archive" },
       }),
     };
+    const unconfiguredAndRefusing: AnalysisProviderCandidate = {
+      ...candidate("gamma", { available: false, unconfigured: true }).provider,
+      inspectTargetSupport: () => ({
+        status: "unsupported",
+        code: "target_format_unsupported",
+        reason: "gamma refuses archives",
+        diagnostics: { target_kind: "archive" },
+      }),
+    };
     const mixed = new AnalysisProviderRegistry([
       unconfiguredButAdmitting,
       refusingTarget,
+      unconfiguredAndRefusing,
     ]);
     const mixedSelection = await mixed.select(ARTIFACT_TARGET);
     expect(mixedSelection.ok).toBe(true);
@@ -810,10 +820,22 @@ describe("analysis provider registry: rejection origins", () => {
         origin: string;
         code: string;
       }[];
-      expect(rejections).toMatchObject([
-        { origin: "availability", code: "not_configured" },
-        { origin: "target", code: "target_format_unsupported" },
-      ]);
+      // Setting up a provider that refuses this file cannot help.
+      const action = projected.remediation.action ?? "";
+      expect(action).toContain("Providers that can run on this host: alpha:");
+      expect(action).not.toContain("gamma:");
+      expect(rejections).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            origin: "availability",
+            code: "not_configured",
+          }),
+          expect.objectContaining({
+            origin: "target",
+            code: "target_format_unsupported",
+          }),
+        ]),
+      );
     }
   });
 });

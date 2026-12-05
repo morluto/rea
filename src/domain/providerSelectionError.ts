@@ -121,9 +121,16 @@ const noReadyProviderRecovery = (
     ({ origin }) => origin === "availability",
   );
   if (unavailable.length === 0) return undefined;
+  const refusedTarget = new Set(
+    (options.rejections ?? [])
+      .filter(({ origin }) => origin === "target")
+      .map(({ providerId }) => providerId),
+  );
   const settable = unavailable.filter(
-    ({ code, remediation }) =>
-      code !== "unsupported_host" && remediation !== undefined,
+    ({ providerId, code, remediation }) =>
+      code !== "unsupported_host" &&
+      remediation !== undefined &&
+      !refusedTarget.has(providerId),
   );
   const choices =
     settable.length === 0
@@ -135,7 +142,7 @@ const noReadyProviderRecovery = (
           )
           .join(
             " ",
-          )} Explain each option to the person in plain words, including what the tool is and what setting it up installs, then ask whether they want one set up; installing software is their decision. If they agree, set it up, rerun \`rea setup\` so the client registration records its location, restart the client, and retry.`;
+          )} Ask the person which one, if any, they want set up. If they agree, set it up, rerun \`rea setup\` so the client registration records its location, restart the client, and retry.`;
   return `${choices} ${WITHOUT_PROVIDER}`;
 };
 
