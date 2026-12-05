@@ -563,6 +563,25 @@ const physicalEnd = (extent: Iso9660Extent): number => {
   );
 };
 
+/** Physical runs in logical file order. ECMA-119 assigns the gap blocks to
+ * neither adjacent file unit. The final unit contributes only its data bytes. */
+export function* iso9660FileRuns(
+  extents: readonly Iso9660Extent[],
+): Generator<{ offset: number; length: number }> {
+  for (const extent of extents) {
+    const gap = extent.interleaveGapSize * ISO9660_SECTOR_BYTES;
+    const unit =
+      gap === 0
+        ? extent.dataLength
+        : extent.fileUnitSize * ISO9660_SECTOR_BYTES;
+    let offset = extent.dataOffset;
+    for (let consumed = 0; consumed < extent.dataLength; consumed += unit) {
+      yield { offset, length: Math.min(unit, extent.dataLength - consumed) };
+      offset += unit + gap;
+    }
+  }
+}
+
 /** Check the physical image and declared volume boundaries. */
 export const admitIso9660Extent = (
   extent: Iso9660Extent,

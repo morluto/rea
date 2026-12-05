@@ -217,7 +217,7 @@ it("lists an empty file whose extent is the unallocated sentinel", async () => {
   }
 });
 
-it("concatenates contiguous and separated extents and refuses interleaved files", async () => {
+it("reads contiguous, separated and interleaved files through their stored entries", async () => {
   const big = Buffer.concat([Buffer.alloc(SECTOR, 1), Buffer.alloc(9, 2)]);
   const path = await writeCarrier(
     "extents.iso",
@@ -274,17 +274,11 @@ it("concatenates contiguous and separated extents and refuses interleaved files"
         reason: "integrity",
         integrityCheck: "entry-metadata",
       });
-      if (layout === "fragmented") {
-        expect(entry).not.toHaveProperty("separatedExtents");
-        expect((await buffer(await reader.open(entry))).equals(big)).toBe(true);
-      } else
-        await expect(reader.open(entry)).rejects.toMatchObject({
-          reason: "unavailable",
-          limitation: entry.limitations[0],
-        });
+      expect(entry).not.toHaveProperty("fileExtents");
+      const expected = layout === "fragmented" ? big : Buffer.from("units");
+      expect(await buffer(await reader.open(entry))).toEqual(expected);
     }
-    // A changed carrier is reported as changed, for an unreadable layout as
-    // for its readable sibling, not refused from the cached layout.
+    // Every layout rechecks carrier identity before serving any cached entry.
     await appendFile(path, Buffer.alloc(SECTOR));
     for (const name of ["big.bin", "split.bin", "units.bin"])
       await expect(reader.open(byPath.get(name)!), name).rejects.toMatchObject({
@@ -298,12 +292,65 @@ it("concatenates contiguous and separated extents and refuses interleaved files"
   expect(
     snapshot.occurrences.find((row) => row.logical_path === "units.bin"),
   ).toMatchObject({
-    hash_status: "unavailable",
+    hash_status: "verified",
     limitations: [expect.stringContaining("interleaved")],
   });
   expect(
     snapshot.occurrences.find((row) => row.logical_path === "big.bin"),
   ).toMatchObject({ hash_status: "verified" });
+});
+
+it("skips the gaps between two-block units and excludes the last unit's padding", async () => {
+  const unit = 2 * SECTOR;
+  const first = Buffer.alloc(unit, 1);
+  const second = Buffer.alloc(unit, 2);
+  const tail = Buffer.from("tail");
+  const gap = Buffer.alloc(SECTOR, 0xfe);
+  const logical = Buffer.concat([first, second, tail]);
+  const { bytes, layout } = buildIso9660Image({
+    files: [
+      {
+        path: "track.bin",
+        bytes: Buffer.concat([first, gap, second, gap, tail]),
+      },
+    ],
+  });
+  const record = layout.primaryRecords.get("track.bin")!;
+  bytes.writeUInt32LE(logical.length, record + 10);
+  bytes.writeUInt32BE(logical.length, record + 14);
+  bytes.set([2, 1], record + 26);
+  const path = await writeCarrier("interleaved.iso", bytes);
+  const reader = new Iso9660ArtifactReader(path, undefined, logical.length);
+  try {
+    const paths = [];
+    for await (const entry of reader.entries()) {
+      paths.push(entry.path);
+      expect(entry).toMatchObject({
+        declaredSize: logical.length,
+        byteLength: unit,
+      });
+      expect((await buffer(await reader.open(entry))).equals(logical)).toBe(
+        true,
+      );
+    }
+    expect(paths).toEqual(["track.bin"]);
+  } finally {
+    await reader.close();
+  }
+  const limited = new Iso9660ArtifactReader(
+    path,
+    undefined,
+    logical.length - 1,
+  );
+  try {
+    await expect(
+      limited.entries()[Symbol.asyncIterator]().next(),
+    ).rejects.toMatchObject({
+      reason: "limit",
+    });
+  } finally {
+    await limited.close();
+  }
 });
 
 it("serves the first section's own carrier range when a later section is interleaved", async () => {
@@ -334,9 +381,10 @@ it("serves the first section's own carrier range when a later section is interle
       formatMetadata: { extent_count: 2, extent_layout: "interleaved" },
     });
     expect(entry.limitations[0]).toContain("interleaved");
-    await expect(reader.open(entry)).rejects.toMatchObject({
-      reason: "unavailable",
-    });
+    const payload = await buffer(await reader.open(entry));
+    expect(payload.equals(Buffer.concat([head, Buffer.from("tail")]))).toBe(
+      true,
+    );
   } finally {
     await reader.close();
   }
