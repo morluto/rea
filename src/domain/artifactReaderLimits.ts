@@ -260,11 +260,13 @@ export const DEFAULT_DOTNET_RESOURCES_READER_LIMITS = {
   resource_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
   type_count: 4096,
   header_bytes: 16 * 1024 * 1024,
+  retained_name_bytes: 16 * 1024 * 1024,
 };
 export const dotnetResourcesReaderLimitsSchema = z.strictObject({
   resource_count: count,
   type_count: count,
   header_bytes: representedBytes,
+  retained_name_bytes: bytes,
 });
 export type DotnetResourcesReaderLimits = z.output<
   typeof dotnetResourcesReaderLimitsSchema
@@ -510,10 +512,12 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
         dotnetResourcesReaderLimitsSchema.shape.type_count.exactOptional(),
       header_bytes:
         dotnetResourcesReaderLimitsSchema.shape.header_bytes.exactOptional(),
+      retained_name_bytes:
+        dotnetResourcesReaderLimitsSchema.shape.retained_name_bytes.exactOptional(),
     })
     .exactOptional()
     .describe(
-      `.NET resource set admission; omitted fields use ${JSON.stringify(DEFAULT_DOTNET_RESOURCES_READER_LIMITS)}. Header bytes bound the headers, type table, hash and position tables and name section read before the data section.`,
+      `.NET resource set admission; omitted fields use ${JSON.stringify(DEFAULT_DOTNET_RESOURCES_READER_LIMITS)}. Header bytes bound the headers, type table, hash and position tables and name section read before the data section; retained name bytes count every decoded UTF-16 name, including names several table entries share.`,
     ),
   tar: z
     .strictObject({

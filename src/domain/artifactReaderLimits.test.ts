@@ -71,6 +71,7 @@ it("resolves .NET resource counts from the shared setting and keeps historical E
     resource_count: 12,
     type_count: 4096,
     header_bytes: 16 * 1024 * 1024,
+    retained_name_bytes: 16 * 1024 * 1024,
   });
   expect(
     resolveArtifactReaderLimits({ dotnet_resources: { resource_count: 3 } }, 12)
