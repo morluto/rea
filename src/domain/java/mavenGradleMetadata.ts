@@ -329,6 +329,13 @@ export const mavenGradleMetadataSchema = z.discriminatedUnion("format", [
     dependency_management: z.array(dependencyFrom("variant-constraints")),
     gradle: z.strictObject({
       format_version: z.string().min(1),
+      component_metadata: z
+        .strictObject({
+          url: z.string().nullable(),
+          url_credentials_redacted: z.boolean(),
+        })
+        .nullable()
+        .exactOptional(),
       created_by_gradle: nullableText,
       variants: z.array(gradleVariantSchema),
     }),
