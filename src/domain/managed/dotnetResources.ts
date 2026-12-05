@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BinaryReader } from "../binaryContainer.js";
 import { err, ok, type Result } from "../result.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 
@@ -82,14 +83,24 @@ export type DotnetResourceValueKind =
 
 const DATE_TIME_KINDS = ["unspecified", "utc", "local"] as const;
 
+const FORMAT = "dotnet-resources";
+
+/** Little-endian reads; callers check every range before reading. */
+const littleEndian = (bytes: Uint8Array): BinaryReader =>
+  new BinaryReader(
+    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+    true,
+    FORMAT,
+  );
+
 /** Whether the bytes start with a resource set's magic and a usable header. */
 export const hasDotnetResourcesHeader = (prefix: Uint8Array): boolean => {
   if (prefix.length < MANAGER_HEADER_FIXED_BYTES) return false;
-  const view = Buffer.from(prefix.buffer, prefix.byteOffset, prefix.length);
+  const reader = littleEndian(prefix);
   return (
-    view.readUInt32LE(0) === DOTNET_RESOURCES_MAGIC &&
-    view.readInt32LE(4) >= NAMED_MANAGER_HEADER_VERSION &&
-    view.readInt32LE(8) >= 0
+    reader.u32(0) === DOTNET_RESOURCES_MAGIC &&
+    reader.i32(4) >= NAMED_MANAGER_HEADER_VERSION &&
+    reader.i32(8) >= 0
   );
 };
 
@@ -137,6 +148,7 @@ class Malformed {
 /** Sequential little-endian reads that report how many bytes were missing. */
 class HeaderCursor {
   offset: number;
+  readonly #reader: BinaryReader;
 
   constructor(
     private readonly bytes: Buffer,
@@ -144,6 +156,7 @@ class HeaderCursor {
     private readonly fileSize: number,
   ) {
     this.offset = offset;
+    this.#reader = littleEndian(bytes);
   }
 
   #need(size: number, field: string): void {
@@ -155,7 +168,7 @@ class HeaderCursor {
 
   i32(field: string): number {
     this.#need(4, field);
-    const value = this.bytes.readInt32LE(this.offset);
+    const value = this.#reader.i32(this.offset);
     this.offset += 4;
     return value;
   }
@@ -366,7 +379,7 @@ export const readDotnetResourceName = (
   } catch {
     name = null;
   }
-  return ok({ name, dataOffset: nameSection.readInt32LE(end) });
+  return ok({ name, dataOffset: littleEndian(nameSection).i32(end) });
 };
 
 /** ResourceReader's name hash: djb2 with XOR over UTF-16 code units. */
@@ -421,11 +434,11 @@ const finiteOrNull = (value: number): number | null =>
   Number.isFinite(value) && !Object.is(value, -0) ? value : null;
 
 /** System.Decimal: 96-bit integer, scale in flags bits 16-23, sign in bit 31. */
-const decimalText = (bytes: Buffer, offset: number): string | null => {
-  const low = BigInt(bytes.readUInt32LE(offset));
-  const middle = BigInt(bytes.readUInt32LE(offset + 4));
-  const high = BigInt(bytes.readUInt32LE(offset + 8));
-  const flags = bytes.readUInt32LE(offset + 12);
+const decimalText = (reader: BinaryReader, offset: number): string | null => {
+  const low = BigInt(reader.u32(offset));
+  const middle = BigInt(reader.u32(offset + 4));
+  const high = BigInt(reader.u32(offset + 8));
+  const flags = reader.u32(offset + 12);
   const scale = (flags >>> 16) & 0xff;
   if ((flags & 0x7f00ffff) !== 0 || scale > 28) return null;
   const digits = ((high << 64n) | (middle << 32n) | low)
@@ -468,14 +481,14 @@ const dateTimeValue = (
 
 const primitiveValue = (
   code: number,
-  head: Buffer,
+  reader: BinaryReader,
   offset: number,
 ): Pick<DotnetResourceValue, "value" | "dateTimeKind"> => {
   switch (code) {
     case 0x02:
-      return { value: head[offset] !== 0 };
+      return { value: reader.u8(offset) !== 0 };
     case 0x03: {
-      const unit = head.readUInt16LE(offset);
+      const unit = reader.u16(offset);
       // A lone surrogate is not a JSON-safe character.
       return {
         value:
@@ -483,33 +496,33 @@ const primitiveValue = (
       };
     }
     case 0x04:
-      return { value: head.readUInt8(offset) };
+      return { value: reader.u8(offset) };
     case 0x05:
-      return { value: head.readInt8(offset) };
+      return { value: reader.i8(offset) };
     case 0x06:
-      return { value: head.readInt16LE(offset) };
+      return { value: reader.i16(offset) };
     case 0x07:
-      return { value: head.readUInt16LE(offset) };
+      return { value: reader.u16(offset) };
     case 0x08:
-      return { value: head.readInt32LE(offset) };
+      return { value: reader.i32(offset) };
     case 0x09:
-      return { value: head.readUInt32LE(offset) };
+      return { value: reader.u32(offset) };
     case 0x0a:
-      return { value: head.readBigInt64LE(offset).toString() };
+      return { value: reader.i64(offset).toString() };
     case 0x0b:
-      return { value: head.readBigUInt64LE(offset).toString() };
+      return { value: reader.word(offset, 64).toString() };
     case 0x0c:
-      return { value: finiteOrNull(head.readFloatLE(offset)) };
+      return { value: finiteOrNull(reader.f32(offset)) };
     case 0x0d:
-      return { value: finiteOrNull(head.readDoubleLE(offset)) };
+      return { value: finiteOrNull(reader.f64(offset)) };
     case 0x0e:
-      return { value: decimalText(head, offset) };
+      return { value: decimalText(reader, offset) };
     case 0x0f: {
-      const { text, kind } = dateTimeValue(head.readBigInt64LE(offset));
+      const { text, kind } = dateTimeValue(reader.i64(offset));
       return { value: text, dateTimeKind: kind };
     }
     case 0x10:
-      return { value: head.readBigInt64LE(offset).toString() };
+      return { value: reader.i64(offset).toString() };
     default:
       return { value: null };
   }
@@ -610,7 +623,7 @@ export const readDotnetResourceValue = (
   if (raw === 0x20 || raw === 0x21) {
     if (remaining < 4 || head.length < start + 4)
       return err("The byte length is truncated");
-    const length = head.readInt32LE(start);
+    const length = littleEndian(head).i32(start);
     if (length < 0 || length > remaining - 4)
       return err("The byte payload overruns the entry");
     return ok({
@@ -629,7 +642,7 @@ export const readDotnetResourceValue = (
     valueKind: "scalar",
     payloadStart: start,
     payloadLength: size,
-    ...primitiveValue(raw, head, start),
+    ...primitiveValue(raw, littleEndian(head), start),
   });
 };
 
