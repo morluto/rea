@@ -1,10 +1,12 @@
-import { machoSliceFamily } from "../../domain/apple/machoTargetSelection.js";
+import {
+  machoSelectionAnswersArchitecture,
+  machoSliceFamily,
+  metadataReportSubjectFacts,
+} from "../../domain/apple/machoTargetSelection.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { DwarfUnitsPort } from "../../ports/binaryDiagnostics/DwarfUnitsPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { metadataReportSubjectFormat } from "../../domain/apple/machoTargetSelection.js";
-import { binaryMetadataArchitecture } from "../../domain/binaryMetadataArchitecture.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import type { Evidence } from "../../domain/evidence.js";
 import {
   dwarfUnitsSchema,
   inspectDwarfUnitsInputSchema,
@@ -14,6 +16,8 @@ import {
 import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
 import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import { observedFileEvidence } from "../observedFileEvidence.js";
+import { artifactRangeLocation } from "./artifactRange.js";
 
 const OPERATION = "inspect_dwarf_units";
 
@@ -42,51 +46,35 @@ export class DwarfUnitsService {
           report.artifact.path === parameters.path &&
           validReport(report, parameters),
         buildEvidence: (value, identity, parameters) => {
-          const architecture =
-            value.architecture === null
-              ? undefined
-              : binaryMetadataArchitecture(value.architecture);
           const locations = [
-            { kind: "artifact-path" as const, path: value.artifact.path },
             ...value.sections.flatMap((section) =>
               section.size === 0
                 ? []
                 : [
-                    {
-                      kind: "file-offset-range" as const,
-                      start: section.offset,
-                      end: section.offset + section.size,
-                    },
+                    artifactRangeLocation({
+                      offset: section.offset,
+                      bytes: section.size,
+                    }),
                   ],
             ),
             ...value.units.flatMap((unit) =>
               unit.file_offset === null
                 ? []
                 : [
-                    {
-                      kind: "file-offset-range" as const,
-                      start: unit.file_offset,
-                      end: unit.file_offset + unit.length,
-                    },
+                    artifactRangeLocation({
+                      offset: unit.file_offset,
+                      bytes: unit.length,
+                    }),
                   ],
             ),
           ];
-          return createEvidence(
-            {
-              path: value.artifact.path,
-              format: metadataReportSubjectFormat(value),
-              sha256: value.artifact.sha256,
-              ...(architecture === undefined ? {} : { architecture }),
-            },
+          return observedFileEvidence(
+            value,
             identity,
-            {
-              operation: OPERATION,
-              parameters: callerAnalysisParameters(rawInput)(parameters),
-              result: value,
-              confidence: "observed",
-              limitations: value.limitations,
-              locations,
-            },
+            OPERATION,
+            callerAnalysisParameters(rawInput)(parameters),
+            locations,
+            metadataReportSubjectFacts(value),
           );
         },
       },
@@ -104,9 +92,9 @@ const validReport = (
   if (report.page.offset !== input.offset || report.page.limit !== input.limit)
     return false;
   const requested = input.architecture;
-  const slice = report.selected_slice;
-  if ((requested === undefined) !== (slice === undefined)) return false;
-  // Reports name the CPU family; arm64e selects an arm64 slice.
+  if (!machoSelectionAnswersArchitecture(report.selected_slice, requested))
+    return false;
+  // Reports name the CPU family; arm64e and arm64e.x1 select arm64 slices.
   return (
     requested === undefined ||
     report.architecture === machoSliceFamily(requested)

@@ -593,7 +593,16 @@ it("retains observations and both causes when process cleanup is unverifiable", 
   if (!("capture" in partialObservation))
     throw new Error("expected completed partial capture observations");
   const partialCapture = partialObservation.capture;
-  expect(() => parseProcessCapture(partialCapture)).toThrow();
+  expect(() => parseProcessCapture(partialCapture)).toThrow(
+    expect.objectContaining({
+      issues: expect.arrayContaining([
+        expect.objectContaining({
+          path: ["settlement", "cleanup_outcome"],
+          code: "invalid_value",
+        }),
+      ]),
+    }),
+  );
 });
 
 it("projects execution and cleanup failures when capture never completed", () => {

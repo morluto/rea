@@ -1,6 +1,7 @@
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { lstat, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 
 interface ClientConfigPathStats {
@@ -31,7 +32,7 @@ export const resolveClientConfigTransactionPath = async (
   try {
     requestedStats = await fileSystem.lstat(requestedPath);
   } catch (cause: unknown) {
-    if (!isMissing(cause)) return undefined;
+    if (!isEnoentError(cause)) return undefined;
   }
   if (requestedStats?.isSymbolicLink() === true)
     return resolveOwnedConfigSymlink(requestedPath, requestedStats, fileSystem);
@@ -97,8 +98,9 @@ const canonicalRegularConfigPath = async (
   }
 };
 
-const isMissing = (cause: unknown): boolean =>
-  cause instanceof Error && "code" in cause && cause.code === "ENOENT";
+/** Only ENOENT means a missing entry can qualify for first-run configuration. */
+export const isEnoentError = (cause: unknown): boolean =>
+  systemCodeFromError(cause) === "ENOENT";
 
 /** A candidate cannot exist when the entry is missing or an ancestor is a file. */
 export const isAbsentClientConfigPath = (cause: unknown): boolean =>

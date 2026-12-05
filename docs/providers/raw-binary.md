@@ -34,12 +34,12 @@ The example maps a 32-bit ARM-state image at `0x8000`. For `arm`, decoding
 starts at the entry in ARM (A32) state, so Thumb-only images, including Cortex-M
 firmware, are not supported. See [Limitations](#limitations).
 
-`architecture` is one of `x86`, `x86_64`, `arm`, `arm64`, `6502`, or `m68k`. `entry_point` is a
+`architecture` is one of `x86`, `x86_64`, `arm`, `arm64`, `6502`, `m68k`, or `8051`. `entry_point` is a
 hexadecimal address of the form `0x…`. The complete file is mapped starting at
 that address, and Ghidra seeds an `entry` function there before auto-analysis.
 ARM and AArch64 entries must be 4-byte aligned; m68k entries must be 2-byte
-aligned; x86 and 6502 entries may be byte-aligned.
-For 6502, the entry and complete mapped file must fit within `0x0000..0xffff`;
+aligned; x86, 6502 and 8051 entries may be byte-aligned.
+For 6502 and 8051, the entry and complete mapped file must fit within `0x0000..0xffff`;
 images that cross the 16-bit boundary are rejected before provider startup.
 For m68k, the mapping must fit within `0x0..0xffffffff`.
 `open_binary` and an open `binary_session` return the canonical `entry_point`
@@ -49,7 +49,7 @@ Omitted `format` keeps header-based detection; architecture and entry without
 
 Ghidra imports a private snapshot with `BinaryLoader` and these generic
 languages and compiler specifications. Each family has one fixed byte order:
-m68k is big-endian and the others are little-endian.
+m68k and 8051 are big-endian and the others are little-endian.
 
 | architecture | language_id           | compiler_spec_id |
 | ------------ | --------------------- | ---------------- |
@@ -59,6 +59,7 @@ m68k is big-endian and the others are little-endian.
 | arm64        | `AARCH64:LE:64:v8A`   | `default`        |
 | 6502         | `6502:LE:16:default`  | `default`        |
 | m68k         | `68000:BE:32:default` | `default`        |
+| 8051         | `8051:BE:16:default`  | `default`        |
 
 Compiler specifications select analysis conventions; they do not identify the
 original compiler or ABI of a headerless target. Ghidra's x86 languages do not
@@ -292,18 +293,55 @@ and file offset, misaligned and out-of-range mappings, unchanged source bytes an
 runtime cleanup. It passed on Ghidra 12.2 with JDK 25 on macOS arm64; Linux has
 not been exercised.
 
+## Intel 8051 (MCS-51)
+
+```bash
+rea inspect /absolute/path/to/bank03.bin --target-format raw-binary --architecture 8051 --entry-point 0x0 --provider ghidra --json
+rea decompile /absolute/path/to/bank03.bin 0x1000 --target-format raw-binary --architecture 8051 --entry-point 0x0 --provider ghidra --json
+```
+
+Select headerless classic 8051 code mapped into the 16-bit `CODE` space.
+Ghidra's `8051:BE:16:default` language places the file in `CODE` and adds its
+processor-defined `REG_BANK_1`…`REG_BANK_4`, `INTMEM` and `SFR` blocks, plus
+bit-mapped `BITS` and `SFR-BITS` blocks, as uninitialized observations. No
+external RAM block is created: references to external data appear as `EXTMEM`
+addresses, but their bytes are not readable. The 80251, 80390, MX51 and CIP-51
+variants are not selectable.
+Evidence preserves `architecture: "8051"`, the selected language, entry, file
+digest and verified source mapping.
+
+The lane loads one image of at most 64 KiB, mapped from the entry address.
+REA does not model a bank register, overlay spaces or cross-bank calls, so a
+banked image is opened one bank at a time after splitting it into bank-sized
+files. When each bank is a complete 64 KiB code image, open it at `0x0`. When
+banks share a common area and switch only a window (for example 32 KiB pages
+at `0x8000`), open the bank file at the window address; the common area is a
+separate target. The entry byte must decode as an instruction, since the lane
+seeds an `entry` function there. Auto-analysis starts at that entry only, so
+code reached through bank-switch thunks or Keil C51 `?C?CCASE` switch tables
+is not discovered. Supply known entries through `REA_GHIDRA_SEED_FILE`.
+Windows Ghidra P0 does not admit 8051.
+
+There is no source-owned `verify:ghidra:8051` lane yet.
+
 ## Limitations
 
 - Headers are not discovered from file bytes. REA does not guess load
-  addresses, profiles, vector-table locations, or memory maps.
-- Big-endian ARM is unsupported, and m68k is the only big-endian family.
+  addresses, profiles, vector-table locations, or memory maps during
+  `open_binary`; use
+  [`inspect_firmware_architecture_candidates`](../guides/firmware/firmware-architecture-candidates.md)
+  to inspect ranked CPU, endianness, and Cortex-M base-address candidates
+  offline first.
+- Big-endian ARM is unsupported; m68k and 8051 are the big-endian families.
   `architecture_variant` names only the ARM M profiles; no other processor of a
   family, such as the 65C02 or ColdFire, can be selected.
 - An M-profile load maps one segment: the file at its base. SRAM, peripheral and
   system blocks are not created, and only the Reset vector is read. Ghidra's
   processor-defined vector labels are not applied, so other vectors are neither
-  entries nor labels. Floating-point state, TrustZone and device memory maps are
-  not modelled.
+  entries nor labels; use
+  [`inspect_firmware_vector_table`](../guides/firmware/firmware-vector-tables.md)
+  to decode the full vector table and optional CMSIS-SVD IRQ names offline.
+  Floating-point state, TrustZone and device memory maps are not modelled.
 - Ghidra 12.2, like 12.1.4, decodes the ARMv8.1-M low-overhead-loop branches
   `wls` and `le` with the right mnemonics, but not their flow. In the verifier's Cortex-M55
   image, `wls` branched 2 bytes short of its target, `le` branched 4 bytes past

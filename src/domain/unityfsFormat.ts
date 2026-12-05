@@ -1,5 +1,5 @@
 import { BinaryReader } from "./binaryContainer.js";
-import { strictUtf8Decoder } from "./strictUtf8.js";
+import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 /**
  * UnityFS (AssetBundle) container structure: a fixed signature header followed
  * by a compressed blocks-and-directory table and a block-compressed data area.
@@ -25,6 +25,7 @@ export const UNITYFS_FLAG_USES_BUNDLE_ENCRYPTION = 0x1400;
 
 /** Per-block compression values in the low six flag bits. */
 export const UNITYFS_COMPRESSION_NONE = 0;
+export const UNITYFS_COMPRESSION_LZMA = 1;
 export const UNITYFS_COMPRESSION_LZ4 = 2;
 export const UNITYFS_COMPRESSION_LZ4HC = 3;
 
@@ -129,8 +130,6 @@ export interface UnityFsHeaderFacts {
   readonly afterFixed: number;
 }
 
-const utf8 = strictUtf8Decoder("preserve");
-
 /**
  * Decode declared fields after the caller admits a prefix covering the
  * variable-length header. Undefined means the admitted bytes cannot carry a
@@ -150,11 +149,7 @@ export const readUnityFsHeaderFacts = (
       if (bytes[cursor] === 0) {
         const value = bytes.subarray(start, cursor);
         cursor += 1;
-        try {
-          return utf8.decode(value);
-        } catch {
-          return undefined;
-        }
+        return decodeUtf8PreservingBomOrNull(value) ?? undefined;
       }
       cursor += 1;
     }

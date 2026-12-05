@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import { FLUTTER_PROVIDER_IDENTITY } from "./FlutterProviderIdentity.js";
 import {
   artifactFileCancellationCause,
@@ -30,11 +31,16 @@ import {
 } from "../ports/AnalysisProvider.js";
 import { createAnalysisExecutionEvidence } from "../domain/analysisObservation.js";
 import {
-  MAX_FLUTTER_LIBRARY_PATH_BYTES,
   dartPoolBudgetLimit,
+  flutterApkLimit,
+  flutterApkLimitRecovery,
+  flutterApkLimits,
+  type FlutterApkLimitField,
+  type FlutterApkLimits,
   dartPoolPolicy,
   type DartPoolBudget,
   type DartPoolPolicy,
+  type flutterResultSchemas,
   type FlutterRequest,
 } from "../domain/flutter/flutterBuildAnalysis.js";
 import {
@@ -43,10 +49,10 @@ import {
   AnalysisCancelledError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
-  AnalysisUnsupportedTargetError,
   AnalysisProtocolError,
   cancelledBy,
   carriedReason,
+  unsupportedTarget,
 } from "../domain/analysisErrorCore.js";
 import { isAbortWithReason } from "../process/SignalAbort.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
@@ -65,7 +71,6 @@ import {
   sameRegularFileState,
 } from "../filesystem/RegularFile.js";
 import {
-  MAX_SNAPSHOT_HASH_CANDIDATES,
   LabeledStringScanner,
   SnapshotHashScanner,
 } from "./FlutterPayloadScan.js";
@@ -74,57 +79,33 @@ import { observeDartSnapshot } from "./DartSnapshotProfile.js";
 import { readElfBuildIds } from "./ElfBuildId.js";
 import { privateWorkspaceFailure } from "../process/privateWorkspaceFailure.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
+import type { ArtifactMemberCount } from "../domain/artifactReaderLimits.js";
+import {
+  operationZipMemberCount,
+  zipMemberCountConstraint,
+} from "../config/artifactMemberCount.js";
 
-const APK_METADATA_READ_MAX_BYTES = 8 * 1024 * 1024;
-const LIBRARY_MAX_BYTES = 256 * 1024 * 1024;
-/** Cumulative cap across every library entry in one identification. */
-const TOTAL_EXTRACTION_MAX_BYTES = 768 * 1024 * 1024;
-/** The APK itself must fit within this budget before any copy. */
-const APK_MAX_BYTES = 2 * 1024 * 1024 * 1024;
-// At most 32 ABI projections (two libraries each). With bounded hashes and
-// engine labels this keeps expanded result metadata below 512 KiB for ordinary
-// ABI names, independently of the archive's compressed-byte budget.
-const MAX_FLUTTER_ABIS = 32;
 const IDENTIFIER_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
 
-/** Each release-fixed Flutter ceiling with the value that refused the input. */
-const FLUTTER_ALLOWANCES = {
-  apkMetadataRead: fixedAllowanceOptions(
-    "The Flutter APK metadata read allowance",
-    "parser",
-    { limit: APK_METADATA_READ_MAX_BYTES, unit: "bytes" },
-  ),
-  abiInventory: fixedAllowanceOptions(
-    "The Flutter ABI inventory allowance",
-    "parser",
-    { limit: MAX_FLUTTER_ABIS, unit: "ABIs" },
-  ),
-  libraryPath: fixedAllowanceOptions(
-    "The Flutter library path allowance",
-    "parser",
-    { limit: MAX_FLUTTER_LIBRARY_PATH_BYTES, unit: "bytes" },
-  ),
-  apkSnapshot: fixedAllowanceOptions(
-    "the Flutter APK snapshot allowance",
-    "input",
-    { limit: APK_MAX_BYTES, unit: "bytes" },
-  ),
-  libraryRead: fixedAllowanceOptions(
-    "the Flutter library read allowance",
-    "input",
-    { limit: LIBRARY_MAX_BYTES, unit: "bytes" },
-  ),
-  cumulativeExtraction: fixedAllowanceOptions(
-    "the Flutter cumulative extraction allowance",
-    "input",
-    { limit: TOTAL_EXTRACTION_MAX_BYTES, unit: "bytes" },
-  ),
-  snapshotHashCandidates: fixedAllowanceOptions(
-    "The Flutter snapshot-hash candidate allowance",
-    "parser",
-    { limit: MAX_SNAPSHOT_HASH_CANDIDATES, unit: "candidates" },
-  ),
-} as const;
+/**
+ * Refuse an APK admission at its `apk_limits` field. ABI projections are
+ * bounded (two libraries each, with bounded hashes and engine labels), so the
+ * defaults keep expanded result metadata small for ordinary ABI names.
+ */
+const apkLimitRefusal = (
+  operation: string,
+  field: FlutterApkLimitField,
+  limits: FlutterApkLimits,
+  boundary: "file-size" | "memory",
+  message: string,
+  reported: Record<string, number | string>,
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(operation, boundary, message, reported, {
+    retryable: false,
+    limit: flutterApkLimit(field, limits),
+    remediationAction: flutterApkLimitRecovery(field, limits),
+  });
 
 /**
  * Stream a local file digest without retaining large files in memory.
@@ -165,49 +146,34 @@ interface OwnedSnapshot {
   readonly sha256: string;
 }
 
-interface LibraryFacts {
-  readonly libapp: {
-    present: boolean;
-    bytes: number | null;
-    sha256: string | null;
-    elfHeaderValid: boolean | null;
-    sources: number;
-    candidates: readonly string[];
-  };
-  readonly libflutter: {
-    present: boolean;
-    bytes: number | null;
-    sha256: string | null;
-    buildId: string | null;
-    buildIdCandidates: readonly string[];
-    buildIdFailures: readonly string[];
-    dartVersion: string | null;
-    dartVersionCapped: boolean;
-    toolchainLines: readonly string[];
-    toolchainCapped: boolean;
-  };
-}
+type AbiFacts = z.output<
+  (typeof flutterResultSchemas)["identify_flutter_build"]
+>["abis"][number];
+type LibraryFacts = Omit<AbiFacts, "abi"> & {
+  readonly buildIdFailures: readonly string[];
+};
 
 const emptyFacts = (): LibraryFacts => ({
+  buildIdFailures: [],
   libapp: {
     present: false,
     bytes: null,
     sha256: null,
-    elfHeaderValid: null,
-    sources: 0,
-    candidates: [],
+    elf_header_valid: null,
+    snapshot_hash_sources: 0,
+    snapshot_hash_candidates: [],
+    snapshot_hash: null,
   },
   libflutter: {
     present: false,
     bytes: null,
     sha256: null,
-    buildId: null,
-    buildIdCandidates: [],
-    buildIdFailures: [],
-    dartVersion: null,
-    dartVersionCapped: false,
-    toolchainLines: [],
-    toolchainCapped: false,
+    build_id: null,
+    build_id_candidates: [],
+    dart_version: null,
+    dart_version_capped: false,
+    toolchain_lines: [],
+    toolchain_capped: false,
   },
 });
 
@@ -226,6 +192,8 @@ const mapInputFailure = (
   operation: string,
   path: string,
   cause: unknown,
+  limits: FlutterApkLimits,
+  memberCount: ArtifactMemberCount,
 ): AnalysisError => {
   if (cause instanceof AnalysisError) return cause;
   const cancellation = observedCancellation(cause);
@@ -240,7 +208,7 @@ const mapInputFailure = (
       cause,
     });
   if (cause instanceof ArtifactReaderFailure && cause.reason === "limit")
-    return readerLimitFailure(operation, cause);
+    return readerLimitFailure(operation, cause, limits, memberCount);
   return new AnalysisInputError(operation, { cause }, [
     {
       path: ["path"],
@@ -252,14 +220,17 @@ const mapInputFailure = (
 
 /**
  * Report the ZIP reader ceiling that refused the APK. A ceiling the reader
- * names (the Zstandard decoder window) keeps its name. The archive expansion
- * budget is derived from the APK's size, and Flutter offers no control that
- * raises it, so it is fixed for this request. The ZIP reader's remaining limit
- * is the metadata read budget this provider selects.
+ * names (the Zstandard decoder window) keeps its name. Member count stays a
+ * count and names `artifact.member_count`. The archive expansion budget is
+ * derived from the APK's size, and Flutter offers no control that raises it,
+ * so it is fixed for this request. Any other ZIP limit is the metadata read
+ * budget this provider selects.
  */
 const readerLimitFailure = (
   operation: string,
   cause: ArtifactReaderFailure,
+  limits: FlutterApkLimits,
+  memberCount: ArtifactMemberCount,
 ): AnalysisError => {
   if (cause.fixedAllowance !== undefined)
     return new AnalysisResourceConstraintError(
@@ -269,6 +240,8 @@ const readerLimitFailure = (
       null,
       { cause, retryable: false, fixedAllowance: cause.fixedAllowance },
     );
+  const count = zipMemberCountConstraint(operation, cause, memberCount);
+  if (count !== undefined) return count;
   if (cause.readerLimit !== undefined) {
     const { effective_value: limit, required_value: required } =
       cause.readerLimit;
@@ -291,8 +264,13 @@ const readerLimitFailure = (
     operation,
     "memory",
     cause.message,
-    { max_metadata_read_bytes: APK_METADATA_READ_MAX_BYTES },
-    { cause, ...FLUTTER_ALLOWANCES.apkMetadataRead },
+    { max_metadata_read_bytes: limits.metadata_read_bytes },
+    {
+      cause,
+      retryable: false,
+      limit: flutterApkLimit("metadata_read_bytes", limits),
+      remediationAction: flutterApkLimitRecovery("metadata_read_bytes", limits),
+    },
   );
 };
 
@@ -347,10 +325,12 @@ const mapPackageFailure = (
   operation: string,
   path: string,
   cause: unknown,
+  limits: FlutterApkLimits,
+  memberCount: ArtifactMemberCount,
 ): unknown =>
   cause instanceof Error && "code" in cause && typeof cause.code === "string"
     ? cause
-    : mapInputFailure(operation, path, cause);
+    : mapInputFailure(operation, path, cause, limits, memberCount);
 
 interface FlutterLibrary {
   readonly entry: ArtifactEntry;
@@ -364,6 +344,8 @@ const collectFlutterLibraries = async (
   operation: string,
   path: string,
   signal: AbortSignal | undefined,
+  limits: FlutterApkLimits,
+  memberCount: ArtifactMemberCount,
 ): Promise<FlutterLibrary[]> => {
   const libraries: FlutterLibrary[] = [];
   const paths = new Set<string>();
@@ -383,21 +365,27 @@ const collectFlutterLibraries = async (
         ]);
       paths.add(entry.path);
       abis.add(match[1]!);
-      if (
-        abis.size > MAX_FLUTTER_ABIS ||
-        Buffer.byteLength(entry.path) > MAX_FLUTTER_LIBRARY_PATH_BYTES
-      )
-        throw new AnalysisResourceConstraintError(
+      if (abis.size > limits.abi_count)
+        throw apkLimitRefusal(
           operation,
+          "abi_count",
+          limits,
           "memory",
-          "Flutter library inventory exceeds the bounded ABI projection budget",
+          `Flutter library inventory names more than ${String(limits.abi_count)} ABIs`,
+          { max_flutter_abis: limits.abi_count, observed_abis: abis.size },
+        );
+      const pathBytes = Buffer.byteLength(entry.path);
+      if (pathBytes > limits.library_path_bytes)
+        throw apkLimitRefusal(
+          operation,
+          "library_path_bytes",
+          limits,
+          "memory",
+          `A Flutter library path has ${String(pathBytes)} bytes, above ${String(limits.library_path_bytes)}`,
           {
-            max_flutter_abis: MAX_FLUTTER_ABIS,
-            max_library_path_bytes: MAX_FLUTTER_LIBRARY_PATH_BYTES,
+            max_library_path_bytes: limits.library_path_bytes,
+            observed_path_bytes: pathBytes,
           },
-          abis.size > MAX_FLUTTER_ABIS
-            ? FLUTTER_ALLOWANCES.abiInventory
-            : FLUTTER_ALLOWANCES.libraryPath,
         );
       libraries.push({
         entry,
@@ -407,7 +395,7 @@ const collectFlutterLibraries = async (
     }
     return libraries;
   } catch (cause) {
-    throw mapPackageFailure(operation, path, cause);
+    throw mapPackageFailure(operation, path, cause, limits, memberCount);
   }
 };
 
@@ -418,22 +406,29 @@ async function* openEntrySafely(
   operation: string,
   path: string,
   signal: AbortSignal | undefined,
+  limits: FlutterApkLimits,
+  memberCount: ArtifactMemberCount,
 ): AsyncGenerator<Buffer> {
   try {
     yield* await reader.open(entry, signal);
   } catch (cause) {
-    throw mapPackageFailure(operation, path, cause);
+    throw mapPackageFailure(operation, path, cause, limits, memberCount);
   }
 }
 
-const checkApkSize = (operation: string, bytes: number): void => {
-  if (bytes > APK_MAX_BYTES)
-    throw new AnalysisResourceConstraintError(
+const checkApkSize = (
+  operation: string,
+  bytes: number,
+  limits: FlutterApkLimits,
+): void => {
+  if (bytes > limits.apk_bytes)
+    throw apkLimitRefusal(
       operation,
+      "apk_bytes",
+      limits,
       "file-size",
-      `The selected APK exceeds the ${String(APK_MAX_BYTES)}-byte snapshot budget`,
-      { max_apk_bytes: APK_MAX_BYTES, observed_bytes: bytes },
-      FLUTTER_ALLOWANCES.apkSnapshot,
+      `The selected APK exceeds the ${String(limits.apk_bytes)}-byte snapshot budget`,
+      { max_apk_bytes: limits.apk_bytes, observed_bytes: bytes },
     );
 };
 
@@ -452,7 +447,12 @@ export class FlutterBuildProvider {
   private readonly rootLeases = new Map<string, AnalysisCleanupLease>();
   private readonly operations = new ArtifactResourceScope();
 
-  constructor() {
+  constructor(
+    private readonly environment: Readonly<
+      Record<string, string | undefined>
+    > = process.env,
+    private readonly settings?: AnalysisSettingsReader,
+  ) {
     this.operations.addCloseHook(() => this.closeRoots());
   }
 
@@ -466,6 +466,8 @@ export class FlutterBuildProvider {
     operation: string,
     path: string,
     signal: AbortSignal | undefined,
+    limits: FlutterApkLimits,
+    memberCount: ArtifactMemberCount,
   ): Promise<OwnedSnapshot> {
     let root: string;
     try {
@@ -487,7 +489,7 @@ export class FlutterBuildProvider {
       try {
         return await read();
       } catch (cause) {
-        throw mapInputFailure(operation, path, cause);
+        throw mapInputFailure(operation, path, cause, limits, memberCount);
       }
     };
     try {
@@ -506,14 +508,20 @@ export class FlutterBuildProvider {
       } catch (cause) {
         if (cause instanceof RegularFileAdmissionFailure) {
           this.ownResource(root, cause.owner);
-          throw mapInputFailure(operation, path, cause.cause);
+          throw mapInputFailure(
+            operation,
+            path,
+            cause.cause,
+            limits,
+            memberCount,
+          );
         }
-        throw mapInputFailure(operation, path, cause);
+        throw mapInputFailure(operation, path, cause, limits, memberCount);
       }
       const before = await readSource(() =>
         source.handle.stat({ bigint: true }),
       );
-      checkApkSize(operation, Number(before.size));
+      checkApkSize(operation, Number(before.size), limits);
       const output = this.ownResource(
         root,
         new OwnedFileHandle(await openFile(snapshotPath, "wx")),
@@ -550,7 +558,7 @@ export class FlutterBuildProvider {
             "code" in cause &&
             (cause.code === "EACCES" || cause.code === "EPERM")
           )
-            throw mapInputFailure(operation, path, cause);
+            throw mapInputFailure(operation, path, cause, limits, memberCount);
           throw new AnalysisArtifactChangedError(
             operation,
             path,
@@ -587,10 +595,21 @@ export class FlutterBuildProvider {
     }
   }
 
-  private readerFor(snapshot: OwnedSnapshot): ZipArtifactReader {
+  private readerFor(
+    snapshot: OwnedSnapshot,
+    limits: FlutterApkLimits,
+    memberCount: ArtifactMemberCount,
+  ): ZipArtifactReader {
     return this.ownResource(
       snapshot.root,
-      new ZipArtifactReader(snapshot.path, "apk", APK_METADATA_READ_MAX_BYTES),
+      new ZipArtifactReader(
+        snapshot.path,
+        "apk",
+        limits.metadata_read_bytes,
+        undefined,
+        undefined,
+        memberCount.value,
+      ),
     );
   }
 
@@ -772,13 +791,26 @@ export class FlutterBuildProvider {
     let snapshot: OwnedSnapshot | undefined;
     let result: Result<AnalysisExecution, AnalysisError>;
     try {
-      snapshot = await this.ownSnapshot(request.operation, path, signal);
-      const reader = this.readerFor(snapshot);
+      const limits = flutterApkLimits(request.input.apk_limits);
+      const memberCount = operationZipMemberCount(
+        this.environment,
+        this.settings,
+      );
+      snapshot = await this.ownSnapshot(
+        request.operation,
+        path,
+        signal,
+        limits,
+        memberCount,
+      );
+      const reader = this.readerFor(snapshot, limits, memberCount);
       const libraries = await collectFlutterLibraries(
         reader,
         request.operation,
         path,
         signal,
+        limits,
+        memberCount,
       );
       result =
         request.operation === "inspect_dart_aot"
@@ -790,6 +822,8 @@ export class FlutterBuildProvider {
               reader,
               libraries,
               dartPoolPolicy(request.input.pool_policy),
+              limits,
+              memberCount,
             )
           : await this.identifyFlutterBuild(
               path,
@@ -797,6 +831,8 @@ export class FlutterBuildProvider {
               snapshot,
               reader,
               libraries,
+              limits,
+              memberCount,
             );
     } catch (cause) {
       result = err(
@@ -867,17 +903,27 @@ export class FlutterBuildProvider {
     snapshot: OwnedSnapshot,
     reader: ZipArtifactReader,
     flutterEntries: readonly FlutterLibrary[],
+    limits: FlutterApkLimits,
+    memberCount: ArtifactMemberCount,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     const operation = "identify_flutter_build";
     for (const { entry } of flutterEntries) {
-      if (entry.declaredSize !== null && entry.declaredSize > LIBRARY_MAX_BYTES)
+      if (
+        entry.declaredSize !== null &&
+        entry.declaredSize > limits.library_bytes
+      )
         return err(
-          new AnalysisResourceConstraintError(
+          apkLimitRefusal(
             operation,
+            "library_bytes",
+            limits,
             "file-size",
             `${entry.path} exceeds the library read budget`,
-            { max_library_bytes: LIBRARY_MAX_BYTES, entry_path: entry.path },
-            FLUTTER_ALLOWANCES.libraryRead,
+            {
+              max_library_bytes: limits.library_bytes,
+              entry_path: entry.path,
+              declared_bytes: entry.declaredSize,
+            },
           ),
         );
     }
@@ -888,17 +934,18 @@ export class FlutterBuildProvider {
       (total, { entry }) => total + (entry.declaredSize ?? 0),
       0,
     );
-    if (declaredTotal > TOTAL_EXTRACTION_MAX_BYTES)
+    if (declaredTotal > limits.extraction_bytes)
       return err(
-        new AnalysisResourceConstraintError(
+        apkLimitRefusal(
           operation,
+          "extraction_bytes",
+          limits,
           "file-size",
-          `declared library sizes total ${String(declaredTotal)} bytes, exceeding the ${String(TOTAL_EXTRACTION_MAX_BYTES)}-byte cumulative budget before any extraction`,
+          `declared library sizes total ${String(declaredTotal)} bytes, exceeding the ${String(limits.extraction_bytes)}-byte cumulative budget before any extraction`,
           {
-            max_total_bytes: TOTAL_EXTRACTION_MAX_BYTES,
+            max_total_bytes: limits.extraction_bytes,
             declared_total: declaredTotal,
           },
-          FLUTTER_ALLOWANCES.cumulativeExtraction,
         ),
       );
 
@@ -906,9 +953,19 @@ export class FlutterBuildProvider {
     let extractedTotal = 0;
     let libraryIndex = 0;
     for (const { entry, abi, kind } of flutterEntries) {
-      const stream = openEntrySafely(reader, entry, operation, path, signal);
+      const stream = openEntrySafely(
+        reader,
+        entry,
+        operation,
+        path,
+        signal,
+        limits,
+        memberCount,
+      );
       const hash = createHash("sha256");
-      const snapshotScanner = new SnapshotHashScanner();
+      const snapshotScanner = new SnapshotHashScanner(
+        limits.snapshot_hash_candidates,
+      );
       const labeledScanner = new LabeledStringScanner();
       const engineFile =
         kind === "libflutter"
@@ -936,17 +993,18 @@ export class FlutterBuildProvider {
           Math.min(view.length, headerPrefix.length - headerBytes),
         );
         bytes += view.byteLength;
-        if (bytes > LIBRARY_MAX_BYTES)
+        if (bytes > limits.library_bytes)
           return err(
-            new AnalysisResourceConstraintError(
+            apkLimitRefusal(
               operation,
+              "library_bytes",
+              limits,
               "file-size",
-              `${entry.path} exceeds the ${String(LIBRARY_MAX_BYTES)}-byte read budget while streaming`,
+              `${entry.path} exceeds the ${String(limits.library_bytes)}-byte read budget while streaming`,
               {
-                max_library_bytes: LIBRARY_MAX_BYTES,
+                max_library_bytes: limits.library_bytes,
                 entry_path: entry.path,
               },
-              FLUTTER_ALLOWANCES.libraryRead,
             ),
           );
         hash.update(view);
@@ -957,14 +1015,15 @@ export class FlutterBuildProvider {
         }
         // Enforce the cumulative cap inside the chunk loop so refusal
         // happens before the remaining bytes are streamed and hashed.
-        if (extractedTotal + bytes > TOTAL_EXTRACTION_MAX_BYTES)
+        if (extractedTotal + bytes > limits.extraction_bytes)
           return err(
-            new AnalysisResourceConstraintError(
+            apkLimitRefusal(
               operation,
+              "extraction_bytes",
+              limits,
               "file-size",
-              `cumulative library extraction across ${String(flutterEntries.length)} entries exceeds the ${String(TOTAL_EXTRACTION_MAX_BYTES)}-byte budget`,
-              { max_total_bytes: TOTAL_EXTRACTION_MAX_BYTES },
-              FLUTTER_ALLOWANCES.cumulativeExtraction,
+              `cumulative library extraction across ${String(flutterEntries.length)} entries exceeds the ${String(limits.extraction_bytes)}-byte budget`,
+              { max_total_bytes: limits.extraction_bytes },
             ),
           );
       }
@@ -975,15 +1034,16 @@ export class FlutterBuildProvider {
         const scan = snapshotScanner.result();
         if (scan.capped)
           return err(
-            new AnalysisResourceConstraintError(
+            apkLimitRefusal(
               operation,
+              "snapshot_hash_candidates",
+              limits,
               "memory",
               "Snapshot hash candidates exceed the retained evidence budget",
               {
-                max_snapshot_hash_candidates: MAX_SNAPSHOT_HASH_CANDIDATES,
+                max_snapshot_hash_candidates: limits.snapshot_hash_candidates,
                 entry_path: entry.path,
               },
-              FLUTTER_ALLOWANCES.snapshotHashCandidates,
             ),
           );
         facts.set(abi, {
@@ -992,11 +1052,13 @@ export class FlutterBuildProvider {
             present: true,
             bytes,
             sha256: digest,
-            elfHeaderValid:
+            elf_header_valid:
               readElfHeader(headerPrefix.subarray(0, headerBytes), bytes)
                 .header !== undefined,
-            sources: scan.sources,
-            candidates: scan.candidates,
+            snapshot_hash_sources: scan.sources,
+            snapshot_hash_candidates: [...scan.candidates],
+            snapshot_hash:
+              scan.candidates.length === 1 ? scan.candidates[0]! : null,
           },
         });
       } else {
@@ -1009,48 +1071,26 @@ export class FlutterBuildProvider {
         await this.releaseResource(snapshot.root, engineFile!);
         facts.set(abi, {
           ...current,
+          buildIdFailures: buildIds.failures.map((failure) => failure.reason),
           libflutter: {
             present: true,
             bytes,
             sha256: digest,
-            buildId:
+            build_id:
               buildIds.failures.length === 0 && buildIds.candidates.length === 1
                 ? buildIds.candidates[0]!
                 : null,
-            buildIdCandidates: buildIds.candidates,
-            buildIdFailures: buildIds.failures.map((failure) => failure.reason),
-            ...labeled,
+            build_id_candidates: [...buildIds.candidates],
+            dart_version: labeled.dartVersion,
+            dart_version_capped: labeled.dartVersionCapped,
+            toolchain_lines: [...labeled.toolchainLines],
+            toolchain_capped: labeled.toolchainCapped,
           },
         });
       }
     }
     const abis = [...facts.entries()]
-      .map(([abi, value]) => ({
-        abi,
-        libapp: {
-          present: value.libapp.present,
-          bytes: value.libapp.bytes,
-          sha256: value.libapp.sha256,
-          elf_header_valid: value.libapp.elfHeaderValid,
-          snapshot_hash_sources: value.libapp.sources,
-          snapshot_hash_candidates: [...value.libapp.candidates],
-          snapshot_hash:
-            value.libapp.candidates.length === 1
-              ? value.libapp.candidates[0]!
-              : null,
-        },
-        libflutter: {
-          present: value.libflutter.present,
-          bytes: value.libflutter.bytes,
-          sha256: value.libflutter.sha256,
-          build_id: value.libflutter.buildId,
-          build_id_candidates: [...value.libflutter.buildIdCandidates],
-          dart_version: value.libflutter.dartVersion,
-          dart_version_capped: value.libflutter.dartVersionCapped,
-          toolchain_lines: [...value.libflutter.toolchainLines],
-          toolchain_capped: value.libflutter.toolchainCapped,
-        },
-      }))
+      .map(([abi, { libapp, libflutter }]) => ({ abi, libapp, libflutter }))
       .sort((left, right) => compareUnicodeCodePoints(left.abi, right.abi));
     const flutterDetected = abis.some((entry) => entry.libapp.present);
     const partial =
@@ -1066,8 +1106,8 @@ export class FlutterBuildProvider {
       ) ||
       [...facts.values()].some(
         (value) =>
-          value.libflutter.buildIdFailures.length > 0 ||
-          value.libflutter.buildIdCandidates.length > 1,
+          value.buildIdFailures.length > 0 ||
+          value.libflutter.build_id_candidates.length > 1,
       );
     return ok(
       createAnalysisExecution(
@@ -1087,10 +1127,10 @@ export class FlutterBuildProvider {
             "Unlabeled Dart version values are identified by their printable-string shape, not a symbol or other source identity; a matching unrelated string may be reported and a null value means no supported pattern was found",
             "Engine build IDs come only from ELF-declared PT_NOTE/SHT_NOTE records; conflicting or incompletely examined notes preserve candidates and report partial coverage",
             ...[...facts].flatMap(([abi, value]) => [
-              ...value.libflutter.buildIdFailures.map(
+              ...value.buildIdFailures.map(
                 (reason) => `lib/${abi}/libflutter.so: ${reason}`,
               ),
-              ...(value.libflutter.buildIdCandidates.length > 1
+              ...(value.libflutter.build_id_candidates.length > 1
                 ? [`lib/${abi}/libflutter.so has conflicting GNU build IDs`]
                 : []),
             ]),
@@ -1147,13 +1187,16 @@ export class FlutterBuildProvider {
     reader: ZipArtifactReader,
     libraries: readonly FlutterLibrary[],
     poolPolicy: DartPoolPolicy,
+    limits: FlutterApkLimits,
+    memberCount: ArtifactMemberCount,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     const candidates = libraries.filter((library) => library.kind === "libapp");
     if (candidates.length === 0)
       return err(
-        new AnalysisUnsupportedTargetError(
+        unsupportedTarget(
           "inspect_dart_aot",
           path,
+          "dart-aot",
           "No lib/<abi>/libapp.so was found; the target carries no Dart AOT payload",
         ),
       );
@@ -1169,23 +1212,25 @@ export class FlutterBuildProvider {
         : candidates.find((candidate) => candidate.abi === abi);
     if (selected === undefined)
       return err(
-        new AnalysisUnsupportedTargetError(
+        unsupportedTarget(
           "inspect_dart_aot",
           path,
+          "dart-aot",
           `No libapp.so was found for ABI ${abi ?? "(none)"}; available: ${candidates
             .map((candidate) => candidate.abi)
             .join(", ")}`,
         ),
       );
-    const declared = selected.entry.declaredSize ?? LIBRARY_MAX_BYTES + 1;
-    if (declared > LIBRARY_MAX_BYTES)
+    const declared = selected.entry.declaredSize ?? limits.library_bytes + 1;
+    if (declared > limits.library_bytes)
       return err(
-        new AnalysisResourceConstraintError(
+        apkLimitRefusal(
           "inspect_dart_aot",
+          "library_bytes",
+          limits,
           "file-size",
-          `lib/${selected.abi}/libapp.so declares ${String(declared)} bytes, exceeding the ${String(LIBRARY_MAX_BYTES)}-byte read budget`,
-          { max_library_bytes: LIBRARY_MAX_BYTES },
-          FLUTTER_ALLOWANCES.libraryRead,
+          `lib/${selected.abi}/libapp.so declares ${String(declared)} bytes, exceeding the ${String(limits.library_bytes)}-byte read budget`,
+          { max_library_bytes: limits.library_bytes },
         ),
       );
     const imagePath = join(snapshot.root, "libapp.so");
@@ -1201,6 +1246,8 @@ export class FlutterBuildProvider {
         "inspect_dart_aot",
         path,
         signal,
+        limits,
+        memberCount,
       );
       let total = 0;
       for await (const chunk of stream) {
@@ -1208,14 +1255,15 @@ export class FlutterBuildProvider {
           return err(cancelledBy("inspect_dart_aot", signal));
         const view = chunk as Buffer;
         total += view.byteLength;
-        if (total > LIBRARY_MAX_BYTES)
+        if (total > limits.library_bytes)
           return err(
-            new AnalysisResourceConstraintError(
+            apkLimitRefusal(
               "inspect_dart_aot",
+              "library_bytes",
+              limits,
               "file-size",
-              `lib/${selected.abi}/libapp.so exceeds the ${String(LIBRARY_MAX_BYTES)}-byte read budget while streaming`,
-              { max_library_bytes: LIBRARY_MAX_BYTES },
-              FLUTTER_ALLOWANCES.libraryRead,
+              `lib/${selected.abi}/libapp.so exceeds the ${String(limits.library_bytes)}-byte read budget while streaming`,
+              { max_library_bytes: limits.library_bytes },
             ),
           );
         imageHash.update(view);
@@ -1253,9 +1301,10 @@ export class FlutterBuildProvider {
     const snapshotFacts = await observeDartSnapshot(bounded, signal);
     if (!snapshotFacts.observed)
       return err(
-        new AnalysisUnsupportedTargetError(
+        unsupportedTarget(
           "inspect_dart_aot",
           path,
+          "dart-aot",
           `No recognizable Dart snapshot symbols were found: ${snapshotFacts.reasons.join("; ")}`,
         ),
       );

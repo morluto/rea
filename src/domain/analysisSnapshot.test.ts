@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   analysisSnapshotSchema,
+  type AnalysisSnapshotEntry,
   analysisQueryId,
   parseAnalysisSnapshot,
   immutableAnalysisSnapshot,
@@ -34,6 +35,22 @@ import {
   vectorTableWords,
 } from "./rawBinary.fixture.js";
 
+type SnapshotExecution = AnalysisSnapshotEntry["execution"];
+
+const snapshotExecution = (
+  provider: SnapshotExecution["provider"],
+  subject: SnapshotExecution["subject"],
+  result: SnapshotExecution["result"] = null,
+) => ({
+  result,
+  raw_result: null,
+  provider,
+  limitations: [],
+  relationship_coverage: null,
+  locations: [],
+  subject,
+});
+
 const snapshotWithHistoricalEvidence = () => {
   const target = snapshotTarget(ANALYSIS_SNAPSHOT_TARGET);
   const binding = snapshotBinding(ANALYSIS_SNAPSHOT_PROFILE);
@@ -50,15 +67,9 @@ const snapshotWithHistoricalEvidence = () => {
     query_id: analysisQueryId(target, binding, "analyze_function", parameters),
     operation: "analyze_function",
     parameters,
-    execution: {
-      result: { summary: "cached" },
-      raw_result: null,
-      provider: binding.provider,
-      limitations: [],
-      relationship_coverage: null,
-      locations: [],
-      subject: current.subject,
-    },
+    execution: snapshotExecution(binding.provider, current.subject, {
+      summary: "cached",
+    }),
   };
   return {
     current,
@@ -414,15 +425,7 @@ describe("analysis snapshot contract", () => {
             ),
             operation: "analyze_function",
             parameters: {},
-            execution: {
-              result: null,
-              raw_result: null,
-              provider: binding.provider,
-              limitations: [],
-              relationship_coverage: null,
-              locations: [],
-              subject: evidence.subject,
-            },
+            execution: snapshotExecution(binding.provider, evidence.subject),
           },
         ],
         workflow_entries: [],
@@ -447,25 +450,17 @@ describe("analysis snapshot contract", () => {
       query_id: `query_${"0".repeat(64)}`,
       operation: "analyze_function",
       parameters: {},
-      execution: {
-        result: null,
-        raw_result: null,
-        provider: binding.provider,
-        limitations: [],
-        relationship_coverage: null,
-        locations: [],
-        subject: {
-          identity: {
-            kind: "file",
-            sha256: "a".repeat(64),
-            format: "elf",
-            architecture: null,
-            selection: null,
-          },
-          name: "b",
-          local_path: localPath,
+      execution: snapshotExecution(binding.provider, {
+        identity: {
+          kind: "file",
+          sha256: "a".repeat(64),
+          format: "elf",
+          architecture: null,
+          selection: null,
         },
-      },
+        name: "b",
+        local_path: localPath,
+      }),
     });
     const parsed = (localPath: string) =>
       analysisSnapshotSchema.safeParse({
@@ -485,15 +480,10 @@ describe("analysis snapshot contract", () => {
       query_id: `query_${"0".repeat(64)}`,
       operation: "analyze_function",
       parameters: {},
-      execution: {
-        result: null,
-        raw_result: null,
-        provider: binding.provider,
-        limitations: [],
-        relationship_coverage: null,
-        locations: [],
-        subject: evidenceSubject(unknownTarget("not-observed")),
-      },
+      execution: snapshotExecution(
+        binding.provider,
+        evidenceSubject(unknownTarget("not-observed")),
+      ),
     };
 
     const parsed = analysisSnapshotSchema.parse({
@@ -719,15 +709,11 @@ it("binds raw Evidence only when its entry point matches the snapshot target", (
           ),
           operation: "analyze_function",
           parameters,
-          execution: {
-            result: { summary: "cached" },
-            raw_result: null,
-            provider: binding.provider,
-            limitations: [],
-            relationship_coverage: null,
-            locations: [],
-            subject: evidenceSubject(selected),
-          },
+          execution: snapshotExecution(
+            binding.provider,
+            evidenceSubject(selected),
+            { summary: "cached" },
+          ),
         },
       ],
       workflow_entries: [],
@@ -805,7 +791,16 @@ describe("analysis snapshot Evidence binding", () => {
       missingCoverageEntry.execution,
       "relationship_coverage",
     );
-    expect(() => parseAnalysisSnapshot(missingCoverage)).toThrow();
+    expect(() => parseAnalysisSnapshot(missingCoverage)).toThrow(
+      expect.objectContaining({
+        issues: [
+          expect.objectContaining({
+            path: ["entries", 0, "execution", "relationship_coverage"],
+            code: "invalid_type",
+          }),
+        ],
+      }),
+    );
 
     expect(() =>
       parseAnalysisSnapshot({
@@ -815,7 +810,16 @@ describe("analysis snapshot Evidence binding", () => {
     ).toThrow(/no profile-bound Evidence/u);
     const { workflow_entries: _workflows, ...missingWorkflowEntries } =
       snapshot;
-    expect(() => parseAnalysisSnapshot(missingWorkflowEntries)).toThrow();
+    expect(() => parseAnalysisSnapshot(missingWorkflowEntries)).toThrow(
+      expect.objectContaining({
+        issues: [
+          expect.objectContaining({
+            path: ["workflow_entries"],
+            code: "invalid_type",
+          }),
+        ],
+      }),
+    );
 
     const alterations = [
       (altered: typeof snapshot) => {

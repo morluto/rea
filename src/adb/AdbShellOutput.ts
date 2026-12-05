@@ -1,4 +1,5 @@
 import { collectNumericIssues } from "./AdbNumericIssues.js";
+import { ADB_COMPONENT_PATTERN } from "../domain/adb/adbDeviceAnalysis.js";
 import type {
   AdbDisplayNumericIssues,
   AdbPackageNumericIssues,
@@ -508,15 +509,22 @@ export const parsePackageChangeOutput = (
 };
 
 /**
- * Parse `cmd package resolve-activity --brief` output: the component is the
- * last non-empty line.
+ * Parse the final `cmd package resolve-activity --brief` line. Only a
+ * complete component belonging to the selected package can authorize start.
+ * Missing or malformed output does not establish that a launcher is absent.
  */
-export const parseResolveActivityOutput = (stdout: string): string | null => {
-  const lines = stdout
-    .split(/\r?\n/u)
-    .map((line) => line.trim())
-    .filter((line) => line !== "" && !/^No activity found$/iu.test(line));
-  return lines.length === 0 ? null : lines[lines.length - 1]!;
+export const parseResolveActivityOutput = (
+  stdout: string,
+  packageName: string,
+):
+  | { readonly status: "resolved"; readonly component: string }
+  | { readonly status: "not_found" }
+  | { readonly status: "unknown" } => {
+  const line = stdout.trim().split(/\r?\n/u).at(-1)!.trim();
+  if (/^No activity found$/iu.test(line)) return { status: "not_found" };
+  if (ADB_COMPONENT_PATTERN.test(line) && line.startsWith(`${packageName}/`))
+    return { status: "resolved", component: line };
+  return { status: "unknown" };
 };
 
 /** Parsed facts and verdict from the full `am start -W` report. */

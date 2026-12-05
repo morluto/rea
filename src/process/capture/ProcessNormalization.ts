@@ -1,6 +1,9 @@
 import { isIP } from "node:net";
 
-import type { ProcessScenario } from "../../domain/process/processScenario.js";
+import {
+  processOutputBytesLimit,
+  type ProcessScenario,
+} from "../../domain/process/processScenario.js";
 
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
 import type {
@@ -122,34 +125,26 @@ const boundedLiteralReplace = (
   replacement: string,
   maxBytes: number,
 ): BoundedStageResult => {
+  if (pattern === replacement) return { state: "unchanged", value };
   const byteCounter = createUtf8ByteCounter(maxBytes);
-  let cursor = 0;
   if (pattern === "") {
-    if (replacement === "") return { state: "unchanged", value };
     for (let index = 0; index < value.length; index += 1) {
       byteCounter.add(replacement);
       byteCounter.add(value.slice(index, index + 1));
     }
     byteCounter.add(replacement);
-    const bytes = byteCounter.finish();
-    if (bytes > maxBytes) return { state: "over_budget" };
-    return {
-      state: "bounded",
-      value: value.replaceAll(pattern, () => replacement),
-      utf8Bytes: bytes,
-    };
+  } else {
+    let cursor = 0;
+    let index = value.indexOf(pattern, cursor);
+    if (index === -1) return { state: "unchanged", value };
+    while (index !== -1) {
+      byteCounter.add(value.slice(cursor, index));
+      byteCounter.add(replacement);
+      cursor = index + pattern.length;
+      index = value.indexOf(pattern, cursor);
+    }
+    byteCounter.add(value.slice(cursor));
   }
-  if (pattern === replacement) return { state: "unchanged", value };
-
-  let index = value.indexOf(pattern, cursor);
-  if (index === -1) return { state: "unchanged", value };
-  while (index !== -1) {
-    byteCounter.add(value.slice(cursor, index));
-    byteCounter.add(replacement);
-    cursor = index + pattern.length;
-    index = value.indexOf(pattern, cursor);
-  }
-  byteCounter.add(value.slice(cursor));
   const bytes = byteCounter.finish();
   if (bytes > maxBytes) return { state: "over_budget" };
   return {
@@ -486,7 +481,7 @@ export const normalizeRetainedTerminalFrames = (
     const value = normalize(raw, maximumBytes - bytes);
     if (value.state === "over_budget")
       throw new AnalysisResourceConstraintError(
-        "capture_process",
+        "capture_process_scenario",
         "capacity",
         `Retained terminal text exceeded the selected output budget after ${reason} projection.`,
         {
@@ -498,9 +493,9 @@ export const normalizeRetainedTerminalFrames = (
               : "terminal-sensitive-input-normalization",
         },
         {
+          // Normalization stops at the remaining budget, so the need is unmeasured.
+          limit: processOutputBytesLimit(maximumBytes),
           retryable: false,
-          remediationAction:
-            "Increase limits.output_bytes within its advertised range, or select a narrower scenario. Completed raw PTY chunks remain in partial observations; the corrected normalized representation did not fit.",
         },
       );
     bytes += value.utf8Bytes;

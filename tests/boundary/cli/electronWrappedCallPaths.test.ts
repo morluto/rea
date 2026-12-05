@@ -13,7 +13,10 @@ import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { applicationFeatureTraceResultSchema } from "../../../src/domain/javascript/javascriptFeatureTraceSchemas.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
+import {
+  analyzeJavaScriptDirectory,
+  parseApplicationResult,
+} from "../../support/cli/javascriptApplication.js";
 import {
   analysisViewResultSchema,
   javascriptApplicationSummaryViewResultSchema,
@@ -133,6 +136,64 @@ for (const fixture of restArrayPropertyCases)
     },
   );
 
+cliTest(
+  "pairs renderer invokes with wrapper registrations on exact template channels through the public CLI",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory(
+      "rea-electron-template-channel-",
+    );
+    await writeFixtureFiles(root, {
+      "main.cjs": `const { ipcMain } = require("electron");
+        function register(channel, handler) { ipcMain.handle(channel, handler); }
+        register("app:quoted", () => 1);
+        register(\`app:template\`, () => 2);`,
+      "preload.cjs": `const { contextBridge, ipcRenderer } = require("electron");
+        contextBridge.exposeInMainWorld(\`desktop\`, {
+          quoted: () => ipcRenderer.invoke("app:quoted"),
+          template: () => ipcRenderer.invoke("app:template"),
+        });`,
+    });
+    const application = await analyzeJavaScriptDirectory("CLI", cli, root);
+    const observations = application.graph.nodes.flatMap(
+      (node) => node.observations,
+    );
+    expect(
+      application.graph.nodes
+        .filter((node) => node.kind === "ipc-channel")
+        .flatMap((node) => node.observations)
+        .filter(({ properties }) => properties.side === "main")
+        .map(
+          ({ properties, evidence }) =>
+            `${String(properties.channel)} ${evidence.state}`,
+        )
+        .sort(),
+    ).toEqual([
+      "app:quoted inferred",
+      "app:template inferred",
+      "null observed",
+    ]);
+    expect(
+      observations
+        .filter(({ properties }) => properties.step_kind === "terminal")
+        .map(
+          ({ properties }) =>
+            `${String(properties.entry)} -> ${String(properties.channel)}`,
+        )
+        .sort(),
+    ).toEqual([
+      "desktop.quoted -> app:quoted",
+      "desktop.template -> app:template",
+    ]);
+    // Every invocation of the wrapper supplies an exact channel, so neither
+    // renderer invoke competes with the wrapper's own unresolved site.
+    expect(application.summary.ipc).toMatchObject({
+      paired_renderer_transmissions: 2,
+      ambiguous_renderer_transmissions: 0,
+      unpaired_literal_renderer_transmissions: 0,
+    });
+  },
+);
+
 const analyze = async (cli: TestCli, extra = "") => {
   const root = await createTestTempDirectory("rea-electron-wrapped-paths-");
   await writeFixtureFiles(root, {
@@ -149,11 +210,7 @@ const analyze = async (cli: TestCli, extra = "") => {
     environment: silentCliEnv,
   });
   expect(output.exitCode, output.stderr).toBe(0);
-  const { normalized_result: result } = z
-    .object({
-      normalized_result: javascriptApplicationAnalysisResultSchema,
-    })
-    .parse(output.json);
+  const result = parseApplicationResult(output.json);
   return { root, application: output.json, ...result };
 };
 
@@ -433,9 +490,7 @@ cliTest(
       environment: silentCliEnv,
     });
     expect(output.exitCode, output.stderr).toBe(0);
-    const { normalized_result: application } = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(output.json);
+    const application = parseApplicationResult(output.json);
     const { graph } = application;
     const paths = graph.nodes
       .flatMap((node) => node.observations)
@@ -505,9 +560,7 @@ cliTest(
       environment: silentCliEnv,
     });
     expect(output.exitCode).toBe(0);
-    const { normalized_result: application } = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(output.json);
+    const application = parseApplicationResult(output.json);
     const observations = application.graph.nodes.flatMap((node) =>
       node.observations.filter(
         (observation) =>
@@ -563,9 +616,7 @@ cliTest(
       environment: silentCliEnv,
     });
     expect(output.exitCode).toBe(0);
-    const { normalized_result: application } = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(output.json);
+    const application = parseApplicationResult(output.json);
     const { graph } = application;
     expect(
       graph.nodes.some((node) =>
@@ -606,6 +657,45 @@ cliTest(
 );
 
 for (const surface of ["CLI", "stdio MCP"] as const) {
+  cliTest(
+    `does not invent deleted bridge members through ${surface}`,
+    async ({ cli }) => {
+      const root = await createTestTempDirectory(
+        "rea-electron-member-presence-",
+      );
+      await writeFixtureFiles(root, {
+        "preload.cjs": `const { contextBridge, ipcRenderer } = require("electron");
+          function expose(key, api) {
+            delete api.missing;
+            contextBridge.exposeInMainWorld(key, api);
+          }
+          expose("api", { keep() { ipcRenderer.send("keep"); } });`,
+      });
+      const application = await analyzeJavaScriptDirectory(surface, cli, root, {
+        mcpCall: surface === "stdio MCP" ? (await sharedMcp()).call : undefined,
+      });
+      const bridge = application.graph.nodes
+        .filter((node) => node.kind === "context-bridge-api")
+        .flatMap((node) => node.observations)
+        .find(
+          ({ properties }) =>
+            properties.api_key === "api" &&
+            properties.resolution_basis === "wrapper-substitution",
+        );
+      expect(bridge?.properties).toMatchObject({
+        members: ["keep"],
+        unknown_members: 0,
+      });
+      expect(application.summary.exposed_api_members).toBe(1);
+      const entries = application.graph.nodes
+        .flatMap((node) => node.observations)
+        .filter(({ properties }) => properties.step_kind === "exposure")
+        .map(({ properties }) => properties.entry);
+      expect(entries).toContain("api.keep");
+      expect(entries).not.toContain("api.missing");
+    },
+  );
+
   cliTest(
     `retains explicit nested contextBridge members after an unknown spread through ${surface}`,
     async ({ cli }) => {
@@ -870,9 +960,7 @@ cliTest(
       environment: silentCliEnv,
     });
     expect(output.exitCode).toBe(0);
-    const { normalized_result: application } = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(output.json);
+    const application = parseApplicationResult(output.json);
     const { graph } = application;
     const joins = graph.edges.filter(
       (edge) =>
@@ -925,9 +1013,7 @@ cliTest(
       environment: silentCliEnv,
     });
     expect(output.exitCode, output.stderr).toBe(0);
-    const { normalized_result: application } = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(output.json);
+    const application = parseApplicationResult(output.json);
     expect(application.summary.ipc.paired_renderer_transmissions).toBe(0);
     expect(
       application.summary.ipc.ambiguous_renderer_transmissions,
@@ -961,9 +1047,7 @@ cliTest(
       environment: silentCliEnv,
     });
     expect(competing.exitCode, competing.stderr).toBe(0);
-    const { normalized_result: competingApplication } = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(competing.json);
+    const competingApplication = parseApplicationResult(competing.json);
     expect(
       competingApplication.graph.edges.some(
         (edge) =>
@@ -993,9 +1077,7 @@ cliTest(
       environment: silentCliEnv,
     });
     expect(output.exitCode).toBe(0);
-    const { normalized_result: application } = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(output.json);
+    const application = parseApplicationResult(output.json);
     const observations = application.graph.nodes.flatMap(
       (node) => node.observations,
     );

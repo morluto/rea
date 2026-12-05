@@ -12,25 +12,29 @@ import {
   createTestWorkspace,
   removeTestWorkspace,
 } from "../workspace/workspaceFixture.js";
-import {
-  processTest,
-  type ProcessResult,
-  type TestProcesses,
-} from "../process/processFixture.js";
+import { processTest, type TestProcesses } from "../process/processFixture.js";
 import {
   createCliCommandSession,
   type CliCommandSession,
 } from "./cliCommandSession.js";
+import { withParsedStdout, type CliResult } from "./cliResult.js";
 import {
   createSharedMcpSession,
   type SharedMcpSession as GenericSharedMcpSession,
 } from "../mcp/sharedMcpSession.js";
 import { REGISTRATION_GUARD_NODE_OPTIONS_ENV } from "./registrationEnvironment.js";
 import { terminalStdoutInvocation } from "./terminalStdout.js";
+import { childHomeEnvironment, selectsChildHome } from "./childHome.js";
+import {
+  completeEvidenceCliArguments,
+  type TestDelivery,
+} from "../completeEvidenceByDefault.js";
 
 /** Caller-controlled values for one compiled REA CLI invocation. */
 export interface CliInvocation {
   readonly arguments: readonly string[];
+  /** The harness requests complete Evidence unless this is `"budgeted"`. */
+  readonly delivery?: TestDelivery;
   readonly cwd?: string;
   readonly environment?: NodeJS.ProcessEnv;
   readonly input?: string | Uint8Array;
@@ -46,11 +50,6 @@ export interface CliInvocation {
    * fresh process.
    */
   readonly terminal?: boolean;
-}
-
-/** Normalized result from the compiled REA CLI. */
-export interface CliResult extends ProcessResult {
-  readonly json: unknown | undefined;
 }
 
 /** One compiled stdio MCP tool call. */
@@ -79,12 +78,14 @@ export interface TestCli {
 export type SharedMcpSession<T = SharedMcpCall> = GenericSharedMcpSession<T>;
 
 export { createSharedMcpSession };
+export type { CliResult } from "./cliResult.js";
 
 const sharedMcpSessionClosed = (): Error =>
   new Error("Shared MCP session is closed");
 
 const createFileMcpSession = (
   compileCache: string,
+  home: string,
 ): { session: SharedMcpSession; close(): Promise<void> } =>
   createSharedMcpSession(async (registerCleanup, isClosed) => {
     const { connectLocalToolsMcp } =
@@ -93,6 +94,7 @@ const createFileMcpSession = (
     const mcp = await connectLocalToolsMcp(
       {
         ...INLINE_EVIDENCE_MCP_ENVIRONMENT,
+        ...childHomeEnvironment(home),
         NODE_COMPILE_CACHE: compileCache,
       },
       registerCleanup,
@@ -100,22 +102,17 @@ const createFileMcpSession = (
     return mcp.call;
   });
 
-const parseJson = (stdout: string): unknown | undefined => {
-  const document = stdout.trim();
-  if (document.length === 0) return undefined;
-  try {
-    return JSON.parse(document) as unknown;
-  } catch {
-    return undefined;
-  }
-};
-
 /** Child environment for one compiled CLI process, without the parent environment. */
 export const cliProcessEnvironment = (
   environment: NodeJS.ProcessEnv | undefined,
   compileCache?: string,
+  home?: string,
 ): NodeJS.ProcessEnv => ({
   PATH: process.env.PATH ?? "",
+  // A caller-selected home, including an empty one, takes precedence.
+  ...(home === undefined || selectsChildHome(environment)
+    ? {}
+    : childHomeEnvironment(home)),
   // Native Windows APIs need the system root and a writable temporary
   // directory even when the command's application environment is empty.
   ...(process.platform === "win32"
@@ -197,9 +194,11 @@ const enablesLogging = (level: string | undefined): boolean => {
 export const createTestCli = (
   processes: TestProcesses,
   compileCache?: string,
+  home?: string,
 ): TestCli => ({
   run: async ({
-    arguments: arguments_,
+    arguments: written,
+    delivery,
     cwd,
     environment,
     input,
@@ -208,6 +207,10 @@ export const createTestCli = (
   }) => {
     if (terminal === true && input !== undefined)
       throw new Error("A terminal run has an empty stdin.");
+    const arguments_ =
+      delivery === "budgeted"
+        ? written
+        : await completeEvidenceCliArguments(written, cwd);
     const rea = [resolve("scripts/rea.mjs"), ...arguments_];
     const { command, arguments: commandArguments } =
       terminal === true
@@ -215,18 +218,22 @@ export const createTestCli = (
         : { command: process.execPath, arguments: rea };
     const result = await processes.run(command, commandArguments, {
       cwd: cwd ?? process.cwd(),
-      env: cliProcessEnvironment(environment, compileCache),
+      env: cliProcessEnvironment(environment, compileCache, home),
       ...(input === undefined ? {} : { input }),
       ...(timeoutMs === undefined ? {} : { timeoutMs }),
     });
-    return { ...result, json: parseJson(result.stdout) };
+    return withParsedStdout(result);
   },
 });
 
 /** Vitest API extended with an owned process registry and compiled CLI driver. */
 export const cliTest = processTest.extend<{
   $test: { cli: TestCli };
-  $file: { mcpSession: SharedMcpSession; cliCommandSession: CliCommandSession };
+  $file: {
+    cliHome: string;
+    mcpSession: SharedMcpSession;
+    cliCommandSession: CliCommandSession;
+  };
   $worker: { cliCompileCache: string };
 }>({
   cliCompileCache: [
@@ -241,9 +248,21 @@ export const cliTest = processTest.extend<{
     },
     { scope: "worker" },
   ],
+  cliHome: [
+    // oxlint-disable-next-line no-empty-pattern -- Vitest parses fixture dependencies from object destructuring.
+    async ({}, use) => {
+      const workspace = await createTestWorkspace("rea-cli-home-");
+      try {
+        await use(await workspace.mkdir("home"));
+      } finally {
+        await removeTestWorkspace(workspace.root);
+      }
+    },
+    { scope: "file" },
+  ],
   mcpSession: [
-    async ({ cliCompileCache }, use) => {
-      const opened = createFileMcpSession(cliCompileCache);
+    async ({ cliCompileCache, cliHome }, use) => {
+      const opened = createFileMcpSession(cliCompileCache, cliHome);
       try {
         await use(opened.session);
       } finally {
@@ -253,8 +272,8 @@ export const cliTest = processTest.extend<{
     { scope: "file" },
   ],
   cliCommandSession: [
-    // oxlint-disable-next-line no-empty-pattern -- Vitest parses fixture dependencies from object destructuring.
-    async ({}, use) => {
+    // Depending on cliHome stops the worker before its home is removed.
+    async ({ cliHome: _home }, use) => {
       const session = createCliCommandSession();
       try {
         await use(session);
@@ -265,18 +284,25 @@ export const cliTest = processTest.extend<{
     { scope: "file" },
   ],
   cli: async (
-    { processes, cliCompileCache, mcpSession, cliCommandSession },
+    { processes, cliCompileCache, cliHome, mcpSession, cliCommandSession },
     use,
   ) => {
-    const cli = createTestCli(processes, cliCompileCache);
+    const cli = createTestCli(processes, cliCompileCache, cliHome);
     await use({
       run: (invocation) =>
         sharedProcessCanServe(invocation)
           ? cliCommandSession.run({
               arguments: invocation.arguments,
+              ...(invocation.delivery === undefined
+                ? {}
+                : { delivery: invocation.delivery }),
               cwd: invocation.cwd ?? process.cwd(),
               environment: definedCliEnvironment(
-                cliProcessEnvironment(invocation.environment, cliCompileCache),
+                cliProcessEnvironment(
+                  invocation.environment,
+                  cliCompileCache,
+                  cliHome,
+                ),
               ),
             })
           : cli.run(invocation),

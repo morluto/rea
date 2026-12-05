@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 as digest } from "../support/sha256.js";
 import {
   lstat,
   readFile,
@@ -36,8 +36,14 @@ import {
   type TestCli,
 } from "../support/cli/cliFixture.js";
 
-const digest = (bytes: Buffer): string =>
-  createHash("sha256").update(bytes).digest("hex");
+const writeDatabaseFixture = (path: string, sql: string): void => {
+  const database = new DatabaseSync(path);
+  try {
+    database.exec(sql);
+  } finally {
+    database.close();
+  }
+};
 
 // These stateless parity cases use the same default admission settings. Keep
 // their server file-owned, while lifecycle and configuration cases use fresh
@@ -75,16 +81,14 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-sqlite-page-");
     const path = join(root, "selected.db");
-    const database = new DatabaseSync(path);
-    try {
-      database.exec(`
+    writeDatabaseFixture(
+      path,
+      `
         CREATE TABLE selected(id INTEGER, label TEXT);
         INSERT INTO selected(id, label) VALUES (1, 'first'), (2, 'second'), (3, 'third');
         CREATE TABLE keyed(id INTEGER, label TEXT, PRIMARY KEY(id DESC)) WITHOUT ROWID;
-        INSERT INTO keyed(id, label) VALUES (1, 'low'), (2, 'mid'), (3, 'high');`);
-    } finally {
-      database.close();
-    }
+        INSERT INTO keyed(id, label) VALUES (1, 'low'), (2, 'mid'), (3, 'high');`,
+    );
     const call = await parityMcp.session.call();
     const expected = {
       parameters: { row_offset: 1, row_limit: 1 },
@@ -152,14 +156,10 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-sqlite-mixed-filter-");
     const path = join(root, "selected.db");
-    const database = new DatabaseSync(path);
-    try {
-      database.exec(
-        "CREATE TABLE selected (first TEXT, second TEXT); INSERT INTO selected VALUES ('left', 'right')",
-      );
-    } finally {
-      database.close();
-    }
+    writeDatabaseFixture(
+      path,
+      "CREATE TABLE selected (first TEXT, second TEXT); INSERT INTO selected VALUES ('left', 'right')",
+    );
     const base = "normalized_result.rows.values[0,1]";
     for (const filter of [
       `${base}[0,1].value,${base}.1.value`,
@@ -209,14 +209,10 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-sqlite-matrix-filter-");
     const path = join(root, "selected.db");
-    const database = new DatabaseSync(path);
-    try {
-      database.exec(
-        "CREATE TABLE selected (first TEXT, second TEXT); INSERT INTO selected VALUES ('left', 'right')",
-      );
-    } finally {
-      database.close();
-    }
+    writeDatabaseFixture(
+      path,
+      "CREATE TABLE selected (first TEXT, second TEXT); INSERT INTO selected VALUES ('left', 'right')",
+    );
     const result = await cli.run({
       arguments: [
         "inspect-sqlite-database",
@@ -285,7 +281,7 @@ cliTest(
     const root = await createTestTempDirectory("rea-sqlite-size-budget-");
     const path = join(root, "selected.db");
     const walPath = `${path}-wal`;
-    const maximum = 256 * 1024 * 1024;
+    const maximum = 2 * 1024 * 1024 * 1024;
     const databaseBytes = maximum / 2;
     const walBytes = databaseBytes + 1;
     await writeFile(path, "");
@@ -354,14 +350,10 @@ cliTest.skipIf(process.platform === "win32" || !SQLITE_NATIVE_LIMITS_AVAILABLE)(
     const root = await createTestTempDirectory("rea-sqlite-long-basename-");
     const path = join(root, "x".repeat(255));
     const originalPath = join(root, "selected.db");
-    const database = new DatabaseSync(originalPath);
-    try {
-      database.exec(
-        "CREATE TABLE selected(value TEXT); INSERT INTO selected VALUES ('retained');",
-      );
-    } finally {
-      database.close();
-    }
+    writeDatabaseFixture(
+      originalPath,
+      "CREATE TABLE selected(value TEXT); INSERT INTO selected VALUES ('retained');",
+    );
     await rename(originalPath, path);
     const selectedBefore = await lstat(path, { bigint: true });
     await expect(lstat(`${path}-wal`)).rejects.toMatchObject({
@@ -408,9 +400,9 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-sqlite-selective-");
     const path = join(root, "selected.db");
-    const database = new DatabaseSync(path);
-    try {
-      database.exec(`
+    writeDatabaseFixture(
+      path,
+      `
         CREATE TABLE selected(id INTEGER, "" TEXT, payload BLOB GENERATED ALWAYS AS (zeroblob(72*1024*1024)) VIRTUAL);
         CREATE TABLE unrelated(value TEXT);
         CREATE VIEW unrelated_view AS SELECT value FROM unrelated;
@@ -418,10 +410,8 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
         CREATE TRIGGER selected_trigger AFTER INSERT ON selected BEGIN SELECT 1; END;
         WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM numbers WHERE n<21)
         INSERT INTO selected(id, "") SELECT n, 'retained' FROM numbers;
-      `);
-    } finally {
-      database.close();
-    }
+      `,
+    );
     const before = await readFile(path);
     const call = await parityMcp.session.call();
     const inventory = await call("inspect_sqlite_database", { path });
@@ -465,10 +455,19 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       table: "selected",
       columns: ["", "id", "id"],
       worker_timeout_ms: 42000,
+      producer_limits: { input_bytes: 512 * 1024 * 1024 },
     });
     expect(selected.isError).not.toBe(true);
     expect(selected.structuredContent).toMatchObject({
-      parameters: { worker_timeout_ms: 42000 },
+      parameters: {
+        worker_timeout_ms: 42000,
+        producer_limits: { input_bytes: 512 * 1024 * 1024 },
+      },
+      limitations: expect.arrayContaining([
+        expect.stringContaining(
+          `combined input ${String(512 * 1024 * 1024)} bytes per inspection`,
+        ),
+      ]),
       normalized_result: {
         worker_timeout_ms: 42000,
         schema: {
@@ -512,13 +511,16 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
         "1",
         "--worker-timeout-ms",
         "42000",
+        "--producer-limits",
+        "{}",
         "--json",
       ],
       environment: { REA_LOG_LEVEL: "silent" },
     });
     expect(cliResult.exitCode, cliResult.stdout + cliResult.stderr).toBe(0);
     expect(cliResult.json).toMatchObject({
-      parameters: { worker_timeout_ms: 42000 },
+      // An explicit empty object stays explicit; omission stays omitted.
+      parameters: { worker_timeout_ms: 42000, producer_limits: {} },
       normalized_result: {
         worker_timeout_ms: 42000,
         rows: { columns: ["id", ""], returned_rows: 1 },
@@ -628,12 +630,7 @@ cliTest.skipIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-sqlite-unavailable-");
     const path = join(root, "selected.db");
-    const database = new DatabaseSync(path);
-    try {
-      database.exec("CREATE TABLE items(value INTEGER)");
-    } finally {
-      database.close();
-    }
+    writeDatabaseFixture(path, "CREATE TABLE items(value INTEGER)");
     const result = await cli.run({
       arguments: ["inspect-sqlite-database", path, "--json"],
       environment: { REA_LOG_LEVEL: "silent" },
@@ -658,14 +655,12 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-sqlite-row-budget-");
     const path = join(root, "rows.db");
-    const database = new DatabaseSync(path);
-    try {
-      database.exec(`CREATE TABLE items(value INTEGER);
+    writeDatabaseFixture(
+      path,
+      `CREATE TABLE items(value INTEGER);
       WITH RECURSIVE numbers(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM numbers WHERE value < 1002)
-      INSERT INTO items SELECT value FROM numbers;`);
-    } finally {
-      database.close();
-    }
+      INSERT INTO items SELECT value FROM numbers;`,
+    );
     const call = await parityMcp.session.call();
     for (const limit of [1001, Number.MAX_SAFE_INTEGER]) {
       const result = await cli.run({
@@ -945,21 +940,18 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
 
 /** Assert the refusal's facts, not the sentence that joins them. */
 const expectNotADatabaseRefusal = (error: unknown, selected: string): void => {
+  // The selected file's bytes are at fault, not the request.
   expect(error).toMatchObject({
-    code: "invalid_request",
+    code: "unsupported_target",
+    retry_class: "never",
     details: {
-      issues: [
-        {
-          path: ["path"],
-          reason: "invalid_format",
-          message: expect.stringContaining("file is not a database"),
-        },
-      ],
+      path: selected,
+      failure_kind: "malformed",
+      format: "sqlite",
+      reason: expect.stringContaining("file is not a database"),
     },
   });
-  expect(error).toMatchObject({
-    details: { issues: [{ message: expect.stringContaining(selected) }] },
-  });
+  expect(error).not.toHaveProperty("details.issues");
 };
 
 cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
@@ -1001,14 +993,10 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       expectNotADatabaseRefusal(parseMcpToolError(response).error, selected);
     }
     const valid = join(root, "valid.db");
-    const database = new DatabaseSync(valid);
-    try {
-      database.exec(
-        "CREATE TABLE present(value TEXT); CREATE VIRTUAL TABLE search USING fts5(body);",
-      );
-    } finally {
-      database.close();
-    }
+    writeDatabaseFixture(
+      valid,
+      "CREATE TABLE present(value TEXT); CREATE VIRTUAL TABLE search USING fts5(body);",
+    );
     const bytes = await readFile(valid);
     const declaration = bytes.indexOf(Buffer.from("USING fts5"));
     if (declaration < 0) throw new Error("Virtual declaration missing");
@@ -1410,12 +1398,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-sqlite-schema-table-");
     const path = join(root, "selected.db");
-    const writer = new DatabaseSync(path);
-    try {
-      writer.exec("CREATE TABLE records(id INTEGER)");
-    } finally {
-      writer.close();
-    }
+    writeDatabaseFixture(path, "CREATE TABLE records(id INTEGER)");
     const original = await readFile(path);
     const call = await parityMcp.session.call();
     for (const schema_scope of [
@@ -1513,17 +1496,15 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-sqlite-invalid-name-");
     const path = join(root, "selected.db");
-    const producer = new DatabaseSync(path);
-    try {
-      producer.exec(`
+    writeDatabaseFixture(
+      path,
+      `
         CREATE TABLE "col"(id INTEGER PRIMARY KEY, value TEXT) WITHOUT ROWID, STRICT;
         INSERT INTO "col" VALUES(1, 'unrelated');
         CREATE TABLE "�ol"(value TEXT);
         INSERT INTO "�ol" VALUES('selected');
-      `);
-    } finally {
-      producer.close();
-    }
+      `,
+    );
     const bytes = await readFile(path);
     let corruptedNameOccurrences = 0;
     for (let index = 0; index < bytes.length - 3; index += 1) {
@@ -1587,7 +1568,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       row_limit: 1,
     });
     expect(cliResult.exitCode, cliResult.stdout + cliResult.stderr).toBe(0);
-    expect(cliResult.json).toMatchObject({
+    const expected = {
       normalized_result: {
         schema: {
           tables: [
@@ -1605,27 +1586,10 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
           values: [[{ type: "text", value: "selected" }]],
         },
       },
-    });
+    };
+    expect(cliResult.json).toMatchObject(expected);
     expect(mcpResult.isError).not.toBe(true);
-    expect(mcpResult.structuredContent).toMatchObject({
-      normalized_result: {
-        schema: {
-          tables: [
-            expect.objectContaining({
-              name: "�ol",
-              without_rowid: false,
-              strict: false,
-              column_count: 1,
-              columns_completeness: "complete",
-            }),
-          ],
-        },
-        rows: {
-          table: "�ol",
-          values: [[{ type: "text", value: "selected" }]],
-        },
-      },
-    });
+    expect(mcpResult.structuredContent).toMatchObject(expected);
   },
 );
 

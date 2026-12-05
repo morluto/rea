@@ -1,5 +1,5 @@
 import { BinaryReader } from "../binaryContainer.js";
-import type { TruncatedExtent } from "../parseFailure.js";
+import type { TargetFailureOf, TruncatedExtent } from "../targetFailure.js";
 import {
   hasJvmClassHeader,
   isJvmClassFile,
@@ -22,10 +22,67 @@ export interface FatSliceDeclaration {
   readonly reserved: number | null;
 }
 
-export interface FatSliceRangeIssue {
-  readonly category: "malformed" | "unsupported";
-  readonly reason: string;
-}
+/** The format every Mach-O image and universal container owner reports. */
+export const MACHO_FORMAT = "macho";
+
+/**
+ * Why a Mach-O structure could not be read, as the target failure its owner
+ * established: bytes that break the format, end before a structure they
+ * declare, use a form outside coverage, or came up short after the file's
+ * size was measured (the file changed during the read).
+ */
+export type MachoReadFailure = TargetFailureOf<
+  "malformed" | "truncated" | "unsupported" | "changed"
+>;
+
+type MachoSite = { readonly offset?: number; readonly field?: string };
+
+/** The Mach-O owner's failures, one constructor per kind. */
+export const machoFailure = {
+  malformed: (
+    detail: string,
+    site: MachoSite = {},
+  ): TargetFailureOf<"malformed"> => ({
+    kind: "malformed",
+    format: MACHO_FORMAT,
+    detail,
+    ...site,
+  }),
+  truncated: (
+    detail: string,
+    site: MachoSite & { readonly extent?: TruncatedExtent } = {},
+  ): TargetFailureOf<"truncated"> => ({
+    kind: "truncated",
+    format: MACHO_FORMAT,
+    detail,
+    ...site,
+  }),
+  unsupported: (
+    detail: string,
+    site: MachoSite = {},
+  ): TargetFailureOf<"unsupported"> => ({
+    kind: "unsupported",
+    format: MACHO_FORMAT,
+    detail,
+    undecodedContent: false,
+    ...site,
+  }),
+  changed: (
+    detail: string,
+    site: MachoSite = {},
+  ): TargetFailureOf<"changed"> => ({
+    kind: "changed",
+    format: MACHO_FORMAT,
+    detail,
+    ...site,
+  }),
+} as const;
+
+/** A FAT declaration whose own range or alignment cannot be read. */
+export type FatSliceRangeFailure = Extract<
+  MachoReadFailure,
+  { readonly kind: "malformed" | "truncated" | "unsupported" }
+>;
 
 /**
  * A FAT header or table that runs past the measured end of the file: the
@@ -39,20 +96,11 @@ export interface FatContainerTruncation {
 }
 
 export type FatContainerHeader =
-  | { readonly state: "not-fat" }
-  | { readonly state: "needs-data"; readonly requiredBytes: number }
-  | { readonly state: "malformed"; readonly reason: string }
+  | Exclude<FatContainerTable, { readonly state: "parsed" }>
   | FatContainerTruncation
-  | {
-      readonly state: "parsed";
-      readonly magic: number;
-      readonly count: number;
-      readonly wide: boolean;
-      readonly littleEndian: boolean;
-      readonly tableEnd: number;
-      readonly slices: readonly FatSliceDeclaration[];
-      readonly rangeIssues: readonly (FatSliceRangeIssue | null)[];
-    };
+  | (Extract<FatContainerTable, { readonly state: "parsed" }> & {
+      readonly rangeIssues: readonly (FatSliceRangeFailure | null)[];
+    });
 
 /** Exact slice-header observations collected by a complete, bounded reader. */
 export interface FatSliceHeaderEvidence {
@@ -170,11 +218,7 @@ export type FatContainerIdentity =
       readonly state: "needs-slice-header";
       readonly offsets: readonly number[];
     }
-  | {
-      readonly state: "malformed";
-      readonly category: "malformed" | "unsupported";
-      readonly reason: string;
-    };
+  | { readonly state: "failed"; readonly failure: FatSliceRangeFailure };
 
 const FAT_MAGIC = 0xcafebabe;
 const FAT_MAGIC_64 = 0xcafebabf;
@@ -343,7 +387,7 @@ export const classifyFatContainerIdentity = (
   options?: { readonly ignoreAlignmentIssues?: boolean },
 ): FatContainerIdentity => {
   const ignoreAlignmentIssues = options?.ignoreAlignmentIssues === true;
-  const effectiveRangeIssue = (index: number): FatSliceRangeIssue | null => {
+  const effectiveRangeIssue = (index: number): FatSliceRangeFailure | null => {
     const issue = header.rangeIssues[index] ?? null;
     if (issue === null) return null;
     const slice = header.slices[index];
@@ -355,7 +399,7 @@ export const classifyFatContainerIdentity = (
       return null;
     return issue;
   };
-  let invalidRange: FatSliceRangeIssue | undefined;
+  let invalidRange: FatSliceRangeFailure | undefined;
   for (let index = 0; index < header.slices.length; index += 1) {
     const issue = effectiveRangeIssue(index);
     if (issue !== null) {
@@ -369,7 +413,7 @@ export const classifyFatContainerIdentity = (
     invalidRange !== undefined &&
     header.slices.some(({ cpuType }) => KNOWN_MACHO_CPU_TYPES.includes(cpuType))
   )
-    return { state: "malformed", ...invalidRange };
+    return { state: "failed", failure: invalidRange };
   const missingHeaders: number[] = [];
   let observedMachO = false;
   let observedNonMachO = false;
@@ -391,7 +435,7 @@ export const classifyFatContainerIdentity = (
   if (observedMachO)
     return invalidRange === undefined
       ? { state: "mach-o" }
-      : { state: "malformed", ...invalidRange };
+      : { state: "failed", failure: invalidRange };
   return { state: "not-mach-o" };
 };
 
@@ -426,7 +470,7 @@ export const readFatJvmIdentityLimitIssue = async (
   identity: FatContainerIdentity,
   readAt: (offset: number, length: number) => Promise<Uint8Array>,
 ): Promise<string | null> => {
-  if (identity.state !== "malformed") return null;
+  if (identity.state !== "failed") return null;
   for (const [index, slice] of header.slices.entries()) {
     // A 28-byte header is the smallest complete thin header. Never read
     // outside the slice, even when the enclosing file has more bytes.
@@ -516,6 +560,51 @@ export const fatSliceOverlapReason = (
 ): string =>
   `Mach-O slices ${overlap[0].index} and ${overlap[1].index} overlap.`;
 
+/** Bytes of a universal container that neither its FAT table nor any slice explains. */
+export interface FatUnaccountedBytes {
+  readonly bytes: number;
+  readonly ranges: number;
+  /** Start of the first unaccounted range; null when every byte is accounted. */
+  readonly firstOffset: number | null;
+}
+
+/**
+ * Measure the bytes of a universal container outside its FAT table and every
+ * slice. lipo places each slice at the first offset its declared alignment
+ * admits after the bytes before it, so only that gap is padding. A slice
+ * placed further out, or bytes after the last slice, leave bytes no structure
+ * describes. A slice whose alignment is unknown admits no padding.
+ */
+export const fatUnaccountedBytes = (
+  tableEnd: number | undefined,
+  fileSize: number,
+  slices: readonly {
+    readonly offset: number;
+    readonly size: number;
+    readonly alignmentExponent: number | null;
+  }[],
+): FatUnaccountedBytes => {
+  const ordered = [...slices].sort((a, b) => a.offset - b.offset);
+  // Without the table extent only gaps between or after slices are measurable.
+  let reach = tableEnd ?? ordered[0]?.offset ?? fileSize;
+  let bytes = 0;
+  let ranges = 0;
+  let firstOffset: number | null = null;
+  const gapUntil = (start: number, end: number): void => {
+    if (end <= start) return;
+    bytes += end - start;
+    ranges += 1;
+    firstOffset ??= start;
+  };
+  for (const slice of ordered) {
+    const alignment = 2 ** (slice.alignmentExponent ?? 0);
+    gapUntil(Math.ceil(reach / alignment) * alignment, slice.offset);
+    reach = Math.max(reach, slice.offset + slice.size);
+  }
+  gapUntil(reach, fileSize);
+  return { bytes, ranges, firstOffset };
+};
+
 /** Validate byte-range and table/header identity facts shared by Mach-O readers. */
 export const validateFatSlice = (
   declaration: FatSliceDeclaration,
@@ -524,7 +613,7 @@ export const validateFatSlice = (
   embedded?: { readonly cpuType: number; readonly cpuSubtype: number },
 ): string | null => {
   const rangeIssue = inspectFatSliceRange(declaration, containerSize, tableEnd);
-  if (rangeIssue !== null) return rangeIssue.reason;
+  if (rangeIssue !== null) return rangeIssue.detail;
   return embedded === undefined
     ? null
     : validateFatSliceIdentity(declaration, embedded);
@@ -535,57 +624,67 @@ export const inspectFatSliceBounds = (
   declaration: FatSliceDeclaration,
   containerSize: number,
   tableEnd: number,
-): FatSliceRangeIssue | null => {
+): FatSliceRangeFailure | null => {
   const { index, offset, size } = declaration;
+  const field = `fat_arch[${index}]`;
   if (
     !Number.isSafeInteger(offset) ||
     !Number.isSafeInteger(size) ||
     size <= 0 ||
     offset < tableEnd
   )
-    return {
-      category: "malformed",
-      reason: `FAT architecture ${index} has an invalid slice range`,
-    };
+    return machoFailure.malformed(
+      `FAT architecture ${index} has an invalid slice range`,
+      { field },
+    );
+  // A slice declared past the measured end is intact as far as the file
+  // goes: the file is cut short, which a re-acquired copy can repair.
   if (offset > containerSize || size > containerSize - offset)
-    return {
-      category: "malformed",
-      reason: `FAT architecture ${index} slice range extends beyond the file`,
-    };
+    return machoFailure.truncated(
+      `FAT architecture ${index} slice range extends beyond the file`,
+      {
+        offset,
+        field,
+        extent: {
+          availableBytes: Math.max(0, containerSize - offset),
+          requiredBytes: size,
+        },
+      },
+    );
   return null;
 };
 
 /** Validate only a slice's declared alignment exponent and offset alignment. */
 export const inspectFatSliceAlignment = (
   declaration: FatSliceDeclaration,
-): FatSliceRangeIssue | null => {
+): FatSliceRangeFailure | null => {
   const { index, offset, alignmentExponent } = declaration;
   if (
     !Number.isInteger(alignmentExponent) ||
     alignmentExponent < 0 ||
     alignmentExponent > 52
   )
-    return {
-      category: "unsupported",
-      reason: `FAT architecture ${index} alignment exponent ${alignmentExponent} is unsupported`,
-    };
+    return machoFailure.unsupported(
+      `FAT architecture ${index} alignment exponent ${alignmentExponent} is unsupported`,
+      { field: `fat_arch[${index}]` },
+    );
   if (offset % 2 ** alignmentExponent !== 0)
-    return {
-      category: "malformed",
-      reason: `FAT architecture ${index} offset is not aligned to 2^${alignmentExponent}`,
-    };
+    return machoFailure.malformed(
+      `FAT architecture ${index} offset is not aligned to 2^${alignmentExponent}`,
+      { offset, field: `fat_arch[${index}]` },
+    );
   return null;
 };
 
 const isAlignmentOnlyIssue = (
   declaration: FatSliceDeclaration,
-  issue: FatSliceRangeIssue,
+  issue: FatSliceRangeFailure,
 ): boolean => {
   const alignment = inspectFatSliceAlignment(declaration);
   return (
     alignment !== null &&
-    alignment.category === issue.category &&
-    alignment.reason === issue.reason
+    alignment.kind === issue.kind &&
+    alignment.detail === issue.detail
   );
 };
 
@@ -594,7 +693,7 @@ export const inspectFatSliceRange = (
   declaration: FatSliceDeclaration,
   containerSize: number,
   tableEnd: number,
-): FatSliceRangeIssue | null =>
+): FatSliceRangeFailure | null =>
   inspectFatSliceBounds(declaration, containerSize, tableEnd) ??
   inspectFatSliceAlignment(declaration);
 

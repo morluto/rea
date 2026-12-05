@@ -1,8 +1,6 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
-import {
-  sourceToBundleComparisonResultSchema,
-  type SourceToBundleComparisonResult,
-} from "../javascript/sourceToBundleComparisonSchemas.js";
+import { sourceToBundleComparisonResultSchema } from "../javascript/sourceToBundleComparisonSchemas.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -13,11 +11,15 @@ import {
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
-  boundedViewMessages,
+  boundedViewLimitations,
   completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
-import { pickFields, selectViewRows } from "./selectViewRows.js";
+import {
+  matchingViewFields,
+  pickFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 
 const mapping = sourceToBundleComparisonResultSchema.shape.items.element;
 const candidate = mapping.shape.candidates.element;
@@ -95,9 +97,6 @@ export const sourceToBundleViewContextSchema =
 const checkedReport = createAnalysisViewResultReader(
   sourceToBundleComparisonResultSchema,
 );
-const selected = (values: readonly string[] | undefined) =>
-  values === undefined ? undefined : new Set(values);
-
 /** Page facts owned by a complete comparison; page exhaustion does not upgrade source coverage. */
 export const projectSourceToBundleView = (
   parent: AnalysisViewParent,
@@ -126,15 +125,9 @@ export const projectSourceToBundleView = (
     unmapped_current_node_count: unmapped_current_node_ids.length,
   };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "compare_source_to_bundle" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "compare_source_to_bundle"),
     artifact: null,
-    limitations: boundedViewMessages(
-      [...parent.limitations, ...report.limitations],
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent, report.limitations),
     unknowns: [
       "Candidate correspondence is not behavioral equivalence. Exhausting a selected page does not establish absence outside the examined inputs.",
     ],
@@ -147,15 +140,11 @@ export const projectSourceToBundleView = (
       summary: context,
       coverage: completeWithinViewCoverage(1),
     });
-  const paths = selected(view.source_paths),
-    ids = selected(view.mapping_ids),
-    statuses = selected(view.statuses);
-  const filtered =
-    paths !== undefined || ids !== undefined || statuses !== undefined;
-  const matches = (row: SourceToBundleComparisonResult["items"][number]) =>
-    (paths === undefined || paths.has(row.source_path)) &&
-    (ids === undefined || ids.has(row.mapping_id)) &&
-    (statuses === undefined || statuses.has(row.status));
+  const matches = matchingViewFields<z.output<typeof mapping>>([
+    ["source_path", view.source_paths],
+    ["mapping_id", view.mapping_ids],
+    ["status", view.statuses],
+  ]);
   const fields =
     view.fields ??
     (view.collection === "mappings"
@@ -173,7 +162,7 @@ export const projectSourceToBundleView = (
     const page = selectViewRows(
       report.items,
       view,
-      filtered ? matches : undefined,
+      matches,
       (row, source_index) => ({
         ...pickFields(
           {
@@ -195,7 +184,7 @@ export const projectSourceToBundleView = (
     items = [];
     total = 0;
     for (const [source_index, row] of report.items.entries()) {
-      if (filtered && !matches(row)) continue;
+      if (matches !== undefined && !matches(row)) continue;
       const start = Math.max(0, view.offset - total);
       const end = Math.min(
         row.candidates.length,

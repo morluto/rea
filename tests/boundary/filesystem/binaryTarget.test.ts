@@ -26,6 +26,7 @@ import { readMachoContainer } from "../../../src/domain/apple/machoLoadCommandRe
 import { resolveAppleBundleExecutable } from "../../../src/application/AppBundleExecutable.js";
 import {
   dosMz,
+  dosMzWithHeaderPadding,
   elf,
   fat,
   pe,
@@ -70,6 +71,7 @@ import {
 import { devicetreeFixture } from "../../../src/domain/firmware/devicetree.fixture.js";
 import {
   gzipTarFixture,
+  withGzipExtraField,
   RELEASE_TAR_MEMBERS,
   tarFixture,
 } from "../../../src/artifacts/tar/tar.fixture.js";
@@ -79,6 +81,12 @@ import {
   ktx2Fixture,
   ktxFixture,
 } from "../../../src/artifacts/gpuAsset/gpuAsset.fixture.js";
+import {
+  bink2Fixture,
+  oggOpusFixture,
+  riffXma2Fixture,
+  vulkanPipelineCacheFixture,
+} from "../../../src/artifacts/mediaAsset/mediaAsset.fixture.js";
 
 it.each([
   [4000, false],
@@ -188,12 +196,19 @@ it.each([
               header: {
                 rangeIssues: expect.arrayContaining([
                   expect.objectContaining({
-                    reason: rangeReason,
+                    kind: "malformed",
+                    format: "macho",
+                    detail: rangeReason,
                   }),
                 ]),
               },
             }
-          : { kind: "issue", reason: JVM_CLASS_IDENTITY_LIMIT_REASON },
+          : {
+              kind: "issue",
+              failure: expect.objectContaining({
+                detail: JVM_CLASS_IDENTITY_LIMIT_REASON,
+              }),
+            },
       );
     } finally {
       await handle.close();
@@ -754,6 +769,60 @@ describe("binary target I/O: image classification", () => {
     expect(JSON.stringify(unrecognized)).not.toContain("ESP");
   });
 
+  it("reads an ESP8266 image only when the caller names the chip", async () => {
+    const directory = await createTestTempDirectory("rea-esp8266-target-");
+    const named = join(directory, "esp8266.bin");
+    const esp32 = join(directory, "firmware.bin");
+    const v2 = join(directory, "user1.bin");
+    const other = join(directory, "other.bin");
+    const short = join(directory, "short.bin");
+    const image = esp8266Image();
+    await Promise.all([
+      writeFile(named, image),
+      writeFile(esp32, espImage({ segments: ESP32C3_APP_SEGMENTS })),
+      writeFile(v2, Buffer.from([0xea, ...image.subarray(1)])),
+      writeFile(other, Buffer.alloc(64, 0x5a)),
+      writeFile(short, image.subarray(0, 7)),
+    ]);
+    const selected = { loadSelection: { format: "esp8266-image" } } as const;
+    expect(await parseBinaryTarget(named, selected)).toMatchObject({
+      ok: true,
+      value: { kind: "archive", format: "esp8266-image" },
+    });
+    // The caller's chip is kept, as esptool --chip esp8266 keeps it.
+    expect(await parseBinaryTarget(esp32, selected)).toMatchObject({
+      ok: true,
+      value: { kind: "archive", format: "esp8266-image" },
+    });
+    for (const [path, reason] of [
+      [v2, /^ESP8266 v2 images \(magic 0xea\)/u],
+      [other, /^ESP8266 image header needs magic 0xe9/u],
+      [short, /^ESP8266 image header needs 8 bytes/u],
+    ] as const)
+      expect(await parseBinaryTarget(path, selected)).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "BinaryTargetError",
+          constraint: "file_format_rejected",
+          reason: expect.stringMatching(reason),
+        },
+      });
+    expect(
+      await parseBinaryTarget(named, { ...selected, targetKind: "executable" }),
+    ).toMatchObject({
+      ok: false,
+      error: { constraint: "load_selection_rejected" },
+    });
+    expect(
+      await parseBinaryTarget(named, {
+        loadSelection: { format: "esp8266-image", architecture: "riscv" },
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: { constraint: "load_selection_rejected" },
+    });
+  });
+
   it("does not trust a ZIP-family extension without ZIP magic", async () => {
     const directory = await createTestTempDirectory("rea-fake-archive-");
     const path = join(directory, "fake.zip");
@@ -954,13 +1023,21 @@ it("classifies stored and gzip-compressed tar archives as tar whatever their nam
   const directory = await createTestTempDirectory("rea-tar-target-");
   const stored = join(directory, "release.tar");
   const gzip = join(directory, "package.unitypackage");
+  const extra = join(directory, "package-with-extra");
   const plainGzip = join(directory, "notes.gz");
   await Promise.all([
     writeFile(stored, tarFixture(RELEASE_TAR_MEMBERS)),
     writeFile(gzip, gzipTarFixture(RELEASE_TAR_MEMBERS)),
-    writeFile(plainGzip, gzipSync(Buffer.alloc(4096, 0x41))),
+    writeFile(
+      extra,
+      withGzipExtraField(gzipTarFixture(RELEASE_TAR_MEMBERS), 65531),
+    ),
+    writeFile(
+      plainGzip,
+      withGzipExtraField(gzipSync(Buffer.alloc(4096, 0x41)), 9000),
+    ),
   ]);
-  for (const path of [stored, gzip])
+  for (const path of [stored, gzip, extra])
     expect(await parseBinaryTarget(path)).toMatchObject({
       ok: true,
       value: { kind: "archive", format: "tar" },
@@ -992,6 +1069,23 @@ it("classifies DDS, GLB, KTX and KTX2 files as archive targets by their headers"
     ["ktx2", ktx2Fixture()],
   ] as const) {
     // An unrelated extension: detection reads the header, not the name.
+    const path = join(directory, `${format}.bin`);
+    await writeFile(path, bytes);
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { kind: "archive", format },
+    });
+  }
+});
+
+it("classifies Ogg Opus, RIFF XMA2, Bink 2 and Vulkan pipeline cache files as archive targets by their headers", async () => {
+  const directory = await createTestTempDirectory("rea-media-asset-target-");
+  for (const [format, bytes] of [
+    ["ogg-opus", oggOpusFixture()],
+    ["riff-xma2", riffXma2Fixture()],
+    ["bink2", bink2Fixture()],
+    ["vulkan-pipeline-cache", vulkanPipelineCacheFixture()],
+  ] as const) {
     const path = join(directory, `${format}.bin`);
     await writeFile(path, bytes);
     expect(await parseBinaryTarget(path)).toMatchObject({
@@ -1803,14 +1897,7 @@ describe("DOS binary target I/O", () => {
   it("admits original DOS header padding after a relocation table", async () => {
     const directory = await createTestTempDirectory("rea-dos-header-padding-");
     const path = join(directory, "legacy.exe");
-    const bytes = Buffer.alloc(128);
-    bytes.write("MZ", 0, "ascii");
-    bytes.writeUInt16LE(128, 2);
-    bytes.writeUInt16LE(1, 4);
-    bytes.writeUInt16LE(2, 6);
-    bytes.writeUInt16LE(4, 8);
-    bytes.writeUInt16LE(28, 24);
-    bytes.write("ABCD", 60, "ascii");
+    const bytes = dosMzWithHeaderPadding();
     await writeFile(path, bytes);
 
     expect(await parseBinaryTarget(path)).toMatchObject({

@@ -14,7 +14,10 @@ import {
 } from "vitest";
 
 import { runDoctor, type DoctorHost } from "../application/Doctor.js";
-import { createDoctorHostFixture } from "../application/Doctor.fixture.js";
+import {
+  createDoctorHostFixture,
+  ubuntu2404Distribution,
+} from "../application/Doctor.fixture.js";
 import { providerRegistrationEnvironment } from "../application/SetupRegistrationEnvironment.js";
 import * as nativeLoader from "../windows/WindowsNativeLoader.js";
 import {
@@ -90,13 +93,7 @@ const doctorHost = (
     platform: "linux",
     architecture: "x64",
     macosVersion: () => Promise.resolve(undefined),
-    linuxDistribution: () =>
-      Promise.resolve({
-        id: "ubuntu",
-        versionId: "24.04",
-        packageFamily: "deb",
-        hopperSetupSupported: true,
-      }),
+    linuxDistribution: ubuntu2404Distribution,
     executable: (path) =>
       Promise.resolve(hopperAvailable && path.includes("Hopper")),
     linuxDemoRuntimeCheck: () =>
@@ -714,3 +711,49 @@ it.each([
     }
   },
 );
+
+describe("projectGhidraDoctorInspection Java remediation candidates", () => {
+  it("appends compatible installed JDKs to the failed Java remediation", async () => {
+    const failedJava = await inspection(
+      { installDir: INSTALL, platform: "darwin", architecture: "arm64" },
+      {
+        probeJava: () =>
+          javaProbeOk<GhidraJavaObservation>({
+            osArch: "aarch64",
+            osName: "Mac OS X",
+            version: "21.0.5",
+            major: 21,
+            home: "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home",
+            bits: 64,
+            runtime: "jdk",
+          }),
+      },
+    );
+    const projected = projectGhidraDoctorInspection(
+      failedJava,
+      undefined,
+      { existingProject: false },
+      [
+        {
+          home: "/opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home",
+          version: "27.0.1",
+          major: 27,
+        },
+      ],
+    );
+    const javaCheck = projected.checks.find((check) => check.name === "java");
+    expect(javaCheck?.ok).toBe(false);
+    expect(javaCheck?.remediation).toBe(
+      "Set JAVA_HOME to a compatible installed JDK before starting REA: /opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home (JDK 27.0.1).",
+    );
+    expect(javaCheck?.details).toMatchObject({
+      compatible_jdks: [
+        {
+          home: "/opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home",
+          version: "27.0.1",
+          major: 27,
+        },
+      ],
+    });
+  });
+});

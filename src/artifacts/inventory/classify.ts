@@ -44,6 +44,7 @@ import type { StableRegularFileDescriptor } from "../../filesystem/RegularFile.j
 import type { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 
 import { decodeNodeSeaBlob } from "../nodeSea/NodeSeaBlob.js";
+import { locatesQualcommMbnHashSegment } from "../QualcommMbnLocation.js";
 import { readNodeSeaBlob } from "../nodeSea/NodeSeaLocation.js";
 import { classifyArtifactContent } from "./ArtifactGraphConstruction.js";
 import {
@@ -59,6 +60,8 @@ import {
   zipRootPackageFormat,
 } from "../../domain/zipPackageFormat.js";
 import { artifactFormatDescriptor } from "../artifactFormats.js";
+import { admitEsp8266ImageHeader } from "../../domain/firmware/espImage.js";
+import { espImageReaderFailure } from "../EspImageArtifactReader.js";
 import { BinaryReader, hasXarMagic } from "../../domain/binaryContainer.js";
 import {
   classifyStableRootArtifactHandle,
@@ -76,6 +79,11 @@ import {
   type MzWindowsHeaderRecordEvidence,
 } from "../../domain/dosMz.js";
 import type { ArtifactClassificationEvidence } from "../ArtifactClassificationProbe.js";
+import {
+  ISO9660_DESCRIPTOR_OFFSET,
+  ISO9660_RECOGNITION_BYTES,
+  ISO9660_SIGNATURE_BYTES,
+} from "../../domain/iso9660/iso9660Structures.js";
 
 interface RootClassification {
   readonly format: ArtifactOccurrence["artifact_format"];
@@ -106,6 +114,7 @@ export const classifyAndHashRootForInventory = async (
     | "selectedPath"
     | "expectedRootSha256"
     | "espFlashSelection"
+    | "selectedRootFormat"
     | "readerLimits"
   >,
   probeFacts?: ArtifactEmbeddedFormatProbeFacts,
@@ -123,7 +132,7 @@ export const classifyAndHashRootForInventory = async (
       "integrity",
       `Artifact root changed after target admission: expected an admitted file at ${path}, observed a directory`,
       {
-        integrityCheck: "container-identity",
+        integrityCheck: "admitted-identity",
         userMessage:
           "The opened file was replaced by a directory. Select the intended artifact and reopen it before retrying.",
       },
@@ -187,6 +196,7 @@ export const classifyAndHashRootForInventory = async (
       options.asarHeaderAdmission,
       options.selectedPath,
       options.espFlashSelection,
+      options.selectedRootFormat,
       options.readerLimits,
     );
     const format =
@@ -322,6 +332,7 @@ const classifyRootFormat = async (
   asarHeaderAdmission?: AsarHeaderAdmission,
   selectedPath?: string,
   espFlashSelection?: EspFlashSelection,
+  selectedRootFormat?: ArtifactInventoryOptions["selectedRootFormat"],
   readerLimits: ArtifactReaderLimits = resolveArtifactReaderLimits(),
 ): Promise<ArtifactOccurrence["artifact_format"] | ArtifactFormatAdmission> => {
   const { handle } = source;
@@ -378,6 +389,12 @@ const classifyRootFormat = async (
       );
     return { kind: "esp-flash-image", source, location: selected.value };
   }
+  if (selectedRootFormat === "esp8266-image") {
+    const admitted = admitEsp8266ImageHeader(evidence.prefix, archiveBytes);
+    if (!admitted.ok)
+      throw espImageReaderFailure(admitted.error, "esp8266-image");
+    return "esp8266-image";
+  }
   if (nesContainerFormat(evidence.prefix) !== undefined) return "ines";
   const classificationPath = artifactNameForClassification(
     selectedPath ?? path,
@@ -427,9 +444,16 @@ const classifyRootFormat = async (
     hasDfuSePrefix(evidence.prefix)
       ? await read(archiveBytes - DFUSE_SUFFIX_BYTES, DFUSE_SUFFIX_BYTES)
       : fatEvidence.suffix;
+  // Likewise the ISO 9660 descriptor signature lies past the bounded prefix.
+  const iso9660Descriptor =
+    fatEvidence.iso9660Descriptor === undefined &&
+    archiveBytes >= ISO9660_RECOGNITION_BYTES
+      ? await read(ISO9660_DESCRIPTOR_OFFSET, ISO9660_SIGNATURE_BYTES)
+      : fatEvidence.iso9660Descriptor;
   const classificationEvidence = {
     ...fatEvidence,
     ...(suffix === undefined ? {} : { suffix }),
+    ...(iso9660Descriptor === undefined ? {} : { iso9660Descriptor }),
     ...(mzWindowsHeaderSignature === undefined
       ? {}
       : { mzWindowsHeaderSignature }),
@@ -478,7 +502,8 @@ const classifyRootFormat = async (
       } catch (cause: unknown) {
         if (
           cause instanceof ArtifactReaderFailure &&
-          (cause.reason === "format" ||
+          (cause.reason === "malformed" ||
+            cause.reason === "truncated" ||
             (cause.reason === "limit" &&
               (cause.readerLimit?.parameter ===
                 "artifact_limits.node_sea.blob_bytes" ||
@@ -510,6 +535,12 @@ const classifyRootFormat = async (
         cookie: embedded.cookie,
         carrierPathDialect: format === "pe" ? "windows" : "posix",
       };
+    if (
+      format === "elf" &&
+      embedded === undefined &&
+      (await locatesQualcommMbnHashSegment(read, archiveBytes))
+    )
+      return "qualcomm-mbn";
   }
   if (
     format === "asar" &&
@@ -635,7 +666,7 @@ export const assertAdmittedRootDigest = (
       "integrity",
       `Artifact root changed after target admission at ${path}: expected ${expected}, observed ${observed}`,
       {
-        integrityCheck: "container-identity",
+        integrityCheck: "admitted-identity",
         userMessage:
           "The artifact changed after it was opened. Reopen the selected artifact, then retry.",
       },
