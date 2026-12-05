@@ -5,7 +5,9 @@ import {
 } from "../artifacts/apple/MachoImage.fixture.js";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import { malformedInput } from "../domain/parseFailure.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as jsonOutputSize from "../domain/jsonValueByteLength.js";
+import { NATIVE_COMMAND_OUTPUT_BUDGET_BYTES } from "../domain/native/nativeCommandOutput.js";
 import { machoWithPropertyAttributes } from "../../tests/fixtures/objcPropertyMacho.js";
 import { objcRecordBudgetMacho } from "../../tests/fixtures/objcRecordBudgetMacho.js";
 import { decodeAppleDispatchMetadata } from "./AppleDispatchMetadata.fixture.js";
@@ -139,6 +141,44 @@ const fixture = (
   return bytes;
 };
 const provenance = { path: "/fixture/app", sha256: "a".repeat(64) };
+
+it("reports projected output exhaustion through the named limit and existing recovery", () => {
+  const measuredSize = vi
+    .spyOn(jsonOutputSize, "jsonValueByteLength")
+    .mockReturnValueOnce(NATIVE_COMMAND_OUTPUT_BUDGET_BYTES + 1);
+  try {
+    expect(() =>
+      decodeAppleDispatchMetadata(fixture(), 100, provenance),
+    ).toThrow(
+      expect.objectContaining({
+        _tag: "AnalysisResourceConstraintError",
+        operation: "inspect_native_dispatch_metadata",
+        resource: "capacity",
+        reportedLimits: {
+          max_output_bytes: NATIVE_COMMAND_OUTPUT_BUDGET_BYTES,
+        },
+        recovery: {
+          retryable: false,
+          measuredExhaustion: true,
+          remediationAction:
+            "Reduce max_records to inspect a smaller set of metadata records.",
+        },
+        cause: expect.objectContaining({
+          failure: expect.objectContaining({
+            kind: "limit",
+            format: "macho",
+            limit: {
+              name: "apple-metadata-output-bytes",
+              maximum: NATIVE_COMMAND_OUTPUT_BUDGET_BYTES,
+            },
+          }),
+        }),
+      }),
+    );
+  } finally {
+    measuredSize.mockRestore();
+  }
+});
 
 describe("decoded Objective-C property attributes", () => {
   it("retains quoted class names, ownership and accessors", () => {
