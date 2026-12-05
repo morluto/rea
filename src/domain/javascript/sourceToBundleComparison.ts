@@ -4,7 +4,7 @@ import { absenceClaimable } from "../comparisonSemantics.js";
 import { joinCoverageStatus } from "../coverage.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 
-import type { JavaScriptApplicationGraph } from "./javascriptApplicationGraph.js";
+import type { ApplicationGraphComparisonSource } from "./javascriptApplicationGraph.js";
 import type { HistoricalSourceGraph } from "../referenceSourceGraph.js";
 import {
   SOURCE_TO_BUNDLE_SIGNAL_WEIGHTS,
@@ -26,11 +26,7 @@ import {
 
 interface SourceToBundleComparisonInput {
   readonly reference: HistoricalSourceGraph;
-  readonly application: {
-    readonly evidenceId: string;
-    readonly rootArtifactSha256: string;
-    readonly graph: JavaScriptApplicationGraph;
-  };
+  readonly application: ApplicationGraphComparisonSource;
 }
 
 interface ClassifiedMapping {

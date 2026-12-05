@@ -30,7 +30,7 @@ import {
 } from "./analysisViewShape.js";
 import {
   completeWithinViewCoverage,
-  pageViewCoverage,
+  selectedViewPage,
 } from "./analysisViewCoverage.js";
 import { evidenceFileTarget, evidenceSubjectDisplay } from "../evidence.js";
 
@@ -96,30 +96,6 @@ const tally = (values: readonly string[]): Record<string, number> =>
   Object.fromEntries(sortedCountEntries(countValues(values)));
 
 type InterfaceBuilderReport = z.output<typeof interfaceBuilderAnalysisSchema>;
-type InterfaceBuilderPage = z.output<typeof interfaceBuilderViewRequestSchema>;
-
-const pageRows = <Row>(rows: readonly Row[], view: InterfaceBuilderPage) => ({
-  rows: rows.slice(view.offset, view.offset + view.limit),
-  total: rows.length,
-});
-
-const selectDocumentRows = <
-  Row extends { readonly evidence: readonly { artifact_path: unknown }[] },
->(
-  rows: readonly Row[],
-  view: InterfaceBuilderPage,
-  document: string | undefined,
-) =>
-  document === undefined
-    ? pageRows(rows, view)
-    : selectViewRows(
-        rows,
-        view,
-        (row) =>
-          row.evidence.some((evidence) => evidence.artifact_path === document),
-        (row) => row,
-      );
-
 const readReport = createAnalysisViewResultReader(
   interfaceBuilderAnalysisSchema,
 );
@@ -222,36 +198,48 @@ export const projectInterfaceBuilderView = (
       ...shared,
       ...summarizeInterfaceBuilder(report, limitations.length),
     });
-  const document =
-    view.collection === "nodes" || view.collection === "edges"
-      ? view.document
-      : undefined;
+  let selected;
   if (
-    document !== undefined &&
-    !report.documents.some((row) => row.relative_path === document)
-  )
-    return invalidAnalysisView(
-      "Select an exact documents[].relative_path from this decoded report.",
-      "document",
-    );
-  const selected =
-    view.collection === "documents"
-      ? pageRows(report.documents, view)
-      : view.collection === "coverage"
-        ? pageRows(graph.coverage, view)
-        : view.collection === "nodes"
-          ? selectDocumentRows(graph.nodes, view, document)
-          : selectDocumentRows(graph.edges, view, document);
+    (view.collection === "nodes" || view.collection === "edges") &&
+    view.document !== undefined
+  ) {
+    const document = view.document;
+    if (!report.documents.some((row) => row.relative_path === document))
+      return invalidAnalysisView(
+        "Select an exact documents[].relative_path from this decoded report.",
+        "document",
+      );
+    const select = <
+      Row extends { readonly evidence: readonly { artifact_path: unknown }[] },
+    >(
+      rows: readonly Row[],
+    ) =>
+      selectViewRows(
+        rows,
+        view,
+        (row) =>
+          row.evidence.some((evidence) => evidence.artifact_path === document),
+        (row) => row,
+      );
+    selected =
+      view.collection === "nodes" ? select(graph.nodes) : select(graph.edges);
+  } else {
+    const rows =
+      view.collection === "documents"
+        ? report.documents
+        : graph[view.collection];
+    selected = {
+      rows: rows.slice(view.offset, view.offset + view.limit),
+      total: rows.length,
+    };
+  }
+  const { items, coverage } = selectedViewPage(view.offset, selected);
   return ok({
     kind: "interface-builder" as const,
     view,
-    items: selected.rows,
+    items,
     ...shared,
     source_truncated: graph.truncated,
-    coverage: pageViewCoverage(
-      view.offset,
-      selected.rows.length,
-      selected.total,
-    ),
+    coverage,
   });
 };

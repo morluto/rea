@@ -30,7 +30,7 @@ import {
   selectByteBoundedViewRows,
   type ByteBoundedPageOwner,
 } from "./byteBoundedViewRows.js";
-import { pickFields } from "./selectViewRows.js";
+import { matchingViewFields, pickFields } from "./selectViewRows.js";
 
 export const graphqlContractViewContextSchema = graphqlContractSchema.omit({
   types: true,
@@ -91,26 +91,11 @@ const createRowSelector =
   ) => {
     const keys = new Set<string>(view.fields ?? defaults);
     for (const key of Object.keys(required)) keys.add(key);
-    const activeFilters = filters.flatMap(([key, values]) =>
-      values === undefined ? [] : [[key, new Set(values)] as const],
-    );
-    const matches =
-      activeFilters.length === 0
-        ? undefined
-        : (row: Row) => {
-            for (let i = 0; i < activeFilters.length; i += 1) {
-              const [key, selected] = activeFilters[i]!;
-              const value = row[key];
-              if (typeof value !== "string" || !selected.has(value))
-                return false;
-            }
-            return true;
-          };
     return selectByteBoundedViewRows(
       rows,
       view,
       {
-        matches,
+        matches: matchingViewFields(filters),
         project: (row) =>
           pickFields(row as Record<string, unknown>, keys) as Partial<Row> &
             Pick<Row, Key>,

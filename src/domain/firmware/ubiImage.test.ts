@@ -33,6 +33,14 @@ import {
 } from "./ubiImage.fixture.js";
 import type { Result } from "../result.js";
 
+const volumeZeroFirstLeb = (data: Uint8Array): UbiFixturePeb => ({
+  kind: "leb",
+  volId: 0,
+  lnum: 0,
+  data,
+  sqnum: 2n,
+});
+
 /** Parse an in-memory image through the shared domain parser. */
 const parse = (bytes: Buffer): Promise<Result<UbiImage, UbiImageParseError>> =>
   parseUbiImage(bytes.length, (offset, length) =>
@@ -190,13 +198,7 @@ it("skips PEBs with a bad EC or VID header CRC and names the limitation", async 
   const records = RECORDS;
   const bytes = ubiImage([
     ...ubiLayoutPebs(records),
-    {
-      kind: "leb",
-      volId: 0,
-      lnum: 0,
-      data: ubiLebData(0x30, "LEB0"),
-      sqnum: 2n,
-    },
+    volumeZeroFirstLeb(ubiLebData(0x30, "LEB0")),
     {
       kind: "leb",
       volId: 0,
@@ -284,13 +286,7 @@ describe("a volume whose only LEB sits in a corrupt PEB", () => {
 it("refuses a dynamic volume with a missing LEB instead of inventing bytes", async () => {
   const bytes = ubiImage([
     ...ubiLayoutPebs(RECORDS),
-    {
-      kind: "leb",
-      volId: 0,
-      lnum: 0,
-      data: ubiLebData(0x30),
-      sqnum: 2n,
-    },
+    volumeZeroFirstLeb(ubiLebData(0x30)),
     {
       kind: "leb",
       volId: 0,
@@ -419,10 +415,7 @@ it("refuses an inconsistent eraseblock size or header layout", async () => {
 it("treats a zero image sequence as unspecified, as Linux UBI attach does", async () => {
   const legacy = ubiImage([{ kind: "free" }], { imageSeq: 0 });
   const tail = (imageSeq: number) =>
-    ubiImage(
-      [{ kind: "leb", volId: 0, lnum: 0, data: ubiLebData(0x30), sqnum: 2n }],
-      { imageSeq },
-    );
+    ubiImage([volumeZeroFirstLeb(ubiLebData(0x30))], { imageSeq });
   // PEB 0 and PEB 1 carry 0; the next nonzero sequence is the image's.
   const zeroFirst = (later: Buffer) =>
     Buffer.concat([
@@ -534,7 +527,7 @@ it("refuses a PEB size measured across a skipped eraseblock", async () => {
     ...ubiLayoutPebs(RECORDS).slice(0, 1),
     { kind: "erased" },
     ...ubiLayoutPebs(RECORDS).slice(1),
-    { kind: "leb", volId: 0, lnum: 0, data: ubiLebData(0x30), sqnum: 2n },
+    volumeZeroFirstLeb(ubiLebData(0x30)),
   ]);
   expect(await parse(bytes)).toMatchObject({
     ok: false,
@@ -550,13 +543,7 @@ describe("interrupted wear-leveling copies", () => {
   const copied = (dataCrc?: number) =>
     ubiImage([
       ...ubiLayoutPebs(RECORDS),
-      {
-        kind: "leb",
-        volId: 0,
-        lnum: 0,
-        data: ubiLebData(0x30, "ORIGINAL"),
-        sqnum: 2n,
-      },
+      volumeZeroFirstLeb(ubiLebData(0x30, "ORIGINAL")),
       {
         kind: "leb",
         volId: 0,
@@ -1174,7 +1161,7 @@ it("refuses a header on a smaller grid beyond the spacing check", async () => {
     erased,
     layout1!,
     erased,
-    { kind: "leb", volId: 0, lnum: 0, data: ubiLebData(0x30), sqnum: 2n },
+    volumeZeroFirstLeb(ubiLebData(0x30)),
     erased,
     erased,
     erased,
@@ -1213,13 +1200,7 @@ it("refuses a smaller-grid header after written positions and on a finer grid", 
     ecCrc: 0,
   };
   pebs[4] = layout1!;
-  pebs[8] = {
-    kind: "leb",
-    volId: 0,
-    lnum: 0,
-    data: ubiLebData(0x30),
-    sqnum: 2n,
-  };
+  pebs[8] = volumeZeroFirstLeb(ubiLebData(0x30));
   pebs[21] = { kind: "free" };
   expect(await parse(ubiImage(pebs))).toMatchObject({
     ok: false,
@@ -1352,13 +1333,9 @@ it("does not let an orphan VID with oversized data_size hide a real smaller-grid
       { kind: "erased" },
       layout1!,
       { kind: "erased" },
-      {
-        kind: "leb",
-        volId: 0,
-        lnum: 0,
-        data: Buffer.alloc(narrow.pebSize - narrow.dataOffset, 0x41),
-        sqnum: 2n,
-      },
+      volumeZeroFirstLeb(
+        Buffer.alloc(narrow.pebSize - narrow.dataOffset, 0x41),
+      ),
       { kind: "erased" },
       {
         kind: "leb",
@@ -1423,13 +1400,7 @@ it("refuses a dynamic volume with a corrupt trailing PEB instead of truncating i
     const bytes = ubiImage(
       [
         ...ubiLayoutPebs(records, wide),
-        {
-          kind: "leb",
-          volId: 0,
-          lnum: 0,
-          data: Buffer.alloc(lebBytes, 0x30),
-          sqnum: 2n,
-        },
+        volumeZeroFirstLeb(Buffer.alloc(lebBytes, 0x30)),
         {
           kind: "leb",
           volId: 0,
@@ -1588,7 +1559,7 @@ it("retries past a trial-grid layout conflict when a later static LEB proves the
   const kernelData = Buffer.alloc(lebBytes, 0x4b);
   const bytes = ubiImage(
     [
-      { kind: "leb", volId: 0, lnum: 0, data: rootfsData, sqnum: 2n },
+      volumeZeroFirstLeb(rootfsData),
       ...ubiLayoutPebs(records, wide),
       {
         kind: "leb",
@@ -2038,14 +2009,10 @@ it.each(["static CRC mismatch", "extra header in a layout PEB"] as const)(
 
 it("rejects an image sequence conflict outside the undersized LEB span", async () => {
   const narrow = { pebSize: 64 * 1024, dataOffset: 4096 };
-  const rootfs: UbiFixturePeb = {
-    kind: "leb",
-    volId: 0,
-    lnum: 0,
+  const rootfs: UbiFixturePeb = volumeZeroFirstLeb(
     // Written data across the 32 KiB boundary rules out a finer grid.
-    data: Buffer.alloc(narrow.pebSize - narrow.dataOffset, 0x52),
-    sqnum: 2n,
-  };
+    Buffer.alloc(narrow.pebSize - narrow.dataOffset, 0x52),
+  );
   const [layout0, layout1] = ubiLayoutPebs(RECORDS, narrow);
   const bytes = Buffer.concat([
     ubiImage([rootfs], { ...narrow, imageSeq: 5 }),
@@ -2263,7 +2230,7 @@ describe("passed-over candidate boundaries", () => {
     const second = Buffer.alloc(lebBytes, 0x53);
     const bytes = ubiImage(
       [
-        { kind: "leb", volId: 0, lnum: 0, data: first, sqnum: 2n },
+        volumeZeroFirstLeb(first),
         ...ubiLayoutPebs(
           [{ id: 0, name: "rootfs", type: "dynamic", reservedPebs: 2 }],
           wide,
@@ -2298,7 +2265,7 @@ describe("passed-over candidate boundaries", () => {
 it("keeps erase-counter facts of an eraseblock whose VID header is corrupt", async () => {
   const bytes = ubiImage([
     ...ubiLayoutPebs(RECORDS),
-    { kind: "leb", volId: 0, lnum: 0, data: ubiLebData(0x30), sqnum: 2n },
+    volumeZeroFirstLeb(ubiLebData(0x30)),
     {
       kind: "leb",
       volId: 0,
@@ -2462,7 +2429,7 @@ it("classifies a block with erased headers and written payload as corrupt instea
   ];
   const intact = ubiImage([
     ...ubiLayoutPebs(records),
-    { kind: "leb", volId: 0, lnum: 0, data: ubiLebData(0x30), sqnum: 2n },
+    volumeZeroFirstLeb(ubiLebData(0x30)),
     { kind: "leb", volId: 0, lnum: 1, data: ubiLebData(0x31), sqnum: 3n },
   ]);
   expect((await image(intact)).volumes[0]).toMatchObject({
@@ -2509,13 +2476,7 @@ it("classifies a block with erased headers and written payload as corrupt instea
   const wideBytes = ubiImage(
     [
       ...ubiLayoutPebs(records, wide),
-      {
-        kind: "leb",
-        volId: 0,
-        lnum: 0,
-        data: Buffer.alloc(wideLeb, 0x30),
-        sqnum: 2n,
-      },
+      volumeZeroFirstLeb(Buffer.alloc(wideLeb, 0x30)),
       { kind: "erased" },
     ],
     wide,

@@ -165,8 +165,8 @@ const ANDROID_OTA_FORMAT = "android-ota-payload";
 const malformed = (message: string): AndroidOtaPayloadParseError =>
   malformedInput(ANDROID_OTA_FORMAT, message);
 
-const truncated = (message: string): AndroidOtaPayloadParseError =>
-  truncatedInput(ANDROID_OTA_FORMAT, message);
+const truncated = (message: string) =>
+  err(truncatedInput(ANDROID_OTA_FORMAT, message));
 
 const unsupportedVersion = (
   majorVersion: bigint,
@@ -213,14 +213,16 @@ export type AndroidOtaPayloadRecognition =
   | { readonly state: "recognized" }
   | { readonly state: "refused"; readonly reason: string };
 
+const readAndroidOtaMajorVersion = (bytes: Uint8Array): bigint | undefined =>
+  bytes.length < 12 ? undefined : readUint64At(bytes, 4, false);
+
 /** Recognize CrAU; version 2 is supported, any other readable version is refused. */
 export const recognizeAndroidOtaPayload = (
   prefix: Buffer,
 ): AndroidOtaPayloadRecognition | undefined => {
   if (!hasAndroidOtaPayloadMagic(prefix)) return undefined;
-  if (prefix.length < 12) return { state: "recognized" };
-  const version = readUint64At(prefix, 4, false);
-  return version === ANDROID_OTA_MAJOR_VERSION
+  const version = readAndroidOtaMajorVersion(prefix);
+  return version === undefined || version === ANDROID_OTA_MAJOR_VERSION
     ? { state: "recognized" }
     : { state: "refused", reason: androidOtaUnsupportedVersion(version) };
 };
@@ -323,31 +325,19 @@ export interface AndroidOtaPayload {
   readonly limitations: readonly string[];
 }
 
-const toBigInt = (value: bigint | string | number): bigint =>
-  typeof value === "bigint"
-    ? value
-    : typeof value === "number"
-      ? BigInt(value)
-      : BigInt(value);
+const asSafeInt = (value: bigint | string | number): number | null => {
+  const numeric = Number(BigInt(value));
+  return Number.isSafeInteger(numeric) ? numeric : null;
+};
 
 const asSafeUint = (
   value: bigint | string | number,
   label: string,
 ): Result<number, AndroidOtaPayloadParseError> => {
-  const numeric = toBigInt(value);
-  if (numeric < 0n || numeric > BigInt(Number.MAX_SAFE_INTEGER))
+  const numeric = asSafeInt(value);
+  if (numeric === null || numeric < 0)
     return err(malformed(`${label} is not an exact nonnegative extent`));
-  return ok(Number(numeric));
-};
-
-const asSafeInt = (value: bigint | string | number): number | null => {
-  const numeric = toBigInt(value);
-  if (
-    numeric < BigInt(Number.MIN_SAFE_INTEGER) ||
-    numeric > BigInt(Number.MAX_SAFE_INTEGER)
-  )
-    return null;
-  return Number(numeric);
+  return ok(numeric);
 };
 
 const hex = (bytes: Uint8Array): string =>
@@ -400,20 +390,12 @@ export const parseAndroidOtaHeader = (
     Buffer.from(bytes.subarray(0, 4)).toString("latin1") !== ANDROID_OTA_MAGIC
   )
     return err(malformed("Android OTA payload magic mismatch: expected CrAU"));
-  if (bytes.length < 12)
-    return err(
-      truncated(
-        `Android OTA payload header is truncated: ${String(bytes.length)} bytes, expected ${String(ANDROID_OTA_HEADER_V2_BYTES)}`,
-      ),
-    );
-  const majorVersion = readUint64At(bytes, 4, false);
-  if (majorVersion !== ANDROID_OTA_MAJOR_VERSION)
+  const majorVersion = readAndroidOtaMajorVersion(bytes);
+  if (majorVersion !== undefined && majorVersion !== ANDROID_OTA_MAJOR_VERSION)
     return err(unsupportedVersion(majorVersion));
   if (bytes.length < ANDROID_OTA_HEADER_V2_BYTES)
-    return err(
-      truncated(
-        `Android OTA payload header is truncated: ${String(bytes.length)} bytes, expected ${String(ANDROID_OTA_HEADER_V2_BYTES)}`,
-      ),
+    return truncated(
+      `Android OTA payload header is truncated: ${String(bytes.length)} bytes, expected ${String(ANDROID_OTA_HEADER_V2_BYTES)}`,
     );
   const manifestSize = readUint64At(bytes, 12, false);
   const metadataSignatureSize = readUint32At(bytes, 20, false);
@@ -424,10 +406,8 @@ export const parseAndroidOtaHeader = (
   if (!Number.isSafeInteger(blobOffset))
     return err(malformed("Android OTA payload header extents overflow"));
   if (fileSize < manifestEnd)
-    return err(
-      truncated(
-        `Android OTA payload manifest is truncated: header declares ${String(size.value)} manifest bytes but the file ends at ${String(fileSize)}`,
-      ),
+    return truncated(
+      `Android OTA payload manifest is truncated: header declares ${String(size.value)} manifest bytes but the file ends at ${String(fileSize)}`,
     );
   if (size.value > ANDROID_OTA_MAX_MANIFEST_BYTES)
     return err(
@@ -525,7 +505,7 @@ const decodeExtent = (
   const extent: ExtentDraft = { startBlock: null, numBlocks: 0 };
   const walked = walk(bytes, (field, wire, reader) => {
     if (field === 1 && wire === WireType.Varint) {
-      const start = toBigInt(reader.uint64());
+      const start = BigInt(reader.uint64());
       extent.startBlock =
         start === 0xffff_ffff_ffff_ffffn ? null : Number(start);
       if (
@@ -991,10 +971,8 @@ export const parseAndroidOtaPayload = (
   fileSize: number,
 ): Result<AndroidOtaPayload, AndroidOtaPayloadParseError> => {
   if (metadata.length < header.manifestSize)
-    return err(
-      truncated(
-        `Android OTA payload manifest is truncated: header declares ${String(header.manifestSize)} bytes starting at ${String(header.manifestOffset)}`,
-      ),
+    return truncated(
+      `Android OTA payload manifest is truncated: header declares ${String(header.manifestSize)} bytes starting at ${String(header.manifestOffset)}`,
     );
   const manifest = decodeManifest(metadata.subarray(0, header.manifestSize));
   if (!manifest.ok) return manifest;
@@ -1464,10 +1442,8 @@ function* reconstructAndroidOtaPartitionSteps(
           ? new Uint8Array()
           : readBlob(operation.dataOffset, operation.dataLength);
       if (raw.length !== operation.dataLength)
-        return err(
-          truncated(
-            `operation data for ${partition.name} is truncated: expected ${String(operation.dataLength)} bytes`,
-          ),
+        return truncated(
+          `operation data for ${partition.name} is truncated: expected ${String(operation.dataLength)} bytes`,
         );
       if (operation.dataHashHex !== null) {
         const observed = blobHashes.get(raw) ?? sha256Hex(raw);
