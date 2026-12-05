@@ -36,13 +36,13 @@ pushed address holds the `VB5!` header, and the call reaches `ThunRTMain`
 through the import address table. Otherwise it is `unknown` with
 `unknown_reason`:
 
-| `unknown_reason`          | What was observed                                           |
-| ------------------------- | ----------------------------------------------------------- |
-| `not_x86`                 | the image is not 32-bit x86, which VB5/VB6 never produced   |
-| `no_entry_stub`           | the entry point is not `push imm32; call rel32`             |
-| `header_unmapped`         | the pushed address is not backed by bytes in the file       |
-| `header_magic_mismatch`   | the pushed address does not hold `VB5!`                     |
-| `runtime_call_unresolved` | the call does not reach `ThunRTMain` in a VB runtime import |
+| `unknown_reason`          | What was observed                                                                                  |
+| ------------------------- | -------------------------------------------------------------------------------------------------- |
+| `not_x86`                 | the image is not 32-bit x86, which VB5/VB6 never produced                                          |
+| `no_entry_stub`           | the entry point is not `push imm32; call rel32`                                                    |
+| `header_unmapped`         | the pushed address does not resolve to one file location; an ambiguous mapping is also in `issues` |
+| `header_magic_mismatch`   | the pushed address does not hold `VB5!`                                                            |
+| `runtime_call_unresolved` | the call does not reach `ThunRTMain` in a VB runtime import                                        |
 
 `entry` reports the stub's RVA and file offset, the header address it pushes,
 the first 4 bytes found there, and the call target. `runtime` reports the DLL
@@ -57,8 +57,11 @@ Every structure carries `place` with its `rva` and file `offset`. Each pointer
 is resolved through the PE section table before it is read. A pointer that is
 not backed by file bytes, maps ambiguously, reaches a string without a NUL,
 or reaches a structure whose back-pointer does not match its owner is listed
-in `issues` with the stored address and a reason; the structure it would have
-reached stays unknown and coverage is `partial`.
+in `issues` with the stored address and a reason. So is a nonzero count whose
+table pointer is null (`null_table`), and an import table the shared import
+reader could not read (`imports_unreadable`, which leaves the runtime call
+unresolved). The structure that was not read stays unknown and coverage is
+`partial`.
 
 - `header`: runtime build, language DLLs and LCIDs, the `Sub Main` address
   (null when the project starts with a form), thread and form counts, and the
@@ -74,11 +77,14 @@ reached stays unknown and coverage is `partial`.
     designer, so all of those are `form`.
   - `method_names`: the public method names by slot. Compilers leave other
     data in some slots; such a slot is null and counted in
-    `unresolved_method_name_slots` rather than reported as a name.
+    `unresolved_method_name_slots` rather than reported as a name. VB6
+    stores no names table for standard modules, so theirs is usually empty.
   - `methods`: read in P-code builds only. Each entry is `p-code` when it
     reaches a procedure descriptor that points back to this object, with the
     descriptor, the P-code byte range, and the frame and argument sizes;
-    `null` for an empty slot; or `not-p-code`.
+    `null` for an empty slot; `not-p-code` when the entry is readable but
+    reaches no such descriptor; or `unknown` when the entry or descriptor is
+    not file-backed, with the reason in `issues`.
   - `event_count`, `control_count` and `controls` for forms and classes. Each
     control has its name, its ID (`65535` for the form itself), its
     event-handler slot count, and the interface GUID it names in
