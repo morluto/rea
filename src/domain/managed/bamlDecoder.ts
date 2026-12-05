@@ -1102,6 +1102,10 @@ export const decodeBaml = (
       },
     );
 
+  // Each declared type reports its assembly's name again.
+  for (const name of assemblies.values()) charge(name);
+  for (const { name, assemblyId } of types.values())
+    charge(name, assemblyName(assemblyId));
   // Undeclared IDs and unbalanced scopes leave parts of the tree unattributed.
   const coverage = new CoverageAccumulator().recordComplete();
   if (unresolved.size > 0) coverage.recordOmission("undeclared IDs");

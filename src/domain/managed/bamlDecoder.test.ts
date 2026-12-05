@@ -466,6 +466,20 @@ it("counts every reported copy of a declared name against max_text_bytes", () =>
   });
 });
 
+it("counts the assembly name each declared type reports", () => {
+  const document = bamlDocument(
+    baml.assemblyInfo(1, `Contoso.${"Wide".repeat(256)}`),
+    ...Array.from({ length: 8 }, (_, index) =>
+      baml.typeInfo(index, 1, `Contoso.T${String(index)}`),
+    ),
+  );
+  expect(decode(document).types).toHaveLength(8);
+  expect(failure(document, { max_text_bytes: 4096 })).toMatchObject({
+    kind: "limit",
+    limit: { name: "max_text_bytes", maximum: 4096 },
+  });
+});
+
 it("refuses property elements outside an element and stray dictionary keys", () => {
   expect(
     failure(
