@@ -1,36 +1,50 @@
 #!/usr/bin/env node
-// Generate src/domain/managed/wpfBamlKnownTypes.ts from a dotnet/wpf checkout.
+// Generate src/domain/managed/wpfBamlKnownTypes.ts from pinned dotnet/wpf
+// sources.
 //
-//   node scripts/generate-wpf-baml-known-types.mjs /path/to/wpf [commit]
+//   npm run generate:wpf-baml-known-types
 //
 // BAML names WPF's own types and properties by negative IDs. The IDs are the
 // order of the KnownElements and KnownProperties enums in KnownTypes.cs; the
 // property owners come from Baml2006KnownTypes.cs, which the runtime's
-// Baml2006Reader uses. The output records the commit and file digests.
+// Baml2006Reader uses. Each source is fetched at the pinned commit and must
+// match its recorded digest, so a regenerated table is reproducible.
 
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
+const COMMIT = "bddc4298f5d714c9bc5d8a7441a14ef415c4be32";
 const MARKUP =
   "src/Microsoft.DotNet.Wpf/src/PresentationFramework/System/Windows/Markup";
-const [checkout, commit = "unknown"] = process.argv.slice(2);
-if (checkout === undefined) {
-  console.error(
-    "usage: generate-wpf-baml-known-types.mjs <wpf checkout> [commit]",
-  );
-  process.exit(2);
-}
-const read = (relative) => {
-  const bytes = readFileSync(join(checkout, MARKUP, relative));
-  return {
-    text: bytes.toString("utf8").replace(/^﻿/u, ""),
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-  };
+const SOURCES = {
+  knownTypes: {
+    path: `${MARKUP}/KnownTypes.cs`,
+    sha256: "cbfa1cff7bcc88a7b8dd92f9d7e0c9aef22d8c850cde35e96dae83393573c864",
+  },
+  baml2006: {
+    path: `${MARKUP}/Baml2006/Baml2006KnownTypes.cs`,
+    sha256: "4fc0f27f7a312e5f433bef93548a15e66e0645ea984a9abd9e28676519fd22e6",
+  },
 };
-const knownTypes = read("KnownTypes.cs");
-const baml2006 = read("Baml2006/Baml2006KnownTypes.cs");
+const TARGET = fileURLToPath(
+  new URL("../src/domain/managed/wpfBamlKnownTypes.ts", import.meta.url),
+);
+
+const fetchSource = async ({ path, sha256 }) => {
+  const response = await fetch(
+    `https://raw.githubusercontent.com/dotnet/wpf/${COMMIT}/${path}`,
+  );
+  if (!response.ok) throw new Error(`${path}: HTTP ${String(response.status)}`);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  if (digest !== sha256)
+    throw new Error(`${path}: SHA-256 ${digest} differs from ${sha256}`);
+  return { text: bytes.toString("utf8").replace(/^\uFEFF/u, ""), sha256 };
+};
+const knownTypes = await fetchSource(SOURCES.knownTypes);
+const baml2006 = await fetchSource(SOURCES.baml2006);
+const commit = COMMIT;
 
 const enumMembers = (source, name) => {
   const body = new RegExp(
@@ -124,11 +138,8 @@ export const WPF_BAML_KNOWN_STRINGS: ReadonlyMap<number, string> = new Map([
 ${strings.map(([id, value]) => `  [${id}, ${JSON.stringify(value)}],`).join("\n")}
 ]);
 `;
-const target = resolve(
-  fileURLToPath(new URL("..", import.meta.url)),
-  "src/domain/managed/wpfBamlKnownTypes.ts",
-);
-writeFileSync(target, output);
+const target = TARGET;
+await writeFile(target, output);
 console.log(
   `${types.length} types, ${properties.size} properties, ${strings.length} strings -> ${target}`,
 );
