@@ -2,7 +2,7 @@
 ---
 
 
-## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-04)
+## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-05)
 
 
 ### ⚠ BREAKING CHANGES
@@ -474,6 +474,7 @@
 * **cursor:** share plugin string field validation ([#16126](https://github.com/morluto/rea/issues/16126)) ([f6cd4c8](https://github.com/morluto/rea/commit/f6cd4c842bcaeddc5bf8b8ec47f6d83fc2f9616e))
 * **dates:** share Gregorian calendar day validation ([#15463](https://github.com/morluto/rea/issues/15463)) ([9630249](https://github.com/morluto/rea/commit/963024935e46743f08d273e31fc4811cf3327ddc))
 * **dds:** use one map for storage geometry ([#16723](https://github.com/morluto/rea/issues/16723)) ([05cd2ec](https://github.com/morluto/rea/commit/05cd2ec61b0414f10c20fd8fd87689ce5c423560))
+* **deb:** classify dependency architecture polarity once ([#16871](https://github.com/morluto/rea/issues/16871)) ([554c752](https://github.com/morluto/rea/commit/554c752d383457926d5f0dff50e4465be2d5a8ff))
 * **deb:** count relationship separators in one branch ([#15895](https://github.com/morluto/rea/issues/15895)) ([dba4dc2](https://github.com/morluto/rea/commit/dba4dc246a8911a5ff343b153e3ad664542ba588))
 * **debian:** retain one tar inventory result ([#15743](https://github.com/morluto/rea/issues/15743)) ([d81ec91](https://github.com/morluto/rea/commit/d81ec9193fe95ea67ef2f983d71e3de4b1f5f239))
 * **deb:** reuse observed file evidence assembly ([#16021](https://github.com/morluto/rea/issues/16021)) ([fa712e9](https://github.com/morluto/rea/commit/fa712e9aa7328484e51dd8c75b7575ca8cdf8903))
