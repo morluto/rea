@@ -8,8 +8,8 @@ export const hasGzipMagic = (prefix: Uint8Array): boolean =>
   prefix[2] === 0x08;
 
 /** Deflate expands at most about 1032:1; keep format probing bounded. */
-const GZIP_PROBE_INPUT_BYTES = 2048;
-const GZIP_PROBE_OUTPUT_BYTES = 4 * 1024 * 1024;
+export const GZIP_PROBE_INPUT_BYTES = 2048;
+export const GZIP_PROBE_OUTPUT_BYTES = 4 * 1024 * 1024;
 
 /** Bytes of a complete RFC 1952 header, including its optional fields. */
 const gzipHeaderBytes = (prefix: Uint8Array): number | undefined => {
