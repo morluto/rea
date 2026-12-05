@@ -20,9 +20,9 @@ const CAPTURE_SHARED_INPUTS = [
   "src/process/LinuxResourceLimits*",
   "scripts/ci/require-provider-tests.mjs",
 ];
-// Process owners that the real Rizin gates import directly. They sit on the
-// shared process boundary, which several lanes name, so they select the Rizin
-// lane early rather than through single-owner path evidence.
+// Process owners that the real Rizin gates or their helpers import. They sit
+// on the shared process boundary, which several lanes name, so they select the
+// Rizin lane early rather than through single-owner path evidence.
 const RIZIN_SHARED_INPUTS = [
   "src/process/ownedDebuggerSession.ts",
   "src/process/ProviderProcess.ts",

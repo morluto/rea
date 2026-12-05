@@ -44,7 +44,7 @@ jobs:
         # Official static Linux x86_64 releases from github.com/rizinorg/rizin.
         # Rizin publishes no signature or checksum file. 0.9.1's hash is the
         # digest GitHub shows for the release asset; 0.7.4's asset has no
-        # digest, so its hash comes from a maintainer download (see
+        # digest, so its hash comes from a contributor's download (see
         # docs/testing-lanes.md).
         include:
           - version: "0.9.1"

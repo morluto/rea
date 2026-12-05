@@ -50,10 +50,10 @@ both legs; the inferior TTY gate runs on the 0.7.4 leg only. The job summary
 records the Rizin binary, its version banner and the archive hash. Each leg
 downloads its archive (more than 100 MB) on every run.
 
-| Rizin | Asset (format: `tar.xz`)            | Size (bytes) | Pinned SHA-256 source                         | Checked    |
-| ----- | ----------------------------------- | ------------ | --------------------------------------------- | ---------- |
-| 0.9.1 | `rizin-v0.9.1-static-x86_64.tar.xz` | 137,626,404  | GitHub release asset digest                   | 2026-11-11 |
-| 0.7.4 | `rizin-v0.7.4-static-x86_64.tar.xz` | 109,416,864  | Maintainer download (the asset has no digest) | 2026-11-11 |
+| Rizin | Asset (format: `tar.xz`)            | Size (bytes) | Pinned SHA-256 source                          | Checked    |
+| ----- | ----------------------------------- | ------------ | ---------------------------------------------- | ---------- |
+| 0.9.1 | `rizin-v0.9.1-static-x86_64.tar.xz` | 137,626,404  | GitHub release asset digest                    | 2026-11-11 |
+| 0.7.4 | `rizin-v0.7.4-static-x86_64.tar.xz` | 109,416,864  | Contributor download (the asset has no digest) | 2026-11-11 |
 
 The assets come from
 `https://github.com/rizinorg/rizin/releases/download/v<version>/`. Rizin
