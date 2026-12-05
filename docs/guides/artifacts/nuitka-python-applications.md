@@ -179,6 +179,13 @@ recognized, for candidates that are then rejected as well, and `member_count`
 stops a TOC before its surplus entries are read; an allowance that ends
 recognition reports `limited` for that parameter instead of a layout.
 
+The walks behind repeated `.bytecode` anchors share one allowance too, sized
+by `metadata_read_bytes` and never larger than the image itself, so a crafted
+image full of anchor-like bytes stays linear instead of quadratic. Only the
+bytes a walk actually examined are charged: a blob whose end is proved before
+the allowance runs out is still located, however large the section behind it
+is, and a genuine stop names `metadata_read_bytes` as the parameter to raise.
+
 ## Workflows
 
 The CLI accepts a plain directory path for standalone dists; MCP reaches
@@ -261,4 +268,4 @@ carrier, dialect, CRC, archive-mode, TOC-variant and signature facts per
 sample. It downloads nothing and never executes the artifacts.
 `scripts/fixtures/nuitka/generate.mjs` builds samples with a pinned Nuitka;
 sample sources, platform lanes and environment requirements are listed in
-[Nuitka compiled artifacts](testing-lanes.md#nuitka-compiled-artifacts).
+[Nuitka compiled artifacts](../../testing-lanes.md#nuitka-compiled-artifacts).

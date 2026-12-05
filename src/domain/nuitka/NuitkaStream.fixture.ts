@@ -68,6 +68,8 @@ export interface NuitkaFixtureMember {
   readonly flags?: number;
   /** POSIX symlink entries: target name, no size/crc/content follow. */
   readonly linkTarget?: string;
+  /** Exact target bytes; overrides `linkTarget` for invalid UTF-8 samples. */
+  readonly linkTargetBytes?: Buffer;
   readonly content?: Buffer;
   /** Presence writes the CRC field; `"zero"` writes the unusable value 0. */
   readonly crc32?: number | "zero";
@@ -98,11 +100,14 @@ export const posixStreamRecord = (member: NuitkaFixtureMember): Buffer => {
   const flags = member.flags ?? 0;
   parts.push(fixtureU8(flags));
   if ((flags & 0b10) !== 0) {
-    if (member.linkTarget === undefined)
+    const target =
+      member.linkTargetBytes ??
+      (member.linkTarget === undefined
+        ? undefined
+        : Buffer.from(member.linkTarget, "utf8"));
+    if (target === undefined)
       throw new Error("posix symlink fixture member needs linkTarget");
-    parts.push(
-      Buffer.concat([Buffer.from(member.linkTarget, "utf8"), Buffer.from([0])]),
-    );
+    parts.push(Buffer.concat([target, Buffer.from([0])]));
     return Buffer.concat(parts);
   }
   const content = member.content ?? Buffer.alloc(0);
@@ -189,15 +194,30 @@ export const kayPerFilePayload = (
   const withCrc = withChecksums(options);
   const parts: Buffer[] = [NUITKA_KAY_MAGIC];
   for (const member of withCrc.members) {
-    if ((member.flags ?? 0) & 0b10)
-      throw new Error("per-file fixture does not model symlink entries");
+    const nameBytes = memberNameBytes(member, withCrc.dialect);
+    // POSIX records keep the u8 flags byte; Windows records carry none.
+    const flags =
+      withCrc.dialect === "posix" ? [fixtureU8(member.flags ?? 0)] : [];
+    if ((member.flags ?? 0) & 0b10) {
+      const target =
+        member.linkTargetBytes ??
+        (member.linkTarget === undefined
+          ? undefined
+          : Buffer.from(member.linkTarget, "utf8"));
+      if (withCrc.dialect !== "posix" || target === undefined)
+        throw new Error("per-file symlink fixture needs a POSIX target name");
+      parts.push(
+        nameBytes,
+        ...flags,
+        Buffer.concat([target, Buffer.from([0])]),
+      );
+      continue;
+    }
     const content = member.content ?? Buffer.alloc(0);
     const frame = zstdCompressSync(content);
     parts.push(
-      memberNameBytes(member, withCrc.dialect),
-      // POSIX records keep the u8 flags byte; Windows
-      // records carry none.
-      ...(withCrc.dialect === "posix" ? [fixtureU8(member.flags ?? 0)] : []),
+      nameBytes,
+      ...flags,
       fixtureU64(content.length),
       memberCrcBytes(member),
       fixtureU32(frame.length),

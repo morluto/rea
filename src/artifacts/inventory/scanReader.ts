@@ -70,6 +70,7 @@ import {
   type StandaloneAnnotationBudgets,
 } from "../nuitka/NuitkaStandaloneAnnotation.js";
 import { DEFAULT_NUITKA_READER_LIMITS } from "../../domain/artifactReaderLimits.js";
+import { nuitkaStoredCrc32 } from "../../domain/nuitka/NuitkaWireFormat.js";
 import {
   openMemberStreamRangeReader,
   type ArtifactMemberRangeReader,
@@ -742,11 +743,12 @@ const digestArtifactEntry = async (
     },
   );
   reconstruction?.regionOrder.push(entry.path);
+  const observedCrc32Value = observedCrc32 >>> 0;
   const observed =
     claim?.algorithm === "md5"
       ? digest.md5
       : claim?.algorithm === "nuitka-crc32"
-        ? (observedCrc32 >>> 0).toString(16).padStart(8, "0")
+        ? observedCrc32Value.toString(16).padStart(8, "0")
         : digest.sha256;
   if (claim !== null && observed === undefined)
     throw new ArtifactReaderFailure(
@@ -754,7 +756,14 @@ const digestArtifactEntry = async (
       "The selected integrity digest was not computed",
       { integrityCheck: "declared-digest" },
     );
-  const mismatched = claim !== null && claim.digest !== observed;
+  // The producer stores `crc32 or 1`: an empty member computes 0 and is
+  // stored as 1. Compare the stored form while `observed` keeps the raw
+  // computed fact in the integrity details.
+  const comparable =
+    claim?.algorithm === "nuitka-crc32"
+      ? nuitkaStoredCrc32(observedCrc32Value).toString(16).padStart(8, "0")
+      : observed;
+  const mismatched = claim !== null && claim.digest !== comparable;
   const sliceHeader =
     entry.kind === "slice"
       ? classifyArtifactHeader(digest, digest.bytes)

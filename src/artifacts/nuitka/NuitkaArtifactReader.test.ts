@@ -117,6 +117,7 @@ interface ObservedEntry {
   readonly declaredSize: number | null;
   readonly compressedSize: number | null;
   readonly executable: boolean | null;
+  readonly linkTarget: ArtifactEntry["linkTarget"];
   readonly limitations: readonly string[];
   readonly metadata: Record<string, unknown> | undefined;
 }
@@ -137,6 +138,7 @@ const collectEntries = async (
       declaredSize: entry.declaredSize,
       compressedSize: entry.compressedSize,
       executable: entry.executable,
+      linkTarget: entry.linkTarget,
       limitations: entry.limitations,
       metadata: entry.formatMetadata as Record<string, unknown> | undefined,
     });
@@ -218,6 +220,61 @@ describe("nuitka artifact reader member occurrences", () => {
     }
   });
 
+  it("carries invalid symlink target bytes into link_target_hex", async () => {
+    // A decoded invalid byte is escaped in the Nuitka text form; the exact
+    // target bytes stay in hex so two such targets never compare equal. The
+    // shared field follows the other readers: no wire terminator, and no
+    // invented text for bytes that are not valid UTF-8.
+    const { bytes } = peRdataCarrier(
+      kaxPayload({
+        dialect: "posix",
+        members: [
+          { name: "link", flags: 2, linkTargetBytes: Buffer.from([0xff]) },
+        ],
+      }),
+    );
+    const fixture = await readerOverBytes(bytes);
+    try {
+      const { entries } = await collectEntries(fixture.reader);
+      const link = entries.find((entry) => entry.kind === "symlink");
+      expect(link?.linkTarget).toEqual({ text: null, hex: "ff" });
+      expect(link?.metadata).toMatchObject({
+        link_target: "\\xff",
+        link_target_hex: "ff00",
+      });
+    } finally {
+      await fixture.release();
+    }
+  });
+
+  it("shares symlink target bytes without the wire terminator", async () => {
+    const target = Buffer.from("target.bin", "utf8");
+    const { bytes } = peRdataCarrier(
+      kaxPayload({
+        dialect: "posix",
+        members: [{ name: "link", flags: 2, linkTargetBytes: target }],
+      }),
+    );
+    const fixture = await readerOverBytes(bytes);
+    try {
+      const { entries } = await collectEntries(fixture.reader);
+      const link = entries.find((entry) => entry.kind === "symlink");
+      // The same link in a directory or another archive carries exactly these
+      // bytes, so the two inventories no longer compare as changed.
+      expect(link?.linkTarget).toEqual({
+        text: "target.bin",
+        hex: target.toString("hex"),
+      });
+      // The full NUL-terminated wire spelling survives in Nuitka metadata.
+      expect(link?.metadata).toMatchObject({
+        link_target: "target.bin",
+        link_target_hex: `${target.toString("hex")}00`,
+      });
+    } finally {
+      await fixture.release();
+    }
+  });
+
   it("keeps Windows executable and symlink facts undeclared with a limitation", async () => {
     const { bytes } = peRdataCarrier(
       kaxPayload({
@@ -238,7 +295,7 @@ describe("nuitka artifact reader member occurrences", () => {
         ["data", "directory"],
       ]);
       const first = entries[0]!;
-      expect(first.executable).toBe(false);
+      expect(first.executable).toBeNull();
       expect(first.metadata).toMatchObject({
         encoding: "windows-utf16le",
         flags: null,
@@ -348,6 +405,12 @@ describe("nuitka artifact reader stream layouts", () => {
         chunk_name: "hello",
         chunk_count: 1,
       });
+      // Module pages carry an absolute file position, like the root blob;
+      // the decoder's chunk offset is relative to that blob.
+      expect(typeof draft?.constants_blob?.offset).toBe("number");
+      expect(draft?.modules[0]?.constant_blob?.offset).toBeGreaterThan(
+        draft!.constants_blob!.offset,
+      );
       expect(draft?.constants).toEqual([
         expect.objectContaining({ module_name: "hello", index: 0 }),
         expect.objectContaining({ module_name: "hello", index: 1 }),
@@ -1136,6 +1199,27 @@ describe("nuitka artifact reader member CRC checks", () => {
     }
   });
 
+  it("matches an empty member's stored CRC 1 against its computed zero", () => {
+    // The producer writes `crc32 or 1`, so an empty file computes 0 and is
+    // stored as 1; the verifier compares the stored form but keeps the raw
+    // computed value in the observed fact.
+    const recorded: NuitkaMemberCheck[] = [];
+    const verify = nuitkaMemberCrcVerifier(1, 0, "empty.bin", (check) => {
+      recorded.push(check);
+    });
+
+    expect(() => verify(0)).not.toThrow();
+    expect(recorded).toEqual([
+      {
+        entryIndex: 0,
+        path: "empty.bin",
+        status: "matched",
+        declaredCrc32: 1,
+        actualCrc32: 0,
+      },
+    ]);
+  });
+
   it("records mismatched and fails typed with declared and actual CRC values", async () => {
     const recorded: NuitkaMemberCheck[] = [];
     const verify = nuitkaMemberCrcVerifier(
@@ -1908,6 +1992,128 @@ describe("fat Mach-O slice inventory", () => {
         "slices/arm64/arm.txt",
         "slices/x86_64/x64.txt",
       ]);
+    } finally {
+      await fixture.release();
+    }
+  });
+
+  it("preserves repeated stored member paths across fat slices", async () => {
+    const arm = machoConstCarrier(
+      kayPerFilePayload({
+        dialect: "posix",
+        members: [
+          { name: "café.bin", content: Buffer.from("arm-a", "utf8") },
+          { name: "cafe\u0301.bin", content: Buffer.from("arm-b", "utf8") },
+        ],
+      }),
+      MACHO_CPUTYPE_ARM64,
+    );
+    const x64 = machoConstCarrier(
+      kayPerFilePayload({
+        dialect: "posix",
+        members: [
+          { name: "café.bin", content: Buffer.from("x64-a", "utf8") },
+          { name: "cafe\u0301.bin", content: Buffer.from("x64-b", "utf8") },
+        ],
+      }),
+      MACHO_CPUTYPE_X64,
+    );
+    const fat = fatMachoCarrier([
+      { cpuType: MACHO_CPUTYPE_X64, image: x64.bytes },
+      { cpuType: MACHO_CPUTYPE_ARM64, image: arm.bytes },
+    ]);
+    const fixture = await readerOverBytes(fat.bytes);
+    try {
+      const all = await collectAll(fixture.reader);
+      expect(
+        all.filter(
+          (entry) => entry.kind === "file" && entry.path.endsWith("/café.bin"),
+        ),
+      ).toHaveLength(4);
+    } finally {
+      await fixture.release();
+    }
+  });
+
+  it("shares path_nodes across fat slices", async () => {
+    const arm = machoConstCarrier(
+      kayPerFilePayload({
+        dialect: "posix",
+        members: [{ name: "arm.txt", content: Buffer.from("arm", "utf8") }],
+      }),
+      MACHO_CPUTYPE_ARM64,
+    );
+    const x64 = machoConstCarrier(
+      kayPerFilePayload({
+        dialect: "posix",
+        members: [{ name: "x64.txt", content: Buffer.from("x64", "utf8") }],
+      }),
+      MACHO_CPUTYPE_X64,
+    );
+    const fat = fatMachoCarrier([
+      { cpuType: MACHO_CPUTYPE_X64, image: x64.bytes },
+      { cpuType: MACHO_CPUTYPE_ARM64, image: arm.bytes },
+    ]);
+    const fixture = await readerOverBytes(fat.bytes, {
+      ...DEFAULT_NUITKA_READER_LIMITS,
+      path_nodes: 4,
+    });
+    try {
+      // The final namespace has `slices`, two slice directories and two
+      // members: five nodes, even though each slice alone has three.
+      await expect(async () => {
+        for await (const _entry of fixture.reader.entries()) {
+          // The shared path budget fails before publication.
+        }
+      }).rejects.toSatisfy((failure: unknown) => {
+        expectLimitDetail(failure, "artifact_limits.nuitka.path_nodes", {
+          unit: "count",
+        });
+        expectBoundary(failure, "memory");
+        return true;
+      });
+    } finally {
+      await fixture.release();
+    }
+  });
+
+  it("shares representation_bytes across fat slices", async () => {
+    const arm = machoConstCarrier(
+      kayPerFilePayload({
+        dialect: "posix",
+        members: [{ name: "arm.txt", content: Buffer.from("arm", "utf8") }],
+      }),
+      MACHO_CPUTYPE_ARM64,
+    );
+    const x64 = machoConstCarrier(
+      kayPerFilePayload({
+        dialect: "posix",
+        members: [{ name: "x64.txt", content: Buffer.from("x64", "utf8") }],
+      }),
+      MACHO_CPUTYPE_X64,
+    );
+    const fat = fatMachoCarrier([
+      { cpuType: MACHO_CPUTYPE_X64, image: x64.bytes },
+      { cpuType: MACHO_CPUTYPE_ARM64, image: arm.bytes },
+    ]);
+    const fixture = await readerOverBytes(fat.bytes, {
+      ...DEFAULT_NUITKA_READER_LIMITS,
+      representation_bytes: 100,
+    });
+    try {
+      await expect(async () => {
+        for await (const _entry of fixture.reader.entries()) {
+          // The shared representation budget fails before publication.
+        }
+      }).rejects.toSatisfy((failure: unknown) => {
+        expectLimitDetail(
+          failure,
+          "artifact_limits.nuitka.representation_bytes",
+          { effective_value: 100, unit: "bytes" },
+        );
+        expectBoundary(failure, "memory");
+        return true;
+      });
     } finally {
       await fixture.release();
     }

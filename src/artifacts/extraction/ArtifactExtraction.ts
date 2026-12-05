@@ -263,6 +263,20 @@ export const materializeArtifactInventoryInScope = async (
       snapshot.occurrences,
       input.occurrenceIds,
     );
+  const rootOccurrence = snapshot.occurrences.find(
+    (occurrence) => occurrence.logical_path === ".",
+  );
+  if (
+    activeOccurrences.length === 0 &&
+    snapshot.manifest.root_format === "mach-o-universal" &&
+    rootOccurrence?.artifact_format === "nuitka"
+  )
+    throw unsupportedTarget(
+      "extract_artifact",
+      input.selectedPath ?? input.inputPath,
+      snapshot.manifest.root_format,
+      "No extractable Nuitka payload members: the verified universal target is metadata-only.",
+    );
   const neededNodes = new Set(
     activeOccurrences.map(({ artifact_id: id }) => id),
   );
@@ -819,10 +833,7 @@ const hasExecutablePack = async (
   if (nuitka.status === "located" && metadataOnly === undefined) return true;
   const nuitkaStopped =
     nuitka.status === "limited" && !gatedBySize(nuitka)
-      ? new ArtifactReaderFailure(
-          "limit",
-          `Nuitka structure recognition stopped before payload evidence: ${nuitka.message}`,
-        )
+      ? probes.nuitkaLimitFailure(nuitka)
       : nuitka.status === "unsupported"
         ? unsupportedTarget(
             "extract_artifact",

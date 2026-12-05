@@ -100,13 +100,18 @@ export const observePyInstallerCookie = async (
   handle: FileHandle,
   fileSize: number,
   signal?: AbortSignal,
+  tailBytes?: number,
 ): Promise<Result<PyInstallerCookieObservation, PyInstallerFailure>> => {
   if (
     !Number.isSafeInteger(fileSize) ||
     fileSize < PYINSTALLER_COOKIE_V20_BYTES
   )
     return ok({ state: "absent" });
-  const tailSize = Math.min(fileSize, PYINSTALLER_COOKIE_SEARCH_BYTES);
+  const tailSize = Math.min(
+    fileSize,
+    PYINSTALLER_COOKIE_SEARCH_BYTES,
+    tailBytes ?? PYINSTALLER_COOKIE_SEARCH_BYTES,
+  );
   const read = await readPyInstallerBytes(handle, {
     measuredEnd: fileSize,
     position: fileSize - tailSize,

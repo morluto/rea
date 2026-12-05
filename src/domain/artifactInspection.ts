@@ -430,7 +430,12 @@ const nuitkaProbes = (
   nuitka: NonNullable<ArtifactInventoryResult["nuitka"]>,
 ): ArtifactInspectionResult["next_probes"] =>
   [
-    ...(nuitka.payload === null
+    // A fat KAX/KAY inventory intentionally has `payload: null` at the root
+    // because each slice owns its payload; its regular members under
+    // `slices/` stay extractable. Only that root case is widened: a directory
+    // or member-scope payload absence still names no extractable payload.
+    ...(nuitka.payload === null &&
+    !(nuitka.scope === "root" && nuitka.layout_family === "kax-kay-stream")
       ? []
       : [
           {

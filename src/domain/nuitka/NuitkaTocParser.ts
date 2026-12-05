@@ -96,18 +96,41 @@ export type NuitkaTocParseResult =
       /** A caller allowance stopped a reading before it was decided, so the
        * bytes support no verdict; raising that limit is the only recovery. */
       readonly status: "budget";
-      readonly budget: "member_count" | "expanded_bytes";
+      readonly budget: NuitkaTocBudgetStop;
       readonly tocOffset: number;
       readonly tocSize: number;
     };
 
-/** Caller allowances for TOC parsing. Both are optional and bound work before
- * it is done: a record beyond `maxEntries` is not read, and a compressed body
- * longer than `expandedBytesRemaining` is never materialized. */
+export type NuitkaTocBudgetStop =
+  | "member_count"
+  | "expanded_bytes"
+  | "candidate_walk";
+
+/** Shared work allowance for TOC admission. A rejected candidate spends from
+ * it too, so repeated TOC-shaped sites cannot make carrier recognition
+ * quadratic; an exhausted allowance leaves the reading undecided. */
+export interface NuitkaTocReadBudget {
+  remainingBytes: number;
+}
+
+/** Caller allowances for TOC parsing. All are optional and bound work before
+ * it is done: a record beyond `maxEntries` is not read, a compressed body
+ * longer than `expandedBytesRemaining` is never materialized, and record
+ * walks stop when `readBudget` is spent. */
 export interface NuitkaTocParseOptions {
   readonly maxEntries?: number;
   readonly expandedBytesRemaining?: number;
+  readonly readBudget?: NuitkaTocReadBudget;
 }
+
+/** The budget stop reported when the two entry layouts disagree: a spent
+ * shared allowance outranks a single reading's own limits because the other
+ * layout cannot be decided without more work. */
+const TOC_BUDGET_PRIORITY: readonly NuitkaTocBudgetStop[] = [
+  "candidate_walk",
+  "member_count",
+  "expanded_bytes",
+];
 
 interface TocEntryReading {
   readonly ok: true;
@@ -122,15 +145,15 @@ interface TocEntryFailure {
   readonly reason: string;
   readonly entryIndex: number | null;
   readonly offset: number | null;
-  /** Set when the member count allowance, not the bytes, ended the reading. */
-  readonly budgetStop?: "member_count";
+  /** Set when an allowance, not the bytes, ended the reading. */
+  readonly budgetStop?: "member_count" | "candidate_walk";
 }
 
 const fail = (
   entryIndex: number | null,
   offset: number | null,
   reason: string,
-  budgetStop?: "member_count",
+  budgetStop?: "member_count" | "candidate_walk",
 ): TocEntryFailure => ({
   ok: false,
   entryIndex,
@@ -140,31 +163,39 @@ const fail = (
 });
 
 /** Reads the NUL-terminated name (or link target) starting at `start`,
- * bounded by the TOC end; rejects empty names and over-limit spellings. */
+ * bounded by the TOC end; rejects empty names and over-limit spellings. The
+ * scan itself spends from the shared allowance so a rejected candidate's
+ * name search cannot be free. */
 const readNulName = (
   payload: Buffer,
   start: number,
   tocEnd: number,
   entryIndex: number,
   label: string,
+  spend: (bytes: number) => void,
 ):
   | { ok: true; name: string; hex: string; cursorAfter: number }
   | TocEntryFailure => {
-  const nul = payload.indexOf(0, start);
-  if (nul === -1 || nul >= tocEnd)
+  const nul = payload.subarray(start, tocEnd).indexOf(0);
+  spend(nul === -1 ? tocEnd - start : nul + 1);
+  if (nul === -1)
     return fail(
       entryIndex,
       start,
       `${label} is not NUL-terminated within the TOC`,
     );
-  if (nul === start) return fail(entryIndex, start, `${label} is empty`);
+  const nulAt = start + nul;
+  if (nulAt === start) return fail(entryIndex, start, `${label} is empty`);
   try {
-    const decoded = decodeNuitkaName(payload.subarray(start, nul + 1), "posix");
+    const decoded = decodeNuitkaName(
+      payload.subarray(start, nulAt + 1),
+      "posix",
+    );
     return {
       ok: true,
       name: decoded.name,
       hex: decoded.hex,
-      cursorAfter: nul + 1,
+      cursorAfter: nulAt + 1,
     };
   } catch (error) {
     return fail(
@@ -175,11 +206,16 @@ const readNulName = (
   }
 };
 
+const NUITKA_TOC_WALK_BUDGET_EXCEEDED = Symbol(
+  "nuitka toc walk budget exceeded",
+);
+
 const readTocEntries = (
   payload: Buffer,
   span: { readonly start: number; readonly end: number },
   withCrc: boolean,
   maxEntries: number | undefined,
+  readBudget?: NuitkaTocReadBudget,
 ): TocEntryReading | TocEntryFailure => {
   const { start: tocStart, end: tocEnd } = span;
   const reader = new BinaryReader(payload, true, "nuitka TOC");
@@ -189,103 +225,126 @@ const readTocEntries = (
   let seenLast = false;
   let lastFlaggedIndex = -1;
   let declaredTotal = 0;
-  while (cursor < tocEnd) {
-    if (seenLast)
-      return fail(
-        lastFlaggedIndex,
-        cursor,
-        "entry follows the LAST-flagged entry",
-      );
-    // The allowance binds before the record is read: a TOC with more members
-    // than the caller admits stays undecided instead of being projected.
-    if (maxEntries !== undefined && entries.length >= maxEntries)
-      return fail(
-        entryIndex,
-        cursor,
-        `member record ${entryIndex} is beyond the admitted member count ${maxEntries}`,
-        "member_count",
-      );
-    if (cursor + NUITKA_U32_SIZE + NUITKA_U64_SIZE > tocEnd)
-      return fail(entryIndex, cursor, "entry fixed fields are truncated");
-    const flags = reader.u32(cursor);
-    if ((flags & ~NUITKA_TOC_FLAGS_MASK) !== 0)
-      return fail(
-        entryIndex,
-        cursor,
-        `entry flags have reserved bits set (0x${flags.toString(16)})`,
-      );
-    const symlink = (flags & NUITKA_TOC_FLAG_SYMLINK) !== 0;
-    const crcOffset = cursor + NUITKA_U32_SIZE;
-    // The CRC field exists only for regular entries in the caching
-    // layout; symlink entries skip it (fixture/upstream record shape).
-    const sizeOffset = crcOffset + (withCrc && !symlink ? NUITKA_U32_SIZE : 0);
-    if (sizeOffset + NUITKA_U64_SIZE > tocEnd)
-      return fail(entryIndex, cursor, "entry fixed fields are truncated");
-    const size = reader.word(sizeOffset, 64);
-    if (size > BigInt(Number.MAX_SAFE_INTEGER))
-      return fail(
-        entryIndex,
-        sizeOffset,
-        "entry size exceeds the supported range",
-      );
-    let cursorAfter = sizeOffset + NUITKA_U64_SIZE;
-    const name = readNulName(
-      payload,
-      cursorAfter,
-      tocEnd,
-      entryIndex,
-      "entry name",
-    );
-    if (!name.ok) return name;
-    cursorAfter = name.cursorAfter;
-    let crc32: number | null = null;
-    if (symlink) {
-      const target = readNulName(
+  const spend = (bytes: number): void => {
+    if (readBudget === undefined) return;
+    if (bytes > readBudget.remainingBytes) {
+      readBudget.remainingBytes = 0;
+      throw NUITKA_TOC_WALK_BUDGET_EXCEEDED;
+    }
+    readBudget.remainingBytes -= bytes;
+  };
+  try {
+    while (cursor < tocEnd) {
+      if (seenLast)
+        return fail(
+          lastFlaggedIndex,
+          cursor,
+          "entry follows the LAST-flagged entry",
+        );
+      // The allowance binds before the record is read: a TOC with more members
+      // than the caller admits stays undecided instead of being projected.
+      if (maxEntries !== undefined && entries.length >= maxEntries)
+        return fail(
+          entryIndex,
+          cursor,
+          `member record ${entryIndex} is beyond the admitted member count ${maxEntries}`,
+          "member_count",
+        );
+      if (cursor + NUITKA_U32_SIZE + NUITKA_U64_SIZE > tocEnd)
+        return fail(entryIndex, cursor, "entry fixed fields are truncated");
+      const flags = reader.u32(cursor);
+      if ((flags & ~NUITKA_TOC_FLAGS_MASK) !== 0)
+        return fail(
+          entryIndex,
+          cursor,
+          `entry flags have reserved bits set (0x${flags.toString(16)})`,
+        );
+      const symlink = (flags & NUITKA_TOC_FLAG_SYMLINK) !== 0;
+      const crcOffset = cursor + NUITKA_U32_SIZE;
+      // The CRC field exists only for regular entries in the caching
+      // layout; symlink entries skip it (fixture/upstream record shape).
+      const sizeOffset =
+        crcOffset + (withCrc && !symlink ? NUITKA_U32_SIZE : 0);
+      if (sizeOffset + NUITKA_U64_SIZE > tocEnd)
+        return fail(entryIndex, cursor, "entry fixed fields are truncated");
+      spend(sizeOffset + NUITKA_U64_SIZE - cursor);
+      const size = reader.word(sizeOffset, 64);
+      if (size > BigInt(Number.MAX_SAFE_INTEGER))
+        return fail(
+          entryIndex,
+          sizeOffset,
+          "entry size exceeds the supported range",
+        );
+      let cursorAfter = sizeOffset + NUITKA_U64_SIZE;
+      const name = readNulName(
         payload,
         cursorAfter,
         tocEnd,
         entryIndex,
-        "link target",
+        "entry name",
+        spend,
       );
-      if (!target.ok) return target;
-      cursorAfter = target.cursorAfter;
-      entries.push({
-        index: entryIndex,
-        sourceName: name.name,
-        sourceNameHex: name.hex,
-        flags,
-        executable: (flags & NUITKA_TOC_FLAG_EXECUTABLE) !== 0,
-        symlink: true,
-        linkTarget: target.name,
-        linkTargetHex: target.hex,
-        declaredSize: null,
-        crc32: null,
-        contentOffset: null,
-      });
-    } else {
-      if (withCrc) crc32 = reader.u32(crcOffset);
-      const declaredSize = Number(size);
-      entries.push({
-        index: entryIndex,
-        sourceName: name.name,
-        sourceNameHex: name.hex,
-        flags,
-        executable: (flags & NUITKA_TOC_FLAG_EXECUTABLE) !== 0,
-        symlink: false,
-        linkTarget: null,
-        linkTargetHex: null,
-        declaredSize,
-        crc32,
-        contentOffset: tocEnd + declaredTotal,
-      });
-      declaredTotal += declaredSize;
+      if (!name.ok) return name;
+      cursorAfter = name.cursorAfter;
+      let crc32: number | null = null;
+      if (symlink) {
+        const target = readNulName(
+          payload,
+          cursorAfter,
+          tocEnd,
+          entryIndex,
+          "link target",
+          spend,
+        );
+        if (!target.ok) return target;
+        cursorAfter = target.cursorAfter;
+        entries.push({
+          index: entryIndex,
+          sourceName: name.name,
+          sourceNameHex: name.hex,
+          flags,
+          executable: (flags & NUITKA_TOC_FLAG_EXECUTABLE) !== 0,
+          symlink: true,
+          linkTarget: target.name,
+          linkTargetHex: target.hex,
+          declaredSize: null,
+          crc32: null,
+          contentOffset: null,
+        });
+      } else {
+        if (withCrc) crc32 = reader.u32(crcOffset);
+        const declaredSize = Number(size);
+        entries.push({
+          index: entryIndex,
+          sourceName: name.name,
+          sourceNameHex: name.hex,
+          flags,
+          executable: (flags & NUITKA_TOC_FLAG_EXECUTABLE) !== 0,
+          symlink: false,
+          linkTarget: null,
+          linkTargetHex: null,
+          declaredSize,
+          crc32,
+          contentOffset: tocEnd + declaredTotal,
+        });
+        declaredTotal += declaredSize;
+      }
+      if (flags & NUITKA_TOC_FLAG_LAST) {
+        seenLast = true;
+        lastFlaggedIndex = entryIndex;
+      }
+      cursor = cursorAfter;
+      entryIndex += 1;
     }
-    if (flags & NUITKA_TOC_FLAG_LAST) {
-      seenLast = true;
-      lastFlaggedIndex = entryIndex;
-    }
-    cursor = cursorAfter;
-    entryIndex += 1;
+  } catch (error) {
+    if (error === NUITKA_TOC_WALK_BUDGET_EXCEEDED)
+      return fail(
+        entryIndex,
+        cursor,
+        "the shared candidate-walk allowance is exhausted",
+        "candidate_walk",
+      );
+    throw error;
   }
   if (!seenLast)
     return fail(
@@ -377,7 +436,7 @@ export const parseNuitkaToc = (
     compression: "none" | "zstd";
   }[] = [];
   const failures: TocEntryFailure[] = [];
-  const budgetStops: ("member_count" | "expanded_bytes")[] = [];
+  const budgetStops: NuitkaTocBudgetStop[] = [];
 
   for (const withCrc of [false, true]) {
     const reading = readTocEntries(
@@ -385,6 +444,7 @@ export const parseNuitkaToc = (
       { start: tocOffset, end: tocEnd },
       withCrc,
       options.maxEntries,
+      options.readBudget,
     );
     if (!reading.ok) {
       failures.push(reading);
@@ -447,11 +507,16 @@ export const parseNuitkaToc = (
   );
   // A budget stop leaves its reading undecided, so it outranks the format
   // failure of the other layout: raising the limit is the recovery, never a
-  // verdict the bytes did not support.
-  if (budgetStops.length > 0)
+  // verdict the bytes did not support. When both layouts stop at different
+  // allowances, the fixed priority keeps the report independent of layout
+  // order: a spent shared walk hides every other verdict.
+  const budgetStop = TOC_BUDGET_PRIORITY.find((stop) =>
+    budgetStops.includes(stop),
+  );
+  if (budgetStop !== undefined)
     return {
       status: "budget",
-      budget: budgetStops[0]!,
+      budget: budgetStop,
       tocOffset,
       tocSize: header.tocSize,
     };

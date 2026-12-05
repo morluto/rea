@@ -699,7 +699,7 @@ const validateCompleteInventory = (
         "Integrity contradiction ID does not match its identity",
       );
   }
-  validateNuitkaReferences(inventory, occurrenceIds);
+  validateNuitkaReferences(inventory);
   const graphSha256 = artifactGraphDigest({
     nodes: inventory.nodes,
     occurrences: inventory.occurrences,
@@ -719,10 +719,10 @@ const validateCompleteInventory = (
  * modules. Incomplete sets skip this check because missing pages can
  * legitimately withhold referenced occurrences.
  */
-const validateNuitkaReferences = (
-  inventory: InventorySet,
-  occurrenceIds: ReadonlySet<string>,
-): void => {
+const validateNuitkaReferences = (inventory: InventorySet): void => {
+  const occurrenceIds = new Set(
+    inventory.occurrences.map(({ occurrence_id: id }) => id),
+  );
   const nuitka = inventory.nuitka;
   if (nuitka === undefined) return;
   for (const id of nuitka.subject_occurrence_ids)

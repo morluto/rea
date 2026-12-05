@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { decodeNuitkaConstantsBlob } from "../../domain/nuitka/NuitkaModuleDecoder.js";
 import { locateNuitkaConstantsBlob } from "./NuitkaConstantsBlobLocator.js";
 import type { NuitkaConstantsBlobLocation } from "./NuitkaConstantsBlobProbe.js";
 import {
@@ -12,10 +13,13 @@ import {
   commercialProtectedConstantsBlob,
   constantsBlobWithHeader,
   constantsStream,
+  constantValuesChunkPart,
   elfRoDataCarrier,
   emptyBytecodeChunkRegion,
+  fatMachoCarrier,
   fixtureCrc32,
   headerlessIncbinRegion,
+  machoConstCarrier,
   moduleConstantsBlobBody,
   NUITKA_BYTECODE_CHUNK_NAME,
   NUITKA_CONSTANTS_ANCHOR,
@@ -81,6 +85,31 @@ describe("legacy RT_RCDATA/3 locator", () => {
     expect(located.limitations.length).toBeGreaterThan(0);
   });
 
+  it("keeps an unknown protection and publishes no module or constant content", async () => {
+    const body = moduleConstantsBlobBody("hello_mod", [
+      { kind: "text", value: "hello" },
+    ]);
+    const image = peResource3Carrier(
+      constantsBlobWithHeader(body, { sizeOverride: body.length + 16 }),
+    );
+    const location = assertLocated(await locateNuitkaConstantsBlob(image));
+    expect(location.protection).toBe("unknown");
+
+    const decode = await decodeNuitkaConstantsBlob(
+      image.subarray(location.blobOffset, location.blobEnd),
+      {
+        declaredCrc32: location.declaredCrc32!,
+        declaredSize: location.declaredSize!,
+        protection: location.protection,
+      },
+    );
+
+    expect(decode.protection).toBe("unknown");
+    expect(decode.moduleListing).toBe("unknown");
+    expect(decode.modules).toEqual([]);
+    expect(decode.constants).toEqual([]);
+  });
+
   it("does not claim an opaque resource whose header contradicts its extent", async () => {
     // An ordinary RT_RCDATA/3 resource: zero CRC, zero declared size and
     // 32 opaque bytes. No header fact supports a Nuitka identification.
@@ -103,6 +132,28 @@ describe("legacy RT_RCDATA/3 locator", () => {
     const result = await locateNuitkaConstantsBlob(image);
 
     expect(result.kind).toBe("format-failure");
+  });
+});
+
+describe("fat Mach-O constants blobs", () => {
+  it("names later slices whose additional blobs are not decoded", async () => {
+    const first = moduleConstantsBlobBody("first_mod", [
+      { kind: "text", value: "first" },
+    ]);
+    const second = moduleConstantsBlobBody("second_mod", [
+      { kind: "text", value: "second" },
+    ]);
+    const fat = fatMachoCarrier([
+      { cpuType: 0x100000c, image: machoConstCarrier(first, 0x100000c).bytes },
+      { cpuType: 0x1000007, image: machoConstCarrier(second, 0x1000007).bytes },
+    ]);
+
+    const result = await locateNuitkaConstantsBlob(fat.bytes);
+
+    const located = assertLocated(result);
+    expect(located.limitations.join(" ")).toMatch(
+      /slice 1 carries another constants blob.*not published/,
+    );
   });
 });
 
@@ -279,6 +330,63 @@ describe("headerless incbin anchor", () => {
       metadataReadBytes: reachSectionEnd,
     });
     expect(control.kind).toBe("located");
+  });
+
+  it("bounds the total chunk-stream walk across rejected anchors", async () => {
+    // Every record repeats the anchor with a part whose closing byte is not
+    // the value end tag, so an anchor is rejected only after its walk reaches
+    // the section end. Each record is 22 bytes: without a shared allowance
+    // anchor N re-walks all remaining records, a quadratic number of visits.
+    const region = headerlessIncbinRegion(
+      Array.from({ length: 12 }, () => ({
+        name: NUITKA_BYTECODE_CHUNK_NAME,
+        part: Buffer.alloc(8, 0x11),
+      })),
+    );
+    const { bytes } = elfRoDataCarrier(region);
+
+    // The first anchor's 264-byte walk fits; the next anchor needs another
+    // 242 bytes and only 36 remain, so the boundary stays undecided.
+    const capped = await locateNuitkaConstantsBlob(bytes, {
+      anchorWalkBytes: 300,
+    });
+    expect(capped.kind).toBe("unknown");
+    if (capped.kind !== "unknown") return;
+    expect(capped.limitations.join("\n")).toMatch(/cross-anchor walk/);
+
+    // Working control: the same bytes with room for every rejected anchor
+    // still report the format failure the first anchor proved.
+    const control = await locateNuitkaConstantsBlob(bytes, {
+      anchorWalkBytes: 4096,
+    });
+    expect(control.kind).toBe("format-failure");
+  });
+
+  it("keeps a proved blob end when the walk allowance stops short of the section", async () => {
+    // A valid blob near the start of a much larger section: the walk reaches
+    // carrier bytes that are not a record while the allowance still covers
+    // the blob alone, so the boundary is proved rather than capped.
+    const chunks = [
+      { name: NUITKA_BYTECODE_CHUNK_NAME, part: bytecodeChunkPart(1) },
+      {
+        name: "app.main",
+        part: constantValuesChunkPart([{ kind: "text", value: "hello" }]),
+      },
+    ];
+    const region = headerlessIncbinRegion(chunks, {
+      trailingCarrier: Buffer.alloc(4096, 0x5a),
+    });
+    const { bytes, payloadOffset } = elfRoDataCarrier(region);
+    const anchorOffset =
+      payloadOffset + region.indexOf(NUITKA_CONSTANTS_ANCHOR);
+
+    const located = await locateNuitkaConstantsBlob(bytes, {
+      anchorWalkBytes: 512,
+    });
+
+    const blob = assertLocated(located);
+    expect(blob.blobOffset).toBe(anchorOffset);
+    expect(blob.blobEnd).toBe(anchorOffset + constantsStream(chunks).length);
   });
 });
 

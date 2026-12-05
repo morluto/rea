@@ -868,7 +868,7 @@ one domain-owned default policy. See [.NET bundles](../dotnet-bundles.md),
 [media asset headers](../media-asset-headers.md),
 [Android DTBO partition images](../android-dtbo.md),
 [Kubernetes audit logs](../guides/artifacts/kubernetes-audit-logs.md) and
-[Nuitka applications](../nuitka-python-applications.md) for format semantics.
+[Nuitka applications](../guides/artifacts/nuitka-python-applications.md) for format semantics.
 
 For [Android dynamic partition images](../guides/firmware/firmware-analysis.md#inventory-android-dynamic-partitions),
 `artifact_limits.android_super_image` bounds the declared metadata slot

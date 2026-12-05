@@ -1479,7 +1479,7 @@ examination and lists the unexamined range. No source recovery is provided:
 bytecode is reported as presence, size and declared counts, never exported as
 `.pyc` or decompiled, and native decompilation of the compiled code remains a
 separate native-analysis question. See
-[Nuitka Python applications](https://github.com/morluto/rea/blob/main/docs/nuitka-python-applications.md).
+[Nuitka Python applications](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/nuitka-python-applications.md).
 
 ## Deno compile executables
 

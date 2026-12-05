@@ -116,7 +116,7 @@ explicit path or endpoint and do not need it.
   inventory views for selected facts, then extract the stored members the
   question needs. Protection and module-listing statuses are evidence ceilings,
   and no source recovery is attempted. See
-  [Nuitka Python applications](https://github.com/morluto/rea/blob/main/docs/nuitka-python-applications.md).
+  [Nuitka Python applications](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/nuitka-python-applications.md).
 - Apple app plist, Interface Builder, asset catalog, or keyed archive resources:
   `open_bundle_resources`, then the selected resource tool. This does not
   require `CFBundleExecutable` or a deep provider. Resource sessions have no

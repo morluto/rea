@@ -373,13 +373,14 @@ export const classifyEmbeddedExecutablePackage = async (
     } else {
       // A packaged claim fully inside one KAX/KAY member's stored data span
       // is that member's nested format (annotated by the member annotator),
-      // not a same-level overlap; unprovable nesting stays a conflict.
+      // not a same-level overlap; unprovable nesting stays a conflict. Every
+      // admitted slice is checked, so a universal executable whose later
+      // Nuitka slice stores the archive still keeps its Nuitka inventories.
       const nestedPackaged =
         packaged !== undefined &&
-        structure.layout === "kax-kay-stream" &&
         (await probes.nestedInNuitkaStreamMember(
           { offset: packaged.archiveStart, length: packaged.packageLength },
-          structure,
+          [structure, ...(nuitka.slices ?? [])],
         ));
       const claims: ConfirmedRangeClaim[] = [
         ...(packaged === undefined || nestedPackaged
@@ -431,6 +432,19 @@ export const classifyEmbeddedExecutablePackage = async (
           },
         };
     }
+  }
+  if (nuitka.status === "limited") {
+    // A structure whose decompression the `expanded_bytes` budget stopped
+    // refuses the root when no other confirmed format claims it; with a
+    // confirmed PyInstaller or .NET package the choice stays with that
+    // package. A scan-budget stop stays a limited observation instead.
+    const expandedRefusal = probes.nuitkaExpandedBudgetFailure(nuitka);
+    if (
+      expandedRefusal !== undefined &&
+      packaged === undefined &&
+      dotnetHeader === undefined
+    )
+      throw expandedRefusal;
   }
   if (nativeFormat !== "mach-o-universal" && dotnetHeader !== undefined)
     return {

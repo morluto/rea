@@ -32,6 +32,13 @@ export const NUITKA_POSIX_FLAGS_MASK =
  */
 export const NUITKA_CRC_UNUSABLE_VALUE = 0;
 
+/** The CRC32 value a caching build stores for `content`: the producer
+ * writes `crc32 or 1`, so an empty file's computed zero is stored as 1.
+ * Every reader compares the stored field with this value, never with the
+ * raw zero a producer never stores. */
+export const nuitkaStoredCrc32 = (computedCrc32: number): number =>
+  computedCrc32 >>> 0 || 1;
+
 /**
  * TOC layout (upstream develop source): 16-byte header, 12/16-byte entry
  * variants, `toc_size` capped at 256 MiB, LAST flag on the final entry.

@@ -10,11 +10,16 @@ import { classifyEmbeddedExecutablePackage } from "./inventory/classify.js";
 import * as bunLayout from "./bun/BunModuleGraphLayout.js";
 import { artifactReaderLimitFailure } from "../resources/index.js";
 import {
+  fatMachoCarrier,
   kaxPayload,
   kayPerFilePayload,
+  machoConstCarrier,
+  MACHO_CPUTYPE_ARM64,
+  MACHO_CPUTYPE_X64,
   peRdataCarrier,
   tocPayload,
 } from "./nuitka/Nuitka.fixture.js";
+import { cArchiveExecutable } from "./pyinstaller/CArchive.fixture.js";
 import * as dotnetLayout from "./dotnet/DotnetBundle.js";
 import { dotnetBundleFixture } from "./dotnet/DotnetBundle.fixture.js";
 import { denoMachO } from "./deno/DenoStandalone.fixture.js";
@@ -132,7 +137,7 @@ it("discloses a Nuitka verdict the file size alone produced without making recog
   });
 });
 
-it("refuses Nuitka recognition past nuitka.expanded_bytes with the named reader limit", async () => {
+it("reports Nuitka recognition past nuitka.expanded_bytes as a stopped observation", async () => {
   const path = join(
     await createTestTempDirectory("rea-nuitka-probe-expanded-"),
     "carrier",
@@ -147,24 +152,21 @@ it("refuses Nuitka recognition past nuitka.expanded_bytes with the named reader 
     ).bytes,
   );
   await withOwnedRegularFile(path, {}, async (source) => {
-    // A confirmed carrier whose first frame exceeds the budget is a refused
-    // admission: the reader would have refused it the same way, so the
-    // refusal names the limit and keeps its exact recovery.
-    const refused = new ArtifactEmbeddedFormatProbes(
+    // A confirmed carrier whose first frame exceeds the budget is a stopped
+    // observation, not a probe refusal: a rejected KAY candidate can hit this
+    // without confirming Nuitka, and package selection still owns the choice
+    // among the other confirmed formats. A reader that needs to refuse does
+    // so on the located facts.
+    const stopped = new ArtifactEmbeddedFormatProbes(
       path,
       source,
       undefined,
       undefined,
       resolveArtifactReaderLimits({ nuitka: { expanded_bytes: 100 } }),
     );
-    await expect(refused.nuitka()).rejects.toMatchObject({
-      reason: "limit",
-      readerLimit: {
-        parameter: "artifact_limits.nuitka.expanded_bytes",
-        effective_value: 100,
-        unit: "bytes",
-        can_increase: true,
-      },
+    await expect(stopped.nuitka()).resolves.toMatchObject({
+      status: "limited",
+      limit: "artifact_limits.nuitka.expanded_bytes",
     });
     // Working control: enough budget admits the same carrier.
     const admitted = new ArtifactEmbeddedFormatProbes(
@@ -176,6 +178,43 @@ it("refuses Nuitka recognition past nuitka.expanded_bytes with the named reader 
     );
     await expect(admitted.nuitka()).resolves.toMatchObject({
       status: "located",
+    });
+  });
+});
+
+it("keeps a confirmed PyInstaller package when a rejected Nuitka probe hits expanded_bytes", async () => {
+  const path = join(
+    await createTestTempDirectory("rea-nuitka-probe-expanded-pack-"),
+    "carrier.exe",
+  );
+  await writeFile(
+    path,
+    Buffer.concat([
+      peRdataCarrier(
+        kayPerFilePayload({
+          dialect: "posix",
+          members: [{ name: "big.bin", flags: 0, content: Buffer.alloc(4096) }],
+        }),
+      ).bytes,
+      appendedCookie(),
+    ]),
+  );
+  await withOwnedRegularFile(path, {}, async (source) => {
+    const probes = new ArtifactEmbeddedFormatProbes(
+      path,
+      source,
+      undefined,
+      undefined,
+      resolveArtifactReaderLimits({ nuitka: { expanded_bytes: 1 } }),
+    );
+    // The Nuitka candidate cannot be confirmed inside the budget; the
+    // confirmed PyInstaller archive still becomes the package instead of a
+    // limit failure aborting classification.
+    await expect(
+      classifyEmbeddedExecutablePackage(probes, "pe"),
+    ).resolves.toMatchObject({
+      status: "present",
+      package: { format: "pyinstaller" },
     });
   });
 });
@@ -684,4 +723,58 @@ it("reports unknown rather than absent from classifyEmbeddedExecutablePackage wh
   } finally {
     bunSpy.mockRestore();
   }
+});
+
+it("keeps Nuitka inventories when a later fat slice stores the PyInstaller archive", async () => {
+  const pyInstaller = cArchiveExecutable({
+    layout: "2.1",
+    pythonVersion: 313,
+    members: [
+      {
+        name: "inner.bin",
+        typeCode: "b",
+        payload: Buffer.from("inner"),
+        compress: false,
+      },
+    ],
+  });
+  const first = machoConstCarrier(
+    kaxPayload({
+      dialect: "posix",
+      members: [{ name: "hello", flags: 1, content: Buffer.from("print") }],
+    }),
+    MACHO_CPUTYPE_ARM64,
+  );
+  const second = machoConstCarrier(
+    kaxPayload({
+      dialect: "posix",
+      members: [{ name: "inner.exe", flags: 0, content: pyInstaller }],
+    }),
+    MACHO_CPUTYPE_X64,
+  );
+  const fat = fatMachoCarrier([
+    { cpuType: MACHO_CPUTYPE_ARM64, image: first.bytes },
+    { cpuType: MACHO_CPUTYPE_X64, image: second.bytes },
+  ]);
+  const path = join(
+    await createTestTempDirectory("rea-nuitka-fat-nested-"),
+    "app",
+  );
+  await writeFile(path, fat.bytes);
+  await withOwnedRegularFile(path, {}, async (source) => {
+    const probes = new ArtifactEmbeddedFormatProbes(path, source);
+    // The archive lives in the second slice's KAX member. Checking only the
+    // first slice's structure reported the claims as unrelated and replaced
+    // the whole file with PyInstaller.
+    await expect(
+      classifyEmbeddedExecutablePackage(probes, "mach-o-universal"),
+    ).resolves.toMatchObject({
+      status: "present",
+      package: { format: "nuitka" },
+    });
+    const facts = probes.completedFacts().nuitka;
+    expect(facts).toMatchObject({ status: "located" });
+    if (facts?.status !== "located") return;
+    expect(facts.slices?.length).toBe(2);
+  });
 });
