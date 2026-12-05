@@ -16,6 +16,8 @@ import { boundedList } from "../boundedList.js";
 
 /** Files listed in the summary; the rest stay in the complete parent. */
 const SUMMARY_FILES = 32;
+/** Missing imports listed in the summary; the count covers all of them. */
+const SUMMARY_MISSING = 16;
 /** UTF-16 code-unit cap for summary names so summaries stay within the agent budget. */
 const SUMMARY_TEXT_UNITS = 200;
 
@@ -23,8 +25,11 @@ const count = z.int().nonnegative();
 
 /** Per-file counts and the set's identity; the set's bytes stay in the complete parent. */
 export const protobufDescriptorsSummarySchema = protobufDescriptorsSchema
-  .pick({ artifact: true, coverage: true, missing_dependencies: true })
+  .pick({ artifact: true, coverage: true })
   .extend({
+    /** A sample of the imports neither recovered nor bundled; the count is complete. */
+    missing_dependencies: z.array(z.string()),
+    missing_dependency_count: count,
     files: z.array(
       z.strictObject({
         file: z.string(),
@@ -72,10 +77,12 @@ export const projectProtobufDescriptorsView = (
     );
   };
   const listed = boundedList(report.descriptors, SUMMARY_FILES);
+  const missing = boundedList(report.missing_dependencies, SUMMARY_MISSING);
   const summary = {
     artifact: report.artifact,
     coverage: report.coverage,
-    missing_dependencies: report.missing_dependencies.map(bound),
+    missing_dependencies: missing.items.map(bound),
+    missing_dependency_count: report.missing_dependencies.length,
     files: listed.items.map((descriptor) => ({
       file: bound(descriptor.file),
       package: bound(descriptor.package),
@@ -108,6 +115,11 @@ export const projectProtobufDescriptorsView = (
     ...(listed.omitted > 0
       ? [
           `The summary omits ${String(listed.omitted)} of ${String(report.descriptors.length)} files; inspect parent Evidence ${parent.evidenceId} for the rest.`,
+        ]
+      : []),
+    ...(missing.omitted > 0
+      ? [
+          `The summary lists ${String(SUMMARY_MISSING)} of ${String(report.missing_dependencies.length)} missing imports; inspect parent Evidence ${parent.evidenceId} for the rest.`,
         ]
       : []),
     ...(textTruncated
