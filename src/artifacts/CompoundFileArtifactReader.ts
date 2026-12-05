@@ -297,10 +297,14 @@ export class CompoundFileArtifactReader implements ArtifactReader {
       incompletePlacement ||= !materializable;
       if (entry.type === "storage")
         placedByIndex.set(entry.index, { path: placed.path, materializable });
-      const member = entry.type === "storage" || entry.type === "stream";
       entries.set(key, {
         ...placed,
-        ...(member && parentPath !== ""
+        // Where the tree places a record is a source fact independent of
+        // whether its type can own children, so it is kept for every placed
+        // record under a storage. Dropping it for an undefined-type or extra
+        // root record would let the inventory attach it to the carrier and
+        // hash the storage without a child the tree actually holds.
+        ...(parent !== undefined && parentPath !== ""
           ? { observedParentPath: parentPath }
           : {}),
         ...(!materializable && placed.kind === "file"

@@ -768,6 +768,21 @@ it("counts listed FAT sectors, not the block span a free DIFAT slot leaves", () 
   expect(image.value.metadata.fat_sector_count).toBe(2);
 });
 
+it("does not count a FAT block whose sector is rejected", () => {
+  // A 300-sector file admits 3 FAT blocks. DIFAT slots [0, 0] name the same
+  // sector twice: only the first read establishes a usable block, so the count
+  // must be 1 rather than the 2 slots the DIFAT named.
+  const bytes = compoundFile({
+    entries: root(undefined, []),
+    totalSectors: 300,
+  });
+  bytes.writeUInt32LE(0, 0x4c);
+  bytes.writeUInt32LE(0, 0x50);
+  const image = parseCompoundFile(bytes);
+  if (!image.ok) throw new Error(image.error.message);
+  expect(image.value.metadata.fat_sector_count).toBe(1);
+});
+
 it("refuses a directory whose root storage is not entry 0", () => {
   const bytes = compoundFile({
     entries: [

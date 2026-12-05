@@ -183,3 +183,33 @@ it("keeps an unrepresentable declared size unknown, not changed", async () => {
     dimensions: ["availability"],
   });
 });
+
+it("keeps an undefined-type record under its listed storage", async () => {
+  // Entry 2 declares a type byte no format defines, placed as a child of the
+  // Nested storage. It owns no child tree, but where the tree lists it is still
+  // a source fact: the inventory must not reattach it to the carrier.
+  const directory = await createTestTempDirectory("rea-cfb-parent-");
+  const path = join(directory, "sample.automaticDestinations-ms");
+  await writeFile(
+    path,
+    compoundFile(
+      rootWith(1, [
+        { name: "Nested", type: 1, start: 0, size: 0, child: 2 },
+        { name: "mystery", type: 9, start: END, size: 0 },
+      ]),
+    ),
+  );
+  const inventory = artifactInventoryResultSchema.parse(
+    await scanCanonicalArtifactInventory(path),
+  );
+  const nested = inventory.occurrences.find(
+    (occurrence) => occurrence.logical_path === "Nested",
+  );
+  const mystery = inventory.occurrences.find(
+    (occurrence) => occurrence.logical_path === "Nested/mystery",
+  );
+  expect(nested).toBeDefined();
+  expect(mystery).toBeDefined();
+  expect(mystery?.parent_occurrence_id).not.toBeNull();
+  expect(mystery?.parent_occurrence_id).toBe(nested?.occurrence_id);
+});

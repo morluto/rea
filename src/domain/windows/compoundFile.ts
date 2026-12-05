@@ -592,11 +592,6 @@ export const parseCompoundFile = (
   // every id would allocate a cell per listed block and let a near-ceiling
   // malformed file reserve hundreds of MiB for cells no chain can reach.
   const fatBlockLimit = Math.ceil(sectorCount / entriesPerSector);
-  // A block ordinal span and the sectors that fill it are different facts: a
-  // free DIFAT slot keeps its block in place so chains resolve against the
-  // right cells, but it contributes no FAT sector and must not be counted as
-  // one in `fat_sector_count`.
-  const fatBlocksUsed = Math.min(new Set(fatBlockOrdinals).size, fatBlockLimit);
   const excessFatBlocks = Math.max(0, fatSectorIds.length - fatBlockLimit);
   // DIFAT order defines which FAT indexes each sector supplies, so a block is
   // kept at the ordinal its DIFAT slot declares: skipping a free slot would
@@ -608,6 +603,10 @@ export const parseCompoundFile = (
   );
   fat.fill(CFB_FREE_SECTOR);
   let unlistedFatSectors = 0;
+  // Only a block this loop actually filled is a usable FAT sector: a repeated,
+  // out-of-file or DIFAT-owned id is rejected below and must not be counted as
+  // one in `fat_sector_count` just because a DIFAT slot named it.
+  let fatBlocksUsed = 0;
   const seenFatSectors = new Set<number>();
   fatSectorIds.forEach((sector, listed) => {
     // A block the DIFAT chain itself occupies is container structure, not FAT
@@ -634,6 +633,7 @@ export const parseCompoundFile = (
     );
     for (let index = 0; index < entriesPerSector; index += 1)
       fat[blockStart + index] = sectorView.u32(index * 4);
+    fatBlocksUsed += 1;
   });
   const lastListedBlock =
     fatSectorIds.length === 0
