@@ -274,6 +274,125 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
     });
   });
 
+  const parseArm64 = (words: readonly number[], mmioOnly: boolean) => {
+    const bytes = Buffer.alloc(words.length * 4);
+    words.forEach((word, index) => bytes.writeUInt32LE(word, index * 4));
+    return parseFirmwareMmioSynthesis({
+      artifact: {
+        path: "/tmp/arm64.bin",
+        sha256: "e".repeat(64),
+        bytes: bytes.length,
+      },
+      architecture: "arm64",
+      baseAddressHex: "0x00000000",
+      scanOffset: 0,
+      maxScanBytes: 4096,
+      maxWindowInstructions: 16,
+      mmioOnly,
+      scanBytes: bytes,
+      svdSupplied: false,
+      svdPeripherals: [],
+      svdSkipped: [],
+    });
+  };
+
+  it("synthesizes ARM64 peripheral addresses from MOVZ/MOVK and LDR (literal) constants", () => {
+    // clang -O2 output for `while (*(u32 *)0x09000018 & 0x20) ; *(u32 *)0x09000000 = c;`
+    const movRes = parseArm64(
+      [
+        0x5280_0308, // mov  w8, #0x18
+        0x72a1_2008, // movk w8, #0x900, lsl #16
+        0xb940_0109, // ldr  w9, [x8]
+        0x372f_ffe9, // tbnz w9, #5, 0x8
+        0x1200_1c08, // and  w8, w0, #0xff
+        0x52a1_2009, // mov  w9, #0x9000000
+        0xb900_0128, // str  w8, [x9]
+        0xd65f_03c0, // ret
+      ],
+      true,
+    );
+    expect(movRes.ok).toBe(true);
+    if (!movRes.ok) return;
+    expect(movRes.value.accesses).toHaveLength(2);
+    expect(movRes.value.accesses[0]).toMatchObject({
+      source: expect.objectContaining({
+        pattern: "movz+movk+ldr",
+        high_mnemonic: "movz w8, #0x18; movk w8, #0x900, lsl #16",
+      }),
+      access_kind: "load",
+      access_width_bytes: 4,
+      address: "0x9000018",
+      region_kind: "architectural_mmio",
+    });
+    expect(movRes.value.accesses[1]).toMatchObject({
+      source: expect.objectContaining({ pattern: "movz+str" }),
+      access_kind: "store",
+      address: "0x9000000",
+      region_kind: "architectural_mmio",
+    });
+
+    const literalRes = parseArm64(
+      [
+        0x5800_0080, // ldr x0, 0x10
+        0xb940_0401, // ldr w1, [x0, #4]
+        0xb900_0001, // str w1, [x0]
+        0xd65f_03c0, // ret
+        0x0900_0010, // .quad 0x9000010
+        0x0000_0000,
+      ],
+      true,
+    );
+    expect(literalRes.ok).toBe(true);
+    if (!literalRes.ok) return;
+    expect(literalRes.value.accesses).toHaveLength(2);
+    expect(literalRes.value.accesses[0]).toMatchObject({
+      source: expect.objectContaining({
+        pattern: "ldr_literal+ldr",
+        high_mnemonic: "ldr x0, 0x10 (=0x9000010)",
+      }),
+      access_kind: "load",
+      address: "0x9000014",
+      region_kind: "architectural_mmio",
+    });
+    expect(literalRes.value.accesses[1]).toMatchObject({
+      source: expect.objectContaining({ pattern: "ldr_literal+str" }),
+      access_kind: "store",
+      address: "0x9000010",
+    });
+  });
+
+  it("applies MOVN and LDRSW extension and ignores MOVK without a producer or literals outside the scan", () => {
+    const res = parseArm64(
+      [
+        0xf280_0203, // movk  x3, #0x10 (no tracked producer)
+        0xb940_0064, // ldr   w4, [x3]
+        0x9280_0005, // movn  x5, #0x0 -> 0xffffffffffffffff
+        0xf29f_fe05, // movk  x5, #0xfff0
+        0xb900_00bf, // str   wzr, [x5]
+        0x9800_00a6, // ldrsw x6, 0x28
+        0xb940_08c7, // ldr   w7, [x6, #8]
+        0x5800_0888, // ldr   x8, 0x12c (outside the scanned bytes)
+        0xb940_0109, // ldr   w9, [x8]
+        0xd65f_03c0, // ret
+        0x8000_0000, // .word 0x80000000
+      ],
+      false,
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.value.accesses).toHaveLength(2);
+    expect(res.value.accesses[0]).toMatchObject({
+      source: expect.objectContaining({ pattern: "movn+movk+str" }),
+      access_kind: "store",
+      address: "0xfffffffffffffff0",
+    });
+    expect(res.value.accesses[1]).toMatchObject({
+      source: expect.objectContaining({ pattern: "ldrsw_literal+ldr" }),
+      access_kind: "load",
+      address: "0xffffffff80000008",
+    });
+  });
+
   it("resolves chained SVD derivedFrom, preserves addressBlock gaps, rejects cycles, and enforces override expansion budgets", () => {
     const svd = parseSvdPeripheralMap(`
       <device>
