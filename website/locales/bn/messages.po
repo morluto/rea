@@ -186,9 +186,9 @@ msgstr "লিখেছেন N0zoM1z0 · 10 অক্টোবর 2026"
 #: website/public/blog/touhou-reconstruction/index.html:1115
 #: website/public/contributors/index.html:2512
 #: website/public/examples/dino-lab/index.html:508
-#: website/public/faq/index.html:776
+#: website/public/faq/index.html:775
 #: website/public/first-investigation/index.html:570
-#: website/public/get-started/index.html:1899
+#: website/public/get-started/index.html:1927
 #: website/public/guides/browser/index.html:543
 #: website/public/guides/ghidra-ida-ai-agent/index.html:456
 #: website/public/guides/index.html:366
@@ -217,9 +217,9 @@ msgstr ""
 #: website/public/blog/touhou-reconstruction/index.html:1118
 #: website/public/contributors/index.html:2515
 #: website/public/examples/dino-lab/index.html:511
-#: website/public/faq/index.html:779
+#: website/public/faq/index.html:778
 #: website/public/first-investigation/index.html:573
-#: website/public/get-started/index.html:1902
+#: website/public/get-started/index.html:1930
 #: website/public/guides/browser/index.html:546
 #: website/public/guides/ghidra-ida-ai-agent/index.html:459
 #: website/public/guides/index.html:369
@@ -246,9 +246,9 @@ msgstr "প্রোডাক্ট"
 #: website/public/blog/touhou-reconstruction/index.html:1120
 #: website/public/contributors/index.html:2517
 #: website/public/examples/dino-lab/index.html:513
-#: website/public/faq/index.html:781
+#: website/public/faq/index.html:780
 #: website/public/first-investigation/index.html:575
-#: website/public/get-started/index.html:1904
+#: website/public/get-started/index.html:1932
 #: website/public/guides/browser/index.html:548
 #: website/public/guides/ghidra-ida-ai-agent/index.html:461
 #: website/public/guides/index.html:371
@@ -276,9 +276,9 @@ msgstr "{ph0}শুরু করুন{ph1}"
 #: website/public/blog/touhou-reconstruction/index.html:1121
 #: website/public/contributors/index.html:2518
 #: website/public/examples/dino-lab/index.html:514
-#: website/public/faq/index.html:782
+#: website/public/faq/index.html:781
 #: website/public/first-investigation/index.html:576
-#: website/public/get-started/index.html:1905
+#: website/public/get-started/index.html:1933
 #: website/public/guides/browser/index.html:549
 #: website/public/guides/ghidra-ida-ai-agent/index.html:462
 #: website/public/guides/index.html:372
@@ -306,9 +306,9 @@ msgstr "{ph0}গাইড{ph1}"
 #: website/public/blog/touhou-reconstruction/index.html:1122
 #: website/public/contributors/index.html:2519
 #: website/public/examples/dino-lab/index.html:515
-#: website/public/faq/index.html:783
+#: website/public/faq/index.html:782
 #: website/public/first-investigation/index.html:577
-#: website/public/get-started/index.html:1906
+#: website/public/get-started/index.html:1934
 #: website/public/guides/browser/index.html:550
 #: website/public/guides/ghidra-ida-ai-agent/index.html:463
 #: website/public/guides/index.html:373
@@ -336,9 +336,9 @@ msgstr "{ph0}শোকেস{ph1}"
 #: website/public/blog/touhou-reconstruction/index.html:1124
 #: website/public/contributors/index.html:2521
 #: website/public/examples/dino-lab/index.html:517
-#: website/public/faq/index.html:785
+#: website/public/faq/index.html:784
 #: website/public/first-investigation/index.html:579
-#: website/public/get-started/index.html:1908
+#: website/public/get-started/index.html:1936
 #: website/public/guides/browser/index.html:552
 #: website/public/guides/ghidra-ida-ai-agent/index.html:465
 #: website/public/guides/index.html:375
@@ -364,9 +364,9 @@ msgstr "{ph0}ডকস{ph1}"
 #: website/public/blog/touhou-reconstruction/index.html:1128
 #: website/public/contributors/index.html:2525
 #: website/public/examples/dino-lab/index.html:521
-#: website/public/faq/index.html:789
+#: website/public/faq/index.html:788
 #: website/public/first-investigation/index.html:583
-#: website/public/get-started/index.html:1912
+#: website/public/get-started/index.html:1940
 #: website/public/guides/browser/index.html:556
 #: website/public/guides/ghidra-ida-ai-agent/index.html:469
 #: website/public/guides/index.html:379
@@ -393,9 +393,9 @@ msgstr "কমিউনিটি"
 #: website/public/blog/touhou-reconstruction/index.html:1132
 #: website/public/contributors/index.html:2529
 #: website/public/examples/dino-lab/index.html:525
-#: website/public/faq/index.html:793
+#: website/public/faq/index.html:792
 #: website/public/first-investigation/index.html:587
-#: website/public/get-started/index.html:1916
+#: website/public/get-started/index.html:1944
 #: website/public/guides/browser/index.html:560
 #: website/public/guides/ghidra-ida-ai-agent/index.html:473
 #: website/public/guides/index.html:383
@@ -423,9 +423,9 @@ msgstr "{ph0}X{ph1}"
 #: website/public/blog/touhou-reconstruction/index.html:1133
 #: website/public/contributors/index.html:2530
 #: website/public/examples/dino-lab/index.html:526
-#: website/public/faq/index.html:794
+#: website/public/faq/index.html:793
 #: website/public/first-investigation/index.html:588
-#: website/public/get-started/index.html:1917
+#: website/public/get-started/index.html:1945
 #: website/public/guides/browser/index.html:561
 #: website/public/guides/ghidra-ida-ai-agent/index.html:474
 #: website/public/guides/index.html:384
@@ -453,9 +453,9 @@ msgstr "{ph0}অবদানকারীরা{ph1}"
 #: website/public/blog/touhou-reconstruction/index.html:1137
 #: website/public/contributors/index.html:2534
 #: website/public/examples/dino-lab/index.html:530
-#: website/public/faq/index.html:798
+#: website/public/faq/index.html:797
 #: website/public/first-investigation/index.html:592
-#: website/public/get-started/index.html:1921
+#: website/public/get-started/index.html:1949
 #: website/public/guides/browser/index.html:565
 #: website/public/guides/ghidra-ida-ai-agent/index.html:478
 #: website/public/guides/index.html:388
@@ -483,9 +483,9 @@ msgstr "{ph0}MIT লাইসেন্স{ph1}"
 #: website/public/blog/touhou-reconstruction/index.html:1141
 #: website/public/contributors/index.html:2538
 #: website/public/examples/dino-lab/index.html:534
-#: website/public/faq/index.html:802
+#: website/public/faq/index.html:801
 #: website/public/first-investigation/index.html:596
-#: website/public/get-started/index.html:1925
+#: website/public/get-started/index.html:1953
 #: website/public/guides/browser/index.html:569
 #: website/public/guides/ghidra-ida-ai-agent/index.html:482
 #: website/public/guides/index.html:392
@@ -4106,10 +4106,10 @@ msgctxt "page:faq/index.html"
 msgid "Terminal · agent setup"
 msgstr "টার্মিনাল · এজেন্ট সেটআপ"
 
-#: website/public/faq/index.html:266 website/public/faq/index.html:388
-#: website/public/faq/index.html:408 website/public/faq/index.html:431
-#: website/public/faq/index.html:516 website/public/faq/index.html:618
-#: website/public/faq/index.html:658 website/public/faq/index.html:678
+#: website/public/faq/index.html:266 website/public/faq/index.html:387
+#: website/public/faq/index.html:407 website/public/faq/index.html:430
+#: website/public/faq/index.html:515 website/public/faq/index.html:617
+#: website/public/faq/index.html:657 website/public/faq/index.html:677
 msgctxt "page:faq/index.html"
 msgid "Copy"
 msgstr "কপি"
@@ -4140,7 +4140,7 @@ msgstr "নিরাপদে REA কোথা থেকে পাব?"
 #. {ph2}: <a href="https://www.npmjs.com/package/rea-agents" >
 #. {ph3}: <span translate="no">rea-agents</span>
 #. {ph4}: </a >
-#. {ph5}: <code>npx rea-agents@latest setup</code>
+#. {ph5}: <code>npx rea-agents setup</code>
 #: website/public/faq/index.html:287
 #, python-brace-format
 msgctxt "page:faq/index.html"
@@ -4156,7 +4156,7 @@ msgstr ""
 "প্যাকেজ ইনস্টল করে।"
 
 #. {ph0}: <code>.exe</code>
-#: website/public/faq/index.html:299
+#: website/public/faq/index.html:298
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -4166,12 +4166,12 @@ msgstr ""
 "ডাউনলোড করার মতো কোনো REA {ph0} বা অ্যাপ নেই। অন্য যেকোনো ডাউনলোড, বা একই "
 "রকম নামের কোনো কপি করা রিপোজিটরিকে অনানুষ্ঠানিক বলে ধরে নিন।"
 
-#: website/public/faq/index.html:306
+#: website/public/faq/index.html:305
 msgctxt "page:faq/index.html"
 msgid "Is REA free?"
 msgstr "REA কি বিনামূল্যে?"
 
-#: website/public/faq/index.html:307
+#: website/public/faq/index.html:306
 msgctxt "page:faq/index.html"
 msgid ""
 "Yes. REA is open source under the MIT license. You use your own coding agent"
@@ -4182,7 +4182,7 @@ msgstr ""
 
 #. {ph0}: <a href="../get-started/#native">
 #. {ph1}: </a>
-#: website/public/faq/index.html:311
+#: website/public/faq/index.html:310
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -4198,12 +4198,12 @@ msgstr ""
 "ডিকম্পাইলার Hex-Rays-এর ক্লাউডে চলে। IDA Pro ও Hopper লাইসেন্স পেইড বিকল্প। "
 "{ph0}নেটিভ বিশ্লেষণ সেট আপ করুন{ph1}।"
 
-#: website/public/faq/index.html:351
+#: website/public/faq/index.html:350
 msgctxt "page:faq/index.html"
 msgid "Which coding agents can use REA?"
 msgstr "কোন কোডিং এজেন্টগুলো REA ব্যবহার করতে পারে?"
 
-#: website/public/faq/index.html:352
+#: website/public/faq/index.html:351
 msgctxt "page:faq/index.html"
 msgid ""
 "Any agent that supports local MCP servers. Setup includes Claude Code, "
@@ -4218,19 +4218,19 @@ msgstr ""
 
 #. {ph0}: <a href="../get-started/#agent">
 #. {ph1}: </a>
-#: website/public/faq/index.html:359
+#: website/public/faq/index.html:358
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid "{ph0}Connect your coding agent{ph1}."
 msgstr "{ph0}আপনার কোডিং এজেন্ট যুক্ত করুন{ph1}।"
 
-#: website/public/faq/index.html:380
+#: website/public/faq/index.html:379
 msgctxt "page:faq/index.html"
 msgid "How do I update REA?"
 msgstr "REA কীভাবে আপডেট করব?"
 
 #. {ph0}: <code>npx</code>
-#: website/public/faq/index.html:381
+#: website/public/faq/index.html:380
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -4240,12 +4240,12 @@ msgstr ""
 "REA ঘন ঘন রিলিজ হয়, বাগ ফিক্সসহ। আপনি {ph0} দিয়ে এজেন্ট সেট আপ করে থাকলে "
 "আবার সেটআপ চালান:"
 
-#: website/public/faq/index.html:387
+#: website/public/faq/index.html:386
 msgctxt "page:faq/index.html"
 msgid "Terminal · refresh agent setup"
 msgstr "টার্মিনাল · এজেন্ট সেটআপ নতুন করা"
 
-#: website/public/faq/index.html:399
+#: website/public/faq/index.html:398
 msgctxt "page:faq/index.html"
 msgid ""
 "Review the changes and restart your agent. Running setup again points your "
@@ -4255,18 +4255,18 @@ msgstr ""
 "আপনার এজেন্ট নতুন রিলিজের দিকে নির্দেশিত হয়। আপনার এজেন্টকেও বলতে পারেন "
 "আপনার হয়ে REA আপডেট করে দিতে।"
 
-#: website/public/faq/index.html:404
+#: website/public/faq/index.html:403
 msgctxt "page:faq/index.html"
 msgid "If you installed the CLI with npm:"
 msgstr "npm দিয়ে CLI ইনস্টল করে থাকলে:"
 
-#: website/public/faq/index.html:407
+#: website/public/faq/index.html:406
 msgctxt "page:faq/index.html"
 msgid "Terminal · installed CLI"
 msgstr "টার্মিনাল · ইনস্টল করা CLI"
 
 #. {ph0}: <code>npx -y rea-agents@latest</code>
-#: website/public/faq/index.html:419
+#: website/public/faq/index.html:418
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -4276,14 +4276,14 @@ msgstr ""
 "আপডেট যে সেটআপ-রিফ্রেশ কমান্ড দেখায় সেটি অনুসরণ করুন। একবারের CLI কমান্ডের "
 "জন্য {ph0}-এর পরে কমান্ডটি লিখুন।"
 
-#: website/public/faq/index.html:451
+#: website/public/faq/index.html:450
 msgctxt "page:faq/index.html"
 msgid "Is installing the skill from skills.sh enough?"
 msgstr "skills.sh থেকে স্কিল ইনস্টল করাই কি যথেষ্ট?"
 
 #. {ph0}: <a href="#install">
 #. {ph1}: </a>
-#: website/public/faq/index.html:454
+#: website/public/faq/index.html:453
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -4295,24 +4295,24 @@ msgstr ""
 "মানানসই স্কিল ইনস্টল করতে {ph0}REA সেটআপ{ph1} চালান, তারপর আপনার এজেন্ট "
 "রিস্টার্ট করুন যাতে সে টুলগুলো কল করতে পারে।"
 
-#: website/public/faq/index.html:465
+#: website/public/faq/index.html:464
 msgctxt "page:faq/index.html"
 msgid "Analysis"
 msgstr "বিশ্লেষণ"
 
-#: website/public/faq/index.html:468
+#: website/public/faq/index.html:467
 msgctxt "page:faq/index.html"
 msgid "What can I analyze with REA?"
 msgstr "REA দিয়ে কী কী বিশ্লেষণ করা যায়?"
 
-#: website/public/faq/index.html:469
+#: website/public/faq/index.html:468
 msgctxt "page:faq/index.html"
 msgid "Start with the kind of software you have:"
 msgstr "আপনার কাছে যে ধরনের সফটওয়্যার আছে, সেটি দিয়ে শুরু করুন:"
 
 #. {ph0}: <a href="../guides/native/" >
 #. {ph1}: </a >
-#: website/public/faq/index.html:471
+#: website/public/faq/index.html:470
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -4324,7 +4324,7 @@ msgstr ""
 
 #. {ph0}: <a href="../guides/javascript/" >
 #. {ph1}: </a >
-#: website/public/faq/index.html:476
+#: website/public/faq/index.html:475
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -4335,7 +4335,7 @@ msgstr ""
 
 #. {ph0}: <a href="../guides/browser/">
 #. {ph1}: </a>
-#: website/public/faq/index.html:481
+#: website/public/faq/index.html:480
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid "{ph0}Browser pages{ph1}: scripts, requests and runtime observations."
@@ -4343,7 +4343,7 @@ msgstr "{ph0}ব্রাউজার পেজ{ph1}: স্ক্রিপ্�
 
 #. {ph0}: <a href="../showcase/">
 #. {ph1}: </a>
-#: website/public/faq/index.html:486
+#: website/public/faq/index.html:485
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -4355,12 +4355,12 @@ msgstr ""
 "জন্যও REA-র ওয়ার্কফ্লো আছে। সম্পূর্ণ অনুসন্ধানের জন্য {ph0}কেস স্টাডিগুলো "
 "দেখুন{ph1}।"
 
-#: website/public/faq/index.html:494
+#: website/public/faq/index.html:493
 msgctxt "page:faq/index.html"
 msgid "Do I need Hopper, Ghidra or IDA?"
 msgstr "আমার কি Hopper, Ghidra বা IDA লাগবে?"
 
-#: website/public/faq/index.html:495
+#: website/public/faq/index.html:494
 msgctxt "page:faq/index.html"
 msgid ""
 "Deep native analysis uses one of them. Static JavaScript and .NET inspection"
@@ -4371,7 +4371,7 @@ msgstr ""
 
 #. {ph0}: <a href="../get-started/#native">
 #. {ph1}: </a>
-#: website/public/faq/index.html:500
+#: website/public/faq/index.html:499
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -4383,12 +4383,12 @@ msgstr ""
 "খুঁজে নিতে ও ইনস্টলেশনের প্রস্তাব দিতে দিন। আপনার হোস্ট ও টার্গেট ঠিক করে "
 "কোন প্রোভাইডার ব্যবহার করা যাবে। {ph0}নেটিভ বিশ্লেষণ সেট আপ করুন{ph1}।"
 
-#: website/public/faq/index.html:508
+#: website/public/faq/index.html:507
 msgctxt "page:faq/index.html"
 msgid "Can I use REA without a coding agent?"
 msgstr "কোডিং এজেন্ট ছাড়া কি REA ব্যবহার করা যায়?"
 
-#: website/public/faq/index.html:509
+#: website/public/faq/index.html:508
 msgctxt "page:faq/index.html"
 msgid ""
 "Yes. The CLI uses the same analysis workflows. For a local JavaScript or "
@@ -4397,14 +4397,14 @@ msgstr ""
 "হ্যাঁ। CLI একই বিশ্লেষণ ওয়ার্কফ্লো ব্যবহার করে। একটি লোকাল JavaScript বা "
 "Electron অ্যাপের জন্য:"
 
-#: website/public/faq/index.html:515
+#: website/public/faq/index.html:514
 msgctxt "page:faq/index.html"
 msgid "Terminal · static application analysis"
 msgstr "টার্মিনাল · স্ট্যাটিক অ্যাপ্লিকেশন বিশ্লেষণ"
 
 #. {ph0}: <a href="../get-started/#terminal">
 #. {ph1}: </a>
-#: website/public/faq/index.html:528
+#: website/public/faq/index.html:527
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -4414,12 +4414,12 @@ msgstr ""
 "পাথের জায়গায় এক্সট্র্যাক্ট করা অ্যাপ্লিকেশন ফোল্ডার বা ASAR ফাইল দিন। "
 "ইনস্টলেশনের বিকল্পের জন্য {ph0}CLI ব্যবহার করুন{ph1}।"
 
-#: website/public/faq/index.html:535
+#: website/public/faq/index.html:534
 msgctxt "page:faq/index.html"
 msgid "Does REA recover the original source code?"
 msgstr "REA কি মূল সোর্স কোড উদ্ধার করে?"
 
-#: website/public/faq/index.html:536
+#: website/public/faq/index.html:535
 msgctxt "page:faq/index.html"
 msgid ""
 "No. Compiled apps don't contain their original source code. REA returns what"
@@ -4434,7 +4434,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <a href="../showcase/ctf/">
 #. {ph3}: </a>
-#: website/public/faq/index.html:542
+#: website/public/faq/index.html:541
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -4450,7 +4450,7 @@ msgstr ""
 "মূলটির মতোই একই বাইট দেয়, আর {ph2}CTF ফ্ল্যাগ চেকারে{ph3} একটি ছোট "
 "প্রোগ্রামে একই প্রক্রিয়া দেখানো হয়েছে।"
 
-#: website/public/faq/index.html:556
+#: website/public/faq/index.html:555
 msgctxt "page:faq/index.html"
 msgid ""
 "How is REA different from asking my agent to use Ghidra, or from a Ghidra or"
@@ -4459,7 +4459,7 @@ msgstr ""
 "আমার এজেন্টকে Ghidra ব্যবহার করতে বলা, বা Ghidra বা IDA-র MCP সার্ভার থেকে "
 "REA কীভাবে আলাদা?"
 
-#: website/public/faq/index.html:560
+#: website/public/faq/index.html:559
 msgctxt "page:faq/index.html"
 msgid ""
 "Those connect your agent to one tool. REA gives your agent one set of tools "
@@ -4472,7 +4472,7 @@ msgstr ""
 
 #. {ph0}: <a href="../guides/ghidra-ida-ai-agent/" >
 #. {ph1}: </a >
-#: website/public/faq/index.html:565
+#: website/public/faq/index.html:564
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -4485,14 +4485,14 @@ msgstr ""
 "আপনি পরের প্রশ্নগুলো করে যেতে পারেন। {ph0}REA-র সঙ্গে Ghidra বা IDA ব্যবহার "
 "করুন{ph1}।"
 
-#: website/public/faq/index.html:575
+#: website/public/faq/index.html:574
 msgctxt "page:faq/index.html"
 msgid "Is reverse engineering legal?"
 msgstr "রিভার্স ইঞ্জিনিয়ারিং কি বৈধ?"
 
 #. {ph0}: <a href="../guides/what-is-reverse-engineering/#legal" >
 #. {ph1}: </a >
-#: website/public/faq/index.html:576
+#: website/public/faq/index.html:575
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -4505,12 +4505,12 @@ msgstr ""
 " করেন। আপনার ক্ষেত্রে প্রযোজ্য নিয়মগুলো যাচাই করুন। এটি আইনি পরামর্শ নয়। "
 "{ph0}আইন নিয়ে আরও পড়ুন{ph1}।"
 
-#: website/public/faq/index.html:607
+#: website/public/faq/index.html:606
 msgctxt "page:faq/index.html"
 msgid "What should I ask my agent?"
 msgstr "আমার এজেন্টকে কী জিজ্ঞেস করব?"
 
-#: website/public/faq/index.html:608
+#: website/public/faq/index.html:607
 msgctxt "page:faq/index.html"
 msgid ""
 "Give it a local target and one behavior to investigate. For a JavaScript or "
@@ -4527,7 +4527,7 @@ msgstr ""
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/faq/index.html:614
+#: website/public/faq/index.html:613
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
@@ -4540,7 +4540,7 @@ msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}আপনার কোডিং 
 #. {ph4}: </span >
 #. {ph5}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph6}: </span>
-#: website/public/faq/index.html:627
+#: website/public/faq/index.html:626
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -4552,7 +4552,7 @@ msgstr ""
 
 #. {ph0}: <a href="../guides/">
 #. {ph1}: </a>
-#: website/public/faq/index.html:637
+#: website/public/faq/index.html:636
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -4562,18 +4562,18 @@ msgstr ""
 "পাথের জায়গায় আপনার টার্গেট দিন। নেটিভ, Electron ও ব্রাউজারের উদাহরণের জন্য"
 " {ph0}গাইডগুলোতে{ph1} প্রম্পট দেওয়া আছে।"
 
-#: website/public/faq/index.html:647
+#: website/public/faq/index.html:646
 msgctxt "page:faq/index.html"
 msgid "Troubleshooting"
 msgstr "সমস্যা সমাধান"
 
-#: website/public/faq/index.html:650
+#: website/public/faq/index.html:649
 msgctxt "page:faq/index.html"
 msgid "Why can't my agent see the REA tools?"
 msgstr "আমার এজেন্ট REA টুলগুলো দেখতে পাচ্ছে না কেন?"
 
 #. {ph0}: <code>doctor</code>
-#: website/public/faq/index.html:651
+#: website/public/faq/index.html:650
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -4583,7 +4583,7 @@ msgstr ""
 "সেটআপের পরে আপনার এজেন্ট রিস্টার্ট বা আবার যুক্ত করুন। {ph0} দিয়ে এর REA "
 "নিবন্ধন যাচাই করুন; Codex-এর জন্য:"
 
-#: website/public/faq/index.html:657
+#: website/public/faq/index.html:656
 msgctxt "page:faq/index.html"
 msgid "Terminal · check one client"
 msgstr "টার্মিনাল · একটি ক্লায়েন্ট যাচাই"
@@ -4591,7 +4591,7 @@ msgstr "টার্মিনাল · একটি ক্লায়েন্�
 #. {ph0}: <code>codex</code>
 #. {ph1}: <code>claude_code</code>
 #. {ph2}: <code>cursor</code>
-#: website/public/faq/index.html:669
+#: website/public/faq/index.html:668
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -4601,14 +4601,14 @@ msgstr ""
 "{ph0}-এর জায়গায় আপনার ক্লায়েন্ট ID দিন, যেমন {ph1} বা {ph2}। রিপোর্টে "
 "নিবন্ধন অনুপস্থিত বা পুরোনো দেখালে সেই ক্লায়েন্টের জন্য সেটআপ চালান:"
 
-#: website/public/faq/index.html:677
+#: website/public/faq/index.html:676
 msgctxt "page:faq/index.html"
 msgid "Terminal · repair one client's setup"
 msgstr "টার্মিনাল · একটি ক্লায়েন্টের সেটআপ মেরামত"
 
 #. {ph0}: <a href="../get-started/#help">
 #. {ph1}: </a>
-#: website/public/faq/index.html:689
+#: website/public/faq/index.html:688
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -4620,14 +4620,14 @@ msgstr ""
 "টুলগুলো না দেখা গেলে ক্লায়েন্টের MCP সংযোগের এরর দেখুন। {ph0}সেটআপের আরও "
 "ডায়াগনস্টিক{ph1}।"
 
-#: website/public/faq/index.html:697
+#: website/public/faq/index.html:696
 msgctxt "page:faq/index.html"
 msgid "Do I need to start Hopper first?"
 msgstr "আমাকে কি আগে Hopper চালু করতে হবে?"
 
 #. {ph0}: <a href="../get-started/#native">
 #. {ph1}: </a >
-#: website/public/faq/index.html:698
+#: website/public/faq/index.html:697
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -4639,14 +4639,14 @@ msgstr ""
 "বিশ্লেষণের আগে প্রথমবার চালুর সময় ডেমো মোড বা লাইসেন্স সক্রিয়করণ বেছে "
 "নেওয়া শেষ করুন। {ph0}নেটিভ প্রোভাইডার সেটআপ দেখুন{ph1}।"
 
-#: website/public/faq/index.html:707
+#: website/public/faq/index.html:706
 msgctxt "page:faq/index.html"
 msgid "What should I do if I hit a bug?"
 msgstr "বাগ পেলে কী করব?"
 
 #. {ph0}: <a href="#update">
 #. {ph1}: </a>
-#: website/public/faq/index.html:708
+#: website/public/faq/index.html:707
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -4658,7 +4658,7 @@ msgstr ""
 
 #. {ph0}: <a href="https://github.com/morluto/rea/issues/new/choose" >
 #. {ph1}: </a >
-#: website/public/faq/index.html:712
+#: website/public/faq/index.html:711
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -4670,17 +4670,17 @@ msgstr ""
 "সমস্যাটি আবার ঘটানোর ধাপ ও এরর আউটপুটসহ {ph0}একটি issue খুলুন{ph1}। সমস্যাটি"
 " নেটিভ বিশ্লেষণ নিয়ে হলে প্রোভাইডারের নামও দিন।"
 
-#: website/public/faq/index.html:726
+#: website/public/faq/index.html:725
 msgctxt "page:faq/index.html"
 msgid "Data and sharing"
 msgstr "ডেটা ও শেয়ার করা"
 
-#: website/public/faq/index.html:729
+#: website/public/faq/index.html:728
 msgctxt "page:faq/index.html"
 msgid "Does REA upload my app?"
 msgstr "REA কি আমার অ্যাপ আপলোড করে?"
 
-#: website/public/faq/index.html:742
+#: website/public/faq/index.html:741
 msgctxt "page:faq/index.html"
 msgid "How can I share an example or contribute?"
 msgstr "কীভাবে একটি উদাহরণ শেয়ার বা অবদান রাখতে পারি?"
@@ -4689,7 +4689,7 @@ msgstr "কীভাবে একটি উদাহরণ শেয়ার �
 #. {ph1}: </a >
 #. {ph2}: <a href="https://github.com/morluto/rea/pulls">
 #. {ph3}: </a >
-#: website/public/faq/index.html:743
+#: website/public/faq/index.html:742
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -4705,7 +4705,7 @@ msgstr ""
 
 #. {ph0}: <a href="https://discord.gg/GkcryMnJDM">
 #. {ph1}: </a>
-#: website/public/faq/index.html:755
+#: website/public/faq/index.html:754
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -4744,37 +4744,37 @@ msgctxt "page:faq/index.html"
 msgid "Copy REA setup command"
 msgstr "REA সেটআপ কমান্ড কপি করুন"
 
-#: website/public/faq/index.html:388
+#: website/public/faq/index.html:387
 msgctxt "page:faq/index.html"
 msgid "Copy agent setup refresh command"
 msgstr "এজেন্ট সেটআপ রিফ্রেশ কমান্ড কপি করুন"
 
-#: website/public/faq/index.html:408
+#: website/public/faq/index.html:407
 msgctxt "page:faq/index.html"
 msgid "Copy REA update command"
 msgstr "REA আপডেট কমান্ড কপি করুন"
 
-#: website/public/faq/index.html:516
+#: website/public/faq/index.html:515
 msgctxt "page:faq/index.html"
 msgid "Copy REA CLI analysis command"
 msgstr "REA CLI বিশ্লেষণ কমান্ড কপি করুন"
 
-#: website/public/faq/index.html:618
+#: website/public/faq/index.html:617
 msgctxt "page:faq/index.html"
 msgid "Copy example analysis prompt"
 msgstr "উদাহরণ বিশ্লেষণ প্রম্পট কপি করুন"
 
-#: website/public/faq/index.html:658
+#: website/public/faq/index.html:657
 msgctxt "page:faq/index.html"
 msgid "Copy client diagnosis command"
 msgstr "ক্লায়েন্ট নির্ণয়ের কমান্ড কপি করুন"
 
-#: website/public/faq/index.html:678
+#: website/public/faq/index.html:677
 msgctxt "page:faq/index.html"
 msgid "Copy scoped setup command"
 msgstr "নির্দিষ্ট ক্লায়েন্টের সেটআপ কমান্ড কপি করুন"
 
-#: website/public/faq/index.html:802
+#: website/public/faq/index.html:801
 msgctxt "page:faq/index.html"
 msgid "Back to top"
 msgstr "উপরে ফিরে যান"
@@ -5546,25 +5546,25 @@ msgstr "টার্মিনাল"
 #: website/public/get-started/index.html:650
 #: website/public/get-started/index.html:816
 #: website/public/get-started/index.html:846
-#: website/public/get-started/index.html:871
-#: website/public/get-started/index.html:886
-#: website/public/get-started/index.html:934
-#: website/public/get-started/index.html:967
-#: website/public/get-started/index.html:1122
-#: website/public/get-started/index.html:1184
-#: website/public/get-started/index.html:1207
-#: website/public/get-started/index.html:1231
-#: website/public/get-started/index.html:1279
-#: website/public/get-started/index.html:1354
-#: website/public/get-started/index.html:1380
-#: website/public/get-started/index.html:1397
-#: website/public/get-started/index.html:1640
-#: website/public/get-started/index.html:1699
-#: website/public/get-started/index.html:1718
-#: website/public/get-started/index.html:1742
-#: website/public/get-started/index.html:1788
-#: website/public/get-started/index.html:1818
-#: website/public/get-started/index.html:1840
+#: website/public/get-started/index.html:873
+#: website/public/get-started/index.html:888
+#: website/public/get-started/index.html:968
+#: website/public/get-started/index.html:995
+#: website/public/get-started/index.html:1150
+#: website/public/get-started/index.html:1212
+#: website/public/get-started/index.html:1235
+#: website/public/get-started/index.html:1259
+#: website/public/get-started/index.html:1307
+#: website/public/get-started/index.html:1382
+#: website/public/get-started/index.html:1408
+#: website/public/get-started/index.html:1425
+#: website/public/get-started/index.html:1668
+#: website/public/get-started/index.html:1727
+#: website/public/get-started/index.html:1746
+#: website/public/get-started/index.html:1770
+#: website/public/get-started/index.html:1816
+#: website/public/get-started/index.html:1846
+#: website/public/get-started/index.html:1868
 msgctxt "page:get-started/index.html"
 msgid "Copy"
 msgstr "কপি"
@@ -5991,49 +5991,17 @@ msgctxt "page:get-started/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}আপনার কোডিং এজেন্ট"
 
-#. {ph0}: <span class="prompt-symbol" aria-hidden="true">
-#. {ph1}: </span >
-#. {ph2}: <span id="agent-install-prompt" >
-#. {ph3}: <span translate="no">npx rea-agents@latest setup</span>
-#. {ph4}: </span >
-#. {ph5}: <span class="terminal-cursor" aria-hidden="true">
-#. {ph6}: </span>
-#: website/public/get-started/index.html:855
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"{ph0}›{ph1}{ph2}Install REA and connect it to this coding agent using {ph3}."
-" Show me the setup plan for approval, then verify the "
-"installation.{ph4}{ph5}{ph6}"
-msgstr ""
-"{ph0}›{ph1}{ph2}REA ইনস্টল করুন এবং {ph3} ব্যবহার করে এটিকে এই কোডিং "
-"এজেন্টের সঙ্গে যুক্ত করুন। অনুমোদনের জন্য আগে আমাকে সেটআপ পরিকল্পনা দেখান, "
-"তারপর ইনস্টলেশন যাচাই করুন।{ph4}{ph5}{ph6}"
-
-#: website/public/get-started/index.html:867
+#: website/public/get-started/index.html:869
 msgctxt "page:get-started/index.html"
 msgid "Or run setup yourself"
 msgstr "অথবা নিজেই সেটআপ চালান"
 
-#: website/public/get-started/index.html:882
+#: website/public/get-started/index.html:884
 msgctxt "page:get-started/index.html"
 msgid "For one specific client, add its setup ID:"
 msgstr "নির্দিষ্ট একটি ক্লায়েন্টের জন্য তার সেটআপ ID যোগ করুন:"
 
-#. {ph0}: <code>y</code>
-#: website/public/get-started/index.html:897
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"If npm asks to download the package, type {ph0} and press Enter. In REA's "
-"client list, use the arrow keys to move, Space to select your client and "
-"Enter to continue."
-msgstr ""
-"npm প্যাকেজ ডাউনলোড করতে চাইলে {ph0} লিখে Enter চাপুন। REA-র ক্লায়েন্ট "
-"তালিকায় সরতে অ্যারো কী, আপনার ক্লায়েন্ট বাছতে Space এবং এগোতে Enter "
-"ব্যবহার করুন।"
-
-#: website/public/get-started/index.html:903
+#: website/public/get-started/index.html:907
 msgctxt "page:get-started/index.html"
 msgid ""
 "Choose your client and review the setup plan. REA adds its MCP connection "
@@ -6044,7 +6012,7 @@ msgstr ""
 "মানানসই অনুসন্ধান স্কিল যোগ করে, আর আগের কনফিগারেশনের একটি ব্যাকআপ রাখে। "
 "পরিবর্তন প্রয়োগের আগে এটি আপনার অনুমতি চায়।"
 
-#: website/public/get-started/index.html:908
+#: website/public/get-started/index.html:912
 msgctxt "page:get-started/index.html"
 msgid ""
 "MCP is the connection that lets your agent call REA. The skill gives it a "
@@ -6053,16 +6021,7 @@ msgstr ""
 "MCP হলো সেই সংযোগ, যার মাধ্যমে আপনার এজেন্ট REA-কে কল করতে পারে। স্কিলটি "
 "তাকে সফটওয়্যার অনুসন্ধানের একটি ওয়ার্কফ্লো দেয়।"
 
-#: website/public/get-started/index.html:912
-msgctxt "page:get-started/index.html"
-msgid ""
-"For the first exercise, you can skip the optional Hopper installation. "
-"Restart your client when setup finishes."
-msgstr ""
-"প্রথম অনুশীলনের জন্য ঐচ্ছিক Hopper ইনস্টলেশন বাদ দিতে পারেন। সেটআপ শেষ হলে "
-"আপনার ক্লায়েন্ট রিস্টার্ট করুন।"
-
-#: website/public/get-started/index.html:917
+#: website/public/get-started/index.html:942
 msgctxt "page:get-started/index.html"
 msgid "How do I restart my client?"
 msgstr "ক্লায়েন্ট কীভাবে রিস্টার্ট করব?"
@@ -6071,7 +6030,7 @@ msgstr "ক্লায়েন্ট কীভাবে রিস্টার�
 #. {ph1}: </strong>
 #. {ph2}: <kbd>⌘</kbd>
 #. {ph3}: <kbd>Q</kbd>
-#: website/public/get-started/index.html:918
+#: website/public/get-started/index.html:943
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -6086,7 +6045,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/get-started/index.html:925
+#: website/public/get-started/index.html:950
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -6096,33 +6055,14 @@ msgstr ""
 "{ph0}টার্মিনাল এজেন্ট{ph1} (Claude Code, Codex, Gemini CLI): সেশন থেকে "
 "বেরিয়ে আবার চালু করুন।"
 
-#. {ph0}: <code>codex</code>
-#. {ph1}: <code>"healthy": true</code>
-#: website/public/get-started/index.html:945
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"Replace {ph0} with your client's setup ID. A successful check reports {ph1}."
-" Then ask your agent:"
-msgstr ""
-"{ph0}-এর জায়গায় আপনার ক্লায়েন্টের সেটআপ ID দিন। যাচাই সফল হলে {ph1} "
-"দেখাবে। তারপর আপনার এজেন্টকে বলুন:"
-
-#: website/public/get-started/index.html:951
-msgctxt "page:get-started/index.html"
-msgid "Check that REA is connected and show me which REA tools you can use."
-msgstr ""
-"REA যুক্ত আছে কি না যাচাই করুন এবং আপনি কোন কোন REA টুল ব্যবহার করতে পারেন "
-"তা আমাকে দেখান।"
-
-#: website/public/get-started/index.html:958
+#: website/public/get-started/index.html:986
 msgctxt "page:get-started/index.html"
 msgid "4. Try your first investigation"
 msgstr "4. আপনার প্রথম অনুসন্ধান চেষ্টা করুন"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/get-started/index.html:959
+#: website/public/get-started/index.html:987
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -6134,7 +6074,7 @@ msgstr ""
 "বোতাম আছে। Electron ইনস্টল বা চালু না করেই আপনার এজেন্ট এর কোড খুঁটিয়ে "
 "দেখতে পারে।"
 
-#: website/public/get-started/index.html:966
+#: website/public/get-started/index.html:994
 msgctxt "page:get-started/index.html"
 msgid "Your coding agent"
 msgstr "আপনার কোডিং এজেন্ট"
@@ -6148,7 +6088,7 @@ msgstr "আপনার কোডিং এজেন্ট"
 #. {ph5}: </span >
 #. {ph6}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph7}: </span>
-#: website/public/get-started/index.html:976
+#: website/public/get-started/index.html:1004
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -6162,7 +6102,7 @@ msgstr ""
 "লেখা হয়, এতে কোন কোন ফিল্ড থাকে এবং সংশ্লিষ্ট ফাইল ও লাইনগুলো "
 "দেখান।{ph5}{ph6}{ph7}"
 
-#: website/public/get-started/index.html:990
+#: website/public/get-started/index.html:1018
 msgctxt "page:get-started/index.html"
 msgid "Look for a short explanation with file and line references:"
 msgstr "ফাইল ও লাইনের রেফারেন্সসহ একটি ছোট ব্যাখ্যা আশা করুন:"
@@ -6171,7 +6111,7 @@ msgstr "ফাইল ও লাইনের রেফারেন্সসহ �
 #. {ph1}: <code>notes.csv</code>
 #. {ph2}: <code>id</code>
 #. {ph3}: <code>title</code>
-#: website/public/get-started/index.html:992
+#: website/public/get-started/index.html:1020
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -6184,13 +6124,13 @@ msgstr ""
 
 #. {ph0}: <a href="../first-investigation/#check" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:999
+#: website/public/get-started/index.html:1027
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Check a prediction in the guided exercise →{ph1}"
 msgstr "{ph0}নির্দেশিত অনুশীলনে একটি অনুমান যাচাই করুন →{ph1}"
 
-#: website/public/get-started/index.html:1005
+#: website/public/get-started/index.html:1033
 msgctxt "page:get-started/index.html"
 msgid "Download the example yourself, or use your own app"
 msgstr "উদাহরণটি নিজেই ডাউনলোড করুন, অথবা নিজের অ্যাপ ব্যবহার করুন"
@@ -6198,14 +6138,14 @@ msgstr "উদাহরণটি নিজেই ডাউনলোড করু
 #. {ph0}: <a class="button" href="../examples/notes-example.zip"
 #. download="notes-example.zip" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1008
+#: website/public/get-started/index.html:1036
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Download example ZIP{ph1}"
 msgstr "{ph0}উদাহরণ ZIP ডাউনলোড করুন{ph1}"
 
 #. {ph0}: <code>notes-example</code>
-#: website/public/get-started/index.html:1016
+#: website/public/get-started/index.html:1044
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -6216,7 +6156,7 @@ msgstr ""
 "{ph0} ফোল্ডারের পাথ এবং একই এক্সপোর্ট-প্রশ্নটি দিন।"
 
 #. {ph0}: <code>/absolute/path/to/app</code>
-#: website/public/get-started/index.html:1022
+#: website/public/get-started/index.html:1050
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -6226,7 +6166,7 @@ msgstr ""
 "{ph0}-এ থাকা অ্যাপটি REA দিয়ে খুঁটিয়ে দেখুন। এটি কীভাবে ডেটা এক্সপোর্ট করে"
 " তা খুঁজে বের করুন এবং সংশ্লিষ্ট ফাইল ও লাইনগুলো দেখান।"
 
-#: website/public/get-started/index.html:1029
+#: website/public/get-started/index.html:1057
 msgctxt "page:get-started/index.html"
 msgid "How do I get a folder's full path?"
 msgstr "একটি ফোল্ডারের পুরো পাথ কীভাবে পাব?"
@@ -6235,7 +6175,7 @@ msgstr "একটি ফোল্ডারের পুরো পাথ কী�
 #. {ph1}: </strong>
 #. {ph2}: <em>
 #. {ph3}: </em>
-#: website/public/get-started/index.html:1031
+#: website/public/get-started/index.html:1059
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -6249,7 +6189,7 @@ msgstr ""
 #. {ph1}: </strong>
 #. {ph2}: <em>
 #. {ph3}: </em>
-#: website/public/get-started/index.html:1036
+#: website/public/get-started/index.html:1064
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -6261,7 +6201,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/get-started/index.html:1040
+#: website/public/get-started/index.html:1068
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -6271,18 +6211,18 @@ msgstr ""
 "{ph0}যেকোনো সিস্টেম:{ph1} ফোল্ডারটি টেনে টার্মিনাল উইন্ডোতে আনুন, এর পাথ "
 "দেখা যাবে।"
 
-#: website/public/get-started/index.html:1045
-#: website/public/get-started/index.html:1811
+#: website/public/get-started/index.html:1073
+#: website/public/get-started/index.html:1839
 msgctxt "page:get-started/index.html"
 msgid "In a terminal, put quotes around a path that contains spaces."
 msgstr "টার্মিনালে যে পাথে স্পেস আছে, সেটি উদ্ধৃতিচিহ্নের মধ্যে রাখুন।"
 
-#: website/public/get-started/index.html:1052
+#: website/public/get-started/index.html:1080
 msgctxt "page:get-started/index.html"
 msgid "Analyze another kind of software"
 msgstr "অন্য ধরনের সফটওয়্যার বিশ্লেষণ করুন"
 
-#: website/public/get-started/index.html:1053
+#: website/public/get-started/index.html:1081
 msgctxt "page:get-started/index.html"
 msgid ""
 "Choose the section for your target. A provider is the local analysis tool "
@@ -6291,12 +6231,12 @@ msgstr ""
 "আপনার টার্গেটের অংশটি বেছে নিন। প্রোভাইডার হলো সেই লোকাল বিশ্লেষণ টুল, যা "
 "REA ওই ধরনের সফটওয়্যারের জন্য ব্যবহার করে।"
 
-#: website/public/get-started/index.html:1058
+#: website/public/get-started/index.html:1086
 msgctxt "page:get-started/index.html"
 msgid "Native executables and libraries · Hopper, Ghidra or IDA"
 msgstr "নেটিভ এক্সিকিউটেবল ও লাইব্রেরি · Hopper, Ghidra বা IDA"
 
-#: website/public/get-started/index.html:1061
+#: website/public/get-started/index.html:1089
 msgctxt "page:get-started/index.html"
 msgid ""
 "Install one analysis tool on the computer running REA. The host is your "
@@ -6305,47 +6245,47 @@ msgstr ""
 "যে কম্পিউটারে REA চলে, সেখানে একটি বিশ্লেষণ টুল ইনস্টল করুন। হোস্ট হলো আপনার"
 " অপারেটিং সিস্টেম; টার্গেট হলো যে প্রোগ্রামটি আপনি খুঁটিয়ে দেখতে চান।"
 
-#: website/public/get-started/index.html:1070
+#: website/public/get-started/index.html:1098
 msgctxt "page:get-started/index.html"
 msgid "Provider"
 msgstr "প্রোভাইডার"
 
-#: website/public/get-started/index.html:1079
+#: website/public/get-started/index.html:1107
 msgctxt "page:get-started/index.html"
 msgid "Unavailable"
 msgstr "পাওয়া যায় না"
 
-#: website/public/get-started/index.html:1081
+#: website/public/get-started/index.html:1109
 msgctxt "page:get-started/index.html"
 msgid "x86_64 installer on supported distributions"
 msgstr "সমর্থিত ডিস্ট্রিবিউশনে x86_64 ইনস্টলার"
 
-#: website/public/get-started/index.html:1085
+#: website/public/get-started/index.html:1113
 msgctxt "page:get-started/index.html"
 msgid "x64 · experimental"
 msgstr "x64 · পরীক্ষামূলক"
 
-#: website/public/get-started/index.html:1091
+#: website/public/get-started/index.html:1119
 msgctxt "page:get-started/index.html"
 msgid "Verified profiles"
 msgstr "যাচাই করা প্রোফাইল"
 
-#: website/public/get-started/index.html:1092
+#: website/public/get-started/index.html:1120
 msgctxt "page:get-started/index.html"
 msgid "Verified headless profile"
 msgstr "যাচাই করা হেডলেস প্রোফাইল"
 
-#: website/public/get-started/index.html:1093
+#: website/public/get-started/index.html:1121
 msgctxt "page:get-started/index.html"
 msgid "See provider guide"
 msgstr "প্রোভাইডার গাইড দেখুন"
 
-#: website/public/get-started/index.html:1099
+#: website/public/get-started/index.html:1127
 msgctxt "page:get-started/index.html"
 msgid "Hopper · let setup install or connect it"
 msgstr "Hopper · সেটআপকে ইনস্টল বা যুক্ত করতে দিন"
 
-#: website/public/get-started/index.html:1100
+#: website/public/get-started/index.html:1128
 msgctxt "page:get-started/index.html"
 msgid ""
 "Connect Hopper on macOS or Linux. Run the setup command above; it detects an"
@@ -6355,7 +6295,7 @@ msgstr ""
 "ইনস্টলেশন খুঁজে নেয় অথবা আপনার অনুমোদনের জন্য একটি ইনস্টলেশন পরিকল্পনা "
 "দেয়।"
 
-#: website/public/get-started/index.html:1105
+#: website/public/get-started/index.html:1133
 msgctxt "page:get-started/index.html"
 msgid ""
 "Choose Hopper in setup and review its separate installation plan. On macOS, "
@@ -6366,7 +6306,7 @@ msgstr ""
 "Hopper প্রথমবার খুললে ডেমো মোড বেছে নিন বা আপনার লাইসেন্স সক্রিয় করুন। "
 "Linux-এ সেটআপ সমর্থিত ডেমো ও তার নিজস্ব ডিসপ্লে প্রস্তুত করে।"
 
-#: website/public/get-started/index.html:1111
+#: website/public/get-started/index.html:1139
 msgctxt "page:get-started/index.html"
 msgid ""
 "Automated Linux setup requires an x86_64 host running Ubuntu 24.04+, Fedora "
@@ -6381,7 +6321,7 @@ msgstr ""
 "arm64-এ Ghidra ব্যবহার করুন। Hopper বাণিজ্যিক সফটওয়্যার; এর ডেমোতে "
 "নির্মাতার ঠিক করা সীমা আছে।"
 
-#: website/public/get-started/index.html:1133
+#: website/public/get-started/index.html:1161
 msgctxt "page:get-started/index.html"
 msgid ""
 "If macOS asks for Automation permission, allow the app that starts REA in "
@@ -6394,18 +6334,18 @@ msgstr ""
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#hopper" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1138
+#: website/public/get-started/index.html:1166
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Hopper setup and troubleshooting{ph1}"
 msgstr "{ph0}Hopper সেটআপ ও সমস্যা সমাধান{ph1}"
 
-#: website/public/get-started/index.html:1146
+#: website/public/get-started/index.html:1174
 msgctxt "page:get-started/index.html"
 msgid "Ghidra · install the free analysis tool and Java"
 msgstr "Ghidra · বিনামূল্যের বিশ্লেষণ টুল ও Java ইনস্টল করুন"
 
-#: website/public/get-started/index.html:1150
+#: website/public/get-started/index.html:1178
 msgctxt "page:get-started/index.html"
 msgid ""
 "Install a 64-bit JDK 25 or newer, including the Java compiler. Choose the "
@@ -6415,7 +6355,7 @@ msgstr ""
 "কম্পিউটারের আর্কিটেকচারের সঙ্গে মেলে এমন প্যাকেজ বেছে নিন।"
 
 #. {ph0}: <code>ghidra_…_PUBLIC_….zip</code>
-#: website/public/get-started/index.html:1155
+#: website/public/get-started/index.html:1183
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -6428,7 +6368,7 @@ msgstr ""
 #. {ph0}: <code>ghidraRun</code>
 #. {ph1}: <code>ghidraRun.bat</code>
 #. {ph2}: <code>GHIDRA_INSTALL_DIR</code>
-#: website/public/get-started/index.html:1160
+#: website/public/get-started/index.html:1188
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -6444,7 +6384,7 @@ msgstr ""
 #. href="https://github.com/NationalSecurityAgency/ghidra/releases/tag/Ghidra_12.2_build"
 #. >
 #. {ph3}: </a >
-#: website/public/get-started/index.html:1166
+#: website/public/get-started/index.html:1194
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Download a JDK{ph1} · {ph2}Download Ghidra 12.2{ph3}"
@@ -6452,7 +6392,7 @@ msgstr "{ph0}একটি JDK ডাউনলোড করুন{ph1} · {ph2}Gh
 
 #. {ph0}: <code>java.home</code>
 #. {ph1}: <code>JAVA_HOME</code>
-#: website/public/get-started/index.html:1176
+#: website/public/get-started/index.html:1204
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -6462,12 +6402,12 @@ msgstr ""
 "Java যাচাই করুন। প্রথম কমান্ডটি {ph0} দেখায়; {ph1}-এর জন্য সেই ফোল্ডারটি "
 "ব্যবহার করুন। দ্বিতীয়টি নিশ্চিত করে যে কম্পাইলার ইনস্টল করা আছে:"
 
-#: website/public/get-started/index.html:1197
+#: website/public/get-started/index.html:1225
 msgctxt "page:get-started/index.html"
 msgid "Connect Ghidra on Windows"
 msgstr "Windows-এ Ghidra যুক্ত করুন"
 
-#: website/public/get-started/index.html:1198
+#: website/public/get-started/index.html:1226
 msgctxt "page:get-started/index.html"
 msgid ""
 "Windows x64 has experimental, read-only support for native x86 and x64 PE "
@@ -6479,7 +6419,7 @@ msgstr ""
 " Ghidra 12.2 ইনস্টলেশন এবং একটি 64-bit JDK 25 বা নতুনতর সংস্করণ ব্যবহার "
 "করুন:"
 
-#: website/public/get-started/index.html:1221
+#: website/public/get-started/index.html:1249
 msgctxt "page:get-started/index.html"
 msgid ""
 "Replace the two paths with your installations, then review setup's plan."
@@ -6487,12 +6427,12 @@ msgstr ""
 "দুটি পাথের জায়গায় আপনার ইনস্টলেশনের পাথ দিন, তারপর সেটআপের পরিকল্পনাটি "
 "দেখে নিন।"
 
-#: website/public/get-started/index.html:1227
+#: website/public/get-started/index.html:1255
 msgctxt "page:get-started/index.html"
 msgid "Connect your Ghidra installation"
 msgstr "আপনার Ghidra ইনস্টলেশন যুক্ত করুন"
 
-#: website/public/get-started/index.html:1243
+#: website/public/get-started/index.html:1271
 msgctxt "page:get-started/index.html"
 msgid ""
 "Replace both paths with your existing installations. For a fresh macOS or "
@@ -6503,12 +6443,12 @@ msgstr ""
 "arm64-এ নতুন ইনস্টলেশন হলে এগোনোর আগে আপনার কম্পিউটারের জন্য নেটিভ "
 "ডিকম্পাইলার বিল্ড করুন।"
 
-#: website/public/get-started/index.html:1249
+#: website/public/get-started/index.html:1277
 msgctxt "page:get-started/index.html"
 msgid "Build Ghidra's native decompiler"
 msgstr "Ghidra-র নেটিভ ডিকম্পাইলার বিল্ড করুন"
 
-#: website/public/get-started/index.html:1250
+#: website/public/get-started/index.html:1278
 msgctxt "page:get-started/index.html"
 msgid ""
 "On macOS, the build needs Xcode Command Line Tools, make and bison. Use the "
@@ -6520,7 +6460,7 @@ msgstr ""
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#missing-macos-native-decompiler" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1255
+#: website/public/get-started/index.html:1283
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}macOS · Intel{ph1}"
@@ -6529,7 +6469,7 @@ msgstr "{ph0}macOS · Intel{ph1}"
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#macos-arm64-native-decompiler" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1261
+#: website/public/get-started/index.html:1289
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}macOS · Apple Silicon{ph1}"
@@ -6539,19 +6479,19 @@ msgstr "{ph0}macOS · Apple Silicon{ph1}"
 #. href="https://github.com/NationalSecurityAgency/ghidra/blob/Ghidra_12.2_build/GhidraDocs/GettingStarted.md#building-
 #. native-components" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1267
+#: website/public/get-started/index.html:1295
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Linux arm64 · native build instructions{ph1}"
 msgstr "{ph0}Linux arm64 · নেটিভ বিল্ডের নির্দেশনা{ph1}"
 
-#: website/public/get-started/index.html:1275
+#: website/public/get-started/index.html:1303
 msgctxt "page:get-started/index.html"
 msgid "Then check Ghidra and save its paths for your client:"
 msgstr ""
 "তারপর Ghidra যাচাই করুন এবং আপনার ক্লায়েন্টের জন্য এর পাথগুলো সেভ করুন:"
 
-#: website/public/get-started/index.html:1292
+#: website/public/get-started/index.html:1320
 msgctxt "page:get-started/index.html"
 msgid ""
 "Keep these commands in the same terminal session. Rerun setup after setting "
@@ -6569,7 +6509,7 @@ msgstr ""
 #. href="https://github.com/morluto/rea/blob/main/docs/providers/windows-
 #. ghidra-p0.md" >
 #. {ph3}: </a >
-#: website/public/get-started/index.html:1297
+#: website/public/get-started/index.html:1325
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -6579,12 +6519,12 @@ msgstr ""
 "{ph0}Ghidra সেটআপ ও আর্কিটেকচারের প্রয়োজনীয়তা{ph1} · {ph2}Windows Ghidra "
 "গাইড{ph3}"
 
-#: website/public/get-started/index.html:1310
+#: website/public/get-started/index.html:1338
 msgctxt "page:get-started/index.html"
 msgid "IDA · connect an existing installation"
 msgstr "IDA · আগে থেকে থাকা ইনস্টলেশন যুক্ত করুন"
 
-#: website/public/get-started/index.html:1311
+#: website/public/get-started/index.html:1339
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use the IDA provider guide to prepare an upstream MCP registration. Choose "
@@ -6595,7 +6535,7 @@ msgstr ""
 "করুন। মূল বাইনারি খোলা অবস্থায় একটি সংযুক্ত GUI, অথবা নিজস্ব ডেটাবেস খোলে "
 "এমন একটি হেডলেস সুপারভাইজার বেছে নিন।"
 
-#: website/public/get-started/index.html:1316
+#: website/public/get-started/index.html:1344
 msgctxt "page:get-started/index.html"
 msgid ""
 "Verified profiles include the Windows legacy GUI and headless supervisor, "
@@ -6611,7 +6551,7 @@ msgstr ""
 #. setup" >
 #. {ph1}: </a >
 #. {ph2}: <code>6.4.0</code>
-#: website/public/get-started/index.html:1322
+#: website/public/get-started/index.html:1350
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -6625,7 +6565,7 @@ msgstr ""
 #. {ph0}: <code>node scripts/rea.mjs doctor --provider ida --json</code>
 #. {ph1}: <code>node scripts/rea.mjs setup</code>
 #. {ph2}: <code>npx</code>
-#: website/public/get-started/index.html:1331
+#: website/public/get-started/index.html:1359
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -6634,14 +6574,14 @@ msgid ""
 msgstr ""
 "বিল্ড করা চেকআউট থেকে নিচের {ph2} কমান্ডগুলোর বদলে {ph0} ও {ph1} চালান।"
 
-#: website/public/get-started/index.html:1338
+#: website/public/get-started/index.html:1366
 msgctxt "page:get-started/index.html"
 msgid "Prepare the IDA registration file"
 msgstr "IDA রেজিস্ট্রেশন ফাইল প্রস্তুত করুন"
 
 #. {ph0}: <code>ida-mcp.json</code>
 #. {ph1}: <code>.txt</code>
-#: website/public/get-started/index.html:1339
+#: website/public/get-started/index.html:1367
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -6656,7 +6596,7 @@ msgstr ""
 #. {ph0}: <code>idb_open</code>
 #. {ph1}: <code>idb_list</code>
 #. {ph2}: <code>idb_close</code>
-#: website/public/get-started/index.html:1346
+#: website/public/get-started/index.html:1374
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -6669,7 +6609,7 @@ msgstr ""
 #. {ph0}: <code>command</code>
 #. {ph1}: <code>args</code>
 #. {ph2}: <code>env</code>
-#: website/public/get-started/index.html:1369
+#: website/public/get-started/index.html:1397
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -6681,7 +6621,7 @@ msgstr ""
 "ঐচ্ছিক {ph2} ফাইলে কপি করুন। REA-কে পরীক্ষা করতে বলার আগে IDA-তে মূল "
 "বাইনারিটি খুলুন এবং এর আপস্ট্রিম প্লাগইন চালু করুন।"
 
-#: website/public/get-started/index.html:1411
+#: website/public/get-started/index.html:1439
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use the JSON registration file you prepared with the provider guide, then "
@@ -6694,13 +6634,13 @@ msgstr ""
 #. href="https://github.com/morluto/rea/blob/main/docs/providers/ida-
 #. provider.md" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1415
+#: website/public/get-started/index.html:1443
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}IDA profiles, registration examples and verified platforms{ph1}"
 msgstr "{ph0}IDA প্রোফাইল, রেজিস্ট্রেশনের উদাহরণ ও যাচাই করা প্ল্যাটফর্ম{ph1}"
 
-#: website/public/get-started/index.html:1423
+#: website/public/get-started/index.html:1451
 msgctxt "page:get-started/index.html"
 msgid ""
 "Once connected, give your agent the original executable's full path and name"
@@ -6710,7 +6650,7 @@ msgstr ""
 "প্রোভাইডারের নাম বলুন:"
 
 #. {ph0}: <code>/absolute/path/to/program</code>
-#: website/public/get-started/index.html:1428
+#: website/public/get-started/index.html:1456
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -6724,18 +6664,18 @@ msgstr ""
 
 #. {ph0}: <a href="../guides/native/">
 #. {ph1}: </a>
-#: website/public/get-started/index.html:1435
+#: website/public/get-started/index.html:1463
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Follow a native analysis example{ph1}"
 msgstr "{ph0}একটি নেটিভ বিশ্লেষণের উদাহরণ অনুসরণ করুন{ph1}"
 
-#: website/public/get-started/index.html:1440
+#: website/public/get-started/index.html:1468
 msgctxt "page:get-started/index.html"
 msgid "Websites, Android, .NET, firmware and other targets"
 msgstr "ওয়েবসাইট, Android, .NET, ফার্মওয়্যার ও অন্যান্য টার্গেট"
 
-#: website/public/get-started/index.html:1443
+#: website/public/get-started/index.html:1471
 msgctxt "page:get-started/index.html"
 msgid ""
 "Open the guide for the target you have. Each guide gives the additional "
@@ -6744,120 +6684,120 @@ msgstr ""
 "আপনার টার্গেটের গাইডটি খুলুন। প্রতিটি গাইডে অতিরিক্ত টুল, সমর্থিত হোস্ট ও "
 "প্রথম কমান্ড দেওয়া আছে।"
 
-#: website/public/get-started/index.html:1451
+#: website/public/get-started/index.html:1479
 msgctxt "page:get-started/index.html"
 msgid "Target"
 msgstr "টার্গেট"
 
-#: website/public/get-started/index.html:1452
+#: website/public/get-started/index.html:1480
 msgctxt "page:get-started/index.html"
 msgid "Tools to prepare"
 msgstr "যে টুলগুলো প্রস্তুত রাখতে হবে"
 
-#: website/public/get-started/index.html:1453
+#: website/public/get-started/index.html:1481
 msgctxt "page:get-started/index.html"
 msgid "Guide"
 msgstr "গাইড"
 
-#: website/public/get-started/index.html:1458
+#: website/public/get-started/index.html:1486
 msgctxt "page:get-started/index.html"
 msgid "JavaScript / Electron"
 msgstr "JavaScript / Electron"
 
 #. {ph0}: <a href="../guides/javascript/">
 #. {ph1}: </a>
-#: website/public/get-started/index.html:1460
-#: website/public/get-started/index.html:1465
-#: website/public/get-started/index.html:1470
-#: website/public/get-started/index.html:1480
-#: website/public/get-started/index.html:1490
-#: website/public/get-started/index.html:1500
-#: website/public/get-started/index.html:1510
-#: website/public/get-started/index.html:1520
-#: website/public/get-started/index.html:1530
-#: website/public/get-started/index.html:1540
-#: website/public/get-started/index.html:1550
-#: website/public/get-started/index.html:1560
-#: website/public/get-started/index.html:1570
-#: website/public/get-started/index.html:1580
-#: website/public/get-started/index.html:1590
-#: website/public/get-started/index.html:1600
+#: website/public/get-started/index.html:1488
+#: website/public/get-started/index.html:1493
+#: website/public/get-started/index.html:1498
+#: website/public/get-started/index.html:1508
+#: website/public/get-started/index.html:1518
+#: website/public/get-started/index.html:1528
+#: website/public/get-started/index.html:1538
+#: website/public/get-started/index.html:1548
+#: website/public/get-started/index.html:1558
+#: website/public/get-started/index.html:1568
+#: website/public/get-started/index.html:1578
+#: website/public/get-started/index.html:1588
+#: website/public/get-started/index.html:1598
+#: website/public/get-started/index.html:1608
+#: website/public/get-started/index.html:1618
+#: website/public/get-started/index.html:1628
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Open guide{ph1}"
 msgstr "{ph0}গাইড খুলুন{ph1}"
 
-#: website/public/get-started/index.html:1463
+#: website/public/get-started/index.html:1491
 msgctxt "page:get-started/index.html"
 msgid "Website"
 msgstr "ওয়েবসাইট"
 
-#: website/public/get-started/index.html:1468
+#: website/public/get-started/index.html:1496
 msgctxt "page:get-started/index.html"
 msgid ".NET / Flutter / packages"
 msgstr ".NET / Flutter / প্যাকেজ"
 
-#: website/public/get-started/index.html:1478
+#: website/public/get-started/index.html:1506
 msgctxt "page:get-started/index.html"
 msgid "Android APK"
 msgstr "Android APK"
 
-#: website/public/get-started/index.html:1488
+#: website/public/get-started/index.html:1516
 msgctxt "page:get-started/index.html"
 msgid "Android device"
 msgstr "Android ডিভাইস"
 
-#: website/public/get-started/index.html:1498
+#: website/public/get-started/index.html:1526
 msgctxt "page:get-started/index.html"
 msgid "Android resources"
 msgstr "Android রিসোর্স"
 
-#: website/public/get-started/index.html:1508
+#: website/public/get-started/index.html:1536
 msgctxt "page:get-started/index.html"
 msgid "JEB project"
 msgstr "JEB প্রজেক্ট"
 
-#: website/public/get-started/index.html:1518
+#: website/public/get-started/index.html:1546
 msgctxt "page:get-started/index.html"
 msgid "Firmware"
 msgstr "ফার্মওয়্যার"
 
-#: website/public/get-started/index.html:1528
+#: website/public/get-started/index.html:1556
 msgctxt "page:get-started/index.html"
 msgid "WASM"
 msgstr "WASM"
 
-#: website/public/get-started/index.html:1538
+#: website/public/get-started/index.html:1566
 msgctxt "page:get-started/index.html"
 msgid "SQLite database"
 msgstr "SQLite ডেটাবেস"
 
-#: website/public/get-started/index.html:1548
+#: website/public/get-started/index.html:1576
 msgctxt "page:get-started/index.html"
 msgid "EVM bytecode"
 msgstr "EVM বাইটকোড"
 
-#: website/public/get-started/index.html:1558
+#: website/public/get-started/index.html:1586
 msgctxt "page:get-started/index.html"
 msgid "ELF / Linux crash"
 msgstr "ELF / Linux ক্র্যাশ"
 
-#: website/public/get-started/index.html:1568
+#: website/public/get-started/index.html:1596
 msgctxt "page:get-started/index.html"
 msgid "HAR / SAZ / mitmproxy"
 msgstr "HAR / SAZ / mitmproxy"
 
-#: website/public/get-started/index.html:1578
+#: website/public/get-started/index.html:1606
 msgctxt "page:get-started/index.html"
 msgid "PCAP / PCAPNG"
 msgstr "PCAP / PCAPNG"
 
-#: website/public/get-started/index.html:1588
+#: website/public/get-started/index.html:1616
 msgctxt "page:get-started/index.html"
 msgid "Logic signals"
 msgstr "লজিক সিগন্যাল"
 
-#: website/public/get-started/index.html:1598
+#: website/public/get-started/index.html:1626
 msgctxt "page:get-started/index.html"
 msgid "Process behavior"
 msgstr "প্রসেসের আচরণ"
@@ -6876,7 +6816,7 @@ msgstr "প্রসেসের আচরণ"
 #. {ph5}: </a >
 #. {ph6}: <a href="../guides/">
 #. {ph7}: </a>
-#: website/public/get-started/index.html:1610
+#: website/public/get-started/index.html:1638
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -6886,17 +6826,17 @@ msgstr ""
 "{ph0}Flutter গাইড{ph1} · {ph2}প্যাকেজ ও রিসোর্স{ph3} · {ph4}EVM বাইটকোড{ph5}"
 " · {ph6}সব অনুসন্ধান গাইড{ph7}"
 
-#: website/public/get-started/index.html:1630
+#: website/public/get-started/index.html:1658
 msgctxt "page:get-started/index.html"
 msgid "Use REA from a terminal"
 msgstr "টার্মিনাল থেকে REA ব্যবহার করুন"
 
-#: website/public/get-started/index.html:1632
+#: website/public/get-started/index.html:1660
 msgctxt "page:get-started/index.html"
 msgid "CLI commands, global installation and curl"
 msgstr "CLI কমান্ড, গ্লোবাল ইনস্টলেশন ও curl"
 
-#: website/public/get-started/index.html:1633
+#: website/public/get-started/index.html:1661
 msgctxt "page:get-started/index.html"
 msgid ""
 "Analyze a JavaScript or Electron application folder or ASAR archive without "
@@ -6905,14 +6845,14 @@ msgstr ""
 "অ্যাপ না চালিয়েই একটি JavaScript বা Electron অ্যাপ্লিকেশন ফোল্ডার বা ASAR "
 "আর্কাইভ বিশ্লেষণ করুন:"
 
-#: website/public/get-started/index.html:1639
+#: website/public/get-started/index.html:1667
 msgctxt "page:get-started/index.html"
 msgid "Static application analysis"
 msgstr "স্ট্যাটিক অ্যাপ্লিকেশন বিশ্লেষণ"
 
 #. {ph0}: <code>.asar</code>
 #. {ph1}: <code>"D:/apps/example"</code>
-#: website/public/get-started/index.html:1651
+#: website/public/get-started/index.html:1679
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -6922,13 +6862,13 @@ msgstr ""
 "পাথের জায়গায় আপনার এক্সট্র্যাক্ট করা অ্যাপ ডিরেক্টরি বা {ph0} ফাইল দিন। "
 "Windows-এ এখানে {ph1}-এর মতো পাথ কাজ করে।"
 
-#: website/public/get-started/index.html:1657
+#: website/public/get-started/index.html:1685
 msgctxt "page:get-started/index.html"
 msgid "Where do I find an app's .asar file?"
 msgstr "একটি অ্যাপের .asar ফাইল কোথায় পাব?"
 
 #. {ph0}: <code>resources</code>
-#: website/public/get-started/index.html:1658
+#: website/public/get-started/index.html:1686
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "Electron apps usually keep it in a {ph0} folder:"
@@ -6939,7 +6879,7 @@ msgstr "Electron অ্যাপগুলো সাধারণত এটি এ
 #. {ph2}: <code
 #. >C:\Users\&lt;you&gt;\AppData\Local\Programs\&lt;App&gt;\resources\app.asar</code
 #. >
-#: website/public/get-started/index.html:1663
+#: website/public/get-started/index.html:1691
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Windows:{ph1} {ph2}"
@@ -6951,7 +6891,7 @@ msgstr "{ph0}Windows:{ph1} {ph2}"
 #. >/Applications/&lt;App&gt;.app/Contents/Resources/app.asar</code >
 #. {ph3}: <em>
 #. {ph4}: </em>
-#: website/public/get-started/index.html:1669
+#: website/public/get-started/index.html:1697
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -6964,20 +6904,20 @@ msgstr ""
 #. {ph0}: <strong>
 #. {ph1}: </strong>
 #. {ph2}: <code>/opt/&lt;App&gt;/resources/app.asar</code>
-#: website/public/get-started/index.html:1677
+#: website/public/get-started/index.html:1705
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Linux:{ph1} often {ph2}"
 msgstr "{ph0}Linux:{ph1} প্রায়ই {ph2}"
 
 #. {ph0}: <code>app.asar</code>
-#: website/public/get-started/index.html:1682
+#: website/public/get-started/index.html:1710
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "Some apps install elsewhere. Search the app's folder for {ph0}."
 msgstr "কিছু অ্যাপ অন্য জায়গায় ইনস্টল হয়। অ্যাপের ফোল্ডারে {ph0} খুঁজুন।"
 
-#: website/public/get-started/index.html:1687
+#: website/public/get-started/index.html:1715
 msgctxt "page:get-started/index.html"
 msgid ""
 "The result identifies the app, shows connections between modules and gives "
@@ -6989,27 +6929,27 @@ msgstr ""
 "ফলাফলে চিহ্নিত থাকে।"
 
 #. {ph0}: <code>rea</code>
-#: website/public/get-started/index.html:1692
+#: website/public/get-started/index.html:1720
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "If you'd like a permanent {ph0} command in your shell:"
 msgstr "আপনার শেলে স্থায়ী একটি {ph0} কমান্ড চাইলে:"
 
-#: website/public/get-started/index.html:1698
+#: website/public/get-started/index.html:1726
 msgctxt "page:get-started/index.html"
 msgid "Install the CLI"
 msgstr "CLI ইনস্টল করুন"
 
 #. {ph0}: <a href="../guides/javascript/" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1710
+#: website/public/get-started/index.html:1738
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Continue with the JavaScript application guide{ph1}"
 msgstr "{ph0}JavaScript অ্যাপ্লিকেশন গাইডে এগিয়ে যান{ph1}"
 
 #. {ph0}: <code>main</code>
-#: website/public/get-started/index.html:1729
+#: website/public/get-started/index.html:1757
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -7019,7 +6959,7 @@ msgstr ""
 "{ph0}-এর জায়গায় টার্গেটের ফাংশন তালিকা থেকে একটি ফাংশনের নাম বা অ্যাড্রেস "
 "দিন। আগে Ghidra কনফিগার করা থাকতে হবে।"
 
-#: website/public/get-started/index.html:1733
+#: website/public/get-started/index.html:1761
 msgctxt "page:get-started/index.html"
 msgid ""
 "On macOS or Linux, prepare Node.js first. Review an installer from a release"
@@ -7031,7 +6971,7 @@ msgstr ""
 "স্ক্রিপ্ট main অনুসরণ করে, এটি কোনো নির্দিষ্ট রিলিজ নয়।"
 
 #. {ph0}: <code>rea setup</code>
-#: website/public/get-started/index.html:1756
+#: website/public/get-started/index.html:1784
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -7043,7 +6983,7 @@ msgstr ""
 
 #. {ph0}: <code>rea</code>
 #. {ph1}: <code>"$HOME/.local/bin/rea" setup</code>
-#: website/public/get-started/index.html:1760
+#: website/public/get-started/index.html:1788
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -7053,18 +6993,18 @@ msgstr ""
 "আপনার শেল {ph0} খুঁজে না পেলে ইনস্টলার যে এক্সিকিউটেবল পাথ দেখায় সেটি "
 "ব্যবহার করুন। Linux-এ ডিফল্ট সেটআপ কমান্ড হলো {ph1}।"
 
-#: website/public/get-started/index.html:1769
+#: website/public/get-started/index.html:1797
 msgctxt "page:get-started/index.html"
 msgid "Getting help"
 msgstr "সাহায্য পাওয়া"
 
-#: website/public/get-started/index.html:1771
+#: website/public/get-started/index.html:1799
 msgctxt "page:get-started/index.html"
 msgid "If your agent doesn't see REA"
 msgstr "আপনার এজেন্ট REA দেখতে না পেলে"
 
 #. {ph0}: <code>doctor</code>
-#: website/public/get-started/index.html:1772
+#: website/public/get-started/index.html:1800
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -7074,7 +7014,7 @@ msgstr ""
 "সেটআপের পরে ক্লায়েন্ট রিস্টার্ট বা আবার যুক্ত করুন। {ph0} দিয়ে এর REA "
 "সংযোগ যাচাই করুন; Codex-এর জন্য:"
 
-#: website/public/get-started/index.html:1776
+#: website/public/get-started/index.html:1804
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use the client check in step 3 with your setup ID. In editor clients, enable"
@@ -7084,32 +7024,32 @@ msgstr ""
 "ক্লায়েন্টে MCP সেটিংসে REA চালু করুন এবং এজেন্ট চ্যাটে এর টুলগুলোকে অনুমতি "
 "দিন।"
 
-#: website/public/get-started/index.html:1783
+#: website/public/get-started/index.html:1811
 msgctxt "page:get-started/index.html"
 msgid "If a provider needs attention"
 msgstr "কোনো প্রোভাইডারে মনোযোগ দরকার হলে"
 
-#: website/public/get-started/index.html:1784
+#: website/public/get-started/index.html:1812
 msgctxt "page:get-started/index.html"
 msgid "Check the provider you're using. For Ghidra:"
 msgstr "যে প্রোভাইডার ব্যবহার করছেন সেটি যাচাই করুন। Ghidra-র জন্য:"
 
-#: website/public/get-started/index.html:1787
+#: website/public/get-started/index.html:1815
 msgctxt "page:get-started/index.html"
 msgid "Check one provider"
 msgstr "একটি প্রোভাইডার যাচাই করুন"
 
-#: website/public/get-started/index.html:1799
+#: website/public/get-started/index.html:1827
 msgctxt "page:get-started/index.html"
 msgid "The report gives the failed check and a suggested next step."
 msgstr "রিপোর্টে ব্যর্থ যাচাইটি এবং পরবর্তী করণীয়ের একটি পরামর্শ থাকে।"
 
-#: website/public/get-started/index.html:1804
+#: website/public/get-started/index.html:1832
 msgctxt "page:get-started/index.html"
 msgid "Windows, WSL and paths with spaces"
 msgstr "Windows, WSL ও স্পেসযুক্ত পাথ"
 
-#: website/public/get-started/index.html:1805
+#: website/public/get-started/index.html:1833
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use Windows PowerShell for Windows clients and analysis tools. If your agent"
@@ -7121,17 +7061,17 @@ msgstr ""
 "REA ইনস্টল করুন এবং সেখানে Linux পাথ ব্যবহার করুন। হেডলেস প্রোভাইডারগুলো "
 "REA-র একই হোস্টে চলে।"
 
-#: website/public/get-started/index.html:1814
+#: website/public/get-started/index.html:1842
 msgctxt "page:get-started/index.html"
 msgid "Windows setup command:"
 msgstr "Windows সেটআপ কমান্ড:"
 
-#: website/public/get-started/index.html:1831
+#: website/public/get-started/index.html:1859
 msgctxt "page:get-started/index.html"
 msgid "Update or remove REA"
 msgstr "REA আপডেট বা সরিয়ে ফেলুন"
 
-#: website/public/get-started/index.html:1832
+#: website/public/get-started/index.html:1860
 msgctxt "page:get-started/index.html"
 msgid ""
 "To refresh your agent connection, run the latest setup command again, review"
@@ -7144,7 +7084,7 @@ msgstr ""
 
 #. {ph0}: <code>rea update</code>
 #. {ph1}: <code>npx rea-agents@latest uninstall</code>
-#: website/public/get-started/index.html:1851
+#: website/public/get-started/index.html:1879
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -7157,7 +7097,7 @@ msgstr ""
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#diagnose-update-and-remove" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1857
+#: website/public/get-started/index.html:1885
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Update and uninstall details{ph1}"
@@ -7167,7 +7107,7 @@ msgstr "{ph0}আপডেট ও আনইনস্টলের বিস্ত�
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/get-started/index.html:1865
+#: website/public/get-started/index.html:1893
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -7179,7 +7119,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/get-started/index.html:1869
+#: website/public/get-started/index.html:1897
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -7193,7 +7133,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/get-started/index.html:1876
+#: website/public/get-started/index.html:1904
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -7206,7 +7146,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/get-started/index.html:1880
+#: website/public/get-started/index.html:1908
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -7273,21 +7213,21 @@ msgstr "Linux-এর জন্য Node.js 24 কমান্ড কপি কর
 #: website/public/get-started/index.html:621
 #: website/public/get-started/index.html:650
 #: website/public/get-started/index.html:816
-#: website/public/get-started/index.html:871
-#: website/public/get-started/index.html:886
-#: website/public/get-started/index.html:934
-#: website/public/get-started/index.html:1122
-#: website/public/get-started/index.html:1184
-#: website/public/get-started/index.html:1207
-#: website/public/get-started/index.html:1231
-#: website/public/get-started/index.html:1279
-#: website/public/get-started/index.html:1354
-#: website/public/get-started/index.html:1380
-#: website/public/get-started/index.html:1397
-#: website/public/get-started/index.html:1718
-#: website/public/get-started/index.html:1742
-#: website/public/get-started/index.html:1818
-#: website/public/get-started/index.html:1840
+#: website/public/get-started/index.html:873
+#: website/public/get-started/index.html:888
+#: website/public/get-started/index.html:968
+#: website/public/get-started/index.html:1150
+#: website/public/get-started/index.html:1212
+#: website/public/get-started/index.html:1235
+#: website/public/get-started/index.html:1259
+#: website/public/get-started/index.html:1307
+#: website/public/get-started/index.html:1382
+#: website/public/get-started/index.html:1408
+#: website/public/get-started/index.html:1425
+#: website/public/get-started/index.html:1746
+#: website/public/get-started/index.html:1770
+#: website/public/get-started/index.html:1846
+#: website/public/get-started/index.html:1868
 msgctxt "page:get-started/index.html"
 msgid "Copy command"
 msgstr "কমান্ড কপি করুন"
@@ -7297,27 +7237,27 @@ msgctxt "page:get-started/index.html"
 msgid "Copy REA installation prompt"
 msgstr "REA ইনস্টলেশন প্রম্পট কপি করুন"
 
-#: website/public/get-started/index.html:967
+#: website/public/get-started/index.html:995
 msgctxt "page:get-started/index.html"
 msgid "Copy Notes investigation prompt"
 msgstr "Notes অনুসন্ধানের প্রম্পট কপি করুন"
 
-#: website/public/get-started/index.html:1640
+#: website/public/get-started/index.html:1668
 msgctxt "page:get-started/index.html"
 msgid "Copy JavaScript analysis command"
 msgstr "JavaScript বিশ্লেষণ কমান্ড কপি করুন"
 
-#: website/public/get-started/index.html:1699
+#: website/public/get-started/index.html:1727
 msgctxt "page:get-started/index.html"
 msgid "Copy CLI installation command"
 msgstr "CLI ইনস্টলেশন কমান্ড কপি করুন"
 
-#: website/public/get-started/index.html:1788
+#: website/public/get-started/index.html:1816
 msgctxt "page:get-started/index.html"
 msgid "Copy provider diagnosis command"
 msgstr "প্রোভাইডার নির্ণয়ের কমান্ড কপি করুন"
 
-#: website/public/get-started/index.html:1925
+#: website/public/get-started/index.html:1953
 msgctxt "page:get-started/index.html"
 msgid "Back to top"
 msgstr "উপরে ফিরে যান"
@@ -17760,12 +17700,12 @@ msgctxt "page:examples/dino-lab/index.html"
 msgid "{ph0}Home{ph1} / Dinosaur speed lab"
 msgstr "{ph0}হোম{ph1} / ডাইনোসর স্পিড ল্যাব"
 
-#: website/public/faq/index.html:321
+#: website/public/faq/index.html:320
 msgctxt "page:faq/index.html"
 msgid "Do I need to know how to code?"
 msgstr "কোড লিখতে জানতে হবে কি?"
 
-#: website/public/faq/index.html:322
+#: website/public/faq/index.html:321
 msgctxt "page:faq/index.html"
 msgid ""
 "No. You ask your agent questions in plain words, and it uses REA to look "
@@ -17778,21 +17718,21 @@ msgstr ""
 
 #. {ph0}: <a href="../guides/new-to-ai-agents/" >
 #. {ph1}: </a >
-#: website/public/faq/index.html:328
+#: website/public/faq/index.html:327
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid "Never used an AI agent? {ph0}Start with the beginner's guide{ph1}."
 msgstr ""
 "আগে কখনো এআই এজেন্ট ব্যবহার করেননি? {ph0}নতুনদের গাইড দিয়ে শুরু করুন{ph1}।"
 
-#: website/public/faq/index.html:336
+#: website/public/faq/index.html:335
 msgctxt "page:faq/index.html"
 msgid "Does REA work on Windows, macOS and Linux?"
 msgstr "REA কি Windows, macOS আর Linux-এ চলে?"
 
 #. {ph0}: <span translate="no">Hopper</span>
 #. {ph1}: <span translate="no">Ghidra</span>
-#: website/public/faq/index.html:337
+#: website/public/faq/index.html:336
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -17808,13 +17748,13 @@ msgstr ""
 #. href="https://github.com/morluto/rea/blob/main/docs/reference/supported-
 #. targets.md" >
 #. {ph1}: </a >
-#: website/public/faq/index.html:343
+#: website/public/faq/index.html:342
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid "{ph0}See what each kind of analysis needs{ph1}."
 msgstr "{ph0}প্রতিটি বিশ্লেষণের কী লাগে দেখুন{ph1}।"
 
-#: website/public/faq/index.html:364
+#: website/public/faq/index.html:363
 msgctxt "page:faq/index.html"
 msgid "Which agent should I pick?"
 msgstr "কোন এজেন্ট বেছে নেব?"
@@ -17823,7 +17763,7 @@ msgstr "কোন এজেন্ট বেছে নেব?"
 #. {ph1}: <span translate="no">Claude Code</span>
 #. {ph2}: <span translate="no">Claude Desktop</span>
 #. {ph3}: <span translate="no">OpenCode</span>
-#: website/public/faq/index.html:365
+#: website/public/faq/index.html:364
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -17837,23 +17777,23 @@ msgstr ""
 
 #. {ph0}: <a href="../guides/new-to-ai-agents/#pick" >
 #. {ph1}: </a >
-#: website/public/faq/index.html:373
+#: website/public/faq/index.html:372
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid "{ph0}Compare them in the beginner's guide{ph1}."
 msgstr "{ph0}নতুনদের গাইডে তুলনা করুন{ph1}।"
 
-#: website/public/faq/index.html:426
+#: website/public/faq/index.html:425
 msgctxt "page:faq/index.html"
 msgid "How do I remove REA?"
 msgstr "REA কীভাবে সরাব?"
 
-#: website/public/faq/index.html:427
+#: website/public/faq/index.html:426
 msgctxt "page:faq/index.html"
 msgid "Run this in a terminal, then restart your agent:"
 msgstr "টার্মিনালে এটি চালান, তারপর এজেন্ট আবার চালু করুন:"
 
-#: website/public/faq/index.html:430
+#: website/public/faq/index.html:429
 msgctxt "page:faq/index.html"
 msgid "Terminal · remove REA"
 msgstr "টার্মিনাল · REA সরান"
@@ -17861,7 +17801,7 @@ msgstr "টার্মিনাল · REA সরান"
 #. {ph0}: <span translate="no">Hopper</span>
 #. {ph1}: <span translate="no">Node.js</span>
 #. {ph2}: <code>--purge-data</code>
-#: website/public/faq/index.html:442
+#: website/public/faq/index.html:441
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -17873,12 +17813,12 @@ msgstr ""
 "{ph1}, আপনার অন্যান্য টুল আর সেভ করা ফলাফল থেকে যায়। REA-র ক্যাশও মুছতে "
 "{ph2} যোগ করুন।"
 
-#: website/public/faq/index.html:586
+#: website/public/faq/index.html:585
 msgctxt "page:faq/index.html"
 msgid "Can REA crack apps or remove copy protection?"
 msgstr "REA কি অ্যাপ ক্র্যাক করতে বা কপি প্রোটেকশন সরাতে পারে?"
 
-#: website/public/faq/index.html:587
+#: website/public/faq/index.html:586
 msgctxt "page:faq/index.html"
 msgid ""
 "No. REA reads and observes programs to explain how they work. It doesn't "
@@ -17887,14 +17827,14 @@ msgstr ""
 "না। REA প্রোগ্রাম পড়ে ও পর্যবেক্ষণ করে ব্যাখ্যা করে সেগুলো কীভাবে কাজ করে। "
 "এটি প্রোগ্রাম বদলায় না, কপি প্রোটেকশনও ভাঙে না।"
 
-#: website/public/faq/index.html:593
+#: website/public/faq/index.html:592
 msgctxt "page:faq/index.html"
 msgid "Is it safe to look at a suspicious file?"
 msgstr "সন্দেহজনক ফাইল দেখা কি নিরাপদ?"
 
 #. {ph0}: <span translate="no">JavaScript</span>
 #. {ph1}: <span translate="no">.NET</span>
-#: website/public/faq/index.html:594
+#: website/public/faq/index.html:593
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -17904,7 +17844,7 @@ msgstr ""
 "ফাইল পড়লে সেটি চলে না। নেটিভ, {ph0} আর {ph1} প্রোগ্রামের স্ট্যাটিক বিশ্লেষণ"
 " শুধু আপনার দেওয়া ফাইল পড়ে।"
 
-#: website/public/faq/index.html:600
+#: website/public/faq/index.html:599
 msgctxt "page:faq/index.html"
 msgid ""
 "Features that watch a program while it runs do start it, with your normal "
@@ -17915,7 +17855,7 @@ msgstr ""
 "করে, আপনার সাধারণ অনুমতি নিয়ে। সন্দেহজনক সফটওয়্যার শুধু আলাদা কম্পিউটার বা"
 " ভার্চুয়াল মেশিনে চালান।"
 
-#: website/public/faq/index.html:730
+#: website/public/faq/index.html:729
 msgctxt "page:faq/index.html"
 msgid ""
 "No. REA analyzes the app on your own computer. Your agent does send your "
@@ -17926,14 +17866,14 @@ msgstr ""
 " প্রশ্ন, আর উত্তর দিতে যা পড়ে, তা তাকে চালানো এআই কোম্পানির কাছে পাঠায়, "
 "তাই সেই কোম্পানির প্রাইভেসি নীতি প্রযোজ্য।"
 
-#: website/public/faq/index.html:736
+#: website/public/faq/index.html:735
 msgctxt "page:faq/index.html"
 msgid ""
 "Keep private files out of the conversation unless you're comfortable with "
 "that."
 msgstr "স্বস্তি না পেলে ব্যক্তিগত ফাইল কথোপকথনের বাইরে রাখুন।"
 
-#: website/public/faq/index.html:431
+#: website/public/faq/index.html:430
 msgctxt "page:faq/index.html"
 msgid "Copy REA removal command"
 msgstr "REA সরানোর কমান্ড কপি করুন"
@@ -18249,6 +18189,153 @@ msgid ""
 msgstr ""
 "আপনার এজেন্টকে কোনো অ্যাপ, গেম বা ওয়েবসাইট নিয়ে প্রশ্ন করুন, আর REA তাকে "
 "জাদুর রহস্য বের করার টুল দেয়।"
+
+#. {ph0}: <span class="prompt-symbol" aria-hidden="true">
+#. {ph1}: </span >
+#. {ph2}: <span id="agent-install-prompt" >
+#. {ph3}: <span translate="no">npx rea-agents setup</span>
+#. {ph4}: </span >
+#. {ph5}: <span class="terminal-cursor" aria-hidden="true">
+#. {ph6}: </span>
+#: website/public/get-started/index.html:855
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid ""
+"{ph0}›{ph1}{ph2}Install REA and connect it to this coding agent using {ph3}."
+" Show me the setup plan for approval, then verify the installation. When "
+"it's done, tell me in plain words what I can ask you to do with REA, give me"
+" one example request, and tell me if I need to restart you "
+"first.{ph4}{ph5}{ph6}"
+msgstr ""
+"{ph0}›{ph1}{ph2}REA ইনস্টল করুন এবং {ph3} ব্যবহার করে এটিকে এই কোডিং "
+"এজেন্টের সঙ্গে যুক্ত করুন। অনুমোদনের জন্য আগে আমাকে সেটআপ পরিকল্পনা দেখান, "
+"তারপর ইনস্টলেশন যাচাই করুন। কাজ শেষ হলে সহজ ভাষায় বলুন REA দিয়ে আমি আপনাকে"
+" কী কী করতে বলতে পারি, একটি উদাহরণ অনুরোধ দিন, আর আগে আপনাকে রিস্টার্ট করতে "
+"হবে কি না জানান।{ph4}{ph5}{ph6}"
+
+#. {ph0}: <code>y</code>
+#: website/public/get-started/index.html:899
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid ""
+"If npm asks to download the package, type {ph0} and press Enter. In REA's "
+"client list, clients found on this computer are already selected. Use the "
+"arrow keys to move, Space to select or clear a client and Enter to continue."
+" If no client is selected, no agent can use REA."
+msgstr ""
+"npm প্যাকেজ ডাউনলোড করার অনুমতি চাইলে {ph0} লিখে Enter চাপুন। REA-এর "
+"ক্লায়েন্ট তালিকায় এই কম্পিউটারে পাওয়া ক্লায়েন্টগুলো আগে থেকেই নির্বাচিত "
+"থাকে। সরাতে অ্যারো কী, কোনো ক্লায়েন্ট নির্বাচন বা বাদ দিতে Space, আর এগোতে "
+"Enter ব্যবহার করুন। কোনো ক্লায়েন্ট নির্বাচিত না থাকলে কোনো এজেন্ট REA "
+"ব্যবহার করতে পারবে না।"
+
+#: website/public/get-started/index.html:916
+msgctxt "page:get-started/index.html"
+msgid ""
+"For the first exercise, you can skip the optional Hopper installation. When "
+"setup finishes, its last line names the next step. Usually, that means "
+"restarting your client."
+msgstr ""
+"প্রথম অনুশীলনের জন্য ঐচ্ছিক Hopper ইনস্টলেশন বাদ দিতে পারেন। সেটআপ শেষ হলে "
+"এর শেষ লাইনে পরের ধাপ লেখা থাকে। সাধারণত সেটি হলো আপনার ক্লায়েন্ট রিস্টার্ট"
+" করা।"
+
+#: website/public/get-started/index.html:956
+msgctxt "page:get-started/index.html"
+msgid "After restarting, ask your agent:"
+msgstr "রিস্টার্ট করার পর আপনার এজেন্টকে বলুন:"
+
+#: website/public/get-started/index.html:958
+msgctxt "page:get-started/index.html"
+msgid ""
+"Check that REA is connected. Then tell me in plain words what I can ask you "
+"to do with it, with one example."
+msgstr ""
+"REA যুক্ত আছে কি না যাচাই করুন। তারপর সহজ ভাষায় বলুন এটি দিয়ে আমি আপনাকে "
+"কী কী করতে বলতে পারি, একটি উদাহরণসহ।"
+
+#: website/public/get-started/index.html:964
+msgctxt "page:get-started/index.html"
+msgid "Check the connection from a terminal"
+msgstr "টার্মিনাল থেকে সংযোগ যাচাই করুন"
+
+#. {ph0}: <code>codex</code>
+#. {ph1}: <code>"healthy": true</code>
+#: website/public/get-started/index.html:979
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid ""
+"Replace {ph0} with your client's setup ID. A successful check reports {ph1}."
+msgstr ""
+"{ph0}-এর জায়গায় আপনার ক্লায়েন্টের সেটআপ ID দিন। যাচাই সফল হলে {ph1} "
+"দেখাবে।"
+
+#: website/public/get-started/index.html:923
+msgctxt "page:get-started/index.html"
+msgid "A finished setup looks like this"
+msgstr "সেটআপ শেষ হলে এমন দেখায়"
+
+#: website/public/get-started/index.html:937
+msgctxt "page:get-started/index.html"
+msgid ""
+"If it says no AI agent is connected yet, run setup again, make sure your "
+"agent is selected, then press Enter."
+msgstr ""
+"যদি লেখা থাকে যে এখনো কোনো AI এজেন্ট যুক্ত হয়নি, তাহলে আবার সেটআপ চালান, "
+"আপনার এজেন্ট নির্বাচিত আছে কি না নিশ্চিত করুন, তারপর Enter চাপুন।"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "If it says no AI agent is connected yet, run setup again and press Space to "
+#~ "select your agent before pressing Enter."
+#~ msgstr ""
+#~ "যদি লেখা থাকে যে এখনো কোনো AI এজেন্ট যুক্ত হয়নি, তাহলে আবার সেটআপ চালান এবং"
+#~ " Enter চাপার আগে Space চেপে আপনার এজেন্ট নির্বাচন করুন।"
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "{ph0}›{ph1}{ph2}Install REA and connect it to this coding agent using {ph3}."
+#~ " Show me the setup plan for approval, then verify the "
+#~ "installation.{ph4}{ph5}{ph6}"
+#~ msgstr ""
+#~ "{ph0}›{ph1}{ph2}REA ইনস্টল করুন এবং {ph3} ব্যবহার করে এটিকে এই কোডিং "
+#~ "এজেন্টের সঙ্গে যুক্ত করুন। অনুমোদনের জন্য আগে আমাকে সেটআপ পরিকল্পনা দেখান, "
+#~ "তারপর ইনস্টলেশন যাচাই করুন।{ph4}{ph5}{ph6}"
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "If npm asks to download the package, type {ph0} and press Enter. In REA's "
+#~ "client list, use the arrow keys to move, Space to select your client and "
+#~ "Enter to continue."
+#~ msgstr ""
+#~ "npm প্যাকেজ ডাউনলোড করতে চাইলে {ph0} লিখে Enter চাপুন। REA-র ক্লায়েন্ট "
+#~ "তালিকায় সরতে অ্যারো কী, আপনার ক্লায়েন্ট বাছতে Space এবং এগোতে Enter "
+#~ "ব্যবহার করুন।"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "For the first exercise, you can skip the optional Hopper installation. "
+#~ "Restart your client when setup finishes."
+#~ msgstr ""
+#~ "প্রথম অনুশীলনের জন্য ঐচ্ছিক Hopper ইনস্টলেশন বাদ দিতে পারেন। সেটআপ শেষ হলে "
+#~ "আপনার ক্লায়েন্ট রিস্টার্ট করুন।"
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Replace {ph0} with your client's setup ID. A successful check reports {ph1}."
+#~ " Then ask your agent:"
+#~ msgstr ""
+#~ "{ph0}-এর জায়গায় আপনার ক্লায়েন্টের সেটআপ ID দিন। যাচাই সফল হলে {ph1} "
+#~ "দেখাবে। তারপর আপনার এজেন্টকে বলুন:"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid "Check that REA is connected and show me which REA tools you can use."
+#~ msgstr ""
+#~ "REA যুক্ত আছে কি না যাচাই করুন এবং আপনি কোন কোন REA টুল ব্যবহার করতে পারেন "
+#~ "তা আমাকে দেখান।"
 
 #~ msgctxt "page:index.html"
 #~ msgid ""
