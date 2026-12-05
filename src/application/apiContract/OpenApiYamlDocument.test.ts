@@ -741,3 +741,43 @@ it("refuses alias expansion past the per-call budget with a resource limit", asy
     unit: "count",
   });
 });
+
+it("retains an explicit alias budget so the recorded parameters rerun unchanged", async () => {
+  // A document one alias over the default budget imports only when the caller
+  // raises it, so Evidence has to carry that choice for a rerun to reproduce.
+  const doc = [
+    "openapi: 3.0.4",
+    'info: {title: Owned API, version: "1"}',
+    "paths:",
+    "  /a: &shared {get: {operationId: a}}",
+    "  /b: *shared",
+  ].join("\n");
+  const root = await createTestTempDirectory("rea-api-contract-yaml-alias-");
+  const path = join(root, "alias-budget.yaml");
+  await writeFile(path, doc);
+  const resources = new ArtifactResourceScope();
+  try {
+    const imported = await inspectApiContractEvidence(
+      {
+        path,
+        format: "openapi-yaml",
+        detail: "complete",
+        max_alias_expansions: 2,
+      },
+      resources,
+    );
+    expect(imported.ok).toBe(true);
+    if (!imported.ok) return;
+    const recorded = imported.value.parameters as Record<string, unknown>;
+    expect(recorded.max_alias_expansions).toBe(2);
+    const rerun = await inspectApiContractEvidence(
+      { ...recorded, path },
+      resources,
+    );
+    expect(rerun.ok).toBe(true);
+    if (rerun.ok)
+      expect(rerun.value.evidence_id).toBe(imported.value.evidence_id);
+  } finally {
+    await resources.close();
+  }
+});
