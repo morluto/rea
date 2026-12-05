@@ -151,3 +151,28 @@ it("inventories flat names that collide as paths and extracts one at a time", as
   if (!result.ok) throw result.error;
   expect(await readFile(join(output, "a/b"), "utf8")).toBe("child");
 });
+
+it("explains a Resources directory that cannot be located when extracting", async () => {
+  const bytes = buildManagedPeFixture();
+  const cli = bytes.indexOf(Buffer.of(72, 0, 0, 0, 2, 0, 5, 0, 0, 0x21, 0, 0));
+  bytes.writeUInt32LE(0x7fff_0000, cli + 24);
+  const { directory, path } = await writeFixture(bytes);
+  // Inspection keeps the PE root; managed inspection reports the CLI header.
+  expect((await inspectArtifact(path)).inspection.subject.root_format).toBe(
+    "pe",
+  );
+  const target = await parseBinaryTarget(path);
+  if (!target.ok) throw target.error;
+  const result = await withArtifactClient(target.value, (client) =>
+    client.execute(
+      "extract_artifact",
+      artifactExtractionExecutionSchema.parse({
+        output_root: join(directory, "output"),
+      }),
+    ),
+  );
+  expect(result.ok).toBe(false);
+  expect(result.ok ? undefined : result.error.message).toContain(
+    "The CLI Resources directory cannot be mapped",
+  );
+});
