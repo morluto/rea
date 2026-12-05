@@ -34,6 +34,13 @@ async function moduleArtifacts(
     ancestors.add(dir);
     try {
       for (const entry of await readdir(dir, { withFileTypes: true })) {
+        // Ghidra lazily creates these beside processor specifications on first
+        // use. They coordinate access to Sleigh data but contain no module data.
+        if (
+          logicalDir.endsWith("/data/languages") &&
+          entry.name.endsWith(".sla.lock")
+        )
+          continue;
         const physical = join(dir, entry.name);
         const logical = `${logicalDir}/${entry.name}`;
         const path = entry.isSymbolicLink()
