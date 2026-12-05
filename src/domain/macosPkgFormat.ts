@@ -146,13 +146,6 @@ export interface XarHeader {
   readonly heapOffset: number;
 }
 
-export const hasXarMagic = (prefix: Uint8Array): boolean =>
-  prefix.length >= 4 &&
-  prefix[0] === 0x78 &&
-  prefix[1] === 0x61 &&
-  prefix[2] === 0x72 &&
-  prefix[3] === 0x21;
-
 export const macosPkgLimitFailure = (
   message: string,
   limit: {

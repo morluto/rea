@@ -8,13 +8,13 @@ import type {
   MacosPkgRefusal,
 } from "../domain/formatMetadata/macosPkgMetadata.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { hasXarMagic } from "../domain/binaryContainer.js";
 import {
   MACOS_PKG_FORMAT,
   MACOS_PKG_MAX_TOC_UNCOMPRESSED_BYTES,
   XAR_HEADER_MIN_BYTES,
   XAR_MAGIC_TEXT,
   XAR_VERSION,
-  hasXarMagic,
   macosPkgCpioBudget,
   macosPkgLimitFailure,
   macosPkgMetadataBudget,
