@@ -1431,6 +1431,7 @@
 * **pyinstaller:** share stored PYZ member fixtures ([#15643](https://github.com/morluto/rea/issues/15643)) ([a3a57ef](https://github.com/morluto/rea/commit/a3a57ef998c990a546767e0692012940063b858b))
 * **python:** share bytecode provider fixtures ([#16376](https://github.com/morluto/rea/issues/16376)) ([ee7ef5d](https://github.com/morluto/rea/commit/ee7ef5da47d5a53d572a0c38e3ab739123b0bbe3))
 * **python:** share pyc code fixture construction ([#15652](https://github.com/morluto/rea/issues/15652)) ([caf4550](https://github.com/morluto/rea/commit/caf4550b42a2adaa9bbede7ff9938a94e292e89a))
+* **python:** share signed 64-bit marshal constants ([#16945](https://github.com/morluto/rea/issues/16945)) ([a0c836d](https://github.com/morluto/rea/commit/a0c836d6193101d94c49f506be6ff0d38ae01894))
 * read project registrations on the host platform and assert every unchanged loader history ([#15520](https://github.com/morluto/rea/issues/15520)) ([38215cd](https://github.com/morluto/rea/commit/38215cdf5b8651fd0ffe87ee859602996ba25b2f))
 * **readiness:** reuse the second obligation fixture ([#16071](https://github.com/morluto/rea/issues/16071)) ([9fd0a88](https://github.com/morluto/rea/commit/9fd0a881233e97809817440813f2617bde97a6ba))
 * **reconstruction:** share coverage fixture defaults ([#15935](https://github.com/morluto/rea/issues/15935)) ([500e9e5](https://github.com/morluto/rea/commit/500e9e5fdc85cb1722e3eb06be5f13fb6ffe2373))
