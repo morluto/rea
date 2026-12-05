@@ -28,6 +28,7 @@ import {
 import {
   BinaryFormatFailure,
   createFileMappingIndex,
+  isBinaryStringReadLimit,
 } from "../binaryContainer.js";
 
 import type { FixupCommands } from "./appleMachoFixups.js";
@@ -70,6 +71,8 @@ export interface MachoLayout {
   baseAddress: bigint;
   /** Map a virtual address range onto a file offset within the selected slice. */
   offset(address: bigint, size?: number): number;
+  /** Bytes of the NUL-terminated string at `address`, read through the file mappings. */
+  readCString(address: bigint): Buffer;
 }
 
 const hex = (value: bigint) => `0x${value.toString(16)}`;
@@ -191,6 +194,26 @@ export const parseMachoLayout = (
       );
     }
   };
+  const readCString = (address: bigint): Buffer => {
+    offset(address);
+    try {
+      // The format bounds a C string only by its terminator and mapped bytes.
+      // A string longer than the slice would repeat aliased file bytes, so the
+      // slice length bounds the scan.
+      return mappings.readCString(bytes, address, sliceEnd - slice);
+    } catch (cause) {
+      if (
+        !(cause instanceof BinaryFormatFailure) &&
+        !isBinaryStringReadLimit(cause)
+      )
+        throw cause;
+      throw malformedInput(
+        "macho",
+        `Unterminated or unmapped metadata string ${hex(address)}`,
+        { cause },
+      );
+    }
+  };
   return {
     segments,
     sections,
@@ -203,6 +226,7 @@ export const parseMachoLayout = (
       containerTableSha256: fat?.container_table_sha256 ?? null,
     },
     offset,
+    readCString,
     fixups: { chained, binds, rebases, dylibs },
     baseAddress: state.baseAddress ?? 0n,
   };
