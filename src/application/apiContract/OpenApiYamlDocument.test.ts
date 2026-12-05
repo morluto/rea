@@ -190,6 +190,11 @@ it("rejects YAML that the decoder cannot compose, without inventing declarations
     category: "invalid_input",
     issues: [{ path: ["path"], reason: "invalid_format" }],
   });
+  // Recovery must name a flag the CLI actually parses, or the retry it
+  // suggests fails for a reason the caller cannot see.
+  expect(refusalOf(malformedResult).remediation).toContain(
+    "--contract-format openapi-yaml",
+  );
   // A refused read still names the file snapshot it read, so the caller can
   // key the refusal to the snapshot it observed.
   if (malformedResult.ok) throw new Error("expected a refusal");
@@ -690,6 +695,7 @@ const refusalOf = (result: Awaited<ReturnType<typeof importText>>) => {
   return {
     code: projected.code,
     category: projected.category,
+    remediation: projected.remediation.action,
     issues: details?.issues ?? [],
   };
 };

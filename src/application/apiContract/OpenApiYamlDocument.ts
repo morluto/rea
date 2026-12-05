@@ -116,7 +116,7 @@ const invalidDocument = (path: string, message: string): AnalysisError =>
     API_CONTRACT_OPERATION,
     {
       remediationAction:
-        "Save the OpenAPI document as JSON, or correct the YAML syntax and select it with --contractFormat openapi-yaml.",
+        "Save the OpenAPI document as JSON, or correct the YAML syntax and select it with --contract-format openapi-yaml.",
     },
     [
       {
