@@ -3,6 +3,7 @@ import {
   fatImage,
   fatSliceRange,
 } from "../artifacts/apple/MachoImage.fixture.js";
+import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import { malformedInput } from "../domain/parseFailure.js";
 import { describe, expect, it } from "vitest";
 import { machoWithPropertyAttributes } from "../../tests/fixtures/objcPropertyMacho.js";
@@ -3806,3 +3807,43 @@ it.each([true, false])(
     });
   },
 );
+it("bounds repeated aliases to one long ivar encoding and reports an exhausted decode", () => {
+  const ivarCount = 200;
+  const template = fixture();
+  const ivarList = template.length;
+  const stringOffset = ivarList + 8 + ivarCount * 32;
+  const aliased = `{Wide=${'"m"i'.repeat(20_000)}}`;
+  const bytes = Buffer.alloc(stringOffset + aliased.length + 1);
+  template.copy(bytes);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  bytes.writeBigUInt64LE(base + BigInt(ivarList), 0x330);
+  bytes.writeUInt32LE(32, ivarList);
+  bytes.writeUInt32LE(ivarCount, ivarList + 4);
+  bytes.write(aliased, stringOffset);
+  for (let index = 0; index < ivarCount; index++) {
+    const entry = ivarList + 8 + index * 32;
+    template.copy(bytes, entry, 0x508, 0x528);
+    bytes.writeBigUInt64LE(base + BigInt(stringOffset), entry + 16);
+  }
+  const result = decodeAppleDispatchMetadata(bytes, 20_000, provenance);
+  const decoded = result.objc_ivars.filter(
+    (ivar) =>
+      ivar.decode.status === "decoded" && ivar.type_encoding === aliased,
+  );
+  expect(decoded.length).toBeGreaterThan(0);
+  expect(decoded.length).toBeLessThan(ivarCount);
+  // A value referenced by many records is charged for its repeated serialization.
+  expect(() =>
+    decodeAppleDispatchMetadata(bytes, 20_000, {
+      ...provenance,
+      path: "p".repeat(650_000),
+    }),
+  ).toThrow(AnalysisResourceConstraintError);
+  expect(
+    result.coverage.find(({ facet }) => facet === "metadata_string_budget"),
+  ).toMatchObject({
+    status: "partial",
+    reason: expect.stringContaining("16777216"),
+  });
+});

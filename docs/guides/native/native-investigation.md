@@ -1284,6 +1284,13 @@ complete observation.
   returns an invalid inventory, the error also keeps the direct operation's
   refusal under `details.diagnostics.binary_metadata_failure`.
 
+The static dispatch reader admits up to 16 MiB of decoded mapped metadata
+strings per inspection, charging each observation of an aliased string. When
+the allowance stops a read, `metadata_string_budget` reports partial coverage.
+The serialized metadata result has a separate 64 MiB bound, including repeated
+values in different fields. Use a smaller `max_records` for a bounded pass if
+the report exceeds that allowance.
+
 `get_objc_classes` keeps names from the provider inventory. It coalesces rows
 only when their exact selected-image pointer slots decode to the same class
 import, including its binding stream, library ordinal, resolved library, weak status, and addend. Weak streams use

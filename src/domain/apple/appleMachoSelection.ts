@@ -72,7 +72,7 @@ export interface MachoLayout {
   /** Map a virtual address range onto a file offset within the selected slice. */
   offset(address: bigint, size?: number): number;
   /** Bytes of the NUL-terminated string at `address`, read through the file mappings. */
-  readCString(address: bigint): Buffer;
+  readCString(address: bigint, maximumBytes?: number): Buffer;
 }
 
 const hex = (value: bigint) => `0x${value.toString(16)}`;
@@ -194,14 +194,20 @@ export const parseMachoLayout = (
       );
     }
   };
-  const readCString = (address: bigint): Buffer => {
+  const readCString = (
+    address: bigint,
+    maximumBytes = sliceEnd - slice,
+  ): Buffer => {
     offset(address);
+    const sliceSize = sliceEnd - slice;
+    const allowance = Math.min(sliceSize, maximumBytes);
     try {
       // The format bounds a C string only by its terminator and mapped bytes.
       // A string longer than the slice would repeat aliased file bytes, so the
       // slice length bounds the scan.
-      return mappings.readCString(bytes, address, sliceEnd - slice);
+      return mappings.readCString(bytes, address, allowance);
     } catch (cause) {
+      if (allowance < sliceSize && isBinaryStringReadLimit(cause)) throw cause;
       if (
         !(cause instanceof BinaryFormatFailure) &&
         !isBinaryStringReadLimit(cause)
