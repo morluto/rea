@@ -20,10 +20,13 @@ import type {
   NormalizedViewDimension,
 } from "./functionComparisonSchemas.js";
 import {
+  DEFAULT_NORMALIZED_DIFF_EDITS,
+  DEFAULT_NORMALIZED_DIFF_TIMEOUT_MS,
   NORMALIZED_VIEW_DIMENSIONS,
   sameMaskingCounts,
 } from "./functionComparisonSchemas.js";
 import { functionFacetLimitations } from "./functionComparisonDimensions.js";
+import { MAX_NODE_TIMER_DELAY_MS } from "./analysisResourceLimits.js";
 
 /** Masking policy identifier reported with every normalized view. */
 const POLICY = "rea-address-normalized-text-v1";
@@ -232,6 +235,10 @@ export const normalizedViews = (
     readonly sameEvidence: boolean;
     /** The caller's `max_named_symbol_code_units`; omitted keeps the default. */
     readonly namedSymbolCodeUnits?: number;
+    /** The caller's `max_normalized_diff_edits`; omitted keeps the default. */
+    readonly diffEdits?: number;
+    /** The caller's `normalized_diff_timeout_ms`; omitted keeps the default. */
+    readonly diffTimeoutMs?: number;
   },
 ): FunctionNormalizedViews => {
   const { links, providersDiffer } = options;
@@ -259,6 +266,16 @@ export const normalizedViews = (
     options.namedSymbolCodeUnits === undefined
       ? { codeUnits: DEFAULT_NAMED_SYMBOL_CODE_UNITS, source: "default" }
       : { codeUnits: options.namedSymbolCodeUnits, source: "request" };
+  const diffAllowance: DiffAllowance = {
+    edits:
+      options.diffEdits === undefined
+        ? { value: DEFAULT_NORMALIZED_DIFF_EDITS, source: "default" }
+        : { value: options.diffEdits, source: "request" },
+    timeoutMs:
+      options.diffTimeoutMs === undefined
+        ? { value: DEFAULT_NORMALIZED_DIFF_TIMEOUT_MS, source: "default" }
+        : { value: options.diffTimeoutMs, source: "request" },
+  };
   const leftProjection = createFunctionAddressProjection(
     left,
     relativeOffsets,
@@ -320,14 +337,13 @@ export const normalizedViews = (
         limitations: [...limitations, reason],
         conclusion_kind: "unresolved_branch",
       });
+      const started = Date.now();
       const changes = diffLines(leftText.text, rightText.text, {
-        timeout: 100,
-        maxEditLength: 10_000,
+        timeout: diffAllowance.timeoutMs.value,
+        maxEditLength: diffAllowance.edits.value,
       });
       if (changes === undefined)
-        return unresolved(
-          "Bounded line diff exceeded its time or edit-distance limit.",
-        );
+        return unresolved(diffStopReason(diffAllowance, Date.now() - started));
       const delta = changes.reduce(
         (summary, change) => ({
           added_lines: summary.added_lines + (change.added ? change.count : 0),
@@ -383,6 +399,33 @@ interface NamedSymbolAllowance {
   readonly source: "default" | "request";
 }
 
+/** One line-diff bound and where its value came from. */
+interface DiffBound {
+  readonly value: number;
+  readonly source: "default" | "request";
+}
+
+/** The line-diff bounds each view's diff gets in full. */
+interface DiffAllowance {
+  readonly edits: DiffBound;
+  readonly timeoutMs: DiffBound;
+}
+
+const editsControl = ({ edits }: DiffAllowance): string =>
+  `${String(edits.value)} line edits (max_normalized_diff_edits, source ${edits.source}; default ${String(DEFAULT_NORMALIZED_DIFF_EDITS)}, minimum 1, maximum ${String(Number.MAX_SAFE_INTEGER)})`;
+
+const timeoutControl = ({ timeoutMs }: DiffAllowance): string =>
+  `${String(timeoutMs.value)} ms (normalized_diff_timeout_ms, source ${timeoutMs.source}; default ${String(DEFAULT_NORMALIZED_DIFF_TIMEOUT_MS)}, minimum 1, maximum ${String(MAX_NODE_TIMER_DELAY_MS)})`;
+
+/**
+ * Why a bounded line diff stopped. The diff gives up on either bound without
+ * saying which; within the time allowance only the edit bound can stop it.
+ */
+const diffStopReason = (allowance: DiffAllowance, elapsedMs: number): string =>
+  elapsedMs <= allowance.timeoutMs.value
+    ? `The line diff needs more than its allowance of ${editsControl(allowance)}, so normalized equality was not established. Raise max_normalized_diff_edits in the next compare_functions call; no restart is needed. It does not raise the time allowance of ${timeoutControl(allowance)}, which a longer diff may reach next.`
+    : `The line diff stopped after its time allowance of ${timeoutControl(allowance)} had passed; its allowance of ${editsControl(allowance)} may also have been reached, so normalized equality was not established. Raise normalized_diff_timeout_ms in the next compare_functions call, and max_normalized_diff_edits if the diff still stops; no restart is needed.`;
+
 /** Both sides' projected text, or why normalization was skipped. */
 const projectTexts = (
   [left, leftProjection]: readonly [FunctionSnapshot, AddressProjection],
@@ -423,7 +466,7 @@ const projectTexts = (
     ? { projected: true, left: leftText, right: rightText }
     : {
         projected: false,
-        reason: `${exhausted} named-symbol matching examined its allowance of ${String(allowance.codeUnits)} code units (max_named_symbol_code_units, source ${allowance.source}; default ${String(DEFAULT_NAMED_SYMBOL_CODE_UNITS)}, minimum 1, maximum ${String(Number.MAX_SAFE_INTEGER)}) before the text was projected, so normalization was skipped. Raise max_named_symbol_code_units in the next compare_functions call; no restart is needed, and it does not raise the bounded line diff.`,
+        reason: `${exhausted} named-symbol matching examined its allowance of ${String(allowance.codeUnits)} code units (max_named_symbol_code_units, source ${allowance.source}; default ${String(DEFAULT_NAMED_SYMBOL_CODE_UNITS)}, minimum 1, maximum ${String(Number.MAX_SAFE_INTEGER)}) before the text was projected, so normalization was skipped. Raise max_named_symbol_code_units in the next compare_functions call; no restart is needed, and it does not raise max_normalized_diff_edits or normalized_diff_timeout_ms.`,
       };
 };
 

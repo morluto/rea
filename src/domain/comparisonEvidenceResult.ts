@@ -22,6 +22,7 @@ import {
 } from "./webScreenshot.js";
 import { err, ok, type Result } from "./result.js";
 import { comparisonSourceEvidenceSides } from "./comparisonSourceEvidence.js";
+import { MAX_NODE_TIMER_DELAY_MS } from "./analysisResourceLimits.js";
 
 type ComparisonResults = {
   readonly compare_artifacts: ArtifactComparisonResult;
@@ -89,6 +90,16 @@ export function readComparisonResult(
   return ok({ operation, evidence, result: parsed.value });
 }
 
+/** Per-call view controls a record may carry only beside its views, with their ranges. */
+const RECORDED_VIEW_CONTROLS = [
+  {
+    parameter: "max_named_symbol_code_units",
+    maximum: Number.MAX_SAFE_INTEGER,
+  },
+  { parameter: "max_normalized_diff_edits", maximum: Number.MAX_SAFE_INTEGER },
+  { parameter: "normalized_diff_timeout_ms", maximum: MAX_NODE_TIMER_DELAY_MS },
+] as const;
+
 /** The recorded caller opt-in, not the payload, decides whether views exist. */
 const validateNormalizedViewOptIn = (
   evidence: Evidence,
@@ -101,19 +112,22 @@ const validateNormalizedViewOptIn = (
         "Function comparison include_normalized_views selection is not a boolean",
       ),
     );
-  const allowance = evidence.parameters["max_named_symbol_code_units"];
-  if (
-    allowance !== undefined &&
-    (selection !== true ||
-      typeof allowance !== "number" ||
-      !Number.isSafeInteger(allowance) ||
-      allowance < 1)
-  )
-    return err(
-      new EvidenceIntegrityError(
-        "Function comparison max_named_symbol_code_units is not a positive safe integer recorded with include_normalized_views",
-      ),
-    );
+  for (const { parameter, maximum } of RECORDED_VIEW_CONTROLS) {
+    const value = evidence.parameters[parameter];
+    if (
+      value !== undefined &&
+      (selection !== true ||
+        typeof value !== "number" ||
+        !Number.isSafeInteger(value) ||
+        value < 1 ||
+        value > maximum)
+    )
+      return err(
+        new EvidenceIntegrityError(
+          `Function comparison ${parameter} is not an integer from 1 to ${String(maximum)} recorded with include_normalized_views`,
+        ),
+      );
+  }
   return (selection === true) === (result.normalized_views !== undefined)
     ? ok(undefined)
     : err(

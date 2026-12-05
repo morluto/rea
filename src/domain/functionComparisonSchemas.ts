@@ -7,6 +7,7 @@ import { digestSchema, prefixedDigestSchema } from "./../domain/digests.js";
 import { nativeAddressSchema } from "./native/nativeAddress.js";
 import { DEFAULT_NAMED_SYMBOL_CODE_UNITS } from "./functionComparisonAddressProjection.js";
 import { requirePresence } from "./schemaConstraints.js";
+import { timerDurationMsSchema } from "./analysisResourceLimits.js";
 
 const comparisonStatusSchema = z.enum(["unchanged", "changed", "unknown"]);
 export const functionComparisonDimensionNameSchema = z.enum([
@@ -34,6 +35,11 @@ export const isNormalizedViewDimension = (
 ): dimension is NormalizedViewDimension =>
   NORMALIZED_VIEW_DIMENSIONS.some((name) => name === dimension);
 
+/** Line edits each normalized view's diff may need when the caller sets none. */
+export const DEFAULT_NORMALIZED_DIFF_EDITS = 10_000;
+/** Milliseconds each normalized view's diff may run when the caller sets none. */
+export const DEFAULT_NORMALIZED_DIFF_TIMEOUT_MS = 100;
+
 /** Inputs for explicit function-to-function comparison. */
 export const functionComparisonInputSchema = requirePresence(
   z.strictObject({
@@ -51,7 +57,20 @@ export const functionComparisonInputSchema = requirePresence(
       .max(Number.MAX_SAFE_INTEGER)
       .optional()
       .describe(
-        `Code units each side's named-symbol matching may examine, shared by its pseudocode and then its assembly projection; omitted means ${String(DEFAULT_NAMED_SYMBOL_CODE_UNITS)}. Once either side has spent it, a view is unknown and names this allowance in its limitations; raise it on the next call, no restart. The bounded line diff stays independent. Needs include_normalized_views`,
+        `Code units each side's named-symbol matching may examine, shared by its pseudocode and then its assembly projection; omitted means ${String(DEFAULT_NAMED_SYMBOL_CODE_UNITS)}. Once either side has spent it, a view is unknown and names this allowance in its limitations; raise it on the next call, no restart. It does not raise max_normalized_diff_edits or normalized_diff_timeout_ms. Needs include_normalized_views`,
+      ),
+    max_normalized_diff_edits: z
+      .int()
+      .positive()
+      .max(Number.MAX_SAFE_INTEGER)
+      .optional()
+      .describe(
+        `Line edits each normalized view's line diff may need; pseudocode and assembly each get the full allowance. Omitted means ${String(DEFAULT_NORMALIZED_DIFF_EDITS)}. A view whose diff needs more is unknown and names this allowance in its limitations; raise it on the next call, no restart. Needs include_normalized_views`,
+      ),
+    normalized_diff_timeout_ms: timerDurationMsSchema
+      .optional()
+      .describe(
+        `Milliseconds each normalized view's line diff may run; pseudocode and assembly each get the full allowance. Omitted means ${String(DEFAULT_NORMALIZED_DIFF_TIMEOUT_MS)}. A view whose diff runs past it is unknown and names this allowance in its limitations; raise it on the next call, no restart. Needs include_normalized_views`,
       ),
   }),
   [
@@ -61,6 +80,20 @@ export const functionComparisonInputSchema = requirePresence(
       requiresValue: true,
       message:
         "max_named_symbol_code_units bounds the normalized views; set include_normalized_views to true.",
+    },
+    {
+      when: "max_normalized_diff_edits",
+      requires: "include_normalized_views",
+      requiresValue: true,
+      message:
+        "max_normalized_diff_edits bounds the normalized views; set include_normalized_views to true.",
+    },
+    {
+      when: "normalized_diff_timeout_ms",
+      requires: "include_normalized_views",
+      requiresValue: true,
+      message:
+        "normalized_diff_timeout_ms bounds the normalized views; set include_normalized_views to true.",
     },
   ],
 );

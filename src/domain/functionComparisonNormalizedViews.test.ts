@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   ADD_PEOPLE_LEFT,
@@ -14,7 +14,11 @@ import {
   type FunctionComparisonRequest,
 } from "./functionComparison.js";
 import { functionSnapshotFixture } from "./functionDossierEvidence.fixture.js";
-import { functionComparisonResultSchema } from "./functionComparisonSchemas.js";
+import {
+  DEFAULT_NORMALIZED_DIFF_EDITS,
+  DEFAULT_NORMALIZED_DIFF_TIMEOUT_MS,
+  functionComparisonResultSchema,
+} from "./functionComparisonSchemas.js";
 import { createEvidence, type Evidence } from "./evidence.js";
 import { unknownTarget } from "./targetIdentity.js";
 import { createEvidenceBundle } from "./evidenceBundle.js";
@@ -283,31 +287,6 @@ describe("normalized view projected facts and symbol names", () => {
       ).toBe(false);
   });
 
-  it("keeps projected facts when the bounded diff gives up", () => {
-    const make = (base: string, prefix: string) => ({
-      ...addressRelocationText(base),
-      pseudocode: `void f(void) {\n${Array.from(
-        { length: 12_000 },
-        (_, index) => `  ${prefix}${index} = ${index};`,
-      ).join("\n")}\n}`,
-    });
-    const result = compareFunctions(
-      ...syntheticPair(make("0x411700", "a"), make("0x4116f0", "b")),
-      { includeNormalizedViews: true },
-    );
-    expect(view(result, "pseudocode_normalized")).toMatchObject({
-      status: "unknown",
-      conclusion_kind: "unresolved_branch",
-      text_delta: null,
-      left_digest: expect.any(String),
-      right_digest: expect.any(String),
-      masking: { policy: "rea-address-normalized-text-v1" },
-      limitations: expect.arrayContaining([
-        expect.stringContaining("Bounded line diff exceeded"),
-      ]),
-    });
-  });
-
   it.each([
     { source: "default", qualifier: "", masked: 1, status: "unchanged" },
     { source: "user_defined", qualifier: "", masked: 0, status: "changed" },
@@ -351,6 +330,89 @@ describe("normalized view projected facts and symbol names", () => {
           unmasked_address_derived_identifiers: 1 - masked,
         });
       expect(projection).toMatchObject({ status });
+    },
+  );
+});
+
+describe("normalized view line-diff allowances", () => {
+  it("keeps projected facts and names the edit allowance when the diff needs more edits", () => {
+    const make = (base: string, value: string) => ({
+      ...addressRelocationText(base),
+      pseudocode: `void f(void) {\n  a = ${value};\n  b = ${value};\n}`,
+    });
+    const result = compareFunctions(
+      ...syntheticPair(make("0x411700", "1"), make("0x4116f0", "2")),
+      {
+        includeNormalizedViews: true,
+        maxNormalizedDiffEdits: 1,
+        normalizedDiffTimeoutMs: 600_000,
+      },
+    );
+    const stopped = view(result, "pseudocode_normalized");
+    expect(stopped).toMatchObject({
+      status: "unknown",
+      conclusion_kind: "unresolved_branch",
+      text_delta: null,
+      left_digest: expect.any(String),
+      right_digest: expect.any(String),
+      masking: { policy: "rea-address-normalized-text-v1" },
+      limitations: expect.arrayContaining([
+        diffAllowanceFacts([
+          ["max_normalized_diff_edits", "1 line edits", "request"],
+          ["normalized_diff_timeout_ms", "600000 ms", "request"],
+        ]),
+      ]),
+    });
+    // Within its time allowance only the edit bound can stop the diff.
+    expect(stopped?.limitations.join("\n")).not.toContain("had passed");
+  });
+
+  it.each([
+    { timeoutMs: 5, value: "5 ms", source: "request" },
+    {
+      timeoutMs: undefined,
+      value: `${String(DEFAULT_NORMALIZED_DIFF_TIMEOUT_MS)} ms`,
+      source: "default",
+    },
+  ] as const)(
+    "names both diff allowances once a $source time allowance has passed",
+    ({ timeoutMs, value, source }) => {
+      const make = (base: string, text: string) => ({
+        ...addressRelocationText(base),
+        pseudocode: `void f(void) {\n  a = ${text};\n}`,
+      });
+      const pair = syntheticPair(make("0x411700", "1"), make("0x4116f0", "2"));
+      // Every clock read is a second later, so the diff sees its deadline pass.
+      let clock = Date.now();
+      const now = vi
+        .spyOn(Date, "now")
+        .mockImplementation(() => (clock += 1_000));
+      const result = (() => {
+        try {
+          return compareFunctions(...pair, {
+            includeNormalizedViews: true,
+            ...(timeoutMs === undefined
+              ? {}
+              : { normalizedDiffTimeoutMs: timeoutMs }),
+          });
+        } finally {
+          now.mockRestore();
+        }
+      })();
+      expect(view(result, "pseudocode_normalized")).toMatchObject({
+        status: "unknown",
+        text_delta: null,
+        limitations: expect.arrayContaining([
+          diffAllowanceFacts([
+            ["normalized_diff_timeout_ms", value, source],
+            [
+              "max_normalized_diff_edits",
+              `${String(DEFAULT_NORMALIZED_DIFF_EDITS)} line edits`,
+              "default",
+            ],
+          ]),
+        ]),
+      });
     },
   );
 });
@@ -1907,6 +1969,26 @@ describe("normalized view opt-in integrity", () => {
     },
   );
 });
+
+/** The line-diff allowances one limitation reports: each value with its control and source. */
+const diffAllowanceFacts = (
+  allowances: readonly (readonly [
+    parameter: string,
+    value: string,
+    source: "default" | "request",
+  ])[],
+) =>
+  expect.stringMatching(
+    new RegExp(
+      `^${allowances
+        .map(
+          ([parameter, value, source]) =>
+            String.raw`(?=.*\b${value} \(${parameter}, source ${source}\b)`,
+        )
+        .join("")}`,
+      "su",
+    ),
+  );
 
 /** The allowance facts a stopped view reports, in whatever wording and order. */
 const allowanceFacts = (codeUnits: number, source: "default" | "request") =>

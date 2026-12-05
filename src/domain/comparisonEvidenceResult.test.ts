@@ -294,6 +294,53 @@ describe("recorded named-symbol allowance", () => {
   });
 });
 
+describe("recorded line-diff allowances", () => {
+  const record = (
+    parameters: Readonly<Record<string, unknown>>,
+    views = true,
+  ): Evidence => {
+    const candidate = views
+      ? withViews([pseudocode(), assembly()])
+      : baseline();
+    return {
+      ...evidence(candidate),
+      parameters: { ...evidence(candidate).parameters, ...parameters },
+    } as unknown as Evidence;
+  };
+
+  it.each([
+    { parameter: "max_normalized_diff_edits", value: 0, views: true },
+    { parameter: "max_normalized_diff_edits", value: 1.5, views: true },
+    { parameter: "max_normalized_diff_edits", value: "16", views: true },
+    { parameter: "max_normalized_diff_edits", value: 2 ** 53, views: true },
+    { parameter: "max_normalized_diff_edits", value: 16, views: false },
+    { parameter: "normalized_diff_timeout_ms", value: 0, views: true },
+    { parameter: "normalized_diff_timeout_ms", value: 2 ** 31, views: true },
+    { parameter: "normalized_diff_timeout_ms", value: 16, views: false },
+  ])(
+    "rejects a recorded $parameter of $value (views $views)",
+    ({ parameter, value, views }) => {
+      const read = readComparisonResult(
+        record({ [parameter]: value }, views),
+        "compare_functions",
+      );
+      expect(read.ok ? undefined : read.error.message).toContain(parameter);
+    },
+  );
+
+  it("accepts both recorded allowances at their maxima with the views", () => {
+    expect(
+      readComparisonResult(
+        record({
+          max_normalized_diff_edits: Number.MAX_SAFE_INTEGER,
+          normalized_diff_timeout_ms: 2 ** 31 - 1,
+        }),
+        "compare_functions",
+      ).ok,
+    ).toBe(true);
+  });
+});
+
 it("locates a comparison payload failure within its Evidence record", () => {
   const parsed = readComparisonResult(
     evidence({ ...baseline(), status: "changed" }),

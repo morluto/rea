@@ -796,6 +796,57 @@ describe("opt-in function comparison normalized views", () => {
   });
 });
 
+describe("opt-in normalized view line-diff allowances", () => {
+  it("records caller-set line-diff allowances and refuses them without the views or out of range", async () => {
+    const { left, right } = FUNCTION_COMPARISON_EXAMPLE;
+    const { client } = await createApplicationMcpHarness();
+    const allowances = {
+      max_normalized_diff_edits: 20_000,
+      normalized_diff_timeout_ms: 250,
+    };
+    const response = await client.callTool({
+      name: "compare_functions",
+      arguments: { left, right, include_normalized_views: true, ...allowances },
+    });
+    expect(
+      response.isError,
+      JSON.stringify(response.structuredContent),
+    ).not.toBe(true);
+    expect(parseEvidence(response.structuredContent).parameters).toMatchObject({
+      include_normalized_views: true,
+      ...allowances,
+    });
+    const defaults = await client.callTool({
+      name: "compare_functions",
+      arguments: { left, right, include_normalized_views: true },
+    });
+    const defaultParameters = parseEvidence(
+      defaults.structuredContent,
+    ).parameters;
+    for (const [parameter, value] of Object.entries(allowances)) {
+      expect(defaultParameters).not.toHaveProperty(parameter);
+      const withoutViews = await client.callTool({
+        name: "compare_functions",
+        arguments: { left, right, [parameter]: value },
+      });
+      expect(withoutViews.isError, parameter).toBe(true);
+      expect(JSON.stringify(withoutViews.content)).toContain(
+        `${parameter} bounds the normalized views; set include_normalized_views to true`,
+      );
+      const outOfRange = await client.callTool({
+        name: "compare_functions",
+        arguments: {
+          left,
+          right,
+          include_normalized_views: true,
+          [parameter]: 0,
+        },
+      });
+      expect(outOfRange.isError, parameter).toBe(true);
+    }
+  });
+});
+
 it("advertises Swift literal coverage as a pair through the MCP SDK", async () => {
   const harness = await createApplicationMcpHarness();
   const tool = (await harness.client.listTools()).tools.find(

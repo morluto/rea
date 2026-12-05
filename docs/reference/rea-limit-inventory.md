@@ -248,7 +248,11 @@ These parameters report that limit:
 1000000, floor 1, maximum `Number.MAX_SAFE_INTEGER`, owner
 `src/domain/functionComparisonAddressProjection.ts`). It does not refuse: a
 normalized view it stops is `unknown`, and its limitations name the parameter,
-its effective value and source, and the next call.
+its effective value and source, and the next call. The line diff of each
+normalized view has the same kind of per-call allowances,
+`max_normalized_diff_edits` (default 10000, floor 1, maximum
+`Number.MAX_SAFE_INTEGER`) and `normalized_diff_timeout_ms` (default 100, floor
+1, maximum 2147483647), owner `src/domain/functionComparisonSchemas.ts`.
 
 Refusals that still name a per-call control only in prose are counted by
 `scripts/verify/fixed-ceilings.mjs` against
