@@ -427,11 +427,12 @@ it("names WPF's known IDs as the pinned dotnet/wpf source numbers them", () => {
   });
 });
 
-it("gives the bindings of a MultiBinding the container's target", () => {
+it("gives the bindings of nested binding containers the outer target", () => {
   const document = decode(
     bamlDocument(
       baml.elementStart(knownType("System.Windows.Controls.TextBlock")),
       baml.complexStart(knownProperty("TextBlock.Text")),
+      baml.elementStart(knownType("System.Windows.Data.PriorityBinding")),
       baml.elementStart(knownType("System.Windows.Data.MultiBinding")),
       baml.elementStart(knownType("System.Windows.Data.Binding")),
       baml.constructorParametersStart(),
@@ -439,12 +440,13 @@ it("gives the bindings of a MultiBinding the container's target", () => {
       baml.constructorParametersEnd(),
       baml.elementEnd(),
       baml.elementEnd(),
+      baml.elementEnd(),
       baml.complexEnd(),
       baml.elementEnd(),
     ),
   );
   expect(document.bindings).toEqual([
-    { element: 2, property: "TextBlock.Text", kind: "Binding", path: "First" },
+    { element: 3, property: "TextBlock.Text", kind: "Binding", path: "First" },
   ]);
 });
 

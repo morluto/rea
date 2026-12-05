@@ -428,6 +428,12 @@ export const decodeBaml = (
   const frames: Frame[] = [];
   /** The open element frames, so the nearest one is found without a scan. */
   const elementFrames: ElementFrame[] = [];
+  /**
+   * Each element's binding target: its own containing property, or, inside
+   * MultiBinding or PriorityBinding, the target its container inherited, so a
+   * binding never walks its ancestors.
+   */
+  const bindingTargets: (string | null)[] = [];
   const deferred: DeferredSection[] = [];
   const currentElement = (): ElementFrame | undefined => elementFrames.at(-1);
   const currentProperty = (): string | null => {
@@ -498,6 +504,11 @@ export const decodeBaml = (
       content: [],
     };
     if (value !== undefined) value.attached = true;
+    bindingTargets.push(
+      parent !== undefined && BINDING_CONTAINERS.has(parent.element.type)
+        ? (bindingTargets[parent.element.index] ?? null)
+        : element.property,
+    );
     charge(element.type, element.property, element.key);
     elements.push(element);
     const frame: ElementFrame = {
@@ -543,19 +554,7 @@ export const decodeBaml = (
           ?.value ??
         element.content[0] ??
         null;
-      // A binding inside MultiBinding or PriorityBinding targets the
-      // property that holds the outermost binding container.
-      let target = element.property;
-      let container =
-        element.parent === null ? undefined : elements[element.parent];
-      while (
-        container !== undefined &&
-        BINDING_CONTAINERS.has(container.type)
-      ) {
-        target = container.property;
-        container =
-          container.parent === null ? undefined : elements[container.parent];
-      }
+      const target = bindingTargets[element.index] ?? null;
       charge(path, target);
       bindings.push({
         element: element.index,
@@ -572,7 +571,8 @@ export const decodeBaml = (
         key !== undefined &&
         element.property !== null &&
         element.parent !== null
-      )
+      ) {
+        charge(element.property, key);
         references.push({
           element: element.parent,
           property: element.property,
@@ -582,6 +582,7 @@ export const decodeBaml = (
               : "DynamicResource",
           key,
         });
+      }
     }
   };
 
@@ -995,13 +996,15 @@ export const decodeBaml = (
           reference(property, "DynamicResource", argument);
         else if (extensionId === KNOWN.templateBinding) {
           const element = currentElement()?.element;
-          if (element !== undefined)
+          if (element !== undefined) {
+            charge(property, argument);
             bindings.push({
               element: element.index,
               property,
               kind: "TemplateBinding",
               path: argument,
             });
+          }
         }
         break;
       }
