@@ -14,6 +14,7 @@ import { decodeBaml } from "./bamlDecoder.js";
 const LIMITS = {
   max_records: BAML_READ_BUDGETS.max_records.default_value,
   max_elements: BAML_READ_BUDGETS.max_elements.default_value,
+  max_text_bytes: BAML_READ_BUDGETS.max_text_bytes.default_value,
 };
 const ARTIFACT = { path: "/x/view.baml", sha256: "0".repeat(64), bytes: 0 };
 const decode = (bytes: Buffer, limits: Partial<BamlLimits> = {}) =>
@@ -386,5 +387,125 @@ it("stops at its record and element budgets", () => {
   expect(failure(windowDocument(), { max_elements: 2 })).toMatchObject({
     kind: "limit",
     limit: { name: "max_elements", maximum: 2 },
+  });
+});
+
+it("names WPF's known IDs as the pinned dotnet/wpf source numbers them", () => {
+  // Literal IDs from KnownTypes.cs (KnownElements order) and
+  // Baml2006KnownTypes.cs (property cases) at dotnet/wpf bddc4298, written
+  // here independently of the generated table.
+  const document = decode(
+    bamlDocument(
+      baml.elementStart(-254),
+      baml.propertyWithConverter(-49, "4", -759),
+      baml.complexStart(-213),
+      baml.elementStart(-638),
+      baml.defAttribute("Caption", -1),
+      baml.complexStart(-110),
+      baml.elementStart(-20),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.elementEnd(),
+    ),
+  );
+  expect(
+    document.elements.map(({ type, property }) => [type, property]),
+  ).toEqual([
+    ["System.Windows.Controls.Grid", null],
+    ["System.Windows.Controls.TextBlock", "Panel.Children"],
+    ["System.Windows.Data.Binding", "TextBlock.Text"],
+  ]);
+  expect(document.elements[0]?.properties[0]).toMatchObject({
+    property: "FrameworkElement.Margin",
+    converter: "System.Windows.Documents.ZoomPercentageConverter",
+  });
+  expect(document.elements[1]).toMatchObject({
+    name: "Caption",
+    properties: [{ property: "x:Name", value: "Caption" }],
+  });
+});
+
+it("gives the bindings of a MultiBinding the container's target", () => {
+  const document = decode(
+    bamlDocument(
+      baml.elementStart(knownType("System.Windows.Controls.TextBlock")),
+      baml.complexStart(knownProperty("TextBlock.Text")),
+      baml.elementStart(knownType("System.Windows.Data.MultiBinding")),
+      baml.elementStart(knownType("System.Windows.Data.Binding")),
+      baml.constructorParametersStart(),
+      baml.text("First"),
+      baml.constructorParametersEnd(),
+      baml.elementEnd(),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.elementEnd(),
+    ),
+  );
+  expect(document.bindings).toEqual([
+    { element: 2, property: "TextBlock.Text", kind: "Binding", path: "First" },
+  ]);
+});
+
+it("counts every reported copy of a declared name against max_text_bytes", () => {
+  const name = `Contoso.${"Wide".repeat(64)}`;
+  const document = bamlDocument(
+    baml.typeInfo(0, 1, name),
+    baml.attributeInfo(1, knownType("System.Windows.Style"), 0, "TargetType"),
+    baml.elementStart(knownType("System.Windows.Style")),
+    ...Array.from({ length: 20 }, () => baml.propertyTypeReference(1, 0)),
+    baml.elementEnd(),
+  );
+  expect(decode(document).elements[0]?.properties).toHaveLength(20);
+  expect(failure(document, { max_text_bytes: 4096 })).toMatchObject({
+    kind: "limit",
+    limit: { name: "max_text_bytes", maximum: 4096 },
+  });
+});
+
+it("refuses property elements outside an element and stray dictionary keys", () => {
+  expect(
+    failure(
+      bamlDocument(
+        baml.elementStart(knownType("System.Windows.Controls.Grid")),
+        baml.complexStart(knownProperty("Panel.Children")),
+        baml.complexStart(knownProperty("Panel.Children")),
+        baml.complexEnd(),
+        baml.complexEnd(),
+        baml.elementEnd(),
+      ),
+    ),
+  ).toMatchObject({ kind: "malformed", field: "PropertyComplexStart" });
+  const dictionary = knownType("System.Windows.ResourceDictionary");
+  const value = Buffer.concat([
+    baml.elementStart(knownType("System.Windows.Media.SolidColorBrush")),
+    baml.elementEnd(),
+  ]);
+  // A key one byte inside its value never meets an element start.
+  expect(
+    failure(
+      bamlDocument(
+        baml.stringInfo(0, "Accent"),
+        baml.elementStart(dictionary),
+        baml.deferable(baml.keyString(0, 1), value),
+        baml.elementEnd(),
+      ),
+    ),
+  ).toMatchObject({
+    kind: "malformed",
+    field: "DefAttributeKey.valuePosition",
+  });
+  // Deferred content that claims more bytes than the document holds.
+  const oversized = bamlDocument(
+    baml.elementStart(dictionary),
+    baml.deferable(value),
+    baml.elementEnd(),
+  );
+  const start = oversized.indexOf(Buffer.of(37, value.length, 0, 0, 0));
+  oversized.writeInt32LE(0x7fff, start + 1);
+  expect(failure(oversized)).toMatchObject({
+    kind: "malformed",
+    field: "DeferableContentStart",
   });
 });

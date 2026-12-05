@@ -195,6 +195,14 @@ const KNOWN = {
   brushSerializer: knownTypeId("System.Windows.Markup.XamlBrushSerializer"),
 } as const;
 
+/** Binding containers whose child bindings share their target property. */
+const BINDING_CONTAINERS: ReadonlySet<string> = new Set(
+  [
+    "System.Windows.Data.MultiBinding",
+    "System.Windows.Data.PriorityBinding",
+  ].filter((name) => knownTypeId(name) > 0),
+);
+
 const shortName = (fullName: string): string =>
   fullName.slice(fullName.lastIndexOf(".") + 1);
 
@@ -283,6 +291,8 @@ interface KeyEntry {
   key: string | null;
   readonly valuePosition: number;
   readonly statics: string[];
+  /** Whether a value element started at the key's position. */
+  attached: boolean;
 }
 
 /** One DeferableContentStart's key section, then its values. */
@@ -303,7 +313,7 @@ interface DeferredSection {
 export const decodeBaml = (
   bytes: Buffer,
   artifact: BamlDocument["artifact"],
-  limits: Pick<BamlLimits, "max_records" | "max_elements">,
+  limits: Pick<BamlLimits, "max_records" | "max_elements" | "max_text_bytes">,
 ): BamlDocument => {
   const reader = new BinaryReader(bytes, true, BAML_FORMAT);
   if (bytes.length < 4)
@@ -360,6 +370,19 @@ export const decodeBaml = (
   let className: string | null = null;
   let undecodedCustomValues = 0;
   let unbalanced = 0;
+  // A declared name can be referenced by many records; every reported copy
+  // counts before it is kept.
+  let textBytes = 0;
+  const charge = (...values: readonly (string | null)[]): void => {
+    for (const value of values)
+      if (value !== null) textBytes += Buffer.byteLength(value, "utf8");
+    if (textBytes > limits.max_text_bytes)
+      throw decodeLimit(
+        BAML_FORMAT,
+        `The report needs more than max_text_bytes=${String(limits.max_text_bytes)} bytes of text`,
+        { name: "max_text_bytes", maximum: limits.max_text_bytes },
+      );
+  };
 
   const typeName = (id: number): string => {
     if (id < 0) {
@@ -401,13 +424,12 @@ export const decodeBaml = (
   const staticMember = (id: number): string =>
     id < 0 ? `SystemResourceKey#${String(-id)}` : propertyName(id);
 
+  type ElementFrame = Extract<Frame, { kind: "element" }>;
   const frames: Frame[] = [];
+  /** The open element frames, so the nearest one is found without a scan. */
+  const elementFrames: ElementFrame[] = [];
   const deferred: DeferredSection[] = [];
-  const currentElement = (): Extract<Frame, { kind: "element" }> | undefined =>
-    frames.findLast(
-      (frame): frame is Extract<Frame, { kind: "element" }> =>
-        frame.kind === "element",
-    );
+  const currentElement = (): ElementFrame | undefined => elementFrames.at(-1);
   const currentProperty = (): string | null => {
     const top = frames.at(-1);
     return top?.kind === "property" ? top.name : null;
@@ -418,12 +440,16 @@ export const decodeBaml = (
       unbalanced += 1;
       return;
     }
+    charge(property.property, property.value, property.converter);
     element.properties.push(property);
   };
   const addContent = (text: string): void => {
     const element = currentElement()?.element;
     if (element === undefined) unbalanced += 1;
-    else element.content.push(text);
+    else {
+      charge(text);
+      element.content.push(text);
+    }
   };
   const reference = (
     property: string,
@@ -431,8 +457,9 @@ export const decodeBaml = (
     key: string,
   ): void => {
     const element = currentElement()?.element;
-    if (element !== undefined)
-      references.push({ element: element.index, property, kind, key });
+    if (element === undefined) return;
+    charge(property, key);
+    references.push({ element: element.index, property, kind, key });
   };
   /** The key section a key or static resource record belongs to, if any. */
   const keySection = (): DeferredSection | undefined => {
@@ -470,12 +497,16 @@ export const decodeBaml = (
       properties: [],
       content: [],
     };
+    if (value !== undefined) value.attached = true;
+    charge(element.type, element.property, element.key);
     elements.push(element);
-    frames.push({
+    const frame: ElementFrame = {
       kind: "element",
       element,
       statics: value?.statics ?? parent?.statics ?? null,
-    });
+    };
+    frames.push(frame);
+    elementFrames.push(frame);
   };
   /** A key or static resource element as the text XAML would spell. */
   const extensionText = (element: BamlElement): string => {
@@ -497,7 +528,8 @@ export const decodeBaml = (
         frames.pop();
       if (frames.length === 0) return;
     }
-    const frame = frames.pop() as Extract<Frame, { kind: "element" }>;
+    const frame = frames.pop() as ElementFrame;
+    elementFrames.pop();
     const { element } = frame;
     if (element.role === "key") {
       const entry = keySection()?.keys.at(-1);
@@ -511,9 +543,23 @@ export const decodeBaml = (
           ?.value ??
         element.content[0] ??
         null;
+      // A binding inside MultiBinding or PriorityBinding targets the
+      // property that holds the outermost binding container.
+      let target = element.property;
+      let container =
+        element.parent === null ? undefined : elements[element.parent];
+      while (
+        container !== undefined &&
+        BINDING_CONTAINERS.has(container.type)
+      ) {
+        target = container.property;
+        container =
+          container.parent === null ? undefined : elements[container.parent];
+      }
+      charge(path, target);
       bindings.push({
         element: element.index,
-        property: element.property,
+        property: target,
         kind: "Binding",
         path,
       });
@@ -568,6 +614,17 @@ export const decodeBaml = (
       default:
         return null;
     }
+  };
+
+  /** Every key of a finished dictionary must have started a value element. */
+  const closeSection = (section: DeferredSection): void => {
+    const missing = section.keys.find(({ attached }) => !attached);
+    if (missing !== undefined)
+      throw malformedInput(
+        BAML_FORMAT,
+        `Dictionary key ${missing.key ?? "(element key)"} does not start a value element`,
+        { offset: section.end, field: "DefAttributeKey.valuePosition" },
+      );
   };
 
   let offset = featureEnd + 12;
@@ -637,7 +694,7 @@ export const decodeBaml = (
     const cursor = new RecordCursor(reader, dataStart, end, recordName);
 
     while (deferred.length > 0 && recordStart >= deferred.at(-1)!.end)
-      deferred.pop();
+      closeSection(deferred.pop()!);
     // A dictionary's key section ends at its first record that is not a key.
     const section = keySection();
     if (
@@ -652,10 +709,21 @@ export const decodeBaml = (
         RECORD.LineNumberAndPosition,
         RECORD.LinePosition,
       ].includes(type)
-    )
-      section.values = new Map(
-        section.keys.map((entry) => [recordStart + entry.valuePosition, entry]),
-      );
+    ) {
+      // Each key's value position counts from the first record after the keys.
+      const values = new Map<number, KeyEntry>();
+      for (const entry of section.keys) {
+        const at = recordStart + entry.valuePosition;
+        if (entry.valuePosition < 0 || at >= section.end)
+          throw malformedInput(
+            BAML_FORMAT,
+            "A dictionary key's value position lies outside its deferred content",
+            { offset: recordStart, field: "DefAttributeKey.valuePosition" },
+          );
+        values.set(at, entry);
+      }
+      section.values = values;
+    }
 
     switch (type) {
       case RECORD.DocumentStart:
@@ -706,23 +774,23 @@ export const decodeBaml = (
         const ids: number[] = [];
         for (let left = cursor.i16(); left > 0; left -= 1)
           ids.push(cursor.i16());
-        xmlNamespaces.push({
-          prefix,
-          namespace,
-          assemblies: ids.map(
-            (assembly) =>
-              assemblyName(assembly) ?? `#assembly${String(assembly)}`,
-          ),
-        });
+        const names = ids.map(
+          (assembly) =>
+            assemblyName(assembly) ?? `#assembly${String(assembly)}`,
+        );
+        charge(prefix, namespace, ...names);
+        xmlNamespaces.push({ prefix, namespace, assemblies: names });
         break;
       }
       case RECORD.PIMapping: {
         const xmlNamespace = cursor.string();
         const clrNamespace = cursor.string();
+        const assembly = assemblyName(cursor.i16());
+        charge(xmlNamespace, clrNamespace, assembly);
         clrMappings.push({
           xml_namespace: xmlNamespace,
           clr_namespace: clrNamespace,
-          assembly: assemblyName(cursor.i16()),
+          assembly,
         });
         break;
       }
@@ -743,7 +811,12 @@ export const decodeBaml = (
         cursor.u8();
         const valuePosition = cursor.i32();
         if (section !== undefined) {
-          section.keys.push({ key: null, valuePosition, statics: [] });
+          section.keys.push({
+            key: null,
+            valuePosition,
+            statics: [],
+            attached: false,
+          });
           section.keyDepth += 1;
         }
         openElement(typeId, "key", recordStart);
@@ -765,6 +838,7 @@ export const decodeBaml = (
           key: stringValue(valueId),
           valuePosition,
           statics: [],
+          attached: false,
         });
         break;
       }
@@ -776,6 +850,7 @@ export const decodeBaml = (
           key: `{x:Type ${typeName(typeId)}}`,
           valuePosition,
           statics: [],
+          attached: false,
         });
         break;
       }
@@ -793,13 +868,32 @@ export const decodeBaml = (
       }
       case RECORD.DeferableContentStart: {
         const size = cursor.i32();
-        deferred.push({ end: end + size, keys: [], keyDepth: 0, values: null });
+        const sectionEnd = end + size;
+        const outer = deferred.at(-1);
+        if (
+          size < 0 ||
+          sectionEnd > bytes.length ||
+          (outer !== undefined && sectionEnd > outer.end)
+        )
+          throw malformedInput(
+            BAML_FORMAT,
+            "Deferred content extends past its document or enclosing section",
+            { offset: recordStart, field: recordName },
+          );
+        deferred.push({ end: sectionEnd, keys: [], keyDepth: 0, values: null });
         break;
       }
       case RECORD.PropertyComplexStart:
       case RECORD.PropertyArrayStart:
       case RECORD.PropertyIListStart:
       case RECORD.PropertyIDictionaryStart:
+        // A property element opens directly inside its element.
+        if (frames.at(-1)?.kind !== "element")
+          throw malformedInput(
+            BAML_FORMAT,
+            `${recordName} does not open directly inside an element`,
+            { offset: recordStart, field: recordName },
+          );
         frames.push({ kind: "property", name: propertyName(cursor.i16()) });
         break;
       case RECORD.PropertyComplexEnd:
@@ -810,6 +904,12 @@ export const decodeBaml = (
         else unbalanced += 1;
         break;
       case RECORD.ConstructorParametersStart:
+        if (frames.at(-1)?.kind !== "element")
+          throw malformedInput(
+            BAML_FORMAT,
+            "ConstructorParametersStart does not open directly inside an element",
+            { offset: recordStart, field: recordName },
+          );
         frames.push({ kind: "constructor" });
         break;
       case RECORD.ConstructorParametersEnd:
@@ -838,8 +938,10 @@ export const decodeBaml = (
           (attributes.get(attributeId)?.usage === RUNTIME_NAME_USAGE ||
             property === "FrameworkElement.Name" ||
             property === "FrameworkContentElement.Name")
-        )
+        ) {
+          charge(value);
           element.name = value;
+        }
         addProperty({
           property,
           value_kind: converter === null ? "literal" : "converted",
@@ -966,6 +1068,7 @@ export const decodeBaml = (
         const directive = stringValue(cursor.i16());
         const element = currentElement()?.element;
         if (type === RECORD.DefAttribute && element !== undefined) {
+          charge(value);
           if (directive === "Name") element.name = value;
           else if (directive === "Key") element.key = value;
           else if (directive === "Uid") element.uid = value;
@@ -985,6 +1088,7 @@ export const decodeBaml = (
     offset = end;
     if (ended) break;
   }
+  for (const section of deferred.reverse()) closeSection(section);
   if (!ended)
     throw truncatedInput(
       BAML_FORMAT,
