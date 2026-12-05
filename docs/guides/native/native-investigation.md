@@ -1284,12 +1284,16 @@ complete observation.
   returns an invalid inventory, the error also keeps the direct operation's
   refusal under `details.diagnostics.binary_metadata_failure`.
 
-The static dispatch reader admits up to 16 MiB of decoded mapped metadata
-strings per inspection, charging each observation of an aliased string. When
-the allowance stops a read, `metadata_string_budget` reports partial coverage.
-The serialized metadata result has a separate 64 MiB bound, including repeated
-values in different fields. Use a smaller `max_records` for a bounded pass if
-the report exceeds that allowance.
+The static dispatch reader uses a 16 MiB allowance per inspection for mapped
+strings. It charges repeated observations and the bytes scanned before a
+malformed string fails. When the allowance stops a read,
+`metadata_string_budget` reports partial coverage. The serialized metadata
+result has a separate 64 MiB bound for repeated field values and diagnostics.
+Use a smaller `max_records` if the result exceeds that allowance.
+
+Use `objc_class_identities_only` to read class-list names and addresses without
+decoding members. If native metadata is unavailable, the class-only symbol
+fallback reports class labels and marks file class-list coverage unsupported.
 
 `get_objc_classes` keeps names from the provider inventory. It coalesces rows
 only when their exact selected-image pointer slots decode to the same class
@@ -1311,7 +1315,9 @@ For a Mach-O, `get_objc_classes` can also report decoded classes from the
 verified image class list under `file_declared_classes`. These addresses are
 declared in the file. The selected analysis provider supplies the coordinates
 in `classes`. Read `class_list_coverage` to distinguish complete scans from
-unread or truncated class lists. Set `max_records` between 1 and 20,000 to bound native class-list slots and candidate import bindings. Omitting it keeps the 20,000 default. Set `max_input_bytes` to admit a larger image within the native metadata reader’s input bound.
+unread or truncated class lists. When the verified native reader reports a
+string allowance limit, `metadata_string_budget` retains the read and decode
+counts. Set `max_records` between 1 and 20,000 to bound native class-list slots and candidate import bindings. Omitting it keeps the 20,000 default. Set `max_input_bytes` to admit a larger image within the native metadata reader’s input bound.
 
 ## Native desktop observation
 

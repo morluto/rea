@@ -103,6 +103,7 @@ export const inspectNativeDispatch = async (
       name: entry.value,
     })),
     maxRecords,
+    options.classIdentitiesOnly === true,
   );
   if (objcClassImportAddresses !== undefined) {
     result.objc_class_import_bindings = [];

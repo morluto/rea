@@ -64,6 +64,7 @@ const createPort = (
     metadataFailure: AnalysisError;
     bindings: MachoImportBinding[];
     imageClasses: z.infer<typeof objcSwiftMetadataSchema>["objc_classes"];
+    stringBudget: z.infer<typeof objcSwiftMetadataSchema>["coverage"][number];
     targetSelection: MachoTargetSelection | null;
     nameProfile: boolean;
   }> = {},
@@ -112,6 +113,8 @@ const createPort = (
         decoded: 1,
       });
     }
+    if (nativeOverrides.stringBudget !== undefined)
+      result.coverage.push(nativeOverrides.stringBudget);
     if (nativeOverrides.targetSelection !== null)
       result.target_selection = nativeOverrides.targetSelection ?? selection;
     result.objc_class_import_bindings = nativeOverrides.bindings ?? [
@@ -686,4 +689,23 @@ it("admits the public class-list record allowance from 1 through 20000", () => {
     expect(schema.safeParse({ max_records }).success).toBe(false);
   for (const max_records of [1, 20_000])
     expect(schema.parse({ max_records }).max_records).toBe(max_records);
+});
+
+it("retains the string budget from the verified native class-list reader", async () => {
+  const metadata_string_budget = {
+    facet: "metadata_string_budget",
+    status: "partial" as const,
+    reason: "Configured read allowance exhausted",
+    examined: 2,
+    decoded: 1,
+  };
+  const tools = new EnhancedTools(
+    createPort({ imageClasses: [], stringBudget: metadata_string_budget }),
+  );
+  await expect(
+    tools.executeValidated({
+      name: "get_objc_classes",
+      input: { pattern: "" },
+    }),
+  ).resolves.toMatchObject({ ok: true, value: { metadata_string_budget } });
 });

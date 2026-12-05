@@ -559,6 +559,7 @@ export const nativeDispatchMetadataResultSchema = z.strictObject({
 export const inspectNativeDispatchMetadata = (
   names: readonly { readonly address: string; readonly name: string }[],
   maxRecords: number,
+  classIdentitiesOnly = false,
 ): ObjcSwiftMetadata => {
   const symbolEvidence = (
     entry: (typeof names)[number],
@@ -582,11 +583,12 @@ export const inspectNativeDispatchMetadata = (
 
   const examinedNames = names.slice(0, maxRecords);
   for (const entry of examinedNames) {
+    const classSymbol = objcClassSymbol(entry.name);
+    if (classSymbol !== undefined) classNames.add(classSymbol.name);
+    if (classIdentitiesOnly) continue;
     const parsedAddress = nativeAddressInputSchema.safeParse(entry.address);
     const address = parsedAddress.success ? parsedAddress.data : null;
     const sourceAddress = parsedAddress.success ? entry.address : null;
-    const classSymbol = objcClassSymbol(entry.name);
-    if (classSymbol !== undefined) classNames.add(classSymbol.name);
 
     const method = parseObjcMethodSymbol(entry.name);
     if (method !== undefined) {
@@ -655,6 +657,32 @@ export const inspectNativeDispatchMetadata = (
     ivar_count: null,
     instance_size: null,
   }));
+  const classSymbolCoverage = {
+    facet: "objc_class_symbols",
+    status: "partial",
+    reason:
+      names.length > examinedNames.length
+        ? "record_limit_reached_and_symbol_names_are_not_runtime_class_metadata"
+        : "symbol_names_do_not_recover_all_runtime_class_metadata",
+    examined: examinedNames.length,
+    decoded: classes.length,
+  } as const;
+  if (classIdentitiesOnly)
+    return objcSwiftMetadataSchema.parse({
+      db_save_result: null,
+      objc_classes: classes,
+      coverage: [
+        classSymbolCoverage,
+        {
+          facet: "objc_class_list",
+          status: "unsupported",
+          reason:
+            "The provider name inventory cannot read file class-list slots.",
+          examined: 0,
+          decoded: 0,
+        },
+      ],
+    });
   const decodedImplementations = [...implementations.values()]
     .map((implementation) => ({
       implementation,
@@ -677,16 +705,7 @@ export const inspectNativeDispatchMetadata = (
     objc_dispatch_implementations: decodedImplementations,
     swift_symbols: swiftSymbols,
     coverage: [
-      {
-        facet: "objc_class_symbols",
-        status: "partial",
-        reason:
-          names.length > examinedNames.length
-            ? "record_limit_reached_and_symbol_names_are_not_runtime_class_metadata"
-            : "symbol_names_do_not_recover_all_runtime_class_metadata",
-        examined: examinedNames.length,
-        decoded: classes.length,
-      },
+      classSymbolCoverage,
       {
         facet: "objc_dispatch_implementations",
         status: decodedImplementations.length > 0 ? "partial" : "unsupported",
