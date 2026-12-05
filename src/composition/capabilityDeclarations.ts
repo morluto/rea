@@ -32,6 +32,7 @@ import {
   ARTIFACT_GRAPH_PROVIDER,
   BINARY_HARDENING_PROVIDER,
   BYTE_ENTROPY_PROVIDER,
+  FILE_STRINGS_PROVIDER,
   DEVICETREE_PROVIDER,
   DWARF_UNITS_PROVIDER,
   NATIVE_TOOLCHAIN_PROVIDER,
@@ -238,6 +239,11 @@ export const CAPABILITY_DECLARATIONS = {
   byteEntropy: {
     providers: [
       providerBinding(BYTE_ENTROPY_PROVIDER, ["inspect_byte_entropy"]),
+    ],
+  },
+  fileStrings: {
+    providers: [
+      providerBinding(FILE_STRINGS_PROVIDER, ["inspect_file_strings"]),
     ],
   },
   cutter: {

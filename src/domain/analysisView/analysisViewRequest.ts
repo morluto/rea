@@ -45,6 +45,7 @@ import {
 } from "./nativeInventoryView.js";
 import { evidenceJsonViewRequestSchema } from "./evidenceJsonView.js";
 import { byteEntropyViewRequestSchema } from "./byteEntropyView.js";
+import { fileStringsViewRequestSchema } from "./fileStringsView.js";
 
 import {
   evidenceFileReferenceSchema,
@@ -107,6 +108,7 @@ export const analysisViewRequestSchema = z.discriminatedUnion("kind", [
   recordedArrayViewSchema,
   evidenceJsonViewRequestSchema,
   byteEntropyViewRequestSchema,
+  fileStringsViewRequestSchema,
   devicetreeViewRequestSchema,
   espNvsViewRequestSchema,
   firmwareMmioViewRequestSchema,
