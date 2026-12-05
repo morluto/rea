@@ -1,10 +1,10 @@
 import {
   BinaryFormatFailure,
   BinaryReader,
+  DEFAULT_NATIVE_STRUCTURE_BYTES,
   imageFileMappings,
 } from "../binaryContainer.js";
 import { resolveMappedFileOffset } from "../virtualFileMapping.js";
-import { DEFAULT_ELF_EXPORT_TABLE_LIMITS } from "./elfDynamicExportTables.js";
 import { parseNativeExports } from "./nativeExportParser.js";
 import { readBinaryContainer } from "./readBinaryContainer.js";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
@@ -94,29 +94,51 @@ const metadataBuffer = (
 ): Pick<
   UniffiNamespace["metadata"][number],
   "kind_code" | "kind" | "fields"
-> => {
+> & {
+  /** A buffer that could not be read, or a decoded kind whose fields did not fit. */
+  readonly failed: boolean;
+} => {
   if (bytes === null || bytes.length === 0)
-    return { kind_code: null, kind: null, fields: {} };
+    return { kind_code: null, kind: null, fields: {}, failed: true };
   const reader = new BinaryReader(bytes, true, UNIFFI_LIBRARY_FORMAT);
   const code = reader.u8(0);
   const known = METADATA_FIELDS[code];
-  if (known === undefined) return { kind_code: code, kind: null, fields: {} };
+  if (known === undefined)
+    return { kind_code: code, kind: null, fields: {}, failed: false };
   const fields: Record<string, string> = {};
   let at = 1;
   for (const field of known.fields) {
     // Metadata strings are a one-byte length and UTF-8.
-    if (at >= bytes.length) return { kind_code: code, kind: null, fields: {} };
+    if (at >= bytes.length)
+      return { kind_code: code, kind: null, fields: {}, failed: true };
     const length = reader.u8(at);
     const text =
       at + 1 + length <= bytes.length
         ? decodeUtf8PreservingBomOrNull(reader.range(at + 1, length, field))
         : null;
-    if (text === null) return { kind_code: code, kind: null, fields: {} };
+    if (text === null)
+      return { kind_code: code, kind: null, fields: {}, failed: true };
     fields[field] = text;
     at += 1 + length;
   }
-  return { kind_code: code, kind: known.kind, fields };
+  return { kind_code: code, kind: known.kind, fields, failed: false };
 };
+
+/**
+ * The prefixes of `name` that end just before one of its underscores, from
+ * the longest, each as the text after `skip + 1` characters.
+ */
+function* underscorePrefixes(
+  name: string,
+  skip: number,
+): Generator<string, void, undefined> {
+  for (
+    let at = name.lastIndexOf("_");
+    at > skip + 1;
+    at = name.lastIndexOf("_", at - 1)
+  )
+    yield name.slice(skip + 1, at);
+}
 
 const CALLABLE =
   /^(func|method|constructor|free|clone|init_callback_vtable|init_callback)_(.+)$/u;
@@ -134,6 +156,8 @@ export const decodeUniffiLibrary = (
   read: UniffiByteRead,
   architecture: string,
   maxTextBytes: number,
+  /** Why the export table itself was read only in part, if it was. */
+  exportOmissions: readonly string[] = [],
 ): Pick<UniffiLibrary, "namespaces" | "coverage" | "limitations"> => {
   let textBytes = 0;
   const charge = (...values: readonly string[]): void => {
@@ -155,16 +179,24 @@ export const decodeUniffiLibrary = (
     const contract = /^ffi_(.+)_uniffi_contract_version$/u.exec(name);
     if (contract?.[1] !== undefined) names.add(contract[1]);
   }
+  /** The longest known namespace `name` starts with after `prefix`. */
+  const namespaceAfter = (name: string, prefix: string): string | undefined => {
+    if (!name.startsWith(prefix)) return undefined;
+    for (const candidate of underscorePrefixes(name, prefix.length - 1))
+      if (names.has(candidate)) return candidate;
+    return undefined;
+  };
   for (const { name } of exports) {
     const scaffolding = /^uniffi_(.+?)_(?:fn|checksum)_/u.exec(name);
     if (
       scaffolding?.[1] !== undefined &&
-      ![...names].some((known) => name.startsWith(`uniffi_${known}_`))
+      namespaceAfter(name, "uniffi_") === undefined
     )
       names.add(scaffolding[1]);
   }
-  // A longer namespace claims its symbols before a prefix of it.
-  const ordered = [...names].sort((left, right) => right.length - left.length);
+  const ordered = [...names];
+  /** Upper-cased namespaces, as UNIFFI_META symbol names spell them. */
+  const upperNames = new Map(ordered.map((name) => [name.toUpperCase(), name]));
 
   interface Draft {
     contract: number | null;
@@ -192,7 +224,21 @@ export const decodeUniffiLibrary = (
       },
     ]),
   );
+  /** The longest namespace spelled between two underscores of a metadata symbol. */
+  const metadataOwner = (symbol: string): string | undefined => {
+    let found: string | undefined;
+    const marks = [...symbol.matchAll(/_/gu)].map(({ index }) => index);
+    for (const [position, start] of marks.entries())
+      for (const end of [...marks.slice(position + 1), symbol.length]) {
+        const owner = upperNames.get(symbol.slice(start + 1, end));
+        if (owner !== undefined && owner.length > (found?.length ?? 0))
+          found = owner;
+      }
+    return found;
+  };
   let uniffiExports = 0;
+  let unreadableMetadata = 0;
+  let unsupportedMetadata = 0;
   let unassignedMetadata = 0;
   let unreadableConstants = 0;
   let ambiguousOwners = 0;
@@ -200,13 +246,13 @@ export const decodeUniffiLibrary = (
   for (const { name, address } of exports) {
     if (name.startsWith("UNIFFI_META_")) {
       uniffiExports += 1;
-      const decoded = metadataBuffer(bytesAt(address, METADATA_WINDOW_BYTES));
+      const { failed, ...decoded } = metadataBuffer(
+        bytesAt(address, METADATA_WINDOW_BYTES),
+      );
+      if (failed) unreadableMetadata += 1;
+      else if (decoded.kind === null) unsupportedMetadata += 1;
       const owner =
-        decoded.fields.namespace ??
-        decoded.fields.name ??
-        ordered.find((namespace) =>
-          name.includes(`_${namespace.toUpperCase()}`),
-        );
+        decoded.fields.namespace ?? decoded.fields.name ?? metadataOwner(name);
       const draft = owner === undefined ? undefined : drafts.get(owner);
       if (draft === undefined) {
         unassignedMetadata += 1;
@@ -216,11 +262,8 @@ export const decodeUniffiLibrary = (
       draft.metadata.push({ symbol: name, ...decoded });
       continue;
     }
-    const namespace = ordered.find(
-      (candidate) =>
-        name.startsWith(`uniffi_${candidate}_`) ||
-        name.startsWith(`ffi_${candidate}_`),
-    );
+    const namespace =
+      namespaceAfter(name, "uniffi_") ?? namespaceAfter(name, "ffi_");
     if (namespace === undefined) continue;
     const draft = drafts.get(namespace)!;
     uniffiExports += 1;
@@ -312,8 +355,8 @@ export const decodeUniffiLibrary = (
       }
       // Names alone cannot tell `a_b_c` apart as object `a` method `b_c`
       // or object `a_b` method `c`; the longest object is chosen and counted.
-      const owners = objectNames.filter((object) =>
-        rest.startsWith(`${object}_`),
+      const owners = [...underscorePrefixes(rest, -1)].filter((object) =>
+        objects.has(object),
       );
       if (owners.length > 1) ambiguousOwners += 1;
       const owner = owners[0];
@@ -372,14 +415,20 @@ export const decodeUniffiLibrary = (
     );
     coverage.recordOmission("unclassified symbols");
   }
-  if (
-    namespaces.some(({ metadata }) =>
-      metadata.some(({ kind }) => kind === null),
-    )
-  )
+  if (unsupportedMetadata > 0)
     limitations.push(
       "Metadata buffers other than NAMESPACE and UDL_FILE are listed by kind code; their fields are not decoded.",
     );
+  if (unreadableMetadata > 0) {
+    limitations.push(
+      `${String(unreadableMetadata)} UNIFFI_META buffer(s) could not be read or decoded where their symbols point.`,
+    );
+    coverage.recordOmission("unreadable metadata");
+  }
+  for (const reason of exportOmissions) {
+    limitations.push(`The export table was read in part: ${reason}`);
+    coverage.recordOmission("partial export table");
+  }
   if (ambiguousOwners > 0) {
     limitations.push(
       `${String(ambiguousOwners)} method(s) or constructor(s) start with more than one object name; each is listed under the longest, which the symbol names alone cannot confirm.`,
@@ -404,7 +453,10 @@ export const decodeUniffiLibrary = (
 export const readUniffiLibrary = (
   bytes: Buffer,
   artifact: UniffiLibrary["artifact"],
-  limits: Pick<UniffiLibraryLimits, "max_entries" | "max_text_bytes">,
+  limits: Pick<
+    UniffiLibraryLimits,
+    "max_entries" | "max_structure_bytes" | "max_text_bytes"
+  >,
 ): UniffiLibrary => {
   const container = readBinaryContainer(bytes, "inspect_uniffi_library");
   if (container.format !== "pe" && container.format !== "elf")
@@ -413,18 +465,25 @@ export const readUniffiLibrary = (
       "Only PE and ELF libraries are supported",
     );
   const table = parseNativeExports(bytes, artifact, {
-    ...DEFAULT_ELF_EXPORT_TABLE_LIMITS,
     rows: limits.max_entries,
+    structureBytes:
+      limits.max_structure_bytes ?? DEFAULT_NATIVE_STRUCTURE_BYTES,
     textBytes: limits.max_text_bytes,
   });
   const mappings = imageFileMappings(container);
-  // Bodies and metadata buffers may end near a mapping's end: read less.
+  // A body or metadata buffer may end near its mapping's end: read the
+  // longest mapped prefix.
   const read: UniffiByteRead = (address, length) => {
-    for (let size = length; size > 0; size = Math.floor(size / 2)) {
-      const mapped = resolveMappedFileOffset(mappings, address, size);
-      if (mapped.ok) return bytes.subarray(mapped.value, mapped.value + size);
+    let low = 0;
+    let high = length;
+    while (low < high) {
+      const size = Math.ceil((low + high) / 2);
+      if (resolveMappedFileOffset(mappings, address, size).ok) low = size;
+      else high = size - 1;
     }
-    return null;
+    if (low === 0) return null;
+    const offset = resolveMappedFileOffset(mappings, address, low);
+    return offset.ok ? bytes.subarray(offset.value, offset.value + low) : null;
   };
   const exports: UniffiExport[] = [];
   for (const row of table.exports) {
@@ -444,6 +503,12 @@ export const readUniffiLibrary = (
       read,
       container.architecture,
       limits.max_text_bytes,
+      // Rows the export reader could not read are missing here too.
+      table.coverage.status === "complete"
+        ? []
+        : table.limitations.length > 0
+          ? table.limitations
+          : [`export coverage is ${table.coverage.status}`],
     ),
   };
 };

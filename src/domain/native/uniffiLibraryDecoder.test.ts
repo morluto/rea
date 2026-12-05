@@ -1,7 +1,9 @@
 import { expect, it } from "vitest";
 import { ParseFailureError } from "../parseFailure.js";
+import { peExportImage } from "../../../tests/fixtures/binaryDiagnostics/nativeExports.js";
 import {
   decodeUniffiLibrary,
+  readUniffiLibrary,
   type UniffiByteRead,
   type UniffiExport,
 } from "./uniffiLibraryDecoder.js";
@@ -277,4 +279,55 @@ it("lists a method that two object names could own under the longer one", () => 
   expect(decoded.limitations).toEqual([
     "1 method(s) or constructor(s) start with more than one object name; each is listed under the longest, which the symbol names alone cannot confirm.",
   ]);
+});
+
+it("marks unreadable metadata and a partial export table as partial", () => {
+  const { exports, read } = library([
+    { name: "ffi_app_uniffi_contract_version", bytes: x86Return32(26) },
+    // A NAMESPACE symbol whose bytes are not mapped.
+    { name: "UNIFFI_META_NAMESPACE_APP" },
+  ]);
+  const decoded = decodeUniffiLibrary(exports, read, "amd64", 1 << 20, [
+    "1 export name could not be read.",
+  ]);
+  expect(decoded.coverage.status).toBe("partial");
+  expect(decoded.limitations).toEqual([
+    "1 UNIFFI_META buffer(s) could not be read or decoded where their symbols point.",
+    "The export table was read in part: 1 export name could not be read.",
+  ]);
+});
+
+it("reads a constant whose body ends at its mapping's end", () => {
+  // SizeOfHeaders is 0x400: a six-byte body at 0x3fa ends with the mapping.
+  const image = peExportImage({
+    functions: [{ rva: 0x3fa }],
+    names: [{ name: "ffi_app_uniffi_contract_version", index: 0 }],
+  });
+  x86Return32(26).copy(image, 0x3fa);
+  const decoded = readUniffiLibrary(
+    image,
+    { path: "/x/app.dll", sha256: "0".repeat(64), bytes: image.length },
+    {
+      max_entries: 16,
+      max_structure_bytes: 1 << 20,
+      max_text_bytes: 1 << 20,
+    },
+  );
+  expect(decoded.namespaces).toMatchObject([
+    { name: "app", contract_version: 26 },
+  ]);
+});
+
+it("groups many namespaces and objects in linear time", () => {
+  const rows = Array.from({ length: 20_000 }, (_, index) => [
+    { name: `ffi_n${String(index)}_uniffi_contract_version` },
+    { name: `uniffi_n${String(index)}_fn_free_o` },
+    { name: `uniffi_n${String(index)}_fn_method_o_run` },
+  ]).flat();
+  const { exports, read } = library(rows);
+  const started = performance.now();
+  const decoded = decodeUniffiLibrary(exports, read, "amd64", 64 << 20);
+  expect(decoded.namespaces).toHaveLength(20_000);
+  expect(decoded.namespaces[0]?.objects[0]?.methods[0]?.name).toBe("run");
+  expect(performance.now() - started).toBeLessThan(10_000);
 });
