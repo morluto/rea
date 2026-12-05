@@ -502,12 +502,39 @@ const formatProbes = (
         ]
       : [];
   }
+  if (format === "dotnet-resources") return dotnetResourcesProbes(inventory);
   if (format === "android-dtbo") return androidDtboProbes(inventory);
   if (format === "directory") return directoryProbes(inventory);
   if (format === "pe")
     return nativeImageProbes({ format, managed: rootImage?.managed });
   return probesForFormat(format);
 };
+
+// A WPF assembly's resource set holds its compiled XAML views as `.baml`
+// members, which inspect_baml decodes once extracted.
+const dotnetResourcesProbes = (
+  inventory: ArtifactInventoryResult,
+): ArtifactInspectionResult["next_probes"] => [
+  {
+    operation: "extract_artifact",
+    rationale:
+      "Extract selected resources by occurrence ID into a fresh owned directory, then inspect each separately; serialized objects stay as stored bytes.",
+    authority: "artifact-bytes",
+  },
+  ...(inventory.occurrences.some(
+    ({ logical_path, entry_kind }) =>
+      entry_kind === "file" && logical_path.toLowerCase().endsWith(".baml"),
+  )
+    ? [
+        {
+          operation: "inspect_baml",
+          rationale:
+            "Extract a .baml member, then decode its element tree, names, bindings and resource references without loading WPF.",
+          authority: "artifact-bytes" as const,
+        },
+      ]
+    : []),
+];
 
 // text.bin starts with the 64-byte bFLT header at file offset 0 and the
 // header names no CPU. Only ARM M-profile (with architecture_variant)
