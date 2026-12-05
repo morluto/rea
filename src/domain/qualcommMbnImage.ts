@@ -103,12 +103,15 @@ export interface QualcommMbnFacet {
   readonly segmentHashes: readonly QualcommMbnSegmentHash[];
 }
 
-export interface QualcommMbnLegacyInspection {
-  readonly kind: "legacy";
+interface MbnHeaderFacts {
   readonly header: QualcommMbnHeader;
   readonly ranges: QualcommMbnRanges;
   readonly readableEnd: number;
   readonly limitations: readonly string[];
+}
+
+export interface QualcommMbnLegacyInspection extends MbnHeaderFacts {
+  readonly kind: "legacy";
 }
 
 export interface QualcommMbnElfInspection {
@@ -150,13 +153,7 @@ interface ProgramRow {
 }
 
 type ParsedHeader =
-  | {
-      readonly kind: "header";
-      readonly header: QualcommMbnHeader;
-      readonly ranges: QualcommMbnRanges;
-      readonly readableEnd: number;
-      readonly limitations: readonly string[];
-    }
+  | (MbnHeaderFacts & { readonly kind: "header" })
   | { readonly kind: "truncated-version"; readonly version: MbnVersion }
   | { readonly kind: "rejected" };
 
@@ -349,13 +346,7 @@ const inspectLegacy = (
     exceedsEnd(parsed.ranges.code.offset, parsed.ranges.code.length, fileSize)
   )
     return unrecognized("bytes are not a Qualcomm MBN header");
-  return {
-    kind: "legacy",
-    header: parsed.header,
-    ranges: parsed.ranges,
-    readableEnd: parsed.readableEnd,
-    limitations: parsed.limitations,
-  };
+  return { ...parsed, kind: "legacy" };
 };
 
 /** True only for a legacy header. ELF images, including ELF MBNs, are false. */
