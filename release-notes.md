@@ -938,6 +938,7 @@
 * **uefi:** reuse retained page coverage assembly ([#16784](https://github.com/morluto/rea/issues/16784)) ([ffc3eda](https://github.com/morluto/rea/commit/ffc3eda0ca9c364c594acb89da24311bcfd4abdd))
 * **uefi:** share exact name matching across views ([#15714](https://github.com/morluto/rea/issues/15714)) ([edd86ce](https://github.com/morluto/rea/commit/edd86ceefb5db6bde9a6bd3e7f42fca37f0008b9))
 * **uefi:** share the NVRAM variable payload projection ([#15861](https://github.com/morluto/rea/issues/15861)) ([8aae53b](https://github.com/morluto/rea/commit/8aae53b55ce164cd1e2c6fed04d8d203937f0938))
+* **uf2:** share block magic checks ([#16964](https://github.com/morluto/rea/issues/16964)) ([56d044e](https://github.com/morluto/rea/commit/56d044e9a042165ede810f4c7fc4e7616613a08a))
 * **unityfs:** share compressed block decoding ([#15490](https://github.com/morluto/rea/issues/15490)) ([54e6bbd](https://github.com/morluto/rea/commit/54e6bbdd208edfbcfc8f7c430e09f1da2e4b6cf7))
 * **unityfs:** share compression codec selection ([#15957](https://github.com/morluto/rea/issues/15957)) ([13feb8c](https://github.com/morluto/rea/commit/13feb8c1be1d2f23718dd8fe808a4ebc2d8f01c2))
 * **utmp:** reuse the parsed record layout ([#16941](https://github.com/morluto/rea/issues/16941)) ([4daa06d](https://github.com/morluto/rea/commit/4daa06d30e432d5bfda844c4872cceb340aede89))
