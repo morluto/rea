@@ -2,15 +2,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  mkdtemp,
-  mkdir,
-  readFile,
-  readdir,
-  rm,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -26,6 +18,7 @@ import {
   completeVerifierRun,
   assertVerifierCleanupComplete,
 } from "./lib/verifier-run.mjs";
+import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 
 if (
@@ -38,7 +31,11 @@ if (
   );
 const execute = promisify(execFile);
 const run = createVerifierRun();
-const workspace = await mkdtemp(join(tmpdir(), "rea-gameboy-proof-"));
+const fixture = await VerifierFixture.open({
+  prefix: "rea-gameboy-proof-",
+  private: false,
+});
+const workspace = fixture.path;
 const runtime = join(workspace, "runtime");
 await mkdir(runtime);
 const seeds = join(workspace, "seeds.tsv");
@@ -218,12 +215,12 @@ try {
     },
   ]);
 } catch (cause) {
-  throw new Error(
+  throw fixture.retainedError(
     `Game Boy Ghidra verification failed; retained workspace: ${workspace}`,
-    { cause },
+    cause,
   );
 }
-await rm(workspace, { recursive: true, force: true });
+await fixture.release();
 console.log(
   JSON.stringify(
     {

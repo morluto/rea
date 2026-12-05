@@ -1,11 +1,14 @@
+import { BinaryReader } from "./binaryContainer.js";
+import {
+  GAME_BOY_HEADER_END,
+  gameBoyDeclaredRomBytes,
+  gameBoyHeaderChecksum,
+  gameBoyLogoStatus,
+} from "./gameBoyRomHeader.js";
 import { err, ok, type Result } from "./result.js";
 
-export const GAME_BOY_HEADER_SIZE = 0x150;
+export const GAME_BOY_HEADER_SIZE = GAME_BOY_HEADER_END;
 export const GAME_BOY_BANK_SIZE = 0x4000;
-const LOGO = Buffer.from(
-  "ceed6666cc0d000b03730083000c000d0008111f8889000edccc6ee6ddddd999bbbb67636e0eecccdddc999fbbb9333e",
-  "hex",
-);
 const MAPPERS = new Map<number, string>([
   [0x00, "ROM"],
   [0x08, "ROM+RAM"],
@@ -52,13 +55,12 @@ export const parseGameBoyHeader = (
     return err(
       "Game Boy cartridge header is truncated (requires 0x150 bytes); boot ROMs are not cartridge images",
     );
-  const sizeCode = bytes.readUInt8(0x148);
-  const romBanks =
-    sizeCode <= 8
-      ? 2 << sizeCode
-      : ({ 0x52: 72, 0x53: 80, 0x54: 96 } as Record<number, number>)[sizeCode];
-  if (romBanks === undefined)
+  const reader = new BinaryReader(bytes, false, "gameboy-rom");
+  const sizeCode = reader.u8(0x148);
+  const romBytes = gameBoyDeclaredRomBytes(sizeCode);
+  if (romBytes === null)
     return err(`Unknown Game Boy ROM size code 0x${sizeCode.toString(16)}`);
+  const romBanks = romBytes / GAME_BOY_BANK_SIZE;
   if (
     !Number.isSafeInteger(fileSize) ||
     fileSize !== romBanks * GAME_BOY_BANK_SIZE
@@ -66,7 +68,7 @@ export const parseGameBoyHeader = (
     return err(
       `Game Boy header declares ${romBanks} banks (${romBanks * GAME_BOY_BANK_SIZE} bytes), but the file has ${fileSize} bytes; truncated, padded, and copier-header images require a separately selected corrected artifact`,
     );
-  const cartridgeType = bytes.readUInt8(0x147);
+  const cartridgeType = reader.u8(0x147);
   const mapper = MAPPERS.get(cartridgeType);
   if (mapper === undefined)
     return err(
@@ -76,17 +78,15 @@ export const parseGameBoyHeader = (
     return err(
       "Unbanked Game Boy cartridges must declare exactly two ROM banks",
     );
-  const cgbFlag = bytes.readUInt8(0x143);
+  const cgbFlag = reader.u8(0x143);
   const titleEnd = (cgbFlag & 0x80) !== 0 ? 0x143 : 0x144;
   const title = bytes
     .subarray(0x134, titleEnd)
     .toString("latin1")
     .replace(/\0.*$/su, "");
-  let checksum = 0;
-  for (let i = 0x134; i <= 0x14c; i++)
-    checksum = (checksum - bytes.readUInt8(i) - 1) & 0xff;
-  const logoMatches = bytes.subarray(0x104, 0x134).equals(LOGO);
-  const headerChecksumMatches = checksum === bytes.readUInt8(0x14d);
+  const logoMatches = gameBoyLogoStatus(bytes) === "match";
+  const headerChecksumMatches =
+    gameBoyHeaderChecksum(bytes) === reader.u8(0x14d);
   return ok({
     title,
     titleAreaHex: bytes.subarray(0x134, 0x144).toString("hex"),
@@ -94,10 +94,10 @@ export const parseGameBoyHeader = (
     cartridgeType,
     mapper,
     romBanks,
-    ramSizeCode: bytes.readUInt8(0x149),
+    ramSizeCode: reader.u8(0x149),
     logoMatches,
     headerChecksumMatches,
-    declaredGlobalChecksum: bytes.readUInt16BE(0x14e),
+    declaredGlobalChecksum: reader.u16(0x14e),
     limitations: [
       ...(!logoMatches
         ? [
