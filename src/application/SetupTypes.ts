@@ -230,6 +230,8 @@ export interface SetupClientState {
     | "configured"
     | "missing"
     | "needs_configuration"
+    /** Its "rea" entry launches another program; setup will not replace it. */
+    | "foreign"
     | "invalid"
     | "unknown";
 }

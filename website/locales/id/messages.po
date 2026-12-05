@@ -18518,11 +18518,19 @@ msgstr "Seperti ini tampilan penyiapan yang sudah selesai"
 #: website/public/get-started/index.html:937
 msgctxt "page:get-started/index.html"
 msgid ""
-"If it says no AI agent is connected yet, run setup again and press Space to "
-"select your agent before pressing Enter."
+"If it says no AI agent is connected yet, run setup again, make sure your "
+"agent is selected, then press Enter."
 msgstr ""
-"Jika tertulis belum ada agen AI yang terhubung, jalankan penyiapan lagi dan "
-"tekan Spasi untuk memilih agen Anda sebelum menekan Enter."
+"Jika tertulis belum ada agen AI yang terhubung, jalankan penyiapan lagi, "
+"pastikan agen Anda dipilih, lalu tekan Enter."
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "If it says no AI agent is connected yet, run setup again and press Space to "
+#~ "select your agent before pressing Enter."
+#~ msgstr ""
+#~ "Jika tertulis belum ada agen AI yang terhubung, jalankan penyiapan lagi dan "
+#~ "tekan Spasi untuk memilih agen Anda sebelum menekan Enter."
 
 #, python-brace-format
 #~ msgctxt "page:get-started/index.html"

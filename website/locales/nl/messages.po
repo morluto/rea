@@ -18504,11 +18504,19 @@ msgstr "Zo ziet een voltooide setup eruit"
 #: website/public/get-started/index.html:937
 msgctxt "page:get-started/index.html"
 msgid ""
-"If it says no AI agent is connected yet, run setup again and press Space to "
-"select your agent before pressing Enter."
+"If it says no AI agent is connected yet, run setup again, make sure your "
+"agent is selected, then press Enter."
 msgstr ""
 "Staat er dat er nog geen AI-agent is verbonden, voer de setup dan opnieuw "
-"uit en druk op Spatie om je agent te selecteren voordat je op Enter drukt."
+"uit, controleer of je agent is geselecteerd en druk op Enter."
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "If it says no AI agent is connected yet, run setup again and press Space to "
+#~ "select your agent before pressing Enter."
+#~ msgstr ""
+#~ "Staat er dat er nog geen AI-agent is verbonden, voer de setup dan opnieuw "
+#~ "uit en druk op Spatie om je agent te selecteren voordat je op Enter drukt."
 
 #, python-brace-format
 #~ msgctxt "page:get-started/index.html"

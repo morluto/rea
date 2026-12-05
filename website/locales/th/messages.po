@@ -18201,11 +18201,19 @@ msgstr "การตั้งค่าที่เสร็จสมบูรณ
 #: website/public/get-started/index.html:937
 msgctxt "page:get-started/index.html"
 msgid ""
-"If it says no AI agent is connected yet, run setup again and press Space to "
-"select your agent before pressing Enter."
+"If it says no AI agent is connected yet, run setup again, make sure your "
+"agent is selected, then press Enter."
 msgstr ""
-"หากแสดงว่ายังไม่มีเอเจนต์ AI ที่เชื่อมต่อ ให้รันการตั้งค่าอีกครั้ง และกด "
-"Space เพื่อเลือกเอเจนต์ของคุณก่อนกด Enter"
+"หากแสดงว่ายังไม่มีเอเจนต์ AI ที่เชื่อมต่อ ให้รันการตั้งค่าอีกครั้ง "
+"ตรวจดูว่าเลือกเอเจนต์ของคุณไว้แล้ว จากนั้นกด Enter"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "If it says no AI agent is connected yet, run setup again and press Space to "
+#~ "select your agent before pressing Enter."
+#~ msgstr ""
+#~ "หากแสดงว่ายังไม่มีเอเจนต์ AI ที่เชื่อมต่อ ให้รันการตั้งค่าอีกครั้ง และกด "
+#~ "Space เพื่อเลือกเอเจนต์ของคุณก่อนกด Enter"
 
 #, python-brace-format
 #~ msgctxt "page:get-started/index.html"

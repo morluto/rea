@@ -170,7 +170,12 @@ export const runSetup = async (
       throw analysisErrorWithCleanupDependencies(cancelled, cleanup, "setup");
     throw cancelled;
   }
-  if (cleanup === undefined) return result;
+  // The next step follows the final status, after skill settlement and
+  // cleanup can still turn a ready setup into one that needs attention.
+  if (cleanup === undefined)
+    return result.status === "ready"
+      ? { ...result, nextStep: setupNextStep(result.clients, result.doctor) }
+      : result;
   const cleanupReason = setupCleanupReason(cleanup);
   const cleanupReport: AnalysisCleanupObservation = {
     reason: cleanupReason,
@@ -552,9 +557,7 @@ const runSetupWorkflow = async (
     clients,
     doctor,
     clientStates,
-    ...(remediation === undefined
-      ? { nextStep: setupNextStep(clients, doctor) }
-      : { remediation }),
+    ...(remediation === undefined ? {} : { remediation }),
     ...(hopperFailure === undefined
       ? {}
       : { code: hopperFailure.code, ...hopperDownload(hopperFailure) }),

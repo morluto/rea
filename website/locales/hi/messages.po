@@ -18271,11 +18271,19 @@ msgstr "पूरा हुआ सेटअप ऐसा दिखता है"
 #: website/public/get-started/index.html:937
 msgctxt "page:get-started/index.html"
 msgid ""
-"If it says no AI agent is connected yet, run setup again and press Space to "
-"select your agent before pressing Enter."
+"If it says no AI agent is connected yet, run setup again, make sure your "
+"agent is selected, then press Enter."
 msgstr ""
-"अगर लिखा हो कि अभी कोई AI एजेंट नहीं जुड़ा है, तो सेटअप फिर से चलाएँ और "
-"Enter दबाने से पहले Space दबाकर अपना एजेंट चुनें।"
+"अगर लिखा हो कि अभी कोई AI एजेंट नहीं जुड़ा है, तो सेटअप फिर से चलाएँ, पक्का "
+"करें कि आपका एजेंट चुना हुआ है, फिर Enter दबाएँ।"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "If it says no AI agent is connected yet, run setup again and press Space to "
+#~ "select your agent before pressing Enter."
+#~ msgstr ""
+#~ "अगर लिखा हो कि अभी कोई AI एजेंट नहीं जुड़ा है, तो सेटअप फिर से चलाएँ और "
+#~ "Enter दबाने से पहले Space दबाकर अपना एजेंट चुनें।"
 
 #, python-brace-format
 #~ msgctxt "page:get-started/index.html"

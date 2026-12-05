@@ -221,9 +221,11 @@ const clientHint = (state: SetupClientState): string =>
       ? state.client.configPathError
       : state.status === "invalid"
         ? "Existing configuration needs repair before setup"
-        : state.detected
-          ? "Detected on this computer"
-          : "Not detected · configuration is still available";
+        : state.status === "foreign"
+          ? "Another program uses the name rea here · rename or remove it first"
+          : state.detected
+            ? "Detected on this computer"
+            : "Not detected · configuration is still available";
 
 const selectClients = async (
   states: readonly SetupClientState[],
@@ -324,7 +326,7 @@ const readyNextStep = (
   environment: Readonly<NodeJS.ProcessEnv>,
 ): string =>
   nextStep.action === "connect_client"
-    ? `Next: to use REA from your AI agent, run \`${cliInvocation(environment)} setup\` again and press Space to choose your agent.`
+    ? `Next: to use REA from your AI agent, run \`${cliInvocation(environment)} setup\` again, make sure your agent is selected, then press Enter.`
     : `Next: ${nextStep.message}`;
 
 const readyProviders = (result: SetupResult): readonly string[] =>

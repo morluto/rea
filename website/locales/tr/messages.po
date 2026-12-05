@@ -18448,11 +18448,19 @@ msgstr "Tamamlanmış bir kurulum böyle görünür"
 #: website/public/get-started/index.html:937
 msgctxt "page:get-started/index.html"
 msgid ""
-"If it says no AI agent is connected yet, run setup again and press Space to "
-"select your agent before pressing Enter."
+"If it says no AI agent is connected yet, run setup again, make sure your "
+"agent is selected, then press Enter."
 msgstr ""
 "Henüz bağlı bir yapay zekâ ajanı olmadığını söylüyorsa kurulumu yeniden "
-"çalıştırın ve Enter'a basmadan önce Boşluk tuşuyla ajanınızı seçin."
+"çalıştırın, ajanınızın seçili olduğundan emin olun ve Enter'a basın."
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "If it says no AI agent is connected yet, run setup again and press Space to "
+#~ "select your agent before pressing Enter."
+#~ msgstr ""
+#~ "Henüz bağlı bir yapay zekâ ajanı olmadığını söylüyorsa kurulumu yeniden "
+#~ "çalıştırın ve Enter'a basmadan önce Boşluk tuşuyla ajanınızı seçin."
 
 #, python-brace-format
 #~ msgctxt "page:get-started/index.html"

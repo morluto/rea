@@ -18678,12 +18678,21 @@ msgstr "പൂർത്തിയായ സെറ്റപ്പ് ഇങ്ങ�
 #: website/public/get-started/index.html:937
 msgctxt "page:get-started/index.html"
 msgid ""
-"If it says no AI agent is connected yet, run setup again and press Space to "
-"select your agent before pressing Enter."
+"If it says no AI agent is connected yet, run setup again, make sure your "
+"agent is selected, then press Enter."
 msgstr ""
 "ഇതുവരെ ഒരു AI ഏജന്റും ബന്ധിപ്പിച്ചിട്ടില്ലെന്ന് കാണിച്ചാൽ, സെറ്റപ്പ് വീണ്ടും"
-" പ്രവർത്തിപ്പിച്ച് Enter അമർത്തുന്നതിന് മുമ്പ് Space അമർത്തി നിങ്ങളുടെ "
-"ഏജന്റിനെ തിരഞ്ഞെടുക്കുക."
+" പ്രവർത്തിപ്പിക്കുക, നിങ്ങളുടെ ഏജന്റ് തിരഞ്ഞെടുത്തിട്ടുണ്ടെന്ന് ഉറപ്പാക്കുക,"
+" തുടർന്ന് Enter അമർത്തുക."
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "If it says no AI agent is connected yet, run setup again and press Space to "
+#~ "select your agent before pressing Enter."
+#~ msgstr ""
+#~ "ഇതുവരെ ഒരു AI ഏജന്റും ബന്ധിപ്പിച്ചിട്ടില്ലെന്ന് കാണിച്ചാൽ, സെറ്റപ്പ് വീണ്ടും"
+#~ " പ്രവർത്തിപ്പിച്ച് Enter അമർത്തുന്നതിന് മുമ്പ് Space അമർത്തി നിങ്ങളുടെ "
+#~ "ഏജന്റിനെ തിരഞ്ഞെടുക്കുക."
 
 #, python-brace-format
 #~ msgctxt "page:get-started/index.html"

@@ -18341,11 +18341,19 @@ msgstr "Thiết lập hoàn tất sẽ trông như thế này"
 #: website/public/get-started/index.html:937
 msgctxt "page:get-started/index.html"
 msgid ""
-"If it says no AI agent is connected yet, run setup again and press Space to "
-"select your agent before pressing Enter."
+"If it says no AI agent is connected yet, run setup again, make sure your "
+"agent is selected, then press Enter."
 msgstr ""
-"Nếu thấy báo chưa có AI agent nào được kết nối, hãy chạy lại thiết lập và "
-"nhấn Space để chọn AI agent của bạn trước khi nhấn Enter."
+"Nếu thấy báo chưa có AI agent nào được kết nối, hãy chạy lại thiết lập, đảm "
+"bảo AI agent của bạn đã được chọn, rồi nhấn Enter."
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "If it says no AI agent is connected yet, run setup again and press Space to "
+#~ "select your agent before pressing Enter."
+#~ msgstr ""
+#~ "Nếu thấy báo chưa có AI agent nào được kết nối, hãy chạy lại thiết lập và "
+#~ "nhấn Space để chọn AI agent của bạn trước khi nhấn Enter."
 
 #, python-brace-format
 #~ msgctxt "page:get-started/index.html"

@@ -109,13 +109,15 @@ export const discoverSetupState = async (input: {
               registration?.state === "stale") &&
               commandIdentity === "unknown")
           ? "unknown"
-          : ownedRegistration && registration.state === "aligned"
-            ? "configured"
-            : ownedRegistration && registration.state === "stale"
-              ? "needs_configuration"
-              : detectedIds.has(client.name)
+          : commandIdentity === "foreign"
+            ? "foreign"
+            : ownedRegistration && registration.state === "aligned"
+              ? "configured"
+              : ownedRegistration && registration.state === "stale"
                 ? "needs_configuration"
-                : "missing";
+                : detectedIds.has(client.name)
+                  ? "needs_configuration"
+                  : "missing";
     return {
       client,
       detected: detectedIds.has(client.name),

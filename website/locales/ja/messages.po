@@ -16811,10 +16811,17 @@ msgstr "セットアップが完了するとこのように表示されます"
 #: website/public/get-started/index.html:937
 msgctxt "page:get-started/index.html"
 msgid ""
-"If it says no AI agent is connected yet, run setup again and press Space to "
-"select your agent before pressing Enter."
+"If it says no AI agent is connected yet, run setup again, make sure your "
+"agent is selected, then press Enter."
 msgstr ""
-"AIエージェントがまだ接続されていないと表示された場合は、セットアップをもう一度実行し、Enterキーを押す前にSpaceキーでエージェントを選択してください。"
+"AIエージェントがまだ接続されていないと表示された場合は、セットアップをもう一度実行し、エージェントが選択されていることを確認してからEnterキーを押してください。"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "If it says no AI agent is connected yet, run setup again and press Space to "
+#~ "select your agent before pressing Enter."
+#~ msgstr ""
+#~ "AIエージェントがまだ接続されていないと表示された場合は、セットアップをもう一度実行し、Enterキーを押す前にSpaceキーでエージェントを選択してください。"
 
 #, python-brace-format
 #~ msgctxt "page:get-started/index.html"

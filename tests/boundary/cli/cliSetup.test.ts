@@ -782,6 +782,14 @@ describe("interactive setup client hints", () => {
       configPathError: undefined,
       expected: repairConfiguration,
     },
+    {
+      name: "codex",
+      format: "toml",
+      status: "foreign",
+      configPathError: undefined,
+      expected:
+        "Another program uses the name rea here · rename or remove it first",
+    },
   ] as const)(
     "shows the recovery for $name when setup reports $status",
     async ({ name, format, status, configPathError, expected }) => {
@@ -904,7 +912,7 @@ describe("interactive setup completion", () => {
 
       expect(stderr).toContain("No AI agent is connected to REA yet.");
       expect(stderr).toContain(
-        `Next: to use REA from your AI agent, run \`${launcher} setup\` again and press Space to choose your agent.`,
+        `Next: to use REA from your AI agent, run \`${launcher} setup\` again, make sure your agent is selected, then press Enter.`,
       );
       expect(stderr).not.toContain("Ask your agent");
     },

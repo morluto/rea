@@ -18525,11 +18525,19 @@ msgstr "Mukammal setup aisa dikhta hai"
 #: website/public/get-started/index.html:937
 msgctxt "page:get-started/index.html"
 msgid ""
-"If it says no AI agent is connected yet, run setup again and press Space to "
-"select your agent before pressing Enter."
+"If it says no AI agent is connected yet, run setup again, make sure your "
+"agent is selected, then press Enter."
 msgstr ""
 "Agar likha ho ke abhi koi AI agent connected nahin hai, to setup dobara "
-"chalayein aur Enter dabane se pehle Space daba kar apna agent select karein."
+"chalayein, yaqeeni banayein ke aap ka agent select hai, phir Enter dabayein."
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "If it says no AI agent is connected yet, run setup again and press Space to "
+#~ "select your agent before pressing Enter."
+#~ msgstr ""
+#~ "Agar likha ho ke abhi koi AI agent connected nahin hai, to setup dobara "
+#~ "chalayein aur Enter dabane se pehle Space daba kar apna agent select karein."
 
 #, python-brace-format
 #~ msgctxt "page:get-started/index.html"

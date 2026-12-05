@@ -18300,11 +18300,19 @@ msgstr "راه‌اندازی کامل‌شده این شکلی است"
 #: website/public/get-started/index.html:937
 msgctxt "page:get-started/index.html"
 msgid ""
-"If it says no AI agent is connected yet, run setup again and press Space to "
-"select your agent before pressing Enter."
+"If it says no AI agent is connected yet, run setup again, make sure your "
+"agent is selected, then press Enter."
 msgstr ""
 "اگر نوشته بود هنوز هیچ دستیار هوش مصنوعی متصل نیست، راه‌اندازی را دوباره "
-"اجرا کنید و پیش از زدن Enter، با Space دستیارتان را انتخاب کنید."
+"اجرا کنید، مطمئن شوید دستیارتان انتخاب شده است و سپس Enter را بزنید."
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "If it says no AI agent is connected yet, run setup again and press Space to "
+#~ "select your agent before pressing Enter."
+#~ msgstr ""
+#~ "اگر نوشته بود هنوز هیچ دستیار هوش مصنوعی متصل نیست، راه‌اندازی را دوباره "
+#~ "اجرا کنید و پیش از زدن Enter، با Space دستیارتان را انتخاب کنید."
 
 #, python-brace-format
 #~ msgctxt "page:get-started/index.html"

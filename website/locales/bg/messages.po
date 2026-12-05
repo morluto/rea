@@ -18496,11 +18496,19 @@ msgstr "Ето как изглежда завършената настройка
 #: website/public/get-started/index.html:937
 msgctxt "page:get-started/index.html"
 msgid ""
-"If it says no AI agent is connected yet, run setup again and press Space to "
-"select your agent before pressing Enter."
+"If it says no AI agent is connected yet, run setup again, make sure your "
+"agent is selected, then press Enter."
 msgstr ""
-"Ако пише, че все още няма свързан ИИ агент, пуснете настройката отново и "
-"натиснете интервал, за да изберете агента си, преди да натиснете Enter."
+"Ако пише, че все още няма свързан ИИ агент, пуснете настройката отново, "
+"уверете се, че агентът ви е избран, и натиснете Enter."
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "If it says no AI agent is connected yet, run setup again and press Space to "
+#~ "select your agent before pressing Enter."
+#~ msgstr ""
+#~ "Ако пише, че все още няма свързан ИИ агент, пуснете настройката отново и "
+#~ "натиснете интервал, за да изберете агента си, преди да натиснете Enter."
 
 #, python-brace-format
 #~ msgctxt "page:get-started/index.html"

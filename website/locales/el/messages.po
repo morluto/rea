@@ -18802,12 +18802,20 @@ msgstr "Έτσι φαίνεται μια ολοκληρωμένη ρύθμιση
 #: website/public/get-started/index.html:937
 msgctxt "page:get-started/index.html"
 msgid ""
-"If it says no AI agent is connected yet, run setup again and press Space to "
-"select your agent before pressing Enter."
+"If it says no AI agent is connected yet, run setup again, make sure your "
+"agent is selected, then press Enter."
 msgstr ""
 "Αν γράφει ότι δεν έχει συνδεθεί ακόμη κανένας βοηθός AI, εκτελέστε ξανά τη "
-"ρύθμιση και πατήστε Space για να επιλέξετε τον βοηθό σας πριν πατήσετε "
-"Enter."
+"ρύθμιση, βεβαιωθείτε ότι ο βοηθός σας είναι επιλεγμένος και πατήστε Enter."
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "If it says no AI agent is connected yet, run setup again and press Space to "
+#~ "select your agent before pressing Enter."
+#~ msgstr ""
+#~ "Αν γράφει ότι δεν έχει συνδεθεί ακόμη κανένας βοηθός AI, εκτελέστε ξανά τη "
+#~ "ρύθμιση και πατήστε Space για να επιλέξετε τον βοηθό σας πριν πατήσετε "
+#~ "Enter."
 
 #, python-brace-format
 #~ msgctxt "page:get-started/index.html"

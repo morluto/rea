@@ -18050,11 +18050,19 @@ msgstr "هكذا يبدو الإعداد عند اكتماله"
 #: website/public/get-started/index.html:937
 msgctxt "page:get-started/index.html"
 msgid ""
-"If it says no AI agent is connected yet, run setup again and press Space to "
-"select your agent before pressing Enter."
+"If it says no AI agent is connected yet, run setup again, make sure your "
+"agent is selected, then press Enter."
 msgstr ""
-"إذا ذكر أنه لا يوجد وكيل ذكاء اصطناعي متصل بعد، فشغّل الإعداد مرة أخرى واضغط"
-" زر المسافة لتحديد وكيلك قبل الضغط على Enter."
+"إذا ذكر أنه لا يوجد وكيل ذكاء اصطناعي متصل بعد، فشغّل الإعداد مرة أخرى، "
+"وتأكد من تحديد وكيلك، ثم اضغط Enter."
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "If it says no AI agent is connected yet, run setup again and press Space to "
+#~ "select your agent before pressing Enter."
+#~ msgstr ""
+#~ "إذا ذكر أنه لا يوجد وكيل ذكاء اصطناعي متصل بعد، فشغّل الإعداد مرة أخرى واضغط"
+#~ " زر المسافة لتحديد وكيلك قبل الضغط على Enter."
 
 #, python-brace-format
 #~ msgctxt "page:get-started/index.html"

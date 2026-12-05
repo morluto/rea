@@ -16782,9 +16782,15 @@ msgstr "設定完成後會像這樣"
 #: website/public/get-started/index.html:937
 msgctxt "page:get-started/index.html"
 msgid ""
-"If it says no AI agent is connected yet, run setup again and press Space to "
-"select your agent before pressing Enter."
-msgstr "如果顯示還沒有連線任何 AI 助手，請重新執行設定，並在按 Enter 前用空白鍵選取你的助手。"
+"If it says no AI agent is connected yet, run setup again, make sure your "
+"agent is selected, then press Enter."
+msgstr "如果顯示還沒有連線任何 AI 助手，請重新執行設定，確認你的助手已選取，然後按 Enter。"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "If it says no AI agent is connected yet, run setup again and press Space to "
+#~ "select your agent before pressing Enter."
+#~ msgstr "如果顯示還沒有連線任何 AI 助手，請重新執行設定，並在按 Enter 前用空白鍵選取你的助手。"
 
 #, python-brace-format
 #~ msgctxt "page:get-started/index.html"

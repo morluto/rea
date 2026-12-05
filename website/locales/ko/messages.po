@@ -17266,10 +17266,17 @@ msgstr "설정이 끝나면 이렇게 보입니다"
 #: website/public/get-started/index.html:937
 msgctxt "page:get-started/index.html"
 msgid ""
-"If it says no AI agent is connected yet, run setup again and press Space to "
-"select your agent before pressing Enter."
+"If it says no AI agent is connected yet, run setup again, make sure your "
+"agent is selected, then press Enter."
 msgstr ""
-"아직 연결된 AI 에이전트가 없다고 나오면 설정을 다시 실행하고, Enter를 누르기 전에 Space로 에이전트를 선택하세요."
+"아직 연결된 AI 에이전트가 없다고 나오면 설정을 다시 실행하고, 에이전트가 선택되어 있는지 확인한 다음 Enter를 누르세요."
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "If it says no AI agent is connected yet, run setup again and press Space to "
+#~ "select your agent before pressing Enter."
+#~ msgstr ""
+#~ "아직 연결된 AI 에이전트가 없다고 나오면 설정을 다시 실행하고, Enter를 누르기 전에 Space로 에이전트를 선택하세요."
 
 #, python-brace-format
 #~ msgctxt "page:get-started/index.html"
