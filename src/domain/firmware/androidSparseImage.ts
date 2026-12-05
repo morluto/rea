@@ -327,12 +327,8 @@ export const parseAndroidSparseHeader = (
 /** Expanded byte count the header declares, before any chunk is walked. */
 export const androidSparseDeclaredExpandedBytes = (
   header: AndroidSparseHeader,
-): Result<number, AndroidSparseImageParseError> => {
-  const expanded = BigInt(header.totalBlocks) * BigInt(header.blockSize);
-  if (expanded > BigInt(Number.MAX_SAFE_INTEGER))
-    return err(expandedCeiling(expanded));
-  return ok(Number(expanded));
-};
+): Result<number, AndroidSparseImageParseError> =>
+  outputBytesFor(header, header.totalBlocks);
 
 /**
  * Parse one chunk header at `fileOffset`.
@@ -592,9 +588,8 @@ export class AndroidSparseImageAccumulator {
           "total_blks",
         ),
       );
-    const expanded = BigInt(header.totalBlocks) * BigInt(header.blockSize);
-    if (expanded > BigInt(Number.MAX_SAFE_INTEGER))
-      return err(expandedCeiling(expanded));
+    const expanded = androidSparseDeclaredExpandedBytes(header);
+    if (!expanded.ok) return expanded;
     const undecodedFileHeader = this.#undecodedFileHeader;
     const trailingBytes = fileSize - this.#end;
     const limitations: string[] = [
@@ -628,7 +623,7 @@ export class AndroidSparseImageAccumulator {
       );
     return ok({
       header,
-      expandedBytes: Number(expanded),
+      expandedBytes: expanded.value,
       counts,
       coveredBytes: { ...this.#covered },
       fillPatterns,
