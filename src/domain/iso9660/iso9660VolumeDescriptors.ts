@@ -28,17 +28,7 @@ import {
   type ParseFailureError,
 } from "../parseFailure.js";
 
-/**
- * The ISO 9660 volume descriptor set: the primary descriptor, a Joliet
- * supplementary descriptor, and an El Torito boot record. Other
- * descriptor types are counted and skipped.
- *
- * Identifiers, sizes, dates, roots and the boot catalog sector are observed
- * in the descriptors. `jolietLevel`, `treeRoot`, `nameSource`, `elTorito`,
- * `descriptorCount` and `treeCoverage` are derived from which descriptors
- * were present and admitted.
- */
-export interface Iso9660VolumeDescriptorSet {
+interface PrimaryVolume {
   readonly systemIdentifier: string;
   readonly volumeIdentifier: string;
   readonly volumeSetIdentifier: string;
@@ -55,6 +45,24 @@ export interface Iso9660VolumeDescriptorSet {
   readonly expirationDate: string | null;
   readonly effectiveDate: string | null;
   readonly primaryRoot: Iso9660DirectoryRecord;
+  /** Absolute image offset of the primary descriptor. */
+  readonly offset: number;
+}
+
+/**
+ * The ISO 9660 volume descriptor set: the primary descriptor, a Joliet
+ * supplementary descriptor, and an El Torito boot record. Other
+ * descriptor types are counted and skipped.
+ *
+ * Identifiers, sizes, dates, roots and the boot catalog sector are observed
+ * in the descriptors. `jolietLevel`, `treeRoot`, `nameSource`, `elTorito`,
+ * `descriptorCount` and `treeCoverage` are derived from which descriptors
+ * were present and admitted.
+ */
+export interface Iso9660VolumeDescriptorSet extends Omit<
+  PrimaryVolume,
+  "offset"
+> {
   readonly jolietLevel: 1 | 2 | 3 | null;
   readonly jolietRoot: Iso9660DirectoryRecord | null;
   /** The root of the tree to walk: Joliet when one was admitted. */
@@ -73,22 +81,6 @@ export interface Iso9660VolumeDescriptorSet {
   readonly treeCoverage: "complete" | "unknown";
   readonly limitations: readonly string[];
 }
-
-type PrimaryVolume = Omit<
-  Iso9660VolumeDescriptorSet,
-  | "jolietLevel"
-  | "jolietRoot"
-  | "treeRoot"
-  | "nameSource"
-  | "elTorito"
-  | "bootCatalogSector"
-  | "descriptorCount"
-  | "treeCoverage"
-  | "limitations"
-> & {
-  /** Absolute image offset of the primary descriptor. */
-  readonly offset: number;
-};
 
 const EL_TORITO_IDENTIFIER = "EL TORITO SPECIFICATION";
 const ROOT_RECORD_OFFSET = 156;
