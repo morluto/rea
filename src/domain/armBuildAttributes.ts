@@ -23,7 +23,11 @@ export interface ArmBuildAttributes {
   readonly vfpArgs: number | null;
 }
 
-/** Bound the section read before its declared size can drive allocation. */
+/**
+ * The section is one request to the shared ELF declaration reader, which
+ * serves each request from one 64 KiB window. Clang and LLD 19 write about 70
+ * bytes for a Cortex-M build.
+ */
 export const ARM_BUILD_ATTRIBUTES_MAX_BYTES = 0x10000;
 
 const FORMAT_VERSION = 0x41;

@@ -1,9 +1,9 @@
-import { open, readFile, writeFile } from "node:fs/promises";
+import { open, readFile, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { readArmElfAttributes } from "../../../src/application/ArmElfAttributes.js";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
+import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { ARM_BUILD_ATTRIBUTES_MAX_BYTES } from "../../../src/domain/armBuildAttributes.js";
 import { ARM_ELF_HEADER } from "../../../src/domain/binaryTarget.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -165,40 +165,41 @@ describe("ARM ELF attributes at target resolution", () => {
   });
 });
 
-describe("ARM ELF attribute reader", () => {
-  const read = async (
-    bytes: Buffer,
-    metadata = ARM_ELF_HEADER,
-    checkCancelled: () => void = () => {},
-  ) => {
-    const handle = await open(await writeFixture(bytes), "r");
-    try {
-      return await readArmElfAttributes(handle, metadata, checkCancelled);
-    } finally {
-      await handle.close();
+it("stops resolution cancelled while it reads the attributes section", async () => {
+  const path = await writeFixture(armElf([attributes(CORTEX_M4F_ATTRIBUTES)]));
+  const probe = await open(path, "r");
+  const prototype = Object.getPrototypeOf(probe) as FileHandle;
+  await probe.close();
+  const originalRead = prototype.read;
+  const controller = new AbortController();
+  let payloadReads = 0;
+  const read = vi.spyOn(prototype, "read").mockImplementation(async function (
+    this: FileHandle,
+    ...args
+  ) {
+    const result: Awaited<ReturnType<FileHandle["read"]>> = await Reflect.apply(
+      originalRead,
+      this,
+      args,
+    );
+    // The payload lies beyond the header probe; only the reader asks for
+    // exactly its bytes.
+    const [, , length, position] = args as unknown[];
+    if (
+      position === PAYLOAD_OFFSET &&
+      length === CORTEX_M4F_ATTRIBUTES.length
+    ) {
+      payloadReads += 1;
+      controller.abort(new Error("cancel during the attributes read"));
     }
-  };
-
-  it("fails when the header no longer matches the resolved identity", async () => {
-    expect(
-      await read(armElf([attributes(CORTEX_M4F_ATTRIBUTES)]), {
-        ...ARM_ELF_HEADER,
-        flags: 0x05000400,
-      }),
-    ).toEqual({
-      ok: false,
-      error: "the ARM ELF header no longer matches the resolved identity",
-    });
+    return result;
   });
-
-  it("preserves the caller's cancellation", async () => {
-    const cancelled = new Error("cancelled");
-    let checks = 0;
-    await expect(
-      read(armElf([attributes(CORTEX_M4F_ATTRIBUTES)]), ARM_ELF_HEADER, () => {
-        checks += 1;
-        if (checks > 3) throw cancelled;
-      }),
-    ).rejects.toBe(cancelled);
-  });
+  try {
+    const result = await parseBinaryTarget(path, { signal: controller.signal });
+    expect(payloadReads).toBe(1);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+  } finally {
+    read.mockRestore();
+  }
 });

@@ -256,15 +256,15 @@ const readElfMetadata = async (
     parsed.value.arm.elfClass === 32 &&
     parsed.value.arm.byteOrder === "little"
   ) {
-    const attributes = await readArmElfAttributes(
+    const attributes = await readElfDeclarations(
       handle,
-      parsed.value.arm,
-      () => throwIfTargetResolutionCancelled(signal),
+      bytes,
+      readArmElfAttributes(bytes, fileSize),
+      signal,
     );
-    if (!attributes.ok) return attributes;
     return ok({
       ...parsed.value,
-      arm: { ...parsed.value.arm, attributes: attributes.value },
+      arm: { ...parsed.value.arm, attributes },
     });
   }
 
