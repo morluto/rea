@@ -1253,6 +1253,8 @@ jobs:
           NODE_OPTIONS: "--max-old-space-size=1024"
           UV_THREADPOOL_SIZE: "2"
         run: node scripts/verify/inspector/runtime-observation.mjs
+      - name: Run the Windows quick tools launcher behavior tests
+        run: python scripts/run-python-tests.py --windows-tools
       - name: Verify installed Windows package
         if: matrix.suite == 'package'
         run: node scripts/verify-windows-package.mjs
