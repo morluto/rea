@@ -1329,6 +1329,7 @@
 * **evaluation:** share completed message fixtures ([#16414](https://github.com/morluto/rea/issues/16414)) ([00d695c](https://github.com/morluto/rea/commit/00d695c944e02294eb8879b1e7bc5564e975d648))
 * **evidence:** share health record fixtures ([#16342](https://github.com/morluto/rea/issues/16342)) ([9958666](https://github.com/morluto/rea/commit/9958666968f555eb3bd84e21fc2694771c13e34f))
 * **evidence:** share native dossier summary fixtures ([#16716](https://github.com/morluto/rea/issues/16716)) ([431b5d7](https://github.com/morluto/rea/commit/431b5d7e80ec9ea6ad8c77365ccbe2383be1c7cf))
+* **evidence:** share observation fixtures ([#17073](https://github.com/morluto/rea/issues/17073)) ([a9f761f](https://github.com/morluto/rea/commit/a9f761f0d8839a141ed402ef0a08f492ebb5ec9b))
 * **evm:** share Solidity CBOR trailer fixtures ([#16399](https://github.com/morluto/rea/issues/16399)) ([20aa2e4](https://github.com/morluto/rea/commit/20aa2e4b29607ed6e5fae983dbcddb7dee9b3b6e))
 * **evtx:** share single-chunk archive fixtures ([#16405](https://github.com/morluto/rea/issues/16405)) ([68448b7](https://github.com/morluto/rea/commit/68448b76608424d8d9c9374b6a9d866cb1cbf9ee))
 * **export:** share web script input buffers ([#16450](https://github.com/morluto/rea/issues/16450)) ([eaec6a9](https://github.com/morluto/rea/commit/eaec6a9055422b9d25123d7e8894ba356c917a68))
