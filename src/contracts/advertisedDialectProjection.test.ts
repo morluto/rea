@@ -335,38 +335,24 @@ describe("product-union factoring and safe-integer bounds", () => {
             required: ["kind"],
             additionalProperties: false,
           },
-          {
+          ...["volume", "section"].map((kind) => ({
             type: "object",
             properties: {
-              kind: { const: "volume" },
+              kind: { const: kind },
               offset: { type: "integer", minimum: 0 },
             },
             required: ["kind", "offset"],
             additionalProperties: false,
-          },
-          {
-            type: "object",
-            properties: {
-              kind: { const: "section" },
-              offset: { type: "integer", minimum: 0 },
-            },
-            required: ["kind", "offset"],
-            additionalProperties: false,
-          },
+          })),
         ],
       },
       collapsed: {
         oneOf: [
-          {
+          ...["fast", "deep"].map((mode) => ({
             type: "object",
-            properties: { mode: { const: "fast" }, limit: { type: "integer" } },
+            properties: { mode: { const: mode }, limit: { type: "integer" } },
             required: ["mode"],
-          },
-          {
-            type: "object",
-            properties: { mode: { const: "deep" }, limit: { type: "integer" } },
-            required: ["mode"],
-          },
+          })),
         ],
       },
     });
