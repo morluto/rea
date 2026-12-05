@@ -1300,6 +1300,12 @@ and FAT table digest when present. A missing or overridden loader selection
 remains unknown; the result describes agreement on the selected artifact image,
 not an atomic observation of a running process or whole-program class coverage.
 
+For a Mach-O, `get_objc_classes` can also report decoded classes from the
+verified image class list under `file_declared_classes`. These addresses are
+declared in the file. The selected analysis provider supplies the coordinates
+in `classes`. Read `class_list_coverage` to distinguish complete scans from
+unread or truncated class lists.
+
 ## Native desktop observation
 
 `observe_native_ui` captures one explicitly selected existing PID/window ID.

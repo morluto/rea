@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -59,6 +60,7 @@ const createPort = (
     nameLimitations: string[];
     metadataFailure: AnalysisError;
     bindings: MachoImportBinding[];
+    imageClasses: z.infer<typeof objcSwiftMetadataSchema>["objc_classes"];
     targetSelection: MachoTargetSelection | null;
     nameProfile: boolean;
   }> = {},
@@ -93,6 +95,16 @@ const createPort = (
     if (nativeOverrides.metadataFailure !== undefined)
       return err(nativeOverrides.metadataFailure);
     const result = objcSwiftMetadataSchema.parse({ db_save_result: null });
+    if (nativeOverrides.imageClasses !== undefined) {
+      result.objc_classes = nativeOverrides.imageClasses;
+      result.coverage.push({
+        facet: "objc_class_list",
+        status: "complete",
+        reason: null,
+        examined: 1,
+        decoded: 1,
+      });
+    }
     if (nativeOverrides.targetSelection !== null)
       result.target_selection = nativeOverrides.targetSelection ?? selection;
     result.objc_class_import_bindings = nativeOverrides.bindings ?? [
@@ -166,7 +178,7 @@ it.each([
   },
 );
 
-it("reports no applicable identity scan when names contain no owned class labels", async () => {
+it("checks file class-list coverage when names contain no owned class labels", async () => {
   const execute = vi.fn(
     createPort({
       names: [
@@ -188,9 +200,11 @@ it("reports no applicable identity scan when names contain no owned class labels
       count: 0,
       classes: [],
       identity_coverage: { status: "not_applicable", reason: null },
+      class_list_coverage: { status: "unknown", reason: expect.any(String) },
+      file_declared_classes: [],
     },
   });
-  expect(execute).toHaveBeenCalledTimes(1);
+  expect(execute).toHaveBeenCalledTimes(2);
   expect(execute.mock.calls[0]?.[0]).toBe("list_names");
 });
 
@@ -508,3 +522,62 @@ describe("EnhancedTools cancellation ownership", () => {
     expect(failed).toEqual({ ok: false, error: physicalFailure });
   });
 });
+
+it.each([true, false])(
+  "lists every matching metadata class separately from provider coordinates only with artifact proof (%s)",
+  async (matching) => {
+    const tools = new EnhancedTools(
+      createPort({
+        names: [],
+        nameProfile: false,
+        ...(matching ? {} : { sha256: "b".repeat(64) }),
+        imageClasses: objcSwiftMetadataSchema.parse({
+          db_save_result: null,
+          objc_classes: [
+            {
+              name: "_TtC7Fixture6Reader",
+              super_class: null,
+              is_meta_class: false,
+              is_root_class: true,
+              ivar_count: 0,
+              instance_size: 8,
+              location: { address: "0x100000200", file_offset: 512 },
+              decode: { status: "decoded", reason: null },
+            },
+            {
+              name: "_TtC7Fixture6Reader",
+              super_class: null,
+              is_meta_class: true,
+              is_root_class: true,
+              ivar_count: 0,
+              instance_size: 8,
+              location: { address: "0x100000280", file_offset: 640 },
+              decode: { status: "decoded", reason: null },
+            },
+          ],
+        }).objc_classes,
+      }),
+    );
+    await expect(
+      tools.executeValidated({
+        name: "get_objc_classes",
+        input: { pattern: "Reader" },
+      }),
+    ).resolves.toMatchObject({
+      ok: true,
+      value: {
+        count: 0,
+        classes: [],
+        file_declared_classes: matching
+          ? [
+              {
+                name: "_TtC7Fixture6Reader",
+                file_declared_address: "0x100000200",
+              },
+            ]
+          : [],
+        class_list_coverage: { status: matching ? "complete" : "unknown" },
+      },
+    });
+  },
+);

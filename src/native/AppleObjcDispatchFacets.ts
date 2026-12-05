@@ -103,6 +103,7 @@ export const decodeObjcDispatchFacets = (input: {
   categoriesExamined: number;
   objcListScanTruncated: boolean;
   objcClassListScanTruncated: boolean;
+  classList: { examined: number; unread: number; truncated: boolean };
 } => {
   const {
     sections,
@@ -468,6 +469,9 @@ export const decodeObjcDispatchFacets = (input: {
       }
     }
   };
+  let slots = 0,
+    examinedSlots = 0,
+    unreadSlots = 0;
   for (const section of sections.filter(
     ({ name }) => name === "__objc_classlist",
   )) {
@@ -476,6 +480,7 @@ export const decodeObjcDispatchFacets = (input: {
         "malformed",
         "Misaligned Objective-C class-list size",
       );
+    slots += section.size / 8;
     for (let index = 0; index < section.size / 8; index++) {
       if (budget.isFull()) {
         budget.markTruncated();
@@ -488,6 +493,13 @@ export const decodeObjcDispatchFacets = (input: {
           objcClassListScanTruncated = true;
           break;
         }
+        examinedSlots++;
+        unreadSlots++;
+        continue;
+      }
+      examinedSlots++;
+      if (pointer.value === 0n) {
+        unreadSlots++;
         continue;
       }
       try {
@@ -499,10 +511,16 @@ export const decodeObjcDispatchFacets = (input: {
         // admitting again here would count one class twice: at the budget
         // boundary it would break before appending the failure reason, and
         // with larger limits malformed classes would starve valid ones.
+        unreadSlots++;
         failures.push(`${hex(field)}: ${errorMessage(cause)}`);
       }
     }
   }
+  const classList = {
+    examined: examinedSlots,
+    unread: unreadSlots,
+    truncated: objcClassListScanTruncated || examinedSlots < slots,
+  };
   const categoriesExamined = decodeObjcCategories({
     sections,
     read,
@@ -520,5 +538,6 @@ export const decodeObjcDispatchFacets = (input: {
     categoriesExamined,
     objcListScanTruncated,
     objcClassListScanTruncated,
+    classList,
   };
 };
