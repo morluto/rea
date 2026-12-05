@@ -125,7 +125,7 @@ export const inspectFirmwareMmioInputSchema = z.strictObject({
     "Local firmware binary or flash image path to disassemble without executing it.",
   ),
   architecture: firmwareMmioArchitectureSchema.describe(
-    "Instruction set. Literal-pool loads: arm-thumb (Thumb LDR/LDR.W), arm-a32 (A32 LDR), xtensa (L32R). Split high/low immediates: riscv32/riscv64 (LUI/AUIPC), mips32le/mips32be (LUI), ppc32be (LIS), arm64 (ADRP).",
+    "Instruction set. Literal-pool loads: arm-thumb (Thumb LDR/LDR.W), arm-a32 (A32 LDR), xtensa (L32R). Split high/low immediates: riscv32/riscv64 (LUI/AUIPC), mips32le/mips32be (LUI), ppc32be (LIS), arm64 (ADRP, MOVZ/MOVN/MOVK, LDR literal).",
   ),
   base_address: z
     .string()

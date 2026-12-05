@@ -1068,6 +1068,18 @@ const decodePpc32Stream = (options: {
 
 const arm64XReg = (r: number): string => (r === 31 ? "xzr" : `x${String(r)}`);
 
+const arm64GpReg = (r: number, is64: boolean): string =>
+  is64 ? arm64XReg(r) : r === 31 ? "wzr" : `w${String(r)}`;
+
+const formatArm64MoveWide = (
+  op: "movz" | "movn" | "movk",
+  rd: number,
+  is64: boolean,
+  imm16: number,
+  shift: number,
+): string =>
+  `${op} ${arm64GpReg(rd, is64)}, #0x${imm16.toString(16)}${shift === 0 ? "" : `, lsl #${String(shift)}`}`;
+
 const decodeArm64Stream = (options: {
   readonly bytes: Buffer;
   readonly scanOffset: number;
@@ -1108,6 +1120,51 @@ const decodeArm64Stream = (options: {
             pc,
             `adrp ${arm64XReg(rd)}, ${formatHexAddress(page)}`,
             "adrp",
+          ),
+        );
+      }
+    } else if ((word & 0x1f80_0000) >>> 0 === 0x1280_0000) {
+      // Move wide immediate: MOVN/MOVZ start a constant, MOVK inserts 16 bits into one
+      const is64 = (word & 0x8000_0000) !== 0;
+      const opc = (word >>> 29) & 0x3;
+      const hw = (word >>> 21) & 0x3;
+      const imm16 = (word >>> 5) & 0xffff;
+      const rd = word & 0x1f;
+      const shift = hw * 16;
+      const width = is64 ? MASK_64 : MASK_32;
+      if (rd === 31 || opc === 1 || (!is64 && hw >= 2)) {
+        // Writes to the zero register, and unallocated encodings, change no tracked state
+      } else if (opc === 3) {
+        const tracked = states.get(rd);
+        if (tracked === undefined) {
+          states.delete(rd);
+        } else {
+          const lane = 0xffffn << BigInt(shift);
+          const value =
+            ((tracked.baseValue & ~lane) | (BigInt(imm16) << BigInt(shift))) &
+            width;
+          states.set(
+            rd,
+            advanceTrackedState(
+              tracked,
+              value,
+              formatArm64MoveWide("movk", rd, is64, imm16, shift),
+              "movk",
+            ),
+          );
+        }
+      } else {
+        const op = opc === 0 ? "movn" : "movz";
+        const moved = BigInt(imm16) << BigInt(shift);
+        const value = (op === "movn" ? ~moved : moved) & width;
+        states.set(
+          rd,
+          createTrackedState(
+            value,
+            scanOffset + pos,
+            pc,
+            formatArm64MoveWide(op, rd, is64, imm16, shift),
+            op,
           ),
         );
       }
@@ -1242,9 +1299,37 @@ const decodeArm64Stream = (options: {
       const isFpSimd = (word & 0x0400_0000) !== 0;
       const sizeBits = (word >>> 30) & 0x3;
       if ((word & 0x3b00_0000) >>> 0 === 0x1800_0000) {
-        // Load register (literal): writes Rt on integer load (sizeBits !== 3 excludes PRFM)
+        // Load register (literal): LDR Wt / LDR Xt / LDRSW Xt read a PC-relative constant
+        // (sizeBits === 3 is PRFM, which writes no register)
         if (!isFpSimd && sizeBits !== 3 && rt !== 31) {
-          states.delete(rt);
+          const imm19 = signExtend(BigInt((word >>> 5) & 0x7ffff), 19);
+          const literalPos = pos + Number(imm19) * 4;
+          const literalBytes = sizeBits === 1 ? 8 : 4;
+          if (literalPos >= 0 && literalPos + literalBytes <= bytes.length) {
+            const literalAddress = (pc + imm19 * 4n) & MASK_64;
+            const low = BigInt(readUint32At(bytes, literalPos, true));
+            const value =
+              sizeBits === 1
+                ? (BigInt(readUint32At(bytes, literalPos + 4, true)) << 32n) |
+                  low
+                : sizeBits === 2
+                  ? signExtend(low, 32) & MASK_64
+                  : low;
+            const op = sizeBits === 2 ? "ldrsw" : "ldr";
+            states.set(
+              rt,
+              createTrackedState(
+                value,
+                scanOffset + pos,
+                pc,
+                `${op} ${arm64GpReg(rt, sizeBits !== 0)}, ${formatHexAddress(literalAddress)} (=${formatHexAddress(value)})`,
+                `${op}_literal`,
+              ),
+            );
+          } else {
+            // The literal lies outside the scanned bytes, so its value is unknown
+            states.delete(rt);
+          }
         }
       } else if ((word & 0x3b00_0000) >>> 0 === 0x3800_0000) {
         const bit21 = (word >>> 21) & 0x1;
