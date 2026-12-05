@@ -274,18 +274,22 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
     });
   });
 
-  const parseArm64 = (words: readonly number[], mmioOnly: boolean) => {
+  const parseArm64 = (
+    words: readonly number[],
+    mmioOnly: boolean,
+    scanOffset = 0,
+  ) => {
     const bytes = Buffer.alloc(words.length * 4);
     words.forEach((word, index) => bytes.writeUInt32LE(word, index * 4));
     return parseFirmwareMmioSynthesis({
       artifact: {
         path: "/tmp/arm64.bin",
         sha256: "e".repeat(64),
-        bytes: bytes.length,
+        bytes: scanOffset + bytes.length,
       },
       architecture: "arm64",
-      baseAddressHex: "0x00000000",
-      scanOffset: 0,
+      baseAddressHex: scanOffset === 0 ? "0x00000000" : "0x40000000",
+      scanOffset,
       maxScanBytes: 4096,
       maxWindowInstructions: 16,
       mmioOnly,
@@ -390,6 +394,32 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       source: expect.objectContaining({ pattern: "ldrsw_literal+ldr" }),
       access_kind: "load",
       address: "0xffffffff80000008",
+    });
+  });
+
+  it("reads backward and zero-extended LDR Wt literals at a nonzero scan offset and drops truncated 8-byte literals", () => {
+    const res = parseArm64(
+      [
+        0x8900_0020, // .word 0x89000020
+        0x18ff_ffe1, // ldr w1, 0x40000100
+        0xb940_0422, // ldr w2, [x1, #4]
+        0x5800_0043, // ldr x3, 0x40000114 (only 4 of 8 bytes scanned)
+        0xb940_0064, // ldr w4, [x3]
+        0x0900_0000, // .word 0x9000000
+      ],
+      false,
+      0x100,
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.value.accesses).toHaveLength(1);
+    expect(res.value.accesses[0]).toMatchObject({
+      source: expect.objectContaining({
+        pattern: "ldr_literal+ldr",
+        high_mnemonic: "ldr w1, 0x40000100 (=0x89000020)",
+      }),
+      access_kind: "load",
+      address: "0x89000024",
     });
   });
 
