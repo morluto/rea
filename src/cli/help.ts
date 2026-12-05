@@ -112,7 +112,14 @@ const optionRows = (
     const short = alias?.[key];
     const value = type === "boolean" ? "" : ` <${type}>`;
     const label = `--${optionFlagName(key)}${short === undefined ? "" : `, -${short}`}${value}`;
-    return { name: label, description: fieldDescription(field, type) };
+    const description = fieldDescription(field, type);
+    return {
+      name: label,
+      description:
+        type === "array" && !/repeat/i.test(field.description ?? "")
+          ? `${description}${description === "" ? "" : " "}(repeat the flag for each value)`
+          : description,
+    };
   });
 
 /** `<required>`, `[optional]` and `<variadic...>` placeholders, in argv order. */

@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
+import type { z } from "zod";
 
 import {
   inspectOciImageLayoutInputSchema,
@@ -60,6 +61,11 @@ const fixtureManifestDescriptor = (written: {
   size: written.manifestSize,
 });
 
+const parseFixtureLayout = (
+  reader: DirectoryArtifactReader,
+  input: z.input<typeof inspectOciImageLayoutInputSchema>,
+) => parseOciImageLayout(reader, inspectOciImageLayoutInputSchema.parse(input));
+
 const inspectLayout = async (
   root: string,
   extra: Record<string, unknown> = {},
@@ -67,10 +73,7 @@ const inspectLayout = async (
   const reader = new DirectoryArtifactReader(root);
   try {
     return ociImageLayoutSchema.parse(
-      await parseOciImageLayout(
-        reader,
-        inspectOciImageLayoutInputSchema.parse({ path: root, ...extra }),
-      ),
+      await parseFixtureLayout(reader, { path: root, ...extra }),
     );
   } finally {
     await reader.close();
@@ -631,13 +634,10 @@ it("refuses an oversize index.json and preserves the oci-layout snapshot", async
   const reader = new DirectoryArtifactReader(root);
   try {
     await expect(
-      parseOciImageLayout(
-        reader,
-        inspectOciImageLayoutInputSchema.parse({
-          path: root,
-          max_json_bytes: 256,
-        }),
-      ),
+      parseFixtureLayout(reader, {
+        path: root,
+        max_json_bytes: 256,
+      }),
     ).rejects.toSatisfy((cause: unknown) => {
       expect(cause).toBeInstanceOf(OciImageLayoutRefusal);
       if (!(cause instanceof OciImageLayoutRefusal)) return false;
@@ -661,13 +661,10 @@ it("refuses an oversize config and preserves the oci-layout snapshot", async () 
   const reader = new DirectoryArtifactReader(root);
   try {
     await expect(
-      parseOciImageLayout(
-        reader,
-        inspectOciImageLayoutInputSchema.parse({
-          path: root,
-          max_json_bytes: 2048,
-        }),
-      ),
+      parseFixtureLayout(reader, {
+        path: root,
+        max_json_bytes: 2048,
+      }),
     ).rejects.toSatisfy((cause: unknown) => {
       expect(cause).toBeInstanceOf(OciImageLayoutRefusal);
       if (!(cause instanceof OciImageLayoutRefusal)) return false;
@@ -758,21 +755,18 @@ it("refuses an index.json whose manifests is not an array and keeps the oci-layo
   );
   const reader = new DirectoryArtifactReader(root);
   try {
-    await expect(
-      parseOciImageLayout(
-        reader,
-        inspectOciImageLayoutInputSchema.parse({ path: root }),
-      ),
-    ).rejects.toSatisfy((cause: unknown) => {
-      expect(cause).toBeInstanceOf(OciImageLayoutRefusal);
-      if (!(cause instanceof OciImageLayoutRefusal)) return false;
-      expect(cause.failure.kind).toBe("malformed");
-      expect(cause.layoutObservation).toMatchObject({
-        kind: "file-snapshot-hash",
-        path: "oci-layout",
-      });
-      return true;
-    });
+    await expect(parseFixtureLayout(reader, { path: root })).rejects.toSatisfy(
+      (cause: unknown) => {
+        expect(cause).toBeInstanceOf(OciImageLayoutRefusal);
+        if (!(cause instanceof OciImageLayoutRefusal)) return false;
+        expect(cause.failure.kind).toBe("malformed");
+        expect(cause.layoutObservation).toMatchObject({
+          kind: "file-snapshot-hash",
+          path: "oci-layout",
+        });
+        return true;
+      },
+    );
   } finally {
     await reader.close();
   }
@@ -1143,21 +1137,18 @@ it("refuses malformed index.json and preserves the oci-layout snapshot", async (
   await writeFile(join(root, "index.json"), "{not-json");
   const reader = new DirectoryArtifactReader(root);
   try {
-    await expect(
-      parseOciImageLayout(
-        reader,
-        inspectOciImageLayoutInputSchema.parse({ path: root }),
-      ),
-    ).rejects.toSatisfy((cause: unknown) => {
-      expect(cause).toBeInstanceOf(OciImageLayoutRefusal);
-      if (!(cause instanceof OciImageLayoutRefusal)) return false;
-      expect(cause.failure.kind).toBe("malformed");
-      expect(cause.layoutObservation).toMatchObject({
-        kind: "file-snapshot-hash",
-        path: "oci-layout",
-      });
-      return true;
-    });
+    await expect(parseFixtureLayout(reader, { path: root })).rejects.toSatisfy(
+      (cause: unknown) => {
+        expect(cause).toBeInstanceOf(OciImageLayoutRefusal);
+        if (!(cause instanceof OciImageLayoutRefusal)) return false;
+        expect(cause.failure.kind).toBe("malformed");
+        expect(cause.layoutObservation).toMatchObject({
+          kind: "file-snapshot-hash",
+          path: "oci-layout",
+        });
+        return true;
+      },
+    );
   } finally {
     await reader.close();
   }
@@ -2030,10 +2021,7 @@ it("refuses a missing oci-layout as malformed input", async () => {
   await mkdir(root, { recursive: true });
   const reader = new DirectoryArtifactReader(root);
   try {
-    const parsed = parseOciImageLayout(
-      reader,
-      inspectOciImageLayoutInputSchema.parse({ path: root }),
-    );
+    const parsed = parseFixtureLayout(reader, { path: root });
     await expect(parsed).rejects.toBeInstanceOf(ParseFailureError);
     await expect(parsed).rejects.toMatchObject({
       failure: {
@@ -2293,10 +2281,7 @@ it("keeps the directory reader's unknown coverage and its limitation", async () 
   const reader = new SkippingReader(root);
   try {
     const report = ociImageLayoutSchema.parse(
-      await parseOciImageLayout(
-        reader,
-        inspectOciImageLayoutInputSchema.parse({ path: root }),
-      ),
+      await parseFixtureLayout(reader, { path: root }),
     );
     expect(report.coverage.status).toBe("unknown");
     expect(report.limitations).toContain(skipped);
@@ -2335,10 +2320,7 @@ it("counts entries the directory reader examined but omitted", async () => {
   const reader = new SkippingReader(root);
   try {
     const report = ociImageLayoutSchema.parse(
-      await parseOciImageLayout(
-        reader,
-        inspectOciImageLayoutInputSchema.parse({ path: root }),
-      ),
+      await parseFixtureLayout(reader, { path: root }),
     );
     expect(report.coverage.entries_examined).toBe(yielded + 1);
   } finally {
@@ -2365,10 +2347,7 @@ it("keeps unknown coverage when the reader omits a non-file blob entry", async (
   const reader = new OmittingReader(root);
   try {
     const report = ociImageLayoutSchema.parse(
-      await parseOciImageLayout(
-        reader,
-        inspectOciImageLayoutInputSchema.parse({ path: root }),
-      ),
+      await parseFixtureLayout(reader, { path: root }),
     );
     expect(report.coverage.status).toBe("unknown");
     expect(
@@ -2397,10 +2376,7 @@ it.skipIf(process.platform === "win32")(
         yielded.push(entry.path);
 
       const report = ociImageLayoutSchema.parse(
-        await parseOciImageLayout(
-          reader,
-          inspectOciImageLayoutInputSchema.parse({ path: root }),
-        ),
+        await parseFixtureLayout(reader, { path: root }),
       );
       expect(yielded).not.toContain("blobs/sha256/pipe");
       expect(report.coverage.status).toBe("unknown");
@@ -2466,10 +2442,7 @@ it("classifies referenced blobs reported via onOmission as non-regular entries r
   const reader = new OmittingReferencedBlobReader(root);
   try {
     const report = ociImageLayoutSchema.parse(
-      await parseOciImageLayout(
-        reader,
-        inspectOciImageLayoutInputSchema.parse({ path: root }),
-      ),
+      await parseFixtureLayout(reader, { path: root }),
     );
     expect(report.images[0]?.layers[0]).toMatchObject({
       digest: written.layerDigest,
@@ -2586,10 +2559,7 @@ it.each([
     const reader = new FinalizingReader(root);
     try {
       await expect(
-        parseOciImageLayout(
-          reader,
-          inspectOciImageLayoutInputSchema.parse({ path: root }),
-        ),
+        parseFixtureLayout(reader, { path: root }),
       ).rejects.toSatisfy((cause: unknown) => {
         expect(cause).toBe(failure);
         expect(failure?.partialObservation).toEqual({
@@ -2662,23 +2632,20 @@ it("preserves a reader integrity failure that wraps a blob JSON parse failure", 
 
   const reader = new MutatingOnReadReader(root);
   try {
-    await expect(
-      parseOciImageLayout(
-        reader,
-        inspectOciImageLayoutInputSchema.parse({ path: root }),
-      ),
-    ).rejects.toSatisfy((cause: unknown) => {
-      expect(cause).toBeInstanceOf(ArtifactReaderFailure);
-      if (!(cause instanceof ArtifactReaderFailure)) return false;
-      expect(cause.reason).toBe("integrity");
-      expect(cause.integrityCheck).toBe("member-identity");
-      expect(cause.cause).toBeInstanceOf(ParseFailureError);
-      expect(cause.partialObservation).toMatchObject({
-        kind: "file-snapshot-hash",
-        path: "oci-layout",
-      });
-      return true;
-    });
+    await expect(parseFixtureLayout(reader, { path: root })).rejects.toSatisfy(
+      (cause: unknown) => {
+        expect(cause).toBeInstanceOf(ArtifactReaderFailure);
+        if (!(cause instanceof ArtifactReaderFailure)) return false;
+        expect(cause.reason).toBe("integrity");
+        expect(cause.integrityCheck).toBe("member-identity");
+        expect(cause.cause).toBeInstanceOf(ParseFailureError);
+        expect(cause.partialObservation).toMatchObject({
+          kind: "file-snapshot-hash",
+          path: "oci-layout",
+        });
+        return true;
+      },
+    );
   } finally {
     await reader.close();
   }
@@ -2787,13 +2754,10 @@ it("refuses a layout past max_descriptors and names that allowance", async () =>
   const reader = new DirectoryArtifactReader(root);
   try {
     await expect(
-      parseOciImageLayout(
-        reader,
-        inspectOciImageLayoutInputSchema.parse({
-          path: root,
-          max_descriptors: 20,
-        }),
-      ),
+      parseFixtureLayout(reader, {
+        path: root,
+        max_descriptors: 20,
+      }),
     ).rejects.toSatisfy((cause: unknown) => {
       expect(cause).toBeInstanceOf(OciImageLayoutRefusal);
       if (!(cause instanceof OciImageLayoutRefusal)) return false;
@@ -3104,10 +3068,7 @@ it("refuses a layout whose shared config expands past max_config_bytes", async (
   const reader = new DirectoryArtifactReader(root);
   let configBytes: number;
   try {
-    const report = await parseOciImageLayout(
-      reader,
-      inspectOciImageLayoutInputSchema.parse({ path: root }),
-    );
+    const report = await parseFixtureLayout(reader, { path: root });
     const image = report.images[0];
     if (image === undefined) throw new Error("expected an image");
     configBytes = configFactBytes(image);
@@ -3140,10 +3101,7 @@ it("charges expanded history records rather than config source bytes", async () 
   const reader = new DirectoryArtifactReader(root);
   let factBytes: number;
   try {
-    const report = await parseOciImageLayout(
-      reader,
-      inspectOciImageLayoutInputSchema.parse({ path: root }),
-    );
+    const report = await parseFixtureLayout(reader, { path: root });
     const image = report.images[0];
     if (image === undefined) throw new Error("expected an image");
     expect(image.history).toHaveLength(256);
@@ -3316,13 +3274,10 @@ const expectConfigBudgetRefusal = async (
     });
   try {
     await expect(
-      parseOciImageLayout(
-        reader,
-        inspectOciImageLayoutInputSchema.parse({
-          path: root,
-          max_config_bytes: maximum,
-        }),
-      ),
+      parseFixtureLayout(reader, {
+        path: root,
+        max_config_bytes: maximum,
+      }),
     ).rejects.toSatisfy((cause: unknown) => {
       expect(cause).toBeInstanceOf(ParseFailureError);
       if (!(cause instanceof ParseFailureError)) return false;
@@ -4257,10 +4212,7 @@ it("does not keep rejected non-string manifest declarations alive during the wal
     gc();
     const before = process.memoryUsage().heapUsed;
     const report = ociImageLayoutSchema.parse(
-      await parseOciImageLayout(
-        reader,
-        inspectOciImageLayoutInputSchema.parse({ path: root }),
-      ),
+      await parseFixtureLayout(reader, { path: root }),
     );
     expect(
       report.findings.filter((finding) =>

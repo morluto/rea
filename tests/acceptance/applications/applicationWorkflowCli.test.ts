@@ -18,6 +18,7 @@ import {
   type CliCommandSession,
 } from "../../support/cli/cliCommandSession.js";
 import { definedCliEnvironment } from "../../support/cli/cliFixture.js";
+import { parseApplicationResult } from "../../support/cli/javascriptApplication.js";
 
 import {
   JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
@@ -230,11 +231,9 @@ const expectCliAnalysisParity = async (
   root: string,
   mcp: JavaScriptApplicationAnalysisResult,
 ): Promise<void> => {
-  const cli = z
-    .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-    .parse(
-      await runCli(["analyze-javascript-application", root, "--json"]),
-    ).normalized_result;
+  const cli = parseApplicationResult(
+    await runCli(["analyze-javascript-application", root, "--json"]),
+  );
   expect(cli).toEqual(mcp);
 };
 
@@ -513,11 +512,9 @@ it("preserves source-map declarations while decoding each path once through CLI 
     join(root, "service worker.js"),
     "export const service = 2;\n",
   );
-  const { graph } = z
-    .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-    .parse(
-      await runCli(["analyze-javascript-application", root, "--json"]),
-    ).normalized_result;
+  const { graph } = parseApplicationResult(
+    await runCli(["analyze-javascript-application", root, "--json"]),
+  );
   const maps = graph.nodes.filter(({ kind }) => kind === "source-map");
   expect(
     maps.flatMap(({ observations }) =>
@@ -643,27 +640,21 @@ describe("JavaScript application path CLI", () => {
       root,
       "--json",
     ]);
-    const result = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(analyzed);
-    const graph = result.normalized_result.graph;
+    const result = parseApplicationResult(analyzed);
+    const graph = result.graph;
     expectSelfImportEvidence(graph);
     const mcpResult = await analyzeThroughStdioMcp(root);
     expect(mcpResult.graph).toEqual(graph);
-    expect(mcpResult.semantic_graph).toEqual(
-      result.normalized_result.semantic_graph,
-    );
+    expect(mcpResult.semantic_graph).toEqual(result.semantic_graph);
   });
 
   it("preserves canonical Electron API aliases through CLI and stdio MCP", async () => {
     const root = await createTestTempDirectory("rea-electron-api-alias-");
     await writeElectronApiAliasApplication(root);
 
-    const cliResult = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(
-        await runCli(["analyze-javascript-application", root, "--json"]),
-      ).normalized_result;
+    const cliResult = parseApplicationResult(
+      await runCli(["analyze-javascript-application", root, "--json"]),
+    );
     expect(cliResult.summary).toMatchObject({
       browser_windows: 1,
       explicit_web_preferences: 1,
@@ -979,9 +970,7 @@ describe("rest parameter semantic trace CLI", () => {
       root,
       "--json",
     ]);
-    const graph = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(application).normalized_result.semantic_graph;
+    const graph = parseApplicationResult(application).semantic_graph;
     for (const index of [1, 2]) {
       const argument = graph.nodes.find(
         ({ kind, label }) =>
@@ -1033,9 +1022,7 @@ it("links empty-key reads and destructuring to the same property slot through CL
     root,
     "--json",
   ]);
-  const { semantic_graph: graph } = z
-    .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-    .parse(evidence).normalized_result;
+  const { semantic_graph: graph } = parseApplicationResult(evidence);
   const slots = graph.nodes.filter(
     ({ kind, properties }) =>
       kind === "property-slot" && properties.name === "",

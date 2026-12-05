@@ -866,6 +866,17 @@ const parseConfig = (
     "rootfs is not a JSON object; its diff IDs are not modeled",
     defects,
   );
+  const configField = <Field>(
+    key: string,
+    alternate: string,
+    read: (
+      value: unknown,
+      label: string,
+      defects: string[],
+      charge: ChargeConfigBytes,
+    ) => Field,
+  ): Field =>
+    read(config[key] ?? config[alternate], `config.${key}`, defects, charge);
   return {
     facts: {
       architecture: stringField(
@@ -878,55 +889,20 @@ const parseConfig = (
       variant: stringField(value.variant, "variant", defects, charge),
       created: stringField(value.created, "created", defects, charge),
       author: stringField(value.author, "author", defects, charge),
-      user: stringField(
-        config.User ?? config.user,
-        "config.User",
-        defects,
-        charge,
-      ),
+      user: configField("User", "user", stringField),
       env: envBindings(
         config.Env ?? config.env,
         includeEnvValues,
         defects,
         charge,
       ),
-      entrypoint: stringArrayField(
-        config.Entrypoint ?? config.entrypoint,
-        "config.Entrypoint",
-        defects,
-        charge,
-      ),
-      cmd: stringArrayField(
-        config.Cmd ?? config.cmd,
-        "config.Cmd",
-        defects,
-        charge,
-      ),
-      working_dir: stringField(
-        config.WorkingDir ?? config.workingDir,
-        "config.WorkingDir",
-        defects,
-        charge,
-      ),
-      exposed_ports: configKeys(
-        config.ExposedPorts ?? config.exposedPorts,
-        "config.ExposedPorts",
-        defects,
-        charge,
-      ),
-      volumes: configKeys(
-        config.Volumes ?? config.volumes,
-        "config.Volumes",
-        defects,
-        charge,
-      ),
+      entrypoint: configField("Entrypoint", "entrypoint", stringArrayField),
+      cmd: configField("Cmd", "cmd", stringArrayField),
+      working_dir: configField("WorkingDir", "workingDir", stringField),
+      exposed_ports: configField("ExposedPorts", "exposedPorts", configKeys),
+      volumes: configField("Volumes", "volumes", configKeys),
       labels: labelsField(config.Labels ?? config.labels, defects, charge),
-      stop_signal: stringField(
-        config.StopSignal ?? config.stopSignal,
-        "config.StopSignal",
-        defects,
-        charge,
-      ),
+      stop_signal: configField("StopSignal", "stopSignal", stringField),
       rootfs_diff_ids: diffIdsOf(rootfs, defects, charge),
       history: historyOf(value.history, defects, charge),
     },
