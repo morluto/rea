@@ -28,6 +28,7 @@ NAVIGATION = (
     ("Showcases", "showcase/"),
     ("Blog", "blog/"),
     ("Guides", "guides/"),
+    ("Contributors", "contributors/"),
 )
 
 

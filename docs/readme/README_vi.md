@@ -44,6 +44,8 @@ kết luận đều đi kèm bằng chứng cùng những giới hạn của nó
 Hướng dẫn đi qua từng bước cho máy tính và tác nhân của bạn, và cho bạn một
 đoạn lời nhắn để dán vào, nhờ tác nhân thiết lập REA giúp bạn.
 
+Bạn chưa từng dùng agent AI? Hãy bắt đầu với [hướng dẫn cho người mới](https://rea.tools/vi/guides/new-to-ai-agents/). Lần đầu nghe thuật ngữ này? Đọc [kỹ thuật đảo ngược là gì](https://rea.tools/vi/guides/what-is-reverse-engineering/).
+
 Khi đã cài [Node.js](https://rea.tools/vi/get-started/#install-node), hãy chạy
 lệnh này trong một thư mục đáng tin cậy, nằm ngoài dự án bạn định phân tích:
 
@@ -120,6 +122,8 @@ Tìm cách trò chơi PC-98 này rải một vòng đạn và nhắm nó vào ng
 [Đọc bài nghiên cứu](https://rea.tools/vi/showcase/th04/) ·
 [Kho mã tái dựng](https://github.com/N0zoM1z0/th04)
 
+[Xem tất cả nghiên cứu điển hình](https://rea.tools/vi/showcase/)
+
 Bạn đã dùng REA cho điều gì đó thú vị? Hãy chia sẻ trong một
 [issue](https://github.com/morluto/rea/issues) hoặc một
 [pull request](https://github.com/morluto/rea/pulls), kèm đối tượng, câu hỏi của
@@ -152,7 +156,7 @@ các [hướng dẫn](https://rea.tools/vi/guides/).
 
 Để dịch ngược mã máy, hãy chọn một công cụ phân tích hỗ trợ định dạng đối tượng
 và hệ điều hành của bạn. Xem
-[chọn công cụ phân tích chuyên sâu](../reference/supported-targets.md#choosing-a-deep-analysis-provider).
+[chọn công cụ phân tích chuyên sâu](../reference/supported-targets.md#choosing-a-deep-analysis-provider). Bạn đã dùng Ghidra hoặc IDA? Xem [dùng Ghidra hoặc IDA với agent AI](https://rea.tools/vi/guides/ghidra-ida-ai-agent/).
 
 ## Đi kèm thêm
 

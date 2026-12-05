@@ -150,5 +150,76 @@ function initializeHomeNavigation() {
   updateLayout();
 }
 
+// The showcase tabs move on by themselves until someone picks one.
+function initializeShowcaseTabs() {
+  const root = document.querySelector("[data-showcase-tabs]");
+  if (root === null) return;
+  const tabs = [...root.querySelectorAll('[role="tab"]')];
+  const progress = root.querySelector(".showcase-progress");
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const duration = 7000;
+  let current = 0;
+  let animation = null;
+
+  const select = (index, focus) => {
+    current = (index + tabs.length) % tabs.length;
+    tabs.forEach((tab, position) => {
+      const selected = position === current;
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      document.getElementById(tab.getAttribute("aria-controls")).hidden =
+        !selected;
+    });
+    if (focus) tabs[current].focus();
+  };
+
+  const stop = () => {
+    animation?.cancel();
+    animation = null;
+  };
+
+  const play = () => {
+    stop();
+    if (still.matches) return;
+    animation = progress.animate(
+      [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }],
+      { duration, easing: "linear" },
+    );
+    animation.onfinish = () => {
+      select(current + 1, false);
+      play();
+    };
+  };
+
+  tabs.forEach((tab, index) => {
+    tab.addEventListener("click", () => {
+      stop();
+      select(index, false);
+    });
+    tab.addEventListener("keydown", (event) => {
+      const target = {
+        ArrowRight: current + 1,
+        ArrowLeft: current - 1,
+        Home: 0,
+        End: tabs.length - 1,
+      }[event.key];
+      if (target === undefined) return;
+      event.preventDefault();
+      stop();
+      select(target, true);
+    });
+  });
+  root.addEventListener("pointerenter", () => animation?.pause());
+  root.addEventListener("pointerleave", () => animation?.play());
+  root.addEventListener("focusin", stop);
+  still.addEventListener("change", () => {
+    if (still.matches) stop();
+  });
+  // Without this script only the first picture shows, with no dead tabs.
+  root.querySelector('[role="tablist"]').hidden = false;
+  play();
+}
+
 initializePercentDemo();
 initializeHomeNavigation();
+initializeShowcaseTabs();
