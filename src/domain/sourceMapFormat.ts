@@ -87,6 +87,9 @@ export interface SourceMapStructureOptions {
 /** The ParseFailure format of source maps and their indexed sections. */
 export const SOURCE_MAP_FORMAT = "source-map";
 
+const malformedSourceMap = (detail: string) =>
+  malformedInput(SOURCE_MAP_FORMAT, detail);
+
 /** The ParseFailure field of embedded mappings that cross a section boundary. */
 const SECTION_BOUNDARY = "section-boundary";
 
@@ -131,7 +134,7 @@ const parseStructure = <Schema extends z.ZodType>(
 ): z.output<Schema> => {
   const parsed = schema.safeParse(value);
   if (parsed.success) return parsed.data;
-  throw malformedInput(SOURCE_MAP_FORMAT, parsed.error.message);
+  throw malformedSourceMap(parsed.error.message);
 };
 
 /** Raw declaration identity, separate from flattened engine URL identity. */
@@ -256,8 +259,7 @@ const addSections = ({
     const path = [...node.path, index];
     const offset = offsets[index] ?? null;
     if (offset !== null && previous !== null && compare(offset, previous) < 0) {
-      const failure = malformedInput(
-        SOURCE_MAP_FORMAT,
+      const failure = malformedSourceMap(
         "Indexed section offsets must be in nondecreasing order.",
       );
       if (partial === undefined) throw failure;
@@ -276,14 +278,10 @@ const addSections = ({
       partial.external({ section_path: path, url: classification.url });
     } else if (classification.kind === "invalid") {
       if (partial === undefined)
-        throw malformedInput(
-          SOURCE_MAP_FORMAT,
+        throw malformedSourceMap(
           `${classification.reason} Section path: ${JSON.stringify(path)}.`,
         );
-      partial.invalid(
-        path,
-        malformedInput(SOURCE_MAP_FORMAT, classification.reason).failure,
-      );
+      partial.invalid(path, malformedSourceMap(classification.reason).failure);
     }
     maps.push(classification.kind === "embedded" ? classification.map : null);
   }
@@ -329,18 +327,15 @@ const inspectMappingLayout = (
   let digits = 0;
   const finish = (requiresSegment: boolean): void => {
     if (requiresSegment && !inSegment)
-      throw malformedInput(
-        SOURCE_MAP_FORMAT,
+      throw malformedSourceMap(
         "Source-map mappings contain an empty mapping segment.",
       );
     if (continued)
-      throw malformedInput(
-        SOURCE_MAP_FORMAT,
+      throw malformedSourceMap(
         "Source-map VLQ ends with an unfinished continuation.",
       );
     if (inSegment && ![1, 4, 5].includes(components))
-      throw malformedInput(
-        SOURCE_MAP_FORMAT,
+      throw malformedSourceMap(
         "Source-map segment requires one, four or five VLQ components.",
       );
   };
@@ -360,8 +355,7 @@ const inspectMappingLayout = (
         (digits === 7 && !/[A-Dg-j]/u.test(character)) ||
         (digits > 7 && character !== "A" && character !== "g")
       )
-        throw malformedInput(
-          SOURCE_MAP_FORMAT,
+        throw malformedSourceMap(
           "Source-map VLQ exceeds the format's 32-bit quantity representation.",
         );
       if (!inSegment) segments += 1;
@@ -444,7 +438,7 @@ const walkSourceMapStructure = (
     }
     const sections = classifySourceMapSections(node.value);
     if (sections.kind === "invalid") {
-      const failure = malformedInput(SOURCE_MAP_FORMAT, sections.reason);
+      const failure = malformedSourceMap(sections.reason);
       if (partial === undefined) throw failure;
       partial.invalid(node.path, failure.failure);
     } else if (sections.kind === "indexed") {
