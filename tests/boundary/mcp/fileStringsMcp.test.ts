@@ -1,0 +1,238 @@
+import { createHash } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { expect, it, onTestFinished } from "vitest";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { parseEvidence } from "../../../src/domain/evidence.js";
+import {
+  fileStringsSchema,
+  MAX_FILE_STRINGS,
+} from "../../../src/domain/native/fileStrings.js";
+import { createServer } from "../../../src/server/createServer.js";
+
+const connect = async (name: string) => {
+  const session = createTestBinarySession(() => {
+    throw new Error("No provider needed");
+  });
+  const server = createServer({ kind: "session", session });
+  const client = new Client(
+    { name, version: "1" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
+  onTestFinished(async () => {
+    await client.close();
+    await server.close();
+    await session.close();
+  });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  return { client, session };
+};
+
+it("lists strings of an unrecognized file with exact offsets and read-only effects", async () => {
+  const root = await createTestTempDirectory("rea-file-strings-mcp-");
+  const path = join(root, "unknown.dat");
+  const bytes = Buffer.concat([
+    Buffer.from([0xde, 0xad, 0xbe, 0xef]),
+    Buffer.from("Version 2.1", "latin1"),
+    Buffer.from([0x00, 0xff]),
+    Buffer.from("Ünïcödé", "utf8"),
+    Buffer.from([0x00, 0x00]),
+    Buffer.from("Resource", "utf16le"),
+    Buffer.from([0x00, 0x00]),
+  ]);
+  await writeFile(path, bytes);
+  const { client, session } = await connect("file-strings-contract");
+
+  for (const [options, issuePath, reason] of [
+    [{ surprise: true }, ["surprise"], "unknown_argument"],
+    [{ min_length: 0 }, ["min_length"], "out_of_range"],
+    [{ encodings: ["utf-32"] }, ["encodings", 0], "invalid_value"],
+    [{ encodings: ["utf-8", "utf-8"] }, ["encodings"], undefined],
+  ] as const) {
+    const rejected = await client.callTool({
+      name: "inspect_file_strings",
+      arguments: { path, ...options },
+    });
+    expect(parseMcpToolError(rejected).error).toMatchObject({
+      code: "invalid_request",
+      details: {
+        issues: [
+          { path: issuePath, ...(reason === undefined ? {} : { reason }) },
+        ],
+      },
+    });
+  }
+  const { ajv, inputSchema, toolDefinition } = await advertisedMcpToolSchemas(
+    client,
+    "inspect_file_strings",
+  );
+  expect(ajv.validate(inputSchema, { path })).toBe(true);
+  expect(ajv.validate(inputSchema, { path, surprise: true })).toBe(false);
+
+  const response = await client.callTool(
+    { name: "inspect_file_strings", arguments: { path } },
+    { toolDefinition },
+  );
+  expect(response.isError).not.toBe(true);
+  const evidence = parseEvidence(response.structuredContent);
+  expect(evidence.operation).toBe("inspect_file_strings");
+  const report = fileStringsSchema.parse(evidence.normalized_result);
+  expect(report.artifact).toEqual({
+    path,
+    bytes: bytes.length,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+  });
+  expect(report.strings).toEqual([
+    {
+      offset: 4,
+      byte_length: 11,
+      encoding: "utf-8",
+      length: 11,
+      value: "Version 2.1",
+    },
+    {
+      offset: 17,
+      byte_length: 11,
+      encoding: "utf-8",
+      length: 7,
+      value: "Ünïcödé",
+    },
+    {
+      offset: 30,
+      byte_length: 16,
+      encoding: "utf-16le",
+      length: 8,
+      value: "Resource",
+    },
+  ]);
+  expect(session.evidenceById(evidence.evidence_id)).toEqual(evidence);
+  expect(toolContract("inspect_file_strings").effects).toMatchObject({
+    launchesProcess: false,
+    writesFilesystem: false,
+    accessesNetwork: false,
+    mutatesTarget: false,
+  });
+
+  const windowed = await client.callTool({
+    name: "inspect_file_strings",
+    arguments: { path, offset: 8, length: 5, encodings: ["utf-8"] },
+  });
+  expect(
+    fileStringsSchema.parse(
+      parseEvidence(windowed.structuredContent).normalized_result,
+    ).strings,
+  ).toEqual([
+    {
+      offset: 8,
+      byte_length: 5,
+      encoding: "utf-8",
+      length: 5,
+      value: "ion 2",
+      window_edge: "both",
+    },
+  ]);
+  const beyond = await client.callTool({
+    name: "inspect_file_strings",
+    arguments: { path, offset: bytes.length + 1 },
+  });
+  expect(parseMcpToolError(beyond).error).toMatchObject({
+    code: "invalid_request",
+    details: { issues: [{ path: ["offset"] }] },
+  });
+});
+
+it("summarizes many strings and pages the retained list", async () => {
+  const root = await createTestTempDirectory("rea-file-strings-view-");
+  const path = join(root, "table.bin");
+  const names = Array.from(
+    { length: 300 },
+    (_, index) => `entry_${String(index).padStart(4, "0")}`,
+  );
+  await writeFile(
+    path,
+    Buffer.concat(names.map((name) => Buffer.from(`${name}\0`, "latin1"))),
+  );
+  const { client } = await connect("file-strings-view");
+  const summary = await client.callTool({
+    name: "inspect_file_strings",
+    arguments: { path, encodings: ["utf-8"], detail: "summary" },
+  });
+  expect(summary.isError).not.toBe(true);
+  const view = parseEvidence(summary.structuredContent);
+  expect(view.normalized_result).toMatchObject({
+    kind: "summary",
+    summary: {
+      string_count: 300,
+      encoding_counts: [{ encoding: "utf-8", count: 300 }],
+    },
+  });
+  const parentId = (view.normalized_result as { parent_evidence_id: string })
+    .parent_evidence_id;
+  const page = await client.callTool({
+    name: "inspect_analysis_view",
+    arguments: {
+      source: { kind: "retained-evidence", evidence_id: parentId },
+      view: { kind: "file-strings", offset: 298, limit: 5 },
+    },
+  });
+  expect(page.isError).not.toBe(true);
+  expect(parseEvidence(page.structuredContent).normalized_result).toMatchObject(
+    {
+      kind: "file-strings",
+      file_strings: { string_count: 300 },
+      items: [
+        { offset: 298 * 11, value: "entry_0298" },
+        { offset: 299 * 11, value: "entry_0299" },
+      ],
+      coverage: { examined: 2, total: 300, next_offset: null },
+    },
+  );
+});
+
+it("refuses a window over the string cap and names a length that fits", async () => {
+  const root = await createTestTempDirectory("rea-file-strings-cap-");
+  const path = join(root, "dense.bin");
+  // Five bytes per string: one more string than the cap.
+  await writeFile(
+    path,
+    Buffer.from("abcd\0".repeat(MAX_FILE_STRINGS + 1), "latin1"),
+  );
+  const { client } = await connect("file-strings-cap");
+  const refused = await client.callTool({
+    name: "inspect_file_strings",
+    arguments: { path, encodings: ["utf-8"] },
+  });
+  const fitting = MAX_FILE_STRINGS * 5;
+  expect(parseMcpToolError(refused).error).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    details: {
+      limit: {
+        parameter: "length",
+        maximum: fitting,
+      },
+    },
+  });
+  const accepted = await client.callTool({
+    name: "inspect_file_strings",
+    arguments: {
+      path,
+      encodings: ["utf-8"],
+      length: fitting,
+      detail: "summary",
+    },
+  });
+  expect(accepted.isError).not.toBe(true);
+  expect(
+    parseEvidence(accepted.structuredContent).normalized_result,
+  ).toMatchObject({ summary: { string_count: MAX_FILE_STRINGS } });
+});
