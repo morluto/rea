@@ -33,6 +33,20 @@ const members: readonly UnityFsMember[] = [
   { path: "empty.sharedAssets", data: "" },
 ];
 
+const expectLzmaMemberContents = (bytes: Buffer) =>
+  withReader(bytes, async (reader) => {
+    const entries = await collectEntries(reader);
+    expect(entries).toHaveLength(members.length);
+    for (const [index, entry] of entries.entries()) {
+      const stream = await reader.open(entry);
+      expect(await text(stream)).toBe(
+        typeof members[index]!.data === "string"
+          ? members[index]!.data
+          : members[index]!.data.toString("utf8"),
+      );
+    }
+  });
+
 describe("UnityFsArtifactReader", () => {
   it("preserves a directory node as a directory rather than declaring encryption", async () => {
     await withReader(
@@ -235,41 +249,17 @@ describe("UnityFS unavailable and malformed directories", () => {
   });
 
   it("decodes an LZMA-compressed member block", async () => {
-    await withReader(
+    await expectLzmaMemberContents(
       buildUnityFs(members, { blockCompression: 1 }),
-      async (reader) => {
-        const entries = await collectEntries(reader);
-        expect(entries).toHaveLength(members.length);
-        for (const [index, entry] of entries.entries()) {
-          const stream = await reader.open(entry);
-          expect(await text(stream)).toBe(
-            typeof members[index]!.data === "string"
-              ? members[index]!.data
-              : members[index]!.data.toString("utf8"),
-          );
-        }
-      },
     );
   });
 
   it("decodes an LZMA member block that includes an end marker", async () => {
-    await withReader(
+    await expectLzmaMemberContents(
       buildUnityFs(members, {
         blockCompression: 1,
         encodeBlock: encodeUnityLzmaWithEndMarker,
       }),
-      async (reader) => {
-        const entries = await collectEntries(reader);
-        expect(entries).toHaveLength(members.length);
-        for (const [index, entry] of entries.entries()) {
-          const stream = await reader.open(entry);
-          expect(await text(stream)).toBe(
-            typeof members[index]!.data === "string"
-              ? members[index]!.data
-              : members[index]!.data.toString("utf8"),
-          );
-        }
-      },
     );
   });
 
