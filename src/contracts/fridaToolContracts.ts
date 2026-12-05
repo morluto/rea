@@ -272,6 +272,7 @@ export const FRIDA_TOOL_CONTRACTS = [
         mutatesSession: true,
         launchesProcess: true,
         accessesNetwork: true,
+        executesForeignCode: true,
         idempotent: false,
       }),
     ),
