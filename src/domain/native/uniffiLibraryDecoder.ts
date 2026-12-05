@@ -11,6 +11,7 @@ import { readElfImage } from "./elfImage.js";
 import { parseNativeExports } from "./nativeExportParser.js";
 import { readBinaryContainer } from "./readBinaryContainer.js";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
+import { boundedList } from "../boundedList.js";
 import { decodeLimit } from "../parseFailure.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 import {
@@ -526,6 +527,33 @@ export const decodeUniffiLibrary = (
   };
 };
 
+/** Export issues carried into the report; the rest are counted. */
+const EXPORT_ISSUES_LISTED = 8;
+
+/** Why a partial export table is partial: its issues, then its limitations. */
+const exportOmissions = (table: {
+  readonly coverage: { readonly status: string };
+  readonly issues: readonly {
+    readonly code: string;
+    readonly message: string;
+  }[];
+  readonly limitations: readonly string[];
+}): string[] => {
+  if (table.coverage.status === "complete") return [];
+  const listed = boundedList(table.issues, EXPORT_ISSUES_LISTED);
+  const reasons = [
+    ...listed.items.map(({ code, message }) => `${code}: ${message}`),
+    ...(listed.omitted > 0
+      ? [`${String(listed.omitted)} more export issue(s) are not listed.`]
+      : []),
+  ];
+  return reasons.length > 0
+    ? reasons
+    : table.limitations.length > 0
+      ? [...table.limitations]
+      : [`export coverage is ${table.coverage.status}`];
+};
+
 /**
  * Read a PE or ELF library's exports and decode its UniFFI interface. Export
  * addresses are mapped to file bytes through the image's own declarations.
@@ -592,11 +620,7 @@ export const readUniffiLibrary = (
       container.architecture,
       limits.max_text_bytes,
       // Rows the export reader could not read are missing here too.
-      table.coverage.status === "complete"
-        ? []
-        : table.limitations.length > 0
-          ? table.limitations
-          : [`export coverage is ${table.coverage.status}`],
+      exportOmissions(table),
     ),
   };
 };

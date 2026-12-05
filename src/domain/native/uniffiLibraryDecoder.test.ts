@@ -385,3 +385,26 @@ it("keeps a namespace's functions when another namespace ends in _fn", () => {
     ["app_fn", ["build"], []],
   ]);
 });
+
+it("carries the export reader's issues when its table is partial", () => {
+  const image = peExportImage({
+    functions: [{ rva: 0x3fa }, { rva: 0x3f0 }],
+    names: [
+      { name: "ffi_app_uniffi_contract_version", index: 0 },
+      { name: "uniffi_app_fn_func_version", index: 1 },
+    ],
+    nameRvaOverride: { position: 1, rva: 0x7fff_0000 },
+  });
+  x86Return32(26).copy(image, 0x3fa);
+  const decoded = readUniffiLibrary(
+    image,
+    { path: "/x/app.dll", sha256: "0".repeat(64), bytes: image.length },
+    { max_entries: 16, max_structure_bytes: 1 << 20, max_text_bytes: 1 << 20 },
+  );
+  expect(decoded.coverage.status).toBe("partial");
+  expect(decoded.limitations).toEqual([
+    expect.stringMatching(
+      /^The export table was read in part: name_unreadable: /u,
+    ),
+  ]);
+});
