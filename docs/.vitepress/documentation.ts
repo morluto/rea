@@ -484,6 +484,11 @@ export const documentationSections = [
         source: "guides/artifacts/mql-programs.md",
         route: "/mql-programs",
       },
+      {
+        text: "OLE compound file containers",
+        source: "guides/artifacts/compound-files.md",
+        route: "/compound-files",
+      },
       guideAtRoute("WeChat mini-program wxapkg archives", "/wxapkg"),
       guideAtRoute("macOS flat installer packages", "/macos-pkg"),
       {
