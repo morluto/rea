@@ -954,6 +954,7 @@
 * **nvs:** share variable-span entry assembly ([#15993](https://github.com/morluto/rea/issues/15993)) ([e83aa9f](https://github.com/morluto/rea/commit/e83aa9f1127f9d4ce1ee7a98092d3189cbdb70e4))
 * **oci:** bind referenced blob row identity once ([#16062](https://github.com/morluto/rea/issues/16062)) ([15e6cd8](https://github.com/morluto/rea/commit/15e6cd894363dd1de8b7e97d96ba5ed59b86893b))
 * **oci:** give each inventory its finding recorder ([#15826](https://github.com/morluto/rea/issues/15826)) ([b8c3210](https://github.com/morluto/rea/commit/b8c321097ccf271bc8686cb72ed55d470fd8dd30))
+* **oci:** infer config facts from defaults ([#17243](https://github.com/morluto/rea/issues/17243)) ([102fb79](https://github.com/morluto/rea/commit/102fb792949075a351fe92e3cfcaa974956808f1))
 * **oci:** share config alias and diagnostic lookup ([#16830](https://github.com/morluto/rea/issues/16830)) ([bbc2266](https://github.com/morluto/rea/commit/bbc2266465f459432372d5cfd75d486c4cc3230b))
 * **oci:** share metadata string pair parsing ([#15899](https://github.com/morluto/rea/issues/15899)) ([8fa5cfd](https://github.com/morluto/rea/commit/8fa5cfd0db68b10f5257bbbf70f8fbe0318ffab5))
 * **oci:** share referenced blob classification ([#16222](https://github.com/morluto/rea/issues/16222)) ([caa0935](https://github.com/morluto/rea/commit/caa0935064ede5f5ed304f7e2af22de0b946565e))
