@@ -17,6 +17,7 @@ import type {
 } from "../domain/binaryTargetTypes.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { ArchitectureVariant } from "../domain/architectureVariant.js";
+import type { GhidraSessionSource } from "./GhidraProviderCapabilities.js";
 import {
   GHIDRA_VARIANT_LANGUAGES,
   GHIDRA_VARIANT_LIMITATIONS,
@@ -151,11 +152,23 @@ export const ghidraArmElfLane = (
   };
 };
 
-/** The import language this target's lane pins, if any. */
+/**
+ * The lane REA applies to a session from this source. A saved program keeps
+ * the language it was saved with, so an existing project or a checkpoint opens
+ * as it did before the lane, and `ghidraArmLimitations` says so.
+ */
+const appliedLane = (
+  target: BinaryTarget,
+  source: GhidraSessionSource,
+): GhidraArmElfLane | undefined =>
+  source === "fresh-import" ? ghidraArmElfLane(target) : undefined;
+
+/** The import language this target's lane pins in a session from this source, if any. */
 export const ghidraArmLanguageOverride = (
   target: BinaryTarget,
+  source: GhidraSessionSource,
 ): GhidraLanguageOverride | undefined => {
-  const lane = ghidraArmElfLane(target);
+  const lane = appliedLane(target, source);
   return lane?.kind === "pinned" ? lane.language : undefined;
 };
 
@@ -182,9 +195,10 @@ const LANE_COMMITMENTS = [
  */
 export const ghidraArmProfileParameters = (
   target: BinaryTarget,
+  source: GhidraSessionSource,
   languageOverride?: GhidraLanguageOverride,
 ): Readonly<Record<string, JsonValue>> => {
-  const lane = ghidraArmElfLane(target);
+  const lane = appliedLane(target, source);
   if (
     lane?.kind !== "pinned" ||
     (languageOverride !== undefined &&
@@ -226,10 +240,12 @@ export const ghidraArmProfileMismatchReason = (
   target: BinaryTarget,
   parameters: Readonly<Record<string, unknown>>,
   committedLanguage: GhidraLanguageOverride | undefined,
+  source: GhidraSessionSource,
 ): string | null => {
   if (ghidraArmElfLane(target) === undefined) return null;
   const expected = ghidraArmProfileParameters(
     target,
+    source,
     parameters.language_selection === "configured"
       ? committedLanguage
       : undefined,
@@ -294,10 +310,27 @@ const floatAbiLimitation = (arm: ArmElfMetadata): readonly string[] => {
     : [FLOAT_ABI_LIMITATIONS[abi]];
 };
 
-/** What the session must state about the lane, given the committed profile. */
+const ARM_STATE =
+  "default instruction state is ARM, so code that no entry or symbol marks as Thumb decodes in ARM state.";
+
+/** What a session from a saved program states about the lane REA did not apply. */
+const savedProgramLimitation = (
+  lane: Extract<GhidraArmElfLane, { kind: "pinned" }>,
+  source: Exclude<GhidraSessionSource, "fresh-import">,
+): string => {
+  const { architecture, variant } = lane.profile;
+  const declared = `ARM ELF: .ARM.attributes declares ${architecture.label} (Tag_CPU_arch ${architecture.cpuArch})`;
+  const notApplied = `so REA did not apply the ${variant} lane: it did not pin ${lane.language.languageId}, and the lane's processor-label policy and DWARF prototype do not apply.`;
+  return source === "existing-project"
+    ? `${declared}, but this session reads an existing Ghidra project (REA_GHIDRA_PROJECT_PATH) read-only, ${notApplied} The program keeps the language it was saved with. If Ghidra selected it from the ELF header, its ${ARM_STATE} Unset REA_GHIDRA_PROJECT_PATH to analyze a fresh import, where REA applies the lane.`
+    : `${declared}, but this session keeps its program in an REA checkpoint (REA_GHIDRA_CHECKPOINT_DIR), ${notApplied} Ghidra selects the language from the ELF header when REA first imports the target, and the checkpoint keeps it; its ${ARM_STATE} Unset REA_GHIDRA_CHECKPOINT_DIR to analyze a fresh import, where REA applies the lane.`;
+};
+
+/** What the session must state about the lane, given its source and committed profile. */
 export const ghidraArmLimitations = (
   target: BinaryTarget,
   parameters: Readonly<Record<string, unknown>>,
+  source: GhidraSessionSource,
 ): readonly string[] => {
   const lane = ghidraArmElfLane(target);
   if (
@@ -307,12 +340,14 @@ export const ghidraArmLimitations = (
     target.architecture !== "arm"
   )
     return [];
+  if (source !== "fresh-import")
+    return lane.kind === "pinned" ? [savedProgramLimitation(lane, source)] : [];
   const configured = parameters.language_selection === "configured";
   if (lane.kind === "header-selected")
     return lane.reason === undefined || configured
       ? []
       : [
-          `ARM ELF: REA did not select an M-profile decoder because ${lane.reason}. Ghidra selects the language from the ELF header; its default instruction state is ARM, so code that no entry or symbol marks as Thumb decodes in ARM state.`,
+          `ARM ELF: REA did not select an M-profile decoder because ${lane.reason}. Ghidra selects the language from the ELF header; its ${ARM_STATE}`,
         ];
   const { architecture, variant } = lane.profile;
   // A caller-selected language that names the pin keeps the lane.

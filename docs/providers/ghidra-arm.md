@@ -81,6 +81,22 @@ profile that the override produced before this lane, and the session states
 which language REA would have pinned. The override is process-wide: unset it to
 let REA select the decoder for each image.
 
+### Existing projects and checkpoints
+
+The lane applies to fresh imports only. A session that reads an existing Ghidra
+project (`REA_GHIDRA_PROJECT_PATH`) or keeps its program in an REA checkpoint
+(`REA_GHIDRA_CHECKPOINT_DIR`) opens an M-profile image as it did before this
+lane. REA does not pin the decoder, and the lane's label policy and DWARF
+prototype do not apply:
+
+- an existing project keeps the language that the program was saved with;
+- a checkpoint keeps the language that Ghidra selected from the ELF header when
+  REA first imported the target.
+
+The profile carries none of the lane's parameters, and one session limitation
+names the lane that REA did not apply. Unset the setting to analyze a fresh
+import, where REA applies the lane.
+
 ## Floating-point calling convention
 
 Ghidra's ARM compiler specification passes floating-point arguments and
@@ -128,8 +144,8 @@ These parameters change the profile identity of M-profile ARM ELF images. Their
 earlier sessions and snapshots no longer match and are not reused; the saved
 Evidence stays readable. Every other ARM ELF keeps its profile, so its sessions
 and snapshots are reused as before. So does an M-profile image opened with a
-caller-selected language other than the pinned one, because the lane does not
-change that import.
+caller-selected language other than the pinned one, or from an existing project
+or a checkpoint, because the lane does not change that import.
 
 ## Verification and limits
 
@@ -148,54 +164,3 @@ not refuse instructions that a smaller profile lacks, and floating-point,
 TrustZone and memory-protection state are not modelled. Only the file's
 segments are mapped; peripherals, system blocks and device memory maps are not
 created.
-
-## Decision record
-
-This is decision D2 of the embedded-target work, raised on
-[#1922](https://github.com/morluto/rea/pull/1922).
-
-- **Choice.** An M-profile lane chosen from `.ARM.attributes`, with the
-  raw-image mapping: `ARM:LE:32:Cortex` for v6-M, v6S-M, v7-M and v7E-M, and
-  `ARM:LE:32:v8-m` for v8-M Baseline and Mainline and v8.1-M Mainline. One
-  versioned lane per variant. The language is checked after import, and processor-defined labels
-  are not applied. Every float ABI is admitted. `vfp` passing is verified with
-  Ghidra's default prototype. For `base` images, the DWARF analyzer gives the
-  signatures it imports Ghidra's own `__stdcall_softfp`, which the lane
-  verifies. Other declarations carry a limitation. All other ARM ELFs keep
-  header-based selection and their profile. A caller-selected language that
-  names the pin keeps the lane; a different one wins over it, and the profile
-  stays the one that language produced before the lane.
-- **Alternatives.** Refusing M-profile or soft-float EABI images, as #1922 does
-  for its A-profile lane, would turn STM32 ELFs that load today into refusals.
-  Keeping automatic `ARM:LE:32:v8` keeps its ARM-state default and A-profile
-  vector labels; the rows would become automatic with an expected language.
-  Refusing an override that differs from the pin, as the RISC-V lane does, would
-  refuse configurations that work today; switching costs one condition, and
-  doing it after a release narrows the contract. Dropping the lane for a
-  caller-selected language that names the pin would keep those sessions'
-  earlier profile, but the same import would lose the lane's DWARF prototype.
-  Folding ARMv8.1-M Mainline
-  into the `armv8-m.main` lane would drop the declared architecture, and
-  splitting it out later would change identity again. Leaving `base` images on
-  the default prototype gives their DWARF signatures VFP storage, so decompiled
-  code can read the wrong argument. Switching every function to
-  `__stdcall_softfp` after analysis would also cover prototypes from other
-  sources, but it repairs results instead of selecting the prototype that the
-  DWARF analyzer uses. The header alone cannot establish the profile, and linked
-  executables declare their attributes in the file scope.
-- **Owner and consumers.** `src/domain/armBuildAttributes.ts` owns the tags
-  REA reads, their mapping to variants and the float-ABI reading.
-  `src/domain/architectureVariant.ts` owns the variant names, and
-  `GHIDRA_VARIANT_LANGUAGES`, `GHIDRA_VARIANT_LIMITATIONS` and
-  `ghidraVariantProcessorLabels` own the decoders, their limitations and the
-  label policy. `GHIDRA_ARM_ELF_LANES`,
-  `GHIDRA_ARM_ELF_DWARF_PROTOTYPES` and `GHIDRA_ARM_ELF_VERIFIED_FLOAT_ABIS` own
-  the lanes. The target resolver reads the attributes. Consumers are the Ghidra
-  profile, the provider client, its launcher and bridge, session limitations,
-  and snapshots.
-- **Costs of change.** Code: one row per variant or float ABI. Compatibility:
-  `arm_elf`, `arm_float_prototype` and the lane ids are permanent once released,
-  so a lane that changes its language, compiler specification, label policy or
-  DWARF prototype ships as a new version.
-  Migration: each change invalidates the sessions and snapshots of the M-profile
-  images it affects. Verification: rerun `npm run verify:ghidra:cortex-m-elf`.

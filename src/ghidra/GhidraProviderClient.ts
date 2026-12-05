@@ -534,7 +534,7 @@ export const createGhidraProviderClient = (input: {
   const pinnedLanguage = ghidraProfilePinnedLanguage(
     committedProfile.parameters,
   );
-  const targetLanguage = ghidraPinnedLanguage(target);
+  const targetLanguage = ghidraPinnedLanguage(target, projection.source);
   if (pinnedLanguage !== undefined && targetLanguage === undefined)
     return err(
       ghidraProfileConflict(
@@ -582,6 +582,7 @@ export const createGhidraProviderClient = (input: {
     target,
     committedProfile.parameters,
     parameterLanguage,
+    projection.source,
   );
   if (armProfileMismatch !== null)
     return err(ghidraProfileConflict("open_binary", armProfileMismatch));
@@ -680,7 +681,11 @@ export const createGhidraProviderClient = (input: {
     ...ghidraMipsRelocatableLimitations(target),
     ...ghidraMipsSharedLimitations(target),
     ...ghidraRiscvLimitations(target),
-    ...ghidraArmLimitations(target, committedProfile.parameters),
+    ...ghidraArmLimitations(
+      target,
+      committedProfile.parameters,
+      projection.source,
+    ),
   ];
   const providerLimitations =
     installation.platform === "win32"

@@ -38,13 +38,18 @@ import {
 import { ghidraProfileInstallationHost as host } from "./GhidraInstallation.fixture.js";
 import type { GhidraHeadlessLauncher } from "./GhidraLauncher.js";
 import { GhidraProvider } from "./GhidraProvider.js";
+import type { GhidraSessionSource } from "./GhidraProviderCapabilities.js";
 import type { GhidraProviderClientFactory } from "./GhidraProviderClient.js";
-import { GHIDRA_SESSION_CAPABILITIES } from "./GhidraSessionValues.js";
+import {
+  GHIDRA_MUTATING_OPERATIONS,
+  GHIDRA_SESSION_CAPABILITIES,
+} from "./GhidraSessionValues.js";
 import {
   GHIDRA_VARIANT_LANGUAGES,
   GHIDRA_VARIANT_LIMITATIONS,
   ghidraVariantProcessorLabels,
 } from "./GhidraRawBinaryLanguage.js";
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 
 // Abbreviated from Ghidra 12.1.4 Processors/ARM/data/languages/ARM.ldefs.
 const ARM_LDEFS = `<?xml version="1.0" encoding="UTF-8"?>
@@ -130,11 +135,13 @@ const A = 0x41;
 const mismatch = (
   target: BinaryTarget,
   parameters: Readonly<Record<string, unknown>>,
+  source: GhidraSessionSource = "fresh-import",
 ) =>
   ghidraArmProfileMismatchReason(
     target,
     parameters,
     ghidraProfileLanguageOverride(parameters),
+    source,
   );
 
 /** Profile parameters without the named ones. */
@@ -264,8 +271,10 @@ describe.each(ARM_ELF_M_PROFILE_ARCHITECTURES)(
           omit(pinned.parameters, selection),
         );
         expect(mismatch(target, committed.parameters)).toBe(null);
-        expect(ghidraArmLimitations(target, committed.parameters)).toEqual(
-          ghidraArmLimitations(target, pinned.parameters),
+        expect(
+          ghidraArmLimitations(target, committed.parameters, "fresh-import"),
+        ).toEqual(
+          ghidraArmLimitations(target, pinned.parameters, "fresh-import"),
         );
       }
     });
@@ -283,7 +292,9 @@ describe.each(ARM_ELF_M_PROFILE_ARCHITECTURES)(
         expect(committed.digest).toBe(await cortexOverrideDigest());
       expect(committed.parameters).not.toHaveProperty("arm_support_lane");
       expect(mismatch(target, committed.parameters)).toBe(null);
-      expect(ghidraArmLimitations(target, committed.parameters)).toEqual([
+      expect(
+        ghidraArmLimitations(target, committed.parameters, "fresh-import"),
+      ).toEqual([
         `ARM ELF: the configured language ${other} replaces ${language}, which REA pins for the ${row.variant} profile that .ARM.attributes declares.`,
       ]);
     });
@@ -353,7 +364,9 @@ describe("ARM ELF images outside the M-profile lane", () => {
       const committed = await profile(target);
       expect(committed.digest).toBe(await autoDigest());
       expect(mismatch(target, committed.parameters)).toBe(null);
-      expect(ghidraArmLimitations(target, committed.parameters)).toEqual(
+      expect(
+        ghidraArmLimitations(target, committed.parameters, "fresh-import"),
+      ).toEqual(
         reason === undefined
           ? []
           : [
@@ -365,7 +378,9 @@ describe("ARM ELF images outside the M-profile lane", () => {
         REA_GHIDRA_LANGUAGE_ID: "ARM:LE:32:Cortex",
       });
       expect(configured.digest).toBe(await cortexOverrideDigest());
-      expect(ghidraArmLimitations(target, configured.parameters)).toEqual([]);
+      expect(
+        ghidraArmLimitations(target, configured.parameters, "fresh-import"),
+      ).toEqual([]);
     },
   );
 
@@ -399,7 +414,11 @@ describe("ARM ELF images outside the M-profile lane", () => {
 
 describe("M-profile ARM ELF session limitations", () => {
   const pinned = async (target: BinaryTarget) =>
-    ghidraArmLimitations(target, (await profile(target)).parameters);
+    ghidraArmLimitations(
+      target,
+      (await profile(target)).parameters,
+      "fresh-import",
+    );
   const decoder =
     "ARM ELF: .ARM.attributes declares ARMv7E-M (Tag_CPU_arch 13), so REA pins ARM:LE:32:Cortex for the armv7e-m profile instead of Ghidra's header-based selection, whose default instruction state is ARM. The decoder does not refuse instructions that this profile lacks, and floating-point, TrustZone and memory-protection state are not modelled.";
   const labels =
@@ -520,6 +539,133 @@ describe("M-profile ARM ELF session binding", () => {
       expect(launcher.options.applyProcessorLabels).toBe(labels);
       expect(launcher.options.dwarfCallingConvention).toBe(dwarf);
     }
+  });
+});
+
+describe("M-profile ARM ELF from a saved program", () => {
+  // A fresh import of this image commits the decoder, the label policy and
+  // the DWARF prototype.
+  const target = armElf(declared(13, M), { flags: SOFT });
+  const outside = armElf({ status: "absent" }, { flags: SOFT });
+  const notApplied =
+    "so REA did not apply the armv7e-m lane: it did not pin ARM:LE:32:Cortex, and the lane's processor-label policy and DWARF prototype do not apply.";
+  const armState =
+    "default instruction state is ARM, so code that no entry or symbol marks as Thumb decodes in ARM state.";
+
+  it.each([
+    [
+      "an existing project",
+      "existing-project",
+      `ARM ELF: .ARM.attributes declares ARMv7E-M (Tag_CPU_arch 13), but this session reads an existing Ghidra project (REA_GHIDRA_PROJECT_PATH) read-only, ${notApplied} The program keeps the language it was saved with. If Ghidra selected it from the ELF header, its ${armState} Unset REA_GHIDRA_PROJECT_PATH to analyze a fresh import, where REA applies the lane.`,
+    ],
+    [
+      "a checkpoint",
+      "owned-checkpoint",
+      `ARM ELF: .ARM.attributes declares ARMv7E-M (Tag_CPU_arch 13), but this session keeps its program in an REA checkpoint (REA_GHIDRA_CHECKPOINT_DIR), ${notApplied} Ghidra selects the language from the ELF header when REA first imports the target, and the checkpoint keeps it; its ${armState} Unset REA_GHIDRA_CHECKPOINT_DIR to analyze a fresh import, where REA applies the lane.`,
+    ],
+  ] as const)(
+    "opens %s as before the lane, with a limitation",
+    async (_name, source, limitation) => {
+      const root = await createTestTempDirectory("rea-arm-elf-saved-");
+      let environment: Record<string, string> = {
+        REA_GHIDRA_CHECKPOINT_DIR: root,
+      };
+      if (source === "existing-project") {
+        await mkdir(join(root, "selected.rep"));
+        await writeFile(join(root, "selected.gpr"), "marker");
+        environment = { REA_GHIDRA_PROJECT_PATH: join(root, "selected.gpr") };
+      }
+      expect(ghidraPinnedLanguage(target, source)).toBeUndefined();
+      const captured: Parameters<GhidraProviderClientFactory>[0][] = [];
+      const provider = ghidra(environment, (options) => {
+        captured.push(options);
+        return {
+          start: () =>
+            Promise.resolve(
+              ok({
+                name: "REA Ghidra bridge" as const,
+                run_id: "11111111-1111-4111-8111-111111111111",
+                profile_digest: "a".repeat(64),
+                provider: { id: "ghidra" as const, version: "12.1.4" },
+                ...(source === "existing-project"
+                  ? {
+                      read_only: true as const,
+                      existing_project: true as const,
+                      analysis_complete: null,
+                      capabilities: GHIDRA_SESSION_CAPABILITIES.filter(
+                        (name) => !GHIDRA_MUTATING_OPERATIONS.has(name),
+                      ),
+                    }
+                  : {
+                      read_only: false as const,
+                      analysis_complete: true,
+                      capabilities: [...GHIDRA_SESSION_CAPABILITIES],
+                    }),
+                analysis_timed_out: false,
+                target: {
+                  name: "firmware.elf",
+                  language_id: "ARM:LE:32:v8",
+                  compiler_spec_id: "default",
+                  image_base: "0x8000000",
+                  default_address_space: "ram",
+                  sha256: "b".repeat(64),
+                },
+              }),
+            ),
+          callTool: () => Promise.resolve(ok(null)),
+          close: () => Promise.resolve(ok(null)),
+        };
+      });
+      try {
+        const resolved = await provider.resolveAnalysisProfile(target);
+        if (!resolved.ok || resolved.value.profile === null)
+          throw new Error("expected a profile");
+        const committed = resolved.value.profile;
+        // The profile from before the lane, as for an image outside it.
+        if (source === "existing-project") {
+          expect(committed.parameters.import_mode).toBe(
+            "existing-project-private-copy",
+          );
+          expect(committed.digest).toBe(
+            (await profile(outside, environment)).digest,
+          );
+        } else
+          expect(omit(committed.parameters, ["owned_checkpoint"])).toEqual(
+            (await profile(outside)).parameters,
+          );
+        expect(mismatch(target, committed.parameters, source)).toBe(null);
+        // The binding holds in both directions.
+        expect(
+          mismatch(target, (await profile(target)).parameters, source),
+        ).toMatch(/M-profile ARM ELF lane/u);
+        const client = provider.createClient(target, committed);
+        try {
+          const health = await client.execute("health", {});
+          if (!health.ok) throw health.error;
+          const launcher = captured.at(-1)?.launcher as GhidraHeadlessLauncher;
+          expect(launcher.options.languageOverride).toBeUndefined();
+          expect(launcher.options.applyProcessorLabels).toBeUndefined();
+          expect(launcher.options.dwarfCallingConvention).toBeUndefined();
+          expect(
+            health.value.limitations.filter(
+              (line) =>
+                line.startsWith("ARM ELF") ||
+                line.includes("__stdcall_softfp") ||
+                line.includes("vector labels"),
+            ),
+          ).toEqual([limitation]);
+        } finally {
+          await client.close();
+        }
+      } finally {
+        await provider.closeOwnedResources();
+      }
+    },
+  );
+
+  it("states nothing for an image that a fresh import leaves to Ghidra", () => {
+    for (const source of ["existing-project", "owned-checkpoint"] as const)
+      expect(ghidraArmLimitations(outside, {}, source)).toEqual([]);
   });
 });
 
