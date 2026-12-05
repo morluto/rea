@@ -155,6 +155,10 @@ export const VB_ISSUE_REASONS = [
   "unterminated",
   "back_pointer_mismatch",
   "size_mismatch",
+  /** A nonzero count whose table pointer is null: the records are not read. */
+  "null_table",
+  /** The import table could not be read, so the runtime call stays unresolved. */
+  "imports_unreadable",
 ] as const;
 
 /** A pointer or structure that did not validate; what it would have held is unknown. */
@@ -213,7 +217,12 @@ const objectTableSchema = z.strictObject({
 });
 
 export const VB_OBJECT_KINDS = ["module", "class", "form"] as const;
-export const VB_METHOD_CODE = ["p-code", "null", "not-p-code"] as const;
+export const VB_METHOD_CODE = [
+  "p-code",
+  "null",
+  "not-p-code",
+  "unknown",
+] as const;
 
 const methodSchema = z.strictObject({
   index: uint,
@@ -222,7 +231,9 @@ const methodSchema = z.strictObject({
   /**
    * `p-code` when the entry (or its `mov edx` stub) reaches a ProcDscInfo
    * whose first field points back to this object's ObjectInfo; `null` for an
-   * empty slot; `not-p-code` when the entry maps but reaches no descriptor.
+   * empty slot; `not-p-code` when the entry and descriptor are readable but
+   * fail those checks; `unknown` when the entry or the descriptor its stub
+   * names is not file-backed, with the reason in `issues`.
    */
   code: z.enum(VB_METHOD_CODE),
   descriptor: placeSchema.nullable(),
@@ -265,7 +276,9 @@ const objectSchema = z.strictObject({
   /**
    * Method names by slot. A slot is null when its pointer is zero or does
    * not reach a NUL-terminated VB identifier; compilers leave other data in
-   * some slots, so those are counted, not reported as names.
+   * some slots, so those are counted, not reported as names. Empty for a
+   * standard module whose names table pointer is null, which VB6 emits for
+   * modules; for a class or form that is a `null_table` issue.
    */
   method_names: z.array(ansiStringSchema.nullable()),
   /** Nonzero slots whose pointer did not reach a VB identifier. */

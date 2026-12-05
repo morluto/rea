@@ -246,6 +246,45 @@ describe("P-code executables", () => {
     ]);
   });
 
+  it("does not classify a method entry or descriptor it cannot read", async () => {
+    const fixture = visualBasicFixture({ pcode: true });
+    const module = fixture.objects[1]!;
+    fixture.bytes.writeUInt32LE(
+      0x7fff0000,
+      vbFixtureOffset(module.methodTable!),
+    );
+    const classStub = fixture.bytes.readUInt32LE(
+      vbFixtureOffset(fixture.objects[2]!.methodTable!),
+    );
+    // The class uses `mov edx, imm32` stubs; point the stub past the image.
+    fixture.bytes.writeUInt32LE(
+      0x7fff1000,
+      vbFixtureOffset(classStub - VB_FIXTURE_IMAGE_BASE) + 1,
+    );
+    const value = await report(fixture.bytes);
+    expect(value.objects[1]!.methods).toMatchObject([
+      { code: "unknown", entry_va: "0x7fff0000", descriptor: null },
+    ]);
+    expect(value.objects[2]!.methods).toMatchObject([
+      { code: "unknown", descriptor: null },
+    ]);
+    expect(value.issues).toMatchObject([
+      {
+        structure: "object_info.methods.entry",
+        index: 1,
+        va: "0x7fff0000",
+        reason: "unmapped",
+      },
+      {
+        structure: "proc_dsc_info",
+        index: 2,
+        va: "0x7fff1000",
+        reason: "unmapped",
+      },
+    ]);
+    expect(value.coverage.status).toBe("partial");
+  });
+
   it("reports a P-code range that leaves the image as an issue", async () => {
     const fixture = visualBasicFixture({ pcode: true });
     const procedure = fixture.objects[1]!.procedures[0]!;
@@ -347,6 +386,68 @@ describe("structures that do not validate", () => {
       compilation: null,
       issues: [{ structure: "project_info", reason: "unmapped" }],
     });
+  });
+
+  it("reports declared records behind a null table pointer", async () => {
+    const fixture = visualBasicFixture({ pcode: true });
+    const [form, module, thing] = fixture.objects;
+    fixture.bytes.writeUInt32LE(0, vbFixtureOffset(form!.optional!) + 0x24);
+    fixture.bytes.writeUInt32LE(0, vbFixtureOffset(fixture.header) + 0x4c);
+    fixture.bytes.writeUInt32LE(0, vbFixtureOffset(module!.info) + 0x24);
+    // A standard module's null names table is what VB6 emits, not a gap.
+    fixture.bytes.writeUInt32LE(5, vbFixtureOffset(module!.descriptor) + 0x1c);
+    fixture.bytes.writeUInt32LE(0, vbFixtureOffset(module!.descriptor) + 0x20);
+    fixture.bytes.writeUInt32LE(
+      0xffffffff,
+      vbFixtureOffset(thing!.descriptor) + 0x20,
+    );
+    const value = await report(fixture.bytes);
+    expect(value.gui_table).toEqual([]);
+    expect(value.objects[0]).toMatchObject({ control_count: 2, controls: [] });
+    expect(value.objects[1]).toMatchObject({
+      method_name_count: 5,
+      method_names: [],
+      method_table_count: 1,
+      methods: [],
+    });
+    expect(value.objects[2]).toMatchObject({
+      method_name_count: 1,
+      method_names: [],
+    });
+    expect(
+      value.issues.map(({ structure, index, va, reason }) => ({
+        structure,
+        index,
+        va,
+        reason,
+      })),
+    ).toEqual([
+      {
+        structure: "vb_header.gui_table",
+        index: null,
+        va: "0x0",
+        reason: "null_table",
+      },
+      {
+        structure: "optional_object_info.controls",
+        index: 0,
+        va: "0x0",
+        reason: "null_table",
+      },
+      {
+        structure: "object_info.methods",
+        index: 1,
+        va: "0x0",
+        reason: "null_table",
+      },
+      {
+        structure: "public_object_descriptor.method_names",
+        index: 2,
+        va: "0xffffffff",
+        reason: "null_table",
+      },
+    ]);
+    expect(value.coverage.status).toBe("partial");
   });
 
   it("stops the GUI table at an entry of another size", async () => {

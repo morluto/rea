@@ -34,7 +34,10 @@ import {
 } from "../../domain/binaryContainer.js";
 import type { PrefixedByteSource } from "../../domain/byteSource.js";
 import { peImageBaseHex } from "../../domain/native/peAddressSpace.js";
-import { inspectPeImportsInputSchema } from "../../domain/native/peImports.js";
+import {
+  inspectPeImportsInputSchema,
+  PE_IMPORT_BUDGETS,
+} from "../../domain/native/peImports.js";
 import {
   ansiText,
   classifyVisualBasic,
@@ -307,6 +310,11 @@ class Decode {
 
 const hex = (va: number) => `0x${va.toString(16)}`;
 
+const nullTable = (count: number, records: string): Miss => ({
+  reason: "null_table",
+  message: `${String(count)} ${records} are declared but the table pointer is null`,
+});
+
 const inspectImage = async (
   source: PrefixedByteSource,
   artifact: VisualBasicReport["artifact"],
@@ -357,7 +365,10 @@ const inspectImage = async (
       entryRva + VB_ENTRY_STUB_BYTES + stub.callDisplacement,
     ),
   };
-  const runtime = await resolveRuntime(source, artifact, vb, entry, signal);
+  // An unmapped header is the verdict's header_unmapped; an ambiguous one keeps its reason here.
+  if (isMiss(headerRead) && headerRead.reason === "ambiguous_mapping")
+    state.issue("vb_header", null, stub.headerVa, headerRead);
+  const runtime = await resolveRuntime(source, artifact, vb, entry, state);
   if (
     isMiss(headerRead) ||
     !headerRead.bytes.subarray(0, 4).equals(VB_HEADER_MAGIC)
@@ -464,7 +475,7 @@ const resolveRuntime = async (
   artifact: VisualBasicReport["artifact"],
   vb: VbImage,
   entry: VisualBasicEntry,
-  signal: AbortSignal | undefined,
+  state: Decode,
 ): Promise<VisualBasicReport["runtime"]> => {
   const thunk = await vb.read(
     vb.base + entry.call_target_rva,
@@ -476,21 +487,36 @@ const resolveRuntime = async (
   const iatRva = slot - vb.base;
   let imports;
   try {
+    // The shared parser's ceilings, not its per-call defaults: this call's
+    // reads are already bounded by max_file_bytes.
     imports = await parsePeImportsFromHandle(
       source,
       artifact,
-      inspectPeImportsInputSchema.parse({ path: artifact.path }),
-      signal,
+      inspectPeImportsInputSchema.parse({
+        path: artifact.path,
+        max_dlls: PE_IMPORT_BUDGETS.max_dlls.maximum,
+        max_functions: PE_IMPORT_BUDGETS.max_functions.maximum,
+        max_text_bytes: PE_IMPORT_BUDGETS.max_text_bytes.maximum,
+      }),
+      state.signal,
     );
   } catch (cause) {
-    // An import table the shared parser cannot read leaves the call unresolved.
+    // The call stays unresolved, and why is kept with the IAT slot it jumps through.
     if (
       cause instanceof BinaryFormatFailure ||
       cause instanceof BinaryMappingFailure ||
       cause instanceof BinaryResourceFailure ||
       isBinaryStringReadLimit(cause)
-    )
+    ) {
+      state.issue("imports", null, slot, {
+        reason: "imports_unreadable",
+        message:
+          cause instanceof BinaryResourceFailure
+            ? `The import table exceeds the shared import reader's fixed ceiling: ${cause.message}`
+            : `The import table could not be read: ${cause.message}`,
+      });
       return null;
+    }
     throw cause;
   }
   for (const dll of imports.imports) {
@@ -649,7 +675,20 @@ const readMethodNames = async (
 }> => {
   const names: (VisualBasicAnsiString | null)[] = [];
   let unresolved = 0;
-  if (isNullVbPointer(descriptor.methodNames)) return { names, unresolved };
+  if (descriptor.methodCount === 0) return { names, unresolved };
+  if (isNullVbPointer(descriptor.methodNames)) {
+    // Standard modules expose no interface, and VB6 emits no names table for
+    // them (69 of 73 modules in the real executables checked).
+    if (!hasOptionalObjectInfo(descriptor.typeFlags))
+      return { names, unresolved };
+    state.issue(
+      "public_object_descriptor.method_names",
+      index,
+      descriptor.methodNames,
+      nullTable(descriptor.methodCount, "method names"),
+    );
+    return { names, unresolved };
+  }
   for (let slot = 0; slot < descriptor.methodCount; slot += 1) {
     if (!state.admit("methods")) break;
     const slotVa = wrap32(descriptor.methodNames + slot * 4);
@@ -684,8 +723,16 @@ const readPcodeMethods = async (
   info: ReturnType<typeof decodeObjectInfo>,
 ): Promise<VisualBasicMethod[]> => {
   // A table that aliases the constant pool holds no methods.
-  if (isNullVbPointer(info.methods) || info.methods === info.constants)
+  if (info.methodCount === 0 || info.methods === info.constants) return [];
+  if (isNullVbPointer(info.methods)) {
+    state.issue(
+      "object_info.methods",
+      index,
+      info.methods,
+      nullTable(info.methodCount, "methods"),
+    );
     return [];
+  }
   const methods: VisualBasicMethod[] = [];
   for (let slot = 0; slot < info.methodCount; slot += 1) {
     if (!state.admit("methods")) break;
@@ -716,21 +763,29 @@ const readPcodeMethod = async (
     argument_bytes: null,
   };
   if (isNullVbPointer(entry)) return { ...none, entry_va: null, code: "null" };
-  const notPcode = {
+  const classified = (code: "not-p-code" | "unknown") => ({
     ...none,
     entry_va: hex(entry),
-    code: "not-p-code" as const,
-  };
-  const probe = vb.index.prefix(BigInt(entry), VB_PCODE_STUB_PROBE_BYTES);
-  if (probe === null) return notPcode;
+    code,
+  });
+  const entryPlace = vb.place(entry, 1);
+  if (isMiss(entryPlace)) {
+    state.issue("object_info.methods.entry", index, entry, entryPlace);
+    return classified("unknown");
+  }
+  // The entry's first byte is file-backed, so its prefix is at least one byte.
+  const probe = vb.index.prefix(BigInt(entry), VB_PCODE_STUB_PROBE_BYTES)!;
   const stubTarget = readPcodeStubDescriptor(
     await vb.source.readRange(probe.offset, probe.size),
   );
   const descriptorVa = stubTarget ?? entry;
   const descriptorRead = await vb.read(descriptorVa, VB_PROC_DSC_INFO_BYTES);
-  if (isMiss(descriptorRead)) return notPcode;
+  if (isMiss(descriptorRead)) {
+    state.issue("proc_dsc_info", index, descriptorVa, descriptorRead);
+    return classified("unknown");
+  }
   const descriptor = decodeProcDscInfo(descriptorRead.bytes);
-  if (descriptor.objectInfo !== infoVa) return notPcode;
+  if (descriptor.objectInfo !== infoVa) return classified("not-p-code");
   const pcodeVa = descriptorVa - descriptor.pcodeBytes;
   const pcodePlace = vb.place(pcodeVa, descriptor.pcodeBytes);
   if (isMiss(pcodePlace)) state.issue("p_code", index, pcodeVa, pcodePlace);
@@ -753,8 +808,16 @@ const readControls = async (
   index: number,
   optional: ReturnType<typeof decodeOptionalObjectInfo>,
 ): Promise<VisualBasicControl[]> => {
-  if (optional.controlCount === 0 || isNullVbPointer(optional.controls))
+  if (optional.controlCount === 0) return [];
+  if (isNullVbPointer(optional.controls)) {
+    state.issue(
+      "optional_object_info.controls",
+      index,
+      optional.controls,
+      nullTable(optional.controlCount, "controls"),
+    );
     return [];
+  }
   const controls: VisualBasicControl[] = [];
   for (let slot = 0; slot < optional.controlCount; slot += 1) {
     if (!state.admit("controls")) break;
@@ -803,7 +866,16 @@ const readGuiTable = async (
   state: Decode,
   header: ReturnType<typeof decodeVbHeader>,
 ): Promise<VisualBasicGuiEntry[]> => {
-  if (header.formCount === 0 || isNullVbPointer(header.guiTable)) return [];
+  if (header.formCount === 0) return [];
+  if (isNullVbPointer(header.guiTable)) {
+    state.issue(
+      "vb_header.gui_table",
+      null,
+      header.guiTable,
+      nullTable(header.formCount, "forms"),
+    );
+    return [];
+  }
   const entries: VisualBasicGuiEntry[] = [];
   for (let index = 0; index < header.formCount; index += 1) {
     state.signal?.throwIfAborted();
