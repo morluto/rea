@@ -26,7 +26,7 @@ const unsupportedRuntime = unsupportedRuntimeMessage(
   packageJson.engines?.node,
   process.versions.node,
 );
-if (unsupportedRuntime !== undefined) {
+if (unsupportedRuntime !== undefined && !process.versions.bun) {
   process.stderr.write(`${unsupportedRuntime}\n`);
   process.exit(1);
 }

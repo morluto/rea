@@ -241,6 +241,23 @@ const runSetupWorkflow = async (
       ...providerEnvironment,
       REA_MCP_TOOL_CATALOG_PROFILE: options.toolCatalogProfile,
     };
+  if (options.pythonRunner === "uv")
+    providerEnvironment = {
+      ...providerEnvironment,
+      REA_PYTHON_RUNNER: "uv",
+      ...(options.uvPythonPath !== undefined &&
+      providerEnvironment.REA_PWNTOOLS_PYTHON === undefined
+        ? { REA_PWNTOOLS_PYTHON: options.uvPythonPath }
+        : {}),
+    };
+  else if (options.pythonRunner === "none") {
+    const { REA_PWNTOOLS_PYTHON: _omittedPython, ...rest } =
+      providerEnvironment;
+    providerEnvironment = {
+      ...rest,
+      REA_PYTHON_RUNNER: "none",
+    };
+  }
   clientStates = discovery.clientStates;
   progress.clientStates = clientStates;
   // Only an explicit request selects an installation this host cannot run;

@@ -262,6 +262,39 @@ describe("runtime admission dispatch", () => {
       }
     },
   );
+
+  workspaceCliTest(
+    "admits a Bun runtime when its Node compatibility version is outside the engines range",
+    async ({ processes, workspace }) => {
+      await installCliRuntime(
+        workspace,
+        'export const closeCliResources = () => {}; export const createCli = () => ({ serve: () => process.stdout.write("runtime-served\\n") });\n',
+      );
+      await workspace.write(
+        "package.json",
+        JSON.stringify({
+          type: "module",
+          version: "1.0.0",
+          engines: { node: ">=999.0.0" },
+        }),
+      );
+      // Exercise the launcher's runtime detection without requiring Bun in CI.
+      const reportBunVersion =
+        "Object.defineProperty(process.versions, 'bun', { value: '1.0.0' });";
+      const result = await processes.run(
+        process.execPath,
+        [
+          "--import",
+          `data:text/javascript,${encodeURIComponent(reportBunVersion)}`,
+          workspace.path("scripts/rea.mjs"),
+          "fixture",
+        ],
+        { cwd: workspace.root },
+      );
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.stdout).toBe("runtime-served\n");
+    },
+  );
 });
 
 describe("executable dispatcher", () => {
