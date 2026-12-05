@@ -44,10 +44,8 @@ import {
   ghidraDolProfileParameters,
 } from "./GhidraDolProfile.js";
 
-import {
-  ghidraProcessorUnsupportedReason,
-  isGhidraPspTarget,
-} from "./GhidraPspProfile.js";
+import { ghidraProcessorUnsupportedReason } from "./GhidraProcessorAdmission.js";
+import { isGhidraPspTarget } from "./GhidraPspProfile.js";
 import { resolveGhidraPspExtension } from "./GhidraPspExtension.js";
 import {
   NATIVE_AOT_MAX_REPORT_BYTES,
@@ -144,15 +142,15 @@ export const resolveGhidraAnalysisProfile = async (
     return Promise.resolve(
       err(new ProviderAdapterError(identity.id, "resolve_analysis_profile")),
     );
-  const mipsReason = ghidraProcessorUnsupportedReason(target);
-  if (mipsReason !== null)
+  const processorReason = ghidraProcessorUnsupportedReason(target);
+  if (processorReason !== null)
     return Promise.resolve(
       err(
         unsupportedTarget(
           "resolve_analysis_profile",
           target.path,
           target.format,
-          mipsReason,
+          processorReason,
         ),
       ),
     );
