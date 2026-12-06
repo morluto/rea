@@ -33,6 +33,7 @@ import {
   xmlTrimmedAttribute,
   xmlTrimmedDirectText,
 } from "../domain/xmlDocument.js";
+import { joinCoverageStatus } from "../domain/coverage.js";
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
 import { hasZipSignature } from "../domain/zipPackageFormat.js";
 import {
@@ -606,7 +607,12 @@ export const parseNugetNupkg = async (
       contents,
       nuspec,
       coverage: {
-        status: listing.status,
+        // Without decoded nuspec metadata, the package identity, license,
+        // repository and dependencies went unread: a known gap.
+        status:
+          metadata.identity === null
+            ? joinCoverageStatus([listing.status, "partial"])
+            : listing.status,
         entries: contents.length,
         examined_nuspec_bytes: nuspec?.bytes ?? 0,
       },

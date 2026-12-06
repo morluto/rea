@@ -85,8 +85,9 @@ fails without a partial inventory.
 
 Missing, malformed, path-traversal, or duplicate-name members succeed with
 the ZIP inventory and explicit limitations. A vsixmanifest DOCTYPE is
-unsupported. This workflow does not install extensions, verify signatures, or
-execute bundled code. Package identity and contributes metadata are
-publisher-provided and do not establish extension safety.
+unsupported. When either manifest is not read, coverage is `partial`. This
+workflow does not install extensions, verify signatures, or execute bundled
+code. Package identity and contributes metadata are publisher-provided and do
+not establish extension safety.
 
 Evidence parameters retain only caller-selected controls; execution resolves omitted budgets from the documented defaults.

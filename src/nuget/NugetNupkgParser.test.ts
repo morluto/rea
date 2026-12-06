@@ -242,6 +242,7 @@ it("inventories a package with no .nuspec and leaves identity unknown", async ()
   expect(report.identity).toBeNull();
   expect(report.nuspec).toBeNull();
   expect(report.contents.some((entry) => entry.role === "lib")).toBe(true);
+  expect(report.coverage.status).toBe("partial");
   expect(report.limitations).toContain(NUPKG_LIMITATIONS.noNuspec);
 });
 
@@ -253,6 +254,7 @@ it("inventories a package with an ambiguous pair of root .nuspec members", async
   expect(
     report.contents.filter((entry) => entry.role === "nuspec"),
   ).toHaveLength(2);
+  expect(report.coverage.status).toBe("partial");
   expect(report.limitations).toContain(NUPKG_LIMITATIONS.ambiguousRootNuspec);
 });
 
@@ -261,7 +263,53 @@ it("inventories a package whose .nuspec is not well-formed XML", async () => {
   const report = await parseFixtureReport(bytes);
   expect(report.identity).toBeNull();
   expect(report.nuspec?.path).toBe("Demo.Package.nuspec");
+  expect(report.coverage.status).toBe("partial");
   expect(report.limitations).toContain(NUPKG_LIMITATIONS.malformedNuspec);
+});
+
+it.each([
+  [
+    "declares a document type",
+    "<!DOCTYPE package><package><metadata><id>Demo.Package</id></metadata></package>",
+    "The selected .nuspec declares a document type, which is unsupported.",
+  ],
+  [
+    "has a root other than package",
+    "<manifest><metadata><id>Demo.Package</id></metadata></manifest>",
+    "The selected .nuspec root element is not package.",
+  ],
+  [
+    "has no metadata element",
+    "<package><files /></package>",
+    "The selected .nuspec has no metadata element.",
+  ],
+] as const)(
+  "reports partial coverage when the selected .nuspec %s",
+  async (_label, nuspec, limitation) => {
+    const bytes = await nugetNupkgFixture({ nuspec, includeRels: false });
+    const report = await parseFixtureReport(bytes);
+    expect(report.identity).toBeNull();
+    expect(report.coverage.status).toBe("partial");
+    expect(report.limitations).toContain(limitation);
+  },
+);
+
+it("keeps complete coverage for a decoded .nuspec that declares no identity", async () => {
+  const bytes = await nugetNupkgFixture({
+    nuspec: "<package><metadata /></package>",
+    includeRels: false,
+  });
+  const report = await parseFixtureReport(bytes);
+  expect(report.identity).toEqual({
+    id: null,
+    version: null,
+    authors: null,
+    description: null,
+  });
+  expect(report.coverage.status).toBe("complete");
+  expect(report.limitations).toContain(
+    "The selected .nuspec metadata did not include id, version, authors, or description.",
+  );
 });
 
 it("counts an unreadable manifest's bytes and keeps its selected path", async () => {
@@ -279,7 +327,11 @@ it("counts an unreadable manifest's bytes and keeps its selected path", async ()
       bytes: manifest.length,
       source: "root-nuspec",
     },
-    coverage: { entries: 1, examined_nuspec_bytes: manifest.length },
+    coverage: {
+      status: "partial",
+      entries: 1,
+      examined_nuspec_bytes: manifest.length,
+    },
   });
   expect(report.dependency_groups).toEqual([]);
   expect(report.limitations).toContain(
@@ -860,7 +912,7 @@ it.each(["/FIRST.nuspec", "/First.nuspec", "/first.nuspec"])(
     expect(report.identity).toBeNull();
     expect(report.nuspec).toBeNull();
     expect(report.coverage).toMatchObject({
-      status: "complete",
+      status: "partial",
       examined_nuspec_bytes: 0,
     });
     expect(report.contents.map((entry) => entry.name)).toEqual(
@@ -921,7 +973,10 @@ it("reports an encrypted manifest above the metadata budget without decoding it"
     bytes: null,
     source: "root-nuspec",
   });
-  expect(report.coverage.examined_nuspec_bytes).toBe(0);
+  expect(report.coverage).toMatchObject({
+    status: "partial",
+    examined_nuspec_bytes: 0,
+  });
   expect(report.contents[0]?.encrypted).toBe(true);
 });
 

@@ -107,9 +107,10 @@ handle without buffering the entire archive in memory. At most
 fails without a partial inventory.
 
 Missing, ambiguous, or malformed `.nuspec` members succeed with the ZIP
-inventory and explicit limitations. This workflow does not restore packages,
-verify signatures, or select assets the way `dotnet restore` would. Member
-roles are folder conventions in ZIP names. Package identity, license,
+inventory and explicit limitations. The package metadata is then not read, so
+`identity` is `null` and coverage is `partial`. This workflow does not restore
+packages, verify signatures, or select assets the way `dotnet restore` would.
+Member roles are folder conventions in ZIP names. Package identity, license,
 repository, and dependency metadata are publisher-provided and do not establish
 package safety.
 
