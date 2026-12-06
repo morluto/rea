@@ -20,7 +20,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 if os.name == "nt":
     import ctypes
@@ -162,15 +162,27 @@ def _bridge_max_request_bytes_recovery():
     )
 
 
-def _frame_limit_exceeded():
+def _frame_limit_exceeded(limit_bytes: int = MAX_FRAME_BYTES):
     return ValueError(
         "frame-limit-exceeded: Bridge request exceeds the %d-byte payload limit. %s"
-        % (MAX_FRAME_BYTES, _bridge_max_request_bytes_recovery())
+        % (limit_bytes, _bridge_max_request_bytes_recovery())
+    )
+
+
+def _hello_frame_limit_exceeded(limit_bytes: int) -> ValueError:
+    return ValueError(
+        "frame-limit-exceeded: Bridge hello exceeds the fixed %d-byte payload limit. "
+        "Send a smaller hello." % limit_bytes
     )
 
 
 SOCKET_TIMEOUT_SECONDS = 20
 AUTH_FRAME_TIMEOUT_SECONDS = 1
+# The hello carries a 64-character hex nonce and nothing else, so it is read
+# under a fixed ceiling instead of the request budget. Otherwise an
+# unauthenticated peer can make the bridge buffer a maximum-sized command
+# before it has proven it may send one.
+HELLO_FRAME_MAX_BYTES = 4 * 1024
 # The client request deadline. The authenticated frame read may use up to
 # this long; it does not grow past it when the byte ceiling is raised.
 REQUEST_DEADLINE_SECONDS = 25
@@ -772,7 +784,10 @@ class _BridgeServer(threading.Thread):
                 connection.settimeout(AUTH_FRAME_TIMEOUT_SECONDS)
                 authenticated = False
                 try:
-                    hello = self._receive_frame(connection)
+                    hello = self._receive_frame(
+                        connection, AUTH_FRAME_TIMEOUT_SECONDS, HELLO_FRAME_MAX_BYTES,
+                        limit_error=_hello_frame_limit_exceeded,
+                    )
                     if not isinstance(hello, dict) or hello.get("kind") != "rea-auth-v2" or not isinstance(hello.get("nonce"), str) or len(hello["nonce"]) != 64:
                         self._send(connection, {"ok": False, "error": "authentication-failed"})
                         return
@@ -880,20 +895,23 @@ class _BridgeServer(threading.Thread):
     def _receive_frame(
         connection: socket.socket,
         timeout_seconds: float = AUTH_FRAME_TIMEOUT_SECONDS,
+        max_frame_bytes: int = MAX_FRAME_BYTES,
+        *,
+        limit_error: Callable[[int], ValueError] = _frame_limit_exceeded,
     ) -> dict[str, Any]:
         data = bytearray()
         deadline = time.monotonic() + timeout_seconds
         newline = -1
         while newline < 0:
-            if len(data) > MAX_FRAME_BYTES:
-                raise _frame_limit_exceeded()
+            if len(data) > max_frame_bytes:
+                raise limit_error(max_frame_bytes)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise socket.timeout("authentication frame timed out")
             connection.settimeout(remaining)
-            # MAX_FRAME_BYTES limits the JSON payload; the terminating LF is
+            # max_frame_bytes limits the JSON payload; the terminating LF is
             # framing and may be the one byte beyond that payload budget.
-            part = connection.recv(min(65536, MAX_FRAME_BYTES + 1 - len(data)))
+            part = connection.recv(min(65536, max_frame_bytes + 1 - len(data)))
             if not part:
                 raise ValueError("incomplete authentication frame")
             scanned = len(data)
@@ -901,8 +919,8 @@ class _BridgeServer(threading.Thread):
             # The delimiter is one byte, so it cannot straddle a chunk.
             # Search only the bytes just received.
             newline = data.find(b"\n", scanned)
-        if newline > MAX_FRAME_BYTES:
-            raise _frame_limit_exceeded()
+        if newline > max_frame_bytes:
+            raise limit_error(max_frame_bytes)
         if newline != len(data) - 1:
             raise ValueError("invalid framed request")
         value = json.loads(bytes(data[:newline]))
