@@ -571,6 +571,7 @@
 * **desktop:** reuse the captured state alias type ([#17021](https://github.com/morluto/rea/issues/17021)) ([25e9c60](https://github.com/morluto/rea/commit/25e9c60b2cfef0c874427148c97ef8fb23c43949))
 * **desktop:** reuse withheld export refusal helper ([#15580](https://github.com/morluto/rea/issues/15580)) ([38de12c](https://github.com/morluto/rea/commit/38de12c9b9ff0c9f71a2df79bfd19dfc58e2551a))
 * **desktop:** reuse XML member counts in draft checks ([#16477](https://github.com/morluto/rea/issues/16477)) ([24ac6b6](https://github.com/morluto/rea/commit/24ac6b67cf1a519abc8483d214d1bec8fa649e4c))
+* **desktop:** reuse XML text ancestor order ([#17317](https://github.com/morluto/rea/issues/17317)) ([0550f5f](https://github.com/morluto/rea/commit/0550f5f0b413611015d8979562b5ca134be596d1))
 * **desktop:** reuse XML text candidate projection ([#16001](https://github.com/morluto/rea/issues/16001)) ([aad8b47](https://github.com/morluto/rea/commit/aad8b47f7eea3c2208eeac4baf8d0dff9d3374f4))
 * **desktop:** share checkpoint difference rows ([#16425](https://github.com/morluto/rea/issues/16425)) ([00c8617](https://github.com/morluto/rea/commit/00c8617f6932c7d939946974b1c97261a382b92f))
 * **desktop:** share checkpoint version traversal ([#16272](https://github.com/morluto/rea/issues/16272)) ([ad6f213](https://github.com/morluto/rea/commit/ad6f2130ed0871969eba7889cc53718debad50c9))
