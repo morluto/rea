@@ -1937,6 +1937,7 @@
 * **mcp:** share the analysis settings ASAR fixture ([#16545](https://github.com/morluto/rea/issues/16545)) ([1fb434f](https://github.com/morluto/rea/commit/1fb434f637709543110f9f9417dbcbc779b7041e))
 * **mcp:** share the expected missing evidence link ([#17658](https://github.com/morluto/rea/issues/17658)) ([6aa0919](https://github.com/morluto/rea/commit/6aa09190ae95fd512ba1434e552303f5b795afbf))
 * **mcp:** share the recovery session status reader ([#17518](https://github.com/morluto/rea/issues/17518)) ([e888b1c](https://github.com/morluto/rea/commit/e888b1c276957e1c8075654810dbca634766e225))
+* **mcp:** share the unavailable Go source coverage expectation ([#17670](https://github.com/morluto/rea/issues/17670)) ([c7b1cd1](https://github.com/morluto/rea/commit/c7b1cd1153188d1ab053c692fb876769bca63dcb))
 * **mcp:** share web bundle view fixture calls ([#16352](https://github.com/morluto/rea/issues/16352)) ([80108ae](https://github.com/morluto/rea/commit/80108ae89e6df3ee5a979ac22329f5c9c60ec287))
 * **mcp:** verify canonical EVM detail guidance ([#16843](https://github.com/morluto/rea/issues/16843)) ([7885379](https://github.com/morluto/rea/commit/78853792fbf8a5ed036127802105f923302c80ac))
 * **media:** share coverage limitation assertions ([#17367](https://github.com/morluto/rea/issues/17367)) ([ee10249](https://github.com/morluto/rea/commit/ee102492d1c62c4a522d5092fcd29dab6eea42c1))
