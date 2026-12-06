@@ -1052,6 +1052,7 @@
 * **nativeaot:** share report header and partial fields ([#17217](https://github.com/morluto/rea/issues/17217)) ([e0e77f5](https://github.com/morluto/rea/commit/e0e77f53e7f7d41e84d088e2cab0e6a89f0aead3))
 * **native:** reuse prefix-backed hardening reads ([#15882](https://github.com/morluto/rea/issues/15882)) ([0ca5e57](https://github.com/morluto/rea/commit/0ca5e5733e5c4861e4abd75a169fc7cd7a20bdb3))
 * **native:** share NativeAOT summary fields ([#16332](https://github.com/morluto/rea/issues/16332)) ([20230a1](https://github.com/morluto/rea/commit/20230a138dd9d3854ffcf9bc3bc5c4968f5c00cd))
+* **native:** share NativeAOT table iteration ([#17616](https://github.com/morluto/rea/issues/17616)) ([6ae81f9](https://github.com/morluto/rea/commit/6ae81f904006edba6c7e2a72843c8bc5f30c47d9))
 * **native:** share segment schema fields ([#16680](https://github.com/morluto/rea/issues/16680)) ([8fe0e78](https://github.com/morluto/rea/commit/8fe0e785ec4293cb3e753096053b331220dea2f1))
 * **native:** share single-observation Mach-O UUID reconciliation ([#17300](https://github.com/morluto/rea/issues/17300)) ([13ffe9b](https://github.com/morluto/rea/commit/13ffe9b42fb05cee7cd0c76ceab2b8fc0bb862d8))
 * **native:** share toolchain marker construction ([#17252](https://github.com/morluto/rea/issues/17252)) ([0d183b5](https://github.com/morluto/rea/commit/0d183b58e9a01ceaac884495b82e46cf55af14b3))
