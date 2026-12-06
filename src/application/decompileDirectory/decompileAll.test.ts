@@ -1996,7 +1996,16 @@ describe("decompile_all output directory lease", () => {
         resource: "capacity",
         retryable: true,
         reportedLimits: { holder_process_id: process.pid },
+        recovery: expect.objectContaining({ measuredExhaustion: true }),
       });
+      const projected = projectAnalysisError(refused.error);
+      expect(projected).toMatchObject({
+        code: "resource_constraint",
+        retryable: true,
+        details: { operation: "decompile_all", resource: "capacity" },
+      });
+      expect(projected.details).not.toHaveProperty("limit");
+      expect(projected.details).not.toHaveProperty("refusal");
       expect(of(competing.calls, "procedure_pseudo_code")).toHaveLength(0);
     }, [
       async () => {

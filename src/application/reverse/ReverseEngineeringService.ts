@@ -606,6 +606,8 @@ export class ReverseEngineeringService {
             },
             {
               retryable: true,
+              // Live concurrency and reserved-output admission free as active commands finish.
+              measuredExhaustion: true,
               remediationAction: `Wait for active objdump or rizin work to finish, then retry, or lower max_output_bytes to fit the ${String(MAX_ACTIVE_CAPTURE_BYTES)}-byte aggregate capture admission. This live capacity has no runtime override; command_timeout_ms does not raise it. No restart is required.`,
             },
           ),
