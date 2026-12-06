@@ -1762,6 +1762,7 @@
 * **providers:** assert the specific refusal behind each bare toThrow ([#15528](https://github.com/morluto/rea/issues/15528)) ([9fabd03](https://github.com/morluto/rea/commit/9fabd0323f6b47a89d35eab41e4ddb5f56e68db4))
 * **providers:** name the refusal behind bare toThrow assertions ([#15525](https://github.com/morluto/rea/issues/15525)) ([182cca1](https://github.com/morluto/rea/commit/182cca1cbebf65bbf4814622eab5c67704937816))
 * **providers:** share effect declarations for inert fixtures ([#15204](https://github.com/morluto/rea/issues/15204)) ([4766b20](https://github.com/morluto/rea/commit/4766b20a1ea64bd8bd57f272ece9ab65c3943f16))
+* **pyc:** share bytecode artifact fixtures ([#17352](https://github.com/morluto/rea/issues/17352)) ([9db36ae](https://github.com/morluto/rea/commit/9db36ae19d4379842f838eddb219414747d23cf7))
 * **pyinstaller:** reuse interned PYZ fixture builder ([#15617](https://github.com/morluto/rea/issues/15617)) ([f8ed8c7](https://github.com/morluto/rea/commit/f8ed8c70af259eeefd3d5aa48fc9912f6011c819))
 * **pyinstaller:** share stored data member fixtures ([#17082](https://github.com/morluto/rea/issues/17082)) ([9aa48b0](https://github.com/morluto/rea/commit/9aa48b05b884bf05ccd9a5680bda8d8833d89535))
 * **pyinstaller:** share stored PYZ member fixtures ([#15643](https://github.com/morluto/rea/issues/15643)) ([a3a57ef](https://github.com/morluto/rea/commit/a3a57ef998c990a546767e0692012940063b858b))
