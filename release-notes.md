@@ -1580,6 +1580,7 @@
 * **cli:** share default parser export comparison fixtures ([#16550](https://github.com/morluto/rea/issues/16550)) ([6aa3ae4](https://github.com/morluto/rea/commit/6aa3ae45b15372191d47c52b725abf24a4cb470d))
 * **cli:** share delimited selection fixture arguments ([#16639](https://github.com/morluto/rea/issues/16639)) ([235bd94](https://github.com/morluto/rea/commit/235bd94871c739316e863bdc86e5791b4105ac68))
 * **cli:** share dylib resolution JSON requests ([#17056](https://github.com/morluto/rea/issues/17056)) ([d8b506a](https://github.com/morluto/rea/commit/d8b506a49e37ca69df62e521e4f5125bdf443e4d))
+* **cli:** share execution failure projection fixtures ([#17644](https://github.com/morluto/rea/issues/17644)) ([fa551f1](https://github.com/morluto/rea/commit/fa551f145b76b0e0362fcd1d32ba50f4fc266465))
 * **cli:** share expected require resolution edges ([#16298](https://github.com/morluto/rea/issues/16298)) ([2ecbb73](https://github.com/morluto/rea/commit/2ecbb734c8ea487bdcc484ed4281708d57b2dea1))
 * **cli:** share failure-output fixture setup ([#16344](https://github.com/morluto/rea/issues/16344)) ([085ffaf](https://github.com/morluto/rea/commit/085ffaf5f388f48b7cbb0c562ce2c0b10896d51a))
 * **cli:** share failure-output metadata fixtures ([#16875](https://github.com/morluto/rea/issues/16875)) ([264db87](https://github.com/morluto/rea/commit/264db8736457a839a7340c2588d7d9020186bfdb))
