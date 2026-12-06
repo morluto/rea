@@ -333,7 +333,7 @@ export const BROWSER_TOOL_CONTRACTS = [
     cli: true,
     ...toolContractMetadata("capture_web_screenshot", browserEvidenceEffects),
     description:
-      "Capture the current visible viewport of one configured page as an inline, content-addressed PNG artifact. The operation never scrolls, navigates, or evaluates page JavaScript.",
+      "Capture the visible viewport, or with full_page the whole page layout, of one configured page as an inline, content-addressed PNG artifact. An optional viewport is emulated for the capture and cleared afterwards. The operation never scrolls, navigates, or evaluates page JavaScript.",
     kind: "browser-provider",
     inputSchema: captureWebScreenshotInputSchema,
     outputSchema: screenshotOutputSchema,
