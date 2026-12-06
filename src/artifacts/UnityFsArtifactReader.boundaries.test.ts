@@ -300,8 +300,11 @@ describe("UnityFS allocation and malformed-input boundaries", () => {
     bytes.fill(0x61, 64 + 34 + 20, 64 + 34 + 20 + 41 + 18);
     const reader = new UnityFsArtifactReader(await fixture(bytes));
     try {
+      // A short read is named as truncation; "malformed" would send a caller to the
+      // structural recovery for a file that is merely cut off.
       await expect(collectEntries(reader)).rejects.toMatchObject({
         reason: "truncated",
+        message: expect.stringContaining("UnityFS is truncated:"),
       });
     } finally {
       await reader.close();
