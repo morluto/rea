@@ -7,14 +7,19 @@ import {
 } from "../../../tests/fixtures/featureAssembly.js";
 import { inventoryManagedFeatures } from "./ManagedFeatureInventory.js";
 
-const inventory = (bytes: Buffer, maxEntries = 1024, maxTextBytes = 1 << 20) =>
+const inventory = (
+  bytes: Buffer,
+  maxEntries = 1024,
+  maxTextBytes = 1 << 20,
+  maxMetadataRepresentationBytes?: number,
+) =>
   inventoryManagedFeatures(
     bytes,
     { path: "/x/Demo.dll", sha256: "0".repeat(64), bytes: bytes.length },
     {
       max_entries: maxEntries,
       max_text_bytes: maxTextBytes,
-      max_metadata_representation_bytes: undefined,
+      max_metadata_representation_bytes: maxMetadataRepresentationBytes,
     },
   );
 
@@ -156,5 +161,46 @@ it("names a nested enum the same way in its definition and at its call sites", (
   expect(result.enum_arguments[0]).toMatchObject({
     enum: name,
     member: "Advanced",
+  });
+});
+
+it("marks coverage partial when a callee signature references a missing TypeDef", () => {
+  const result = inventory(featureAssembly({ brokenUseSignature: true }));
+  expect(result.coverage).toEqual({
+    status: "partial",
+    methods: 2,
+    undecoded_methods: 0,
+  });
+  expect(result.enum_arguments.map((site) => site.callee)).toEqual([
+    "External.Painter.Paint",
+    "External.Painter.Paint",
+  ]);
+  expect(
+    result.limitations.some((line) => line.includes("metadata issue")),
+  ).toBe(true);
+});
+
+it("charges retained callee parameter caches against max_metadata_representation_bytes", () => {
+  // 80 distinct callees x 50 i4 parameters = 4000 cached slots (64 KiB retained)
+  // while each individual signature is small (~13 KiB transient) and emits no extra rows.
+  const wide = featureAssembly({ wideCallees: { count: 80, params: 50 } });
+  const narrow = featureAssembly({ wideCallees: { count: 80, params: 1 } });
+  // A budget that fits the narrow callees must reject the wide parameter cache.
+  const budget = 95_000;
+  expect(inventory(narrow, 1024, 1 << 20, budget).coverage.status).toBe(
+    "complete",
+  );
+  const thrown = (() => {
+    try {
+      inventory(wide, 1024, 1 << 20, budget);
+    } catch (cause) {
+      return cause;
+    }
+    return undefined;
+  })();
+  expect(thrown).toBeInstanceOf(ParseFailureError);
+  expect((thrown as ParseFailureError).failure).toMatchObject({
+    kind: "limit",
+    limit: { name: "max_metadata_representation_bytes" },
   });
 });

@@ -31,6 +31,10 @@ export interface FeatureAssemblyOptions {
   readonly brokenUse?: boolean;
   /** Mode is nested in Program. */
   readonly nested?: boolean;
+  /** Use's signature names a missing TypeDef row. */
+  readonly brokenUseSignature?: boolean;
+  /** Extra distinct non-enum callees with many parameters called from Main. */
+  readonly wideCallees?: { readonly count: number; readonly params: number };
 }
 
 export const featureAssembly = (
@@ -39,6 +43,14 @@ export const featureAssembly = (
   const { offsets } = managedUserStringHeap(USER_STRINGS);
   const literal = (index: number) => token(0x7000_0000 | offsets[index]!);
   const use = token(0x0600_0001);
+  const extraCallees = options.wideCallees;
+  const wideCalls =
+    extraCallees === undefined
+      ? []
+      : Array.from({ length: extraCallees.count }, (_, index) => [
+          0x28,
+          ...token(0x0600_0003 + index),
+        ]);
   // One instruction per row, with its IL offset.
   const main = [
     [options.unsigned === true ? 0x15 : 0x1b], // 0: ldc.i4.5, or ldc.i4.m1
@@ -56,8 +68,19 @@ export const featureAssembly = (
     [0x2b, 0x01], // 29: br.s 32
     [0x1b], // 31: ldc.i4.5
     [0x28, ...use], // 32: call Use(Mode), a join: not attributed
+    ...wideCalls,
     [0x2a], // 37: ret
   ].flat();
+  const bodyOf = (il: readonly number[]): Buffer => {
+    if (il.length < 64) return tiny(il);
+    const header = Buffer.alloc(12);
+    // Fat header: CorILMethod_FatFormat (3) | size=3 dwords (3 << 12).
+    header.writeUInt16LE(0x3003, 0);
+    header.writeUInt16LE(8, 2);
+    header.writeUInt32LE(il.length, 4);
+    header.writeUInt32LE(0, 8);
+    return Buffer.concat([header, Buffer.from(il)]);
+  };
   // TypeDefOrRef coded indexes: TypeDef row n is n << 2, TypeRef row n is (n << 2) | 1.
   const mode = 1 << 2;
   const shade = (4 << 2) | 1;
@@ -122,15 +145,29 @@ export const featureAssembly = (
     methods: [
       {
         name: "Use",
-        // modopt(System.Object) is TypeRef row 3.
+        // modopt(System.Object) is TypeRef row 3; TypeDef row 99 does not exist.
         signature: Buffer.from(
-          options.modifier === true
-            ? [0x00, 0x01, 0x01, 0x20, (3 << 2) | 1, 0x11, mode]
-            : [0x00, 0x01, 0x01, 0x11, mode],
+          options.brokenUseSignature === true
+            ? [0x00, 0x01, 0x01, 0x11, 0x81, 0x8c]
+            : options.modifier === true
+              ? [0x00, 0x01, 0x01, 0x20, (3 << 2) | 1, 0x11, mode]
+              : [0x00, 0x01, 0x01, 0x11, mode],
         ),
         body: options.brokenUse === true ? Buffer.from([0x00]) : tiny([0x2a]),
       },
-      { name: "Main", body: tiny(main) },
+      { name: "Main", body: bodyOf(main) },
+      ...(extraCallees === undefined
+        ? []
+        : Array.from({ length: extraCallees.count }, (_, index) => ({
+            name: `W${String(index)}`,
+            signature: Buffer.from([
+              0x00,
+              extraCallees.params,
+              0x01,
+              ...Array.from({ length: extraCallees.params }, () => 0x08),
+            ]),
+            body: tiny([0x2a]),
+          }))),
     ],
     // MemberRefParent coded index: TypeRef row n is (n << 3) | 1.
     memberRefs: [
