@@ -1820,6 +1820,7 @@
 * share artifact entry and coverage collection ([#16937](https://github.com/morluto/rea/issues/16937)) ([f97e823](https://github.com/morluto/rea/commit/f97e823e7d4cc5ad008001b2447c2ac0a9568366))
 * share the cooperative iterator completion helper ([#16923](https://github.com/morluto/rea/issues/16923)) ([3314cf2](https://github.com/morluto/rea/commit/3314cf250d2475c3f7a1cbc516584c6a9967380b))
 * share unrelated TOML value assertions ([#16928](https://github.com/morluto/rea/issues/16928)) ([2ee94d4](https://github.com/morluto/rea/commit/2ee94d4a18ec77d0ef8271cc26390ff83d549429))
+* **skills:** share manifest metadata fixtures ([#17344](https://github.com/morluto/rea/issues/17344)) ([7b8f6a6](https://github.com/morluto/rea/commit/7b8f6a6623ac03c389ec3738e666639bdd0267d4))
 * **snapshot:** reuse cached execution fixtures ([#16031](https://github.com/morluto/rea/issues/16031)) ([372be8c](https://github.com/morluto/rea/commit/372be8c5d0840c5ad1388c4b66679ba6d12d232a))
 * **snapshot:** share procedure cache fixtures ([#17109](https://github.com/morluto/rea/issues/17109)) ([b495bfc](https://github.com/morluto/rea/commit/b495bfcd1d50db25290e65cfd84ecb6a0a9fac43))
 * **sourcemaps:** share flat source map fixtures ([#16726](https://github.com/morluto/rea/issues/16726)) ([1e1d1b3](https://github.com/morluto/rea/commit/1e1d1b3f9372acd94ed0574a38598c2374071e99))
