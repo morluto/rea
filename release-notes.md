@@ -947,6 +947,7 @@
 * **managed:** share metadata row coordinates ([#16669](https://github.com/morluto/rea/issues/16669)) ([fac2475](https://github.com/morluto/rea/commit/fac247583d13f2d6275ddc3cc718a521f27ce4f9))
 * **managed:** share one-item limitation lists ([#17398](https://github.com/morluto/rea/issues/17398)) ([a6987c8](https://github.com/morluto/rea/commit/a6987c820db48cc0bc728d7e2c8c5ed1d59d0f72))
 * **managed:** share projected member page construction ([#15786](https://github.com/morluto/rea/issues/15786)) ([71eeaf5](https://github.com/morluto/rea/commit/71eeaf584f2c8b2df04b32f6d55248b4ab7e7de6))
+* **managed:** share snapshot limit reporting ([#17479](https://github.com/morluto/rea/issues/17479)) ([a530a88](https://github.com/morluto/rea/commit/a530a88476787a8e3a18869c9dea9fdef0b17cae))
 * **managed:** share the resolved type name shape ([#17157](https://github.com/morluto/rea/issues/17157)) ([509541c](https://github.com/morluto/rea/commit/509541cf5539afdb04072e2ffab8e387c6de6d73))
 * **managed:** share unresolved type name cache writes ([#17406](https://github.com/morluto/rea/issues/17406)) ([ee8d013](https://github.com/morluto/rea/commit/ee8d013b0d7e299c593cb3eecc3748096b2ec9b0))
 * **managed:** share user string diagnostics ([#17411](https://github.com/morluto/rea/issues/17411)) ([e0234f6](https://github.com/morluto/rea/commit/e0234f6e1ea11f84b601462c829478b58953e6d6))
