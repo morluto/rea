@@ -1,4 +1,5 @@
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
 import {
   readerIntegrityFailure,
@@ -493,8 +494,10 @@ export class TsharkCaptureProvider implements PacketCapturePort {
         limits: { selected: limits, defaults, output: outputControl },
         effectiveLimits,
         observedOutput: capturedOutput,
-        configurationHelp:
+        configurationHelp: toolSetupRemediation(
+          "tshark",
           "On Linux, supply TShark 4.x on PATH or through absolute REA_TSHARK_COMMAND, and util-linux prlimit through REA_TSHARK_PRLIMIT_COMMAND (default /usr/bin/prlimit).",
+        ),
         readerIntegrity: (failure) =>
           readerIntegrityFailure(operation, resourcePath, failure),
       });
