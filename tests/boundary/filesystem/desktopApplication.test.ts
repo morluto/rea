@@ -638,10 +638,10 @@ it("offers no member probes when no managed directory has a Unity reference witn
   // proposed for resource inventory.
   expect(report.next_probes.map((probe) => probe.operation)).toEqual([
     "inspect_managed_artifact",
-    "inspect_managed_artifact",
+    "inspect_artifact",
     "inspect_managed_artifact",
     "inspect_artifact",
-    "inspect_artifact",
+    "inspect_managed_artifact",
     "inspect_artifact",
   ]);
 });
@@ -2028,11 +2028,7 @@ it("points resource, protobuf and UniFFI artifacts at the tools that read them",
   await put(root, "Google.Protobuf.dll", "protobuf runtime");
   await put(root, "de/App.resources.dll", assembly);
   await put(root, "fr/App.resources.dll", assembly);
-  // Linkers size the export directory to cover its tables and names.
-  const engine = engineLibrary();
-  const optional = engine.readUInt32LE(0x3c) + 24;
-  engine.writeUInt32LE(0x400, optional + 112 + 4);
-  await put(root, "engine.dll", engine);
+  await put(root, "engine.dll", engineLibrary());
   const { report } = await inspect(root);
   const name = (path: string) => path.split(/[\\/]/u).slice(-2).join("/");
   expect(
@@ -2067,6 +2063,10 @@ it("points resource, protobuf and UniFFI artifacts at the tools that read them",
       ({ operation }) => operation === "inspect_uniffi_library",
     )?.rationale,
   ).toContain("namespace engine");
+  // Satellites get no probe of either kind, only the counted group.
+  expect(
+    report.next_probes.filter(({ path }) => path.endsWith(".resources.dll")),
+  ).toEqual([]);
   expect(report.deferred_probes).toContainEqual(
     expect.objectContaining({
       operation: "inspect_artifact",
@@ -2074,4 +2074,33 @@ it("points resource, protobuf and UniFFI artifacts at the tools that read them",
       count: 2,
     }),
   );
+});
+
+it("leaves libraries without UniFFI exports, or with malformed export directories, unmarked", async () => {
+  const root = await createTestTempDirectory("rea-desktop-no-uniffi-");
+  const engine = engineLibrary();
+  await put(root, "plain.dll", buildNativePeFixture());
+  // Repeated prefixes without the contract suffix cost one linear pass.
+  const decoy = Buffer.from(engine);
+  const at = decoy.indexOf("ffi_engine_uniffi_contract_version");
+  decoy.write("ffi_ffi_ffi_ffi_ffi_ffi_ffi_ffi_ff", at, "latin1");
+  for (
+    let index = decoy.indexOf("UNIFFI_META_");
+    index >= 0;
+    index = decoy.indexOf("UNIFFI_META_", index + 1)
+  )
+    decoy.write("ffi_ffi_ffi_", index, "latin1");
+  await put(root, "decoy.dll", decoy);
+  // An export directory whose name table lies outside the file.
+  const broken = Buffer.from(engine);
+  const optional = broken.readUInt32LE(0x3c) + 24;
+  broken.writeUInt32LE(0x7fff0000, optional + 112);
+  await put(root, "broken.dll", broken);
+  const { report } = await inspect(root);
+  expect(
+    report.files.flatMap(({ facts }) =>
+      facts.filter(({ kind }) => kind === "uniffi-export-convention"),
+    ),
+  ).toEqual([]);
+  expect(report.files.flatMap(({ issues }) => issues)).toEqual([]);
 });
