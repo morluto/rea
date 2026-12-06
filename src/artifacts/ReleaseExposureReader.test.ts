@@ -2478,16 +2478,19 @@ const binaryPlist = (key: string, value: Buffer): Buffer =>
 const plistObject = (type: number, length: number, body: Buffer): Buffer =>
   Buffer.concat([Buffer.from([(type << 4) | 0x0f, 0x10, length]), body]);
 
-const textEncodingFixture = () => {
-  const marker = "-----BEGIN PRIVATE KEY-----\n";
-  const inlineMap = `//${INLINE_MAP_PREFIX}${Buffer.from(
+const emptyModuleSourceMap = (): Buffer =>
+  Buffer.from(
     JSON.stringify({
       version: 3,
       sources: ["src/app.ts"],
       sourcesContent: ["export {};"],
       mappings: "",
     }),
-  ).toString("base64")}`;
+  );
+
+const textEncodingFixture = () => {
+  const marker = "-----BEGIN PRIVATE KEY-----\n";
+  const inlineMap = `//${INLINE_MAP_PREFIX}${emptyModuleSourceMap().toString("base64")}`;
 
   const utf16 = (text: string, order: "le" | "be"): Buffer => {
     const little = Buffer.from(`\ufeff${text}`, "utf16le");
@@ -4478,14 +4481,7 @@ const inspect = async (path: string, admission?: AsarHeaderAdmission) => {
 };
 
 describe("ReleaseExposureReader inline map reads", () => {
-  const map = Buffer.from(
-    JSON.stringify({
-      version: 3,
-      sources: ["src/app.ts"],
-      sourcesContent: ["export {};"],
-      mappings: "",
-    }),
-  ).toString("base64");
+  const map = emptyModuleSourceMap().toString("base64");
 
   const dataUrl = `data:application/json;base64,${map}`;
 
@@ -4631,14 +4627,7 @@ describe("ReleaseExposureReader inline map reads", () => {
 });
 
 describe("ReleaseExposureReader Bun module loaders", () => {
-  const inlineMap = Buffer.from(
-    JSON.stringify({
-      version: 3,
-      sources: ["src/app.ts"],
-      sourcesContent: ["export {};"],
-      mappings: "",
-    }),
-  ).toString("base64");
+  const inlineMap = emptyModuleSourceMap().toString("base64");
 
   it.each([
     ["js", 1, "exposed"],
@@ -4747,14 +4736,7 @@ describe("ReleaseExposureReader text-named scripts past the allowance", () => {
 });
 
 describe("ReleaseExposureReader Node shebang scripts", () => {
-  const dataUrl = `data:application/json;base64,${Buffer.from(
-    JSON.stringify({
-      version: 3,
-      sources: ["src/app.ts"],
-      sourcesContent: ["export {};"],
-      mappings: "",
-    }),
-  ).toString("base64")}`;
+  const dataUrl = `data:application/json;base64,${emptyModuleSourceMap().toString("base64")}`;
 
   const script = (shebang: string): string =>
     `${shebang}\nrun();\n//# sourceMappingURL=${dataUrl}\n`;
@@ -5211,14 +5193,7 @@ describe("ReleaseExposureReader map target allowance", () => {
 describe("ReleaseExposureReader script roles over a .map name", () => {
   it("reads a .map script an HTML file loads as JavaScript", async () => {
     const root = await createTestTempDirectory("rea-release-exposure-html-");
-    const map = Buffer.from(
-      JSON.stringify({
-        version: 3,
-        sources: ["src/app.ts"],
-        sourcesContent: ["export {};"],
-        mappings: "",
-      }),
-    ).toString("base64");
+    const map = emptyModuleSourceMap().toString("base64");
     await writeFile(
       join(root, "index.html"),
       '<script src="main.map"></script>',
@@ -5286,14 +5261,7 @@ describe("ReleaseExposureReader script roles over a .map name", () => {
 });
 
 describe("ReleaseExposureReader HTML script references", () => {
-  const inlineMap = `//${INLINE_MAP_PREFIX}${Buffer.from(
-    JSON.stringify({
-      version: 3,
-      sources: ["src/app.ts"],
-      sourcesContent: ["export {};"],
-      mappings: "",
-    }),
-  ).toString("base64")}\n`;
+  const inlineMap = `//${INLINE_MAP_PREFIX}${emptyModuleSourceMap().toString("base64")}\n`;
 
   const directory = async (
     files: Readonly<Record<string, string>>,
@@ -5856,14 +5824,7 @@ it("keeps a distinct normalized sibling linker map beside a declared one", async
 
 describe("ReleaseExposureReader expanded package member identity", () => {
   // Split so the test file does not end with a map directive of its own.
-  const inlineMapScript = `//# ${"sourceMappingURL"}=data:application/json;base64,${Buffer.from(
-    JSON.stringify({
-      version: 3,
-      sources: ["src/app.ts"],
-      sourcesContent: ["export {};"],
-      mappings: "",
-    }),
-  ).toString("base64")}\n`;
+  const inlineMapScript = `//# ${"sourceMappingURL"}=data:application/json;base64,${emptyModuleSourceMap().toString("base64")}\n`;
 
   it("matches an on-disk page's script target inside an expanded ASAR", async () => {
     const root = await createTestTempDirectory("rea-expanded-script-target-");
@@ -5893,14 +5854,7 @@ describe("ReleaseExposureReader expanded package member identity", () => {
       asarArchive([
         {
           name: "app.js.data",
-          bytes: Buffer.from(
-            JSON.stringify({
-              version: 3,
-              sources: ["src/app.ts"],
-              sourcesContent: ["export {};"],
-              mappings: "",
-            }),
-          ),
+          bytes: emptyModuleSourceMap(),
         },
       ]),
     );

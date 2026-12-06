@@ -1302,13 +1302,35 @@ not an atomic observation of a running process or whole-program class coverage.
 
 ## Native desktop observation
 
-`observe_native_ui` captures one explicitly selected existing PID/window ID.
-Screenshots use a selected-window ScreenCaptureKit
-filter on macOS 14+; accessibility reads stay within that window. Missing Screen
-Recording/Accessibility permissions produce actionable errors without broad
-capture or automatic permission prompts. Executable bytes and process launch
-time guard against a different target or PID reuse. AX selection requires one
-unique geometry match; ambiguity fails closed.
+`observe_native_ui` captures one explicitly selected existing PID/window ID on
+macOS (Mach-O targets) and Windows (PE targets).
+
+- On **macOS 14+**, screenshots use a selected-window ScreenCaptureKit filter
+  and accessibility reads use macOS Accessibility (`AXUIElement`) within that
+  window. Missing Screen Recording/Accessibility permissions produce actionable
+  errors without broad capture or automatic permission prompts. AX selection
+  requires one unique geometry match; ambiguity fails closed.
+- On **Windows x64**, each capture runs inside a Job-Object-owned worker process
+  loading the bundled native addon (`rea-windows-x64.node`). UI Automation
+  (`IUIAutomation` / `IUIAutomation2` with bounded connection and transaction
+  timeouts on a dedicated MTA thread) binds directly to the selected top-level
+  `HWND`, and selected-window screenshots use a pre-flight responsiveness check
+  (`IsHungAppWindow` and `SendMessageTimeoutW(WM_NULL)`) plus `PrintWindow` and
+  WIC PNG encoding. Because the worker runs inside an owned Job Object,
+  cancellation and `native_ui_deadline_ms` terminate even a hung capture without
+  abandoning host resources. Nodes include optional Windows metadata
+  (`automation_id`, `class_name`, Win32 `control_id`, `is_enabled`, and
+  `bounds`), and the window header includes its Win32 `class_name`. Minimized or
+  unpainted off-screen windows report a capture gap instead of returning a blank
+  image. Target identity pins the caller-selected executable read-only
+  (`FILE_SHARE_READ`), verifies the running process's live mapped image section
+  (`ProcessImageInformation` and `MemoryMappedFilenameInformation`) matches that
+  pinned file, cross-checks PE section metadata, and verifies the SHA-256
+  digest. Access denial on elevated or protected processes fails closed without
+  attempting elevation.
+
+On both platforms, executable file identity/bytes and process launch time guard
+against a different target or PID reuse.
 
 Accessibility node values preserve strings, finite numbers and booleans as their
 original JSON scalar types. Values that JSON cannot represent faithfully,
@@ -1328,9 +1350,12 @@ URL or unresolved executable path leaves identity unknown and reports
 after the initial capture remains an observation failure with collected facts.
 Permission and other helper failures retain their specific remediation text.
 
-`capture_native_ui_scenario` takes AX child-index paths for press, increment/
-decrement scrolling and text-value entry, or bounded waits. No global event
-injection is used. Unsupported AX actions fail explicitly. The result preserves
+`capture_native_ui_scenario` takes child-index paths for click, increment/
+decrement scrolling and text-value entry, or bounded waits. On macOS, actions
+use `AXPress`, `AXIncrement`/`AXDecrement`, and `AXValue`; on Windows, actions
+use UI Automation patterns (`Invoke`/`Toggle`/`SelectionItem`/`ExpandCollapse`,
+`Scroll`/`RangeValue`, and `Value.SetValue`). No global event
+injection is used on either platform. Unsupported actions fail explicitly. The result preserves
 ordered before/after captures and gaps; an action may have occurred before a
 post-action capture fails. Application state is left as-is; REA does not attempt
 to restore it. Failed or cancelled scenarios return a typed error with the
@@ -1344,9 +1369,11 @@ One wait step stays capped at 180000 ms. That cap has no runtime override.
 The operation deadline is `native_ui_deadline_ms` (omitted means 180000 ms)
 and does not raise the wait-step cap. The complete scenario result has a
 64 MiB output budget. Screenshots are scaled to
-at most 2,048 pixels and captured only for the selected window. REA compiles one
-owned helper per scenario, removes its temporary compiler cache and stops its
-helper on cancellation. It does not launch or own the selected application. UI
+at most 2,048 pixels and captured only for the selected window. On macOS, REA
+compiles one owned helper per scenario, removes its temporary compiler cache
+and stops its helper on cancellation; on Windows, REA opens one owned native UI
+session per scenario, cancels in-flight UIA work on abort, and closes the
+session on completion. REA does not launch or own the selected application. UI
 actions may change application data or trigger network activity.
 
 ## Native call observation

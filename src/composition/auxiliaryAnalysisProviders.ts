@@ -10,6 +10,8 @@ import {
 import { managedStaticCapabilities } from "../dotnet/ManagedStaticProviderMetadata.js";
 import { nativeMacOSCapabilities } from "../native/NativeMacOSProviderMetadata.js";
 import { NATIVE_MACOS_PROVIDER_IDENTITY } from "../native/NativeMacosProviderIdentity.js";
+import { nativeUiCapabilities } from "../native/NativeUiProviderMetadata.js";
+import { NATIVE_UI_PROVIDER_IDENTITY } from "../native/NativeUiProviderIdentity.js";
 
 type AuxiliaryProviderDeclaration = ConstructorParameters<
   typeof LazyAnalysisProvider
@@ -51,6 +53,15 @@ export const auxiliaryAnalysisProviderDeclarations = (
         const { NativeMacOSProvider } =
           await import("../native/NativeMacOSProvider.js");
         return new NativeMacOSProvider(environment, undefined, platform);
+      },
+    },
+    {
+      identity: NATIVE_UI_PROVIDER_IDENTITY,
+      capabilities: nativeUiCapabilities(platform),
+      load: async () => {
+        const { NativeUiProvider } =
+          await import("../native/NativeUiProvider.js");
+        return new NativeUiProvider(environment, platform);
       },
     },
     managedStaticProviderDeclaration(),

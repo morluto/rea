@@ -31,7 +31,7 @@ import {
 import {
   analysisViewCoverageSchema,
   boundedViewLimitations,
-  pageViewCoverage,
+  selectedViewPage,
 } from "./analysisViewCoverage.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import { pickFields, selectViewRows, filterSet } from "./selectViewRows.js";
@@ -408,13 +408,6 @@ export const projectPlaywrightTraceView = (
     },
   );
   if (!fitted.ok) return fitted;
-  return ok({
-    ...page,
-    items: selected.rows.slice(0, fitted.value.rows.length),
-    coverage: pageViewCoverage(
-      view.offset,
-      fitted.value.rows.length,
-      selected.total,
-    ),
-  });
+  selected.rows.length = fitted.value.rows.length;
+  return ok({ ...page, ...selectedViewPage(view.offset, selected) });
 };

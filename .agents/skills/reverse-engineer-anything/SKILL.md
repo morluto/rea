@@ -121,7 +121,10 @@ explicit path or endpoint and do not need it.
   `dotnet-assembly`; extract a `.g.resources` member and inspect it as a
   resource set; decode its `.baml` views with `inspect_baml`. An assembly
   that references Google.Protobuf: `recover_protobuf_descriptors` returns its
-  `.proto` files and a FileDescriptorSet for capture decoding.
+  `.proto` files and a FileDescriptorSet for capture decoding. To map an
+  application's features, `inventory_managed_features` lists its enums,
+  the enum constants its calls pass (such as localization keys) and its
+  GUID literals, with CIL sites.
 - .NET resource set (`.resources`, such as a WPF assembly's `.g.resources`
   holding BAML): `inspect_artifact` without a provider, then
   `extract_artifact` for selected members. Serialized objects are listed by

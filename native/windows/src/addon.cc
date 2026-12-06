@@ -177,6 +177,7 @@ static napi_value call(napi_env env, napi_callback_info info) {
       return inspect(env, context.pending);
     }
     if (operation.rfind(L"process_", 0) == 0) return processCall(env, operation, values);
+    if (operation.rfind(L"ui_", 0) == 0) return uiCall(env, operation, values);
     return filesystemCall(env, operation, values, context);
   } catch (const Failure& failure) {
     deliverFailure(env, nullptr, failure);

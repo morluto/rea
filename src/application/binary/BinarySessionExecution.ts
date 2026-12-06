@@ -110,7 +110,9 @@ const capabilityRefusal = (
   const selectionError = unboundOperationError(operation, active.route);
   if (selectionError !== undefined) return selectionError;
   const providerId =
-    active.route.binding?.identity.id ?? active.route.identity.id;
+    capability?.provider.id ??
+    active.route.binding?.identity.id ??
+    active.route.identity.id;
   const reason =
     capability?.reason ?? "operation is not declared by this provider";
   if (capability === undefined) {

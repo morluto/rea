@@ -272,6 +272,9 @@ std::unique_ptr<Process> spawnProcess(const std::wstring& command, const std::ws
                                     bool protocolStdin = false, ULONGLONG memoryLimit = 0);
 napi_value processCall(napi_env env, const std::wstring& operation,
                        const std::vector<napi_value>& args);
+bool probeNativeUi() noexcept;
+napi_value uiCall(napi_env env, const std::wstring& operation,
+                  const std::vector<napi_value>& args);
 napi_value inspect(napi_env env, std::unique_ptr<Runtime>& pending);
 
 } // namespace rea
