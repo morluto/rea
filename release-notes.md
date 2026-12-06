@@ -1763,6 +1763,7 @@
 * **javascript:** share receiver index fixture setup ([#16861](https://github.com/morluto/rea/issues/16861)) ([d6a66ab](https://github.com/morluto/rea/commit/d6a66ab055f4414020fdc7ecf62552903f02257d))
 * **javascript:** share recorded renderer path setup ([#17564](https://github.com/morluto/rea/issues/17564)) ([01a6613](https://github.com/morluto/rea/commit/01a6613d96378830986e0c060a70161f0f4f97b8))
 * **javascript:** share rejected directory import fixtures ([#17002](https://github.com/morluto/rea/issues/17002)) ([58c71c4](https://github.com/morluto/rea/commit/58c71c4e09d622c4ef6969715a689956e739ff76))
+* **javascript:** share relationship comparison graph setup ([#17576](https://github.com/morluto/rea/issues/17576)) ([f798d08](https://github.com/morluto/rea/commit/f798d08fbeb90ffea3ed116208c544502cc57435))
 * **javascript:** share resolved package export expectations ([#17212](https://github.com/morluto/rea/issues/17212)) ([47d0315](https://github.com/morluto/rea/commit/47d03153e84f443de05d3d5e2733a73f7bce4e73))
 * **javascript:** share resolved package import fixtures ([#17135](https://github.com/morluto/rea/issues/17135)) ([4fefe9a](https://github.com/morluto/rea/commit/4fefe9a4576ea6064de39f538fb1db0438e1c8c3))
 * **javascript:** share resolved Worker URL fixtures ([#17444](https://github.com/morluto/rea/issues/17444)) ([7980ec4](https://github.com/morluto/rea/commit/7980ec48a5b18ac0e47e589d9df4c4111bf52b18))
