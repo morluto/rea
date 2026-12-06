@@ -261,31 +261,6 @@ export const decodeNibArchive = (
   };
 };
 
-const visitObjectRecords = (
-  bytes: Buffer,
-  start: number,
-  end: number,
-  count: number,
-  valueCount: number,
-  classCount: number,
-  visit: (classIndex: number, valueStart: number, fieldCount: number) => void,
-): void => {
-  const cursor = { offset: start };
-  for (let index = 0; index < count; index += 1) {
-    const rowEnd = tableRowEnd(end, count, index, MINIMUM_OBJECT_ROW_BYTES);
-    const classIndex = readVarint(bytes, cursor, rowEnd);
-    const valueStart = readVarint(bytes, cursor, rowEnd);
-    const fieldCount = readVarint(bytes, cursor, rowEnd);
-    if (
-      classIndex >= classCount ||
-      valueStart > valueCount ||
-      fieldCount > valueCount - valueStart
-    )
-      throw malformedNib(`object ${index} references an invalid table range`);
-    visit(classIndex, valueStart, fieldCount);
-  }
-};
-
 const readObjects = (
   bytes: Buffer,
   start: number,
@@ -303,49 +278,57 @@ const readObjects = (
       "NIBArchive object count exceeds the aggregate Interface Builder decode budget",
       maxBytes,
     );
+  const visitObjectRecords = (
+    visit: (classIndex: number, valueStart: number, fieldCount: number) => void,
+  ): void => {
+    const cursor = { offset: start };
+    for (let index = 0; index < objectCount; index += 1) {
+      const rowEnd = tableRowEnd(
+        end,
+        objectCount,
+        index,
+        MINIMUM_OBJECT_ROW_BYTES,
+      );
+      const classIndex = readVarint(bytes, cursor, rowEnd);
+      const valueStart = readVarint(bytes, cursor, rowEnd);
+      const fieldCount = readVarint(bytes, cursor, rowEnd);
+      if (
+        classIndex >= classCount ||
+        valueStart > valueCount ||
+        fieldCount > valueCount - valueStart
+      )
+        throw malformedNib(`object ${index} references an invalid table range`);
+      visit(classIndex, valueStart, fieldCount);
+    }
+  };
+
   let projectedFields = 0;
   // The first pass allocates no records. Overlapping references can make a
   // small archive exceed the decoded allowance before any objects are needed.
-  visitObjectRecords(
-    bytes,
-    start,
-    end,
-    objectCount,
-    valueCount,
-    classCount,
-    (_classIndex, _valueStart, fieldCount) => {
-      projectedFields += fieldCount;
-      if (
-        !Number.isSafeInteger(projectedFields) ||
-        projectedFields * 96 > maxBytes - objectBytes
-      )
-        throw interfaceBuilderDecodeBudgetExceeded(
-          "nib-archive",
-          "NIBArchive projected field ranges exceed the aggregate Interface Builder decode budget",
-          maxBytes,
-        );
-    },
-  );
+  visitObjectRecords((_classIndex, _valueStart, fieldCount) => {
+    projectedFields += fieldCount;
+    if (
+      !Number.isSafeInteger(projectedFields) ||
+      projectedFields * 96 > maxBytes - objectBytes
+    )
+      throw interfaceBuilderDecodeBudgetExceeded(
+        "nib-archive",
+        "NIBArchive projected field ranges exceed the aggregate Interface Builder decode budget",
+        maxBytes,
+      );
+  });
   budget.reserve(
     objectBytes + projectedFields * 96,
     "NIBArchive object and projected field counts exceed the aggregate Interface Builder decode budget",
   );
   const output: NibObjectRecord[] = [];
-  visitObjectRecords(
-    bytes,
-    start,
-    end,
-    objectCount,
-    valueCount,
-    classCount,
-    (classIndex, valueStart, fieldCount) => {
-      output.push({
-        class_index: classIndex,
-        value_start: valueStart,
-        value_count: fieldCount,
-      });
-    },
-  );
+  visitObjectRecords((classIndex, valueStart, fieldCount) => {
+    output.push({
+      class_index: classIndex,
+      value_start: valueStart,
+      value_count: fieldCount,
+    });
+  });
   return output;
 };
 
@@ -370,13 +353,12 @@ const parseNames = (
       const extraCount = readVarint(bytes, cursor, rowEnd);
       if (extraCount > 16)
         throw malformedNib(`class ${index} has too many extension values`);
-      ensureRange(
+      cursor.offset = checkedEnd(
         cursor.offset,
         extraCount * 4,
         rowEnd,
         `class ${index} extensions`,
       );
-      cursor.offset += extraCount * 4;
     }
     const label = `${kind} ${index}`;
     const next = checkedEnd(cursor.offset, length, rowEnd, label);
@@ -410,7 +392,7 @@ const parseValues = (
     const keyIndex = readVarint(bytes, cursor, rowEnd);
     if (keyIndex >= keyCount)
       throw malformedNib(`value ${index} references an invalid key`);
-    ensureRange(cursor.offset, 1, rowEnd, `value ${index} type`);
+    checkedEnd(cursor.offset, 1, rowEnd, `value ${index} type`);
     const type = bytes[cursor.offset++]!;
     const layout = nibValueLayouts[type];
     if (layout === undefined)
@@ -563,7 +545,7 @@ const readVarint = (
   let value = 0;
   let shift = 0;
   for (let index = 0; index < 5; index += 1) {
-    ensureRange(cursor.offset, 1, end, "variable integer");
+    checkedEnd(cursor.offset, 1, end, "variable integer");
     const byte = bytes[cursor.offset++] ?? 0;
     value += (byte & 0x7f) * 2 ** shift;
     if ((byte & 0x80) !== 0) {
@@ -588,15 +570,6 @@ const checkedEnd = (
       `NIBArchive ${label} exceeds its table`,
     );
   return start + length;
-};
-
-const ensureRange = (
-  start: number,
-  length: number,
-  limit: number,
-  label: string,
-): void => {
-  checkedEnd(start, length, limit, label);
 };
 
 const assertOrderedOffsets = (length: number, offsets: readonly number[]) => {

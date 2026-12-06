@@ -418,10 +418,8 @@ const parseTar = (
   const files = new Map<string, Uint8Array>();
   const result = { entries, files, undecodableNames: 0 };
   let offset = 0;
-  let longname: string | null = null;
-  let longnameUndecodable = false;
-  let longlinkUndecodable = false;
-  let longlink: string | null = null;
+  let longname: ReturnType<typeof tarText> | undefined;
+  let longlink: ReturnType<typeof tarText> | undefined;
   // Only the PAX keys this reader uses are kept, so a run of headers with
   // fresh keys cannot grow or repeatedly copy an object.
   const pax: Partial<Record<(typeof PAX_KEYS)[number], string>> = {};
@@ -508,7 +506,7 @@ const parseTar = (
     const rawName = tarText(header.subarray(0, 100));
     const headerName =
       prefix.text.length > 0 ? `${prefix.text}/${rawName.text}` : rawName.text;
-    const rawPath = pax.path ?? globalPax.path ?? longname ?? headerName;
+    const rawPath = pax.path ?? globalPax.path ?? longname?.text ?? headerName;
     const storedSize = extension
       ? size
       : tarStoredDataBytes(typeFlag, rawPath, size);
@@ -534,17 +532,13 @@ const parseTar = (
           ),
         };
     }
-    if (typeFlag === TAR_TYPEFLAGS.gnuLongName) {
+    if (
+      typeFlag === TAR_TYPEFLAGS.gnuLongName ||
+      typeFlag === TAR_TYPEFLAGS.gnuLongLink
+    ) {
       const decoded = tarText(payload);
-      longname = decoded.text;
-      longnameUndecodable = decoded.undecodable;
-      offset = dataStart + tarPaddedSize(size);
-      continue;
-    }
-    if (typeFlag === TAR_TYPEFLAGS.gnuLongLink) {
-      const decoded = tarText(payload);
-      longlink = decoded.text;
-      longlinkUndecodable = decoded.undecodable;
+      if (typeFlag === TAR_TYPEFLAGS.gnuLongName) longname = decoded;
+      else longlink = decoded;
       offset = dataStart + tarPaddedSize(size);
       continue;
     }
@@ -640,22 +634,21 @@ const parseTar = (
       pax[key as keyof typeof pax] !== undefined
         ? paxUndecodable.has(key)
         : globalUndecodable.has(key);
-    const path = logicalTarPath(fileFields.path ?? longname ?? headerName);
+    const path = logicalTarPath(
+      fileFields.path ?? longname?.text ?? headerName,
+    );
     const headerLink = tarText(header.subarray(157, 257));
-    const linkText = fileFields.linkpath ?? longlink ?? headerLink.text;
+    const linkText = fileFields.linkpath ?? longlink?.text ?? headerLink.text;
     const link = linkText.length === 0 ? null : linkText;
     const nameUndecodable =
       fileFields.path !== undefined
         ? undecodableField("path")
-        : longname === null
-          ? rawName.undecodable || prefix.undecodable
-          : longnameUndecodable;
+        : (longname?.undecodable ??
+          (rawName.undecodable || prefix.undecodable));
     const linkUndecodable =
       fileFields.linkpath !== undefined
         ? undecodableField("linkpath")
-        : longlink === null
-          ? headerLink.undecodable
-          : longlinkUndecodable;
+        : (longlink?.undecodable ?? headerLink.undecodable);
     if (nameUndecodable || linkUndecodable) result.undecodableNames += 1;
     const mode = nonNegativeTarNumber(header.subarray(100, 108));
     // PAX owner records override the fixed fields, which can hold shortened
@@ -688,10 +681,8 @@ const parseTar = (
       link_target: type === "symlink" || type === "hardlink" ? link : null,
     });
     if (type === "file") files.set(path.length === 0 ? "." : path, payload);
-    longname = null;
-    longlink = null;
-    longnameUndecodable = false;
-    longlinkUndecodable = false;
+    longname = undefined;
+    longlink = undefined;
     for (const key of PAX_KEYS) delete pax[key];
     extensionHeaders = 0;
     paxUndecodable.clear();
@@ -1109,42 +1100,6 @@ const attachPartial = (cause: unknown, partial: DebPackage): never => {
   throw cause;
 };
 
-const draftReport = (fields: {
-  readonly artifact: DebPackage["artifact"];
-  readonly members: readonly DebArMember[];
-  readonly extra_member_names: readonly string[];
-  readonly format_version: string | null;
-  readonly control: DebControl | null;
-  readonly data_entries: readonly DebTarEntry[];
-  readonly md5sums_cross_check: DebPackage["md5sums_cross_check"];
-  readonly issues: readonly DebPackageIssue[];
-  readonly control_entries: number;
-  readonly examined_control_bytes: number;
-  readonly examined_data_bytes: number;
-  readonly limitations: readonly string[];
-}): DebPackage => ({
-  artifact: fields.artifact,
-  ar: {
-    magic: "!<arch>\n",
-    format_version: fields.format_version,
-    members: [...fields.members],
-    extra_member_names: [...fields.extra_member_names],
-  },
-  control: fields.control,
-  data_entries: [...fields.data_entries],
-  md5sums_cross_check: fields.md5sums_cross_check,
-  issues: [...fields.issues],
-  coverage: {
-    status: "partial",
-    ar_members: fields.members.length,
-    control_entries: fields.control_entries,
-    data_entries: fields.data_entries.length,
-    examined_control_bytes: fields.examined_control_bytes,
-    examined_data_bytes: fields.examined_data_bytes,
-  },
-  limitations: [...fields.limitations],
-});
-
 /** Decode one Debian .deb into typed Evidence facts. */
 export const parseDebPackage = async (
   bytes: Uint8Array,
@@ -1195,22 +1150,39 @@ export const parseDebPackage = async (
   let examined_data_bytes = 0;
   const controlMember = firstMembers.get("control");
   const dataMember = firstMembers.get("data");
-  const snapshot = (): DebPackage =>
-    draftReport({
+  const report = (
+    finalStatus?: DebPackage["coverage"]["status"],
+    md5sumsCrossCheck: DebPackage["md5sums_cross_check"] = null,
+  ): DebPackage => {
+    const dataEntries = dataTar?.entries ?? [];
+    const controlEntries = controlTar?.entries.length ?? 0;
+    const snapshot = finalStatus === undefined;
+    return {
       artifact,
-      members,
-      extra_member_names,
-      format_version,
+      ar: {
+        magic: "!<arch>\n",
+        format_version,
+        members: snapshot ? [...members] : members,
+        extra_member_names: snapshot
+          ? [...extra_member_names]
+          : extra_member_names,
+      },
       control,
-      data_entries: dataTar?.entries ?? [],
-      md5sums_cross_check: null,
-      issues,
-      control_entries: controlTar?.entries.length ?? 0,
-      examined_control_bytes,
-      examined_data_bytes,
-      limitations,
-    });
-  if (parsedAr.error !== undefined) attachPartial(parsedAr.error, snapshot());
+      data_entries: snapshot ? [...dataEntries] : dataEntries,
+      md5sums_cross_check: md5sumsCrossCheck,
+      issues: snapshot ? [...issues] : issues,
+      coverage: {
+        status: finalStatus ?? "partial",
+        ar_members: members.length,
+        control_entries: controlEntries,
+        data_entries: dataEntries.length,
+        examined_control_bytes,
+        examined_data_bytes,
+      },
+      limitations: snapshot ? [...limitations] : limitations,
+    };
+  };
+  if (parsedAr.error !== undefined) attachPartial(parsedAr.error, report());
   try {
     if (controlMember !== undefined) {
       const expanded = await expandArchive(
@@ -1232,7 +1204,7 @@ export const parseDebPackage = async (
         md5sumsText = parsedControl.md5sumsText;
       }
       if (controlTar.error !== undefined)
-        attachPartial(controlTar.error, snapshot());
+        attachPartial(controlTar.error, report());
     }
     if (dataMember !== undefined) {
       const expanded = await expandArchive(
@@ -1245,10 +1217,10 @@ export const parseDebPackage = async (
         resource: "max_data_bytes",
         maximum: input.max_data_bytes,
       });
-      if (dataTar.error !== undefined) attachPartial(dataTar.error, snapshot());
+      if (dataTar.error !== undefined) attachPartial(dataTar.error, report());
     }
   } catch (cause: unknown) {
-    attachPartial(cause, snapshot());
+    attachPartial(cause, report());
   }
   let md5sums_cross_check: DebPackage["md5sums_cross_check"] = null;
   if (control !== null && control.md5sums.present && md5sumsText === null)
@@ -1324,26 +1296,5 @@ export const parseDebPackage = async (
     dataMember !== undefined
       ? "complete"
       : "partial";
-  return {
-    artifact,
-    ar: {
-      magic: "!<arch>\n",
-      format_version,
-      members,
-      extra_member_names,
-    },
-    control,
-    data_entries: dataTar?.entries ?? [],
-    md5sums_cross_check,
-    issues,
-    coverage: {
-      status,
-      ar_members: members.length,
-      control_entries: controlTar?.entries.length ?? 0,
-      data_entries: dataTar?.entries.length ?? 0,
-      examined_control_bytes,
-      examined_data_bytes,
-    },
-    limitations,
-  };
+  return report(status, md5sums_cross_check);
 };

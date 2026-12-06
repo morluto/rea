@@ -196,11 +196,9 @@ const gradleObjects = (
 
 const gradleVersionOf = (
   value: unknown,
-): MavenGradleDependency["gradle_version"] => {
-  if (typeof value === "string") {
+): NonNullable<MavenGradleDependency["gradle_version"]> => {
+  if (value === undefined || typeof value === "string")
     return { ...emptyGradleVersion, requires: gradleText(value) };
-  }
-  if (value === undefined) return { ...emptyGradleVersion };
   if (!isRecord(value))
     throw malformedMetadata(
       "Gradle module metadata version is present but is neither a string nor a JSON object.",
@@ -228,13 +226,6 @@ const gradleVersionOf = (
     strictly: versionText("strictly"),
     rejects,
   };
-};
-
-const requestedFromGradle = (
-  version: MavenGradleDependency["gradle_version"],
-): string | null => {
-  if (version === null) return null;
-  return version.requires ?? version.strictly ?? version.prefers;
 };
 
 /** Read immediate rows from a single POM list container in source order. */
@@ -471,7 +462,10 @@ const parseGradleDependency = <
   const gradle_version = gradleVersionOf(value.version);
   const coordinates = {
     ...module,
-    version: requestedFromGradle(gradle_version),
+    version:
+      gradle_version.requires ??
+      gradle_version.strictly ??
+      gradle_version.prefers,
   };
   unresolved.coordinates(coordinates, "variant", index, false);
   const excludes = gradleObjects(value.excludes, "excludes");

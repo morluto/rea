@@ -215,6 +215,12 @@ export type ManagedMetadataTypeNameLookup = (
   row: number,
 ) => string | null;
 
+interface ResolvedTypeName {
+  readonly fullName: string;
+  readonly depth: number;
+  readonly utf8Bytes: number;
+}
+
 /** Resolve the display name from the same validated nesting facts used by member parsing. */
 export const managedMetadataTypeNames = (
   bytes: Buffer,
@@ -232,36 +238,23 @@ export const managedMetadataTypeNames = (
     managedDecodeBudget(layout).reserve(parsedTypes.types.length * 128, null);
     for (const { row, type } of parsedTypes.types) definitions.set(row, type);
   }
-  const cache = new Map<
-    string,
-    {
-      readonly fullName: string;
-      readonly depth: number;
-      readonly utf8Bytes: number;
-    } | null
-  >();
+  const cache = new Map<string, ResolvedTypeName | null>();
+  const cacheUnresolved = (key: string): null => {
+    cache.set(key, null);
+    return null;
+  };
   const depthLimit = Symbol("type-name-depth-limit");
   const resolve = (
     table: 1 | 2,
     row: number,
     active: ReadonlySet<string> = new Set(),
-  ):
-    | {
-        readonly fullName: string;
-        readonly depth: number;
-        readonly utf8Bytes: number;
-      }
-    | null
-    | typeof depthLimit => {
+  ): ResolvedTypeName | null | typeof depthLimit => {
     const key = `${String(table)}:${String(row)}`;
     if (cache.has(key)) return cache.get(key) ?? null;
     const descriptor = layout.table(table);
     if (descriptor === undefined || row < 1 || row > descriptor.rowCount)
       return null;
-    if (active.has(key)) {
-      cache.set(key, null);
-      return null;
-    }
+    if (active.has(key)) return cacheUnresolved(key);
     if (active.size >= MAX_TYPE_NESTING_DEPTH) return depthLimit;
     managedDecodeBudget(layout).reserve(128, null);
     let name: string;
@@ -269,21 +262,14 @@ export const managedMetadataTypeNames = (
     let parentRow: number | null;
     if (table === 1) {
       const reference = references(row);
-      if (reference === null || !reference.scopeValid) {
-        cache.set(key, null);
-        return null;
-      }
+      if (reference === null || !reference.scopeValid)
+        return cacheUnresolved(key);
       ({ name, namespace, enclosingRow: parentRow } = reference);
     } else {
-      if (!nesting.complete) {
-        cache.set(key, null);
-        return null;
-      }
+      if (!nesting.complete) return cacheUnresolved(key);
       const parsed = definitions.get(row);
-      if (parsedTypes !== undefined && parsed === undefined) {
-        cache.set(key, null);
-        return null;
-      }
+      if (parsedTypes !== undefined && parsed === undefined)
+        return cacheUnresolved(key);
       let flags: number;
       if (parsed !== undefined) {
         name = parsed.name;
@@ -303,10 +289,7 @@ export const managedMetadataTypeNames = (
       }
       parentRow = nesting.enclosing.get(row) ?? null;
       const isNested = (flags & 0x7) >= 2;
-      if (isNested !== (parentRow !== null)) {
-        cache.set(key, null);
-        return null;
-      }
+      if (isNested !== (parentRow !== null)) return cacheUnresolved(key);
     }
     let fullName: string | null;
     let depth = 1;
@@ -495,13 +478,26 @@ interface ReadResourceContext {
   readonly issues: ManagedParseIssue[];
 }
 
-export const readResource = ({
-  bytes,
-  layout,
-  row,
-  directory,
-  issues,
-}: ReadResourceContext): ManagedResource => {
+/** One ManifestResource row's columns, without its data. */
+export interface ManifestResourceRow {
+  readonly token: string;
+  readonly rowOffset: number;
+  /** Offset of an embedded resource's length prefix in the Resources directory. */
+  readonly declaredOffset: number;
+  readonly flags: number;
+  readonly name: string;
+  readonly visibility: "public" | "private" | "unknown";
+  /** Null for a resource embedded in this module; invalid indexes add an issue. */
+  readonly implementation: ReturnType<typeof decodeMetadataCodedIndex>;
+}
+
+/** Read ManifestResource row `row`; an invalid implementation index adds an issue. */
+export const readManifestResourceRow = (
+  bytes: Buffer,
+  layout: ManagedMetadataLayout,
+  row: number,
+  issues: ManagedParseIssue[],
+): ManifestResourceRow => {
   const cursor = metadataRowCursor(bytes, layout, 40, row);
   const declaredOffset = cursor.u32();
   const flags = cursor.u32();
@@ -523,6 +519,34 @@ export const readResource = ({
       offset: implementationOffset,
       detail: `ManifestResource implementation coded index 0x${implementationRaw.toString(16)} is invalid: ${implementation.reason}`,
     });
+  return {
+    token: metadataToken(40, row),
+    rowOffset: cursor.start,
+    declaredOffset,
+    flags,
+    name,
+    visibility:
+      (flags & 7) === 1 ? "public" : (flags & 7) === 2 ? "private" : "unknown",
+    implementation,
+  };
+};
+
+export const readResource = ({
+  bytes,
+  layout,
+  row,
+  directory,
+  issues,
+}: ReadResourceContext): ManagedResource => {
+  const {
+    declaredOffset,
+    flags,
+    name,
+    visibility,
+    implementation,
+    token,
+    rowOffset,
+  } = readManifestResourceRow(bytes, layout, row, issues);
   let dataLength: number | null = null;
   let dataSha256: string | null = null;
   if (implementation.kind === "null") {
@@ -554,15 +578,14 @@ export const readResource = ({
   return {
     name,
     flags,
-    visibility:
-      (flags & 7) === 1 ? "public" : (flags & 7) === 2 ? "private" : "unknown",
+    visibility,
     implementation_token:
       implementation.kind === "valid" ? implementation.token : null,
     embedded: implementation.kind === "null",
     declared_offset: declaredOffset,
     data_length: dataLength,
     data_sha256: dataSha256,
-    token: metadataToken(40, row),
-    row_offset: cursor.start,
+    token,
+    row_offset: rowOffset,
   };
 };

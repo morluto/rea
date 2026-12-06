@@ -358,23 +358,21 @@ const overlappingElements = (elements: readonly DfuSeElement[]) => {
   let reach: DfuSeElement | undefined;
   for (const element of ordered) {
     if (
-      reach !== undefined &&
-      reach.alternateSetting === element.alternateSetting &&
-      element.address < reach.address + reach.bytes.length
+      reach === undefined ||
+      reach.alternateSetting !== element.alternateSetting
     ) {
+      reach = element;
+      continue;
+    }
+    const reachEnd = reach.address + reach.bytes.length;
+    if (element.address < reachEnd) {
       count += 1;
       if (descriptions.length < NAMED_ELEMENTS)
         descriptions.push(
           `${elementText(element)} overlaps ${elementText(reach)} in alternate setting ${String(element.alternateSetting)}`,
         );
     }
-    if (
-      reach === undefined ||
-      reach.alternateSetting !== element.alternateSetting ||
-      element.address + element.bytes.length >
-        reach.address + reach.bytes.length
-    )
-      reach = element;
+    if (element.address + element.bytes.length > reachEnd) reach = element;
   }
   return { count, descriptions };
 };

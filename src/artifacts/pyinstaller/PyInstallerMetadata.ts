@@ -71,6 +71,7 @@ const entryMetadata = (
   containerName: string | null,
   bytecode: boolean,
   header: Buffer | undefined,
+  archive?: PyzArchive,
 ): PyInstallerEntryMetadata => ({
   kind: "pyinstaller-entry",
   container: containerName === null ? "carchive" : "pyz",
@@ -86,13 +87,18 @@ const entryMetadata = (
       : "derived"
     : "not-bytecode",
   bytecode_magic: header?.subarray(0, 4).toString("hex") ?? null,
-  pyz_status: "not-pyz",
+  pyz_status:
+    archive?.kind === "entries"
+      ? "decoded"
+      : archive === undefined
+        ? "not-pyz"
+        : "opaque",
   directory_record_offset: null,
   directory_record_size: null,
-  pyz_sha256: null,
-  pyz_python_magic: null,
-  pyz_python_version: null,
-  pyz_entry_count: null,
+  pyz_sha256: archive?.sha256 ?? null,
+  pyz_python_magic: archive?.pythonMagic.toString("hex") ?? null,
+  pyz_python_version: archive?.pythonVersion ?? null,
+  pyz_entry_count: archive?.kind === "entries" ? archive.entries.length : null,
   encryption_source: null,
 });
 
@@ -107,20 +113,11 @@ export const cArchiveEntryMetadata = (
     null,
     entry.role === "script" || isCArchivePythonModule(entry),
     header,
+    archive,
   ),
   ...(entry.role === "dependency" ? dependencyMetadata(entry.name) : {}),
-  pyz_status:
-    archive?.kind === "entries"
-      ? "decoded"
-      : archive === undefined
-        ? "not-pyz"
-        : "opaque",
   directory_record_offset: entry.tocRecordOffset,
   directory_record_size: entry.tocRecordLength,
-  pyz_sha256: archive?.sha256 ?? null,
-  pyz_python_magic: archive?.pythonMagic.toString("hex") ?? null,
-  pyz_python_version: archive?.pythonVersion ?? null,
-  pyz_entry_count: archive?.kind === "entries" ? archive.entries.length : null,
   encryption_source:
     archive !== undefined && encryptionMarker ? "carchive-marker" : null,
 });

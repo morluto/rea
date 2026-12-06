@@ -167,25 +167,24 @@ const FILE_NAME_UNKNOWN =
 const presentSum = (sum: string | null): string | undefined =>
   sum !== null && sum.length > 0 ? sum : undefined;
 
-const bomRefsFor = (purls: readonly string[]): string[] => {
+const bomRefsFor = (
+  purls: readonly (string | undefined)[],
+  fallbackPrefix: string,
+): string[] => {
   const seen = new Map<string, number>();
-  return purls.map((purl) => {
-    const count = seen.get(purl) ?? 0;
-    seen.set(purl, count + 1);
-    return count === 0 ? purl : `${purl}#${String(count)}`;
+  return purls.map((purl, index) => {
+    const key = purl ?? `${fallbackPrefix}:${String(index)}`;
+    const count = seen.get(key) ?? 0;
+    seen.set(key, count + 1);
+    return count === 0 ? key : `${key}#${String(count)}`;
   });
 };
 
 /** First-seen bom-refs, including a recorded self-edge. */
 const uniqueRefs = (refs: readonly (string | undefined)[]): string[] => {
-  const seen = new Set<string>();
-  const selected: string[] = [];
-  for (const ref of refs) {
-    if (ref === undefined || seen.has(ref)) continue;
-    seen.add(ref);
-    selected.push(ref);
-  }
-  return selected;
+  const selected = new Set<string>();
+  for (const ref of refs) if (ref !== undefined) selected.add(ref);
+  return [...selected];
 };
 
 /** An empty, `.` or `..` segment: empty, rooted, relative or trailing-slash paths. */
@@ -551,53 +550,47 @@ const projectGoCycloneDx = (
     "Go parent subject must identify the report's exact artifact.",
   );
   if (!subject.ok) return subject;
-  const info = report.build_info;
-  const modules = [
-    ...(info?.module.main === null || info === null ? [] : [info.module.main]),
-    ...(info?.module.dependencies ?? []),
-  ];
-  const published = modules.map(publishedGoModule);
+  const recorded = report.build_info?.module;
+  const main = recorded?.main;
+  const dependencyModules = recorded?.dependencies ?? [];
+  const published = (
+    main == null ? dependencyModules : [main, ...dependencyModules]
+  ).map(publishedGoModule);
   const minimumBytes = documentBytesAtLeast(0, published, goComponentBytes);
   if (minimumBytes > CYCLONEDX_DOCUMENT_BYTE_LIMIT)
     return documentAllowanceExceeded(minimumBytes, "lower_bound");
-  const refKeys = published.map((item, index) =>
+  const purls = published.map((item) =>
     item.componentPath === "qualified"
       ? golangPackageUrl(item.component.path, item.component.version)
-      : `go-module:${String(index)}`,
+      : undefined,
   );
-  const refs = bomRefsFor(refKeys);
+  const refs = bomRefsFor(purls, "go-module");
   const components = published.map((item, index) => {
-    const ref = refs[index] ?? refKeys[index] ?? `go-module:${String(index)}`;
     const component = item.component;
     return libraryComponent(
-      ref,
+      refs[index]!,
       component.path,
       component.version,
-      item.componentPath === "qualified" ? refKeys[index] : undefined,
+      purls[index],
       goComponentProperties(item),
     );
   });
-  const mainRef =
-    info?.module.main === null || info === null ? undefined : refs[0];
-  const dependencyRefs = mainRef === undefined ? [] : refs.slice(1);
+  const mainRef = main == null ? undefined : refs[0];
   // Empty dependsOn claims absence. That claim is valid only when every module line parsed.
   const dependencies =
     mainRef === undefined ||
-    (info?.module.complete === false && dependencyRefs.length === 0)
+    (recorded?.complete === false && dependencyModules.length === 0)
       ? undefined
       : [
           {
             ref: mainRef,
-            dependsOn: uniqueRefs(dependencyRefs),
+            dependsOn: uniqueRefs(refs.slice(1)),
           },
         ];
-  const moduleRecordDecoded =
-    info !== null &&
-    (info.module.main !== null || info.module.dependencies.length > 0);
   const sourceCoverage: SourceCoverage =
-    info === null || (info.module.complete && !moduleRecordDecoded)
+    recorded === undefined || (recorded.complete && published.length === 0)
       ? { aggregate: "unknown", records: "absent" }
-      : info.module.complete
+      : recorded.complete
         ? { aggregate: "unknown", records: "present" }
         : { aggregate: "incomplete", records: "partial" };
   const reportedUnknowns = goBinaryUnknowns(report);
@@ -669,10 +662,7 @@ const projectRustCycloneDx = (
   if (minimumBytes > CYCLONEDX_DOCUMENT_BYTE_LIMIT)
     return documentAllowanceExceeded(minimumBytes, "lower_bound");
   const purls = packages.map(cratesIoPackageUrl);
-  const refKeys = packages.map(
-    (_, index) => purls[index] ?? `rust-package:${String(index)}`,
-  );
-  const refs = bomRefsFor(refKeys);
+  const refs = bomRefsFor(purls, "rust-package");
   // Edges expand small indices into full refs, so a report inside its own limit
   // can describe a document far past V8's string limit. Count before expanding.
   const expandedBytes = documentBytesAtLeast(minimumBytes, packages, (pkg) =>
@@ -685,7 +675,7 @@ const projectRustCycloneDx = (
     return documentAllowanceExceeded(expandedBytes, "lower_bound");
   const components = packages.map((pkg, index) =>
     libraryComponent(
-      refs[index] ?? `rust-package:${String(index)}`,
+      refs[index]!,
       pkg.name,
       pkg.version,
       purls[index],
@@ -703,15 +693,12 @@ const projectRustCycloneDx = (
     packages.length === 0
       ? undefined
       : packages.map((pkg, index) => ({
-          ref: refs[index] ?? `rust-package:${String(index)}`,
+          ref: refs[index]!,
           dependsOn: uniqueRefs(pkg.dependencies.map((target) => refs[target])),
         }));
   const metadata = report.auditable_metadata;
   const rootIndex = metadata?.root_package_index ?? null;
-  const rootRef =
-    rootIndex === null
-      ? undefined
-      : (refs[rootIndex] ?? `rust-package:${String(rootIndex)}`);
+  const rootRef = rootIndex === null ? undefined : refs[rootIndex];
   const reportedUnknowns = rustBinaryUnknowns(report);
   return projectSizedDocument(
     parent,

@@ -41,6 +41,7 @@ export const positionalRegionEntry = (
   },
   keyPrefix: string,
   formatMetadata: ArtifactFormatMetadata,
+  limitations: readonly string[] = [],
 ): PositionalArtifactEntry => ({
   path: region.path,
   kind: "file",
@@ -51,7 +52,7 @@ export const positionalRegionEntry = (
   byteOffset: region.offset,
   declaredIntegrity: null,
   unpacked: false,
-  limitations: [],
+  limitations,
   adapterKey: `${keyPrefix}:${region.path}`,
   formatMetadata,
 });
