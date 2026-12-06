@@ -2,7 +2,7 @@
 ---
 
 
-## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-05)
+## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-06)
 
 
 ### ⚠ BREAKING CHANGES
@@ -616,6 +616,7 @@
 * **electron:** share finding location types ([#16904](https://github.com/morluto/rea/issues/16904)) ([d17c2d5](https://github.com/morluto/rea/commit/d17c2d5b25d7cb5e815087d0d07893f38e9ae021))
 * **elf:** centralize empty table range handling ([#15893](https://github.com/morluto/rea/issues/15893)) ([ecb62d0](https://github.com/morluto/rea/commit/ecb62d06169ff055d4b51227d41cf7c3fb6b05e1))
 * **elf:** derive unwind records from the retained schema ([#16693](https://github.com/morluto/rea/issues/16693)) ([3f130ac](https://github.com/morluto/rea/commit/3f130ac90b68c4c0b968ba55f69ed5c880a436d7))
+* **elf:** reuse classified note types for descriptor decoding ([#17304](https://github.com/morluto/rea/issues/17304)) ([334e65a](https://github.com/morluto/rea/commit/334e65a8cb710bd3350d90aac9197b0deea755d8))
 * **elf:** reuse debug section location outcomes ([#15655](https://github.com/morluto/rea/issues/15655)) ([86239c7](https://github.com/morluto/rea/commit/86239c716b2b17d1163c53bc8687c6b6112c6954))
 * **elf:** share dependency page assembly ([#16154](https://github.com/morluto/rea/issues/16154)) ([a8973af](https://github.com/morluto/rea/commit/a8973af87480d25295b14a716429f354d06e63bf))
 * **elf:** share dependency view collection schemas ([#15780](https://github.com/morluto/rea/issues/15780)) ([6caa141](https://github.com/morluto/rea/commit/6caa141b3605869e886c1766302084851aee0abc))
@@ -662,6 +663,7 @@
 * **evidence:** reuse reconstruction ledger canonical ordering ([#16549](https://github.com/morluto/rea/issues/16549)) ([0cce417](https://github.com/morluto/rea/commit/0cce4177856335944cad50a90b6afe559f7f2120))
 * **evidence:** reuse runtime mapping canonical ordering ([#16544](https://github.com/morluto/rea/issues/16544)) ([fdd43a5](https://github.com/morluto/rea/commit/fdd43a5a920b9fca65b4c70b92a223c9268c4dc1))
 * **evidence:** reuse summary excerpt cut points ([#17221](https://github.com/morluto/rea/issues/17221)) ([6086f1b](https://github.com/morluto/rea/commit/6086f1b7440a741840fc081cc9819a271fd29442))
+* **evidence:** reuse unpaired bundle membership ([#17303](https://github.com/morluto/rea/issues/17303)) ([5601f32](https://github.com/morluto/rea/commit/5601f32cce404ad2c7d2461d6b4cfde8c510117a))
 * **evidence:** share artifact inventory index lookup ([#16498](https://github.com/morluto/rea/issues/16498)) ([19c113a](https://github.com/morluto/rea/commit/19c113a89351bdd8fd1062639b6fb1025eaaeded))
 * **evidence:** share bundle comparison change keys ([#16570](https://github.com/morluto/rea/issues/16570)) ([23c684e](https://github.com/morluto/rea/commit/23c684e226e14702d553f558b67ce59911e797c0))
 * **evidence:** share bundle comparison source index ([#16519](https://github.com/morluto/rea/issues/16519)) ([a59694d](https://github.com/morluto/rea/commit/a59694d492413750108b205ac5b2a332e5a29230))
@@ -953,6 +955,7 @@
 * **native:** reuse prefix-backed hardening reads ([#15882](https://github.com/morluto/rea/issues/15882)) ([0ca5e57](https://github.com/morluto/rea/commit/0ca5e5733e5c4861e4abd75a169fc7cd7a20bdb3))
 * **native:** share NativeAOT summary fields ([#16332](https://github.com/morluto/rea/issues/16332)) ([20230a1](https://github.com/morluto/rea/commit/20230a138dd9d3854ffcf9bc3bc5c4968f5c00cd))
 * **native:** share segment schema fields ([#16680](https://github.com/morluto/rea/issues/16680)) ([8fe0e78](https://github.com/morluto/rea/commit/8fe0e785ec4293cb3e753096053b331220dea2f1))
+* **native:** share single-observation Mach-O UUID reconciliation ([#17300](https://github.com/morluto/rea/issues/17300)) ([13ffe9b](https://github.com/morluto/rea/commit/13ffe9b42fb05cee7cd0c76ceab2b8fc0bb862d8))
 * **native:** share toolchain marker construction ([#17252](https://github.com/morluto/rea/issues/17252)) ([0d183b5](https://github.com/morluto/rea/commit/0d183b58e9a01ceaac884495b82e46cf55af14b3))
 * **nds:** derive layout completeness from limitations ([#17293](https://github.com/morluto/rea/issues/17293)) ([840e05a](https://github.com/morluto/rea/commit/840e05af148961b658d5df089eaf12e5b20916ed))
 * **nds:** share the path allowance diagnostic ([#16943](https://github.com/morluto/rea/issues/16943)) ([e929d71](https://github.com/morluto/rea/commit/e929d712d56264eae3c4693751d540307869db2b))
@@ -1598,6 +1601,7 @@
 * **javascript:** share Wakaru report execution fixtures ([#16593](https://github.com/morluto/rea/issues/16593)) ([d86ed5e](https://github.com/morluto/rea/commit/d86ed5e74fb2b8df27fd1d27e32d794cf39b870b))
 * **javascript:** share worker source fixtures ([#15606](https://github.com/morluto/rea/issues/15606)) ([90c07a9](https://github.com/morluto/rea/commit/90c07a92d72377ea726f37164b3c7c53c216f95a))
 * **java:** share Maven and Gradle parser failure assertions ([#15888](https://github.com/morluto/rea/issues/15888)) ([df43966](https://github.com/morluto/rea/commit/df439661d371b75fb25afa58282bcb9d86876048))
+* **java:** share Maven dependency block fixtures ([#17305](https://github.com/morluto/rea/issues/17305)) ([d635408](https://github.com/morluto/rea/commit/d635408d63ae09b7f68411590347121e0f3a8b23))
 * **js-app:** share unavailable renderer mapping assertions ([#17247](https://github.com/morluto/rea/issues/17247)) ([faf5df1](https://github.com/morluto/rea/commit/faf5df18c340d08aaa53645e68b53bd0be60d619))
 * **json-shape:** share nested property expectations ([#16263](https://github.com/morluto/rea/issues/16263)) ([3efef07](https://github.com/morluto/rea/commit/3efef07859619106a56eb9cb77e53c58af2e12fd))
 * **json:** share comparison error assertions ([#16426](https://github.com/morluto/rea/issues/16426)) ([cc2fab4](https://github.com/morluto/rea/commit/cc2fab44d1eb9f70d7cafdc648003c714dd16c6b))
