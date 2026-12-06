@@ -11,7 +11,7 @@ import {
 } from "../go/goBinary.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
-import { requireMetadataReportSubject } from "./metadataReportSubject.js";
+import { createMetadataReportReader } from "./metadataReportSubject.js";
 import {
   ownedView,
   type AdmittedView,
@@ -25,7 +25,6 @@ import {
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   filterSet,
   matchingViewFields,
@@ -134,7 +133,10 @@ export const goBinarySummarySchema = z.strictObject({
     .exactOptional(),
 });
 
-const parseReport = createAnalysisViewResultReader(goBinarySchema);
+export const readGoMetadataReport = createMetadataReportReader(
+  goBinarySchema,
+  "Go parent subject must identify the report's exact artifact.",
+);
 
 const GO_BINARY_RUNTIME_UNKNOWN =
   "Embedded build records do not establish complete runtime dependencies or target behavior.";
@@ -194,15 +196,9 @@ export const projectGoBinaryView = (
     return invalidAnalysisView(
       "Go build Evidence supports summary, go and cyclonedx views.",
     );
-  const parsed = parseReport(parent);
+  const parsed = readGoMetadataReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
-  const subject = requireMetadataReportSubject(
-    parent,
-    report,
-    "Go parent subject must identify the report's exact artifact.",
-  );
-  if (!subject.ok) return subject;
   const info = report.build_info;
   const unknowns = goBinaryUnknowns(report);
   const stringLiterals = report.string_literals;
