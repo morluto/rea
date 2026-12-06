@@ -101,6 +101,18 @@ describe("tool effects", () => {
     expect(annotationsFromEffects(effects).destructiveHint).toBe(true);
   });
 
+  it.each([
+    ["install_adb_package", { mayDiscardData: true }],
+    ["push_adb_file", { mayDiscardData: true }],
+    ["uninstall_adb_package", { mayDiscardData: true }],
+    ["stop_adb_app", { idempotent: true }],
+    ["unload_frida_script", { executesForeignCode: true }],
+    ["rizin_debug_session_status", { mutatesSession: false }],
+    ["close_rizin_debug_session", { idempotent: false }],
+  ] as const)("covers every supported input of %s", (name, expected) => {
+    expect(contractNamed(name)?.effects).toMatchObject(expected);
+  });
+
   it("publishes the advertised annotations derived from canonical effects", () => {
     for (const contract of TOOL_CONTRACTS)
       expect(contract.annotations, contract.name).toEqual(
