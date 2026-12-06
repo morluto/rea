@@ -1,0 +1,480 @@
+import type { Element, Node } from "@xmldom/xmldom";
+import type { ParseFailureError } from "../parseFailure.js";
+import { err, ok, type Result } from "../result.js";
+import {
+  isXmlElement,
+  xmlFirstChildNamed,
+  xmlFirstChildTrimmedText,
+} from "../xmlDocument.js";
+import { stripSvdLeadingZeros } from "./firmwareMmio.js";
+
+export type SvdTreeParseError =
+  | ParseFailureError<"malformed">
+  | ParseFailureError<"unsupported">
+  | ParseFailureError<"limit">;
+
+export interface SvdExpandedRegister {
+  readonly offset: bigint;
+  readonly name: string;
+  readonly description: string | null;
+  readonly sizeBits: number | null;
+  readonly sourcePeripheral: string;
+}
+
+export type SvdCharCharger = (chars: number) => SvdTreeParseError | null;
+
+const HEX_UINT = /^0x([0-9a-fA-F]+)$/u;
+const BIN_UINT = /^(?:0b|#)([01]+)$/u;
+const DEC_UINT = /^([0-9]+)$/u;
+const MAX_UINT64 = 0xffff_ffff_ffff_ffffn;
+const MAX_HEX_SIGNIFICANT_DIGITS = 17;
+const MAX_BIN_SIGNIFICANT_DIGITS = 65;
+const MAX_DEC_SIGNIFICANT_DIGITS = 20;
+const MAX_SKIPPED_DIAGNOSTICS = 32;
+// not-an-allowance: CMSIS-SVD single-element dim ceiling before expanding per-item work against max_svd_expanded_chars
+const SVD_DIM_ELEMENT_CAP = 1024;
+export const CHAR_COST_PER_WORK_ITEM = 16;
+
+/** Parse a CMSIS-SVD non-negative integer bounded before BigInt allocation. */
+export const parseSvdBigUint = (
+  text: string | null,
+  maxAllowed: bigint = MAX_UINT64,
+): bigint | null => {
+  if (text === null) return null;
+  const trimmed = text.trim();
+  const hexMatch = HEX_UINT.exec(trimmed);
+  if (hexMatch !== null) {
+    const sig = stripSvdLeadingZeros(hexMatch[1]!);
+    if (sig.length > MAX_HEX_SIGNIFICANT_DIGITS) return null;
+    const value = BigInt(`0x${sig}`);
+    return value <= maxAllowed ? value : null;
+  }
+  const binMatch = BIN_UINT.exec(trimmed);
+  if (binMatch !== null) {
+    const sig = stripSvdLeadingZeros(binMatch[1]!);
+    if (sig.length > MAX_BIN_SIGNIFICANT_DIGITS) return null;
+    const value = BigInt(`0b${sig}`);
+    return value <= maxAllowed ? value : null;
+  }
+  const decMatch = DEC_UINT.exec(trimmed);
+  if (decMatch !== null) {
+    const sig = stripSvdLeadingZeros(decMatch[1]!);
+    if (sig.length > MAX_DEC_SIGNIFICANT_DIGITS) return null;
+    const value = BigInt(sig);
+    return value <= maxAllowed ? value : null;
+  }
+  return null;
+};
+
+export const parseSvdBitWidth = (text: string | null): number | null => {
+  const bits = parseSvdBigUint(text, 1024n);
+  return bits !== null && bits > 0n ? Number(bits) : null;
+};
+
+export const expandSvdDimIndices = (
+  dim: number,
+  dimIndexRaw: string | null,
+): string[] => {
+  if (dimIndexRaw !== null && dimIndexRaw.length > 0) {
+    if (dimIndexRaw.includes(",")) {
+      const rawParts = dimIndexRaw.split(",", dim + 1);
+      if (rawParts.length === dim) return rawParts.map((part) => part.trim());
+    }
+    const trimmed = dimIndexRaw.trim();
+    const rangeMatch = /^(\d+)-(\d+)$/u.exec(trimmed);
+    if (rangeMatch?.[1] && rangeMatch[2]) {
+      const start = Number(rangeMatch[1]);
+      const end = Number(rangeMatch[2]);
+      if (end >= start && end - start + 1 === dim) {
+        return Array.from({ length: dim }, (_, idx) => String(start + idx));
+      }
+    }
+    const alphaRangeMatch = /^([A-Za-z])-([A-Za-z])$/u.exec(trimmed);
+    if (alphaRangeMatch?.[1] && alphaRangeMatch[2]) {
+      const startCode = alphaRangeMatch[1].codePointAt(0)!;
+      const endCode = alphaRangeMatch[2].codePointAt(0)!;
+      if (endCode >= startCode && endCode - startCode + 1 === dim) {
+        return Array.from({ length: dim }, (_, idx) =>
+          String.fromCodePoint(startCode + idx),
+        );
+      }
+    }
+  }
+  return Array.from({ length: dim }, (_, idx) => String(idx));
+};
+
+export const countSvdDimPlaceholders = (template: string): number => {
+  let count = 0;
+  let cursor = 0;
+  while (true) {
+    const found = template.indexOf("%s", cursor);
+    if (found < 0) return count;
+    count += 1;
+    cursor = found + 2;
+  }
+};
+
+export const projectedSvdDimNameLength = (
+  template: string,
+  placeholderCount: number,
+  indexToken: string,
+): number =>
+  placeholderCount > 0
+    ? template.length + placeholderCount * (indexToken.length - 2)
+    : template.length + indexToken.length;
+
+export const formatSvdDimName = (
+  template: string,
+  indexToken: string,
+): string =>
+  template.includes("%s")
+    ? template.replaceAll("%s", () => indexToken)
+    : `${template}${indexToken}`;
+
+export interface ParsedSvdDimSpec {
+  readonly dim: number;
+  readonly dimIncrement: bigint;
+  readonly sourceElement: Element;
+}
+
+export type SvdDimParseOutcome =
+  | { readonly kind: "none" }
+  | { readonly kind: "invalid" }
+  | { readonly kind: "valid"; readonly spec: ParsedSvdDimSpec };
+
+export const parseSvdDimSpec = (element: Element): SvdDimParseOutcome => {
+  const dimRaw = xmlFirstChildTrimmedText(element, "dim");
+  if (dimRaw === null) return { kind: "none" };
+  const dimVal = parseSvdBigUint(dimRaw);
+  const dimInc = parseSvdBigUint(
+    xmlFirstChildTrimmedText(element, "dimIncrement"),
+  );
+  if (
+    dimVal === null ||
+    dimVal <= 0n ||
+    dimVal > BigInt(SVD_DIM_ELEMENT_CAP) ||
+    dimInc === null
+  ) {
+    return { kind: "invalid" };
+  }
+  return {
+    kind: "valid",
+    spec: {
+      dim: Number(dimVal),
+      dimIncrement: dimInc,
+      sourceElement: element,
+    },
+  };
+};
+
+interface IndexedElementHit {
+  readonly element: Element;
+  readonly order: number;
+}
+
+interface SvdDimCandidate {
+  readonly element: Element;
+  readonly order: number;
+  readonly rawName: string;
+  readonly count: number;
+}
+
+interface SvdElementNameIndex {
+  readonly exactByName: ReadonlyMap<string, IndexedElementHit>;
+  readonly dimCandidates: readonly SvdDimCandidate[];
+  readonly minDimOrder: number;
+  dimByName: Map<string, IndexedElementHit> | null;
+}
+
+export interface SvdTreeCaches {
+  readonly descCache: WeakMap<Element, string | null>;
+  readonly dimTokenCache: WeakMap<Element, readonly string[]>;
+  readonly prunedChildrenCache: WeakMap<Element, readonly Element[]>;
+  readonly registersRootCache: WeakMap<Element, Element | null>;
+  readonly peripheralNameCache: WeakMap<Element, string | null>;
+  readonly peripheralRegistersCache: WeakMap<Element, Element | null>;
+  readonly elementIndexCache: WeakMap<readonly Element[], SvdElementNameIndex>;
+}
+
+export const createSvdTreeCaches = (): SvdTreeCaches => ({
+  descCache: new WeakMap(),
+  dimTokenCache: new WeakMap(),
+  prunedChildrenCache: new WeakMap(),
+  registersRootCache: new WeakMap(),
+  peripheralNameCache: new WeakMap(),
+  peripheralRegistersCache: new WeakMap(),
+  elementIndexCache: new WeakMap(),
+});
+
+export const resolveSvdDimTokens = (
+  element: Element,
+  dim: number,
+  chargeChars: SvdCharCharger,
+  cache: WeakMap<Element, readonly string[]>,
+): Result<readonly string[], SvdTreeParseError> => {
+  const cached = cache.get(element);
+  if (cached !== undefined) return ok(cached);
+  const dimIndexRaw = xmlFirstChildTrimmedText(element, "dimIndex");
+  if (dimIndexRaw !== null && dimIndexRaw.length > 0) {
+    const limitErr = chargeChars(dimIndexRaw.length);
+    if (limitErr !== null) return err(limitErr);
+  }
+  const tokens = expandSvdDimIndices(dim, dimIndexRaw);
+  cache.set(element, tokens);
+  return ok(tokens);
+};
+
+export const normalizedSvdDescription = (
+  element: Element,
+  cache: WeakMap<Element, string | null>,
+): string | null => {
+  if (cache.has(element)) return cache.get(element) ?? null;
+  const raw = xmlFirstChildTrimmedText(element, "description");
+  const normalized = raw === null ? null : raw.replace(/\s+/gu, " ");
+  cache.set(element, normalized);
+  return normalized;
+};
+
+/**
+ * Normalize and prune `<register>` and `<cluster>` children once per container,
+ * charging work for every raw child visited before discarding malformed entries.
+ */
+export const getPrunedSvdTreeChildren = (
+  container: Element,
+  caches: SvdTreeCaches,
+  chargeChars: SvdCharCharger,
+  skipped?: string[],
+): Result<readonly Element[], SvdTreeParseError> => {
+  const cached = caches.prunedChildrenCache.get(container);
+  if (cached !== undefined) return ok(cached);
+  const pruned: Element[] = [];
+  let rawVisited = 0;
+  for (
+    let child: Node | null = container.firstChild;
+    child !== null;
+    child = child.nextSibling
+  ) {
+    if (!isXmlElement(child)) continue;
+    const tag = child.localName;
+    if (tag !== "register" && tag !== "cluster") continue;
+    rawVisited += 1;
+    const rawName = xmlFirstChildTrimmedText(child, "name");
+    const offset = parseSvdBigUint(
+      xmlFirstChildTrimmedText(child, "addressOffset"),
+    );
+    if (rawName === null || offset === null) {
+      if (skipped !== undefined && skipped.length < MAX_SKIPPED_DIAGNOSTICS) {
+        skipped.push(
+          `Skipped <${tag}> (${rawName ?? "unnamed"}) without a valid <addressOffset>.`,
+        );
+      }
+      continue;
+    }
+    pruned.push(child);
+  }
+  if (rawVisited > 0) {
+    const limitErr = chargeChars(rawVisited);
+    if (limitErr !== null) return err(limitErr);
+  }
+  caches.prunedChildrenCache.set(container, pruned);
+  return ok(pruned);
+};
+
+/**
+ * Merge parent and child `<register>`/`<cluster>` declarations by original
+ * declaration identity (`tag:rawName`) before flattening, preserving unmodified
+ * parent entries while letting child overrides replace matching entries.
+ */
+export const mergeSvdTreeChildren = (
+  parentChildren: readonly Element[],
+  childChildren: readonly Element[],
+  chargeChars: SvdCharCharger,
+): Result<readonly Element[], SvdTreeParseError> => {
+  if (childChildren.length === 0) return ok(parentChildren);
+  if (parentChildren.length === 0) return ok(childChildren);
+  const limitErr = chargeChars(parentChildren.length + childChildren.length);
+  if (limitErr !== null) return err(limitErr);
+  const merged: Element[] = [];
+  const indexByKey = new Map<string, number>();
+  for (const list of [parentChildren, childChildren]) {
+    for (const el of list) {
+      const rawName = xmlFirstChildTrimmedText(el, "name");
+      if (rawName === null) continue;
+      const key = `${el.localName}:${rawName}`;
+      const existingIdx = indexByKey.get(key);
+      if (existingIdx !== undefined) {
+        merged[existingIdx] = el;
+      } else {
+        indexByKey.set(key, merged.length);
+        merged.push(el);
+      }
+    }
+  }
+  return ok(merged);
+};
+
+export const getPeripheralRegistersEl = (
+  periphEl: Element,
+  caches: SvdTreeCaches,
+): Element | undefined => {
+  if (caches.peripheralRegistersCache.has(periphEl)) {
+    return caches.peripheralRegistersCache.get(periphEl) ?? undefined;
+  }
+  const regsEl = xmlFirstChildNamed(periphEl, "registers") ?? null;
+  caches.peripheralRegistersCache.set(periphEl, regsEl);
+  return regsEl ?? undefined;
+};
+
+export const getOwningRegistersRoot = (
+  element: Element,
+  caches: SvdTreeCaches,
+): Element | null => {
+  if (caches.registersRootCache.has(element)) {
+    return caches.registersRootCache.get(element) ?? null;
+  }
+  let found: Element | null = null;
+  let cursor: Node | null = element.parentNode;
+  while (cursor !== null && isXmlElement(cursor)) {
+    if (cursor.localName === "registers") {
+      found = cursor;
+      break;
+    }
+    if (caches.registersRootCache.has(cursor)) {
+      found = caches.registersRootCache.get(cursor) ?? null;
+      break;
+    }
+    cursor = cursor.parentNode;
+  }
+  caches.registersRootCache.set(element, found);
+  return found;
+};
+
+export const getOwningPeripheralName = (
+  element: Element,
+  caches: SvdTreeCaches,
+): string | null => {
+  if (caches.peripheralNameCache.has(element)) {
+    return caches.peripheralNameCache.get(element) ?? null;
+  }
+  let found: string | null = null;
+  let cursor: Node | null = element.parentNode;
+  while (cursor !== null && isXmlElement(cursor)) {
+    if (cursor.localName === "peripheral") {
+      found = xmlFirstChildTrimmedText(cursor, "name");
+      break;
+    }
+    if (caches.peripheralNameCache.has(cursor)) {
+      found = caches.peripheralNameCache.get(cursor) ?? null;
+      break;
+    }
+    cursor = cursor.parentNode;
+  }
+  caches.peripheralNameCache.set(element, found);
+  return found;
+};
+
+const getOrBuildElementIndex = (
+  elements: readonly Element[],
+  caches: SvdTreeCaches,
+): SvdElementNameIndex => {
+  const cached = caches.elementIndexCache.get(elements);
+  if (cached !== undefined) return cached;
+  const exactByName = new Map<string, IndexedElementHit>();
+  const dimCandidates: SvdDimCandidate[] = [];
+  for (let order = 0; order < elements.length; order += 1) {
+    const element = elements[order]!;
+    const rawName = xmlFirstChildTrimmedText(element, "name");
+    if (rawName === null) continue;
+    if (!exactByName.has(rawName)) {
+      exactByName.set(rawName, { element, order });
+    }
+    const dimOutcome = parseSvdDimSpec(element);
+    if (dimOutcome.kind !== "valid") continue;
+    dimCandidates.push({
+      element,
+      order,
+      rawName,
+      count: dimOutcome.spec.dim,
+    });
+  }
+  const built: SvdElementNameIndex = {
+    exactByName,
+    dimCandidates,
+    minDimOrder: dimCandidates[0]?.order ?? Number.POSITIVE_INFINITY,
+    dimByName: dimCandidates.length === 0 ? new Map() : null,
+  };
+  caches.elementIndexCache.set(elements, built);
+  return built;
+};
+
+const populateDimLookup = (
+  index: SvdElementNameIndex,
+  chargeChars: SvdCharCharger,
+  caches: SvdTreeCaches,
+): Result<ReadonlyMap<string, IndexedElementHit>, SvdTreeParseError> => {
+  if (index.dimByName !== null) return ok(index.dimByName);
+  const builtDim = new Map<string, IndexedElementHit>();
+  for (const candidate of index.dimCandidates) {
+    const stepErr = chargeChars(candidate.count * CHAR_COST_PER_WORK_ITEM);
+    if (stepErr !== null) return err(stepErr);
+    const tokensRes = resolveSvdDimTokens(
+      candidate.element,
+      candidate.count,
+      chargeChars,
+      caches.dimTokenCache,
+    );
+    if (!tokensRes.ok) return tokensRes;
+    const tokens = tokensRes.value;
+    const placeholderCount = countSvdDimPlaceholders(candidate.rawName);
+    for (let idx = 0; idx < candidate.count; idx += 1) {
+      const token = tokens[idx] ?? String(idx);
+      const lenErr = chargeChars(
+        projectedSvdDimNameLength(candidate.rawName, placeholderCount, token),
+      );
+      if (lenErr !== null) return err(lenErr);
+      const expandedName = formatSvdDimName(candidate.rawName, token);
+      if (!builtDim.has(expandedName)) {
+        builtDim.set(expandedName, {
+          element: candidate.element,
+          order: candidate.order,
+        });
+      }
+    }
+  }
+  index.dimByName = builtDim;
+  return ok(builtDim);
+};
+
+export interface SvdLookupHit {
+  readonly element: Element;
+  readonly matchedAsInstance: boolean;
+}
+
+export const findIndexedSvdElementByName = (
+  elements: readonly Element[],
+  targetName: string,
+  chargeChars: SvdCharCharger,
+  caches: SvdTreeCaches,
+): Result<SvdLookupHit | undefined, SvdTreeParseError> => {
+  const stepErr = chargeChars(1);
+  if (stepErr !== null) return err(stepErr);
+  const index = getOrBuildElementIndex(elements, caches);
+  const exact = index.exactByName.get(targetName);
+  if (exact !== undefined && exact.order < index.minDimOrder) {
+    return ok({ element: exact.element, matchedAsInstance: false });
+  }
+  const dimMapRes = populateDimLookup(index, chargeChars, caches);
+  if (!dimMapRes.ok) return dimMapRes;
+  const dimHit = dimMapRes.value.get(targetName);
+  if (
+    exact !== undefined &&
+    (dimHit === undefined || exact.order <= dimHit.order)
+  ) {
+    return ok({ element: exact.element, matchedAsInstance: false });
+  }
+  return ok(
+    dimHit === undefined
+      ? undefined
+      : { element: dimHit.element, matchedAsInstance: true },
+  );
+};

@@ -399,7 +399,7 @@ describe("CMSIS-SVD bounds, derived spans, and overlapping windows", () => {
     `);
     expect(bomb.ok).toBe(false);
     if (!bomb.ok) {
-      expect(bomb.error).toContain("exceeds maximum");
+      expect(bomb.error).toContain("max_svd_expanded_chars");
     }
   });
 
@@ -639,7 +639,7 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
     `);
     expect(parsed.ok).toBe(false);
     if (!parsed.ok) {
-      expect(parsed.error).toContain("exceeds maximum 16 MiB character budget");
+      expect(parsed.error).toContain("max_svd_expanded_chars");
     }
   });
 
@@ -737,7 +737,7 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
     );
     expect(parsed.ok).toBe(false);
     if (!parsed.ok) {
-      expect(parsed.error).toContain("exceeds maximum 65536 steps");
+      expect(parsed.error).toContain("max_svd_expanded_chars");
     }
   });
 
@@ -762,10 +762,10 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
         </peripheral>
       </peripherals></device>`,
     );
-    expect(regBomb).toEqual({
-      ok: false,
-      error: "CMSIS-SVD expanded text exceeds maximum 16 MiB character budget",
-    });
+    expect(regBomb.ok).toBe(false);
+    if (!regBomb.ok) {
+      expect(regBomb.error).toContain("max_svd_expanded_chars");
+    }
 
     const lookupBomb = parseCmsisSvd(
       `<device><name>LookupNameBomb</name><peripherals>
@@ -785,10 +785,10 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
         </peripheral>
       </peripherals></device>`,
     );
-    expect(lookupBomb).toEqual({
-      ok: false,
-      error: "CMSIS-SVD expanded text exceeds maximum 16 MiB character budget",
-    });
+    expect(lookupBomb.ok).toBe(false);
+    if (!lookupBomb.ok) {
+      expect(lookupBomb.error).toContain("max_svd_expanded_chars");
+    }
 
     const periphBomb = parseCmsisSvd(
       `<device><name>PeriphNameBomb</name><peripherals>
@@ -802,10 +802,10 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
         </peripheral>
       </peripherals></device>`,
     );
-    expect(periphBomb).toEqual({
-      ok: false,
-      error: "CMSIS-SVD expanded text exceeds maximum 16 MiB character budget",
-    });
+    expect(periphBomb.ok).toBe(false);
+    if (!periphBomb.ok) {
+      expect(periphBomb.error).toContain("max_svd_expanded_chars");
+    }
   });
 
   it("treats $-patterns in SVD dimIndex tokens literally without suffix expansion", () => {
@@ -951,7 +951,7 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
     );
     expect(parsed.ok).toBe(false);
     if (!parsed.ok) {
-      expect(parsed.error).toContain("exceeds maximum 65536 steps");
+      expect(parsed.error).toContain("max_svd_expanded_chars");
     }
   });
 
@@ -1093,5 +1093,181 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
         `0x${(0x50000000 + 0x7cf * 0x1000).toString(16)}`,
       );
     }
+  });
+
+  it("prunes malformed SVD children once and bounds nested dim clusters containing empty registers", () => {
+    const emptyRegs = "<register/>".repeat(20_000);
+    const start = performance.now();
+    const res = parseCmsisSvd(`
+      <device><name>EmptyRegBomb</name><peripherals>
+        <peripheral>
+          <name>P0</name>
+          <baseAddress>0x40000000</baseAddress>
+          <registers>
+            <cluster>
+              <dim>60</dim>
+              <dimIncrement>0x10000</dimIncrement>
+              <name>OUTER%s</name>
+              <addressOffset>0x0</addressOffset>
+              <cluster>
+                <dim>1024</dim>
+                <dimIncrement>0x10</dimIncrement>
+                <name>INNER%s</name>
+                <addressOffset>0x0</addressOffset>
+                ${emptyRegs}
+              </cluster>
+            </cluster>
+          </registers>
+        </peripheral>
+      </peripherals></device>
+    `);
+    expect(performance.now() - start).toBeLessThan(2_000);
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.error).toContain("max_svd_expanded_chars");
+    }
+  });
+
+  it("indexes large custom peripheral profiles so 10,000 lookups complete without quadratic scans", () => {
+    const disjointWindows = Array.from({ length: 20_000 }, (_, idx) => {
+      const base = 0x4000_0000n + BigInt(idx) * 0x400n;
+      return {
+        name: `P${idx}`,
+        controllerId: `P${idx}`,
+        baseAddress: `0x${base.toString(16)}`,
+        baseAddressValue: base,
+        sizeBytes: 0x400,
+        bus: null,
+        compatible: [],
+        status: "okay",
+        registers: [],
+      };
+    });
+    const disjointProfile = {
+      id: "large-disjoint",
+      sourceKind: "cmsis_svd" as const,
+      sourceSha256: null,
+      model: "large-disjoint",
+      memory: [],
+      peripherals: disjointWindows,
+      devices: [],
+      limitations: [],
+    };
+    const t0 = performance.now();
+    for (let i = 0; i < 10_000; i += 1) {
+      const target = 0x4000_0000n + BigInt((i * 2) % 20_000) * 0x400n + 0x10n;
+      const hit = lookupCustomPeripheral(target, disjointProfile);
+      expect(hit?.kind).toBe("matched");
+    }
+    expect(performance.now() - t0).toBeLessThan(1_000);
+
+    const overlapWindows = Array.from({ length: 10_000 }, (_, idx) => ({
+      name: `OV${idx}`,
+      controllerId: `OV${idx}`,
+      baseAddress: "0x50000000",
+      baseAddressValue: 0x5000_0000n,
+      sizeBytes: 0x1000,
+      bus: null,
+      compatible: [],
+      status: "okay",
+      registers: [],
+    }));
+    const overlapProfile = {
+      id: "large-overlap",
+      sourceKind: "cmsis_svd" as const,
+      sourceSha256: null,
+      model: "large-overlap",
+      memory: [],
+      peripherals: overlapWindows,
+      devices: [],
+      limitations: [],
+    };
+    const t1 = performance.now();
+    for (let i = 0; i < 10_000; i += 1) {
+      const hit = lookupCustomPeripheral(
+        0x5000_0000n + BigInt((i * 4) & 0xffc),
+        overlapProfile,
+      );
+      expect(hit?.kind).toBe("ambiguous");
+    }
+    expect(performance.now() - t1).toBeLessThan(1_000);
+  });
+
+  it("preserves inherited registers when a derived peripheral overrides a subset of registers", () => {
+    const parsed = parseCmsisSvd(`
+      <device><name>PartialOverrideSvd</name><peripherals>
+        <peripheral>
+          <name>BASE</name>
+          <baseAddress>0x40000000</baseAddress>
+          <registers>
+            <register><name>R0</name><addressOffset>0x00</addressOffset><description>Base R0</description></register>
+            <register><name>R1</name><addressOffset>0x10</addressOffset><description>Base R1</description></register>
+          </registers>
+        </peripheral>
+        <peripheral derivedFrom="BASE">
+          <name>CHILD</name>
+          <baseAddress>0x40001000</baseAddress>
+          <registers>
+            <register><name>R0</name><addressOffset>0x00</addressOffset><description>Child R0</description></register>
+          </registers>
+        </peripheral>
+      </peripherals></device>
+    `);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const child = parsed.value.peripherals.find((p) => p.name === "CHILD");
+    expect(child?.sizeBytes).toBe(0x14);
+    const hitR0 = lookupCustomPeripheral(0x4000_1000n, parsed.value);
+    const hitR1 = lookupCustomPeripheral(0x4000_1010n, parsed.value);
+    expect(hitR0?.kind === "matched" ? hitR0.register : null).toEqual({
+      offset: 0n,
+      mnemonic: "CHILD_R0",
+      name: "CHILD Child R0",
+    });
+    expect(hitR1?.kind === "matched" ? hitR1.register : null).toEqual({
+      offset: 0x10n,
+      mnemonic: "CHILD_R1",
+      name: "CHILD Base R1",
+    });
+  });
+
+  it("inherits register array dim specs from a template derivedFrom while keeping instance derivedFrom scalar", () => {
+    const parsed = parseCmsisSvd(`
+      <device><name>DerivedDimSvd</name><size>32</size><peripherals>
+        <peripheral>
+          <name>P0</name>
+          <baseAddress>0x40000000</baseAddress>
+          <registers>
+            <register>
+              <dim>2</dim>
+              <dimIncrement>0x4</dimIncrement>
+              <dimIndex>A,B</dimIndex>
+              <name>BASE%s</name>
+              <size>16</size>
+              <addressOffset>0x00</addressOffset>
+            </register>
+            <register derivedFrom="BASE%s">
+              <name>OTHER%s</name>
+              <addressOffset>0x20</addressOffset>
+            </register>
+            <register derivedFrom="BASEA">
+              <name>SINGLE</name>
+              <addressOffset>0x30</addressOffset>
+            </register>
+          </registers>
+        </peripheral>
+      </peripherals></device>
+    `);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const p0 = parsed.value.peripherals[0];
+    expect(p0?.sizeBytes).toBe(0x32);
+    expect(p0?.registers.map((r) => [r.mnemonic, r.offset])).toEqual([
+      ["P0_BASEA", 0x0n],
+      ["P0_BASEB", 0x4n],
+      ["P0_OTHERA", 0x20n],
+      ["P0_OTHERB", 0x24n],
+      ["P0_SINGLE", 0x30n],
+    ]);
   });
 });
