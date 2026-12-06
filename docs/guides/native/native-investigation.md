@@ -240,6 +240,16 @@ The Ghidra analysis profile versions this incoming-reference coverage. Reopen
 the target without an older snapshot and save a fresh snapshot to acquire it;
 the older snapshot's Evidence bundle remains readable with this facet unavailable.
 
+On Ghidra Cortex-M programs (`ARM:LE:32:Cortex`, `ARM:BE:32:Cortex`,
+`ARM:LE:32:v8-m`, `ARM:BE:32:v8-m`), each reference in `references` and
+`incoming_references` whose target is a 32-bit address in the default address
+space also carries `mmio`: the `region_kind` and `attribution_basis` of the
+target from the architecture memory map, plus the `architectural_block` name
+for the Cortex-M private peripheral bus. This is address-map convention, not
+a peripheral profile, and not proof that the device maps a peripheral there;
+`other` means outside every known region. Other processors, other address
+spaces and IDA results omit `mmio`.
+
 Compact incoming, outgoing instruction and call-target references preserve the source
 address, operand index, DATA/READ/WRITE classification, primary status, provider
 `provenance`, and reference `source` (for Ghidra: `analysis`, `default`, `imported`
