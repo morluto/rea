@@ -304,6 +304,11 @@ const memberKindCountsSchema = z.strictObject(
   >,
 );
 
+const manifestSourceSchema = () =>
+  z
+    .strictObject({ path: z.string().min(1), bytes: uint.nullable() })
+    .nullable();
+
 /** Observed .vsix identity, manifests, and ZIP inventory; unknowns stay null. */
 export const vsixPackageSchema = z.strictObject({
   artifact: z.strictObject({
@@ -363,18 +368,8 @@ export const vsixPackageSchema = z.strictObject({
   member_kind_counts: memberKindCountsSchema,
   interesting_members: z.array(interestingMemberSchema),
   duplicate_paths: z.array(z.string().min(1)),
-  vsixmanifest: z
-    .strictObject({
-      path: z.string().min(1),
-      bytes: uint.nullable(),
-    })
-    .nullable(),
-  package_json: z
-    .strictObject({
-      path: z.string().min(1),
-      bytes: uint.nullable(),
-    })
-    .nullable(),
+  vsixmanifest: manifestSourceSchema(),
+  package_json: manifestSourceSchema(),
   coverage: z.strictObject({
     status: coverageStatusSchema,
     entries: uint,
