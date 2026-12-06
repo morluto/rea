@@ -445,5 +445,34 @@ class HopperBridgeTest(unittest.TestCase):
         )
 
 
+    def test_out_of_segment_address_reports_segment_range(self):
+        bridge = load_bridge()
+        seg1 = FakeSegment(0x140001000, 0x10000, {})
+        seg2 = FakeSegment(0x1400020000, 0x20000, {})
+        doc = FakeDocument([seg1, seg2])
+
+        with self.assertRaises(bridge["InvalidRequestError"]) as caught:
+            bridge["_segment"](doc, 0xB000)
+        error = caught.exception
+        self.assertIn("Address 0xb000 is outside every segment", str(error))
+        self.assertIn("segments span", str(error))
+        self.assertIn("inspect_pe_imports", str(error))
+
+    def test_rejected_address_below_segments_reports_plain_message(self):
+        bridge = load_bridge()
+        image = FakeSegment(0x140001000, 0x10000, {})
+        doc = FakeDocument([image])
+
+        # Above the image base no segment contains it.
+        with self.assertRaises(bridge["InvalidRequestError"]) as caught:
+            bridge["_segment"](doc, 0x200000000)
+        error = caught.exception
+        self.assertIn("Address 0x200000000 is outside every segment", str(error))
+        self.assertIn("segments span", str(error))
+
+        # An address a segment contains resolves without an error.
+        self.assertIs(bridge["_segment"](doc, 0x14000B000), image)
+
+
 if __name__ == "__main__":
     unittest.main()

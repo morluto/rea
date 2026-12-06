@@ -249,6 +249,17 @@ const server = createServer((socket) => {
             message: "Invalid bridge request JSON",
           },
         });
+      } else if (request.method === "out_of_segment_invalid_request") {
+        // The real bridge rejects an out-of-segment address with segment range info.
+        send({
+          id: request.id,
+          error: {
+            code: -32000,
+            type: "invalid_request",
+            message:
+              "Address 0xb000 is outside every segment (segments span 0x140001000–0x140020000). Provider addresses are virtual addresses; inspect_pe_imports reports each slot's iat_va.",
+          },
+        });
       } else if (request.method === "unterminated_reply") {
         socket.write(
           `{"id":${request.id},"result":"${"x".repeat(request.params.bytes)}`,

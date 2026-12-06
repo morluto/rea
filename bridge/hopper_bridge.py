@@ -486,7 +486,20 @@ def _address(document, value=None):
 def _segment(document, address):
     result = document.getSegmentAtAddress(address)
     if result is None:
-        raise InvalidRequestError("Address is outside every segment")
+        segments = document.getSegmentsList()
+        if segments:
+            starts = [_int_address(s.getStartingAddress()) for s in segments]
+            min_start = min(starts)
+            max_end = max(s + _int_address(seg.getLength()) for s, seg in zip(starts, segments))
+            span = "segments span %s–%s" % (_hex(min_start), _hex(max_end))
+        else:
+            span = "no segments available"
+        raise InvalidRequestError(
+            "Address %s is outside every segment (%s). "
+            "Provider addresses are virtual addresses; "
+            "inspect_pe_imports reports each slot's iat_va."
+            % (_hex(address), span)
+        )
     return result
 
 
