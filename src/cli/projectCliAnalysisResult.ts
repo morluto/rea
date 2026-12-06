@@ -79,6 +79,26 @@ const orderedOperations = (
   ];
 };
 
+const withProjectedErrorDetails = (
+  error: Record<string, JsonValue>,
+  fields: Record<string, JsonValue | undefined>,
+  remediation: Record<string, JsonValue> | undefined,
+  details?: Record<string, JsonValue>,
+): Record<string, JsonValue> => {
+  let patch: Record<string, JsonValue> | undefined;
+  for (const [name, value] of Object.entries(fields))
+    if (value !== undefined) (patch ??= {})[name] = value;
+  if (patch === undefined && remediation === undefined) return error;
+  return {
+    ...error,
+    ...(remediation === undefined ? {} : { remediation }),
+    details: {
+      ...(details ?? (error.details as Record<string, JsonValue>)),
+      ...patch,
+    },
+  };
+};
+
 /**
  * Name a contract command's input fields by their CLI spelling in its
  * output: a direct failure, a delivered failure or a refused publication.
@@ -113,27 +133,11 @@ export const projectCliInputFields = <Output>(
     error.details.operation !== binding.operation
       ? undefined
       : relatedCliFlagsFromOperations(error.details, operations);
-  if (
-    issues === undefined &&
-    remediation === undefined &&
-    inputs === undefined &&
-    limit === undefined &&
-    relatedFlags === undefined
-  )
-    return output;
-  return {
-    ...error,
-    ...(remediation === undefined ? {} : { remediation }),
-    details: {
-      ...error.details,
-      ...(issues === undefined ? {} : { issues }),
-      ...(inputs === undefined ? {} : { inputs }),
-      ...(limit === undefined ? {} : { limit }),
-      ...(relatedFlags === undefined
-        ? {}
-        : { related_cli_flags: relatedFlags }),
-    },
-  } as Output;
+  return withProjectedErrorDetails(
+    error,
+    { issues, inputs, limit, related_cli_flags: relatedFlags },
+    remediation,
+  ) as Output;
 };
 
 /**
@@ -187,31 +191,17 @@ const projectErrorRecord = (
   const remediation =
     cliTargetFailureRemediation(error, details, context) ??
     cliInputSchemaRemediation(error, details, context);
-  if (
-    limit === undefined &&
-    relatedFlags === undefined &&
-    relatedCommands === undefined &&
-    secondaryFailures === undefined &&
-    remediation === undefined
-  )
-    return error;
-  return {
-    ...error,
-    ...(remediation === undefined ? {} : { remediation }),
-    details: {
-      ...details,
-      ...(limit === undefined ? {} : { limit }),
-      ...(relatedFlags === undefined
-        ? {}
-        : { related_cli_flags: relatedFlags }),
-      ...(relatedCommands === undefined
-        ? {}
-        : { related_cli_commands: relatedCommands }),
-      ...(secondaryFailures === undefined
-        ? {}
-        : { secondary_failures: secondaryFailures }),
+  return withProjectedErrorDetails(
+    error,
+    {
+      limit,
+      related_cli_flags: relatedFlags,
+      related_cli_commands: relatedCommands,
+      secondary_failures: secondaryFailures,
     },
-  };
+    remediation,
+    details,
+  );
 };
 
 const stringList = (value: JsonValue | undefined): string[] =>
