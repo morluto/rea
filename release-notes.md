@@ -538,6 +538,7 @@
 * **config:** reuse YAML sequence item source retention ([#16780](https://github.com/morluto/rea/issues/16780)) ([0838169](https://github.com/morluto/rea/commit/0838169c593f502b4bffca4892051aae601adde2))
 * **config:** reuse YAML source-key resolution ([#16769](https://github.com/morluto/rea/issues/16769)) ([1d22bd0](https://github.com/morluto/rea/commit/1d22bd05804afeeb042b0739e484e2e4cdd0e61d))
 * **config:** reuse YAML source-only key groups ([#16785](https://github.com/morluto/rea/issues/16785)) ([d1c930c](https://github.com/morluto/rea/commit/d1c930c3e5240ae8761ec1bd90e517a5425dc270))
+* **config:** share debugger runtime limit resolution ([#17488](https://github.com/morluto/rea/issues/17488)) ([d08c332](https://github.com/morluto/rea/commit/d08c33279d2ca2f0e289c2f1c013f68eedfaff94))
 * **config:** share delimited TOML server edits ([#16034](https://github.com/morluto/rea/issues/16034)) ([6275181](https://github.com/morluto/rea/commit/62751819440179c782161dc4f441b197c0a08f9c))
 * **config:** share the final YAML member edit ([#15766](https://github.com/morluto/rea/issues/15766)) ([c19f474](https://github.com/morluto/rea/commit/c19f47445365035d72e141e4b1aa23b64302af60))
 * **config:** share Vibe TOML section writing ([#16239](https://github.com/morluto/rea/issues/16239)) ([45dc99a](https://github.com/morluto/rea/commit/45dc99a88f7e3f45836ded203046f19cc3132839))
