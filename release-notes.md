@@ -1407,6 +1407,7 @@
 * **artifacts:** share asset entry region assertions ([#16969](https://github.com/morluto/rea/issues/16969)) ([b0bb67a](https://github.com/morluto/rea/commit/b0bb67a93f78c610b172d9e05c621a6f59ef215d))
 * **artifacts:** share classification expectations ([#16681](https://github.com/morluto/rea/issues/16681)) ([2b0e7f7](https://github.com/morluto/rea/commit/2b0e7f764ef8ba19455368e450031d0d2258039b))
 * **artifacts:** share comparison change matchers ([#16722](https://github.com/morluto/rea/issues/16722)) ([b44301c](https://github.com/morluto/rea/commit/b44301c323f308d55339eac9f2b2f94c0081b829))
+* **artifacts:** share empty module source map fixtures ([#17462](https://github.com/morluto/rea/issues/17462)) ([95652e6](https://github.com/morluto/rea/commit/95652e67a7eed8e0a8c9c02947f8962a8a9b6cae))
 * **artifacts:** share extraction bundle fixture ([#16540](https://github.com/morluto/rea/issues/16540)) ([0ce0bcf](https://github.com/morluto/rea/commit/0ce0bcf0faad60ac67553ce4ab994a1b4f463ac6))
 * **artifacts:** share inventory Evidence fixture ([#17234](https://github.com/morluto/rea/issues/17234)) ([c12cf68](https://github.com/morluto/rea/commit/c12cf688b5f9485245875ebea781b2d6dfc68253))
 * **artifacts:** share member comparison fixture logic ([#16977](https://github.com/morluto/rea/issues/16977)) ([0a6558d](https://github.com/morluto/rea/commit/0a6558d580d7f49ac91dc1bac247b0944c3d6939))
