@@ -80,8 +80,12 @@ the terminal, installed in `~/.agents/skills`, with No as the default. Hopper is
 installation or connection and requires its own explicit approval. It can also
 save verified paths for an existing Ghidra installation.
 
-After selection, review the plan's exact paths and changes and approve before
-REA writes files or installs Hopper. The approval view also shows known manual
+After selection, review the plan and approve before REA writes files or
+installs Hopper. The terminal review lists each change, the file or folder it
+touches, any backup it keeps, anything to do first (such as quitting Claude
+Desktop), and the download sources and commands of software it installs. `rea setup --dry-run --json` with the same choices reports each
+action's full detail, including the registration command, detected provider
+environment, and package integrity. The approval view also shows known manual
 completion steps for selected clients, such as Grok Bot's hosted connector.
 Approving the local changes does not complete those manual steps. You can cancel
 at any prompt.

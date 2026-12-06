@@ -546,6 +546,18 @@ export const registrationPersistenceDetail = (
 };
 
 /**
+ * What a person must do before approving a change to this client's file, in
+ * plain words; the action detail keeps the full explanation.
+ */
+export const quitBeforeSetupPrerequisite = (
+  client: Pick<SetupClient, "name" | "displayName" | "quitBeforeSetup">,
+): string | undefined => {
+  if (client.quitBeforeSetup !== true) return undefined;
+  const name = client.displayName ?? client.name;
+  return `Quit ${name} fully before you approve (closing its window isn't enough), then start it again after setup.`;
+};
+
+/**
  * What a direct registration (no approval step) must tell the caller after it
  * wrote a client that can rewrite its configuration from memory.
  */
