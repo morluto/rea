@@ -2058,6 +2058,7 @@
 * share contact fixture opening reads ([#17627](https://github.com/morluto/rea/issues/17627)) ([8d17840](https://github.com/morluto/rea/commit/8d178400173715363024d131b6800c4edeed80f5))
 * share IL2CPP fixture metadata registration ([#17622](https://github.com/morluto/rea/issues/17622)) ([0c9bc23](https://github.com/morluto/rea/commit/0c9bc231e7f920c9d6478eea1715113ca0df6217))
 * share resolved semantic graph fixture relations ([#17630](https://github.com/morluto/rea/issues/17630)) ([fca9b9f](https://github.com/morluto/rea/commit/fca9b9fe7b6fef3c7c2b8594893b58b68e8012af))
+* share the book shelf fixture builder ([#17636](https://github.com/morluto/rea/issues/17636)) ([0bb8142](https://github.com/morluto/rea/commit/0bb8142beb962eab939e739972ecd696076ab6ba))
 * share the cooperative iterator completion helper ([#16923](https://github.com/morluto/rea/issues/16923)) ([3314cf2](https://github.com/morluto/rea/commit/3314cf250d2475c3f7a1cbc516584c6a9967380b))
 * share unrelated TOML value assertions ([#16928](https://github.com/morluto/rea/issues/16928)) ([2ee94d4](https://github.com/morluto/rea/commit/2ee94d4a18ec77d0ef8271cc26390ff83d549429))
 * **skills:** share manifest metadata fixtures ([#17344](https://github.com/morluto/rea/issues/17344)) ([7b8f6a6](https://github.com/morluto/rea/commit/7b8f6a6623ac03c389ec3738e666639bdd0267d4))
