@@ -157,6 +157,9 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   nativeMacOS: {
     cases: ["tests/acceptance/nativeMachoParenthesizedCli.test.ts"],
   },
+  nativeUi: {
+    cases: ["tests/boundary/mcp/nativeUiFactsMcp.test.ts"],
+  },
   packetCapture: { cases: ["tests/boundary/mcp/packetCaptureMcp.test.ts"] },
   pcap: { cases: ["tests/acceptance/pcapCredentialErrorsCliMcp.test.ts"] },
   peCertificates: { cases: ["tests/acceptance/peCertificatesCli.test.ts"] },
