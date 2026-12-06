@@ -1490,6 +1490,7 @@
 * **artifacts:** share comparison change matchers ([#16722](https://github.com/morluto/rea/issues/16722)) ([b44301c](https://github.com/morluto/rea/commit/b44301c323f308d55339eac9f2b2f94c0081b829))
 * **artifacts:** share empty module source map fixtures ([#17462](https://github.com/morluto/rea/issues/17462)) ([95652e6](https://github.com/morluto/rea/commit/95652e67a7eed8e0a8c9c02947f8962a8a9b6cae))
 * **artifacts:** share extraction bundle fixture ([#16540](https://github.com/morluto/rea/issues/16540)) ([0ce0bcf](https://github.com/morluto/rea/commit/0ce0bcf0faad60ac67553ce4ab994a1b4f463ac6))
+* **artifacts:** share full-buffer recognition fixture ([#17608](https://github.com/morluto/rea/issues/17608)) ([1c2249f](https://github.com/morluto/rea/commit/1c2249ff3b07934c01d6f4195b7eebb271084226))
 * **artifacts:** share inventory Evidence fixture ([#17234](https://github.com/morluto/rea/issues/17234)) ([c12cf68](https://github.com/morluto/rea/commit/c12cf688b5f9485245875ebea781b2d6dfc68253))
 * **artifacts:** share member comparison fixture logic ([#16977](https://github.com/morluto/rea/issues/16977)) ([0a6558d](https://github.com/morluto/rea/commit/0a6558d580d7f49ac91dc1bac247b0944c3d6939))
 * **artifacts:** share PackageInfo XAR fixture setup ([#15808](https://github.com/morluto/rea/issues/15808)) ([68d26d5](https://github.com/morluto/rea/commit/68d26d5f4f7b054f61af67078835bdb4efa9b857))
