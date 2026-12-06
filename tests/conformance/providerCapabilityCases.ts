@@ -176,6 +176,9 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   protobufDescriptors: {
     cases: ["tests/acceptance/protobufDescriptorsCli.test.ts"],
   },
+  managedFeatureInventory: {
+    cases: ["tests/acceptance/managedFeatureInventoryCli.test.ts"],
+  },
   uniffiLibrary: { cases: ["tests/acceptance/uniffiLibraryCli.test.ts"] },
   recordedCrash: { cases: ["tests/boundary/mcp/recordedCrashMcp.test.ts"] },
   releaseExposure: { cases: ["tests/acceptance/releaseExposureCli.test.ts"] },
