@@ -1920,6 +1920,37 @@ of a later null value. Inspect the slot's `xrefs` and the writer's assembly or
 pseudocode, retaining uncertainty about execution order and runtime values.
 These operations inspect static evidence and do not execute the target.
 
+## Raw file offsets versus program memory addresses
+
+Two different coordinate systems address bytes, and each has its own tools.
+
+| Coordinate             | Meaning                                                                                                                                     | Tools                                                                          |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Program memory address | A loader-adjusted address in an analyzed program: segments are mapped, relocations and fixups applied, and uninitialized memory is unreadable | `read_bytes`, `search_bytes`, `goto_address` and the other address-based tools |
+| Raw file offset        | A position counted from the first byte of the file as stored on disk                                                                        | `read_file_bytes`, `inspect_raw_inventory`, `address_to_file_offset` results   |
+
+The same byte generally has different values in the two systems: a section loaded
+at `0x140001000` can come from file offset `0x400`, and loader fixups can change
+the bytes themselves. Pass a program address to `read_bytes` and a file offset to
+`read_file_bytes`; do not mix them.
+
+- Use `read_bytes` and `search_bytes` when the file is open as an analysis target
+  and the question is about the program as it runs: instructions, data at a
+  symbol, a pattern inside a mapped segment.
+- Use `read_file_bytes` and `inspect_raw_inventory` when the file is not loaded
+  as a program, or when the question is about the bytes on disk: game data
+  archives, containers, headers before the loader, firmware blobs, or a loaded
+  binary's raw layout. They need only a local path and no open target.
+- To convert, `address_to_file_offset` maps a program address to a file offset,
+  and the result can be passed to `read_file_bytes`. The conversion is
+  start-address only; see [Static Ghidra bytes](#static-ghidra-bytes-and-source-mappings).
+
+`read_file_bytes` returns at most 4096 bytes per call and pages with
+`next_offset`; `inspect_raw_inventory` streams the examined window, bounds
+candidate and probe budgets per call and pages candidates with `next_offset`.
+Both return complete Evidence and are described in
+[Raw inventory of unrecognized formats](../guides/native/binary-diagnostics.md#raw-inventory-of-unrecognized-formats).
+
 ## Editable analysis settings
 
 Agents can call `update_analysis_settings` to raise a curated admission,

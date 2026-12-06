@@ -467,6 +467,44 @@ investigation were not measured; there was no previous equivalent tool to
 benchmark. These figures do not establish a portable peak-memory bound,
 constant memory for retained Evidence or faster agent task completion.
 
+## Raw inventory of unrecognized formats
+
+`inspect_raw_inventory` / `inspect-raw-inventory` and `read_file_bytes` /
+`read-file-bytes` work on one local file REA does not recognize, offline and
+read-only, instead of rejecting it. They suit unknown game data archives,
+containers and raw binary assets that are not loaded as an analyzed program.
+The [MCP contracts](../../reference/mcp-contracts.md#raw-file-offsets-versus-program-memory-addresses)
+explain when raw file offsets apply instead of program memory addresses.
+
+```sh
+rea inspect-raw-inventory ./pack.arc9 --json
+rea read-file-bytes ./pack.arc9 --offset 12288 --length 64 --json
+```
+
+`inspect_raw_inventory` reports the file-wide size and SHA-256, the leading
+bytes in hex and the verdict `unrecognised` (distinct from malformed). It
+streams the examined offset/length window in bounded chunks and reports
+embedded signature candidates with exact raw file offsets: zlib/gzip/zstd/lz4
+streams, PE/ELF/Mach-O images, DXBC, SPIR-V, PNG, DDS and Ogg. Candidates are
+magic sightings, not identifications; an extent comes only from a declared
+header field (PE sections, DXBC total size) or a completed decompression
+probe. zlib and gzip candidates get an optional bounded probe reporting
+encoded extent, decoded size and clean end; decoded bytes never enter the
+result. Coverage reports the examined ranges, ranges explained by candidates,
+zero padding runs of at least 16 bytes and unexplained gaps with entropy.
+`max_candidates` (default 64) pages with `next_offset`;
+`max_probed_streams`, `max_decoded_bytes` and `max_gap_entropy_bytes` bound
+the probe and gap entropy work. When the file's root format is recognized,
+the report names it with an `inspect_artifact` next probe instead.
+
+`read_file_bytes` reads one bounded slice at an absolute raw file offset and
+returns it as hex plus printable ASCII with the file-wide SHA-256. `length`
+is 1 to 4096 bytes. A window reaching past the end of the file is clamped to
+the file, and when more bytes remain, `complete` is `false` and `next_offset`
+is the offset for the next page. An optional `expected_sha256` rejects a
+changed file. Whole-file hex dumps stay unsupported because of their token
+cost; the whole file is read to hash it even for a small window.
+
 ## Portable native exports
 
 `inspect_native_exports` / `inspect-native-exports` reads the export table of an
