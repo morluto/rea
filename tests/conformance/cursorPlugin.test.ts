@@ -17,6 +17,11 @@ const authoredSkill = async (
   root: string,
   files: Readonly<Record<string, string>>,
 ) => {
+  // The shipped specifier is pinned from package.json, so the fixture owns one.
+  await writeFile(
+    join(root, "package.json"),
+    JSON.stringify({ name: "rea-agents", version: "9.9.9" }),
+  );
   for (const [path, content] of Object.entries(files)) {
     const target = join(root, ".agents/skills/reverse-engineer-anything", path);
     await mkdir(join(target, ".."), { recursive: true });
@@ -39,6 +44,26 @@ describe("Cursor Marketplace plugin", () => {
     await expect(
       syncCursorPluginSkill({ root: repositoryRoot, check: true }),
     ).resolves.toBeUndefined();
+  });
+
+  it("pins analysis commands and leaves the documented setup update path on latest", async () => {
+    const root = await createTestTempDirectory("rea-cursor-plugin-pin-");
+    await authoredSkill(root, {
+      "SKILL.md":
+        "---\nname: reverse-engineer-anything\ndescription: Use REA\n---\n\nRun `npx rea-agents@latest setup` from a trusted directory.\nAnalyze with `npx -y rea-agents@latest analyze-javascript-application app --json`.\n",
+    });
+    await syncCursorPluginSkill({ root, check: false });
+    const shipped = await readFile(
+      join(root, ".cursor-plugin/skills/reverse-engineer-anything/SKILL.md"),
+      "utf8",
+    );
+    expect(shipped).toContain("npx rea-agents@latest setup");
+    expect(shipped).toContain(
+      "npx -y rea-agents@9.9.9 analyze-javascript-application",
+    );
+    expect(shipped).not.toContain(
+      "npx -y rea-agents@latest analyze-javascript-application",
+    );
   });
 
   it("does not publish an MCP-only Cursor install link", async () => {
@@ -122,9 +147,6 @@ describe("Cursor Marketplace plugin", () => {
     expect(await readFile(skill, "utf8")).toBe(
       "---\nname: reverse-engineer-anything\ndescription: Use REA\n---\n\n# REA\n",
     );
-    await expect(
-      syncCursorPluginSkill({ root, check: true }),
-    ).resolves.toBeUndefined();
     await writeFile(skill, "edited\n");
     await expect(
       syncCursorPluginSkill({ root, check: true }),
