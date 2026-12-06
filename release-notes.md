@@ -1215,6 +1215,7 @@
 * **swf:** reuse body truncation extents ([#16967](https://github.com/morluto/rea/issues/16967)) ([96d53b6](https://github.com/morluto/rea/commit/96d53b6ea04f8c70cc5151b797aa30aa72913363))
 * **swf:** reuse the symbol group append helper ([#16738](https://github.com/morluto/rea/issues/16738)) ([5c2fe25](https://github.com/morluto/rea/commit/5c2fe255fd84f6031a17fc9912344c4c87256c28))
 * **swift:** share category and unclassified row types ([#17008](https://github.com/morluto/rea/issues/17008)) ([9dacdf2](https://github.com/morluto/rea/commit/9dacdf2189d8980236b5d170028f404db497c3ba))
+* **swift:** share identifier prefix parsing ([#17550](https://github.com/morluto/rea/issues/17550)) ([ae669d5](https://github.com/morluto/rea/commit/ae669d5d8272da73de6c5a5aab64fe58aa75cc37))
 * **swift:** share Objective-C conformance reads ([#15760](https://github.com/morluto/rea/issues/15760)) ([b5bcc21](https://github.com/morluto/rea/commit/b5bcc214bdc4fb0867b4c2b7e77061eb85e51c3f))
 * **switch:** share executable root report projection ([#15867](https://github.com/morluto/rea/issues/15867)) ([4875c24](https://github.com/morluto/rea/commit/4875c24b49a5ad0e597ef12206d72ff5f21f88e8))
 * **switch:** share fixed header admission ([#15672](https://github.com/morluto/rea/issues/15672)) ([f65df94](https://github.com/morluto/rea/commit/f65df94ce8df3722402f895c4a209a3bd7d9cc9d))
