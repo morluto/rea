@@ -26,7 +26,6 @@ import {
   hardwareClaimsForBlocks,
   unsettledBoardFacts,
   type ControllerNameBasis,
-  type HardwareClaim,
 } from "../../domain/firmware/hardwareFactBasis.js";
 import {
   boardDriversForControllers,
@@ -86,13 +85,25 @@ const leadingSocPlatforms = (
   return candidates.filter((candidate) => candidate.matchedCount === topCount);
 };
 
-/** Use a catalog only when it is alone at the top and covers half the hits. */
+/**
+ * Settle on a catalog only when two observed facts hold: it is the single
+ * catalog with the most matched addresses, and it explains at least half of
+ * the addresses any catalog recognizes. The half rule is a majority over the
+ * observed, catalog-recognized addresses, not a calibrated probability: below
+ * it, most recognized accesses fall outside the leader's map, so no platform
+ * is selected. Compare the exact counts; the rounded `confidence` field is for
+ * display only.
+ */
 const chooseDetectedSocPlatform = (
   candidates: readonly SocPlatformMatchCandidate[],
 ): SocPlatform | null => {
   const leaders = leadingSocPlatforms(candidates);
   const leader = leaders[0];
-  if (leaders.length !== 1 || leader === undefined || leader.confidence < 0.5) {
+  if (
+    leaders.length !== 1 ||
+    leader === undefined ||
+    leader.matchedCount * 2 < leader.totalAddresses
+  ) {
     return null;
   }
   return leader.platform;

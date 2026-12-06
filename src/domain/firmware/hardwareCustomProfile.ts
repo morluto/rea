@@ -7,7 +7,8 @@ import type {
 import type { Devicetree } from "./devicetree.js";
 import { keyedBy } from "../keyedCollection.js";
 import { err, ok, type Result } from "../result.js";
-import { parseXmlDocumentWithinNodeLimit } from "../xmlDocument.js";
+import { MAX_SVD_XML_NODES } from "./firmwareMmio.js";
+import { readSvdDeviceElement } from "./firmwareSvdXml.js";
 
 export const CUSTOM_HARDWARE_SOURCES = [
   "devicetree",
@@ -756,7 +757,6 @@ export const hardwareProfileFromDevicetree = (
 };
 
 const MAX_SVD_CHARS = 16 * 1024 * 1024;
-const MAX_SVD_XML_NODES = 500_000;
 const MAX_SVD_DIM_ELEMENTS = 1024;
 const MAX_SVD_TOTAL_REGISTERS = 32768;
 const MAX_SVD_EXPANSION_STEPS = 65536;
@@ -1822,21 +1822,15 @@ export const parseCmsisSvd = (
   if (xml.length > MAX_SVD_CHARS) {
     return err("CMSIS-SVD input exceeds maximum 16 MiB text size");
   }
-  const parsedDoc = parseXmlDocumentWithinNodeLimit(xml, {
-    maximumNodes: MAX_SVD_XML_NODES,
-    lineEndings: "normalize",
-  });
-  if (!parsedDoc.ok) {
-    return parsedDoc.error.kind === "node-limit"
+  const parsedRoot = readSvdDeviceElement(xml, MAX_SVD_XML_NODES);
+  if (!parsedRoot.ok) {
+    return parsedRoot.error.kind === "limit"
       ? err(
           `CMSIS-SVD XML node count exceeds maximum ${MAX_SVD_XML_NODES} nodes`,
         )
-      : err(`CMSIS-SVD XML is invalid: ${parsedDoc.error.message}`);
+      : err(`CMSIS-SVD XML is invalid: ${parsedRoot.error.message}`);
   }
-  const rootElement = parsedDoc.value.documentElement;
-  if (rootElement === null || elementTagLower(rootElement) !== "device") {
-    return err("CMSIS-SVD input is missing a <device> root element");
-  }
+  const rootElement = parsedRoot.value;
 
   const deviceName = directChildText(rootElement, "name") ?? "svd-device";
   const deviceDefaultRegBytes =
