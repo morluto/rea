@@ -813,7 +813,7 @@ export type AndroidVbmetaDescriptorEntryMetadata = z.infer<
  * calendar times are null). `volume_descriptor_count`,
  * `el_torito_boot_record`, `joliet_level`, `name_source`, `directory_count`
  * and `file_count` are derived from the descriptors present and the walked
- * tree. Rock Ridge, UDF and El Torito boot images are not decoded.
+ * tree. UDF and El Torito boot images are not decoded.
  */
 export const iso9660MetadataSchema = z.strictObject({
   kind: z.literal("iso9660"),
@@ -847,12 +847,14 @@ export type Iso9660Metadata = z.infer<typeof iso9660MetadataSchema>;
  * One ISO 9660 directory member, from its directory record or records.
  * `identifier`, `extent_location`, `extended_attribute_length`, `file_flags`,
  * `recording_date`, `file_unit_size` and `interleave_gap_size` are observed in
- * the member's first record. `index`, `extent_count`, `extent_layout`,
+ * the member's first record. `rock_ridge_name`, when present, is its inline
+ * alternate name from the primary tree. `index`, `extent_count`, `extent_layout`,
  * `hidden` and `associated` are derived.
  */
 export const iso9660EntryMetadataSchema = z.strictObject({
   kind: z.literal("iso9660-entry"),
   index: uint32,
+  rock_ridge_name: z.string().min(1).exactOptional(),
   identifier: z.string(),
   extent_location: uint32,
   extended_attribute_length: uint32,

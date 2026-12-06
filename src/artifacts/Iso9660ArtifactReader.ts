@@ -236,6 +236,7 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
       this.expandedBytes,
       this.limits,
     );
+    let suspSkip: number | undefined;
     let records = 0;
     const charge = () => {
       if (++records > this.limits.record_count)
@@ -286,12 +287,16 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
               `${role} record in directory ${JSON.stringify(directory.path || "/")}`,
             ),
           ),
+        !joliet && directory.depth === 0 ? "primary-root" : suspSkip,
       );
       const used = new Set<string>();
       const children: PendingDirectory[] = [];
       while (true) {
         const next = unwrap(captureParseFailure(() => members.next()));
-        if (next.done) break;
+        if (next.done) {
+          suspSkip = next.value;
+          break;
+        }
         if (++steps % 256 === 0) await setImmediate();
         this.assertOpen(signal);
         const member = next.value;
@@ -549,6 +554,9 @@ const entryFor = (
       kind: "iso9660-entry",
       index,
       identifier: member.identifier,
+      ...(member.rockRidgeName === undefined
+        ? {}
+        : { rock_ridge_name: member.rockRidgeName }),
       extent_location: first.location,
       extended_attribute_length: first.extendedAttributeLength,
       extent_count: member.extents.length,
