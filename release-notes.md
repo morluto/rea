@@ -961,6 +961,7 @@
 * **model:** page histogram rows from the retained report ([#16718](https://github.com/morluto/rea/issues/16718)) ([3d87b40](https://github.com/morluto/rea/commit/3d87b407e54d6655b28e3349eb84574d008466ae))
 * **model:** retain the PyTorch data record during enumeration ([#16834](https://github.com/morluto/rea/issues/16834)) ([ab066ca](https://github.com/morluto/rea/commit/ab066cac082a8e9b8c015ccc141353175f1a1a5a))
 * **model:** reuse header offset validation ([#16534](https://github.com/morluto/rea/issues/16534)) ([b63d363](https://github.com/morluto/rea/commit/b63d363664235a2c2dd7a858759c14656854793c))
+* **model:** reuse legacy PyTorch storage references ([#17372](https://github.com/morluto/rea/issues/17372)) ([978fefe](https://github.com/morluto/rea/commit/978fefe5af233e6de9f4f45dcd8ebf7cfeb68826))
 * **model:** share complete and partial Evidence projection ([#16322](https://github.com/morluto/rea/issues/16322)) ([1ef2caa](https://github.com/morluto/rea/commit/1ef2caafde38668c15b69ab8240ecf44e1840214))
 * **model:** share exact pickle integer projection ([#16837](https://github.com/morluto/rea/issues/16837)) ([5cd3af6](https://github.com/morluto/rea/commit/5cd3af623770042f92bcc045d339f2aa4b561f3c))
 * **model:** share GGUF scalar metadata results ([#17022](https://github.com/morluto/rea/issues/17022)) ([0547213](https://github.com/morluto/rea/commit/0547213116e593ce8da31d87e1d4383b473d680c))
