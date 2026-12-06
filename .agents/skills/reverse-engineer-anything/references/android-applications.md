@@ -6,12 +6,35 @@ older server.
 
 Start with `inspect_android_package` on the caller's APK path for package
 identity, manifest declarations, coverage, and inline Evidence. Use
-`search_android_classes` to find candidates, `inspect_android_class` for one
-class's members, `inspect_android_method` for decompilation, and
+`search_android_classes` (`limit` defaults to 256; follow `next_offset` with the
+same query when `coverage` is `partial`) to find candidates, `inspect_android_class`
+for one class's members, `inspect_android_method` for decompilation, and
 `trace_android_references` for incoming static references. Each call takes its
 own APK path and explicit selectors; do not open a native session first.
 Choose an `overload_index` from the class inventory when methods are ambiguous
 instead of guessing.
+
+For `inspect_android_package`, `inspect_android_class`, `inspect_android_method`,
+and `trace_android_references`, omitting `detail` over MCP returns complete
+Evidence inline when it fits the agent result budget, and falls back to a
+retained summary when over budget or when `detail: "summary"` is requested (the
+one-shot CLI returns complete output by default unless `--detail summary --evidence_output PATH`
+is passed; `detail: "complete"` requests full inline Evidence). When summary
+delivery runs, use `normalized_result.parent_evidence_id` with
+`inspect_analysis_view` (or pass `view` alongside `detail: "summary"`):
+
+- `inspect_android_package` summary returns package/SDK/permission declarations
+  and counts instead of component rows and manifest text; page with
+  `view: {kind: "android", facet: ...}` (`components` with `kinds`, `actions`,
+  `names`, `exported`, and `fields`, `component-summary`, or UTF-16 `manifest`
+  pages).
+- `inspect_android_class` summary returns member counts and overloaded method
+  names with overload counts; page with `view: {kind: "android-class", facet: ...}`
+  (`methods`, `fields`, `inner-classes`, or `mapping-symbols` when `mapping_path`
+  is supplied).
+- `trace_android_references` summary returns `total` and counts by kind, top
+  class, and up to 32 packages; page with `view: {kind: "android-references", facet: ...}`
+  (`top-classes` or `references`).
 
 For JNI implementations, discover `inspect_android_jni_bindings`. Select raw
 DEX class/method identities and optional descriptors, ABI or logical library
