@@ -3,7 +3,7 @@ import { z } from "zod";
 import {
   declaredOptionType,
   isCountOption,
-  optionFlagName,
+  acceptedOptionSpellings,
 } from "./optionFields.js";
 
 /**
@@ -207,7 +207,7 @@ const optionKey = (
   const keys = Object.keys(options.shape);
   if (token.startsWith("--")) {
     const raw = token.slice(2);
-    return keys.find((key) => optionFlagName(key) === raw);
+    return keys.find((key) => acceptedOptionSpellings(key).includes(raw));
   }
   if (token.length === 2 && alias !== undefined)
     return Object.entries(alias).find(([, short]) => short === token[1])?.[0];
@@ -228,7 +228,9 @@ const flagCandidates = (
     )
       candidates.push({ value, description: shape[key]?.description });
   };
-  for (const key of Object.keys(shape)) add(`--${optionFlagName(key)}`, key);
+  for (const key of Object.keys(shape))
+    for (const spelling of acceptedOptionSpellings(key))
+      add(`--${spelling}`, key);
   for (const [key, short] of Object.entries(alias ?? {})) add(`-${short}`, key);
 };
 
