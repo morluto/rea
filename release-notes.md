@@ -2059,6 +2059,7 @@
 * share completed task fixture rows ([#17624](https://github.com/morluto/rea/issues/17624)) ([80bc9fb](https://github.com/morluto/rea/commit/80bc9fbd59326e7927e878b10bcc6e6203a85434))
 * share contact fixture opening reads ([#17627](https://github.com/morluto/rea/issues/17627)) ([8d17840](https://github.com/morluto/rea/commit/8d178400173715363024d131b6800c4edeed80f5))
 * share IL2CPP fixture metadata registration ([#17622](https://github.com/morluto/rea/issues/17622)) ([0c9bc23](https://github.com/morluto/rea/commit/0c9bc231e7f920c9d6478eea1715113ca0df6217))
+* share repeated TypeScript dialect fixture source ([#17639](https://github.com/morluto/rea/issues/17639)) ([995c56c](https://github.com/morluto/rea/commit/995c56c266b407508bf50383dbefec8033895416))
 * share resolved semantic graph fixture relations ([#17630](https://github.com/morluto/rea/issues/17630)) ([fca9b9f](https://github.com/morluto/rea/commit/fca9b9fe7b6fef3c7c2b8594893b58b68e8012af))
 * share the book shelf fixture builder ([#17636](https://github.com/morluto/rea/issues/17636)) ([0bb8142](https://github.com/morluto/rea/commit/0bb8142beb962eab939e739972ecd696076ab6ba))
 * share the cooperative iterator completion helper ([#16923](https://github.com/morluto/rea/issues/16923)) ([3314cf2](https://github.com/morluto/rea/commit/3314cf250d2475c3f7a1cbc516584c6a9967380b))
