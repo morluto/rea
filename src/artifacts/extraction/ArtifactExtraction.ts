@@ -1,4 +1,5 @@
 import { selectArtifactExtractionOccurrences } from "./ArtifactExtractionSelection.js";
+import { probeSquirrelSetupBundle } from "../SquirrelSetupArtifactReader.js";
 import type { ArtifactReaderLimits } from "../../domain/artifactReaderLimits.js";
 import {
   assertAdmittedRootDigest,
@@ -725,6 +726,8 @@ const requireExtractableFormat = async (
           ((format === "elf" || format === "pe" || format === "mach-o") &&
             (await hasExecutablePack(probes))) ||
           (format === "pe" && (await hasEmbeddedManagedResources(probes))) ||
+          (format === "pe" &&
+            (await probeSquirrelSetupBundle(source, signal)) !== undefined) ||
           (format === "elf" &&
             (await locatesQualcommMbnHashSegment(
               (offset, length) =>

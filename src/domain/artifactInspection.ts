@@ -770,6 +770,21 @@ const probesForFormat = (
         authority: "artifact-bytes",
       },
     ];
+  if (format === "squirrel-setup")
+    return [
+      {
+        operation: "inspect_squirrel_package",
+        authority: "artifact-bytes",
+        rationale:
+          "Report the bundled packages' NuGet identity, app files under lib/net45/, an Electron app at resources/app.asar or resources/app/, and RELEASES hash checks without running Setup.exe or Update.exe.",
+      },
+      {
+        operation: "extract_artifact",
+        authority: "artifact-bytes",
+        rationale:
+          "Extract the -full.nupkg into a fresh owned directory, then inventory or extract that package separately to reach its app files.",
+      },
+    ];
   if (format === "dotnet-bundle")
     return [
       {

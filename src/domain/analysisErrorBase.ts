@@ -13,6 +13,7 @@ import type { EspNvsReport } from "./firmware/espNvs.js";
 import type { FirmwareMmioReport } from "./firmware/firmwareMmio.js";
 import type { FirmwareVectorTable } from "./firmware/firmwareVectorTable.js";
 import type { V8CodeCache } from "./v8/v8CodeCache.js";
+import type { SquirrelPackage } from "./squirrel/squirrelPackage.js";
 import type { InterfaceBuilderAnalysis } from "./apple/interfaceBuilderGraph.js";
 import type { PartialTaskMeasurement } from "./desktop/taskDifficulty.js";
 import type { AppleIpsPartialObservation } from "./native/appleIps.js";
@@ -748,6 +749,7 @@ export type AnalysisPartialObservation =
   | KernelBuildConfig
   | KernelModule
   | V8CodeCache
+  | SquirrelPackage
   | InterfaceBuilderAnalysis
   | PartialTaskMeasurement
   | {

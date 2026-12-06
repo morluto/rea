@@ -36,6 +36,10 @@ import { DfuSeArtifactReader } from "./DfuSeArtifactReader.js";
 import type { DotnetBundleAdmission } from "./dotnet/DotnetBundleAdmission.js";
 import { DotnetBundleArtifactReader } from "./DotnetBundleArtifactReader.js";
 import {
+  SquirrelSetupArtifactReader,
+  type SquirrelSetupAdmission,
+} from "./SquirrelSetupArtifactReader.js";
+import {
   EspFlashImageArtifactReader,
   type EspFlashAdmission,
 } from "./EspFlashImageArtifactReader.js";
@@ -163,6 +167,10 @@ function admittedAs(
   kind: "dotnet-bundle",
   options: ArtifactReaderConstruction,
 ): DotnetBundleAdmission | ReturnType<typeof sourceOf>;
+function admittedAs(
+  kind: "squirrel-setup",
+  options: ArtifactReaderConstruction,
+): SquirrelSetupAdmission | ReturnType<typeof sourceOf>;
 function admittedAs(
   kind: "bun-standalone",
   options: ArtifactReaderConstruction,
@@ -362,6 +370,20 @@ const NON_ZIP_FORMATS = {
         path,
         admittedAs("dotnet-bundle", options),
         options.readerLimits?.dotnet_bundle,
+      ),
+  }),
+  "squirrel-setup": container("squirrel-setup", {
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "Squirrel Setup inventory lists the bundle ZIP stored in the Setup stub's DATA/131 PE resource: Update.exe, RELEASES and the packages. Packages are listed as stored members; open an extracted .nupkg separately to reach its app files. Setup.exe and Update.exe are not run. Use inspect_squirrel_package for package identity, Electron hand-off and RELEASES hash checks.",
+    createReader: (path, options) =>
+      new SquirrelSetupArtifactReader(
+        path,
+        admittedAs("squirrel-setup", options),
+        options.readerLimits?.expanded_bytes,
+        options.readerLimits?.zip.member_count,
       ),
   }),
   "bun-standalone": container("bun-standalone", {

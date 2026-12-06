@@ -949,6 +949,18 @@ dependency groups with version ranges, and a ZIP contents inventory with
 path-derived folder roles. Missing or malformed `.nuspec` members still return
 the inventory with limitations. See [NuGet packages](../guides/managed/nuget-nupkg.md).
 
+Inspect a Squirrel.Windows `Setup.exe`, release `.nupkg`, or `RELEASES` file
+without running the installer or Update.exe:
+
+```bash
+rea inspect-squirrel-package /absolute/path/to/DemoSetup.exe --json
+```
+
+The workflow reports where the installer keeps its payload, the packaged app
+and any Electron `app.asar`, delta parts without applying them, and RELEASES
+lines checked against the package files beside them. See
+[Squirrel.Windows installers](../guides/artifacts/squirrel-windows.md).
+
 Inspect a VS Code `.vsix` without installing the extension or contacting a
 marketplace:
 

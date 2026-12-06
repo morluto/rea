@@ -264,6 +264,30 @@ export interface PeOverlaySectionInput {
   readonly characteristics: number;
 }
 
+/** Project the shared PE owner's declared header and section facts onto overlay inputs. */
+export const peOverlayHeaderFacts = (image: {
+  readonly pe_size_of_headers: number;
+  readonly pe_section_alignment: number;
+  readonly pe_file_alignment: number;
+  readonly sections: readonly {
+    readonly name: string;
+    readonly raw_offset: number;
+    readonly raw_size: number;
+    readonly characteristics: number;
+  }[];
+}): PeOverlayHeaderFacts => ({
+  sizeOfHeaders: image.pe_size_of_headers,
+  sectionAlignment: image.pe_section_alignment,
+  fileAlignment: image.pe_file_alignment,
+  sections: image.sections.map((section, index) => ({
+    index,
+    name: section.name,
+    pointerToRawData: section.raw_offset,
+    sizeOfRawData: section.raw_size,
+    characteristics: section.characteristics,
+  })),
+});
+
 /**
  * Declared header facts the image-end calculation needs. `sections` is
  * consumed once, in table order, so a parser can stream the section table
@@ -308,7 +332,7 @@ const roundPeRawPointer = (pointer: number, alignment: number): number =>
  * A section extends the on-disk image only when it has raw bytes and is not
  * marked as uninitialized data alone among the content flags.
  */
-const peSectionExtendsImage = (
+export const peSectionExtendsImage = (
   sizeOfRawData: number,
   characteristics: number,
 ): boolean =>

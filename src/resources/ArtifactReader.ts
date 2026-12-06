@@ -299,6 +299,7 @@ export interface ArtifactReader {
     | "pyinstaller"
     | "dotnet-bundle"
     | "dotnet-assembly"
+    | "squirrel-setup"
     | "bun-standalone"
     | "deno-standalone"
     | "node-sea"
