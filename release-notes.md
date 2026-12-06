@@ -621,6 +621,7 @@
 * **domain:** share exact timestamp fraction trimming ([#17158](https://github.com/morluto/rea/issues/17158)) ([137b69e](https://github.com/morluto/rea/commit/137b69ed504640459fd8a37e3afc019d622bb92c))
 * **domain:** share string and name comparison results ([#16334](https://github.com/morluto/rea/issues/16334)) ([7e1cb05](https://github.com/morluto/rea/commit/7e1cb05849f70ec0090d282f347682e602ea02b0))
 * **dotnet:** infer the inventory identity type ([#17210](https://github.com/morluto/rea/issues/17210)) ([5ab97d2](https://github.com/morluto/rea/commit/5ab97d24ef84c6893060fe6b6a80db51bfb063ee))
+* **dotnet:** share artifact resource path handling ([#17486](https://github.com/morluto/rea/issues/17486)) ([d1966a5](https://github.com/morluto/rea/commit/d1966a5f987ad2eb42300fdd7f3746091c4ff422))
 * **dotnet:** share assembly key classification ([#17040](https://github.com/morluto/rea/issues/17040)) ([7b7fe6b](https://github.com/morluto/rea/commit/7b7fe6bbbeab76cea1aedcf0e5159ffec4c67958))
 * **dotnet:** share assembly reference row identity ([#15702](https://github.com/morluto/rea/issues/15702)) ([7851c78](https://github.com/morluto/rea/commit/7851c78de1d0dd1beb5f0bc2768e7d6383c91034))
 * **dotnet:** share bundle cursor number reads ([#17134](https://github.com/morluto/rea/issues/17134)) ([4cc7571](https://github.com/morluto/rea/commit/4cc7571126a85375e4d42bca2b995596c0c8b55d))
