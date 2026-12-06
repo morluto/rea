@@ -620,7 +620,25 @@ export const createGhidraProviderClient = (input: {
           target.rawLoad.architectureVariant,
         )
       : undefined;
+  // A container with one declared architecture keeps its whole-file import, so
+  // Programs and checkpoints saved before thinning keep their digest. Ghidra's
+  // loader has a single choice only when the FAT table holds one slice. A
+  // selected project's Program was imported from the container, so Ghidra
+  // recorded the container digest and holds only its slice's bytes.
+  const universalContainerImport =
+    target.format === "mach-o-universal" &&
+    (project !== undefined || target.universalSlices?.length === 1);
+  const universalSlice =
+    target.format === "mach-o-universal" &&
+    (universalContainerImport || target.availableArchitectures.length > 1)
+      ? target.universalSlice
+      : undefined;
   const targetLimitations = [
+    ...(universalSlice === undefined
+      ? []
+      : [
+          `Ghidra imported only the ${target.architecture} slice of this universal Mach-O, ${universalContainerImport ? "selected by its loader at" : "copied from"} container offset ${universalSlice.offset} (${universalSlice.size} bytes). File offsets in results and file-offset selectors are universal-file offsets; native load-image mappings stay relative to the imported slice source file.`,
+        ]),
     ...(target.format === "dos-mz"
       ? [
           "DOS MZ uses 16-bit x86 real mode with the Ghidra load segment 0x1000. Returned addresses are linear byte coordinates; they do not identify a unique segment:offset alias.",
@@ -803,6 +821,9 @@ export const createGhidraProviderClient = (input: {
         ? (target.sourcePath ?? target.path)
         : target.path,
     targetSha256: target.sha256,
+    ...(universalSlice === undefined
+      ? {}
+      : { universalSlice, universalContainerImport }),
     transport: defaultGhidraTransport(installation.platform),
     providerVersion: prerequisites.value.providerVersion,
     profileDigest: committedProfile.digest,
