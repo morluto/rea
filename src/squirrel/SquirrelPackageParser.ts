@@ -761,11 +761,15 @@ const parseSetup = async (
     const releasesMembers = files.filter(
       (_file, index) => members[index]?.role === "releases",
     );
+    // Package and RELEASES members the report could not read leave the
+    // bundle's coverage partial.
+    let unreadMembers = false;
     for (const [index, file] of files.entries()) {
       const role = members[index]?.role;
       if (role !== "full-package" && role !== "delta-package") continue;
       if (file.entry.encrypted) {
         limitations.push(SQUIRREL_LIMITATIONS.encryptedMember(file.name));
+        unreadMembers = true;
         continue;
       }
       // Packages are read in listing order before any RELEASES check, so
@@ -785,6 +789,7 @@ const parseSetup = async (
       );
     }
     const releasesMember = releasesMembers[0];
+    if (releasesMembers.length > 1) unreadMembers = true;
     if (releasesMembers.length > 1)
       limitations.push(
         `The bundle holds ${String(releasesMembers.length)} RELEASES members; only ${JSON.stringify(releasesMember?.name)} was read.`,
@@ -880,10 +885,12 @@ const parseSetup = async (
         limitations.push(
           malformedReleasesLimitation(parsed.malformedLines.length),
         );
-    } else if (releasesMember !== undefined)
+    } else if (releasesMember !== undefined) {
       limitations.push(
         SQUIRREL_LIMITATIONS.encryptedMember(releasesMember.name),
       );
+      unreadMembers = true;
+    }
     if (packages.length === 0)
       limitations.push(
         "The bundle holds no -full.nupkg or -delta.nupkg member; the app it installs is unknown.",
@@ -901,6 +908,7 @@ const parseSetup = async (
           ...packages.map((entry) => entry.coverage),
           ...(releases === null ? [] : [releasesCoverage(releases)]),
           ...(packages.length === 0 ? (["unknown"] as const) : []),
+          ...(unreadMembers ? (["partial"] as const) : []),
         ),
         entries: members.length,
       },

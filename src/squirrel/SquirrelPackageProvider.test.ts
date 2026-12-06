@@ -350,6 +350,93 @@ it("keeps a package file whose close failed as cleanup, not as an unchecked line
   }
 });
 
+it("keeps the verified report when closing the selected file fails", async () => {
+  const root = await createTestTempDirectory("rea-squirrel-selected-close-");
+  const path = join(root, "RELEASES");
+  await writeFile(
+    path,
+    releasesText([
+      {
+        sha1: "a".repeat(40),
+        filename: "DemoApp-1.2.3-full.nupkg",
+        size: 10,
+      },
+    ]),
+  );
+  const selectedInode = (await stat(path)).ino;
+  const originalClose = OwnedFileHandle.prototype.close;
+  let failClose = true;
+  const close = vi
+    .spyOn(OwnedFileHandle.prototype, "close")
+    .mockImplementation(async function (this: OwnedFileHandle) {
+      if (failClose && (await this.handle.stat()).ino === selectedInode)
+        throw new Error("Fixture descriptor close unavailable");
+      return originalClose.call(this);
+    });
+  const provider = new SquirrelPackageProvider();
+  try {
+    const result = await provider.inspect(
+      inspectSquirrelPackageInputSchema.parse({ path }),
+    );
+    if (result.ok) throw new Error("Expected the failed close to be reported");
+    expect(result.error.cleanupIncomplete).toBe(true);
+    expect(result.error.partialObservation).toMatchObject({
+      artifact: { path },
+      kind: "releases",
+      releases: { entries: [{ filename: "DemoApp-1.2.3-full.nupkg" }] },
+    });
+  } finally {
+    failClose = false;
+    await provider.close();
+    close.mockRestore();
+  }
+});
+
+it.each([
+  ["an encrypted RELEASES member", "releases"],
+  ["an encrypted package beside a readable one", "package"],
+  ["a second RELEASES member that is not read", "second-releases"],
+] as const)(
+  "reports partial coverage for a bundle with %s",
+  async (_label, unread) => {
+    const pkg = await squirrelFullPackage();
+    const releases = releasesText([
+      {
+        sha1: sha1Hex(pkg),
+        filename: "DemoApp-1.2.3-full.nupkg",
+        size: pkg.length,
+      },
+    ]);
+    const bundle = await zipOf([
+      { name: "Update.exe", data: "MZ synthetic Update.exe" },
+      {
+        name: "RELEASES",
+        data: releases,
+        ...(unread === "releases" ? { password: "fixture" } : {}),
+      },
+      { name: "DemoApp-1.2.3-full.nupkg", data: pkg, stored: true },
+      ...(unread === "package"
+        ? [
+            {
+              name: "DemoApp-1.2.4-full.nupkg",
+              data: pkg,
+              stored: true,
+              password: "fixture",
+            },
+          ]
+        : []),
+      ...(unread === "second-releases"
+        ? [{ name: "old/RELEASES", data: releases }]
+        : []),
+    ]);
+    const report = reportOf(
+      await inspectFile("Setup.exe", squirrelSetupImage(bundle)),
+    );
+    expect(report.packages).toHaveLength(1);
+    expect(report.coverage.status).toBe("partial");
+  },
+);
+
 it("refuses a file that is neither a Setup.exe, a package nor RELEASES", async () => {
   const result = await inspectFile("notes.txt", "just some notes\n");
   expect(result.ok).toBe(false);
