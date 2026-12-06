@@ -469,6 +469,8 @@ const parseGradleDependency = <
   };
   unresolved.coordinates(coordinates, "variant", index, false);
   const excludes = gradleObjects(value.excludes, "excludes");
+  const attributes = gradleObject(value.attributes, "dependency.attributes");
+  const category = gradleText(attributes?.["org.gradle.category"]);
   return {
     ...coordinates,
     version_kind: requestedVersionKind(coordinates.version, "gradle-module"),
@@ -483,6 +485,7 @@ const parseGradleDependency = <
     variant,
     bom_import: false,
     platform,
+    ...(category === null ? {} : { requested_category: category }),
   };
 };
 
