@@ -1299,6 +1299,7 @@
 * **web-bundle:** share vendor detector construction ([#17248](https://github.com/morluto/rea/issues/17248)) ([595a995](https://github.com/morluto/rea/commit/595a9959796758f7b2f0ddb3c8c7ee6dc9c8e8bb))
 * **web-capture:** share script comparison facts ([#17277](https://github.com/morluto/rea/issues/17277)) ([e4f4856](https://github.com/morluto/rea/commit/e4f485650dc775922775db7fd04b54db24fa40ae))
 * **web:** reuse frame sibling accumulation ([#17337](https://github.com/morluto/rea/issues/17337)) ([79a0566](https://github.com/morluto/rea/commit/79a0566aa14bc8fd7c975884340eb2f1a3dd6d80))
+* **web:** reuse observation grouping helper ([#17499](https://github.com/morluto/rea/issues/17499)) ([48029f5](https://github.com/morluto/rea/commit/48029f52908f34bf052691e0983dc852284e5f06))
 * **web:** reuse resource key derivation ([#17334](https://github.com/morluto/rea/issues/17334)) ([5d98fdf](https://github.com/morluto/rea/commit/5d98fdf66ea047eec42804abe9b015fed76fa71c))
 * **web:** reuse the unavailable script analysis type ([#17200](https://github.com/morluto/rea/issues/17200)) ([cf15be7](https://github.com/morluto/rea/commit/cf15be774e39dbfc01f5c1193740778aec1d1286))
 * **web:** share indexed module match rows ([#17330](https://github.com/morluto/rea/issues/17330)) ([ce23249](https://github.com/morluto/rea/commit/ce23249888c5544cc00953d93e9400f274741f95))
