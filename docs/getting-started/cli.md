@@ -1315,6 +1315,32 @@ position or display names.
 
 Exports preserve an existing destination unless `--overwrite` is explicit.
 
+### Write a readable report
+
+To share what an investigation found with someone who will not read JSON,
+write a Markdown report from a saved bundle:
+
+```bash
+rea evidence-report /absolute/path/to/evidence/bundle.json /absolute/path/to/report.md
+```
+
+The report lists the targets and analysis providers, counts findings by
+confidence (observed, derived, inferred), shows the latest revision of each
+recorded question with its supporting Evidence and suggested next steps, and
+summarizes every record with its locations, limitations and the Evidence it is
+based on. Linked records are clickable within the report.
+
+The report is a summary, not a replacement for the bundle. Each record shows
+at most 12 top-level result fields and the first 160 characters of a text
+value; read the complete record with `inspect-evidence-bundle` and the Evidence
+ID the report names. The command authenticates the bundle first and writes
+nothing if it is invalid. Text from the bundle is escaped, and web addresses
+and email addresses in it are shown as code, so it cannot add links, headings
+or HTML to the report. A result field name or text value that would display
+like another one (empty, with spaces at either end, spanning lines, or
+spelling a number, `true`, `false` or `null`) is shown in JSON quotes. An existing report is kept unless you pass
+`--overwrite`, and the report is never written over its own source bundle.
+
 To discover records in a saved bundle without returning their payloads, page
 its metadata with `inspect-evidence-bundle`:
 
