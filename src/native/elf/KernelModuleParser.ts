@@ -81,6 +81,7 @@ const unsupportedCompression = (
   artifact: Report["artifact"],
   codec: KernelModuleCodec,
   reason: string,
+  recovery = "",
 ): Report => ({
   artifact,
   format: null,
@@ -92,7 +93,7 @@ const unsupportedCompression = (
   compression: { codec, status: "unsupported", decoded_bytes: null },
   next_probe: {
     operation: "external_decompression",
-    rationale: `Decompress this ${codec} container with an external ${codec} utility into a separate file, then call inspect_kernel_module on the decompressed file. REA did not decode this container.`,
+    rationale: `Decompress this ${codec} container with an external ${codec} utility into a separate file, then call inspect_kernel_module on the decompressed file. REA did not decode this container.${recovery}`,
   },
   modinfo: null,
   versions: null,
@@ -742,21 +743,25 @@ const parseKernelModuleContainer = async (
   if (decoded.status === "unsupported")
     return unsupportedCompression(artifact, codec, decoded.limitation);
   assertArtifactReadActive(signal);
+  const inner = kernelCompressionCodecAt(
+    decoded.bytes.subarray(0, 8),
+    0,
+    MODULE_CODECS,
+  );
+  // Recovery is stated against the stored file: its own codec comes first.
+  if (inner !== null)
+    return unsupportedCompression(
+      artifact,
+      codec,
+      `The decoded payload is itself a ${inner} container. Nested containers are not decoded.`,
+      ` The decompressed file is itself a ${inner} container, so decompress it with ${inner} as well before inspecting the result.`,
+    );
   const report = await parseKernelModuleFromHandle(
     bufferByteSource(decoded.bytes, Math.min(decoded.bytes.length, 4096)),
     artifact,
     input,
     signal,
-    false,
   );
-  if (report.compression !== null)
-    return {
-      ...report,
-      limitations: [
-        ...report.limitations,
-        `The outer ${codec} container was decoded. The inner container was not.`,
-      ],
-    };
   return {
     ...report,
     compression: {
@@ -777,20 +782,12 @@ export const parseKernelModuleFromHandle = async (
   artifact: Report["artifact"],
   input: InspectKernelModuleInput,
   signal?: AbortSignal,
-  decodeContainer = true,
 ): Promise<Report> => {
   assertArtifactReadActive(signal);
   const magicProbe = await readSourceRange(source, 0, Math.min(source.size, 8));
   const codec = kernelCompressionCodecAt(magicProbe, 0, MODULE_CODECS);
-  if (codec !== null) {
-    if (!decodeContainer)
-      return unsupportedCompression(
-        artifact,
-        codec,
-        `The decoded payload is itself a ${codec} container. Nested containers are not decoded.`,
-      );
+  if (codec !== null)
     return parseKernelModuleContainer(source, artifact, input, codec, signal);
-  }
   const image = await readElfImageFromReader(
     source,
     "inspect_kernel_module",

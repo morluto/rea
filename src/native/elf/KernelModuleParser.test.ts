@@ -426,13 +426,35 @@ it("does not decode a container nested inside a container", async () => {
   const report = await parse(nested);
   expect(report).toMatchObject({
     applicability: "unsupported",
-    compression: { codec: "zstd", status: "unsupported", decoded_bytes: null },
+    compression: { codec: "gzip", status: "unsupported", decoded_bytes: null },
     next_probe: { operation: "external_decompression" },
     modinfo: null,
   });
+  expect(report.next_probe?.rationale).toContain("external gzip utility");
+  expect(report.next_probe?.rationale).toContain("decompress it with zstd");
   expect(report.limitations).toContainEqual(
-    expect.stringContaining("outer gzip container was decoded"),
+    expect.stringContaining("itself a zstd container"),
   );
+});
+
+it("reads a zstd container made of several frames whole and rejects trailing bytes", async () => {
+  const elf = kernelModuleFixture();
+  const half = Math.floor(elf.length / 2);
+  const frames = Buffer.concat([
+    encodeKernelModuleContainer("zstd", elf.subarray(0, half)),
+    encodeKernelModuleContainer("zstd", elf.subarray(half)),
+  ]);
+  expect(await parse(frames)).toMatchObject({
+    compression: {
+      codec: "zstd",
+      status: "decoded",
+      decoded_bytes: elf.length,
+    },
+    applicability: "applicable",
+  });
+  await expect(
+    parse(Buffer.concat([frames, Buffer.from("garbage")])),
+  ).rejects.toMatchObject({ reason: "malformed" });
 });
 
 it("reports an xz container as unsupported when the decoder is unavailable", async () => {
