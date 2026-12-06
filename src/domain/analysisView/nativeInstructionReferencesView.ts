@@ -27,6 +27,16 @@ import { selectByteBoundedViewRows } from "./byteBoundedViewRows.js";
 export const nativeInstructionReferencesRequestSchema = z.strictObject({
   kind: z.literal("native-instruction-references"),
   collection: z.enum(["references", "incoming_references"]),
+  source_address: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Match an exact retained source address."),
+  target_address: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Match an exact retained target address."),
   offset: z.int().nonnegative().default(0),
   limit: z.int().positive().default(64),
 });
@@ -124,11 +134,19 @@ export const projectNativeInstructionReferencesView = (
     coverage: WIDEST_VIEW_PAGE_COVERAGE,
     byte_limited: false,
   };
+  const filtered =
+    view.source_address !== undefined || view.target_address !== undefined;
   const selectedRows = selectByteBoundedViewRows(
     values,
     view,
     {
-      matches: undefined,
+      matches: filtered
+        ? (value) =>
+            (view.source_address === undefined ||
+              value.source_address === view.source_address) &&
+            (view.target_address === undefined ||
+              value.target_address === view.target_address)
+        : undefined,
       project: (value, source_index) => ({ source_index, value }),
     },
     {
