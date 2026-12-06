@@ -1246,6 +1246,7 @@
 * **website:** compare the social preview PNG header directly ([#16072](https://github.com/morluto/rea/issues/16072)) ([88625f0](https://github.com/morluto/rea/commit/88625f0bb356165889fb1a9c12b3d980580cd3f2))
 * **website:** compute Markdown preference once ([#16438](https://github.com/morluto/rea/issues/16438)) ([356b0b2](https://github.com/morluto/rea/commit/356b0b2b474cb905b572899a16aa13d1440e466a))
 * **website:** find shared prose regions once per page ([#16065](https://github.com/morluto/rea/issues/16065)) ([24021db](https://github.com/morluto/rea/commit/24021dbfa43db121b2a6ba53f20319be7fa0da26))
+* **website:** reuse validated README edition paths ([#17371](https://github.com/morluto/rea/issues/17371)) ([2042232](https://github.com/morluto/rea/commit/20422320acf26835896b864e0806df9307db256e))
 * **website:** share edition tag rewriting ([#16028](https://github.com/morluto/rea/issues/16028)) ([68e1b2c](https://github.com/morluto/rea/commit/68e1b2c655383a6b751282a65a62c64fd23abf63))
 * **website:** share head and title parser state ([#16391](https://github.com/morluto/rea/issues/16391)) ([f7ee741](https://github.com/morluto/rea/commit/f7ee741fdb4feafa1736ed57e92586f11f7c6a9c))
 * **website:** share indexable page discovery ([#16002](https://github.com/morluto/rea/issues/16002)) ([480d68b](https://github.com/morluto/rea/commit/480d68b342f6d8e640d5270e16e663f4f9cbb0cd))
