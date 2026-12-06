@@ -76,9 +76,8 @@ export const pcapToolUnavailable = (
   options?: AnalysisErrorOptions,
 ): AnalysisCapabilityUnavailableError =>
   new AnalysisCapabilityUnavailableError("pcap", operation, reason, {
-    remediationAction: PCAP_TOOL_REMEDIATION,
     ...options,
-    userMessage: `${/[.!?]$/u.test(reason) ? reason : `${reason}.`} ${PCAP_TOOL_STEPS}`,
+    userMessage: `${/[.!?]$/u.test(reason) ? reason : `${reason}.`} ${PCAP_TOOL_REMEDIATION}`,
   });
 
 /** How one caller-supplied Wireshark tool was selected. */
