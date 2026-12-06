@@ -1072,6 +1072,7 @@
 * **reconstruction:** share surface artifact digest lookup ([#16152](https://github.com/morluto/rea/issues/16152)) ([0cf144d](https://github.com/morluto/rea/commit/0cf144d516b9025386e5a101a0eec39dc632c3a3))
 * **redaction:** keep one longest-match owner and drop a redundant budget guard ([#15403](https://github.com/morluto/rea/issues/15403)) ([18f3ea0](https://github.com/morluto/rea/commit/18f3ea0bc2793ec1f05dc6e79660f365612a3736))
 * **reference:** consolidate source extension classification ([#16053](https://github.com/morluto/rea/issues/16053)) ([5000433](https://github.com/morluto/rea/commit/5000433e44dd40a81f99b383db2ab024bb495075))
+* **reference:** remove redundant source suffix checks ([#17362](https://github.com/morluto/rea/issues/17362)) ([06d1caf](https://github.com/morluto/rea/commit/06d1cafd2ec6d1863d77fdcdc271a3cca4df2038))
 * **reference:** reuse graph relationship fields in import parsing ([#17173](https://github.com/morluto/rea/issues/17173)) ([26346b3](https://github.com/morluto/rea/commit/26346b34c4f95b8becf35faa6b434870be36540f))
 * **reference:** reuse source reader error fields ([#17058](https://github.com/morluto/rea/issues/17058)) ([b0b4b5b](https://github.com/morluto/rea/commit/b0b4b5b58bdfd6c3d6e4b85f5f6e7c2729de7d60))
 * **reference:** reuse the import UTF-8 decoder ([#17356](https://github.com/morluto/rea/issues/17356)) ([9088c8d](https://github.com/morluto/rea/commit/9088c8d42613b9cadf6ab89298e8e3ee6e7061c4))
