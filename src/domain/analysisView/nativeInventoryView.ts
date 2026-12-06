@@ -126,14 +126,9 @@ export const projectNativeInventoryView = (
     view.kind === "native-inventory-aliases" &&
     parent.operation !== "search_procedures"
   )
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "kind"],
-          reason: "invalid_value",
-          message: "Alias pages require search_procedures Evidence.",
-        },
-      ]),
+    return invalidAnalysisView(
+      "Alias pages require search_procedures Evidence.",
+      "kind",
     );
   const strings =
     parent.operation === "list_strings" ||
