@@ -1048,6 +1048,7 @@
 * **process:** share found divergence types ([#17198](https://github.com/morluto/rea/issues/17198)) ([07dbd71](https://github.com/morluto/rea/commit/07dbd713223d9debd04555695f0ca1c111e715d6))
 * **protobuf:** pair scalar wire types with decoders ([#17286](https://github.com/morluto/rea/issues/17286)) ([a0186fd](https://github.com/morluto/rea/commit/a0186fdfaa5dfb8307246e0821d6d8eedec7520b))
 * **protobuf:** share descriptor admission failures ([#15926](https://github.com/morluto/rea/issues/15926)) ([0fb0814](https://github.com/morluto/rea/commit/0fb08144643ce9a74b533edb259839f5de12df63))
+* **protobuf:** share the summary excerpt boundary ([#17339](https://github.com/morluto/rea/issues/17339)) ([bde0d92](https://github.com/morluto/rea/commit/bde0d92822047c33f974b3b468467ddc5c4da599))
 * **protobuf:** share trailer observation failures ([#16319](https://github.com/morluto/rea/issues/16319)) ([a290975](https://github.com/morluto/rea/commit/a290975e53f8e4e3b621d465b1d6756d73c0e377))
 * **ptx:** share version scanner comment states ([#17315](https://github.com/morluto/rea/issues/17315)) ([84f20ae](https://github.com/morluto/rea/commit/84f20aec9fa097207144b8db768b468cc75a8845))
 * **pyinstaller:** share CArchive name decoding ([#16090](https://github.com/morluto/rea/issues/16090)) ([da3c31b](https://github.com/morluto/rea/commit/da3c31b346fd8dfc219184fce72492ea6008b29a))
