@@ -222,7 +222,10 @@ cliTest(
     const path = join(root, "report.ips");
     const call = await cli.sharedMcpCall?.();
     if (call === undefined) throw new Error("Expected stdio MCP session");
-    const reasons = Array.from({ length: 257 }, (_, i) => `reason ${String(i)}`);
+    const reasons = Array.from(
+      { length: 257 },
+      (_, i) => `reason ${String(i)}`,
+    );
     await writeFile(
       path,
       `{"bug_type":"309"}\n${JSON.stringify({
