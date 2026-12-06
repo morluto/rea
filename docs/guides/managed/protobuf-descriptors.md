@@ -54,6 +54,9 @@ The per-call budgets are:
 - `max_descriptor_bytes`: 64 MiB of decoded descriptors by default, up to
   256 MiB. A static constructor's literal characters count against it before
   they are joined.
+- `max_descriptor_depth`: message nesting within one descriptor, 100 by
+  default (protobuf-es's own default), up to 1,000. Every nested message also
+  counts against `max_metadata_representation_bytes` before it is decoded.
 - `max_snapshot_bytes` and `max_metadata_representation_bytes`, as for
   `inspect_managed_artifact`.
 
