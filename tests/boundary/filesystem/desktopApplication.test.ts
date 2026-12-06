@@ -7,6 +7,7 @@ import {
   realpath,
   unlink,
 } from "node:fs/promises";
+import { engineLibrary } from "../../fixtures/uniffiLibrary.js";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createServer as createNetServer } from "node:net";
@@ -633,10 +634,15 @@ it("offers no member probes when no managed directory has a Unity reference witn
   await put(root, "Contents/Resources/Data/Managed/Assembly-CSharp.dll", plain);
   const { report } = await inspect(root);
   expect(report.candidates.map((row) => row.family)).toEqual(["dotnet"]);
+  // The fixture embeds a manifest resource, so each assembly is also
+  // proposed for resource inventory.
   expect(report.next_probes.map((probe) => probe.operation)).toEqual([
     "inspect_managed_artifact",
     "inspect_managed_artifact",
     "inspect_managed_artifact",
+    "inspect_artifact",
+    "inspect_artifact",
+    "inspect_artifact",
   ]);
 });
 
@@ -718,6 +724,7 @@ it("recognizes an admitted root that is itself the IL2CPP backup folder", async 
   expect(backup.report.next_probes.map((probe) => probe.operation)).toEqual([
     "inspect_managed_members",
     "inspect_managed_artifact",
+    "inspect_artifact",
   ]);
   expect(
     backup.report.files.find(
@@ -731,6 +738,7 @@ it("recognizes an admitted root that is itself the IL2CPP backup folder", async 
   const ordinary = await inspect(join(parent, "Ordinary"));
   expect(ordinary.report.next_probes.map((probe) => probe.operation)).toEqual([
     "inspect_managed_artifact",
+    "inspect_artifact",
   ]);
 });
 
@@ -1109,6 +1117,7 @@ it("charges the next probes a header fact offers before retaining the fact", asy
   expect(admitted.facts.map((fact) => fact.kind)).toEqual([
     "native-image-header",
     "pe-cli-directory",
+    "pe-cli-resources",
   ]);
   expect(admitted.issues).toEqual([]);
 });
@@ -1921,6 +1930,7 @@ it("rejects expanded managed facts before serializing an over-budget value", asy
   expect(file?.facts.map((fact) => fact.kind)).toEqual([
     "native-image-header",
     "pe-cli-directory",
+    "pe-cli-resources",
   ]);
   expect(file?.issues).toContain(
     "Directory facts reached the retained metadata budget",
@@ -2009,3 +2019,59 @@ it.each([4, 5, 6, 7])(
     );
   },
 );
+
+it("points resource, protobuf and UniFFI artifacts at the tools that read them", async () => {
+  const root = await createTestTempDirectory("rea-desktop-tool-probes-");
+  const assembly = buildManagedPeFixture({ references: ["System.Runtime"] });
+  await put(root, "App.dll", assembly);
+  await put(root, "App.runtimeconfig.json", "{}");
+  await put(root, "Google.Protobuf.dll", "protobuf runtime");
+  await put(root, "de/App.resources.dll", assembly);
+  await put(root, "fr/App.resources.dll", assembly);
+  // Linkers size the export directory to cover its tables and names.
+  const engine = engineLibrary();
+  const optional = engine.readUInt32LE(0x3c) + 24;
+  engine.writeUInt32LE(0x400, optional + 112 + 4);
+  await put(root, "engine.dll", engine);
+  const { report } = await inspect(root);
+  const name = (path: string) => path.split(/[\\/]/u).slice(-2).join("/");
+  expect(
+    report.next_probes
+      .filter(({ operation }) =>
+        [
+          "inspect_artifact",
+          "recover_protobuf_descriptors",
+          "inspect_uniffi_library",
+        ].includes(operation),
+      )
+      .map(({ operation, path, priority }) => [
+        operation,
+        name(path),
+        priority,
+      ]),
+  ).toEqual([
+    ["inspect_artifact", expect.stringMatching(/App\.dll$/u), "application"],
+    [
+      "recover_protobuf_descriptors",
+      expect.stringMatching(/App\.dll$/u),
+      "application",
+    ],
+    [
+      "inspect_uniffi_library",
+      expect.stringMatching(/engine\.dll$/u),
+      "application",
+    ],
+  ]);
+  expect(
+    report.next_probes.find(
+      ({ operation }) => operation === "inspect_uniffi_library",
+    )?.rationale,
+  ).toContain("namespace engine");
+  expect(report.deferred_probes).toContainEqual(
+    expect.objectContaining({
+      operation: "inspect_artifact",
+      reason: "satellite-resources",
+      count: 2,
+    }),
+  );
+});
