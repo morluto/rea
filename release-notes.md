@@ -1290,6 +1290,7 @@
 * **unityfs:** reuse strict header string decoding ([#16973](https://github.com/morluto/rea/issues/16973)) ([52dbe3a](https://github.com/morluto/rea/commit/52dbe3a63a884d8e39cf989fc9f1a4b73d3d90e1))
 * **unityfs:** share compressed block decoding ([#15490](https://github.com/morluto/rea/issues/15490)) ([54e6bbd](https://github.com/morluto/rea/commit/54e6bbdd208edfbcfc8f7c430e09f1da2e4b6cf7))
 * **unityfs:** share compression codec selection ([#15957](https://github.com/morluto/rea/issues/15957)) ([13feb8c](https://github.com/morluto/rea/commit/13feb8c1be1d2f23718dd8fe808a4ebc2d8f01c2))
+* use bounded-list counts for managed inventory notices ([#17638](https://github.com/morluto/rea/issues/17638)) ([e346461](https://github.com/morluto/rea/commit/e3464610bd94d8b8d0852d5961a63d628d5e937e))
 * **utmp:** reuse the parsed record layout ([#16941](https://github.com/morluto/rea/issues/16941)) ([4daa06d](https://github.com/morluto/rea/commit/4daa06d30e432d5bfda844c4872cceb340aede89))
 * **utmp:** share endian profile layouts ([#15713](https://github.com/morluto/rea/issues/15713)) ([31ccc8b](https://github.com/morluto/rea/commit/31ccc8ba515b55c79a07555d27b99c8d2a1d4828))
 * **v8:** derive printable run length from scan offsets ([#17327](https://github.com/morluto/rea/issues/17327)) ([108443d](https://github.com/morluto/rea/commit/108443db1db8d6487058647d2a59ca482a58b4e3))
