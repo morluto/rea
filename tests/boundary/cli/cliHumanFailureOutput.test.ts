@@ -56,14 +56,17 @@ const fileFormatRejectedProjection = (): AnalysisErrorProjection => ({
   },
 });
 
-const executionFailureProjection = (): AnalysisErrorProjection => ({
+const executionFailureProjection = (
+  message = "The analysis backend failed unexpectedly.",
+  action = "Retry with --format json for full diagnostics.",
+  details?: AnalysisErrorProjection["details"],
+): AnalysisErrorProjection => ({
   code: "execution_failure",
   category: "execution_failure",
-  message: "The analysis backend failed unexpectedly.",
+  message,
   retryable: false,
-  remediation: {
-    action: "Retry with --format json for full diagnostics.",
-  },
+  remediation: { action },
+  ...(details === undefined ? {} : { details }),
 });
 
 const ordinaryInputProjection = (): AnalysisErrorProjection =>
@@ -312,59 +315,47 @@ describe("CLI human-TTY failure rendering", () => {
     },
     {
       name: "failure with details.completed_observation",
-      projection: (): AnalysisErrorProjection => ({
-        code: "execution_failure",
-        category: "execution_failure",
-        message: "A follow-up step failed after source analysis completed.",
-        retryable: false,
-        remediation: {
-          action: "Inspect completed_observation before retrying.",
-        },
-        details: {
-          completed_observation: {
-            operation: "inspect_target",
-            digest: "sha256:abc123",
+      projection: () =>
+        executionFailureProjection(
+          "A follow-up step failed after source analysis completed.",
+          "Inspect completed_observation before retrying.",
+          {
+            completed_observation: {
+              operation: "inspect_target",
+              digest: "sha256:abc123",
+            },
           },
-        },
-      }),
+        ),
       expectedToken: "completed_observation:",
       expectedValue: "sha256:abc123",
     },
     {
       name: "failure with details.argument_observations",
-      projection: (): AnalysisErrorProjection => ({
-        code: "execution_failure",
-        category: "execution_failure",
-        message: "Comparison failed after reading the first argument.",
-        retryable: false,
-        remediation: {
-          action: "Inspect argument_observations before retrying.",
-        },
-        details: {
-          argument_observations: [
-            { argument: "before", observation: { path: "/tmp/before.bin" } },
-          ],
-        },
-      }),
+      projection: () =>
+        executionFailureProjection(
+          "Comparison failed after reading the first argument.",
+          "Inspect argument_observations before retrying.",
+          {
+            argument_observations: [
+              { argument: "before", observation: { path: "/tmp/before.bin" } },
+            ],
+          },
+        ),
       expectedToken: "argument_observations",
       expectedValue: "/tmp/before.bin",
     },
     {
       name: "failure with details.captured_output",
-      projection: (): AnalysisErrorProjection => ({
-        code: "execution_failure",
-        category: "execution_failure",
-        message: "The native backend exited with status 2.",
-        retryable: false,
-        remediation: {
-          action: "Review captured_output for backend diagnostics.",
-        },
-        details: {
-          captured_output: {
-            stderr: "loader: unsupported relocation 0x42",
+      projection: () =>
+        executionFailureProjection(
+          "The native backend exited with status 2.",
+          "Review captured_output for backend diagnostics.",
+          {
+            captured_output: {
+              stderr: "loader: unsupported relocation 0x42",
+            },
           },
-        },
-      }),
+        ),
       expectedToken: "captured_output:",
       expectedValue: "unsupported relocation 0x42",
     },
@@ -388,51 +379,43 @@ describe("CLI human-TTY failure rendering", () => {
     },
     {
       name: "failure with published evidence_bundle receipt",
-      projection: (): AnalysisErrorProjection => ({
-        code: "execution_failure",
-        category: "execution_failure",
-        message: "Analysis stopped after publishing partial evidence.",
-        retryable: false,
-        remediation: {
-          action: "Inspect the published evidence bundle.",
-        },
-        details: {
-          diagnostics: {
-            evidence_bundle: {
-              path: "/tmp/partial-evidence.json",
-              bytes: 512,
+      projection: () =>
+        executionFailureProjection(
+          "Analysis stopped after publishing partial evidence.",
+          "Inspect the published evidence bundle.",
+          {
+            diagnostics: {
+              evidence_bundle: {
+                path: "/tmp/partial-evidence.json",
+                bytes: 512,
+              },
             },
           },
-        },
-      }),
+        ),
       expectedToken: "evidence_bundle:",
       expectedValue: "/tmp/partial-evidence.json",
     },
     {
       name: "failure with secondary_failures carrying partial_observation",
-      projection: (): AnalysisErrorProjection => ({
-        code: "execution_failure",
-        category: "execution_failure",
-        message: "Multiple operations failed.",
-        retryable: false,
-        remediation: {
-          action: "Inspect secondary_failures for retained partial results.",
-        },
-        details: {
-          secondary_failures: [
-            {
-              code: "cancelled",
-              category: "cancelled",
-              message: "Secondary step cancelled.",
-              retryable: true,
-              remediation: { action: "Reuse partial_observation." },
-              details: {
-                partial_observation: { parsed_sources: ["worker.js"] },
+      projection: () =>
+        executionFailureProjection(
+          "Multiple operations failed.",
+          "Inspect secondary_failures for retained partial results.",
+          {
+            secondary_failures: [
+              {
+                code: "cancelled",
+                category: "cancelled",
+                message: "Secondary step cancelled.",
+                retryable: true,
+                remediation: { action: "Reuse partial_observation." },
+                details: {
+                  partial_observation: { parsed_sources: ["worker.js"] },
+                },
               },
-            },
-          ],
-        },
-      }),
+            ],
+          },
+        ),
       expectedToken: "partial_observation:",
       expectedValue: "worker.js",
     },
