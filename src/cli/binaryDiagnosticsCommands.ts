@@ -5,7 +5,10 @@ import {
   withEvidenceCallerInputPath,
   type Evidence,
 } from "../domain/evidence.js";
-import { BYTE_ENTROPY_PROVIDER } from "../domain/investigationProviders.js";
+import {
+  BYTE_ENTROPY_PROVIDER,
+  RAW_INVENTORY_PROVIDER,
+} from "../domain/investigationProviders.js";
 import { ok } from "../domain/result.js";
 import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../contracts/native/binaryDiagnosticsToolContracts.js";
 import { deliverCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
@@ -370,6 +373,90 @@ export const registerBinaryDiagnosticsCommands = (
         ).createByteEntropyService(),
       BYTE_ENTROPY_PROVIDER.id,
     ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("inspect_raw_inventory"),
+    {
+      description:
+        "Inventory a file REA does not recognize: identity, embedded signature candidates and coverage",
+      positionals: ["path"],
+      callerPaths: ["path"],
+      fields: {
+        path: { description: "Local file" },
+        offset: {
+          description: "Examined window start as a decimal file byte offset",
+        },
+        length: {
+          description: "Examined window length in bytes; omit to reach EOF",
+        },
+        max_candidates: {
+          name: "maxCandidates",
+          description:
+            "Candidates per page before next_offset paging (1 to 1024, default 64)",
+        },
+        probe_streams: {
+          name: "probeStreams",
+          description:
+            "Probe zlib and gzip candidates with bounded decompression (default true)",
+        },
+        max_probed_streams: {
+          name: "maxProbedStreams",
+          description:
+            "Compressed-stream candidates probed per call (0 to 256, default 32)",
+        },
+        max_decoded_bytes: {
+          name: "maxDecodedBytes",
+          description:
+            "Largest decoded output one stream probe produces (4096 to 16777216, default 1048576)",
+        },
+        max_gap_entropy_bytes: {
+          name: "maxGapEntropyBytes",
+          description:
+            "Largest unexplained gap re-read for entropy (0 to 67108864, default 4194304)",
+        },
+      },
+    },
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/rawInventory.js")
+        ).createRawInventoryService(),
+      RAW_INVENTORY_PROVIDER.id,
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("read_file_bytes"),
+    {
+      description:
+        "Read a bounded slice of a file at a raw file offset (not a memory address) as hex plus printable ASCII, with the file SHA-256",
+      positionals: ["path"],
+      callerPaths: ["path"],
+      fields: {
+        path: { description: "Local file" },
+        offset: {
+          description: "Start offset as a decimal raw file byte offset",
+        },
+        length: { description: "Number of bytes to read (1 to 4096)" },
+        expected_sha256: {
+          name: "expectedSha256",
+          description:
+            "Reject the read when the file's current SHA-256 differs",
+        },
+      },
+    },
+    inspectWithService(async () => {
+      const service = (
+        await import("../composition/binaryDiagnostics/rawInventory.js")
+      ).createRawInventoryService();
+      return {
+        inspect: (input, options) => service.readFileBytes(input, options),
+        close: () => service.close(),
+      };
+    }, RAW_INVENTORY_PROVIDER.id),
   );
   registerContractCommand(
     cli,
