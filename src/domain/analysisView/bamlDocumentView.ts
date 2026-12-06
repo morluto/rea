@@ -4,14 +4,11 @@ import { z } from "zod";
 import { bamlDocumentSchema } from "../managed/baml.js";
 import { ok } from "../result.js";
 import { excerptEnd } from "../excerpt.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
+import type { AdmittedView } from "./analysisViewShape.js";
 import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+  createSummaryReportReader,
+  type AnalysisViewParent,
+} from "./analysisViewParent.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
 
 /** UTF-16 code-unit cap for summary names so summaries stay within the agent budget. */
@@ -42,21 +39,19 @@ export const bamlDocumentSummarySchema = bamlDocumentSchema
     limitation_count: count,
   });
 
-const readReport = createAnalysisViewResultReader(bamlDocumentSchema);
+const readReport = createSummaryReportReader(
+  bamlDocumentSchema,
+  "BAML document Evidence supports the summary view.",
+);
 
 /** Summarize a retained BAML document without reading the file again. */
 export const projectBamlDocumentView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
 ) => {
-  const view = ownedView<SummaryAnalysisView>(admitted, "summary");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "BAML document Evidence supports the summary view.",
-    );
-  const parsed = readReport(parent);
+  const parsed = readReport(parent, admitted);
   if (!parsed.ok) return parsed;
-  const report = parsed.value;
+  const { view, report } = parsed.value;
   let textTruncated = false;
   const bound = (value: string | null): string | null => {
     if (value === null || value.length <= SUMMARY_TEXT_UNITS) return value;

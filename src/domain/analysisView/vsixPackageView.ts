@@ -4,14 +4,11 @@ import { z } from "zod";
 import { vsixPackageSchema } from "../vsix/vsixPackage.js";
 import { ok } from "../result.js";
 import { excerptEnd } from "../excerpt.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
+import type { AdmittedView } from "./analysisViewShape.js";
 import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+  createSummaryReportReader,
+  type AnalysisViewParent,
+} from "./analysisViewParent.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
 
 /** UTF-16 code-unit caps for summary text fields so summaries stay within the 32 KiB agent budget. */
@@ -44,21 +41,19 @@ export const vsixPackageSummarySchema = vsixPackageSchema
     limitation_count: z.int().nonnegative(),
   });
 
-const readReport = createAnalysisViewResultReader(vsixPackageSchema);
+const readReport = createSummaryReportReader(
+  vsixPackageSchema,
+  "VS Code extension package Evidence supports the summary view.",
+);
 
 /** Summarize retained VS Code extension package facts without reopening the .vsix. */
 export const projectVsixPackageView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
 ) => {
-  const view = ownedView<SummaryAnalysisView>(admitted, "summary");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "VS Code extension package Evidence supports the summary view.",
-    );
-  const parsed = readReport(parent);
+  const parsed = readReport(parent, admitted);
   if (!parsed.ok) return parsed;
-  const report = parsed.value;
+  const { view, report } = parsed.value;
   let textTruncated = false;
   const boundText = (
     value: string,
