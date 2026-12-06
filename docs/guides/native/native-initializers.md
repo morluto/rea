@@ -236,9 +236,17 @@ A name withheld in this way makes coverage `partial` when a collected
 initializer needs it. A long name that does
 not label a collected initializer does not widen coverage.
 
-ELF sections marked `SHF_COMPRESSED` are not decoded as initializer slots,
-symbols, names or relocation records. Affected facts remain unresolved and
-coverage is incomplete; other readable tables remain available. An explicit
+ELF symbol tables, their string tables and `REL` / `RELA` sections marked
+`SHF_COMPRESSED` (zlib or zstd) are decoded in memory and read like stored
+sections. Decoded bytes across all of them are bounded by the admitted image
+size, which `max_file_bytes` already bounds, and a failed attempt is charged the
+work it reported. Each section is decoded once, however many tables link to it.
+A payload that is malformed, uses an unsupported compression type, exceeds that
+bound or exceeds the Zstandard frame allowance leaves the affected symbols,
+names or relocation values unresolved and the coverage incomplete, with a
+limitation naming the cause; other readable tables remain available. An
+initializer array that is compressed is not decoded as slots, and a compressed
+`SHT_SYMTAB_SHNDX` companion is not decoded. An explicit
 `DT_SYMTAB` must identify the decoded symbol table used for dynamic relocations.
 
 The dynamic relocation tables are read in steps that yield to other work and
