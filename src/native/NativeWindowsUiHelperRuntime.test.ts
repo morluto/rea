@@ -430,4 +430,32 @@ describe("Windows native UI helper runtime", () => {
     const winOnPe = currentRouteCapability(winCaps[0]!, peTarget, new Map());
     expect(winOnPe.available).toBe(true);
   });
+
+  it("forwards the full remaining native_ui_deadline_ms above 60 seconds to the worker", async () => {
+    let observedTimeoutMs: unknown;
+    const launcher: WindowsUiWorkerLauncher = (payload) => {
+      observedTimeoutMs = payload.request.timeout_ms;
+      return {
+        resourceId: "windows-native-ui-worker:1006",
+        result: Promise.resolve({
+          stdout: JSON.stringify({ ok: true, result: {} }),
+          stderr: "",
+          exitCode: 0,
+        }),
+        cleanup: async () => ({ cleaned: true, signaled: false }),
+      };
+    };
+    const runtime = createWindowsNativeUiHelperRuntime(
+      "observe_native_ui",
+      {},
+      180_000,
+      () => authorityWith({ nativeUi: true, protocolStdin: true }),
+      launcher,
+    );
+    await runtime.invoke({ pid: 42, window_id: 100 });
+    expect(typeof observedTimeoutMs).toBe("number");
+    expect(observedTimeoutMs as number).toBeGreaterThan(60_000);
+    expect(observedTimeoutMs as number).toBeLessThanOrEqual(180_000);
+    await runtime.close();
+  });
 });

@@ -168,7 +168,7 @@ struct UiObserveRequest {
   bool screenshot = true;
   bool accessibility = true;
   uint32_t maxNodes = 500;
-  DWORD timeoutMs = 2000;
+  uint64_t timeoutMs = 180000ULL;
   std::optional<UiActionRequest> action;
 };
 
@@ -1690,7 +1690,9 @@ UiOutcome executeObserveOnMta(const UiObserveRequest& req) {
   ComPtr<IUIAutomation> automation;
   ComPtr<IUIAutomationElement> root;
   if (req.accessibility || req.action.has_value()) {
-    const DWORD uiaTimeout = remainingTimeoutMs(deadline, req.timeoutMs);
+    // Individual UI Automation COM calls stay capped at 5 s while the overall
+    // capture budget honors the full caller-selected native_ui_deadline_ms.
+    const DWORD uiaTimeout = remainingTimeoutMs(deadline, 5000);
     if (uiaTimeout == 0) {
       return boundaryError(
           "timeout",
@@ -1849,8 +1851,8 @@ UiObserveRequest parseRequest(napi_env env, napi_value reqObj) {
   req.maxNodes = static_cast<uint32_t>(positiveInteger(
       env, getNamed(env, reqObj, "max_nodes"), 1000000ULL));
   if (hasDefinedNamed(env, reqObj, "timeout_ms")) {
-    req.timeoutMs = static_cast<DWORD>(positiveInteger(
-        env, getNamed(env, reqObj, "timeout_ms"), 60000ULL));
+    req.timeoutMs =
+        positiveInteger(env, getNamed(env, reqObj, "timeout_ms"), 2147483647ULL);
   }
   if (hasDefinedNamed(env, reqObj, "action")) {
     napi_value actionObj = getNamed(env, reqObj, "action");

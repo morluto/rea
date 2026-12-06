@@ -2,14 +2,13 @@ import { fileURLToPath } from "node:url";
 
 import type { NativeUiToolName } from "../contracts/native/nativeToolContracts.js";
 import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
+import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { Deadline } from "../domain/deadline.js";
 import { DEFAULT_NATIVE_UI_DEADLINE_MS } from "../domain/native/nativeDeadlines.js";
 import { malformedInput } from "../domain/parseFailure.js";
-import { javaScriptRuntime } from "../domain/runtimeVersion.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { ExecFileOutputCancelledError } from "../process/ExecFileOutput.js";
-import { javaScriptWorkerMemoryLimitBytes } from "../process/JavaScriptWorkerMemoryLimit.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import {
   AnalysisCleanupLease,
@@ -26,12 +25,10 @@ import {
 } from "../windows/WindowsOwnedProcess.js";
 import type { NativeUiHelperRuntime } from "./NativeUiHelperRuntime.js";
 import type { NativeUiHelper } from "./NativeUiObservation.js";
-import { NATIVE_UI_OUTPUT_BUDGET_BYTES } from "./NativeUiOutputBudget.js";
+import { NATIVE_UI_HELPER_MAX_BUFFER } from "./NativeUiOutputBudget.js";
 import { NATIVE_UI_PROVIDER_IDENTITY } from "./NativeUiProviderIdentity.js";
 
-const MAX_NATIVE_UI_TRANSACTION_MS = 60_000;
 const MAX_WORKER_STDERR_BYTES = 64 * 1024;
-const WORKER_HEAP_BUDGET_MIB = 256;
 const WORKER_SCRIPT = fileURLToPath(
   new URL("../../scripts/windows-native-ui-worker.mjs", import.meta.url),
 );
@@ -113,21 +110,6 @@ const resolveAuthority = (
           "Install or build the matching current Windows x64 REA native controls.",
       },
     );
-  if (
-    javaScriptWorkerMemoryLimitBytes(WORKER_HEAP_BUDGET_MIB) !== null &&
-    authority.inspection.jobMemoryLimit !== true
-  )
-    throw new AnalysisCapabilityUnavailableError(
-      NATIVE_UI_PROVIDER_IDENTITY.id,
-      operation,
-      "The loaded Windows native addon does not support jobMemoryLimit required to bound isolated UI worker execution under Bun.",
-      {
-        userMessage:
-          "Windows native UI observation requires jobMemoryLimit support in the bundled Windows native controls on this runtime.",
-        remediationAction:
-          "Install or build the matching current Windows x64 REA native controls.",
-      },
-    );
   return authority;
 };
 
@@ -138,27 +120,16 @@ const launchOwnedWindowsUiWorker: WindowsUiWorkerLauncher = (
 ) => {
   const workerEnvironment: NodeJS.ProcessEnv = { ...environment };
   delete workerEnvironment.NODE_OPTIONS;
-  const memoryLimitBytes = javaScriptWorkerMemoryLimitBytes(
-    WORKER_HEAP_BUDGET_MIB,
-  );
-  const workerArgs =
-    javaScriptRuntime(process.versions).id === "node"
-      ? [
-          `--max-old-space-size=${String(WORKER_HEAP_BUDGET_MIB)}`,
-          WORKER_SCRIPT,
-        ]
-      : [WORKER_SCRIPT];
+  // Worker retained state is bounded by caller-controlled max_nodes,
+  // native_ui_deadline_ms, and the documented fixed 64 MiB output budget
+  // (matching macOS NativeUiHelperRuntime) with no hidden unconfigurable heap cap.
   const child = new WindowsOwnedProcess(
     process.execPath,
-    workerArgs,
+    [WORKER_SCRIPT],
     undefined,
     workerEnvironment,
     false,
-    {
-      protocolStdin: true,
-      authority,
-      ...(memoryLimitBytes === null ? {} : { memoryLimitBytes }),
-    },
+    { protocolStdin: true, authority },
   );
   const stdoutChunks: Buffer[] = [];
   const stderrChunks: Buffer[] = [];
@@ -189,7 +160,7 @@ const launchOwnedWindowsUiWorker: WindowsUiWorkerLauncher = (
     child.stdout.on("data", (chunk: Buffer) => {
       if (outputOverflow) return;
       stdoutBytes += chunk.length;
-      if (stdoutBytes > NATIVE_UI_OUTPUT_BUDGET_BYTES) {
+      if (stdoutBytes > NATIVE_UI_HELPER_MAX_BUFFER) {
         outputOverflow = true;
         void child.cleanup();
         return;
@@ -301,7 +272,7 @@ export const createWindowsNativeUiHelperRuntime = (
       authority ??= resolveAuthority(operation, getAuthority);
       const remainingMs = Math.max(
         1,
-        Math.min(MAX_NATIVE_UI_TRANSACTION_MS, deadline.remainingMs()),
+        Math.min(MAX_NODE_TIMER_DELAY_MS, deadline.remainingMs()),
       );
       const worker = launchWorker(
         {
