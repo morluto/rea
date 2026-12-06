@@ -127,8 +127,8 @@ const memberName = (identifier: string, directory: boolean): string => {
 
 /**
  * Contiguous extents form one carrier range; separate extents need a
- * concatenation this reader does not perform, and interleaved file units
- * need a file-unit walk. A record parser admits a gap only with a file unit.
+ * concatenation in record order, and interleaved file units need a file-unit
+ * walk. A record parser admits a gap only with a file unit.
  */
 const extentLayout = (
   layout: Iso9660ExtentLayout,

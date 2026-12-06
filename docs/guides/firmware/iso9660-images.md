@@ -91,11 +91,11 @@ A multi-extent file whose extents are adjacent is read as one range. Separated
 extents are streamed in directory record order for hashing and extraction.
 For a separated file, `source_location` covers the first extent only.
 
-An interleaved file (non-zero file unit size or gap) is listed with
-`hash_status: "unavailable"`. Its `source_location` covers only the first
-contiguous file unit. Opening a file rechecks the image's identity before
-serving or refusing its contents. Use `occurrence_ids` to extract selected
-readable files from an image with interleaved files.
+Interleaved files are hashed and extracted in file-unit order. Each section's
+directory record gives the unit and gap sizes in logical blocks. Gap blocks
+and padding after the last data byte are skipped. The entry's
+`source_location` describes only its first contiguous run. The reader
+rechecks the image's identity when opening a file.
 
 ## Bounded work
 
@@ -114,7 +114,8 @@ checks for cancellation every 256 records or padded directory sectors, whether
 or not they list an entry, so a long multi-extent chain or padding run is
 cancellable. Declared file bytes share the
 artifact expansion budget, including separately listed ranges that reuse the
-same physical bytes. Interleaved files are excluded from that charge. A directory whose extent was already visited is
+same physical bytes. An interleaved file counts for its logical data length.
+A directory whose extent was already visited is
 a malformed cycle. A directory extent is malformed when it lacks its `.` and
 `..` records, when `.` does not describe the directory's own extent or `..`
 its parent's (extent block, data length, and extended attribute length; the
