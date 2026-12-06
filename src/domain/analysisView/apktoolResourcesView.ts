@@ -144,12 +144,13 @@ const stringsPage = <Shared extends object>(
       );
   }
   const name = nameFilter(view.names, view.name_prefixes);
+  const matchesLocale = (locale: StringRow["locale"]) =>
+    locales?.has(locale) ?? true;
   const matches =
     locales === undefined && name === undefined
       ? undefined
       : (row: StringRow) =>
-          (locales === undefined || locales.has(row.locale)) &&
-          (name === undefined || name(row.name));
+          matchesLocale(row.locale) && (name === undefined || name(row.name));
   const context = {
     ...shared,
     kind: "android-resources" as const,
@@ -157,9 +158,7 @@ const stringsPage = <Shared extends object>(
     view,
     // Each selected table's own completeness travels with every page.
     tables: (report.string_tables ?? []).flatMap((table) =>
-      locales === undefined || locales.has(table.locale)
-        ? [summarizeTable(table)]
-        : [],
+      matchesLocale(table.locale) ? [summarizeTable(table)] : [],
     ),
     decode_coverage: report.coverage,
   };
