@@ -58,10 +58,7 @@ export const projectUniffiLibraryView = (
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
-  let textTruncated = false;
-  const bound = createSummaryTextBound(SUMMARY_TEXT_UNITS, () => {
-    textTruncated = true;
-  });
+  const text = createSummaryTextBound(SUMMARY_TEXT_UNITS);
   const listed = boundedList(report.namespaces, SUMMARY_NAMESPACES);
   const summary = {
     artifact: report.artifact,
@@ -69,7 +66,7 @@ export const projectUniffiLibraryView = (
     architecture: report.architecture,
     coverage: report.coverage,
     namespaces: listed.items.map((namespace) => ({
-      name: bound(namespace.name),
+      name: text.clip(namespace.name),
       contract_version: namespace.contract_version,
       object_count: namespace.objects.length,
       method_count: namespace.objects.reduce(
@@ -85,7 +82,7 @@ export const projectUniffiLibraryView = (
       metadata_count: namespace.metadata.length,
     })),
     namespace_count: report.namespaces.length,
-    text_truncated: textTruncated,
+    text_truncated: text.truncated,
     limitation_count: report.limitations.length,
   };
   const { artifact, ...fields } = artifactSummaryViewFields(
@@ -99,7 +96,7 @@ export const projectUniffiLibraryView = (
           `The summary omits ${String(listed.omitted)} of ${String(report.namespaces.length)} namespaces; inspect parent Evidence ${parent.evidenceId} for the rest.`,
         ]
       : []),
-    ...(textTruncated
+    ...(text.truncated
       ? [
           `A namespace name was truncated to fit the summary view; inspect parent Evidence ${parent.evidenceId} for the complete value.`,
         ]

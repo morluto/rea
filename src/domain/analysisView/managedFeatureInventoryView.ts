@@ -76,10 +76,7 @@ export const projectManagedFeatureInventoryView = (
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
-  let textTruncated = false;
-  const bound = createSummaryTextBound(SUMMARY_TEXT_UNITS, () => {
-    textTruncated = true;
-  });
+  const text = createSummaryTextBound(SUMMARY_TEXT_UNITS);
   // Kind-named enums first, then by argument sites; the sort is stable.
   const enums = boundedList(
     [...report.enums].sort(
@@ -112,14 +109,14 @@ export const projectManagedFeatureInventoryView = (
     artifact: report.artifact,
     coverage: report.coverage,
     enums: enums.items.map((entry) => ({
-      type: bound(entry.type),
+      type: text.clip(entry.type),
       kind_name: entry.kind_name,
       member_count: entry.members.length,
       argument_sites: entry.argument_sites,
     })),
     enum_count: report.enums.length,
     enum_argument_groups: ranked.items.map(([name, group]) => ({
-      enum: bound(name),
+      enum: text.clip(name),
       defined_here: group.defined_here,
       sites: group.sites,
       distinct_values: group.values.size,
@@ -128,10 +125,10 @@ export const projectManagedFeatureInventoryView = (
     enum_argument_count: report.enum_arguments.length,
     guid_literals: guids.items.map(({ value, method }) => ({
       value,
-      method: bound(method),
+      method: text.clip(method),
     })),
     guid_literal_count: report.guid_literals.length,
-    text_truncated: textTruncated,
+    text_truncated: text.truncated,
     limitation_count: report.limitations.length,
   };
   const { artifact, ...fields } = artifactSummaryViewFields(
@@ -153,7 +150,7 @@ export const projectManagedFeatureInventoryView = (
       report.guid_literals.length,
       "GUID literals",
     ),
-    ...(textTruncated
+    ...(text.truncated
       ? [
           `A name was truncated to fit the summary view; inspect parent Evidence ${parent.evidenceId} for the complete value.`,
         ]

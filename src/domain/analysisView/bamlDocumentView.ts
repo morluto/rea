@@ -3,7 +3,7 @@ import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { bamlDocumentSchema } from "../managed/baml.js";
 import { ok } from "../result.js";
-import { excerptEnd } from "../excerpt.js";
+import { createSummaryTextBound } from "./analysisViewText.js";
 import type { AdmittedView } from "./analysisViewShape.js";
 import {
   createSummaryReportReader,
@@ -52,20 +52,15 @@ export const projectBamlDocumentView = (
   const parsed = readReport(parent, admitted);
   if (!parsed.ok) return parsed;
   const { view, report } = parsed.value;
-  let textTruncated = false;
-  const bound = (value: string | null): string | null => {
-    if (value === null || value.length <= SUMMARY_TEXT_UNITS) return value;
-    textTruncated = true;
-    return value.slice(0, excerptEnd(value, SUMMARY_TEXT_UNITS));
-  };
+  const text = createSummaryTextBound(SUMMARY_TEXT_UNITS);
   const summary = {
     artifact: report.artifact,
     format: report.format,
     known_types_source: report.known_types_source,
-    class_name: bound(report.class_name),
-    root_type: bound(report.elements[0]?.type ?? null),
+    class_name: text.clip(report.class_name),
+    root_type: text.clip(report.elements[0]?.type ?? null),
     coverage: report.coverage,
-    text_truncated: textTruncated,
+    text_truncated: text.truncated,
     assembly_count: report.assemblies.length,
     type_count: report.types.length,
     element_count: report.elements.length,
@@ -91,7 +86,7 @@ export const projectBamlDocumentView = (
     limitations: boundedViewLimitations(
       parent,
       report.limitations,
-      textTruncated
+      text.truncated
         ? [
             `The class or root type name was truncated to fit the summary view; inspect parent Evidence ${parent.evidenceId} for the complete value.`,
           ]
