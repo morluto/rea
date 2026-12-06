@@ -778,6 +778,7 @@
 * **graph:** share version relationship pair indexing ([#16810](https://github.com/morluto/rea/issues/16810)) ([42c9047](https://github.com/morluto/rea/commit/42c90474cb0b560d6a5bcade6f4ec57d625353d7))
 * **guidance:** keep cache selection with bundle reads ([#16030](https://github.com/morluto/rea/issues/16030)) ([cc33989](https://github.com/morluto/rea/commit/cc339895c72f4bb914025c9a795a46e86a42794e))
 * **guidance:** resolve parents from the section index ([#17357](https://github.com/morluto/rea/issues/17357)) ([f092e98](https://github.com/morluto/rea/commit/f092e98c2b8c2e2ead78f1506ff985d7cf6f4f88))
+* **guidance:** share argument correction formatting ([#17384](https://github.com/morluto/rea/issues/17384)) ([91eac69](https://github.com/morluto/rea/commit/91eac692facace7ba0502a831ee0e08c7d676b9b))
 * **guidance:** share documentation result formatting ([#15700](https://github.com/morluto/rea/issues/15700)) ([8c9516a](https://github.com/morluto/rea/commit/8c9516ae3e45294f842b8ff8ca4510f1c83c1d35))
 * **guidance:** share invalid cursor errors ([#15806](https://github.com/morluto/rea/issues/15806)) ([b9e5a53](https://github.com/morluto/rea/commit/b9e5a53ff93da00055a3f4ede85936e54606e1ea))
 * **guidance:** share token envelope decoding ([#15578](https://github.com/morluto/rea/issues/15578)) ([d3544eb](https://github.com/morluto/rea/commit/d3544eb95d542c38b2204b69ca94f95f78685c0e))
