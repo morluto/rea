@@ -179,10 +179,10 @@ export const OCI_IMAGE_LAYOUT_FINDING_KINDS = [
   "blob_oversize",
 ] as const;
 
-/** Bounded inspection of one OCI image-layout directory. */
+/** Bounded inspection of one OCI image-layout directory or tar archive. */
 export const inspectOciImageLayoutInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
-    "Absolute filesystem path to an OCI image-layout directory",
+    "Absolute filesystem path to an OCI image-layout directory or tar archive",
   ),
   include_env_values: z
     .boolean()
@@ -201,7 +201,7 @@ export const inspectOciImageLayoutInputSchema = z.strictObject({
   max_entries: parameterBudgetSchema(
     OCI_IMAGE_LAYOUT_BUDGETS.max_entries,
   ).describe(
-    "Maximum directory entries to examine; exceeding the budget fails without partial success",
+    "Maximum layout entries to examine, tar members included; exceeding the budget fails without partial success",
   ),
   max_descriptors: parameterBudgetSchema(
     OCI_IMAGE_LAYOUT_BUDGETS.max_descriptors,
@@ -329,7 +329,7 @@ const findingSchema = z.strictObject({
 export const ociImageLayoutSchema = z.strictObject({
   artifact: z.strictObject({
     path: z.string().min(1),
-    format: z.literal("directory"),
+    format: z.enum(["directory", "tar"]),
     snapshot_sha256: digestSchema,
     layout_version: nullableText,
     oci_layout_digest: digestSchema.nullable(),

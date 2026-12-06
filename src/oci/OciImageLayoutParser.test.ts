@@ -45,11 +45,18 @@ import {
   writeMultiPlatformOciImageLayoutFixture,
   writeNestedOciIndexFixture,
   writeOciImageLayoutFixture,
+  writeOciImageLayoutTarFixture,
 } from "./OciImageLayout.fixture.js";
+import { TarArtifactReader } from "../artifacts/tar/TarArtifactReader.js";
+import {
+  tarFixture,
+  withGzipExtraField,
+} from "../artifacts/tar/tar.fixture.js";
 import {
   OCI_IMAGE_LAYOUT_LIMITATIONS,
   OciImageLayoutRefusal,
   parseOciImageLayout,
+  type OciImageLayoutReader,
 } from "./OciImageLayoutParser.js";
 import { OciImageLayoutProvider } from "./OciImageLayoutProvider.js";
 
@@ -63,7 +70,7 @@ const fixtureManifestDescriptor = (written: {
 });
 
 const parseFixtureLayout = (
-  reader: DirectoryArtifactReader,
+  reader: OciImageLayoutReader,
   input: z.input<typeof inspectOciImageLayoutInputSchema>,
 ) => parseOciImageLayout(reader, inspectOciImageLayoutInputSchema.parse(input));
 
@@ -4196,4 +4203,198 @@ it("checks the root index.json declaration against the index document kind", asy
   expect(
     asDocker.blobs.find((blob) => blob.digest === dockerStray)?.referenced,
   ).toBe(false);
+});
+
+it("inspects an OCI image layout stored as a tar archive", async () => {
+  const root = await createTestTempDirectory("rea-oci-tar-");
+  const layoutRoot = join(root, "layout");
+  const path = join(root, "layout.tar");
+  const written = await writeOciImageLayoutTarFixture(layoutRoot, path);
+  const reader = new TarArtifactReader(path);
+  try {
+    const report = ociImageLayoutSchema.parse(
+      await parseFixtureLayout(reader, { path }),
+    );
+    expect(report.artifact.format).toBe("tar");
+    expect(report.artifact.layout_version).toBe("1.0.0");
+    expect(report.artifact.index_digest).toBe(
+      written.indexDigest.replace("sha256:", ""),
+    );
+    expect(report.findings).toEqual([]);
+    expect(report.coverage.status).toBe("complete");
+    expect(report.images[0]?.layers[0]).toMatchObject({
+      digest: written.layerDigest,
+      present: true,
+    });
+    const hashed = report.blobs.filter((blob) => blob.hashed);
+    expect(hashed.length).toBeGreaterThan(0);
+    expect(hashed.every((blob) => blob.sha256 !== null)).toBe(true);
+    expect(report.limitations).toEqual(
+      expect.arrayContaining([
+        OCI_IMAGE_LAYOUT_LIMITATIONS.tarLayout,
+        OCI_IMAGE_LAYOUT_LIMITATIONS.noLayerContents,
+      ]),
+    );
+    expect(report.limitations).not.toContain(
+      OCI_IMAGE_LAYOUT_LIMITATIONS.directoryOnly,
+    );
+  } finally {
+    await reader.close();
+  }
+});
+
+it("inspects an OCI image layout stored as a gzip-compressed tar archive", async () => {
+  const root = await createTestTempDirectory("rea-oci-tar-gz-");
+  const layoutRoot = join(root, "layout");
+  const path = join(root, "layout.tar.gz");
+  const written = await writeOciImageLayoutTarFixture(layoutRoot, path, {
+    gzip: true,
+  });
+  const reader = new TarArtifactReader(path);
+  try {
+    const report = ociImageLayoutSchema.parse(
+      await parseFixtureLayout(reader, { path }),
+    );
+    expect(report.artifact.format).toBe("tar");
+    expect(report.findings).toEqual([]);
+    expect(report.coverage.status).toBe("complete");
+    expect(report.images[0]?.layers[0]).toMatchObject({
+      digest: written.layerDigest,
+      present: true,
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
+it("bounds tar members with the same max_entries budget", async () => {
+  const root = await createTestTempDirectory("rea-oci-tar-budget-");
+  const layoutRoot = join(root, "layout");
+  const path = join(root, "layout.tar");
+  await writeOciImageLayoutTarFixture(layoutRoot, path);
+  const reader = new TarArtifactReader(path);
+  try {
+    await expect(
+      parseFixtureLayout(reader, { path, max_entries: 2 }),
+    ).rejects.toBeInstanceOf(ParseFailureError);
+  } finally {
+    await reader.close();
+  }
+});
+
+it("inspects a gzip-compressed layout through the provider", async () => {
+  const root = await createTestTempDirectory("rea-oci-tar-gz-provider-");
+  const layoutRoot = join(root, "layout");
+  const path = join(root, "layout.tar.gz");
+  const written = await writeOciImageLayoutTarFixture(layoutRoot, path, {
+    gzip: true,
+  });
+  const provider = new OciImageLayoutProvider();
+  try {
+    const result = await provider.inspect(
+      inspectOciImageLayoutInputSchema.parse({ path }),
+    );
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    if (result.ok) {
+      expect(result.value.artifact.format).toBe("tar");
+      expect(result.value.images[0]?.layers[0]).toMatchObject({
+        digest: written.layerDigest,
+        present: true,
+      });
+    }
+  } finally {
+    await provider.close();
+  }
+});
+
+it("admits a layout directory named through a symlink", async () => {
+  const root = await createTestTempDirectory("rea-oci-root-symlink-");
+  const layoutRoot = join(root, "layout");
+  await writeOciImageLayoutFixture(layoutRoot);
+  const link = join(root, "layout-link");
+  await symlink(layoutRoot, link);
+  const provider = new OciImageLayoutProvider();
+  try {
+    const result = await provider.inspect(
+      inspectOciImageLayoutInputSchema.parse({ path: link }),
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value.artifact.format).toBe("directory");
+  } finally {
+    await provider.close();
+  }
+});
+
+it("inspects a gzip tar whose member header exceeds one probe block", async () => {
+  const root = await createTestTempDirectory("rea-oci-gzip-long-header-");
+  const layoutRoot = join(root, "layout");
+  const path = join(root, "layout.tar.gz");
+  await writeOciImageLayoutTarFixture(layoutRoot, path, { gzip: true });
+  // A maximum-length extra field pushes the deflate body beyond the fixed
+  // 1024-byte sniff; the probe grows until the gzip header is complete.
+  await writeFile(path, withGzipExtraField(await readFile(path), 65_000));
+  const provider = new OciImageLayoutProvider();
+  try {
+    const result = await provider.inspect(
+      inspectOciImageLayoutInputSchema.parse({ path }),
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value.artifact.format).toBe("tar");
+  } finally {
+    await provider.close();
+  }
+});
+
+it("counts unsupported tar members toward the max_entries budget", async () => {
+  const root = await createTestTempDirectory("rea-oci-tar-omitted-budget-");
+  const path = join(root, "layout.tar");
+  await writeFile(
+    path,
+    tarFixture([
+      { name: "oci-layout", data: '{"imageLayoutVersion":"1.0.0"}\n' },
+      {
+        name: "index.json",
+        data: '{"schemaVersion":2,"manifests":[]}\n',
+      },
+      { name: "dev/null", type: "3" },
+      { name: "dev/zero", type: "3" },
+    ]),
+  );
+  const reader = new TarArtifactReader(path);
+  try {
+    // 2 retained members and 2 unsupported omissions exceed an admission of
+    // 3, where retained members alone would fit.
+    await expect(
+      parseFixtureLayout(reader, { path, max_entries: 3 }),
+    ).rejects.toBeInstanceOf(ParseFailureError);
+    await expect(
+      parseFixtureLayout(reader, { path, max_entries: 3 }),
+    ).rejects.toThrow(/entry budget/u);
+  } finally {
+    await reader.close();
+  }
+});
+it("projects a tar selection through the provider as inspected evidence", async () => {
+  const root = await createTestTempDirectory("rea-oci-tar-provider-");
+  const layoutRoot = join(root, "layout");
+  const path = join(root, "layout.tar");
+  const written = await writeOciImageLayoutTarFixture(layoutRoot, path);
+  const provider = new OciImageLayoutProvider();
+  try {
+    const result = await provider.inspect(
+      inspectOciImageLayoutInputSchema.parse({ path }),
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.artifact.format).toBe("tar");
+      expect(result.value.artifact.path).toBe(path);
+      expect(result.value.findings).toEqual([]);
+      expect(result.value.images[0]?.layers[0]).toMatchObject({
+        digest: written.layerDigest,
+        present: true,
+      });
+    }
+  } finally {
+    await provider.close();
+  }
 });
