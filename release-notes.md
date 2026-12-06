@@ -749,6 +749,7 @@
 * **firmware:** share CMSIS-SVD XML device admission ([#16778](https://github.com/morluto/rea/issues/16778)) ([ad3014f](https://github.com/morluto/rea/commit/ad3014fddd8d142ae737a654b7251c64ad35608a))
 * **firmware:** share compressed RISC-V access observations ([#17086](https://github.com/morluto/rea/issues/17086)) ([3543aee](https://github.com/morluto/rea/commit/3543aeec776b12f17c6827914cc584ded7b15364))
 * **firmware:** share devicetree phandle declaration rules ([#17165](https://github.com/morluto/rea/issues/17165)) ([f6f3f5c](https://github.com/morluto/rea/commit/f6f3f5cfce48aedf040e146c95b9892592d56d39))
+* **firmware:** share fixed file-size admission ([#17527](https://github.com/morluto/rea/issues/17527)) ([d1ca15b](https://github.com/morluto/rea/commit/d1ca15b66e348f298151efdf363b35125cd383eb))
 * **firmware:** share fixed instruction table type ([#17149](https://github.com/morluto/rea/issues/17149)) ([8008507](https://github.com/morluto/rea/commit/8008507fc5f7d6c0fb50b6e68458219c50b1fe8b))
 * **firmware:** share Intel HEX record type metadata ([#17180](https://github.com/morluto/rea/issues/17180)) ([9500b95](https://github.com/morluto/rea/commit/9500b958c4e5fa0cfc1bcf5a2443e2c71a3f4d99))
 * **firmware:** share M68000 vector status rows ([#17238](https://github.com/morluto/rea/issues/17238)) ([dc9d6d3](https://github.com/morluto/rea/commit/dc9d6d3fe95ccce255aafa2b38352e9607a1f962))
