@@ -1,3 +1,4 @@
+import { appendToMapList } from "./appendToMapList.js";
 import { countValues } from "./valueCounts.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import {
@@ -620,49 +621,46 @@ const networkMap = (
     // their counts nor fingerprints establish a change to that typed group.
     if (projection.ambiguousIdentities.has(identity)) continue;
     const shapes = sources.get(identity);
-    const values = grouped.get(identity) ?? [];
     const response: Record<string, unknown> = {};
     for (const field of projection.metadataFields.get(identity) ?? [])
       response[field] = request[field];
-    values.push(
-      digestCanonicalValue({
-        ...response,
-        redirects: request.redirects.map(
-          (
-            {
-              request_timestamp: _requestTimestamp,
-              redirect_event_timestamp: _redirectEventTimestamp,
-              ...redirect
-            },
-            index,
-          ) => {
-            const response: Partial<
-              Record<NetworkMetadataField, number | string>
-            > = {};
-            for (const field of projection.metadataFields.get(
-              redirectNetworkIdentity(identity, index),
-            ) ?? [])
-              if (redirect[field] !== null) response[field] = redirect[field];
-            return {
-              url: redirect.url,
-              response_url: redirect.response_url,
-              method: redirect.method,
-              ...response,
-            };
+    const fingerprint = digestCanonicalValue({
+      ...response,
+      redirects: request.redirects.map(
+        (
+          {
+            request_timestamp: _requestTimestamp,
+            redirect_event_timestamp: _redirectEventTimestamp,
+            ...redirect
           },
-        ),
-        ...(projection.initiatorsComplete
-          ? { initiator: request.initiator }
-          : {}),
-        ...(shapes?.request === true
-          ? { request_shape: request.body_shapes.request }
-          : {}),
-        ...(shapes?.response === true
-          ? { response_shape: request.body_shapes.response }
-          : {}),
-      }),
-    );
-    grouped.set(identity, values);
+          index,
+        ) => {
+          const response: Partial<
+            Record<NetworkMetadataField, number | string>
+          > = {};
+          for (const field of projection.metadataFields.get(
+            redirectNetworkIdentity(identity, index),
+          ) ?? [])
+            if (redirect[field] !== null) response[field] = redirect[field];
+          return {
+            url: redirect.url,
+            response_url: redirect.response_url,
+            method: redirect.method,
+            ...response,
+          };
+        },
+      ),
+      ...(projection.initiatorsComplete
+        ? { initiator: request.initiator }
+        : {}),
+      ...(shapes?.request === true
+        ? { request_shape: request.body_shapes.request }
+        : {}),
+      ...(shapes?.response === true
+        ? { response_shape: request.body_shapes.response }
+        : {}),
+    });
+    appendToMapList(grouped, identity, fingerprint);
   }
   return grouped;
 };
@@ -838,9 +836,7 @@ const webMcpDimension = (
         frame_url: tool.frame_url,
         owner_origin: tool.owner_origin,
       })}`;
-      const tools = result.get(identity) ?? [];
-      tools.push(tool);
-      result.set(identity, tools);
+      appendToMapList(result, identity, tool);
     }
     return result;
   };
@@ -1304,9 +1300,7 @@ const scriptsDimension = (
       // Inventory keys include optional metadata. Their spelling cannot prove
       // semantic identity when that metadata is missing in another capture.
       const identity = `scrg_${digestCanonicalValue(script.url)}`;
-      const items = result.get(identity) ?? [];
-      items.push(script);
-      result.set(identity, items);
+      appendToMapList(result, identity, script);
     }
     return result;
   };
