@@ -46,7 +46,7 @@ import type {
   ToolAvailabilityDeclaration,
 } from "../contracts/toolAvailability.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import { isMachOFormat } from "../domain/binaryTargetTypes.js";
+import { isMachOFormat, isPeFormat } from "../domain/binaryTargetTypes.js";
 import type {
   AnalysisOperation,
   ProviderAvailability,
@@ -282,6 +282,9 @@ const MACHO_TARGET_OPERATIONS: ReadonlySet<string> = new Set([
   "inspect_macho",
   "list_architectures",
   "observe_native_calls",
+]);
+/** Native UI contracts defined for an active Mach-O (macOS) or PE (Windows) executable. */
+const NATIVE_UI_TARGET_OPERATIONS: ReadonlySet<string> = new Set([
   "observe_native_ui",
   "capture_native_ui_scenario",
 ]);
@@ -958,6 +961,17 @@ const targetAvailability = ({
       reason: "target_unsupported",
       remediation:
         "Call open_binary with a Mach-O executable or an app bundle whose main executable is Mach-O.",
+    };
+  if (
+    targetOpen &&
+    NATIVE_UI_TARGET_OPERATIONS.has(name) &&
+    (targetKind !== "executable" ||
+      (!isMachOFormat(targetFormat) && !isPeFormat(targetFormat)))
+  )
+    return {
+      reason: "target_unsupported",
+      remediation:
+        "Call open_binary with a Mach-O executable (macOS) or a PE executable (Windows).",
     };
   return null;
 };
