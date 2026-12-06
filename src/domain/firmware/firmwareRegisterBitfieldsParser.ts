@@ -22,7 +22,7 @@ import {
   resolveArchitectureSvdBinding,
   type EventAccumulator,
 } from "./firmwareRegisterBitfieldsProjection.js";
-import type { ParsedSvdBitfieldCatalog } from "./firmwareSvdBitfields.js";
+import type { ParsedSvdBitfieldCatalog } from "./firmwareSvdBitfieldTypes.js";
 
 export interface InspectFirmwareRegisterBitfieldsOptions {
   readonly artifactPath: string;

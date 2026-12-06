@@ -7,7 +7,11 @@ import {
   parameterBudgetSchema,
   type ParameterBudget,
 } from "../parameterBudget.js";
-import { DEFAULT_SVD_XML_NODES, MAX_SVD_XML_NODES } from "./firmwareMmio.js";
+import {
+  DEFAULT_SVD_XML_NODES,
+  MAX_SVD_XML_CHARS,
+  MAX_SVD_XML_NODES,
+} from "./firmwareMmio.js";
 
 export const FIRMWARE_REGISTER_BITFIELDS_FORMAT =
   "firmware-register-bitfields" as const;
@@ -30,7 +34,7 @@ export const MAX_BITFIELD_SCAN_BYTES = 4 * 1024 * 1024;
 export const DEFAULT_BITFIELD_MAX_OPERATIONS = 1_024;
 export const MAX_BITFIELD_OPERATIONS = 16_384;
 export const DEFAULT_BITFIELD_SVD_XML_BYTES = 8 * 1024 * 1024;
-export const MAX_BITFIELD_SVD_XML_BYTES = 16 * 1024 * 1024;
+export const MAX_BITFIELD_SVD_XML_BYTES = MAX_SVD_XML_CHARS;
 /** The CMSIS-SVD XML node budget shares the firmware MMIO owner's values. */
 export const DEFAULT_BITFIELD_SVD_XML_NODES = DEFAULT_SVD_XML_NODES;
 export const MAX_BITFIELD_SVD_XML_NODES = MAX_SVD_XML_NODES;

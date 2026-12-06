@@ -5,7 +5,7 @@ import { findRootClusterInPeriphSteps } from "./firmwareSvdAddressMap.js";
 import type {
   SvdClusterTemplate,
   SvdScopeTemplate,
-} from "./firmwareSvdBitfields.js";
+} from "./firmwareSvdBitfieldTypes.js";
 import {
   chargeSvdChars,
   type SvdCharBudget,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { inspectFirmwareRegisterBitfields } from "./firmwareRegisterBitfieldsParser.js";
-import { parseSvdBitfieldCatalog } from "./firmwareSvdBitfields.js";
+import { parseSvdBitfieldCatalog } from "./firmwareSvdPeripherals.js";
 
 const packU32Le = (words: readonly number[]): Buffer => {
   const buf = Buffer.alloc(words.length * 4);

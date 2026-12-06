@@ -2,7 +2,7 @@ import type {
   ParsedSvdBitfieldCatalog,
   SvdAddressBinding,
   SvdBitfieldSpec,
-} from "./firmwareSvdBitfields.js";
+} from "./firmwareSvdBitfieldTypes.js";
 import { maskRange64 } from "./firmwareSvdValueParsers.js";
 
 export const sortStringsByCodePoint = (values: Iterable<string>): string[] =>

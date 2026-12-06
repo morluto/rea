@@ -6,7 +6,7 @@ import {
   SAMPLE_RCC_SVD_XML,
 } from "./firmwareRegisterBitfields.fixture.js";
 import { inspectFirmwareRegisterBitfields } from "./firmwareRegisterBitfieldsParser.js";
-import { parseSvdBitfieldCatalog } from "./firmwareSvdBitfields.js";
+import { parseSvdBitfieldCatalog } from "./firmwareSvdPeripherals.js";
 
 describe("inspectFirmwareRegisterBitfields core ISA & SVD slicing", () => {
   it("decodes ARM Thumb-2 RMW bitmasks, unbounded poll loops, and touch-only CMSIS-SVD slices", () => {

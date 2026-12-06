@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { parseSvdBitfieldCatalog } from "./firmwareSvdBitfields.js";
+import {
+  matchSvdAddress,
+  parseSvdBitfieldCatalog,
+  parseSvdPeripheralMap,
+} from "./firmwareSvdPeripherals.js";
 
 const fieldNames = (
   cat: ReturnType<typeof parseSvdBitfieldCatalog>,
@@ -49,5 +53,61 @@ describe("firmwareSvdBitfields derived width and pending field scope", () => {
     if (!cat.ok) return;
     expect(fieldNames(cat, 0x4000_0008n)).toEqual([]);
     expect(cat.value.unresolvedDerivedFrom).toContain("P.USER.COPY->DST");
+  });
+
+  it("resolves cluster, dim, and derivedFrom registers in parseSvdPeripheralMap via the shared owner", () => {
+    const svd = `<device><peripherals><peripheral>
+      <name>TIM</name>
+      <baseAddress>0x40000000</baseAddress>
+      <addressBlock><offset>0</offset><size>0x200</size><usage>registers</usage></addressBlock>
+      <registers>
+        <register>
+          <name>CR</name>
+          <addressOffset>0x0</addressOffset>
+          <size>32</size>
+        </register>
+        <register derivedFrom="CR">
+          <name>CR_ALIAS</name>
+          <addressOffset>0x4</addressOffset>
+        </register>
+        <cluster>
+          <dim>2</dim>
+          <dimIncrement>0x10</dimIncrement>
+          <name>CH%s</name>
+          <addressOffset>0x20</addressOffset>
+          <register>
+            <name>CTRL</name>
+            <addressOffset>0x0</addressOffset>
+            <size>16</size>
+          </register>
+        </cluster>
+      </registers>
+    </peripheral></peripherals></device>`;
+    const parsed = parseSvdPeripheralMap(svd);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.peripherals).toHaveLength(1);
+    const tim = parsed.value.peripherals[0]!;
+    expect(tim.registers.get(0x4n)).toEqual({
+      name: "CR_ALIAS",
+      sizeBits: 32,
+    });
+    expect(tim.registers.get(0x20n)).toEqual({
+      name: "CH0_CTRL",
+      sizeBits: 16,
+    });
+    expect(tim.registers.get(0x30n)).toEqual({
+      name: "CH1_CTRL",
+      sizeBits: 16,
+    });
+    const m = matchSvdAddress(parsed.value.peripherals, 0x4000_0030n);
+    expect(m).toEqual({
+      ambiguous: false,
+      candidatePeripherals: [],
+      peripheralName: "TIM",
+      peripheralBase: 0x4000_0000n,
+      registerOffset: 0x30n,
+      registerName: "CH1_CTRL",
+    });
   });
 });

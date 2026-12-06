@@ -3,7 +3,7 @@ import { inspectFirmwareRegisterBitfields } from "./firmwareRegisterBitfieldsPar
 import {
   parseSvdBitfieldCatalog,
   parseSvdBitfieldCatalogSteps,
-} from "./firmwareSvdBitfields.js";
+} from "./firmwareSvdPeripherals.js";
 
 const packU32Le = (words: readonly number[]): Buffer => {
   const buf = Buffer.alloc(words.length * 4);

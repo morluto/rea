@@ -4,7 +4,7 @@ import { compositeKey } from "../unicodeCodePointOrder.js";
 import type {
   SvdBitfieldSpec,
   SvdRawEnumBlock,
-} from "./firmwareSvdBitfields.js";
+} from "./firmwareSvdBitfieldTypes.js";
 import {
   chargeSvdChars,
   type ResolvedRegisterEntry,

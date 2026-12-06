@@ -6,7 +6,7 @@ import type {
   SvdAccessMode,
   SvdBitfieldSpec,
   SvdRegisterBitfieldSpec,
-} from "./firmwareSvdBitfields.js";
+} from "./firmwareSvdBitfieldTypes.js";
 import {
   chargeSvdChars,
   type PeriphDefaults,
@@ -57,8 +57,10 @@ export function* getOrBuildLocalRawMapSteps(
   for (let i = 0; i < ownRegisters.length; i += 1) {
     if (i > 0 && (i & 0x3ff) === 0) yield "step";
     const r = ownRegisters[i]!;
-    const lim = chargeSvdChars(budget, r.regKey.length + 8);
-    if (lim !== null) return err(lim);
+    if (!budget.skipPerHopOverhead) {
+      const lim = chargeSvdChars(budget, r.regKey.length + 8);
+      if (lim !== null) return err(lim);
+    }
     localRawByKey.set(r.regKey, r);
   }
   cache.set(ownRegisters, localRawByKey);
@@ -143,8 +145,10 @@ export function* resolvePeriphDefaultsSteps(
       prefixEnd = cycleStart;
       break;
     }
-    const lim = chargeSvdChars(ctx.budget, curr.name.length + 8);
-    if (lim !== null) return err(lim);
+    if (!ctx.budget.skipPerHopOverhead) {
+      const lim = chargeSvdChars(ctx.budget, curr.name.length + 8);
+      if (lim !== null) return err(lim);
+    }
     indexByName.set(curr.name, chain.length);
     chain.push(curr);
     curr =

@@ -25,7 +25,7 @@ import type {
   SvdAddressBinding,
   SvdBitfieldSpec,
   SvdRegisterBitfieldSpec,
-} from "./firmwareSvdBitfields.js";
+} from "./firmwareSvdBitfieldTypes.js";
 
 type CatalogEntry = NonNullable<
   ReturnType<ParsedSvdBitfieldCatalog["byAddress"]["get"]>

@@ -2,20 +2,25 @@ import type { Element } from "@xmldom/xmldom";
 import type { ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import { compositeKey } from "../unicodeCodePointOrder.js";
-import { xmlChildrenNamed, xmlFirstChildNamed } from "../xmlDocument.js";
+import {
+  xmlChildrenNamed,
+  xmlFirstChildNamed,
+  xmlFirstChildTrimmedText,
+} from "../xmlDocument.js";
 import type {
   SvdAccessMode,
   SvdBitfieldParseError,
   SvdBitfieldSpec,
+  SvdDimSpec,
   SvdFieldEnums,
+  SvdFieldItem,
   SvdRawEnumBlock,
-} from "./firmwareSvdBitfields.js";
+} from "./firmwareSvdBitfieldTypes.js";
 import {
   chargeSvdChars,
   type ResolvedRegisterEntry,
   type SvdCharBudget,
 } from "./firmwareSvdBitfieldsResolve.js";
-import type { SvdFieldItem } from "./firmwareSvdFieldResolve.js";
 import {
   BIT_RANGE_RE,
   EMPTY_FIELD_ENUMS,
@@ -26,8 +31,6 @@ import {
   parseEnumUsage,
   parseSvdAccess,
   parseSvdUint,
-  textOf,
-  type SvdDimSpec,
 } from "./firmwareSvdValueParsers.js";
 
 export const regLookupKey = (segments: readonly string[]): string =>
@@ -79,8 +82,8 @@ const parseFieldRawBounds = (
   fieldEl: Element,
   maxBitExclusive: number,
 ): RawFieldBitBounds | null => {
-  const bitOffsetText = textOf(xmlFirstChildNamed(fieldEl, "bitOffset"));
-  const bitWidthText = textOf(xmlFirstChildNamed(fieldEl, "bitWidth"));
+  const bitOffsetText = xmlFirstChildTrimmedText(fieldEl, "bitOffset");
+  const bitWidthText = xmlFirstChildTrimmedText(fieldEl, "bitWidth");
   if (bitOffsetText !== null || bitWidthText !== null) {
     return parseBitOffsetWidthBounds(
       bitOffsetText,
@@ -88,8 +91,8 @@ const parseFieldRawBounds = (
       maxBitExclusive,
     );
   }
-  const lsbText = textOf(xmlFirstChildNamed(fieldEl, "lsb"));
-  const msbText = textOf(xmlFirstChildNamed(fieldEl, "msb"));
+  const lsbText = xmlFirstChildTrimmedText(fieldEl, "lsb");
+  const msbText = xmlFirstChildTrimmedText(fieldEl, "msb");
   if (lsbText !== null || msbText !== null) {
     const lsb = parseSvdUint(lsbText);
     const msb = parseSvdUint(msbText);
@@ -100,7 +103,7 @@ const parseFieldRawBounds = (
       ? { explicitLsb: Number(lsb), explicitWidth: Number(msb - lsb + 1n) }
       : null;
   }
-  const rangeText = textOf(xmlFirstChildNamed(fieldEl, "bitRange"));
+  const rangeText = xmlFirstChildTrimmedText(fieldEl, "bitRange");
   if (rangeText !== null) {
     const m = BIT_RANGE_RE.exec(rangeText);
     if (m === null) return null;
@@ -130,12 +133,12 @@ function* parseRawFieldEnumBlocksSteps(
     const blockLim = chargeSvdChars(budget, 8);
     if (blockLim !== null) return err(blockLim);
     const usage = parseEnumUsage(
-      textOf(xmlFirstChildNamed(enumContainer, "usage")),
+      xmlFirstChildTrimmedText(enumContainer, "usage"),
     );
     if (usage === "invalid") continue;
     const entriesRes = yield* parseEnumBlockEntriesSteps(enumContainer, budget);
     if (!entriesRes.ok) return entriesRes;
-    const name = textOf(xmlFirstChildNamed(enumContainer, "name"));
+    const name = xmlFirstChildTrimmedText(enumContainer, "name");
     const derivedAttr = (
       enumContainer.getAttribute("derivedFrom") ?? ""
     ).trim();
@@ -253,7 +256,7 @@ export function* parseRegisterOwnFieldsSteps(
   let steps = 0;
   for (const fEl of xmlChildrenNamed(fieldsEl, "field")) {
     if ((++steps & 0x1ff) === 0) yield "step";
-    const fNameRaw = textOf(xmlFirstChildNamed(fEl, "name"));
+    const fNameRaw = xmlFirstChildTrimmedText(fEl, "name");
     const derivedAttr = (fEl.getAttribute("derivedFrom") ?? "").trim();
     const derivedFrom = derivedAttr.length > 0 ? derivedAttr : null;
     const rawBounds = parseFieldRawBounds(fEl, maxBit);
@@ -279,7 +282,7 @@ export function* parseRegisterOwnFieldsSteps(
       if (!enumsRes.ok) return enumsRes;
       initialEnums = enumsRes.value;
     }
-    const ownAcc = parseSvdAccess(textOf(xmlFirstChildNamed(fEl, "access")));
+    const ownAcc = parseSvdAccess(xmlFirstChildTrimmedText(fEl, "access"));
     if (derivedFrom !== null) {
       budget.hasDerivedField = true;
       sawDerivedInReg = true;

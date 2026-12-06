@@ -1,11 +1,11 @@
-import type { ParseFailureError } from "../parseFailure.js";
+import { malformedInput, type ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import { buildClusterOwnerLinks } from "./firmwareSvdAddressMap.js";
 import type {
   RawPeripheralTemplate,
   SvdClusterTemplate,
   SvdScopeTemplate,
-} from "./firmwareSvdBitfields.js";
+} from "./firmwareSvdBitfieldTypes.js";
 import {
   chargeSvdChars,
   type RawPeriph,
@@ -294,7 +294,14 @@ export function* instantiatePeripheralTemplatesSteps(
     readonly rawList: RawPeriph[];
     readonly unresolved: Set<string>;
   },
-): Generator<"step", ParseFailureError<"limit"> | null, void> {
+  options?: {
+    readonly strictDuplicatePeripherals?: boolean;
+  },
+): Generator<
+  "step",
+  ParseFailureError<"limit"> | ParseFailureError<"malformed"> | null,
+  void
+> {
   let resolvedRoots: ReadonlyMap<SvdScopeTemplate, SvdScopeTemplate> | null =
     null;
   if (budget.hasDerivedCluster) {
@@ -310,19 +317,40 @@ export function* instantiatePeripheralTemplatesSteps(
     resolvedRoots = res.value;
   }
 
+  const usePadding = budget.chargePerItemPadding !== false;
   for (const pt of periphTpls) {
     const ownRegs: RawRegisterEntry[] = [];
     if (pt.rootScope !== null) {
       const scope = resolvedRoots?.get(pt.rootScope) ?? pt.rootScope;
-      const expandErr = yield* expandScopeTemplateSteps(scope, budget, ownRegs);
+      const expandErr = yield* expandScopeTemplateSteps(
+        scope,
+        budget,
+        ownRegs,
+        usePadding ? 0 : pt.pNameRaw.length,
+      );
       if (expandErr !== null) return expandErr;
     }
-    const ownRegsChars = ownRegs.reduce((s, r) => s + r.svdPath.length + 16, 0);
+    const perRegPad = usePadding ? 16 : 1;
+    const ownRegsChars = ownRegs.reduce(
+      (s, r) => s + r.svdPath.length + perRegPad,
+      0,
+    );
     for (let i = 0; i < pt.pDim.count; i += 1) {
       if (i > 0 && (i & 0x3ff) === 0) yield "step";
       const instName = pt.pDim.nameAt(i);
-      const pLim = chargeSvdChars(budget, instName.length + 16);
-      if (pLim !== null) return pLim;
+      if (options?.strictDuplicatePeripherals && out.rawByName.has(instName)) {
+        return malformedInput(
+          "cmsis-svd",
+          `Duplicate CMSIS-SVD <peripheral> name ${instName}.`,
+        );
+      }
+      if (usePadding || i > 0) {
+        const pLim = chargeSvdChars(
+          budget,
+          instName.length + (usePadding ? 16 : 0),
+        );
+        if (pLim !== null) return pLim;
+      }
       if (i > 0 && ownRegs.length > 0) {
         const pairLim = chargeSvdChars(
           budget,
@@ -336,6 +364,9 @@ export function* instantiatePeripheralTemplatesSteps(
         ownAccess: pt.ownAccess,
         ownBitWidth: pt.ownBitWidth,
         derivedFrom: pt.derivedFrom,
+        ...(pt.ownAddressBlocks === undefined
+          ? {}
+          : { ownAddressBlocks: pt.ownAddressBlocks }),
         ownRegisters: ownRegs,
       };
       out.rawByName.set(instName, entry);

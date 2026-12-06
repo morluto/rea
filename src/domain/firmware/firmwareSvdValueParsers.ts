@@ -6,16 +6,22 @@ import {
   type ParseFailureError,
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
-import { xmlChildrenNamed, xmlFirstChildNamed } from "../xmlDocument.js";
+import {
+  xmlChildrenNamed,
+  xmlFirstChildNamed,
+  xmlFirstChildTrimmedText,
+} from "../xmlDocument.js";
+import { stripSvdLeadingZeros } from "./firmwareMmio.js";
 import type {
   SvdAccessMode,
   SvdBitfieldParseError,
   SvdClusterTemplate,
+  SvdDimSpec,
   SvdEnumUsage,
   SvdFieldEnums,
   SvdRegisterTemplate,
   SvdScopeTemplate,
-} from "./firmwareSvdBitfields.js";
+} from "./firmwareSvdBitfieldTypes.js";
 import {
   chargeSvdChars,
   type RawRegisterEntry,
@@ -30,25 +36,43 @@ export const maskRange64 = (lsb: number, msb: number): bigint => {
 };
 
 const MAX_UINT64 = 0xffff_ffff_ffff_ffffn;
-const HEX_RE = /^0[xX]0*([0-9a-fA-F]{1,16}|0)$/u;
-const BIN_0B_RE = /^0[bB]0*([01]{1,64}|0)$/u;
-const BIN_HASH_RE = /^#0*([01]{1,64}|0)$/u;
+const MAX_HEX_SIGNIFICANT_DIGITS = 17;
+const MAX_BIN_SIGNIFICANT_DIGITS = 65;
+const MAX_DEC_SIGNIFICANT_DIGITS = 20;
+const HEX_RE = /^0[xX]([0-9a-fA-F]+)$/u;
+const BIN_0B_RE = /^0[bB]([01]+)$/u;
+const BIN_HASH_RE = /^#([01]+)$/u;
 const BIN_HASH_X_RE = /^#([01xX]{1,16})$/u;
-const DEC_RE = /^0*([0-9]{1,20}|0)$/u;
+const DEC_RE = /^([0-9]+)$/u;
 export const BIT_RANGE_RE = /^\[([0-9]{1,2}):([0-9]{1,2})\]$/u;
 
-export const parseSvdUint = (raw: string | null): bigint | null => {
+/** Parse a CMSIS-SVD unsigned integer bounded before `BigInt` allocation. */
+export const parseSvdUint = (
+  raw: string | null,
+  maxAllowed: bigint = MAX_UINT64,
+): bigint | null => {
   if (raw === null) return null;
-  const h = HEX_RE.exec(raw);
-  if (h !== null) return BigInt(`0x${h[1]!}`);
-  const b0 = BIN_0B_RE.exec(raw);
-  if (b0 !== null) return BigInt(`0b${b0[1]!}`);
-  const bh = BIN_HASH_RE.exec(raw);
-  if (bh !== null) return BigInt(`0b${bh[1]!}`);
-  const d = DEC_RE.exec(raw);
+  const trimmed = raw.trim();
+  const h = HEX_RE.exec(trimmed);
+  if (h !== null) {
+    const sig = stripSvdLeadingZeros(h[1]!);
+    if (sig.length > MAX_HEX_SIGNIFICANT_DIGITS) return null;
+    const v = BigInt(`0x${sig}`);
+    return v <= maxAllowed ? v : null;
+  }
+  const b0 = BIN_0B_RE.exec(trimmed) ?? BIN_HASH_RE.exec(trimmed);
+  if (b0 !== null) {
+    const sig = stripSvdLeadingZeros(b0[1]!);
+    if (sig.length > MAX_BIN_SIGNIFICANT_DIGITS) return null;
+    const v = BigInt(`0b${sig}`);
+    return v <= maxAllowed ? v : null;
+  }
+  const d = DEC_RE.exec(trimmed);
   if (d !== null) {
-    const v = BigInt(d[1]!);
-    return v <= MAX_UINT64 ? v : null;
+    const sig = stripSvdLeadingZeros(d[1]!);
+    if (sig.length > MAX_DEC_SIGNIFICANT_DIGITS) return null;
+    const v = BigInt(sig);
+    return v <= maxAllowed ? v : null;
   }
   return null;
 };
@@ -88,21 +112,17 @@ export const parseSvdAccess = (raw: string | null): SvdAccessMode => {
   return null;
 };
 
-export const textOf = (el: Element | undefined): string | null => {
-  if (el === undefined) return null;
-  const t = (el.textContent ?? "").trim();
-  return t.length > 0 ? t : null;
-};
-
 export const parseExplicitBitWidth = (
   el: Element,
   scopeLabel: string,
+  strictBitWidth64: boolean = true,
 ): Result<number | null, SvdBitfieldParseError> => {
   const sizeEl = xmlFirstChildNamed(el, "size");
   if (sizeEl === undefined) return ok(null);
-  const raw = textOf(sizeEl);
+  const raw = xmlFirstChildTrimmedText(el, "size");
   const sizeBits = parseSvdUint(raw);
   if (raw === null || sizeBits === null || sizeBits < 1n) {
+    if (!strictBitWidth64) return ok(null);
     return err(
       malformedInput(
         "cmsis-svd",
@@ -111,6 +131,7 @@ export const parseExplicitBitWidth = (
     );
   }
   if (sizeBits > 64n) {
+    if (!strictBitWidth64) return ok(null);
     return err(
       unsupportedInput(
         "cmsis-svd",
@@ -158,36 +179,17 @@ const resolveDimLabelGetter = (
   return ok((i) => String(i));
 };
 
-export interface SvdDimSpec {
-  readonly count: number;
-  readonly increment: bigint;
-  readonly nameAt: (index: number) => string;
-}
-
-export const chargeBulkChars = (
-  budget: SvdCharBudget,
-  count: number,
-  perItemChars: number,
-): ParseFailureError<"limit"> | null => {
-  const total = BigInt(count) * BigInt(perItemChars);
-  const clamped =
-    total > BigInt(budget.maxExpandedChars)
-      ? budget.maxExpandedChars + 1
-      : Number(total);
-  return chargeSvdChars(budget, clamped);
-};
-
 export const parseDimSpec = (
   el: Element,
   rawName: string,
   budget: SvdCharBudget,
 ): Result<SvdDimSpec, SvdBitfieldParseError> => {
-  const dimText = textOf(xmlFirstChildNamed(el, "dim"));
+  const dimText = xmlFirstChildTrimmedText(el, "dim");
   if (dimText === null) {
     return ok({ count: 1, increment: 0n, nameAt: () => rawName });
   }
   const dimVal = parseSvdUint(dimText);
-  const incVal = parseSvdUint(textOf(xmlFirstChildNamed(el, "dimIncrement")));
+  const incVal = parseSvdUint(xmlFirstChildTrimmedText(el, "dimIncrement"));
   if (dimVal === null || dimVal < 1n || incVal === null) {
     return err(
       malformedInput(
@@ -196,20 +198,27 @@ export const parseDimSpec = (
       ),
     );
   }
-  if (dimVal > BigInt(budget.maxExpandedChars)) {
+  if (dimVal > BigInt(budget.budget.maximum)) {
     return err(
       decodeLimit(
         "cmsis-svd",
-        `CMSIS-SVD <dim> (${String(dimVal)}) exceeded max_svd_expanded_chars (${String(budget.maxExpandedChars)}).`,
-        { name: "max_svd_expanded_chars", maximum: budget.maxExpandedChars },
+        `CMSIS-SVD <dim> (${String(dimVal)}) exceeded max_svd_expanded_chars (${String(budget.budget.maximum)}).`,
+        {
+          name: "max_svd_expanded_chars",
+          maximum: budget.budget.maximum,
+        },
       ),
     );
   }
   const count = Number(dimVal);
-  const preLim = chargeBulkChars(budget, count, rawName.length + 8);
+  const preLim = chargeBulkChars(
+    budget,
+    count,
+    rawName.length + (budget.chargePerItemPadding === false ? 1 : 8),
+  );
   if (preLim !== null) return err(preLim);
   const labelRes = resolveDimLabelGetter(
-    textOf(xmlFirstChildNamed(el, "dimIndex")),
+    xmlFirstChildTrimmedText(el, "dimIndex"),
     count,
     budget,
   );
@@ -248,6 +257,19 @@ export interface ResolvedEnumBlock {
   readonly resolved: ReadonlyMap<bigint, string>;
 }
 
+export const chargeBulkChars = (
+  budget: SvdCharBudget,
+  count: number,
+  perItemChars: number,
+): ParseFailureError<"limit"> | null => {
+  const total = BigInt(count) * BigInt(perItemChars);
+  const clamped =
+    total > BigInt(budget.budget.maximum)
+      ? budget.budget.maximum + 1
+      : Number(total);
+  return chargeSvdChars(budget, clamped);
+};
+
 export function* parseEnumBlockEntriesSteps(
   enumContainer: Element,
   budget: SvdCharBudget,
@@ -261,11 +283,9 @@ export function* parseEnumBlockEntriesSteps(
   for (const evEl of xmlChildrenNamed(enumContainer, "enumeratedValue")) {
     steps += 1;
     if ((steps & 0x1ff) === 0) yield "step";
-    const evName = textOf(xmlFirstChildNamed(evEl, "name"));
+    const evName = xmlFirstChildTrimmedText(evEl, "name");
     if (evName === null) continue;
-    const vals = expandBinaryDontCare(
-      textOf(xmlFirstChildNamed(evEl, "value")),
-    );
+    const vals = expandBinaryDontCare(xmlFirstChildTrimmedText(evEl, "value"));
     for (const evVal of vals) {
       const lim = chargeSvdChars(budget, evName.length + 8);
       if (lim !== null) return err(lim);
@@ -352,13 +372,20 @@ const instantiateRegisterTemplate = (
   reg: SvdRegisterTemplate,
   frame: ScopeFrame,
   out: RawRegisterEntry[],
-  budget: SvdCharBudget,
+  spec: { readonly budget: SvdCharBudget; readonly periphNameLen: number },
 ): ParseFailureError<"limit"> | null => {
+  const { budget, periphNameLen } = spec;
   const rawDerived = reg.derivedAttr.length === 0 ? null : reg.derivedAttr;
   const prefixChars = frame.clusterPath.reduce((s, p) => s + p.length + 1, 0);
+  const usePadding = budget.chargePerItemPadding !== false;
   for (let i = 0; i < reg.dim.count; i += 1) {
     const regName = reg.dim.nameAt(i);
-    const lim = chargeSvdChars(budget, (prefixChars + regName.length) * 3 + 16);
+    const lim = chargeSvdChars(
+      budget,
+      usePadding
+        ? (prefixChars + regName.length) * 3 + 16
+        : periphNameLen + prefixChars + regName.length + 1,
+    );
     if (lim !== null) return lim;
     const pathSegments = [...frame.clusterPath, regName];
     const displayName = pathSegments.join("_");
@@ -419,6 +446,7 @@ export function* expandScopeTemplateSteps(
   rootScope: SvdScopeTemplate,
   budget: SvdCharBudget,
   out: RawRegisterEntry[],
+  periphNameLen: number = 0,
 ): Generator<"step", ParseFailureError<"limit"> | null, void> {
   const stack: ScopeFrame[] = [
     {
@@ -439,7 +467,10 @@ export function* expandScopeTemplateSteps(
         steps &= 0x3ff;
         yield "step";
       }
-      const lim = instantiateRegisterTemplate(reg, frame, out, budget);
+      const lim = instantiateRegisterTemplate(reg, frame, out, {
+        budget,
+        periphNameLen,
+      });
       if (lim !== null) return lim;
     }
     for (let c = frame.scope.clusters.length - 1; c >= 0; c -= 1) {

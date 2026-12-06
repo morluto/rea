@@ -1,11 +1,18 @@
-import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
+import type { Budget } from "../budget.js";
+import {
+  decodeLimit,
+  malformedInput,
+  type ParseFailureError,
+} from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import { compositeKey } from "../unicodeCodePointOrder.js";
 import type {
   ParsedSvdBitfieldCatalog,
   SvdAccessMode,
+  SvdAddressBlockRange,
   SvdBitfieldSpec,
-} from "./firmwareSvdBitfields.js";
+  SvdFieldItem,
+} from "./firmwareSvdBitfieldTypes.js";
 import {
   assembleCatalogAddressMapSteps,
   getOrBuildLocalRawMapSteps,
@@ -13,10 +20,7 @@ import {
   resolvePeriphDefaultsSteps,
 } from "./firmwareSvdAddressMap.js";
 import { resolveCatalogFieldEnumsSteps } from "./firmwareSvdEnumResolve.js";
-import {
-  resolveCatalogDerivedFieldsSteps,
-  type SvdFieldItem,
-} from "./firmwareSvdFieldResolve.js";
+import { resolveCatalogDerivedFieldsSteps } from "./firmwareSvdFieldResolve.js";
 import {
   type ReboundFieldsMemo,
   copyInheritedParentMapSteps,
@@ -30,8 +34,9 @@ export interface PeriphDefaults {
 }
 
 export interface SvdCharBudget {
-  readonly maxExpandedChars: number;
-  usedChars: number;
+  readonly budget: Budget;
+  readonly chargePerItemPadding?: boolean;
+  readonly skipPerHopOverhead?: boolean;
   hasDerivedCluster?: boolean;
   hasDerivedEnum?: boolean;
   hasDerivedField?: boolean;
@@ -41,18 +46,16 @@ export const chargeSvdChars = (
   budget: SvdCharBudget,
   delta: number,
 ): ParseFailureError<"limit"> | null => {
-  const next = budget.usedChars + delta;
-  if (next > budget.maxExpandedChars) {
+  if (!budget.budget.tryCharge(delta)) {
     return decodeLimit(
       "cmsis-svd",
-      `CMSIS-SVD bitfield metadata exceeded max_svd_expanded_chars (${String(budget.maxExpandedChars)}).`,
+      `CMSIS-SVD bitfield metadata exceeded max_svd_expanded_chars (${String(budget.budget.maximum)}).`,
       {
         name: "max_svd_expanded_chars",
-        maximum: budget.maxExpandedChars,
+        maximum: budget.budget.maximum,
       },
     );
   }
-  budget.usedChars = next;
   return null;
 };
 
@@ -98,10 +101,11 @@ export interface RawPeriph {
   readonly ownAccess: SvdAccessMode;
   readonly ownBitWidth: number | null;
   readonly derivedFrom: string | null;
+  readonly ownAddressBlocks?: readonly SvdAddressBlockRange[] | null;
   readonly ownRegisters: readonly RawRegisterEntry[];
 }
 
-interface PeriphScopeState {
+export interface PeriphScopeState {
   readonly periphName: string;
   readonly localRawByKey: ReadonlyMap<string, RawRegisterEntry>;
   readonly localResolved: Map<string, ResolvedRegisterEntry | null>;
@@ -123,6 +127,7 @@ interface ResolveContext {
   readonly deviceAccess: SvdAccessMode;
   readonly deviceBitWidth: number;
   readonly budget: SvdCharBudget;
+  readonly strictDerivedFrom: boolean;
   steps: number;
 }
 
@@ -173,11 +178,13 @@ function* finalizeResolvedRegisterSteps(
     readonly samePeriph: boolean;
   },
 ): Generator<"step", ParseFailureError<"limit"> | null, void> {
-  const entryLim = chargeSvdChars(
-    ctx.budget,
-    scope.periphName.length + raw.svdPath.length + 16,
-  );
-  if (entryLim !== null) return entryLim;
+  if (!ctx.budget.skipPerHopOverhead) {
+    const entryLim = chargeSvdChars(
+      ctx.budget,
+      scope.periphName.length + raw.svdPath.length + 16,
+    );
+    if (entryLim !== null) return entryLim;
+  }
   const pDefRes = yield* resolvePeriphDefaultsSteps(ctx, scope.periphName);
   if (!pDefRes.ok) return pDefRes.error;
   const pDef = pDefRes.value;
@@ -360,18 +367,31 @@ function* stepPeriphBuildSteps(
 ): Generator<"step", ParseFailureError<"limit"> | null, void> {
   if (!ctx.periphVisiting.has(p.name)) return null;
   ctx.periphVisiting.delete(p.name);
-  const mergedByName = new Map<string, ResolvedRegisterEntry>();
   const parentMap =
     p.derivedFrom === null ? undefined : ctx.periphMemo.get(p.derivedFrom);
-  if (parentMap !== undefined) {
+  if (
+    ctx.strictDerivedFrom &&
+    parentMap !== undefined &&
+    p.ownRegisters.length === 0
+  ) {
+    ctx.periphMemo.set(p.name, parentMap);
+    return null;
+  }
+  const mergedByName = new Map<string, ResolvedRegisterEntry>();
+  if (parentMap !== undefined && parentMap.size > 0) {
     const pDefRes = yield* resolvePeriphDefaultsSteps(ctx, p.name);
     if (!pDefRes.ok) return pDefRes.error;
+    const overriddenOffsets =
+      ctx.strictDerivedFrom && p.ownRegisters.length > 0
+        ? new Set(p.ownRegisters.map((r) => r.relOffset))
+        : undefined;
     const inhLim = yield* copyInheritedParentMapSteps(parentMap, mergedByName, {
       periphName: p.name,
       bitWidth: pDefRes.value.bitWidth,
       access: pDefRes.value.access,
       budget: ctx.budget,
       rebindMemo: ctx.rebindMemo,
+      ...(overriddenOffsets === undefined ? {} : { overriddenOffsets }),
     });
     if (inhLim !== null) return inhLim;
   }
@@ -391,30 +411,50 @@ function* stepPeriphTaskSteps(
   ctx: ResolveContext,
   stack: ResolveTask[],
   task: Extract<ResolveTask, { readonly kind: "periph" }>,
-): Generator<"step", ParseFailureError<"limit"> | null, void> {
+): Generator<
+  "step",
+  ParseFailureError<"limit"> | ParseFailureError<"malformed"> | null,
+  void
+> {
   const { p } = task;
   if (task.stage === "build") return yield* stepPeriphBuildSteps(ctx, p);
   if (ctx.periphMemo.has(p.name)) return null;
 
-  const hopLim = chargeSvdChars(ctx.budget, p.name.length + 16);
-  if (hopLim !== null) return hopLim;
+  if (!ctx.budget.skipPerHopOverhead) {
+    const hopLim = chargeSvdChars(ctx.budget, p.name.length + 16);
+    if (hopLim !== null) return hopLim;
+  }
   if (ctx.periphVisiting.has(p.name)) {
+    if (ctx.strictDerivedFrom) {
+      return malformedInput(
+        "cmsis-svd",
+        `CMSIS-SVD derivedFrom inheritance cycle detected at <peripheral> ${p.name}.`,
+      );
+    }
     ctx.unresolved.add(p.name);
     ctx.periphMemo.set(p.name, new Map());
     return null;
   }
   if (p.derivedFrom !== null && !ctx.rawByName.has(p.derivedFrom)) {
+    if (ctx.strictDerivedFrom) {
+      return malformedInput(
+        "cmsis-svd",
+        `CMSIS-SVD <peripheral> ${p.name} references missing derivedFrom peripheral ${p.derivedFrom}.`,
+      );
+    }
     ctx.unresolved.add(`${p.name}->${p.derivedFrom}`);
     ctx.periphMemo.set(p.name, new Map());
     return null;
   }
 
-  const taskLim = chargeBulkChars(
-    ctx.budget,
-    p.ownRegisters.length,
-    p.name.length + 12,
-  );
-  if (taskLim !== null) return taskLim;
+  if (!ctx.budget.skipPerHopOverhead) {
+    const taskLim = chargeBulkChars(
+      ctx.budget,
+      p.ownRegisters.length,
+      p.name.length + 12,
+    );
+    if (taskLim !== null) return taskLim;
+  }
   const scopeRes = yield* getOrCreateScopeSteps(ctx, p);
   if (!scopeRes.ok) return scopeRes.error;
   const scope = scopeRes.value;
@@ -446,7 +486,7 @@ function* resolvePeripheralMapSteps(
   "step",
   Result<
     ReadonlyMap<string, ResolvedRegisterEntry>,
-    ParseFailureError<"limit">
+    ParseFailureError<"limit"> | ParseFailureError<"malformed">
   >,
   void
 > {
@@ -464,7 +504,14 @@ function* resolvePeripheralMapSteps(
   return ok(ctx.periphMemo.get(startP.name) ?? new Map());
 }
 
-export function* buildResolvedSvdCatalogSteps(
+export interface ResolvedSvdPeripheralLayouts {
+  readonly periphMemo: Map<string, ReadonlyMap<string, ResolvedRegisterEntry>>;
+  readonly scopeByPeriph: ReadonlyMap<string, PeriphScopeState>;
+  readonly unresolved: Set<string>;
+}
+
+/** Resolve peripheral/register `derivedFrom` layouts across a parsed SVD peripheral list. */
+export function* resolveSvdPeripheralLayoutsSteps(
   rawList: readonly RawPeriph[],
   rawByName: ReadonlyMap<string, RawPeriph>,
   defaults: {
@@ -472,10 +519,14 @@ export function* buildResolvedSvdCatalogSteps(
     readonly deviceBitWidth: number;
     readonly budget: SvdCharBudget;
     readonly initialUnresolved?: ReadonlySet<string>;
+    readonly strictDerivedFrom?: boolean;
   },
 ): Generator<
   "step",
-  Result<ParsedSvdBitfieldCatalog, ParseFailureError<"limit">>,
+  Result<
+    ResolvedSvdPeripheralLayouts,
+    ParseFailureError<"limit"> | ParseFailureError<"malformed">
+  >,
   void
 > {
   const ctx: ResolveContext = {
@@ -491,30 +542,62 @@ export function* buildResolvedSvdCatalogSteps(
     deviceAccess: defaults.deviceAccess,
     deviceBitWidth: defaults.deviceBitWidth,
     budget: defaults.budget,
+    strictDerivedFrom: defaults.strictDerivedFrom === true,
     steps: 0,
   };
   for (const p of rawList) {
     const merged = yield* resolvePeripheralMapSteps(ctx, p);
     if (!merged.ok) return merged;
   }
+  return ok({
+    periphMemo: ctx.periphMemo,
+    scopeByPeriph: ctx.scopeByPeriph,
+    unresolved: ctx.unresolved,
+  });
+}
+
+export function* buildResolvedSvdCatalogSteps(
+  rawList: readonly RawPeriph[],
+  rawByName: ReadonlyMap<string, RawPeriph>,
+  defaults: {
+    readonly deviceAccess: SvdAccessMode;
+    readonly deviceBitWidth: number;
+    readonly budget: SvdCharBudget;
+    readonly initialUnresolved?: ReadonlySet<string>;
+  },
+): Generator<
+  "step",
+  Result<
+    ParsedSvdBitfieldCatalog,
+    ParseFailureError<"limit"> | ParseFailureError<"malformed">
+  >,
+  void
+> {
+  const layoutRes = yield* resolveSvdPeripheralLayoutsSteps(
+    rawList,
+    rawByName,
+    defaults,
+  );
+  if (!layoutRes.ok) return layoutRes;
+  const { periphMemo, unresolved } = layoutRes.value;
   const fieldLim = yield* resolveCatalogDerivedFieldsSteps(
     rawList,
-    ctx.periphMemo,
-    ctx.unresolved,
-    ctx.budget,
+    periphMemo,
+    unresolved,
+    defaults.budget,
   );
   if (fieldLim !== null) return err(fieldLim);
   const enumLim = yield* resolveCatalogFieldEnumsSteps(
     rawList,
-    ctx.periphMemo,
-    ctx.unresolved,
-    ctx.budget,
+    periphMemo,
+    unresolved,
+    defaults.budget,
   );
   if (enumLim !== null) return err(enumLim);
   return yield* assembleCatalogAddressMapSteps(
     rawList,
-    ctx.periphMemo,
-    ctx.unresolved,
-    ctx.budget,
+    periphMemo,
+    unresolved,
+    defaults.budget,
   );
 }

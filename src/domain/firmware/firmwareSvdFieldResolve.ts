@@ -2,11 +2,10 @@ import type { ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import { compositeKey } from "../unicodeCodePointOrder.js";
 import type {
-  SvdAccessMode,
   SvdBitfieldSpec,
-  SvdFieldEnums,
-  SvdRawEnumBlock,
-} from "./firmwareSvdBitfields.js";
+  SvdFieldItem,
+  SvdPendingDerivedField,
+} from "./firmwareSvdBitfieldTypes.js";
 import {
   chargeSvdChars,
   type RawPeriph,
@@ -15,22 +14,6 @@ import {
 } from "./firmwareSvdBitfieldsResolve.js";
 import { regLookupKey } from "./firmwareSvdFieldXml.js";
 import { chargeBulkChars, maskRange64 } from "./firmwareSvdValueParsers.js";
-
-export interface SvdPendingDerivedField {
-  readonly kind: "derived";
-  readonly name: string;
-  readonly derivedFrom: string;
-  readonly explicitLsb: number | null;
-  readonly explicitWidth: number | null;
-  readonly dimBitDelta: number;
-  readonly ownAccess: SvdAccessMode;
-  readonly initialEnums: SvdFieldEnums;
-  readonly rawEnumBlocks: readonly SvdRawEnumBlock[];
-}
-
-export type SvdFieldItem =
-  | { readonly kind: "concrete"; readonly spec: SvdBitfieldSpec }
-  | SvdPendingDerivedField;
 
 interface FieldItemLoc {
   readonly pName: string;

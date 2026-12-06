@@ -9,10 +9,8 @@ import {
   type InspectFirmwareRegisterBitfieldsInput,
 } from "../../domain/firmware/firmwareRegisterBitfields.js";
 import { inspectFirmwareRegisterBitfieldsSteps } from "../../domain/firmware/firmwareRegisterBitfieldsParser.js";
-import {
-  parseSvdBitfieldCatalogSteps,
-  type ParsedSvdBitfieldCatalog,
-} from "../../domain/firmware/firmwareSvdBitfields.js";
+import type { ParsedSvdBitfieldCatalog } from "../../domain/firmware/firmwareSvdBitfieldTypes.js";
+import { parseSvdBitfieldCatalogSteps } from "../../domain/firmware/firmwareSvdPeripherals.js";
 import { FIRMWARE_REGISTER_BITFIELDS_PROVIDER } from "../../domain/investigationProviders.js";
 import {
   decodeLimit,

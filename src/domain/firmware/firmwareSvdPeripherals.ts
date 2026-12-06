@@ -1,30 +1,53 @@
+import type { Element } from "@xmldom/xmldom";
 import { Budget } from "../budget.js";
-import {
-  decodeLimit,
-  malformedInput,
-  type ParseFailureError,
-} from "../parseFailure.js";
+import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
   xmlChildrenNamed,
   xmlFirstChildNamed,
   xmlFirstChildTrimmedText,
 } from "../xmlDocument.js";
-import { readSvdDeviceElement } from "./firmwareSvdXml.js";
 import {
   DEFAULT_SVD_EXPANDED_CHARS,
   DEFAULT_SVD_XML_NODES,
-  stripSvdLeadingZeros,
 } from "./firmwareMmio.js";
+import {
+  DEFAULT_BITFIELD_SVD_EXPANDED_CHARS,
+  DEFAULT_BITFIELD_SVD_XML_BYTES,
+  DEFAULT_BITFIELD_SVD_XML_NODES,
+  MAX_BITFIELD_SVD_XML_BYTES,
+} from "./firmwareRegisterBitfields.js";
+import type {
+  ParsedSvdBitfieldCatalog,
+  RawPeripheralTemplate,
+  SvdAddressBlockRange,
+  SvdBitfieldParseError,
+  SvdClusterTemplate,
+  SvdRegisterTemplate,
+  SvdScopeTemplate,
+} from "./firmwareSvdBitfieldTypes.js";
+import {
+  buildResolvedSvdCatalogSteps,
+  chargeSvdChars,
+  resolveSvdPeripheralLayoutsSteps,
+  type PeriphScopeState,
+  type RawPeriph,
+  type ResolvedRegisterEntry,
+  type SvdCharBudget,
+} from "./firmwareSvdBitfieldsResolve.js";
+import { instantiatePeripheralTemplatesSteps } from "./firmwareSvdClusters.js";
+import { parseRegisterOwnFieldsSteps } from "./firmwareSvdFieldXml.js";
+import {
+  parseDimSpec,
+  parseExplicitBitWidth,
+  parseSvdAccess,
+  parseSvdUint,
+} from "./firmwareSvdValueParsers.js";
+import { readSvdDeviceElement } from "./firmwareSvdXml.js";
 
 export interface SvdRegisterDescriptor {
   readonly name: string | null;
   readonly sizeBits: number | null;
-}
-
-export interface SvdAddressBlockRange {
-  readonly offset: bigint;
-  readonly size: bigint;
 }
 
 export interface SvdPeripheralBlock {
@@ -67,12 +90,15 @@ interface CachedSvdIndex {
   lastAmbiguousSpan: CachedAmbiguousSpan | null;
 }
 
-const HEX_UINT = /^0x([0-9a-fA-F]+)$/u;
-const DEC_UINT = /^([0-9]+)$/u;
-const MAX_UINT64 = 0xffff_ffff_ffff_ffffn;
+interface TemplateParseOptions {
+  readonly pName: string;
+  readonly budget: SvdCharBudget;
+  readonly parseFields: boolean;
+  readonly strictBitWidth64: boolean;
+  readonly skipped?: string[];
+}
+
 const MAX_ADDR_SPACE_END = 0x1_0000_0000_0000_0000n;
-const MAX_HEX_SIGNIFICANT_DIGITS = 17;
-const MAX_DEC_SIGNIFICANT_DIGITS = 20;
 const MAX_SKIPPED_DIAGNOSTICS = 32;
 const DEFAULT_UNDECLARED_SPAN = 0x1000n;
 const CHAR_COST_PER_EXPANDED_INTERVAL = 16;
@@ -86,28 +112,10 @@ const intervalIndexCache = new WeakMap<
   CachedSvdIndex
 >();
 
-/** Parse an unsigned integer bounded before `BigInt` allocation to `maxAllowed` (default `2^64 - 1`). */
-const parseBigUint = (
-  text: string | null,
-  maxAllowed: bigint = MAX_UINT64,
-): bigint | null => {
-  if (text === null) return null;
-  const trimmed = text.trim();
-  const hexMatch = HEX_UINT.exec(trimmed);
-  if (hexMatch !== null) {
-    const sig = stripSvdLeadingZeros(hexMatch[1]!);
-    if (sig.length > MAX_HEX_SIGNIFICANT_DIGITS) return null;
-    const value = BigInt(`0x${sig}`);
-    return value <= maxAllowed ? value : null;
+const recordSkipped = (skipped: string[] | undefined, msg: string): void => {
+  if (skipped !== undefined && skipped.length < MAX_SKIPPED_DIAGNOSTICS) {
+    skipped.push(msg);
   }
-  const decMatch = DEC_UINT.exec(trimmed);
-  if (decMatch !== null) {
-    const sig = stripSvdLeadingZeros(decMatch[1]!);
-    if (sig.length > MAX_DEC_SIGNIFICANT_DIGITS) return null;
-    const value = BigInt(sig);
-    return value <= maxAllowed ? value : null;
-  }
-  return null;
 };
 
 const coalesceAddressBlocks = (
@@ -134,6 +142,385 @@ const coalesceAddressBlocks = (
     }
   }
   return merged;
+};
+
+const collectOwnAddressBlocks = (
+  pEl: Element,
+  pName: string,
+  budget: SvdCharBudget,
+  skipped: string[] | undefined,
+): Result<readonly SvdAddressBlockRange[] | null, SvdBitfieldParseError> => {
+  const blockEls = xmlChildrenNamed(pEl, "addressBlock");
+  if (blockEls.length === 0) return ok(null);
+  const rawBlocks: SvdAddressBlockRange[] = [];
+  for (const ab of blockEls) {
+    const rawOffText = xmlFirstChildTrimmedText(ab, "offset");
+    const abOff = rawOffText === null ? 0n : parseSvdUint(rawOffText);
+    const abSize = parseSvdUint(
+      xmlFirstChildTrimmedText(ab, "size"),
+      MAX_ADDR_SPACE_END,
+    );
+    if (
+      abOff === null ||
+      abSize === null ||
+      abSize <= 0n ||
+      abOff + abSize > MAX_ADDR_SPACE_END
+    ) {
+      recordSkipped(
+        skipped,
+        `Skipped <addressBlock> in ${pName} with invalid or out-of-64-bit-range <offset>/<size>.`,
+      );
+      continue;
+    }
+    const limitErr = chargeSvdChars(budget, CHAR_COST_PER_EXPANDED_INTERVAL);
+    if (limitErr !== null) return err(limitErr);
+    rawBlocks.push({ offset: abOff, size: abSize });
+  }
+  return ok(coalesceAddressBlocks(rawBlocks));
+};
+
+function* parseRegisterTemplateSteps(
+  rEl: Element,
+  defaults: TemplateParseOptions,
+): Generator<
+  "step",
+  Result<SvdRegisterTemplate | null, SvdBitfieldParseError>,
+  void
+> {
+  const rNameRaw = xmlFirstChildTrimmedText(rEl, "name");
+  const relOff = parseSvdUint(xmlFirstChildTrimmedText(rEl, "addressOffset"));
+  if (rNameRaw === null || relOff === null) {
+    recordSkipped(
+      defaults.skipped,
+      `Skipped <register> (${rNameRaw ?? "unnamed"}) in ${defaults.pName} without a valid <addressOffset>.`,
+    );
+    return ok(null);
+  }
+  const ownBitRes = parseExplicitBitWidth(
+    rEl,
+    `${defaults.pName}.${rNameRaw}`,
+    defaults.strictBitWidth64,
+  );
+  if (!ownBitRes.ok) return ownBitRes;
+  const byteWidth = BigInt(Math.max(1, (ownBitRes.value ?? 32) >> 3));
+  if (!defaults.parseFields && relOff + byteWidth > MAX_ADDR_SPACE_END) {
+    recordSkipped(
+      defaults.skipped,
+      `Skipped <register> (${rNameRaw}) in ${defaults.pName} without a valid <addressOffset>.`,
+    );
+    return ok(null);
+  }
+  const dimRes = parseDimSpec(rEl, rNameRaw, defaults.budget);
+  if (!dimRes.ok) return dimRes;
+  const ownAcc = parseSvdAccess(xmlFirstChildTrimmedText(rEl, "access"));
+  const derivedAttr = (rEl.getAttribute("derivedFrom") ?? "").trim();
+  if (!defaults.parseFields) {
+    return ok({
+      dim: dimRes.value,
+      relOff,
+      ownBitWidth: ownBitRes.value,
+      ownAccess: ownAcc,
+      derivedAttr,
+      hasOwnFields: false,
+      ownFields: [],
+    });
+  }
+  const parsedFields = yield* parseRegisterOwnFieldsSteps(
+    rEl,
+    {
+      pName: defaults.pName,
+      rName: rNameRaw,
+      maxBitWidth: ownBitRes.value ?? 64,
+    },
+    defaults.budget,
+  );
+  if (!parsedFields.ok) return parsedFields;
+  return ok({
+    dim: dimRes.value,
+    relOff,
+    ownBitWidth: ownBitRes.value,
+    ownAccess: ownAcc,
+    derivedAttr,
+    hasOwnFields: parsedFields.value.hasOwnFields,
+    ownFields: parsedFields.value.fields,
+    ...(parsedFields.value.fieldItems === undefined
+      ? {}
+      : { ownFieldItems: parsedFields.value.fieldItems }),
+  });
+}
+
+function* parseScopeTemplateSteps(
+  containerEl: Element,
+  defaults: TemplateParseOptions,
+): Generator<"step", Result<SvdScopeTemplate, SvdBitfieldParseError>, void> {
+  const registers: SvdRegisterTemplate[] = [];
+  let steps = 0;
+  for (const rEl of xmlChildrenNamed(containerEl, "register")) {
+    steps += 1;
+    if ((steps & 0x1ff) === 0) yield "step";
+    const regRes = yield* parseRegisterTemplateSteps(rEl, defaults);
+    if (!regRes.ok) return regRes;
+    if (regRes.value !== null) registers.push(regRes.value);
+  }
+  const clusters: SvdClusterTemplate[] = [];
+  for (const cEl of xmlChildrenNamed(containerEl, "cluster")) {
+    steps += 1;
+    if ((steps & 0x1ff) === 0) yield "step";
+    const cNameRaw = xmlFirstChildTrimmedText(cEl, "name");
+    const cOff = parseSvdUint(xmlFirstChildTrimmedText(cEl, "addressOffset"));
+    if (cNameRaw === null || cOff === null) continue;
+    const dimRes = parseDimSpec(cEl, cNameRaw, defaults.budget);
+    if (!dimRes.ok) return dimRes;
+    const ownAccess = parseSvdAccess(xmlFirstChildTrimmedText(cEl, "access"));
+    const ownBitRes = parseExplicitBitWidth(
+      cEl,
+      `${defaults.pName}.${cNameRaw}`,
+      defaults.strictBitWidth64,
+    );
+    if (!ownBitRes.ok) return ownBitRes;
+    const cDerivedAttr = (cEl.getAttribute("derivedFrom") ?? "").trim();
+    const cDerived = cDerivedAttr.length > 0 ? cDerivedAttr : null;
+    if (cDerived !== null) defaults.budget.hasDerivedCluster = true;
+    const childScope = yield* parseScopeTemplateSteps(cEl, defaults);
+    if (!childScope.ok) return childScope;
+    clusters.push({
+      rawName: cNameRaw,
+      dim: dimRes.value,
+      cOff,
+      ownAccess,
+      ownBitWidth: ownBitRes.value,
+      derivedFrom: cDerived,
+      scope: childScope.value,
+    });
+  }
+  return ok({ registers, clusters });
+}
+
+function* parseSvdDocumentTemplatesSteps(
+  peripheralsEl: Element,
+  options: {
+    readonly budget: SvdCharBudget;
+    readonly parseFields: boolean;
+    readonly strictBitWidth64: boolean;
+    readonly collectAddressBlocks: boolean;
+    readonly chargeBaseNameOnTemplate: boolean;
+    readonly skipped?: string[];
+  },
+): Generator<
+  "step",
+  Result<RawPeripheralTemplate[], SvdBitfieldParseError>,
+  void
+> {
+  const periphTpls: RawPeripheralTemplate[] = [];
+  for (const pEl of xmlChildrenNamed(peripheralsEl, "peripheral")) {
+    const pNameRaw = xmlFirstChildTrimmedText(pEl, "name");
+    if (options.chargeBaseNameOnTemplate && pNameRaw !== null) {
+      const nameLim = chargeSvdChars(options.budget, pNameRaw.length);
+      if (nameLim !== null) return err(nameLim);
+    }
+    const baseVal = parseSvdUint(xmlFirstChildTrimmedText(pEl, "baseAddress"));
+    if (pNameRaw === null || baseVal === null) {
+      recordSkipped(
+        options.skipped,
+        `Skipped CMSIS-SVD <peripheral> (${pNameRaw ?? "unnamed"}) without a valid non-negative <baseAddress>.`,
+      );
+      continue;
+    }
+    const pDim = parseDimSpec(pEl, pNameRaw, options.budget);
+    if (!pDim.ok) return pDim;
+    const ownAccess = parseSvdAccess(xmlFirstChildTrimmedText(pEl, "access"));
+    const ownBitRes = parseExplicitBitWidth(
+      pEl,
+      pNameRaw,
+      options.strictBitWidth64,
+    );
+    if (!ownBitRes.ok) return ownBitRes;
+    let ownAddressBlocks: readonly SvdAddressBlockRange[] | null | undefined;
+    if (options.collectAddressBlocks) {
+      const blocksRes = collectOwnAddressBlocks(
+        pEl,
+        pNameRaw,
+        options.budget,
+        options.skipped,
+      );
+      if (!blocksRes.ok) return blocksRes;
+      ownAddressBlocks = blocksRes.value;
+    }
+    const regsEl = xmlFirstChildNamed(pEl, "registers");
+    let rootScope: SvdScopeTemplate | null = null;
+    if (regsEl !== undefined) {
+      const tplRes = yield* parseScopeTemplateSteps(regsEl, {
+        pName: pNameRaw,
+        budget: options.budget,
+        parseFields: options.parseFields,
+        strictBitWidth64: options.strictBitWidth64,
+        ...(options.skipped === undefined ? {} : { skipped: options.skipped }),
+      });
+      if (!tplRes.ok) return tplRes;
+      rootScope = tplRes.value;
+    }
+    const derivedAttr = (pEl.getAttribute("derivedFrom") ?? "").trim();
+    periphTpls.push({
+      pNameRaw,
+      pDim: pDim.value,
+      baseVal,
+      ownAccess,
+      ownBitWidth: ownBitRes.value,
+      ...(ownAddressBlocks === undefined ? {} : { ownAddressBlocks }),
+      derivedFrom: derivedAttr.length > 0 ? derivedAttr : null,
+      rootScope,
+    });
+  }
+  return ok(periphTpls);
+}
+
+const buildOwnMmioOffsetMap = (
+  raw: RawPeriph,
+  scope: PeriphScopeState | undefined,
+): {
+  readonly ownOffsets: ReadonlyMap<bigint, SvdRegisterDescriptor>;
+  readonly ownMaxRegEnd: bigint;
+} => {
+  const ownOffsets = new Map<bigint, SvdRegisterDescriptor>();
+  let ownMaxRegEnd = 4n;
+  for (const r of raw.ownRegisters) {
+    const resolved: ResolvedRegisterEntry | null =
+      scope?.localResolved.get(r.regKey) ?? null;
+    const regName = resolved !== null ? resolved.displayName : r.displayName;
+    const sizeBits =
+      resolved !== null
+        ? resolved.explicitBitWidth
+        : (r.ownBitWidth ?? r.clusterBitWidth);
+    const byteWidth = BigInt(Math.max(1, (sizeBits ?? 32) >> 3));
+    const end = r.relOffset + byteWidth;
+    if (end > MAX_ADDR_SPACE_END) continue;
+    if (end > ownMaxRegEnd) ownMaxRegEnd = end;
+    const prior = ownOffsets.get(r.relOffset);
+    if (prior !== undefined && prior.name !== regName) {
+      ownOffsets.set(r.relOffset, { name: null, sizeBits });
+    } else if (prior === undefined) {
+      ownOffsets.set(r.relOffset, { name: regName, sizeBits });
+    }
+  }
+  return { ownOffsets, ownMaxRegEnd };
+};
+
+interface ResolvedMmioLayout {
+  readonly addressBlocks: readonly SvdAddressBlockRange[] | null;
+  readonly registers: ReadonlyMap<bigint, SvdRegisterDescriptor>;
+  readonly maxRegEnd: bigint;
+}
+
+const resolveMmioLayoutIteratively = (
+  start: RawPeriph,
+  rawByName: ReadonlyMap<string, RawPeriph>,
+  scopeByPeriph: ReadonlyMap<string, PeriphScopeState>,
+  memo: Map<string, ResolvedMmioLayout>,
+): ResolvedMmioLayout => {
+  const cached = memo.get(start.name);
+  if (cached !== undefined) return cached;
+
+  const chain: RawPeriph[] = [];
+  let cursor: RawPeriph | undefined = start;
+  while (cursor !== undefined && !memo.has(cursor.name)) {
+    chain.push(cursor);
+    cursor =
+      cursor.derivedFrom === null
+        ? undefined
+        : rawByName.get(cursor.derivedFrom);
+  }
+
+  for (let i = chain.length - 1; i >= 0; i -= 1) {
+    const node = chain[i]!;
+    const { ownOffsets, ownMaxRegEnd } = buildOwnMmioOffsetMap(
+      node,
+      scopeByPeriph.get(node.name),
+    );
+    const ownBlocks = node.ownAddressBlocks ?? null;
+    if (node.derivedFrom === null) {
+      memo.set(node.name, {
+        addressBlocks: ownBlocks,
+        registers: ownOffsets,
+        maxRegEnd: ownMaxRegEnd,
+      });
+      continue;
+    }
+    const parent = memo.get(node.derivedFrom)!;
+    const addressBlocks = ownBlocks !== null ? ownBlocks : parent.addressBlocks;
+    if (ownOffsets.size === 0) {
+      memo.set(node.name, {
+        addressBlocks,
+        registers: parent.registers,
+        maxRegEnd: parent.maxRegEnd,
+      });
+      continue;
+    }
+    if (parent.registers.size === 0) {
+      memo.set(node.name, {
+        addressBlocks,
+        registers: ownOffsets,
+        maxRegEnd: ownMaxRegEnd,
+      });
+      continue;
+    }
+    const merged = new Map<bigint, SvdRegisterDescriptor>(parent.registers);
+    for (const [off, desc] of ownOffsets) merged.set(off, desc);
+    memo.set(node.name, {
+      addressBlocks,
+      registers: merged,
+      maxRegEnd:
+        ownMaxRegEnd > parent.maxRegEnd ? ownMaxRegEnd : parent.maxRegEnd,
+    });
+  }
+  return memo.get(start.name)!;
+};
+
+const assembleMmioPeripheralBlocks = (
+  rawList: readonly RawPeriph[],
+  rawByName: ReadonlyMap<string, RawPeriph>,
+  scopeByPeriph: ReadonlyMap<string, PeriphScopeState>,
+  budget: SvdCharBudget,
+): Result<SvdPeripheralBlock[], SvdPeripheralParseError> => {
+  const layoutMemo = new Map<string, ResolvedMmioLayout>();
+  const peripherals: SvdPeripheralBlock[] = [];
+  for (const raw of rawList) {
+    const layout = resolveMmioLayoutIteratively(
+      raw,
+      rawByName,
+      scopeByPeriph,
+      layoutMemo,
+    );
+    const effectiveBlocks: readonly SvdAddressBlockRange[] =
+      layout.addressBlocks !== null
+        ? layout.addressBlocks
+        : [
+            {
+              offset: 0n,
+              size:
+                layout.maxRegEnd > DEFAULT_UNDECLARED_SPAN
+                  ? layout.maxRegEnd
+                  : DEFAULT_UNDECLARED_SPAN,
+            },
+          ];
+    // Charge inherited or default interval expansion before allocating index entries.
+    if ((raw.ownAddressBlocks ?? null) === null && effectiveBlocks.length > 0) {
+      const intervalErr = chargeSvdChars(
+        budget,
+        effectiveBlocks.length * CHAR_COST_PER_EXPANDED_INTERVAL,
+      );
+      if (intervalErr !== null) return err(intervalErr);
+    }
+    peripherals.push({
+      name: raw.name,
+      baseAddress: raw.base,
+      addressBlocks: effectiveBlocks,
+      registers: layout.registers,
+    });
+  }
+  peripherals.sort((a, b) =>
+    a.baseAddress < b.baseAddress ? -1 : a.baseAddress > b.baseAddress ? 1 : 0,
+  );
+  return ok(peripherals);
 };
 
 const buildSvdIntervalIndex = (
@@ -196,6 +583,13 @@ const buildSvdIntervalIndex = (
   return built;
 };
 
+const runSyncSteps = <T>(gen: Generator<"step", T, void>): T => {
+  while (true) {
+    const next = gen.next();
+    if (next.done) return next.value;
+  }
+};
+
 /** Parse CMSIS-SVD `<peripheral>` base addresses, `<addressBlock>` intervals, and `<register>` offsets under bounded XML budgets. */
 export const parseSvdPeripheralMap = (
   svdXml: string,
@@ -218,285 +612,164 @@ export const parseSvdPeripheralMap = (
     return ok({ peripherals: empty, skipped });
   }
 
-  const expandedBudget = new Budget(maxExpandedChars);
-  const chargeExpandedChars = (
-    chars: number,
-  ): SvdPeripheralParseError | null => {
-    const required = expandedBudget.used + chars;
-    if (!expandedBudget.tryCharge(chars)) {
-      return decodeLimit(
+  const budget: SvdCharBudget = {
+    budget: new Budget(maxExpandedChars),
+    chargePerItemPadding: false,
+    skipPerHopOverhead: true,
+  };
+  const tplRes = runSyncSteps(
+    parseSvdDocumentTemplatesSteps(peripheralsEl, {
+      budget,
+      parseFields: false,
+      strictBitWidth64: false,
+      collectAddressBlocks: true,
+      chargeBaseNameOnTemplate: true,
+      skipped,
+    }),
+  );
+  if (!tplRes.ok) return tplRes;
+
+  const rawByName = new Map<string, RawPeriph>();
+  const rawList: RawPeriph[] = [];
+  const unresolved = new Set<string>();
+  const instErr = runSyncSteps(
+    instantiatePeripheralTemplatesSteps(
+      tplRes.value,
+      budget,
+      { rawByName, rawList, unresolved },
+      { strictDuplicatePeripherals: true },
+    ),
+  );
+  if (instErr !== null) return err(instErr);
+
+  const layoutRes = runSyncSteps(
+    resolveSvdPeripheralLayoutsSteps(rawList, rawByName, {
+      deviceAccess: null,
+      deviceBitWidth: 32,
+      budget,
+      initialUnresolved: unresolved,
+      strictDerivedFrom: true,
+    }),
+  );
+  if (!layoutRes.ok) return layoutRes;
+
+  const assembled = assembleMmioPeripheralBlocks(
+    rawList,
+    rawByName,
+    layoutRes.value.scopeByPeriph,
+    budget,
+  );
+  if (!assembled.ok) return assembled;
+  buildSvdIntervalIndex(assembled.value);
+  return ok({ peripherals: assembled.value, skipped });
+};
+
+const parseSvdDeviceRoot = (options: {
+  readonly svdXml: string;
+  readonly maxXmlBytes?: number;
+  readonly maxXmlNodes?: number;
+}): Result<Element, SvdBitfieldParseError> => {
+  const maxXmlBytes = options.maxXmlBytes ?? DEFAULT_BITFIELD_SVD_XML_BYTES;
+  const scanCap = Math.max(maxXmlBytes, MAX_BITFIELD_SVD_XML_BYTES);
+  if (options.svdXml.length > scanCap) {
+    return err(
+      decodeLimit(
         "cmsis-svd",
-        `CMSIS-SVD peripheral, address-block, and register expansion exceeded max_svd_expanded_chars (${String(maxExpandedChars)}).`,
+        `svd_xml (at least ${String(options.svdXml.length)} UTF-8 bytes) exceeded max_svd_xml_bytes (${String(maxXmlBytes)}).`,
         {
-          name: "max_svd_expanded_chars",
-          maximum: maxExpandedChars,
-          required,
+          name: "max_svd_xml_bytes",
+          maximum: maxXmlBytes,
         },
-      );
-    }
-    return null;
-  };
-
-  interface RawPeripheral {
-    readonly name: string;
-    readonly derivedFrom: string | null;
-    readonly baseAddress: bigint;
-    readonly ownAddressBlocks: readonly SvdAddressBlockRange[] | null;
-    readonly ownRegisters: ReadonlyMap<bigint, SvdRegisterDescriptor>;
-    readonly ownMaxRegEnd: bigint;
+      ),
+    );
   }
-
-  const rawPeripherals: RawPeripheral[] = [];
-  const byName = new Map<string, RawPeripheral>();
-
-  for (const pEl of xmlChildrenNamed(peripheralsEl, "peripheral")) {
-    const pName = xmlFirstChildTrimmedText(pEl, "name");
-    const base = parseBigUint(xmlFirstChildTrimmedText(pEl, "baseAddress"));
-    if (pName !== null) {
-      const limitErr = chargeExpandedChars(pName.length);
-      if (limitErr !== null) return err(limitErr);
-    }
-    if (pName === null || base === null) {
-      if (skipped.length < MAX_SKIPPED_DIAGNOSTICS) {
-        skipped.push(
-          `Skipped CMSIS-SVD <peripheral> (${pName ?? "unnamed"}) without a valid non-negative <baseAddress>.`,
-        );
-      }
-      continue;
-    }
-    if (byName.has(pName)) {
-      return err(
-        malformedInput(
-          "cmsis-svd",
-          `Duplicate CMSIS-SVD <peripheral> name ${pName}.`,
-        ),
-      );
-    }
-
-    const blockEls = xmlChildrenNamed(pEl, "addressBlock");
-    let ownAddressBlocks: readonly SvdAddressBlockRange[] | null = null;
-    if (blockEls.length > 0) {
-      const rawBlocks: SvdAddressBlockRange[] = [];
-      for (const ab of blockEls) {
-        const rawOffText = xmlFirstChildTrimmedText(ab, "offset");
-        const abOff = rawOffText === null ? 0n : parseBigUint(rawOffText);
-        const abSize = parseBigUint(
-          xmlFirstChildTrimmedText(ab, "size"),
-          MAX_ADDR_SPACE_END,
-        );
-        if (
-          abOff === null ||
-          abSize === null ||
-          abSize <= 0n ||
-          abOff + abSize > MAX_ADDR_SPACE_END
-        ) {
-          if (skipped.length < MAX_SKIPPED_DIAGNOSTICS) {
-            skipped.push(
-              `Skipped <addressBlock> in ${pName} with invalid or out-of-64-bit-range <offset>/<size>.`,
-            );
-          }
-          continue;
-        }
-        const limitErr = chargeExpandedChars(CHAR_COST_PER_EXPANDED_INTERVAL);
-        if (limitErr !== null) return err(limitErr);
-        rawBlocks.push({ offset: abOff, size: abSize });
-      }
-      ownAddressBlocks = coalesceAddressBlocks(rawBlocks);
-    }
-
-    const ownRegisters = new Map<bigint, SvdRegisterDescriptor>();
-    let ownMaxRegEnd = 4n;
-    const regsEl = xmlFirstChildNamed(pEl, "registers");
-    if (regsEl !== undefined) {
-      for (const rEl of xmlChildrenNamed(regsEl, "register")) {
-        const rName = xmlFirstChildTrimmedText(rEl, "name");
-        const rOff = parseBigUint(
-          xmlFirstChildTrimmedText(rEl, "addressOffset"),
-        );
-        const rSize = parseBigUint(xmlFirstChildTrimmedText(rEl, "size"));
-        const sizeBits = rSize !== null && rSize <= 64n ? Number(rSize) : null;
-        const byteWidth = BigInt(Math.max(1, (sizeBits ?? 32) >> 3));
-        if (
-          rName === null ||
-          rOff === null ||
-          rOff + byteWidth > MAX_ADDR_SPACE_END
-        ) {
-          if (skipped.length < MAX_SKIPPED_DIAGNOSTICS) {
-            skipped.push(
-              `Skipped <register> (${rName ?? "unnamed"}) in ${pName} without a valid <addressOffset>.`,
-            );
-          }
-          continue;
-        }
-        const limitErr = chargeExpandedChars(pName.length + rName.length + 1);
-        if (limitErr !== null) return err(limitErr);
-        if (rOff + byteWidth > ownMaxRegEnd) ownMaxRegEnd = rOff + byteWidth;
-        const prior = ownRegisters.get(rOff);
-        if (prior !== undefined && prior.name !== rName) {
-          ownRegisters.set(rOff, { name: null, sizeBits });
-        } else if (prior === undefined) {
-          ownRegisters.set(rOff, { name: rName, sizeBits });
-        }
-      }
-    }
-
-    const derivedAttr = pEl.getAttribute("derivedFrom");
-    const entry: RawPeripheral = {
-      name: pName,
-      derivedFrom:
-        derivedAttr !== null && derivedAttr.trim().length > 0
-          ? derivedAttr.trim()
-          : null,
-      baseAddress: base,
-      ownAddressBlocks,
-      ownRegisters,
-      ownMaxRegEnd,
-    };
-    rawPeripherals.push(entry);
-    byName.set(pName, entry);
+  const xmlBytes = Buffer.byteLength(options.svdXml, "utf8");
+  if (xmlBytes > maxXmlBytes) {
+    return err(
+      decodeLimit(
+        "cmsis-svd",
+        `svd_xml (${String(xmlBytes)} UTF-8 bytes) exceeded max_svd_xml_bytes (${String(maxXmlBytes)}).`,
+        {
+          name: "max_svd_xml_bytes",
+          maximum: maxXmlBytes,
+          required: xmlBytes,
+        },
+      ),
+    );
   }
+  return readSvdDeviceElement(
+    options.svdXml,
+    options.maxXmlNodes ?? DEFAULT_BITFIELD_SVD_XML_NODES,
+    "budget",
+  );
+};
 
-  interface ResolvedLayout {
-    readonly addressBlocks: readonly SvdAddressBlockRange[] | null;
-    readonly registers: ReadonlyMap<bigint, SvdRegisterDescriptor>;
-    readonly maxRegEnd: bigint;
-  }
-
-  const resolvedByName = new Map<string, ResolvedLayout>();
-
-  // Iteratively resolve derivedFrom chains so child-first chains never recurse on the JS stack.
-  const resolvePeripheralIteratively = (
-    start: RawPeripheral,
-  ): Result<ResolvedLayout, SvdPeripheralParseError> => {
-    const already = resolvedByName.get(start.name);
-    if (already !== undefined) return ok(already);
-
-    const chain: RawPeripheral[] = [];
-    const inChain = new Set<string>();
-    let cursor: RawPeripheral | undefined = start;
-    while (cursor !== undefined && !resolvedByName.has(cursor.name)) {
-      if (inChain.has(cursor.name)) {
-        return err(
-          malformedInput(
-            "cmsis-svd",
-            `CMSIS-SVD derivedFrom inheritance cycle detected at <peripheral> ${cursor.name}.`,
-          ),
-        );
-      }
-      inChain.add(cursor.name);
-      chain.push(cursor);
-      if (cursor.derivedFrom === null) break;
-      const nextParent = byName.get(cursor.derivedFrom);
-      if (nextParent === undefined) {
-        return err(
-          malformedInput(
-            "cmsis-svd",
-            `CMSIS-SVD <peripheral> ${cursor.name} references missing derivedFrom peripheral ${cursor.derivedFrom}.`,
-          ),
-        );
-      }
-      cursor = nextParent;
-    }
-
-    for (let idx = chain.length - 1; idx >= 0; idx -= 1) {
-      const node = chain[idx]!;
-      if (node.derivedFrom === null) {
-        resolvedByName.set(node.name, {
-          addressBlocks: node.ownAddressBlocks,
-          registers: node.ownRegisters,
-          maxRegEnd: node.ownMaxRegEnd,
-        });
-        continue;
-      }
-      const parent = resolvedByName.get(node.derivedFrom)!;
-      const addressBlocks =
-        node.ownAddressBlocks !== null
-          ? node.ownAddressBlocks
-          : parent.addressBlocks;
-
-      if (node.ownRegisters.size === 0) {
-        resolvedByName.set(node.name, {
-          addressBlocks,
-          registers: parent.registers,
-          maxRegEnd: parent.maxRegEnd,
-        });
-        continue;
-      }
-      if (parent.registers.size === 0) {
-        resolvedByName.set(node.name, {
-          addressBlocks,
-          registers: node.ownRegisters,
-          maxRegEnd: node.ownMaxRegEnd,
-        });
-        continue;
-      }
-
-      let inheritedChars = 0;
-      for (const [off, reg] of parent.registers) {
-        if (!node.ownRegisters.has(off)) {
-          inheritedChars += node.name.length + (reg.name?.length ?? 0) + 1;
-        }
-      }
-      if (inheritedChars > 0) {
-        const limitErr = chargeExpandedChars(inheritedChars);
-        if (limitErr !== null) return err(limitErr);
-      }
-      const merged = new Map<bigint, SvdRegisterDescriptor>(parent.registers);
-      for (const [off, reg] of node.ownRegisters) {
-        merged.set(off, reg);
-      }
-      const maxRegEnd =
-        node.ownMaxRegEnd > parent.maxRegEnd
-          ? node.ownMaxRegEnd
-          : parent.maxRegEnd;
-      resolvedByName.set(node.name, {
-        addressBlocks,
-        registers: merged,
-        maxRegEnd,
-      });
-    }
-
-    return ok(resolvedByName.get(start.name)!);
-  };
-
-  const peripherals: SvdPeripheralBlock[] = [];
-  for (const raw of rawPeripherals) {
-    const resolved = resolvePeripheralIteratively(raw);
-    if (!resolved.ok) return resolved;
-    const { addressBlocks, registers, maxRegEnd } = resolved.value;
-    const effectiveBlocks: readonly SvdAddressBlockRange[] =
-      addressBlocks !== null
-        ? addressBlocks
-        : [
-            {
-              offset: 0n,
-              size:
-                maxRegEnd > DEFAULT_UNDECLARED_SPAN
-                  ? maxRegEnd
-                  : DEFAULT_UNDECLARED_SPAN,
-            },
-          ];
-    // Charge inherited or default interval expansion before allocating index entries.
-    if (raw.ownAddressBlocks === null && effectiveBlocks.length > 0) {
-      const intervalErr = chargeExpandedChars(
-        effectiveBlocks.length * CHAR_COST_PER_EXPANDED_INTERVAL,
-      );
-      if (intervalErr !== null) return err(intervalErr);
-    }
-    peripherals.push({
-      name: raw.name,
-      baseAddress: raw.baseAddress,
-      addressBlocks: effectiveBlocks,
-      registers,
+/** Incrementally parse a CMSIS-SVD document into bitfield specifications indexed by peripheral and register address. */
+export function* parseSvdBitfieldCatalogSteps(options: {
+  readonly svdXml: string;
+  readonly maxXmlBytes?: number;
+  readonly maxXmlNodes?: number;
+  readonly maxExpandedChars?: number;
+}): Generator<
+  "step",
+  Result<ParsedSvdBitfieldCatalog, SvdBitfieldParseError>,
+  void
+> {
+  const rootRes = parseSvdDeviceRoot(options);
+  if (!rootRes.ok) return rootRes;
+  yield "step";
+  const root = rootRes.value;
+  const rootBitRes = parseExplicitBitWidth(root, "<device>");
+  if (!rootBitRes.ok) return rootBitRes;
+  const peripheralsEl = xmlFirstChildNamed(root, "peripherals");
+  if (peripheralsEl === undefined) {
+    return ok({
+      totalRegistersParsed: 0,
+      byAddress: new Map(),
+      unresolvedDerivedFrom: [],
     });
   }
+  const budget: SvdCharBudget = {
+    budget: new Budget(
+      options.maxExpandedChars ?? DEFAULT_BITFIELD_SVD_EXPANDED_CHARS,
+    ),
+  };
+  const deviceAccess = parseSvdAccess(xmlFirstChildTrimmedText(root, "access"));
+  const deviceBitWidth = rootBitRes.value ?? 32;
+  const tplRes = yield* parseSvdDocumentTemplatesSteps(peripheralsEl, {
+    budget,
+    parseFields: true,
+    strictBitWidth64: true,
+    collectAddressBlocks: false,
+    chargeBaseNameOnTemplate: false,
+  });
+  if (!tplRes.ok) return tplRes;
 
-  peripherals.sort((a, b) =>
-    a.baseAddress < b.baseAddress ? -1 : a.baseAddress > b.baseAddress ? 1 : 0,
+  const rawByName = new Map<string, RawPeriph>();
+  const rawList: RawPeriph[] = [];
+  const initialUnresolved = new Set<string>();
+  const instErr = yield* instantiatePeripheralTemplatesSteps(
+    tplRes.value,
+    budget,
+    { rawByName, rawList, unresolved: initialUnresolved },
   );
-  buildSvdIntervalIndex(peripherals);
-  return ok({ peripherals, skipped });
-};
+  if (instErr !== null) return err(instErr);
+  return yield* buildResolvedSvdCatalogSteps(rawList, rawByName, {
+    deviceAccess,
+    deviceBitWidth,
+    budget,
+    initialUnresolved,
+  });
+}
+
+/** Parse a CMSIS-SVD document synchronously into bitfield specifications indexed by peripheral and register address. */
+export const parseSvdBitfieldCatalog = (options: {
+  readonly svdXml: string;
+  readonly maxXmlBytes?: number;
+  readonly maxXmlNodes?: number;
+  readonly maxExpandedChars?: number;
+}): Result<ParsedSvdBitfieldCatalog, SvdBitfieldParseError> =>
+  runSyncSteps(parseSvdBitfieldCatalogSteps(options));
 
 export type SvdAddressMatch =
   | {

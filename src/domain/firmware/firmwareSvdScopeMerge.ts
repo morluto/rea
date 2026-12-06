@@ -6,21 +6,21 @@ import type {
   SvdAccessMode,
   SvdBitfieldSpec,
   SvdClusterTemplate,
+  SvdDimSpec,
+  SvdFieldItem,
   SvdRegisterTemplate,
   SvdScopeTemplate,
-} from "./firmwareSvdBitfields.js";
+} from "./firmwareSvdBitfieldTypes.js";
 import {
   chargeSvdChars,
   type RawRegisterEntry,
   type ResolvedRegisterEntry,
   type SvdCharBudget,
 } from "./firmwareSvdBitfieldsResolve.js";
-import type { SvdFieldItem } from "./firmwareSvdFieldResolve.js";
 import {
   mergeFieldItemsMapSteps,
   summarizeConcreteFields,
 } from "./firmwareSvdFieldXml.js";
-import type { SvdDimSpec } from "./firmwareSvdValueParsers.js";
 
 function* mergeDimTemplateListsSteps<T extends { readonly dim: SvdDimSpec }>(
   baseList: readonly T[],
@@ -381,14 +381,17 @@ export function* copyInheritedParentMapSteps(
     readonly access: SvdAccessMode;
     readonly budget: SvdCharBudget;
     readonly rebindMemo: ReboundFieldsMemo;
+    readonly overriddenOffsets?: ReadonlySet<bigint>;
   },
 ): Generator<"step", ParseFailureError<"limit"> | null, void> {
   let steps = 0;
+  const padding = target.budget.chargePerItemPadding === false ? 1 : 16;
   for (const [rKey, rEntry] of parentMap) {
     if ((++steps & 0x3ff) === 0) yield "step";
+    if (target.overriddenOffsets?.has(rEntry.relOffset)) continue;
     const copyLim = chargeSvdChars(
       target.budget,
-      target.periphName.length + rEntry.displayName.length + 16,
+      target.periphName.length + rEntry.displayName.length + padding,
     );
     if (copyLim !== null) return copyLim;
     const reboundRes = yield* rebindInheritedRegisterSteps(

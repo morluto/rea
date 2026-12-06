@@ -5,7 +5,7 @@ import type {
   SvdBitfieldSpec,
   SvdFieldEnums,
   SvdRawEnumBlock,
-} from "./firmwareSvdBitfields.js";
+} from "./firmwareSvdBitfieldTypes.js";
 import {
   chargeSvdChars,
   type RawPeriph,
