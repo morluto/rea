@@ -35,6 +35,8 @@ interface ClientLease {
   readonly lease: AnalysisCleanupLease;
   /** The releasing close's report until a release outcome takes it. */
   report?: EngineCloseReport | null;
+  /** A non-cleanup failure returned by the close that confirmed release. */
+  confirmedFailure?: AnalysisError | undefined;
   failure?: AnalysisError;
 }
 
@@ -284,8 +286,18 @@ export class AnalysisClientCreation {
             this.providerId,
             this.#closeOptions,
           );
-          if (!result.ok) throw result.error;
-          created.report = result.value;
+          if (result.ok) {
+            created.report = result.value;
+            return;
+          }
+          // The client's owner confirmed every release and still failed for
+          // another reason (such as a diagnostic export). That failure is not
+          // unfinished cleanup: settle the lease and report the failure as is.
+          if (result.error.carriesCleanup && !result.error.cleanupIncomplete) {
+            created.confirmedFailure = result.error;
+            return;
+          }
+          throw result.error;
         }),
       };
       this.#clientLease = created;
@@ -294,6 +306,10 @@ export class AnalysisClientCreation {
     const clientLease = entry.lease;
     try {
       await clientLease.release();
+      // Reported once: the released client is never closed or blamed again.
+      const confirmed = entry.confirmedFailure;
+      entry.confirmedFailure = undefined;
+      if (confirmed !== undefined) return err(confirmed);
       const report = entry.report ?? null;
       entry.report = null;
       return ok(report);
