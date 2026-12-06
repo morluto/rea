@@ -1523,6 +1523,7 @@
 * **esp:** share flash layout plan fixtures ([#17319](https://github.com/morluto/rea/issues/17319)) ([eabe6b8](https://github.com/morluto/rea/commit/eabe6b80dca74a2821727df86ff210377d3fd046))
 * **evaluation:** cover all scenario report totals ([#16484](https://github.com/morluto/rea/issues/16484)) ([74ecd82](https://github.com/morluto/rea/commit/74ecd82a3a6c857d764fd9c6b62470e2872c5e7d))
 * **evaluation:** share completed message fixtures ([#16414](https://github.com/morluto/rea/issues/16414)) ([00d695c](https://github.com/morluto/rea/commit/00d695c944e02294eb8879b1e7bc5564e975d648))
+* **evidence:** share bundle comparison pair fixtures ([#17336](https://github.com/morluto/rea/issues/17336)) ([89604e1](https://github.com/morluto/rea/commit/89604e131044046601b115ac3265a6a1a131853d))
 * **evidence:** share function dossier fixture ([#17240](https://github.com/morluto/rea/issues/17240)) ([d01e3b1](https://github.com/morluto/rea/commit/d01e3b1998058d90620dd52510506a37874ba45d))
 * **evidence:** share health record fixtures ([#16342](https://github.com/morluto/rea/issues/16342)) ([9958666](https://github.com/morluto/rea/commit/9958666968f555eb3bd84e21fc2694771c13e34f))
 * **evidence:** share native dossier summary fixtures ([#16716](https://github.com/morluto/rea/issues/16716)) ([431b5d7](https://github.com/morluto/rea/commit/431b5d7e80ec9ea6ad8c77365ccbe2383be1c7cf))
