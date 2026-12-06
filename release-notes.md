@@ -1145,6 +1145,7 @@
 * **schema:** reuse input group selector facts ([#17471](https://github.com/morluto/rea/issues/17471)) ([c916862](https://github.com/morluto/rea/commit/c916862313f4c35a1de7fb3856530a6a6cb8ce08))
 * **schema:** reuse output pattern projections ([#17450](https://github.com/morluto/rea/issues/17450)) ([113368c](https://github.com/morluto/rea/commit/113368cc82a55668f35df8ba9b076bd20a41bea0))
 * **schema:** select output pattern path in one pass ([#17461](https://github.com/morluto/rea/issues/17461)) ([11da754](https://github.com/morluto/rea/commit/11da7544eb02d42cd744806415ec3a3768f65294))
+* **schema:** share address context facet structure ([#17501](https://github.com/morluto/rea/issues/17501)) ([74558dd](https://github.com/morluto/rea/commit/74558dd72ffdf887e4c5e644c972683692ec2d88))
 * **schema:** share changed schema fact recording ([#17401](https://github.com/morluto/rea/issues/17401)) ([6ced697](https://github.com/morluto/rea/commit/6ced6970fc1cbf5290527b5434e5648a6029af83))
 * **schema:** share compact input fit checks ([#17440](https://github.com/morluto/rea/issues/17440)) ([76e0f8e](https://github.com/morluto/rea/commit/76e0f8ede80b6837158a370c7b2097e7436e81c0))
 * **schema:** share compact schema field checks ([#17392](https://github.com/morluto/rea/issues/17392)) ([db54e1e](https://github.com/morluto/rea/commit/db54e1eca03d8909868348a3579d171fa492666c))
