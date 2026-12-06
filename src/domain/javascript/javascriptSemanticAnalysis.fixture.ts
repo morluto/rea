@@ -72,3 +72,8 @@ export const origin = (binding: JavaScriptSemanticBinding) => {
     throw new Error(`Missing origin for ${binding.name}`);
   return value;
 };
+
+export const requestsFor = (body: string) =>
+  analyzeJavaScriptSemantics(
+    `import http from "node:http";\nimport https from "node:https";\nfunction f() { ${body}; }`,
+  ).requestOperations;
