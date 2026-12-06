@@ -14,6 +14,7 @@ import {
 } from "../../domain/managed/managedFeatureInventory.js";
 import { DEFAULT_MANAGED_REPRESENTATION_BYTES } from "../../domain/managed/managedInspectionLimits.js";
 import {
+  methodValueTypeParameters,
   parseTypes,
   readTypeDefinitions,
   type ParsedInstruction,
@@ -22,6 +23,7 @@ import { memberDeclaringTypeRowLookup } from "../../domain/managed/managedMember
 import { readMemberReferenceRowFacts } from "../../domain/managed/managedMemberReferenceRows.js";
 import {
   decodeMetadataCodedIndex,
+  type MetadataTokenFact,
   metadataRowCursor,
   metadataToken,
   readMetadataBlob,
@@ -44,6 +46,7 @@ import type { ManagedParseIssue } from "../../domain/managed/managedArtifact.js"
 import {
   decodeLimit,
   malformedInput,
+  ParseFailureError,
   unsupportedInput,
 } from "../../domain/parseFailure.js";
 import { methodInstructions } from "../ManagedMethodBodyReader.js";
@@ -51,11 +54,12 @@ import {
   readMethodDefinitionName,
   readMethodDefinitionRow,
 } from "../ManagedMethodDefinitionRows.js";
-import { budgetedSignature, parseFields } from "../ManagedMemberRows.js";
+import { parseFields } from "../ManagedMemberRows.js";
 import { typeNameLookup } from "../ManagedTypeNames.js";
 
 /** ECMA-335 tables this reader resolves. */
 const TYPE_REF_TABLE = 0x01;
+const TYPE_DEF_TABLE = 0x02;
 const METHOD_DEF_TABLE = 0x06;
 const MEMBER_REF_TABLE = 0x0a;
 const METHOD_SPEC_TABLE = 0x2b;
@@ -67,8 +71,15 @@ const KIND_NAME = /(?:Type|Kind|Mode|Category)$/u;
 const GUID_TEXT =
   "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const GUID = new RegExp(`^(?:\\{(${GUID_TEXT})\\}|(${GUID_TEXT}))$`, "iu");
-/** A decoded parameter that names a value type, with its TypeDefOrRef coded index. */
-const VALUE_TYPE = /^valuetype:(\d+)(?: \((.+)\))?$/u;
+/** Bits an unsigned underlying type keeps of a pushed constant. */
+const UNSIGNED_BITS = new Map([
+  ["u1", 8],
+  ["u2", 16],
+  ["u4", 32],
+  ["u8", 64],
+]);
+/** Accounted bytes of one retained row beside its text. */
+const ROW_BYTES = 128;
 const CALLS = new Set(["call", "callvirt", "newobj"]);
 /** Instructions that push one value and pop none. */
 const SINGLE_PUSH =
@@ -118,6 +129,48 @@ const branchTargets = (
   return targets;
 };
 
+/** A constant pushed for one of a call's parameters. */
+interface PushedConstant {
+  readonly parameter: number;
+  readonly value: string;
+  readonly offset: number;
+}
+
+/** The fields `recordArguments` derives for each site. */
+type EnumArgumentFacts = Pick<
+  ManagedEnumArgument,
+  "enum" | "defined_here" | "value" | "member" | "callee" | "parameter"
+>;
+
+/**
+ * The constants pushed for a call's parameters, in IL order. Walking back from
+ * the call, each instruction that pushes one value and pops none supplies the
+ * next parameter from the end; a branch target, where the stack is a join, or
+ * any other instruction stops the walk.
+ */
+const pushedConstants = (
+  instructions: readonly ParsedInstruction[],
+  call: number,
+  targets: ReadonlySet<number>,
+  parameterCount: number,
+): PushedConstant[] => {
+  const pushed: PushedConstant[] = [];
+  let previous = call - 1;
+  for (
+    let parameter = parameterCount - 1;
+    parameter >= 0 && previous >= 0;
+    parameter -= 1, previous -= 1
+  ) {
+    if (targets.has(instructions[previous + 1]!.offset)) break;
+    const pusher = instructions[previous]!;
+    if (!SINGLE_PUSH.test(pusher.opcode)) break;
+    const value = constantOf(pusher);
+    if (value !== null)
+      pushed.push({ parameter, value, offset: pusher.offset });
+  }
+  return pushed.reverse();
+};
+
 const recover = (
   bytes: Buffer,
   artifact: ManagedFeatureInventory["artifact"],
@@ -145,8 +198,17 @@ const recover = (
   const ranges = readTypeDefinitions(bytes, layout, issues, memberLists);
   const parsedTypes = parseTypes(bytes, layout, ranges);
   const references = managedTypeReferences(bytes, layout, issues);
+  issues.push(...parsedTypes.issues);
   const { operand: signatureTypeName, displayName: displayTypeName } =
     managedSignatureTypeNames(layout, issues, parsedTypes, references);
+  /** One spelling, nesting included, for definitions and signature operands. */
+  const nameOf = (table: number, row: number): string | null =>
+    table === TYPE_DEF_TABLE || table === TYPE_REF_TABLE
+      ? displayTypeName({
+          value: (row << 2) | (table === TYPE_REF_TABLE ? 1 : 0),
+          coordinate: { table, row },
+        })
+      : typeName({ table, row, token: metadataToken(table, row) });
   const { name: typeName } = typeNameLookup(
     bytes,
     layout,
@@ -158,6 +220,7 @@ const recover = (
 
   let entries = 0;
   let textBytes = 0;
+  /** Charge one retained row, or a type's header when `rows` is 0, before it is kept. */
   const report = (rows: number, ...texts: readonly string[]): void => {
     entries += rows;
     if (entries > input.max_entries)
@@ -166,13 +229,16 @@ const recover = (
         `The inventory has more than max_entries=${String(input.max_entries)} rows`,
         { name: "max_entries", maximum: input.max_entries },
       );
-    for (const text of texts) textBytes += jsonStringByteLength(text);
+    let rowText = 0;
+    for (const text of texts) rowText += jsonStringByteLength(text);
+    textBytes += rowText;
     if (textBytes > input.max_text_bytes)
       throw decodeLimit(
         MANAGED_FEATURE_INVENTORY_FORMAT,
         `The inventory's names and literals exceed max_text_bytes=${String(input.max_text_bytes)}`,
         { name: "max_text_bytes", maximum: input.max_text_bytes },
       );
+    budget.reserve(ROW_BYTES + rowText, null);
   };
 
   // Enums: TypeDefs that extend System.Enum, with their constant members.
@@ -180,7 +246,7 @@ const recover = (
   const enumRows = new Map<number, ManagedFeatureEnum>();
   const enumTokens = new Set<string>();
   for (const { row, type } of parsedTypes.types) {
-    typeNames.set(row, type.full_name);
+    typeNames.set(row, nameOf(TYPE_DEF_TABLE, row) ?? type.full_name);
     const base = type.extends_token;
     if (
       base === null ||
@@ -222,17 +288,16 @@ const recover = (
   for (const { row, type } of parsedTypes.types) {
     if (!enumTokens.has(type.token)) continue;
     const members = membersByType.get(type.token) ?? [];
-    report(
-      members.length,
-      type.full_name,
-      ...members.flatMap(({ name, value }) => [name, value]),
-    );
+    const name = typeNames.get(row) ?? type.full_name;
+    report(0, name);
     const byValue = new Map<string, string>();
-    for (const { name, value } of members)
-      if (!byValue.has(value)) byValue.set(value, name);
+    for (const member of members) {
+      report(1, member.name, member.value);
+      if (!byValue.has(member.value)) byValue.set(member.value, member.name);
+    }
     memberNames.set(row, byValue);
     enumRows.set(row, {
-      type: type.full_name,
+      type: name,
       token: type.token,
       underlying_type: underlying.get(type.token) ?? null,
       kind_name: KIND_NAME.test(type.name),
@@ -254,28 +319,18 @@ const recover = (
     6,
     memberLists,
   );
-  const parametersOf = (blob: Buffer, scope: string): CalleeParameter[] =>
-    budgetedSignature(
-      blob,
-      layout,
-      signatureTypeName,
-      displayTypeName,
-      issues,
-      {
-        scope,
-        kind: "method",
-        artifact: bytes,
-      },
-    ).parameter_types.map((parameter) => {
-      const match = VALUE_TYPE.exec(parameter);
-      if (match === null) return null;
-      const coded = Number(match[1]);
-      const tag = coded & 3;
+  const parametersOf = (blob: Buffer): CalleeParameter[] => {
+    budget.admitTransient(blob.length * 64, null);
+    return (methodValueTypeParameters(blob, layout) ?? []).map((parameter) => {
+      const table = parameter?.coordinate.table;
+      if (parameter === null || table === undefined) return null;
+      const { row } = parameter.coordinate;
       return {
-        name: match[2] ?? `valuetype:${match[1]!}`,
-        definition: tag === 0 ? coded >>> 2 : null,
+        name: nameOf(table, row) ?? `valuetype:${String(parameter.value)}`,
+        definition: table === TYPE_DEF_TABLE ? row : null,
       };
     });
+  };
   const calleeOf = (table: number, row: number): Callee | null => {
     const token = metadataToken(table, row);
     const cached = callees.get(token);
@@ -287,24 +342,18 @@ const recover = (
         name: methodName(row, definition),
         parameters: parametersOf(
           readMetadataBlob(bytes, layout, definition.signatureIndex),
-          `metadata.MethodDef:${token}.signature`,
         ),
       };
     } else if (table === MEMBER_REF_TABLE) {
       const member = readMemberReferenceRowFacts(bytes, layout, row);
       const parent =
         member.parent.kind === "valid"
-          ? typeName({
-              table: member.parent.table,
-              row: member.parent.row,
-              token: metadataToken(member.parent.table, member.parent.row),
-            })
+          ? nameOf(member.parent.table, member.parent.row)
           : null;
       callee = {
         name: `${parent ?? "(unresolved type)"}.${readMetadataString(bytes, layout, member.nameIndex)}`,
         parameters: parametersOf(
           readMetadataBlob(bytes, layout, member.signatureIndex),
-          `metadata.MemberRef:${token}.signature`,
         ),
       };
     } else if (table === METHOD_SPEC_TABLE) {
@@ -319,7 +368,10 @@ const recover = (
       if (method.kind === "valid" && method.table !== METHOD_SPEC_TABLE)
         callee = calleeOf(method.table, method.row);
     }
-    budget.reserve(256, null);
+    budget.reserve(
+      ROW_BYTES + (callee === null ? 0 : jsonStringByteLength(callee.name)),
+      null,
+    );
     callees.set(token, callee);
     return callee;
   };
@@ -328,110 +380,115 @@ const recover = (
   /** Each #US literal's GUID form, or null, decided once. */
   const guids = new Map<number, string | null>();
   const guidLiterals: ManagedFeatureInventory["guid_literals"] = [];
+  const guidOf = (reference: MetadataTokenFact): string | null => {
+    const known = guids.get(reference.row);
+    if (known !== undefined) return known;
+    const literal = readMetadataUserString(bytes, layout, reference);
+    issues.push(...literal.issues);
+    const guid = GUID.exec(literal.value);
+    const value = guid === null ? null : (guid[1] ?? guid[2]!).toLowerCase();
+    budget.reserve(64, null);
+    guids.set(reference.row, value);
+    return value;
+  };
+  /** Record each constant a call passes for an enum parameter, in IL order. */
+  const recordArguments = (
+    callee: Callee,
+    pushed: readonly PushedConstant[],
+    site: Omit<ManagedEnumArgument, keyof EnumArgumentFacts | "il_offset">,
+  ): void => {
+    for (const { parameter, value: raw, offset } of pushed) {
+      const type = callee.parameters[parameter];
+      if (type === null || type === undefined) continue;
+      const local =
+        type.definition === null ? undefined : enumRows.get(type.definition);
+      // An unsigned enum's constant is pushed as its signed bit pattern.
+      const bits = UNSIGNED_BITS.get(local?.underlying_type ?? "");
+      const value =
+        bits === undefined ? raw : BigInt.asUintN(bits, BigInt(raw)).toString();
+      const member =
+        type.definition === null
+          ? null
+          : (memberNames.get(type.definition)?.get(value) ?? null);
+      report(
+        1,
+        type.name,
+        value,
+        site.method,
+        callee.name,
+        ...(member === null ? [] : [member]),
+      );
+      if (local !== undefined)
+        enumRows.set(type.definition!, {
+          ...local,
+          argument_sites: local.argument_sites + 1,
+        });
+      enumArguments.push({
+        enum: type.name,
+        defined_here: local !== undefined,
+        value,
+        member,
+        callee: callee.name,
+        parameter,
+        ...site,
+        il_offset: offset,
+      });
+    }
+  };
+  const scanMethod = (
+    definition: ReturnType<typeof readMethodDefinitionRow>,
+    method: string,
+  ): boolean => {
+    const { instructions, il, scanned } = methodInstructions(
+      bytes,
+      pe,
+      definition.rva,
+      definition.implementation,
+      budget,
+    );
+    const targets = branchTargets(instructions, il);
+    const site = { method, method_token: definition.token };
+    for (const [
+      index,
+      { opcode, reference, offset },
+    ] of instructions.entries()) {
+      if (reference === null) continue;
+      if (opcode === "ldstr" && reference.table === USER_STRING_TABLE) {
+        const value = guidOf(reference);
+        if (value === null) continue;
+        report(1, value, method);
+        guidLiterals.push({ value, ...site, il_offset: offset });
+      } else if (CALLS.has(opcode)) {
+        const callee = calleeOf(reference.table, reference.row);
+        if (callee?.parameters.some((type) => type !== null) === true)
+          recordArguments(
+            callee,
+            pushedConstants(
+              instructions,
+              index,
+              targets,
+              callee.parameters.length,
+            ),
+            site,
+          );
+      }
+    }
+    return scanned;
+  };
+
   const methodRows = layout.table(METHOD_DEF_TABLE)?.rowCount ?? 0;
   let undecoded = 0;
   for (let row = 1; row <= methodRows; row += 1) {
     const definition = readMethodDefinitionRow(bytes, layout, row);
-    const method = methodName(row, definition);
     try {
-      const { instructions, il, scanned } = methodInstructions(
-        bytes,
-        pe,
-        definition.rva,
-        definition.implementation,
-        budget,
-      );
-      if (!scanned) undecoded += 1;
-      const targets = branchTargets(instructions, il);
-      for (const [index, instruction] of instructions.entries()) {
-        const { reference } = instruction;
-        if (reference === null) continue;
-        if (
-          instruction.opcode === "ldstr" &&
-          reference.table === USER_STRING_TABLE
-        ) {
-          let value = guids.get(reference.row);
-          if (value === undefined) {
-            const guid = GUID.exec(
-              readMetadataUserString(bytes, layout, reference).value,
-            );
-            value = guid === null ? null : (guid[1] ?? guid[2]!).toLowerCase();
-            budget.reserve(64, null);
-            guids.set(reference.row, value);
-          }
-          if (value === null) continue;
-          report(1, value, method);
-          guidLiterals.push({
-            value,
-            method,
-            method_token: definition.token,
-            il_offset: instruction.offset,
-          });
-          continue;
-        }
-        if (!CALLS.has(instruction.opcode)) continue;
-        const callee = calleeOf(reference.table, reference.row);
-        if (callee === null || !callee.parameters.some((p) => p !== null))
-          continue;
-        // Walk back from the call: each single-push instruction supplies the
-        // next parameter from the end, until a join or another instruction.
-        let previous = index - 1;
-        const sites: ManagedEnumArgument[] = [];
-        for (
-          let parameter = callee.parameters.length - 1;
-          parameter >= 0 && previous >= 0;
-          parameter -= 1
-        ) {
-          if (targets.has(instructions[previous + 1]!.offset)) break;
-          const pusher = instructions[previous]!;
-          if (!SINGLE_PUSH.test(pusher.opcode)) break;
-          const value = constantOf(pusher);
-          const type = callee.parameters[parameter];
-          previous -= 1;
-          if (value === null || type === null || type === undefined) continue;
-          const local =
-            type.definition === null
-              ? undefined
-              : enumRows.get(type.definition);
-          const member =
-            type.definition === null
-              ? null
-              : (memberNames.get(type.definition)?.get(value) ?? null);
-          report(
-            1,
-            type.name,
-            value,
-            method,
-            callee.name,
-            ...(member === null ? [] : [member]),
-          );
-          if (local !== undefined)
-            enumRows.set(type.definition!, {
-              ...local,
-              argument_sites: local.argument_sites + 1,
-            });
-          sites.push({
-            enum: type.name,
-            defined_here: local !== undefined,
-            value,
-            member,
-            callee: callee.name,
-            parameter,
-            method,
-            method_token: definition.token,
-            il_offset: pusher.offset,
-          });
-        }
-        // Found from the last parameter back; report them in IL order.
-        enumArguments.push(...sites.reverse());
-      }
+      if (!scanMethod(definition, methodName(row, definition))) undecoded += 1;
     } catch (cause: unknown) {
       // A budget stops the whole call; a malformed body is one omission.
-      if (
-        !(cause instanceof ManagedReaderFailure) ||
-        cause instanceof ManagedRepresentationFailure
-      )
-        throw cause;
+      const malformed =
+        (cause instanceof ManagedReaderFailure &&
+          !(cause instanceof ManagedRepresentationFailure)) ||
+        (cause instanceof ParseFailureError && cause.failure.kind !== "limit");
+      if (!malformed) throw cause;
       undecoded += 1;
     } finally {
       budget.releaseTransient();
@@ -450,9 +507,10 @@ const recover = (
     );
     coverage.recordOmission("undecoded methods");
   }
-  if (memberLists.issues.length > 0 || issues.length > 0) {
+  // readTypeDefinitions already carries the member-list issues.
+  if (issues.length > 0) {
     limitations.push(
-      `${String(memberLists.issues.length + issues.length)} metadata issue(s) leave some names or members unresolved.`,
+      `${String(issues.length)} metadata issue(s) leave some names, members or literals uncertain.`,
     );
     coverage.recordOmission("metadata issues");
   }
