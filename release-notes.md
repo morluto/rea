@@ -139,6 +139,7 @@
 * **call-graph:** report each node's coverage limits once, in relationship_coverage ([#15582](https://github.com/morluto/rea/issues/15582)) ([65499cd](https://github.com/morluto/rea/commit/65499cd329586468bc4ef8e9698dcd896551c2bc))
 * **ci:** retry transient release-host failures when fetching pinned fixtures ([#15426](https://github.com/morluto/rea/issues/15426)) ([53e892d](https://github.com/morluto/rea/commit/53e892d43e63dc2866aca55364efcbeb7f559a1b))
 * **ci:** run npm lifecycle hooks in selected host lanes ([#15169](https://github.com/morluto/rea/issues/15169)) ([91380cf](https://github.com/morluto/rea/commit/91380cff6a6ce8b82b042ceb4e5013f3cc87a9d0))
+* **ci:** use the Ubuntu Azure archive on Noble and Resolute ([#17341](https://github.com/morluto/rea/issues/17341)) ([cff9edb](https://github.com/morluto/rea/commit/cff9edbfbcf4bc859a0e17e847ef05b960271c61))
 * **cli:** base the array repeat hint on the field description ([9071a41](https://github.com/morluto/rea/commit/9071a418b75934b0290ddfab146061997771441c))
 * **cli:** honor index and open-ended output selectors ([#15417](https://github.com/morluto/rea/issues/15417)) ([dfc9875](https://github.com/morluto/rea/commit/dfc987577ed243c3e8e9f9ef6787077065f6cbd8))
 * **cli:** reject non-integer output filter indices ([#15491](https://github.com/morluto/rea/issues/15491)) ([2c78ff1](https://github.com/morluto/rea/commit/2c78ff1f755e6c13a0fe436de88aa3b1e9c96e00))
