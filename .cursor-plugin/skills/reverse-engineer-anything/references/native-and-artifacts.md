@@ -1314,6 +1314,17 @@ recover MQL source, report these header facts and say the body is not decoded.
 See
 [MetaTrader compiled programs](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/mql-programs.md).
 
+OLE compound files (magic `D0CF11E0A1B11AE1`) use `inspect_artifact` and
+`extract_artifact` (`compound-file`). Jump Lists, `Thumbs.db` and many
+installers are this container. Root metadata reports the header, allocation
+tables and directory counts; each reachable entry is an occurrence with its
+declared name, type, parent, tree links and allocated location. Stream contents
+stay opaque: a Jump List's `DestList`, a shell link target and thumbnail or
+document bytes are not interpreted, mini streams are unresolved, and a broken
+chain is reported rather than repaired. When asked to read a stream's contents,
+report the entry facts and say the bytes are not decoded. See
+[OLE compound file containers](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/compound-files.md).
+
 MCUboot firmware images (`0x96f3b83d` at offset 0; legacy `0x96f3b83c` v1 is
 refused) use `inspect_artifact` and `extract_artifact` (`mcuboot`). Root
 metadata records `load_address`, `header_size`, `protected_tlv_size`,

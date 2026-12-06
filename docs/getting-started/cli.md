@@ -659,6 +659,17 @@ rea extract-artifact ./Indicator.ex4 --json
 See [MetaTrader compiled programs](../guides/artifacts/mql-programs.md) for
 header facts, properties, resources and what is not decoded.
 
+Inventory an OLE compound file, such as a Jump List or `Thumbs.db`, and read
+its directory entry facts:
+
+```sh
+rea inspect-artifact ./f01b4d95cf55d32a.automaticDestinations-ms --json
+rea extract-artifact ./Thumbs.db --json
+```
+
+See [OLE compound file containers](../guides/artifacts/compound-files.md) for
+container and entry facts and which stream contents stay opaque.
+
 Inventory and extract an MCUboot (`0x96f3b83d`) firmware image:
 
 ```sh

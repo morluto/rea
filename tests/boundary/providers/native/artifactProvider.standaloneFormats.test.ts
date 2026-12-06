@@ -18,6 +18,10 @@ import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
 import { psxExe } from "../../../../src/domain/psxExe.fixture.js";
 import { windowsShortcutBytes } from "../../../fixtures/binaryDiagnostics/windowsShortcut.js";
 import { baml, bamlDocument, knownType } from "../../../fixtures/baml.js";
+import {
+  compoundFile,
+  compoundFileWithRoot,
+} from "../../../fixtures/compoundFile.js";
 import { createSqliteDatabaseFixture } from "../../../fixtures/sqlite/database.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { buildFv } from "../../../fixtures/uefiImage.js";
@@ -198,6 +202,48 @@ it.each([
     });
   },
 );
+
+it("inventories an OLE compound file through public inspection", async () => {
+  const directory = await createTestTempDirectory("rea-standalone-format-");
+  const path = join(directory, "sample.automaticDestinations-ms");
+  await writeFile(
+    path,
+    compoundFile({
+      entries: compoundFileWithRoot(1, [
+        { name: "Nested", type: 1, start: 0, size: 0, child: 2 },
+        // A type byte no format defines: it owns no child tree, but where the
+        // tree lists it is still a source fact.
+        { name: "mystery", type: 9, start: 0xffff_fffe, size: 0 },
+      ]),
+    }),
+  );
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+  expect(inspection.subject.root_format).toBe("compound-file");
+  // inventory_artifact is the only operation that reads a compound file, so a
+  // complete inspection leaves nothing for another probe to establish.
+  expect(inspection.next_probes).toEqual([]);
+  expect(
+    inspection.substeps[0]?.evidence.normalized_result.occurrences,
+  ).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        logical_path: "Nested",
+        entry_kind: "directory",
+      }),
+      expect.objectContaining({
+        logical_path: "Nested/mystery",
+        entry_kind: "metadata",
+      }),
+    ]),
+  );
+});
 
 it("keeps bytes that only resemble a pyc frame unsupported", async () => {
   const directory = await createTestTempDirectory("rea-standalone-format-");

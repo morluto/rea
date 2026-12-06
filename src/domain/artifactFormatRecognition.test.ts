@@ -520,6 +520,13 @@ it.each(["ex4", "ex5"] as const)(
   },
 );
 
+it("recognizes an OLE compound file by its signature", () => {
+  expect(recognize(Buffer.from("d0cf11e0a1b11ae1", "hex"))).toMatchObject({
+    state: "recognized",
+    format: "compound-file",
+  });
+});
+
 it("keeps a Godot pack whose content holds ustar at 257 without a valid tar header", () => {
   const pack = buildGodotPck(2, [
     { path: "a".repeat(153) + "ustar", data: Buffer.alloc(1024) },

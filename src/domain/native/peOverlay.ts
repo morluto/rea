@@ -100,6 +100,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "bflt",
   "esp-image",
   "fit",
+  "compound-file",
   "swf",
   "qualcomm-mbn",
   "apple-img4",

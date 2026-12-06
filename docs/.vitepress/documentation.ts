@@ -501,6 +501,11 @@ export const documentationSections = [
         "/mql-programs",
         "guides/artifacts/",
       ),
+      guideAtRoute(
+        "OLE compound file containers",
+        "/compound-files",
+        "guides/artifacts/",
+      ),
       guideAtRoute("WeChat mini-program wxapkg archives", "/wxapkg"),
       guideAtRoute("macOS flat installer packages", "/macos-pkg"),
       guideAtRoute(
