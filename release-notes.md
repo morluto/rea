@@ -938,6 +938,7 @@
 * **managed:** share projected member page construction ([#15786](https://github.com/morluto/rea/issues/15786)) ([71eeaf5](https://github.com/morluto/rea/commit/71eeaf584f2c8b2df04b32f6d55248b4ab7e7de6))
 * **managed:** share the resolved type name shape ([#17157](https://github.com/morluto/rea/issues/17157)) ([509541c](https://github.com/morluto/rea/commit/509541cf5539afdb04072e2ffab8e387c6de6d73))
 * **managed:** share unresolved type name cache writes ([#17406](https://github.com/morluto/rea/issues/17406)) ([ee8d013](https://github.com/morluto/rea/commit/ee8d013b0d7e299c593cb3eecc3748096b2ec9b0))
+* **managed:** share user string diagnostics ([#17411](https://github.com/morluto/rea/issues/17411)) ([e0234f6](https://github.com/morluto/rea/commit/e0234f6e1ea11f84b601462c829478b58953e6d6))
 * **managed:** tally graph node kinds once ([#15932](https://github.com/morluto/rea/issues/15932)) ([5a4b8c4](https://github.com/morluto/rea/commit/5a4b8c40b881cc40090df7ad216d0999a156939a))
 * **managed:** unify BAML record layouts ([#17289](https://github.com/morluto/rea/issues/17289)) ([7be04f6](https://github.com/morluto/rea/commit/7be04f6488bc460b34652bd52fb8eb461e475b3a))
 * **maven:** share dependency list projection ([#15930](https://github.com/morluto/rea/issues/15930)) ([fc0d417](https://github.com/morluto/rea/commit/fc0d41797db091c4e662e43ffbccc9eea09ea9c9))
