@@ -1,6 +1,7 @@
 import { stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -307,6 +308,34 @@ it("checks RELEASES entries against the package files beside it", async () => {
     observed_sha1: sha1Hex(delta),
     observed_bytes: delta.length,
   });
+});
+
+it("merges thousands of distinct package warnings in linear time", async () => {
+  // Each CP437-named member yields its own warning carrying the raw name, and
+  // the long shared prefix makes every string comparison expensive.
+  const prefix = `lib/net45/${"p".repeat(240)}`;
+  const writer = new ZipWriter(new Uint8ArrayWriter(), {
+    useUnicodeFileNames: false,
+    encodeText: (text) => Uint8Array.from(text, (char) => char.charCodeAt(0)),
+  });
+  // Below the 16384 default max_entries; the quadratic merge took ~5 s here.
+  const members = 14_000;
+  for (let index = 0; index < members; index += 1)
+    await writer.add(
+      `${prefix}${String(index).padStart(5, "0")}\u00e9.dll`,
+      new Uint8ArrayReader(new Uint8Array(0)),
+      { level: 0 },
+    );
+  const pkg = await writer.close();
+  const started = performance.now();
+  const report = reportOf(await inspectFile("DemoApp-1.0.0-full.nupkg", pkg));
+  const elapsed = performance.now() - started;
+  expect(
+    report.limitations.filter((limitation) =>
+      limitation.includes("CP437 fallback"),
+    ),
+  ).toHaveLength(members);
+  expect(elapsed).toBeLessThan(2_000);
 });
 
 it("charges every package check to one shared max_file_bytes allowance", async () => {
