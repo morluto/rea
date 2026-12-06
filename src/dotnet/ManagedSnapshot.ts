@@ -23,7 +23,10 @@ import {
   carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
-import { DEFAULT_MANAGED_SNAPSHOT_BYTES } from "../domain/managed/managedInspectionLimits.js";
+import {
+  DEFAULT_MANAGED_SNAPSHOT_BYTES,
+  managedSnapshotLimit,
+} from "../domain/managed/managedInspectionLimits.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { RegularFileChangedError } from "../filesystem/RegularFile.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
@@ -80,16 +83,7 @@ const managedSnapshotCapacityError = (
     {
       retryable: false,
       remediationAction: `Increase max_snapshot_bytes above ${String(maxBytes)} bytes on the next inspection to admit the complete selected file. No REA restart is required. Metadata representation, transport and host memory limits remain independent; repeating the unchanged request cannot raise this budget.`,
-      limit: {
-        control_kind: "parameter",
-        parameter: "max_snapshot_bytes",
-        effective_value: maxBytes,
-        unit: "bytes",
-        minimum: 1,
-        maximum: Number.MAX_SAFE_INTEGER,
-        default_value: DEFAULT_MANAGED_SNAPSHOT_BYTES,
-        applies_at: "next_call",
-      },
+      limit: managedSnapshotLimit(maxBytes),
     },
   );
 
