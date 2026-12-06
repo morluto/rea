@@ -1236,6 +1236,7 @@
 * **setup:** share packaged terminal verification ([#15997](https://github.com/morluto/rea/issues/15997)) ([2f48f57](https://github.com/morluto/rea/commit/2f48f57d3a24cd2a24c21bd2e9e601c33fe18bde))
 * **setup:** share registration inspection preflight ([#15477](https://github.com/morluto/rea/issues/15477)) ([0f37268](https://github.com/morluto/rea/commit/0f372680a304436f0ff601dcdb3a7e3660e5fdca))
 * **setup:** share registration path containment ([#15597](https://github.com/morluto/rea/issues/15597)) ([67a348e](https://github.com/morluto/rea/commit/67a348e60e326b776070e0ed7e064aaed14d37fb))
+* share BAML summary presence counts ([#17631](https://github.com/morluto/rea/issues/17631)) ([fe37ded](https://github.com/morluto/rea/commit/fe37ded961435ceead1142a6e41bba43e6aa0a8a))
 * share the plist scalar limitation check ([#17625](https://github.com/morluto/rea/issues/17625)) ([5a54121](https://github.com/morluto/rea/commit/5a54121ff5d491d45f77c8cad86fc3e3903da520))
 * **shortcut:** share evidence range selection ([#15681](https://github.com/morluto/rea/issues/15681)) ([1ff9d32](https://github.com/morluto/rea/commit/1ff9d32b355891ad8da30e190d1668cf68dc76b5))
 * **shortcuts:** share LinkInfo string reading ([#15492](https://github.com/morluto/rea/issues/15492)) ([5716798](https://github.com/morluto/rea/commit/57167985fa4cbd8f990bfc0564cca9191539363f))
