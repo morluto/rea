@@ -400,7 +400,11 @@ export class XzTarStream implements TarByteStream {
   readonly #output: Readable;
   readonly #queue: Buffer[] = [];
   #queuedBytes = 0;
-  #state: "open" | "ended" | { readonly failure: unknown } = "open";
+  #state:
+    | "open"
+    | "ended"
+    | { readonly failure: unknown; readonly origin: "charge" | "decoder" } =
+    "open";
   #wake: (() => void) | undefined;
   #closed = false;
 
@@ -430,7 +434,7 @@ export class XzTarStream implements TarByteStream {
       try {
         this.charge(chunk.length);
       } catch (failure: unknown) {
-        this.#state = { failure };
+        this.#state = { failure, origin: "charge" };
         this.#output.destroy();
         this.#notify();
         return;
@@ -445,7 +449,7 @@ export class XzTarStream implements TarByteStream {
       this.#notify();
     });
     this.#output.once("error", (failure: unknown) => {
-      if (this.#state === "open") this.#state = { failure };
+      if (this.#state === "open") this.#state = { failure, origin: "decoder" };
       this.#notify();
     });
   }
@@ -514,7 +518,9 @@ export class XzTarStream implements TarByteStream {
       if (state === "ended") return undefined;
       if (state !== "open") {
         this.#state = "ended";
-        throw xzStreamFailure(state.failure, this.#position);
+        throw state.origin === "charge"
+          ? state.failure
+          : xzStreamFailure(state.failure, this.#position);
       }
       this.#output.resume();
       await new Promise<void>((resolve) => {

@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { crc32, deflateRawSync, gzipSync } from "node:zlib";
 import { buffer } from "node:stream/consumers";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { waitFor } from "../../../tests/support/testWait.js";
 
@@ -21,12 +21,20 @@ import type {
   ArtifactReaderTraversal,
   ArtifactTraversalOmission,
 } from "../../resources/index.js";
-import { TarArtifactReader } from "./TarArtifactReader.js";
+import {
+  TarArtifactReader,
+  XZ_TAR_PREFLIGHT_MAX_BYTES,
+} from "./TarArtifactReader.js";
 import { walkTar } from "./TarWalk.js";
 import { DEFAULT_TAR_READER_LIMITS } from "../../domain/artifactReaderLimits.js";
-import { GzipTarStream, TarStreamEnded } from "./TarByteStream.js";
+import {
+  GzipTarStream,
+  replaceXzDecoderForTests,
+  TarStreamEnded,
+} from "./TarByteStream.js";
 import {
   gzipTarFixture,
+  xzCompress,
   xzTarFixture,
   RELEASE_TAR_MEMBERS,
   tarFixture,
@@ -44,6 +52,8 @@ const gnuLongNameMember = (path: string): TarFixtureMember => ({
 
 const write = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-tar-", name, bytes);
+
+afterEach(() => replaceXzDecoderForTests(undefined));
 
 const read = async (bytes: Buffer, options: { expanded?: number } = {}) => {
   const reader = new TarArtifactReader(
@@ -112,6 +122,13 @@ describe("tar recognition", () => {
     v7[0] = (v7[0] ?? 0) ^ 1;
     expect(recognizeTarPrefix(v7)).toBeUndefined();
   });
+
+  it("rejects reserved XZ stream flags even with a matching header CRC", () => {
+    const bytes = xzTarFixture([{ name: "a.txt", data: "a" }]);
+    bytes[7] = 0x14;
+    bytes.writeUInt32LE(crc32(bytes.subarray(6, 8)), 8);
+    expect(recognizeTarPrefix(bytes)).toBeUndefined();
+  });
 });
 
 it("inventories v7 headers from an xz carrier", async () => {
@@ -138,6 +155,12 @@ describe.each([
   ["gzip", gzipTarFixture, "gzip"],
   ["xz", xzTarFixture, "xz"],
 ] as const)("%s tar inventory", (_name, build, compression) => {
+  const wrap = (body: Buffer): Buffer =>
+    compression === "gzip"
+      ? gzipSync(body)
+      : compression === "xz"
+        ? xzCompress(body)
+        : body;
   it("lists members with modes, links and complete coverage", async () => {
     const result = await read(build(RELEASE_TAR_MEMBERS));
     expect(
@@ -250,13 +273,12 @@ describe.each([
     const bad = tarHeader({ name: "b.txt" }, 1);
     bad[0] = (bad[0] ?? 0) ^ 1;
     const result = await read(
-      compression === "gzip"
-        ? gzipSync(Buffer.concat([good, bad, Buffer.alloc(1536)]))
-        : Buffer.concat([good, bad, Buffer.alloc(1536)]),
+      wrap(Buffer.concat([good, bad, Buffer.alloc(1536)])),
     );
     expect(result.entries.map((entry) => entry.path)).toEqual(["a.txt"]);
     expect(result.coverage[0]?.status).toBe("unknown");
     expect(result.metadata).toMatchObject({
+      compression,
       end_state: "malformed",
       end_offset: 1024,
     });
@@ -269,9 +291,10 @@ describe.each([
         tarMembers([{ name: "a.txt", data: "a" }]),
         Buffer.alloc(512 + bytes),
       ]);
-      const result = await read(compression === "gzip" ? gzipSync(body) : body);
+      const result = await read(wrap(body));
       expect(result.entries.map((entry) => entry.path)).toEqual(["a.txt"]);
       expect(result.metadata).toMatchObject({
+        compression,
         end_state: "truncated",
         end_offset: 1024,
       });
@@ -287,9 +310,10 @@ describe.each([
       Buffer.alloc(509),
       Buffer.from("more"),
     ]);
-    const result = await read(compression === "gzip" ? gzipSync(body) : body);
+    const result = await read(wrap(body));
     expect(result.entries.map((entry) => entry.path)).toEqual(["a.txt"]);
     expect(result.metadata).toMatchObject({
+      compression,
       end_state: "malformed",
       end_offset: 1024,
       trailing_nonzero_bytes: 8,
@@ -303,7 +327,8 @@ describe.each([
       Buffer.alloc(1024),
       Buffer.from("tail"),
     ]);
-    const result = await read(compression === "gzip" ? gzipSync(body) : body);
+    const result = await read(wrap(body));
+    expect(result.metadata?.compression).toBe(compression);
     expect(result.coverage).toEqual([
       {
         status: "unknown",
@@ -487,6 +512,16 @@ describe("gzip expansion", () => {
     });
   });
 
+  it("preserves the expansion limit for xz output", async () => {
+    const bytes = xzTarFixture([
+      { name: "zeros.bin", data: Buffer.alloc(256 * 1024) },
+    ]);
+    await expect(read(bytes, { expanded: 64 * 1024 })).rejects.toMatchObject({
+      reason: "limit",
+      readerLimit: { parameter: "artifact_limits.expanded_bytes" },
+    });
+  });
+
   it("charges expansion as zlib produces it, so an idle reader cannot queue past the allowance", async () => {
     const path = await write(
       "zeros.tar.gz",
@@ -539,6 +574,65 @@ describe("gzip expansion", () => {
         "first",
         "second",
       ]);
+    } finally {
+      await reader.close();
+    }
+  });
+});
+
+describe("xz preflight", () => {
+  it("rejects a large dictionary before native decoding", async () => {
+    const bytes = xzTarFixture([{ name: "notes.txt", data: "hello" }]);
+    const headerStart = 12;
+    const headerSize = (bytes[headerStart]! + 1) * 4;
+    expect(bytes[headerStart + 2]).toBe(0x21);
+    expect(bytes[headerStart + 3]).toBe(0x01);
+    bytes[headerStart + 4] = 40; // LZMA2 dictionary property: 4 GiB - 1.
+    bytes.writeUInt32LE(
+      crc32(bytes.subarray(headerStart, headerStart + headerSize - 4)),
+      headerStart + headerSize - 4,
+    );
+    let decoderCalls = 0;
+    replaceXzDecoderForTests({
+      decompressStream: (input) => {
+        decoderCalls++;
+        return input as unknown as ReadableStream<Buffer>;
+      },
+    });
+    await expect(read(bytes)).rejects.toMatchObject({
+      reason: "limit",
+      fixedAllowance: {
+        name: "The XZ LZMA2 dictionary allowance",
+        limit: 128 * 1024 * 1024,
+      },
+    });
+    expect(decoderCalls).toBe(0);
+  });
+
+  it("refuses a carrier beyond the bounded preflight buffer", async () => {
+    const path = await write(
+      "large.tar.xz",
+      xzTarFixture([{ name: "notes.txt", data: "hello" }]),
+    );
+    const handle = await open(path, "r+");
+    try {
+      await handle.truncate(XZ_TAR_PREFLIGHT_MAX_BYTES + 1);
+    } finally {
+      await handle.close();
+    }
+    const reader = new TarArtifactReader(path);
+    try {
+      await expect(async () => {
+        for await (const _entry of reader.entries()) {
+          // Preparation must refuse before yielding any entry.
+        }
+      }).rejects.toMatchObject({
+        reason: "limit",
+        fixedAllowance: {
+          name: "The XZ tar compressed preflight allowance",
+          limit: XZ_TAR_PREFLIGHT_MAX_BYTES,
+        },
+      });
     } finally {
       await reader.close();
     }

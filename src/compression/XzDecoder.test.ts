@@ -9,7 +9,7 @@ import {
   replaceXzBindingForTests,
   XZ_DICTIONARY_MAX_BYTES,
   xzUncompressedSize,
-} from "./xzDecoder.js";
+} from "./XzDecoder.js";
 
 afterEach(() => {
   replaceXzBindingForTests(undefined);

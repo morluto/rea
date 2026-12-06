@@ -323,7 +323,11 @@ export const hasXzStreamHeader = (bytes: Uint8Array): boolean => {
   if (!hasXzMagic(bytes)) return false;
   const flags0 = bytes[6]!;
   const flags1 = bytes[7]!;
-  if (flags0 !== 0x00 || XZ_CHECK_BYTES[flags1 & 0x0f] === undefined)
+  if (
+    flags0 !== 0x00 ||
+    (flags1 & 0xf0) !== 0 ||
+    XZ_CHECK_BYTES[flags1 & 0x0f] === undefined
+  )
     return false;
   const declared =
     (bytes[8]! | (bytes[9]! << 8) | (bytes[10]! << 16) | (bytes[11]! << 24)) >>>

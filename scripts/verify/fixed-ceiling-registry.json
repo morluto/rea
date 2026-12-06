@@ -202,6 +202,17 @@
       "reason": "Duplicate-blob verification work is bounded by the carrier's own file size, so the bound grows with the admitted input."
     }
   },
+  "src/artifacts/tar/TarArtifactReader.ts": {
+    "\"The XZ LZMA2 dictionary allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the XZ decoder's declared LZMA2 dictionary before native allocation; the existing Debian XZ path uses the same 128 MiB ceiling."
+    },
+    "\"The XZ tar compressed preflight allowance\"": {
+      "class": "pending",
+      "issue": 14236,
+      "reason": "Bounds the compressed bytes held for whole-stream XZ preflight before native decoding; a streaming preflight would remove this fixed representation allowance."
+    }
+  },
   "src/browser/WebBundleAnalysisWorker.ts": {
     "\"The web-bundle worker transfer allowance\"": {
       "class": "pending",

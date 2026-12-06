@@ -8,6 +8,10 @@ import { setImmediate } from "node:timers/promises";
 
 import { artifactExpansionBudgetBytes } from "../../domain/artifactExpansionBudget.js";
 import { Budget } from "../../domain/budget.js";
+import {
+  inspectXzStreams,
+  XZ_DICTIONARY_MAX_BYTES,
+} from "../../compression/XzDecoder.js";
 import type { TarMetadata } from "../../domain/formatMetadata/packageAndGameMetadata.js";
 import type { ArtifactFormatMetadata } from "../../domain/artifactFormatMetadata.js";
 import { hasGzipMagic } from "../../domain/tarFormat.js";
@@ -16,10 +20,13 @@ import {
   ArtifactFileSource,
   ArtifactReaderFailure,
   ArtifactResourceScope,
+  artifactFixedLimitFailure,
   artifactReaderLimitFailure,
   assertArtifactReadActive,
   assertProducedEntry,
   copyArtifactEntry,
+  malformedArtifact,
+  truncatedArtifact,
   type ArtifactEntry,
   type ArtifactReader,
   type ArtifactReaderTraversal,
@@ -42,6 +49,8 @@ import { walkTar, type TarMember } from "./TarWalk.js";
 const CHUNK_BYTES = 64 * 1024;
 /** Enough bytes to tell a gzip or xz carrier header from a plain tar block. */
 const TAR_COMPRESSION_PROBE_BYTES = 16;
+/** Bounds the compressed preflight buffer before any native XZ allocation. */
+export const XZ_TAR_PREFLIGHT_MAX_BYTES = 64 * 1024 * 1024;
 
 type TarEntry = ArtifactEntry & {
   readonly formatMetadata: Extract<
@@ -224,6 +233,53 @@ export class TarArtifactReader implements ArtifactReader {
     this.#inflation = new Budget(
       this.#expandedBytes ?? artifactExpansionBudgetBytes(initial.size),
     );
+    if (compression === "xz") {
+      if (initial.size > XZ_TAR_PREFLIGHT_MAX_BYTES)
+        throw artifactFixedLimitFailure(
+          {
+            name: "The XZ tar compressed preflight allowance",
+            kind: "input",
+            limit: XZ_TAR_PREFLIGHT_MAX_BYTES,
+            unit: "bytes",
+          },
+          `XZ tar carrier has ${String(initial.size)} bytes, above the ${String(XZ_TAR_PREFLIGHT_MAX_BYTES)}-byte compressed preflight allowance. This release has no runtime override.`,
+          "memory",
+        );
+      const compressed = await readArtifactFileBytes(
+        "tar",
+        handle,
+        0,
+        initial.size,
+        initial.size,
+        signal,
+      );
+      const preflight = inspectXzStreams(compressed, this.#inflation.maximum);
+      if (!preflight.ok) {
+        const failure = preflight.error;
+        if (failure.kind === "too_large")
+          throw artifactReaderLimitFailure(
+            "artifact_limits.expanded_bytes",
+            this.#inflation.maximum,
+            "bytes",
+            undefined,
+            "memory",
+          );
+        if (failure.kind === "dictionary_too_large")
+          throw artifactFixedLimitFailure(
+            {
+              name: "The XZ LZMA2 dictionary allowance",
+              kind: "work",
+              limit: XZ_DICTIONARY_MAX_BYTES,
+              unit: "bytes",
+            },
+            `XZ tar carrier declares a ${String(failure.dictionaryBytes)}-byte LZMA2 dictionary, above the ${String(XZ_DICTIONARY_MAX_BYTES)}-byte allowance. This release has no runtime override.`,
+            "memory",
+          );
+        if (failure.kind === "truncated")
+          throw truncatedArtifact("xz", "XZ tar carrier is truncated.");
+        throw malformedArtifact("xz", "XZ tar carrier is malformed.");
+      }
+    }
     const stream: TarByteStream =
       compression === "none"
         ? new PlainTarStream(handle, initial.size)

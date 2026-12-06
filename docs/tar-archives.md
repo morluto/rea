@@ -83,6 +83,7 @@ extraction never writes outside its fresh output root.
   same prefix bound used for a maximal RFC 1952 extra field and the compressed
   tar header probe. The inflated probe remains bounded.
 - Gzip and xz decompression, including the preparation pass, is charged to the archive plaintext-work allowance `artifact_limits.expanded_bytes`. Its default is the larger of 256 MiB and 500 times the file size.
+- Before XZ decoding, a bounded preflight checks every block's LZMA2 dictionary and declared uncompressed size. The compressed preflight buffer is limited to 64 MiB and each dictionary to 128 MiB; neither fixed allowance has a runtime override in this release.
 - Members opened in archive order share one forward decompression. A member opened out of order starts a new decompression, which is charged again.
 - `artifact_limits.tar.extended_header_bytes` (default 1 MiB) bounds one pax or GNU long-name record.
 - `artifact_limits.tar.metadata_bytes` (default 64 MiB) bounds retained member metadata: a fixed 512 bytes per member plus its path, link, and extended PAX owner names. A refusal reports either field in `details.reader_limit`.

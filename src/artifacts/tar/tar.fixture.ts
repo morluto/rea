@@ -94,12 +94,15 @@ export const gzipTarFixture = (members: readonly TarFixtureMember[]): Buffer =>
   gzipSync(tarFixture(members));
 
 /** An XZ-compressed tar archive, built with the native binding the reader uses. */
-export const xzTarFixture = (members: readonly TarFixtureMember[]): Buffer => {
+export const xzCompress = (bytes: Uint8Array): Buffer => {
   const xz = (createRequire(import.meta.url) as typeof require)(
     "@napi-rs/lzma/xz",
   ) as { compressSync(input: Uint8Array): Buffer };
-  return xz.compressSync(tarFixture(members));
+  return xz.compressSync(bytes);
 };
+
+export const xzTarFixture = (members: readonly TarFixtureMember[]): Buffer =>
+  xzCompress(tarFixture(members));
 
 /** Add one RFC 1952 extra subfield to a gzipSync member. */
 export const withGzipExtraField = (gzip: Buffer, size: number): Buffer => {
