@@ -25,6 +25,7 @@ import type { PeImportsService } from "../application/binaryDiagnostics/PeImport
 import type { PeLoadConfigService } from "../application/binaryDiagnostics/PeLoadConfigService.js";
 import type { MachoFunctionStartsService } from "../application/binaryDiagnostics/MachoFunctionStartsService.js";
 import type { PeUnwindRangesService } from "../application/binaryDiagnostics/PeUnwindRangesService.js";
+import type { NsisInstallerService } from "../application/binaryDiagnostics/NsisInstallerService.js";
 import type { PeOverlayService } from "../application/binaryDiagnostics/PeOverlayService.js";
 import type { PeResourcesService } from "../application/binaryDiagnostics/PeResourcesService.js";
 import type { RecordedCrashService } from "../application/binaryDiagnostics/RecordedCrashService.js";
@@ -165,6 +166,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<PeOverlayService>,
+  nsisInstaller: ((service) => ({
+    inspect_nsis_installer: {
+      admission: "application",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<NsisInstallerService>,
   releaseExposure: ((service) => ({
     audit_release_exposure: {
       admission: "sdk",

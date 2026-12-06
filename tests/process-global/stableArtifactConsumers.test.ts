@@ -4,11 +4,13 @@ import { inspectMavenGradleMetadataInputSchema } from "../../src/domain/java/mav
 import { mavenPomFixture } from "../../src/java/MavenGradleMetadata.fixture.js";
 import { unknownTarget } from "../../src/domain/targetIdentity.js";
 import { PeLoadConfigProvider } from "../../src/native/pe/PeLoadConfigProvider.js";
+import { NsisInstallerProvider } from "../../src/native/pe/NsisInstallerProvider.js";
 import { PeOverlayProvider } from "../../src/native/pe/PeOverlayProvider.js";
 import { createArtifactAnalysisResources } from "../../src/providers/artifactResourceFailure.js";
 import { ReleaseExposureReader } from "../../src/artifacts/ReleaseExposureReader.js";
 import { BinaryHardeningProvider } from "../../src/native/hardening/BinaryHardeningProvider.js";
 import { inspectPeLoadConfigInputSchema } from "../../src/domain/native/peLoadConfig.js";
+import { inspectNsisInstallerInputSchema } from "../../src/domain/native/nsisInstaller.js";
 import { inspectPeOverlayInputSchema } from "../../src/domain/native/peOverlay.js";
 import { inspectBinaryHardeningInputSchema } from "../../src/domain/native/binaryHardening.js";
 import { open, writeFile, type FileHandle } from "node:fs/promises";
@@ -25,8 +27,7 @@ const fault = vi.hoisted(() => ({
   onClose: undefined as (() => void) | undefined,
   readFailure: undefined as { cause: unknown } | undefined,
   laterReadFailure: undefined as
-    | { position: number; cause: unknown }
-    | undefined,
+    { position: number; cause: unknown } | undefined,
 }));
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -1385,6 +1386,7 @@ const stableArtifactProviders = [
   ["PE certificates", () => new PeCertificatesProvider()],
   ["PE load configuration", () => new PeLoadConfigProvider()],
   ["PE overlay", () => new PeOverlayProvider()],
+  ["NSIS installer", () => new NsisInstallerProvider()],
   ["release exposure", () => new ReleaseExposureReader()],
   ["binary hardening", () => new BinaryHardeningProvider()],
   ["PE imports", () => new PeImportsProvider()],
@@ -1479,6 +1481,11 @@ const inspectFileFailure = (
   if (provider instanceof PeLoadConfigProvider)
     return provider.inspect(
       inspectPeLoadConfigInputSchema.parse({ path }),
+      options,
+    );
+  if (provider instanceof NsisInstallerProvider)
+    return provider.inspect(
+      inspectNsisInstallerInputSchema.parse({ path }),
       options,
     );
   if (provider instanceof PeOverlayProvider)

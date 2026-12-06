@@ -2094,6 +2094,16 @@ Reports where the PE image ends on disk and the bytes appended after it. A
 certificate table inside that span is split from the other ranges. Use
 `--max-file-bytes` to set the read budget. See [PE overlay](../guides/native/pe-overlay.md).
 
+### NSIS installer
+
+```sh
+rea inspect-nsis-installer /absolute/path/to/setup.exe --json
+```
+
+Detects an NSIS installer after a PE image and reports its first header and how
+the header block is compressed, without decompressing it. Use `--max-file-bytes`
+to set the read budget. See [NSIS installer](../guides/native/nsis-installer.md).
+
 ### Binary hardening
 
 ```sh

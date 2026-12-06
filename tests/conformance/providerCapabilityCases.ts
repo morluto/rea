@@ -166,6 +166,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   machoFunctionStarts: {
     cases: ["tests/acceptance/machoFunctionStartsCli.test.ts"],
   },
+  nsisInstaller: { cases: ["tests/acceptance/nsisInstallerCli.test.ts"] },
   peOverlay: { cases: ["tests/acceptance/peOverlayCli.test.ts"] },
   peResources: { cases: ["tests/acceptance/applications/peResources.test.ts"] },
   nugetNupkg: { cases: ["tests/acceptance/nugetNupkgCli.test.ts"] },
