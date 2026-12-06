@@ -12,6 +12,7 @@ import {
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
+import { createSummaryTextBound } from "./analysisViewText.js";
 import { boundedList } from "../boundedList.js";
 
 /** Namespaces listed in the summary; the rest stay in the complete parent. */
@@ -58,17 +59,9 @@ export const projectUniffiLibraryView = (
   if (!parsed.ok) return parsed;
   const report = parsed.value;
   let textTruncated = false;
-  const bound = (value: string): string => {
-    if (value.length <= SUMMARY_TEXT_UNITS) return value;
+  const bound = createSummaryTextBound(SUMMARY_TEXT_UNITS, () => {
     textTruncated = true;
-    const last = value.charCodeAt(SUMMARY_TEXT_UNITS - 1);
-    return value.slice(
-      0,
-      last >= 0xd800 && last <= 0xdbff
-        ? SUMMARY_TEXT_UNITS - 1
-        : SUMMARY_TEXT_UNITS,
-    );
-  };
+  });
   const listed = boundedList(report.namespaces, SUMMARY_NAMESPACES);
   const summary = {
     artifact: report.artifact,
