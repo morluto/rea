@@ -394,6 +394,7 @@ it("drains a late valid observation before saving and prevents it from entering 
     },
   });
   await call(test.client, "open_binary", { path: test.first });
+  const admitted = await bundle(test.client);
   const earlier = test.client.callTool({
     name: "address_name",
     arguments: query,
@@ -423,11 +424,16 @@ it("drains a late valid observation before saving and prevents it from entering 
     expect(reset.isError, JSON.stringify(reset)).not.toBe(true);
     expect(next.isError, JSON.stringify(next)).not.toBe(true);
     const saved = parseEvidenceBundle(JSON.parse(await readFile(path, "utf8")));
-    expect(saved.records).toHaveLength(1);
-    expect(saved.records[0]).toMatchObject({
-      operation: "address_name",
-      normalized_result: "late-before-reset",
-    });
+    expect(saved.records).toHaveLength(admitted.records.length + 1);
+    expect(saved.records).toEqual(
+      expect.arrayContaining([
+        ...admitted.records,
+        expect.objectContaining({
+          operation: "address_name",
+          normalized_result: "late-before-reset",
+        }),
+      ]),
+    );
     expect(reset.structuredContent).toMatchObject({
       result: cleared(saved, true),
     });

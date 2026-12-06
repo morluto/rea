@@ -390,6 +390,22 @@ before abandoning deep analysis or repeating the same cold import. The default
 `update_analysis_settings` using `ghidra.startup_timeout_ms`. Changing the
 server's launch environment instead requires a new REA process.
 
+## Choose a deep provider for the task
+
+When `binary_session` reports `selection_required`, use the
+`provider_selection_required` guidance for the operations you need. If an
+attempted operation returns `ambiguous`, use its `details.candidate_ids`.
+For tasks that need several operations, request `detail: "complete"` and check
+each candidate's capabilities, effects, and limitations across the task.
+Treat eligibility as evidence of compatibility for this target. Base claims
+about analysis quality on the results you observe.
+
+Reopen the same target with the chosen concrete `provider_id`. Confirm the
+provider and version in `analysis_provider_binding` before running deep
+analysis. If the bound engine fails, report its error and switch only when
+the task calls for a different engine. Keep observations attributed to the
+engine that produced them.
+
 ## Continue when no route recognizes the file
 
 A `file_format_rejected` refusal means no REA format route reads the file, not

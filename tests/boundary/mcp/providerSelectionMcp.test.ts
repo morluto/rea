@@ -26,8 +26,10 @@ import type { BinarySession } from "../../../src/application/binary/BinarySessio
 
 import {
   createAnalysisExecution,
+  type AnalysisOperation,
   type AnalysisProviderCandidate,
   type AnalysisProviderInspectionOptions,
+  type CapabilityDescriptor,
   type ProviderIdentity,
 } from "../../../src/ports/AnalysisProvider.js";
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
@@ -406,13 +408,133 @@ const expectRefreshedExplicitBinding = async (mcp: Client): Promise<void> => {
 };
 
 describe("provider selection over MCP", () => {
+  it.each([
+    { ghidra: "unavailable", choices: ["hopper", "ida"], selected: "ida" },
+    { ghidra: "absent", choices: ["hopper", "ida"], selected: "hopper" },
+    {
+      ghidra: "available",
+      choices: ["ghidra", "hopper", "ida"],
+      selected: "ghidra",
+    },
+  ])(
+    "offers every provider with a complete binary overview source when Ghidra is $ghidra",
+    async ({ ghidra, choices, selected }) => {
+      const target = await createStubHopperProject("rea-overview-provider-");
+      const starts: string[] = [];
+      const overviewResult = {
+        document: "fixture",
+        procedure_count: 0,
+        string_count: 0,
+      };
+      const observations: Partial<Record<AnalysisOperation, unknown>> = {
+        read_binary_inventory_summary: overviewResult,
+        current_document: "fixture",
+        list_documents: ["fixture"],
+      };
+      const overviewCandidate = (
+        id: string,
+        operations: readonly CapabilityDescriptor["operation"][],
+        available = true,
+      ): AnalysisProviderCandidate => {
+        const provider = candidate(id, starts, available);
+        return {
+          ...provider,
+          capabilities: () =>
+            operations.map((operation) => ({
+              ...capability(provider.identity()),
+              operation,
+            })),
+          createClient: (binary, profile, context) => {
+            const client = provider.createClient(binary, profile, context);
+            return {
+              ...client,
+              execute: (operation) =>
+                Promise.resolve(
+                  ok(
+                    createAnalysisExecution(
+                      observations[operation] ?? [],
+                      profile?.provider ?? provider.identity(),
+                    ),
+                  ),
+                ),
+            };
+          },
+        };
+      };
+      const session = composeBinarySession(
+        new AnalysisProviderRegistry([
+          overviewCandidate("ida", [
+            "list_documents",
+            "list_procedures",
+            "list_strings",
+          ]),
+          overviewCandidate("partial", ["current_document", "list_procedures"]),
+          overviewCandidate("hopper", [
+            "current_document",
+            "list_procedures",
+            "list_strings",
+          ]),
+          ...(ghidra === "absent"
+            ? []
+            : [
+                overviewCandidate(
+                  "ghidra",
+                  ["read_binary_inventory_summary"],
+                  ghidra === "available",
+                ),
+              ]),
+        ]),
+      );
+      const { client } = await createApplicationMcpHarness({ session });
+      const open = (provider_id: string) =>
+        client.callTool({
+          name: "open_binary",
+          arguments: { path: target, provider_id },
+        });
+      const overview = () =>
+        client.callTool({ name: "binary_overview", arguments: {} });
+
+      expect((await open("auto")).isError).not.toBe(true);
+      const pending = await overview();
+      expect(pending.isError).toBe(true);
+      expect(parseMcpToolError(pending)).toMatchObject({
+        error: {
+          code: "capability_unavailable",
+          details: {
+            operation: "binary_overview",
+            selection_reason: "ambiguous",
+            candidate_ids: choices,
+          },
+        },
+      });
+      const status = await sessionStatusOf(client, { detail: "summary" });
+      expect(
+        expandToolAvailability(status.parsed.tool_availability).find(
+          ({ name }) => name === "binary_overview",
+        ),
+      ).toMatchObject({
+        reason: "provider_selection_required",
+        remediation: expect.stringContaining(`one of: ${choices.join(", ")}.`),
+      });
+      expect(starts).toEqual([]);
+
+      expect((await open(selected)).isError).not.toBe(true);
+      const observed = await overview();
+      expect(observed.isError).not.toBe(true);
+      expect(structured(observed)).toMatchObject({
+        normalized_result: overviewResult,
+      });
+      expect(starts).toEqual([selected]);
+    },
+  );
+
   it("keeps open_binary and binary_session binding semantics exact", async () => {
     const target = await createStubHopperProject("rea-provider-mcp-");
     const starts: string[] = [];
     const session = composeBinarySession(
       new AnalysisProviderRegistry([
         candidate("beta", starts),
-        candidate("alpha", starts),
+        candidate("alpha", starts, true, true),
       ]),
     );
     const server = createServer(
@@ -461,9 +583,34 @@ describe("provider selection over MCP", () => {
     expect(malformed.isError).toBe(true);
     expect(starts).toEqual([]);
 
-    const ambiguous = await mcp.callTool({
+    const pending = await mcp.callTool({
       name: "open_binary",
       arguments: { path: target },
+    });
+    expect(pending.isError).not.toBe(true);
+    for (const detail of ["summary", "complete"] as const) {
+      const status = await sessionStatusOf(mcp, { detail });
+      expect(status.parsed).toMatchObject({
+        open: true,
+        analysis_provider_selection_state: "selection_required",
+        analysis_provider_binding: null,
+        analysis_provider_candidates: [
+          { provider: { id: "alpha", version: "1" }, eligibility: "eligible" },
+          { provider: { id: "beta", version: "1" }, eligibility: "eligible" },
+        ],
+      });
+      expect(
+        expandToolAvailability(status.parsed.tool_availability).find(
+          ({ name }) => name === "read_bytes",
+        ),
+      ).toMatchObject({
+        reason: "provider_selection_required",
+        remediation: expect.stringMatching(/one of: alpha\.$/u),
+      });
+    }
+    const ambiguous = await mcp.callTool({
+      name: "read_bytes",
+      arguments: { address: "0x1000", length: 4 },
     });
     expect(ambiguous.isError).toBe(true);
     expect(structured(ambiguous)).toMatchObject({
@@ -472,9 +619,7 @@ describe("provider selection over MCP", () => {
         details: {
           selection_reason: "ambiguous",
           requested_provider_id: "auto",
-          candidate_ids: ["alpha", "beta"],
-          target_at_open_completion: null,
-          provider_id_at_open_completion: null,
+          candidate_ids: ["alpha"],
         },
       },
     });
@@ -577,10 +722,12 @@ it("offers admitted providers and retains unconfigured rejections", async () => 
   await server.connect(serverTransport);
   await mcp.connect(clientTransport);
 
-  const ambiguous = await mcp.callTool({
+  const pending = await mcp.callTool({
     name: "open_binary",
     arguments: { path: target },
   });
+  expect(pending.isError).not.toBe(true);
+  const ambiguous = await mcp.callTool({ name: "address_name", arguments: {} });
   expect(ambiguous.isError).toBe(true);
   expect(structured(ambiguous)).toMatchObject({
     error: {
@@ -676,6 +823,7 @@ const candidateStatus = (candidates: unknown) =>
         ({
           provider,
           selected,
+          eligibility,
           selection_source,
           availability,
           target_support,
@@ -694,6 +842,7 @@ const candidateStatus = (candidates: unknown) =>
           return {
             provider,
             selected,
+            eligibility,
             selection_source,
             availability: state(availability),
             target_support: state(target_support),
@@ -1291,6 +1440,7 @@ const candidate = (
   id: string,
   starts: string[],
   available = true,
+  readsBytes = false,
 ): AnalysisProviderCandidate => {
   const identity: ProviderIdentity = {
     id,
@@ -1299,7 +1449,12 @@ const candidate = (
   };
   return {
     identity: () => identity,
-    capabilities: () => [capability(identity)],
+    capabilities: () => [
+      capability(identity),
+      ...(readsBytes
+        ? [{ ...capability(identity), operation: "read_bytes" as const }]
+        : []),
+    ],
     inspectAvailability: () =>
       available
         ? {

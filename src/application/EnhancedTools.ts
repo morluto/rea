@@ -1,6 +1,7 @@
 import { boundedList } from "../domain/boundedList.js";
 import { withRequiredLimitedDirections } from "../domain/relationshipCoverage.js";
 import { permitsCapabilityFallback } from "./CapabilityFallback.js";
+import { BINARY_OVERVIEW_SOURCES } from "./BinaryOverviewSources.js";
 import { withOverviewInventoryCoverage } from "../domain/native/inventoryCoverage.js";
 import type { NativeCallGraph } from "../domain/native/nativeCallGraph.js";
 import type {
@@ -793,7 +794,7 @@ export class EnhancedTools {
 
   async #binaryOverview(signal?: AbortSignal): EnhancedResult {
     const direct = await this.#call(
-      "read_binary_inventory_summary",
+      BINARY_OVERVIEW_SOURCES.aggregate,
       {},
       signal,
     );

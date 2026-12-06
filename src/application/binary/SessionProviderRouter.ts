@@ -13,6 +13,10 @@ import type {
   ProviderIdentity,
 } from "../../ports/AnalysisProvider.js";
 import {
+  BINARY_OVERVIEW_SOURCES,
+  supportsBinaryOverview,
+} from "../BinaryOverviewSources.js";
+import {
   AnalysisProviderRegistry,
   type AnalysisProviderBinding,
   type AnalysisProviderCandidateStatus,
@@ -176,11 +180,27 @@ export class SessionProviderRouter {
     operation: string,
     route: SessionProviderRoute,
   ): ProviderSelectionError | undefined {
+    if (route.binding !== null || route.selection === undefined)
+      return undefined;
+    // The private aggregate probe is the first read of the public overview.
+    // A pending provider choice must cover the full workflow.
     if (
-      route.binding !== null ||
-      route.selection === undefined ||
-      !this.registry.declaredOperations().includes(operation)
-    )
+      operation === BINARY_OVERVIEW_SOURCES.aggregate &&
+      route.selection.selectionState === "selection_required"
+    ) {
+      const hasRouteSource = (source: string) =>
+        route.capabilities.get(source)?.available === true;
+      if (supportsBinaryOverview(hasRouteSource)) return undefined;
+      return this.registry.unboundOperationError(
+        "binary_overview",
+        route.selection,
+        (hasCandidateSource) =>
+          supportsBinaryOverview(
+            (source) => hasRouteSource(source) || hasCandidateSource(source),
+          ),
+      );
+    }
+    if (!this.registry.declaredOperations().includes(operation))
       return undefined;
     return this.registry.unboundOperationError(operation, route.selection);
   }

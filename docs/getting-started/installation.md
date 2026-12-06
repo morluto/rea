@@ -475,9 +475,11 @@ including `REA_GHIDRA_STARTUP_TIMEOUT_MS` and `REA_HOPPER_STARTUP_TIMEOUT_MS`.
 Those settings still fail a selected provider and the audit-wide result. A
 skill-only report leaves them informational.
 
-Follow the remediation for the failed check. If a native target has several
-available providers, choose one with `--provider` on the CLI or `provider_id`
-on `open_binary`. A `capability_unavailable` failure carries
+Follow the remediation for the failed check. If an admitted target has several
+eligible providers, keep the target and choose one with `--provider` on the CLI
+or `provider_id` on `open_binary`. MCP reports
+`analysis_provider_selection_state: "selection_required"`. A deep-operation
+`capability_unavailable` failure carries
 `details.selection_reason`: `ambiguous` asks you to choose from
 `details.candidate_ids`, while `provider_unavailable` asks you to repair the
 selected engine. See [provider selection](cli.md#choose-a-provider).

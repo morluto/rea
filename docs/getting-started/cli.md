@@ -1045,8 +1045,11 @@ These commands describe binary-session providers and auxiliary capabilities.
 For the complete MCP surface, use the connected server's tool list and the
 session's advertised availability; individual guides describe prerequisites.
 
-With automatic selection, REA uses the single available provider that supports
-the target. When several providers support it, select one explicitly:
+Automatic selection binds the sole provider that is available, supports the
+target, and resolves a matching analysis profile. With multiple eligible
+providers, REA admits the target with a pending selection. An operation that
+needs a deep provider returns `details.selection_reason: "ambiguous"` and
+`details.candidate_ids` for that operation. Select a provider explicitly:
 
 ```bash
 rea analyze /absolute/path/to/program --provider hopper
@@ -1061,6 +1064,10 @@ overrides it. In MCP, pass `provider_id` to `open_binary`:
   "provider_id": "hopper"
 }
 ```
+
+In MCP, `binary_session` reports `selection_required` and shows the providers
+that can satisfy each tool's requirements. Request `detail: "complete"` for
+candidate capabilities and reopen the same target with your chosen provider ID.
 
 The selected provider remains bound to the session until an explicit switch
 or close. Provider failures are returned with their original reason. For an
