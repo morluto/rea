@@ -1411,6 +1411,7 @@
 * **apple:** share keyed archive scalar parity fixtures ([#16190](https://github.com/morluto/rea/issues/16190)) ([dc6bf4a](https://github.com/morluto/rea/commit/dc6bf4a30651bf1e26c7c0fe06b775c8459eb3f2))
 * **apple:** share keyed nib fixture envelopes ([#17122](https://github.com/morluto/rea/issues/17122)) ([ba02e58](https://github.com/morluto/rea/commit/ba02e58f0f99be9ef20e99760e4547ec873eddef))
 * **apple:** share single-object Nib archive fixtures ([#16685](https://github.com/morluto/rea/issues/16685)) ([5fbe7ca](https://github.com/morluto/rea/commit/5fbe7ca210efd4f3dbbf283aeddb26e5ba7d6343))
+* **apple:** share unnamed protocol conformance expectations ([#17492](https://github.com/morluto/rea/issues/17492)) ([9e1fbda](https://github.com/morluto/rea/commit/9e1fbdabc767849c5432d6e96877c9450f57254a))
 * **application/desktop/browser/process:** assert the specific refusal behind each bare toThrow ([#15524](https://github.com/morluto/rea/issues/15524)) ([08db651](https://github.com/morluto/rea/commit/08db65115fe97f20056b67caa27c96206b0f7a3f))
 * **application:** reuse inspection input refusals ([#15724](https://github.com/morluto/rea/issues/15724)) ([106dbf8](https://github.com/morluto/rea/commit/106dbf8e72eda293f437c5621afb14ab7a16cc4f))
 * **application:** share self-import Evidence expectations ([#17253](https://github.com/morluto/rea/issues/17253)) ([8e2c638](https://github.com/morluto/rea/commit/8e2c638f39526c52b153628cc85ea25b0d59dea1))
