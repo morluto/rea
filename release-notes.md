@@ -1192,6 +1192,7 @@
 * reuse the desktop diagnostic text bound ([#17654](https://github.com/morluto/rea/issues/17654)) ([0d07ab0](https://github.com/morluto/rea/commit/0d07ab06a896d68d6a66cfb53b338d7d3b03b423))
 * reuse the FIT declaration projection helper ([#17651](https://github.com/morluto/rea/issues/17651)) ([1a0dda8](https://github.com/morluto/rea/commit/1a0dda84e51cfb75181cb4c52e36074dfd5f3214))
 * reuse the GPU kernel count helper ([#17665](https://github.com/morluto/rea/issues/17665)) ([8230548](https://github.com/morluto/rea/commit/823054835b44f10be08715ce0798914b71e71a48))
+* reuse the model view index selection ([#17668](https://github.com/morluto/rea/issues/17668)) ([0829aa6](https://github.com/morluto/rea/commit/0829aa61353e1921ae1690dee98c29fbc8ed6b5a))
 * **rom:** reuse handheld parser image types ([#17124](https://github.com/morluto/rea/issues/17124)) ([ec9f142](https://github.com/morluto/rea/commit/ec9f14206085f20a427c9d79f1b00ac4fa506219))
 * **rom:** share byte-to-hex projection ([#17014](https://github.com/morluto/rea/issues/17014)) ([57a3316](https://github.com/morluto/rea/commit/57a33161a36411c796049312045bd5a3dea0d265))
 * **rom:** share Mega Drive external RAM descriptor fields ([#16984](https://github.com/morluto/rea/issues/16984)) ([2b0f0fa](https://github.com/morluto/rea/commit/2b0f0fa154ddb747db2ccd71ac57171766c6191f))
