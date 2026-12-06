@@ -945,3 +945,33 @@ it("skips unconsumed producer members and bounds fixed structural allowances", (
     parse(withBody(`{"termination":{"reasons":${reasons}}}`)),
   ).toThrow(parserLimit("termination_reasons", 256));
 });
+
+it("raises the termination reason and unlisted key budgets per call", () => {
+  const bytes = appleIpsBytes({
+    terminationNamespace: "DYLD",
+    terminationIndicator: "Library missing",
+    terminationReasons: ["a", "b", "c"],
+  });
+  const narrow = inspectAppleIpsInputSchema.parse({
+    path: "/artifacts/report.ips",
+    max_termination_reasons: 2,
+  });
+  expect(() => parseAppleIps(bytes, artifact(bytes), narrow)).toThrow(
+    parserLimit("termination_reasons", 2),
+  );
+  expect(
+    parseAppleIps(bytes, artifact(bytes), input).coverage.status,
+  ).toBe("complete");
+
+  const keys = Buffer.from(
+    `{"bug_type":"309","k1":0,"k2":0,"k3":0}\n{"threads":[],"usedImages":[]}`,
+  );
+  const fewKeys = inspectAppleIpsInputSchema.parse({
+    path: "/artifacts/report.ips",
+    max_unlisted_keys: 2,
+  });
+  expect(() => parseAppleIps(keys, artifact(keys), fewKeys)).toThrow(
+    parserLimit("unlisted_keys", 2),
+  );
+  expect(() => parseAppleIps(keys, artifact(keys), input)).not.toThrow();
+});

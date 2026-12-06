@@ -117,7 +117,7 @@ cliTest.for(["thread", "frame", "image"] as const)(
       if (count === 1025) {
         const expected = {
           code: "resource_constraint",
-          remediation: { action: expect.stringContaining("fixed allowance") },
+          remediation: { action: expect.stringContaining("max_unlisted_keys") },
           details: {
             resource: "capacity",
             reason: expect.stringContaining(path),

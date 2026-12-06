@@ -418,9 +418,8 @@
   },
   "src/native/apple/AppleIpsProvider.ts": {
     "`The IPS ${name.replaceAll(\"_\", \" \")} allowance`": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "Native reader structural, text and inventory allowances are resource policies without a per-call control."
+      "class": "format",
+      "reason": "Only the nesting ceiling remains fixed: an .ips crash report's documented shape nests a handful of levels, so 64 admits every observed report while refusing input whose nesting no crash report produces, and it bounds parseLosslessJson's recursive descent. This release has no runtime override."
     }
   },
   "src/native/dwarf/DwarfUnitsProvider.ts": {
