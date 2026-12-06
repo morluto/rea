@@ -1332,6 +1332,22 @@ public final class ReaGhidraBridge extends HeadlessScript {
         };
     }
 
+    private static boolean instructionScalarMatches(
+        BigInteger query,
+        BigInteger mask,
+        long signedValue,
+        long unsignedValue
+    ) {
+        if (mask == null) {
+            return BigInteger.valueOf(signedValue).equals(query) ||
+                new BigInteger(Long.toUnsignedString(unsignedValue)).equals(query);
+        }
+        long maskBits = mask.longValue();
+        long maskedQuery = query.longValue() & maskBits;
+        return (signedValue & maskBits) == maskedQuery ||
+            (unsignedValue & maskBits) == maskedQuery;
+    }
+
     private JsonObject searchInstructions(JsonObject params, SessionDescriptor descriptor) throws Exception {
         // Optional query and scope fields are omitted when absent; JSON encoding drops those keys.
         Set<String> keys = params.keySet();
@@ -1363,8 +1379,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
             : instructionTextMatcher("mnemonic", mnemonicText, regex, caseSensitive, true);
         ValueMatcher operandMatcher = operandText == null ? null
             : instructionTextMatcher("operand", operandText, regex, caseSensitive, false);
-        long scalarBits = scalarValue == null ? 0 : scalarValue.longValue();
-        long maskBits = maskValue == null ? -1L : maskValue.longValue();
 
         // Scope: one function body, inclusive bounds, or loaded initialized non-overlay memory.
         String scope;
@@ -1468,8 +1482,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 for (int index = 0; index < operandCount && matchedScalar == null; index++) {
                     for (Object object : instruction.getOpObjects(index)) {
                         if (!(object instanceof Scalar scalar)) continue;
-                        if ((scalar.getSignedValue() & maskBits) == (scalarBits & maskBits) ||
-                            (scalar.getUnsignedValue() & maskBits) == (scalarBits & maskBits)) {
+                        if (instructionScalarMatches(
+                                scalarValue, maskValue, scalar.getSignedValue(), scalar.getUnsignedValue())) {
                             matchedScalar = scalar;
                             scalarOperand = index;
                             break;
