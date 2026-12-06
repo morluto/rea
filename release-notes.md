@@ -1564,6 +1564,7 @@
 * **gpu:** reuse object location fixtures ([#16082](https://github.com/morluto/rea/issues/16082)) ([dfb9329](https://github.com/morluto/rea/commit/dfb9329c9518e145b47db7c12a6cd66f32709991))
 * **gpu:** share kernel inventory fixture setup ([#16345](https://github.com/morluto/rea/issues/16345)) ([e20f706](https://github.com/morluto/rea/commit/e20f7065588241ef7ff5c69d3629d2a43d75079d))
 * **gpu:** share kernel report CLI fixture ([#15844](https://github.com/morluto/rea/issues/15844)) ([11e0599](https://github.com/morluto/rea/commit/11e0599256aad3d841f5962733abdb2872bfa16a))
+* **gpu:** share successful inspection assertions ([#17354](https://github.com/morluto/rea/issues/17354)) ([8bb9c0a](https://github.com/morluto/rea/commit/8bb9c0a62fd3b6960f22cf12809d776e29a6708d))
 * **gpu:** share validated CLI Evidence parsing ([#17258](https://github.com/morluto/rea/issues/17258)) ([64681ef](https://github.com/morluto/rea/commit/64681efda72684b088179fb8f9c71fd76c67dc79))
 * **graphql:** share file-size refusal expectation ([#17228](https://github.com/morluto/rea/issues/17228)) ([87935d1](https://github.com/morluto/rea/commit/87935d15aadae2dba25610b81a5403d4a67b44d9))
 * **graph:** share canonical module fixtures ([#16801](https://github.com/morluto/rea/issues/16801)) ([6697f68](https://github.com/morluto/rea/commit/6697f6842e6618fb439e5b0faaaf757f527027ff))
