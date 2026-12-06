@@ -182,28 +182,24 @@ const matchedItem = (
         ...ownComparisonLimitations(right),
       ]),
       ...matchLimitations(pair),
-      ...(sourceAnalysisUncertain
-        ? [
-            "Source file analysis was not complete on both sides; retained file identity does not establish equality of unexamined facts.",
-          ]
-        : []),
-      ...(status === "unknown" && !complete
-        ? [
-            "Incomplete graph coverage prevents a complete node-level conclusion.",
-          ]
-        : []),
-      ...(relationships.unresolved
-        ? [
-            "Relationship target identity remains unresolved; equal node kinds do not establish cross-version alignment.",
-          ]
-        : []),
-      ...(relationships.coverageLimited
-        ? [
-            "Incomplete source coverage leaves some candidate relationships unconfirmed.",
-          ]
-        : []),
     ],
   };
+  if (sourceAnalysisUncertain)
+    semantic.limitations.push(
+      "Source file analysis was not complete on both sides; retained file identity does not establish equality of unexamined facts.",
+    );
+  if (status === "unknown" && !complete)
+    semantic.limitations.push(
+      "Incomplete graph coverage prevents a complete node-level conclusion.",
+    );
+  if (relationships.unresolved)
+    semantic.limitations.push(
+      "Relationship target identity remains unresolved; equal node kinds do not establish cross-version alignment.",
+    );
+  if (relationships.coverageLimited)
+    semantic.limitations.push(
+      "Incomplete source coverage leaves some candidate relationships unconfirmed.",
+    );
   return itemWithId(semantic);
 };
 
