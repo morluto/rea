@@ -335,7 +335,9 @@ it("fails closed on corrupt header CRC, truncation, and default-policy data CRC 
     [
       "truncated payload",
       buildUImage({ payload: Buffer.from("twelve-bytes") }).subarray(0, 70),
-      /truncated/u,
+      // The sentence names the reason the reader established: a payload that runs
+      // past the file is short, not structurally wrong.
+      /^uImage is truncated:/u,
     ],
   ];
   for (const [label, bytes, pattern] of formatCases) {

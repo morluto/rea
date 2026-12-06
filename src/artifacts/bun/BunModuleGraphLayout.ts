@@ -360,7 +360,7 @@ export const bunFormatFailure = (detail: string): ArtifactReaderFailure =>
 const bunTruncatedFailure = (detail: string): ArtifactReaderFailure =>
   truncatedArtifact(
     "bun-standalone",
-    `Bun standalone module graph is malformed: ${detail}`,
+    `Bun standalone module graph is truncated: ${detail}`,
   );
 
 const presentFailure = (

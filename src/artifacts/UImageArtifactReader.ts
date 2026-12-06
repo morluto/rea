@@ -76,7 +76,7 @@ export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadat
     if (initial.size < UIMAGE_HEADER_SIZE + header.payloadSize)
       throw truncatedArtifact(
         "uimage",
-        `uImage is malformed: uImage payload is truncated: header declares ${header.payloadSize} payload bytes but only ${initial.size - UIMAGE_HEADER_SIZE} follow the header`,
+        `uImage is truncated: header declares ${header.payloadSize} payload bytes but only ${initial.size - UIMAGE_HEADER_SIZE} follow the header`,
         {
           availableBytes: initial.size - UIMAGE_HEADER_SIZE,
           requiredBytes: header.payloadSize,
