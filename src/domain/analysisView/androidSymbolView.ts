@@ -65,7 +65,9 @@ export const projectAndroidSymbolSummary = (
     return invalidAnalysisViewSubject(
       "Android symbol summaries require the recorded APK subject identity.",
     );
-  const shared = {
+  const parsed = readMethod(parent);
+  if (!parsed.ok) return parsed;
+  return boundedSummary({
     kind: "summary" as const,
     view,
     parent_evidence_id: parent.evidenceId,
@@ -75,16 +77,6 @@ export const projectAndroidSymbolSummary = (
     limitations: boundedViewLimitations(parent),
     unknowns: [
       "Static class and method analysis does not establish runtime behavior or APK authenticity.",
-    ],
-  };
-  const parsed = readMethod(parent);
-  if (!parsed.ok) return parsed;
-  return boundedSummary({
-    ...shared,
-    parent_operation: "inspect_android_method" as const,
-    summary: parsed.value,
-    unknowns: [
-      ...shared.unknowns,
       ...(parsed.value.source === null
         ? [parsed.value.body_unavailable_reason]
         : []),
@@ -94,5 +86,7 @@ export const projectAndroidSymbolSummary = (
           ]
         : []),
     ],
+    parent_operation: "inspect_android_method" as const,
+    summary: parsed.value,
   });
 };
