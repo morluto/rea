@@ -114,7 +114,7 @@ export const unityFsFormatFailure = (detail: string): ArtifactReaderFailure =>
   malformedArtifact("unityfs", `UnityFS is malformed: ${detail}`);
 
 const unityFsTruncatedFailure = (detail: string): ArtifactReaderFailure =>
-  truncatedArtifact("unityfs", `UnityFS is malformed: ${detail}`);
+  truncatedArtifact("unityfs", `UnityFS is truncated: ${detail}`);
 
 const align16 = (value: number): number => (value + 15) & ~15;
 

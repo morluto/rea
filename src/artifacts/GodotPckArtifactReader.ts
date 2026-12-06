@@ -389,7 +389,7 @@ class PckCursor {
     if (length > this.end - this.position)
       throw truncatedArtifact(
         "godot-pck",
-        "Godot PCK is malformed: directory entry exceeds the pack",
+        "Godot PCK is truncated: directory entry exceeds the pack",
         {
           offset: this.position,
           availableBytes: Math.max(0, this.end - this.position),

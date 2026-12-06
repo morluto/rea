@@ -600,3 +600,20 @@ describe("WxapkgArtifactReader lifecycle", () => {
     });
   });
 });
+
+/**
+ * A file cut short is reported as truncated: a caller recovers from a short read
+ * differently from a malformed structure, so the message names the reason the
+ * reader established rather than the neighbouring format failure.
+ */
+it("names truncation when the member table runs past the file", async () => {
+  const whole = buildWxapkg(members);
+  const cut = whole.subarray(0, whole.length - 8);
+  const failure = await withReader(cut, async (reader) => list(reader)).catch(
+    (cause: unknown) => cause,
+  );
+  expect(failure).toBeInstanceOf(ArtifactReaderFailure);
+  expect((failure as ArtifactReaderFailure).message).toContain(
+    "wxapkg is truncated:",
+  );
+});

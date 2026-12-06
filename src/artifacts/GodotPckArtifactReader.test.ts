@@ -375,6 +375,9 @@ describe("GodotPckArtifactReader", () => {
       await expect(list(reader)).rejects.toMatchObject({
         reason: "truncated",
         parseFailure: { kind: "truncated", format: "godot-pck" },
+        // The sentence names the reason the reader established: a pack that runs
+        // past its own bounds is short, not structurally wrong.
+        message: expect.stringContaining("Godot PCK is truncated:"),
       });
     });
   });
