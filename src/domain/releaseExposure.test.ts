@@ -5,6 +5,7 @@ import {
   exposureMeetsFailOn,
   PACKAGED_NATIVE_IMAGES,
   releaseExposureReportSchema,
+  summarizeReleaseExposureChecks,
   type ReleaseExposureCheckId,
   type ReleaseExposureOwnerFacts,
   type ReleaseExposureScan,
@@ -883,6 +884,23 @@ describe("release exposure gate and undecided checks", () => {
     expect(report.summary.by_status.not_assessed).toBe(1);
     expect(exposureMeetsFailOn(report, "low")).toBe(false);
     expect(report.summary.no_exposure_observed_in_assessed_checks).toBe(true);
+  });
+
+  it("keeps absence of exposure unknown when no check was assessed", () => {
+    const unassessed = reportFor().checks.map((check) => ({
+      ...check,
+      status: "unknown" as const,
+      severity: null,
+    }));
+    const summary = summarizeReleaseExposureChecks(unassessed);
+    expect(summary.by_status.not_observed).toBe(0);
+    expect(summary.no_exposure_observed_in_assessed_checks).toBeNull();
+    expect(
+      summarizeReleaseExposureChecks([
+        ...unassessed,
+        { ...unassessed[0]!, status: "not_observed" },
+      ]).no_exposure_observed_in_assessed_checks,
+    ).toBe(true);
   });
 
   it("does not treat an unscanned text member as an absent credential", () => {
