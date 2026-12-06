@@ -312,23 +312,20 @@ export const minimumVectorTableBytes = (
   return POINTER_TABLE_REQUIRED_LEADING_SLOTS * WORD_BYTES;
 };
 
-interface ReportContext {
+interface TableHeaderContext {
   readonly options: ParseFirmwareVectorTableOptions;
   readonly baseAddress: number;
   readonly vtorUnsigned: number;
   readonly entryCount: number;
   readonly addressableEntries: number;
   readonly limitations: string[];
+}
+
+interface ReportContext extends TableHeaderContext {
   readonly anomalies: string[];
 }
 
-interface TableHeaderInput {
-  readonly options: ParseFirmwareVectorTableOptions;
-  readonly baseAddress: number;
-  readonly vtorUnsigned: number;
-  readonly entryCount: number;
-  readonly addressableEntries: number;
-  readonly limitations: string[];
+interface TableHeaderInput extends TableHeaderContext {
   readonly consumedBytes: number;
   readonly vtorAligned: boolean | null;
   readonly slotWidthLabel?: string;
@@ -358,30 +355,25 @@ const finalizeTableHeader = (input: TableHeaderInput) => {
     architecturalTableBytes === undefined
       ? availableFromOffset
       : Math.min(availableFromOffset, architecturalTableBytes);
+  const hasUndecodedSlots = decodedSlotBytes < effectiveTableBytes;
+  const omissionStart = hasUndecodedSlots ? decodedSlotBytes : consumedBytes;
+  const omissionEnd = hasUndecodedSlots
+    ? effectiveTableBytes
+    : availableFromOffset;
   const coverageAcc = new CoverageAccumulator().recordComplete();
-  if (customCapReason !== undefined) {
-    coverageAcc.recordOmission(customCapReason);
-    limitations.push(customCapReason);
-  } else if (decodedSlotBytes < effectiveTableBytes) {
-    const afterSlotsOffset = options.vectorTableOffset + decodedSlotBytes;
-    const omission =
+  let omission = customCapReason;
+  if (omission === undefined && omissionStart < omissionEnd) {
+    const afterSlotsOffset = options.vectorTableOffset + omissionStart;
+    omission =
       entryCount === addressableEntries && entryCount < options.maxEntries
         ? `Decoded ${String(entryCount)} slots (${String(consumedBytes)} bytes); later slots would lie past the end of the ${options.architecture === "avr" ? "AVR program" : "32-bit"} address space and were not interpreted.`
         : entryCount < options.maxEntries
-          ? `Decoded ${String(entryCount)} slots (${String(consumedBytes)} bytes); ${String(effectiveTableBytes - decodedSlotBytes)} trailing byte(s) past offset ${String(afterSlotsOffset)} do not form a complete ${slotWidthLabel} slot.`
-          : consumedBytes > decodedSlotBytes
-            ? `Decoded ${String(entryCount)} slot(s) (${String(decodedSlotBytes)} slot bytes; ${String(consumedBytes)} bytes examined) up to max_entries; ${String(effectiveTableBytes - decodedSlotBytes)} vector-table byte(s) past offset ${String(afterSlotsOffset)} were not decoded as vector slots.`
+          ? `Decoded ${String(entryCount)} slots (${String(consumedBytes)} bytes); ${String(omissionEnd - omissionStart)} trailing byte(s) past offset ${String(afterSlotsOffset)} do not form a complete ${slotWidthLabel} slot.`
+          : consumedBytes > omissionStart
+            ? `Decoded ${String(entryCount)} slot(s) (${String(omissionStart)} slot bytes; ${String(consumedBytes)} bytes examined) up to max_entries; ${String(omissionEnd - omissionStart)} vector-table byte(s) past offset ${String(afterSlotsOffset)} were not decoded as vector slots.`
             : `Decoded ${String(entryCount)} slots (${String(consumedBytes)} bytes) up to max_entries; bytes past offset ${String(afterSlotsOffset)} were not interpreted as vector slots.`;
-    coverageAcc.recordOmission(omission);
-    limitations.push(omission);
-  } else if (consumedBytes < availableFromOffset) {
-    const afterConsumedOffset = options.vectorTableOffset + consumedBytes;
-    const omission =
-      entryCount === addressableEntries && entryCount < options.maxEntries
-        ? `Decoded ${String(entryCount)} slots (${String(consumedBytes)} bytes); later slots would lie past the end of the ${options.architecture === "avr" ? "AVR program" : "32-bit"} address space and were not interpreted.`
-        : entryCount < options.maxEntries
-          ? `Decoded ${String(entryCount)} slots (${String(consumedBytes)} bytes); ${String(availableFromOffset - consumedBytes)} trailing byte(s) past offset ${String(afterConsumedOffset)} do not form a complete ${slotWidthLabel} slot.`
-          : `Decoded ${String(entryCount)} slots (${String(consumedBytes)} bytes) up to max_entries; bytes past offset ${String(afterConsumedOffset)} were not interpreted as vector slots.`;
+  }
+  if (omission !== undefined) {
     coverageAcc.recordOmission(omission);
     limitations.push(omission);
   }
@@ -463,7 +455,7 @@ const buildRiscvVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
 };
 
 const buildArmArVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
-  const { options, baseAddress, vtorUnsigned, anomalies, limitations } = ctx;
+  const { options, vtorUnsigned, anomalies, limitations } = ctx;
   const cappedEntries = Math.min(ctx.entryCount, ARM_AR_VECTOR_SLOT_COUNT);
   const vbarAligned = vtorUnsigned % ARM_AR_VBAR_ALIGNMENT_BYTES === 0;
   if (!vbarAligned) {
@@ -488,12 +480,8 @@ const buildArmArVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
       ? `Decoded the ${String(ARM_AR_VECTOR_SLOT_COUNT)} architectural ARM A/R exception slots (examining ${String(consumedBytes)} bytes including referenced literal-pool words); bytes past offset ${String(options.vectorTableOffset + consumedBytes)} are outside the 8-slot exception table.`
       : undefined;
   const header = finalizeTableHeader({
-    options,
-    baseAddress,
-    vtorUnsigned,
+    ...ctx,
     entryCount: cappedEntries,
-    addressableEntries: ctx.addressableEntries,
-    limitations,
     consumedBytes,
     vtorAligned: vbarAligned,
     ...(customCap === undefined ? {} : { customCapReason: customCap }),
@@ -620,7 +608,7 @@ const buildAvrVectorReport = (
 };
 
 const buildM68kVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
-  const { options, baseAddress, vtorUnsigned, anomalies, limitations } = ctx;
+  const { options, vtorUnsigned, anomalies, limitations } = ctx;
   const cappedEntries = Math.min(
     ctx.entryCount,
     M68K_MAX_ARCHITECTURAL_VECTORS,
@@ -648,16 +636,11 @@ const buildM68kVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
       ? `Decoded all ${String(M68K_MAX_ARCHITECTURAL_VECTORS)} architectural M68000 exception vectors (1024 bytes); bytes past offset ${String(options.vectorTableOffset + consumedBytes)} lie outside the 1024-byte vector table.`
       : undefined;
   const header = finalizeTableHeader({
-    options,
-    baseAddress,
-    vtorUnsigned,
+    ...ctx,
     entryCount: decoded.entries.length,
-    addressableEntries: ctx.addressableEntries,
-    limitations,
     consumedBytes,
     vtorAligned: null,
     ...(customCap === undefined ? {} : { customCapReason: customCap }),
-    decodedSlotBytes: consumedBytes,
     architecturalTableBytes: M68K_MAX_ARCHITECTURAL_VECTORS * WORD_BYTES,
   });
   limitations.push(

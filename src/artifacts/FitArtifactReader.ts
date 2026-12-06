@@ -113,8 +113,7 @@ export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
   }
 
   formatMetadata(): FitMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : structuredClone(metadata);
+    return this.snapshotMetadata(structuredClone);
   }
 
   protected override entryEndedEarly(

@@ -1,15 +1,7 @@
 import type { Element } from "@xmldom/xmldom";
-import {
-  decodeLimit,
-  malformedInput,
-  type ParseFailureError,
-} from "../parseFailure.js";
+import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
-import {
-  parseXmlDocumentWithinNodeLimit,
-  xmlChildrenNamed,
-  xmlFirstChildNamed,
-} from "../xmlDocument.js";
+import { xmlChildrenNamed, xmlFirstChildNamed } from "../xmlDocument.js";
 import {
   DEFAULT_BITFIELD_SVD_EXPANDED_CHARS,
   DEFAULT_BITFIELD_SVD_XML_BYTES,
@@ -25,6 +17,7 @@ import {
 import { instantiatePeripheralTemplatesSteps } from "./firmwareSvdClusters.js";
 import type { SvdFieldItem } from "./firmwareSvdFieldResolve.js";
 import { parseRegisterOwnFieldsSteps } from "./firmwareSvdFieldXml.js";
+import { readSvdDeviceElement } from "./firmwareSvdXml.js";
 import {
   parseDimSpec,
   parseExplicitBitWidth,
@@ -296,29 +289,11 @@ const parseSvdDeviceRoot = (options: {
       ),
     );
   }
-  const docRes = parseXmlDocumentWithinNodeLimit(options.svdXml, {
-    maximumNodes: options.maxXmlNodes ?? DEFAULT_BITFIELD_SVD_XML_NODES,
-    lineEndings: "normalize",
-  });
-  if (!docRes.ok) {
-    const f = docRes.error;
-    return "kind" in f && f.kind === "node-limit"
-      ? err(
-          decodeLimit(
-            "cmsis-svd",
-            `svd_xml exceeded max_svd_xml_nodes (${String(f.maximum)}).`,
-            { name: "max_svd_xml_nodes", maximum: f.maximum },
-          ),
-        )
-      : err(f);
-  }
-  const root = docRes.value.documentElement;
-  if (root === null || root.localName !== "device") {
-    return err(
-      malformedInput("cmsis-svd", "CMSIS-SVD root element must be <device>."),
-    );
-  }
-  return ok(root);
+  return readSvdDeviceElement(
+    options.svdXml,
+    options.maxXmlNodes ?? DEFAULT_BITFIELD_SVD_XML_NODES,
+    "budget",
+  );
 };
 
 export function* parseSvdBitfieldCatalogSteps(options: {

@@ -106,9 +106,27 @@ const toFieldLoc = (
 const itName = (item: SvdFieldItem): string =>
   item.kind === "concrete" ? item.spec.name : item.name;
 
+/**
+ * A pending derived field resolves its `derivedFrom` within its register, so
+ * the same object inherited by two registers can mean two different fields.
+ * Concrete specs are complete, so object identity is enough for them.
+ */
+const sameFieldMeaning = (prev: FieldItemLoc, next: FieldItemLoc): boolean =>
+  prev.item === next.item &&
+  (next.item.kind === "concrete" || prev.reg.regKey === next.reg.regKey);
+
 function* buildPeriphFieldIndicesSteps(
   state: FieldResolveState,
 ): Generator<"step", ParseFailureError<"limit"> | null, void> {
+  const hasPending = new WeakMap<readonly SvdFieldItem[], boolean>();
+  const containsPending = (items: readonly SvdFieldItem[]): boolean => {
+    let hit = hasPending.get(items);
+    if (hit === undefined) {
+      hit = items.some((it) => it.kind === "derived");
+      hasPending.set(items, hit);
+    }
+    return hit;
+  };
   for (const p of state.rawList) {
     const regMap = state.periphMemo.get(p.name);
     if (regMap === undefined) continue;
@@ -118,7 +136,9 @@ function* buildPeriphFieldIndicesSteps(
     for (const r of regMap.values()) {
       if ((++state.steps & 0x3ff) === 0) yield "step";
       const items = getRegFieldItems(state, r);
-      if (items.length === 0 || seenArrays.has(items)) continue;
+      if (items.length === 0) continue;
+      // Shared concrete arrays add nothing new; shared pending arrays differ per register.
+      if (seenArrays.has(items) && !containsPending(items)) continue;
       seenArrays.add(items);
       for (const it of items) {
         if ((++state.steps & 0x3ff) === 0) yield "step";
@@ -131,7 +151,7 @@ function* buildPeriphFieldIndicesSteps(
         const loc = toFieldLoc(p.name, r, it);
         const prev = pFields.get(fName);
         if (prev === undefined) pFields.set(fName, loc);
-        else if (prev !== "AMBIGUOUS" && prev.item !== it) {
+        else if (prev !== "AMBIGUOUS" && !sameFieldMeaning(prev, loc)) {
           pFields.set(fName, "AMBIGUOUS");
         }
       }

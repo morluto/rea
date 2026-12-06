@@ -213,20 +213,22 @@ export const projectBinaryLayoutView = (
       ...shared,
     });
   }
+  if (view.kind !== "item" && view.kind !== "page")
+    return invalidAnalysisView(
+      "Layout views require summary, facet, item or page selections.",
+    );
+  assertOwnedView<ItemAnalysisView | PageAnalysisView>(view, "item", "page");
+  if (view.collection === "modules")
+    return invalidAnalysisView(
+      "modules collection applies to analyze_javascript_application Evidence.",
+    );
+  // The validated layout root carries the sealing proof for its collections.
+  // Register only the collection used by an exact-name lookup.
+  if (view.kind === "item" && "name" in view.selector)
+    immutableJsonSnapshotMember(layout, view.collection);
+  const rows = layout[view.collection];
   if (view.kind === "item") {
-    assertOwnedView<ItemAnalysisView>(view, "item");
-    if (view.collection === "modules")
-      return invalidAnalysisView(
-        "modules collection applies to analyze_javascript_application Evidence.",
-      );
-    // The validated layout root carries the sealing proof for its collections.
-    // Register only the collection used by an exact-name lookup.
-    if ("name" in view.selector)
-      immutableJsonSnapshotMember(layout, view.collection);
-    const selected =
-      view.collection === "sections"
-        ? selectLayoutItem(view.collection, layout.sections, view.selector)
-        : selectLayoutItem(view.collection, layout.symbols, view.selector);
+    const selected = selectLayoutItem(view.collection, rows, view.selector);
     if (!selected.ok) return selected;
     return ok({
       kind: "item" as const,
@@ -236,16 +238,6 @@ export const projectBinaryLayoutView = (
       ...shared,
     });
   }
-  if (view.kind !== "page")
-    return invalidAnalysisView(
-      "Layout views require summary, facet, item or page selections.",
-    );
-  assertOwnedView<PageAnalysisView>(view, "page");
-  if (view.collection === "modules")
-    return invalidAnalysisView(
-      "modules collection applies to analyze_javascript_application Evidence.",
-    );
-  const rows = layout[view.collection];
   const items = rows.slice(view.offset, view.offset + view.limit);
   return ok({
     kind: "page" as const,
@@ -256,11 +248,11 @@ export const projectBinaryLayoutView = (
   });
 };
 
-const selectLayoutItem = <Row extends { readonly name: LayoutName }>(
+const selectLayoutItem = (
   collection: "sections" | "symbols",
-  rows: readonly Row[],
+  rows: ReadonlyArray<BinaryLayout["sections" | "symbols"][number]>,
   selector: ItemAnalysisView["selector"],
-): Result<Row, AnalysisError> => {
+) => {
   if ("index" in selector)
     return selectIndexed(collection, rows, selector.index);
   if ("name" in selector) return selectNamed(collection, rows, selector.name);

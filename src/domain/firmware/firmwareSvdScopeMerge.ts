@@ -170,8 +170,9 @@ const canReuseBaseFields = (
   ownFieldsLen === 0 &&
   baseResolved !== null &&
   baseResolved.maxFieldMsb < spec.bitWidth &&
-  (spec.explicitBitWidth !== null ||
-    baseResolved.rawFields64 === baseResolved.fields) &&
+  // A wider target can expose raw fields the base's narrower width clipped.
+  (baseResolved.rawFields64 === baseResolved.fields ||
+    spec.bitWidth <= baseResolved.bitWidth) &&
   (baseResolved.regAccess === spec.regAccess ||
     baseResolved.allFieldsHaveExplicitAccess);
 
