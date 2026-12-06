@@ -1445,6 +1445,7 @@
 * **contracts:** share advertised branch fixtures ([#16444](https://github.com/morluto/rea/issues/16444)) ([b23a75c](https://github.com/morluto/rea/commit/b23a75cc5f09fa733609811834eea8984890eaf7))
 * **contracts:** share advertised schema validator fixtures ([#16303](https://github.com/morluto/rea/issues/16303)) ([ae36c98](https://github.com/morluto/rea/commit/ae36c980ff1e66658b1d74e0e19d2bea45bac71a))
 * **contracts:** share closed object schema fixtures ([#17035](https://github.com/morluto/rea/issues/17035)) ([c9f84f0](https://github.com/morluto/rea/commit/c9f84f06c4bc8ee6e47d709fc53523888fe658cd))
+* **contracts:** share input issue matchers ([#17347](https://github.com/morluto/rea/issues/17347)) ([613b66b](https://github.com/morluto/rea/commit/613b66ba1c790b279d655c858e226b70f83e6dae))
 * **contracts:** share output schema metadata fixtures ([#16016](https://github.com/morluto/rea/issues/16016)) ([e1afb0b](https://github.com/morluto/rea/commit/e1afb0bb15c0cfb67d95de6d7037a66a27c1c844))
 * **contracts:** share recursive observation schema fixtures ([#16383](https://github.com/morluto/rea/issues/16383)) ([62c2715](https://github.com/morluto/rea/commit/62c27158c3126de36ae59fff0a028d3ad61c907c))
 * **correlation:** share partial inventory setup ([#17225](https://github.com/morluto/rea/issues/17225)) ([f2e64c0](https://github.com/morluto/rea/commit/f2e64c0df7ebf30e1dab381116591a05f54aee9c))
