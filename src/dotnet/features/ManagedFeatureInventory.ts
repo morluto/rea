@@ -362,17 +362,22 @@ const recover = (
     let callee: Callee | null = null;
     if (table === METHOD_DEF_TABLE) {
       const definition = readMethodDefinitionRow(bytes, layout, row);
+      const signature = readMetadataBlob(
+        bytes,
+        layout,
+        definition.signatureIndex,
+      );
       const name = methodName(row, definition);
+      const parameters = parametersOf(
+        signature,
+        `metadata.MethodDef:${token}.Signature`,
+      );
       budget.reserve(ROW_BYTES + jsonStringByteLength(name), null);
-      callee = {
-        name,
-        parameters: parametersOf(
-          readMetadataBlob(bytes, layout, definition.signatureIndex),
-          `metadata.MethodDef:${token}.Signature`,
-        ),
-      };
+      callee = { name, parameters };
     } else if (table === MEMBER_REF_TABLE) {
       const member = readMemberReferenceRowFacts(bytes, layout, row);
+      const memberName = readMetadataString(bytes, layout, member.nameIndex);
+      const signature = readMetadataBlob(bytes, layout, member.signatureIndex);
       const parent =
         member.parent.kind === "valid"
           ? nameOf(member.parent.table, member.parent.row)
@@ -386,15 +391,13 @@ const recover = (
           offset: member.rowOffset,
         });
       }
-      const name = `${parent ?? "(unresolved type)"}.${readMetadataString(bytes, layout, member.nameIndex)}`;
+      const name = `${parent ?? "(unresolved type)"}.${memberName}`;
+      const parameters = parametersOf(
+        signature,
+        `metadata.MemberRef:${token}.Signature`,
+      );
       budget.reserve(ROW_BYTES + jsonStringByteLength(name), null);
-      callee = {
-        name,
-        parameters: parametersOf(
-          readMetadataBlob(bytes, layout, member.signatureIndex),
-          `metadata.MemberRef:${token}.Signature`,
-        ),
-      };
+      callee = { name, parameters };
     } else if (table === METHOD_SPEC_TABLE) {
       // A generic method instantiation calls its MethodDef or MemberRef.
       const cursor = metadataRowCursor(bytes, layout, METHOD_SPEC_TABLE, row);
