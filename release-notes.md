@@ -1115,6 +1115,7 @@
 * **saz:** share HTTP parse error construction ([#17279](https://github.com/morluto/rea/issues/17279)) ([fbc7bd1](https://github.com/morluto/rea/commit/fbc7bd197c06603b0eacba3642dc96d9623ac03f))
 * **sbom:** share CycloneDX projection result type ([#16429](https://github.com/morluto/rea/issues/16429)) ([6697cfb](https://github.com/morluto/rea/commit/6697cfbee0a68dce09981fa111978438b5eedf48))
 * **sbom:** use one ordered dependency set ([#17424](https://github.com/morluto/rea/issues/17424)) ([bfbfd43](https://github.com/morluto/rea/commit/bfbfd4316d95e25490a35d8997fcd978d33aead1))
+* **schema:** restore compact detail guidance directly ([#17445](https://github.com/morluto/rea/issues/17445)) ([b0abbfc](https://github.com/morluto/rea/commit/b0abbfc61f2933e3cc87c24d6bfd1128c4e2485b))
 * **schema:** reuse freshly reduced output schemas ([#17429](https://github.com/morluto/rea/issues/17429)) ([737c2a9](https://github.com/morluto/rea/commit/737c2a9250ded53955ae9806b7552e67abce865c))
 * **schema:** share changed schema fact recording ([#17401](https://github.com/morluto/rea/issues/17401)) ([6ced697](https://github.com/morluto/rea/commit/6ced6970fc1cbf5290527b5434e5648a6029af83))
 * **schema:** share compact input fit checks ([#17440](https://github.com/morluto/rea/issues/17440)) ([76e0f8e](https://github.com/morluto/rea/commit/76e0f8ede80b6837158a370c7b2097e7436e81c0))
