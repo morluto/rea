@@ -917,6 +917,10 @@ describe("interactive setup completion", () => {
     clients: Record<string, { status: string }>,
     registrations: readonly { client: string; state: string }[],
     environment: Readonly<Record<string, string>> = {},
+    host: {
+      readonly providers: readonly string[];
+      readonly platform: NodeJS.Platform;
+    } = { providers: ["hopper", "ghidra"], platform: "linux" },
   ) =>
     execute(
       process.execPath,
@@ -933,12 +937,12 @@ describe("interactive setup completion", () => {
             clients,
             doctor: {
               healthy: true,
-              availableProviders: ["hopper", "ghidra"],
+              availableProviders: host.providers,
               checks: [],
               identity: { skill: { state: "aligned" }, registrations },
             },
           })};`,
-          "renderInteractiveSetupResult({ ...result, nextStep: setupNextStep(result.clients, result.doctor) });",
+          `renderInteractiveSetupResult({ ...result, nextStep: setupNextStep(result.clients, result.doctor, ${JSON.stringify(host.platform)}) });`,
         ].join("\n"),
       ],
       {
@@ -971,6 +975,47 @@ describe("interactive setup completion", () => {
     expect(stderr).toContain(
       "Next: Restart Codex to load REA, then ask it to use REA.",
     );
+  });
+
+  it("names a native analysis tool for this operating system only when none is ready", async () => {
+    const connected = [{ client: "codex", state: "aligned" }];
+    const windows = await renderReady(
+      {},
+      connected,
+      {},
+      {
+        providers: ["jadx"],
+        platform: "win32",
+      },
+    );
+    expect(windows.stderr).toContain(
+      "To look inside programs such as .exe files, add Ghidra, a free tool that turns compiled programs into readable code: rea.tools/get-started/#ghidra. You can ask your agent to set it up.",
+    );
+    expect(windows.stderr).not.toContain("Hopper");
+
+    const mac = await renderReady(
+      {},
+      connected,
+      {},
+      {
+        providers: [],
+        platform: "darwin",
+      },
+    );
+    expect(mac.stderr).toContain(
+      "add Hopper (its free demo mode works with REA) or Ghidra: rea.tools/get-started/#native.",
+    );
+
+    const ready = await renderReady(
+      {},
+      connected,
+      {},
+      {
+        providers: ["ghidra"],
+        platform: "win32",
+      },
+    );
+    expect(ready.stderr).not.toContain("rea.tools/get-started");
   });
 
   it("tells a person to open an agent that was already connected", async () => {
