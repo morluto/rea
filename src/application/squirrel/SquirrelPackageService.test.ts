@@ -1,6 +1,8 @@
 import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
 import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { expect, it } from "vitest";
+import { ArtifactOperationError } from "../../domain/artifactOperationError.js";
+import { err } from "../../domain/result.js";
 import { SquirrelPackageService } from "./SquirrelPackageService.js";
 import type { SquirrelPackage } from "../../domain/squirrel/squirrelPackage.js";
 
@@ -66,6 +68,26 @@ it("retains completed Evidence and caller selections on late cancellation", asyn
   expect(evidence).toMatchObject({
     operation: "inspect_squirrel_package",
     parameters: { path: report.artifact.path },
+    normalized_result: report,
+  });
+});
+
+it("returns Evidence for a completed report whose final close failed", async () => {
+  const failure = new ArtifactOperationError(
+    "inspect_squirrel_package",
+    "io",
+    undefined,
+    "Fixture descriptor close unavailable",
+  );
+  failure.retainPartialObservation(report);
+  const result = await new SquirrelPackageService({
+    close: async () => {},
+    identity,
+    inspect: async () => err(failure),
+  }).inspect({ path: report.artifact.path });
+  if (result.ok) throw new Error("Expected the close failure to stay primary");
+  expect(result.error.partialObservation).toMatchObject({
+    operation: "inspect_squirrel_package",
     normalized_result: report,
   });
 });

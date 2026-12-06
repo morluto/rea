@@ -34,6 +34,7 @@ export class SquirrelPackageService {
         inputSchema: inspectSquirrelPackageInputSchema,
         outputSchema: squirrelPackageSchema,
         provider: this.provider,
+        retainCompletedReport: true,
         invalidOutputMessage:
           "Squirrel package provider returned malformed output or changed artifact identity.",
         toParameters: (input) => input,

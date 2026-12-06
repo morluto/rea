@@ -32,9 +32,10 @@ import {
   SQUIRREL_PACKAGE_FORMAT,
   squirrelPackageBudgetLimit,
   type InspectSquirrelPackageInput,
+  type SquirrelPackage,
   type SquirrelPackageBudget,
 } from "../domain/squirrel/squirrelPackage.js";
-import { err, ok } from "../domain/result.js";
+import { err, ok, type Result } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailure.js";
@@ -53,6 +54,7 @@ const squirrelFailure = (
   cause: unknown,
   input: InspectSquirrelPackageInput,
   identity?: { readonly sha256: string; readonly bytes: number },
+  completed?: SquirrelPackage,
 ) => {
   const facts = artifactFilePrimaryFacts(cause);
   const primary = classifyProviderFailure(
@@ -168,6 +170,7 @@ const squirrelFailure = (
         ),
     }),
   );
+  if (completed !== undefined) primary.retainPartialObservation(completed);
   return projectStableArtifactFailure(
     cause,
     primary,
@@ -198,9 +201,12 @@ export class SquirrelPackageProvider {
     let identity:
       | { readonly sha256: string; readonly bytes: number }
       | undefined;
+    // A report that passed the final identity check survives a failed or
+    // cancelled close as a partial observation.
+    let completed: SquirrelPackage | undefined;
     try {
       return await this.#resources.run(async () =>
-        withStableArtifactHandle(
+        withStableArtifactHandle<Result<SquirrelPackage, never>>(
           input.path,
           input.max_file_bytes,
           {
@@ -209,6 +215,9 @@ export class SquirrelPackageProvider {
             resourceScope: this.#resources,
             onIdentity: (verified) => {
               identity = verified;
+            },
+            onVerifiedResult: (verified) => {
+              if (verified.ok) completed = verified.value;
             },
           },
           async ({ prefix, size, sha256, readRange }) =>
@@ -233,7 +242,7 @@ export class SquirrelPackageProvider {
         ),
       );
     } catch (cause) {
-      return err(squirrelFailure(cause, input, identity));
+      return err(squirrelFailure(cause, input, identity, completed));
     }
   }
 
