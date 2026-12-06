@@ -1,3 +1,4 @@
+import type { NativeUiToolName } from "../contracts/native/nativeToolContracts.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
@@ -33,7 +34,10 @@ import {
   createNativeUiHelperRuntime,
   type NativeUiHelperRuntime,
 } from "./NativeUiHelperRuntime.js";
-import { createWindowsNativeUiHelperRuntime } from "./NativeWindowsUiHelperRuntime.js";
+import {
+  createWindowsNativeUiHelperRuntime,
+  type WindowsUiWorkerLauncher,
+} from "./NativeWindowsUiHelperRuntime.js";
 import { NativeUiCleanupError } from "./NativeUiCleanupError.js";
 import { NativeUiInterruptionControl } from "./NativeUiInterruptionControl.js";
 import {
@@ -54,6 +58,7 @@ export class NativeUiProvider implements AnalysisProvider {
     environment: Readonly<NodeJS.ProcessEnv> = {},
     private readonly platform: NodeJS.Platform = HOST_PLATFORM.platform,
     private readonly getWindowsAuthority?: () => WindowsNativeAuthority,
+    private readonly launchWindowsWorker?: WindowsUiWorkerLauncher,
   ) {
     this.#environment = snapshotEnvironment(environment, platform);
     this.#capabilities = nativeUiCapabilities(platform);
@@ -74,6 +79,7 @@ export class NativeUiProvider implements AnalysisProvider {
       this.platform,
       this.#capabilities,
       this.getWindowsAuthority,
+      this.launchWindowsWorker,
     );
   }
 }
@@ -89,6 +95,7 @@ class NativeUiClient implements AnalysisClient {
     private readonly platform: NodeJS.Platform,
     private readonly capabilities: readonly CapabilityDescriptor[],
     private readonly getWindowsAuthority?: () => WindowsNativeAuthority,
+    private readonly launchWindowsWorker?: WindowsUiWorkerLauncher,
   ) {}
 
   execute(
@@ -161,7 +168,7 @@ class NativeUiClient implements AnalysisClient {
   }
 
   #observe(
-    operation: "observe_native_ui" | "capture_native_ui_scenario",
+    operation: NativeUiToolName,
     parameters: Readonly<Record<string, JsonValue>>,
     signal?: AbortSignal,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
@@ -197,8 +204,10 @@ class NativeUiClient implements AnalysisClient {
         this.platform === "win32"
           ? createWindowsNativeUiHelperRuntime(
               operation,
+              this.environment,
               deadline.timeoutMs,
               this.getWindowsAuthority,
+              this.launchWindowsWorker,
             )
           : createNativeUiHelperRuntime(this.environment, deadline.timeoutMs);
       const interruption = new NativeUiInterruptionControl(

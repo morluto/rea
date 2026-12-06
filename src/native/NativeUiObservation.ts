@@ -1,6 +1,7 @@
 import { waitForAbortableDelay } from "../process/ProviderDeadline.js";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import type { NativeUiToolName } from "../contracts/native/nativeToolContracts.js";
 import {
   isMachOFormat,
   isPeFormat,
@@ -74,7 +75,7 @@ type NativeUiBackend = "macos" | "windows";
 
 const resolveNativeUiBackend = (
   target: BinaryTarget,
-  operation: "observe_native_ui" | "capture_native_ui_scenario",
+  operation: NativeUiToolName,
   platform?: NodeJS.Platform,
 ): Result<NativeUiBackend, AnalysisError> => {
   if (platform !== undefined && platform !== "darwin" && platform !== "win32")
@@ -141,7 +142,7 @@ const nativeUiLimitations = (
 /** Capture a selected existing app window and run explicitly selected scenarios. */
 export const observeNativeUi = async (
   target: BinaryTarget,
-  operation: "observe_native_ui" | "capture_native_ui_scenario",
+  operation: NativeUiToolName,
   parameters: unknown,
   options: {
     environment: Readonly<NodeJS.ProcessEnv>;
@@ -166,6 +167,7 @@ export const observeNativeUi = async (
     (backend.value === "windows"
       ? createWindowsNativeUiHelperRuntime(
           operation,
+          options.environment,
           parsed.data.native_ui_deadline_ms,
         )
       : createNativeUiHelperRuntime(
@@ -233,7 +235,7 @@ export const observeNativeUi = async (
 
 const observeWithHelper = async (
   target: BinaryTarget,
-  operation: "observe_native_ui" | "capture_native_ui_scenario",
+  operation: NativeUiToolName,
   backend: NativeUiBackend,
   input: NativeUiInput,
   options: {
@@ -294,6 +296,18 @@ const observeWithHelper = async (
         ),
       );
       if (!response.ok) {
+        if (response.code === "output-budget-exceeded")
+          return err(
+            new AnalysisCapabilityUnavailableError(
+              NATIVE_UI_PROVIDER_IDENTITY.id,
+              operation,
+              `Scenario captures exceeded the fixed 64 MiB output budget (${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes). This release has no runtime override. native_ui_deadline_ms does not raise it.`,
+              {
+                userMessage: `Scenario captures exceeded the fixed 64 MiB output budget (${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes). This release has no runtime override.`,
+                remediationAction: `The scenario output allowance is ${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes. This release has no runtime override. Waiting, additional host memory, and native_ui_deadline_ms do not raise it. Repeating the unchanged request fails the same way.`,
+              },
+            ),
+          );
         const field = initialSelectionFields.get(response.code);
         if (launchTime === undefined && field !== undefined)
           return err(
