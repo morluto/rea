@@ -41,9 +41,6 @@ export interface PreparedSessionExecution {
   readonly cached: AnalysisExecution | undefined;
 }
 
-/** Another configured provider that offers one operation for this target. */
-export type { ProviderAlternative } from "../OperationAlternatives.js";
-
 interface PrepareSessionExecutionInput {
   /** Session admission has already refused a call with no target open. */
   readonly active: ActiveExecutionBinding;
