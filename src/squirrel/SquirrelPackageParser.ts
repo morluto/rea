@@ -281,6 +281,32 @@ const wrapZipFailure = (cause: unknown, compressionMethod?: number): never =>
   );
 
 /** Decode one NuGet package source into the Squirrel package facts it carries. */
+/**
+ * The report's limitations in first-seen order, with a membership index so
+ * merging another reader's warnings stays linear.
+ */
+class LimitationList {
+  readonly #seen = new Set<string>();
+  readonly values: string[] = [];
+
+  constructor(...initial: readonly string[]) {
+    this.push(...initial);
+  }
+
+  push(...limitations: readonly string[]): void {
+    for (const limitation of limitations) {
+      this.values.push(limitation);
+      this.#seen.add(limitation);
+    }
+  }
+
+  /** Add each limitation not already reported. */
+  merge(limitations: readonly string[]): void {
+    for (const limitation of limitations)
+      if (!this.#seen.has(limitation)) this.push(limitation);
+  }
+}
+
 const readPackage = async (
   source: PrefixedByteSource,
   name: string,
@@ -288,7 +314,7 @@ const readPackage = async (
   sha1: string,
   context: SquirrelPackageContext,
   budget: EntryBudget,
-  limitations: string[],
+  limitations: LimitationList,
 ): Promise<SquirrelPackageEntry> => {
   const allowance = budget.remaining;
   if (allowance < 1) throw budget.exceeded(budget.used + 1);
@@ -327,8 +353,7 @@ const readPackage = async (
   }
   budget.charge(nuget.contents.length);
   const kind = squirrelPackageKind(name);
-  for (const limitation of nuget.limitations)
-    if (!limitations.includes(limitation)) limitations.push(limitation);
+  limitations.merge(nuget.limitations);
   const layout = squirrelPackageLayout(nuget.contents, kind);
   return {
     name,
@@ -423,7 +448,7 @@ const checkReleases = async (
   entries: readonly ParsedReleaseEntry[],
   observe: (filename: string) => Promise<SquirrelSiblingObservation>,
   signal: AbortSignal | undefined,
-  limitations: string[],
+  limitations: LimitationList,
 ): Promise<SquirrelReleaseEntry[]> => {
   const observed = new Map<string, SquirrelSiblingObservation>();
   const checked: SquirrelReleaseEntry[] = [];
@@ -467,12 +492,12 @@ const coverageOf = (
 ): CoverageStatus => joinCoverageStatus([first, ...rest]);
 
 const finishLimitations = (
-  limitations: string[],
+  limitations: LimitationList,
   packages: readonly SquirrelPackageEntry[],
 ): string[] => {
   if (packages.some((entry) => entry.delta_parts.length > 0))
     limitations.push(SQUIRREL_LIMITATIONS.deltaNotApplied);
-  return limitations;
+  return limitations.values;
 };
 
 const parseReleasesFile = async (
@@ -491,7 +516,7 @@ const parseReleasesFile = async (
       SQUIRREL_PACKAGE_FORMAT,
       "Selected file is not a Squirrel Setup.exe, .nupkg or RELEASES file: it holds no `SHA1 filename size` entry.",
     );
-  const limitations: string[] = [SQUIRREL_LIMITATIONS.base];
+  const limitations = new LimitationList(SQUIRREL_LIMITATIONS.base);
   const entries = await checkReleases(
     parsed.entries,
     context.observeSibling,
@@ -516,7 +541,7 @@ const parseReleasesFile = async (
     releases,
     packages: [],
     coverage: { status: releasesCoverage(releases), entries: entries.length },
-    limitations,
+    limitations: limitations.values,
   };
 };
 
@@ -524,7 +549,7 @@ const parsePackageFile = async (
   source: PrefixedByteSource,
   context: SquirrelPackageContext,
 ): Promise<SquirrelPackage> => {
-  const limitations: string[] = [SQUIRREL_LIMITATIONS.base];
+  const limitations = new LimitationList(SQUIRREL_LIMITATIONS.base);
   const entry = await readPackage(
     source,
     context.artifact.path,
@@ -644,7 +669,7 @@ const parseSetup = async (
   source: PrefixedByteSource,
   context: SquirrelPackageContext,
 ): Promise<SquirrelPackage> => {
-  const limitations: string[] = [SQUIRREL_LIMITATIONS.base];
+  const limitations = new LimitationList(SQUIRREL_LIMITATIONS.base);
   const {
     imageFormat,
     payload,
@@ -661,7 +686,7 @@ const parseSetup = async (
       releases: null,
       packages: [],
       coverage: { status: "unknown", entries: 0 },
-      limitations,
+      limitations: limitations.values,
     };
   }
   const bundle = await withPrefix(
