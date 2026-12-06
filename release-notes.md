@@ -1364,6 +1364,7 @@
 * **vsix:** share interesting-member projection ([#16280](https://github.com/morluto/rea/issues/16280)) ([6f8fe52](https://github.com/morluto/rea/commit/6f8fe529c29bf2eab64df28a2cf91f2aa930e9f3))
 * **vsix:** share manifest text normalization ([#16803](https://github.com/morluto/rea/issues/16803)) ([596f942](https://github.com/morluto/rea/commit/596f9424dd3adbdf447609e01e395b3bc81e63b7))
 * **vsix:** share the interesting member kind list ([#17633](https://github.com/morluto/rea/issues/17633)) ([f7edd0f](https://github.com/morluto/rea/commit/f7edd0f0045db3f41f26a52ba621d8519bc68521))
+* **vsix:** share the manifest source schema factory ([#17653](https://github.com/morluto/rea/issues/17653)) ([447a37a](https://github.com/morluto/rea/commit/447a37aa4ff21b10bf7dc09b405a95c89326d0f3))
 * **vsix:** share top-level manifest reads ([#15487](https://github.com/morluto/rea/issues/15487)) ([5a33808](https://github.com/morluto/rea/commit/5a3380839a3d4810361c68a3155a599cd8b5dca4))
 * **vsix:** simplify bounded summary text ([#16067](https://github.com/morluto/rea/issues/16067)) ([7c39e57](https://github.com/morluto/rea/commit/7c39e5727f268c5d22463dc33c8aed16068829cc))
 * **wasm:** reuse interface inventory coverage ([#15977](https://github.com/morluto/rea/issues/15977)) ([f4b0fa3](https://github.com/morluto/rea/commit/f4b0fa3c60ef498215c0457df7be9d13cd9b3b54))
