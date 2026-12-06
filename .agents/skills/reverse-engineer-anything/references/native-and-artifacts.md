@@ -265,6 +265,17 @@ plus SizeOfRawData; the loader's 512-byte rounded pointer is recorded per
 section and does not shorten that end. See
 [PE overlay](https://github.com/morluto/rea/blob/main/docs/guides/native/pe-overlay.md).
 
+## NSIS installer
+
+Use `inspect_nsis_installer` for an explicit local PE32/PE32+ NSIS installer when
+the question is whether it is NSIS and how its first header and header block are
+declared. The CLI equivalent is `inspect-nsis-installer PATH`. Preserve artifact
+SHA-256, `first_header_offset`, flags, `data_end` and the header block layout and
+compression. Compression comes from the first stream bytes; deflate is reported by
+elimination. The header block is not decompressed, so sections, strings and the
+instruction stream are not inventoried. See
+[NSIS installer](https://github.com/morluto/rea/blob/main/docs/guides/native/nsis-installer.md).
+
 ## Binary hardening
 
 Use `inspect_binary_hardening` for an explicit local ELF, PE, or Mach-O file
