@@ -871,9 +871,11 @@ entries preserved), `__versions` symbol CRCs, presence of
 `.gnu.linkonce.this_module` and `__ksymtab` sections, observed `.init.text`
 and `.exit.text` sizes, and an appended signature trailer. `struct module` is
 not decoded and the signature is not validated. Other ELF types are not
-applicable. gzip, xz, and zstd containers are unsupported and name
-`external_decompression` as the next probe: decompress with an external
-utility, then inspect the decompressed file. See
+applicable. gzip, xz, and zstd containers (`.ko.gz`, `.ko.xz`, `.ko.zst`) are
+decoded in memory within `max_file_bytes`, and the result offsets are offsets
+into the decoded image. A nested container, an unavailable xz decoder, or an
+xz dictionary or zstd window above the decoder allowance stays unsupported and
+names `external_decompression` as the next probe. See
 [Linux kernel modules](../kernel-modules.md).
 
 Read a Linux kernel image's version banner and embedded `CONFIG_IKCONFIG`

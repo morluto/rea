@@ -81,8 +81,11 @@ export const replaceXzBindingForTests = (
   override = binding;
 };
 
-const throwIfAborted = (signal: AbortSignal | undefined): void => {
-  if (isAborted(signal)) throw cancelledBy(OPERATION, signal);
+const throwIfAborted = (
+  signal: AbortSignal | undefined,
+  operation: string = OPERATION,
+): void => {
+  if (isAborted(signal)) throw cancelledBy(operation, signal);
 };
 
 const hasMagicAt = (bytes: Uint8Array, offset: number): boolean => {
@@ -498,8 +501,9 @@ export const decodeXz = async (
   bytes: Uint8Array,
   limit: number,
   signal?: AbortSignal,
+  operation: string = OPERATION,
 ): Promise<Result<Uint8Array, XzDecodeFailure>> => {
-  throwIfAborted(signal);
+  throwIfAborted(signal, operation);
   const binding = loadXzBinding();
   if (binding.status === "unavailable") return err({ kind: "unavailable" });
   // Validate stream framing, CRCs, LZMA2 dictionary size, and index-declared
@@ -520,9 +524,9 @@ export const decodeXz = async (
   let total = 0;
   try {
     for (;;) {
-      throwIfAborted(signal);
+      throwIfAborted(signal, operation);
       const { done, value } = await reader.read();
-      throwIfAborted(signal);
+      throwIfAborted(signal, operation);
       if (done) break;
       if (value.length === 0) continue;
       total += value.length;
@@ -536,7 +540,7 @@ export const decodeXz = async (
   } catch (cause: unknown) {
     await reader.cancel().catch(() => {});
     if (cause instanceof AnalysisCancelledError) throw cause;
-    if (isAbortOf(cause, signal)) throw cancelledBy(OPERATION, signal);
+    if (isAbortOf(cause, signal)) throw cancelledBy(operation, signal);
     if (!hasMagicAt(bytes, 0) || bytes.length < 32 || isTruncatedXzError(cause))
       return err({ kind: "truncated" });
     return err({ kind: "malformed", cause });

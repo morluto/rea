@@ -5,6 +5,14 @@ import { KERNEL_MODULE_PROVIDER } from "../../domain/investigationProviders.js";
 import type { KernelModule } from "../../domain/native/kernelModule.js";
 import { ok } from "../../domain/result.js";
 import {
+  encodeKernelModuleContainer,
+  kernelModuleFixture,
+  moduleSignatureTrailer,
+} from "../../native/elf/KernelModule.fixture.js";
+import { parseKernelModuleFromHandle } from "../../native/elf/KernelModuleParser.js";
+import { bufferByteSource } from "../../domain/byteSource.js";
+import { inspectKernelModuleInputSchema } from "../../domain/native/kernelModule.js";
+import {
   AnalysisInputError,
   AnalysisOutputError,
 } from "../../domain/analysisErrorCore.js";
@@ -212,3 +220,83 @@ it("retains a completed observation if the caller cancels while the provider com
     normalized_result: report,
   });
 });
+
+it("accepts a decoded container whose ranges lie past the stored size and records no file ranges for them", async () => {
+  const decoded: KernelModule = {
+    ...report,
+    artifact: { ...report.artifact, bytes: 100 },
+    compression: { codec: "gzip", status: "decoded", decoded_bytes: 512 },
+  };
+  const outcome = await new KernelModuleService({
+    identity,
+    inspect: () => Promise.resolve(ok(decoded)),
+  }).inspect({ path: report.artifact.path });
+  if (!outcome.ok) throw new Error("Expected a decoded report to validate");
+  expect(outcome.value.normalized_result).toMatchObject({
+    compression: { status: "decoded", decoded_bytes: 512 },
+  });
+  expect(
+    outcome.value.locations.filter(
+      (location) => location.kind !== "artifact-path",
+    ),
+  ).toEqual([]);
+});
+
+it.each([
+  [
+    "a range past the decoded size",
+    {
+      ...report,
+      compression: { codec: "xz", status: "decoded", decoded_bytes: 60 },
+    },
+  ],
+  [
+    "a decoded result without a decoded size",
+    {
+      ...report,
+      compression: { codec: "xz", status: "decoded", decoded_bytes: null },
+    },
+  ],
+  [
+    "an unsupported container that claims a decoded size",
+    {
+      ...report,
+      applicability: "unsupported",
+      compression: { codec: "xz", status: "unsupported", decoded_bytes: 512 },
+    },
+  ],
+] as const)("rejects %s", async (_label, candidate) => {
+  const outcome = await new KernelModuleService({
+    identity,
+    inspect: () => Promise.resolve(ok(candidate as KernelModule)),
+  }).inspect({ path: report.artifact.path });
+  expect(outcome.ok).toBe(false);
+});
+
+it.each(["gzip", "xz", "zstd"] as const)(
+  "validates the parser's own report for a signed %s container end to end",
+  async (codec) => {
+    const elf = kernelModuleFixture({
+      signature: moduleSignatureTrailer(Buffer.from("pkcs7-bytes")),
+    });
+    const container = encodeKernelModuleContainer(codec, elf);
+    const path = "/artifacts/demo.ko.container";
+    const outcome = await new KernelModuleService({
+      identity,
+      inspect: async (input) =>
+        ok(
+          await parseKernelModuleFromHandle(
+            bufferByteSource(container),
+            { path, sha256: digest, bytes: container.length },
+            inspectKernelModuleInputSchema.parse(input),
+          ),
+        ),
+    }).inspect({ path });
+    if (!outcome.ok) throw outcome.error;
+    expect(outcome.value.normalized_result).toMatchObject({
+      compression: { codec, status: "decoded", decoded_bytes: elf.length },
+      signature: { status: "present" },
+    });
+    expect(elf.length).toBeGreaterThan(container.length);
+  },
+);

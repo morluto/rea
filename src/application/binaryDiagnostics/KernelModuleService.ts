@@ -57,7 +57,10 @@ export class KernelModuleService {
             identity,
             OPERATION,
             parameters,
-            rangesOf(value).map(artifactRangeLocation),
+            // Decoded offsets are not byte ranges of the stored container.
+            decodedBytesOf(value) === null
+              ? rangesOf(value).map(artifactRangeLocation)
+              : [],
             {
               format: value.applicability === "unsupported" ? "file" : "elf",
               ...(architecture === undefined ? {} : { architecture }),
@@ -70,6 +73,12 @@ export class KernelModuleService {
     );
   }
 }
+
+/** The decoded ELF size when a whole-file container was decoded, else null. */
+const decodedBytesOf = (report: KernelModule): number | null =>
+  report.compression?.status === "decoded"
+    ? report.compression.decoded_bytes
+    : null;
 
 const rangesOf = (report: KernelModule): Range[] => {
   const found: Range[] = [];
@@ -237,17 +246,22 @@ const validReport = (
   report: KernelModule,
   input: InspectKernelModuleInput,
 ): boolean => {
+  // Ranges and the signature trailer address the decoded image when a
+  // container was decoded, and the stored file otherwise.
+  const extent = decodedBytesOf(report) ?? report.artifact.bytes;
   if (
     report.artifact.bytes > input.max_file_bytes ||
+    extent > input.max_file_bytes ||
     report.coverage.examined_entries > input.max_entries ||
-    !rangesOf(report).every(insideArtifact(report.artifact.bytes))
+    !rangesOf(report).every(insideArtifact(extent))
   )
     return false;
   if (report.applicability === "unsupported")
     return (
       report.coverage.status === "unsupported" &&
       report.coverage.examined_entries === 0 &&
-      report.compression !== null &&
+      report.compression?.status === "unsupported" &&
+      report.compression.decoded_bytes === null &&
       report.next_probe?.operation === "external_decompression" &&
       report.format === null &&
       report.byte_order === null &&
@@ -262,8 +276,10 @@ const validReport = (
     report.machine === null ||
     report.type === null ||
     report.type_name !== elfObjectTypeName(report.type) ||
-    report.compression !== null ||
-    report.next_probe !== null
+    report.next_probe !== null ||
+    (report.compression !== null &&
+      (report.compression.status !== "decoded" ||
+        report.compression.decoded_bytes === null))
   )
     return false;
   if (report.applicability === "not_applicable")
@@ -304,7 +320,7 @@ const validReport = (
   return (
     modinfoConsistent(report.modinfo, input) &&
     versionsConsistent(report.versions) &&
-    signatureConsistent(report.signature, report.artifact.bytes) &&
+    signatureConsistent(report.signature, extent) &&
     sizedConsistent(report.init_text) &&
     sizedConsistent(report.exit_text)
   );
