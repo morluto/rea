@@ -116,6 +116,16 @@ const dependencyLimitControl = (
   return undefined;
 };
 
+/**
+ * Limits whose count a table declares in full. A walk that stops at its
+ * first excess knows only a lower bound, so its refusal reports no
+ * required_value; the lower bound stays in reportedLimits.
+ */
+const DECLARED_COUNT_LIMITS: ReadonlySet<string> = new Set([
+  "gnu_hash_entries",
+  "dynamic_symbols",
+]);
+
 const elfDependenciesFailure = (
   cause: unknown,
   input: InspectElfDependenciesInput,
@@ -145,7 +155,8 @@ const elfDependenciesFailure = (
                 retryable: false,
                 limit: {
                   ...elfDependencyBudgetLimit(parameter, limit.maximum),
-                  ...(typeof limit.required === "number"
+                  ...(DECLARED_COUNT_LIMITS.has(limit.name) &&
+                  typeof limit.required === "number"
                     ? { required_value: limit.required }
                     : {}),
                 },

@@ -75,11 +75,21 @@ it.each([
   "reports which budget failed and recovers when %s is raised",
   async (parameter, ceiling) => {
     const inspect = await inspectFixture(elfDependencyFixture());
-    expect(countLimitOf(await inspect({ [parameter]: 2 }))).toMatchObject({
+    const refused = await inspect({ [parameter]: 2 });
+    expect(countLimitOf(refused)).toMatchObject({
       boundary: parameter,
       maximum: 2,
       required: 3,
     });
+    // The walk stopped at the first excess: 3 is a lower bound, so the
+    // parameter limit reports no required_value.
+    if (refused.ok) throw new Error("Expected a limit failure");
+    expect(refused.error).toMatchObject({
+      limit: { control_kind: "parameter", parameter, effective_value: 2 },
+    });
+    expect(
+      (refused.error as AnalysisResourceConstraintError).limit,
+    ).not.toHaveProperty("required_value");
     const raised = await inspect({ [parameter]: ceiling });
     if (!raised.ok) throw raised.error;
     expect(raised.value.coverage.status).toBe("complete");
