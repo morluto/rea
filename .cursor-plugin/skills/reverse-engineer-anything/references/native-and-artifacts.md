@@ -1371,6 +1371,46 @@ with the header (`hash_status`). Truncated or over-budget segments stay listed
 with unavailable content. See
 [Switch executables](https://github.com/morluto/rea/blob/main/docs/guides/firmware/switch-executables.md).
 
+## UEFI firmware and NVRAM
+
+Use `inspect_uefi_firmware` (`rea inspect-uefi-firmware PATH --json`),
+`extract_uefi_firmware` (`rea extract-uefi-firmware PATH OUTPUT_DIR`), and
+`inspect_uefi_nvram` (`rea inspect-uefi-nvram PATH --json`) on local flash images.
+They map PI FFS2/FFS3 volumes, FFS files, section chains, LZMA-custom/LZMAF86/AMD-zlib
+nested streams, plausible AMD PSP directory tables, and AMI NVAR (`stores`) or
+TianoCore EDK2 / OVMF (`edk2_stores`) variable stores without Binwalk, Unblob,
+or target execution.
+
+Over MCP, `inspect_uefi_firmware` and `extract_uefi_firmware` default to
+`detail: "summary"` (the one-shot CLI returns complete Evidence).
+
+- `inspect_uefi_firmware`: retains the complete map and returns volume, file,
+  and section counts with type tallies. Pass `view: {kind: "uefi-firmware", collection: ...}`
+  on the first call or through `inspect_analysis_view` with `normalized_result.parent_evidence_id`
+  (`volumes`, `files`, `sections`, `unknown-regions`, `integrity`, `psp-tables`,
+  or `psp-candidates`, paged with `offset`/`limit`; `files` filters by `guids`,
+  `ui_names`, `type_names`, `volume_path` and lists up to 32 sections plus
+  `section_count`), or pass `detail: "complete"` for every record inline.
+- `extract_uefi_firmware`: extracts `whole-image`, `volume`, `ffs-file`, or
+  `section` targets (identified by `offset` and `source_stream`; use
+  `source_stream: null` in MCP or `--source-stream flash` in CLI for the raw
+  image) into a new absent absolute `output_directory` whose parent exists. The
+  MCP summary returns counts, tallies, and the first 8 published files; page
+  `files` (`media_types`, `sources`, `ffs_guids`, `ffs_ui_names`, `ffs_type_names`,
+  `order: "source" | "size-desc"`), `derivations`, or `gaps` via `inspect_analysis_view`
+  with `view: {kind: "uefi-extraction"}`, or pass `detail: "complete"`. Repeating
+  extraction requires another absent `output_directory`. Pass extracted PE32
+  payloads to `open_binary` for native executable analysis.
+- `inspect_uefi_nvram`: reports variable store headers, names, hashes, links,
+  and data byte ranges without interpreting variable contents.
+
+UEFI operations accept up to 128 MiB per image (64 MiB per decoded stream,
+128 MiB total decode, 100,000 structural records, default nesting depth 3 for
+firmware and 2 for NVAR, 60-second deadline). If inspection raised `max_volumes`,
+`max_files`, or `max_depth`, pass the same limits to extraction. Inspect
+`coverage`, `limitations`, and `extraction_gaps` before relying on completeness.
+See [UEFI flash images and NVRAM stores](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-analysis.md#uefi-flash-images-and-nvram-variable-stores).
+
 ## ESP images
 
 For an ESP32-family app or bootloader image, `open_binary` then

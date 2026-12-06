@@ -130,11 +130,18 @@ explicit path or endpoint and do not need it.
   `extract_artifact` for selected members. Serialized objects are listed by
   type and never deserialized. See
   [.NET resource sets](https://github.com/morluto/rea/blob/main/docs/guides/managed/dotnet-resources.md).
-- UEFI firmware volumes and NVAR stores: use bundled `inspect_artifact`.
-  For external firmware scanning or extraction on Linux, use
+- UEFI firmware volumes and NVRAM stores: for bundled flash cartography and
+  extraction, use `inspect_uefi_firmware` (`detail: "summary"` default over MCP;
+  page with `view: {kind: "uefi-firmware"}` or pass `detail: "complete"`),
+  `extract_uefi_firmware` (`detail: "summary"` default over MCP, writing into a
+  caller-selected new absent absolute `output_directory`; page with
+  `view: {kind: "uefi-extraction"}`), and `inspect_uefi_nvram` (`stores` /
+  `edk2_stores`). Use `inspect_artifact` for session container inventory. For
+  external firmware scanning or extraction on Linux, use
   `inspect_firmware_regions` or `extract_firmware` with caller-supplied
-  Binwalk or Unblob. Extraction needs a caller-selected new absolute output
-  directory. See the [firmware guide](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-analysis.md).
+  Binwalk or Unblob. See
+  [UEFI firmware and NVRAM](references/native-and-artifacts.md#uefi-firmware-and-nvram)
+  and the [firmware guide](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-analysis.md).
 - ESP32-family app or bootloader image (`0xE9` magic): `inspect_artifact`
   without a provider. An ESP8266 image shares the magic: open it with
   `format: "esp8266-image"`. See the ESP section of
