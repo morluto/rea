@@ -6,13 +6,15 @@ import {
   type FootprintArchitectureCandidate,
   type SubsystemFlags,
 } from "./firmwareHardwareFootprint.js";
+import { FOOTPRINT_CANDIDATE_SCORES } from "./firmwareHardwareFootprintCatalog.js";
 import {
   inspectRiscvCompressed,
   inspectRiscvWord,
   type RiscvFootprintState,
 } from "./firmwareHardwareFootprintRiscv.js";
-import { FIRMWARE_MMIO_BUDGETS } from "./firmwareMmio.js";
+import { FIRMWARE_MMIO_BUDGETS, isMmioRegionKind } from "./firmwareMmio.js";
 import { disassembleSplitImmediateStream } from "./firmwareMmioSynthesisDecoders.js";
+import { classifyAddressRegion } from "./firmwareMmioSynthesisParser.js";
 
 const isPrintableAsciiByte = (b: number): boolean => b >= 0x20 && b <= 0x7e;
 
@@ -91,22 +93,6 @@ export function* walkRiscvInstructionStream(
   return pcOff;
 }
 
-const isRiscvMmioSynthAddress = (
-  addr: bigint,
-  imageStart: bigint,
-  imageEnd: bigint,
-): boolean => {
-  if (addr >= imageStart && addr < imageEnd) return false;
-  return (
-    (addr >= 0x0200_0000n && addr < 0x0300_0000n) ||
-    (addr >= 0x0c00_0000n && addr < 0x1800_0000n) ||
-    (addr >= 0x4000_0000n && addr < 0x4008_0000n) ||
-    (addr >= 0x5000_0000n && addr < 0x5008_0000n) ||
-    (addr >= 0x6000_0000n && addr < 0x6010_0000n) ||
-    (addr >= 0xe000_0000n && addr < 0xe010_0000n)
-  );
-};
-
 const countRiscvInstructionsInSpan = (
   scanBytes: Buffer,
   highRel: number,
@@ -130,6 +116,7 @@ export const probeRiscvMmioFollowupWindow = (options: {
   readonly compatible: boolean;
   readonly maxWindowInstructions: number;
 } => {
+  const architecture = options.isRv64 ? "riscv64" : "riscv32";
   const maxSpace = options.isRv64 ? 0x1_0000_0000_0000_0000n : 0x1_0000_0000n;
   if (
     options.scanBytes.length < 2 ||
@@ -145,15 +132,18 @@ export const probeRiscvMmioFollowupWindow = (options: {
   let compatible = false;
   let maxWindowInstructions = 0;
   disassembleSplitImmediateStream({
-    architecture: options.isRv64 ? "riscv64" : "riscv32",
+    architecture,
     bytes: options.scanBytes,
     scanOffset: options.scanOffset,
     scanStartAddress: options.baseAddress + BigInt(options.scanOffset),
     maxWindowInstructions: maxWin,
     onCandidate: (cand) => {
-      if (
-        !isRiscvMmioSynthAddress(cand.synthesizedAddress, imageStart, imageEnd)
-      ) {
+      const regionKind = classifyAddressRegion(
+        architecture,
+        cand.synthesizedAddress,
+        { hasSvdMatch: false, imageStart, imageEnd },
+      );
+      if (!isMmioRegionKind(regionKind)) {
         return;
       }
       compatible = true;
@@ -308,17 +298,6 @@ export const selectActiveRiscvSummary = (
   return null;
 };
 
-export const resolveRiscvTrapTableOffset = (
-  mtvec: bigint | null,
-  baseVal: bigint,
-  artifactSizeBytes: number,
-): number | null => {
-  if (mtvec === null || mtvec < baseVal || mtvec > 0xffff_ffffn) return null;
-  const off = mtvec - baseVal;
-  if ((off & 0x3n) !== 0n || off + 4n > BigInt(artifactSizeBytes)) return null;
-  return Number(off);
-};
-
 const makeSingleRiscvCandidate = (
   arch: "riscv32" | "riscv64",
   summary: RiscvStreamSummary,
@@ -333,10 +312,14 @@ const makeSingleRiscvCandidate = (
   const base = options.baseAddressHint ?? summary.derivedBase;
   const entry = options.scanOffset === 0 ? options.baseAddressHint : null;
   const defaultScore = Math.min(
-    95,
-    65 +
-      summary.riscvSignals * 4 +
-      Math.min(2, summary.widthSpecificSignals) * 2,
+    FOOTPRINT_CANDIDATE_SCORES.riscvStreamMax,
+    FOOTPRINT_CANDIDATE_SCORES.riscvStreamBase +
+      summary.riscvSignals * FOOTPRINT_CANDIDATE_SCORES.riscvPerSignalStep +
+      Math.min(
+        FOOTPRINT_CANDIDATE_SCORES.riscvWidthSpecificMaxSignals,
+        summary.widthSpecificSignals,
+      ) *
+        FOOTPRINT_CANDIDATE_SCORES.riscvWidthSpecificPerSignal,
   );
   const baseNote = `Observed ${String(summary.riscvSignals)} RISC-V LUI+load/store and machine-mode CSR (mtvec/mstatus/mie/pmp) idioms`;
   return {
@@ -397,7 +380,10 @@ const buildUnhintedRiscvCandidates = (
     primary,
     makeSingleRiscvCandidate("riscv64", rv64, {
       ...options,
-      scoreOverride: Math.max(50, primary.score - 4),
+      scoreOverride: Math.max(
+        FOOTPRINT_CANDIDATE_SCORES.callerHintFloor,
+        primary.score - FOOTPRINT_CANDIDATE_SCORES.riscvSecondaryWidthOffset,
+      ),
       noteDetail:
         "preserved alongside riscv32 because observed instructions are valid in both XLEN=32 and XLEN=64",
     }),

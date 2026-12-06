@@ -248,36 +248,44 @@ const emptySlotCollections = () => ({
   active_m68k_entry_count: 0,
 });
 
-const decodeArmVectorEntries = (
-  options: ParseFirmwareVectorTableOptions,
-  architecture: ArchitectureVariant,
-  vtorAddress: number,
-  entryCount: number,
-  anomalies: string[],
-): {
+export interface DecodedArmMVectorSlots {
+  readonly initialStackPointerWord: number | null;
+  readonly initialStackPointer: string | null;
+  readonly initialStackPointerValid: boolean;
   readonly entries: ArmVectorEntry[];
   readonly activeTargets: readonly {
     readonly slotIndex: number;
     readonly address: string;
   }[];
   readonly activeIrqs: readonly number[];
-} => {
+}
+
+/** Decode leading ARM M-profile vector slots and validate InitialSP alignment/initialization. */
+export const decodeArmMVectorSlots = (spec: {
+  readonly tableBytes: Buffer;
+  readonly vectorTableOffset: number;
+  readonly vtorAddress: number;
+  readonly architecture: ArchitectureVariant;
+  readonly entryCount: number;
+  readonly svdMap: ReadonlyMap<number, SvdIrqLookupEntry>;
+  readonly anomalies: string[];
+}): DecodedArmMVectorSlots => {
   const entries: ArmVectorEntry[] = [];
   const activeTargets: { slotIndex: number; address: string }[] = [];
   const activeIrqs: number[] = [];
 
-  for (let i = 0; i < entryCount; i += 1) {
+  for (let i = 0; i < spec.entryCount; i += 1) {
     const rel = i * WORD_BYTES;
-    const rawWord = readUint32At(options.tableBytes, rel, true);
-    const identity = decodeArmSlotIdentity(i, architecture, options.svdMap);
+    const rawWord = readUint32At(spec.tableBytes, rel, true);
+    const identity = decodeArmSlotIdentity(i, spec.architecture, spec.svdMap);
     const wordStatus = decodeArmWordStatus(identity.kind, rawWord);
-    const slotAddress = hex32(vtorAddress + rel);
+    const slotAddress = hex32(spec.vtorAddress + rel);
     if (wordStatus.status === "invalid_even_thumb_address") {
-      anomalies.push(
+      spec.anomalies.push(
         `Slot ${String(i)} (${identity.name ?? `IRQ ${String(identity.irq_number)}`}) holds even address ${hex32(rawWord)} without Thumb bit 0 set.`,
       );
     } else if (wordStatus.status === "nonzero_reserved") {
-      anomalies.push(
+      spec.anomalies.push(
         `Architecturally reserved slot ${String(i)} is non-zero (${hex32(rawWord)}).`,
       );
     }
@@ -293,14 +301,35 @@ const decodeArmVectorEntries = (
     }
     entries.push({
       slot_index: i,
-      file_offset: options.vectorTableOffset + rel,
+      file_offset: spec.vectorTableOffset + rel,
       slot_address: slotAddress,
       ...identity,
       raw_word: hex32(rawWord),
       ...wordStatus,
     });
   }
-  return { entries, activeTargets, activeIrqs };
+  const initialSpWord =
+    spec.entryCount > 0 ? readUint32At(spec.tableBytes, 0, true) : null;
+  let initialStackPointerValid = false;
+  if (initialSpWord === 0 || initialSpWord === 0xffff_ffff) {
+    spec.anomalies.push(
+      `Slot 0 InitialSP is ${hex32(initialSpWord)}, which is not an initialized stack pointer.`,
+    );
+  } else if (initialSpWord !== null && (initialSpWord & 0x3) !== 0) {
+    spec.anomalies.push(
+      `Slot 0 InitialSP ${hex32(initialSpWord)} is not word-aligned; the processor ignores its low two bits.`,
+    );
+  } else if (initialSpWord !== null) {
+    initialStackPointerValid = true;
+  }
+  return {
+    initialStackPointerWord: initialSpWord,
+    initialStackPointer: initialSpWord === null ? null : hex32(initialSpWord),
+    initialStackPointerValid,
+    entries,
+    activeTargets,
+    activeIrqs,
+  };
 };
 
 /** Minimum byte length required to decode the leading slots of `architecture`. */
@@ -705,38 +734,29 @@ const buildArmVectorReport = (
       "No svd_xml profile was supplied; external IRQ slots (index >= 16) preserve observed handler addresses with name: null.",
     );
   }
-  const { entries, activeTargets, activeIrqs } = decodeArmVectorEntries(
-    options,
+  const decoded = decodeArmMVectorSlots({
+    tableBytes: options.tableBytes,
+    vectorTableOffset: options.vectorTableOffset,
+    vtorAddress: vtorUnsigned,
     architecture,
-    vtorUnsigned,
     entryCount,
+    svdMap: options.svdMap,
     anomalies,
-  );
-  const initialSpWord =
-    entryCount > 0 ? readUint32At(options.tableBytes, 0, true) : null;
-  const resetEntry = entries[1];
-  if (initialSpWord === 0 || initialSpWord === 0xffff_ffff) {
-    anomalies.push(
-      `Slot 0 InitialSP is ${hex32(initialSpWord)}, which is not an initialized stack pointer.`,
-    );
-  } else if (initialSpWord !== null && (initialSpWord & 0x3) !== 0) {
-    anomalies.push(
-      `Slot 0 InitialSP ${hex32(initialSpWord)} is not word-aligned; the processor ignores its low two bits.`,
-    );
-  }
+  });
+  const resetEntry = decoded.entries[1];
   return {
     ...header,
-    initial_stack_pointer: initialSpWord === null ? null : hex32(initialSpWord),
+    initial_stack_pointer: decoded.initialStackPointer,
     reset_code_address:
       resetEntry?.status === "active" ? resetEntry.target_code_address : null,
     trap_entry_address: null,
     riscv_table_shape: null,
-    arm_entries: entries,
-    active_arm_entry_count: activeTargets.length,
-    shared_handler_groups: collectSharedHandlers(activeTargets),
+    arm_entries: decoded.entries,
+    active_arm_entry_count: decoded.activeTargets.length,
+    shared_handler_groups: collectSharedHandlers(decoded.activeTargets),
     svd_interrupts: summarizeSvdBindings({
       supplied: options.svdSupplied,
-      activeIrqNumbers: activeIrqs,
+      activeIrqNumbers: decoded.activeIrqs,
       svdMap: options.svdMap,
     }),
     anomalies,

@@ -5,7 +5,6 @@ import { err, ok, type Result } from "../result.js";
 import {
   emptySubsystemFlags,
   FIRMWARE_HARDWARE_FOOTPRINT_FORMAT,
-  MAX_FOOTPRINT_APERTURES,
   mergeSubsystemFlags,
   type FirmwareHardwareFootprintReport,
   type FootprintArchitecture,
@@ -33,14 +32,13 @@ import {
   selectActiveRiscvSummary,
 } from "./firmwareHardwareFootprintRiscvCandidates.js";
 import {
+  ApertureCollection,
   MAX_SAMPLED_APERTURE_OFFSETS,
   appendStreamCandidates,
   applyRetainedMmioFlags,
-  buildSortedApertures,
-  classifyMmioPageRole,
   createDiscoveryRangePredicate,
   resolveStreamExaminedBytes,
-  type ApertureBucket,
+  type AddressRange,
   type StreamDiscovery,
 } from "./firmwareHardwareFootprintScan.js";
 import { discoverXtensaStreamSteps } from "./firmwareHardwareFootprintXtensa.js";
@@ -73,11 +71,6 @@ export interface ParseFirmwareHardwareFootprintOptions {
   readonly maxRepresentationBytes: number;
 }
 
-interface AddressRange {
-  readonly start: bigint;
-  readonly end: bigint;
-}
-
 const imageRangeFor = (
   baseAddress: bigint | null,
   artifactSizeBytes: number,
@@ -95,124 +88,114 @@ const probeVectorHeaderCandidates = (
   return found;
 };
 
-interface StreamScanState {
-  readonly buckets: Map<bigint, ApertureBucket>;
-  readonly overflowPages: Set<bigint>;
-  overflowExceededMaxBudget: boolean;
-  readonly flags: SubsystemFlags;
+/** Immutable scan parameters derived once candidate ranking settles. */
+interface ScanContext {
   readonly effectiveArch: FootprintArchitecture | null;
   readonly baseAddress32: number;
   readonly m68kLayout: M68kVectorLayout;
   readonly imageRange: AddressRange | null;
-  readonly maxApertures: number;
-  mmioProbeCompatible: boolean;
-  maxMmioWindowInstructions: number;
-  examinedBytes: number;
-  scanEndRel: number;
-  unexaminedGap: { readonly start: number; readonly end: number } | null;
-  outOfImagePoolTargets: number;
-  riscvMtvecAddress: bigint | null;
+  readonly riscvMtvecAddress: bigint | null;
 }
 
-const inAddressRange = (range: AddressRange | null, addr: bigint): boolean =>
-  range !== null && addr >= range.start && addr < range.end;
+/** Coverage and follow-up probe observations produced by the aperture scan. */
+interface ScanCoverage {
+  readonly examinedBytes: number;
+  readonly scanEndRel: number;
+  readonly unexaminedGap: {
+    readonly start: number;
+    readonly end: number;
+  } | null;
+  readonly outOfImagePoolTargets: number;
+  readonly mmioProbeCompatible: boolean;
+  readonly maxMmioWindowInstructions: number;
+}
 
-const recordOverflowPage = (state: StreamScanState, page: bigint): void => {
-  if (state.overflowPages.has(page)) return;
-  if (
-    state.buckets.size + state.overflowPages.size <=
-    MAX_FOOTPRINT_APERTURES
-  ) {
-    state.overflowPages.add(page);
-  } else {
-    state.overflowExceededMaxBudget = true;
-  }
-};
-
-const recordMmioAddress = (
-  state: StreamScanState,
-  addr: bigint,
-  mmioProbeSupported: boolean,
-  sourceArch?: FootprintArchitecture,
-): void => {
-  if (addr < 0n || addr > 0xffff_ffffn) return;
-  if (inAddressRange(state.imageRange, addr)) return;
-  const page = addr & ~0xfffn;
-  const role = classifyMmioPageRole(page, sourceArch ?? state.effectiveArch);
-  if (role === null) return;
-
-  let bucket = state.buckets.get(page);
-  if (bucket === undefined) {
-    if (state.buckets.size >= state.maxApertures) {
-      recordOverflowPage(state, page);
-      return;
-    }
-    bucket = { role, count: 0, offsetCounts: new Map() };
-    state.buckets.set(page, bucket);
-  }
-  if (mmioProbeSupported) state.mmioProbeCompatible = true;
-  bucket.count += 1;
-  const pageOff = Number(addr - page);
-  bucket.offsetCounts.set(pageOff, (bucket.offsetCounts.get(pageOff) ?? 0) + 1);
-};
-
-const assembleFootprintReport = (
-  options: ParseFirmwareHardwareFootprintOptions,
-  candidates: readonly FootprintArchitectureCandidate[],
-  apertures: readonly FootprintMmioAperture[],
-  state: StreamScanState,
-): Result<FirmwareHardwareFootprintReport, ParseFailureError<"limit">> => {
-  const topCandidate = candidates[0] ?? null;
-  const observedPages = new Set(state.buckets.keys());
-  const socMatches = matchSocApertureRules(topCandidate, observedPages);
-  const watchdogPresent =
-    state.flags.watchdog || hasMatchedSocWatchdog(socMatches, observedPages);
-  const probes = buildRecommendedProbes({
-    artifactPath: options.artifactPath,
-    artifactSizeBytes: options.artifactSizeBytes,
-    scanOffset: options.scanOffset,
-    topCandidate,
-    hasVectorTable: state.flags.vectorTable,
-    hasMmioProbeTargets: state.mmioProbeCompatible,
-    mmioWindowInstructions: state.maxMmioWindowInstructions,
-    fpuSetup: state.flags.fpuSetup,
-    riscvMtvecAddress: state.riscvMtvecAddress,
-  });
+const collectFootprintCoverageAndLimitations = (spec: {
+  readonly options: ParseFirmwareHardwareFootprintOptions;
+  readonly apertures: readonly FootprintMmioAperture[];
+  readonly coverage: ScanCoverage;
+  readonly availableFromOffset: number;
+}): {
+  readonly status: FirmwareHardwareFootprintReport["coverage"]["status"];
+  readonly limitations: string[];
+} => {
   const coverageAcc = new CoverageAccumulator().recordComplete();
   const limitations: string[] = [
     "Hardware footprint triage derives candidate base addresses and SoC family matches from static vector headers and MMIO address-aperture signatures; exact part numbers and pinout variants require an explicit CMSIS-SVD or Devicetree profile.",
   ];
-  const availableFromOffset = Math.max(
-    0,
-    options.artifactSizeBytes - options.scanOffset,
-  );
   const scanDiag = collectScanOmissions({
-    scanOffset: options.scanOffset,
-    artifactSizeBytes: options.artifactSizeBytes,
-    availableFromOffset,
-    examinedBytes: state.examinedBytes,
-    scanEndRel: state.scanEndRel,
-    unexaminedGap: state.unexaminedGap,
-    truncatedByScanBudget: options.truncatedByScanBudget,
-    outOfImagePoolTargets: state.outOfImagePoolTargets,
+    scanOffset: spec.options.scanOffset,
+    artifactSizeBytes: spec.options.artifactSizeBytes,
+    availableFromOffset: spec.availableFromOffset,
+    examinedBytes: spec.coverage.examinedBytes,
+    scanEndRel: spec.coverage.scanEndRel,
+    unexaminedGap: spec.coverage.unexaminedGap,
+    truncatedByScanBudget: spec.options.truncatedByScanBudget,
+    outOfImagePoolTargets: spec.coverage.outOfImagePoolTargets,
   });
   for (const msg of scanDiag.omissions) {
     coverageAcc.recordOmission(msg);
     limitations.push(msg);
   }
   limitations.push(...scanDiag.extraLimitations);
-  const omittedOffsetTotal = apertures.reduce(
+  const omittedOffsetTotal = spec.apertures.reduce(
     (sum, a) => sum + a.omitted_offset_count,
     0,
   );
   if (omittedOffsetTotal > 0) {
-    const omittedPageCount = apertures.filter(
+    const omittedPageCount = spec.apertures.filter(
       (a) => a.omitted_offset_count > 0,
     ).length;
     limitations.push(
       `Sampled the first ${String(MAX_SAMPLED_APERTURE_OFFSETS)} distinct_offsets in ${String(omittedPageCount)} MMIO aperture(s); ${String(omittedOffsetTotal)} additional distinct offset(s) are counted in omitted_offset_count.`,
     );
   }
+  return { status: coverageAcc.finalizeKnown(), limitations };
+};
+
+const assembleFootprintReport = (spec: {
+  readonly options: ParseFirmwareHardwareFootprintOptions;
+  readonly candidates: readonly FootprintArchitectureCandidate[];
+  readonly apertures: readonly FootprintMmioAperture[];
+  readonly observedPages: ReadonlySet<bigint>;
+  readonly flags: SubsystemFlags;
+  readonly context: ScanContext;
+  readonly coverage: ScanCoverage;
+}): Result<FirmwareHardwareFootprintReport, ParseFailureError<"limit">> => {
+  const {
+    options,
+    candidates,
+    apertures,
+    observedPages,
+    flags,
+    context,
+    coverage,
+  } = spec;
+  const topCandidate = candidates[0] ?? null;
+  const socMatches = matchSocApertureRules(topCandidate, observedPages);
+  const watchdogPresent =
+    flags.watchdog || hasMatchedSocWatchdog(socMatches, observedPages);
+  const probes = buildRecommendedProbes({
+    artifactPath: options.artifactPath,
+    artifactSizeBytes: options.artifactSizeBytes,
+    scanOffset: options.scanOffset,
+    topCandidate,
+    hasVectorTable: flags.vectorTable,
+    hasMmioProbeTargets: coverage.mmioProbeCompatible,
+    mmioWindowInstructions: coverage.maxMmioWindowInstructions,
+    fpuSetup: flags.fpuSetup,
+    riscvMtvecAddress: context.riscvMtvecAddress,
+  });
+  const availableFromOffset = Math.max(
+    0,
+    options.artifactSizeBytes - options.scanOffset,
+  );
+  const { status, limitations } = collectFootprintCoverageAndLimitations({
+    options,
+    apertures,
+    coverage,
+    availableFromOffset,
+  });
 
   const report: FirmwareHardwareFootprintReport = {
     artifact: {
@@ -222,23 +205,23 @@ const assembleFootprintReport = (
     },
     scan_range: {
       start: options.scanOffset,
-      end: options.scanOffset + state.scanEndRel,
+      end: options.scanOffset + coverage.scanEndRel,
     },
     coverage: {
-      status: coverageAcc.finalizeKnown(),
-      examined_bytes: state.examinedBytes,
+      status,
+      examined_bytes: coverage.examinedBytes,
       available_from_offset_bytes: availableFromOffset,
     },
     architecture_candidates: [...candidates],
     mmio_apertures: [...apertures],
     soc_family_matches: socMatches,
     active_subsystems: {
-      vector_table: state.flags.vectorTable,
+      vector_table: flags.vectorTable,
       mmio_peripherals: apertures.length > 0,
-      system_timers_or_irqs: state.flags.timersOrIrqs,
-      memory_protection_mpu_pmp: state.flags.mpuOrPmp,
+      system_timers_or_irqs: flags.timersOrIrqs,
+      memory_protection_mpu_pmp: flags.mpuOrPmp,
       hardware_watchdog: watchdogPresent,
-      fpu_coprocessor_setup: state.flags.fpuSetup,
+      fpu_coprocessor_setup: flags.fpuSetup,
     },
     recommended_probes: probes,
     counts: {
@@ -292,25 +275,35 @@ const discoverOptionalStreams = function* (
   return discovery;
 };
 
-const collectArchitectureApertures = function* (
-  options: ParseFirmwareHardwareFootprintOptions,
-  state: StreamScanState,
-  discovery: StreamDiscovery,
-): Generator<"step", void, void> {
-  const arch = state.effectiveArch;
+const collectArchitectureApertures = function* (spec: {
+  readonly options: ParseFirmwareHardwareFootprintOptions;
+  readonly context: ScanContext;
+  readonly apertures: ApertureCollection;
+  readonly flags: SubsystemFlags;
+  readonly discovery: StreamDiscovery;
+}): Generator<"step", ScanCoverage, void> {
+  const { options, context, apertures, flags, discovery } = spec;
+  const arch = context.effectiveArch;
   // Further pages cannot change a max_apertures refusal once it is certain.
-  const shouldStop = () => state.overflowExceededMaxBudget;
+  const shouldStop = () => apertures.refusalCertain;
+  let mmioProbeCompatible = false;
+  let maxMmioWindowInstructions = 0;
+
   const nonRiscvResult = yield* collectNonRiscvFootprintAddressesSteps({
     arch,
     scanBytes: options.scanBytes,
-    baseAddress32: state.baseAddress32,
-    m68kLayout: state.m68kLayout,
+    baseAddress32: context.baseAddress32,
+    m68kLayout: context.m68kLayout,
     shouldStop,
-    onAddress: (addr, supported) => recordMmioAddress(state, addr, supported),
+    onAddress: (addr, supported) => {
+      if (apertures.record(addr, context.imageRange, arch) && supported) {
+        mmioProbeCompatible = true;
+      }
+    },
   });
   const activeRv = selectActiveRiscvSummary(discovery.riscv, arch);
   if (
-    !state.overflowExceededMaxBudget &&
+    !apertures.refusalCertain &&
     activeRv?.mmioSeen === true &&
     isRiscvCompatibleArch(arch)
   ) {
@@ -318,16 +311,17 @@ const collectArchitectureApertures = function* (
       scanBytes: options.scanBytes,
       scanOffset: options.scanOffset,
       artifactSizeBytes: options.artifactSizeBytes,
-      candidateBaseAddress: state.imageRange?.start ?? null,
+      candidateBaseAddress: context.imageRange?.start ?? null,
       isRv64: arch === "riscv64",
       shouldStop,
-      onRecord: (addr, sourceArch) =>
-        recordMmioAddress(state, addr, false, sourceArch),
+      onRecord: (addr, sourceArch) => {
+        apertures.record(addr, context.imageRange, sourceArch);
+      },
     });
     discovery.riscvConsumedBytesOverride = rvRes.consumedBytes;
-    if (state.buckets.size > 0 && rvRes.mmioProbeCompatible) {
-      state.mmioProbeCompatible = true;
-      state.maxMmioWindowInstructions = rvRes.maxMmioWindowInstructions;
+    if (apertures.buckets.size > 0 && rvRes.mmioProbeCompatible) {
+      mmioProbeCompatible = true;
+      maxMmioWindowInstructions = rvRes.maxMmioWindowInstructions;
     }
   }
   const progress = resolveStreamExaminedBytes(
@@ -336,19 +330,23 @@ const collectArchitectureApertures = function* (
     discovery,
     arch,
   );
-  state.examinedBytes = progress.examinedBytes;
-  state.scanEndRel = progress.endOffset;
-  state.unexaminedGap = progress.unexaminedGap;
-  state.outOfImagePoolTargets = nonRiscvResult?.outOfImagePoolTargets ?? 0;
-  applyRetainedMmioFlags(state.buckets, state.flags, state.effectiveArch);
+  applyRetainedMmioFlags(apertures.buckets, flags, arch);
+  return {
+    examinedBytes: progress.examinedBytes,
+    scanEndRel: progress.endOffset,
+    unexaminedGap: progress.unexaminedGap,
+    outOfImagePoolTargets: nonRiscvResult?.outOfImagePoolTargets ?? 0,
+    mmioProbeCompatible,
+    maxMmioWindowInstructions,
+  };
 };
 
-const createScanState = (
+const createScanContext = (
   options: ParseFirmwareHardwareFootprintOptions,
   flags: SubsystemFlags,
   discovery: StreamDiscovery,
   topCandidate: FootprintArchitectureCandidate | null,
-): StreamScanState => {
+): ScanContext => {
   const finalArch = topCandidate?.architecture ?? options.architectureHint;
   const activeRv = selectActiveRiscvSummary(discovery.riscv, finalArch);
   if (activeRv !== null && isRiscvCompatibleArch(finalArch)) {
@@ -373,46 +371,15 @@ const createScanState = (
         })
       : { vectorTableBytes: 0, codeStartOffset: 0, skipCodeScan: false };
   return {
-    buckets: new Map(),
-    overflowPages: new Set(),
-    overflowExceededMaxBudget: false,
-    flags,
     effectiveArch: finalArch,
     baseAddress32,
     m68kLayout,
     imageRange: imageRangeFor(topBase, options.artifactSizeBytes),
-    maxApertures: options.maxApertures,
-    mmioProbeCompatible: false,
-    maxMmioWindowInstructions: 0,
-    examinedBytes: 0,
-    scanEndRel: 0,
-    unexaminedGap: null,
-    outOfImagePoolTargets: 0,
     riscvMtvecAddress:
       activeRv !== null && isRiscvCompatibleArch(finalArch)
         ? activeRv.mtvecAddress
         : null,
   };
-};
-
-const makeMaxAperturesLimitError = (
-  state: StreamScanState,
-  maxApertures: number,
-): ParseFailureError<"limit"> => {
-  const totalDistinct = state.buckets.size + state.overflowPages.size;
-  return decodeLimit(
-    FIRMWARE_HARDWARE_FOOTPRINT_FORMAT,
-    state.overflowExceededMaxBudget
-      ? `Observed more than ${String(MAX_FOOTPRINT_APERTURES)} distinct 4 KiB MMIO apertures, exceeding max_apertures (${String(maxApertures)}).`
-      : `Observed ${String(totalDistinct)} distinct 4 KiB MMIO apertures, exceeding max_apertures (${String(maxApertures)}).`,
-    {
-      name: "max_apertures",
-      maximum: maxApertures,
-      required: state.overflowExceededMaxBudget
-        ? MAX_FOOTPRINT_APERTURES + 1
-        : totalDistinct,
-    },
-  );
 };
 
 export function* inspectFirmwareHardwareFootprintSteps(
@@ -436,19 +403,33 @@ export function* inspectFirmwareHardwareFootprintSteps(
   );
   appendStreamCandidates(candidates, discovery, options);
 
-  const state = createScanState(
+  const context = createScanContext(
     options,
     flags,
     discovery,
     candidates[0] ?? null,
   );
-  yield* collectArchitectureApertures(options, state, discovery);
-  if (state.overflowPages.size > 0 || state.overflowExceededMaxBudget) {
-    return err(makeMaxAperturesLimitError(state, options.maxApertures));
+  const apertureCollection = new ApertureCollection(options.maxApertures);
+  const coverage = yield* collectArchitectureApertures({
+    options,
+    context,
+    apertures: apertureCollection,
+    flags,
+    discovery,
+  });
+  if (apertureCollection.hasOverflow) {
+    return err(apertureCollection.toLimitError());
   }
 
-  const apertures = buildSortedApertures(state.buckets);
-  return assembleFootprintReport(options, candidates, apertures, state);
+  return assembleFootprintReport({
+    options,
+    candidates,
+    apertures: apertureCollection.toSortedApertures(),
+    observedPages: new Set(apertureCollection.buckets.keys()),
+    flags,
+    context,
+    coverage,
+  });
 }
 
 export const inspectFirmwareHardwareFootprint = (

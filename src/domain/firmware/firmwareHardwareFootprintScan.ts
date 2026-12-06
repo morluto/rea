@@ -1,11 +1,15 @@
 import { boundedList } from "../boundedList.js";
+import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
 import {
+  FIRMWARE_HARDWARE_FOOTPRINT_FORMAT,
+  MAX_FOOTPRINT_APERTURES,
   formatFootprintHex,
   type FootprintArchitecture,
   type FootprintArchitectureCandidate,
   type FootprintMmioAperture,
   type SubsystemFlags,
 } from "./firmwareHardwareFootprint.js";
+import { FOOTPRINT_CANDIDATE_SCORES } from "./firmwareHardwareFootprintCatalog.js";
 import type { NonRiscvScanResult } from "./firmwareHardwareFootprintM68k.js";
 import {
   buildRiscvFootprintCandidates,
@@ -23,6 +27,11 @@ import {
  * per-ISA module only decodes its own instruction stream.
  */
 
+export interface AddressRange {
+  readonly start: bigint;
+  readonly end: bigint;
+}
+
 export interface StreamDiscovery {
   xtensaSignals: number;
   xtensaConsumedBytes: number;
@@ -33,10 +42,98 @@ export interface StreamDiscovery {
 
 export const MAX_SAMPLED_APERTURE_OFFSETS = 16;
 
-export interface ApertureBucket {
+interface ApertureBucket {
   role: FootprintMmioAperture["region_role"];
   count: number;
   readonly offsetCounts: Map<number, number>;
+}
+
+/** Owns distinct 4 KiB MMIO aperture buckets and bounded overflow accounting. */
+export class ApertureCollection {
+  readonly buckets = new Map<bigint, ApertureBucket>();
+  private readonly overflowPages = new Set<bigint>();
+  private overflowExceededMaxBudget = false;
+  readonly maxApertures: number;
+
+  constructor(maxApertures: number) {
+    this.maxApertures = maxApertures;
+  }
+
+  get hasOverflow(): boolean {
+    return this.overflowPages.size > 0 || this.overflowExceededMaxBudget;
+  }
+
+  get refusalCertain(): boolean {
+    return this.overflowExceededMaxBudget;
+  }
+
+  record(
+    addr: bigint,
+    imageRange: AddressRange | null,
+    arch: FootprintArchitecture | null,
+  ): boolean {
+    if (addr < 0n || addr > 0xffff_ffffn) return false;
+    if (
+      imageRange !== null &&
+      addr >= imageRange.start &&
+      addr < imageRange.end
+    ) {
+      return false;
+    }
+    const page = addr & ~0xfffn;
+    const role = classifyMmioPageRole(page, arch);
+    if (role === null) return false;
+
+    let bucket = this.buckets.get(page);
+    if (bucket === undefined) {
+      if (this.buckets.size >= this.maxApertures) {
+        this.recordOverflowPage(page);
+        return false;
+      }
+      bucket = { role, count: 0, offsetCounts: new Map() };
+      this.buckets.set(page, bucket);
+    }
+    bucket.count += 1;
+    const pageOff = Number(addr - page);
+    bucket.offsetCounts.set(
+      pageOff,
+      (bucket.offsetCounts.get(pageOff) ?? 0) + 1,
+    );
+    return true;
+  }
+
+  toLimitError(): ParseFailureError<"limit"> {
+    const totalDistinct = this.buckets.size + this.overflowPages.size;
+    return decodeLimit(
+      FIRMWARE_HARDWARE_FOOTPRINT_FORMAT,
+      this.overflowExceededMaxBudget
+        ? `Observed more than ${String(MAX_FOOTPRINT_APERTURES)} distinct 4 KiB MMIO apertures, exceeding max_apertures (${String(this.maxApertures)}).`
+        : `Observed ${String(totalDistinct)} distinct 4 KiB MMIO apertures, exceeding max_apertures (${String(this.maxApertures)}).`,
+      {
+        name: "max_apertures",
+        maximum: this.maxApertures,
+        required: this.overflowExceededMaxBudget
+          ? MAX_FOOTPRINT_APERTURES + 1
+          : totalDistinct,
+      },
+    );
+  }
+
+  toSortedApertures(): FootprintMmioAperture[] {
+    return buildSortedApertures(this.buckets);
+  }
+
+  private recordOverflowPage(page: bigint): void {
+    if (this.overflowPages.has(page)) return;
+    if (
+      this.buckets.size + this.overflowPages.size <=
+      MAX_FOOTPRINT_APERTURES
+    ) {
+      this.overflowPages.add(page);
+    } else {
+      this.overflowExceededMaxBudget = true;
+    }
+  }
 }
 
 const isRiscvVendorMmioPage = (page: bigint): boolean =>
@@ -87,7 +184,7 @@ const classifyCortexMOrUnknownMmioPage = (
     : null;
 };
 
-export const classifyMmioPageRole = (
+const classifyMmioPageRole = (
   page: bigint,
   architecture: FootprintArchitecture | null = null,
 ): FootprintMmioAperture["region_role"] | null => {
@@ -127,7 +224,7 @@ export const applyRetainedMmioFlags = (
   }
 };
 
-export const buildSortedApertures = (
+const buildSortedApertures = (
   buckets: ReadonlyMap<bigint, ApertureBucket>,
 ): FootprintMmioAperture[] => {
   const apertures: FootprintMmioAperture[] = [];
@@ -187,7 +284,13 @@ const capStreamBelowLeadingHeader = (
   architectureHint === null &&
   cand.basis === "instruction_stream_heuristic" &&
   cand.score >= topHeaderScore
-    ? { ...cand, score: Math.max(50, topHeaderScore - 5) }
+    ? {
+        ...cand,
+        score: Math.max(
+          FOOTPRINT_CANDIDATE_SCORES.callerHintFloor,
+          topHeaderScore - FOOTPRINT_CANDIDATE_SCORES.streamHeaderMargin,
+        ),
+      }
     : cand;
 
 export const appendStreamCandidates = (
@@ -211,7 +314,10 @@ export const appendStreamCandidates = (
   const rvList = buildRiscvFootprintCandidates(discovery.riscv, options);
   let maxRvScore =
     topHeaderScore !== null && options.architectureHint === null
-      ? Math.max(50, topHeaderScore - 5)
+      ? Math.max(
+          FOOTPRINT_CANDIDATE_SCORES.callerHintFloor,
+          topHeaderScore - FOOTPRINT_CANDIDATE_SCORES.streamHeaderMargin,
+        )
       : null;
   for (const rv of rvList) {
     const capped =
@@ -221,7 +327,12 @@ export const appendStreamCandidates = (
         ? { ...rv, score: maxRvScore }
         : rv;
     candidates.push(capped);
-    if (maxRvScore !== null) maxRvScore = Math.max(50, capped.score - 4);
+    if (maxRvScore !== null) {
+      maxRvScore = Math.max(
+        FOOTPRINT_CANDIDATE_SCORES.callerHintFloor,
+        capped.score - FOOTPRINT_CANDIDATE_SCORES.streamSecondaryStep,
+      );
+    }
   }
   const xt = buildXtensaFootprintCandidate({
     xtensaSignals: discovery.xtensaSignals,
@@ -245,7 +356,7 @@ export const appendStreamCandidates = (
           : formatFootprintHex(options.baseAddressHint),
       initial_stack_pointer: null,
       entry_address: null,
-      score: 50,
+      score: FOOTPRINT_CANDIDATE_SCORES.callerHintFloor,
       basis: "caller_hint",
       supporting_observations: [
         "Retained caller-supplied architecture_hint; scanned slice lacked stronger vector header markers",

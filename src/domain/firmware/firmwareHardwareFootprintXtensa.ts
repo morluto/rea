@@ -9,6 +9,7 @@ import {
   type FootprintArchitecture,
   type FootprintArchitectureCandidate,
 } from "./firmwareHardwareFootprint.js";
+import { FOOTPRINT_CANDIDATE_SCORES } from "./firmwareHardwareFootprintCatalog.js";
 
 export const isEspPeripheralPage = (page: bigint): boolean =>
   (page >= 0x3ff0_0000n && page <= 0x3ff7_f000n) ||
@@ -154,7 +155,11 @@ export const buildXtensaFootprintCandidate = (spec: {
         : formatFootprintHex(spec.baseAddressHint),
     initial_stack_pointer: null,
     entry_address: entry === null ? null : formatFootprintHex(entry),
-    score: Math.min(90, 60 + spec.xtensaSignals * 3),
+    score: Math.min(
+      FOOTPRINT_CANDIDATE_SCORES.xtensaStreamMax,
+      FOOTPRINT_CANDIDATE_SCORES.xtensaStreamBase +
+        spec.xtensaSignals * FOOTPRINT_CANDIDATE_SCORES.xtensaPerSignalStep,
+    ),
     basis: hint === "xtensa" ? "caller_hint" : "instruction_stream_heuristic",
     supporting_observations: [
       "Observed Xtensa ENTRY/L32R framing alongside Espressif peripheral bus literals",

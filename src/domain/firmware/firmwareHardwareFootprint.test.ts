@@ -2,28 +2,24 @@ import { describe, expect, it } from "vitest";
 import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import { admitRawBinary } from "../rawBinary.js";
 import {
+  buildCortexMImage,
   buildUnknownRiscvDump,
   buildUnknownStm32Dump,
+  buildWordsLE,
+  inspectFootprintSlice,
   writeThumbPoolLoads,
 } from "./firmwareHardwareFootprint.fixture.js";
-import { SOC_APERTURE_CATALOG } from "./firmwareHardwareFootprintCatalog.js";
-import { inspectFirmwareHardwareFootprint } from "./firmwareHardwareFootprintParser.js";
+import {
+  FOOTPRINT_CANDIDATE_SCORES,
+  SOC_APERTURE_CATALOG,
+} from "./firmwareHardwareFootprintCatalog.js";
 import { inspectFirmwareVectorTableInputSchema } from "./firmwareVectorTable.js";
 
 describe("firmwareHardwareFootprint domain triage", () => {
   it("triages an unknown STM32 Cortex-M4 image in one pass and emits valid probe contracts", () => {
     const img = buildUnknownStm32Dump();
-    const res = inspectFirmwareHardwareFootprint({
+    const res = inspectFootprintSlice(img, {
       artifactPath: "/fw/unknown_stm32.bin",
-      artifactSha256: "1".repeat(64),
-      artifactSizeBytes: img.length,
-      architectureHint: null,
-      baseAddressHint: null,
-      scanOffset: 0,
-      scanBytes: img,
-      truncatedByScanBudget: false,
-      maxApertures: 64,
-      maxRepresentationBytes: 1_048_576,
     });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
@@ -33,6 +29,7 @@ describe("firmwareHardwareFootprint domain triage", () => {
       candidate_base_address: "0x8000000",
       initial_stack_pointer: "0x20020000",
       entry_address: "0x8000100",
+      score: FOOTPRINT_CANDIDATE_SCORES.cortexMHeaderWithCoreHandlers,
     });
     expect(res.value.soc_family_matches[0]).toMatchObject({
       family_id: "stm32_gd32_cortex_m",
@@ -76,21 +73,33 @@ describe("firmwareHardwareFootprint domain triage", () => {
       fileBytes: img.length,
     });
     expect(rawAdm.ok).toBe(true);
+
+    // Erased 0xffffffff NMI/HardFault slots are classified as erased_entry by the vector owner,
+    // so they must not trigger the active core-handler score boost.
+    const erasedNmi = buildCortexMImage({
+      size: 64,
+      sp: 0x2002_0000,
+      reset: 0x0800_0101,
+      nmi: 0xffff_ffff,
+      hardFault: 0xffff_ffff,
+    });
+    const erasedRes = inspectFootprintSlice(erasedNmi, {
+      artifactPath: "/fw/erased_nmi.bin",
+    });
+    expect(erasedRes.ok).toBe(true);
+    if (erasedRes.ok) {
+      expect(erasedRes.value.architecture_candidates[0]).toMatchObject({
+        architecture: "arm-thumb",
+        score: FOOTPRINT_CANDIDATE_SCORES.cortexMHeaderBasic,
+      });
+    }
   });
 
   it("triages an unknown RISC-V CLINT+PLIC image, omits unsupported raw-binary open_binary, and counts distinct overflow pages", () => {
     const img = buildUnknownRiscvDump();
-    const res = inspectFirmwareHardwareFootprint({
+    const res = inspectFootprintSlice(img, {
       artifactPath: "/fw/unknown_rv.bin",
       artifactSha256: "2".repeat(64),
-      artifactSizeBytes: img.length,
-      architectureHint: null,
-      baseAddressHint: null,
-      scanOffset: 0,
-      scanBytes: img,
-      truncatedByScanBudget: false,
-      maxApertures: 64,
-      maxRepresentationBytes: 1_048_576,
     });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
@@ -117,17 +126,10 @@ describe("firmwareHardwareFootprint domain triage", () => {
       8,
       [0x4000_0000, 0x4000_1000, 0x4000_1004],
     );
-    const apertureRefused = inspectFirmwareHardwareFootprint({
+    const apertureRefused = inspectFootprintSlice(dupPages, {
       artifactPath: "/fw/dup_pages.bin",
       artifactSha256: "2".repeat(64),
-      artifactSizeBytes: dupPages.length,
-      architectureHint: null,
-      baseAddressHint: null,
-      scanOffset: 0,
-      scanBytes: dupPages,
-      truncatedByScanBudget: false,
       maxApertures: 1,
-      maxRepresentationBytes: 1_048_576,
     });
     expect(apertureRefused.ok).toBe(false);
     if (!apertureRefused.ok) {
@@ -158,17 +160,9 @@ describe("firmwareHardwareFootprint RISC-V stream and omission invariants", () =
     buf.writeUInt32LE(0x0003_2383, 18); // lw t2, 0(t1) (must not use stale 0x40011000)
     buf.writeUInt32LE(0x0200_42b7, 22); // lui t0, 0x02004
     buf.writeUInt32LE(0x0082_8293, 26); // addi t0, t0, 8
-    const res = inspectFirmwareHardwareFootprint({
+    const res = inspectFootprintSlice(buf, {
       artifactPath: "/fw/rvc_unaligned.bin",
       artifactSha256: "3".repeat(64),
-      artifactSizeBytes: buf.length,
-      architectureHint: null,
-      baseAddressHint: null,
-      scanOffset: 0,
-      scanBytes: buf,
-      truncatedByScanBudget: false,
-      maxApertures: 64,
-      maxRepresentationBytes: 1_048_576,
     });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
@@ -188,21 +182,14 @@ describe("firmwareHardwareFootprint RISC-V stream and omission invariants", () =
     });
 
     // Enabling mstatus.FS (0x2000) sets fpu_coprocessor_setup = true
-    const fpBuf = Buffer.alloc(12, 0);
-    fpBuf.writeUInt32LE(0x0000_22b7, 0); // lui t0, 0x2 (0x2000 = FS Initial)
-    fpBuf.writeUInt32LE(0x3002_a073, 4); // csrs mstatus, t0
-    fpBuf.writeUInt32LE(0x3040_2573, 8); // csrr a0, mie
-    const fpRes = inspectFirmwareHardwareFootprint({
+    const fpBuf = buildWordsLE([
+      0x0000_22b7, // lui t0, 0x2 (0x2000 = FS Initial)
+      0x3002_a073, // csrs mstatus, t0
+      0x3040_2573, // csrr a0, mie
+    ]);
+    const fpRes = inspectFootprintSlice(fpBuf, {
       artifactPath: "/fw/rv_fpu.bin",
       artifactSha256: "4".repeat(64),
-      artifactSizeBytes: fpBuf.length,
-      architectureHint: null,
-      baseAddressHint: null,
-      scanOffset: 0,
-      scanBytes: fpBuf,
-      truncatedByScanBudget: false,
-      maxApertures: 64,
-      maxRepresentationBytes: 1_048_576,
     });
     expect(fpRes.ok).toBe(true);
     if (fpRes.ok) {
@@ -220,21 +207,10 @@ describe("firmwareHardwareFootprint limit and omission invariants", () => {
     }
 
     // Relative A32 vector branches without base_address_hint keep candidate_base_address & entry_address null
-    const a32Rel = Buffer.alloc(16, 0);
-    a32Rel.writeUInt32LE(0xea00_0010, 0);
-    a32Rel.writeUInt32LE(0xea00_0012, 4);
-    a32Rel.writeUInt32LE(0xea00_0014, 8);
-    const a32Res = inspectFirmwareHardwareFootprint({
+    const a32Rel = buildWordsLE([0xea00_0010, 0xea00_0012, 0xea00_0014], 16);
+    const a32Res = inspectFootprintSlice(a32Rel, {
       artifactPath: "/fw/a32_rel.bin",
       artifactSha256: "5".repeat(64),
-      artifactSizeBytes: a32Rel.length,
-      architectureHint: null,
-      baseAddressHint: null,
-      scanOffset: 0,
-      scanBytes: a32Rel,
-      truncatedByScanBudget: false,
-      maxApertures: 64,
-      maxRepresentationBytes: 1_048_576,
     });
     expect(a32Res.ok).toBe(true);
     if (a32Res.ok) {
@@ -247,26 +223,20 @@ describe("firmwareHardwareFootprint limit and omission invariants", () => {
     }
 
     // STM32 image touching ONLY RCC (0x40023800) with 18 distinct offsets in that 4 KiB page
-    const rccOnly = Buffer.alloc(128, 0);
-    rccOnly.writeUInt32LE(0x2001_0000, 0);
-    rccOnly.writeUInt32LE(0x0800_0011, 4);
+    const rccOnly = buildCortexMImage({
+      size: 128,
+      sp: 0x2001_0000,
+      reset: 0x0800_0011,
+    });
     writeThumbPoolLoads(
       rccOnly,
       0x10,
       0x34,
       Array.from({ length: 18 }, (_, i) => (0x4002_3800 + i * 4) >>> 0),
     );
-    const rccRes = inspectFirmwareHardwareFootprint({
+    const rccRes = inspectFootprintSlice(rccOnly, {
       artifactPath: "/fw/stm32_rcc.bin",
       artifactSha256: "6".repeat(64),
-      artifactSizeBytes: rccOnly.length,
-      architectureHint: null,
-      baseAddressHint: null,
-      scanOffset: 0,
-      scanBytes: rccOnly,
-      truncatedByScanBudget: false,
-      maxApertures: 64,
-      maxRepresentationBytes: 1_048_576,
     });
     expect(rccRes.ok).toBe(true);
     if (rccRes.ok) {
@@ -295,24 +265,17 @@ describe("firmwareHardwareFootprint limit and omission invariants", () => {
       128,
       Array.from({ length: 64 }, (_, i) => (0x4000_0000 + i * 0x1000) >>> 0),
     );
-    const repOptions = {
+    const fullReport = inspectFootprintSlice(manyPages, {
       artifactPath: "/fw/many_pages.bin",
       artifactSha256: "7".repeat(64),
-      artifactSizeBytes: manyPages.length,
-      architectureHint: null,
-      baseAddressHint: null,
-      scanOffset: 0,
-      scanBytes: manyPages,
-      truncatedByScanBudget: false,
       maxApertures: 128,
-    } as const;
-    const fullReport = inspectFirmwareHardwareFootprint({
-      ...repOptions,
       maxRepresentationBytes: 16 * 1024 * 1024,
     });
     expect(fullReport.ok).toBe(true);
-    const repRefused = inspectFirmwareHardwareFootprint({
-      ...repOptions,
+    const repRefused = inspectFootprintSlice(manyPages, {
+      artifactPath: "/fw/many_pages.bin",
+      artifactSha256: "7".repeat(64),
+      maxApertures: 128,
       maxRepresentationBytes: 1_024,
     });
     expect(repRefused.ok).toBe(false);
@@ -329,21 +292,15 @@ describe("firmwareHardwareFootprint limit and omission invariants", () => {
 describe("firmwareHardwareFootprint A32, RV64, and mtvec invariants", () => {
   it("preserves A32 reset target under base_address_hint, RV64 sign-extended SP, and mtvec vector_table_offset", () => {
     // 1) A32 vector at base 0x80000000 whose slot-0 LDR pc, [pc, #8] loads 0x80001000
-    const a32Lit = Buffer.alloc(32, 0);
-    a32Lit.writeUInt32LE(0xe59f_f008, 0); // ldr pc, [pc, #8] -> reads offset 16
-    a32Lit.writeUInt32LE(0xea00_0002, 4);
-    a32Lit.writeUInt32LE(0x8000_1000, 16);
-    const a32Res = inspectFirmwareHardwareFootprint({
+    const a32Lit = buildWordsLE(
+      [0xe59f_f008, 0xea00_0002, 0, 0, 0x8000_1000],
+      32,
+    );
+    const a32Res = inspectFootprintSlice(a32Lit, {
       artifactPath: "/fw/a32_lit.bin",
       artifactSha256: "8".repeat(64),
-      artifactSizeBytes: a32Lit.length,
       architectureHint: "arm-a32",
       baseAddressHint: 0x8000_0000n,
-      scanOffset: 0,
-      scanBytes: a32Lit,
-      truncatedByScanBudget: false,
-      maxApertures: 64,
-      maxRepresentationBytes: 1_048_576,
     });
     expect(a32Res.ok).toBe(true);
     if (a32Res.ok) {
@@ -354,20 +311,11 @@ describe("firmwareHardwareFootprint A32, RV64, and mtvec invariants", () => {
     }
 
     // 2) RV64 sign-extended LUI sp, 0x80020 -> 0xffffffff80020000
-    const rv64 = Buffer.alloc(16, 0);
-    rv64.writeUInt32LE(0x8002_0137, 0); // lui sp, 0x80020
-    rv64.writeUInt32LE(0x3040_2573, 4); // csrr a0, mie
-    const rv64Res = inspectFirmwareHardwareFootprint({
+    const rv64 = buildWordsLE([0x8002_0137, 0x3040_2573], 16);
+    const rv64Res = inspectFootprintSlice(rv64, {
       artifactPath: "/fw/rv64_sp.bin",
       artifactSha256: "9".repeat(64),
-      artifactSizeBytes: rv64.length,
       architectureHint: "riscv64",
-      baseAddressHint: null,
-      scanOffset: 0,
-      scanBytes: rv64,
-      truncatedByScanBudget: false,
-      maxApertures: 64,
-      maxRepresentationBytes: 1_048_576,
     });
     expect(rv64Res.ok).toBe(true);
     if (rv64Res.ok) {
@@ -378,20 +326,14 @@ describe("firmwareHardwareFootprint A32, RV64, and mtvec invariants", () => {
     }
 
     // 3) RISC-V mtvec = 0x80001000 with base 0x80000000 -> vector_table_offset = 0x1000 when in file, omitted when out of file
-    const rvMtvec = Buffer.alloc(12, 0);
-    rvMtvec.writeUInt32LE(0x8000_12b7, 0); // lui t0, 0x80001
-    rvMtvec.writeUInt32LE(0x3052_9073, 4); // csrw mtvec, t0
-    const inBounds = inspectFirmwareHardwareFootprint({
+    const rvMtvec = buildWordsLE([0x8000_12b7, 0x3052_9073], 12);
+    const inBounds = inspectFootprintSlice(rvMtvec, {
       artifactPath: "/fw/rv_trap.bin",
       artifactSha256: "a".repeat(64),
       artifactSizeBytes: 0x1020,
       architectureHint: "riscv32",
       baseAddressHint: 0x8000_0000n,
-      scanOffset: 0,
-      scanBytes: rvMtvec,
       truncatedByScanBudget: true,
-      maxApertures: 64,
-      maxRepresentationBytes: 1_048_576,
     });
     expect(inBounds.ok).toBe(true);
     if (inBounds.ok) {
@@ -405,17 +347,11 @@ describe("firmwareHardwareFootprint A32, RV64, and mtvec invariants", () => {
         },
       );
     }
-    const outBounds = inspectFirmwareHardwareFootprint({
+    const outBounds = inspectFootprintSlice(rvMtvec, {
       artifactPath: "/fw/rv_trap_short.bin",
       artifactSha256: "b".repeat(64),
-      artifactSizeBytes: rvMtvec.length,
       architectureHint: "riscv32",
       baseAddressHint: 0x8000_0000n,
-      scanOffset: 0,
-      scanBytes: rvMtvec,
-      truncatedByScanBudget: false,
-      maxApertures: 64,
-      maxRepresentationBytes: 1_048_576,
     });
     expect(outBounds.ok).toBe(true);
     if (outBounds.ok) {
@@ -424,25 +360,19 @@ describe("firmwareHardwareFootprint A32, RV64, and mtvec invariants", () => {
   });
 
   it("applies resolved architecture and derived image range before charging max_apertures", () => {
-    const stm = Buffer.alloc(64, 0);
-    stm.writeUInt32LE(0x2000_2000, 0); // SP in SRAM
-    stm.writeUInt32LE(0x0800_0021, 4); // Reset_Handler (Thumb)
-    for (let i = 2; i < 8; i += 1) {
-      stm.writeUInt32LE(0x0800_0025, i * 4);
-    }
+    const stm = buildCortexMImage({
+      size: 64,
+      sp: 0x2000_2000,
+      reset: 0x0800_0021,
+      extraSlotCount: 8,
+      extraSlotHandler: 0x0800_0025,
+    });
     writeThumbPoolLoads(stm, 0x20, 0x28, [0x1000_2000, 0x4002_3800]);
 
-    const res = inspectFirmwareHardwareFootprint({
+    const res = inspectFootprintSlice(stm, {
       artifactPath: "/fw/stm32_max1.bin",
       artifactSha256: "c".repeat(64),
-      artifactSizeBytes: stm.length,
-      architectureHint: null,
-      baseAddressHint: null,
-      scanOffset: 0,
-      scanBytes: stm,
-      truncatedByScanBudget: false,
       maxApertures: 1,
-      maxRepresentationBytes: 1_048_576,
     });
     expect(res.ok).toBe(true);
     if (res.ok) {
@@ -472,17 +402,10 @@ describe("firmwareHardwareFootprint M68k AND.L and shared Xtensa L32R", () => {
       0xc1,
       0x41, // exg d0, d1 (2 bytes)
     ]);
-    const m68kRes = inspectFirmwareHardwareFootprint({
+    const m68kRes = inspectFootprintSlice(m68kAnd, {
       artifactPath: "/fw/m68k_and.bin",
       artifactSha256: "d".repeat(64),
-      artifactSizeBytes: m68kAnd.length,
       architectureHint: "m68k",
-      baseAddressHint: null,
-      scanOffset: 0,
-      scanBytes: m68kAnd,
-      truncatedByScanBudget: false,
-      maxApertures: 64,
-      maxRepresentationBytes: 1_048_576,
     });
     expect(m68kRes.ok).toBe(true);
     if (m68kRes.ok) {
@@ -497,17 +420,9 @@ describe("firmwareHardwareFootprint M68k AND.L and shared Xtensa L32R", () => {
       0x0f, 0x0d, 0x00, 0x00, 0x00, 0x40, 0xf4, 0x3f, 0x21, 0xff, 0xff, 0x31,
       0xfe, 0xff,
     ]);
-    const xtRes = inspectFirmwareHardwareFootprint({
+    const xtRes = inspectFootprintSlice(xtShared, {
       artifactPath: "/fw/xt_shared_l32r.bin",
       artifactSha256: "e".repeat(64),
-      artifactSizeBytes: xtShared.length,
-      architectureHint: null,
-      baseAddressHint: null,
-      scanOffset: 0,
-      scanBytes: xtShared,
-      truncatedByScanBudget: false,
-      maxApertures: 64,
-      maxRepresentationBytes: 1_048_576,
     });
     expect(xtRes.ok).toBe(true);
     if (xtRes.ok) {

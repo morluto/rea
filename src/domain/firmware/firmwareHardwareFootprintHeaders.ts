@@ -5,6 +5,11 @@ import {
   type FootprintArchitecture,
   type FootprintArchitectureCandidate,
 } from "./firmwareHardwareFootprint.js";
+import { FOOTPRINT_CANDIDATE_SCORES } from "./firmwareHardwareFootprintCatalog.js";
+import type { SvdIrqLookupEntry } from "./firmwareSvdInterrupts.js";
+import { decodeArmMVectorSlots } from "./firmwareVectorTableParser.js";
+
+const EMPTY_SVD_IRQ_MAP: ReadonlyMap<number, SvdIrqLookupEntry> = new Map();
 
 const allowsArch = (
   hint: FootprintArchitecture | null,
@@ -17,19 +22,34 @@ const probeCortexMHeader = (
   baseAddressHint: bigint | null,
 ): FootprintArchitectureCandidate | null => {
   if (!allowsArch(architectureHint, "arm-thumb")) return null;
-  const w0 = readUint32At(scanBytes, 0, true);
-  const w1 = readUint32At(scanBytes, 4, true);
-  const w2 = readUint32At(scanBytes, 8, true);
-  const w3 = readUint32At(scanBytes, 12, true);
-  const sramSp = w0 >= 0x1000_0000 && w0 <= 0x3fff_ffff && (w0 & 0x3) === 0;
-  const thumbReset = (w1 & 1) === 1 && w1 > 0x8 && w1 < 0xffff_fffe;
-  if (!sramSp || !thumbReset) return null;
+  const decoded = decodeArmMVectorSlots({
+    tableBytes: scanBytes,
+    vectorTableOffset: 0,
+    vtorAddress: 0,
+    architecture: "armv7-m",
+    entryCount: 4,
+    svdMap: EMPTY_SVD_IRQ_MAP,
+    anomalies: [],
+  });
+  const spWord = decoded.initialStackPointerWord;
+  const sramSp =
+    decoded.initialStackPointerValid &&
+    spWord !== null &&
+    spWord >= 0x1000_0000 &&
+    spWord <= 0x3fff_ffff;
+  const resetEntry = decoded.entries[1];
+  const resetCleared =
+    resetEntry?.status === "active" && resetEntry.target_code_address !== null
+      ? BigInt(resetEntry.target_code_address)
+      : null;
+  if (!sramSp || resetCleared === null || resetCleared < 0x8n) return null;
 
-  const resetCleared = BigInt((w1 & ~1) >>> 0);
   const derivedBase = baseAddressHint ?? resetCleared & 0xfff0_0000n;
-  const extraHandlers = (w2 & 1) === 1 && (w3 & 1) === 1;
+  const extraHandlers =
+    decoded.entries[2]?.status === "active" &&
+    decoded.entries[3]?.status === "active";
   const obs = [
-    `Word 0 InitialSP=${formatFootprintHex(BigInt(w0))} (4-byte aligned SRAM stack top)`,
+    `Word 0 InitialSP=${formatFootprintHex(BigInt(spWord))} (4-byte aligned SRAM stack top)`,
     `Word 1 Reset=${formatFootprintHex(resetCleared)} (Thumb bit 0 set)`,
   ];
   if (extraHandlers) {
@@ -41,9 +61,11 @@ const probeCortexMHeader = (
     architecture: "arm-thumb",
     endianness: "little",
     candidate_base_address: formatFootprintHex(derivedBase),
-    initial_stack_pointer: formatFootprintHex(BigInt(w0)),
+    initial_stack_pointer: formatFootprintHex(BigInt(spWord)),
     entry_address: formatFootprintHex(resetCleared),
-    score: extraHandlers ? 96 : 86,
+    score: extraHandlers
+      ? FOOTPRINT_CANDIDATE_SCORES.cortexMHeaderWithCoreHandlers
+      : FOOTPRINT_CANDIDATE_SCORES.cortexMHeaderBasic,
     basis:
       architectureHint === "arm-thumb"
         ? "caller_hint"
@@ -120,7 +142,7 @@ const probeArmA32Header = (
     candidate_base_address: candidateBase,
     initial_stack_pointer: null,
     entry_address: entryAddr,
-    score: 88,
+    score: FOOTPRINT_CANDIDATE_SCORES.armA32VectorHeader,
     basis:
       architectureHint === "arm-a32"
         ? "caller_hint"
@@ -173,7 +195,7 @@ const probeM68kHeader = (
     ),
     initial_stack_pointer: formatFootprintHex(BigInt(w0Be)),
     entry_address: formatFootprintHex(BigInt(w1Be)),
-    score: 78,
+    score: FOOTPRINT_CANDIDATE_SCORES.m68kVectorHeader,
     basis:
       architectureHint === "m68k"
         ? "caller_hint"

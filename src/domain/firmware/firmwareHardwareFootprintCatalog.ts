@@ -5,12 +5,35 @@ import {
   type FootprintRecommendedProbe,
   type FootprintSocFamilyMatch,
 } from "./firmwareHardwareFootprint.js";
-import { resolveRiscvTrapTableOffset } from "./firmwareHardwareFootprintRiscvCandidates.js";
 import { FIRMWARE_MMIO_BUDGETS, MAX_MMIO_FILE_BYTES } from "./firmwareMmio.js";
 import {
   DEFAULT_VECTOR_TABLE_MAX_FILE_BYTES,
   MAX_VECTOR_TABLE_FILE_BYTES,
 } from "./firmwareVectorTable.js";
+
+/**
+ * Relative ranking scores for firmware architecture candidates (0..100).
+ * Leading vector-table headers outrank instruction-stream heuristics when both
+ * match so an explicit exception table beats incidental opcode patterns.
+ */
+export const FOOTPRINT_CANDIDATE_SCORES = {
+  cortexMHeaderWithCoreHandlers: 96,
+  cortexMHeaderBasic: 86,
+  armA32VectorHeader: 88,
+  m68kVectorHeader: 78,
+  riscvStreamBase: 65,
+  riscvPerSignalStep: 4,
+  riscvWidthSpecificMaxSignals: 2,
+  riscvWidthSpecificPerSignal: 2,
+  riscvStreamMax: 95,
+  riscvSecondaryWidthOffset: 4,
+  xtensaStreamBase: 60,
+  xtensaPerSignalStep: 3,
+  xtensaStreamMax: 90,
+  streamHeaderMargin: 5,
+  streamSecondaryStep: 4,
+  callerHintFloor: 50,
+} as const;
 
 export interface SocApertureRule {
   readonly familyId: FootprintSocFamilyMatch["family_id"];
@@ -317,6 +340,17 @@ const buildRawOpenBinaryProbe = (spec: {
         },
       }
     : null;
+};
+
+const resolveRiscvTrapTableOffset = (
+  mtvec: bigint | null,
+  baseVal: bigint,
+  artifactSizeBytes: number,
+): number | null => {
+  if (mtvec === null || mtvec < baseVal || mtvec > 0xffff_ffffn) return null;
+  const off = mtvec - baseVal;
+  if ((off & 0x3n) !== 0n || off + 4n > BigInt(artifactSizeBytes)) return null;
+  return Number(off);
 };
 
 const resolveVectorTableOffset = (spec: {
