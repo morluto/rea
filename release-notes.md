@@ -545,6 +545,7 @@
 * **deb:** classify dependency architecture polarity once ([#16871](https://github.com/morluto/rea/issues/16871)) ([554c752](https://github.com/morluto/rea/commit/554c752d383457926d5f0dff50e4465be2d5a8ff))
 * **deb:** count relationship separators in one branch ([#15895](https://github.com/morluto/rea/issues/15895)) ([dba4dc2](https://github.com/morluto/rea/commit/dba4dc246a8911a5ff343b153e3ad664542ba588))
 * **debian:** retain one tar inventory result ([#15743](https://github.com/morluto/rea/issues/15743)) ([d81ec91](https://github.com/morluto/rea/commit/d81ec9193fe95ea67ef2f983d71e3de4b1f5f239))
+* **deb:** retain decoded GNU tar metadata ([#17382](https://github.com/morluto/rea/issues/17382)) ([1e59087](https://github.com/morluto/rea/commit/1e59087c47ff6dc4ec250a2a536092a4afa41960))
 * **deb:** reuse observed file evidence assembly ([#16021](https://github.com/morluto/rea/issues/16021)) ([fa712e9](https://github.com/morluto/rea/commit/fa712e9aa7328484e51dd8c75b7575ca8cdf8903))
 * **deb:** reuse the parsed dependency type ([#17206](https://github.com/morluto/rea/issues/17206)) ([e7608a8](https://github.com/morluto/rea/commit/e7608a8f11ebb910f28255d93d98fc327c007a9e))
 * **deb:** share malformed control diagnostics ([#16807](https://github.com/morluto/rea/issues/16807)) ([2098753](https://github.com/morluto/rea/commit/20987530e471de543b6ff50810619055f7df3cb2))
