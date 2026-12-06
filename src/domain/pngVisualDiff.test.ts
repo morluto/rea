@@ -220,7 +220,8 @@ describe("PNG comparison memory budget", () => {
         resource: "memory",
         reportedLimits: {
           maximum_working_memory_bytes: 256 * 1024 * 1024,
-          estimated_working_memory_bytes: "25769803911",
+          // Both decoded frames plus the 16-pixel region grid.
+          estimated_working_memory_bytes: "28454158457",
           before_dimensions: { width: 0x7fffffff, height: 1 },
           after_dimensions: { width: 0x7fffffff, height: 1 },
         },
@@ -592,4 +593,128 @@ describe("PNG scanline reconstruction", () => {
       }
     },
   );
+});
+
+describe("PNG changed regions", () => {
+  const canvas = (
+    width: number,
+    height: number,
+    boxes: readonly (readonly [number, number, number, number])[],
+  ) => {
+    const pixels: number[] = [];
+    for (let y = 0; y < height; y += 1)
+      for (let x = 0; x < width; x += 1) {
+        const inside = boxes.some(
+          ([left, top, boxWidth, boxHeight]) =>
+            x >= left && x < left + boxWidth && y >= top && y < top + boxHeight,
+        );
+        pixels.push(inside ? 0 : 255, inside ? 0 : 255, 255, 255);
+      }
+    return artifact(width, height, pixels);
+  };
+
+  it("reports one exact box for one changed element", () => {
+    const result = compareFixture({
+      before: canvas(64, 48, []),
+      after: canvas(64, 48, [[20, 10, 5, 3]]),
+    });
+    expect(result).toMatchObject({
+      status: "different",
+      changed_pixels: 15,
+      changed_regions: {
+        cell_pixels: 16,
+        total: 1,
+        omitted: 0,
+        items: [{ x: 20, y: 10, width: 5, height: 3, changed_pixels: 15 }],
+      },
+    });
+    expect(result).not.toHaveProperty("diff_image");
+  });
+
+  it("joins nearby glyphs, keeps distant elements apart and sorts by box area", () => {
+    const after = canvas(128, 64, [
+      // Three "glyphs" a few pixels apart on one line.
+      [4, 4, 3, 6],
+      [10, 4, 3, 6],
+      [16, 4, 3, 6],
+      // A larger element far away.
+      [80, 40, 20, 10],
+    ]);
+    const result = compareFixture({ before: canvas(128, 64, []), after });
+    expect(result.status === "different" && result.changed_regions).toEqual({
+      cell_pixels: 16,
+      total: 2,
+      omitted: 0,
+      items: [
+        { x: 80, y: 40, width: 20, height: 10, changed_pixels: 200 },
+        { x: 4, y: 4, width: 15, height: 6, changed_pixels: 54 },
+      ],
+    });
+    // With four-pixel cells the glyphs' cells still touch; the distant
+    // element stays separate.
+    const fine = compareFixture({
+      before: canvas(128, 64, []),
+      after,
+      region_cell_pixels: 4,
+    });
+    expect(
+      fine.status === "different" &&
+        fine.changed_regions?.items.map(({ x, width }) => [x, width]),
+    ).toEqual([
+      [80, 20],
+      [4, 15],
+    ]);
+  });
+
+  it("counts regions past max_regions and says so in limitations", () => {
+    const result = compareFixture({
+      before: canvas(128, 32, []),
+      after: canvas(128, 32, [
+        [0, 0, 4, 4],
+        [40, 0, 8, 8],
+        [100, 20, 2, 2],
+      ]),
+      max_regions: 1,
+    });
+    expect(result).toMatchObject({
+      changed_regions: {
+        total: 3,
+        omitted: 2,
+        items: [{ x: 40, y: 0, width: 8, height: 8, changed_pixels: 64 }],
+      },
+    });
+    expect(result.limitations).toContain(
+      "Returned the 1 largest of 3 changed regions; raise max_regions or region_cell_pixels to see the rest.",
+    );
+    expect(
+      compareFixture({
+        before: canvas(8, 8, []),
+        after: canvas(8, 8, []),
+      }),
+    ).not.toHaveProperty("changed_regions");
+  });
+
+  it("returns a content-addressed diff image with changed pixels in red", () => {
+    const result = compareFixture({
+      before: canvas(6, 4, []),
+      after: canvas(6, 4, [[2, 1, 2, 2]]),
+      include_diff_image: true,
+    });
+    if (result.status !== "different" || result.diff_image === undefined)
+      throw new Error("Expected a diff image");
+    expect(webScreenshotDiffSchema.parse(result)).toEqual(result);
+    const red = [255, 0, 0, 255];
+    // White (luminance 255) becomes the lightest grey.
+    const grey = [254, 254, 254, 255];
+    const expected: number[] = [];
+    for (let y = 0; y < 4; y += 1)
+      for (let x = 0; x < 6; x += 1)
+        expected.push(...(x >= 2 && x < 4 && y >= 1 && y < 3 ? red : grey));
+    expect(
+      compareFixture({
+        before: result.diff_image,
+        after: artifact(6, 4, expected),
+      }).status,
+    ).toBe("identical");
+  });
 });
