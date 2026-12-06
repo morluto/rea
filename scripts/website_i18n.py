@@ -83,7 +83,7 @@ def languages(root):
             raise ValueError(f"Duplicate README edition: {item['readme']}")
         codes.add(item["code"])
         filenames.add(item["readme"])
-    if editions and ({item["readme"] for item in data} != editions):
+    if editions and filenames != editions:
         raise ValueError("Website languages must match the README language editions")
     return data
 
