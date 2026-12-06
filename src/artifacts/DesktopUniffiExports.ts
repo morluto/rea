@@ -9,6 +9,13 @@ export const UNIFFI_EXPORT_SCAN_BYTES = 256 * 1024;
 export const UNIFFI_EXPORT_SCAN_NAMES = 8192;
 /** Reads are served from aligned blocks, so names that share one cost one range. */
 const SCAN_BLOCK_BYTES = 16 * 1024;
+/**
+ * Bytes the reader may hand the parser, cached reads included; repeated name
+ * pointers into the same blocks stop here.
+ */
+const SCAN_SERVED_BYTES = 16 * UNIFFI_EXPORT_SCAN_BYTES;
+/** Reads between yields to the event loop. */
+const READS_PER_PAUSE = 64;
 const CONTRACT_PREFIX = "ffi_";
 const CONTRACT_SUFFIX = "_uniffi_contract_version";
 
@@ -25,14 +32,19 @@ export interface UniffiExportConvention {
  * shared export reader. `read` is the caller's budgeted reader; its failures
  * propagate. A malformed export directory, or one above the scan's ceilings,
  * yields null: the convention is a discovery hint, not a validation.
+ * `pause` yields to the event loop and honours the caller's cancellation; it
+ * runs at the parser's checkpoints and between batches of reads.
  */
 export const findUniffiExportConvention = async (
   read: (offset: number, bytes: number) => Promise<Buffer>,
   size: number,
   path: string,
+  pause: () => Promise<void>,
 ): Promise<UniffiExportConvention | null> => {
   const blocks = new Map<number, Buffer>();
   let fetched = 0;
+  let served = 0;
+  let reads = 0;
   const block = async (index: number): Promise<Buffer> => {
     const cached = blocks.get(index);
     if (cached !== undefined) return cached;
@@ -47,7 +59,11 @@ export const findUniffiExportConvention = async (
   const source: ByteSource = {
     size,
     readRange: async (offset, length) => {
+      reads += 1;
+      if (reads % READS_PER_PAUSE === 0) await pause();
       const end = Math.min(size, offset + length);
+      if (end - offset > SCAN_SERVED_BYTES - served) throw new ScanBound();
+      served += Math.max(0, end - offset);
       const parts: Buffer[] = [];
       for (
         let index = Math.floor(offset / SCAN_BLOCK_BYTES);
@@ -71,7 +87,7 @@ export const findUniffiExportConvention = async (
       source,
       // Only the names are kept; the inventory's artifact identity is unused.
       { path, sha256: "0".repeat(64), bytes: size },
-      () => Promise.resolve(),
+      pause,
       {
         rows: UNIFFI_EXPORT_SCAN_NAMES,
         structureBytes: DEFAULT_NATIVE_STRUCTURE_BYTES,

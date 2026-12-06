@@ -343,7 +343,15 @@ const inspectPeFile = async (
     if (exports === undefined || exports.address === 0) return;
     const exportOffset = await mapped(exports.address, 40);
     if (exportOffset === undefined) return;
-    const uniffi = await findUniffiExportConvention(read, size, row.path);
+    const uniffi = await findUniffiExportConvention(
+      read,
+      size,
+      row.path,
+      async () => {
+        await setImmediate();
+        abortIfNeeded(signal);
+      },
+    );
     if (uniffi !== null)
       fact({
         kind: "uniffi-export-convention",
