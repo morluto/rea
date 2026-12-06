@@ -9,7 +9,7 @@ import {
 } from "../../domain/nuget/nupkg.js";
 import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
-import { observedFileEvidence } from "../observedFileEvidence.js";
+import { observedFileEvidenceFor } from "../observedFileEvidence.js";
 import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_nuget_nupkg";
@@ -39,13 +39,7 @@ export class NugetNupkgService {
         validateReport: (report, parameters) =>
           report.artifact.path === parameters.path &&
           validReport(report, parameters),
-        buildEvidence: (value, identity, parameters) =>
-          observedFileEvidence(
-            value,
-            identity,
-            OPERATION,
-            selectedParameters(parameters),
-          ),
+        buildEvidence: observedFileEvidenceFor(OPERATION, selectedParameters),
       },
       rawInput,
       options,
