@@ -266,6 +266,13 @@ export const PE_OVERLAY_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+/** Provider identity for the NSIS installer first-header reader. */
+export const NSIS_INSTALLER_PROVIDER = Object.freeze({
+  id: "rea-nsis-installer",
+  name: "REA NSIS installer reader",
+  version: "1",
+} as const);
+
 /** Provider identity for the read-only release exposure audit. */
 export const RELEASE_EXPOSURE_PROVIDER = Object.freeze({
   id: "rea-release-exposure",

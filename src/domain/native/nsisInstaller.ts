@@ -1,12 +1,15 @@
 import { z } from "zod";
 
 import { digestSchema } from "../digests.js";
+import { absoluteLocalPathStringSchema } from "../localPath.js";
+import { parameterBudgetSchema } from "../parameterBudget.js";
 import {
   malformedInput,
   truncatedInput,
   unrecognizedInput,
 } from "../parseFailure.js";
 import { peHeaderAnomaliesSchema } from "./peHeaderAnomalies.js";
+import { PE_OVERLAY_FILE_BYTES } from "./peOverlay.js";
 
 const uint = z.number().int().min(0).max(0xffffffff);
 
@@ -204,8 +207,20 @@ const classifyHeaderBlock = (
   };
 };
 
-/** Complete first-slice inspection of one NSIS installer. */
-export const nsisInstallerSchema = z.strictObject({
+/** Input of `inspect_nsis_installer`; the file budget is the PE overlay budget. */
+export const inspectNsisInstallerInputSchema = z.strictObject({
+  path: absoluteLocalPathStringSchema.describe(
+    "Absolute filesystem path to an NSIS installer",
+  ),
+  max_file_bytes: parameterBudgetSchema(PE_OVERLAY_FILE_BYTES).describe(
+    "Maximum stable artifact bytes to read (default 64 MiB)",
+  ),
+});
+export type InspectNsisInstallerInput = z.infer<
+  typeof inspectNsisInstallerInputSchema
+>;
+
+const nsisInstallerObjectSchema = z.strictObject({
   artifact: z.strictObject({
     path: z.string().min(1),
     sha256: digestSchema,
@@ -241,4 +256,16 @@ export const nsisInstallerSchema = z.strictObject({
   header_anomalies: peHeaderAnomaliesSchema.optional(),
   limitations: z.array(z.string().min(1)),
 });
+
+/** Validate the layout facts a provider reported against each other. */
+export const nsisInstallerSchema = nsisInstallerObjectSchema.refine(
+  (report) =>
+    report.artifact.bytes >= report.data_end &&
+    report.image_end <= report.first_header_offset &&
+    report.first_header_offset % NSIS_DATA_ALIGNMENT === 0 &&
+    report.data_end === report.first_header_offset + report.data_length &&
+    report.trailing_bytes === report.artifact.bytes - report.data_end &&
+    report.crc_offset === (report.no_crc ? null : report.data_end - 4),
+  "NSIS installer layout facts disagree.",
+);
 export type NsisInstaller = z.infer<typeof nsisInstallerSchema>;
