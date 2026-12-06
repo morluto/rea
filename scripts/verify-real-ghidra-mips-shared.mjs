@@ -12,6 +12,7 @@ import {
   requireMcpOperationResult,
   requireMcpToolError,
 } from "./lib/mcp-verifier-results.mjs";
+import { linkedSessionLimitationReader } from "./lib/linked-session-limitations.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { bindVerifierCommandInterruption } from "./lib/verifier-command-interruption.mjs";
 import {
@@ -190,14 +191,14 @@ try {
             (file) => file.original_sha256 === fixture.sha256,
           ),
         );
+        const limitations =
+          await linkedSessionLimitationReader(reply)(evidence);
         assert(
-          evidence.limitations.some((item) =>
-            item.includes("External GOT bindings"),
-          ),
+          limitations.some((item) => item.includes("External GOT bindings")),
         );
         if (variant === "recordless")
           assert(
-            evidence.limitations.some((item) =>
+            limitations.some((item) =>
               item.includes("does not establish the floating-point ABI"),
             ),
           );

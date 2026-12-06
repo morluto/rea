@@ -15,6 +15,7 @@ import {
   ProviderProcessSupervisor,
   spawnOwnedProviderProcess,
 } from "../dist/process/ProviderProcess.js";
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
 import { inspectVerifierGhidraFromEnvironment } from "./lib/ghidra-installation-inspection.mjs";
 import {
   requireMcpLifecycleResult,
@@ -775,7 +776,10 @@ async function verifyCrossBlockProject(target, targetSha256) {
       "-postScript",
       "ReaCrossBlockFixture.java",
     ],
-    env,
+    env: {
+      ...env,
+      ...(await ghidraFixtureHome(join(workspace, "fixture-home"))),
+    },
     runId: run.run_id,
     expectedCommand: null,
     signal: commandInterruption.signal,

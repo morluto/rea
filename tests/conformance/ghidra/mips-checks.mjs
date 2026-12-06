@@ -422,7 +422,7 @@ const MIPS_REFUSAL_LEADING_BYTES = 16;
  */
 export function assertMipsCarvedTargetRefusal(error, path, carve) {
   assert.equal(error.code, "target_unavailable");
-  assert.deepEqual(error.details, {
+  const refusal = {
     path,
     reason: carve.reason,
     constraint: "file_format_rejected",
@@ -430,7 +430,17 @@ export function assertMipsCarvedTargetRefusal(error, path, carve) {
     leading_bytes: carve.bytes
       .subarray(0, MIPS_REFUSAL_LEADING_BYTES)
       .toString("hex"),
-  });
+  };
+  // The target refusal owns these facts. The operation that met it may add its
+  // own beside them, such as the session state a failed open_binary reports.
+  assert.deepEqual(
+    Object.fromEntries(
+      Object.entries(error.details).filter(([key]) =>
+        Object.hasOwn(refusal, key),
+      ),
+    ),
+    refusal,
+  );
 }
 
 /**
