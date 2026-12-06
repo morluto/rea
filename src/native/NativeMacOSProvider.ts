@@ -1436,6 +1436,7 @@ class NativeMacOSClient implements AnalysisClient {
         plistConvertedTextBudgetError(
           json.value.stdout,
           fileInput.maxDecodeBytes,
+          false,
         ),
       );
     const jsonAttempt = jsonDecoded
@@ -1463,7 +1464,11 @@ class NativeMacOSClient implements AnalysisClient {
       }
       if (Buffer.byteLength(xml.stdout, "utf8") > fileInput.maxDecodeBytes)
         return err(
-          plistConvertedTextBudgetError(xml.stdout, fileInput.maxDecodeBytes),
+          plistConvertedTextBudgetError(
+            xml.stdout,
+            fileInput.maxDecodeBytes,
+            true,
+          ),
         );
       parsed =
         jsonAttempt === undefined

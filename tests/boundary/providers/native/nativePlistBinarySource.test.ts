@@ -42,7 +42,7 @@ const binaryPath = async () => {
   return { root, path };
 };
 
-const binaryClient = (root: string, runner: BinaryNativeRunner) => {
+const binaryClient = (root: string, runner: NativeFixtureRunner) => {
   const client = new NativeMacOSProvider({}, runner, "darwin").createClient(
     nativeMachoTarget(join(root, "target")),
   );
@@ -214,7 +214,6 @@ const utf32PlistPath = async () => {
 it("refuses plutil's JSON conversion beyond the max_decode_bytes budget", async () => {
   const { root, path } = await utf32PlistPath();
   const converted = `{"data":"${"x".repeat(2048)}"}`;
-  const convertedBytes = Buffer.byteLength(converted);
   const runner = new ConvertRunner({ json: converted });
   const client = binaryClient(root, runner);
 
@@ -233,11 +232,12 @@ it("refuses plutil's JSON conversion beyond the max_decode_bytes budget", async 
       parameter: "max_decode_bytes",
       effective_value: 1024,
       maximum: 512 * 1024 * 1024,
-      // The conversion is complete, so its size is the sufficient budget.
-      required_value: convertedBytes,
       applies_at: "next_call",
     },
   });
+  // A later XML conversion may be larger, so the JSON size is no sufficient
+  // budget and must not be claimed as one.
+  expect(result.error.limit).not.toHaveProperty("required_value");
   expect(projectAnalysisError(result.error)).toMatchObject({
     code: "resource_constraint",
     details: {
@@ -245,10 +245,12 @@ it("refuses plutil's JSON conversion beyond the max_decode_bytes budget", async 
         kind: "adjustable_budget",
         control: "max_decode_bytes",
         effective_value: 1024,
-        required_value: convertedBytes,
       },
     },
   });
+  expect(
+    (projectAnalysisError(result.error).details as { refusal: object }).refusal,
+  ).not.toHaveProperty("required_value");
 });
 
 it("refuses plutil's XML conversion beyond the max_decode_bytes budget", async () => {

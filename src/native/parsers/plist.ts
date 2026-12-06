@@ -119,12 +119,15 @@ const plistDecodeBudgetError = (
 
 /**
  * Refuse plutil's conversion when its text exceeds the caller's decode
- * budget. The conversion is complete, so its size is the budget that admits
- * it, reported as required_value like a declared count.
+ * budget. The size is reported as required_value only when this text is the
+ * last conversion inspection needs (the XML form). A JSON conversion may be
+ * followed by a larger XML conversion that has not been measured, so its size
+ * is only a lower bound and no required_value is claimed.
  */
 export const plistConvertedTextBudgetError = (
   text: string,
   decodeBytes: number,
+  finalConversion: boolean,
 ): AnalysisResourceConstraintError => {
   const observedBytes = Buffer.byteLength(text, "utf8");
   return parseLimitConstraint(
@@ -139,7 +142,7 @@ export const plistConvertedTextBudgetError = (
       retryable: false,
       limit: {
         ...nativePlistBudgetLimit("max_decode_bytes", decodeBytes),
-        required_value: observedBytes,
+        ...(finalConversion ? { required_value: observedBytes } : {}),
       },
     },
   );
