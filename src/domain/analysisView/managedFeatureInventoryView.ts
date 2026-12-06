@@ -13,7 +13,7 @@ import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import { createSummaryTextBound } from "./analysisViewText.js";
-import { boundedList } from "../boundedList.js";
+import { boundedList, type BoundedList } from "../boundedList.js";
 
 /** Enums listed in the summary, kind-named first; the rest stay in the complete parent. */
 const SUMMARY_ENUMS = 48;
@@ -136,20 +136,19 @@ export const projectManagedFeatureInventoryView = (
     summary,
     summary.enum_count,
   );
-  const omitted = (listed: number, total: number, what: string) =>
-    listed < total
+  const omissionNotice = (
+    { items, omitted }: BoundedList<unknown>,
+    what: string,
+  ) =>
+    omitted > 0
       ? [
-          `The summary lists ${String(listed)} of ${String(total)} ${what}; inspect parent Evidence ${parent.evidenceId} for the rest.`,
+          `The summary lists ${String(items.length)} of ${String(items.length + omitted)} ${what}; inspect parent Evidence ${parent.evidenceId} for the rest.`,
         ]
       : [];
   const required = [
-    ...omitted(enums.items.length, report.enums.length, "enums"),
-    ...omitted(ranked.items.length, groups.size, "enum argument groups"),
-    ...omitted(
-      guids.items.length,
-      report.guid_literals.length,
-      "GUID literals",
-    ),
+    ...omissionNotice(enums, "enums"),
+    ...omissionNotice(ranked, "enum argument groups"),
+    ...omissionNotice(guids, "GUID literals"),
     ...(text.truncated
       ? [
           `A name was truncated to fit the summary view; inspect parent Evidence ${parent.evidenceId} for the complete value.`,
