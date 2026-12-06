@@ -900,6 +900,7 @@
 * **js:** share final with-scope property scan ([#16192](https://github.com/morluto/rea/issues/16192)) ([c9affa1](https://github.com/morluto/rea/commit/c9affa1316d7524103d7c00116caf5c4b36e3be4))
 * **js:** share node observation insertion ([#17514](https://github.com/morluto/rea/issues/17514)) ([3e1bdb1](https://github.com/morluto/rea/commit/3e1bdb1ff1a25e7a3f33473b61a6927cf8a0094f))
 * **js:** share returned-reference child enqueueing ([#16186](https://github.com/morluto/rea/issues/16186)) ([bfde1a4](https://github.com/morluto/rea/commit/bfde1a4b9d75ca0d9178437df01bfc740921fb05))
+* **js:** share semantic graph evidence parsing ([#17517](https://github.com/morluto/rea/issues/17517)) ([3fb8251](https://github.com/morluto/rea/commit/3fb82519a6cc177dea527801b56b57e6aeb67cd0))
 * **js:** share the type-only import predicate ([#17331](https://github.com/morluto/rea/issues/17331)) ([7d4dced](https://github.com/morluto/rea/commit/7d4dcedfe23a093ed9b2bce05bb0ed056ecad204))
 * **jvm:** centralize constant-pool tag reference checks ([#16150](https://github.com/morluto/rea/issues/16150)) ([3ccf253](https://github.com/morluto/rea/commit/3ccf2532f9dad8bda1db1eb54fcdb6d51c7492d9))
 * **jvm:** share constant-pool pair decoding ([#16747](https://github.com/morluto/rea/issues/16747)) ([98d8840](https://github.com/morluto/rea/commit/98d8840f00fe60bd2a038562bfc188a1b8cb222f))
