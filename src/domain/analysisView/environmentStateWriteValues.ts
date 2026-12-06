@@ -82,21 +82,14 @@ export const readClock = (
   if (typeof value === "string") return readIsoClock(value);
   if (typeof value !== "number" || !Number.isSafeInteger(value))
     return undefined;
-  if (value >= 1e9 && value < 1e10)
-    return {
-      ms: value * 1000,
-      subMillisecond: 0,
-      format: { kind: "epoch", unit: "s" },
-      fixedWidth: true,
-    };
-  if (value >= 1e12 && value < 1e13)
-    return {
-      ms: value,
-      subMillisecond: 0,
-      format: { kind: "epoch", unit: "ms" },
-      fixedWidth: true,
-    };
-  return undefined;
+  const seconds = value >= 1e9 && value < 1e10;
+  if (!seconds && (value < 1e12 || value >= 1e13)) return undefined;
+  return {
+    ms: seconds ? value * 1000 : value,
+    subMillisecond: 0,
+    format: { kind: "epoch", unit: seconds ? "s" : "ms" },
+    fixedWidth: true,
+  };
 };
 
 const pad = (value: number, width: number): string =>
