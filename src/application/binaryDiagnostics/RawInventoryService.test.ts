@@ -434,6 +434,100 @@ it("reports a gzip member with a bad trailer as not cleanly ended", async () => 
   }
 });
 
+const inspectGzipFile = async (name: string, bytes: Buffer) => {
+  const root = await createTestTempDirectory("rea-raw-inventory-gzhdr-");
+  const path = join(root, name);
+  await writeFile(path, bytes);
+  const service = new RawInventoryService();
+  try {
+    const result = await service.inspect({ path });
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    if (!result.ok) throw new Error("inspect failed");
+    return rawInventorySchema.parse(result.value.normalized_result);
+  } finally {
+    await service.close();
+  }
+};
+
+it("does not explain a gzip member with a reserved flag bit set", async () => {
+  const member = Buffer.from(gzipSync(Buffer.from("payload ".repeat(100))));
+  member[3] = member[3]! | 0x20;
+  const report = await inspectGzipFile("reserved.gz", member);
+  const candidate = report.candidates.find(
+    (entry) => entry.kind === "gzip-stream",
+  );
+  expect(candidate?.extent).toBeNull();
+  expect(candidate?.probe?.clean_end).toBe(false);
+});
+
+it("verifies the gzip header checksum when the member declares one", async () => {
+  const plain = Buffer.from(gzipSync(Buffer.from("payload ".repeat(100))));
+  const withCrc = (good: boolean): Buffer => {
+    const header = Buffer.from(plain.subarray(0, 10));
+    header[3] = header[3]! | 0x2;
+    let crc = 0xffffffff;
+    for (const byte of header) {
+      crc ^= byte;
+      for (let bit = 0; bit < 8; bit += 1)
+        crc = (crc & 1) !== 0 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
+    }
+    const check = Buffer.alloc(2);
+    check.writeUInt16LE(((crc ^ 0xffffffff) & 0xffff) ^ (good ? 0 : 1));
+    return Buffer.concat([header, check, plain.subarray(10)]);
+  };
+  const ok = withCrc(true);
+  const goodReport = await inspectGzipFile("fhcrc-ok.gz", ok);
+  expect(
+    goodReport.candidates.find((entry) => entry.kind === "gzip-stream")?.probe,
+  ).toMatchObject({ clean_end: true, encoded_extent: ok.length });
+  const badReport = await inspectGzipFile("fhcrc-bad.gz", withCrc(false));
+  const bad = badReport.candidates.find(
+    (entry) => entry.kind === "gzip-stream",
+  );
+  expect(bad?.extent).toBeNull();
+  expect(bad?.probe?.clean_end).toBe(false);
+});
+
+it("probes a gzip member whose header exceeds one scan chunk", async () => {
+  const plain = Buffer.from(gzipSync(Buffer.from("payload ".repeat(100))));
+  const header = Buffer.from(plain.subarray(0, 10));
+  header[3] = header[3]! | 0x4;
+  const extra = Buffer.alloc(2 + 0xffff, 0x41);
+  extra.writeUInt16LE(0xffff);
+  const member = Buffer.concat([header, extra, plain.subarray(10)]);
+  const report = await inspectGzipFile("long-header.gz", member);
+  expect(
+    report.candidates.find((entry) => entry.kind === "gzip-stream")?.probe,
+  ).toMatchObject({
+    clean_end: true,
+    encoded_extent: member.length,
+    decoded_bytes: 800,
+  });
+});
+
+it("computes gap entropy over the whole gap, not its first chunk", async () => {
+  const root = await createTestTempDirectory("rea-raw-inventory-gapentropy-");
+  const path = join(root, "gap.bin");
+  const gap = Buffer.alloc(200_000, 0x41);
+  randomFillSync(gap, 65_536);
+  await writeFile(path, Buffer.concat([Buffer.from("ZZZZ"), gap]));
+  const service = new RawInventoryService();
+  try {
+    const result = await service.inspect({
+      path,
+      max_gap_entropy_bytes: 1_000_000,
+    });
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    if (!result.ok) return;
+    const report = rawInventorySchema.parse(result.value.normalized_result);
+    const whole = report.coverage.gaps.find((entry) => entry.length > 65_536);
+    // A first-64-KiB sample would read as 0 (all 'A'); the whole gap is varied.
+    expect(whole?.entropy).toBeGreaterThan(3);
+  } finally {
+    await service.close();
+  }
+});
+
 it("routes a whole native image to inspect_artifact instead of unknown", async () => {
   const root = await createTestTempDirectory("rea-raw-inventory-native-");
   const pePath = join(root, "tool.exe");

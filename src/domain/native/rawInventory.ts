@@ -25,8 +25,6 @@ export const MIN_ZERO_RUN_BYTES = 16;
 /** Padding runs or gaps retained per call; past it, coverage reports truncation. */
 export const MAX_RAW_INVENTORY_COVERAGE_RANGES = 4096;
 
-/** Largest byte sample one gap's entropy reads; larger gaps report a sampled entropy. */
-export const GAP_ENTROPY_SAMPLE_BYTES = 65_536;
 /** Header bytes read at a candidate offset to confirm and size a PE image. */
 export const PE_CANDIDATE_PROBE_BYTES = 4096;
 /** A PE declaring more sections than this is not a PE the inventory sizes. */
@@ -490,7 +488,7 @@ export const inspectRawInventoryInputSchema = z.strictObject({
     .max(MAX_RAW_INVENTORY_GAP_ENTROPY_BYTES)
     .default(4 * 1024 * 1024)
     .describe(
-      `Largest unexplained gap re-read for an entropy value, 0 to ${String(MAX_RAW_INVENTORY_GAP_ENTROPY_BYTES)}; larger gaps report entropy null`,
+      `Largest unexplained gap re-read for an entropy value, 0 to ${String(MAX_RAW_INVENTORY_GAP_ENTROPY_BYTES)}; larger gaps, and gaps past a ${String(MAX_RAW_INVENTORY_GAP_ENTROPY_BYTES)}-byte per-call re-read total, report entropy null; a reported value covers the whole gap`,
     ),
 });
 

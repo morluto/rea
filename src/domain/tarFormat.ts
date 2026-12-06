@@ -233,6 +233,23 @@ export const gzipMemberHeaderBytes = (
   return at <= prefix.length ? at : undefined;
 };
 
+/**
+ * Whether a complete member header (as sized by {@link gzipMemberHeaderBytes})
+ * is one a gzip reader rejects: a reserved flag bit set, or an FHCRC that does
+ * not match the low 16 bits of the CRC-32 of the header before it.
+ */
+export const gzipMemberHeaderFault = (
+  header: Uint8Array,
+  crc32: (bytes: Uint8Array) => number,
+): boolean => {
+  const flags = header[3]!;
+  if ((flags & 0xe0) !== 0) return true;
+  if ((flags & 0x2) === 0) return false;
+  const body = header.subarray(0, header.length - 2);
+  const stored = header[header.length - 2]! | (header[header.length - 1]! << 8);
+  return (crc32(body) & 0xffff) !== stored;
+};
+
 /** Grow the probe only when optional RFC 1952 framing needs more bytes. */
 export const gzipTarProbePrefixBytes = (prefix: Uint8Array): number => {
   if (prefix.length < 12 || !hasGzipMagic(prefix)) return 0;

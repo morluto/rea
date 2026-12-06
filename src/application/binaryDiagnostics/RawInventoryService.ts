@@ -43,7 +43,7 @@ import {
   ZeroRunTracker,
   inspectRawInventoryInputSchema,
   rawInventorySchema,
-  GAP_ENTROPY_SAMPLE_BYTES,
+  MAX_RAW_INVENTORY_GAP_ENTROPY_BYTES,
   MAX_RAW_INVENTORY_COVERAGE_RANGES,
   MAX_SIGNATURE_BYTES,
   PE_CANDIDATE_PROBE_BYTES,
@@ -57,7 +57,10 @@ import {
   type RawInventoryStreamProbe,
 } from "../../domain/native/rawInventory.js";
 import { recognizeBoundedArtifactFormat } from "../../domain/artifactFormatRecognition.js";
-import { gzipMemberHeaderBytes } from "../../domain/tarFormat.js";
+import {
+  gzipMemberHeaderBytes,
+  gzipMemberHeaderFault,
+} from "../../domain/tarFormat.js";
 import { readUint32At } from "../../domain/binaryContainer.js";
 import { createXmlPlistSignatureProbe } from "../../domain/apple/appleArchiveFormat.js";
 import { err, type Result } from "../../domain/result.js";
@@ -224,17 +227,51 @@ const feedInflater = async (
  * off is reported without an extent; a valid member followed by unrelated
  * bytes is reported with its exact encoded extent.
  */
+/** Largest gzip member header the probe reads: a maximal extra field plus room for a name and comment. */
+const GZIP_HEADER_CEILING_BYTES = 256 * 1024;
+
+const crc32Of = (bytes: Uint8Array): number => {
+  const crc = new Crc32();
+  crc.write(bytes);
+  return crc.digest();
+};
+
 const probeGzipMember = async (
   admitted: AdmittedFile,
   offset: number,
   maxDecodedBytes: number,
 ): Promise<RawInventoryStreamProbe> => {
-  const headerWindow = Buffer.alloc(
-    Math.min(RAW_INVENTORY_SCAN_CHUNK_BYTES, admitted.size - offset),
+  // The header is read in growing windows: a maximal FEXTRA alone is 65,547
+  // bytes, past one scan chunk. Names and comments are unbounded in the
+  // format, so the read stops at a header ceiling and the member then stays
+  // unexplained like any other undecodable candidate.
+  const available = admitted.size - offset;
+  let headerWindow = Buffer.alloc(
+    Math.min(RAW_INVENTORY_SCAN_CHUNK_BYTES, available),
   );
   await admitted.readExactly(headerWindow, 0, headerWindow.length, offset);
-  const headerBytes = gzipMemberHeaderBytes(headerWindow);
-  if (headerBytes === undefined)
+  let headerBytes = gzipMemberHeaderBytes(headerWindow);
+  while (
+    headerBytes === undefined &&
+    headerWindow.length < Math.min(available, GZIP_HEADER_CEILING_BYTES)
+  ) {
+    const grown = Buffer.alloc(
+      Math.min(headerWindow.length * 2, available, GZIP_HEADER_CEILING_BYTES),
+    );
+    headerWindow.copy(grown);
+    await admitted.readExactly(
+      grown,
+      headerWindow.length,
+      grown.length - headerWindow.length,
+      offset + headerWindow.length,
+    );
+    headerWindow = grown;
+    headerBytes = gzipMemberHeaderBytes(headerWindow);
+  }
+  if (
+    headerBytes === undefined ||
+    gzipMemberHeaderFault(headerWindow.subarray(0, headerBytes), crc32Of)
+  )
     return { encoded_extent: null, decoded_bytes: 0, clean_end: false };
   const crc = new Crc32();
   const feed = await feedInflater(
@@ -556,18 +593,23 @@ export class RawInventoryService {
     const retainedGaps = gapRanges.slice(0, MAX_RAW_INVENTORY_COVERAGE_RANGES);
     if (gapRanges.length > retainedGaps.length) coverageTruncated = true;
     const gaps: RawInventory["coverage"]["gaps"] = [];
+    let entropyBudget = MAX_RAW_INVENTORY_GAP_ENTROPY_BYTES;
     for (const gap of retainedGaps) {
       assertArtifactReadActive(admitted.signal);
       let entropy: number | null = null;
-      if (gap.length <= input.max_gap_entropy_bytes && gap.length > 0) {
-        // A bounded sample: a large gap is never buffered whole, and a run
-        // of tiny gaps costs one small read each, bounded by the gap budget.
-        const sampler = new EntropySampler(GAP_ENTROPY_SAMPLE_BYTES);
-        const sampleWindow = Math.min(gap.length, GAP_ENTROPY_SAMPLE_BYTES);
+      if (
+        gap.length <= input.max_gap_entropy_bytes &&
+        gap.length > 0 &&
+        gap.length <= entropyBudget
+      ) {
+        // The whole admitted gap is counted in chunks, never buffered; the
+        // per-call budget bounds total re-reads across many gaps.
+        entropyBudget -= gap.length;
+        const sampler = new EntropySampler(gap.length);
         const countsSample = Buffer.alloc(
-          Math.min(RAW_INVENTORY_SCAN_CHUNK_BYTES, sampleWindow),
+          Math.min(RAW_INVENTORY_SCAN_CHUNK_BYTES, gap.length),
         );
-        let remaining = sampleWindow;
+        let remaining = gap.length;
         let at = gap.offset;
         while (remaining > 0) {
           const wanted = Math.min(countsSample.length, remaining);
@@ -601,10 +643,10 @@ export class RawInventoryService {
             xmlPlistSignature: xmlState === "matched",
           }) ?? recognizeNativeRootFormat(prefix));
     const complete = scanning;
-    const eligibleStreams = sightings.filter(
-      (sighting) =>
-        sighting.kind === "zlib-stream" || sighting.kind === "gzip-stream",
-    ).length;
+    let eligibleStreams = 0;
+    for (const sighting of sightings)
+      if (sighting.kind === "zlib-stream" || sighting.kind === "gzip-stream")
+        eligibleStreams += 1;
     const limitations = [
       OFFSET_LIMITATION,
       CANDIDATE_LIMITATION,
