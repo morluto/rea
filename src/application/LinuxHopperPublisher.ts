@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { copyFile, lstat, mkdir, rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { appendCallerPath } from "../filesystem/callerPath.js";
 
 import { z } from "zod";
@@ -79,12 +79,17 @@ export interface VerifiedLinuxHopperLauncher {
   readonly sha256: string;
   /** Display value from release metadata; the package signature binds bytes, not this row. */
   readonly version: string;
-  readonly primaryFingerprint: string;
-  readonly signingFingerprint: string;
+  /**
+   * Null for a local-package admission: the caller-supplied .deb was matched
+   * by bytes, not by a verified signature, so no fingerprint is attested.
+   */
+  readonly primaryFingerprint: string | null;
+  readonly signingFingerprint: string | null;
   readonly source:
     | "signed_package_cache"
     | "signed_vendor_release"
-    | "verified_process_cache";
+    | "verified_process_cache"
+    | "local_package";
 }
 
 /** Retain failed ephemeral cleanup independently of the caller's lifetime. */
@@ -534,13 +539,24 @@ export class LinuxHopperPublisher {
         );
       const selected = await this.currentRelease(family, signal);
       if (!selected.ok) return selected;
-      if (selected.value.main_exe_hash !== observed.sha256)
+      if (selected.value.main_exe_hash !== observed.sha256) {
+        const local =
+          family === "deb"
+            ? await this.#inspectLocalPackage(
+                path,
+                observed.sha256,
+                signal,
+                resources,
+              )
+            : undefined;
+        if (local !== undefined) return local;
         return err(
           new HopperReleaseError(
             "unsupported_hopper_build",
-            `The selected Hopper launcher does not match an authenticated cached release or the current official Linux demo (${selected.value.version}). Unset or update HOPPER_LAUNCHER_PATH, then run rea setup --install-hopper to install and retain the current authenticated build.`,
+            `The selected Hopper launcher does not match an authenticated cached release or the current official Linux demo (${selected.value.version}). Unset or update HOPPER_LAUNCHER_PATH, then run rea setup --install-hopper to install and retain the current authenticated build. An older extracted demo can instead be admitted by pointing REA_HOPPER_LOCAL_DEB_PATH at the official .deb it was extracted from.`,
           ),
         );
+      }
       const verified = await this.#withTemporary(
         async (root, temporaryResources) => {
           const response = await downloadHopperPackage(
@@ -582,6 +598,92 @@ export class LinuxHopperPublisher {
     } catch (cause: unknown) {
       return err(releaseFailure(cause, signal, "verification_unavailable"));
     }
+  }
+
+  /**
+   * Admit an older extracted demo by matching the selected launcher against
+   * the caller-supplied official .deb, offline. Only the deb family uses
+   * this path. The .deb is never treated as a signature: admission records
+   * null fingerprints and the local_package source, and the version comes
+   * from the package control file. Returns undefined when no local package
+   * is configured or it does not match, so the caller reports the standard
+   * unsupported-build refusal. A configured but unreadable package fails
+   * loudly instead of hiding behind that refusal. Local admissions are not
+   * retained in the process proof cache: every inspection re-matches against
+   * the .deb, so a retained proof can never be relabelled as verified
+   * process cache.
+   */
+  async #inspectLocalPackage(
+    path: string,
+    launcherSha256: string,
+    signal: AbortSignal | undefined,
+    resources: ArtifactResourceScope,
+  ): Promise<
+    Result<VerifiedLinuxHopperLauncher, HopperReleaseError> | undefined
+  > {
+    const localDeb = this.environment.REA_HOPPER_LOCAL_DEB_PATH;
+    if (localDeb === undefined) return undefined;
+    if (!isAbsolute(localDeb))
+      return err(
+        new HopperReleaseError(
+          "verification_unavailable",
+          "REA_HOPPER_LOCAL_DEB_PATH must be an absolute path to the official .deb the Hopper demo was extracted from.",
+        ),
+      );
+    const matched = await this.#withTemporary(
+      async (root, temporaryResources) =>
+        (await this.#packageLauncherHash(
+          "deb",
+          localDeb,
+          root,
+          signal,
+          temporaryResources,
+        )) === launcherSha256,
+    );
+    if (!matched) return undefined;
+    const version = await this.#localPackageVersion(localDeb, signal);
+    if (
+      (await this.#hashFileWithResources(path, signal, resources)).sha256 !==
+      launcherSha256
+    )
+      return err(
+        new HopperReleaseError(
+          "integrity",
+          "The Hopper launcher changed during publisher verification.",
+        ),
+      );
+    return ok({
+      sha256: launcherSha256,
+      version,
+      primaryFingerprint: null,
+      signingFingerprint: null,
+      source: "local_package",
+    });
+  }
+
+  /** Read the Version control field of a local .deb without extracting it. */
+  async #localPackageVersion(
+    localDeb: string,
+    signal: AbortSignal | undefined,
+  ): Promise<string> {
+    const output = await execFileOutput(
+      "dpkg-deb",
+      ["--field", localDeb, "Version"],
+      {
+        env: this.environment,
+        signal,
+        timeout: 120_000,
+        stopSignal: "SIGKILL" as const,
+        maxBuffer: RELEASE_METADATA_BYTES,
+      },
+    );
+    const version = output.stdout.trim();
+    if (version === "")
+      throw new HopperReleaseError(
+        "verification_unavailable",
+        "The local Hopper .deb has no Version control field.",
+      );
+    return version;
   }
 
   async close(): Promise<void> {
