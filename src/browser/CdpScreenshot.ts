@@ -26,6 +26,10 @@ import { classifyCdpFrameUrl } from "./CdpCaptureDocuments.js";
 
 import { CdpCaptureCompleteness } from "./CdpCaptureCompleteness.js";
 import { readPngHeaderDimensions } from "../domain/pngHeader.js";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { fileUrlPath } from "./CdpFileScope.js";
+import { FILE_PAGE_ORIGIN } from "../domain/browserObservation.js";
 
 interface ScreenshotContext {
   readonly connection: CdpConnection;
@@ -178,6 +182,10 @@ export const captureCdpScreenshot = async (
     message: "Screenshot capture complete",
     terminal: true,
   });
+  const documentFile =
+    beforeFacts.origin === FILE_PAGE_ORIGIN
+      ? await hashDocumentFile(beforeUrl, context.signal)
+      : undefined;
   return {
     browser: context.discovery.version,
     target: {
@@ -188,13 +196,49 @@ export const captureCdpScreenshot = async (
     captured_at: new Date().toISOString(),
     viewport: screenshot.dimensions,
     artifact: createWebScreenshotArtifact(screenshot.bytes),
+    ...(documentFile === undefined ? {} : { document_file: documentFile }),
     completeness: navigation.completeness.snapshot(),
     limitations: [
       ...(unverified ? [unverifiedDocumentLimitation(selected)] : []),
       "The screenshot contains the visible viewport, including on-screen content.",
       "REA does not scroll, evaluate JavaScript, or capture beyond the current viewport.",
+      ...(documentFile === undefined
+        ? []
+        : [
+            documentFile.sha256 === null
+              ? `REA could not read ${documentFile.path} after capture, so the page's file has no digest.`
+              : "The page's file is hashed after capture; a change to the file between page load and hashing is not detected.",
+          ]),
     ],
   };
+};
+
+/**
+ * Hash the local file a `file:` page loaded. A read failure leaves the digest
+ * null rather than failing a capture that already succeeded.
+ */
+const hashDocumentFile = async (
+  url: string,
+  signal: AbortSignal | undefined,
+): Promise<{ path: string; sha256: string | null; bytes: number | null }> => {
+  const path = fileUrlPath(url);
+  if (path === undefined)
+    throw new BrowserObservationError(screenshotOperation, "protocol_error");
+  try {
+    const hash = createHash("sha256");
+    let bytes = 0;
+    for await (const chunk of createReadStream(
+      path,
+      signal === undefined ? {} : { signal },
+    ) as AsyncIterable<Buffer>) {
+      hash.update(chunk);
+      bytes += chunk.byteLength;
+    }
+    return { path, sha256: hash.digest("hex"), bytes };
+  } catch (cause: unknown) {
+    if (signal?.aborted === true) throw cause;
+    return { path, sha256: null, bytes: null };
+  }
 };
 
 /** Parse CSS clip geometry and device-pixel coverage at their owning boundary. */

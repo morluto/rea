@@ -13,6 +13,7 @@ import {
   sanitizeBrowserUrl,
   type InspectWebPageInput,
   type ListBrowserTargetsInput,
+  FILE_PAGE_ORIGIN,
 } from "../domain/browserObservation.js";
 import {
   browserTargetListSchema,
@@ -87,6 +88,7 @@ import {
   bindCdpTransportCleanup,
 } from "./CdpTargetSessionOwner.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { fileScopeKey, fileUrlScopeKey } from "./CdpFileScope.js";
 const CLEANUP_DOMAINS = [
   "Network",
   "Debugger",
@@ -222,6 +224,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
         input.allowed_origins.length === 0
           ? undefined
           : new Set(input.allowed_origins),
+        new Set(input.allowed_file_paths.map(fileScopeKey)),
       );
       return ok(
         browserTargetListSchema.parse({
@@ -233,6 +236,11 @@ export class CdpBrowserProvider implements BrowserObservationPort {
             input.allowed_origins.length === 0
               ? "All page targets with supported HTTP(S) URLs and a validated CDP transport are listed."
               : "Only page targets with a validated CDP transport whose current URL matches an explicitly requested exact origin are listed.",
+            ...(input.allowed_file_paths.length === 0
+              ? []
+              : [
+                  "file: page targets are listed only when their URL names an allowed file path exactly.",
+                ]),
             ...(selected.unconnectable === 0
               ? []
               : [
@@ -525,9 +533,14 @@ const withTargetSession = async <
           input,
           operation,
         );
-        // The authorization owner already derived the target origin scope.
+        // The authorization owner already derived the target origin scope,
+        // including the scope keys of allowed files.
         const scopedInput =
-          input.allowed_origins.length > 0
+          input.allowed_origins.length > 0 &&
+          !(
+            "allowed_file_paths" in input &&
+            (input.allowed_file_paths as readonly string[]).length > 0
+          )
             ? input
             : { ...input, allowed_origins: [...allowedOrigins] };
         if (endpoint.connection === undefined) {
@@ -621,6 +634,7 @@ const withTargetSession = async <
 const selectTargets = (
   discovery: CdpEndpointDiscovery,
   allowedOrigins: ReadonlySet<string> | undefined,
+  allowedFiles: ReadonlySet<string>,
 ): {
   readonly allowed: readonly BrowserTargetList["targets"][number][];
   readonly excluded: BrowserTargetList["excluded"];
@@ -637,11 +651,15 @@ const selectTargets = (
       continue;
     }
     const url = sanitizeBrowserUrl(target.url);
-    if (url.origin === null) {
-      unsupportedUrl += 1;
-      continue;
-    }
-    if (allowedOrigins !== undefined && !allowedOrigins.has(url.origin)) {
+    let origin = url.origin;
+    if (origin === null) {
+      const fileKey = fileUrlScopeKey(target.url);
+      if (fileKey === undefined || !allowedFiles.has(fileKey)) {
+        unsupportedUrl += 1;
+        continue;
+      }
+      origin = FILE_PAGE_ORIGIN;
+    } else if (allowedOrigins !== undefined && !allowedOrigins.has(origin)) {
       disallowedOrigin += 1;
       continue;
     }
@@ -654,7 +672,7 @@ const selectTargets = (
       type: target.type,
       title: target.title,
       url: url.url,
-      origin: url.origin,
+      origin,
       attached: target.attached,
     });
   }
