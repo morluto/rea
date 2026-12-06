@@ -1,8 +1,8 @@
 # Native toolchain identification
 
 `identify_native_toolchain` / `identify-native-toolchain` reports whether one
-local ELF, PE, or Mach-O image was built by Nim, Zig, Haskell (GHC), OCaml, or
-D. It works on stripped images that carry no DWARF producer. It does not
+local ELF, PE, or Mach-O image was built by Nim, Zig, Haskell (GHC), OCaml, D,
+or Fortran. It works on stripped images that carry no DWARF producer. It does not
 execute the image and does not need the compiler.
 
 ```bash
@@ -49,13 +49,23 @@ Symbol markers match with or without one leading underscore, so Mach-O
 `_NimMain` and `__Dmain` count. One string counts as at most one marker per
 language, preferring a strong one.
 
-| Toolchain     | Strong markers                                                                                                                                                              | Weak markers                                                                                     |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Nim           | `NimMain`, `NimMainModule`, `nimGC_*`, the nil-access `SIGSEGV` message                                                                                                     | `Error: unhandled exception:` text, `system.nim` / `fatal.nim` / `excpt.nim` / `chcks.nim` paths |
-| Zig           | `std.builtin.*` and `start.*` entry symbols, `attempt to unwrap error`, `integer cast truncated bits`, a `zig X.Y.Z` producer                                               | other `std.*` symbols, `reached unreachable code`, `attempt to use null value`                   |
-| Haskell (GHC) | `hs_init`, `hs_main`, z-encoded `ghczmprim_GHCzi*` / `ghczminternal_GHCzi*` / `base_GHCzi*` symbols, `GHCRTS`, a Glasgow Haskell Compilation System producer                | `stg_*` symbols, `+RTS` text                                                                     |
-| OCaml         | `caml_main`, `caml_startup`, `caml_start_program`, `camlStdlib*` symbols, `OCAMLRUNPARAM`, the `The OCaml runtime, version` banner                                          | other `caml_*` symbols, `Fatal error: exception` text                                            |
-| D             | `_d_run_main`, `_Dmain`, D-mangled `core.*` and `std.*` symbols, `--DRT-` options, `core.exception.*Error` names, an LDC, DMD (`Digital Mars D`), or GDC (`GNU D`) producer | other D-mangled symbols, druntime/Phobos `.d` source paths                                       |
+Fortran marker ids name the compiler: `fortran.gfortran_*`, `fortran.intel_*`
+(ifort and ifx share one runtime), and `fortran.flang_*` (LLVM Flang). The
+verdict names the language only, so read the ids to tell the compilers apart.
+A gfortran module name is visible in the matched text of
+`fortran.gfortran_module`, such as `__geometry_MOD_circle_area`; the reader
+does not demangle it. A `.f` or `.for` source path counts only with a
+directory, because short names such as `Ra.f` occur by chance in other
+images.
+
+| Toolchain     | Strong markers                                                                                                                                                                                                                                                                                                                                                                                     | Weak markers                                                                                     |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Nim           | `NimMain`, `NimMainModule`, `nimGC_*`, the nil-access `SIGSEGV` message                                                                                                                                                                                                                                                                                                                            | `Error: unhandled exception:` text, `system.nim` / `fatal.nim` / `excpt.nim` / `chcks.nim` paths |
+| Zig           | `std.builtin.*` and `start.*` entry symbols, `attempt to unwrap error`, `integer cast truncated bits`, a `zig X.Y.Z` producer                                                                                                                                                                                                                                                                      | other `std.*` symbols, `reached unreachable code`, `attempt to use null value`                   |
+| Haskell (GHC) | `hs_init`, `hs_main`, z-encoded `ghczmprim_GHCzi*` / `ghczminternal_GHCzi*` / `base_GHCzi*` symbols, `GHCRTS`, a Glasgow Haskell Compilation System producer                                                                                                                                                                                                                                       | `stg_*` symbols, `+RTS` text                                                                     |
+| OCaml         | `caml_main`, `caml_startup`, `caml_start_program`, `camlStdlib*` symbols, `OCAMLRUNPARAM`, the `The OCaml runtime, version` banner                                                                                                                                                                                                                                                                 | other `caml_*` symbols, `Fatal error: exception` text                                            |
+| D             | `_d_run_main`, `_Dmain`, D-mangled `core.*` and `std.*` symbols, `--DRT-` options, `core.exception.*Error` names, an LDC, DMD (`Digital Mars D`), or GDC (`GNU D`) producer                                                                                                                                                                                                                        | other D-mangled symbols, druntime/Phobos `.d` source paths                                       |
+| Fortran       | gfortran: `_gfortran_*` symbols, `__<module>_MOD_*` names, `libgfortran` library names, `Fortran runtime error:` text, `GFORTRAN_*` variables, `At line N of file` and array-bounds check text. Intel: `for_*` runtime entry points, `libifcore` / `libifport` names, `forrtl:` text. LLVM Flang: `_FortranA*` symbols, `_QQmain`. A `GNU Fortran`, `Intel(R) Fortran` or `flang version` producer | `MAIN__`, Intel `<module>_mp_<name>` and Flang `_QM<module>P<name>` names, Fortran source paths  |
 
 ## Verdict
 
@@ -72,10 +82,15 @@ is `supported` by two or more distinct markers, at least one strong. The
 
 `version` is set only when the chosen language's version markers state
 exactly one value. GHC and the OCaml native runtime do not store such a
-string in ordinary executables, so their version is usually null.
+string in ordinary executables, so their version is usually null. gfortran
+states its version only in the DWARF producer (`GNU Fortran2008 15.2.0`), so
+a version needs debug info or a `.dSYM` DWARF file. The Intel and Flang
+producer patterns match wherever such a string is stored.
 
 A marker shows that its text is stored in the image, not that the code using
-it runs. A program that links a runtime as a library can carry its markers.
+it runs. A program that links a runtime as a library can carry its markers:
+an OpenBLAS library with a gfortran-built LAPACK, for example, is identified
+as Fortran.
 Missing markers do not establish that the image was built by another
 toolchain.
 
@@ -101,3 +116,5 @@ cannot finish when the control is already at its maximum.
 `max_file_bytes` (default and maximum 512 MiB) refuses a larger file.
 
 UTF-16 text is not searched, and Go and Rust markers are not listed here.
+NVIDIA HPC (classic Flang, PGI) and other Fortran compilers have no listed
+markers.

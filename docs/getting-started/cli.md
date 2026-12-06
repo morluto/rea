@@ -773,7 +773,7 @@ only, and a declared section that could not be decoded is partial coverage. Pass
 opened; pass the DWARF file inside it. See
 [DWARF compile units](../guides/native/dwarf-units.md).
 
-Identify a Nim, Zig, GHC, OCaml or D toolchain, including in a stripped image:
+Identify a Nim, Zig, GHC, OCaml, D or Fortran toolchain, including in a stripped image:
 
 ```bash
 rea identify-native-toolchain /absolute/path/to/program --json
