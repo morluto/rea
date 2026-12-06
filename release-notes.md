@@ -1581,6 +1581,7 @@
 * **evidence:** share bundle comparison pair fixtures ([#17336](https://github.com/morluto/rea/issues/17336)) ([89604e1](https://github.com/morluto/rea/commit/89604e131044046601b115ac3265a6a1a131853d))
 * **evidence:** share function dossier fixture ([#17240](https://github.com/morluto/rea/issues/17240)) ([d01e3b1](https://github.com/morluto/rea/commit/d01e3b1998058d90620dd52510506a37874ba45d))
 * **evidence:** share health record fixtures ([#16342](https://github.com/morluto/rea/issues/16342)) ([9958666](https://github.com/morluto/rea/commit/9958666968f555eb3bd84e21fc2694771c13e34f))
+* **evidence:** share ledger import expectations ([#17428](https://github.com/morluto/rea/issues/17428)) ([e522f8c](https://github.com/morluto/rea/commit/e522f8c5b40ac58e22a2055fb6d7f3d12797a5bf))
 * **evidence:** share native dossier summary fixtures ([#16716](https://github.com/morluto/rea/issues/16716)) ([431b5d7](https://github.com/morluto/rea/commit/431b5d7e80ec9ea6ad8c77365ccbe2383be1c7cf))
 * **evidence:** share observation fixtures ([#17073](https://github.com/morluto/rea/issues/17073)) ([a9f761f](https://github.com/morluto/rea/commit/a9f761f0d8839a141ed402ef0a08f492ebb5ec9b))
 * **evm:** share Solidity CBOR trailer fixtures ([#16399](https://github.com/morluto/rea/issues/16399)) ([20aa2e4](https://github.com/morluto/rea/commit/20aa2e4b29607ed6e5fae983dbcddb7dee9b3b6e))
