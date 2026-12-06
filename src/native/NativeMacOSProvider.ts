@@ -134,6 +134,7 @@ import {
   parsePlistBinary,
   parsePlistXml,
   parsePlistXmlSource,
+  plistConvertedTextBudgetError,
   type ParsedPlist,
 } from "./parsers/plist.js";
 import { NATIVE_PLIST_BUDGETS } from "../domain/native/nativePlistBudgets.js";
@@ -1424,13 +1425,25 @@ class NativeMacOSClient implements AnalysisClient {
       { signal, acceptNonZero: true, timeoutMs },
     );
     if (!json.ok) return json;
-    // JSON cannot express data, dates, or non-finite reals; plutil rejects
-    // such plists, so decode its XML conversion instead. JSON also prints an
-    // integral <real> like an <integer>, so XML identifies unsafe number types.
     const jsonDecoded = json.value.exitCode === 0;
+    // The conversion bypasses the source parsers, so its text is measured
+    // against the caller's decode budget before it is parsed.
+    if (
+      jsonDecoded &&
+      Buffer.byteLength(json.value.stdout, "utf8") > fileInput.maxDecodeBytes
+    )
+      return err(
+        plistConvertedTextBudgetError(
+          json.value.stdout,
+          fileInput.maxDecodeBytes,
+        ),
+      );
     const jsonAttempt = jsonDecoded
       ? readPlistJson(json.value.stdout)
       : undefined;
+    // JSON cannot express data, dates, or non-finite reals; plutil rejects
+    // such plists, so decode its XML conversion instead. JSON also prints an
+    // integral <real> like an <integer>, so XML identifies unsafe number types.
     let xml: NativeCommandCapture | undefined;
     let parsed: Result<
       ParsedPlist,
@@ -1448,6 +1461,10 @@ class NativeMacOSClient implements AnalysisClient {
       if (xml.exitCode !== 0) {
         return err(nativePlistDecodeFailure(fileInput.selection, xml, operand));
       }
+      if (Buffer.byteLength(xml.stdout, "utf8") > fileInput.maxDecodeBytes)
+        return err(
+          plistConvertedTextBudgetError(xml.stdout, fileInput.maxDecodeBytes),
+        );
       parsed =
         jsonAttempt === undefined
           ? parsePlistXml(xml.stdout)

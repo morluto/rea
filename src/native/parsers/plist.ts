@@ -25,6 +25,7 @@ import {
 import { parseXmlPropertyList } from "../../domain/propertyListKeys.js";
 import { xmlElementDepthConstraint } from "../../domain/xmlDocument.js";
 import {
+  decodeLimit,
   malformedInput,
   type ParseFailureError,
 } from "../../domain/parseFailure.js";
@@ -41,6 +42,7 @@ import { UnsupportedBinaryPlistUidError } from "../../domain/apple/plistScalars.
 import {
   estimateBinaryPlistExpansion,
   isPlistDecodeBudgetFailure,
+  PLIST_DECODE_BYTES_LIMIT,
   preflightPropertyListDecode,
 } from "../../domain/apple/propertyListDecodeBudget.js";
 import { hasBinaryPlistSignature } from "../../domain/apple/appleArchiveFormat.js";
@@ -114,6 +116,34 @@ const plistDecodeBudgetError = (
     retryable: false,
     limit: nativePlistBudgetLimit("max_decode_bytes", decodeBytes),
   });
+
+/**
+ * Refuse plutil's conversion when its text exceeds the caller's decode
+ * budget. The conversion is complete, so its size is the budget that admits
+ * it, reported as required_value like a declared count.
+ */
+export const plistConvertedTextBudgetError = (
+  text: string,
+  decodeBytes: number,
+): AnalysisResourceConstraintError => {
+  const observedBytes = Buffer.byteLength(text, "utf8");
+  return parseLimitConstraint(
+    "inspect_plist",
+    "memory",
+    decodeLimit(
+      "plist",
+      `plutil converted ${String(observedBytes)} bytes of text`,
+      { name: PLIST_DECODE_BYTES_LIMIT, maximum: decodeBytes },
+    ),
+    {
+      retryable: false,
+      limit: {
+        ...nativePlistBudgetLimit("max_decode_bytes", decodeBytes),
+        required_value: observedBytes,
+      },
+    },
+  );
+};
 
 /**
  * Project a decode failure. A broken internal assumption is a REA defect, not

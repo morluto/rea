@@ -18,6 +18,7 @@ import {
 } from "../../../../src/domain/native/nativePlistBudgets.js";
 import { MAX_JSON_DEPTH } from "../../../../src/domain/jsonValue.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
+import { ok } from "../../../../src/domain/result.js";
 import { analysisRefusalRemediation } from "../../../../src/domain/analysisRefusal.js";
 import {
   NativeFixtureRunner,
@@ -72,6 +73,8 @@ it("reports a binary source-size refusal as a typed resource limit", async () =>
       effective_value: MAX_NATIVE_PLIST_BYTES,
       default_value: MAX_NATIVE_PLIST_BYTES,
       maximum: 512 * 1024 * 1024,
+      // The file size is fully known, so it names the sufficient budget.
+      required_value: MAX_NATIVE_PLIST_BYTES + 1,
       applies_at: "next_call",
     },
   });
@@ -84,6 +87,7 @@ it("reports a binary source-size refusal as a typed resource limit", async () =>
         kind: "adjustable_budget",
         control: "max_input_bytes",
         effective_value: MAX_NATIVE_PLIST_BYTES,
+        required_value: MAX_NATIVE_PLIST_BYTES + 1,
         unit: "bytes",
       },
     },
@@ -93,7 +97,10 @@ it("reports a binary source-size refusal as a typed resource limit", async () =>
     analysisRefusalRemediation({
       kind: "adjustable_budget",
       operation: "inspect_plist",
-      budget: nativePlistBudgetLimit("max_input_bytes", MAX_NATIVE_PLIST_BYTES),
+      budget: {
+        ...nativePlistBudgetLimit("max_input_bytes", MAX_NATIVE_PLIST_BYTES),
+        required_value: MAX_NATIVE_PLIST_BYTES + 1,
+      },
     }),
   );
   expect(runner.tools).toEqual([]);
@@ -161,6 +168,116 @@ it("names max_decode_bytes when the decoded representation exceeds it", async ()
   });
   expect(raised.ok).toBe(true);
   expect(runner.tools).toEqual(["file", "file"]);
+});
+
+/** Replays per-format plutil conversions through the production runner seam. */
+class ConvertRunner extends NativeFixtureRunner {
+  constructor(private readonly conversions: Readonly<Record<string, string>>) {
+    super({ file: "XML 1.0 document text\n" });
+  }
+
+  override async run(tool: string, arguments_: readonly string[]) {
+    if (tool === "plutil" && arguments_[0] === "-convert") {
+      const stdout = this.conversions[String(arguments_[1])] ?? "";
+      return ok({
+        tool,
+        executable: `/usr/bin/${tool}`,
+        executableSha256: "a".repeat(64),
+        toolVersion: null,
+        versionReason: "fixture",
+        arguments: [...arguments_],
+        stdout,
+        stderr: "",
+        stdoutBytes: Buffer.byteLength(stdout),
+        stderrBytes: 0,
+        exitCode: 0,
+        signal: null,
+      });
+    }
+    return super.run(tool, arguments_);
+  }
+}
+
+/** A UTF-32 source sends inspection down plutil's conversion path. */
+const utf32PlistPath = async () => {
+  const { root, path } = await binaryPath();
+  await writeFile(
+    path,
+    Buffer.concat([
+      Buffer.from([0xff, 0xfe, 0x00, 0x00]),
+      Buffer.from('<?xml version="1.0"?><plist><dict/></plist>', "utf16le"),
+    ]),
+  );
+  return { root, path };
+};
+
+it("refuses plutil's JSON conversion beyond the max_decode_bytes budget", async () => {
+  const { root, path } = await utf32PlistPath();
+  const converted = `{"data":"${"x".repeat(2048)}"}`;
+  const convertedBytes = Buffer.byteLength(converted);
+  const runner = new ConvertRunner({ json: converted });
+  const client = binaryClient(root, runner);
+
+  const result = await client.execute("inspect_plist", {
+    path,
+    max_decode_bytes: 1024,
+  });
+  if (result.ok) throw new Error("Expected decode budget refusal");
+  expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
+  expect(result.error).toMatchObject({
+    resource: "memory",
+    reportedLimits: { boundary: "plist-decode-bytes", maximum: 1024 },
+    retryable: false,
+    limit: {
+      control_kind: "parameter",
+      parameter: "max_decode_bytes",
+      effective_value: 1024,
+      maximum: 512 * 1024 * 1024,
+      // The conversion is complete, so its size is the sufficient budget.
+      required_value: convertedBytes,
+      applies_at: "next_call",
+    },
+  });
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      refusal: {
+        kind: "adjustable_budget",
+        control: "max_decode_bytes",
+        effective_value: 1024,
+        required_value: convertedBytes,
+      },
+    },
+  });
+});
+
+it("refuses plutil's XML conversion beyond the max_decode_bytes budget", async () => {
+  const { root, path } = await utf32PlistPath();
+  // An unsafe integral literal asks the XML conversion for number types.
+  const converted =
+    "<plist><dict>".padEnd(2048, " ") + "</dict></plist>";
+  const convertedBytes = Buffer.byteLength(converted);
+  const runner = new ConvertRunner({
+    json: '{"n": 9007199254740993}',
+    xml1: converted,
+  });
+  const client = binaryClient(root, runner);
+
+  const result = await client.execute("inspect_plist", {
+    path,
+    max_decode_bytes: 1024,
+  });
+  if (result.ok) throw new Error("Expected decode budget refusal");
+  expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
+  expect(result.error).toMatchObject({
+    resource: "memory",
+    reportedLimits: { boundary: "plist-decode-bytes", maximum: 1024 },
+    limit: {
+      parameter: "max_decode_bytes",
+      effective_value: 1024,
+      required_value: convertedBytes,
+    },
+  });
 });
 
 it("names the fixed binary plist nesting allowance instead of host memory", async () => {

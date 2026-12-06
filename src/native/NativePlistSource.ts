@@ -282,7 +282,15 @@ const nativePlistPrimaryFailure = (
             {
               cause,
               retryable: false,
-              limit: nativePlistBudgetLimit("max_input_bytes", maxInputBytes),
+              // The full size is known, so name the budget that admits the
+              // file; the caller can tell a retry within range from one the
+              // 512 MiB maximum makes futile.
+              limit: {
+                ...nativePlistBudgetLimit("max_input_bytes", maxInputBytes),
+                ...(cause.observedBytes === undefined
+                  ? {}
+                  : { required_value: Number(cause.observedBytes) }),
+              },
             },
           )
         : new AnalysisResourceConstraintError(
@@ -509,8 +517,8 @@ const readPlistSourceBytes = async (
   if (before.size > BigInt(input.maxInputBytes))
     throw new ArtifactReaderFailure(
       "limit",
-      `Selected plist exceeds the ${String(input.maxInputBytes)}-byte max_input_bytes budget: ${input.selection.path}.`,
-      { boundary: "file-size" },
+      `Selected plist is ${String(before.size)} bytes, exceeding the ${String(input.maxInputBytes)}-byte max_input_bytes budget: ${input.selection.path}.`,
+      { boundary: "file-size", observedBytes: before.size },
     );
   const bytes = Buffer.allocUnsafe(Number(before.size));
   let position = 0;
@@ -525,8 +533,8 @@ const readPlistSourceBytes = async (
   if (after.size > BigInt(input.maxInputBytes))
     throw new ArtifactReaderFailure(
       "limit",
-      `Selected plist grew beyond the ${String(input.maxInputBytes)}-byte max_input_bytes budget: ${input.selection.path}.`,
-      { boundary: "file-size" },
+      `Selected plist grew to ${String(after.size)} bytes, beyond the ${String(input.maxInputBytes)}-byte max_input_bytes budget: ${input.selection.path}.`,
+      { boundary: "file-size", observedBytes: after.size },
     );
   if (!sameRegularFileState(before, after) || BigInt(position) !== before.size)
     throw new ArtifactReaderFailure(
