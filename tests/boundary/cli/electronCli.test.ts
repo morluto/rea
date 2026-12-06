@@ -16,6 +16,7 @@ import {
   type FakeCdpBrowser,
 } from "../../fixtures/fakeCdpBrowser.js";
 import { writeElectronBoundaryFixture } from "../../fixtures/electronBoundaryApplication.js";
+import { partialElectronScriptOptions } from "../../fixtures/webRuntime.js";
 import {
   SOURCE,
   applicationFixture,
@@ -43,23 +44,7 @@ it("returns the same endpoint-scoped Electron Evidence contracts", async () => {
   const root = await createTestTempDirectory("rea-electron-cli-");
   await writeFile(join(root, "index.html"), "<script src='app.js'></script>");
   await writeFile(join(root, "app.js"), "export const app = true;");
-  const browser = await startFakeCdpBrowser({
-    electronFileUrl: `${pathToFileURL(join(root, "index.html")).href}?next=%2Fsettings#%5Csettings`,
-    commandEvents: ({ method }) =>
-      method === "Debugger.enable"
-        ? [
-            {
-              method: "Debugger.scriptParsed",
-              sessionId: "session-1",
-              params: {
-                scriptId: "partial-script",
-                url: pathToFileURL(join(root, "app.js")).href,
-                executionContextId: 1,
-              },
-            },
-          ]
-        : undefined,
-  });
+  const browser = await startFakeCdpBrowser(partialElectronScriptOptions(root));
   browsers.push(browser);
   const environment = { ...process.env };
   const listed = parseEvidence(
