@@ -3,6 +3,11 @@ import { z } from "zod";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { androidResultSchemas } from "../android/androidAnalysis.js";
 import {
+  androidAppFunctionsSchema,
+  androidAppFunctionsSummarySchema,
+  summarizeAndroidAppFunctions,
+} from "../android/androidAppFunctions.js";
+import {
   androidManifestComponentSchema,
   androidManifestComponentsSchema,
   type AndroidManifestComponent,
@@ -85,19 +90,27 @@ export const androidComponentSummarySchema = z.strictObject({
   }),
 });
 
-/** Package declarations with component counts; components and manifest text page separately. */
-export const androidPackageSummarySchema = packageSchema.extend({
-  manifest: packageSchema.shape.manifest.omit({ text: true }).extend({
-    text_code_units: z.int().nonnegative(),
-    text_included: z.literal(false),
-  }),
-  components: androidManifestComponentsSchema
-    .omit({ items: true })
-    .extend(androidComponentSummarySchema.shape)
-    .describe(
-      "Component counts; page declarations with view facet components, or count a filtered set with component-summary",
-    ),
-});
+/** Package declarations with component and AppFunctions summaries; detailed rows and manifest text view separately. */
+export const androidPackageSummarySchema = packageSchema
+  .omit({ app_functions: true })
+  .extend({
+    manifest: packageSchema.shape.manifest.omit({ text: true }).extend({
+      text_code_units: z.int().nonnegative(),
+      text_included: z.literal(false),
+    }),
+    components: androidManifestComponentsSchema
+      .omit({ items: true })
+      .extend(androidComponentSummarySchema.shape)
+      .describe(
+        "Component counts; page declarations with view facet components, or count a filtered set with component-summary",
+      ),
+    app_functions_summary: androidAppFunctionsSchema
+      .omit({ services: true, schemas: true })
+      .extend(androidAppFunctionsSummarySchema.shape)
+      .describe(
+        "AppFunctions status, limitations and counts; inspect service bindings and XML schema rows with view facet app-functions",
+      ),
+  });
 
 /** Count components that satisfy `matches`, by kind, export and coverage. */
 const countComponents = (
@@ -140,7 +153,7 @@ export const projectAndroidPackageView = (
   >(admitted, "summary", "android");
   if (view === undefined)
     return invalidAnalysisView(
-      "Android package Evidence supports summary, manifest and component views.",
+      "Android package Evidence supports summary, manifest, component and app-functions views.",
     );
   if (parent.operation !== "inspect_android_package")
     return err(
@@ -176,14 +189,25 @@ export const projectAndroidPackageView = (
     ],
   };
   if (view.kind === "summary") {
-    const { text, ...manifest } = report.manifest;
-    const { items, ...components } = report.components;
+    const {
+      manifest: rawManifest,
+      components: rawComponents,
+      app_functions: rawAppFunctions,
+      ...packageDeclarations
+    } = report;
+    const { text, ...manifest } = rawManifest;
+    const { items, ...components } = rawComponents;
+    const {
+      services: _services,
+      schemas: _schemas,
+      ...appFunctionsMeta
+    } = rawAppFunctions;
     return ok({
       kind: "summary" as const,
       view,
       ...shared,
       summary: {
-        ...report,
+        ...packageDeclarations,
         manifest: {
           ...manifest,
           text_code_units: text.length,
@@ -192,6 +216,10 @@ export const projectAndroidPackageView = (
         components: {
           ...components,
           ...countComponents(items, () => true),
+        },
+        app_functions_summary: {
+          ...appFunctionsMeta,
+          ...summarizeAndroidAppFunctions(rawAppFunctions),
         },
       },
       coverage: completeWithinViewCoverage(1),
@@ -218,6 +246,45 @@ export const projectAndroidPackageView = (
       coverage: page.value.coverage,
     });
   }
+  const tooLarge = (subject: string): Result<never, AnalysisError> =>
+    analysisViewPageTooLarge(
+      parent.evidenceId,
+      `The Android ${subject} view exceeds the analysis-view byte budget; select fewer fields or a smaller page. Complete parent Evidence remains retained.`,
+      { facet: view.facet },
+    );
+  if (view.facet === "app-functions") {
+    const appFunctions = report.app_functions;
+    const summary = summarizeAndroidAppFunctions(appFunctions);
+    const result = {
+      ...shared,
+      kind: "android" as const,
+      facet: "app-functions" as const,
+      view,
+      source_status: appFunctions.status,
+      summary,
+      app_functions: appFunctions,
+      limitations: boundedViewLimitations(parent, appFunctions.limitations),
+      unknowns: boundedViewMessages(
+        [
+          ...shared.unknowns,
+          "AppFunction declarations and XML schema assets are static observations and do not establish runtime registration, caller authorization, or execution.",
+          ...(appFunctions.status === "complete"
+            ? []
+            : [
+                `AppFunctions source coverage is ${appFunctions.status}; empty or partial results do not establish absence from the APK.`,
+              ]),
+        ],
+        parent.evidenceId,
+        "unknowns",
+      ),
+      coverage: completeWithinViewCoverage(
+        summary.service_count + summary.schema_count,
+      ),
+    };
+    return viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
+      ? tooLarge("app-functions")
+      : ok(result);
+  }
 
   const rows = report.components.items;
   const context = {
@@ -239,18 +306,12 @@ export const projectAndroidPackageView = (
       "unknowns",
     ),
   };
-  const tooLarge = (): Result<never, AnalysisError> =>
-    analysisViewPageTooLarge(
-      parent.evidenceId,
-      "The Android component view exceeds the analysis-view byte budget; select fewer fields or a smaller page. Complete parent Evidence remains retained.",
-      { facet: view.facet },
-    );
   // Admit caller selections and provenance before building filter indexes or output rows.
   if (
     viewPageBytesWithDigest({ ...context, view } as unknown as JsonValue) >
     PAGE_BYTES
   )
-    return tooLarge();
+    return tooLarge("component");
   const kinds = filterSet(view.kinds);
   const names = filterSet(view.names);
   const actions = filterSet(view.actions);
@@ -279,7 +340,7 @@ export const projectAndroidPackageView = (
       coverage: completeWithinViewCoverage(rows.length),
     };
     return viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
-      ? tooLarge()
+      ? tooLarge("component")
       : ok(result);
   }
 
@@ -310,7 +371,7 @@ export const projectAndroidPackageView = (
       facet: view.facet,
     },
   );
-  if (!selectedRows.ok) return tooLarge();
+  if (!selectedRows.ok) return tooLarge("component");
 
   const { rows: items, total, byte_limited } = selectedRows.value;
   const result = {
@@ -320,6 +381,6 @@ export const projectAndroidPackageView = (
     coverage: pageViewCoverage(view.offset, items.length, total),
   };
   return viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
-    ? tooLarge()
+    ? tooLarge("component")
     : ok(result);
 };
