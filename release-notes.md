@@ -1141,6 +1141,7 @@
 * **schema:** share changed schema fact recording ([#17401](https://github.com/morluto/rea/issues/17401)) ([6ced697](https://github.com/morluto/rea/commit/6ced6970fc1cbf5290527b5434e5648a6029af83))
 * **schema:** share compact input fit checks ([#17440](https://github.com/morluto/rea/issues/17440)) ([76e0f8e](https://github.com/morluto/rea/commit/76e0f8ede80b6837158a370c7b2097e7436e81c0))
 * **schema:** share compact schema field checks ([#17392](https://github.com/morluto/rea/issues/17392)) ([db54e1e](https://github.com/morluto/rea/commit/db54e1eca03d8909868348a3579d171fa492666c))
+* **schema:** share definition alias merge steps ([#17487](https://github.com/morluto/rea/issues/17487)) ([daaf99d](https://github.com/morluto/rea/commit/daaf99d7de613631c41b03954e955aade5859f08))
 * **schema:** share definition child traversal ([#17405](https://github.com/morluto/rea/issues/17405)) ([cf30c49](https://github.com/morluto/rea/commit/cf30c499bee4e937c07f66ff80b335a3011072b2))
 * **schema:** share nested default array walk ([#17420](https://github.com/morluto/rea/issues/17420)) ([8454d2a](https://github.com/morluto/rea/commit/8454d2a9bc7be151e6f649da16730f4701f23865))
 * **schema:** share omitted JSON value check ([#17478](https://github.com/morluto/rea/issues/17478)) ([1e4600f](https://github.com/morluto/rea/commit/1e4600f19fe43dba9a7362bc2f1d0db6852510dc))
