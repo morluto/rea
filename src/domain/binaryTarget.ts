@@ -81,6 +81,12 @@ export type ExecutableMetadata =
     }
   | {
       readonly format: "elf";
+      readonly architecture: "tricore";
+      readonly availableArchitectures: readonly "tricore"[];
+      readonly tricore: ElfFamilyMetadata;
+    }
+  | {
+      readonly format: "elf";
       readonly architecture: "hexagon";
       readonly availableArchitectures: readonly "hexagon"[];
     }
@@ -533,7 +539,8 @@ const parseElf = (
   if (
     architecture === "mips" ||
     architecture === "riscv" ||
-    architecture === "powerpc"
+    architecture === "powerpc" ||
+    architecture === "tricore"
   ) {
     const metadata: ElfFamilyMetadata = {
       elfClass,
@@ -541,6 +548,13 @@ const parseElf = (
       type,
       flags,
     };
+    if (architecture === "tricore")
+      return ok({
+        format: "elf",
+        architecture,
+        availableArchitectures: [architecture],
+        tricore: metadata,
+      });
     if (architecture === "powerpc")
       return ok({
         format: "elf",

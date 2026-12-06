@@ -110,6 +110,8 @@ it("classifies EM_PPC64 only for a caller that commits ELF64", () => {
   // Readers that pass only the machine keep their reports as they were.
   expect(elfArchitecture(21)).toBeUndefined();
   expect(elfArchitecture(20)).toBe("powerpc");
+  expect(elfArchitecture(44, 32)).toBe("tricore");
+  expect(elfArchitecture(44, 64)).toBeUndefined();
 });
 
 it("preserves an unknown ELF machine as a fact without rejecting the header", () => {

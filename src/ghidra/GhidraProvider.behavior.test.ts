@@ -822,6 +822,7 @@ describe("Ghidra Mach-O slice support", () => {
         "mips",
         "riscv",
         "powerpc",
+        "tricore",
         "hexagon",
         "xtensa",
         "6502",
