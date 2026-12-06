@@ -363,6 +363,7 @@
 * **android:** share boot image wide integer decoding ([#17025](https://github.com/morluto/rea/issues/17025)) ([3750bd8](https://github.com/morluto/rea/commit/3750bd83fda4b1633128aed865a747e6883efacd))
 * **android:** share class member page selection ([#16620](https://github.com/morluto/rea/issues/16620)) ([2bcd26a](https://github.com/morluto/rea/commit/2bcd26a90330af2188c35b965815bf083ccbb27d))
 * **android:** share decoded string child traversal ([#16743](https://github.com/morluto/rea/issues/16743)) ([3a7984c](https://github.com/morluto/rea/commit/3a7984c4189fde60dba20d395da486d2ee6ede37))
+* **android:** share JADX summary record checks ([#17472](https://github.com/morluto/rea/issues/17472)) ([159433b](https://github.com/morluto/rea/commit/159433b869cc8be963aff572ccaa6c13df7d5506))
 * **android:** share manifest partial-coverage updates ([#16883](https://github.com/morluto/rea/issues/16883)) ([0029579](https://github.com/morluto/rea/commit/00295795de79ed846f02458a29aa5642934ca722))
 * **android:** share named member paging ([#15850](https://github.com/morluto/rea/issues/15850)) ([1f51cd9](https://github.com/morluto/rea/commit/1f51cd9adfe644ea9a174e85045b21c11c57517b))
 * **android:** share OTA protobuf integer checks ([#17147](https://github.com/morluto/rea/issues/17147)) ([7d219eb](https://github.com/morluto/rea/commit/7d219eb4d6c7cf11c8c7103902ff5d75b62818c0))
