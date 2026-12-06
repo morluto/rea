@@ -473,6 +473,7 @@
 * **bun:** share standalone graph result types ([#16888](https://github.com/morluto/rea/issues/16888)) ([acab699](https://github.com/morluto/rea/commit/acab699a31aac9b5f0b64776b35d6c10e527b96f))
 * **bun:** share standalone region declarations ([#16799](https://github.com/morluto/rea/issues/16799)) ([f852f9c](https://github.com/morluto/rea/commit/f852f9c7a87d17e3dd86ee528b6a61e2353a54c5))
 * **call-path:** reuse search input fields in enumeration ([#16963](https://github.com/morluto/rea/issues/16963)) ([e7237a1](https://github.com/morluto/rea/commit/e7237a1b2b2a735e7b288bd83f25159edab7ea55))
+* **capabilities:** build published mode rows directly ([#17503](https://github.com/morluto/rea/issues/17503)) ([1b983b4](https://github.com/morluto/rea/commit/1b983b41217cc88ac31ef7190b47dfa6b538239b))
 * **capabilities:** reuse public mode fields ([#16256](https://github.com/morluto/rea/issues/16256)) ([b6ca131](https://github.com/morluto/rea/commit/b6ca1310ad403c968b9744fd7fd4364da6859c56))
 * **capabilities:** share configured provider availability ([#15555](https://github.com/morluto/rea/issues/15555)) ([11cbd62](https://github.com/morluto/rea/commit/11cbd62d11c95ee7285f3b5e26fef6eb34b3c157))
 * **capabilities:** share single-operation declarations ([#17222](https://github.com/morluto/rea/issues/17222)) ([cd867bd](https://github.com/morluto/rea/commit/cd867bd4117747ca3cf59be5bc38780bc2ef2e4e))
