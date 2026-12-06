@@ -675,6 +675,7 @@
 * **environment:** share argument name reservation ([#15896](https://github.com/morluto/rea/issues/15896)) ([c8beaeb](https://github.com/morluto/rea/commit/c8beaeb995f8f5a326894e80ae5d54fe6d2dd2db))
 * **environment:** share epoch clock result assembly ([#17556](https://github.com/morluto/rea/issues/17556)) ([f6a6420](https://github.com/morluto/rea/commit/f6a642017f634a73955543192d9ceca2fc485758))
 * **environment:** share item read target typing ([#16959](https://github.com/morluto/rea/issues/16959)) ([7e3b70e](https://github.com/morluto/rea/commit/7e3b70e43a2936a37aa9b0e42aaa58485355e326))
+* **environment:** share JSON scalar traversal ([#17560](https://github.com/morluto/rea/issues/17560)) ([020050d](https://github.com/morluto/rea/commit/020050dfb89f41c9423a4a3e293ca52c1dc62ef5))
 * **environment:** share nested response member updates ([#17555](https://github.com/morluto/rea/issues/17555)) ([671c2f9](https://github.com/morluto/rea/commit/671c2f93a364c17b9d1fb50b6281c244f863c128))
 * **environment:** share recorded list selection ([#16287](https://github.com/morluto/rea/issues/16287)) ([504064c](https://github.com/morluto/rea/commit/504064c4b9af493dc23f8634ab8169c2953100a2))
 * **environment:** share recorded query matching ([#16623](https://github.com/morluto/rea/issues/16623)) ([f42d7bf](https://github.com/morluto/rea/commit/f42d7bfd494023962e091d7df5a5abb5744a9f81))
