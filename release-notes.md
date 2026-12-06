@@ -1810,6 +1810,7 @@
 * **nuget:** share default parser fixture inputs ([#16797](https://github.com/morluto/rea/issues/16797)) ([a102106](https://github.com/morluto/rea/commit/a1021066e1c331a132123d1745087c00a58e7b6e))
 * **nuget:** share parser report fixture ([#15851](https://github.com/morluto/rea/issues/15851)) ([3f4e24b](https://github.com/morluto/rea/commit/3f4e24bced143e6bb261d4269f18dd39e23c128f))
 * **nuget:** share related nuspec fixture setup ([#17288](https://github.com/morluto/rea/issues/17288)) ([bb6afc4](https://github.com/morluto/rea/commit/bb6afc43b0fb753dd8738e6aa1bc43350d1768d9))
+* **objc:** share class request fixtures ([#17464](https://github.com/morluto/rea/issues/17464)) ([ddd84d0](https://github.com/morluto/rea/commit/ddd84d0cdd5da5e0ab51471096643075aba0a12f))
 * **oci:** reuse the index fixture serializer ([#17051](https://github.com/morluto/rea/issues/17051)) ([f1c2f02](https://github.com/morluto/rea/commit/f1c2f02657e4857e9c0bd3bb6d7b430ef5b4dd04))
 * **oci:** share descriptor budget refusal assertions ([#15159](https://github.com/morluto/rea/issues/15159)) ([39fa511](https://github.com/morluto/rea/commit/39fa51184d595336dd1e8dcd9e78fd1076dc6565))
 * **oci:** share fixture manifest index updates ([#17365](https://github.com/morluto/rea/issues/17365)) ([3c25661](https://github.com/morluto/rea/commit/3c25661f736d8ebfbe0cc9cecc94f9d6e2d37b18))
