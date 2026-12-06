@@ -7,7 +7,7 @@ import { z } from "zod";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { EMPTY_PROCESS_CAPTURE_EXAMPLE } from "../../../src/domain/process/processCaptureExample.js";
-import type { ProcessCapture } from "../../../src/domain/process/processCaptureParsing.js";
+import { processCaptureResult } from "../../support/process/processCaptureResult.js";
 import { PROCESS_PROVIDER } from "../../../src/domain/process/processEvidenceProvider.js";
 import { itWithCaptureCapability as captureTest } from "../../boundary/process/processCaptureCapability.js";
 import {
@@ -38,15 +38,6 @@ const nul = "/tmp/selected\0filename";
 const electron = {
   executable_path: "/tmp/Electron",
   application_path: "/tmp/main.js",
-};
-
-const captureResult = (value: unknown): ProcessCapture => {
-  const normalized = toolContract(
-    "capture_process_scenario",
-  ).outputSchema.parse(value).normalized_result;
-  if ("status" in normalized && normalized.status === "planned")
-    throw new Error("expected process capture output");
-  return normalized as ProcessCapture;
 };
 
 it("keeps overall replay verification unknown when capture divergence is unknown", async () => {
@@ -641,7 +632,7 @@ captureTest.each(["untruncated", "truncated"] as const)(
     const source = toolContract("capture_process_scenario").outputSchema.parse(
       captured.structuredContent,
     );
-    const capture = captureResult(source);
+    const capture = processCaptureResult(source);
     if (captureState === "untruncated") {
       expect(capture.frames.map((frame) => frame.data).join("")).toContain(
         "value ordinary-evidence caller-value",
@@ -654,7 +645,7 @@ captureTest.each(["untruncated", "truncated"] as const)(
       const environmentEnvelope = toolContract(
         "capture_process_scenario",
       ).outputSchema.parse(environment.structuredContent);
-      const received = captureResult(environmentEnvelope)
+      const received = processCaptureResult(environmentEnvelope)
         .frames.map((frame) => frame.data)
         .join("");
       expect(received).toBe("numbered\r\n");
@@ -771,7 +762,7 @@ captureTest(
       events: [{ type: "input", at_ms: 1000, data: "\0" }],
     });
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    const capture = captureResult(response.structuredContent);
+    const capture = processCaptureResult(response.structuredContent);
     expect(capture.frames.map((frame) => frame.data).join("")).toContain(
       "stdin-byte:0",
     );
