@@ -613,6 +613,7 @@
 * **desktop:** share draft view selection ([#16439](https://github.com/morluto/rea/issues/16439)) ([afde236](https://github.com/morluto/rea/commit/afde23660b4cd448654a31f328df960c16809452))
 * **desktop:** share listed state difference construction ([#16374](https://github.com/morluto/rea/issues/16374)) ([6b109f7](https://github.com/morluto/rea/commit/6b109f7aa44c937083d178c49b8571e64fe70cc6))
 * **desktop:** share placed note text checks ([#16416](https://github.com/morluto/rea/issues/16416)) ([3a78b43](https://github.com/morluto/rea/commit/3a78b4324cdc52b564cff996746345cf8733b062))
+* **desktop:** share row presence projection ([#17592](https://github.com/morluto/rea/issues/17592)) ([f18fd6b](https://github.com/morluto/rea/commit/f18fd6bf3444780d983648178191a6fe82553550))
 * **desktop:** share same-tag member selection ([#16448](https://github.com/morluto/rea/issues/16448)) ([cb5198b](https://github.com/morluto/rea/commit/cb5198b4afa55e8ca8ee808de996de6c387f6055))
 * **desktop:** share sibling text guard checks ([#16504](https://github.com/morluto/rea/issues/16504)) ([a8d6a9f](https://github.com/morluto/rea/commit/a8d6a9f439aed970a458e6e61575dd9dad7879e2))
 * **desktop:** share text draft line observations ([#16457](https://github.com/morluto/rea/issues/16457)) ([71331d2](https://github.com/morluto/rea/commit/71331d21bade62b4808993319d1054f5c3281036))
