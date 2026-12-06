@@ -1,5 +1,6 @@
 #include "authority.hpp"
 
+#include <winternl.h>
 #include <objbase.h>
 #include <oleauto.h>
 #include <initguid.h>
@@ -19,13 +20,41 @@ namespace {
 
 constexpr uint64_t MAX_EXECUTABLE_IDENTITY_BYTES = 256ULL * 1024 * 1024;
 constexpr size_t MAX_TREE_DEPTH = 32;
-constexpr size_t MAX_NODE_TEXT_CHARS = 8192;
-constexpr size_t MAX_SIBLING_SCAN = 10000;
-constexpr size_t MAX_SNAPSHOT_GAPS = 1000;
+// Half of the documented fixed 64 MiB scenario output budget (NATIVE_UI_OUTPUT_WEIGHT = 2).
 constexpr size_t MAX_SNAPSHOT_BYTES = 32ULL * 1024 * 1024;
-constexpr size_t MAX_SCREENSHOT_PNG_BYTES = 36ULL * 1024 * 1024;
+constexpr size_t MAX_SCREENSHOT_PNG_BYTES = 24ULL * 1024 * 1024;
 constexpr uint32_t MAX_SCREENSHOT_DIMENSION = 2048;
 constexpr uint64_t WINDOWS_TO_UNIX_EPOCH_TICKS = 116444736000000000ULL;
+
+constexpr ULONG PROCESS_IMAGE_INFORMATION_CLASS = 37;
+constexpr ULONG MEMORY_MAPPED_FILENAME_INFORMATION_CLASS = 2;
+constexpr ULONG OBJECT_NAME_INFORMATION_CLASS = 1;
+
+typedef NTSTATUS(NTAPI* PFN_NtQueryInformationProcess)(HANDLE, ULONG, PVOID,
+                                                       ULONG, PULONG);
+typedef NTSTATUS(NTAPI* PFN_NtQueryVirtualMemory)(HANDLE, PVOID, ULONG, PVOID,
+                                                  SIZE_T, PSIZE_T);
+typedef NTSTATUS(NTAPI* PFN_NtQueryObject)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+
+struct SectionImageInformation {
+  PVOID TransferAddress;
+  ULONG ZeroBits;
+  SIZE_T MaximumStackSize;
+  SIZE_T CommittedStackSize;
+  ULONG SubSystemType;
+  USHORT SubSystemMinorVersion;
+  USHORT SubSystemMajorVersion;
+  USHORT MajorOperatingSystemVersion;
+  USHORT MinorOperatingSystemVersion;
+  USHORT ImageCharacteristics;
+  USHORT DllCharacteristics;
+  USHORT Machine;
+  BOOLEAN ImageContainsCode;
+  UCHAR ImageFlags;
+  ULONG LoaderFlags;
+  ULONG ImageFileSize;
+  ULONG CheckSum;
+};
 
 template <typename T>
 class ComPtr {
@@ -227,8 +256,46 @@ std::string sha256Buffer(const unsigned char* data, size_t size) {
   return hexDigest(digest);
 }
 
-std::string sha256Handle(HANDLE file, const std::wstring& path,
-                         const std::atomic_bool& cancelled) {
+struct PeHeaderIdentity {
+  USHORT machine = 0;
+  USHORT characteristics = 0;
+  USHORT subsystem = 0;
+  USHORT dllCharacteristics = 0;
+  ULONG checkSum = 0;
+};
+
+struct HashedFileFacts {
+  std::string sha256;
+  bool exceededLimit = false;
+  std::optional<PeHeaderIdentity> pe;
+};
+
+std::optional<PeHeaderIdentity> parsePeHeaderIdentity(const std::vector<unsigned char>& prefix) {
+  if (prefix.size() < 64 || prefix[0] != 'M' || prefix[1] != 'Z') return std::nullopt;
+  uint32_t peOffset = 0;
+  std::memcpy(&peOffset, prefix.data() + 0x3c, sizeof(peOffset));
+  if (peOffset > prefix.size() || prefix.size() - peOffset < 24) return std::nullopt;
+  if (std::memcmp(prefix.data() + peOffset, "PE\0\0", 4) != 0) return std::nullopt;
+  PeHeaderIdentity id{};
+  std::memcpy(&id.machine, prefix.data() + peOffset + 4, sizeof(id.machine));
+  uint16_t optSize = 0;
+  std::memcpy(&optSize, prefix.data() + peOffset + 20, sizeof(optSize));
+  std::memcpy(&id.characteristics, prefix.data() + peOffset + 22, sizeof(id.characteristics));
+  const size_t optOffset = static_cast<size_t>(peOffset) + 24;
+  if (optSize < 72 || optOffset > prefix.size() || prefix.size() - optOffset < 72)
+    return std::nullopt;
+  uint16_t magic = 0;
+  std::memcpy(&magic, prefix.data() + optOffset, sizeof(magic));
+  if (magic != 0x10b && magic != 0x20b) return std::nullopt;
+  std::memcpy(&id.checkSum, prefix.data() + optOffset + 64, sizeof(id.checkSum));
+  std::memcpy(&id.subsystem, prefix.data() + optOffset + 68, sizeof(id.subsystem));
+  std::memcpy(&id.dllCharacteristics, prefix.data() + optOffset + 70,
+              sizeof(id.dllCharacteristics));
+  return id;
+}
+
+HashedFileFacts hashPinnedExecutable(HANDLE file, const std::wstring& path,
+                                     const std::atomic_bool& cancelled) {
   BCRYPT_ALG_HANDLE algorithm = nullptr;
   require(BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0,
           "Initialize executable SHA-256 failed", path, ERROR_GEN_FAILURE);
@@ -244,23 +311,97 @@ std::string sha256Handle(HANDLE file, const std::wstring& path,
     ~Hash() { BCryptDestroyHash(handle); }
   } hashOwner{hash};
   std::array<unsigned char, 65536> buffer;
+  std::vector<unsigned char> headerPrefix;
+  headerPrefix.reserve(65536);
   uint64_t total = 0;
   while (true) {
     require(!cancelled.load(), "Native UI observation was cancelled", path,
             ERROR_OPERATION_ABORTED);
     DWORD count = 0;
     require(ReadFile(file, buffer.data(), static_cast<DWORD>(buffer.size()), &count, nullptr),
-            "Read running executable bytes failed", path);
+            "Read executable bytes failed", path);
     if (count == 0) break;
     total += count;
-    if (total > MAX_EXECUTABLE_IDENTITY_BYTES) return {};
+    if (total > MAX_EXECUTABLE_IDENTITY_BYTES) {
+      return HashedFileFacts{{}, true, std::nullopt};
+    }
+    if (headerPrefix.size() < 65536) {
+      const size_t keep = std::min<size_t>(count, 65536 - headerPrefix.size());
+      headerPrefix.insert(headerPrefix.end(), buffer.data(), buffer.data() + keep);
+    }
     require(BCryptHashData(hash, buffer.data(), count, 0) == 0,
-            "Hash running executable bytes failed", path, ERROR_GEN_FAILURE);
+            "Hash executable bytes failed", path, ERROR_GEN_FAILURE);
   }
   std::array<unsigned char, 32> digest{};
   require(BCryptFinishHash(hash, digest.data(), static_cast<ULONG>(digest.size()), 0) == 0,
           "Finish executable SHA-256 failed", path, ERROR_GEN_FAILURE);
-  return hexDigest(digest);
+  return HashedFileFacts{hexDigest(digest), false, parsePeHeaderIdentity(headerPrefix)};
+}
+
+std::optional<std::wstring> queryObjectNtPath(HANDLE handle) {
+  HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+  if (ntdll == nullptr) return std::nullopt;
+  auto fn = reinterpret_cast<PFN_NtQueryObject>(
+      reinterpret_cast<void*>(GetProcAddress(ntdll, "NtQueryObject")));
+  if (fn == nullptr) return std::nullopt;
+  std::vector<unsigned char> buffer(4096);
+  ULONG returned = 0;
+  NTSTATUS status = fn(handle, OBJECT_NAME_INFORMATION_CLASS, buffer.data(),
+                       static_cast<ULONG>(buffer.size()), &returned);
+  if ((status == static_cast<NTSTATUS>(0xC0000004L) ||
+       status == static_cast<NTSTATUS>(0x80000005L)) &&
+      returned > buffer.size() && returned <= 131072) {
+    buffer.resize(returned);
+    status = fn(handle, OBJECT_NAME_INFORMATION_CLASS, buffer.data(),
+                static_cast<ULONG>(buffer.size()), &returned);
+  }
+  if (status != 0) return std::nullopt;
+  const auto* name = reinterpret_cast<const UNICODE_STRING*>(buffer.data());
+  if (name->Buffer == nullptr || name->Length == 0) return std::nullopt;
+  return std::wstring(name->Buffer, name->Length / sizeof(wchar_t));
+}
+
+std::optional<SectionImageInformation> queryProcessImageInfo(HANDLE process) {
+  HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+  if (ntdll == nullptr) return std::nullopt;
+  auto fn = reinterpret_cast<PFN_NtQueryInformationProcess>(
+      reinterpret_cast<void*>(GetProcAddress(ntdll, "NtQueryInformationProcess")));
+  if (fn == nullptr) return std::nullopt;
+  SectionImageInformation info{};
+  ULONG returned = 0;
+  if (fn(process, PROCESS_IMAGE_INFORMATION_CLASS, &info, sizeof(info), &returned) != 0)
+    return std::nullopt;
+  return info;
+}
+
+std::optional<std::wstring> queryMappedImageNtPath(HANDLE process, PVOID address) {
+  if (address == nullptr) return std::nullopt;
+  HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+  if (ntdll == nullptr) return std::nullopt;
+  auto fn = reinterpret_cast<PFN_NtQueryVirtualMemory>(
+      reinterpret_cast<void*>(GetProcAddress(ntdll, "NtQueryVirtualMemory")));
+  if (fn == nullptr) return std::nullopt;
+  std::vector<unsigned char> buffer(4096);
+  SIZE_T returned = 0;
+  NTSTATUS status = fn(process, address, MEMORY_MAPPED_FILENAME_INFORMATION_CLASS,
+                       buffer.data(), buffer.size(), &returned);
+  if ((status == static_cast<NTSTATUS>(0xC0000004L) ||
+       status == static_cast<NTSTATUS>(0x80000005L)) &&
+      returned > buffer.size() && returned <= 131072) {
+    buffer.resize(returned);
+    status = fn(process, address, MEMORY_MAPPED_FILENAME_INFORMATION_CLASS,
+                buffer.data(), buffer.size(), &returned);
+  }
+  if (status != 0) return std::nullopt;
+  const auto* name = reinterpret_cast<const UNICODE_STRING*>(buffer.data());
+  if (name->Buffer == nullptr || name->Length == 0) return std::nullopt;
+  return std::wstring(name->Buffer, name->Length / sizeof(wchar_t));
+}
+
+bool sameNtPath(const std::wstring& a, const std::wstring& b) {
+  if (a.size() != b.size()) return false;
+  return CompareStringOrdinal(a.data(), static_cast<int>(a.size()),
+                              b.data(), static_cast<int>(b.size()), TRUE) == CSTR_EQUAL;
 }
 
 std::string encodeBase64(const unsigned char* data, size_t size) {
@@ -361,25 +502,6 @@ std::string controlTypeName(CONTROLTYPEID id) {
   }
 }
 
-void appendGap(std::vector<std::string>& gaps, std::string gap) {
-  if (gaps.size() < MAX_SNAPSHOT_GAPS) {
-    gaps.push_back(std::move(gap));
-  } else if (gaps.size() == MAX_SNAPSHOT_GAPS) {
-    gaps.push_back("Additional accessibility capture gaps omitted");
-  }
-}
-
-std::wstring clampText(std::wstring text, const std::string& field,
-                       const std::vector<uint32_t>& path,
-                       std::vector<std::string>& gaps, bool& truncated) {
-  if (text.size() <= MAX_NODE_TEXT_CHARS) return text;
-  text.resize(MAX_NODE_TEXT_CHARS);
-  appendGap(gaps, "UIA " + field + " exceeded " + std::to_string(MAX_NODE_TEXT_CHARS) +
-                      " UTF-16 units and was truncated at path " + formatPath(path));
-  truncated = true;
-  return text;
-}
-
 ComPtr<IUIAutomation> createAutomation(DWORD timeoutMs) {
   ComPtr<IUIAutomation> automation;
   HRESULT hr = CoCreateInstance(
@@ -446,7 +568,7 @@ bool verifyWindowOwner(HWND hwnd, DWORD expectedPid) {
   return tid != 0 && ownerPid == expectedPid;
 }
 
-UiOutcome captureScreenshot(HWND hwnd, UiSnapshot& snapshot,
+UiOutcome captureScreenshot(HWND hwnd, DWORD timeoutMs, UiSnapshot& snapshot,
                             const std::atomic_bool& cancelled) {
   require(!cancelled.load(), "Native UI observation was cancelled", L"",
           ERROR_OPERATION_ABORTED);
@@ -455,6 +577,16 @@ UiOutcome captureScreenshot(HWND hwnd, UiSnapshot& snapshot,
         "Selected window is minimized; PrintWindow cannot capture a minimized window");
     snapshot.truncated = true;
     return UiOutcome{true, std::nullopt, std::nullopt};
+  }
+  // Pre-flight responsiveness check: avoid blocking in PrintWindow on a hung UI thread.
+  // The runtime also executes inside a killable Job Object worker as the hard deadline guard.
+  DWORD_PTR probeResult = 0;
+  if (IsHungAppWindow(hwnd) ||
+      SendMessageTimeoutW(hwnd, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK,
+                          std::min<DWORD>(timeoutMs, 1000), &probeResult) == 0) {
+    return boundaryError(
+        "window-hung",
+        "Selected window is unresponsive; skipping PrintWindow to preserve deadline and cancellation");
   }
   RECT rc{};
   if (!GetWindowRect(hwnd, &rc)) {
@@ -466,7 +598,6 @@ UiOutcome captureScreenshot(HWND hwnd, UiSnapshot& snapshot,
     return boundaryError("window-bounds",
                          "Selected window has invalid or oversized geometry");
   }
-  // Keep raw DIB allocation within a safe ceiling (<= 16384x16384 would be 1 GiB; cap raw pixels).
   if (width * height > 64LL * 1024 * 1024) {
     return boundaryError("window-bounds",
                          "Selected window geometry exceeds screenshot pixel budget");
@@ -493,7 +624,7 @@ UiOutcome captureScreenshot(HWND hwnd, UiSnapshot& snapshot,
   BITMAPINFO info{};
   info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
   info.bmiHeader.biWidth = static_cast<LONG>(width);
-  info.bmiHeader.biHeight = -static_cast<LONG>(height);  // top-down
+  info.bmiHeader.biHeight = -static_cast<LONG>(height);
   info.bmiHeader.biPlanes = 1;
   info.bmiHeader.biBitCount = 32;
   info.bmiHeader.biCompression = BI_RGB;
@@ -507,9 +638,16 @@ UiOutcome captureScreenshot(HWND hwnd, UiSnapshot& snapshot,
     ~BitmapGuard() { if (bmp != nullptr) DeleteObject(bmp); }
   } bitmapGuard{bitmap};
 
+  require(!cancelled.load(), "Native UI observation was cancelled", L"",
+          ERROR_OPERATION_ABORTED);
+
   const HGDIOBJ previous = SelectObject(memDc, bitmap);
   BOOL printed = PrintWindow(hwnd, memDc, PW_RENDERFULLCONTENT);
-  if (!printed) printed = PrintWindow(hwnd, memDc, 0);
+  if (!printed) {
+    require(!cancelled.load(), "Native UI observation was cancelled", L"",
+            ERROR_OPERATION_ABORTED);
+    printed = PrintWindow(hwnd, memDc, 0);
+  }
   SelectObject(memDc, previous);
   if (!printed) {
     return boundaryError("capture-failed", "PrintWindow failed for the selected window");
@@ -613,7 +751,7 @@ UiOutcome captureScreenshot(HWND hwnd, UiSnapshot& snapshot,
   }
   if (stat.cbSize.QuadPart > MAX_SCREENSHOT_PNG_BYTES) {
     return boundaryError("output-budget-exceeded",
-                         "Encoded window screenshot exceeds the output budget");
+                         "Encoded window screenshot exceeds the fixed 64 MiB scenario output budget");
   }
   HGLOBAL memory = nullptr;
   if (FAILED(GetHGlobalFromStream(stream.get(), &memory)) || memory == nullptr) {
@@ -641,6 +779,12 @@ UiOutcome captureScreenshot(HWND hwnd, UiSnapshot& snapshot,
 UiOutcome performAction(IUIAutomation* automation, IUIAutomationElement* root,
                         const UiActionRequest& action, DWORD expectedPid,
                         const std::atomic_bool& cancelled) {
+  auto ensureNotCancelled = [&]() {
+    require(!cancelled.load(), "Native UI observation was cancelled", L"",
+            ERROR_OPERATION_ABORTED);
+  };
+  ensureNotCancelled();
+
   ComPtr<IUIAutomationTreeWalker> walker;
   const HRESULT walkerHr = automation->get_ControlViewWalker(walker.put());
   if (FAILED(walkerHr) || !walker) {
@@ -654,8 +798,7 @@ UiOutcome performAction(IUIAutomation* automation, IUIAutomationElement* root,
   current.reset(root);
 
   for (uint32_t targetIndex : action.path) {
-    require(!cancelled.load(), "Native UI observation was cancelled", L"",
-            ERROR_OPERATION_ABORTED);
+    ensureNotCancelled();
     ComPtr<IUIAutomationElement> child;
     HRESULT hr = walker->GetFirstChildElement(current.get(), child.put());
     if (FAILED(hr)) {
@@ -665,8 +808,7 @@ UiOutcome performAction(IUIAutomation* automation, IUIAutomationElement* root,
     }
     uint32_t index = 0;
     while (child && index < targetIndex) {
-      require(!cancelled.load(), "Native UI observation was cancelled", L"",
-              ERROR_OPERATION_ABORTED);
+      ensureNotCancelled();
       ComPtr<IUIAutomationElement> next;
       hr = walker->GetNextSiblingElement(child.get(), next.put());
       if (FAILED(hr)) {
@@ -684,6 +826,7 @@ UiOutcome performAction(IUIAutomation* automation, IUIAutomationElement* root,
     current = std::move(child);
   }
 
+  ensureNotCancelled();
   int ownerPid = 0;
   const HRESULT pidHr = current->get_CurrentProcessId(&ownerPid);
   if (FAILED(pidHr)) {
@@ -697,36 +840,43 @@ UiOutcome performAction(IUIAutomation* automation, IUIAutomationElement* root,
   }
 
   if (action.kind == "click") {
+    ensureNotCancelled();
     ComPtr<IUIAutomationInvokePattern> invoke;
     if (SUCCEEDED(current->GetCurrentPatternAs(
             UIA_InvokePatternId, IID_IUIAutomationInvokePattern,
             reinterpret_cast<void**>(invoke.put()))) &&
         invoke) {
+      ensureNotCancelled();
       const HRESULT hr = invoke->Invoke();
       if (SUCCEEDED(hr)) return UiOutcome{true, std::nullopt, std::nullopt};
       return boundaryError("action-failed",
                            "UI Automation Invoke failed with HRESULT " + formatHresult(hr));
     }
+    ensureNotCancelled();
     ComPtr<IUIAutomationTogglePattern> toggle;
     if (SUCCEEDED(current->GetCurrentPatternAs(
             UIA_TogglePatternId, IID_IUIAutomationTogglePattern,
             reinterpret_cast<void**>(toggle.put()))) &&
         toggle) {
+      ensureNotCancelled();
       const HRESULT hr = toggle->Toggle();
       if (SUCCEEDED(hr)) return UiOutcome{true, std::nullopt, std::nullopt};
       return boundaryError("action-failed",
                            "UI Automation Toggle failed with HRESULT " + formatHresult(hr));
     }
+    ensureNotCancelled();
     ComPtr<IUIAutomationSelectionItemPattern> select;
     if (SUCCEEDED(current->GetCurrentPatternAs(
             UIA_SelectionItemPatternId, IID_IUIAutomationSelectionItemPattern,
             reinterpret_cast<void**>(select.put()))) &&
         select) {
+      ensureNotCancelled();
       const HRESULT hr = select->Select();
       if (SUCCEEDED(hr)) return UiOutcome{true, std::nullopt, std::nullopt};
       return boundaryError("action-failed",
                            "UI Automation Select failed with HRESULT " + formatHresult(hr));
     }
+    ensureNotCancelled();
     ComPtr<IUIAutomationExpandCollapsePattern> expand;
     if (SUCCEEDED(current->GetCurrentPatternAs(
             UIA_ExpandCollapsePatternId, IID_IUIAutomationExpandCollapsePattern,
@@ -739,6 +889,7 @@ UiOutcome performAction(IUIAutomation* automation, IUIAutomationElement* root,
                              "Cannot read ExpandCollapse state: HRESULT " +
                                  formatHresult(stateHr));
       }
+      ensureNotCancelled();
       const HRESULT hr = (state == ExpandCollapseState_Expanded)
                              ? expand->Collapse()
                              : expand->Expand();
@@ -754,6 +905,7 @@ UiOutcome performAction(IUIAutomation* automation, IUIAutomationElement* root,
 
   if (action.kind == "scroll") {
     const bool increment = action.direction == "increment";
+    ensureNotCancelled();
     ComPtr<IUIAutomationScrollPattern> scroll;
     if (SUCCEEDED(current->GetCurrentPatternAs(
             UIA_ScrollPatternId, IID_IUIAutomationScrollPattern,
@@ -766,6 +918,7 @@ UiOutcome performAction(IUIAutomation* automation, IUIAutomationElement* root,
       if (vertical || horizontal) {
         const ScrollAmount delta =
             increment ? ScrollAmount_SmallIncrement : ScrollAmount_SmallDecrement;
+        ensureNotCancelled();
         const HRESULT hr = scroll->Scroll(
             vertical ? ScrollAmount_NoAmount : delta,
             vertical ? delta : ScrollAmount_NoAmount);
@@ -774,13 +927,20 @@ UiOutcome performAction(IUIAutomation* automation, IUIAutomationElement* root,
                              "UI Automation Scroll failed with HRESULT " + formatHresult(hr));
       }
     }
+    ensureNotCancelled();
     ComPtr<IUIAutomationRangeValuePattern> range;
     if (SUCCEEDED(current->GetCurrentPatternAs(
             UIA_RangeValuePatternId, IID_IUIAutomationRangeValuePattern,
             reinterpret_cast<void**>(range.put()))) &&
         range) {
       BOOL readOnly = FALSE;
-      if (SUCCEEDED(range->get_CurrentIsReadOnly(&readOnly)) && readOnly) {
+      const HRESULT roHr = range->get_CurrentIsReadOnly(&readOnly);
+      if (FAILED(roHr)) {
+        return boundaryError("action-failed",
+                             "Cannot verify RangeValue writability: HRESULT " +
+                                 formatHresult(roHr));
+      }
+      if (readOnly) {
         return boundaryError("action-failed",
                              "Selected RangeValue element is read-only");
       }
@@ -798,6 +958,7 @@ UiOutcome performAction(IUIAutomation* automation, IUIAutomationElement* root,
       const double targetValue = std::clamp(
           increment ? currentValue + smallChange : currentValue - smallChange,
           minValue, maxValue);
+      ensureNotCancelled();
       const HRESULT hr = range->SetValue(targetValue);
       if (SUCCEEDED(hr)) return UiOutcome{true, std::nullopt, std::nullopt};
       return boundaryError("action-failed",
@@ -810,13 +971,20 @@ UiOutcome performAction(IUIAutomation* automation, IUIAutomationElement* root,
   }
 
   if (action.kind == "key-entry") {
+    ensureNotCancelled();
     ComPtr<IUIAutomationValuePattern> valuePattern;
     if (SUCCEEDED(current->GetCurrentPatternAs(
             UIA_ValuePatternId, IID_IUIAutomationValuePattern,
             reinterpret_cast<void**>(valuePattern.put()))) &&
         valuePattern) {
       BOOL readOnly = FALSE;
-      if (SUCCEEDED(valuePattern->get_CurrentIsReadOnly(&readOnly)) && readOnly) {
+      const HRESULT roHr = valuePattern->get_CurrentIsReadOnly(&readOnly);
+      if (FAILED(roHr)) {
+        return boundaryError("action-failed",
+                             "Cannot verify Value writability: HRESULT " +
+                                 formatHresult(roHr));
+      }
+      if (readOnly) {
         return boundaryError("action-failed",
                              "Selected Value element is read-only");
       }
@@ -824,6 +992,7 @@ UiOutcome performAction(IUIAutomation* automation, IUIAutomationElement* root,
       if (bstr.get() == nullptr && !action.text.empty()) {
         return boundaryError("action-failed", "Failed to allocate BSTR for Value.SetValue");
       }
+      ensureNotCancelled();
       const HRESULT hr = valuePattern->SetValue(bstr.get());
       if (SUCCEEDED(hr)) return UiOutcome{true, std::nullopt, std::nullopt};
       return boundaryError("action-failed",
@@ -840,82 +1009,115 @@ UiOutcome performAction(IUIAutomation* automation, IUIAutomationElement* root,
       "Only selected-element click, scroll and key-entry are admitted");
 }
 
+template <typename PatternT>
+bool queryPatternChecked(IUIAutomationElement* element, PATTERNID id, REFIID iid,
+                         const char* patternName,
+                         const std::vector<uint32_t>& path,
+                         ComPtr<PatternT>& out, std::vector<std::string>& gaps,
+                         bool& truncated) {
+  const HRESULT hr = element->GetCurrentPatternAs(
+      id, iid, reinterpret_cast<void**>(out.put()));
+  if (SUCCEEDED(hr)) return static_cast<bool>(out);
+  if (hr == E_NOINTERFACE) return false;
+  gaps.push_back(std::string("UIA ") + patternName + " pattern query failed at path " +
+                 formatPath(path) + ": HRESULT " + formatHresult(hr));
+  truncated = true;
+  return false;
+}
+
 void readElementValueAndActions(IUIAutomationElement* element,
                                 const std::vector<uint32_t>& path,
                                 UiNode& node, std::vector<std::string>& gaps,
                                 bool& truncated) {
-  auto hasPattern = [&](PATTERNID id, REFIID iid) -> bool {
-    ComPtr<IUnknown> pattern;
-    return SUCCEEDED(element->GetCurrentPatternAs(
-               id, iid, reinterpret_cast<void**>(pattern.put()))) &&
-           static_cast<bool>(pattern);
-  };
-
-  if (hasPattern(UIA_InvokePatternId, IID_IUIAutomationInvokePattern))
+  ComPtr<IUIAutomationInvokePattern> invoke;
+  if (queryPatternChecked(element, UIA_InvokePatternId,
+                          IID_IUIAutomationInvokePattern, "Invoke", path, invoke,
+                          gaps, truncated)) {
     node.actions.push_back("Invoke");
+  }
 
   ComPtr<IUIAutomationTogglePattern> toggle;
-  if (SUCCEEDED(element->GetCurrentPatternAs(
-          UIA_TogglePatternId, IID_IUIAutomationTogglePattern,
-          reinterpret_cast<void**>(toggle.put()))) &&
-      toggle) {
+  if (queryPatternChecked(element, UIA_TogglePatternId,
+                          IID_IUIAutomationTogglePattern, "Toggle", path, toggle,
+                          gaps, truncated)) {
     node.actions.push_back("Toggle");
   }
 
-  if (hasPattern(UIA_SelectionItemPatternId, IID_IUIAutomationSelectionItemPattern))
+  ComPtr<IUIAutomationSelectionItemPattern> select;
+  if (queryPatternChecked(element, UIA_SelectionItemPatternId,
+                          IID_IUIAutomationSelectionItemPattern, "SelectionItem",
+                          path, select, gaps, truncated)) {
     node.actions.push_back("Select");
+  }
 
-  if (hasPattern(UIA_ExpandCollapsePatternId, IID_IUIAutomationExpandCollapsePattern))
+  ComPtr<IUIAutomationExpandCollapsePattern> expand;
+  if (queryPatternChecked(element, UIA_ExpandCollapsePatternId,
+                          IID_IUIAutomationExpandCollapsePattern, "ExpandCollapse",
+                          path, expand, gaps, truncated)) {
     node.actions.push_back("ExpandCollapse");
+  }
 
-  if (hasPattern(UIA_ScrollPatternId, IID_IUIAutomationScrollPattern))
+  ComPtr<IUIAutomationScrollPattern> scroll;
+  if (queryPatternChecked(element, UIA_ScrollPatternId,
+                          IID_IUIAutomationScrollPattern, "Scroll", path, scroll,
+                          gaps, truncated)) {
     node.actions.push_back("Scroll");
+  }
 
   ComPtr<IUIAutomationValuePattern> valuePattern;
-  if (SUCCEEDED(element->GetCurrentPatternAs(
-          UIA_ValuePatternId, IID_IUIAutomationValuePattern,
-          reinterpret_cast<void**>(valuePattern.put()))) &&
-      valuePattern) {
-    BOOL readOnly = FALSE;
-    if (FAILED(valuePattern->get_CurrentIsReadOnly(&readOnly)) || !readOnly)
-      node.actions.push_back("SetValue");
+  if (queryPatternChecked(element, UIA_ValuePatternId,
+                          IID_IUIAutomationValuePattern, "Value", path,
+                          valuePattern, gaps, truncated)) {
+    BOOL readOnly = TRUE;
+    const HRESULT roHr = valuePattern->get_CurrentIsReadOnly(&readOnly);
+    if (SUCCEEDED(roHr)) {
+      if (!readOnly) node.actions.push_back("SetValue");
+    } else {
+      gaps.push_back("UIA ValuePattern IsReadOnly read failed at path " +
+                     formatPath(path) + ": HRESULT " + formatHresult(roHr));
+      truncated = true;
+    }
     Bstr rawValue;
     const HRESULT hr = valuePattern->get_CurrentValue(rawValue.put());
     if (SUCCEEDED(hr)) {
       node.valueKind = NodeValueKind::String;
-      node.valueString =
-          clampText(rawValue.str(), "value", path, gaps, truncated);
+      node.valueString = rawValue.str();
     } else {
-      appendGap(gaps, "UIA ValuePattern read failed at path " + formatPath(path) +
-                          ": HRESULT " + formatHresult(hr));
+      gaps.push_back("UIA ValuePattern read failed at path " + formatPath(path) +
+                     ": HRESULT " + formatHresult(hr));
       truncated = true;
     }
   }
 
   ComPtr<IUIAutomationRangeValuePattern> range;
-  if (SUCCEEDED(element->GetCurrentPatternAs(
-          UIA_RangeValuePatternId, IID_IUIAutomationRangeValuePattern,
-          reinterpret_cast<void**>(range.put()))) &&
-      range) {
-    BOOL readOnly = FALSE;
-    if (FAILED(range->get_CurrentIsReadOnly(&readOnly)) || !readOnly)
-      node.actions.push_back("SetRangeValue");
+  if (queryPatternChecked(element, UIA_RangeValuePatternId,
+                          IID_IUIAutomationRangeValuePattern, "RangeValue", path,
+                          range, gaps, truncated)) {
+    BOOL readOnly = TRUE;
+    const HRESULT roHr = range->get_CurrentIsReadOnly(&readOnly);
+    if (SUCCEEDED(roHr)) {
+      if (!readOnly) node.actions.push_back("SetRangeValue");
+    } else {
+      gaps.push_back("UIA RangeValuePattern IsReadOnly read failed at path " +
+                     formatPath(path) + ": HRESULT " + formatHresult(roHr));
+      truncated = true;
+    }
     if (node.valueKind == NodeValueKind::Null) {
       double numericValue = 0;
       const HRESULT hr = range->get_CurrentValue(&numericValue);
       if (SUCCEEDED(hr)) {
         if (!std::isfinite(numericValue) ||
             (numericValue == 0.0 && std::signbit(numericValue))) {
-          appendGap(gaps, "Non-JSON-representable RangeValue at path " +
-                              formatPath(path));
+          gaps.push_back("Non-JSON-representable RangeValue at path " +
+                         formatPath(path));
           truncated = true;
         } else {
           node.valueKind = NodeValueKind::Number;
           node.valueNumber = numericValue;
         }
       } else {
-        appendGap(gaps, "UIA RangeValuePattern read failed at path " +
-                            formatPath(path) + ": HRESULT " + formatHresult(hr));
+        gaps.push_back("UIA RangeValuePattern read failed at path " +
+                       formatPath(path) + ": HRESULT " + formatHresult(hr));
         truncated = true;
       }
     }
@@ -932,12 +1134,12 @@ void readElementValueAndActions(IUIAutomationElement* element,
         node.valueKind = NodeValueKind::Bool;
         node.valueBool = false;
       } else {
-        appendGap(gaps, "Indeterminate ToggleState at path " + formatPath(path));
+        gaps.push_back("Indeterminate ToggleState at path " + formatPath(path));
         truncated = true;
       }
     } else {
-      appendGap(gaps, "UIA TogglePattern read failed at path " + formatPath(path) +
-                          ": HRESULT " + formatHresult(hr));
+      gaps.push_back("UIA TogglePattern read failed at path " + formatPath(path) +
+                     ": HRESULT " + formatHresult(hr));
       truncated = true;
     }
   }
@@ -946,11 +1148,11 @@ void readElementValueAndActions(IUIAutomationElement* element,
 size_t estimateNodeBytes(const UiNode& node) {
   size_t total = 192 + node.path.size() * 6;
   if (node.role) total += node.role->size();
-  if (node.title) total += node.title->size() * 3;
-  if (node.valueKind == NodeValueKind::String) total += node.valueString.size() * 3;
+  if (node.title) total += node.title->size() * 6;
+  if (node.valueKind == NodeValueKind::String) total += node.valueString.size() * 6;
   for (const auto& action : node.actions) total += action.size() + 4;
-  if (node.automationId) total += node.automationId->size() * 3;
-  if (node.className) total += node.className->size() * 3;
+  if (node.automationId) total += node.automationId->size() * 6;
+  if (node.className) total += node.className->size() * 6;
   return total;
 }
 
@@ -958,12 +1160,13 @@ UiOutcome captureAccessibilityTree(IUIAutomation* automation,
                                    IUIAutomationElement* root,
                                    uint32_t maxNodes, UiSnapshot& snapshot,
                                    const std::atomic_bool& cancelled) {
-  ComPtr<IUIAutomationTreeWalker> walker;
-  const HRESULT walkerHr = automation->get_ControlViewWalker(walker.put());
-  if (FAILED(walkerHr) || !walker) {
+  ComPtr<IUIAutomationCondition> controlViewCondition;
+  const HRESULT condHr =
+      automation->get_ControlViewCondition(controlViewCondition.put());
+  if (FAILED(condHr) || !controlViewCondition) {
     return boundaryError("accessibility-unavailable",
-                         "Cannot acquire UI Automation control view walker: HRESULT " +
-                             formatHresult(walkerHr));
+                         "Cannot acquire UI Automation ControlView condition: HRESULT " +
+                             formatHresult(condHr));
   }
 
   struct Pending {
@@ -977,6 +1180,8 @@ UiOutcome captureAccessibilityTree(IUIAutomation* automation,
   stack.push_back(Pending{std::move(rootCopy), {}});
 
   size_t outputBytes = 0;
+  size_t accountedGaps = snapshot.gaps.size();
+  for (const auto& gap : snapshot.gaps) outputBytes += gap.size() + 8;
 
   while (!stack.empty()) {
     require(!cancelled.load(), "Native UI observation was cancelled", L"",
@@ -998,9 +1203,8 @@ UiOutcome captureAccessibilityTree(IUIAutomation* automation,
     if (SUCCEEDED(typeHr)) {
       node.role = controlTypeName(controlType);
     } else {
-      appendGap(snapshot.gaps,
-                "UIA role unavailable at path " + formatPath(node.path) +
-                    ": HRESULT " + formatHresult(typeHr));
+      snapshot.gaps.push_back("UIA role unavailable at path " + formatPath(node.path) +
+                              ": HRESULT " + formatHresult(typeHr));
       snapshot.truncated = true;
     }
 
@@ -1008,43 +1212,52 @@ UiOutcome captureAccessibilityTree(IUIAutomation* automation,
     const HRESULT nameHr = element->get_CurrentName(name.put());
     if (SUCCEEDED(nameHr)) {
       std::wstring nameText = name.str();
-      if (!nameText.empty()) {
-        node.title = clampText(std::move(nameText), "title", node.path,
-                               snapshot.gaps, snapshot.truncated);
-      }
+      if (!nameText.empty()) node.title = std::move(nameText);
     } else {
-      appendGap(snapshot.gaps,
-                "UIA title unavailable at path " + formatPath(node.path) +
-                    ": HRESULT " + formatHresult(nameHr));
+      snapshot.gaps.push_back("UIA title unavailable at path " + formatPath(node.path) +
+                              ": HRESULT " + formatHresult(nameHr));
       snapshot.truncated = true;
     }
 
     Bstr automationId;
-    if (SUCCEEDED(element->get_CurrentAutomationId(automationId.put()))) {
+    const HRESULT autoIdHr = element->get_CurrentAutomationId(automationId.put());
+    if (SUCCEEDED(autoIdHr)) {
       std::wstring text = automationId.str();
-      if (!text.empty()) {
-        node.automationId = clampText(std::move(text), "automation_id", node.path,
-                                      snapshot.gaps, snapshot.truncated);
-      }
+      if (!text.empty()) node.automationId = std::move(text);
+    } else {
+      snapshot.gaps.push_back("UIA automation_id unavailable at path " +
+                              formatPath(node.path) + ": HRESULT " +
+                              formatHresult(autoIdHr));
+      snapshot.truncated = true;
     }
 
     Bstr className;
-    if (SUCCEEDED(element->get_CurrentClassName(className.put()))) {
+    const HRESULT classHr = element->get_CurrentClassName(className.put());
+    if (SUCCEEDED(classHr)) {
       std::wstring text = className.str();
-      if (!text.empty()) {
-        node.className = clampText(std::move(text), "class_name", node.path,
-                                   snapshot.gaps, snapshot.truncated);
-      }
+      if (!text.empty()) node.className = std::move(text);
+    } else {
+      snapshot.gaps.push_back("UIA class_name unavailable at path " +
+                              formatPath(node.path) + ": HRESULT " +
+                              formatHresult(classHr));
+      snapshot.truncated = true;
     }
 
     UIA_HWND nativeHwndRaw = nullptr;
-    if (SUCCEEDED(element->get_CurrentNativeWindowHandle(&nativeHwndRaw)) &&
-        nativeHwndRaw != nullptr) {
-      HWND nativeHwnd = reinterpret_cast<HWND>(nativeHwndRaw);
-      if ((GetWindowLongPtrW(nativeHwnd, GWL_STYLE) & WS_CHILD) != 0) {
-        const int ctrlId = GetDlgCtrlID(nativeHwnd);
-        if (ctrlId >= 0) node.controlId = ctrlId;
+    const HRESULT hwndHr = element->get_CurrentNativeWindowHandle(&nativeHwndRaw);
+    if (SUCCEEDED(hwndHr)) {
+      if (nativeHwndRaw != nullptr) {
+        HWND nativeHwnd = reinterpret_cast<HWND>(nativeHwndRaw);
+        if ((GetWindowLongPtrW(nativeHwnd, GWL_STYLE) & WS_CHILD) != 0) {
+          const int ctrlId = GetDlgCtrlID(nativeHwnd);
+          if (ctrlId >= 0) node.controlId = ctrlId;
+        }
       }
+    } else {
+      snapshot.gaps.push_back("UIA native handle unavailable at path " +
+                              formatPath(node.path) + ": HRESULT " +
+                              formatHresult(hwndHr));
+      snapshot.truncated = true;
     }
 
     BOOL enabled = FALSE;
@@ -1052,14 +1265,15 @@ UiOutcome captureAccessibilityTree(IUIAutomation* automation,
     if (SUCCEEDED(enabledHr)) {
       node.isEnabled = (enabled != FALSE);
     } else {
-      appendGap(snapshot.gaps, "UIA is_enabled unavailable at path " +
-                                   formatPath(node.path) + ": HRESULT " +
-                                   formatHresult(enabledHr));
+      snapshot.gaps.push_back("UIA is_enabled unavailable at path " +
+                              formatPath(node.path) + ": HRESULT " +
+                              formatHresult(enabledHr));
       snapshot.truncated = true;
     }
 
     RECT rect{};
-    if (SUCCEEDED(element->get_CurrentBoundingRectangle(&rect))) {
+    const HRESULT rectHr = element->get_CurrentBoundingRectangle(&rect);
+    if (SUCCEEDED(rectHr)) {
       const double w = static_cast<double>(rect.right) - static_cast<double>(rect.left);
       const double h = static_cast<double>(rect.bottom) - static_cast<double>(rect.top);
       if (w >= 0 && h >= 0) {
@@ -1070,13 +1284,18 @@ UiOutcome captureAccessibilityTree(IUIAutomation* automation,
             h,
         };
       }
+    } else {
+      snapshot.gaps.push_back("UIA bounds unavailable at path " +
+                              formatPath(node.path) + ": HRESULT " +
+                              formatHresult(rectHr));
+      snapshot.truncated = true;
     }
 
     readElementValueAndActions(element, node.path, node, snapshot.gaps,
                                snapshot.truncated);
 
-    // Enumerate ControlView children up to the remaining node allowance; keep
-    // counting up to MAX_SIBLING_SCAN so children_count is exact on normal trees.
+    // Query direct ControlView children via FindAll to get the exact count and
+    // materialize only up to the remaining node allowance (matching macOS).
     std::vector<ComPtr<IUIAutomationElement>> collected;
     const size_t remainingCapacity =
         (snapshot.nodes.size() + 1 + stack.size() < maxNodes)
@@ -1084,59 +1303,61 @@ UiOutcome captureAccessibilityTree(IUIAutomation* automation,
             : 0;
     const bool allowDescend = node.path.size() < MAX_TREE_DEPTH;
 
-    ComPtr<IUIAutomationElement> child;
-    HRESULT childHr = walker->GetFirstChildElement(element, child.put());
-    if (FAILED(childHr)) {
-      appendGap(snapshot.gaps, "UIA children unavailable at path " +
-                                   formatPath(node.path) + ": HRESULT " +
-                                   formatHresult(childHr));
+    ComPtr<IUIAutomationElementArray> childrenArray;
+    const HRESULT childrenHr = element->FindAll(
+        TreeScope_Children, controlViewCondition.get(), childrenArray.put());
+    if (FAILED(childrenHr) || !childrenArray) {
+      snapshot.gaps.push_back("UIA children unavailable at path " +
+                              formatPath(node.path) + ": HRESULT " +
+                              formatHresult(childrenHr));
       snapshot.truncated = true;
     } else {
-      uint32_t totalChildren = 0;
-      bool countComplete = true;
-      while (child) {
-        require(!cancelled.load(), "Native UI observation was cancelled", L"",
-                ERROR_OPERATION_ABORTED);
-        if (totalChildren >= MAX_SIBLING_SCAN) {
-          countComplete = false;
-          appendGap(snapshot.gaps, "UIA child count exceeded " +
-                                       std::to_string(MAX_SIBLING_SCAN) +
-                                       " at path " + formatPath(node.path));
+      int totalChildren = 0;
+      const HRESULT lenHr = childrenArray->get_Length(&totalChildren);
+      if (FAILED(lenHr) || totalChildren < 0) {
+        snapshot.gaps.push_back("UIA child count unavailable at path " +
+                                formatPath(node.path) + ": HRESULT " +
+                                formatHresult(lenHr));
+        snapshot.truncated = true;
+      } else {
+        node.childrenCount = static_cast<uint32_t>(totalChildren);
+        const size_t takeCount =
+            allowDescend
+                ? std::min<size_t>(remainingCapacity, static_cast<size_t>(totalChildren))
+                : 0;
+        if (static_cast<size_t>(totalChildren) > takeCount) {
           snapshot.truncated = true;
-          break;
         }
-        ComPtr<IUIAutomationElement> next;
-        const HRESULT nextHr = walker->GetNextSiblingElement(child.get(), next.put());
-        if (allowDescend && collected.size() < remainingCapacity) {
+        collected.reserve(takeCount);
+        for (size_t idx = 0; idx < takeCount; ++idx) {
+          require(!cancelled.load(), "Native UI observation was cancelled", L"",
+                  ERROR_OPERATION_ABORTED);
+          ComPtr<IUIAutomationElement> child;
+          const HRESULT getHr =
+              childrenArray->GetElement(static_cast<int>(idx), child.put());
+          if (FAILED(getHr) || !child) {
+            snapshot.gaps.push_back("UIA child " + std::to_string(idx) +
+                                    " unavailable at path " + formatPath(node.path) +
+                                    ": HRESULT " + formatHresult(getHr));
+            snapshot.truncated = true;
+            break;
+          }
           collected.push_back(std::move(child));
         }
-        ++totalChildren;
-        if (FAILED(nextHr)) {
-          countComplete = false;
-          appendGap(snapshot.gaps, "UIA sibling traversal failed at path " +
-                                       formatPath(node.path) + ": HRESULT " +
-                                       formatHresult(nextHr));
-          snapshot.truncated = true;
-          break;
-        }
-        child = std::move(next);
-      }
-      if (countComplete) {
-        node.childrenCount = totalChildren;
-      }
-      if (totalChildren > collected.size()) {
-        snapshot.truncated = true;
       }
     }
 
-    const size_t nodeBytes = estimateNodeBytes(node);
-    if (outputBytes + nodeBytes > MAX_SNAPSHOT_BYTES) {
-      snapshot.gaps.push_back(
-          "Accessibility tree exceeded native snapshot byte budget; remaining nodes omitted");
-      snapshot.truncated = true;
-      break;
+    while (accountedGaps < snapshot.gaps.size()) {
+      outputBytes += snapshot.gaps[accountedGaps].size() + 8;
+      ++accountedGaps;
     }
-    outputBytes += nodeBytes;
+    outputBytes += estimateNodeBytes(node);
+    if (outputBytes > MAX_SNAPSHOT_BYTES) {
+      return boundaryError(
+          "output-budget-exceeded",
+          "Accessibility capture exceeded the fixed 64 MiB scenario output budget");
+    }
+
     const std::vector<uint32_t> parentPath = node.path;
     snapshot.nodes.push_back(std::move(node));
 
@@ -1156,7 +1377,7 @@ UiOutcome executeObserveOnMta(const UiObserveRequest& req,
   require(!cancelled.load(), "Native UI observation was cancelled", L"",
           ERROR_OPERATION_ABORTED);
 
-  // 1. Verify target process identity (PID, liveness, launch time, file ID, SHA-256).
+  // 1. Verify target process identity (PID, liveness, launch time).
   Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, req.pid));
   if (!process.valid()) {
     const DWORD err = GetLastError();
@@ -1192,94 +1413,92 @@ UiOutcome executeObserveOnMta(const UiObserveRequest& req,
     return boundaryError("process-replaced", "Selected process was replaced");
   }
 
-  std::wstring runningPath(32768, L'\0');
-  DWORD runningPathLength = static_cast<DWORD>(runningPath.size());
-  if (!QueryFullProcessImageNameW(process.get(), 0, runningPath.data(),
-                                  &runningPathLength) ||
-      runningPathLength == 0) {
-    return boundaryError(
-        "application-executable-unavailable",
-        "The selected process does not expose an executable image path");
-  }
-  runningPath.resize(runningPathLength);
-
-  // Compare exact filesystem identity (volume serial + file index) of the
-  // running process image and the caller-selected target executable.
-  Handle runningFile(CreateFileW(
-      runningPath.c_str(), GENERIC_READ,
-      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-  if (!runningFile.valid()) {
-    return boundaryError("executable-path-unavailable",
-                         "Running executable image cannot be opened for identity verification");
-  }
+  // 2. Pin the caller-selected target file with FILE_SHARE_READ only (denying
+  // concurrent writes and renames/deletes while verifying), then prove that
+  // the running process's live mapped image section (via ProcessImageInformation
+  // + MemoryMappedFilenameInformation) is backed by that exact pinned file and
+  // matches both its PE section image metadata and SHA-256 digest.
   const std::wstring normalizedTarget = ordinaryDriveSeparators(req.executable);
   Handle targetFile(CreateFileW(
-      normalizedTarget.c_str(), FILE_READ_ATTRIBUTES,
-      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+      normalizedTarget.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
       OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
   if (!targetFile.valid()) {
-    return boundaryError("executable-path-unavailable",
-                         "Active target executable path cannot be opened for identity verification");
+    return boundaryError(
+        "executable-path-unavailable",
+        "Active target executable path cannot be pinned read-only for identity verification");
+  }
+  const auto targetNtPath = queryObjectNtPath(targetFile.get());
+  if (!targetNtPath.has_value()) {
+    return boundaryError(
+        "executable-path-unavailable",
+        "Cannot resolve canonical NT object name for active target executable");
   }
 
-  FILE_ID_INFO runningId{};
-  FILE_ID_INFO targetId{};
-  bool sameFile = false;
-  if (GetFileInformationByHandleEx(runningFile.get(), FileIdInfo, &runningId,
-                                   sizeof(runningId)) &&
-      GetFileInformationByHandleEx(targetFile.get(), FileIdInfo, &targetId,
-                                   sizeof(targetId))) {
-    sameFile =
-        runningId.VolumeSerialNumber == targetId.VolumeSerialNumber &&
-        std::memcmp(runningId.FileId.Identifier, targetId.FileId.Identifier,
-                    sizeof(runningId.FileId.Identifier)) == 0;
-  } else {
-    BY_HANDLE_FILE_INFORMATION runningInfo{};
-    BY_HANDLE_FILE_INFORMATION targetInfo{};
-    if (!GetFileInformationByHandle(runningFile.get(), &runningInfo) ||
-        !GetFileInformationByHandle(targetFile.get(), &targetInfo)) {
-      return boundaryError("executable-path-unavailable",
-                           "Cannot read file identity for executable verification");
-    }
-    sameFile =
-        runningInfo.dwVolumeSerialNumber == targetInfo.dwVolumeSerialNumber &&
-        runningInfo.nFileIndexHigh == targetInfo.nFileIndexHigh &&
-        runningInfo.nFileIndexLow == targetInfo.nFileIndexLow;
+  const auto imageInfo = queryProcessImageInfo(process.get());
+  if (!imageInfo.has_value() || imageInfo->TransferAddress == nullptr) {
+    return boundaryError(
+        "process-identity-unavailable",
+        "Cannot query running process image section metadata");
   }
-  if (!sameFile) {
-    return boundaryError("target-mismatch",
-                         "Selected PID executable " + toUtf8(runningPath) +
-                             " differs from active target " + toUtf8(req.executable));
+  const auto mappedNtPathBefore =
+      queryMappedImageNtPath(process.get(), imageInfo->TransferAddress);
+  if (!mappedNtPathBefore.has_value()) {
+    return boundaryError(
+        "application-executable-unavailable",
+        "Cannot query live mapped backing file of the selected process image");
+  }
+  if (!sameNtPath(*mappedNtPathBefore, *targetNtPath)) {
+    return boundaryError(
+        "target-mismatch",
+        "Selected PID mapped executable image " + toUtf8(*mappedNtPathBefore) +
+            " differs from active target " + toUtf8(*targetNtPath));
   }
 
   LARGE_INTEGER fileSize{};
-  if (!GetFileSizeEx(runningFile.get(), &fileSize) || fileSize.QuadPart < 0 ||
+  if (!GetFileSizeEx(targetFile.get(), &fileSize) || fileSize.QuadPart < 0 ||
       static_cast<uint64_t>(fileSize.QuadPart) > MAX_EXECUTABLE_IDENTITY_BYTES) {
     return boundaryError(
         "target-limit",
         "Running executable exceeds the 256 MiB identity-check budget");
   }
 
-  const std::string actualDigest = sha256Handle(runningFile.get(), runningPath, cancelled);
-  if (actualDigest.empty()) {
+  const HashedFileFacts hashed =
+      hashPinnedExecutable(targetFile.get(), normalizedTarget, cancelled);
+  if (hashed.exceededLimit) {
     return boundaryError(
         "target-limit",
         "Running executable exceeds the 256 MiB identity-check budget");
   }
-  if (actualDigest != req.sha256) {
+  if (!hashed.pe.has_value() ||
+      hashed.pe->machine != imageInfo->Machine ||
+      hashed.pe->characteristics != imageInfo->ImageCharacteristics ||
+      hashed.pe->subsystem != imageInfo->SubSystemType ||
+      hashed.pe->dllCharacteristics != imageInfo->DllCharacteristics ||
+      hashed.pe->checkSum != imageInfo->CheckSum) {
+    return boundaryError(
+        "target-mismatch",
+        "Running process image header metadata differs from active target executable");
+  }
+  if (hashed.sha256 != req.sha256) {
     return boundaryError("target-mismatch",
                          "Running executable bytes differ from the active target digest");
   }
+  const auto mappedNtPathAfter =
+      queryMappedImageNtPath(process.get(), imageInfo->TransferAddress);
+  if (!mappedNtPathAfter.has_value() || !sameNtPath(*mappedNtPathAfter, *targetNtPath)) {
+    return boundaryError(
+        "target-mismatch",
+        "Running process mapped executable changed during identity verification");
+  }
 
-  // 2. Verify window handle belongs to this exact PID as a top-level window.
+  // 3. Verify window handle belongs to this exact PID as a top-level window.
   HWND hwnd = reinterpret_cast<HWND>(static_cast<uintptr_t>(req.windowId));
   if (!verifyWindowOwner(hwnd, req.pid)) {
     return boundaryError("window-mismatch",
                          "Selected window is absent or belongs to another process");
   }
 
-  // 3. Initialize MTA COM for UI Automation and WIC.
+  // 4. Initialize MTA COM for UI Automation and WIC.
   ComScope com(COINIT_MULTITHREADED);
   if (!com.active) {
     return boundaryError("accessibility-unavailable",
@@ -1314,12 +1533,11 @@ UiOutcome executeObserveOnMta(const UiObserveRequest& req,
     }
   }
 
-  // 4. Perform optional scenario action (UIA patterns only, no global injection).
+  // 5. Perform optional scenario action (UIA patterns only, no global injection).
   if (req.action.has_value()) {
     UiOutcome actionOutcome =
         performAction(automation.get(), root.get(), *req.action, req.pid, cancelled);
     if (!actionOutcome.ok) return actionOutcome;
-    // Re-verify process & window identity after the action.
     if (WaitForSingleObject(process.get(), 0) == WAIT_OBJECT_0 ||
         !verifyWindowOwner(hwnd, req.pid)) {
       return boundaryError("window-mismatch",
@@ -1336,9 +1554,10 @@ UiOutcome executeObserveOnMta(const UiObserveRequest& req,
   if (!readWindowTitle(hwnd, snapshot.title, req.timeoutMs)) {
     snapshot.title = L"";
     snapshot.gaps.push_back("Window title timed out or could not be read");
+    snapshot.truncated = true;
   }
 
-  // 5. Capture accessibility tree if requested.
+  // 6. Capture accessibility tree if requested.
   if (req.accessibility) {
     UiOutcome treeOutcome = captureAccessibilityTree(
         automation.get(), root.get(), req.maxNodes, snapshot, cancelled);
@@ -1347,13 +1566,13 @@ UiOutcome executeObserveOnMta(const UiObserveRequest& req,
     snapshot.gaps.push_back("Accessibility capture was disabled");
   }
 
-  // 6. Capture selected-window screenshot if requested.
+  // 7. Capture selected-window screenshot if requested.
   if (req.screenshot) {
     if (!verifyWindowOwner(hwnd, req.pid)) {
       return boundaryError("capture-window-missing",
                            "Selected window disappeared before capture");
     }
-    UiOutcome shotOutcome = captureScreenshot(hwnd, snapshot, cancelled);
+    UiOutcome shotOutcome = captureScreenshot(hwnd, req.timeoutMs, snapshot, cancelled);
     if (!shotOutcome.ok) return shotOutcome;
   }
 
@@ -1441,7 +1660,7 @@ UiObserveRequest parseRequest(napi_env env, napi_value reqObj) {
       for (napi_value entry : pathValues) {
         const double raw = numeric(env, entry);
         require(std::isfinite(raw) && raw >= 0.0 &&
-                    raw <= static_cast<double>(MAX_SIBLING_SCAN) &&
+                    raw <= static_cast<double>(std::numeric_limits<uint32_t>::max()) &&
                     std::floor(raw) == raw,
                 "Invalid action path index", L"", ERROR_INVALID_PARAMETER);
         action.path.push_back(static_cast<uint32_t>(raw));
@@ -1594,8 +1813,6 @@ struct UiObserveWork {
 void executeUiObserve(napi_env, void* pointer) noexcept {
   auto& work = *static_cast<UiObserveWork*>(pointer);
   try {
-    // Run COM/UIA/WIC on a dedicated short-lived MTA thread so libuv worker
-    // threads never inherit or collide on COM apartment state.
     UiOutcome result;
     std::optional<Failure> threadFailure;
     std::thread worker([&]() noexcept {
