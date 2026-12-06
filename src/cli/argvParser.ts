@@ -155,6 +155,24 @@ const hasPath = (data: unknown, path: readonly PropertyKey[]): boolean => {
   return true;
 };
 
+/**
+ * A union reports only "Invalid input" at its top level and keeps each
+ * branch's reasons in `errors`. The branch that took the value's type but
+ * rejected its spelling (a decimal option given `0x100`) says why; a branch
+ * that only reports a type mismatch does not. Report the first kind when the
+ * union has one, and keep the union's own message otherwise.
+ */
+const issueMessage = (issue: z.core.$ZodIssue): string => {
+  if (issue.code !== "invalid_union") return issue.message;
+  const reasons = new Set(
+    issue.errors
+      .flat()
+      .filter(({ code }) => code !== "invalid_type")
+      .map(({ message }) => message),
+  );
+  return reasons.size === 0 ? issue.message : [...reasons].join("; ");
+};
+
 /** Validate with `schema`, reporting each issue as a field error. */
 export const validateCliInputs = (
   schema: z.ZodObject,
@@ -166,15 +184,14 @@ export const validateCliInputs = (
   return err({
     kind: "validation",
     issues,
-    message:
-      issues.map(({ message }) => message).join("; ") || "Validation failed",
+    message: issues.map(issueMessage).join("; ") || "Validation failed",
     fieldErrors: issues.map((issue) => ({
       code: issue.code,
       missing: !hasPath(data, issue.path),
       path: issue.path.join("."),
       expected: stringField(issue, "expected"),
       received: stringField(issue, "received"),
-      message: issue.message,
+      message: issueMessage(issue),
     })),
   });
 };
