@@ -75,25 +75,46 @@ it.each([
   "reports which budget failed and recovers when %s is raised",
   async (parameter, ceiling) => {
     const inspect = await inspectFixture(elfDependencyFixture());
-    expect(countLimitOf(await inspect({ [parameter]: 2 }))).toMatchObject({
+    const refused = await inspect({ [parameter]: 2 });
+    expect(countLimitOf(refused)).toMatchObject({
       boundary: parameter,
       maximum: 2,
       required: 3,
     });
+    // The walk stopped at the first excess: 3 is a lower bound, so the
+    // parameter limit reports no required_value.
+    if (refused.ok) throw new Error("Expected a limit failure");
+    expect(refused.error).toMatchObject({
+      limit: { control_kind: "parameter", parameter, effective_value: 2 },
+    });
+    expect(
+      (refused.error as AnalysisResourceConstraintError).limit,
+    ).not.toHaveProperty("required_value");
     const raised = await inspect({ [parameter]: ceiling });
     if (!raised.ok) throw raised.error;
     expect(raised.value.coverage.status).toBe("complete");
   },
 );
 
-it("reports a fixed dynamic-symbol ceiling that a raised budget cannot clear", async () => {
+it("names the max_imports control when declared symbols exceed its ceiling", async () => {
   const imports = Array.from({ length: 262145 }, () => ({ name: "symbol" }));
   const inspect = await inspectFixture(elfDependencyFixture({ imports }));
   const ceiling = { boundary: "dynamic_symbols", maximum: 262144 };
-  expect(countLimitOf(await inspect())).toMatchObject(ceiling);
+  const refused = await inspect();
+  expect(countLimitOf(refused)).toMatchObject(ceiling);
   expect(countLimitOf(await inspect({ max_imports: 262144 }))).toMatchObject(
     ceiling,
   );
+  if (refused.ok) throw new Error("Expected a limit failure");
+  expect(refused.error).toMatchObject({
+    limit: {
+      control_kind: "parameter",
+      parameter: "max_imports",
+      effective_value: 262144,
+      default_value: 65536,
+      required_value: 262146,
+    },
+  });
 });
 
 // A caller's abort reason is opaque: one that happens to be a parser failure

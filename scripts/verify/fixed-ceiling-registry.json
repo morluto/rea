@@ -437,23 +437,15 @@
     }
   },
   "src/native/elf/ElfDependenciesProvider.ts": {
-    "text ? \"The ELF dependency text budget fixed by the admitted image length\" : `The ELF dependency ${limit.name} allowance`": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "ELF dependency entry allowances are resource policies; the text budget is derived from the admitted image length."
+    "\"The ELF dependency text budget fixed by the admitted image length\"": {
+      "class": "derived",
+      "reason": "The dynamic-string scan and retained text budgets equal the admitted image length, so they grow with the per-call max_file_bytes budget that bounds the read image."
     }
   },
   "src/native/elf/elfNoteLimitConstraint.ts": {
     "ELF_NOTE_TEXT_ALLOWANCE": {
       "class": "derived",
       "reason": "The note text, hash and scan budget equals the admitted image length plus its decoded section names, so it grows with max_file_bytes and needs no control of its own."
-    }
-  },
-  "src/native/elf/ElfUnwindRangesProvider.ts": {
-    "\"The ELF unwind symbol-name text allowance\"": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "The 16 MiB symbol-name text decoded for one returned page is a resource policy; a smaller page (limit) stays within it."
     }
   },
   "src/native/hardening/BinaryHardeningProvider.ts": {

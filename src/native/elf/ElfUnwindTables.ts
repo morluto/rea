@@ -28,7 +28,6 @@ import { elfObjectTypeName } from "../../domain/native/elfNotes.js";
 import {
   ELF_UNWIND_LIMITATIONS,
   elfEhPointerEncodingName,
-  MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES,
   MAX_ELF_UNWIND_SYMBOLS,
   type ElfUnwindLimitationCode,
   type ElfUnwindRanges,
@@ -1122,7 +1121,7 @@ function* elfUnwindRangesSteps(
   let withSymbols = 0;
   for (const range of ranges)
     if (symbols.has(range.startValue)) withSymbols += 1;
-  const decodeName = symbolNameDecoder();
+  const decodeName = symbolNameDecoder(input.max_text_bytes);
   // Names and address strings are formatted only for the returned page.
   const pageRows: ElfUnwindRanges["ranges"] = [];
   for (const range of ranges.slice(input.offset, input.offset + input.limit)) {
@@ -2105,10 +2104,12 @@ function* scanSymbols(
 }
 
 /**
- * Decode returned symbol names once each, charging their text against a fixed
- * allowance before converting it.
+ * Decode returned symbol names once each, charging their text against the
+ * per-call text budget before converting it.
  */
-const symbolNameDecoder = (): ((
+const symbolNameDecoder = (
+  limit: number,
+): ((
   name: SymbolName,
 ) => Generator<ReadStep, string, Buffer>) => {
   const decoded = new Map<SymbolName, string>();
@@ -2117,13 +2118,13 @@ const symbolNameDecoder = (): ((
     const cached = decoded.get(name);
     if (cached !== undefined) return cached;
     charged += name.contentBytes;
-    if (charged > MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES)
+    if (charged > limit)
       throw decodeLimit(
         ELF_UNWIND_FORMAT,
-        `ELF unwind symbol names on this page exceed the ${String(MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES)}-byte symbol-name text allowance.`,
+        `ELF unwind symbol names on this page exceed max_text_bytes (${String(limit)}).`,
         {
           name: "symbol_name_text_bytes",
-          maximum: MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES,
+          maximum: limit,
         },
       );
     const bytes = yield* readSlice(name.offset, name.contentBytes);

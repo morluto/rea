@@ -18,6 +18,7 @@ import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js
 import {
   elfDependencyBudgetLimit,
   type ElfDependencies,
+  type ElfDependencyBudget,
   type InspectElfDependenciesInput,
 } from "../../domain/native/elfDependencies.js";
 import { err, ok } from "../../domain/result.js";
@@ -98,6 +99,33 @@ export class ElfDependenciesProvider {
 /** The count budgets the parser names in its limit. */
 const COUNT_BUDGETS = ["max_needed", "max_versions", "max_imports"] as const;
 
+/**
+ * The per-call budget whose effective value or ceiling a dependency limit
+ * names. A declared count above a budget's ceiling reports that budget at
+ * its maximum value, so the refusal names the control even when raising it
+ * cannot admit the same image.
+ */
+const dependencyLimitControl = (
+  name: string,
+): ElfDependencyBudget | undefined => {
+  for (const parameter of COUNT_BUDGETS)
+    if (name === parameter || name === `${parameter}_ceiling`)
+      return parameter;
+  if (name === "gnu_hash_entries" || name === "dynamic_symbols")
+    return "max_imports";
+  return undefined;
+};
+
+/**
+ * Limits whose count a table declares in full. A walk that stops at its
+ * first excess knows only a lower bound, so its refusal reports no
+ * required_value; the lower bound stays in reportedLimits.
+ */
+const DECLARED_COUNT_LIMITS: ReadonlySet<string> = new Set([
+  "gnu_hash_entries",
+  "dynamic_symbols",
+]);
+
 const elfDependenciesFailure = (
   cause: unknown,
   input: InspectElfDependenciesInput,
@@ -116,32 +144,36 @@ const elfDependenciesFailure = (
       recognise: (failure) => {
         if (isParseLimit(failure, "elf-dependencies")) {
           const limit = failure.failure.limit;
-          const parameter = COUNT_BUDGETS.find((name) => name === limit.name);
+          const parameter = dependencyLimitControl(limit.name);
           if (parameter !== undefined)
-            return parseLimitConstraint(OPERATION, "capacity", failure, {
-              path: input.path,
-              retryable: false,
-              limit: elfDependencyBudgetLimit(parameter, limit.maximum),
-            });
+            return parseLimitConstraint(
+              OPERATION,
+              limit.name === "gnu_hash_entries" ? "cpu" : "capacity",
+              failure,
+              {
+                path: input.path,
+                retryable: false,
+                limit: {
+                  ...elfDependencyBudgetLimit(parameter, limit.maximum),
+                  ...(DECLARED_COUNT_LIMITS.has(limit.name) &&
+                  typeof limit.required === "number"
+                    ? { required_value: limit.required }
+                    : {}),
+                },
+              },
+            );
           const text =
             limit.name === "scanned_text_bytes" ||
             limit.name === "retained_text_bytes";
-          const work = limit.name === "gnu_hash_entries";
-          return parseLimitConstraint(
-            OPERATION,
-            text ? "memory" : work ? "cpu" : "capacity",
-            failure,
-            {
+          if (text)
+            return parseLimitConstraint(OPERATION, "memory", failure, {
               path: input.path,
               ...fixedAllowanceOptions(
-                text
-                  ? "The ELF dependency text budget fixed by the admitted image length"
-                  : `The ELF dependency ${limit.name} allowance`,
-                text ? "parser" : work ? "work" : "count",
-                { limit: limit.maximum, unit: text ? "bytes" : "entries" },
+                "The ELF dependency text budget fixed by the admitted image length",
+                "parser",
+                { limit: limit.maximum, unit: "bytes" },
               ),
-            },
-          );
+            });
         }
         return undefined;
       },
