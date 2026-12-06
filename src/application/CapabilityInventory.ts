@@ -288,6 +288,10 @@ const NATIVE_UI_TARGET_OPERATIONS: ReadonlySet<string> = new Set([
   "observe_native_ui",
   "capture_native_ui_scenario",
 ]);
+/** Windows native runtime contracts defined only for an active PE executable. */
+const WINDOWS_PE_TARGET_OPERATIONS: ReadonlySet<string> = new Set([
+  "sample_windows_process",
+]);
 
 const NAVIGATION_CONTEXT_MODES = [
   {
@@ -972,6 +976,15 @@ const targetAvailability = ({
       reason: "target_unsupported",
       remediation:
         "Call open_binary with a Mach-O executable (macOS) or a PE executable (Windows).",
+    };
+  if (
+    targetOpen &&
+    WINDOWS_PE_TARGET_OPERATIONS.has(name) &&
+    (targetKind !== "executable" || !isPeFormat(targetFormat))
+  )
+    return {
+      reason: "target_unsupported",
+      remediation: "Call open_binary with a Windows PE executable target.",
     };
   return null;
 };

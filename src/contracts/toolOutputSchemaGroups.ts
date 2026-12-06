@@ -53,6 +53,7 @@ import { liveBinaryTargetSummaryVariants } from "../domain/liveBinaryTargetSumma
 import { nativeFunctionAnnotationsSchema } from "../domain/native/nativeFunctionAnnotations.js";
 import { nativeLoadImageSchema } from "../domain/native/nativeLoadImage.js";
 import { nativeUiResultSchema } from "../domain/native/nativeUiObservation.js";
+import { windowsProcessSamplingResultSchema } from "../domain/native/windowsProcessSampling.js";
 import { nativeValueTraceSchema } from "../domain/native/nativeValueTrace.js";
 import { bundleResourceRootSchema } from "../domain/apple/bundleResourceRoot.js";
 import {
@@ -439,6 +440,7 @@ export const nativeOutputSchemas = {
   inspect_byte_entropy: byteEntropyOutputSchema,
   observe_native_ui: evidenceResultOf(nativeUiResultSchema),
   capture_native_ui_scenario: evidenceResultOf(nativeUiResultSchema),
+  sample_windows_process: evidenceResultOf(windowsProcessSamplingResultSchema),
   observe_native_calls: evidenceResultOf(nativeCallObservationResultSchema),
   inspect_macho: evidenceResultOf(
     z.union([inspectMachoSchema, machoSummaryViewResultSchema]),
