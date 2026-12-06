@@ -178,6 +178,23 @@ describe("native VB6 executables", () => {
     expect(value.objects).toHaveLength(3);
   });
 
+  it("leaves a runtime call through an unmapped import slot unresolved", async () => {
+    // FirstThunk and the jmp [IAT] operand agree on a slot past the image.
+    const slot = 0x00f00000;
+    const value = await report(visualBasicFixture({ iatSlotRva: slot }).bytes);
+    expect(value.runtime).toBe(null);
+    expect(value.verdict.status).not.toBe("identified");
+    expect(value.verdict.unknown_reason).toBe("runtime_call_unresolved");
+    expect(value.issues).toContainEqual(
+      expect.objectContaining({
+        structure: "imports",
+        va: `0x${va(slot).toString(16)}`,
+        reason: "unmapped",
+      }),
+    );
+    expect(value.coverage.status).toBe("partial");
+  });
+
   it("accepts ThunRTMain by name from MSVBVM50", async () => {
     const value = await report(
       visualBasicFixture({ runtimeDll: "MSVBVM50.DLL" }).bytes,
