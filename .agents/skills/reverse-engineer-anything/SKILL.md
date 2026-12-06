@@ -119,7 +119,9 @@ explicit path or endpoint and do not need it.
 - Managed PE/CLI assembly: `inspect_managed_artifact`. One that embeds
   manifest resources also inventories them with `inspect_artifact` as
   `dotnet-assembly`; extract a `.g.resources` member and inspect it as a
-  resource set; decode its `.baml` views with `inspect_baml`.
+  resource set; decode its `.baml` views with `inspect_baml`. An assembly
+  that references Google.Protobuf: `recover_protobuf_descriptors` returns its
+  `.proto` files and a FileDescriptorSet for capture decoding.
 - .NET resource set (`.resources`, such as a WPF assembly's `.g.resources`
   holding BAML): `inspect_artifact` without a provider, then
   `extract_artifact` for selected members. Serialized objects are listed by

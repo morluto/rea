@@ -115,6 +115,7 @@ import { OCI_IMAGE_LAYOUT_PROVIDER_IDENTITY } from "../oci/OciImageLayoutProvide
 import { YARA_PROVIDER_IDENTITY } from "../yara/YaraProviderIdentity.js";
 import { PYTHON_PYC_PROVIDER_IDENTITY } from "../python/PythonPycProviderIdentity.js";
 import { BAML_PROVIDER_IDENTITY } from "../dotnet/baml/BamlProviderIdentity.js";
+import { PROTOBUF_DESCRIPTORS_PROVIDER_IDENTITY } from "../dotnet/protobuf/ProtobufDescriptorsProviderIdentity.js";
 import { DEB_PACKAGE_PROVIDER_IDENTITY } from "../deb/DebPackageProviderIdentity.js";
 import { RIZIN_DEBUGGER_PROVIDER_IDENTITY } from "../rizin/RizinDebuggerProviderIdentity.js";
 import { RIZIN_PROVIDER_IDENTITY } from "../rizin/RizinProviderIdentity.js";
@@ -507,6 +508,13 @@ export const CAPABILITY_DECLARATIONS = {
     providers: [
       providerBinding(BAML_PROVIDER_IDENTITY, {
         group: "BAML_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  protobufDescriptors: {
+    providers: [
+      providerBinding(PROTOBUF_DESCRIPTORS_PROVIDER_IDENTITY, {
+        group: "PROTOBUF_DESCRIPTOR_TOOL_CONTRACTS",
       }),
     ],
   },
