@@ -295,17 +295,14 @@ export const projectModelArtifactView = (
           (storageStates === undefined ||
             ("storage_validation" in row &&
               storageStates.has(row.storage_validation)));
-  let candidateIndices: ReadonlySet<number> | undefined;
+  let candidateIndices = indices;
   if (selectedNames !== undefined) {
-    const matched = new Set<number>();
+    candidateIndices = new Set<number>();
     for (const name of selectedNames) {
       const index = lookup.get(name);
       if (index !== undefined && (indices === undefined || indices.has(index)))
-        matched.add(index);
+        candidateIndices.add(index);
     }
-    candidateIndices = matched;
-  } else if (indices !== undefined) {
-    candidateIndices = indices;
   }
   const paged = selectViewRows(
     rows,
