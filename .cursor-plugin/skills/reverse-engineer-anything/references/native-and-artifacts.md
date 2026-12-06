@@ -1350,6 +1350,25 @@ leave `payload.bin` stored. Extract an unencrypted `payload.bin` and open it as
 `raw-binary` at the post-header slot address. See
 [MCUboot images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/mcuboot-images.md).
 
+FPGA bitstreams (`fpga-bitstream`: Xilinx 7-Series `.bit` / raw or bit-swapped
+`.bin`, and Lattice iCE40 `.bin`) use `inspect_artifact`, `extract_artifact`,
+and `compare_artifacts`. Root metadata reports vendor/family/device (`IDCODE`
+or iCE40 CRAM geometry), packet counts, frame counts by block type, duplicate
+`FAR` overwrites, read-only security flags (`CTL0.DEC`, key source, `SBITS`,
+`PERSIST`, `CBC` IV, UG470 CRC-32C and iCE40 CRC-16 verdicts), and MultiBoot
+(`WBSTAR`/`IPROG` or IceStorm `icemulti` slot vectors and `warmboot`). Plaintext
+bitstreams support Vivado `COMPRESS=TRUE` (`MFWR`) and `DEBUGBITSTREAM` (`LOUT`)
+framing, exposing `config/registers.json` (timestamps, NOPs, CRCs, and per-frame
+`FAR`/`LOUT` excluded for clean semantic diffing), `frames/*`, de-swizzled BRAM
+regions (`bram/*.bin`: 2 KiB 7-Series `RAMB18` data with parity hashed in
+metadata, or 512-byte iCE40 EBR blocks), secondary `multiboot/slot_*.bin`
+images, and any non-padding `trailing/payload.bin`. Extract `bram/*.bin` and pass it to
+`inspect_firmware_architecture_candidates` and `inspect_firmware_mmio` to
+identify and analyze embedded soft-core CPU firmware. Encrypted Xilinx
+bitstreams (`CTL0.DEC = 1`) expose `encrypted/payload.bin` marked encrypted and
+refuse extraction without decrypting. See
+[FPGA bitstreams](https://github.com/morluto/rea/blob/main/docs/guides/firmware/fpga-bitstreams.md).
+
 Android A/B OTA `payload.bin` files (CrAU v2) use the same
 inspection/extraction workflows. Prefer a retained summary for header,
 partition table, dynamic groups and signature counts. Signatures are not

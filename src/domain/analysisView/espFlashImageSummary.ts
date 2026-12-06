@@ -13,6 +13,7 @@ import { uint8, uint32 } from "../formatMetadata/primitives.js";
 import { summarizeAndroidOtaPayload } from "./androidOtaPayloadSummary.js";
 import { summarizeAndroidVbmeta } from "./androidVbmetaSummary.js";
 import { summarizeMcuboot } from "./mcubootSummary.js";
+import { summarizeFpgaBitstream } from "./fpgaBitstreamSummary.js";
 import { summarizeUbiImage } from "./ubiImageSummary.js";
 
 type EspFlashImageFacts = z.infer<typeof espFlashImageFactsSchema>;
@@ -144,12 +145,15 @@ export const summaryRootMetadata = (
   | ReturnType<typeof summarizeAndroidOtaPayload>
   | ReturnType<typeof summarizeAndroidVbmeta>
   | ReturnType<typeof summarizeMcuboot>
+  | ReturnType<typeof summarizeFpgaBitstream>
   | ReturnType<typeof summarizeUbiImage> => {
   if (metadata.kind === "android-ota-payload")
     return summarizeAndroidOtaPayload(metadata);
   if (metadata.kind === "android-vbmeta")
     return summarizeAndroidVbmeta(metadata);
   if (metadata.kind === "mcuboot") return summarizeMcuboot(metadata);
+  if (metadata.kind === "fpga-bitstream")
+    return summarizeFpgaBitstream(metadata);
   if (metadata.kind === "ubi-image") return summarizeUbiImage(metadata);
   if (metadata.kind !== "esp-flash-image") return metadata;
   const { bootloader, apps, ...rest } = metadata;

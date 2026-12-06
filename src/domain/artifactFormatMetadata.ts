@@ -122,6 +122,10 @@ import {
   luaBytecodeEntryMetadataSchema,
   luaBytecodeMetadataSchema,
 } from "./luaBytecode.js";
+import {
+  fpgaBitstreamEntryMetadataSchema,
+  fpgaBitstreamMetadataSchema,
+} from "./formatMetadata/fpgaBitstreamMetadata.js";
 import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
 
 export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
@@ -188,6 +192,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   mqlProgramEntryMetadataSchema,
   mcubootMetadataSchema,
   mcubootEntryMetadataSchema,
+  fpgaBitstreamMetadataSchema,
+  fpgaBitstreamEntryMetadataSchema,
   qualcommMbnMetadataSchema,
   esp8266ImageMetadataSchema,
   androidBootImageMetadataSchema,
@@ -527,6 +533,18 @@ const declarationsByKind: {
     "Its header and TLV facts come from the image's own bytes, which content comparison covers.",
   "mcuboot-entry":
     "role restates the entry's path; stored bytes are compared by content when unencrypted.",
+  "fpga-bitstream":
+    "Its header, packet, frame, security, and boot facts come from the bitstream's own bytes, which root content comparison covers.",
+  /**
+   * Stripped BRAM parity hashes and duplicate FAR overwrite counts live outside
+   * the emitted entry bytes, so comparison tracks them alongside role.
+   */
+  "fpga-bitstream-entry": declaredFields(
+    "role",
+    "has_parity_bits",
+    "parity_sha256",
+    "overwrite_count",
+  ),
   "qualcomm-mbn":
     "Its header and hash-segment facts come from the image's own bytes, which content comparison covers. Signatures are located, not verified.",
   "apple-img4":
