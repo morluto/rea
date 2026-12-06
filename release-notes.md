@@ -1622,6 +1622,7 @@
 * **cli:** share successful token-window expectations ([#17660](https://github.com/morluto/rea/issues/17660)) ([32e23a6](https://github.com/morluto/rea/commit/32e23a6d5ff62cec97ce740854eebcadc7cff66a))
 * **cli:** share the advertised schema field group ([#17629](https://github.com/morluto/rea/issues/17629)) ([764cac0](https://github.com/morluto/rea/commit/764cac0545c58fadecf7a29356a27c232fa4f37c))
 * **cli:** share the objdump cleanup failure fixture ([#17529](https://github.com/morluto/rea/issues/17529)) ([1134d19](https://github.com/morluto/rea/commit/1134d19401eb2183f1af6608bda187f486c456eb))
+* **cli:** share the stub availability response ([#17666](https://github.com/morluto/rea/issues/17666)) ([7773594](https://github.com/morluto/rea/commit/77735947043d7d91101d4e737b7a1ad62a744e7c))
 * **cli:** share timing flag fixture matrix ([#16327](https://github.com/morluto/rea/issues/16327)) ([b635ff7](https://github.com/morluto/rea/commit/b635ff751e53cb661016fe63d4ab32bd684f8c6d))
 * **cli:** share Unicode output capture setup ([#16307](https://github.com/morluto/rea/issues/16307)) ([246f63a](https://github.com/morluto/rea/commit/246f63a30469d5723e8b75916f6db48a9143efde))
 * combine unknown getter return assertions ([#17645](https://github.com/morluto/rea/issues/17645)) ([e21cffb](https://github.com/morluto/rea/commit/e21cffb43a0c13cb4bf82d9d0ede61472e492a41))
