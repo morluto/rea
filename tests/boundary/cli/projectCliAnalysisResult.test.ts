@@ -286,7 +286,7 @@ it("renders related_cli_flags and related_cli_commands from the CLI command regi
     ),
   ).toMatchObject({
     error: {
-      details: { related_cli_flags: { record_pairs: "--record_pairs" } },
+      details: { related_cli_flags: { record_pairs: "--record-pairs" } },
     },
   });
 });
