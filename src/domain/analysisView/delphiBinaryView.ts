@@ -28,6 +28,7 @@ import { viewParentIdentity } from "./viewParentIdentity.js";
  */
 const LIST_BYTES = 6 * 1024;
 const REQUIRES_BYTES = 2 * 1024;
+const SECTION_BYTES = 2 * 1024;
 
 const count = z.int().nonnegative();
 const formFields = delphiBinaryFieldsSchema.shape.forms.shape.items.element;
@@ -79,7 +80,13 @@ export const delphiBinarySummarySchema = delphiBinaryFieldsSchema
       .nullable(),
     vmt: z.strictObject({
       layouts: delphiBinaryFieldsSchema.shape.vmt.shape.layouts,
-      coverage: delphiBinaryFieldsSchema.shape.vmt.shape.coverage,
+      coverage: delphiBinaryFieldsSchema.shape.vmt.shape.coverage.extend({
+        sections: boundedList(
+          z.string(),
+          "Sections whose bytes were scanned for self-pointers, in section-table order",
+          SECTION_BYTES,
+        ),
+      }),
       class_count: count,
       published_method_count: count,
       published_field_count: count,
@@ -179,7 +186,10 @@ export const projectDelphiBinaryView = (
     package_info: packageSummary(report.package_info),
     vmt: {
       layouts: report.vmt.layouts,
-      coverage: report.vmt.coverage,
+      coverage: {
+        ...report.vmt.coverage,
+        sections: byteBoundedList(report.vmt.coverage.sections, SECTION_BYTES),
+      },
       class_count: classes.length,
       published_method_count: classes.reduce(
         (total, entry) => total + entry.published_methods.length,
