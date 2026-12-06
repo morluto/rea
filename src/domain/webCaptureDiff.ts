@@ -131,26 +131,8 @@ const accessibilityDimension = (
     "Accessibility tree, role, or text capture was incomplete in at least one observation.";
   if (!nodesComparable) return finishDimension([], reason);
   return compareDimension(
-    singleton(
-      "accessibility_tree",
-      digestCanonicalValue(
-        accessibilityProjection(
-          before.accessibility,
-          after.accessibility,
-          textComparable,
-        ),
-      ),
-    ),
-    singleton(
-      "accessibility_tree",
-      digestCanonicalValue(
-        accessibilityProjection(
-          after.accessibility,
-          before.accessibility,
-          textComparable,
-        ),
-      ),
-    ),
+    accessibilityMap(before.accessibility, after.accessibility, textComparable),
+    accessibilityMap(after.accessibility, before.accessibility, textComparable),
     beforeAccess.complete && afterAccess.complete && rolesComplete,
     reason,
   );
@@ -1529,15 +1511,15 @@ const accessibilityComparable = (
   return { text, nodes, complete };
 };
 
-const accessibilityProjection = (
+const accessibilityMap = (
   accessibility: WebPageInspection["accessibility"],
   other: WebPageInspection["accessibility"],
   includeText: boolean,
-): unknown => {
+): ReadonlyMap<string, string> => {
   const nodeIndexes = new Map(
     accessibility.nodes.map((node, index) => [node.node_id, index]),
   );
-  return {
+  const projection = {
     total_nodes: accessibility.total_nodes,
     nodes: accessibility.nodes.map((node, index) => ({
       parent_index:
@@ -1555,6 +1537,7 @@ const accessibilityProjection = (
         : {}),
     })),
   };
+  return singleton("accessibility_tree", digestCanonicalValue(projection));
 };
 
 const storageKeysComparable = (inspection: WebPageInspection): boolean =>
