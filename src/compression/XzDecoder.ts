@@ -219,7 +219,7 @@ const xzFooterPresent = (bytes: Uint8Array): boolean => {
   );
 };
 
-interface XzPreflight {
+export interface XzPreflight {
   readonly declaredUncompressed: number;
   readonly maxDictionaryBytes: number;
 }
@@ -229,7 +229,7 @@ interface XzPreflight {
  * byte buffer before any bytes reach the native decoder. Verifies CRCs,
  * declared uncompressed sizes, and every LZMA2 dictionary size property byte.
  */
-const inspectXzStreams = (
+export const inspectXzStreams = (
   bytes: Uint8Array,
   maxUncompressed?: number,
 ): Result<XzPreflight, XzDecodeFailure> => {

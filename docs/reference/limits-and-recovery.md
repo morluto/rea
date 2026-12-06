@@ -629,6 +629,13 @@ A Nintendo 64 ROM above 64 MiB (67,108,864 bytes) is refused as the fixed
 allowance "The Nintendo 64 ROM size allowance" (`n64.rom_bytes`). Retail
 cartridge masks stop at 64 MiB (512 Mbit). The reader refuses the file before
 swapping its bytes. This release has no runtime override.
+
+XZ tar inspection checks the complete compressed stream before native decoding.
+It refuses carriers above the 64 MiB compressed preflight allowance, or streams
+that declare an LZMA2 dictionary above 128 MiB. Both bounds protect preparation
+memory and have no runtime override in this release. Raising
+`artifact_limits.expanded_bytes` does not raise either bound; that control
+limits decompressed plaintext work separately.
 `artifact_limits.expanded_bytes` does not raise it. A v64 or n64 dump also
 counts a decoded copy of each member toward `artifact_limits.expanded_bytes`.
 
