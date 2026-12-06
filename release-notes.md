@@ -745,6 +745,7 @@
 * **firmware:** reuse vector table header context ([#16944](https://github.com/morluto/rea/issues/16944)) ([6815eb4](https://github.com/morluto/rea/commit/6815eb481fe0dd9d69c42dfc7ce4f4d3bf038f99))
 * **firmware:** share admitted-file decoder buffering ([#15198](https://github.com/morluto/rea/issues/15198)) ([22511ed](https://github.com/morluto/rea/commit/22511ed8c4a81ac2bdee2545ec9d425e4bab715e))
 * **firmware:** share ARM vector literal rows ([#17080](https://github.com/morluto/rea/issues/17080)) ([0413488](https://github.com/morluto/rea/commit/04134884455fd3fe9dc336d8799f665b10857f69))
+* **firmware:** share backward rescan control ([#17521](https://github.com/morluto/rea/issues/17521)) ([a4e5fc2](https://github.com/morluto/rea/commit/a4e5fc26471133b7eece305b8faff318284edb10))
 * **firmware:** share CMSIS-SVD XML device admission ([#16778](https://github.com/morluto/rea/issues/16778)) ([ad3014f](https://github.com/morluto/rea/commit/ad3014fddd8d142ae737a654b7251c64ad35608a))
 * **firmware:** share compressed RISC-V access observations ([#17086](https://github.com/morluto/rea/issues/17086)) ([3543aee](https://github.com/morluto/rea/commit/3543aeec776b12f17c6827914cc584ded7b15364))
 * **firmware:** share devicetree phandle declaration rules ([#17165](https://github.com/morluto/rea/issues/17165)) ([f6f3f5c](https://github.com/morluto/rea/commit/f6f3f5cfce48aedf040e146c95b9892592d56d39))
