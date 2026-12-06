@@ -14,6 +14,12 @@ import {
 } from "../../../src/cli/cliOutput.js";
 import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
 
+const parseJsonLines = (text: string): unknown[] =>
+  text
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+
 const source = [{ selected: 1 }, { other: 2 }, { selected: null }];
 
 const freezeRecursively = <T>(value: T): T => {
@@ -97,10 +103,7 @@ it("keeps index and open-ended selections consistent in JSON Lines", async () =>
     "jsonl",
     "rows[0].name,rows[-1,].name",
   );
-  const records = output
-    .trimEnd()
-    .split("\n")
-    .map((line) => JSON.parse(line));
+  const records = parseJsonLines(output);
   expect(records.slice(0, -1)).toEqual([{ name: "first" }, { name: "third" }]);
   expect(records.at(-1)).toMatchObject({
     $rea: "jsonl/v1",
@@ -330,10 +333,7 @@ it.each(
       ...(full ? ["--full-output"] : []),
     ]);
     if (full && format === "jsonl") {
-      const records = text
-        .trimEnd()
-        .split("\n")
-        .map((line) => JSON.parse(line));
+      const records = parseJsonLines(text);
       expect(records.slice(0, -1)).toEqual([1, null, null]);
       expect(records.at(-1)).toMatchObject({
         $rea: "jsonl/v1",
@@ -527,12 +527,7 @@ it.each(["json", "jsonl", "yaml", "toon", "md"] as const)(
     expect(outputs[0]).toBe(outputs[1]);
     if (format === "json") expect(JSON.parse(outputs[0]!)).toEqual(expected);
     else if (format === "jsonl")
-      expect(
-        outputs[0]!
-          .trimEnd()
-          .split("\n")
-          .map((line) => JSON.parse(line)),
-      ).toEqual(expected);
+      expect(parseJsonLines(outputs[0]!)).toEqual(expected);
     else if (format === "md")
       expect(outputs[0]).toBe(renderCliDocument(expected, format, false));
     else expect(outputs[0]).toBe(`${formatCliOutput(expected, format)}\n`);
@@ -553,12 +548,7 @@ it.each(["json", "jsonl", "yaml", "toon", "md"] as const)(
     const output = await runFilteredCli(value, format, "selected");
     if (format === "json") expect(JSON.parse(output)).toEqual([1, null, null]);
     else if (format === "jsonl")
-      expect(
-        output
-          .trimEnd()
-          .split("\n")
-          .map((line) => JSON.parse(line)),
-      ).toEqual([1, null, null]);
+      expect(parseJsonLines(output)).toEqual([1, null, null]);
     else if (format === "md") expect(output).toBe("\\[1,null,null\\]\n");
     else expect(output).toBe(`${formatCliOutput(selected, format)}\n`);
     expect(value).toEqual([{ selected: 1 }, {}, { selected: null }]);
@@ -586,12 +576,7 @@ it.each(["json", "jsonl", "yaml", "toon", "md"] as const)(
     expect(outputs[0]).toBe(outputs[1]);
     if (format === "json") expect(JSON.parse(outputs[0]!)).toEqual(expected);
     else if (format === "jsonl")
-      expect(
-        outputs[0]!
-          .trimEnd()
-          .split("\n")
-          .map((line) => JSON.parse(line)),
-      ).toEqual(expected);
+      expect(parseJsonLines(outputs[0]!)).toEqual(expected);
     else if (format === "md")
       expect(outputs[0]).toBe(renderCliDocument(expected, format, false));
     else expect(outputs[0]).toBe(`${formatCliOutput(expected, format)}\n`);
