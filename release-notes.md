@@ -372,6 +372,7 @@
 * **android:** share sparse output-size arithmetic ([#16949](https://github.com/morluto/rea/issues/16949)) ([27c2293](https://github.com/morluto/rea/commit/27c2293f01c537ed48e1ad747ad5ea8577e486a2))
 * **android:** share super table record context ([#16010](https://github.com/morluto/rea/issues/16010)) ([a7c1206](https://github.com/morluto/rea/commit/a7c1206b5bfce9c78a37af9270f221b533aedf20))
 * **api-contract:** share parser heap admission ([#15725](https://github.com/morluto/rea/issues/15725)) ([cacaefe](https://github.com/morluto/rea/commit/cacaefe8f827b6bc01ea511df04380a2bd410805))
+* **api:** share OpenAPI view row selection ([#17448](https://github.com/morluto/rea/issues/17448)) ([417d567](https://github.com/morluto/rea/commit/417d5673afba03061304bbc33a60fb93b2c8fbc7))
 * **apktool:** derive unavailable string counts from status ([#16130](https://github.com/morluto/rea/issues/16130)) ([727331e](https://github.com/morluto/rea/commit/727331ed9571f8afe640658d376cf9e224bf4c12))
 * **apktool:** share decoded string table projection ([#16597](https://github.com/morluto/rea/issues/16597)) ([ce40316](https://github.com/morluto/rea/commit/ce40316185a3e11c85943449f04d0287f11a36a0))
 * **apple-ips:** share lossless JSON container parsing ([#15730](https://github.com/morluto/rea/issues/15730)) ([3454894](https://github.com/morluto/rea/commit/34548945c5d20bf24a55c1bd058f1d55b2fd7291))
