@@ -205,9 +205,9 @@ export class SquirrelPackageProvider {
     // A report that passed the final identity check survives a failed or
     // cancelled close as a partial observation.
     let completed: SquirrelPackage | undefined;
-    // Every package check a RELEASES file triggers draws on one shared
-    // max_file_bytes allowance, so a long list cannot multiply the reads.
-    const siblingBytes = new Budget(input.max_file_bytes);
+    // max_file_bytes is one total for the selected file and every package a
+    // RELEASES entry names, so a long list cannot multiply the reads.
+    const readBytes = new Budget(input.max_file_bytes);
     try {
       return await this.#resources.run(async () =>
         withStableArtifactHandle<Result<SquirrelPackage, never>>(
@@ -219,6 +219,8 @@ export class SquirrelPackageProvider {
             resourceScope: this.#resources,
             onIdentity: (verified) => {
               identity = verified;
+              // The identity pass already bounded the file by max_file_bytes.
+              readBytes.chargeOverCommitting(verified.bytes);
             },
             onVerifiedResult: (verified) => {
               if (verified.ok) completed = verified.value;
@@ -237,7 +239,7 @@ export class SquirrelPackageProvider {
                   observeSibling: (filename) =>
                     this.#observeSibling(
                       join(dirname(input.path), filename),
-                      siblingBytes,
+                      readBytes,
                       options?.signal,
                     ),
                 },
@@ -252,7 +254,7 @@ export class SquirrelPackageProvider {
 
   /**
    * SHA-1 and length of one package file a RELEASES entry names, in one stable
-   * pass charged to the inspection's shared package-check allowance.
+   * pass charged to the inspection's max_file_bytes total.
    */
   async #observeSibling(
     path: string,
@@ -277,7 +279,7 @@ export class SquirrelPackageProvider {
       return {
         status: "not-checked",
         path,
-        reason: `The package is ${String(stat.size)} bytes, above the ${String(allowance.remaining)} bytes left of max_file_bytes (${String(allowance.maximum)}), which all package checks share.`,
+        reason: `The package is ${String(stat.size)} bytes, above the ${String(allowance.remaining)} bytes left of max_file_bytes (${String(allowance.maximum)}), which the selected file and all package checks share.`,
       };
     const hash = createHash("sha1");
     try {
