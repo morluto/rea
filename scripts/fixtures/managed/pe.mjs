@@ -294,6 +294,7 @@ const metadataStreamHeader = (relativeOffset, size, name) => {
  * @param {Buffer} strings
  * @param {Buffer} guid
  * @param {Buffer} blob
+ * @param {Buffer} [userStrings] A #US heap; omitted, the root has four streams.
  */
 const metadataRoot = (tables, strings, guid, blob, userStrings) => {
   const version = Buffer.from("v4.0.30319\0\0", "utf8");
