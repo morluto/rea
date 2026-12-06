@@ -61,6 +61,7 @@ import { Buffer } from "node:buffer";
  *     readonly signature: Buffer;
  *   }[];
  *   readonly userStrings?: readonly string[];
+ *   readonly nestedClasses?: readonly (readonly [number, number])[];
  * }} ManagedPeFixtureOptions
  */
 /** A method whose metadata row has an RVA. @typedef {ManagedPeFixtureMethod & { readonly rva: number }} PlacedFixtureMethod */
@@ -533,6 +534,14 @@ const buildManagedMetadata = (options, methods) => {
     [40, [manifestResourceRow(resourceName)]],
   ]);
   if (constantRows.length > 0) rows.set(11, constantRows);
+  // NestedClass rows: [nested TypeDef row, enclosing TypeDef row].
+  if (options.nestedClasses !== undefined)
+    rows.set(
+      41,
+      options.nestedClasses.map(([nested, enclosing]) =>
+        Buffer.concat([u16(nested), u16(enclosing)]),
+      ),
+    );
   if (pinvokeModuleName !== null)
     rows.set(26, [moduleRefRow(pinvokeModuleName)]);
   if (pinvokeImportName !== null)
@@ -558,6 +567,27 @@ const buildManagedMetadata = (options, methods) => {
 };
 
 /**
+ * ECMA-335 II.24.2.4: the terminal byte is 1 when a UTF-16 unit has a
+ * non-zero high byte or a low byte in 0x01-0x08, 0x0E-0x1F, 0x27, 0x2D or 0x7F.
+ * @param {string} value
+ */
+const userStringTerminal = (value) => {
+  for (let index = 0; index < value.length; index += 1) {
+    const unit = value.charCodeAt(index);
+    if (
+      unit > 0xff ||
+      (unit >= 0x01 && unit <= 0x08) ||
+      (unit >= 0x0e && unit <= 0x1f) ||
+      unit === 0x27 ||
+      unit === 0x2d ||
+      unit === 0x7f
+    )
+      return 1;
+  }
+  return 0;
+};
+
+/**
  * A #US heap holding `values` in order, with each literal's heap offset: an
  * `ldstr` operand is `0x70000000 | offset`.
  * @param {readonly string[]} values
@@ -573,7 +603,11 @@ export const managedUserStringHeap = (values) => {
     if (text.length + 1 > 0x7f)
       throw new RangeError("Managed PE fixture user string is too long");
     offsets.push(size);
-    chunks.push(Buffer.from([text.length + 1]), text, Buffer.from([0]));
+    chunks.push(
+      Buffer.from([text.length + 1]),
+      text,
+      Buffer.from([userStringTerminal(value)]),
+    );
     size += text.length + 2;
   }
   return { heap: Buffer.concat(chunks), offsets };
