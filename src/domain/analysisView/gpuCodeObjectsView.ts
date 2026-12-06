@@ -15,7 +15,11 @@ import {
   type GpuCodeObjects,
 } from "../gpu/gpuCodeObjects.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
-import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
+import {
+  filterSet,
+  matchingViewFields,
+  pickSourceOrderedFields,
+} from "./selectViewRows.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -292,31 +296,31 @@ export const projectGpuCodeObjectsView = (
     });
   }
   const targets = filterSet(view.targets);
-  const ids = filterSet(view.ids);
-  const objectIds = filterSet(
-    view.collection === "kernels" ? view.object_ids : undefined,
-  );
-  const names = filterSet(
-    view.collection === "kernels" ? view.names : undefined,
-  );
+  const kernels = view.collection === "kernels" ? view : undefined;
+  const matchesFields = matchingViewFields<{
+    id: string;
+    object_id?: string;
+    name?: string;
+  }>([
+    ["id", view.ids],
+    ["object_id", kernels?.object_ids],
+    ["name", kernels?.names],
+  ]);
   const rows =
     view.collection === "objects"
       ? report.objects
       : view.collection === "targets"
         ? targetRows
         : report.kernels;
-  const matchesTarget = (row: (typeof rows)[number]): boolean => {
-    if (targets === undefined) return true;
-    const target =
-      "target" in row ? row.target : byId.get(row.object_id)?.target;
-    return target !== null && target !== undefined && targets.has(target);
-  };
-  const matches = (row: (typeof rows)[number]): boolean =>
-    (ids === undefined || ids.has(row.id)) &&
-    (objectIds === undefined ||
-      ("object_id" in row && objectIds.has(row.object_id))) &&
-    (names === undefined || ("name" in row && names.has(row.name))) &&
-    matchesTarget(row);
+  const matches: ((row: (typeof rows)[number]) => boolean) | undefined =
+    targets === undefined
+      ? matchesFields
+      : (row) => {
+          if (matchesFields?.(row) === false) return false;
+          const target =
+            "target" in row ? row.target : byId.get(row.object_id)?.target;
+          return target !== null && target !== undefined && targets.has(target);
+        };
   const defaults =
     view.collection === "kernels"
       ? [
@@ -352,13 +356,7 @@ export const projectGpuCodeObjectsView = (
     rows,
     view,
     {
-      matches:
-        ids === undefined &&
-        objectIds === undefined &&
-        names === undefined &&
-        targets === undefined
-          ? undefined
-          : matches,
+      matches,
       project,
     },
     {
