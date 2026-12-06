@@ -13,6 +13,7 @@ export const TIZEN_PACKAGE_FORMAT = "tizen-package";
 export const WEBOS_PACKAGE_FORMAT = "webos-package";
 
 const uint = z.number().int().min(0).max(0xffffffff);
+const safeSize = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 
 /** Hard ceiling on the caller-selected input read budget. */
 export const MAX_TV_PACKAGE_FILE_BYTES = 536870912;
@@ -230,7 +231,7 @@ const artifactHeaderSchema = z.strictObject({
 const interestingMemberSchema = z.strictObject({
   path: z.string(),
   kind: z.enum(TV_INTERESTING_MEMBER_KINDS),
-  bytes: uint.nullable(),
+  bytes: safeSize.nullable(),
   sha256: digestSchema.nullable(),
 });
 
@@ -289,8 +290,8 @@ export const tizenPackageSchema = z.strictObject({
   contents: z.array(
     z.strictObject({
       path: z.string(),
-      bytes: uint,
-      compressed_bytes: uint,
+      bytes: safeSize,
+      compressed_bytes: safeSize,
       kind: z.enum(TV_MEMBER_KINDS),
       encrypted: z.boolean(),
     }),
@@ -351,7 +352,7 @@ export const webosPackageSchema = z.strictObject({
   contents: z.array(
     z.strictObject({
       path: z.string(),
-      bytes: uint,
+      bytes: safeSize,
       kind: z.enum(TV_MEMBER_KINDS),
       link_target: z.string().nullable(),
     }),

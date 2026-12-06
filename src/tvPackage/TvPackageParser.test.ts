@@ -3,6 +3,7 @@ import * as xmlDocument from "../domain/xmlDocument.js";
 import {
   inspectTizenPackageInputSchema,
   inspectWebosPackageInputSchema,
+  tizenPackageSchema,
 } from "../domain/tvPackage/tvPackage.js";
 import { parseTizenPackage, TIZEN_LIMITATIONS } from "./TizenPackageParser.js";
 import { parseWebosPackage } from "./WebosPackageParser.js";
@@ -82,6 +83,22 @@ const tizenInput = inspectTizenPackageInputSchema.parse({ path: "/app.wgt" });
 const webosInput = inspectWebosPackageInputSchema.parse({ path: "/app.ipk" });
 
 describe("TV package archive fixtures", () => {
+  it("accepts ZIP64 declared member sizes", async () => {
+    const result = await parseTizenPackage(
+      await zipFixture([["index.html", "html"]]),
+      tizenInput,
+    );
+    const member = result.contents[0]!;
+    expect(
+      tizenPackageSchema.safeParse({
+        ...result,
+        artifact: { path: "/app.wgt", bytes: 4, sha256: "0".repeat(64) },
+        contents: [
+          { ...member, bytes: 5_000_000_000, compressed_bytes: 5_000_000_000 },
+        ],
+      }).success,
+    ).toBe(true);
+  });
   it.each([
     '<tizen:privilege xmlns:tizen="http://tizen.org/ns/widgets" name="local"/>',
     '<privilege xmlns="http://tizen.org/ns/widgets" name="local"/>',
