@@ -156,6 +156,20 @@ release names as its own:
 - the Electron application ASAR or unpacked `resources/app` folder, so managed
   or native helpers it bundles do not lead.
 
+Three probes point at readers for content the scan recognises:
+
+- `inspect_artifact` for a managed assembly whose CLI header declares a
+  Resources directory, such as a WPF assembly with its `.g.resources`. Extract
+  that set, then decode its `.baml` views with `inspect_baml`. Localized
+  satellite assemblies (`*.resources.dll`) get no probe each; `deferred_probes`
+  counts them as one `satellite-resources` group.
+- `recover_protobuf_descriptors` for each of the release's own assemblies when
+  `Google.Protobuf.dll` ships with it.
+- `inspect_uniffi_library` for a PE library whose export directory, up to
+  256 KiB, names UniFFI scaffolding (`ffi_<namespace>_uniffi_contract_version`
+  or `UNIFFI_META_*`). The rationale names the namespace when the contract
+  function is found.
+
 `dependency` probes read the other managed assemblies. Runtime and framework
 facades (`System.*`, `Microsoft.*`, `mscorlib`, `netstandard`, WPF assemblies,
 `Mono.*`, `UnityEngine.*`) get no probe each. Instead, `deferred_probes` counts
