@@ -1,49 +1,61 @@
 import { sha256 as hash } from "../../tests/support/sha256.js";
 
 import type { NativeLoadImageObservation } from "../domain/native/nativeLoadImage.js";
+import type { ArchitectureVariant } from "../domain/architectureVariant.js";
 import type {
-  BinaryTarget,
+  FamilyRawBinaryTarget,
   RawBinaryLoad,
+  RawBinaryTarget,
 } from "../domain/binaryTargetTypes.js";
+import { rawLoadAtEntry } from "../domain/rawBinary.fixture.js";
 import { ghidraRawBinaryLanguage } from "./GhidraRawBinaryLanguage.js";
 
+/** An ARM image of one `bx lr`, the default raw-binary file. */
+export const armBxLrImage = (): Buffer => Buffer.from("1eff2fe1", "hex");
+
 /**
- * An ARM raw-binary target, its snapshot facts and the import Ghidra reports
- * for it, all derived from `bytes` mapped at the load's base. The default is
- * a legacy load of an ARM `bx lr` at its entry.
+ * A raw-binary target, its snapshot facts and the import Ghidra reports for
+ * it, all derived from `bytes` mapped at the load's base. A load with a
+ * provider language names no family; any other load is an ARM-family target.
+ * The default is a legacy load of an ARM `bx lr` at its entry.
  */
 export const fixtureRawBinaryLoadImage = (
-  bytes: Buffer = Buffer.from("1eff2fe1", "hex"),
-  rawLoad: RawBinaryLoad = {
-    baseAddress: "0x8000000",
-    entryPoint: "0x8000000",
-    entrySource: { kind: "caller" },
-  },
+  bytes: Buffer = armBxLrImage(),
+  rawLoad: RawBinaryLoad = rawLoadAtEntry("0x8000000"),
 ): {
   snapshot: { sha256: string; bytes: number };
-  target: Extract<BinaryTarget, { format: "raw-binary" }>;
+  target: RawBinaryTarget;
   observation: NativeLoadImageObservation;
 } => {
   const digest = hash(bytes);
   const last = BigInt(rawLoad.baseAddress) + BigInt(bytes.length) - 1n;
+  const identity = {
+    path: "/tmp/ecu.bin",
+    sha256: digest,
+    kind: "executable",
+    format: "raw-binary",
+  } as const;
+  const target: RawBinaryTarget =
+    rawLoad.providerLanguage === undefined
+      ? {
+          ...identity,
+          architecture: "arm",
+          availableArchitectures: ["arm"],
+          rawLoad,
+        }
+      : { ...identity, availableArchitectures: [], rawLoad };
+  const language = ghidraRawBinaryLanguage(target);
+  // A family pins its default space; a caller-selected language does not.
+  const space = language.defaultAddressSpace ?? "ram";
   return {
     snapshot: { sha256: digest, bytes: bytes.length },
-    target: {
-      path: "/tmp/ecu.bin",
-      sha256: digest,
-      kind: "executable",
-      format: "raw-binary",
-      architecture: "arm",
-      availableArchitectures: ["arm"],
-      rawLoad,
-    },
+    target,
     observation: {
       executable_format: "Raw Binary",
-      language_id: ghidraRawBinaryLanguage("arm", rawLoad.architectureVariant)
-        .languageId,
-      compiler_spec_id: "default",
+      language_id: language.languageId,
+      compiler_spec_id: language.compilerSpecId,
       image_base: "0x0",
-      default_address_space: "ram",
+      default_address_space: space,
       source_files: [
         {
           name: "ecu.bin",
@@ -57,7 +69,7 @@ export const fixtureRawBinaryLoadImage = (
           block: "ram",
           start: rawLoad.baseAddress,
           end: `0x${last.toString(16)}`,
-          address_space: "ram",
+          address_space: space,
           initialized: true,
           loaded: true,
           overlay: false,
@@ -76,3 +88,23 @@ export const fixtureRawBinaryLoadImage = (
     },
   };
 };
+
+/** A 6809 image for caller-selected-language loads: nop; nop; bra . */
+export const m6809Image = (): Buffer => Buffer.from("121220fe", "hex");
+
+/** A family raw target at 0x0, for bindings that read only the family and variant. */
+export const familyRawTarget = (
+  architecture: FamilyRawBinaryTarget["architecture"],
+  architectureVariant?: ArchitectureVariant,
+): RawBinaryTarget => ({
+  path: "/tmp/image.bin",
+  sha256: "a".repeat(64),
+  kind: "executable",
+  format: "raw-binary",
+  architecture,
+  availableArchitectures: [architecture],
+  rawLoad: {
+    ...rawLoadAtEntry("0x0"),
+    ...(architectureVariant === undefined ? {} : { architectureVariant }),
+  },
+});

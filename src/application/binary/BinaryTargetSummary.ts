@@ -4,6 +4,7 @@ import type {
 } from "../../domain/binaryTargetTypes.js";
 
 import { liveBinaryTargetSummarySchema } from "../../domain/liveBinaryTargetSummary.js";
+import { providerLanguageIdentity } from "../../domain/providerLanguage.js";
 import {
   isLegacyRawLoad,
   rawLoadAddressFields,
@@ -12,7 +13,20 @@ import {
 /** A legacy-equivalent load reports only its entry, exactly as before. */
 const rawLoadSummary = (load: RawBinaryLoad) => ({
   entry_point: load.entryPoint,
-  ...(isLegacyRawLoad(load) ? {} : rawLoadAddressFields(load)),
+  ...(isLegacyRawLoad(load)
+    ? {}
+    : {
+        ...rawLoadAddressFields(load),
+        // REA checks a provider language against its catalog, not its decoding.
+        ...(load.providerLanguage === undefined
+          ? {}
+          : {
+              provider_language: {
+                ...providerLanguageIdentity(load.providerLanguage),
+                verification: "unverified",
+              },
+            }),
+      }),
 });
 
 /** Preserve the admitted target interpretation in public lifecycle results. */

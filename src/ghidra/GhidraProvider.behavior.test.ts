@@ -70,7 +70,10 @@ import {
   fixtureDosComLoaderLoadImage,
   compareDosClientFixture,
 } from "./GhidraLoadImage.fixture.js";
-import { fixtureRawBinaryLoadImage } from "./GhidraRawBinaryLoadImage.fixture.js";
+import {
+  armBxLrImage,
+  fixtureRawBinaryLoadImage,
+} from "./GhidraRawBinaryLoadImage.fixture.js";
 import {
   nativeAotPeDigest,
   nativeAotPeFixture,
@@ -93,7 +96,10 @@ import {
 import { parseConfig } from "../config/parseConfig.js";
 import { runtimeAnalysisConfig } from "../config/runtimeAnalysisSettings.js";
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
-import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
+import type {
+  BinaryTarget,
+  XtensaElfMetadata,
+} from "../domain/binaryTargetTypes.js";
 import { parseExecutableHeader } from "../domain/binaryTarget.js";
 import { elf, thinMach } from "../domain/binaryTarget.fixture.js";
 import { GhidraProvider } from "./GhidraProvider.js";
@@ -111,6 +117,7 @@ import {
   AnalysisCancelledError,
 } from "../domain/analysisErrorCore.js";
 import type { GhidraInstallationHost } from "./GhidraInstallation.js";
+import { simulatedLanguageModule } from "./GhidraInstallation.fixture.js";
 import {
   GHIDRA_MUTATING_OPERATIONS,
   GHIDRA_SESSION_CAPABILITIES,
@@ -633,6 +640,8 @@ describe("Ghidra Xtensa ELF support", () => {
     if (!parsed.ok || parsed.value.architecture !== "xtensa")
       throw new Error("Expected valid Xtensa ELF target");
     // Target resolution adds what `.xtensa.info` declares to the header facts.
+    // The spread supplies `architecture`, which TypeScript cannot use to select
+    // the Xtensa variant as the contextual type, so the facts name their type.
     const target: BinaryTarget = {
       path: "/tmp/esp32s3.elf",
       sha256: "a".repeat(64),
@@ -642,7 +651,7 @@ describe("Ghidra Xtensa ELF support", () => {
         ...parsed.value.xtensa,
         abi: { status: "declared", abi: "windowed" },
         literals: { status: "declared", literals: "pc-relative" },
-      },
+      } satisfies XtensaElfMetadata,
     };
     const ghidra = provider();
     expect(ghidra.inspectTargetSupport(target)).toMatchObject({
@@ -874,11 +883,10 @@ describe("Ghidra platform support", () => {
       const directory = await createTestTempDirectory(
         "rea-arm-profile-language-",
       );
-      const languages = join(
+      const languages = await simulatedLanguageModule(
         directory,
-        "Ghidra/Processors/fixture/data/languages",
+        "Ghidra/Processors/fixture",
       );
-      await mkdir(languages, { recursive: true });
       await writeFile(
         join(languages, "fixture.ldefs"),
         `<language_definitions><language processor="${architecture === "arm" ? "ARM" : "AARCH64"}" endian="little" size="${architecture === "arm" ? 32 : 64}" variant="fixture" id="${languageId}"><compiler name="Visual Studio" spec="fixture.cspec" id="windows"/></language></language_definitions>`,
@@ -7555,10 +7563,11 @@ it("commits native coordinates independently of analyzer choices and preserves r
   expect(functionCoordinateContextsEqual(baseline, changedOptions)).toBe(true);
   const raw = fixtureRawBinaryLoadImage().target;
   const rawProfile = await resolve(defaultProvider, raw);
-  const shifted = await resolve(defaultProvider, {
-    ...raw,
-    rawLoad: rawLoadAtEntry("0x8001000"),
-  });
+  const shifted = await resolve(
+    defaultProvider,
+    fixtureRawBinaryLoadImage(armBxLrImage(), rawLoadAtEntry("0x8001000"))
+      .target,
+  );
   expect(rawProfile.parameters.function_coordinate_context).toMatchObject({
     kind: "native-function-coordinate-context-v1",
     selected_image: null,

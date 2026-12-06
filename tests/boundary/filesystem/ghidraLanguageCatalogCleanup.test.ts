@@ -11,6 +11,8 @@ import { projectAnalysisError } from "../../../src/domain/analysisErrorProjectio
 import { ghidraFileDialect } from "../../../src/ghidra/GhidraFileArtifacts.js";
 import { classifyProviderFailure } from "../../../src/providers/classifyProviderFailure.js";
 import { readGhidraLanguageCatalog } from "../../../src/ghidra/GhidraLanguageCatalog.js";
+import { catalogLanguage } from "../../fixtures/ghidraLanguageCatalog.js";
+import { simulatedLanguageModule } from "../../../src/ghidra/GhidraInstallation.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
 
@@ -37,7 +39,7 @@ const { controls, directoryControls, barrier } = vi.hoisted(() => {
     controls: new Map<string, FileControl>(),
     directoryControls: new Map<
       string,
-      (entries: readonly string[]) => Promise<void>
+      (entries: readonly unknown[]) => Promise<void>
     >(),
     barrier: {
       reset: (expected: number) => {
@@ -59,9 +61,9 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return {
     ...actual,
-    readdir: async (path: Parameters<typeof actual.readdir>[0]) => {
-      const entries = await actual.readdir(path);
-      await directoryControls.get(String(path))?.(entries);
+    readdir: async (...args: Parameters<typeof actual.readdir>) => {
+      const entries = await actual.readdir(...args);
+      await directoryControls.get(String(args[0]))?.(entries);
       return entries;
     },
     open: async (...args: Parameters<typeof actual.open>) => {
@@ -128,16 +130,26 @@ const control = (name: string, overrides: Partial<FileControl> = {}) => {
   return value;
 };
 
+const definition = (name: string): string =>
+  `<language_definitions><language id="${name}:LE:32:default"/></language_definitions>`;
+const definitionPath = (root: string, name: string): string =>
+  join(root, "Ghidra/Processors", name, "data/languages", `${name}.ldefs`);
+
 const installation = async (name: string): Promise<string> => {
   const root = await createTestTempDirectory("rea-ghidra-ldefs-cleanup-");
-  const languages = join(root, "Ghidra/Processors", name, "data/languages");
-  await mkdir(languages, { recursive: true });
-  await writeFile(
-    join(languages, `${name}.ldefs`),
-    `<language_definitions><language id="${name}:LE:32:default"/></language_definitions>`,
-  );
+  await simulatedLanguageModule(root, `Ghidra/Processors/${name}`);
+  await writeFile(definitionPath(root, name), definition(name));
   return root;
 };
+
+/** The catalog entries that `installation(name)` wrote under `root`. */
+const catalogOf = (root: string, name: string) => [
+  catalogLanguage(
+    `${name}:LE:32:default`,
+    definitionPath(root, name),
+    definition(name),
+  ),
+];
 
 const scopes: ArtifactResourceScope[] = [];
 const scope = (): ArtifactResourceScope => {
@@ -161,14 +173,12 @@ it.for(["installation roots", "module directories"] as const)(
   "reports cancellation while completing an empty scan of %s",
   async (stage) => {
     const root = await createTestTempDirectory("rea-ghidra-ldefs-empty-");
-    const directory = join(
-      root,
+    const directory =
       stage === "installation roots"
-        ? "Ghidra/Extensions"
-        : "Ghidra/Processors/x86/data/languages",
-    );
+        ? join(root, "Ghidra/Extensions")
+        : await simulatedLanguageModule(root, "Ghidra/Processors/x86");
     await mkdir(directory, { recursive: true });
-    const gate = phaseGate<readonly string[]>();
+    const gate = phaseGate<readonly unknown[]>();
     directoryControls.set(directory, (entries) => gate.hold(entries));
     const resources = scope();
     const controller = new AbortController();
@@ -217,15 +227,12 @@ it("refuses an already cancelled catalog before reading the installation", async
 
 it("reports the lowest selected directory failure after another directory fails first", async () => {
   const root = await createTestTempDirectory("rea-ghidra-ldefs-selection-");
-  const earlier = join(root, "Ghidra/Processors/a/data/languages");
-  const later = join(root, "Ghidra/Processors/b/data/languages");
+  const earlier = await simulatedLanguageModule(root, "Ghidra/Processors/a");
+  const later = await simulatedLanguageModule(root, "Ghidra/Processors/b");
   const held = phaseGate();
   const laterFailed = phaseArrival();
   const makeFailure = (path: string) =>
     Object.assign(new Error("directory read denied"), { code: "EACCES", path });
-  await Promise.all(
-    [earlier, later].map((directory) => mkdir(directory, { recursive: true })),
-  );
   const primary = makeFailure(earlier);
   directoryControls.set(earlier, () => held.hold());
   directoryControls.set(later, async () => {
@@ -275,9 +282,7 @@ it("blocks nonempty and empty reads until the caller scope releases the same des
 
   retained.closeFails = false;
   const catalog = await readGhidraLanguageCatalog(nextRoot, resources);
-  expect(catalog.definitions).toEqual([
-    { id: "x86:LE:32:default", compilerSpecIds: [] },
-  ]);
+  expect(catalog.definitions).toEqual(catalogOf(nextRoot, "x86"));
   expect(retained.closeCalls).toBe(4);
   expect(next.opens).toBe(1);
   expect(resources.hasPending).toBe(false);
@@ -289,13 +294,9 @@ it("keeps one scope's retained close out of another scope", async () => {
   await expect(
     readGhidraLanguageCatalog(await installation("isolated"), failed),
   ).rejects.toBeInstanceOf(ArtifactReaderFailure);
-  const catalog = await readGhidraLanguageCatalog(
-    await installation("x86"),
-    scope(),
-  );
-  expect(catalog.definitions).toEqual([
-    { id: "x86:LE:32:default", compilerSpecIds: [] },
-  ]);
+  const x86 = await installation("x86");
+  const catalog = await readGhidraLanguageCatalog(x86, scope());
+  expect(catalog.definitions).toEqual(catalogOf(x86, "x86"));
   expect(failed.hasPending).toBe(true);
 });
 
@@ -371,8 +372,10 @@ it("merges sibling cleanup observations and leases across concurrent definition 
   const root = await createTestTempDirectory("rea-ghidra-ldefs-multi-");
   for (let index = 0; index < 10; index += 1) {
     const name = `mod_${String(index).padStart(2, "0")}`;
-    const languages = join(root, "Ghidra/Processors", name, "data/languages");
-    await mkdir(languages, { recursive: true });
+    const languages = await simulatedLanguageModule(
+      root,
+      `Ghidra/Processors/${name}`,
+    );
     await writeFile(
       join(languages, `${name}.ldefs`),
       `<language_definitions><language id="${name}:LE:32:default"/></language_definitions>`,
@@ -406,13 +409,9 @@ it("merges sibling cleanup observations and leases across concurrent definition 
 
   first.closeFails = false;
   second.closeFails = false;
-  const recovered = await readGhidraLanguageCatalog(
-    await installation("x86"),
-    resources,
-  );
-  expect(recovered.definitions).toEqual([
-    { id: "x86:LE:32:default", compilerSpecIds: [] },
-  ]);
+  const x86 = await installation("x86");
+  const recovered = await readGhidraLanguageCatalog(x86, resources);
+  expect(recovered.definitions).toEqual(catalogOf(x86, "x86"));
   expect(first.closeCalls).toBe(2);
   expect(second.closeCalls).toBe(2);
   expect(resources.hasPending).toBe(false);
@@ -423,8 +422,10 @@ it("merges sibling cleanup observations and leases across concurrent definition 
 it("reports the denied definition as primary while owning a sibling close retry", async () => {
   const resources = scope();
   const root = await installation("denied");
-  const siblingDirectory = join(root, "Ghidra/Processors/stuck/data/languages");
-  await mkdir(siblingDirectory, { recursive: true });
+  const siblingDirectory = await simulatedLanguageModule(
+    root,
+    "Ghidra/Processors/stuck",
+  );
   await writeFile(
     join(siblingDirectory, "stuck.ldefs"),
     "<language_definitions/>",
