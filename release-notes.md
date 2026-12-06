@@ -521,6 +521,7 @@
 * **cli:** share destination write ownership ([#15815](https://github.com/morluto/rea/issues/15815)) ([02d8457](https://github.com/morluto/rea/commit/02d8457458871b9bfe8cb8398ee36b2139883ea6))
 * **cli:** share discovery failure answers ([#16580](https://github.com/morluto/rea/issues/16580)) ([b701cd3](https://github.com/morluto/rea/commit/b701cd35ee5bb8970a225ae0082ace0365bf74fc))
 * **cli:** share error command projection ([#16584](https://github.com/morluto/rea/issues/16584)) ([08dfb90](https://github.com/morluto/rea/commit/08dfb90b6f58ef3eb28913c514065ade25bfc2a5))
+* **cli:** share error detail projection ([#17506](https://github.com/morluto/rea/issues/17506)) ([030834a](https://github.com/morluto/rea/commit/030834ad9d9a8d9012af86f8691abf39ad99f197))
 * **cli:** share failure envelope rendering ([#16463](https://github.com/morluto/rea/issues/16463)) ([f937c81](https://github.com/morluto/rea/commit/f937c81af77cb260f4050e79250fe55dbae5b459))
 * **cli:** share failure output presentation ([#16202](https://github.com/morluto/rea/issues/16202)) ([54c2b14](https://github.com/morluto/rea/commit/54c2b1456b5ecfe1fe3361cc8f87bb4438c7c491))
 * **cli:** share formatting failure documents ([#16479](https://github.com/morluto/rea/issues/16479)) ([daa6a88](https://github.com/morluto/rea/commit/daa6a8842f134d055c4ad6493b46dc65568a32c1))
