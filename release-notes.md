@@ -1129,6 +1129,7 @@
 * **schema:** resolve output budget at advertisement ([#17465](https://github.com/morluto/rea/issues/17465)) ([eb9cb8a](https://github.com/morluto/rea/commit/eb9cb8a7c22cf31feb8e024715083a26836eae18))
 * **schema:** restore compact detail guidance directly ([#17445](https://github.com/morluto/rea/issues/17445)) ([b0abbfc](https://github.com/morluto/rea/commit/b0abbfc61f2933e3cc87c24d6bfd1128c4e2485b))
 * **schema:** reuse freshly reduced output schemas ([#17429](https://github.com/morluto/rea/issues/17429)) ([737c2a9](https://github.com/morluto/rea/commit/737c2a9250ded53955ae9806b7552e67abce865c))
+* **schema:** reuse input group selector facts ([#17471](https://github.com/morluto/rea/issues/17471)) ([c916862](https://github.com/morluto/rea/commit/c916862313f4c35a1de7fb3856530a6a6cb8ce08))
 * **schema:** reuse output pattern projections ([#17450](https://github.com/morluto/rea/issues/17450)) ([113368c](https://github.com/morluto/rea/commit/113368cc82a55668f35df8ba9b076bd20a41bea0))
 * **schema:** select output pattern path in one pass ([#17461](https://github.com/morluto/rea/issues/17461)) ([11da754](https://github.com/morluto/rea/commit/11da7544eb02d42cd744806415ec3a3768f65294))
 * **schema:** share changed schema fact recording ([#17401](https://github.com/morluto/rea/issues/17401)) ([6ced697](https://github.com/morluto/rea/commit/6ced6970fc1cbf5290527b5434e5648a6029af83))
