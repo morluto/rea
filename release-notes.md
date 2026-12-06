@@ -1671,6 +1671,7 @@
 * **javascript:** share terminal progress failure fixtures ([#16602](https://github.com/morluto/rea/issues/16602)) ([d15290f](https://github.com/morluto/rea/commit/d15290ff9a07308a167efa0dcca71bcb04dd145d))
 * **javascript:** share tRPC procedure expectations ([#17402](https://github.com/morluto/rea/issues/17402)) ([e5d13c1](https://github.com/morluto/rea/commit/e5d13c1eb0bcf858349c3932df56d6afa67544b0))
 * **javascript:** share unexported package import expectations ([#17266](https://github.com/morluto/rea/issues/17266)) ([b766906](https://github.com/morluto/rea/commit/b7669062ddaec67ad67ca4225bf56679f77f63eb))
+* **javascript:** share unknown loader fixture rows ([#17409](https://github.com/morluto/rea/issues/17409)) ([c5aefe3](https://github.com/morluto/rea/commit/c5aefe38fdf7504cac4ff1d9ff945a70c24324d2))
 * **javascript:** share unresolved path expectations ([#17045](https://github.com/morluto/rea/issues/17045)) ([d29fafc](https://github.com/morluto/rea/commit/d29fafc55310be76cce3bab22346aa9ae8ffa845))
 * **javascript:** share version comparison fixture nodes ([#15679](https://github.com/morluto/rea/issues/15679)) ([00b4f99](https://github.com/morluto/rea/commit/00b4f99a6624315057054cb438d992c0c310332f))
 * **javascript:** share Wakaru report execution fixtures ([#16593](https://github.com/morluto/rea/issues/16593)) ([d86ed5e](https://github.com/morluto/rea/commit/d86ed5e74fb2b8df27fd1d27e32d794cf39b870b))
