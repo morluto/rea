@@ -1121,6 +1121,7 @@
 * **sbom:** reuse Go module records for graph coverage ([#17451](https://github.com/morluto/rea/issues/17451)) ([d01a315](https://github.com/morluto/rea/commit/d01a315e3105953a00a6a52970c1f2aa9a7992c2))
 * **sbom:** share CycloneDX projection result type ([#16429](https://github.com/morluto/rea/issues/16429)) ([6697cfb](https://github.com/morluto/rea/commit/6697cfbee0a68dce09981fa111978438b5eedf48))
 * **sbom:** use one ordered dependency set ([#17424](https://github.com/morluto/rea/issues/17424)) ([bfbfd43](https://github.com/morluto/rea/commit/bfbfd4316d95e25490a35d8997fcd978d33aead1))
+* **schema:** build type-list branches once ([#17459](https://github.com/morluto/rea/issues/17459)) ([fc5fd50](https://github.com/morluto/rea/commit/fc5fd502b87675874d65f7742fc7483131c9589b))
 * **schema:** pass alias callback directly ([#17455](https://github.com/morluto/rea/issues/17455)) ([698e766](https://github.com/morluto/rea/commit/698e7660046cd8ade175d894af679968e0967b60))
 * **schema:** restore compact detail guidance directly ([#17445](https://github.com/morluto/rea/issues/17445)) ([b0abbfc](https://github.com/morluto/rea/commit/b0abbfc61f2933e3cc87c24d6bfd1128c4e2485b))
 * **schema:** reuse freshly reduced output schemas ([#17429](https://github.com/morluto/rea/issues/17429)) ([737c2a9](https://github.com/morluto/rea/commit/737c2a9250ded53955ae9806b7552e67abce865c))
