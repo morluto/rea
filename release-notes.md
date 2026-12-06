@@ -382,6 +382,7 @@
 * **apple:** reuse asset catalog coverage defaults ([#15938](https://github.com/morluto/rea/issues/15938)) ([c3e73a8](https://github.com/morluto/rea/commit/c3e73a808c0113b89611dad28718d8a83fffd9f0))
 * **apple:** reuse asset catalog record typing ([#16997](https://github.com/morluto/rea/issues/16997)) ([cdc40f3](https://github.com/morluto/rea/commit/cdc40f3f158974e383eb6c489ea0d280625e8ccf))
 * **apple:** reuse installer XML record budget results ([#17005](https://github.com/morluto/rea/issues/17005)) ([49dde7e](https://github.com/morluto/rea/commit/49dde7e16a4785d8b07f4a08d3670d4a4b2d712b))
+* **apple:** reuse keyed archive object class facts ([#17373](https://github.com/morluto/rea/issues/17373)) ([f776552](https://github.com/morluto/rea/commit/f77655285e64b3fe7c3c6da8e95784680fe75255))
 * **apple:** reuse the catalog output byte count ([#17368](https://github.com/morluto/rea/issues/17368)) ([ec7c038](https://github.com/morluto/rea/commit/ec7c038355be073f4a245212a64fc426abe5d7be))
 * **apple:** share asset rendition-name projection ([#16798](https://github.com/morluto/rea/issues/16798)) ([e27d75c](https://github.com/morluto/rea/commit/e27d75c44c55fcc4e150f9d60e0c5de59950e02c))
 * **apple:** share bundle executable error handling ([#15869](https://github.com/morluto/rea/issues/15869)) ([0b24390](https://github.com/morluto/rea/commit/0b243905e47cda04688af82788e069680d32324c))
