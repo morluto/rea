@@ -47,19 +47,18 @@ type CustomAttribute = ManagedArtifactInspection["attributes"][number];
 
 const publicKeyIdentity = (
   bytes: Buffer,
-  kind: "public-key" | "public-key-token",
+  flags: number,
   layout: ManagedMetadataLayout,
-): AssemblyIdentity["public_key"] => ({
-  kind: bytes.length === 0 ? "none" : kind,
-  byte_length: bytes.length,
-  sha256:
-    bytes.length === 0
-      ? null
-      : managedDecodeBudget(layout).digest(bytes, "sha256"),
-  token:
-    bytes.length === 0
-      ? null
-      : kind === "public-key"
+): AssemblyIdentity["public_key"] => {
+  if (bytes.length === 0)
+    return { kind: "none", byte_length: 0, sha256: null, token: null };
+  const kind = (flags & 1) === 0 ? "public-key-token" : "public-key";
+  return {
+    kind,
+    byte_length: bytes.length,
+    sha256: managedDecodeBudget(layout).digest(bytes, "sha256"),
+    token:
+      kind === "public-key"
         ? Buffer.from(managedDecodeBudget(layout).digest(bytes, "sha1"), "hex")
             .subarray(-8)
             .reverse()
@@ -67,7 +66,8 @@ const publicKeyIdentity = (
         : bytes.length === 8
           ? bytes.toString("hex")
           : null,
-});
+  };
+};
 
 export const readModule = (
   bytes: Buffer,
@@ -135,11 +135,7 @@ export const readAssembly = (
     culture: culture.length === 0 ? null : culture,
     flags,
     hash_algorithm: hashAlgorithm,
-    public_key: publicKeyIdentity(
-      key,
-      (flags & 1) === 0 ? "public-key-token" : "public-key",
-      layout,
-    ),
+    public_key: publicKeyIdentity(key, flags, layout),
     token: metadataToken(32, 1),
     row_offset: table.offset,
   };
@@ -196,11 +192,7 @@ export const readAssemblyReference = (
       version,
       culture: culture.length === 0 ? null : culture,
       flags,
-      public_key_or_token: publicKeyIdentity(
-        keyOrToken,
-        (flags & 1) === 0 ? "public-key-token" : "public-key",
-        layout,
-      ),
+      public_key_or_token: publicKeyIdentity(keyOrToken, flags, layout),
       hash_value_sha256:
         hashValue.length === 0
           ? null
@@ -223,6 +215,12 @@ export type ManagedMetadataTypeNameLookup = (
   row: number,
 ) => string | null;
 
+interface ResolvedTypeName {
+  readonly fullName: string;
+  readonly depth: number;
+  readonly utf8Bytes: number;
+}
+
 /** Resolve the display name from the same validated nesting facts used by member parsing. */
 export const managedMetadataTypeNames = (
   bytes: Buffer,
@@ -240,27 +238,13 @@ export const managedMetadataTypeNames = (
     managedDecodeBudget(layout).reserve(parsedTypes.types.length * 128, null);
     for (const { row, type } of parsedTypes.types) definitions.set(row, type);
   }
-  const cache = new Map<
-    string,
-    {
-      readonly fullName: string;
-      readonly depth: number;
-      readonly utf8Bytes: number;
-    } | null
-  >();
+  const cache = new Map<string, ResolvedTypeName | null>();
   const depthLimit = Symbol("type-name-depth-limit");
   const resolve = (
     table: 1 | 2,
     row: number,
     active: ReadonlySet<string> = new Set(),
-  ):
-    | {
-        readonly fullName: string;
-        readonly depth: number;
-        readonly utf8Bytes: number;
-      }
-    | null
-    | typeof depthLimit => {
+  ): ResolvedTypeName | null | typeof depthLimit => {
     const key = `${String(table)}:${String(row)}`;
     if (cache.has(key)) return cache.get(key) ?? null;
     const descriptor = layout.table(table);
@@ -503,13 +487,26 @@ interface ReadResourceContext {
   readonly issues: ManagedParseIssue[];
 }
 
-export const readResource = ({
-  bytes,
-  layout,
-  row,
-  directory,
-  issues,
-}: ReadResourceContext): ManagedResource => {
+/** One ManifestResource row's columns, without its data. */
+export interface ManifestResourceRow {
+  readonly token: string;
+  readonly rowOffset: number;
+  /** Offset of an embedded resource's length prefix in the Resources directory. */
+  readonly declaredOffset: number;
+  readonly flags: number;
+  readonly name: string;
+  readonly visibility: "public" | "private" | "unknown";
+  /** Null for a resource embedded in this module; invalid indexes add an issue. */
+  readonly implementation: ReturnType<typeof decodeMetadataCodedIndex>;
+}
+
+/** Read ManifestResource row `row`; an invalid implementation index adds an issue. */
+export const readManifestResourceRow = (
+  bytes: Buffer,
+  layout: ManagedMetadataLayout,
+  row: number,
+  issues: ManagedParseIssue[],
+): ManifestResourceRow => {
   const cursor = metadataRowCursor(bytes, layout, 40, row);
   const declaredOffset = cursor.u32();
   const flags = cursor.u32();
@@ -531,6 +528,34 @@ export const readResource = ({
       offset: implementationOffset,
       detail: `ManifestResource implementation coded index 0x${implementationRaw.toString(16)} is invalid: ${implementation.reason}`,
     });
+  return {
+    token: metadataToken(40, row),
+    rowOffset: cursor.start,
+    declaredOffset,
+    flags,
+    name,
+    visibility:
+      (flags & 7) === 1 ? "public" : (flags & 7) === 2 ? "private" : "unknown",
+    implementation,
+  };
+};
+
+export const readResource = ({
+  bytes,
+  layout,
+  row,
+  directory,
+  issues,
+}: ReadResourceContext): ManagedResource => {
+  const {
+    declaredOffset,
+    flags,
+    name,
+    visibility,
+    implementation,
+    token,
+    rowOffset,
+  } = readManifestResourceRow(bytes, layout, row, issues);
   let dataLength: number | null = null;
   let dataSha256: string | null = null;
   if (implementation.kind === "null") {
@@ -562,15 +587,14 @@ export const readResource = ({
   return {
     name,
     flags,
-    visibility:
-      (flags & 7) === 1 ? "public" : (flags & 7) === 2 ? "private" : "unknown",
+    visibility,
     implementation_token:
       implementation.kind === "valid" ? implementation.token : null,
     embedded: implementation.kind === "null",
     declared_offset: declaredOffset,
     data_length: dataLength,
     data_sha256: dataSha256,
-    token: metadataToken(40, row),
-    row_offset: cursor.start,
+    token,
+    row_offset: rowOffset,
   };
 };

@@ -1,6 +1,7 @@
 import type {
   DirectAnalysisTool,
   DirectEnhancedToolName,
+  OneShotOperation,
 } from "./oneShotOperationInput.js";
 import { admitSelectedAnalysisInput } from "./AnalysisInput.js";
 import { completedOperationEvidence } from "./binary/SessionEvidenceReuse.js";
@@ -360,11 +361,7 @@ const runManagedProviderAnalysis = async (
 const runAnalysis = async (
   dependencies: DirectAnalysisDependencies,
   path: string,
-  tool:
-    | NativeToolName
-    | ArtifactAnalysisOperation
-    | ManagedToolName
-    | DirectAnalysisTool,
+  tool: OneShotOperation,
   arguments_: Readonly<Record<string, JsonValue>>,
   options: {
     readonly logger: Logger;
@@ -729,11 +726,7 @@ const workflowSnapshotNotSavedLimitation = (reason: string): string =>
 const executeAnalysisTool = async (input: {
   readonly session: BinarySession;
   readonly openedTarget: BinaryTarget;
-  readonly tool:
-    | NativeToolName
-    | ArtifactAnalysisOperation
-    | ManagedToolName
-    | DirectAnalysisTool;
+  readonly tool: OneShotOperation;
   readonly arguments: Readonly<Record<string, JsonValue>>;
   readonly evidenceParameters: Readonly<Record<string, JsonValue>>;
   readonly signal: AbortSignal;
@@ -962,11 +955,7 @@ const inspectBundleResourceInput = async (
 
 const analysisProfileForRoute = (
   route: SessionProviderRoute,
-  tool:
-    | NativeToolName
-    | ArtifactAnalysisOperation
-    | ManagedToolName
-    | DirectAnalysisTool,
+  tool: OneShotOperation,
 ): AnalysisProfileCommitment | undefined => {
   const profile = route.profile;
   const nativeDispatchProfile =
@@ -995,22 +984,14 @@ const nativeDispatchBindingProfile = (
 
 const analysisProfileForEvidence = (
   session: BinarySession,
-  tool:
-    | NativeToolName
-    | ArtifactAnalysisOperation
-    | ManagedToolName
-    | DirectAnalysisTool,
+  tool: OneShotOperation,
 ): AnalysisProfileCommitment | undefined => {
   if (!isWorkflowEvidenceTool(tool)) return session.analysisProfile(tool);
   return session.analysisProfile() ?? session.analysisProfile(tool);
 };
 
 const isWorkflowEvidenceTool = (
-  tool:
-    | NativeToolName
-    | ArtifactAnalysisOperation
-    | ManagedToolName
-    | DirectAnalysisTool,
+  tool: OneShotOperation,
 ): tool is DirectEnhancedToolName =>
   tool === "binary_overview" ||
   tool === "inspect_native_api" ||

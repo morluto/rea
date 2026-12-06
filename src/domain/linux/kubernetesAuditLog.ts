@@ -1,3 +1,5 @@
+import type { kubernetesAuditLogMetadataSchema } from "../formatMetadata/androidAndSystemMetadata.js";
+import type { ReadonlySchemaOutput } from "../formatMetadata/primitives.js";
 import { AuditLogLines } from "./auditLogLines.js";
 import { ok, err, type Result } from "../result.js";
 import { z } from "zod";
@@ -42,85 +44,15 @@ const AUDIT_VERSIONS: readonly string[] = [
   "audit.k8s.io/v1beta1",
 ];
 
-export interface KubernetesAuditDiagnostic {
-  /** 1-based source line, as counted by the reader. */
-  readonly line: number;
-  readonly reason: string;
-  /** Bounded excerpt of the offending text, never the whole line. */
-  readonly excerpt: string;
-}
-
-export interface KubernetesAuditStageRecord {
-  readonly stage: KubernetesAuditStage;
-  readonly line: number;
-  /**
-   * `requestReceivedTimestamp` as epoch milliseconds, or null when the event
-   * omitted it or it did not parse. A stage line carries the same instant.
-   */
-  readonly request_received_timestamp: number | null;
-  readonly response_code: number | null;
-}
-
-export interface KubernetesAuditEventSummary {
-  /** `auditID`, the identifier the stages of one request share. */
-  readonly audit_id: string;
-  readonly request_uri: string | null;
-  readonly verb: string | null;
-  readonly username: string | null;
-  readonly user_groups: readonly string[] | null;
-  readonly source_ips: readonly string[] | null;
-  readonly user_agent: string | null;
-  /** `objectRef.resource`, `namespace` and `name`; each null when unstated. */
-  readonly resource: string | null;
-  readonly namespace: string | null;
-  readonly object_name: string | null;
-  /** First understood `responseStatus.code`; individual values are on stages. */
-  readonly response_code: number | null;
-  /** Source line of `response_code`, even if that stage record was omitted. */
-  readonly response_code_line: number | null;
-  readonly stages: readonly KubernetesAuditStageRecord[];
-  readonly omitted_stage_lines: number;
-  /** One or more optional request fields did not fit the sample budget. */
-  readonly request_fields_omitted: boolean;
-  /** The tokenizer stopped inside this request, so later fields were not read. */
-  readonly depth_limited: boolean;
-  /**
-   * True when the event names an API version this reader does not model. Its
-   * `auditID` and stage are still joined, but no field of it is interpreted.
-   */
-  readonly unsupported_version: boolean;
-}
-
-export interface KubernetesAuditEventCount {
-  readonly label: string;
-  readonly count: number;
-}
-
-interface KubernetesAuditLines {
-  readonly kind: "kubernetes-audit-log";
-  readonly line_count: number;
-  readonly event_count: number;
-  readonly oversized_line_count: number;
-  readonly line_bytes_limit: number;
-  readonly malformed_line_count: number;
-  readonly malformed_lines: readonly KubernetesAuditDiagnostic[];
-  readonly omitted_malformed_lines: number;
-  /** Sampled requests with no recorded ResponseComplete or Panic. */
-  readonly sample_missing_terminal_stage_count: number;
-  /** Extra lines that repeat a stage for a sampled auditID. */
-  readonly sample_duplicate_stage_line_count: number;
-  readonly stage_counts: readonly KubernetesAuditEventCount[];
-  readonly verb_counts: readonly KubernetesAuditEventCount[];
-  /** Lines whose understood verbs were outside the retained labels. */
-  readonly unlisted_verb_line_count: number;
-  readonly events: readonly KubernetesAuditEventSummary[];
-  /** Valid event lines whose auditID was outside the request sample. */
-  readonly unsampled_event_line_count: number;
-  /** Lines whose ignored body exceeded the tokenizer's container depth. */
-  readonly depth_limited_line_count: number;
-  /** Bytes after the last newline, which no line boundary ended. */
-  readonly trailing_bytes: number;
-}
+type KubernetesAuditLines = ReadonlySchemaOutput<
+  typeof kubernetesAuditLogMetadataSchema
+>;
+export type KubernetesAuditDiagnostic =
+  KubernetesAuditLines["malformed_lines"][number];
+export type KubernetesAuditEventSummary =
+  KubernetesAuditLines["events"][number];
+export type KubernetesAuditStageRecord =
+  KubernetesAuditEventSummary["stages"][number];
 
 export interface KubernetesAuditInventory {
   readonly metadata: KubernetesAuditLines;

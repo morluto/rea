@@ -35,26 +35,15 @@ export const projectSemanticEvents = (
     if (event === null) continue;
     eventNodes.set(eventKey, event);
     const relation = eventRelation(operation);
-    if (operation.kind === "dispatch")
-      addSemanticGraphRelation(context.state, {
-        source: eventEmitterNode(context, operation),
-        target: event,
-        relation,
-        evidence: inferredSemanticEvidenceAt(context.file, operation.location),
-        resolution:
-          operation.resolution === "complete" ? "resolved" : "candidate",
-      });
-    else {
-      const listener = addListenerNode(context, operation);
-      addSemanticGraphRelation(context.state, {
-        source: event,
-        target: listener,
-        relation,
-        evidence: inferredSemanticEvidenceAt(context.file, operation.location),
-        resolution:
-          operation.resolution === "complete" ? "resolved" : "candidate",
-      });
-    }
+    const dispatch = operation.kind === "dispatch";
+    addSemanticGraphRelation(context.state, {
+      source: dispatch ? eventEmitterNode(context, operation) : event,
+      target: dispatch ? event : addListenerNode(context, operation),
+      relation,
+      evidence: inferredSemanticEvidenceAt(context.file, operation.location),
+      resolution:
+        operation.resolution === "complete" ? "resolved" : "candidate",
+    });
     if (operation.resolution !== "complete")
       addEventUnknown(context, operation, event, relation);
   }

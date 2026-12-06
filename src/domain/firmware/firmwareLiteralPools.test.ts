@@ -3,6 +3,7 @@ import {
   classifyLoadedConstant,
   EMPTY_SVD_PERIPHERAL_PROFILE,
   parseSvdPeripheralSpans,
+  type SvdPeripheralProfile,
 } from "./firmwareLiteralPoolRegions.js";
 import { scanFirmwareLiteralPools } from "./firmwareLiteralPoolScanner.js";
 
@@ -25,6 +26,27 @@ const SAMPLE_SVD = `<device>
   </peripherals>
 </device>`;
 
+const literalPoolFile = (
+  path: string,
+  digestDigit: string,
+  fileBytes: Uint8Array,
+) => ({
+  artifact: { path, sha256: digestDigit.repeat(64), bytes: fileBytes.length },
+  fileBytes,
+});
+
+const classifyThumbConstant = (
+  value: number,
+  svdProfile: SvdPeripheralProfile,
+) =>
+  classifyLoadedConstant({
+    value,
+    isa: "arm-thumb",
+    baseAddress: 0x0800_0000,
+    fileBytes: 64,
+    svdProfile,
+  });
+
 describe("firmwareLiteralPools domain scanner", () => {
   it("decodes Thumb-1 LDR and Thumb-2 LDR.W loads, attributes SCB.VTOR and SVD peripherals, and skips forward pool data words", () => {
     const buf = Buffer.alloc(32, 0x00);
@@ -43,49 +65,64 @@ describe("firmwareLiteralPools domain scanner", () => {
     if (!svd.ok) return;
 
     const res = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/fw.bin",
-        sha256: "a".repeat(64),
-        bytes: buf.length,
-      },
-      fileBytes: buf,
-      isa: "arm-thumb",
+      ...literalPoolFile("/tmp/fw.bin", "a", buf),
+      architecture: "arm-thumb",
       baseAddressHex: "0x08000000",
       scanOffset: 0,
       maxScanBytes: 64,
-      maxReferences: 16,
+      mmioOnly: false,
       svdSupplied: true,
       svdProfile: svd.value,
     });
 
     expect(res.ok).toBe(true);
     if (!res.ok) return;
-    expect(res.value.counts.resolved_pool_loads).toBe(3);
-    expect(res.value.counts.mmio_pool_loads).toBe(3);
-    expect(res.value.svd_profile.matched_load_count).toBe(2);
-    expect(res.value.references[0]).toMatchObject({
+    expect(res.value.decoder).toMatchObject({ resolved_pool_loads: 3 });
+    expect(res.value.counts.mmio_accesses).toBe(3);
+    expect(res.value.svd_profile.matched_access_count).toBe(2);
+    expect(res.value.accesses[0]).toMatchObject({
       instruction_address: "0x8000000",
       mnemonic: "ldr",
-      target_register: "r0",
-      loaded_value: "0xe000ed08",
+      address_register: "r0",
+      address: "0xe000ed08",
       region_kind: "cortex_m_ppb_scs",
       architectural_block: "SCB.VTOR",
     });
-    expect(res.value.references[1]).toMatchObject({
+    expect(res.value.accesses[1]).toMatchObject({
       instruction_address: "0x8000004",
       mnemonic: "ldr.w",
-      target_register: "r4",
-      loaded_value: "0x40011004",
+      address_register: "r4",
+      address: "0x40011004",
       region_kind: "cortex_m_peripheral",
-      basis: "explicit_profile",
-      svd_peripheral: "USART1",
-      svd_register_offset: "0x4",
+      peripheral_name: "USART1",
+      register_offset: "0x4",
     });
-    expect(res.value.references[2]).toMatchObject({
+    expect(res.value.accesses[2]).toMatchObject({
       instruction_address: "0x8000008",
-      svd_peripheral: "USART2",
-      svd_register_offset: "0xc",
+      peripheral_name: "USART2",
+      register_offset: "0xc",
     });
+    // Equal access counts order groups by base address; SVD groups rest on the profile.
+    expect(res.value.peripheral_groups).toMatchObject([
+      {
+        base_address: "0x40004400",
+        peripheral_name: "USART2",
+        basis: "explicit_profile",
+        distinct_addresses: ["0x4000440c"],
+      },
+      {
+        base_address: "0x40011000",
+        peripheral_name: "USART1",
+        basis: "explicit_profile",
+      },
+      {
+        base_address: "0xe000e000",
+        architectural_block: "SCB.VTOR",
+        region_kind: "cortex_m_ppb_scs",
+        basis: "architecture_manual",
+        sample_instruction_addresses: ["0x8000000"],
+      },
+    ]);
   });
 
   it("suppresses pool halfwords at non-4-byte file offsets when arm-thumb base_address ends in 2", () => {
@@ -101,29 +138,28 @@ describe("firmwareLiteralPools domain scanner", () => {
     forwardBuf.writeUInt32LE(0x5000_0000, 0x0a);
 
     const forwardRes = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/thumb_base2.bin",
-        sha256: "1".repeat(64),
-        bytes: forwardBuf.length,
-      },
-      fileBytes: forwardBuf,
-      isa: "arm-thumb",
+      ...literalPoolFile("/tmp/thumb_base2.bin", "1", forwardBuf),
+      architecture: "arm-thumb",
       baseAddressHex: "0x08000002",
       scanOffset: 0,
       maxScanBytes: 64,
-      maxReferences: 16,
+      mmioOnly: false,
       svdSupplied: false,
     });
     expect(forwardRes.ok).toBe(true);
     if (!forwardRes.ok) return;
-    expect(forwardRes.value.references).toHaveLength(1);
-    expect(forwardRes.value.counts.suppressed_pool_slot_overlaps).toBe(1);
-    expect(forwardRes.value.references[0]).toMatchObject({
+    expect(forwardRes.value.accesses).toHaveLength(1);
+    expect(forwardRes.value.decoder).toMatchObject({
+      suppressed_pool_slot_overlaps: 1,
+    });
+    expect(forwardRes.value.accesses[0]).toMatchObject({
       instruction_offset: 0,
       instruction_address: "0x8000002",
-      pool_offset: 2,
-      pool_address: "0x8000004",
-      loaded_value: "0x40004801",
+      source: expect.objectContaining({
+        pool_offset: 2,
+        pool_address: "0x8000004",
+      }),
+      address: "0x40004801",
     });
 
     // Backward Thumb-2 `ldr.w r1, [pc, #-0x8]` at offset 6 (0x08000008):
@@ -138,28 +174,25 @@ describe("firmwareLiteralPools domain scanner", () => {
     backwardBuf.writeUInt16LE(0xbf00, 0x0e);
 
     const backwardRes = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/thumb_back_base2.bin",
-        sha256: "2".repeat(64),
-        bytes: backwardBuf.length,
-      },
-      fileBytes: backwardBuf,
-      isa: "arm-thumb",
+      ...literalPoolFile("/tmp/thumb_back_base2.bin", "2", backwardBuf),
+      architecture: "arm-thumb",
       baseAddressHex: "0x08000002",
       scanOffset: 0,
       maxScanBytes: 64,
-      maxReferences: 16,
+      mmioOnly: false,
       svdSupplied: false,
     });
     expect(backwardRes.ok).toBe(true);
     if (!backwardRes.ok) return;
-    expect(backwardRes.value.references).toHaveLength(1);
-    expect(backwardRes.value.counts.suppressed_pool_slot_overlaps).toBe(1);
-    expect(backwardRes.value.references[0]).toMatchObject({
+    expect(backwardRes.value.accesses).toHaveLength(1);
+    expect(backwardRes.value.decoder).toMatchObject({
+      suppressed_pool_slot_overlaps: 1,
+    });
+    expect(backwardRes.value.accesses[0]).toMatchObject({
       instruction_offset: 6,
       mnemonic: "ldr.w",
-      pool_offset: 2,
-      loaded_value: "0x40004801",
+      source: expect.objectContaining({ pool_offset: 2 }),
+      address: "0x40004801",
     });
   });
 
@@ -169,30 +202,27 @@ describe("firmwareLiteralPools domain scanner", () => {
       0x00, 0x03, 0x00, 0x60, 0x21, 0xff, 0xff, 0x0d, 0xf0,
     ]);
     const leadRes = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/xtensa_leading.bin",
-        sha256: "3".repeat(64),
-        bytes: leading.length,
-      },
-      fileBytes: leading,
-      isa: "xtensa",
+      ...literalPoolFile("/tmp/xtensa_leading.bin", "3", leading),
+      architecture: "xtensa",
       baseAddressHex: "0x400d0000",
       scanOffset: 0,
       maxScanBytes: 64,
-      maxReferences: 16,
+      mmioOnly: false,
       svdSupplied: false,
     });
     expect(leadRes.ok).toBe(true);
     if (!leadRes.ok) return;
-    expect(leadRes.value.references).toHaveLength(1);
-    expect(leadRes.value.references[0]).toMatchObject({
+    expect(leadRes.value.accesses).toHaveLength(1);
+    expect(leadRes.value.accesses[0]).toMatchObject({
       instruction_offset: 4,
       instruction_address: "0x400d0004",
       mnemonic: "l32r",
-      target_register: "a2",
-      pool_offset: 0,
-      pool_address: "0x400d0000",
-      loaded_value: "0x60000300",
+      address_register: "a2",
+      source: expect.objectContaining({
+        pool_offset: 0,
+        pool_address: "0x400d0000",
+      }),
+      address: "0x60000300",
       region_kind: "esp_peripheral",
     });
 
@@ -210,24 +240,21 @@ describe("firmwareLiteralPools domain scanner", () => {
     xtensa[0x0f] = 0xff;
 
     const xtRes = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/esp32_irom.bin",
-        sha256: "c".repeat(64),
-        bytes: xtensa.length,
-      },
-      fileBytes: xtensa,
-      isa: "xtensa",
+      ...literalPoolFile("/tmp/esp32_irom.bin", "c", xtensa),
+      architecture: "xtensa",
       baseAddressHex: "0x400d0000",
       scanOffset: 0,
       maxScanBytes: 64,
-      maxReferences: 16,
+      mmioOnly: false,
       svdSupplied: false,
     });
     expect(xtRes.ok).toBe(true);
     if (!xtRes.ok) return;
-    expect(xtRes.value.counts.suppressed_pool_slot_overlaps).toBe(1);
-    expect(xtRes.value.counts.resolved_pool_loads).toBe(2);
-    expect(xtRes.value.references).toHaveLength(2);
+    expect(xtRes.value.decoder).toMatchObject({
+      suppressed_pool_slot_overlaps: 1,
+    });
+    expect(xtRes.value.decoder).toMatchObject({ resolved_pool_loads: 2 });
+    expect(xtRes.value.accesses).toHaveLength(2);
   });
 
   it("preserves Xtensa L32R encoded as 21 36 01 at an address ending in 3", () => {
@@ -249,29 +276,24 @@ describe("firmwareLiteralPools domain scanner", () => {
 
     for (const scanOffset of [0x3fb68, 0x3fb6b]) {
       const res = scanFirmwareLiteralPools({
-        artifact: {
-          path: "/tmp/xtensa_entry_disp.bin",
-          sha256: "4".repeat(64),
-          bytes: image.length,
-        },
-        fileBytes: image,
-        isa: "xtensa",
+        ...literalPoolFile("/tmp/xtensa_entry_disp.bin", "4", image),
+        architecture: "xtensa",
         baseAddressHex: "0x400d0000",
         scanOffset,
         maxScanBytes: 32,
-        maxReferences: 16,
+        mmioOnly: false,
         svdSupplied: false,
       });
       expect(res.ok).toBe(true);
       if (!res.ok) return;
-      expect(res.value.references).toHaveLength(1);
-      expect(res.value.references[0]).toMatchObject({
+      expect(res.value.accesses).toHaveLength(1);
+      expect(res.value.accesses[0]).toMatchObject({
         instruction_offset: 0x3fb6b,
         instruction_address: "0x4010fb6b",
         mnemonic: "l32r",
-        target_register: "a2",
-        pool_offset: 0x44,
-        loaded_value: "0x60000300",
+        address_register: "a2",
+        source: expect.objectContaining({ pool_offset: 0x44 }),
+        address: "0x60000300",
       });
     }
   });
@@ -285,35 +307,28 @@ describe("firmwareLiteralPools domain scanner", () => {
     a32.writeUInt32LE(0xe000_ed00, 0x0c);
 
     const unprofiled = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/a32_ram.bin",
-        sha256: "5".repeat(64),
-        bytes: a32.length,
-      },
-      fileBytes: a32,
-      isa: "arm-a32",
+      ...literalPoolFile("/tmp/a32_ram.bin", "5", a32),
+      architecture: "arm-a32",
       baseAddressHex: "0x40000000",
       scanOffset: 0,
       maxScanBytes: 64,
-      maxReferences: 16,
+      mmioOnly: false,
       svdSupplied: false,
     });
     expect(unprofiled.ok).toBe(true);
     if (!unprofiled.ok) return;
-    expect(unprofiled.value.references[0]).toMatchObject({
-      disassembly: "ldreq r2, [pc, #0x0]",
-      loaded_value: "0x40000008",
+    expect(unprofiled.value.accesses[0]).toMatchObject({
+      source: expect.objectContaining({ disassembly: "ldreq r2, [pc, #0x0]" }),
+      address: "0x40000008",
       region_kind: "mapped_image",
-      basis: "observed_bounds",
     });
-    expect(unprofiled.value.references[1]).toMatchObject({
-      loaded_value: "0xe000ed00",
+    expect(unprofiled.value.accesses[1]).toMatchObject({
+      address: "0xe000ed00",
       region_kind: "other",
-      basis: "unclassified",
       architectural_block: null,
     });
 
-    // With explicit SVD, A32 attributes to svd_peripheral:
+    // With explicit SVD, A32 attributes to peripheral_name:
     const a32Svd = parseSvdPeripheralSpans(`<device>
       <name>CustomSoC</name>
       <peripherals>
@@ -335,7 +350,7 @@ describe("firmwareLiteralPools domain scanner", () => {
     });
     expect(profiled).toEqual({
       regionKind: "svd_peripheral",
-      basis: "explicit_profile",
+      svdAmbiguous: false,
       architecturalBlock: null,
       svdPeripheral: "SYSCTL",
       svdRegisterOffset: "0x4",
@@ -383,62 +398,28 @@ describe("firmwareLiteralPools domain scanner", () => {
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
 
-    const leafHit = classifyLoadedConstant({
-      value: 0x4000_4800,
-      isa: "arm-thumb",
-      baseAddress: 0x0800_0000,
-      fileBytes: 64,
-      svdProfile: parsed.value,
-    });
+    const leafHit = classifyThumbConstant(0x4000_4800, parsed.value);
     expect(leafHit).toMatchObject({
-      basis: "explicit_profile",
       svdPeripheral: "TIM_LEAF",
       svdRegisterOffset: "0x800",
     });
 
-    const unknownExtent = classifyLoadedConstant({
-      value: 0x4000_8010,
-      isa: "arm-thumb",
-      baseAddress: 0x0800_0000,
-      fileBytes: 64,
-      svdProfile: parsed.value,
-    });
+    const unknownExtent = classifyThumbConstant(0x4000_8010, parsed.value);
     expect(unknownExtent).toMatchObject({
-      basis: "address_map_convention",
       svdPeripheral: null,
     });
 
-    const inGapB = classifyLoadedConstant({
-      value: 0x5000_0804,
-      isa: "arm-thumb",
-      baseAddress: 0x0800_0000,
-      fileBytes: 64,
-      svdProfile: parsed.value,
-    });
+    const inGapB = classifyThumbConstant(0x5000_0804, parsed.value);
     expect(inGapB).toMatchObject({
-      basis: "explicit_profile",
       svdPeripheral: "GAP_B",
       svdRegisterOffset: "0x4",
     });
 
-    const unmappedGap = classifyLoadedConstant({
-      value: 0x5000_0400,
-      isa: "arm-thumb",
-      baseAddress: 0x0800_0000,
-      fileBytes: 64,
-      svdProfile: parsed.value,
-    });
+    const unmappedGap = classifyThumbConstant(0x5000_0400, parsed.value);
     expect(unmappedGap.svdPeripheral).toBeNull();
 
-    const secondBlockA = classifyLoadedConstant({
-      value: 0x5000_1020,
-      isa: "arm-thumb",
-      baseAddress: 0x0800_0000,
-      fileBytes: 64,
-      svdProfile: parsed.value,
-    });
+    const secondBlockA = classifyThumbConstant(0x5000_1020, parsed.value);
     expect(secondBlockA).toMatchObject({
-      basis: "explicit_profile",
       svdPeripheral: "SPARSE_A",
       svdRegisterOffset: "0x1020",
     });
@@ -446,13 +427,8 @@ describe("firmwareLiteralPools domain scanner", () => {
 
   it("attributes ARMv7-M and ARMv8-M SCS register blocks (NVIC STIR, SAU, MPU, FPU) and leaves reserved PPB gaps unnamed", () => {
     const checkBlock = (addr: number) =>
-      classifyLoadedConstant({
-        value: addr,
-        isa: "arm-thumb",
-        baseAddress: 0x0800_0000,
-        fileBytes: 64,
-        svdProfile: EMPTY_SVD_PERIPHERAL_PROFILE,
-      }).architecturalBlock;
+      classifyThumbConstant(addr, EMPTY_SVD_PERIPHERAL_PROFILE)
+        .architecturalBlock;
 
     expect(checkBlock(0xe000_ef00)).toBe("NVIC");
     expect(checkBlock(0xe000_edd0)).toBe("SAU");
@@ -467,11 +443,11 @@ describe("firmwareLiteralPools domain scanner", () => {
     const thumbOdd = scanFirmwareLiteralPools({
       artifact: { path: "/tmp/fw.bin", sha256: "0".repeat(64), bytes: 16 },
       fileBytes: buf,
-      isa: "arm-thumb",
+      architecture: "arm-thumb",
       baseAddressHex: "0x08000001",
       scanOffset: 1,
       maxScanBytes: 16,
-      maxReferences: 16,
+      mmioOnly: false,
       svdSupplied: false,
     });
     expect(thumbOdd.ok).toBe(false);
@@ -484,11 +460,11 @@ describe("firmwareLiteralPools domain scanner", () => {
     const a32Misaligned = scanFirmwareLiteralPools({
       artifact: { path: "/tmp/fw.bin", sha256: "0".repeat(64), bytes: 16 },
       fileBytes: buf,
-      isa: "arm-a32",
+      architecture: "arm-a32",
       baseAddressHex: "0x08000002",
       scanOffset: 0,
       maxScanBytes: 16,
-      maxReferences: 16,
+      mmioOnly: false,
       svdSupplied: false,
     });
     expect(a32Misaligned.ok).toBe(false);
@@ -512,36 +488,33 @@ describe("firmwareLiteralPools domain scanner", () => {
     buf.writeUInt32LE(0x4001_1004, 0x10);
 
     const res = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/thumb_backward_invalidate.bin",
-        sha256: "7".repeat(64),
-        bytes: buf.length,
-      },
-      fileBytes: buf,
-      isa: "arm-thumb",
+      ...literalPoolFile("/tmp/thumb_backward_invalidate.bin", "7", buf),
+      architecture: "arm-thumb",
       baseAddressHex: "0x08000000",
       scanOffset: 0,
       maxScanBytes: 64,
-      maxReferences: 16,
+      mmioOnly: false,
       svdSupplied: false,
     });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
-    expect(res.value.counts.suppressed_pool_slot_overlaps).toBe(1);
-    expect(res.value.references).toHaveLength(2);
-    expect(res.value.references[0]).toMatchObject({
+    expect(res.value.decoder).toMatchObject({
+      suppressed_pool_slot_overlaps: 1,
+    });
+    expect(res.value.accesses).toHaveLength(2);
+    expect(res.value.accesses[0]).toMatchObject({
       instruction_offset: 4,
       mnemonic: "ldr.w",
-      target_register: "r1",
-      pool_offset: 0,
-      loaded_value: "0x40004801",
+      address_register: "r1",
+      source: expect.objectContaining({ pool_offset: 0 }),
+      address: "0x40004801",
     });
-    expect(res.value.references[1]).toMatchObject({
+    expect(res.value.accesses[1]).toMatchObject({
       instruction_offset: 8,
       mnemonic: "ldr",
-      target_register: "r2",
-      pool_offset: 16,
-      loaded_value: "0x40011004",
+      address_register: "r2",
+      source: expect.objectContaining({ pool_offset: 16 }),
+      address: "0x40011004",
     });
   });
 
@@ -551,29 +524,24 @@ describe("firmwareLiteralPools domain scanner", () => {
       0xf0, 0x08, 0x00, 0x0d, 0xf0,
     ]);
     const res = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/xtensa_operand_guard.bin",
-        sha256: "8".repeat(64),
-        bytes: bytes.length,
-      },
-      fileBytes: bytes,
-      isa: "xtensa",
+      ...literalPoolFile("/tmp/xtensa_operand_guard.bin", "8", bytes),
+      architecture: "xtensa",
       baseAddressHex: "0x400d0000",
       scanOffset: 4,
       maxScanBytes: 64,
-      maxReferences: 16,
+      mmioOnly: false,
       svdSupplied: false,
     });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
-    expect(res.value.references).toHaveLength(1);
-    expect(res.value.references[0]).toMatchObject({
+    expect(res.value.accesses).toHaveLength(1);
+    expect(res.value.accesses[0]).toMatchObject({
       instruction_offset: 4,
       instruction_address: "0x400d0004",
       mnemonic: "l32r",
-      target_register: "a2",
-      pool_offset: 0,
-      loaded_value: "0x60000300",
+      address_register: "a2",
+      source: expect.objectContaining({ pool_offset: 0 }),
+      address: "0x60000300",
     });
   });
 
@@ -617,43 +585,19 @@ describe("firmwareLiteralPools domain scanner", () => {
     if (!parsed.ok) return;
 
     // Element 0 (0x40020000) and element 1 (0x40021000) match, while unmapped gap 0x40020800 stays null.
+    expect(classifyThumbConstant(0x4002_0000, parsed.value).svdPeripheral).toBe(
+      "GAPPED_PERIPH",
+    );
+    expect(classifyThumbConstant(0x4002_1000, parsed.value).svdPeripheral).toBe(
+      "GAPPED_PERIPH",
+    );
     expect(
-      classifyLoadedConstant({
-        value: 0x4002_0000,
-        isa: "arm-thumb",
-        baseAddress: 0x0800_0000,
-        fileBytes: 64,
-        svdProfile: parsed.value,
-      }).svdPeripheral,
-    ).toBe("GAPPED_PERIPH");
-    expect(
-      classifyLoadedConstant({
-        value: 0x4002_1000,
-        isa: "arm-thumb",
-        baseAddress: 0x0800_0000,
-        fileBytes: 64,
-        svdProfile: parsed.value,
-      }).svdPeripheral,
-    ).toBe("GAPPED_PERIPH");
-    expect(
-      classifyLoadedConstant({
-        value: 0x4002_0800,
-        isa: "arm-thumb",
-        baseAddress: 0x0800_0000,
-        fileBytes: 64,
-        svdProfile: parsed.value,
-      }).svdPeripheral,
+      classifyThumbConstant(0x4002_0800, parsed.value).svdPeripheral,
     ).toBeNull();
 
     // Duplicate alternate registers in TIE_A must not hide competing equal-span TIE_B.
     expect(
-      classifyLoadedConstant({
-        value: 0x4003_0000,
-        isa: "arm-thumb",
-        baseAddress: 0x0800_0000,
-        fileBytes: 64,
-        svdProfile: parsed.value,
-      }).svdPeripheral,
+      classifyThumbConstant(0x4003_0000, parsed.value).svdPeripheral,
     ).toBeNull();
 
     // Derived peripheral amplification exceeding max_svd_nodes fails before allocating intervals and reports required count.
@@ -672,7 +616,7 @@ describe("firmwareLiteralPools domain scanner", () => {
     expect(amplifiedRes.ok).toBe(false);
     if (amplifiedRes.ok || amplifiedRes.error.failure.kind !== "limit") return;
     expect(amplifiedRes.error.failure.limit).toMatchObject({
-      name: "max_svd_nodes",
+      name: "max_svd_xml_nodes",
       maximum: 500,
       required: 33 * 32,
     });
@@ -695,34 +639,25 @@ describe("firmwareLiteralPools domain scanner", () => {
     expect(deepChainRes.ok).toBe(true);
     if (!deepChainRes.ok) return;
     expect(
-      classifyLoadedConstant({
-        value: 0x4000_0000 + chainDepth * 0x10,
-        isa: "arm-thumb",
-        baseAddress: 0x0800_0000,
-        fileBytes: 64,
-        svdProfile: deepChainRes.value,
-      }).svdPeripheral,
+      classifyThumbConstant(0x4000_0000 + chainDepth * 0x10, deepChainRes.value)
+        .svdPeripheral,
     ).toBe(`P_${String(chainDepth)}`);
   });
 
-  it("counts compact self-targeting A32 literal loads and reports exact required_value on max_references refusal", () => {
+  it("counts compact self-targeting A32 literal loads and reports exact required bytes on max_representation_bytes refusal", () => {
     // 1024 words of 0xe51f0008 (`ldr r0, [pc, #-0x8]` targeting its own instruction word)
     const selfLoads = Buffer.alloc(1024 * 4);
     for (let off = 0; off < selfLoads.length; off += 4) {
       selfLoads.writeUInt32LE(0xe51f_0008, off);
     }
     const refused = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/self_loads.bin",
-        sha256: "9".repeat(64),
-        bytes: selfLoads.length,
-      },
-      fileBytes: selfLoads,
-      isa: "arm-a32",
+      ...literalPoolFile("/tmp/self_loads.bin", "9", selfLoads),
+      architecture: "arm-a32",
       baseAddressHex: "0x08000000",
       scanOffset: 0,
       maxScanBytes: selfLoads.length,
-      maxReferences: 1,
+      mmioOnly: false,
+      maxRepresentationBytes: 4096,
       svdSupplied: false,
     });
     expect(refused.ok).toBe(false);
@@ -733,11 +668,25 @@ describe("firmwareLiteralPools domain scanner", () => {
     ) {
       return;
     }
+    // One 1024-byte report envelope plus 420 estimated bytes per access row.
     expect(refused.error.failure.limit).toMatchObject({
-      name: "max_references",
-      maximum: 1,
-      required: 1024,
+      name: "max_representation_bytes",
+      maximum: 4096,
+      required: 1024 + 1024 * 420,
     });
+    // With mmio_only, the unclassified self-loads build no rows and fit.
+    const mmioOnly = scanFirmwareLiteralPools({
+      ...literalPoolFile("/tmp/self_loads.bin", "9", selfLoads),
+      architecture: "arm-a32",
+      baseAddressHex: "0x08000000",
+      scanOffset: 0,
+      maxScanBytes: selfLoads.length,
+      mmioOnly: true,
+      maxRepresentationBytes: 4096,
+      svdSupplied: false,
+    });
+    expect(mmioOnly.ok && mmioOnly.value.accesses).toEqual([]);
+    expect(mmioOnly.ok && mmioOnly.value.counts.candidate_accesses).toBe(1024);
   });
 
   it("decodes unaligned Thumb-2 and A32 literal loads, bounds Xtensa alternate-trace discovery, and checks representation expansion", () => {
@@ -748,30 +697,29 @@ describe("firmwareLiteralPools domain scanner", () => {
     unalignedThumb.writeUInt16LE(0xbf00, 0x04); // nop
     unalignedThumb.writeUInt32LE(0x4001_1004, 0x06); // unaligned pool word at offset 6..9
     const thumbRes = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/unaligned_thumb2.bin",
-        sha256: "8".repeat(64),
-        bytes: unalignedThumb.length,
-      },
-      fileBytes: unalignedThumb,
-      isa: "arm-thumb",
+      ...literalPoolFile("/tmp/unaligned_thumb2.bin", "8", unalignedThumb),
+      architecture: "arm-thumb",
       baseAddressHex: "0x08000000",
       scanOffset: 0,
       maxScanBytes: unalignedThumb.length,
-      maxReferences: 64,
+      mmioOnly: false,
       svdSupplied: false,
     });
     expect(thumbRes.ok).toBe(true);
     if (!thumbRes.ok) return;
-    expect(thumbRes.value.counts.out_of_image_pool_targets).toBe(0);
-    expect(thumbRes.value.references).toEqual([
+    expect(thumbRes.value.decoder).toMatchObject({
+      out_of_image_pool_targets: 0,
+    });
+    expect(thumbRes.value.accesses).toEqual([
       expect.objectContaining({
         instruction_offset: 0,
         mnemonic: "ldr.w",
-        target_register: "r0",
-        pool_offset: 6,
-        pool_address: "0x8000006",
-        loaded_value: "0x40011004",
+        address_register: "r0",
+        source: expect.objectContaining({
+          pool_offset: 6,
+          pool_address: "0x8000006",
+        }),
+        address: "0x40011004",
       }),
     ]);
 
@@ -782,17 +730,12 @@ describe("firmwareLiteralPools domain scanner", () => {
       pat.copy(xtensaStress, p);
     }
     const xtensaRes = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/xtensa_traces.bin",
-        sha256: "7".repeat(64),
-        bytes: xtensaStress.length,
-      },
-      fileBytes: xtensaStress,
-      isa: "xtensa",
+      ...literalPoolFile("/tmp/xtensa_traces.bin", "7", xtensaStress),
+      architecture: "xtensa",
       baseAddressHex: "0x400d0000",
       scanOffset: 0,
       maxScanBytes: xtensaStress.length,
-      maxReferences: 4096,
+      mmioOnly: false,
       svdSupplied: false,
     });
     expect(xtensaRes.ok).toBe(true);
@@ -805,17 +748,12 @@ describe("firmwareLiteralPools domain scanner", () => {
     expect(svdParsed.ok).toBe(true);
     if (!svdParsed.ok) return;
     const repRefused = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/unaligned_thumb2.bin",
-        sha256: "8".repeat(64),
-        bytes: unalignedThumb.length,
-      },
-      fileBytes: unalignedThumb,
-      isa: "arm-thumb",
+      ...literalPoolFile("/tmp/unaligned_thumb2.bin", "8", unalignedThumb),
+      architecture: "arm-thumb",
       baseAddressHex: "0x08000000",
       scanOffset: 0,
       maxScanBytes: unalignedThumb.length,
-      maxReferences: 64,
+      mmioOnly: false,
       maxRepresentationBytes: 2048,
       svdSupplied: true,
       svdProfile: svdParsed.value,
@@ -884,14 +822,12 @@ describe("firmwareLiteralPools domain scanner", () => {
 
     expect(classifyA32(0x1c20_0104)).toMatchObject({
       regionKind: "svd_peripheral",
-      basis: "explicit_profile",
       svdPeripheral: "DMA_CTRL",
       svdRegisterOffset: "0x104",
     });
     expect(classifyA32(0x1c20_0106).svdPeripheral).toBeNull();
     expect(classifyA32(0x1c20_010c)).toMatchObject({
       regionKind: "svd_peripheral",
-      basis: "explicit_profile",
       svdPeripheral: "DMA_CTRL",
       svdRegisterOffset: "0x10c",
     });
@@ -915,7 +851,7 @@ describe("firmwareLiteralPools domain scanner", () => {
     }
 
     // Multiple peripherals whose <cluster><dim> arrays fit individually (300 < 500)
-    // but exceed max_svd_nodes (500) in aggregate fail before descriptor allocation.
+    // but exceed max_svd_xml_nodes (500) in aggregate fail before descriptor allocation.
     const multiClusterPeriphs = Array.from(
       { length: 4 },
       (_, i) =>
@@ -928,7 +864,7 @@ describe("firmwareLiteralPools domain scanner", () => {
     expect(multiClusterRes.ok).toBe(false);
     if (!multiClusterRes.ok && multiClusterRes.error.failure.kind === "limit") {
       expect(multiClusterRes.error.failure.limit).toMatchObject({
-        name: "max_svd_nodes",
+        name: "max_svd_xml_nodes",
         maximum: 500,
       });
     }
@@ -949,22 +885,10 @@ describe("firmwareLiteralPools domain scanner", () => {
     expect(elapsedMs).toBeLessThan(1500);
     if (!denseRes.ok) return;
     expect(
-      classifyLoadedConstant({
-        value: 0x4000_0000,
-        isa: "arm-thumb",
-        baseAddress: 0x0800_0000,
-        fileBytes: 64,
-        svdProfile: denseRes.value,
-      }).svdPeripheral,
+      classifyThumbConstant(0x4000_0000, denseRes.value).svdPeripheral,
     ).toBe("OV_0");
     expect(
-      classifyLoadedConstant({
-        value: 0x4000_0008,
-        isa: "arm-thumb",
-        baseAddress: 0x0800_0000,
-        fileBytes: 64,
-        svdProfile: denseRes.value,
-      }).svdPeripheral,
+      classifyThumbConstant(0x4000_0008, denseRes.value).svdPeripheral,
     ).toBeNull();
 
     // 4. Empty child elements inside a large dim cluster are pruned once at template creation without 90,000x re-walks.
@@ -988,38 +912,16 @@ describe("firmwareLiteralPools domain scanner", () => {
     const inhRes = parseSvdPeripheralSpans(inheritedSizeSvd);
     expect(inhRes.ok).toBe(true);
     if (inhRes.ok) {
-      expect(
-        classifyLoadedConstant({
-          value: 0x4002_0100,
-          isa: "arm-thumb",
-          baseAddress: 0x0800_0000,
-          fileBytes: 64,
-          svdProfile: inhRes.value,
-        }),
-      ).toMatchObject({
+      expect(classifyThumbConstant(0x4002_0100, inhRes.value)).toMatchObject({
         svdPeripheral: "CHILD",
         svdRegisterOffset: "0x100",
       });
-      expect(
-        classifyLoadedConstant({
-          value: 0x4002_0004,
-          isa: "arm-thumb",
-          baseAddress: 0x0800_0000,
-          fileBytes: 64,
-          svdProfile: inhRes.value,
-        }),
-      ).toMatchObject({
+      expect(classifyThumbConstant(0x4002_0004, inhRes.value)).toMatchObject({
         svdPeripheral: "CHILD",
         svdRegisterOffset: "0x4",
       });
       expect(
-        classifyLoadedConstant({
-          value: 0x4002_0000,
-          isa: "arm-thumb",
-          baseAddress: 0x0800_0000,
-          fileBytes: 64,
-          svdProfile: inhRes.value,
-        }).svdPeripheral,
+        classifyThumbConstant(0x4002_0000, inhRes.value).svdPeripheral,
       ).toBeNull();
     }
 
@@ -1029,28 +931,23 @@ describe("firmwareLiteralPools domain scanner", () => {
       0x0d, 0xf0,
     ]);
     const xtensaAfterRetRes = scanFirmwareLiteralPools({
-      artifact: {
-        path: "/tmp/xtensa_isync.bin",
-        sha256: "9".repeat(64),
-        bytes: xtensaAfterRet.length,
-      },
-      fileBytes: xtensaAfterRet,
-      isa: "xtensa",
+      ...literalPoolFile("/tmp/xtensa_isync.bin", "9", xtensaAfterRet),
+      architecture: "xtensa",
       baseAddressHex: "0x400d0000",
       scanOffset: 4,
       maxScanBytes: xtensaAfterRet.length,
-      maxReferences: 64,
+      mmioOnly: false,
       svdSupplied: false,
     });
     expect(xtensaAfterRetRes.ok).toBe(true);
     if (xtensaAfterRetRes.ok) {
-      expect(xtensaAfterRetRes.value.references).toEqual([
+      expect(xtensaAfterRetRes.value.accesses).toEqual([
         expect.objectContaining({
           instruction_offset: 9,
           mnemonic: "l32r",
-          target_register: "a2",
-          pool_offset: 0,
-          loaded_value: "0x60000300",
+          address_register: "a2",
+          source: expect.objectContaining({ pool_offset: 0 }),
+          address: "0x60000300",
         }),
       ]);
     }
@@ -1063,18 +960,25 @@ describe("firmwareLiteralPools domain scanner", () => {
       expect(compactArrRes.value.intervals).toHaveLength(1);
     }
 
-    // 8. Reverse-declared 4,000-deep derivedFrom chain adding 1 distinct register per peripheral shares persistent links without O(N^2) heap copies and refuses promptly.
+    // 8. The reverse-declared chain shares inherited registers. It reaches the
+    // logical measurement ceiling before the budget for allocated tree nodes.
     const chainPeriphs = Array.from({ length: 4_000 }, (_, i) => {
       const derived = i < 3_999 ? ` derivedFrom="CH_${String(i + 1)}"` : "";
       return `<peripheral${derived}><name>CH_${String(i)}</name><baseAddress>0x${(0x5000_0000 + i * 0x1000).toString(16)}</baseAddress><size>32</size><registers><register><name>R_${String(i)}</name><addressOffset>0x${(i * 4).toString(16)}</addressOffset></register></registers></peripheral>`;
     }).join("");
-    const chainStart = performance.now();
     const chainRes = parseSvdPeripheralSpans(
       `<device><peripherals>${chainPeriphs}</peripherals></device>`,
       200_000,
     );
-    expect(chainRes.ok).toBe(false);
-    expect(performance.now() - chainStart).toBeLessThan(1000);
+    if (chainRes.ok) throw new Error("expected the SVD measurement limit");
+    // The first 1,414 layouts account for 1,000,405 logical frames.
+    const { detail, ...failure } = chainRes.error.failure;
+    expect(failure).toEqual({
+      kind: "limit",
+      format: "cmsis-svd",
+      limit: { name: "max_svd_xml_nodes", maximum: 200_000 },
+    });
+    expect(detail).toMatch(/\b1000405\b/u);
 
     // 9. 12,000-peripheral derivedFrom chain repeatedly overriding the same register "R" replaces shadowed nodes in O(log K) and completes in linearithmic time.
     const overrideChainPeriphs = Array.from({ length: 12_000 }, (_, i) => {
@@ -1144,7 +1048,9 @@ describe("firmwareLiteralPools domain scanner", () => {
       !advPreAllocRefused.ok &&
       advPreAllocRefused.error.failure.kind === "limit"
     ) {
-      expect(advPreAllocRefused.error.failure.limit.name).toBe("max_svd_nodes");
+      expect(advPreAllocRefused.error.failure.limit.name).toBe(
+        "max_svd_xml_nodes",
+      );
     }
     const advAccepted = parseSvdPeripheralSpans(advXml, 60_000);
     expect(advAccepted.ok).toBe(true);
@@ -1184,15 +1090,8 @@ describe("firmwareLiteralPools domain scanner", () => {
     expect(regAndBlockRes.ok).toBe(true);
     if (regAndBlockRes.ok) {
       const checkAddr = (value: number) =>
-        classifyLoadedConstant({
-          value,
-          isa: "arm-thumb",
-          baseAddress: 0x0800_0000,
-          fileBytes: 64,
-          svdProfile: regAndBlockRes.value,
-        });
+        classifyThumbConstant(value, regAndBlockRes.value);
       expect(checkAddr(0x4004_0020)).toMatchObject({
-        basis: "explicit_profile",
         svdPeripheral: "NARROW_REGS",
         svdRegisterOffset: "0x20",
       });
@@ -1200,10 +1099,111 @@ describe("firmwareLiteralPools domain scanner", () => {
       expect(checkAddr(0x4004_0023).svdPeripheral).toBeNull();
       expect(checkAddr(0x4004_0030).svdPeripheral).toBeNull();
       expect(checkAddr(0x4006_0040)).toMatchObject({
-        basis: "explicit_profile",
         svdPeripheral: "BLOCK_CHILD",
         svdRegisterOffset: "0x40",
       });
     }
+  });
+
+  it("keeps literal-pool constants that competing equal-width SVD peripherals cover, unnamed with an anomaly", () => {
+    // A32 `ldr r0, [pc, #0]` at 0 loads the word at 8 (0x1c200004).
+    const image = Buffer.alloc(12, 0x00);
+    image.writeUInt32LE(0xe59f_0000, 0);
+    image.writeUInt32LE(0xe1a0_0000, 4);
+    image.writeUInt32LE(0x1c20_0004, 8);
+    const block = (name: string) =>
+      `<peripheral><name>${name}</name><baseAddress>0x1c200000</baseAddress><addressBlock><offset>0x0</offset><size>0x100</size><usage>registers</usage></addressBlock></peripheral>`;
+    const scan = (peripherals: string) => {
+      const svd = parseSvdPeripheralSpans(
+        `<device><peripherals>${peripherals}</peripherals></device>`,
+      );
+      if (!svd.ok) throw new Error("expected SVD");
+      const res = scanFirmwareLiteralPools({
+        artifact: { path: "/tmp/a32.bin", sha256: "c".repeat(64), bytes: 12 },
+        fileBytes: image,
+        architecture: "arm-a32",
+        baseAddressHex: "0x00000000",
+        scanOffset: 0,
+        maxScanBytes: 12,
+        mmioOnly: true,
+        svdSupplied: true,
+        svdProfile: svd.value,
+      });
+      if (!res.ok) throw new Error("expected scan");
+      return res.value;
+    };
+    const named = scan(block("TIMER0"));
+    expect(named.accesses).toMatchObject([
+      { address: "0x1c200004", peripheral_name: "TIMER0" },
+    ]);
+    expect(named.anomalies).toEqual([]);
+
+    const ambiguous = scan(block("TIMER0") + block("TIMER1"));
+    expect(ambiguous.accesses).toMatchObject([
+      {
+        address: "0x1c200004",
+        region_kind: "svd_peripheral",
+        peripheral_name: null,
+        register_offset: null,
+      },
+    ]);
+    expect(ambiguous.anomalies).toEqual([
+      "Loaded constant 0x1c200004 lies in more than one equal-width CMSIS-SVD peripheral; peripheral_name remains null.",
+    ]);
+    expect(ambiguous.peripheral_groups).toMatchObject([
+      {
+        base_address: "0x1c200000",
+        region_kind: "svd_peripheral",
+        basis: "explicit_profile",
+      },
+    ]);
+    expect(ambiguous.svd_profile.matched_access_count).toBe(0);
+  });
+
+  it("splits one page into a group per region kind when SVD covers only part of it", () => {
+    // Thumb `ldr r0, [pc, #4]` and `ldr r1, [pc, #8]` load 0x40000004 and 0x40000104.
+    const image = Buffer.alloc(16, 0x00);
+    image.writeUInt16LE(0x4801, 0);
+    image.writeUInt16LE(0x4902, 2);
+    image.writeUInt16LE(0xbf00, 4);
+    image.writeUInt16LE(0xbf00, 6);
+    image.writeUInt32LE(0x4000_0004, 8);
+    image.writeUInt32LE(0x4000_0104, 12);
+    const block = (name: string) =>
+      `<peripheral><name>${name}</name><baseAddress>0x40000000</baseAddress><addressBlock><offset>0x0</offset><size>0x100</size><usage>registers</usage></addressBlock></peripheral>`;
+    const svd = parseSvdPeripheralSpans(
+      `<device><peripherals>${block("TIM2")}${block("TIM3")}</peripherals></device>`,
+    );
+    if (!svd.ok) throw new Error("expected SVD");
+    const res = scanFirmwareLiteralPools({
+      artifact: { path: "/tmp/thumb.bin", sha256: "f".repeat(64), bytes: 16 },
+      fileBytes: image,
+      architecture: "arm-thumb",
+      baseAddressHex: "0x08000000",
+      scanOffset: 0,
+      maxScanBytes: 16,
+      mmioOnly: true,
+      svdSupplied: true,
+      svdProfile: svd.value,
+    });
+    if (!res.ok) throw new Error("expected scan");
+    expect(res.value.accesses.map((row) => row.region_kind)).toEqual([
+      "svd_peripheral",
+      "cortex_m_peripheral",
+    ]);
+    expect(res.value.peripheral_groups).toMatchObject([
+      {
+        base_address: "0x40000000",
+        region_kind: "cortex_m_peripheral",
+        basis: "address_map_convention",
+        distinct_addresses: ["0x40000104"],
+      },
+      {
+        base_address: "0x40000000",
+        region_kind: "svd_peripheral",
+        basis: "explicit_profile",
+        distinct_addresses: ["0x40000004"],
+      },
+    ]);
   });
 });

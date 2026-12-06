@@ -268,17 +268,15 @@ const outsideRuns = (pointer: string, ends: Ends): readonly Candidate[] => {
     const parent = parentBelowRoot(named);
     if (parent === undefined) {
       const stopped = xmlParentPointer(named);
-      const chain = [...passed, named].filter(
-        (element, index, all) => all.indexOf(element) === index,
-      );
+      passed.push(named);
       // A record directly under the document can still hold a save time. Leave a formatting run out when the paragraph remains.
       if (stopped !== undefined && noisy(stopped)) {
-        const narrower = withoutRuns(chain, noisy);
+        const narrower = withoutRuns(passed, noisy);
         if (narrower.length > 0) return narrower;
       }
       // generation-cap: ancestor tags climbed to name an element
-      return [current, ...[...passed.slice(1), named].slice(0, MAX_TAG_CLIMB)]
-        .filter((element, index, all) => all.indexOf(element) === index)
+      return passed
+        .slice(0, 1 + MAX_TAG_CLIMB)
         .map((element) => ({ element, pointer: element, identifier: false }));
     }
     passed.push(named);
@@ -287,13 +285,7 @@ const outsideRuns = (pointer: string, ends: Ends): readonly Candidate[] => {
   }
   // An ancestor whose text joins a timestamp fails a later save that only restamps it.
   if (noisy(named)) {
-    const narrower = withoutRuns(
-      [...passed].filter(
-        (element, index, all) =>
-          all.indexOf(element) === index && element !== named,
-      ),
-      noisy,
-    );
+    const narrower = withoutRuns(passed, noisy);
     if (narrower.length > 0) return narrower;
   }
   const ranked = [
@@ -391,6 +383,16 @@ export const holdsFields = (value: JsonValue | undefined): boolean =>
     // A space, not a line break the app lays out, at either edge splits a sentence.
     return /^[ \t]+\S|\S[ \t]+$/u.test(text);
   });
+
+/** Whether the children are records of one tag, ignoring text siblings. */
+export const isFieldRecordList = (children: readonly JsonValue[]): boolean => {
+  const records = children.filter(isXmlElement);
+  const first = records[0];
+  return (
+    first !== undefined &&
+    records.every((record) => record.name === first.name && holdsFields(record))
+  );
+};
 
 /** Whether an element at a pointer sits in a paragraph or other text, an ancestor's tag naming one (`TEXT_TAG`), as Word's `<w:r>` run in its `<w:p>`. */
 const inText = (view: JsonValue | null, pointer: string): boolean => {

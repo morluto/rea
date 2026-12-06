@@ -1,18 +1,7 @@
 import { write16, write32, writeWord } from "../BinaryInteger.fixture.js";
 import { gnuBuildIdNote } from "./ElfNotes.fixture.js";
-import type { PrefixedByteSource } from "../../domain/byteSource.js";
 
 const concat = (...parts: readonly Buffer[]): Buffer => Buffer.concat(parts);
-
-export const elfDebugLinkByteSource = (
-  bytes: Buffer,
-  readRange: PrefixedByteSource["readRange"] = async (offset, length) =>
-    bytes.subarray(offset, offset + length),
-): PrefixedByteSource => ({
-  size: bytes.length,
-  prefix: bytes.subarray(0, 4096),
-  readRange,
-});
 
 /** 20-byte GNU build-id used by the synthetic debug-link images. */
 export const FIXTURE_BUILD_ID_HEX = "0123456789abcdef0123456789abcdef01234567";

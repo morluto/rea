@@ -54,7 +54,7 @@ export type DirectEnhancedToolName = Exclude<
   "analyze_function"
 >;
 
-type OneShotOperation =
+export type OneShotOperation =
   | DirectAnalysisTool
   | NativeToolName
   | ArtifactAnalysisOperation

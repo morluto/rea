@@ -41,11 +41,11 @@ import {
 import type { ProcessObservationSource } from "./process/processObservation.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import {
-  countReconstructionClaimKinds,
   reconstructionClaimResultSchema,
   reconstructionClaimSelector,
   reconstructionSpecificationSchema,
   reconstructionVerificationResultSchema,
+  summarizeReconstructionClaims,
   type ReconstructionClaim as Claim,
   type ReconstructionClaimResult as ClaimResult,
   type ReconstructionObservedStatus as ObservedStatus,
@@ -147,14 +147,14 @@ export const verifyReconstruction = (
     .sort((left, right) =>
       compareUnicodeCodePoints(left.claim_id, right.claim_id),
     );
-  const failed = count(results, "fail");
-  const unresolved = count(results, "unknown");
+  const summary = summarizeReconstructionClaims(results);
   const probes = reconstructionProbes(results, heads);
   const evidenceLinks = uniqueSorted(
     results.flatMap(({ evidence_links: links }) => links),
   );
   const output = {
-    status: failed > 0 ? "fail" : unresolved > 0 ? "unknown" : "pass",
+    status:
+      summary.failed > 0 ? "fail" : summary.unknown > 0 ? "unknown" : "pass",
     specification_sha256: digestCanonicalValue(
       {
         ...specification,
@@ -164,13 +164,7 @@ export const verifyReconstruction = (
       },
       "Reconstruction specification",
     ),
-    summary: {
-      total: results.length,
-      passed: count(results, "pass"),
-      failed,
-      unknown: unresolved,
-      ...countReconstructionClaimKinds(results),
-    },
+    summary,
     claims: {
       items: results,
     },
@@ -817,10 +811,6 @@ const classify = (
   return "pass";
 };
 
-const count = (
-  items: readonly ClaimResult[],
-  status: ClaimResult["status"],
-): number => items.filter((item) => item.status === status).length;
 const sameSet = (left: readonly string[], right: readonly string[]): boolean =>
   uniqueSorted(left).length === uniqueSorted(right).length &&
   uniqueSorted(left).every((id, index) => id === uniqueSorted(right)[index]);

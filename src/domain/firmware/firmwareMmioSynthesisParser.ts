@@ -1,3 +1,4 @@
+import { boundedList } from "../boundedList.js";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
 import {
   decodeLimit,
@@ -6,34 +7,34 @@ import {
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
-  MAX_MMIO_REPRESENTATION_BYTES,
+  DEFAULT_MMIO_REPRESENTATION_BYTES,
   formatHexAddress,
-  type FirmwareMmioArchitecture,
-  type FirmwareMmioPeripheralGroup,
-  type FirmwareMmioSynthesis,
-  type FirmwareMmioSynthesisItem,
-  type MmioRegionClass,
-} from "./firmwareMmioSynthesis.js";
+  isMmioRegionKind,
+  type FirmwareMmioAccess,
+  type FirmwareMmioRegionKind,
+  type FirmwareMmioReport,
+  type FirmwareSplitImmediateArchitecture,
+} from "./firmwareMmio.js";
+import { buildMmioPeripheralGroups } from "./firmwareMmioGroups.js";
 import { disassembleSplitImmediateStream } from "./firmwareMmioSynthesisDecoders.js";
 import {
-  hasSvdAddressMatch,
   matchSvdAddress,
   type SvdPeripheralBlock,
 } from "./firmwareSvdPeripherals.js";
 
 export const minimumMmioInstructionAlignment = (
-  architecture: FirmwareMmioArchitecture,
+  architecture: FirmwareSplitImmediateArchitecture,
 ): number => (architecture === "riscv32" || architecture === "riscv64" ? 2 : 4);
 
 export const maxArchAddress = (
-  architecture: FirmwareMmioArchitecture,
+  architecture: FirmwareSplitImmediateArchitecture,
 ): bigint =>
   architecture === "riscv64" || architecture === "arm64"
     ? 0xffff_ffff_ffff_ffffn
     : 0xffff_ffffn;
 
 const mipsPhysicalAddress = (
-  architecture: FirmwareMmioArchitecture,
+  architecture: FirmwareSplitImmediateArchitecture,
   virtualAddr: bigint,
 ): bigint | null => {
   if (architecture !== "mips32le" && architecture !== "mips32be") return null;
@@ -47,20 +48,20 @@ const mipsPhysicalAddress = (
 };
 
 const classifyAddressRegion = (
-  architecture: FirmwareMmioArchitecture,
+  architecture: FirmwareSplitImmediateArchitecture,
   synthesizedAddress: bigint,
   options: {
     readonly hasSvdMatch: boolean;
     readonly imageStart: bigint;
     readonly imageEnd: bigint;
   },
-): MmioRegionClass => {
+): FirmwareMmioRegionKind => {
   if (options.hasSvdMatch) return "svd_peripheral";
   if (
     synthesizedAddress >= options.imageStart &&
     synthesizedAddress < options.imageEnd
   ) {
-    return "non_mmio_or_ram_flash";
+    return "mapped_image";
   }
   if (architecture === "mips32le" || architecture === "mips32be") {
     if (
@@ -72,7 +73,7 @@ const classifyAddressRegion = (
     ) {
       return "mips_kseg1_mmio";
     }
-    return "non_mmio_or_ram_flash";
+    return "other";
   }
   if (architecture === "riscv32" || architecture === "riscv64") {
     // Narrow RISC-V platform/MCU peripheral apertures (CLINT, PLIC, SiFive/QEMU, GD32VF/CH32V APB/AHB, ESP32-C3/C6/H2 MMIO, QingKe PFIC/SysTick)
@@ -94,7 +95,7 @@ const classifyAddressRegion = (
     ) {
       return "architectural_mmio";
     }
-    return "non_mmio_or_ram_flash";
+    return "other";
   }
   if (architecture === "ppc32be") {
     // PowerPC Book-E / MPC5xxx / PowerQUICC peripheral bridge windows
@@ -105,7 +106,7 @@ const classifyAddressRegion = (
     ) {
       return "architectural_mmio";
     }
-    return "non_mmio_or_ram_flash";
+    return "other";
   }
   // arm64 bare-metal SoC MMIO windows (0x0800_0000..0x3fff_ffff GIC/UART/peripherals, high peripheral apertures)
   if (
@@ -114,7 +115,7 @@ const classifyAddressRegion = (
   ) {
     return "architectural_mmio";
   }
-  return "non_mmio_or_ram_flash";
+  return "other";
 };
 
 export interface ParseFirmwareMmioSynthesisOptions {
@@ -123,11 +124,10 @@ export interface ParseFirmwareMmioSynthesisOptions {
     readonly sha256: string;
     readonly bytes: number;
   };
-  readonly architecture: FirmwareMmioArchitecture;
+  readonly architecture: FirmwareSplitImmediateArchitecture;
   readonly baseAddressHex: string;
   readonly scanOffset: number;
   readonly maxScanBytes: number;
-  readonly maxSyntheses: number;
   readonly maxWindowInstructions: number;
   readonly maxRepresentationBytes?: number;
   readonly mmioOnly: boolean;
@@ -137,114 +137,31 @@ export interface ParseFirmwareMmioSynthesisOptions {
   readonly svdSkipped: readonly string[];
 }
 
-const buildPeripheralGroups = (
-  items: readonly FirmwareMmioSynthesisItem[],
-  chargeRepresentation: (delta: number) => void,
-): FirmwareMmioPeripheralGroup[] => {
-  const byGroup = new Map<
-    string,
-    {
-      peripheralName: string | null;
-      regionClass: MmioRegionClass;
-      accessCount: number;
-      loadCount: number;
-      storeCount: number;
-      matCount: number;
-      offsets: Set<string>;
-      regNames: Set<string>;
-    }
-  >();
+const AMBIGUOUS_CANDIDATE_DISPLAY_COUNT = 8;
 
-  for (const item of items) {
-    const addr = BigInt(item.synthesized_address);
-    const groupBase = item.peripheral_base ?? formatHexAddress(addr & ~0xfffn);
-    const offsetStr =
-      item.register_offset ??
-      formatHexAddress(
-        addr -
-          (item.peripheral_base !== null
-            ? BigInt(item.peripheral_base)
-            : addr & ~0xfffn),
-      );
-    let bucket = byGroup.get(groupBase);
-    if (bucket === undefined) {
-      bucket = {
-        peripheralName: item.peripheral_name,
-        regionClass: item.region_class,
-        accessCount: 0,
-        loadCount: 0,
-        storeCount: 0,
-        matCount: 0,
-        offsets: new Set(),
-        regNames: new Set(),
-      };
-      byGroup.set(groupBase, bucket);
-    } else if (bucket.peripheralName !== item.peripheral_name) {
-      bucket.peripheralName = null;
-    }
-    bucket.accessCount += 1;
-    if (item.access_kind === "load") bucket.loadCount += 1;
-    else if (item.access_kind === "store") bucket.storeCount += 1;
-    else bucket.matCount += 1;
-    bucket.offsets.add(offsetStr);
-    if (item.register_name !== null) bucket.regNames.add(item.register_name);
-  }
-
-  const groups: FirmwareMmioPeripheralGroup[] = [];
-  for (const [group_base_address, b] of byGroup) {
-    const distinct_offsets = [...b.offsets].sort();
-    const register_names = [...b.regNames].sort();
-    let groupBytes =
-      240 +
-      (b.peripheralName !== null
-        ? Buffer.byteLength(b.peripheralName, "utf8")
-        : 0);
-    for (const o of distinct_offsets) groupBytes += o.length + 4;
-    for (const r of register_names)
-      groupBytes += Buffer.byteLength(r, "utf8") + 4;
-    chargeRepresentation(groupBytes);
-    groups.push({
-      group_base_address,
-      peripheral_name: b.peripheralName,
-      region_class: b.regionClass,
-      access_count: b.accessCount,
-      load_count: b.loadCount,
-      store_count: b.storeCount,
-      materialization_count: b.matCount,
-      distinct_offsets,
-      register_names,
-    });
-  }
-  groups.sort((a, b) => {
-    if (b.access_count !== a.access_count)
-      return b.access_count - a.access_count;
-    const addrA = BigInt(a.group_base_address);
-    const addrB = BigInt(b.group_base_address);
-    return addrA < addrB ? -1 : addrA > addrB ? 1 : 0;
-  });
-  return groups;
+const ambiguousSvdAnomaly = (
+  address: string,
+  candidates: readonly string[],
+): string => {
+  const shown = boundedList(candidates, AMBIGUOUS_CANDIDATE_DISPLAY_COUNT);
+  const more = shown.omitted > 0 ? `, and ${String(shown.omitted)} more` : "";
+  return `Synthesized address ${address} matches ${String(candidates.length)} CMSIS-SVD peripherals (${shown.items.join(", ")}${more}); peripheral_name and register_name remain null.`;
 };
 
-/** Disassemble split-immediate MMIO peripheral accesses and bind optional CMSIS-SVD registers. */
-export const parseFirmwareMmioSynthesis = (
+const representationLimit = (
+  required: number,
+  maximum: number,
+): ParseFailureError<"limit"> =>
+  decodeLimit(
+    "firmware-mmio",
+    `Synthesized MMIO report representation exceeded max_representation_bytes (${String(maximum)}).`,
+    { name: "max_representation_bytes", maximum, required },
+  );
+
+const validateScanSelection = (
   options: ParseFirmwareMmioSynthesisOptions,
-): Result<
-  FirmwareMmioSynthesis,
-  ParseFailureError<"malformed"> | ParseFailureError<"limit">
-> => {
-  const {
-    artifact,
-    architecture,
-    scanOffset,
-    maxScanBytes,
-    maxSyntheses,
-    maxWindowInstructions,
-    mmioOnly,
-    scanBytes,
-    svdSupplied,
-    svdPeripherals,
-    svdSkipped,
-  } = options;
+): Result<bigint, ParseFailureError<"malformed">> => {
+  const { artifact, architecture, scanOffset } = options;
   const minAlign = minimumMmioInstructionAlignment(architecture);
   const maxAddress = maxArchAddress(architecture);
   let baseAddress: bigint;
@@ -253,7 +170,7 @@ export const parseFirmwareMmioSynthesis = (
   } catch {
     return err(
       malformedInput(
-        "firmware-mmio-synthesis",
+        "firmware-mmio",
         `Invalid hex base_address ${options.baseAddressHex}.`,
       ),
     );
@@ -261,7 +178,7 @@ export const parseFirmwareMmioSynthesis = (
   if (baseAddress < 0n || baseAddress > maxAddress) {
     return err(
       malformedInput(
-        "firmware-mmio-synthesis",
+        "firmware-mmio",
         `base_address ${options.baseAddressHex} exceeds the ${architecture} address space.`,
       ),
     );
@@ -269,7 +186,7 @@ export const parseFirmwareMmioSynthesis = (
   if (scanOffset % minAlign !== 0) {
     return err(
       malformedInput(
-        "firmware-mmio-synthesis",
+        "firmware-mmio",
         `scan_offset ${String(scanOffset)} must be ${String(minAlign)}-byte aligned for ${architecture}.`,
       ),
     );
@@ -277,37 +194,55 @@ export const parseFirmwareMmioSynthesis = (
   if (scanOffset >= artifact.bytes || artifact.bytes - scanOffset < minAlign) {
     return err(
       malformedInput(
-        "firmware-mmio-synthesis",
+        "firmware-mmio",
         `scan_offset ${String(scanOffset)} leaves fewer than ${String(minAlign)} bytes in the ${String(artifact.bytes)}-byte image.`,
       ),
     );
   }
-  const scanStartAddress = baseAddress + BigInt(scanOffset);
-  if (scanStartAddress > maxAddress - BigInt(minAlign - 1)) {
+  if (baseAddress + BigInt(scanOffset) > maxAddress - BigInt(minAlign - 1)) {
     return err(
       malformedInput(
-        "firmware-mmio-synthesis",
+        "firmware-mmio",
         "base_address + scan_offset overflows the architectural address space.",
       ),
     );
   }
+  return ok(baseAddress);
+};
+
+/** Disassemble split-immediate MMIO peripheral accesses and bind optional CMSIS-SVD registers. */
+export const parseFirmwareMmioSynthesis = (
+  options: ParseFirmwareMmioSynthesisOptions,
+): Result<
+  FirmwareMmioReport,
+  ParseFailureError<"malformed"> | ParseFailureError<"limit">
+> => {
+  const {
+    artifact,
+    architecture,
+    scanOffset,
+    maxScanBytes,
+    maxWindowInstructions,
+    mmioOnly,
+    scanBytes,
+    svdSupplied,
+    svdPeripherals,
+    svdSkipped,
+  } = options;
+  const validated = validateScanSelection(options);
+  if (!validated.ok) return validated;
+  const baseAddress = validated.value;
+  const minAlign = minimumMmioInstructionAlignment(architecture);
+  const scanStartAddress = baseAddress + BigInt(scanOffset);
 
   const maxRepresentationBytes =
-    options.maxRepresentationBytes ?? MAX_MMIO_REPRESENTATION_BYTES;
+    options.maxRepresentationBytes ?? DEFAULT_MMIO_REPRESENTATION_BYTES;
   // not-an-allowance: running UTF-8 byte estimate bounded by max_representation_bytes
-  let representationBytes = 640 + Buffer.byteLength(artifact.path, "utf8");
+  let representationBytes = 1024 + Buffer.byteLength(artifact.path, "utf8");
   const chargeRepresentation = (delta: number): void => {
     const next = representationBytes + delta;
     if (next > maxRepresentationBytes) {
-      throw decodeLimit(
-        "firmware-mmio-synthesis",
-        `Synthesized MMIO report representation exceeded max_representation_bytes (${String(maxRepresentationBytes)}).`,
-        {
-          name: "max_representation_bytes",
-          maximum: maxRepresentationBytes,
-          required: next,
-        },
-      );
+      throw representationLimit(next, maxRepresentationBytes);
     }
     representationBytes = next;
   };
@@ -330,11 +265,15 @@ export const parseFirmwareMmioSynthesis = (
         ? scanBytes.subarray(0, maxScanBytes)
         : scanBytes;
 
-    const syntheses: FirmwareMmioSynthesisItem[] = [];
+    const accesses: FirmwareMmioAccess[] = [];
     const recordedAmbiguousSvd = new Set<bigint>();
-    // not-an-allowance: summary count of load syntheses
+    // not-an-allowance: tally of every synthesized address candidate
+    let candidateCount = 0;
+    // not-an-allowance: tally of candidates classified as MMIO
+    let mmioCount = 0;
+    // not-an-allowance: summary count of load accesses
     let loadCount = 0;
-    // not-an-allowance: summary count of store syntheses
+    // not-an-allowance: summary count of store accesses
     let storeCount = 0;
     // not-an-allowance: summary count of address materializations
     let matCount = 0;
@@ -342,7 +281,6 @@ export const parseFirmwareMmioSynthesis = (
     let svdMatched = 0;
     // not-an-allowance: summary count of exact SVD register matches
     let svdExactReg = 0;
-    let truncatedSyntheses = 0;
 
     const imageStart = baseAddress;
     const imageEnd = baseAddress + BigInt(artifact.bytes);
@@ -353,112 +291,79 @@ export const parseFirmwareMmioSynthesis = (
       scanStartAddress,
       maxWindowInstructions,
       onCandidate: (cand) => {
+        candidateCount += 1;
         const phys = mipsPhysicalAddress(architecture, cand.synthesizedAddress);
-        if (syntheses.length >= maxSyntheses) {
-          if (!mmioOnly) {
-            truncatedSyntheses += 1;
-            return;
-          }
-          const svdCovered =
-            svdPeripherals.length > 0 &&
-            (hasSvdAddressMatch(svdPeripherals, cand.synthesizedAddress) ||
-              (phys !== null && hasSvdAddressMatch(svdPeripherals, phys)));
-          if (
-            classifyAddressRegion(architecture, cand.synthesizedAddress, {
-              hasSvdMatch: svdCovered,
-              imageStart,
-              imageEnd,
-            }) !== "non_mmio_or_ram_flash"
-          ) {
-            truncatedSyntheses += 1;
-            return;
-          }
-          return;
-        }
         const svdHit =
           svdPeripherals.length > 0
             ? (matchSvdAddress(svdPeripherals, cand.synthesizedAddress) ??
               (phys !== null ? matchSvdAddress(svdPeripherals, phys) : null))
             : null;
-        const regionClass = classifyAddressRegion(
+        const regionKind = classifyAddressRegion(
           architecture,
           cand.synthesizedAddress,
-          {
-            hasSvdMatch: svdHit !== null,
-            imageStart,
-            imageEnd,
-          },
+          { hasSvdMatch: svdHit !== null, imageStart, imageEnd },
         );
-        if (mmioOnly && regionClass === "non_mmio_or_ram_flash") {
-          return;
-        }
-        if (syntheses.length >= maxSyntheses) {
-          truncatedSyntheses += 1;
-          return;
-        }
+        const isMmio = isMmioRegionKind(regionKind);
+        if (isMmio) mmioCount += 1;
+        if (mmioOnly && !isMmio) return;
         const synthHex = formatHexAddress(cand.synthesizedAddress);
-        if (svdHit !== null) {
-          if (svdHit.ambiguous) {
-            if (!recordedAmbiguousSvd.has(cand.synthesizedAddress)) {
-              recordedAmbiguousSvd.add(cand.synthesizedAddress);
-              let preChargeBytes = 128 + synthHex.length;
-              for (const name of svdHit.candidatePeripherals) {
-                preChargeBytes += Buffer.byteLength(name, "utf8") + 2;
-              }
-              chargeRepresentation(preChargeBytes);
-              const ambMsg = `Synthesized address ${synthHex} matches multiple CMSIS-SVD peripherals (${svdHit.candidatePeripherals.join(", ")}); peripheral_name and register_name remain null.`;
-              anomalies.push(ambMsg);
-            }
-          } else {
-            svdMatched += 1;
-            if (svdHit.registerName !== null) svdExactReg += 1;
+        const resolved = svdHit !== null && !svdHit.ambiguous ? svdHit : null;
+        if (svdHit !== null && svdHit.ambiguous) {
+          if (!recordedAmbiguousSvd.has(cand.synthesizedAddress)) {
+            recordedAmbiguousSvd.add(cand.synthesizedAddress);
+            const message = ambiguousSvdAnomaly(
+              synthHex,
+              svdHit.candidatePeripherals,
+            );
+            chargeRepresentation(Buffer.byteLength(message, "utf8") + 8);
+            anomalies.push(message);
           }
+        } else if (resolved !== null) {
+          svdMatched += 1;
+          if (resolved.registerName !== null) svdExactReg += 1;
         }
-        const peripheralName =
-          svdHit !== null && !svdHit.ambiguous ? svdHit.peripheralName : null;
-        const peripheralBase =
-          svdHit !== null && !svdHit.ambiguous
-            ? formatHexAddress(svdHit.peripheralBase)
-            : null;
-        const registerOffset =
-          svdHit !== null && !svdHit.ambiguous
-            ? formatHexAddress(svdHit.registerOffset)
-            : null;
-        const registerName =
-          svdHit !== null && !svdHit.ambiguous ? svdHit.registerName : null;
-
-        const rowBytes =
-          380 +
-          cand.highMnemonic.length +
-          cand.lowMnemonic.length +
-          (peripheralName !== null
-            ? Buffer.byteLength(peripheralName, "utf8")
-            : 0) +
-          (registerName !== null ? Buffer.byteLength(registerName, "utf8") : 0);
-        chargeRepresentation(rowBytes);
+        const peripheralName = resolved?.peripheralName ?? null;
+        const registerName = resolved?.registerName ?? null;
+        chargeRepresentation(
+          420 +
+            cand.highMnemonic.length +
+            cand.lowMnemonic.length +
+            cand.pattern.length +
+            Buffer.byteLength(peripheralName ?? "", "utf8") +
+            Buffer.byteLength(registerName ?? "", "utf8"),
+        );
 
         if (cand.accessKind === "load") loadCount += 1;
         else if (cand.accessKind === "store") storeCount += 1;
         else matCount += 1;
 
-        syntheses.push({
-          high_file_offset: cand.highFileOffset,
-          high_instruction_address: formatHexAddress(cand.highAddress),
-          high_mnemonic: cand.highMnemonic,
-          low_file_offset: cand.lowFileOffset,
-          low_instruction_address: formatHexAddress(cand.lowAddress),
-          low_mnemonic: cand.lowMnemonic,
-          base_register: cand.baseRegister,
-          pattern: cand.pattern,
+        accesses.push({
+          instruction_offset: cand.lowFileOffset,
+          instruction_address: formatHexAddress(cand.lowAddress),
+          mnemonic: cand.lowMnemonic,
+          address_register: cand.baseRegister,
           access_kind: cand.accessKind,
           access_width_bytes: cand.accessWidthBytes,
-          synthesized_address: synthHex,
+          address: synthHex,
           physical_address: phys !== null ? formatHexAddress(phys) : null,
-          region_class: regionClass,
+          region_kind: regionKind,
+          architectural_block: null,
           peripheral_name: peripheralName,
-          peripheral_base: peripheralBase,
-          register_offset: registerOffset,
+          peripheral_base:
+            resolved === null
+              ? null
+              : formatHexAddress(resolved.peripheralBase),
+          register_offset:
+            resolved === null
+              ? null
+              : formatHexAddress(resolved.registerOffset),
           register_name: registerName,
+          source: {
+            pattern: cand.pattern,
+            high_offset: cand.highFileOffset,
+            high_address: formatHexAddress(cand.highAddress),
+            high_mnemonic: cand.highMnemonic,
+          },
         });
       },
     });
@@ -475,11 +380,6 @@ export const parseFirmwareMmioSynthesis = (
       coverageAcc.recordOmission(reason);
       limitations.push(reason);
     }
-    if (truncatedSyntheses > 0) {
-      const capMsg = `Retained ${String(maxSyntheses)} synthesized accesses up to max_syntheses; ${String(truncatedSyntheses)} additional matching split-immediate accesses in the scanned window were omitted.`;
-      coverageAcc.recordOmission(capMsg);
-      limitations.push(capMsg);
-    }
     limitations.push(
       "Linear split-immediate disassembly tracks forward register high-half state within max_window_instructions and clears tracking at branches; embedded data pools in code sections, indirect pointer tables, and DMA descriptors are not reconstructed as control-flow graphs.",
     );
@@ -489,8 +389,8 @@ export const parseFirmwareMmioSynthesis = (
       );
     }
 
-    const peripheralGroups = buildPeripheralGroups(
-      syntheses,
+    const peripheralGroups = buildMmioPeripheralGroups(
+      accesses,
       chargeRepresentation,
     );
 
@@ -498,36 +398,41 @@ export const parseFirmwareMmioSynthesis = (
       artifact,
       architecture,
       base_address: formatHexAddress(baseAddress),
-      scan_offset: scanOffset,
-      scan_start_address: formatHexAddress(scanStartAddress),
       mmio_only: mmioOnly,
-      decoded_instructions: decoded.decodedInstructions,
-      scan_file_range: {
+      scan_range: {
         start: scanOffset,
         end: scanOffset + decoded.consumedBytes,
       },
       coverage: {
         status: coverageAcc.finalizeKnown(),
-        examined_bytes: decoded.consumedBytes,
         available_from_offset_bytes: availableFromOffset,
       },
-      syntheses,
-      load_synthesis_count: loadCount,
-      store_synthesis_count: storeCount,
-      materialization_synthesis_count: matCount,
-      peripheral_groups: peripheralGroups,
-      svd_peripherals: {
+      decoder: {
+        kind: "split_immediate",
+        decoded_instructions: decoded.decodedInstructions,
+        max_window_instructions: maxWindowInstructions,
+      },
+      counts: {
+        candidate_accesses: candidateCount,
+        mmio_accesses: mmioCount,
+        loads: loadCount,
+        stores: storeCount,
+        address_materializations: matCount,
+      },
+      svd_profile: {
         supplied: svdSupplied,
         peripheral_count: svdPeripherals.length,
-        matched_synthesis_count: svdMatched,
+        matched_access_count: svdMatched,
         exact_register_match_count: svdExactReg,
       },
+      accesses,
+      peripheral_groups: peripheralGroups,
       anomalies,
       limitations,
     });
   } catch (cause) {
     if (cause instanceof ParseFailureError && cause.failure.kind === "limit") {
-      return err(cause);
+      return err(cause as ParseFailureError<"limit">);
     }
     throw cause;
   }

@@ -11,11 +11,8 @@ import {
 } from "../../domain/native/elfDependencies.js";
 import { readElfDependencies } from "../../domain/desktop/elfDependencies.js";
 import { readElfHardening } from "../hardening/ElfHardening.js";
-import {
-  elfDependencyByteSource,
-  elfDependencyFixture,
-  elfHash,
-} from "./ElfDependencies.fixture.js";
+import { elfDependencyFixture, elfHash } from "./ElfDependencies.fixture.js";
+import { elfFixtureByteSource } from "./ElfByteSource.fixture.js";
 import { parseElfDependenciesFromHandle } from "./ElfDependencyParser.js";
 import type { PrefixedByteSource } from "../../domain/byteSource.js";
 
@@ -31,7 +28,7 @@ const parse = async (
 ) =>
   elfDependenciesSchema.parse(
     await parseElfDependenciesFromHandle(
-      elfDependencyByteSource(bytes),
+      elfFixtureByteSource(bytes),
       {
         path: artifactPath,
         sha256: "ab".repeat(32),
@@ -210,13 +207,7 @@ it.each([false, true])(
     if (stringGap)
       shortenElf64IdentityLoad(original, bytes, headers, strtab + 2n);
     bytes.writeBigUInt64LE(BigInt(original.length), alias + 16);
-    expect((await parse(bytes)).imports.map(({ name }) => name)).toEqual([
-      "printf",
-      "memcpy",
-      "_ZSt4cout",
-      "abort",
-      "_exit",
-    ]);
+    expectImportNames((await parse(bytes)).imports.map(({ name }) => name));
 
     // The symbol table start stays mapped; a later symbol occupies both kinds of storage.
     bytes.writeBigUInt64LE(symtab + 24n, alias + 16);
@@ -387,6 +378,9 @@ it.each([
   },
 );
 
+const expectImportNames = (names: readonly (string | null)[]) =>
+  expect(names).toEqual(["printf", "memcpy", "_ZSt4cout", "abort", "_exit"]);
+
 it("keeps duplicate DT_NEEDED names in file order", async () => {
   const report = await parse(
     elfDependencyFixture({ needed: ["libc.so.6", "libc.so.6", "libm.so.6"] }),
@@ -432,13 +426,7 @@ it("falls back to PT_DYNAMIC and DT_* virtual addresses when section headers are
   expect(report.needed.map((entry) => entry.name)).toEqual(defaultNeeded);
   expect(report.dynamic.soname?.name).toBe("libdemo.so.1");
   expect(report.dynamic.runpath?.tokens).toEqual(["$ORIGIN"]);
-  expect(report.imports.map((entry) => entry.name)).toEqual([
-    "printf",
-    "memcpy",
-    "_ZSt4cout",
-    "abort",
-    "_exit",
-  ]);
+  expectImportNames(report.imports.map((entry) => entry.name));
   expect(report.version_requirements.files[0]?.file).toBe("libc.so.6");
 
   const blocked = await parse(
@@ -522,13 +510,7 @@ it("reads a stripped DT_HASH that crosses two adjacent PT_LOAD mappings", async 
     elfDependencyFixture({ stripped: true, splitLoadAtHash: true }),
   );
   expect(report.coverage.status).toBe("complete");
-  expect(report.imports.map((entry) => entry.name)).toEqual([
-    "printf",
-    "memcpy",
-    "_ZSt4cout",
-    "abort",
-    "_exit",
-  ]);
+  expectImportNames(report.imports.map((entry) => entry.name));
 });
 
 it("keeps the symbol section when the dynamic hash count is only file-backed", async () => {
@@ -573,13 +555,7 @@ it.each([
       );
       expect(report.issues).toEqual([]);
       expect(report.coverage.status).toBe("complete");
-      expect(report.imports.map((entry) => entry.name)).toEqual([
-        "printf",
-        "memcpy",
-        "_ZSt4cout",
-        "abort",
-        "_exit",
-      ]);
+      expectImportNames(report.imports.map((entry) => entry.name));
     }
   },
 );
@@ -589,13 +565,7 @@ it("counts stripped dynsym rows from DT_GNU_HASH when DT_HASH is absent", async 
     elfDependencyFixture({ stripped: true, omitHash: true, gnuHash: true }),
   );
   expect(report.coverage.status).toBe("complete");
-  expect(report.imports.map((entry) => entry.name)).toEqual([
-    "printf",
-    "memcpy",
-    "_ZSt4cout",
-    "abort",
-    "_exit",
-  ]);
+  expectImportNames(report.imports.map((entry) => entry.name));
 });
 
 it("reports the symbol count as unavailable when a DT_GNU_HASH bucket precedes its first symbol", async () => {
@@ -1265,7 +1235,7 @@ const readFromSource = (
   onYield: () => Promise<void> = async () => {},
 ) =>
   parseElfDependenciesFromHandle(
-    elfDependencyByteSource(bytes, 64, readRange),
+    elfFixtureByteSource(bytes, 64, readRange),
     { path: artifactPath, sha256: "ab".repeat(32), bytes: bytes.length },
     inspectElfDependenciesInputSchema.parse({ path: artifactPath }),
     onYield,

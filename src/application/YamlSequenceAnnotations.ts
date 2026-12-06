@@ -9,8 +9,7 @@ export const retainYamlSequenceAnnotations = (
   ownsComments: (source: Node) => boolean,
 ): void => {
   const sourceCounts = new Map<string, number>();
-  const targetCounts = new Map<string, number>();
-  const targets = new Map<string, number>();
+  const targets = new Map<string, number | undefined>();
   for (const item of previous.items) {
     const value = valueOf(item);
     if (typeof value === "string")
@@ -19,17 +18,14 @@ export const retainYamlSequenceAnnotations = (
   next.items.forEach((item, index) => {
     const value = valueOf(item);
     if (typeof value !== "string" || !isNode(item)) return;
-    targetCounts.set(value, (targetCounts.get(value) ?? 0) + 1);
-    targets.set(value, index);
+    targets.set(value, targets.has(value) ? undefined : index);
   });
   const orphaned: string[] = [];
   for (const source of previous.items) {
     if (!isNode(source)) continue;
     const value = valueOf(source);
     const index =
-      typeof value === "string" &&
-      sourceCounts.get(value) === 1 &&
-      targetCounts.get(value) === 1
+      typeof value === "string" && sourceCounts.get(value) === 1
         ? targets.get(value)
         : undefined;
     const target = index === undefined ? undefined : next.items[index];

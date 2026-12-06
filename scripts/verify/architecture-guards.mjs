@@ -53,23 +53,22 @@ const readSourceText = async (path) => {
   return source;
 };
 
-const listFiles = async (dir) => {
+const isTestSource = (name) => /\.(?:test|spec|fixture)\.ts$/u.test(name);
+const isTypeScriptSource = (name) =>
+  name.endsWith(".ts") && !isTestSource(name);
+
+const listFiles = async (dir, acceptsName) => {
   const output = [];
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) output.push(...(await listFiles(path)));
-    else if (
-      entry.name.endsWith(".ts") &&
-      !entry.name.endsWith(".test.ts") &&
-      !entry.name.endsWith(".spec.ts") &&
-      !entry.name.endsWith(".fixture.ts")
-    )
-      output.push(path);
+    if (entry.isDirectory())
+      output.push(...(await listFiles(path, acceptsName)));
+    else if (acceptsName(entry.name)) output.push(path);
   }
   return output;
 };
 
-const sources = await listFiles(join(root, "src"));
+const sources = await listFiles(join(root, "src"), isTypeScriptSource);
 const files = await mapWithConcurrency(sources, async (path) => {
   const source = await readSourceText(path);
   return {
@@ -936,21 +935,11 @@ checkCounted(
 // process.platform or process.arch stops exercising its branch once the module
 // under test takes the host from HostPlatform, and still passes. Each module
 // migration switches its tests to injection and lowers this baseline.
-const listTestFiles = async (dir) => {
-  const output = [];
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) output.push(...(await listTestFiles(path)));
-    else if (/\.(?:test|spec|fixture)\.ts$/u.test(entry.name))
-      output.push(path);
-  }
-  return output;
-};
 const testFiles = await mapWithConcurrency(
   [
-    ...(await listTestFiles(join(root, "src"))),
-    ...(await listFiles(join(root, "tests"))),
-    ...(await listTestFiles(join(root, "tests"))),
+    ...(await listFiles(join(root, "src"), isTestSource)),
+    ...(await listFiles(join(root, "tests"), isTypeScriptSource)),
+    ...(await listFiles(join(root, "tests"), isTestSource)),
   ],
   async (path) => ({
     path: relative(root, path).split(sep).join("/"),

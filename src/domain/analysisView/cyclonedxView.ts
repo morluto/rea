@@ -541,15 +541,7 @@ const goComponentBytes = ({
 const projectGoCycloneDx = (
   parent: AnalysisViewParent,
   view: z.output<typeof cycloneDxViewRequestSchema>,
-): Result<
-  ReturnType<typeof projectSizedDocument> extends Result<
-    infer Value,
-    AnalysisError
-  >
-    ? Value
-    : never,
-  AnalysisError
-> => {
+): ReturnType<typeof projectSizedDocument> => {
   const parsed = parseGoReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
@@ -662,7 +654,7 @@ const rustIdentityUnknowns = (packages: readonly RustPackage[]): string[] =>
 const projectRustCycloneDx = (
   parent: AnalysisViewParent,
   view: z.output<typeof cycloneDxViewRequestSchema>,
-): ReturnType<typeof projectGoCycloneDx> => {
+): ReturnType<typeof projectSizedDocument> => {
   const parsed = parseRustReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;

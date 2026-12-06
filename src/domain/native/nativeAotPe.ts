@@ -525,11 +525,7 @@ type NativeAotLocatedHeader = {
 };
 
 type NativeAotAbsentHeader = {
-  readonly header_address: null;
-  readonly discovery: null;
-  readonly format_major: null;
-  readonly format_minor: null;
-  readonly derived_overlay: null;
+  [Field in keyof NativeAotLocatedHeader]: null;
 };
 
 type NativeAotTruncated = {
@@ -562,18 +558,13 @@ export type NativeAotReport =
         readonly types_omitted?: 0;
         readonly frozen_strings_omitted?: 0;
       })
-  | (NativeAotReportBase &
-      NativeAotLocatedHeader &
-      (NativeAotTruncated | NativeAotUntruncated) & {
-        readonly status: "partial";
-        readonly reason: NativeAotReason;
-      })
-  | (NativeAotReportBase &
-      NativeAotAbsentHeader &
-      NativeAotTruncated & {
-        readonly status: "partial";
-        readonly reason: NativeAotReason;
-      })
+  | (NativeAotReportBase & {
+      readonly status: "partial";
+      readonly reason: NativeAotReason;
+    } & (
+        | (NativeAotLocatedHeader & (NativeAotTruncated | NativeAotUntruncated))
+        | (NativeAotAbsentHeader & NativeAotTruncated)
+      ))
   | NativeAotNotApplicableReport;
 export type NativeAotPeResult = {
   readonly summary: NativeAotReport;
@@ -1727,41 +1718,33 @@ export const parseNativeAotPe = (
       ? {}
       : { truncation_reason: truncationReason }),
   };
-  const summary: NativeAotReport = partial
-    ? truncated
+  const complete = {
+    ...reportFacts,
+    status: "complete",
+    reason: null,
+    types,
+    frozen_strings: frozenStrings,
+    truncated: false,
+    types_omitted: 0,
+    frozen_strings_omitted: 0,
+    coverage: examinedCoverage,
+  } as const satisfies NativeAotReport;
+  let summary: NativeAotReport = complete;
+  if (partial) {
+    const incomplete = {
+      ...complete,
+      status: "partial",
+      reason: publishedReason,
+    } as const;
+    summary = truncated
       ? {
-          ...reportFacts,
-          status: "partial",
-          reason: publishedReason,
-          types,
-          frozen_strings: frozenStrings,
+          ...incomplete,
           truncated: true,
           types_omitted: typesOmitted,
           frozen_strings_omitted: frozenStringsOmitted,
-          coverage: examinedCoverage,
         }
-      : {
-          ...reportFacts,
-          status: "partial",
-          reason: publishedReason,
-          types,
-          frozen_strings: frozenStrings,
-          truncated: false,
-          types_omitted: 0,
-          frozen_strings_omitted: 0,
-          coverage: examinedCoverage,
-        }
-    : {
-        ...reportFacts,
-        status: "complete",
-        reason: null,
-        types,
-        frozen_strings: frozenStrings,
-        truncated: false,
-        types_omitted: 0,
-        frozen_strings_omitted: 0,
-        coverage: examinedCoverage,
-      };
+      : incomplete;
+  }
   if (Buffer.byteLength(JSON.stringify(summary)) > maximumSummaryBytes)
     throw reportBudgetRefusal(
       "summary_exceeded_after_serialization",

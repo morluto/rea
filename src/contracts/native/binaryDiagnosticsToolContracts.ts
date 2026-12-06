@@ -1,17 +1,21 @@
 import {
+  inspectUniffiLibraryInputSchema,
+  uniffiLibrarySchema,
+} from "../../domain/native/uniffiLibrary.js";
+import { uniffiLibrarySummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/uniffiLibrarySummarySchema.js";
+import {
   inspectDevicetreeInputSchema,
   devicetreeSchema,
 } from "../../domain/firmware/devicetree.js";
 import { binaryLayoutSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/binaryLayoutSummarySchema.js";
 import { devicetreeSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/devicetreeSummarySchema.js";
 import { espNvsSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/espNvsSummarySchema.js";
-import { firmwareLiteralPoolsSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/firmwareLiteralPoolsSummarySchema.js";
-import { firmwareMmioSynthesisSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/firmwareMmioSynthesisSummarySchema.js";
+import { firmwareMmioSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/firmwareMmioSummarySchema.js";
 import { firmwareVectorTableSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/firmwareVectorTableSummarySchema.js";
 import {
-  firmwareMmioSynthesisSchema,
-  inspectFirmwareMmioSynthesisInputSchema,
-} from "../../domain/firmware/firmwareMmioSynthesis.js";
+  firmwareMmioReportSchema,
+  inspectFirmwareMmioInputSchema,
+} from "../../domain/firmware/firmwareMmio.js";
 import { elfDependenciesSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/elfDependenciesSummarySchema.js";
 import { nativeExportsSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/nativeExportsSummarySchema.js";
 import { peImportsSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/peImportsSummarySchema.js";
@@ -32,6 +36,10 @@ import {
   binaryHardeningSchema,
   inspectBinaryHardeningInputSchema,
 } from "../../domain/native/binaryHardening.js";
+import {
+  identifyNativeToolchainInputSchema,
+  nativeToolchainSchema,
+} from "../../domain/native/nativeToolchain.js";
 import { inspectByteEntropyInputSchema } from "../../domain/native/byteEntropy.js";
 import { byteEntropyOutputSchema } from "./byteEntropyOutputSchema.js";
 import {
@@ -121,10 +129,6 @@ import {
   firmwareArchitectureCandidatesSchema,
   inspectFirmwareArchitectureCandidatesInputSchema,
 } from "../../domain/firmware/firmwareArchitectureCandidates.js";
-import {
-  firmwareLiteralPoolsReportSchema,
-  inspectFirmwareLiteralPoolsInputSchema,
-} from "../../domain/firmware/firmwareLiteralPools.js";
 import {
   firmwareVectorTableSchema,
   inspectFirmwareVectorTableInputSchema,
@@ -268,6 +272,23 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     examples: [
       {
         title: "Inspect DWARF compile units",
+        input: { path: "/artifacts/program" },
+      },
+    ],
+  },
+  {
+    name: "identify_native_toolchain",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("identify_native_toolchain", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Identify whether a local ELF, PE or Mach-O image was built by Nim, Zig, Haskell (GHC), OCaml or D, including stripped images without DWARF, without executing it or needing the compiler. Searches up to max_scan_bytes of the image, data sections before code, for listed runtime symbol names, runtime messages, mangled names, source paths and producer strings, and returns each observed marker with file offset, section or segment, and matched text. The verdict is derived from those markers only: a language needs two distinct markers, one strong; more than one supported language, too few markers, or none is unknown. A version is reported only when a marker states it. examined_bytes, partial coverage and stopped_by show what was searched and which of max_scan_bytes or max_version_bytes stopped it. Universal Mach-O requires architecture. Go and Rust use inspect_go_binary and inspect_rust_binary; DWARF producers use inspect_dwarf_units.",
+    inputSchema: identifyNativeToolchainInputSchema,
+    outputSchema: evidenceResultOf(nativeToolchainSchema),
+    examples: [
+      {
+        title: "Identify the toolchain of a stripped executable",
         input: { path: "/artifacts/program" },
       },
     ],
@@ -521,6 +542,28 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ],
   },
   {
+    name: "inspect_uniffi_library",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_uniffi_library", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Recover the interface a Rust library exposes through UniFFI from its PE or ELF exports, without loading or calling it. Groups the UniFFI scaffolding symbols by namespace into objects (named by their free and clone functions) with constructors and methods, free functions and callback interfaces, and reads the contract version and each item's API checksum from function bodies that only return that constant (x86, x86-64, arm64). NAMESPACE and UDL_FILE metadata buffers are decoded; other metadata kinds are listed by kind code. Argument and return types are not recovered. A method that two object names could own is listed under the longer one and counted as a limitation. Unsupported formats and exhausted budgets fail without partial success. Omitted detail returns complete Evidence within the agent result budget and otherwise the retained per-namespace counts; inspect_analysis_view kind evidence-json pages the complete record.",
+    inputSchema: inspectUniffiLibraryInputSchema.extend({
+      detail: analysisDetailSchema,
+    }),
+    outputSchema: analysisDetailOutputSchemaOf(
+      uniffiLibrarySchema,
+      uniffiLibrarySummaryViewResultSchema,
+    ),
+    examples: [
+      {
+        title: "Recover a UniFFI library's objects, methods and checksums",
+        input: { path: "/artifacts/app_core.dll" },
+      },
+    ],
+  },
+  {
     name: "inspect_pe_resources",
     availability: "standalone",
     cli: true,
@@ -677,42 +720,6 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ],
   },
   {
-    name: "inspect_firmware_literal_pools",
-    availability: "standalone",
-    cli: true,
-    ...toolContractMetadata("inspect_firmware_literal_pools", evidenceEffects),
-    kind: "native-provider",
-    description:
-      "Disassemble PC-relative literal-pool load instructions (arm-thumb 16-bit LDR Rt,[PC,#imm8*4] and 32-bit Thumb-2 LDR.W Rt,[PC,#+-imm12], arm-a32 LDR<c> Rd,[PC,#+-imm12], and xtensa 24-bit L32R with 16-bit narrow instruction framing) from raw firmware bytes at an explicit base_address without executing code. Resolves in-image 32-bit pool constants, suppresses referenced pool data bytes from linear instruction decoding, and attributes loaded constants to optional CMSIS-SVD <peripheral> address blocks, mapped image bounds, Cortex-M PPB/SCS blocks (SCB, SysTick, NVIC, MPU, SAU, FPU, DWT, FPB, ITM for arm-thumb only), or Cortex-M/Espressif peripheral and SRAM buses; arm-a32 leaves unprofiled SoC addresses unclassified. Complete detail returns all Evidence inline; summary retains complete Evidence for inspect_analysis_view kind firmware-literal-pools, collections mmio_summary and references, with offset/limit pagination.",
-    inputSchema: inspectFirmwareLiteralPoolsInputSchema.extend({
-      detail: analysisDetailSchema,
-    }),
-    outputSchema: analysisDetailOutputSchemaOf(
-      firmwareLiteralPoolsReportSchema,
-      firmwareLiteralPoolsSummaryViewResultSchema,
-    ),
-    examples: [
-      {
-        title: "Scan Cortex-M Thumb firmware for literal-pool MMIO pointers",
-        input: {
-          path: "/artifacts/stm32_app.bin",
-          isa: "arm-thumb",
-          base_address: "0x08000000",
-          detail: "summary",
-        },
-      },
-      {
-        title: "Scan ESP32 Xtensa IROM slice for L32R peripheral references",
-        input: {
-          path: "/artifacts/esp32_irom.bin",
-          isa: "xtensa",
-          base_address: "0x400d0000",
-          max_scan_bytes: 262144,
-        },
-      },
-    ],
-  },
-  {
     name: "inspect_firmware_vector_table",
     cli: true,
     ...toolContractMetadata("inspect_firmware_vector_table", evidenceEffects),
@@ -747,30 +754,31 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ],
   },
   {
-    name: "inspect_firmware_mmio_synthesis",
+    name: "inspect_firmware_mmio",
     cli: true,
-    ...toolContractMetadata("inspect_firmware_mmio_synthesis", evidenceEffects),
+    ...toolContractMetadata("inspect_firmware_mmio", evidenceEffects),
     kind: "native-provider",
     description:
-      "Disassemble split-immediate MMIO peripheral register accesses and base-address materializations across RISC-V (riscv32/riscv64 LUI/AUIPC/C.LUI + ADDI/C.ADDI/load/store), MIPS32 (mips32le/mips32be LUI + ORI/ADDIU/load/store with KSEG1 physical translation and branch delay slots), PowerPC (ppc32be LIS + ORI/ADDI/load/store), and ARM64 (arm64 ADRP + ADD/unsigned-offset load/store) from a local firmware image at an explicit base_address and optional scan_offset without executing code or opening a session. Groups synthesized accesses by peripheral base, distinguishes loads/stores/address materializations, and optionally binds CMSIS-SVD <peripheral> and <register> declarations supplied in svd_xml within max_svd_xml_nodes and max_svd_expanded_chars. Complete detail returns all synthesized items inline; summary (or omitted detail over the agent result budget) retains complete Evidence for inspect_analysis_view kind firmware-mmio-synthesis (collections syntheses, peripheral_groups, anomalies) or evidence-json.",
-    inputSchema: inspectFirmwareMmioSynthesisInputSchema.extend({
+      "Find the MMIO peripheral addresses a raw firmware image accesses, by linear disassembly at an explicit base_address without executing code. arm-thumb, arm-a32 and xtensa resolve PC-relative literal-pool loads (LDR, LDR.W, L32R) to in-image 32-bit pointers; riscv32/riscv64, mips32le/mips32be, ppc32be and arm64 pair high and low immediates (LUI/AUIPC, LIS, ADRP with ADDI/ORI/ADD or a load/store) into loads, stores and address materializations, with MIPS KSEG1 physical addresses. Addresses are classified by optional CMSIS-SVD svd_xml peripherals and registers, image bounds, and architectural maps (Cortex-M PPB/SCS blocks and peripheral bus, Espressif buses, RISC-V/PowerPC/ARM64 apertures) and grouped by peripheral. mmio_only (default true) drops RAM, flash and unclassified addresses. Summary retains complete Evidence for inspect_analysis_view kind firmware-mmio, collections accesses, peripheral_groups and anomalies.",
+    inputSchema: inspectFirmwareMmioInputSchema.extend({
       detail: analysisDetailSchema,
     }),
     outputSchema: analysisDetailOutputSchemaOf(
-      firmwareMmioSynthesisSchema,
-      firmwareMmioSynthesisSummaryViewResultSchema,
+      firmwareMmioReportSchema,
+      firmwareMmioSummaryViewResultSchema,
     ),
     examples: [
       {
-        title: "Disassemble RISC-V RV32IMC split-immediate MMIO accesses",
+        title: "Find MMIO pointers in a Cortex-M Thumb application image",
         input: {
-          path: "/artifacts/riscv_firmware.bin",
-          architecture: "riscv32",
+          path: "/artifacts/stm32_app.bin",
+          architecture: "arm-thumb",
           base_address: "0x08000000",
+          detail: "summary",
         },
       },
       {
-        title: "Retain MIPS32 KSEG1 MMIO syntheses and return bounded summary",
+        title: "Find MIPS32 KSEG1 peripheral accesses in a router bootloader",
         input: {
           path: "/artifacts/router_bootloader.bin",
           architecture: "mips32be",
