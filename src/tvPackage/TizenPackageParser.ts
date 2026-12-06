@@ -103,17 +103,11 @@ const matchesConfigElement = (
   namespace: string,
 ): boolean => {
   if (element.localName !== localName) return false;
-  const prefix = element.prefix;
-  if (!prefix) {
-    return (
-      namespace === WIDGET_NS &&
-      (element.namespaceURI === WIDGET_NS || !element.namespaceURI) &&
-      (!root.getAttribute("xmlns") || root.getAttribute("xmlns") === WIDGET_NS)
-    );
-  }
   return (
-    root.getAttribute(`xmlns:${prefix}`) === namespace &&
-    element.namespaceURI === namespace
+    element.namespaceURI === namespace ||
+    (namespace === WIDGET_NS &&
+      !element.namespaceURI &&
+      (!root.getAttribute("xmlns") || root.getAttribute("xmlns") === WIDGET_NS))
   );
 };
 

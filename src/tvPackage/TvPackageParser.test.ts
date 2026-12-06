@@ -81,6 +81,18 @@ const tizenInput = inspectTizenPackageInputSchema.parse({ path: "/app.wgt" });
 const webosInput = inspectWebosPackageInputSchema.parse({ path: "/app.ipk" });
 
 describe("TV package archive fixtures", () => {
+  it.each([
+    '<tizen:privilege xmlns:tizen="http://tizen.org/ns/widgets" name="local"/>',
+    '<privilege xmlns="http://tizen.org/ns/widgets" name="local"/>',
+  ])("recognizes locally declared Tizen namespace: %s", async (element) => {
+    const xml = `<widget xmlns="http://www.w3.org/ns/widgets">${element}<ext:privilege xmlns:ext="urn:foreign" name="foreign"/></widget>`;
+    const result = await parseTizenPackage(
+      await zipFixture([["config.xml", xml]]),
+      tizenInput,
+    );
+    expect(result.config_xml?.privileges).toEqual(["local"]);
+  });
+
   it("ignores foreign Tizen metadata", async () => {
     const xml = `<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" xmlns:ext="urn:foreign"><ext:application id="spoof"/><ext:privilege name="spoof"/><tizen:application id="real"/><tizen:privilege name="real"/></widget>`;
     const result = await parseTizenPackage(
