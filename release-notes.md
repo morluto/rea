@@ -600,6 +600,7 @@
 * **diagnostics:** reuse artifact range validation ([#16011](https://github.com/morluto/rea/issues/16011)) ([690b109](https://github.com/morluto/rea/commit/690b109ad25fd292854e0c184f0377a81be03e13))
 * **docs:** compare translated readme links directly ([#16068](https://github.com/morluto/rea/issues/16068)) ([7bf3850](https://github.com/morluto/rea/commit/7bf3850b8fe064c882c4289385ec667b670593ce))
 * **docs:** derive guide sources from unchanged routes ([#16093](https://github.com/morluto/rea/issues/16093)) ([00a0d98](https://github.com/morluto/rea/commit/00a0d986202357c28e0a4a27ced9d3e8025a0e07))
+* **docs:** reuse the package guide route builder ([#17374](https://github.com/morluto/rea/issues/17374)) ([c88114c](https://github.com/morluto/rea/commit/c88114c3a3f9948c60368a4d514b383b091f212c))
 * **docs:** share guide source path prefixes ([#16422](https://github.com/morluto/rea/issues/16422)) ([d4c100e](https://github.com/morluto/rea/commit/d4c100e9956430b0452f387eba402900aa0c58bb))
 * **docs:** share product catalog reference checks ([#16340](https://github.com/morluto/rea/issues/16340)) ([d422981](https://github.com/morluto/rea/commit/d422981f4d8a1835f621cb503f21d068dc5bfa98))
 * **doctor:** share provider check classification ([#15754](https://github.com/morluto/rea/issues/15754)) ([8412025](https://github.com/morluto/rea/commit/8412025724edbb4c153b22f98820a915c00bacbe))
