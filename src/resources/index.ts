@@ -187,4 +187,5 @@ export {
   zipListingCoverage,
   zipLocalRecord,
   throwZipPackageFailure,
+  ZIP_ZSTANDARD_WINDOW_CEILING,
 } from "./ZipArtifactReader.js";
