@@ -10,6 +10,8 @@ export interface FixtureMember {
   readonly name: string;
   readonly data: Uint8Array | string;
   readonly stored?: boolean;
+  /** Encrypt the member with this password (ZipCrypto). */
+  readonly password?: string;
 }
 
 /** A ZIP of the given members, written by zip.js independently of REA's readers. */
@@ -25,7 +27,12 @@ export const zipOf = async (
           ? new TextEncoder().encode(member.data)
           : member.data,
       ),
-      { level: member.stored === true ? 0 : 6 },
+      {
+        level: member.stored === true ? 0 : 6,
+        ...(member.password === undefined
+          ? {}
+          : { password: member.password, zipCrypto: true }),
+      },
     );
   return Buffer.from(await writer.close());
 };
