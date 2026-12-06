@@ -669,6 +669,7 @@
 * **elf:** share note table scanning ([#15488](https://github.com/morluto/rea/issues/15488)) ([ee3f887](https://github.com/morluto/rea/commit/ee3f8879676604f8a630f3e9d479d4e4852206e7))
 * **elf:** share unwind-header result assembly ([#15735](https://github.com/morluto/rea/issues/15735)) ([160df1c](https://github.com/morluto/rea/commit/160df1cda3f833ac0a155ca143e0b558e29a2dd1))
 * **elf:** share version table admission ([#15514](https://github.com/morluto/rea/issues/15514)) ([8535d82](https://github.com/morluto/rea/commit/8535d8215884ab87fbfb6de91fd0f30de8eaad5a))
+* **elf:** use owner tables for note labels ([#17580](https://github.com/morluto/rea/issues/17580)) ([83a3281](https://github.com/morluto/rea/commit/83a3281b08d780156b74fe2104f8e55303e98b55))
 * **environment:** classify learned identifier pairs once ([#15828](https://github.com/morluto/rea/issues/15828)) ([74fa22c](https://github.com/morluto/rea/commit/74fa22cc71fa9d7360bc9d7498853f7f7f48bb7b))
 * **environment:** reuse applied write effect fields ([#17110](https://github.com/morluto/rea/issues/17110)) ([f6dc1c7](https://github.com/morluto/rea/commit/f6dc1c7f848ba5de016a5917fe7105a40b553f25))
 * **environment:** reuse comparison position type ([#17103](https://github.com/morluto/rea/issues/17103)) ([ce3d14f](https://github.com/morluto/rea/commit/ce3d14f5e3112e49700cfe9b159fdecee8236c45))
