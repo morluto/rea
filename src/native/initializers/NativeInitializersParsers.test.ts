@@ -561,6 +561,12 @@ describe("ELF section content admission", () => {
     expect(report.status).toBe("incomplete");
     expect(report.coverage.total_entries).toBeNull();
     expect(report.limitations.join("\n")).toContain("compressed");
+    const init = report.entries.find((entry) => entry.kind === "init_array");
+    expect(init).toBeDefined();
+    // Unreadable records leave their values unresolved and unreadable names null.
+    if (section === 5) expect(init?.symbol).toBeNull();
+    else
+      expect(init).toMatchObject({ resolution: "unresolved", value_va: null });
   });
 
   it.each([
