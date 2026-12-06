@@ -485,6 +485,13 @@ const resolveRuntime = async (
   const slot = readImportJump(thunk.bytes);
   if (slot === undefined || slot < vb.base) return null;
   const iatRva = slot - vb.base;
+  // The import table names the slot through FirstThunk; that is not proof the
+  // slot exists in the image, so an unmapped one leaves the call unresolved.
+  const slotPlace = vb.place(slot, 4);
+  if (isMiss(slotPlace)) {
+    state.issue("imports", null, slot, slotPlace);
+    return null;
+  }
   let imports;
   try {
     // The shared parser's ceilings, not its per-call defaults: this call's

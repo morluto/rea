@@ -34,6 +34,8 @@ export interface VbFixtureOptions {
   readonly forms?: number;
   readonly projectName?: string;
   readonly machine?: number;
+  /** Where the import descriptor's FirstThunk and the entry thunk's `jmp [IAT]` point instead of the real slot. */
+  readonly iatSlotRva?: number;
 }
 
 export const VB_FIXTURE_IMAGE_BASE = 0x400000;
@@ -117,14 +119,15 @@ export const visualBasicFixture = (options: VbFixtureOptions = {}) => {
   const dllName = cstring(options.runtimeDll ?? "MSVBVM60.DLL");
   u32(descriptors, lookup);
   u32(descriptors + 12, dllName);
-  u32(descriptors + 16, iat);
+  const iatSlot = options.iatSlotRva ?? iat;
+  u32(descriptors + 16, iatSlot);
   u32(lookup, thunkData);
   u32(iat, thunkData);
 
   const thunk = allocate(6);
   section[at(thunk)] = 0xff;
   section[at(thunk) + 1] = 0x25;
-  u32(thunk + 2, va(iat));
+  u32(thunk + 2, va(iatSlot));
 
   const header = allocate(0x68);
   const entry = allocate(10);
