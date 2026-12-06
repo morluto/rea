@@ -1377,6 +1377,7 @@
 ### Tests
 
 * **adb:** link stub executables to one launched dispatcher ([#15698](https://github.com/morluto/rea/issues/15698)) ([6bcec12](https://github.com/morluto/rea/commit/6bcec126c7aa820ec2c3d813f040323d65fb4356))
+* **adb:** share display density expectations ([#17497](https://github.com/morluto/rea/issues/17497)) ([4b2d4f5](https://github.com/morluto/rea/commit/4b2d4f537e514c07e5fbb24e783e49221d492f08))
 * **adb:** share package user ID issue fixtures ([#17091](https://github.com/morluto/rea/issues/17091)) ([8569811](https://github.com/morluto/rea/commit/856981118c11fcf5d6eb17a949468d6da0be4f20))
 * **admission:** pin process-capture host, Mach-O target and timer-ceiling admission ([#15397](https://github.com/morluto/rea/issues/15397)) ([3df3253](https://github.com/morluto/rea/commit/3df325342860a429b461b5a33e8cafbc4dda18a7))
 * **analysis-view:** reuse graph binding for source fixtures ([#16338](https://github.com/morluto/rea/issues/16338)) ([1b3e3ee](https://github.com/morluto/rea/commit/1b3e3ee83ed0b9feb35d08c194caffa9d9d42dc3))
