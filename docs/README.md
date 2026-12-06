@@ -210,6 +210,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [IDA provider](providers/ida-provider.md)
 - [JEB instrumentation and analysis](providers/jeb-analysis.md)
 - [GameCube DOL analysis through Ghidra](ghidra-dol.md)
+- [Game Boy and Game Boy Color cartridge analysis through Ghidra](providers/ghidra-gameboy.md)
 - [PowerPC ELF analysis through Ghidra](ghidra-ppc.md)
 - [Kuna provider](kuna-provider.md)
 - [Reverse-engineering tool integrations](reverse-engineering-tools.md)

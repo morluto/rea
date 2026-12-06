@@ -70,6 +70,7 @@ const IDA_ARCHITECTURES = {
   m68k: "unsupported",
   hexagon: "ghidra",
   xtensa: "unsupported",
+  sm83: "unsupported",
   "8051": "unsupported",
 } as const satisfies Record<
   BinaryArchitecture,
@@ -262,6 +263,14 @@ export class IdaProvider implements AnalysisProviderCandidate {
       target_kind: target.kind,
       target_format: target.format,
     };
+    if (target.format === "gameboy-rom")
+      return {
+        status: "unsupported",
+        code: "target_format_unsupported",
+        reason:
+          "Game Boy ROM analysis requires Ghidra with the installed SM83 language.",
+        diagnostics,
+      };
     if (target.format === "gamecube-dol")
       return {
         status: "unsupported",

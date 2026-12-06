@@ -633,6 +633,11 @@ export const documentationSections = [
         route: "/jeb-analysis",
       },
       guideAtRoute("GameCube DOL analysis through Ghidra", "/ghidra-dol"),
+      {
+        text: "Game Boy and Game Boy Color cartridge analysis through Ghidra",
+        source: "providers/ghidra-gameboy.md",
+        route: "/ghidra-gameboy",
+      },
       guideAtRoute("PowerPC ELF analysis through Ghidra", "/ghidra-ppc"),
       guideAtRoute("Kuna provider", "/kuna-provider"),
       guideAtRoute(

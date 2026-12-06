@@ -1,4 +1,5 @@
-import { readdir } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import {
   decodeLimit,
@@ -87,7 +88,11 @@ const languageDirectories = async (
     try {
       modules = await readdir(join(installDir, root));
     } catch (cause: unknown) {
-      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+      if (
+        cause instanceof Error &&
+        "code" in cause &&
+        (cause.code === "ENOENT" || cause.code === "ENOTDIR")
+      )
         continue;
       throw cause;
     }
@@ -269,6 +274,61 @@ export const readGhidraLanguageCatalog = (
       oversizedFiles: files.filter((_, index) => results[index] === undefined),
     };
   });
+
+/** Hash the installed processor inputs that can change a language's decoding. */
+export const readGhidraLanguageFingerprint = async (
+  installDir: string,
+  languageId: string,
+  resources: ArtifactResourceScope,
+  signal?: AbortSignal,
+): Promise<string | null> => {
+  const directories = await languageDirectories(installDir, signal);
+  const definitionFiles = await discoverLanguageDefinitionFiles(
+    directories,
+    signal,
+  );
+  const matching: string[] = [];
+  for (const file of definitionFiles) {
+    const definitions = await readLanguageDefinitionFile(
+      file,
+      resources,
+      signal,
+    );
+    if (definitions?.some((definition) => definition.id === languageId))
+      matching.push(join(file, "..", "..", ".."));
+  }
+  if (matching.length === 0) return null;
+  const files: string[] = [];
+  const visit = async (path: string): Promise<void> => {
+    for (const entry of (await readdir(path, { withFileTypes: true })).sort(
+      (a, b) => a.name.localeCompare(b.name),
+    )) {
+      const child = join(path, entry.name);
+      if (entry.isDirectory()) await visit(child);
+      else if (
+        entry.isFile() &&
+        /\.(?:ldefs|sla|pspec|cspec|sinc)$/u.test(entry.name)
+      )
+        files.push(child);
+    }
+  };
+  for (const module of [...new Set(matching)].sort()) await visit(module);
+  const hash = createHash("sha256");
+  for (const path of files.sort()) {
+    if (signal?.aborted === true)
+      throw new RegularFileOperationCancelled(signal.reason);
+    const relative = path.slice(installDir.length + 1).replaceAll("\\", "/");
+    const bytes = await readFile(path);
+    hash
+      .update(relative)
+      .update("\0")
+      .update(String(bytes.length))
+      .update("\0")
+      .update(bytes)
+      .update("\0");
+  }
+  return hash.digest("hex");
+};
 
 /**
  * Check a configured import language against the installation before launch,

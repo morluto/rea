@@ -18,6 +18,7 @@ import {
   nativeRawLoadImageSchema,
   nativeSegmentsLoadImageSchema,
   nativeDolLoadImageSchema,
+  nativeGameBoyLoadImageSchema,
 } from "../native/nativeLoadImage.js";
 import { nativeAddressObservationSchema } from "../native/nativeAddress.js";
 import { jsonValueSchema } from "../jsonValue.js";
@@ -141,6 +142,7 @@ export const nativeLoadImageSummarySchema = z.strictObject({
     nativeDosComMismatchLoadImageSchema.omit(verificationWithChecks),
     nativeRawLoadImageSchema.omit(verificationWithChecks),
     nativeSegmentsLoadImageSchema.omit(verificationWithChecks),
+    nativeGameBoyLoadImageSchema.omit(verificationWithChecks),
     nativeDolLoadImageSchema.omit({
       ...verificationWithChecks,
       sections: true,
