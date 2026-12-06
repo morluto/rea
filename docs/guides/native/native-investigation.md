@@ -1371,10 +1371,59 @@ and does not raise the wait-step cap. The complete scenario result has a
 64 MiB output budget. Screenshots are scaled to
 at most 2,048 pixels and captured only for the selected window. On macOS, REA
 compiles one owned helper per scenario, removes its temporary compiler cache
-and stops its helper on cancellation; on Windows, REA opens one owned native UI
-session per scenario, cancels in-flight UIA work on abort, and closes the
-session on completion. REA does not launch or own the selected application. UI
-actions may change application data or trigger network activity.
+and stops its helper on cancellation; on Windows, REA runs each capture inside
+a Job-Object-owned worker process so cancellation and `native_ui_deadline_ms`
+terminate even a hung capture without abandoning host resources. REA does not
+launch or own the selected application. UI actions may change application data
+or trigger network activity.
+
+## Windows read-only process sampling
+
+`sample_windows_process` / `rea sample-windows-process <pe-executable> --pid <pid>`
+samples one explicitly selected already-running Windows process read-only
+against the active PE executable target. REA starts no target process, injects
+no DLL or code, and requests no elevation.
+
+Before sampling begins, the bundled Windows x64 native addon
+(`rea-windows-x64.node`, `processSample` capability) pins the active PE target
+with `FILE_SHARE_READ`, confirms the selected PID's live `MEM_IMAGE` backing
+section (`ProcessImageInformation`, `MemoryBasicInformation`,
+`MemoryMappedFilenameInformation`, volume/file ID, PE header metadata, and
+SHA-256), and records the process creation time (`launch_time`). Subsequent
+intervals re-verify PID liveness, creation time, and mapped backing path.
+Elevated or protected PIDs fail closed with `process-access-denied`. If only
+`PROCESS_VM_READ` is denied while `PROCESS_QUERY_INFORMATION` succeeds, module
+enumeration is reported as unavailable with an explicit gap while memory, CPU,
+thread, handle, and GUI counters remain collected.
+
+Measured counters and summaries:
+
+- **Memory** (`GetProcessMemoryInfo`): private usage, working set, OS lifetime
+  peak working set, pagefile usage, and page faults, plus interval deltas and
+  `private_receded_from_peak_bytes` / `working_set_receded_from_peak_bytes` to
+  distinguish transient buffer growth from retained allocations.
+- **CPU and threads** (`GetProcessTimes`, `CreateToolhelp32Snapshot`,
+  `GetThreadTimes`, `GetThreadDescription`): process kernel/user CPU deltas,
+  per-thread CPU deltas keyed by `(tid, creation_time)` so TID reuse is never
+  conflated, thread names when set, and `threads_receded_from_peak` to separate
+  thread-pool settle behavior from leaks.
+- **Handles and GUI objects** (`GetProcessHandleCount`, `GetGuiResources`):
+  kernel handles, GDI object counts, and USER object counts with interval
+  deltas.
+- **Loaded modules** (`EnumProcessModulesEx`, `GetModuleFileNameExW`,
+  `GetModuleInformation`): start and end module inventories classified into
+  `system` (under `%SystemRoot%`), `target-directory`, and `third-party`
+  (shell extensions, hooks, or injected DLLs), plus `loaded_during_sampling`
+  and `unloaded_during_sampling` deltas.
+
+Caller controls bound every dimension: `duration_ms` (`0` for a single
+snapshot, up to 180000 ms, default 2000), `interval_ms` (50..60000, default
+250), `max_samples` (1..1000, default 100), `max_threads` (1..4096, default
+256), `max_modules` (1..4096, default 512), `include_threads`, and
+`include_modules`, alongside the fixed 64 MiB output budget. Cancelling
+mid-window returns `AnalysisCancelledError` with all already-collected samples
+in `partial_observation`; if the target exits mid-window, collected samples are
+returned cleanly with `exited_during_sampling: true` and `coverage: "partial"`.
 
 ## Native call observation
 

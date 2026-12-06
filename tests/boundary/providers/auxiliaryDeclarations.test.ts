@@ -11,6 +11,7 @@ it("keeps declaration discovery and client creation lazy and independently owned
   expect(declarations.map(({ identity }) => identity.id).sort()).toEqual([
     "native-macos",
     "native-ui",
+    "native-windows",
     "rea-artifact-graph",
     "rea-dotnet-static",
   ]);

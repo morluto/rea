@@ -948,6 +948,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     },
   },
+  "native-windows": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/windowsProcessSamplingMcp.test.ts",
+        "serves sample_windows_process over MCP with validated PE Evidence and clean close",
+      ),
+    ),
+    covered(
+      test(
+        "src/native/WindowsProcessSampling.test.ts",
+        "preserves collected partial samples when cancelled mid-window",
+      ),
+    ),
+  ),
   "objdump.command": {
     ownership: "process",
     stages: {
