@@ -1749,6 +1749,7 @@
 * **nuget:** share related nuspec fixture setup ([#17288](https://github.com/morluto/rea/issues/17288)) ([bb6afc4](https://github.com/morluto/rea/commit/bb6afc43b0fb753dd8738e6aa1bc43350d1768d9))
 * **oci:** reuse the index fixture serializer ([#17051](https://github.com/morluto/rea/issues/17051)) ([f1c2f02](https://github.com/morluto/rea/commit/f1c2f02657e4857e9c0bd3bb6d7b430ef5b4dd04))
 * **oci:** share descriptor budget refusal assertions ([#15159](https://github.com/morluto/rea/issues/15159)) ([39fa511](https://github.com/morluto/rea/commit/39fa51184d595336dd1e8dcd9e78fd1076dc6565))
+* **oci:** share fixture manifest index updates ([#17365](https://github.com/morluto/rea/issues/17365)) ([3c25661](https://github.com/morluto/rea/commit/3c25661f736d8ebfbe0cc9cecc94f9d6e2d37b18))
 * **oci:** share image fixture serialization ([#16177](https://github.com/morluto/rea/issues/16177)) ([4fd6518](https://github.com/morluto/rea/commit/4fd6518d0b8bcf59f756035d763f012745bdc473))
 * **oci:** share image-layout service fixtures ([#16270](https://github.com/morluto/rea/issues/16270)) ([4f5a01e](https://github.com/morluto/rea/commit/4f5a01e7b4c11ee96d9184fda8b0a24a28e3f0de))
 * **oci:** share index fixture reads ([#16328](https://github.com/morluto/rea/issues/16328)) ([dd20f6d](https://github.com/morluto/rea/commit/dd20f6d42b490c119ec9aa476e7938bce8484e9c))
