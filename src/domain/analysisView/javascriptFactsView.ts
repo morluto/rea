@@ -176,6 +176,16 @@ const getFactsIndex = (
   return index;
 };
 
+const projectFactProperties = (
+  properties: FactRow["properties"],
+  keys: readonly string[],
+): FactRow["properties"] =>
+  Object.fromEntries(
+    keys.flatMap((key) =>
+      Object.hasOwn(properties, key) ? [[key, properties[key]!] as const] : [],
+    ),
+  );
+
 const buildFactRow = (
   node: ApplicationNode,
   observation: ApplicationNode["observations"][number],
@@ -192,14 +202,7 @@ const buildFactRow = (
         available_property_keys: Object.keys(observation.properties).sort(),
       }
     : {}),
-  properties: Object.fromEntries(
-    keys.flatMap((key) => {
-      const value = observation.properties[key];
-      return value !== undefined && Object.hasOwn(observation.properties, key)
-        ? [[key, value] as const]
-        : [];
-    }),
-  ),
+  properties: projectFactProperties(observation.properties, keys),
   evidence: observation.evidence,
 });
 
@@ -582,13 +585,7 @@ export const projectJavaScriptFactGroups = (
     getFactsIndex(nodes, cacheOwner),
     selection,
     (node, observation) => {
-      const properties = Object.fromEntries(
-        keys.flatMap((key) =>
-          Object.hasOwn(observation.properties, key)
-            ? [[key, observation.properties[key]!] as const]
-            : [],
-        ),
-      );
+      const properties = projectFactProperties(observation.properties, keys);
       // Key order follows group_by, so canonical JSON identifies the combination.
       const identity = canonicalJson(
         keys.map((key) =>
