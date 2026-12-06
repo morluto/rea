@@ -1359,6 +1359,7 @@
 * **ar:** share regular archive fixture construction ([#16138](https://github.com/morluto/rea/issues/16138)) ([c4ec9e4](https://github.com/morluto/rea/commit/c4ec9e48280e08a013fa61f493effea157a388ab))
 * **artifacts:** assert exact refusal reasons, limits and cleanup reports ([#15379](https://github.com/morluto/rea/issues/15379)) ([db9a030](https://github.com/morluto/rea/commit/db9a0300208ff52cbb981a0213ff3b60fb1cd6c8))
 * **artifacts:** expect resource_constraint for the ZIP zstd window ceiling ([#15696](https://github.com/morluto/rea/issues/15696)) ([51b91c8](https://github.com/morluto/rea/commit/51b91c873d392f288aa4f98d2db4f19628c2a8bb))
+* **artifact:** share path change expectations ([#17375](https://github.com/morluto/rea/issues/17375)) ([fa73cf6](https://github.com/morluto/rea/commit/fa73cf63f50520f817e955785e75d0562766c352))
 * **artifacts:** reuse Apple application inventory fixtures ([#16569](https://github.com/morluto/rea/issues/16569)) ([8e7fa41](https://github.com/morluto/rea/commit/8e7fa410ded7dce336a67ff66895ff331fb30680))
 * **artifacts:** reuse occurrence inventory evidence ([#16108](https://github.com/morluto/rea/issues/16108)) ([4186af1](https://github.com/morluto/rea/commit/4186af1a5e5dadd1c00f790fcbc2a13af82333e0))
 * **artifacts:** reuse the ESP flash MCP inventory reader ([#16753](https://github.com/morluto/rea/issues/16753)) ([b7104be](https://github.com/morluto/rea/commit/b7104bec93ccf83c60c5fa311fa8c85f29aa1a49))
