@@ -165,19 +165,9 @@ export function* decodeAppleDispatchMetadataSteps(
       artifact_sha256: provenance.sha256,
     },
   ];
-  const string = (address: bigint) => {
-    const start = offset(address);
-    let end = start;
-    while (end < bytes.length && end - start < 4096 && bytes[end] !== 0) end++;
-    if (end === bytes.length || end - start >= 4096)
-      throw malformedInput(
-        "macho",
-        "Unterminated or oversized metadata string",
-      );
-    offset(address, end - start + 1);
-    // A metadata C string owns every code point, including an initial U+FEFF.
-    return decodeStrictUtf8(bytes.subarray(start, end), "preserve");
-  };
+  // A metadata C string owns every code point, including an initial U+FEFF.
+  const string = (address: bigint) =>
+    decodeStrictUtf8(layout.readCString(address), "preserve");
   const result = objcSwiftMetadataSchema.parse({
     db_save_result: null,
     target_selection: {
