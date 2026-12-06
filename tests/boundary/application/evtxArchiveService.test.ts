@@ -166,7 +166,12 @@ it("treats all-zero slots after the declared chunk count as unused space", async
     chunk_count: 1,
     physical_chunk_count: 3,
   });
-  expect(archive.summary).toEqual({ chunks: 1, events: 1, diagnostics: 0 });
+  expect(archive.summary).toEqual({
+    chunks: 1,
+    events: 1,
+    events_without_xml: 1,
+    diagnostics: 0,
+  });
   expect(archive.source_coverage.status).toBe("complete-within-scope");
 });
 
