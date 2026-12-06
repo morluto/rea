@@ -964,6 +964,7 @@
 * **managed:** reuse workflow example inputs ([#16661](https://github.com/morluto/rea/issues/16661)) ([702206f](https://github.com/morluto/rea/commit/702206f4243503da7a3d69eac7e896ffc40120ff))
 * **managed:** share ambiguous member projection ([#15728](https://github.com/morluto/rea/issues/15728)) ([15e539b](https://github.com/morluto/rea/commit/15e539b939615a076f9ed899b5ad16284eabf4da))
 * **managed:** share artifact-local graph node projection ([#16043](https://github.com/morluto/rea/issues/16043)) ([f79a5ae](https://github.com/morluto/rea/commit/f79a5aeb42e245fa9db5acc0e3d31489e3cdf3c1))
+* **managed:** share assembly version decoding ([#17562](https://github.com/morluto/rea/issues/17562)) ([1ef3c02](https://github.com/morluto/rea/commit/1ef3c027094562bbb9a39a917ef8f6f04ad7b9f7))
 * **managed:** share graph coverage records ([#17242](https://github.com/morluto/rea/issues/17242)) ([0ce17fb](https://github.com/morluto/rea/commit/0ce17fb5512884933974085a380fea63d7fa844d))
 * **managed:** share member comparison counters ([#16613](https://github.com/morluto/rea/issues/16613)) ([05b8a76](https://github.com/morluto/rea/commit/05b8a761226109d214c24f8e9047673275bdf548))
 * **managed:** share member projection request construction ([#16601](https://github.com/morluto/rea/issues/16601)) ([88058d2](https://github.com/morluto/rea/commit/88058d2dd63731de1d50a8cf789c95c1130c0a1e))
