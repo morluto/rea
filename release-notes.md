@@ -1649,6 +1649,7 @@
 * **environment:** share bundle export inputs ([#16115](https://github.com/morluto/rea/issues/16115)) ([bbb4a94](https://github.com/morluto/rea/commit/bbb4a949d1b587c57781a7ea04fb4949e7a0bee1))
 * **environment:** share export CLI fixture arguments ([#15777](https://github.com/morluto/rea/issues/15777)) ([58d36e5](https://github.com/morluto/rea/commit/58d36e555066440b713137524c3779b978b8164d))
 * **environment:** share linked create note fixtures ([#16324](https://github.com/morluto/rea/issues/16324)) ([387ddfe](https://github.com/morluto/rea/commit/387ddfebc2c58f1c87ef758e0d31cc9cbd337f4e))
+* **environment:** share list query sort setup ([#17567](https://github.com/morluto/rea/issues/17567)) ([186c155](https://github.com/morluto/rea/commit/186c155a319fe991ba6dece400c99b57c38babb3))
 * **environment:** share recorded probe fixtures ([#16331](https://github.com/morluto/rea/issues/16331)) ([4caa302](https://github.com/morluto/rea/commit/4caa302c809e38813793799338a5f41ec7bb95e1))
 * **environment:** share served contact answer expectations ([#17280](https://github.com/morluto/rea/issues/17280)) ([4f4588f](https://github.com/morluto/rea/commit/4f4588f5c3717261d1300e04cc9b934789f7725d))
 * **environment:** share tag rename responses ([#17378](https://github.com/morluto/rea/issues/17378)) ([83ba816](https://github.com/morluto/rea/commit/83ba8166f916be1dcd3aa4a7ec9e9b9522d50c3c))
