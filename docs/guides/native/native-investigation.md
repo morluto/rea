@@ -1310,15 +1310,24 @@ macOS (Mach-O targets) and Windows (PE targets).
   window. Missing Screen Recording/Accessibility permissions produce actionable
   errors without broad capture or automatic permission prompts. AX selection
   requires one unique geometry match; ambiguity fails closed.
-- On **Windows x64**, the bundled native addon (`rea-windows-x64.node`) runs
-  UI Automation (`IUIAutomation` / `IUIAutomation2` with bounded connection and
-  transaction timeouts on a dedicated MTA thread) directly against the selected
-  top-level `HWND` and captures selected-window screenshots with `PrintWindow`
-  and WIC PNG encoding. Nodes include optional Windows metadata (`automation_id`,
-  `class_name`, Win32 `control_id`, `is_enabled`, and `bounds`), and the window
-  header includes its Win32 `class_name`. Minimized or unpainted off-screen
-  windows report a capture gap instead of returning a blank image. Access denial
-  on elevated or protected processes fails closed without attempting elevation.
+- On **Windows x64**, each capture runs inside a Job-Object-owned worker process
+  loading the bundled native addon (`rea-windows-x64.node`). UI Automation
+  (`IUIAutomation` / `IUIAutomation2` with bounded connection and transaction
+  timeouts on a dedicated MTA thread) binds directly to the selected top-level
+  `HWND`, and selected-window screenshots use a pre-flight responsiveness check
+  (`IsHungAppWindow` and `SendMessageTimeoutW(WM_NULL)`) plus `PrintWindow` and
+  WIC PNG encoding. Because the worker runs inside an owned Job Object,
+  cancellation and `native_ui_deadline_ms` terminate even a hung capture without
+  abandoning host resources. Nodes include optional Windows metadata
+  (`automation_id`, `class_name`, Win32 `control_id`, `is_enabled`, and
+  `bounds`), and the window header includes its Win32 `class_name`. Minimized or
+  unpainted off-screen windows report a capture gap instead of returning a blank
+  image. Target identity pins the caller-selected executable read-only
+  (`FILE_SHARE_READ`), verifies the running process's live mapped image section
+  (`ProcessImageInformation` and `MemoryMappedFilenameInformation`) matches that
+  pinned file, cross-checks PE section metadata, and verifies the SHA-256
+  digest. Access denial on elevated or protected processes fails closed without
+  attempting elevation.
 
 On both platforms, executable file identity/bytes and process launch time guard
 against a different target or PID reuse.
