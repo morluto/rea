@@ -921,3 +921,61 @@ it("retries cleanup of the injected WASM module after server shutdown fails", as
     await session.close();
   }
 });
+
+it("continues WASM export pages at the byte allowance", async () => {
+  const value = wasmArtifactFixture();
+  const names = Array.from(
+    { length: 16 },
+    (_, index) => String(index) + ":" + "é".repeat(40_000),
+  );
+  const evidence = createEvidence(
+    {
+      path: value.artifact.path,
+      sha256: value.artifact.sha256,
+      format: "file",
+    },
+    { id: "historical-wabt", name: "Historical WABT", version: "1" },
+    {
+      operation: "inspect_wasm_artifact",
+      parameters: {},
+      result: { ...value, exports: names },
+    },
+  );
+  const harness = await createApplicationMcpHarness({
+    schemaValidator: schemaValidation,
+    serverOptions: { environment: {} },
+  });
+  onTestFinished(harness.close);
+  const read = async (offset: number) => {
+    const reply = await harness.client.callTool({
+      name: "inspect_analysis_view",
+      arguments: {
+        source: { kind: "inline", evidence },
+        view: { kind: "wasm", facet: "exports", offset, limit: names.length },
+      },
+    });
+    expect(reply.isError).not.toBe(true);
+    const page = parseEvidence(reply.structuredContent).normalized_result;
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
+      1024 * 1024,
+    );
+    return z
+      .object({
+        item: z.array(z.string()),
+        coverage: z.object({
+          total: z.number(),
+          next_offset: z.number().nullable(),
+        }),
+      })
+      .parse(page);
+  };
+  const first = await read(0);
+  expect(first.coverage.total).toBe(names.length);
+  const next = first.coverage.next_offset;
+  if (next === null) throw new Error("Expected another WASM export page");
+  expect(next).toBe(first.item.length);
+  const second = await read(next);
+  expect(second.coverage.total).toBe(names.length);
+  expect(second.coverage.next_offset).toBeNull();
+  expect([...first.item, ...second.item]).toEqual(names);
+});

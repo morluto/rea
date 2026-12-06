@@ -1,3 +1,8 @@
+import type { JsonValue } from "../jsonValue.js";
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
   invalidAnalysisViewSubject,
@@ -171,6 +176,28 @@ export const projectWasmArtifactView = (
     return page.ok ? result(page.value.item, page.value.coverage) : page;
   }
   const rows = report[view.facet];
-  const item = rows.slice(view.offset, view.offset + view.limit);
-  return result(item, pageViewCoverage(view.offset, item.length, rows.length));
+  type Row = (typeof rows)[number];
+  const selected = selectByteBoundedViewRows<Row, Row>(
+    rows,
+    view,
+    { matches: undefined, project: (row) => row },
+    {
+      parentEvidenceId: parent.evidenceId,
+      envelope: {
+        kind: "wasm",
+        view,
+        item: [],
+        coverage: PLACEHOLDER_COVERAGE,
+        ...shared,
+      } as unknown as JsonValue,
+      facet: `WASM ${view.facet}`,
+    },
+  );
+  if (!selected.ok) return selected;
+  const { rows: item, total } = selected.value;
+  // The selector returns a subset of one homogeneous facet.
+  return result(
+    item as typeof rows,
+    pageViewCoverage(view.offset, item.length, total),
+  );
 };
