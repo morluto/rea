@@ -1432,7 +1432,8 @@ and cleanup status. Validation failures that do not enter the session have no
 such receipt. The original error and any cleanup recovery remain authoritative.
 
 `open_binary` resolves an Apple bundle directory (`.app`, `.appex`,
-`.framework`, `.xpc`, `.systemextension`, `.bundle` or `.plugin`, compared
+`.framework`, `.xpc`, `.systemextension`, `.bundle`, `.plugin`, or an audio
+plug-in `.component`, `.vst`, `.vst3`, `.aaxplugin` or `.clap`, compared
 case-insensitively) to the program file its `Info.plist` names in
 `CFBundleExecutable`; the Evidence subject is that program file. It reads the
 macOS `Contents/` layout or the flat root layout. A framework with `Versions/`
@@ -1457,10 +1458,12 @@ never guesses a program file. Each refusal reports one `details.constraint`:
   declared program file.
 
 An unreadable or malformed `Info.plist` keeps its reason without a bundle
-constraint, and `details.path` names that file. A `.dext`, `.kext`,
-`.qlgenerator` or `.mdimporter` directory reports `bundle_type_unsupported`. A
-resource root reports its `layout` as `contents`, `root`,
-`versioned-framework` or `flattened-framework`.
+constraint, and `details.path` names that file. A Windows or Linux VST3 or AAX
+plug-in directory has no `Info.plist` and reports `bundle_info_plist_missing`;
+open its program file directly. A `.dext`, `.kext`, `.qlgenerator` or
+`.mdimporter` directory reports `bundle_type_unsupported`. A resource root
+reports its `layout` as `contents`, `root`, `versioned-framework` or
+`flattened-framework`.
 
 When no format route recognizes a file's content, `open_binary` and
 `inspect_artifact` report `target_unavailable` with `details.constraint`

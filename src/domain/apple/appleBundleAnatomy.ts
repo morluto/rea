@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import type { ProjectedInventoryEntry } from "../mobileApplicationGraphProjection.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
-import { APPLE_BUNDLE_EXTENSION } from "./appleBundleTypes.js";
+import { isInventoriedAppleBundleName } from "./appleBundleTypes.js";
 
 const pathSchema = z.string().min(1);
 
@@ -177,7 +177,7 @@ const detectBundles = (tree: Tree, roots: readonly string[]): Bundle[] => {
   for (const path of directoryPaths(tree)) {
     const slash = path.lastIndexOf("/");
     const tail = slash < 0 ? path : path.slice(slash + 1);
-    if (APPLE_BUNDLE_EXTENSION.test(tail) && isWithinAnyRoot(path, rootSet))
+    if (isInventoriedAppleBundleName(tail) && isWithinAnyRoot(path, rootSet))
       paths.add(path);
   }
   return [...paths].sort(compare).map((path) => {
