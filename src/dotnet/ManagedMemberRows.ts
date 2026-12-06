@@ -937,8 +937,7 @@ const callerNameBytes = (method: ManagedMethod): number =>
       jsonStringByteLength(method.name) -
       1;
 
-/** Decode one signature blob, charging its decoding and projection to the metadata budget. */
-export const budgetedSignature = (
+const budgetedSignature = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
   signatureTypeName: SignatureTypeName,

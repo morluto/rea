@@ -1103,6 +1103,52 @@ const decodeSignature = (
   }
 };
 
+/** A value-type parameter's TypeDef or TypeRef operand. */
+export type ValueTypeParameter = Pick<TypeOperand, "value" | "coordinate">;
+
+/**
+ * Each parameter of a method signature: its type operand when the parameter
+ * is exactly a value type, custom modifiers aside, otherwise null. Null for a
+ * blob that is not a decodable method signature; its rendered decode reports
+ * why.
+ */
+export const methodValueTypeParameters = (
+  blob: Buffer,
+  layout: ManagedMetadataLayout,
+): readonly (ValueTypeParameter | null)[] | null => {
+  try {
+    const header = readMethodSignatureHeader(blob, 0, "member");
+    let offset = readTypeSignature(blob, header.next, "return", {
+      layout,
+    }).next;
+    const parameters: (ValueTypeParameter | null)[] = [];
+    for (let index = 0; index < header.parameterCount; index += 1) {
+      // A VARARG sentinel separates the fixed parameters from the rest.
+      if (blob[offset] === 0x41) offset += 1;
+      const operands: TypeOperand[] = [];
+      const kinds: number[] = [];
+      const parameter = readTypeSignature(blob, offset, "parameter", {
+        layout,
+        operands,
+        onElement: (kind) => kinds.push(kind),
+      });
+      // Custom modifiers precede the type, so its operand is the last one.
+      const type = kinds.filter((kind) => kind !== 0x1f && kind !== 0x20);
+      const operand = operands.at(-1);
+      parameters.push(
+        type.length === 1 && type[0] === 0x11 && operand !== undefined
+          ? { value: operand.value, coordinate: operand.coordinate }
+          : null,
+      );
+      offset = parameter.next;
+    }
+    return parameters;
+  } catch (cause: unknown) {
+    if (!(cause instanceof ManagedReaderFailure)) throw cause;
+    return null;
+  }
+};
+
 /**
  * Generic parameter count of a method signature that decodes completely, 0
  * when it is not generic, or null when the blob is not a decodable method
