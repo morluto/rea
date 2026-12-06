@@ -1690,6 +1690,7 @@
 * **harmony:** share deterministic inventory projection fixture ([#16671](https://github.com/morluto/rea/issues/16671)) ([c4a076c](https://github.com/morluto/rea/commit/c4a076c07c958423d6a22b45b018dde21f03dd97))
 * **hermes:** share REA registration fixture edits ([#15998](https://github.com/morluto/rea/issues/15998)) ([3ed9129](https://github.com/morluto/rea/commit/3ed912944c2a883f5d39a4bf8314aa0c57fa6a13))
 * **hermes:** share required client lookups ([#17350](https://github.com/morluto/rea/issues/17350)) ([eae531c](https://github.com/morluto/rea/commit/eae531c0d30b37aea76d857d4ea74d78a1db2ed5))
+* **hopper:** share launcher verification fixtures ([#17532](https://github.com/morluto/rea/issues/17532)) ([40861e9](https://github.com/morluto/rea/commit/40861e9980431374e424b9279cb22ceb4e899396))
 * **hopper:** share mocked reply validation ([#16936](https://github.com/morluto/rea/issues/16936)) ([119b8b1](https://github.com/morluto/rea/commit/119b8b129b6e005b2f0f7b17536eb5bfeb8c36f1))
 * **hopper:** wait for the bridge to accept before queueing a reconnect ([#15398](https://github.com/morluto/rea/issues/15398)) ([313365b](https://github.com/morluto/rea/commit/313365bdfbcfdc95426560f4164b5ae0f4356509))
 * **ida:** compare verifier reads in one database state ([#16483](https://github.com/morluto/rea/issues/16483)) ([fe29cab](https://github.com/morluto/rea/commit/fe29cab95a436b7fa51da931d561e5a752fcd073))
