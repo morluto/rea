@@ -85,62 +85,6 @@ export const windowsProcessCpuTimesSchema = z.strictObject({
   user_time_ms: z.number().nonnegative(),
 });
 
-export const windowsProcessRawThreadSchema = z.strictObject({
-  tid: z.int().nonnegative(),
-  creation_time: z.number().nullable(),
-  kernel_time_ms: z.number().nonnegative().nullable(),
-  user_time_ms: z.number().nonnegative().nullable(),
-  name: z.string().nullable(),
-});
-
-export const windowsProcessRawModuleSchema = z.strictObject({
-  path: z.string(),
-  base_address: z.string().regex(/^0x[0-9a-f]+$/u),
-  size_bytes: z.int().nonnegative(),
-});
-
-/** Single point-in-time probe returned by the Windows native addon. */
-export const windowsProcessSampleSnapshotSchema = z.strictObject({
-  pid: z.int().positive(),
-  executable: z.string(),
-  launch_time: z.number(),
-  mapped_nt_path: z.string(),
-  windows_directory: z.string().nullable(),
-  memory: windowsProcessMemoryCountersSchema.nullable(),
-  cpu: windowsProcessCpuTimesSchema.nullable(),
-  handle_count: z.int().nonnegative().nullable(),
-  gdi_object_count: z.int().nonnegative().nullable(),
-  user_object_count: z.int().nonnegative().nullable(),
-  total_threads: z.int().nonnegative().nullable(),
-  threads_truncated: z.boolean(),
-  threads: z.array(windowsProcessRawThreadSchema),
-  modules_available: z.boolean(),
-  total_modules: z.int().nonnegative().nullable(),
-  modules_truncated: z.boolean(),
-  modules: z.array(windowsProcessRawModuleSchema),
-  truncated: z.boolean(),
-  gaps: z.array(z.string()),
-});
-
-export type WindowsProcessSampleSnapshot = z.infer<
-  typeof windowsProcessSampleSnapshotSchema
->;
-
-export const windowsProcessSampleNativeResponseSchema = z.discriminatedUnion(
-  "ok",
-  [
-    z.strictObject({
-      ok: z.literal(true),
-      result: windowsProcessSampleSnapshotSchema,
-    }),
-    z.strictObject({
-      ok: z.literal(false),
-      code: z.string(),
-      message: z.string(),
-    }),
-  ],
-);
-
 export const windowsModuleClassificationSchema = z.enum([
   "system",
   "target-directory",
@@ -152,9 +96,9 @@ export type WindowsModuleClassification = z.infer<
 >;
 
 export const windowsProcessClassifiedModuleSchema = z.strictObject({
-  path: z.string(),
+  path: z.string().nullable(),
   base_address: z.string().regex(/^0x[0-9a-f]+$/u),
-  size_bytes: z.int().nonnegative(),
+  size_bytes: z.int().nonnegative().nullable(),
   classification: windowsModuleClassificationSchema,
 });
 
@@ -267,6 +211,57 @@ export type WindowsProcessSamplingResult = z.infer<
   typeof windowsProcessSamplingResultSchema
 >;
 
+/** Provider-neutral domain observation types passed into pure aggregation. */
+export interface WindowsProcessObservedThread {
+  readonly tid: number;
+  readonly creation_time: number | null;
+  readonly kernel_time_ms: number | null;
+  readonly user_time_ms: number | null;
+  readonly name: string | null;
+}
+
+export interface WindowsProcessObservedModule {
+  readonly path: string | null;
+  readonly base_address: string;
+  readonly size_bytes: number | null;
+}
+
+export interface WindowsProcessModuleObservation {
+  readonly available: boolean;
+  readonly total: number | null;
+  readonly truncated: boolean;
+  readonly modules: readonly WindowsProcessObservedModule[];
+  readonly windows_directory: string | null;
+  readonly gaps?: readonly string[];
+}
+
+export interface WindowsProcessSampleObservation {
+  readonly pid: number;
+  readonly executable: string;
+  readonly launch_time: number;
+  readonly windows_directory: string | null;
+  readonly memory: z.infer<typeof windowsProcessMemoryCountersSchema> | null;
+  readonly cpu: z.infer<typeof windowsProcessCpuTimesSchema> | null;
+  readonly handle_count: number | null;
+  readonly gdi_object_count: number | null;
+  readonly user_object_count: number | null;
+  readonly total_threads: number | null;
+  readonly threads_truncated: boolean;
+  readonly threads: readonly WindowsProcessObservedThread[];
+  readonly modules_available: boolean;
+  readonly total_modules: number | null;
+  readonly modules_truncated: boolean;
+  readonly modules: readonly WindowsProcessObservedModule[];
+  readonly process_exited: boolean;
+  readonly truncated: boolean;
+  readonly gaps: readonly string[];
+}
+
+export interface TimedWindowsProcessObservation {
+  readonly elapsedMs: number;
+  readonly observation: WindowsProcessSampleObservation;
+}
+
 const normalizeWindowsPath = (raw: string): string => {
   let normalized = raw.trim().replaceAll("/", "\\");
   if (normalized.startsWith("\\\\?\\UNC\\"))
@@ -289,10 +284,11 @@ const parentDirectoryPrefix = (filePath: string): string | null => {
 
 /** Classify a Windows module path into system, target-directory, third-party, or unknown. */
 export const classifyWindowsModule = (
-  modulePath: string,
+  modulePath: string | null,
   executablePath: string,
   windowsDirectory: string | null,
 ): WindowsModuleClassification => {
+  if (modulePath === null) return "unknown";
   const normalized = normalizeWindowsPath(modulePath);
   if (normalized.length === 0) return "unknown";
   const winPrefix =
@@ -314,11 +310,16 @@ interface CounterSeriesStats {
   readonly recededFromPeak: number | null;
 }
 
+/**
+ * Summarize an ordered counter series without substituting inner readings for
+ * missing endpoints: `initial` is strictly sample 0, `final` is strictly the
+ * last sample, and `delta`/`recededFromPeak` remain null when a required
+ * endpoint reading is missing.
+ */
 const summarizeCounterSeries = (
   values: readonly (number | null)[],
 ): CounterSeriesStats => {
-  const present = values.filter((value): value is number => value !== null);
-  if (present.length === 0)
+  if (values.length === 0)
     return {
       initial: null,
       peak: null,
@@ -326,25 +327,21 @@ const summarizeCounterSeries = (
       delta: null,
       recededFromPeak: null,
     };
-  const initial = present[0]!;
-  const final = present[present.length - 1]!;
-  let peak = initial;
-  for (const value of present) {
-    if (value > peak) peak = value;
+  const initial = values[0] ?? null;
+  const final = values[values.length - 1] ?? null;
+  let peak: number | null = null;
+  for (const value of values) {
+    if (value !== null && (peak === null || value > peak)) peak = value;
   }
   return {
     initial,
     peak,
     final,
-    delta: final - initial,
-    recededFromPeak: Math.max(0, peak - final),
+    delta: initial !== null && final !== null ? final - initial : null,
+    recededFromPeak:
+      peak !== null && final !== null ? Math.max(0, peak - final) : null,
   };
 };
-
-export interface TimedWindowsProcessSnapshot {
-  readonly elapsedMs: number;
-  readonly snapshot: WindowsProcessSampleSnapshot;
-}
 
 const sortModules = (
   items: readonly z.infer<typeof windowsProcessClassifiedModuleSchema>[],
@@ -352,22 +349,26 @@ const sortModules = (
   [...items].sort(
     (left, right) =>
       compareUnicodeCodePoints(
-        left.path.toLowerCase(),
-        right.path.toLowerCase(),
+        (left.path ?? "").toLowerCase(),
+        (right.path ?? "").toLowerCase(),
       ) || compareUnicodeCodePoints(left.base_address, right.base_address),
   );
 
 const moduleIdentityKey = (item: {
-  readonly path: string;
+  readonly path: string | null;
   readonly base_address: string;
-}): string => `${normalizeWindowsPath(item.path)}@${item.base_address}`;
+}): string | null =>
+  item.path === null
+    ? null
+    : `${normalizeWindowsPath(item.path)}@${item.base_address}`;
 
-/** Aggregate ordered Windows process snapshots into deltas, thread attribution, and module diffs. */
+/** Aggregate ordered Windows process observations into deltas, thread attribution, and module diffs. */
 export const aggregateWindowsProcessSamples = (args: {
   readonly targetSha256: string;
   readonly input: WindowsProcessSamplingInput;
-  readonly timedSamples: readonly TimedWindowsProcessSnapshot[];
+  readonly timedSamples: readonly TimedWindowsProcessObservation[];
   readonly exitedDuringSampling: boolean;
+  readonly finalModuleObservation?: WindowsProcessModuleObservation;
   readonly extraGaps?: readonly string[];
   readonly extraTruncated?: boolean;
 }): WindowsProcessSamplingResult => {
@@ -376,12 +377,16 @@ export const aggregateWindowsProcessSamples = (args: {
     input,
     timedSamples,
     exitedDuringSampling,
+    finalModuleObservation,
     extraGaps = [],
     extraTruncated = false,
   } = args;
   const first = timedSamples[0]!;
   const last = timedSamples[timedSamples.length - 1]!;
   const elapsedMs = round3(Math.max(0, last.elapsedMs - first.elapsedMs));
+  const observedExit =
+    exitedDuringSampling ||
+    timedSamples.some((entry) => entry.observation.process_exited);
 
   const gapSet = new Set<string>();
   const gaps: string[] = [];
@@ -392,31 +397,42 @@ export const aggregateWindowsProcessSamples = (args: {
   };
   let truncated = extraTruncated;
   for (const entry of timedSamples) {
-    if (entry.snapshot.truncated) truncated = true;
-    for (const gap of entry.snapshot.gaps) addGap(gap);
+    if (entry.observation.truncated) truncated = true;
+    for (const gap of entry.observation.gaps) addGap(gap);
+  }
+  if (finalModuleObservation !== undefined) {
+    if (finalModuleObservation.truncated) truncated = true;
+    for (const gap of finalModuleObservation.gaps ?? []) addGap(gap);
   }
   for (const gap of extraGaps) addGap(gap);
 
   const privateStats = summarizeCounterSeries(
-    timedSamples.map((s) => s.snapshot.memory?.private_usage_bytes ?? null),
+    timedSamples.map((s) => s.observation.memory?.private_usage_bytes ?? null),
   );
   const wsStats = summarizeCounterSeries(
-    timedSamples.map((s) => s.snapshot.memory?.working_set_bytes ?? null),
+    timedSamples.map((s) => s.observation.memory?.working_set_bytes ?? null),
   );
   const peakReportedWs = summarizeCounterSeries(
-    timedSamples.map((s) => s.snapshot.memory?.peak_working_set_bytes ?? null),
+    timedSamples.map(
+      (s) => s.observation.memory?.peak_working_set_bytes ?? null,
+    ),
   ).peak;
 
-  const cpuSamples = timedSamples
-    .map((s) => s.snapshot.cpu)
-    .filter((cpu): cpu is NonNullable<typeof cpu> => cpu !== null);
+  // CPU deltas require BOTH exact endpoint readings; missing endpoints remain null.
   let kernelDeltaMs: number | null = null;
   let userDeltaMs: number | null = null;
   let totalCpuDeltaMs: number | null = null;
   let averageCpuPercent: number | null = null;
-  if (cpuSamples.length >= 2) {
-    const firstCpu = cpuSamples[0]!;
-    const lastCpu = cpuSamples[cpuSamples.length - 1]!;
+  const firstCpu = first.observation.cpu;
+  const lastCpu = last.observation.cpu;
+  if (timedSamples.length === 1) {
+    if (firstCpu !== null) {
+      kernelDeltaMs = 0;
+      userDeltaMs = 0;
+      totalCpuDeltaMs = 0;
+    }
+    averageCpuPercent = null;
+  } else if (firstCpu !== null && lastCpu !== null) {
     kernelDeltaMs = round3(
       Math.max(0, lastCpu.kernel_time_ms - firstCpu.kernel_time_ms),
     );
@@ -426,24 +442,19 @@ export const aggregateWindowsProcessSamples = (args: {
     totalCpuDeltaMs = round3(kernelDeltaMs + userDeltaMs);
     averageCpuPercent =
       elapsedMs > 0 ? round3((totalCpuDeltaMs / elapsedMs) * 100) : null;
-  } else if (cpuSamples.length === 1) {
-    kernelDeltaMs = 0;
-    userDeltaMs = 0;
-    totalCpuDeltaMs = 0;
-    averageCpuPercent = null;
   }
 
   const handleStats = summarizeCounterSeries(
-    timedSamples.map((s) => s.snapshot.handle_count),
+    timedSamples.map((s) => s.observation.handle_count),
   );
   const gdiStats = summarizeCounterSeries(
-    timedSamples.map((s) => s.snapshot.gdi_object_count),
+    timedSamples.map((s) => s.observation.gdi_object_count),
   );
   const userStats = summarizeCounterSeries(
-    timedSamples.map((s) => s.snapshot.user_object_count),
+    timedSamples.map((s) => s.observation.user_object_count),
   );
   const threadStats = summarizeCounterSeries(
-    timedSamples.map((s) => s.snapshot.total_threads),
+    timedSamples.map((s) => s.observation.total_threads),
   );
 
   // Per-thread CPU delta attribution keyed by (tid, creation_time) so TID reuse
@@ -467,9 +478,9 @@ export const aggregateWindowsProcessSamples = (args: {
   const seenThreadKeys = new Set<string>();
   for (let i = 0; i < timedSamples.length; ++i) {
     const entry = timedSamples[i]!;
-    if (entry.snapshot.threads_truncated) threadsTruncated = true;
+    if (entry.observation.threads_truncated) threadsTruncated = true;
     const isLast = i === lastSampleIndex;
-    for (const thread of entry.snapshot.threads) {
+    for (const thread of entry.observation.threads) {
       const key = `${String(thread.tid)}@${thread.creation_time === null ? "unknown" : String(thread.creation_time)}`;
       if (!seenThreadKeys.has(key)) {
         seenThreadKeys.add(key);
@@ -554,11 +565,19 @@ export const aggregateWindowsProcessSamples = (args: {
     });
 
   // Module inventory & start-to-end delta classification.
+  const endModSource: WindowsProcessModuleObservation =
+    finalModuleObservation ?? {
+      available: last.observation.modules_available,
+      total: last.observation.total_modules,
+      truncated: last.observation.modules_truncated,
+      modules: last.observation.modules,
+      windows_directory: last.observation.windows_directory,
+    };
   const winDir =
-    last.snapshot.windows_directory ?? first.snapshot.windows_directory;
-  const classifyList = (
-    raw: readonly z.infer<typeof windowsProcessRawModuleSchema>[],
-  ) =>
+    endModSource.windows_directory ??
+    last.observation.windows_directory ??
+    first.observation.windows_directory;
+  const classifyList = (raw: readonly WindowsProcessObservedModule[]) =>
     sortModules(
       raw.map((mod) => ({
         path: mod.path,
@@ -566,41 +585,63 @@ export const aggregateWindowsProcessSamples = (args: {
         size_bytes: mod.size_bytes,
         classification: classifyWindowsModule(
           mod.path,
-          first.snapshot.executable,
+          first.observation.executable,
           winDir,
         ),
       })),
     );
-  const startModules = first.snapshot.modules_available
-    ? classifyList(first.snapshot.modules)
+  const startModules = first.observation.modules_available
+    ? classifyList(first.observation.modules)
     : [];
-  const endModules = last.snapshot.modules_available
-    ? classifyList(last.snapshot.modules)
+  const endModules = endModSource.available
+    ? classifyList(endModSource.modules)
     : startModules;
   const modulesAvailable =
-    first.snapshot.modules_available || last.snapshot.modules_available;
+    first.observation.modules_available || endModSource.available;
   const modulesTruncated =
-    first.snapshot.modules_truncated || last.snapshot.modules_truncated;
-  if (modulesTruncated && timedSamples.length > 1) {
+    first.observation.modules_truncated || endModSource.truncated;
+  const hasSeparateEndpoints =
+    timedSamples.length > 1 || finalModuleObservation !== undefined;
+  if (modulesTruncated && hasSeparateEndpoints) {
     truncated = true;
     addGap(
       "Module load/unload deltas may be incomplete because module enumeration hit max_modules",
     );
   }
-  const startKeys = new Set(startModules.map(moduleIdentityKey));
-  const endKeys = new Set(endModules.map(moduleIdentityKey));
-  const loadedDuringSampling =
-    first.snapshot.modules_available &&
-    last.snapshot.modules_available &&
-    timedSamples.length > 1
-      ? endModules.filter((mod) => !startKeys.has(moduleIdentityKey(mod)))
-      : [];
-  const unloadedDuringSampling =
-    first.snapshot.modules_available &&
-    last.snapshot.modules_available &&
-    timedSamples.length > 1
-      ? startModules.filter((mod) => !endKeys.has(moduleIdentityKey(mod)))
-      : [];
+  const startHasUnknownPath = startModules.some((mod) => mod.path === null);
+  const endHasUnknownPath = endModules.some((mod) => mod.path === null);
+  if ((startHasUnknownPath || endHasUnknownPath) && hasSeparateEndpoints) {
+    truncated = true;
+    addGap(
+      "Module load/unload deltas omit modules whose file path could not be read",
+    );
+  }
+  const startKeys = new Set(
+    startModules
+      .map(moduleIdentityKey)
+      .filter((key): key is string => key !== null),
+  );
+  const endKeys = new Set(
+    endModules
+      .map(moduleIdentityKey)
+      .filter((key): key is string => key !== null),
+  );
+  const canDiffModules =
+    first.observation.modules_available &&
+    endModSource.available &&
+    hasSeparateEndpoints;
+  const loadedDuringSampling = canDiffModules
+    ? endModules.filter((mod) => {
+        const key = moduleIdentityKey(mod);
+        return key !== null && !startKeys.has(key);
+      })
+    : [];
+  const unloadedDuringSampling = canDiffModules
+    ? startModules.filter((mod) => {
+        const key = moduleIdentityKey(mod);
+        return key !== null && !endKeys.has(key);
+      })
+    : [];
   const thirdPartyCount = endModules.filter(
     (mod) => mod.classification === "third-party",
   ).length;
@@ -608,12 +649,12 @@ export const aggregateWindowsProcessSamples = (args: {
   const samples = timedSamples.map((entry, index) => ({
     index,
     elapsed_ms: round3(entry.elapsedMs),
-    memory: entry.snapshot.memory,
-    cpu: entry.snapshot.cpu,
-    handle_count: entry.snapshot.handle_count,
-    gdi_object_count: entry.snapshot.gdi_object_count,
-    user_object_count: entry.snapshot.user_object_count,
-    thread_count: entry.snapshot.total_threads,
+    memory: entry.observation.memory,
+    cpu: entry.observation.cpu,
+    handle_count: entry.observation.handle_count,
+    gdi_object_count: entry.observation.gdi_object_count,
+    user_object_count: entry.observation.user_object_count,
+    thread_count: entry.observation.total_threads,
   }));
 
   const coverageAccumulator = new CoverageAccumulator().recordComplete();
@@ -623,7 +664,7 @@ export const aggregateWindowsProcessSamples = (args: {
   const coverage = coverageAccumulator.finalizeKnown();
   const limitations = [
     "Read-only observation of one explicitly selected already-running Windows process bound to the active PE executable target; REA starts no target process, injects no DLL or code, and requests no elevation.",
-    "Initial target binding verifies exact PID, process creation time, live MEM_IMAGE backing file identity (NT object path, volume/file ID, PE header metadata), and SHA-256; subsequent samples re-verify PID liveness, creation time, and mapped backing path.",
+    "Initial target binding verifies exact PID, process creation time, live MEM_IMAGE backing file identity (NT object path, volume/file ID, PE header metadata), and SHA-256; subsequent samples re-verify PID liveness, creation time, and mapped backing path. Native probes run inside a Job-Object-owned worker process so cancellation stops even stalled file reads.",
     "Per-thread CPU deltas attribute time only across intervals where a thread was observed in both snapshots (keyed by TID and creation time). Short-lived threads that start and exit between intervals are not captured.",
     "Module classification marks paths under Windows (%SystemRoot%) as system, paths under the target executable directory as target-directory, and other loaded modules as third-party; module deltas compare the first and last snapshots.",
     `Sampling is bounded by caller-selected duration_ms (${String(input.duration_ms)} ms), interval_ms (${String(input.interval_ms)} ms), max_samples (${String(input.max_samples)}), max_threads (${String(input.max_threads)}), max_modules (${String(input.max_modules)}), and the fixed 64 MiB output budget.`,
@@ -632,10 +673,10 @@ export const aggregateWindowsProcessSamples = (args: {
   return windowsProcessSamplingResultSchema.parse({
     target_sha256: targetSha256,
     process: {
-      pid: first.snapshot.pid,
-      executable: first.snapshot.executable,
-      launch_time: first.snapshot.launch_time,
-      exited_during_sampling: exitedDuringSampling,
+      pid: first.observation.pid,
+      executable: first.observation.executable,
+      launch_time: first.observation.launch_time,
+      exited_during_sampling: observedExit,
     },
     sampling: {
       requested_duration_ms: input.duration_ms,
@@ -696,8 +737,8 @@ export const aggregateWindowsProcessSamples = (args: {
     modules: {
       enabled: input.include_modules,
       available: modulesAvailable,
-      initial_total: first.snapshot.total_modules,
-      final_total: last.snapshot.total_modules,
+      initial_total: first.observation.total_modules,
+      final_total: endModSource.total,
       retained: endModules.length,
       truncated: modulesTruncated,
       third_party_count: thirdPartyCount,

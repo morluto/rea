@@ -137,7 +137,7 @@ export const createNativeBinarySession = (
         [
           new NativeMacOSProvider(environment, undefined, platform),
           new NativeUiProvider(environment, platform),
-          new NativeWindowsProvider(platform),
+          new NativeWindowsProvider(environment, platform),
         ],
         createBundleResourceFactory(environment, platform),
       );

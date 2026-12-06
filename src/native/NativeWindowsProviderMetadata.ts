@@ -38,7 +38,7 @@ export const nativeWindowsCapabilities = (
         ...availability,
         effects: Object.freeze({
           mutatesArtifact: false,
-          launchesProcess: false,
+          launchesProcess: supported,
           mayShowUi: false,
           mayAccessNetwork: false,
           mayWriteFilesystem: false,

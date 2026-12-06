@@ -18,7 +18,9 @@ it("serves sample_windows_process over MCP with validated PE Evidence and clean 
   await writeFile(exePath, pe(0x8664));
 
   const provider = new NativeWindowsProvider(
+    {},
     "win32",
+    undefined,
     undefined,
     async (req) => ({
       ok: true,

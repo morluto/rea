@@ -55,9 +55,9 @@ struct ThreadSample {
 };
 
 struct ModuleSample {
-  std::wstring path;
+  std::optional<std::wstring> path;
   std::string baseAddress;
-  uint64_t sizeBytes = 0;
+  std::optional<uint64_t> sizeBytes;
 };
 
 struct SampleSnapshot {
@@ -78,6 +78,7 @@ struct SampleSnapshot {
   bool modulesTruncated = false;
   bool modulesAvailable = false;
   std::vector<ModuleSample> modules;
+  bool processExited = false;
   bool truncated = false;
   std::vector<std::string> gaps;
 };
@@ -297,8 +298,11 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
       te.dwSize = sizeof(te);
       uint32_t totalThreads = 0;
       uint32_t unreadableThreads = 0;
+      bool walkComplete = false;
+      bool budgetStopped = false;
+      SetLastError(ERROR_SUCCESS);
       if (Thread32First(threadSnap.get(), &te)) {
-        do {
+        while (true) {
           if (te.dwSize >= offsetof(THREADENTRY32, th32OwnerProcessID) +
                                sizeof(te.th32OwnerProcessID) &&
               te.th32OwnerProcessID == req.pid) {
@@ -308,7 +312,7 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
               entry.tid = static_cast<uint32_t>(te.th32ThreadID);
               Handle th(OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE,
                                    te.th32ThreadID));
-              if (th.valid()) {
+              if (th.valid() && GetProcessIdOfThread(th.get()) == req.pid) {
                 FILETIME tCreate{}, tExit{}, tKernel{}, tUser{};
                 if (GetThreadTimes(th.get(), &tCreate, &tExit, &tKernel, &tUser)) {
                   entry.creationTime = filetimeToUnixSeconds(tCreate);
@@ -325,6 +329,7 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
               if (estimatedBytes > MAX_SINGLE_SAMPLE_BYTES) {
                 snap.threadsTruncated = true;
                 snap.truncated = true;
+                budgetStopped = true;
                 snap.gaps.push_back(
                     "Thread snapshot reached the fixed single-sample output budget");
                 break;
@@ -335,10 +340,37 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
             }
           }
           te.dwSize = sizeof(te);
-        } while (Thread32Next(threadSnap.get(), &te));
+          SetLastError(ERROR_SUCCESS);
+          if (!Thread32Next(threadSnap.get(), &te)) {
+            const DWORD nextErr = GetLastError();
+            if (nextErr == ERROR_NO_MORE_FILES) {
+              walkComplete = true;
+            } else {
+              snap.threadsTruncated = true;
+              snap.truncated = true;
+              snap.gaps.push_back(
+                  "Thread32Next stopped unexpectedly (Win32 " +
+                  std::to_string(nextErr) + "); total thread count is unknown");
+            }
+            break;
+          }
+        }
+      } else {
+        const DWORD firstErr = GetLastError();
+        if (firstErr == ERROR_NO_MORE_FILES) {
+          walkComplete = true;
+        } else {
+          snap.threadsTruncated = true;
+          snap.truncated = true;
+          snap.gaps.push_back(
+              "Thread32First failed (Win32 " + std::to_string(firstErr) +
+              "); total thread count is unknown");
+        }
       }
-      snap.totalThreads = totalThreads;
-      if (snap.threadsTruncated) {
+      if (walkComplete && !budgetStopped) {
+        snap.totalThreads = totalThreads;
+      }
+      if (snap.threadsTruncated && walkComplete && !budgetStopped) {
         snap.truncated = true;
         snap.gaps.push_back(
             "Thread snapshot truncated at max_threads (" +
@@ -350,7 +382,7 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
         snap.truncated = true;
         snap.gaps.push_back(
             "Could not query times for " + std::to_string(unreadableThreads) +
-            " thread(s) (exited or access denied)");
+            " thread(s) (exited, reused by another process, or access denied)");
       }
     }
   }
@@ -388,13 +420,24 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
             " modules); raise max_modules to retain more modules");
       }
       uint32_t unreadableModules = 0;
+      uint32_t missingPathModules = 0;
+      uint32_t truncatedPathModules = 0;
+      uint32_t missingInfoModules = 0;
       std::wstring pathBuf(4096, L'\0');
       snap.modules.reserve(retainedCount);
       for (size_t i = 0; i < retainedCount; ++i) {
         HMODULE mod = handles[i];
-        const DWORD pathLen = K32GetModuleFileNameExW(
+        DWORD pathLen = K32GetModuleFileNameExW(
             process.get(), mod, pathBuf.data(),
             static_cast<DWORD>(pathBuf.size()));
+        while (pathLen >= pathBuf.size() - 1 && pathBuf.size() < 32768) {
+          pathBuf.resize(std::min<size_t>(pathBuf.size() * 2, 32768), L'\0');
+          pathLen = K32GetModuleFileNameExW(
+              process.get(), mod, pathBuf.data(),
+              static_cast<DWORD>(pathBuf.size()));
+        }
+        const bool pathTruncated =
+            pathLen > 0 && pathLen >= pathBuf.size() - 1;
         MODULEINFO modInfo{};
         const BOOL hasInfo = K32GetModuleInformation(
             process.get(), mod, &modInfo, sizeof(modInfo));
@@ -403,17 +446,23 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
           continue;
         }
         ModuleSample item;
-        if (pathLen > 0) {
-          const size_t boundedLen =
-              std::min<size_t>(static_cast<size_t>(pathLen), pathBuf.size() - 1);
-          item.path.assign(pathBuf.data(), boundedLen);
+        if (pathLen > 0 && !pathTruncated) {
+          item.path = std::wstring(pathBuf.data(), static_cast<size_t>(pathLen));
+        } else if (pathTruncated) {
+          ++truncatedPathModules;
+        } else {
+          ++missingPathModules;
         }
         const uintptr_t baseAddr =
             hasInfo ? reinterpret_cast<uintptr_t>(modInfo.lpBaseOfDll)
                     : reinterpret_cast<uintptr_t>(mod);
         item.baseAddress = formatHexAddress(baseAddr);
-        item.sizeBytes = hasInfo ? static_cast<uint64_t>(modInfo.SizeOfImage) : 0;
-        estimatedBytes += 96 + item.path.size() * 6;
+        if (hasInfo) {
+          item.sizeBytes = static_cast<uint64_t>(modInfo.SizeOfImage);
+        } else {
+          ++missingInfoModules;
+        }
+        estimatedBytes += 96 + (item.path.has_value() ? item.path->size() * 6 : 0);
         if (estimatedBytes > MAX_SINGLE_SAMPLE_BYTES) {
           snap.modulesTruncated = true;
           snap.truncated = true;
@@ -429,14 +478,33 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
             "Could not query metadata for " + std::to_string(unreadableModules) +
             " loaded module(s)");
       }
+      if (missingPathModules > 0) {
+        snap.truncated = true;
+        snap.gaps.push_back(
+            "Could not read file path for " + std::to_string(missingPathModules) +
+            " loaded module(s); left unknown");
+      }
+      if (truncatedPathModules > 0) {
+        snap.truncated = true;
+        snap.gaps.push_back(
+            "Module path exceeded 32768-character buffer for " +
+            std::to_string(truncatedPathModules) + " loaded module(s); left unknown");
+      }
+      if (missingInfoModules > 0) {
+        snap.truncated = true;
+        snap.gaps.push_back(
+            "Could not read image size for " + std::to_string(missingInfoModules) +
+            " loaded module(s); left unknown");
+      }
     }
   }
 
-  // Re-check process liveness after collecting counters; if it exited right at the end,
-  // still return the captured counters with an explicit gap.
+  // Re-check process liveness after collecting counters; record observed exit
+  // as a structured snapshot fact so single-snapshot and final-probe exits are preserved.
   if (auto deadAfter = checkProcessStillAlive(
           process.get(), "process-exited",
           "Selected process exited during sample collection")) {
+    if (deadAfter->code == "process-exited") snap.processExited = true;
     snap.gaps.push_back(deadAfter->message);
     snap.truncated = true;
   }
@@ -615,12 +683,17 @@ napi_value serializeSampleOutcome(napi_env env, const SampleOutcome& outcome) {
   for (size_t i = 0; i < snap.modules.size(); ++i) {
     const ModuleSample& m = snap.modules[i];
     napi_value item = object(env);
-    set(env, item, "path", string(env, m.path));
+    set(env, item, "path",
+        m.path.has_value() ? string(env, *m.path) : null(env));
     set(env, item, "base_address", string(env, m.baseAddress));
-    set(env, item, "size_bytes", number(env, static_cast<double>(m.sizeBytes)));
+    set(env, item, "size_bytes",
+        m.sizeBytes.has_value()
+            ? number(env, static_cast<double>(*m.sizeBytes))
+            : null(env));
     check(napi_set_element(env, modulesArr, static_cast<uint32_t>(i), item));
   }
   set(env, res, "modules", modulesArr);
+  set(env, res, "process_exited", boolean(env, snap.processExited));
 
   set(env, res, "truncated", boolean(env, snap.truncated));
   napi_value gapsArr = nullptr;

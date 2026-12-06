@@ -1382,7 +1382,9 @@ or trigger network activity.
 `sample_windows_process` / `rea sample-windows-process <pe-executable> --pid <pid>`
 samples one explicitly selected already-running Windows process read-only
 against the active PE executable target. REA starts no target process, injects
-no DLL or code, and requests no elevation.
+no DLL or code, and requests no elevation. Each sampling call runs its native
+probes inside a reusable Job-Object-owned worker process so caller cancellation
+terminates even a stalled backing-file read without abandoning host resources.
 
 Before sampling begins, the bundled Windows x64 native addon
 (`rea-windows-x64.node`, `processSample` capability) pins the active PE target

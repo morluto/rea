@@ -201,7 +201,7 @@ export const NATIVE_MACOS_TOOL_CONTRACTS = [
 export const NATIVE_WINDOWS_TOOL_CONTRACTS = [
   native(
     "sample_windows_process",
-    evidenceEffects,
+    nativeEvidenceEffects,
     "Sample one already-running Windows process read-only by PID, bound to the active PE executable target (verifying live MEM_IMAGE backing-file identity and SHA-256). Measures private/working-set memory, process and per-thread CPU deltas (Toolhelp + GetThreadTimes + GetThreadDescription), handle and GDI/USER object counts, thread-pool peak-to-final settle behavior, and start/end loaded module deltas classified into system, target-directory, and third-party DLLs. Starts no target process, injects no code, and fails closed on access-denied PIDs.",
     windowsProcessSamplingInputSchema,
   ),

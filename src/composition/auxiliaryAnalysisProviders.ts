@@ -72,7 +72,7 @@ export const auxiliaryAnalysisProviderDeclarations = (
       load: async () => {
         const { NativeWindowsProvider } =
           await import("../native/NativeWindowsProvider.js");
-        return new NativeWindowsProvider(platform);
+        return new NativeWindowsProvider(environment, platform);
       },
     },
     managedStaticProviderDeclaration(),
