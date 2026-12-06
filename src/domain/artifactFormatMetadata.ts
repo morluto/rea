@@ -75,9 +75,12 @@ import {
   uf2RegionMetadataSchema,
   ubiImageMetadataSchema,
   ubiVolumeMetadataSchema,
+  squashfsImageMetadataSchema,
+  squashfsEntryMetadataSchema,
   uImageEntryMetadataSchema,
   uImageMetadataSchema,
 } from "./formatMetadata/firmwareMetadata.js";
+import { squashfsBasicInodeType } from "./firmware/squashfsImage.js";
 import {
   androidBootImageEntryMetadataSchema,
   androidBootImageMetadataSchema,
@@ -159,6 +162,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   androidSuperPartitionMetadataSchema,
   ubiImageMetadataSchema,
   ubiVolumeMetadataSchema,
+  squashfsImageMetadataSchema,
+  squashfsEntryMetadataSchema,
   espImageMetadataSchema,
   espImageSegmentMetadataSchema,
   espImageSignatureBlockMetadataSchema,
@@ -388,6 +393,22 @@ const declarationsByKind: {
     "update_marker",
     "flags",
   ),
+  "squashfs-image":
+    "Its superblock facts and counts come from the image's own bytes, which content comparison covers.",
+  /**
+   * How the image declares a member, independent of where its blocks sit.
+   * Basic and extended inode layouts (1-7 and 8-14) are storage choices, so
+   * only the basic type is compared; the raw type stays in the metadata.
+   */
+  "squashfs-entry": {
+    declaration: (metadata) => ({
+      basic_inode_type: squashfsBasicInodeType(metadata.inode_type),
+      mode: metadata.mode,
+      uid: metadata.uid,
+      gid: metadata.gid,
+      link_count: metadata.link_count,
+    }),
+  },
   "esp-image":
     "Its fields come from the image's own bytes, which content comparison covers.",
   "esp8266-image":
