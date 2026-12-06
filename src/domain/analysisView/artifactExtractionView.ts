@@ -224,17 +224,14 @@ const collectionPage = (
       owner,
     );
   }
-  const rows: readonly (
-    | string
-    | ArtifactExtractionResult["integrity_contradictions"][number]
-  )[] =
+  const rows =
     view.collection === "residual_paths"
       ? extraction.cleanup.residual_paths
       : extraction.integrity_contradictions;
   return selectByteBoundedViewRows(
     rows,
     view,
-    { matches: undefined, project: (row) => row },
+    { matches: undefined, project: (row: (typeof rows)[number]) => row },
     owner,
   );
 };
