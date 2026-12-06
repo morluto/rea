@@ -393,13 +393,16 @@ const inspectSource = async (
 
 /**
  * Validated classes indexed once per inspection, so forms that share a root
- * class share its method lookup instead of rebuilding it per form.
+ * class share its lookups instead of rebuilding them per form. Each class keeps
+ * only its own published methods, so the index holds one entry per method
+ * already counted by `max_published_members`; inherited lookups walk the chain.
  */
 class DelphiClassIndex {
   readonly #byRva: ReadonlyMap<number, DelphiClass>;
   /** Classes by name; null marks a name more than one class carries. */
   readonly #byName = new Map<string, DelphiClass | null>();
-  readonly #methods = new Map<DelphiClass, ReadonlyMap<string, number>>();
+  /** A class's own published methods by lowercase name; its first declaration wins. */
+  readonly #own = new Map<DelphiClass, ReadonlyMap<string, number>>();
 
   constructor(classes: readonly DelphiClass[]) {
     this.#byRva = new Map(classes.map((entry) => [entry.vmt_rva, entry]));
@@ -413,26 +416,38 @@ class DelphiClassIndex {
   }
 
   /** Published methods of `root` and its resolved ancestors; the nearest declaration wins. */
-  inheritedMethods(root: DelphiClass): ReadonlyMap<string, number> {
-    const cached = this.#methods.get(root);
-    if (cached !== undefined) return cached;
-    const methods = new Map<string, number>();
-    const seen = new Set<number>();
+  inheritedMethods(root: DelphiClass): {
+    get(name: string): number | undefined;
+  } {
+    return { get: (name) => this.#inherited(root, name.toLowerCase()) };
+  }
+
+  #inherited(root: DelphiClass, key: string): number | undefined {
+    const seen = new Set<DelphiClass>();
     for (
       let current: DelphiClass | undefined = root;
-      current !== undefined && !seen.has(current.vmt_rva);
+      current !== undefined && !seen.has(current);
       current =
         current.parent.status === "resolved"
           ? this.#byRva.get(current.parent.vmt_rva)
           : undefined
     ) {
-      seen.add(current.vmt_rva);
-      for (const method of current.published_methods) {
-        const key = method.name.toLowerCase();
-        if (!methods.has(key)) methods.set(key, method.rva);
-      }
+      seen.add(current);
+      const rva = this.#ownMethods(current).get(key);
+      if (rva !== undefined) return rva;
     }
-    this.#methods.set(root, methods);
+    return undefined;
+  }
+
+  #ownMethods(entry: DelphiClass): ReadonlyMap<string, number> {
+    const cached = this.#own.get(entry);
+    if (cached !== undefined) return cached;
+    const methods = new Map<string, number>();
+    for (const method of entry.published_methods) {
+      const key = method.name.toLowerCase();
+      if (!methods.has(key)) methods.set(key, method.rva);
+    }
+    this.#own.set(entry, methods);
     return methods;
   }
 }

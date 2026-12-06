@@ -29,9 +29,9 @@ const inspect = async (bytes: Buffer, input: Record<string, unknown> = {}) => {
   }
 };
 
-const form = (name: string, handler: string) =>
+const form = (name: string, handler: string, className = "TForm1") =>
   dfmStream({
-    className: "TForm1",
+    className,
     name,
     properties: [
       ["Caption", "Demo"],
@@ -327,6 +327,45 @@ describe("Delphi binary provider", () => {
       ),
     ).toBe(true);
     expect(elapsed).toBeLessThan(900);
+  });
+
+  it("resolves inherited handlers without copying the ancestor per form class", async () => {
+    // Each form names its own subclass of one large ancestor. Copying the
+    // ancestor's methods into a map per subclass retained 7 million entries
+    // and took about 0.75 s here; per-class maps hold each method once (0.3 s).
+    const methods = Array.from(
+      { length: 5_000 },
+      (_, index) => `M${index.toString(36)}`,
+    );
+    const handler = "M0";
+    const subclasses = Array.from(
+      { length: 1_400 },
+      (_, index) => `TFORM${index.toString()}`,
+    );
+    const image = delphiPeFixture({
+      classes: [
+        { name: "TObject" },
+        { name: "TBase", parent: "TObject", methods },
+        ...subclasses.map((name) => ({ name, parent: "TBase" })),
+      ],
+      resources: subclasses.map((name, index) => ({
+        name,
+        payload: form(`Form${index.toString()}`, handler, name),
+      })),
+    });
+    const started = performance.now();
+    const result = await inspect(image.bytes);
+    const elapsed = performance.now() - started;
+    if (!result.ok) throw new Error(JSON.stringify(result.error));
+    expect(result.value.forms.items).toHaveLength(1_400);
+    expect(
+      result.value.forms.items.every(
+        (item) =>
+          item.event_handlers.length === 1 &&
+          item.event_handlers[0]?.method === handler,
+      ),
+    ).toBe(true);
+    expect(elapsed).toBeLessThan(600);
   });
 
   it("reads no classes from a plain PE and reports no markers", async () => {

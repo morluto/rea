@@ -571,7 +571,7 @@ export const decodeDfm = (
  */
 export const dfmEventHandlers = (
   form: Pick<DfmForm, "objects" | "collection_items">,
-  methods: ReadonlyMap<string, number>,
+  methods: { get(name: string): number | undefined },
 ): DfmForm["event_handlers"] => {
   const handlers: DfmForm["event_handlers"] = [];
   const visit = (
