@@ -790,6 +790,7 @@
 * **il2cpp:** share metadata prefix version construction ([#17273](https://github.com/morluto/rea/issues/17273)) ([0dc4e94](https://github.com/morluto/rea/commit/0dc4e94f2b46c8c3719de870aea72f4f549995e1))
 * **il2cpp:** share metadata view state counts ([#15650](https://github.com/morluto/rea/issues/15650)) ([be205c9](https://github.com/morluto/rea/commit/be205c981c0aa24f9f454992c6e283f5d21360b3))
 * **il2cpp:** share summary row omissions ([#16638](https://github.com/morluto/rea/issues/16638)) ([cef9ef4](https://github.com/morluto/rea/commit/cef9ef4adf7b302c809d8a81500ae52240042f25))
+* **il2cpp:** share type member readback ([#17415](https://github.com/morluto/rea/issues/17415)) ([69e0059](https://github.com/morluto/rea/commit/69e00599fe7a65b17e622ca5d9bf04881fee205d))
 * **image4:** derive reader facts from metadata schema ([#16657](https://github.com/morluto/rea/issues/16657)) ([5dd4efa](https://github.com/morluto/rea/commit/5dd4efa5accb24b1ebd7bd74a53695a28ca044f3))
 * **image4:** reuse manifest contents state ([#17093](https://github.com/morluto/rea/issues/17093)) ([1ad61b1](https://github.com/morluto/rea/commit/1ad61b1441026803a41ccc0efe1eddce0bca699c))
 * **image4:** share DER entry projection ([#16185](https://github.com/morluto/rea/issues/16185)) ([1018091](https://github.com/morluto/rea/commit/101809195508b9a98ac5bf4cd0871512f652cd10))
