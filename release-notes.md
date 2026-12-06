@@ -1925,6 +1925,7 @@
 * **png:** share screenshot comparison fixture setup ([#16836](https://github.com/morluto/rea/issues/16836)) ([9c898c8](https://github.com/morluto/rea/commit/9c898c8fdf14bc764cf9fc7e2e8c97f9025f417c))
 * **png:** share visual diff fixture assembly ([#15906](https://github.com/morluto/rea/issues/15906)) ([b769284](https://github.com/morluto/rea/commit/b769284c8c261fe7c03a7c0d9be3d74606bcf3b5))
 * **process:** remove duplicate pre-stat cancellation case ([#17551](https://github.com/morluto/rea/issues/17551)) ([b886f29](https://github.com/morluto/rea/commit/b886f29fa9b264916f7e74d13b7c7bae346dd121))
+* **process:** share capture result assertions ([#17587](https://github.com/morluto/rea/issues/17587)) ([55d4fc4](https://github.com/morluto/rea/commit/55d4fc4517b8f9f9331a9ffcf1cf12cd6a8dfdc7))
 * **process:** share detached descendant token fixtures ([#17535](https://github.com/morluto/rea/issues/17535)) ([7a9d492](https://github.com/morluto/rea/commit/7a9d4924a0ab1a7027dc55376e5e099a4df07887))
 * **process:** share directory close failure fixture ([#16497](https://github.com/morluto/rea/issues/16497)) ([5849d41](https://github.com/morluto/rea/commit/5849d4182e967e0715d578feadfc4b2d8c7896aa))
 * **process:** share native observation fixtures ([#17534](https://github.com/morluto/rea/issues/17534)) ([621f302](https://github.com/morluto/rea/commit/621f3027a0e0eed70400978f79a6aacb3030a8d8))
