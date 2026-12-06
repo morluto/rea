@@ -359,6 +359,7 @@
 * **analysis:** share summary view report admission ([#17502](https://github.com/morluto/rea/issues/17502)) ([a161603](https://github.com/morluto/rea/commit/a161603e67d768d0d72155e803f7d1f6e2628590))
 * **analysis:** share unknown relationship endpoint construction ([#16377](https://github.com/morluto/rea/issues/16377)) ([8bb23fb](https://github.com/morluto/rea/commit/8bb23fb25170b471068c70432615c50999fc8b4f))
 * **analysis:** share unknown return-field projection ([#16409](https://github.com/morluto/rea/issues/16409)) ([f7de74a](https://github.com/morluto/rea/commit/f7de74a2ac5791ac233f243fd3b6daffa98e8742))
+* **android:** bound overload summary row projection ([#17531](https://github.com/morluto/rea/issues/17531)) ([72322f9](https://github.com/morluto/rea/commit/72322f9dfe14c7499c9eb255e3a1b3b860840677))
 * **android:** centralize sparse image parse failures ([#17055](https://github.com/morluto/rea/issues/17055)) ([383f52b](https://github.com/morluto/rea/commit/383f52b3eb47f05bd79757597b4bccf2c5f25a12))
 * **android:** classify runtime families with components ([#16630](https://github.com/morluto/rea/issues/16630)) ([dbd1495](https://github.com/morluto/rea/commit/dbd14959ca887d8ce7d2fd59f51dff0ab9373203))
 * **android:** consolidate boot OS metadata decoding ([#16682](https://github.com/morluto/rea/issues/16682)) ([6bd33dc](https://github.com/morluto/rea/commit/6bd33dcc7f0626ab308939ec461338c6c30dace7))
