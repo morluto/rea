@@ -1726,6 +1726,7 @@
 * **json-shape:** share nested property expectations ([#16263](https://github.com/morluto/rea/issues/16263)) ([3efef07](https://github.com/morluto/rea/commit/3efef07859619106a56eb9cb77e53c58af2e12fd))
 * **json:** share comparison error assertions ([#16426](https://github.com/morluto/rea/issues/16426)) ([cc2fab4](https://github.com/morluto/rea/commit/cc2fab44d1eb9f70d7cafdc648003c714dd16c6b))
 * **json:** share proxy observation fixtures ([#16449](https://github.com/morluto/rea/issues/16449)) ([71b9f5c](https://github.com/morluto/rea/commit/71b9f5cc014e00fcf0b389a0b983bd7e55c8c128))
+* **js:** share ambient global escape fixtures ([#17485](https://github.com/morluto/rea/issues/17485)) ([a86c17b](https://github.com/morluto/rea/commit/a86c17b3cb2350c5a9cd68bd9c95a6bb96ef8c5b))
 * **js:** share path autodetection fixture ([#16172](https://github.com/morluto/rea/issues/16172)) ([31a7159](https://github.com/morluto/rea/commit/31a71597adbcb22d26e862398333bbe3c0b3090f))
 * **js:** share returned require assertions ([#17473](https://github.com/morluto/rea/issues/17473)) ([9899cc5](https://github.com/morluto/rea/commit/9899cc5493f5096b7966e5cdfdca80f54a566b00))
 * **keyed-archive:** share XML and bundle fixtures ([#15475](https://github.com/morluto/rea/issues/15475)) ([9bce30b](https://github.com/morluto/rea/commit/9bce30bd202a1c4d36c212977cf501e304af901f))
