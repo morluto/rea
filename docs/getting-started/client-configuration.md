@@ -1000,10 +1000,13 @@ setup preserves those values and other nested metadata separately from outer
 registration policy.
 
 Ownership depends on launcher evidence, including for a hand-written `rea`
-entry. A launcher of another installed `rea-agents` package or runtime remains
-owned with a stale state, so setup can migrate it to the selected installation.
-Foreign or unresolved launchers remain unchanged. Verify the launcher before
-renaming or removing that entry; doctor's remediation names the file and entry.
+entry. A launcher that resolves to another installed `rea-agents` package or
+runtime is owned but stale, and setup replaces it with the running
+installation's launcher after backing the file up. Entries with `foreign` or
+unresolved ownership are left unchanged. For a missing launcher, follow the
+recovery guidance under [Launchers and PATH](#launchers-and-path). For a
+foreign entry, rename or remove it, then rerun setup; doctor's remediation
+names the file and the entry to change.
 
 Cline discovers skills in the shared `~/.agents/skills` directory. Setup
 installs the bundled skill there,
