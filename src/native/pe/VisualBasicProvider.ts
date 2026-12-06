@@ -77,7 +77,6 @@ import {
   VB_RUNTIME_ENTRY_ORDINALS,
   isVbIdentifier,
   visualBasicObjectKind,
-  visualBasicSchema,
   type InspectVisualBasicInput,
   type VisualBasicAnsiString,
   type VisualBasicControl,
@@ -157,7 +156,8 @@ export class VisualBasicProvider {
                   input,
                   options?.signal,
                 );
-                return visualBasicSchema.parse(report);
+                // The service checks the report once at its boundary.
+                return report;
               } catch (cause) {
                 if (
                   isParseLimit(cause, "pe") &&
