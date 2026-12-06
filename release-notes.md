@@ -1512,6 +1512,7 @@
 * **desktop:** share task draft text guard fixtures ([#15827](https://github.com/morluto/rea/issues/15827)) ([1f9136a](https://github.com/morluto/rea/commit/1f9136a01ec9408fc16d56723c6a44aa2ead44b1))
 * **desktop:** share task value check fixtures ([#16696](https://github.com/morluto/rea/issues/16696)) ([6308d10](https://github.com/morluto/rea/commit/6308d10597764b7c2512ad6441b35551989924cc))
 * **desktop:** share the Notes desktop entry fixture path ([#16582](https://github.com/morluto/rea/issues/16582)) ([6a2fe9a](https://github.com/morluto/rea/commit/6a2fe9aa532286474915b9c5e96cbb4cba8fcc82))
+* **desktop:** share value check fixture builder ([#17383](https://github.com/morluto/rea/issues/17383)) ([155d664](https://github.com/morluto/rea/commit/155d664c6b67f14eef243783d53bedde4ec59f03))
 * **desktop:** share XML archive diff fixtures ([#16440](https://github.com/morluto/rea/issues/16440)) ([1586825](https://github.com/morluto/rea/commit/1586825b624ee6c3d9a2f612ac45b60302fba699))
 * **desktop:** share XML draft equality expectations ([#17295](https://github.com/morluto/rea/issues/17295)) ([15a68c3](https://github.com/morluto/rea/commit/15a68c32e49cee33199ec39615c028b09892d981))
 * **desktop:** share XML pointer fixtures ([#16428](https://github.com/morluto/rea/issues/16428)) ([6df357f](https://github.com/morluto/rea/commit/6df357fcb479455e43b090c4196d0153e1c8879f))
