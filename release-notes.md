@@ -1941,6 +1941,7 @@
 * **setup:** share Cursor conflict fixtures ([#17032](https://github.com/morluto/rea/issues/17032)) ([16fedbc](https://github.com/morluto/rea/commit/16fedbc1b0a07e095b3540a651085ade2930eec9))
 * **setup:** share default DSH configuration fixture ([#17404](https://github.com/morluto/rea/issues/17404)) ([e666e95](https://github.com/morluto/rea/commit/e666e9533b5b3f37e61755892b221d93b2213314))
 * **setup:** share Hermes setup argument fixtures ([#16523](https://github.com/morluto/rea/issues/16523)) ([6195b3d](https://github.com/morluto/rea/commit/6195b3d66bc45e1656813508b640dc52ff397eb0))
+* **setup:** share Pi project status expectations ([#17513](https://github.com/morluto/rea/issues/17513)) ([bad6111](https://github.com/morluto/rea/commit/bad611131c8aafcf68084ace7191d3908d398921))
 * **setup:** share provider settings registration fixtures ([#17060](https://github.com/morluto/rea/issues/17060)) ([ff1a68d](https://github.com/morluto/rea/commit/ff1a68da13e87120b6cfa59f2b7f0f3a2a1d6eb4))
 * **setup:** share stdio configuration fixtures ([#16971](https://github.com/morluto/rea/issues/16971)) ([e140114](https://github.com/morluto/rea/commit/e14011421bf1a9678a8beab70ca8aad5317fc7db))
 * **setup:** share supported Ubuntu fixtures ([#17027](https://github.com/morluto/rea/issues/17027)) ([9c698f2](https://github.com/morluto/rea/commit/9c698f2ac2850aa9e57651595c83ef5633118523))
