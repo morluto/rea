@@ -18,8 +18,9 @@ runs:
           exit 1
         fi
         archive_host=archive.ubuntu.com
-        # The standard archive has timed out during Resolute index and package downloads in hosted CI.
-        if [[ "${ID:-}" == ubuntu && "${VERSION_CODENAME:-}" == resolute ]]; then
+        # Hosted CI has timed out fetching indexes and packages from the standard archive.
+        if [[ "${ID:-}" == ubuntu &&
+              ( "${VERSION_CODENAME:-}" == noble || "${VERSION_CODENAME:-}" == resolute ) ]]; then
           archive_host=azure.archive.ubuntu.com
         fi
         # Hosted Ubuntu runners can use Azure or regional EC2 mirrors.
