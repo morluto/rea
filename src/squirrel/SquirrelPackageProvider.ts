@@ -36,6 +36,7 @@ import {
   type SquirrelPackageBudget,
 } from "../domain/squirrel/squirrelPackage.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { Budget } from "../domain/budget.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailure.js";
@@ -204,6 +205,9 @@ export class SquirrelPackageProvider {
     // A report that passed the final identity check survives a failed or
     // cancelled close as a partial observation.
     let completed: SquirrelPackage | undefined;
+    // Every package check a RELEASES file triggers draws on one shared
+    // max_file_bytes allowance, so a long list cannot multiply the reads.
+    const siblingBytes = new Budget(input.max_file_bytes);
     try {
       return await this.#resources.run(async () =>
         withStableArtifactHandle<Result<SquirrelPackage, never>>(
@@ -233,7 +237,7 @@ export class SquirrelPackageProvider {
                   observeSibling: (filename) =>
                     this.#observeSibling(
                       join(dirname(input.path), filename),
-                      input.max_file_bytes,
+                      siblingBytes,
                       options?.signal,
                     ),
                 },
@@ -246,10 +250,13 @@ export class SquirrelPackageProvider {
     }
   }
 
-  /** SHA-1 and length of one package file a RELEASES entry names, in one stable pass. */
+  /**
+   * SHA-1 and length of one package file a RELEASES entry names, in one stable
+   * pass charged to the inspection's shared package-check allowance.
+   */
   async #observeSibling(
     path: string,
-    maximumBytes: number,
+    allowance: Budget,
     signal: AbortSignal | undefined,
   ): Promise<SquirrelSiblingObservation> {
     let stat;
@@ -266,15 +273,15 @@ export class SquirrelPackageProvider {
         path,
         reason: "The named package is not a regular file.",
       };
-    if (stat.size > maximumBytes)
+    if (!allowance.tryCharge(stat.size))
       return {
         status: "not-checked",
         path,
-        reason: `The package is ${String(stat.size)} bytes, above max_file_bytes (${String(maximumBytes)}).`,
+        reason: `The package is ${String(stat.size)} bytes, above the ${String(allowance.remaining)} bytes left of max_file_bytes (${String(allowance.maximum)}), which all package checks share.`,
       };
     const hash = createHash("sha1");
     try {
-      const streamed = await streamStableArtifact(path, maximumBytes, {
+      const streamed = await streamStableArtifact(path, stat.size, {
         retainBytes: () => 0,
         onChunk: (chunk) => {
           hash.update(chunk);
