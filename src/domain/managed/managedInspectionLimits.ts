@@ -22,6 +22,20 @@ export const managedRepresentationLimit = (
   applies_at: "next_call",
 });
 
+/** The selected snapshot ceiling, as the managed tools report it. */
+export const managedSnapshotLimit = (
+  effectiveValue: number,
+): AnalysisParameterLimit => ({
+  control_kind: "parameter",
+  parameter: "max_snapshot_bytes",
+  effective_value: effectiveValue,
+  unit: "bytes",
+  minimum: 1,
+  maximum: Number.MAX_SAFE_INTEGER,
+  default_value: DEFAULT_MANAGED_SNAPSHOT_BYTES,
+  applies_at: "next_call",
+});
+
 export const managedInspectionBudgetShape = {
   max_snapshot_bytes: z
     .int()
