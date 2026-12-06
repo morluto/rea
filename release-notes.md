@@ -335,6 +335,7 @@
 * **analysis-view:** reuse Devicetree page selection ([#16096](https://github.com/morluto/rea/issues/16096)) ([9880145](https://github.com/morluto/rea/commit/9880145c572f156879fe0599d6be63f850ff041c))
 * **analysis-view:** reuse extraction page fields ([#17595](https://github.com/morluto/rea/issues/17595)) ([e4fa738](https://github.com/morluto/rea/commit/e4fa7386c9d73c5fa848183415fad4e7202b7352))
 * **analysis-view:** reuse field union insertion ([#17591](https://github.com/morluto/rea/issues/17591)) ([3f5fb5c](https://github.com/morluto/rea/commit/3f5fb5c8a71e5bdd521c034cb56b8aa64fb578bb))
+* **analysis-view:** reuse native kind validation ([#17612](https://github.com/morluto/rea/issues/17612)) ([eaeaa61](https://github.com/morluto/rea/commit/eaeaa61a20eac3d358e8e2793e1ab612fe8cda33))
 * **analysis-view:** reuse optional IL2CPP metadata filters ([#16488](https://github.com/morluto/rea/issues/16488)) ([289f6bc](https://github.com/morluto/rea/commit/289f6bcda6c7e8ea10f7c1cf4ffb03ae6e0dfc90))
 * **analysis-view:** reuse read identity fields ([#17074](https://github.com/morluto/rea/issues/17074)) ([4b5894c](https://github.com/morluto/rea/commit/4b5894ccfff1640eafe317f737b46d1271b779de))
 * **analysis-view:** reuse retained load-image collections ([#16197](https://github.com/morluto/rea/issues/16197)) ([b2ff7b0](https://github.com/morluto/rea/commit/b2ff7b01105f920eca21e2fa4af6894807177ff0))
