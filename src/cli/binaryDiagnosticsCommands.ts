@@ -469,6 +469,27 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_autoit_autohotkey"),
+    {
+      description:
+        "Identify a compiled AutoIt or AutoHotkey executable and read its AutoHotkey script",
+      ...singleCallerPath,
+      evidenceDelivery: true,
+      fields: {
+        path: { description: "Local PE executable or AutoIt .a3x file" },
+      },
+    },
+    deliverWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/autoitAutohotkey.js")
+        ).createAutoitAutohotkeyService(),
+      "rea-autoit-autohotkey",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("inspect_devicetree"),
     {
       description: "Inspect a flattened devicetree blob without executing it",
