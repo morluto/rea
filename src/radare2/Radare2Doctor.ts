@@ -8,13 +8,45 @@ import {
   execFileOutput,
   execFileOutputFailure,
 } from "../process/ExecFileOutput.js";
+import { posix, win32 } from "node:path";
 
 const VERSION_TIMEOUT_MS = 10_000;
 /** r2pipe2 replies (`{"cmd":…}`) ship with radare2 5.9. */
 const R2PIPE2_FLOOR = { major: 5, minor: 9 };
 
+/** Settings read when the configured command is a bare name. */
+const EXECUTABLE_SEARCH_SETTINGS = ["PATH", "PATHEXT"] as const;
+
 /** Registration settings read by the radare2 readiness probe. */
-export const RADARE2_DOCTOR_SETTINGS = ["REA_R2_COMMAND"] as const;
+export const RADARE2_DOCTOR_SETTINGS = [
+  "REA_R2_COMMAND",
+  ...EXECUTABLE_SEARCH_SETTINGS,
+] as const;
+
+/**
+ * Whether a setting an unresolved registration expression removed is one this
+ * probe reads for the configuration the client supplied. A bare command name
+ * resolves through PATH and Windows PATHEXT, so removing one of them must
+ * leave the engine unknown; a recorded path spawns without consulting them.
+ * Mirrors {@link resolveProviderExecutable}'s spawn semantics.
+ */
+export const radare2SettingAffectsProbe = (
+  name: string,
+  environment: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
+): boolean => {
+  if (name === "REA_R2_COMMAND") return true;
+  const command = environment["REA_R2_COMMAND"] ?? "radare2";
+  const searchesPath =
+    platform === "win32"
+      ? !win32.isAbsolute(command) &&
+        !command.includes("/") &&
+        !command.includes("\\") &&
+        win32.parse(command).root === ""
+      : !posix.isAbsolute(command) && !command.includes("/");
+  if (!searchesPath) return false;
+  return !(name === "PATHEXT" && platform !== "win32");
+};
 
 /** @internal Pure parser kept separately testable from process execution. */
 export const parseRadare2Version = (output: string): string | null => {

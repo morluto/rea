@@ -31,6 +31,7 @@ import {
 import {
   RADARE2_DOCTOR_SETTINGS,
   inspectRadare2Provider,
+  radare2SettingAffectsProbe,
 } from "./radare2/Radare2Doctor.js";
 import { readIdaConfiguration } from "./ida/IdaConfiguration.js";
 import { selectLinuxPrivateDisplayStrategy } from "./hopper/LinuxPrivateDisplayProbe.js";
@@ -297,6 +298,8 @@ export const settingAffectsProbe = (
       );
     case "kuna":
       return kunaSettingAffectsProbe(name, environment, platform);
+    case "radare2":
+      return radare2SettingAffectsProbe(name, environment, platform);
     default:
       return true;
   }

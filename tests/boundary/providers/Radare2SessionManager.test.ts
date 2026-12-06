@@ -75,6 +75,7 @@ const createInjectedProcess = (
   };
   const first = createProcess();
   let issued = false;
+  const cleanupInvocations: number[] = [];
   const spawnProcess = vi.fn(async () => {
     const spawned = issued ? createProcess() : first;
     issued = true;
@@ -82,11 +83,27 @@ const createInjectedProcess = (
     return {
       process: spawned.handle,
       ownership: {} as SpawnedOwnedProviderProcess["ownership"],
-      cleanup: async () =>
-        ({ cleaned: true as const, signaled: false }) as const,
+      cleanup: async () => {
+        cleanupInvocations.push(spawned.handle.pid ?? 0);
+        // Verified group cleanup ends the whole group; the leader exit it
+        // proves is what supervision waits for after cleanup.
+        if (
+          spawned.handle.exitCode === null &&
+          spawned.handle.signalCode === null
+        ) {
+          spawned.handle.exitCode = 0;
+          queueMicrotask(() => spawned.handle.emit("exit", 0, null));
+        }
+        return { cleaned: true as const, signaled: false } as const;
+      },
     };
   });
-  return { spawnProcess, control: first.control, written };
+  return {
+    spawnProcess,
+    control: first.control,
+    written,
+    cleanupInvocations,
+  };
 };
 
 const jsonResponder =
@@ -155,7 +172,10 @@ describe("Radare2SessionManager lifecycle", () => {
         control.output("\0");
       },
     });
-    const manager = new Radare2SessionManager({}, { spawnProcess });
+    const manager = new Radare2SessionManager(
+      {},
+      { spawnProcess, platform: "linux" },
+    );
     const selected = "/work/link/../sample";
     // POSIX resolves `..` after the preceding symlink, so only Win32 may
     // normalize it lexically.
@@ -197,7 +217,7 @@ describe("Radare2SessionManager lifecycle", () => {
     });
     const manager = new Radare2SessionManager(
       {},
-      { spawnProcess, frameTimeoutMs: 5_000 },
+      { spawnProcess, platform: "linux", frameTimeoutMs: 5_000 },
     );
 
     try {
@@ -235,7 +255,7 @@ describe("Radare2SessionManager lifecycle", () => {
     });
     const manager = new Radare2SessionManager(
       {},
-      { spawnProcess, frameTimeoutMs: 5_000 },
+      { spawnProcess, platform: "linux", frameTimeoutMs: 5_000 },
     );
 
     const started = await manager.start({ path: "/tmp/f" });
@@ -266,7 +286,10 @@ describe("Radare2SessionManager cancellation", () => {
         control.output("\0");
       },
     });
-    const manager = new Radare2SessionManager({}, { spawnProcess });
+    const manager = new Radare2SessionManager(
+      {},
+      { spawnProcess, platform: "linux" },
+    );
     const started = await manager.start({ path: "/tmp/f" });
     if (!started.ok) throw started.error;
     const controller = new AbortController();
@@ -303,7 +326,7 @@ describe("Radare2SessionManager cancellation", () => {
     });
     const manager = new Radare2SessionManager(
       {},
-      { spawnProcess, frameTimeoutMs: 5_000 },
+      { spawnProcess, platform: "linux", frameTimeoutMs: 5_000 },
     );
     const started = await manager.start({ path: "/tmp/f" });
     if (!started.ok) throw started.error;
@@ -347,7 +370,7 @@ describe("Radare2SessionManager cancellation", () => {
     });
     const manager = new Radare2SessionManager(
       {},
-      { spawnProcess, frameTimeoutMs: 5_000 },
+      { spawnProcess, platform: "linux", frameTimeoutMs: 5_000 },
     );
     const started = await manager.start({ path: "/tmp/f" });
     if (!started.ok) throw started.error;
@@ -398,7 +421,10 @@ describe("Radare2SessionManager command handling", () => {
         control.output("\0");
       },
     });
-    const manager = new Radare2SessionManager({}, { spawnProcess });
+    const manager = new Radare2SessionManager(
+      {},
+      { spawnProcess, platform: "linux" },
+    );
 
     try {
       const started = await manager.start({ path: artifact });
@@ -429,7 +455,7 @@ describe("Radare2SessionManager command handling", () => {
     });
     const manager = new Radare2SessionManager(
       {},
-      { spawnProcess, frameTimeoutMs: 50 },
+      { spawnProcess, platform: "linux", frameTimeoutMs: 50 },
     );
 
     try {
@@ -463,7 +489,7 @@ describe("Radare2SessionManager command handling", () => {
     });
     const manager = new Radare2SessionManager(
       {},
-      { spawnProcess, frameTimeoutMs: 5_000 },
+      { spawnProcess, platform: "linux", frameTimeoutMs: 5_000 },
     );
 
     try {
@@ -504,6 +530,52 @@ describe("Radare2SessionManager command handling", () => {
     }
   });
 
+  it("uses the request deadline even when the launch seed is malformed", async () => {
+    const directory = await createTestTempDirectory("rea-r2-request-seed-");
+    const artifact = join(directory, "fixture.bin");
+    await writeFile(artifact, "fixture");
+    const { spawnProcess } = createInjectedProcess({
+      startup: (startupControl) => {
+        startupControl.output("\0");
+      },
+      onWrite: () => {
+        // No reply frame: the per-call deadline must stop the command.
+      },
+    });
+    const manager = new Radare2SessionManager(
+      { REA_DEBUGGER_COMMAND_DEADLINE_MS: "abc" },
+      { spawnProcess, platform: "linux" },
+    );
+
+    try {
+      const started = await manager.start({ path: artifact });
+      if (!started.ok) throw started.error;
+      const executed = await manager.execute(
+        started.value.session_id,
+        "aaa",
+        undefined,
+        { commandTimeoutMs: 50 },
+      );
+      // The explicit request selects its own deadline; a malformed launch
+      // seed must not turn a usable caller timeout into a configuration error.
+      expect(executed.ok).toBe(false);
+      if (executed.ok) return;
+      expect(projectAnalysisError(executed.error)).toMatchObject({
+        code: "provider_timeout",
+        details: {
+          timeout_ms: 50,
+          limit: expect.objectContaining({
+            setting: "debugger.command_deadline_ms",
+            effective_value: 50,
+            source: "request",
+          }),
+        },
+      });
+    } finally {
+      await manager.closeAll();
+    }
+  });
+
   it("uses the debugger command deadline setting for session commands", async () => {
     const directory = await createTestTempDirectory("rea-r2-setting-timeout-");
     const artifact = join(directory, "fixture.bin");
@@ -518,7 +590,7 @@ describe("Radare2SessionManager command handling", () => {
     });
     const manager = new Radare2SessionManager(
       { REA_DEBUGGER_COMMAND_DEADLINE_MS: "50" },
-      { spawnProcess },
+      { spawnProcess, platform: "linux" },
     );
 
     try {
@@ -558,7 +630,10 @@ describe("Radare2SessionManager command handling", () => {
         control.output("\0");
       },
     });
-    const manager = new Radare2SessionManager({}, { spawnProcess });
+    const manager = new Radare2SessionManager(
+      {},
+      { spawnProcess, platform: "linux" },
+    );
     const started = [];
     for (let index = 0; index < 8; index += 1)
       started.push(await manager.start({ path: `/tmp/f${index}` }));
@@ -575,7 +650,10 @@ describe("Radare2SessionManager command handling", () => {
         startupControl.output("\0");
       },
     });
-    const manager = new Radare2SessionManager({}, { spawnProcess });
+    const manager = new Radare2SessionManager(
+      {},
+      { spawnProcess, platform: "linux" },
+    );
     const started = await manager.start({ path: "/tmp/f" });
     if (!started.ok) throw started.error;
     control.stderr("WARN: ABI mismatch from plugin\n");
@@ -599,13 +677,36 @@ describe("Radare2SessionManager command handling", () => {
         startupControl.output("\0");
       },
     });
-    const manager = new Radare2SessionManager({}, { spawnProcess });
+    const manager = new Radare2SessionManager(
+      {},
+      { spawnProcess, platform: "linux" },
+    );
     const started = await manager.start({ path: "/tmp/f" });
     if (!started.ok) throw started.error;
     control.exit(0);
     const closed = await manager.close(started.value.session_id);
     expect(closed.ok).toBe(true);
     expect(manager.status(started.value.session_id)).toBeUndefined();
+  });
+
+  it("stops a session through the launch's owned cleanup capability", async () => {
+    const { spawnProcess, cleanupInvocations } = createInjectedProcess({
+      startup: (control) => {
+        control.output("\0");
+      },
+    });
+    const manager = new Radare2SessionManager(
+      {},
+      { spawnProcess, platform: "linux" },
+    );
+    const started = await manager.start({ path: "/tmp/f" });
+    if (!started.ok) throw started.error;
+    const closed = await manager.close(started.value.session_id);
+    expect(closed.ok).toBe(true);
+    // A shell or plugin child can outlive the leader, so only the launch's
+    // owned group cleanup verifies the whole group; the leader's exit alone
+    // must not stand for complete cleanup.
+    expect(cleanupInvocations.length).toBeGreaterThan(0);
   });
 });
 
@@ -626,6 +727,7 @@ describe("Radare2SessionManager cleanup retention", () => {
       {},
       {
         spawnProcess,
+        platform: "linux",
         stopProcess: async () => stopOutcome,
       },
     );
@@ -659,7 +761,7 @@ describe("Radare2SessionManager cleanup retention", () => {
     const stopProcess = vi.fn(async () => stopOutcome);
     const manager = new Radare2SessionManager(
       {},
-      { spawnProcess, stopProcess },
+      { spawnProcess, platform: "linux", stopProcess },
     );
     const started = await manager.start({ path: "/tmp/f" });
     if (!started.ok) throw started.error;
@@ -695,7 +797,7 @@ describe("Radare2SessionManager r2pipe2 protocol failures", () => {
     });
     const manager = new Radare2SessionManager(
       {},
-      { spawnProcess, frameTimeoutMs: 5_000 },
+      { spawnProcess, platform: "linux", frameTimeoutMs: 5_000 },
     );
 
     const started = await manager.start({ path: "/tmp/f" });
@@ -735,6 +837,7 @@ describe("Radare2SessionManager r2pipe2 protocol failures", () => {
       {},
       {
         spawnProcess,
+        platform: "linux",
         frameTimeoutMs: 5_000,
         stopProcess: async () => {
           markStopStarted();
@@ -779,7 +882,7 @@ describe("Radare2SessionManager r2pipe2 protocol failures", () => {
     });
     const manager = new Radare2SessionManager(
       {},
-      { spawnProcess, frameTimeoutMs: 5_000 },
+      { spawnProcess, platform: "linux", frameTimeoutMs: 5_000 },
     );
 
     const started = await manager.start({ path: "/tmp/f" });
@@ -809,7 +912,7 @@ describe("Radare2SessionManager r2pipe2 protocol failures", () => {
     });
     const manager = new Radare2SessionManager(
       {},
-      { spawnProcess, frameTimeoutMs: 5_000 },
+      { spawnProcess, platform: "linux", frameTimeoutMs: 5_000 },
     );
 
     const started = await manager.start({ path: "/tmp/f" });
@@ -836,7 +939,7 @@ describe("Radare2SessionManager r2pipe2 protocol failures", () => {
     });
     const manager = new Radare2SessionManager(
       {},
-      { spawnProcess, frameTimeoutMs: 5_000 },
+      { spawnProcess, platform: "linux", frameTimeoutMs: 5_000 },
     );
 
     const started = await manager.start({ path: "/tmp/f" });
@@ -860,7 +963,7 @@ describe("Radare2SessionManager r2pipe2 protocol failures", () => {
     });
     const manager = new Radare2SessionManager(
       {},
-      { spawnProcess, frameTimeoutMs: 5_000 },
+      { spawnProcess, platform: "linux", frameTimeoutMs: 5_000 },
     );
 
     const started = await manager.start({ path: "/tmp/f" });
@@ -901,7 +1004,7 @@ describe("Radare2SessionManager error replies", () => {
     });
     const manager = new Radare2SessionManager(
       {},
-      { spawnProcess, frameTimeoutMs: 5_000 },
+      { spawnProcess, platform: "linux", frameTimeoutMs: 5_000 },
     );
     const started = await manager.start({ path: "/tmp/f" });
     if (!started.ok) throw started.error;
@@ -941,7 +1044,7 @@ describe("Radare2SessionManager shutdown", () => {
     };
     const manager = new Radare2SessionManager(
       {},
-      { spawnProcess, stopProcess: async () => stopOutcome },
+      { spawnProcess, platform: "linux", stopProcess: async () => stopOutcome },
     );
     const started = await manager.start({ path: "/tmp/f" });
     if (!started.ok) throw started.error;
@@ -1022,7 +1125,7 @@ describe("Radare2SessionManager delivery views", () => {
     });
     const manager = new Radare2SessionManager(
       {},
-      { spawnProcess, frameTimeoutMs: 5_000 },
+      { spawnProcess, platform: "linux", frameTimeoutMs: 5_000 },
     );
     const started = await manager.start({ path: "/tmp/f" });
     if (!started.ok) throw started.error;

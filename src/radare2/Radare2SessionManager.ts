@@ -34,6 +34,7 @@ import {
   spawnOwnedProviderProcess,
   type SpawnedOwnedProviderProcess,
 } from "../process/ProviderProcess.js";
+import { cleanupOwnedProcessGroup } from "../process/ProcessOwnership.js";
 import {
   resolveProviderExecutable,
   type ProviderExecutableLookupFailure,
@@ -390,6 +391,10 @@ export class Radare2SessionManager {
           "-0",
           resolvedPath,
         ],
+        // REA_R2_COMMAND is bring-your-own and may be an interpreter-driven
+        // script; its argv no longer starts with the configured path, so
+        // group cleanup must verify ownership by run token, not argv prefix.
+        expectedCommand: null,
         hostEnvironment: this.#environment,
         runId: id,
         stdin: "pipe",
@@ -413,7 +418,16 @@ export class Radare2SessionManager {
       callerSelectedPath: input.path,
       resolvedPath,
       supervisor: new ProviderProcessSupervisor(
-        { process: launched.process, ownsProcessLifetime: true },
+        {
+          ...launched,
+          ownsProcessLifetime: true,
+          // A shell or plugin child can outlive the leader, so the stop must
+          // verify the launch's owned group cleanup, never the leader's exit
+          // alone; POSIX launches fall back to the shared group cleanup.
+          cleanup:
+            launched.cleanup ??
+            (() => cleanupOwnedProcessGroup(launched.ownership)),
+        },
         { captureStdout: false, maxDiagnosticBytes: MAX_DIAGNOSTIC_BYTES },
       ),
       frames: new FifoQueue(),
@@ -587,17 +601,21 @@ export class Radare2SessionManager {
           },
         ),
       );
-    const accepted = readRuntimeSetting(() => this.#commandDeadline);
-    if (!accepted.ok) return accepted;
-    const acceptedDeadline: DebuggerAdmissionLimit =
-      options.commandTimeoutMs === undefined
-        ? accepted.value
-        : {
-            ...accepted.value,
-            value: options.commandTimeoutMs,
-            source: "request",
-            parameter: "command_timeout_ms",
-          };
+    // An explicit request selects its deadline directly: launch settings must
+    // not gate it, so a malformed launch seed cannot reject a usable timeout.
+    let acceptedDeadline: DebuggerAdmissionLimit;
+    if (options.commandTimeoutMs !== undefined) {
+      acceptedDeadline = {
+        ...this.#launchCommandDeadline,
+        value: options.commandTimeoutMs,
+        source: "request",
+        parameter: "command_timeout_ms",
+      };
+    } else {
+      const accepted = readRuntimeSetting(() => this.#commandDeadline);
+      if (!accepted.ok) return accepted;
+      acceptedDeadline = accepted.value;
+    }
     let release!: () => void;
     session.pendingCommandCount += 1;
     let commandSent = false;
