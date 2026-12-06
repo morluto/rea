@@ -707,6 +707,7 @@ const NON_ZIP_FORMATS = {
   "esp-nvs": described("esp-nvs", plain),
   deb: described("deb", plain),
   "labview-rsrc": described("labview-rsrc", plain),
+  warc: described("warc", { ...plain, role: "resource" }),
   entitlements: described("entitlements", plain),
   directory: container("directory", {
     absentInventory: "unavailable",
