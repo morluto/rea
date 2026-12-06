@@ -4,7 +4,27 @@ import { z } from "zod";
 import type { JsonValue } from "../jsonValue.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
+import {
+  parameterBudgetSchema,
+  type ParameterBudget,
+} from "../parameterBudget.js";
 import { UEFI_FIRMWARE_LIMITS } from "./uefiLimits.js";
+
+/** Per-call output budgets for `extract_uefi_firmware`, shared by schema and provider. */
+export const UEFI_STAGING_BUDGETS = {
+  max_output_files: {
+    minimum: 1,
+    maximum: UEFI_FIRMWARE_LIMITS.maxOutputFiles,
+    default_value: UEFI_FIRMWARE_LIMITS.defaultMaxOutputFiles,
+    unit: "count",
+  },
+  max_output_bytes: {
+    minimum: 1,
+    maximum: UEFI_FIRMWARE_LIMITS.maxOutputBytes,
+    default_value: UEFI_FIRMWARE_LIMITS.defaultMaxOutputBytes,
+    unit: "bytes",
+  },
+} as const satisfies Record<string, ParameterBudget>;
 
 const bytes = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const range = z.strictObject({ offset: bytes, length: bytes.positive() });
@@ -216,20 +236,12 @@ export const uefiInputSchemas = {
       ])
       .default({ kind: "whole-image" }),
     ...firmwareScanLimits,
-    max_output_bytes: z
-      .number()
-      .int()
-      .min(1)
-      .max(UEFI_FIRMWARE_LIMITS.maxOutputBytes)
-      .default(UEFI_FIRMWARE_LIMITS.defaultMaxOutputBytes)
-      .describe("Maximum total bytes of published files"),
-    max_output_files: z
-      .number()
-      .int()
-      .min(1)
-      .max(UEFI_FIRMWARE_LIMITS.maxOutputFiles)
-      .default(UEFI_FIRMWARE_LIMITS.defaultMaxOutputFiles)
-      .describe("Maximum number of published files"),
+    max_output_bytes: parameterBudgetSchema(
+      UEFI_STAGING_BUDGETS.max_output_bytes,
+    ).describe("Maximum total bytes of published files"),
+    max_output_files: parameterBudgetSchema(
+      UEFI_STAGING_BUDGETS.max_output_files,
+    ).describe("Maximum number of published files"),
     include_compressed: z
       .boolean()
       .default(true)

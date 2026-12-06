@@ -26,7 +26,10 @@ import {
   guidBytes,
 } from "../../tests/fixtures/uefiImage.js";
 import { FFS2_FILE_SYSTEM_GUID, FFS3_FILE_SYSTEM_GUID } from "./UefiGuid.js";
-import { UefiAnalysisProvider } from "./UefiAnalysisProvider.js";
+import {
+  summarizeUefiOutputBudget,
+  UefiAnalysisProvider,
+} from "./UefiAnalysisProvider.js";
 import {
   uefiRequestSchema,
   type UefiExtractResult,
@@ -209,8 +212,9 @@ it("retains the unsupported guided observation with either carrier publication p
           required_value: 3,
           unit: "count",
         },
-        remediation: expect.stringContaining("max_output_files"),
+        remediation: expect.stringContaining("max_output_files to at least 3"),
       });
+      expect(budgets[0]?.remediation).not.toContain("above");
       expect(
         extracted.extraction_gaps.filter(
           ({ kind }) => kind === "size-truncated",
@@ -273,10 +277,14 @@ it("publishes exact whole-image payloads and honors the total byte bound", async
       control_kind: "parameter",
       parameter: "max_output_bytes",
       effective_value: MODULE_A.length,
+      required_value: MODULE_A.length + RAW_BODY.length,
       unit: "bytes",
     },
-    remediation: expect.stringContaining("max_output_bytes"),
+    remediation: expect.stringContaining(
+      `max_output_bytes to at least ${String(MODULE_A.length + RAW_BODY.length)} bytes`,
+    ),
   });
+  expect(byteBudget[0]?.remediation).not.toContain("above");
   expect(
     bounded.extraction_gaps.filter(({ kind }) => kind === "size-truncated"),
   ).toEqual([]);
@@ -2409,3 +2417,128 @@ it.each([
     }
   },
 );
+
+it("reports complete file and byte requirements when mixed budgets stop extraction", async () => {
+  const files = [1, 100, 1, 1].map((size, index) =>
+    buildFfsFile({
+      guid: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+      typeCode: 0x01,
+      payload: Buffer.alloc(size, 0x31 + index),
+    }),
+  );
+  const root = await createTestTempDirectory("rea-uefi-mixed-budget-");
+  const path = join(root, "mixed.fi");
+  await writeFile(path, buildImage({ volumes: [buildFv({ files }).buffer] }));
+  const provider = new UefiAnalysisProvider();
+  onTestFinished(() => provider.close());
+
+  // Both budgets stop one payload each.
+  const bothStopped = expectOk(
+    await provider.execute(
+      extractRequest(path, join(root, "out-both"), {
+        max_output_files: 2,
+        max_output_bytes: 2,
+      }),
+    ),
+  ).value;
+  const bothResult = bothStopped.result as UefiExtractResult;
+  const bothGap = bothResult.extraction_gaps.find(
+    ({ kind }) => kind === "output-budget",
+  );
+  expect(bothGap).toMatchObject({
+    limit: {
+      parameter: "max_output_files",
+      effective_value: 2,
+      required_value: 4,
+    },
+    detail: expect.stringContaining(
+      "max_output_files 2 stopped 1; max_output_bytes 2 stopped 1",
+    ),
+    remediation: expect.stringContaining(
+      "Raise max_output_files to at least 4 (range 1..10000) and max_output_bytes to at least 103 bytes (range 1..268435456 bytes)",
+    ),
+  });
+  expect(bothGap?.remediation).not.toContain("above");
+
+  // File budget stops both trailing payloads while total bytes also exceed max_output_bytes.
+  const fileStoppedFirst = expectOk(
+    await provider.execute(
+      extractRequest(path, join(root, "out-file-first"), {
+        max_output_files: 2,
+        max_output_bytes: 101,
+      }),
+    ),
+  ).value;
+  const fileFirstGap = (
+    fileStoppedFirst.result as UefiExtractResult
+  ).extraction_gaps.find(({ kind }) => kind === "output-budget");
+  expect(fileFirstGap).toMatchObject({
+    limit: {
+      parameter: "max_output_files",
+      effective_value: 2,
+      required_value: 4,
+    },
+    remediation: expect.stringContaining(
+      "Raise max_output_files to at least 4 (range 1..10000) and max_output_bytes to at least 103 bytes (range 1..268435456 bytes)",
+    ),
+  });
+});
+
+it("avoids invalid budget-raise advice at or above schema maxima for both file and byte controls", () => {
+  const bytesAtCeiling = summarizeUefiOutputBudget(
+    {
+      max_output_files: 100,
+      max_output_bytes: UEFI_FIRMWARE_LIMITS.maxOutputBytes,
+    },
+    { max_output_files: 0, max_output_bytes: 2 },
+    {
+      max_output_files: 4,
+      max_output_bytes: UEFI_FIRMWARE_LIMITS.maxOutputBytes + 128,
+    },
+    1024,
+  );
+  expect(bytesAtCeiling.primaryParameter).toBe("max_output_bytes");
+  expect(bytesAtCeiling.requiredValue).toBe(
+    UEFI_FIRMWARE_LIMITS.maxOutputBytes + 128,
+  );
+  expect(bytesAtCeiling.remediation).toContain(
+    "max_output_bytes is already at its maximum (1..268435456 bytes)",
+  );
+  expect(bytesAtCeiling.remediation).toContain("narrower");
+  expect(bytesAtCeiling.remediation).not.toContain("Raise");
+  expect(bytesAtCeiling.limitation).not.toContain("larger limit");
+
+  const bytesOverCeiling = summarizeUefiOutputBudget(
+    { max_output_files: 100, max_output_bytes: 1024 },
+    { max_output_files: 0, max_output_bytes: 1 },
+    {
+      max_output_files: 2,
+      max_output_bytes: UEFI_FIRMWARE_LIMITS.maxOutputBytes + 1,
+    },
+    UEFI_FIRMWARE_LIMITS.maxOutputBytes,
+  );
+  expect(bytesOverCeiling.remediation).toContain(
+    `max_output_bytes requires ${String(UEFI_FIRMWARE_LIMITS.maxOutputBytes + 1)} bytes, above its maximum (1..268435456 bytes)`,
+  );
+  expect(bytesOverCeiling.remediation).not.toContain("Raise");
+
+  const mixedWithFileCeiling = summarizeUefiOutputBudget(
+    {
+      max_output_files: UEFI_FIRMWARE_LIMITS.maxOutputFiles,
+      max_output_bytes: 5,
+    },
+    { max_output_files: 1, max_output_bytes: 1 },
+    {
+      max_output_files: UEFI_FIRMWARE_LIMITS.maxOutputFiles + 1,
+      max_output_bytes: 103,
+    },
+    101,
+  );
+  expect(mixedWithFileCeiling.remediation).toContain(
+    "max_output_files is already at its maximum (1..10000)",
+  );
+  expect(mixedWithFileCeiling.remediation).toContain(
+    "max_output_bytes requires at least 103 bytes",
+  );
+  expect(mixedWithFileCeiling.remediation).not.toContain("Raise");
+});
