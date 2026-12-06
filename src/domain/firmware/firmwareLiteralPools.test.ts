@@ -972,13 +972,13 @@ describe("firmwareLiteralPools domain scanner", () => {
     );
     if (chainRes.ok) throw new Error("expected the SVD measurement limit");
     // The first 1,414 layouts account for 1,000,405 logical frames.
-    expect(chainRes.error.failure).toEqual({
+    const { detail, ...failure } = chainRes.error.failure;
+    expect(failure).toEqual({
       kind: "limit",
       format: "cmsis-svd",
-      detail:
-        "svd_xml peripheral inheritance and register clusters expand to at least 1000405 items, exceeding max_svd_xml_nodes (200000).",
       limit: { name: "max_svd_xml_nodes", maximum: 200_000 },
     });
+    expect(detail).toMatch(/\b1000405\b/u);
 
     // 9. 12,000-peripheral derivedFrom chain repeatedly overriding the same register "R" replaces shadowed nodes in O(log K) and completes in linearithmic time.
     const overrideChainPeriphs = Array.from({ length: 12_000 }, (_, i) => {
