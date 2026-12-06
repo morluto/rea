@@ -381,7 +381,9 @@ export const createGhidraProviderClient = (input: {
   if (
     !checkpoint.success ||
     (config.ghidraCheckpointDirectory !== undefined) !==
-      (checkpoint.data !== undefined)
+      (checkpoint.data !== undefined) ||
+    (config.ghidraCheckpointMode === "queue") !==
+      (checkpoint.data?.queue_build !== undefined)
   )
     return err(
       ghidraProfileConflict(
@@ -1049,7 +1051,9 @@ export const createGhidraProviderClient = (input: {
               "Created the initial owned Ghidra Program from the executable and saved its analysis checkpoint; metadata edits are saved on normal close.",
             ]
           : [
-              `Restored owned Program ${restored.path} (SHA-256 ${restored.sha256}); auto-analysis was not rerun.`,
+              restored.queue === undefined
+                ? `Restored owned Program ${restored.path} (SHA-256 ${restored.sha256}); auto-analysis was not rerun.`
+                : `Restored owned Program ${restored.path} (SHA-256 ${restored.sha256}) and resumed the pending analysis queue (SHA-256 ${restored.queue.sha256}).`,
             ]),
       ...providerLimitations,
       ...targetLimitations,

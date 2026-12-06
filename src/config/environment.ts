@@ -98,6 +98,7 @@ const environmentSchema = z.object({
       "must be an absolute POSIX directory path",
     )
     .optional(),
+  REA_GHIDRA_CHECKPOINT_MODE: z.enum(["completed", "queue"]).optional(),
   REA_GHIDRA_PROGRAM_NAME: ghidraProgramNameSchema.optional(),
   REA_GHIDRA_LANGUAGE_ID: ghidraLanguageIdSchema.optional(),
   REA_GHIDRA_COMPILER_SPEC_ID: ghidraCompilerSpecIdSchema.optional(),
@@ -250,6 +251,24 @@ export const parseEnvironment = (
   const parsed = parseEnvironmentValues(environment, unresolvedSettings);
   if (!parsed.ok) return parsed;
   const env = parsed.value;
+  if (
+    env.REA_GHIDRA_CHECKPOINT_MODE === "queue" &&
+    env.REA_GHIDRA_CHECKPOINT_DIR === undefined &&
+    !unresolvedSettings.has("REA_GHIDRA_CHECKPOINT_DIR")
+  )
+    return err(
+      new ConfigurationError(
+        "Queue checkpoints require REA_GHIDRA_CHECKPOINT_DIR",
+        {
+          settings: [
+            {
+              setting: "REA_GHIDRA_CHECKPOINT_DIR",
+              constraint: "specify a persistent root for queue checkpoint mode",
+            },
+          ],
+        },
+      ),
+    );
   if (env.REA_GHIDRA_CHECKPOINT_DIR !== undefined) {
     const conflicts = [
       "REA_GHIDRA_PROJECT_PATH",

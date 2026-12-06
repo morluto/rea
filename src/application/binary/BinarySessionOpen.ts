@@ -1,3 +1,4 @@
+import type { ProgressReporter } from "../../ports/ProgressReporter.js";
 import type { EspFlashSelection } from "../../domain/firmware/espFlashLocation.js";
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import type { NativeLoadSelection } from "../../domain/rawBinary.js";
@@ -33,6 +34,7 @@ export type AnalysisSnapshotLoader = () => Promise<
 
 export interface BinarySessionOpenOptions {
   readonly signal?: AbortSignal;
+  readonly progress?: ProgressReporter;
   readonly targetKind?: BinaryTarget["kind"];
   readonly loadSelection?: NativeLoadSelection;
   /** Inputs for format=esp-flash-image. */
