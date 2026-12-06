@@ -51,11 +51,17 @@ import {
 } from "./javascriptSemanticGraphSchemas.js";
 import { prefixedDigestSchema } from "../digests.js";
 
+const canonicalSemanticJson = (value: unknown): string =>
+  canonicalJson(value, "JavaScript semantic graph");
+
+const digestSemanticValue = (value: unknown): string =>
+  digestCanonicalValue(value, "JavaScript semantic graph");
+
 const sortedCoverageLimits = <Limit>(limits: readonly Limit[]): Limit[] =>
   [...limits].sort((left, right) =>
     compareUnicodeCodePoints(
-      canonicalJson(left, "JavaScript semantic graph"),
-      canonicalJson(right, "JavaScript semantic graph"),
+      canonicalSemanticJson(left),
+      canonicalSemanticJson(right),
     ),
   );
 
@@ -202,10 +208,7 @@ export class JavaScriptSemanticEvidenceContextRegistry {
         : evidence,
     );
     const { location, ...context } = normalized;
-    const canonicalContext = canonicalJson(
-      context,
-      "JavaScript semantic graph",
-    );
+    const canonicalContext = canonicalSemanticJson(context);
     let contextId = this.#idsByCanonicalContext.get(canonicalContext);
     if (contextId === undefined) {
       contextId = evidenceContextId(context);
@@ -434,7 +437,7 @@ const applicationNodeIdsSchema = z.array(prefixedDigestSchema("jag_node"));
 export const javaScriptSemanticNodeId = (
   node: Pick<JavaScriptSemanticGraphNode, "kind" | "identity">,
 ): string =>
-  `jsrg_node_${digestCanonicalValue({ kind: node.kind, identity: node.identity }, "JavaScript semantic graph")}`;
+  `jsrg_node_${digestSemanticValue({ kind: node.kind, identity: node.identity })}`;
 
 const tryParseInternedFact = <Fields extends object>(
   input: unknown,
@@ -534,7 +537,7 @@ export const createJavaScriptSemanticGraphRelation = (
   if (fast !== undefined) {
     return {
       ...fast,
-      relation_id: `jsrg_relation_${digestCanonicalValue(fast, "JavaScript semantic graph")}`,
+      relation_id: `jsrg_relation_${digestSemanticValue(fast)}`,
     };
   }
   const rawEvidence = isRecord(input)
@@ -550,7 +553,7 @@ export const createJavaScriptSemanticGraphRelation = (
   };
   return {
     ...semantic,
-    relation_id: `jsrg_relation_${digestCanonicalValue(semantic, "JavaScript semantic graph")}`,
+    relation_id: `jsrg_relation_${digestSemanticValue(semantic)}`,
   };
 };
 
@@ -576,7 +579,7 @@ export const createJavaScriptSemanticGraphUnknown = (
     fast.candidate_node_ids = uniqueSorted(fast.candidate_node_ids);
     return {
       ...fast,
-      unknown_id: `jsrg_unknown_${digestCanonicalValue(fast, "JavaScript semantic graph")}`,
+      unknown_id: `jsrg_unknown_${digestSemanticValue(fast)}`,
     };
   }
   const rawEvidence = isRecord(input)
@@ -594,7 +597,7 @@ export const createJavaScriptSemanticGraphUnknown = (
   };
   return {
     ...semantic,
-    unknown_id: `jsrg_unknown_${digestCanonicalValue(semantic, "JavaScript semantic graph")}`,
+    unknown_id: `jsrg_unknown_${digestSemanticValue(semantic)}`,
   };
 };
 
@@ -639,7 +642,7 @@ export const rebindJavaScriptSemanticGraphUnknown = (
 
 const fingerprintComponentsDigest = (
   components: JavaScriptSemanticFingerprint["components"],
-): string => digestCanonicalValue(components, "JavaScript semantic graph");
+): string => digestSemanticValue(components);
 
 const semanticFingerprintId = (
   fingerprint: Pick<
@@ -648,14 +651,11 @@ const semanticFingerprintId = (
   >,
   componentDigest: string,
 ): string =>
-  `jsrg_fingerprint_${digestCanonicalValue(
-    {
-      function_node_id: fingerprint.function_node_id,
-      algorithm: fingerprint.algorithm,
-      fingerprint_sha256: componentDigest,
-    },
-    "JavaScript semantic graph",
-  )}`;
+  `jsrg_fingerprint_${digestSemanticValue({
+    function_node_id: fingerprint.function_node_id,
+    algorithm: fingerprint.algorithm,
+    fingerprint_sha256: componentDigest,
+  })}`;
 
 const commitSemanticFingerprint = (
   semantic: Omit<
@@ -1015,11 +1015,7 @@ function* checkRelationsSteps(
     if (index % 256 === 0) yield;
     if (!validatedSemanticRelations.has(relation)) {
       const { relation_id: identifier, ...semantic } = relation;
-      if (
-        identifier !==
-        "jsrg_relation_" +
-          digestCanonicalValue(semantic, "JavaScript semantic graph")
-      )
+      if (identifier !== `jsrg_relation_${digestSemanticValue(semantic)}`)
         context.addIssue({
           code: "custom",
           path: ["relations", index, "relation_id"],
@@ -1063,11 +1059,7 @@ function* checkUnknownsSteps(
     if (index % 256 === 0) yield;
     if (!validatedSemanticUnknowns.has(unknown)) {
       const { unknown_id: identifier, ...semantic } = unknown;
-      if (
-        identifier !==
-        "jsrg_unknown_" +
-          digestCanonicalValue(semantic, "JavaScript semantic graph")
-      )
+      if (identifier !== `jsrg_unknown_${digestSemanticValue(semantic)}`)
         context.addIssue({
           code: "custom",
           path: ["unknowns", index, "unknown_id"],
@@ -1214,10 +1206,7 @@ const checkGraphContent = (
 const checkGraph = (graph: GraphRecord, context: GraphIssueReporter): void => {
   checkGraphContent(graph, context);
   const { graph_id: identifier, ...semantic } = graph;
-  if (
-    identifier !==
-    "jsrg_" + digestCanonicalValue(semantic, "JavaScript semantic graph")
-  )
+  if (identifier !== `jsrg_${digestSemanticValue(semantic)}`)
     context.addIssue({
       code: "custom",
       path: ["graph_id"],
@@ -1282,7 +1271,7 @@ export const createJavaScriptSemanticGraph = (
   const semantic = step.value;
   const record: GraphRecord = {
     ...semantic,
-    graph_id: `jsrg_${digestCanonicalValue(semantic, "JavaScript semantic graph")}`,
+    graph_id: `jsrg_${digestSemanticValue(semantic)}`,
   };
   const issues: SemanticGraphIssue[] = [];
   checkGraphContent(record, {
