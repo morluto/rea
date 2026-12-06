@@ -20,12 +20,11 @@ import {
   completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
+import { indexedRow, filterSet, pickFields } from "./selectViewRows.js";
 import {
-  indexedRow,
-  filterSet,
-  pickFields,
-  selectViewRows,
-} from "./selectViewRows.js";
+  byteBoundedItemsPageOwner,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 
 const neededRow = elfDependenciesReportSchema.shape.needed.element;
 const importRow = elfDependenciesReportSchema.shape.imports.element;
@@ -201,18 +200,32 @@ export const projectElfDependenciesView = (
       coverage: completeWithinViewCoverage(report.needed.length),
     });
   const indices = filterSet(view.indices);
-  const finishPage = <Row>(selected: { rows: Row[]; total: number }) =>
-    ok({
-      ...shared,
-      kind: "elf-dependencies" as const,
+  const context = {
+    ...shared,
+    kind: "elf-dependencies" as const,
+    view,
+    dependencies: summary,
+  };
+  const boundedPage = <Row, Item>(
+    rows: readonly Row[],
+    project: (row: Row, index: number) => Item,
+    matches?: (row: Row) => boolean,
+  ) => {
+    const selected = selectByteBoundedViewRows(
+      rows,
       view,
-      dependencies: summary,
-      ...selectedViewPage(view.offset, selected),
-    });
-  if (view.collection === "issues")
-    return finishPage(
-      selectViewRows(report.issues, view, undefined, indexedRow, indices),
+      { matches, project, candidateIndices: indices },
+      byteBoundedItemsPageOwner(
+        context.parent_evidence_id,
+        `ELF dependency ${view.collection}`,
+        context,
+      ),
     );
+    if (!selected.ok) return selected;
+    return ok({ ...context, ...selectedViewPage(view.offset, selected.value) });
+  };
+  if (view.collection === "issues")
+    return boundedPage(report.issues, indexedRow);
   const fieldsOf = view.fields;
   const name = nameFilter(view.names, view.name_prefixes);
   const pageRows = <Row extends Record<string, unknown>>(
@@ -233,9 +246,7 @@ export const projectElfDependenciesView = (
     });
     const matchesName =
       name === undefined ? undefined : (row: Row) => name(nameOf(row));
-    return finishPage(
-      selectViewRows(rows, view, matchesName, projectRow, indices),
-    );
+    return boundedPage(rows, projectRow, matchesName);
   };
   switch (view.collection) {
     case "needed":
