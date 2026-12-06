@@ -1,4 +1,8 @@
-import { functionSnapshotFixture } from "./functionDossierEvidence.fixture.js";
+import {
+  functionDossierFixture,
+  functionProcedureFixture as procedure,
+  functionSnapshotFixture,
+} from "./functionDossierEvidence.fixture.js";
 import { describe, expect, it } from "vitest";
 
 import { FUNCTION_COMPARISON_EXAMPLE } from "../contracts/functionComparisonExample.js";
@@ -26,64 +30,11 @@ const compareFixtureEvidence = (left: unknown, right: unknown) =>
     functionSnapshotFixture(right),
   );
 
-const procedure = (address: string, name: string) => ({
-  address,
-  name,
-  symbol: {
-    primary: true,
-    dynamic: false,
-    external: false,
-    type: "function",
-    source: "imported" as const,
-  },
-  classification: null,
-  body: {
-    available: false as const,
-    reason:
-      "Hopper's public Python API does not expose complete function body ranges",
-  },
-});
 const dossier = (
   text: string,
   base: "0x1000" | "0x2000",
   successors: readonly string[] = [],
-) =>
-  functionDossierSchema.parse({
-    procedure: {
-      ...procedure(base, "main"),
-      signature: "int main(void)",
-      locals: [],
-    },
-    pseudocode: text,
-    assembly: ["ret"],
-    comments: [],
-    callers: [],
-    callees: [],
-    incoming_references: [],
-    outgoing_references: [],
-    referenced_strings: [],
-    referenced_names: [],
-    native_api: null,
-    native_value_flow: null,
-    facet_availability: {
-      pseudocode: { available: true },
-      assembly: { available: true },
-      comments: { available: true },
-      callers: { available: true },
-      callees: { available: true },
-      references: { available: true },
-      strings_names: { available: true },
-      cfg: { available: true },
-    },
-    basic_blocks: [
-      {
-        start: base,
-        end: base === "0x1000" ? "0x1001" : "0x2001",
-        successors,
-      },
-    ],
-    limitations: [],
-  });
+) => functionDossierFixture(text, base, ["ret"], successors);
 
 const availableReferenceKind = (
   kind: "call" | "data",

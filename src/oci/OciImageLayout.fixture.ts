@@ -99,7 +99,7 @@ const defaultConfig = (
   ],
 });
 
-const serializeIndex = (manifests: readonly object[]): string =>
+export const serializeIndex = (manifests: readonly object[]): string =>
   writeJson({ schemaVersion: 2, mediaType: OCI_INDEX, manifests });
 
 const writeFixtureManifest = async (

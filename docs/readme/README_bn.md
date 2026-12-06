@@ -1,317 +1,177 @@
 <div align="center">
 
-[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md)
-· [Ελληνικά](README_el.md) · [മലയാളം](README_ml.md) · [Roman Urdu](README_ur-Latn.md) · [Română](README_ro.md) · [Български](README_bg.md) · [हिन्दी](README_hi.md) · [Nederlands](README_nl.md) · **বাংলা**
+<img src="../assets/rea-logo.png" alt="REA: Reverse Engineer Anything লোগো" width="200">
 
 # REA: Reverse Engineer Anything
 
-<img src="../assets/rea-logo.png" alt="REA: Reverse Engineer Anything লোগো" width="240">
-
-### বাইনারি, অ্যাপ্লিকেশন ও রানটাইম আচরণ জুড়ে রিভার্স ইঞ্জিনিয়ারিংয়ের জন্য একটি MCP।
-
 **পছন্দের কোনো ফিচার দেখেছেন? সেটি কীভাবে কাজ করে বুঝে নিন, একেবারে বাইনারি স্তর পর্যন্ত।**
 
-[![GitHub stars](https://img.shields.io/github/stars/morluto/rea?style=flat-square&logo=github)](https://github.com/morluto/rea/stargazers)
-[![Monthly npm downloads](https://img.shields.io/npm/dm/rea-agents?style=flat-square&label=npm%20downloads)](https://www.npmjs.com/package/rea-agents)
+আপনার কোডিং এজেন্টকে কোনো অ্যাপ, গেম বা ওয়েবসাইট নিয়ে জিজ্ঞেস করুন। REA-র সাহায্যে সে ভেতরে দেখতে পারে,<br />
+একটি ফিচার কীভাবে কাজ করে ব্যাখ্যা করতে পারে, প্রমাণ দেখাতে পারে এবং আপনার প্রজেক্টের জন্য একটি সংস্করণ বানাতে পারে।
+
+[![GitHub স্টার](https://img.shields.io/github/stars/morluto/rea?style=flat-square&logo=github)](https://github.com/morluto/rea/stargazers)
+[![মাসিক npm ডাউনলোড](https://img.shields.io/npm/dm/rea-agents?style=flat-square&label=npm%20downloads)](https://www.npmjs.com/package/rea-agents)
 [![MIT লাইসেন্স](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](../../LICENSE)
 [![skills.sh](https://skills.sh/b/morluto/rea?style=flat-square)](https://skills.sh/morluto/rea/reverse-engineer-anything)
 
-[দ্রুত শুরু](#quick-start) · [কেস স্টাডি](https://rea.tools/bn/showcase/)
+<sub>[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md) · [Ελληνικά](README_el.md) · [മലയാളം](README_ml.md) · [Roman Urdu](README_ur-Latn.md) · [Română](README_ro.md) · [Български](README_bg.md) · [हिन्दी](README_hi.md) · [Nederlands](README_nl.md) · **বাংলা**</sub>
 
-<a href="https://rea.tools/bn/"><img alt="REA-র ওয়েবসাইট দেখুন" src="https://img.shields.io/badge/Visit%20our%20website-4493F8?style=for-the-badge" height="40"></a> <a href="https://discord.com/invite/GkcryMnJDM"><img alt="Discord-এ REA কমিউনিটিতে যোগ দিন" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="X-এ REA-কে ফলো করুন" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
-
-[REA কীভাবে কাজ করে](#how-rea-works) · [কী কী বিশ্লেষণ করা যায়](#what-you-can-analyze) · [RL এনভায়রনমেন্ট তৈরি](#build-rl-environments) · [প্রায়ই জিজ্ঞাসিত প্রশ্ন](#faq) · [ডকুমেন্টেশন](#documentation)
-
-<code>npx rea-agents setup</code>
-
-</div>
-
-> [!IMPORTANT]
-> REA নিন [morluto/rea](https://github.com/morluto/rea),
-> [rea.tools](https://rea.tools/) অথবা [npm প্যাকেজ rea-agents](https://www.npmjs.com/package/rea-agents) থেকে।
-> ইনস্টলেশন ও রিলিজের লিঙ্কগুলো এই অফিশিয়াল উৎস থেকেই অনুসরণ করুন।
-> একই রকম নামের রিপোজিটরি বা কপি করা README প্রমাণ করে না যে কোনো ডাউনলোড অফিশিয়াল।
-
-<div align="center">
+<a href="https://rea.tools/bn/get-started/"><img alt="শুরু করুন" src="https://img.shields.io/badge/Get%20started-4493F8?style=for-the-badge" height="40"></a> <a href="https://discord.gg/GkcryMnJDM"><img alt="Discord-এ আমাদের সঙ্গে যোগ দিন" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="X-এ REA-কে ফলো করুন" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
 
 <br />
 
-<img src="../assets/rea-hopper-analysis.png" alt="একটি নেটিভ বাইনারি পরীক্ষা করার সময় REA Hopper-এ তার বিশ্লেষণ-ব্রিজ চালু করছে" width="1200" />
+<img src="../assets/readme/hero.jpg" alt="আপনার কোডিং এজেন্ট REA-কে জিজ্ঞেস করছে /usr/bin/true কী করে। REA সেটি Hopper-এ খোলে, 0x100000368 ঠিকানায় শুরুর বিন্দু খুঁজে পায় এবং দুটি নির্দেশ দেখায়: mov w0, #0x0 ও ret। প্রোগ্রামটি সফলতা জানিয়ে বন্ধ হয়।" width="1000" />
 
-<br /><br />
-
-<table aria-label="REA কমিউনিটি">
-<tr>
-<td align="center" width="360">
-  <a href="https://discord.gg/GkcryMnJDM">
-    <img src="../assets/discord.svg" height="42" alt="Discord" /><br />
-    <strong>রিভার্স ইঞ্জিনিয়ারিং কমিউনিটিতে যোগ দিন</strong>
-  </a><br />
-  <sub>Discord · প্রশ্নোত্তর · আপনার কাজ দেখান</sub>
-</td>
-<td align="center" width="360">
-  <a href="https://x.com/intent/follow?screen_name=reatools">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
-      <img src="../assets/x.svg" height="42" alt="X" />
-    </picture><br />
-    <strong>X-এ REA-কে ফলো করুন</strong>
-  </a><br />
-  <sub>@reatools · রিলিজ · কেস স্টাডি</sub>
-</td>
-</tr>
-</table>
-
-<br />
+<sub>REA একটি এজেন্টের জন্য Hopper-এ একটি আসল প্রোগ্রাম খুলছে। উত্তরের সঙ্গে থাকে তার পেছনের নির্দেশগুলো।</sub>
 
 </div>
 
----
+## REA কী করে
 
-কোনো অ্যাপে এমন একটি ফিচার দেখেছেন, যা নিজের প্রোডাক্টে চান? আপনার এজেন্টকে REA দিয়ে সেটি খুঁটিয়ে দেখতে বলুন। সোর্স কোড ছাড়াই সে অ্যাপটি পরীক্ষা করতে, ফিচারটি কীভাবে কাজ করে ব্যাখ্যা করতে, প্রমাণ দেখাতে এবং আপনার প্রজেক্টের জন্য একটি সংস্করণ বানাতে পারে।
+কোনো অ্যাপে এমন একটি ফিচার দেখেছেন, যা নিজের প্রোডাক্টে চান? আপনার
+এজেন্টকে REA দিয়ে সেটি খুঁটিয়ে দেখতে বলুন। সোর্স কোড ছাড়াই সে অ্যাপটি
+পরীক্ষা করতে, ফিচারটি কীভাবে কাজ করে ব্যাখ্যা করতে, প্রমাণ দেখাতে এবং
+আপনার প্রজেক্টের জন্য একটি সংস্করণ বানাতে পারে।
 
-REA আপনার এজেন্টকে নেটিভ বাইনারি, JavaScript ও Electron অ্যাপ, .NET অ্যাসেম্বলি এবং ওয়েবসাইট পরীক্ষার টুলের সঙ্গে যুক্ত করে। একই টুল আপনি টার্মিনাল থেকেও ব্যবহার করতে পারেন। বিশ্লেষণ লোকালি চলে, আর ফলাফলে প্রতিটি সিদ্ধান্তের পেছনের প্রমাণ ও সীমাবদ্ধতা থাকে।
+REA আপনার এজেন্টকে নেটিভ বাইনারি, JavaScript ও Electron অ্যাপ, .NET
+অ্যাসেম্বলি এবং ওয়েবসাইট পরীক্ষার টুলের সঙ্গে যুক্ত করে। একই টুল আপনি
+টার্মিনাল থেকেও ব্যবহার করতে পারেন। বিশ্লেষণ চলে আপনার নিজের কম্পিউটারে,
+আর ফলাফলে প্রতিটি সিদ্ধান্তের পেছনের প্রমাণ ও সীমাবদ্ধতা থাকে।
 
-সেটআপ আপনার এজেন্টে REA নিবন্ধন করে এবং মানানসই ওয়ার্কফ্লো-নির্দেশনা ইনস্টল করে। নেটিভ বিশ্লেষণে আগে থেকে থাকা Hopper, Ghidra, IDA বা Kuna ইনস্টলেশন ব্যবহার করা যায়; আপনার অনুমোদন পেলে সেটআপ ঐচ্ছিকভাবে Hopper ইনস্টল করতে পারে। স্ট্যাটিক JavaScript বিশ্লেষণে কোনো নেটিভ বিশ্লেষণ ইঞ্জিন লাগে না।
+## শুরু করুন
 
-<a id="quick-start"></a>
+**[rea.tools-এর সেটআপ গাইড অনুসরণ করুন](https://rea.tools/bn/get-started/)**।
+এটি আপনার কম্পিউটার ও এজেন্টের জন্য প্রতিটি ধাপ দেখিয়ে দেয়, এবং একটি
+প্রম্পট দেয় যা পেস্ট করলে আপনার এজেন্ট নিজেই REA সেট আপ করে দেবে।
 
-## দ্রুত শুরু
+আগে কখনো এআই এজেন্ট ব্যবহার করেননি? [নতুনদের গাইড](https://rea.tools/bn/guides/new-to-ai-agents/) দিয়ে শুরু করুন। শব্দটা নতুন? পড়ুন [রিভার্স ইঞ্জিনিয়ারিং কী](https://rea.tools/bn/guides/what-is-reverse-engineering/)।
 
-**[rea.tools-এ শুরু করুন](https://rea.tools/bn/get-started/)**
-
-### আপনার এজেন্ট যুক্ত করুন (MCP)
-
-[Node.js ও npm](../reference/supported-targets.md) ইনস্টল করা থাকলে, যে প্রজেক্ট বিশ্লেষণ করতে চান তার বাইরের একটি বিশ্বস্ত ফোল্ডার থেকে এটি চালান।
+[Node.js](https://rea.tools/bn/get-started/#install-node) ইনস্টল করা থাকলে,
+যে প্রজেক্ট বিশ্লেষণ করতে চান তার বাইরের একটি বিশ্বস্ত ফোল্ডার থেকে এটি চালান:
 
 ```bash
 npx rea-agents setup
 ```
 
-আপনার এজেন্ট বেছে নিন, সেটআপ পরিকল্পনা দেখে অনুমোদন দিন। সেটআপ আপনার
-আগের কনফিগারেশনের ব্যাকআপ রাখে এবং REA-র MCP সংযোগ ও অনুসন্ধান স্কিল
-যোগ করে। তারপর আপনার এজেন্ট রিস্টার্ট করুন।
+আপনার এজেন্ট বেছে নিন, সেটআপ পরিকল্পনা অনুমোদন করুন, তারপর এজেন্ট
+রিস্টার্ট করুন। সেটআপ আগে আপনার বর্তমান কনফিগারেশনের ব্যাকআপ রাখে। নেটিভ
+বিশ্লেষণে Hopper, Ghidra, IDA বা Kuna থাকলে সেগুলো ব্যবহার করা যায়; আপনাকে
+জিজ্ঞেস করে সেটআপ আপনার জন্য Hopper ইনস্টল করতে পারে। তারপর
+[আপনার প্রথম অনুসন্ধান](https://rea.tools/bn/first-investigation/) চেষ্টা করে দেখুন।
 
-[ইনস্টলেশন গাইড](../getting-started/installation.md)
+পরে আপডেট করতে আবার `npx rea-agents@latest setup` চালান, অথবা আপনার
+এজেন্টকে REA আপডেট করতে বলুন। REA শুধু এই রিপোজিটরি,
+[rea.tools](https://rea.tools/bn/) অথবা
+[npm প্যাকেজ rea-agents](https://www.npmjs.com/package/rea-agents) থেকেই নিন।
 
-আপনার এজেন্টকে এভাবে বলে দেখুন:
-
-```text
-Notes অ্যাপে সার্চ কীভাবে কাজ করে তা বুঝে নিন, আমাকে প্রমাণ দেখান, এবং আমার
-প্রজেক্টের জন্য একই রকম একটি ফিচার বানিয়ে দিন।
-```
-
-Notes-এর জায়গায় আপনার টার্গেট অ্যাপ এবং যে ফিচারটি বুঝতে চান সেটি দিন।
-
-### টার্মিনাল থেকে REA ব্যবহার করুন (CLI)
-
-এক্সট্র্যাক্ট করা একটি JavaScript/Electron অ্যাপ ফোল্ডার বা ASAR আর্কাইভ পরীক্ষা করুন:
-
-```bash
-npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
-```
-
-ফলাফলে থাকে মডিউল, ইমপোর্ট, Electron-এর সীমানা ও সেগুলোর প্রমাণ।
-পাথের জায়গায় আপনার টার্গেট দিন, যেমন Windows-এ `"D:/apps/example"`।
-
-নিয়মিত ব্যবহারের জন্য `rea` কমান্ড ইনস্টল করতে:
-
-```bash
-npm install --global rea-agents
-rea --help
-```
-
-নেটিভ বিশ্লেষণের জন্য আগে একটি বিশ্লেষণ টুল কনফিগার করুন।
-[CLI ও Evidence গাইডে](../getting-started/cli.md) বিশ্লেষণ টুল বাছাই,
-নেটিভ কমান্ড, স্ন্যাপশট ও স্ক্রিপ্টিং আলোচনা করা হয়েছে।
-
-[Linux-এর পূর্বশর্ত](../getting-started/installation.md#linux-owned-process-prerequisite)
-
-<a id="update-rea"></a>
-
-### REA আপডেট করুন
-
-`npm install --global` বা `bun add --global` দিয়ে ইনস্টল করা CLI-এর জন্য:
-
-```bash
-rea update
-```
-
-`npx` ব্যবহার করলে আপনার এজেন্টের সেটআপ নতুন করুন এভাবে:
-
-```bash
-npx rea-agents@latest setup
-```
-
-[আপডেট ও আনইনস্টল](../getting-started/installation.md#diagnose-update-and-remove)
-
-<a id="showcases"></a>
+সেটআপ [সমর্থিত এজেন্টগুলোর](../getting-started/installation.md#supported-agents)
+সঙ্গে কাজ করে; লোকাল MCP সার্ভার সমর্থন করে এমন অন্য এজেন্টরা
+[ম্যানুয়াল নিবন্ধন](../getting-started/installation.md#mcp-registry) ব্যবহার করতে
+পারে। [ইনস্টলেশন গাইডে](../getting-started/installation.md) আপডেট ও সমস্যা
+সমাধানের কথাও আছে।
 
 ## কেস স্টাডি
 
-<a href="https://rea.tools/showcase/">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/rea-showcases-dark.svg" />
-    <img alt="DX-Ball-এর স্টেরিও প্যানিং, Notion-এর ক্লিপবোর্ড ব্রিজ এবং TH04-এর বুলেট বলয় নিয়ে কেস স্টাডির চিত্র" src="../assets/rea-showcases.svg" />
-  </picture>
-</a>
+প্রতিটি উদাহরণ শুরু হয় এজেন্টকে করা একটি প্রশ্ন দিয়ে। REA কী প্রমাণ ফেরত
+দিয়েছে এবং ফলাফল কীভাবে যাচাই করা হয়েছে, তা দেখতে কেস স্টাডিটি পড়ুন।
 
-<table>
-<tbody>
-<tr><td>
-<h3>DX-Ball: একটি স্টেরিও-প্যানিং হিসাব পুনর্গঠন করুন</h3>
-<p>x86 ইনস্ট্রাকশন থেকে সেই হেল্পার ফাংশনটি উদ্ধার করুন, যা একটি অবস্থানকে
-স্টেরিও প্যানিংয়ে পরিণত করে, এবং C পুনর্গঠনটি মূল x86-এর 3,205টি কেস ও
-ফাংশনের কম্পাইল করা 63টি বাইটের বিপরীতে যাচাই করুন।</p>
-<p><a href="https://rea.tools/showcase/dx-ball/">কেস স্টাডি পড়ুন</a> ·
-<a href="https://github.com/N0zoM1z0/dx-ball">পুনর্গঠনের রিপোজিটরি</a></p>
-</td></tr>
-<tr><td>
-<h3>Notion: Electron-এর ক্লিপবোর্ড ব্রিজ অনুসরণ করুন</h3>
-<p>রেন্ডারারের ক্লিপবোর্ড API-কে প্রিলোড ও IPC হয়ে মূল প্রসেস পর্যন্ত অনুসরণ করুন
-এবং দেখুন Notion কীভাবে সমৃদ্ধ ক্লিপবোর্ড ডেটা সামলায়।</p>
-<p><a href="https://rea.tools/showcase/notion/">কেস স্টাডি পড়ুন</a></p>
-</td></tr>
-<tr><td>
-<h3>TH04: DOS-এ বুলেট বলয়ের হিসাব উদ্ধার করুন</h3>
-<p>PC-98 গেমটির 16-bit ইনস্ট্রাকশন থেকে নির্দিষ্ট ও তাক করা কোণের হিসাব
-উদ্ধার করুন এবং পুনর্গঠিত C++ পুরোনো কম্পাইলারের আউটপুটের সঙ্গে
-তুলনা করুন।</p>
-<p><a href="https://rea.tools/showcase/th04/">কেস স্টাডি পড়ুন</a> ·
-<a href="https://github.com/N0zoM1z0/th04">পুনর্গঠনের রিপোজিটরি</a></p>
-</td></tr>
-</tbody>
-</table>
+### ডাইনোসর গেম: এটি কত দ্রুত চলে তা বদলান
 
-REA দিয়ে আকর্ষণীয় কিছু করেছেন? আমরা দেখতে খুবই আগ্রহী। একটি
-[issue](https://github.com/morluto/rea/issues) বা
-[pull request](https://github.com/morluto/rea/pulls)-এ আপনার কেসটি শেয়ার করুন:
-টার্গেট, আপনার প্রশ্ন, REA কীভাবে সাহায্য করেছে এবং আপনি কী পেয়েছেন।
+<a href="https://rea.tools/bn/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="নতুন করে বানানো ডাইনোসর গেম, লাফের মাঝখানে, সঙ্গে একটি গতির স্লাইডার, পাশে এজেন্টের উত্তর: গতি শুরু হয় 6 থেকে এবং 13-এর নিচে থাকা পর্যন্ত প্রতিটি আপডেটে 0.001 করে বাড়ে।" width="800" /></a>
 
-<a id="how-rea-works"></a>
+যে নিয়মে গেমের গতি বাড়ে সেটি খুঁজে বের করুন, তারপর একটি গতির স্লাইডারসহ
+গেমটি নতুন করে বানান। [নতুন করে বানানো গেমটি খেলুন](https://rea.tools/bn/examples/dino-lab/)
+
+### Notion: পেজ থেকে ক্লিপবোর্ড পর্যন্ত একটি কপি অনুসরণ করুন
+
+<a href="https://rea.tools/bn/showcase/notion/"><img src="../assets/readme/notion.jpg" alt="Notion-এর কপি অ্যাকশনের পথ, পেজ থেকে preload ও মূল প্রসেস হয়ে Electron-এর ক্লিপবোর্ড পর্যন্ত, notion:clipboard:write চ্যানেল দিয়ে যুক্ত।" width="800" /></a>
+
+Notion-এর ডেস্কটপ অ্যাপ কীভাবে টেক্সট ও HTML কপি করে, তা ধাপে ধাপে, প্রতিটি
+ধাপের কোডসহ অনুসরণ করুন। [কেস স্টাডি পড়ুন](https://rea.tools/bn/showcase/notion/)
+
+### Aegis: একটি Android অ্যাপের লগইন কোড নতুন করে বানান
+
+<a href="https://rea.tools/bn/showcase/aegis/"><img src="../assets/readme/aegis.jpg" alt="একটি ডেমো যা ঘড়ির সময়কে 30 সেকেন্ডের একটি ব্লক ও ছয় অঙ্কের একটি কোডে রূপান্তর করে, পাশে এজেন্টের উত্তর: অ্যাপটি ব্লক নম্বরকে অ্যাকাউন্টের কী-এর সঙ্গে মেশায়।" width="800" /></a>
+
+Aegis অথেন্টিকেটর কীভাবে তার ছয় অঙ্কের লগইন কোড বানায় তা খুঁজে বের করুন,
+তারপর এমন একটি ঘড়িসহ হিসাবটি নতুন করে বানান যা আপনি সরাতে পারেন।
+[কেস স্টাডি পড়ুন](https://rea.tools/bn/showcase/aegis/)
+
+### DX-Ball: একটি গেমের সাউন্ড প্যানিং পুনরুদ্ধার করুন
+
+<a href="https://rea.tools/bn/showcase/dx-ball/"><img src="../assets/readme/dx-ball.jpg" alt="DX-Ball-এর সাউন্ড প্যানিংয়ের হিসাব, 0x00406400 ঠিকানার ফাংশন থেকে রক্ষণাবেক্ষণযোগ্য C কোড পর্যন্ত, যা 3,205টি মূল কেসের সঙ্গে যাচাই করা।" width="800" /></a>
+
+একটি ইটের অবস্থান কীভাবে ঠিক করে আপনি আঘাতের শব্দ কোথায় শুনবেন, তা পুনরুদ্ধার
+করুন, এবং নতুন করে লেখা C-কে মূলটির সঙ্গে 3,205টি কেসে মিলিয়ে দেখুন।
+[কেস স্টাডি পড়ুন](https://rea.tools/bn/showcase/dx-ball/) ·
+[পুনর্গঠনের রিপোজিটরি](https://github.com/N0zoM1z0/dx-ball)
+
+### CTF: একটি ফ্ল্যাগ চেকার সমাধান করুন
+
+<a href="https://rea.tools/bn/showcase/ctf/"><img src="../assets/readme/ctf.jpg" alt="ফ্ল্যাগ চেকারের একটি মাস্ক একটিমাত্র অবস্থান বেছে নিচ্ছে, পাশে এজেন্টের উত্তর: 26টি মাস্ক থেকে 26টি সমীকরণ হয়, আর সেগুলো সমাধান করলে ফ্ল্যাগ পাওয়া যায়।" width="800" /></a>
+
+DownUnderCTF-এর masked squares চ্যালেঞ্জের যাচাইগুলো খুঁজে বের করুন, সেগুলোকে
+সমীকরণে রূপান্তর করুন, এবং মূল প্রোগ্রাম দিয়ে ফ্ল্যাগটি নিশ্চিত করুন।
+[কেস স্টাডি পড়ুন](https://rea.tools/bn/showcase/ctf/)
+
+### TH04: একটি DOS গেমের বুলেট রিং পুনরুদ্ধার করুন
+
+<a href="https://rea.tools/bn/showcase/th04/"><img src="../assets/readme/th04.jpg" alt="16টি বুলেটের দুটি রিং, একটি স্থির এবং একটি খেলোয়াড়ের দিকে তাক করা, বুলেটগুলোর মাঝে 16 কোণ-একক ব্যবধান।" width="800" /></a>
+
+PC-98 গেমটি কীভাবে বুলেটের একটি রিং সাজায় এবং খেলোয়াড়ের দিকে তাক করে, তা
+খুঁজে বের করুন। [কেস স্টাডি পড়ুন](https://rea.tools/bn/showcase/th04/) ·
+[পুনর্গঠনের রিপোজিটরি](https://github.com/N0zoM1z0/th04)
+
+[সব কেস স্টাডি দেখুন](https://rea.tools/bn/showcase/)
+
+মজার কিছুতে REA ব্যবহার করেছেন? টার্গেট, আপনার প্রশ্ন আর যা খুঁজে পেয়েছেন
+তা নিয়ে একটি [issue](https://github.com/morluto/rea/issues) বা
+[pull request](https://github.com/morluto/rea/pulls)-এ শেয়ার করুন।
 
 ## REA কীভাবে কাজ করে
 
-আপনার এজেন্ট MCP-এর মাধ্যমে REA ব্যবহার করে একটি টার্গেট খুঁটিয়ে দেখে এবং প্রাসঙ্গিক কোড অনুসরণ করে।
-REA যে প্রমাণ ফেরত দেয় তা দিয়ে সে পরের প্রশ্ন করতে, আচরণ ব্যাখ্যা করতে
-অথবা একটি ইমপ্লিমেন্টেশন বানিয়ে টেস্ট করতে পারে। CLI একই ওয়ার্কফ্লো ব্যবহার করে।
+1. **আপনি জিজ্ঞেস করেন** আপনার এজেন্টকে, আপনার কম্পিউটারের কোনো অ্যাপ, গেম বা ওয়েবসাইট নিয়ে।
+2. **REA ভেতরে দেখে** আপনার এজেন্টের হয়ে, Hopper, Ghidra বা IDA-র মতো টুল
+   ব্যবহার করে, এবং ফিচারটির পেছনের কোড খুঁজে বের করে।
+3. **আপনার এজেন্ট প্রমাণ পড়ে**: কোড, সেটি কোথায় ব্যবহৃত হয়, আর কী এখনও
+   অজানা। সে REA-কে আরও প্রশ্ন করতে পারে।
+4. **আপনার এজেন্ট যা শিখেছে তা কাজে লাগায়**, ফিচারটি ব্যাখ্যা করতে, অথবা
+   আপনার প্রজেক্টের জন্য একটি সংস্করণ বানাতে ও টেস্ট করতে।
 
-![REA দিয়ে অনুসন্ধানের ধারা: আপনার এজেন্ট একটি লোকাল টার্গেট নিয়ে প্রশ্ন করে, REA বিশ্লেষণ টুল দিয়ে সেটি খুঁটিয়ে দেখে ও ট্রেস করে, আর এজেন্ট ফেরত আসা কোড, রেফারেন্স ও অজানা বিষয়গুলো দিয়ে ব্যাখ্যা, ইমপ্লিমেন্ট ও টেস্ট করে।](../../website/public/assets/figures/rea-investigation-flow.svg)
-
-[চিত্রটি পূর্ণ আকারে খুলুন](../../website/public/assets/figures/rea-investigation-flow.svg)।
+এজেন্টরা MCP-র মাধ্যমে REA-র সঙ্গে যুক্ত হয়, আর কমান্ড-লাইন টুলও একই ধাপগুলো চালায়।
 
 <a id="current-status"></a>
 
-<a id="what-you-can-analyze"></a>
-
 ## কী কী বিশ্লেষণ করা যায়
 
-নেটিভ বাইনারি · JavaScript / Electron · ওয়েবসাইট · .NET অ্যাসেম্বলি · Android অ্যাপ · ফার্মওয়্যার · রানটাইম ও নেটওয়ার্ক কার্যকলাপ
-
-[সমর্থিত টার্গেট ও প্রয়োজনীয়তা](../reference/supported-targets.md)
+REA নেটিভ বাইনারি, JavaScript ও Electron অ্যাপ, ওয়েবসাইট, .NET অ্যাসেম্বলি,
+Android অ্যাপ, ফার্মওয়্যার, এবং রেকর্ড করা রানটাইম ও নেটওয়ার্ক কার্যকলাপ
+বিশ্লেষণ করতে পারে। দেখুন [সমর্থিত টার্গেট ও প্রয়োজনীয়তা](../reference/supported-targets.md)
+এবং [গাইডগুলো](https://rea.tools/bn/guides/)।
 
 <a id="choosing-a-deep-analysis-provider"></a>
 
-[গভীর বিশ্লেষণের জন্য একটি বিশ্লেষণ টুল বেছে নেওয়া](../reference/supported-targets.md#choosing-a-deep-analysis-provider)
+নেটিভ ডিকম্পাইলেশনের জন্য এমন একটি বিশ্লেষণ টুল বেছে নিন যা আপনার টার্গেটের
+ফরম্যাট ও অপারেটিং সিস্টেম সমর্থন করে। দেখুন [গভীর বিশ্লেষণের টুল বাছাই](../reference/supported-targets.md#choosing-a-deep-analysis-provider)। আগে থেকেই Ghidra বা IDA ব্যবহার করেন? দেখুন [এআই এজেন্টের সঙ্গে Ghidra বা IDA ব্যবহার](https://rea.tools/bn/guides/ghidra-ida-ai-agent/)।
 
-<a id="build-rl-environments"></a>
+## আরও যা আছে
 
-## RL এনভায়রনমেন্ট তৈরি করুন
+- **একটি কমান্ড-লাইন টুল।** একই বিশ্লেষণ আপনার টার্মিনাল থেকে চালান, যেমন
+  `npx -y rea-agents@latest analyze-javascript-application /path/to/app --json`।
+  দেখুন [CLI ও Evidence গাইড](../getting-started/cli.md)।
+- **এজেন্টদের অনুশীলনের পরিবেশ।** রেকর্ড করা একটি ওয়েব সেশন বা Linux ডেস্কটপ
+  অ্যাপের একটি লোকাল কপি বানান, যাতে এজেন্ট একটি কাজ অনুশীলন করতে ও তার
+  ফলাফল যাচাই করতে পারে। দেখুন [RL এনভায়রনমেন্ট তৈরি করুন](https://rea.tools/bn/guides/rl-environments/)।
 
-একটি রেকর্ড করা ওয়েব সেশন বা একটি Linux ডেস্কটপ অ্যাপ থেকে একটি লোকাল এনভায়রনমেন্ট তৈরি করুন, যাতে একটি এজেন্ট কোনো কাজ অনুশীলন করতে এবং ফলাফল যাচাই করতে পারে।
+## প্রশ্ন
 
-[REA দিয়ে একটি RL এনভায়রনমেন্ট তৈরি করুন](https://rea.tools/guides/rl-environments/)
-
-<a id="faq"></a>
-
-## প্রায়ই জিজ্ঞাসিত প্রশ্ন
-
-<details>
-<summary><strong>কোন এজেন্টগুলো REA ব্যবহার করতে পারে?</strong></summary>
-
-লোকাল MCP সার্ভার সমর্থন করে এমন যেকোনো এজেন্ট। সেটআপ
-[সমর্থিত এজেন্টগুলো](../getting-started/installation.md#supported-agents) কনফিগার করে; অন্য ক্লায়েন্টরা
-[ম্যানুয়াল MCP নিবন্ধন](../getting-started/installation.md#mcp-registry) ব্যবহার করতে পারে।
-
-</details>
-
-<details>
-<summary><strong>আমার কি Hopper, Ghidra, IDA বা Kuna লাগবে?</strong></summary>
-
-টার্গেট ও অপারেশনের ওপর নির্ভর করে গভীর নেটিভ বিশ্লেষণে এগুলোর একটি
-ব্যবহার হয়। স্ট্যাটিক JavaScript ও .NET পরীক্ষা নেটিভ বিশ্লেষণ ইঞ্জিন
-ছাড়াই কাজ করে। অনুমোদন পেলে সেটআপ Hopper ইনস্টল করতে পারে; Ghidra, IDA ও Kuna-র জন্য
-আপনার আগে থেকে থাকা ইনস্টলেশন ব্যবহার করুন। দেখুন [বিশ্লেষণ টুল সেট আপ](../getting-started/installation.md#hopper)।
-
-</details>
-
-<details>
-<summary><strong>আমাকে কি আগে Hopper চালু করতে হবে?</strong></summary>
-
-কোনো অপারেশনে দরকার হলেই REA Hopper চালু করে। macOS-এ প্রথমবার চালুর সময়
-একটি উইন্ডো ডেমো মোড বেছে নিতে বা আপনার লাইসেন্স সক্রিয় করতে বলতে পারে। প্রথম
-CLI/MCP অপারেশন বা স্বয়ংক্রিয় কাজের আগে একই ইউজার সেশনে সেই ধাপটি শেষ
-করুন। দরকার হলে Hopper নিজে খুলুন।
-দেখুন [Hopper চালু করা ও সমস্যা সমাধান](../getting-started/installation.md#launcher-paths-and-troubleshooting)।
-
-</details>
-
-<details>
-<summary><strong>skills.sh থেকে স্কিল ইনস্টল করলে কী হয়?</strong></summary>
-
-স্কিলটি আপনার এজেন্টকে অনুসন্ধানের নির্দেশনা দেয়। REA-র MCP সার্ভার নিবন্ধন করতে
-এবং মানানসই নির্দেশনা ইনস্টল করতে `npx rea-agents setup` ব্যবহার করুন,
-তারপর আপনার এজেন্ট রিস্টার্ট করুন। দেখুন [শুধু স্কিল ইনস্টল করা](../getting-started/installation.md#skill-only-installation)।
-
-</details>
-
-<details>
-<summary><strong>REA কী ধরনের কোড ফেরত দেয়?</strong></summary>
-
-নেটিভ বিশ্লেষণ সিউডোকোড ও অ্যাসেম্বলি ফেরত দেয়। JavaScript/Electron বিশ্লেষণ
-মডিউল ও তাদের পারস্পরিক সম্পর্ক উদ্ধার করে। আপনার এজেন্ট এই তথ্য
-দিয়ে একটি ইমপ্লিমেন্টেশন লেখে ও টেস্ট করে;
-[কেস স্টাডিগুলোতে](#showcases) সম্পূর্ণ উদাহরণ আছে।
-
-</details>
-
-<details>
-<summary><strong>REA কি আমার অ্যাপ আপলোড করে?</strong></summary>
-
-REA লোকালি টার্গেট বিশ্লেষণ করে। টুলের ফলাফল পায় আপনার এজেন্ট, আর এর
-মডেল প্রোভাইডারের নিজস্ব ডেটা নীতি আছে।
-
-</details>
-
-<details>
-<summary><strong>বাগ পেলে কী করব?</strong></summary>
-
-আগে আপডেট করুন; সাম্প্রতিক রিলিজে হয়তো সমস্যাটি ইতিমধ্যে ঠিক হয়ে গেছে।
-
-`npm install --global` বা `bun add --global` দিয়ে ইনস্টল করা CLI-এর জন্য:
-
-```bash
-rea update
-```
-
-`npx` দিয়ে করা এজেন্ট সেটআপের জন্য:
-
-```bash
-npx rea-agents@latest setup
-```
-
-এজেন্ট ব্যবহার করলে [আবার সেটআপ চালান](#update-rea)
-এবং এজেন্টটি রিস্টার্ট করুন। একই কাজ আবার চেষ্টা করুন। সমস্যা থেকে গেলে
-আপনার REA সংস্করণ, টার্গেটের ধরন, সমস্যাটি আবার ঘটানোর ধাপ ও এরর আউটপুটসহ
-[একটি issue খুলুন](https://github.com/morluto/rea/issues)।
-
-</details>
-
-<a id="documentation"></a>
+ভাবছেন Hopper লাগবে কি না, আপনার অ্যাপ আপলোড হয় কি না, বা কিছু ভেঙে গেলে কী
+করবেন? [প্রায়ই জিজ্ঞাসিত প্রশ্নে](https://rea.tools/bn/faq/) উত্তর আছে, আর
+[Discord](https://discord.gg/GkcryMnJDM)-এ প্রশ্ন করতে আপনাকে সবসময় স্বাগত।
 
 ## ডকুমেন্টেশন
 
-ওয়েবসাইটের [ধাপে ধাপে গাইডগুলো](https://rea.tools/guides/) দিয়ে শুরু করুন।
+ওয়েবসাইটের [ধাপে ধাপে গাইডগুলো](https://rea.tools/bn/guides/) দিয়ে শুরু করুন।
 সুনির্দিষ্ট অপশন, প্রয়োজনীয়তা ও ফলাফলের কন্ট্র্যাক্টের জন্য:
 
 - [ইনস্টলেশন ও সেটআপ](../getting-started/installation.md): এজেন্ট নিবন্ধন, বিশ্লেষণ টুল কনফিগার, আপডেট ও আনইনস্টল।
@@ -322,18 +182,22 @@ npx rea-agents@latest setup
 
 নিরাপত্তা-দুর্বলতা জানান [SECURITY.md](../../SECURITY.md)-এর মাধ্যমে।
 
-## কমিউনিটি ও সহায়তা
+## কমিউনিটি
 
-- **Discord** — 50,000-এরও বেশি রিভার্স ইঞ্জিনিয়ার ও নির্মাতার আমাদের উৎসাহী কমিউনিটিতে প্রশ্ন করুন এবং আপনার অনুসন্ধান শেয়ার করুন! [![Discord](https://img.shields.io/badge/Join%20Discord-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/GkcryMnJDM)
-- **Twitter / X** — আপডেট ও ঘোষণার জন্য [@reatools](https://x.com/reatools)-কে ফলো করুন।
-- **মতামত ও আইডিয়া** — নতুন কোনো ফিচার বা ফাইল ফরম্যাটের সমর্থন চান? [GitHub](https://github.com/morluto/rea/issues) বা [Discord](https://discord.gg/GkcryMnJDM)-এ আমাদের জানান।
+- **[Discord](https://discord.gg/GkcryMnJDM)**: প্রশ্ন করুন এবং আপনি কী অনুসন্ধান করছেন তা শেয়ার করুন।
+- **[X (@reatools)](https://x.com/reatools)**: রিলিজ ও নতুন কেস স্টাডি।
+- **[GitHub issues](https://github.com/morluto/rea/issues)**: বাগ রিপোর্ট করুন, অথবা কোনো ফিচার বা ফাইল ফরম্যাট চেয়ে অনুরোধ করুন।
 
-## স্টারের ইতিহাস
+## অবদান রাখুন
 
-🎉 **GitHub-এ 400,000 স্টার — ধন্যবাদ!**
+REA-তে আপনার সাহায্যকে আমরা খুবই মূল্য দিই! বাগ রিপোর্ট বা ফিচারের প্রস্তাব দিতে
+[একটি issue খুলুন](https://github.com/morluto/rea/issues), অথবা কোড বা
+ডকুমেন্টেশন উন্নত করতে [একটি pull request পাঠান](https://github.com/morluto/rea/pulls)।
+ডেভেলপমেন্ট এনভায়রনমেন্ট সেটআপ ও যাচাইয়ের জন্য [CONTRIBUTING.md](../../CONTRIBUTING.md)
+এবং যাচাইয়ের ধরনগুলোর জন্য [টেস্টিং গাইড](../development/testing.md) দেখুন।
 
-যাঁরা REA ব্যবহার করেন, বাগ রিপোর্ট করেন, ফিচারের প্রস্তাব দেন, বিল্ড টেস্ট করেন
-এবং ফিক্স দিয়ে অবদান রাখেন, তাঁদের সবাইকে ধন্যবাদ।
+যাঁরা REA ব্যবহার করেন, বাগ রিপোর্ট করেন, বিল্ড টেস্ট করেন এবং ফিক্স দিয়ে
+অবদান রাখেন, তাঁদের সবাইকে ধন্যবাদ।
 
 <a href="https://rea.tools/bn/contributors/">
   <img src="../../website/public/contributors/avatars.png" alt="REA-র অবদানকারীরা" />
@@ -346,16 +210,6 @@ npx rea-agents@latest setup
     <img alt="GitHub-এ REA-র স্টারের ইতিহাস" src="https://api.star-history.com/chart?repos=morluto/rea&amp;type=date" />
   </picture>
 </a>
-
-## অবদান রাখুন
-
-REA-তে আপনার সাহায্যকে আমরা খুবই মূল্য দিই! বাগ রিপোর্ট বা ফিচারের প্রস্তাব দিতে
-[একটি issue খুলুন](https://github.com/morluto/rea/issues), অথবা কোড বা
-ডকুমেন্টেশন উন্নত করতে
-[একটি pull request পাঠান](https://github.com/morluto/rea/pulls)।
-
-ডেভেলপমেন্ট এনভায়রনমেন্ট সেটআপ ও যাচাইয়ের জন্য [CONTRIBUTING.md](../../CONTRIBUTING.md)
-এবং যাচাইয়ের ধরনগুলোর জন্য [টেস্টিং গাইড](../development/testing.md) দেখুন।
 
 ## দায়মুক্তি
 
