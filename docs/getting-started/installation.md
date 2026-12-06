@@ -156,8 +156,11 @@ into the file it updates.
 
 After setup, REA reports which agents can use it and which analysis tools are
 ready, then names the next step: restart the agents it changed, open an agent
-that was already connected, or run setup again to choose an agent. Failed steps
-and diagnostics remain in terminal history.
+that was already connected, or run setup again to choose an agent. When no tool
+for compiled programs is ready, it adds one line naming the tool to add for
+your operating system (Ghidra on Windows; Hopper or Ghidra elsewhere) and its
+guide section; `--json` carries the same line as `nextStep.addAnalysisTool`.
+Failed steps and diagnostics remain in terminal history.
 
 Select exact clients in scripts with repeatable `--client` flags. Each explicit
 client skips interactive selection. Use `--all-detected` only when you intend
