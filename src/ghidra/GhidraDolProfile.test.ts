@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
@@ -22,6 +22,7 @@ import { GhidraProvider } from "./GhidraProvider.js";
 import {
   ghidraProfileInstallationHost as host,
   simulatedInstallDirectory,
+  simulatedLanguageModule,
 } from "./GhidraInstallation.fixture.js";
 
 // Abbreviated from Ghidra 12.1.4 ppc.ldefs and x86.ldefs: the stock PowerPC
@@ -51,11 +52,10 @@ const configFor = (environment: NodeJS.ProcessEnv) => {
 
 const installedConfig = async (environment: NodeJS.ProcessEnv) => {
   const installDir = await simulatedInstallDirectory("rea-ghidra-dol-");
-  const languages = join(
+  const languages = await simulatedLanguageModule(
     installDir,
-    "Ghidra/Processors/PowerPC/data/languages",
+    "Ghidra/Processors/PowerPC",
   );
-  await mkdir(languages, { recursive: true });
   await writeFile(join(languages, "ppc.ldefs"), LANGUAGE_DEFINITIONS);
   return configFor({ GHIDRA_INSTALL_DIR: installDir, ...environment });
 };

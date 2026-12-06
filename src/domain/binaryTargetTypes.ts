@@ -4,6 +4,7 @@ import type {
   ArchitectureVariant,
   RawEntryIsaMode,
 } from "./architectureVariant.js";
+import type { ProviderLanguageSelection } from "./providerLanguage.js";
 import type { TargetFormatsOfKind } from "./targetFormats.js";
 import type { BundleExecutableSelection } from "./apple/bundleExecutableProvenance.js";
 import {
@@ -68,16 +69,40 @@ export interface ElfFamilyMetadata {
  * starts at `entryPoint`; consumers read each role here instead of deriving
  * one from the other.
  */
-export interface RawBinaryLoad {
+export type RawBinaryLoad = FamilyRawBinaryLoad | ProviderLanguageRawBinaryLoad;
+
+/** A load decoded by a family, or by one of its profile variants. */
+export interface FamilyRawBinaryLoad {
   /** Canonical address of file offset 0. */
   readonly baseAddress: string;
   /** Caller-named profile variant; absent for the family's generic decoder. */
   readonly architectureVariant?: ArchitectureVariant;
+  readonly providerLanguage?: undefined;
+  readonly lastAddress?: undefined;
   /** Canonical code entry. */
   readonly entryPoint: string;
   /** Instruction set at the entry, when the variant fixes one. */
   readonly entryIsaMode?: RawEntryIsaMode;
   readonly entrySource: RawBinaryEntrySource;
+}
+
+/**
+ * A load decoded by a provider language the caller named instead of a family.
+ * It has no variant, so no vector table and no fixed instruction set: the
+ * caller names the entry. Only its provider may load it.
+ */
+export interface ProviderLanguageRawBinaryLoad {
+  readonly baseAddress: string;
+  readonly architectureVariant?: undefined;
+  readonly providerLanguage: ProviderLanguageSelection;
+  /**
+   * Canonical address of the last file byte. The language's address width is
+   * known only to its provider, which checks the mapping against it.
+   */
+  readonly lastAddress: string;
+  readonly entryPoint: string;
+  readonly entryIsaMode?: undefined;
+  readonly entrySource: { readonly kind: "caller" };
 }
 
 /**
@@ -96,6 +121,21 @@ export type RawBinaryEntrySource =
       /** Word 0 as read; observed and not validated. */
       readonly initialStackPointer: string;
     };
+
+/** A headerless target: a family load, or a provider-language load with no family. */
+export type RawBinaryTarget = Extract<BinaryTarget, { format: "raw-binary" }>;
+
+/** A headerless target decoded by a provider-neutral family. */
+export type FamilyRawBinaryTarget = Extract<
+  RawBinaryTarget,
+  { readonly architecture: BinaryArchitecture }
+>;
+
+/** A headerless target decoded by a caller-named provider language. */
+export type ProviderLanguageRawBinaryTarget = Exclude<
+  RawBinaryTarget,
+  FamilyRawBinaryTarget
+>;
 
 /** Prefix shared by CodeView RVA mapping and both payload readers. */
 export const PE_CODEVIEW_PREFIX_BYTES = 4096;
@@ -463,7 +503,20 @@ export type BinaryTarget =
         | HeaderArchitecture
         | RawOnlyArchitecture
       )[];
-      readonly rawLoad: RawBinaryLoad;
+      readonly rawLoad: FamilyRawBinaryLoad;
+      readonly executableRole?: never;
+      readonly managed?: never;
+    })
+  | (BinaryTargetIdentity & {
+      readonly kind: "executable";
+      readonly format: "raw-binary";
+      /**
+       * A provider language replaces the provider-neutral family, so there is
+       * none; summaries, snapshots and Evidence report it as null.
+       */
+      readonly architecture?: never;
+      readonly availableArchitectures: readonly [];
+      readonly rawLoad: ProviderLanguageRawBinaryLoad;
       readonly executableRole?: never;
       readonly managed?: never;
     })

@@ -33,6 +33,7 @@ import {
   GhidraHeadlessLauncher,
 } from "../../../../src/ghidra/GhidraLauncher.js";
 import { GHIDRA_RAW_ENTRY_CONTEXT } from "../../../../src/ghidra/GhidraRawBinaryLanguage.js";
+import { GHIDRA_LANGUAGE_DEFINITION_FILES } from "../../../../src/ghidra/GhidraLanguageCatalog.js";
 import {
   GHIDRA_RISCV_CALLING_CONVENTION_IDS,
   type GhidraRiscvLoadPreparation,
@@ -247,6 +248,70 @@ describe("Ghidra raw-binary loader", () => {
       "0x80001c4",
       "TMode=0x1",
     ]);
+  });
+});
+
+describe("Ghidra caller-selected raw language", () => {
+  const digest = (role: string) => role.padEnd(64, "0").slice(0, 64);
+  it("passes the committed definition to the prepare script after the entry context", () => {
+    const arguments_ = ghidraHeadlessArguments({
+      projectRoot: "/tmp/project",
+      targetPath: "/tmp/firmware.bin",
+      bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
+      descriptorPath: "/tmp/session.json",
+      ghidraLogPath: "/tmp/ghidra.log",
+      scriptLogPath: "/tmp/script.log",
+      rawBinary: {
+        languageId: "SuperH4:LE:32:default",
+        compilerSpecId: "default",
+        baseAddr: "0x8c000000",
+        entryPoint: "0x8c000010",
+        applyProcessorLabels: false,
+        languageDefinition: {
+          version: 1,
+          root: "installation",
+          address_bits: 32,
+          files: Object.fromEntries(
+            GHIDRA_LANGUAGE_DEFINITION_FILES.map(({ role }) => [
+              role,
+              {
+                path: `Ghidra/Processors/SuperH4/${role}`,
+                sha256: digest(role),
+              },
+            ]),
+          ) as never,
+        },
+      },
+    });
+    expectOptions(arguments_, [
+      ["-loader", "BinaryLoader"],
+      ["-loader-baseAddr", "0x8c000000"],
+      ["-loader-applyLabels", "false"],
+      ["-processor", "SuperH4:LE:32:default"],
+      ["-cspec", "default"],
+    ]);
+    const prepare = arguments_.indexOf("-preScript");
+    expect(arguments_.slice(prepare + 1, prepare + 7)).toEqual([
+      join("/package/bridge", "ReaGhidraPrepareRaw.java"),
+      "SuperH4:LE:32:default",
+      "0x8c000000",
+      "0x8c000010",
+      "language-default",
+      `bits=32;${GHIDRA_LANGUAGE_DEFINITION_FILES.map(({ role }) => `${role}=${digest(role)}`).join(";")}`,
+    ]);
+  });
+
+  it("names every definition role the prepare script checks", async () => {
+    const source = await readFile(
+      join(process.cwd(), "bridge/ghidra/ReaGhidraPrepareRaw.java"),
+      "utf8",
+    );
+    const checked = [
+      ...source.matchAll(/requireDigest\(language, "([a-z]+)"/gu),
+    ].map((match) => match[1]);
+    expect(checked).toEqual(
+      GHIDRA_LANGUAGE_DEFINITION_FILES.map(({ role }) => role),
+    );
   });
 });
 

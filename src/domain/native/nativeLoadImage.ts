@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { nativeMetadataRecoverySummarySchema } from "./nativeMetadataRecovery.js";
 import { jsonValueSchema } from "../jsonValue.js";
-import { binaryArchitectureSchema } from "../rawBinary.js";
+import { RAW_CALLER_ENTRY, binaryArchitectureSchema } from "../rawBinary.js";
 import {
   RAW_ENTRY_BASES,
   RAW_ENTRY_ISA_MODES,
@@ -254,6 +254,28 @@ export const nativeSegmentsLoadImageSchema = z.strictObject({
   checks: z.array(nativeLoadImageCheckSchema),
   limitations: z.array(z.string().min(1)),
 });
+/**
+ * Version 2 of the segments layout: a load decoded by a provider language the
+ * caller selected instead of a family. It names no family, so no variant or
+ * vector table, and the caller names its entry. `verified` covers the import
+ * of the named language, not that the language decodes these bytes.
+ */
+export const nativeSegmentsLoadImageV2Schema = nativeSegmentsLoadImageSchema
+  .omit({ architecture_variant: true, vector_table: true })
+  .extend({
+    version: z.literal(2),
+    architecture: z.null(),
+    // One entry today; the array leaves room for more entries later.
+    entries: z
+      .array(
+        z.strictObject({
+          address: nativeAddressObservationSchema,
+          role: z.literal(RAW_CALLER_ENTRY.role),
+          basis: z.literal(RAW_CALLER_ENTRY.basis),
+        }),
+      )
+      .min(1),
+  });
 export const nativeDolLoadImageSchema = z.strictObject({
   status: z.enum(["verified", "mismatch"]),
   format: z.literal("gamecube-dol"),
@@ -287,6 +309,7 @@ export const nativeLoadImageSchema = z.union([
   nativeDosLoadImageSchema,
   nativeRawLoadImageSchema,
   nativeSegmentsLoadImageSchema,
+  nativeSegmentsLoadImageV2Schema,
   nativeDolLoadImageSchema,
 ]);
 

@@ -1,5 +1,5 @@
 import { describe, expect, it, onTestFinished } from "vitest";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ok } from "../domain/result.js";
 import { parseConfig } from "../config/parseConfig.js";
@@ -20,6 +20,7 @@ import {
 import {
   ghidraProfileInstallationHost as host,
   simulatedInstallDirectory,
+  simulatedLanguageModule,
 } from "./GhidraInstallation.fixture.js";
 import { GHIDRA_SESSION_CAPABILITIES } from "./GhidraSessionValues.js";
 import type { GhidraMipsSoftFloatReport } from "./GhidraMipsProfile.js";
@@ -49,8 +50,10 @@ const MIPS_LANGUAGE_DEFINITIONS = `<?xml version="1.0" encoding="UTF-8"?>
 
 const installedMipsConfig = async () => {
   const installDir = await simulatedInstallDirectory("rea-ghidra-mips-");
-  const languages = join(installDir, "Ghidra/Processors/MIPS/data/languages");
-  await mkdir(languages, { recursive: true });
+  const languages = await simulatedLanguageModule(
+    installDir,
+    "Ghidra/Processors/MIPS",
+  );
   await writeFile(join(languages, "mips.ldefs"), MIPS_LANGUAGE_DEFINITIONS);
   const installed = parseConfig({
     GHIDRA_INSTALL_DIR: installDir,
