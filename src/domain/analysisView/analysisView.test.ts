@@ -44,6 +44,7 @@ import {
 import { projectAnalysisView } from "./analysisView.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { analysisViewResultSchema } from "./analysisViewResult.js";
+import { nuitkaInventoryParent } from "../../../tests/fixtures/nuitkaInventoryAnalysisView.js";
 
 const layoutParent = (): AnalysisViewParent => {
   const evidence = analysisViewLayoutEvidence();
@@ -2636,4 +2637,26 @@ it("caches sealed inspect_byte_entropy and analyze_function parents across repea
     entropySpy.mockRestore();
     dossierSpy.mockRestore();
   }
+});
+
+it("seals paged Nuitka inventory collections into the closed result union", () => {
+  const parent = nuitkaInventoryParent();
+  const view: AnalysisViewRequest = {
+    kind: "inventory",
+    collection: "nuitka_constants",
+    value_kinds: ["container"],
+    offset: 0,
+    limit: 64,
+  };
+  const projected = projectAnalysisView(parent, view);
+  if (!projected.ok) throw projected.error;
+  const sealed = analysisViewResultSchema.parse(projected.value);
+  expect(sealed).toMatchObject({
+    kind: "inventory",
+    coverage: { total: 1, examined: 1 },
+  });
+  if (sealed.kind !== "inventory") throw new Error("Expected inventory kind");
+  expect(sealed.items).toMatchObject([
+    { module_ref: 1, index: 0, decoded: "partial" },
+  ]);
 });

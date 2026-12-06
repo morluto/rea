@@ -36,6 +36,7 @@ export const evidenceSubjectFormatSchema = z.enum([
   "dotnet-assembly",
   "bun-standalone",
   "deno-standalone",
+  "nuitka",
   ...nonArtifactTargetFormats.slice(trailingArchiveIndex),
 ]);
 

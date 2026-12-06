@@ -109,6 +109,14 @@ explicit path or endpoint and do not need it.
   are retained in local Evidence with their counts and byte lengths. The npm
   snapshot length is reported and not decoded, and the executable is not run. See
   [Deno compile executables](https://github.com/morluto/rea/blob/main/docs/deno-standalone.md).
+- Nuitka-compiled executable or standalone directory: `inspect_artifact`; only
+  a verified carrier identifies the format, so do not pre-classify from
+  `Nuitka` strings, version strings, or file names. Once reported as `nuitka`,
+  start from the retained summary, page the `nuitka_modules`/`nuitka_constants`
+  inventory views for selected facts, then extract the stored members the
+  question needs. Protection and module-listing statuses are evidence ceilings,
+  and no source recovery is attempted. See
+  [Nuitka Python applications](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/nuitka-python-applications.md).
 - Apple app plist, Interface Builder, asset catalog, or keyed archive resources:
   `open_bundle_resources`, then the selected resource tool. This does not
   require `CFBundleExecutable` or a deep provider. Resource sessions have no

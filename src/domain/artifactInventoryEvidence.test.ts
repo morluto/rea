@@ -22,6 +22,7 @@ import {
   ArtifactInventoryCarrierError,
   parseArtifactInventoryEvidence,
   parseArtifactInspectionInventoryResult,
+  type InventorySet,
 } from "./artifactInventoryEvidence.js";
 import {
   createEvidence,
@@ -32,6 +33,70 @@ import {
 const inventoryEvidence = ARTIFACT_COMPARISON_EXAMPLE.left;
 const target = inventoryEvidence.subject;
 if (target === null) throw new Error("Artifact fixture has no target");
+
+/** Full-shaped Nuitka inventory facts over the example inventory's root
+ * occurrence: used to test schema acceptance and the
+ * complete-inventory reference invariants. */
+const nuitkaFact = (rootOccurrenceId: string) =>
+  ({
+    format_id: "nuitka",
+    scope: "root",
+    subject_occurrence_ids: [rootOccurrenceId],
+    layout_family: "kax-kay-stream",
+    carrier: "pe-section",
+    compile_mode: "onefile",
+    nuitka_version: null,
+    python_version: null,
+    entry_module: null,
+    payload: {
+      size: 128,
+      archive_mode: "single-stream",
+      checksum_layout: "with-crc32",
+    },
+    constants_blob: null,
+    standalone: null,
+    modules: [
+      {
+        module_ref: 0,
+        owner_occurrence_id: rootOccurrenceId,
+        record_index: 0,
+        module_name: "hello",
+        source_filename: null,
+        architecture: null,
+        module_kind: "unknown",
+        constant_blob: null,
+        protection: "open-source",
+        evidence_source: "constants-chunk",
+        limitations: [],
+      },
+    ],
+    constants: [
+      {
+        module_ref: 0,
+        index: 0,
+        decoded: "complete",
+        source_offset: 4,
+        value: { value_kind: "int", integer_decimal: "42" },
+        repeats_previous: false,
+        limitations: [],
+      },
+    ],
+    unattributed_constant_blobs: [],
+    module_listing: {
+      status: "complete",
+      examined_count: 1,
+      limitations: [],
+    },
+    constant_decoding: {
+      status: "complete",
+      decoded_count: 1,
+      partial_count: 0,
+      undecoded_count: 0,
+      limitations: [],
+    },
+    limitations: [],
+    unknowns: [],
+  }) as unknown;
 
 const inspectionEvidence = (result: unknown, subject = target) =>
   createEvidence(fileSubjectTarget(subject), inventoryEvidence.provider, {
@@ -294,3 +359,185 @@ it.each(
     ).toThrow(EvidenceIntegrityError);
   },
 );
+
+const nuitkaPage = (nuitka: unknown) => {
+  const inventory = artifactInventoryResultSchema.parse(
+    inventoryEvidence.normalized_result,
+  );
+  return createEvidence(fileSubjectTarget(target), inventoryEvidence.provider, {
+    operation: "inventory_artifact",
+    parameters: {},
+    confidence: "observed",
+    authority: "shipped-artifact",
+    result: {
+      ...inventory,
+      ...(nuitka === undefined ? {} : { nuitka }),
+    },
+  });
+};
+
+const rootOccurrenceId = (inventory: InventorySet): string =>
+  inventory.occurrences.find(({ logical_path }) => logical_path === ".")!
+    .occurrence_id;
+
+it("retains a complete shaped nuitka inventory fact through Evidence assembly", () => {
+  const assembled = parseArtifactInventoryEvidence(
+    nuitkaPage(
+      nuitkaFact(
+        rootOccurrenceId(
+          parseArtifactInventoryEvidence(nuitkaPage(undefined)).inventory,
+        ),
+      ),
+    ),
+  ).inventory;
+  const nuitka = assembled.nuitka as Record<string, unknown>;
+  expect(nuitka).toMatchObject({
+    format_id: "nuitka",
+    scope: "root",
+    module_listing: { status: "complete" },
+    constant_decoding: { status: "complete", decoded_count: 1 },
+  });
+  expect(assembled.complete).toBe(true);
+});
+
+it.each([
+  {
+    name: "a dangling subject occurrence id",
+    patch: { subject_occurrence_ids: [`occ_${"f".repeat(64)}`] },
+  },
+  {
+    name: "a dangling module owner occurrence id",
+    patch: {
+      modules: [
+        { module_ref: 0, owner_occurrence_id: `occ_${"f".repeat(64)}` },
+      ],
+    },
+  },
+  {
+    name: "a constant citing an unknown module_ref",
+    patch: {
+      constants: [
+        {
+          module_ref: 7,
+          index: 0,
+          decoded: "complete",
+          source_offset: 0,
+          value: { value_kind: "none" },
+          repeats_previous: false,
+          limitations: [],
+        },
+      ],
+    },
+  },
+])("rejects a complete inventory with $name", ({ patch }) => {
+  const base = nuitkaFact(
+    rootOccurrenceId(
+      parseArtifactInventoryEvidence(nuitkaPage(undefined)).inventory,
+    ),
+  ) as Record<string, unknown>;
+  expect(() =>
+    parseArtifactInventoryEvidence(nuitkaPage({ ...base, ...patch })),
+  ).toThrow(EvidenceIntegrityError);
+});
+
+const danglingId = `occ_${"f".repeat(64)}`;
+
+it.each([
+  {
+    name: "a dangling standalone entry occurrence id",
+    patch: {
+      standalone: {
+        entry_occurrence_id: danglingId,
+        module_occurrence_ids: [],
+        runtime_occurrence_ids: [],
+        data_occurrence_ids: [],
+        evidence_source: [],
+        limitations: [],
+      },
+    },
+  },
+  {
+    name: "a dangling standalone module occurrence id",
+    patch: {
+      standalone: {
+        entry_occurrence_id: null,
+        module_occurrence_ids: [danglingId],
+        runtime_occurrence_ids: [],
+        data_occurrence_ids: [],
+        evidence_source: [],
+        limitations: [],
+      },
+    },
+  },
+])("rejects a complete directory-scope inventory with $name", ({ patch }) => {
+  const base = nuitkaFact(
+    rootOccurrenceId(
+      parseArtifactInventoryEvidence(nuitkaPage(undefined)).inventory,
+    ),
+  ) as Record<string, unknown>;
+  expect(() =>
+    parseArtifactInventoryEvidence(
+      nuitkaPage({ ...base, scope: "directory", ...patch }),
+    ),
+  ).toThrow(EvidenceIntegrityError);
+});
+
+it("retains a directory-scope standalone fact whose references resolve", () => {
+  const assembled = parseArtifactInventoryEvidence(
+    nuitkaPage(undefined),
+  ).inventory;
+  const rootId = rootOccurrenceId(assembled);
+  const fact = nuitkaFact(rootId) as Record<string, unknown>;
+  const parsed = parseArtifactInventoryEvidence(
+    nuitkaPage({
+      ...fact,
+      scope: "directory",
+      standalone: {
+        entry_occurrence_id: rootId,
+        module_occurrence_ids: [rootId],
+        runtime_occurrence_ids: [rootId],
+        data_occurrence_ids: [rootId],
+        evidence_source: ["carrier-layout"],
+        limitations: [],
+      },
+    }),
+  ).inventory;
+  expect(parsed.complete).toBe(true);
+  expect(parsed.nuitka).toMatchObject({ scope: "directory" });
+});
+
+it("keeps nuitka reference checks out of incomplete page sets", () => {
+  const inventory = artifactInventoryResultSchema.parse(
+    inventoryEvidence.normalized_result,
+  );
+  const rootId = rootOccurrenceId(
+    parseArtifactInventoryEvidence(nuitkaPage(undefined)).inventory,
+  );
+  const fact = nuitkaFact(rootId) as Record<string, unknown>;
+  // Withholding a declared member keeps the assembled set permanently
+  // incomplete, so the dangling subject reference stays unchecked.
+  const manifest = {
+    ...inventory.manifest,
+    occurrence_count: inventory.manifest.occurrence_count + 1,
+  };
+  const page = (withMembers: boolean) =>
+    createEvidence(fileSubjectTarget(target), inventoryEvidence.provider, {
+      operation: "inventory_artifact",
+      parameters: {},
+      confidence: "observed",
+      authority: "shipped-artifact",
+      result: {
+        ...inventory,
+        manifest,
+        nuitka: { ...fact, subject_occurrence_ids: [`occ_${"f".repeat(64)}`] },
+        nodes: withMembers ? inventory.nodes : [],
+        occurrences: withMembers ? inventory.occurrences : [],
+        edges: withMembers ? inventory.edges : [],
+      },
+    });
+  const merged = parseArtifactInventoryEvidence([
+    page(true),
+    page(false),
+  ]).inventory;
+  expect(merged.complete).toBe(false);
+});

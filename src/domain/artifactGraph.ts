@@ -3,6 +3,7 @@ import {
   artifactCrc32PairSchema,
   artifactDfuCrc32PairSchema,
   artifactIntegrityClaimSchema,
+  artifactNuitkaCrc32PairSchema,
   artifactSha256PairSchema,
   artifactMd5PairSchema,
   signedAfterPackingExplanationSchema,
@@ -12,6 +13,10 @@ import { z } from "zod";
 import { artifactReaderLimitsSchema } from "./artifactReaderLimits.js";
 import { prefixedDigestSchema } from "./../domain/digests.js";
 import { inesInventorySchema } from "./inesContainer.js";
+import {
+  nuitkaExtractionFactsSchema,
+  nuitkaInventorySchema,
+} from "./nuitka/nuitkaFacts.js";
 import { ZIP_APPLICATION_PACKAGE_FORMATS } from "./zipPackageFormat.js";
 import { directoryRootDigestSchema } from "./directoryTreeDigest.js";
 
@@ -124,6 +129,7 @@ export const ARTIFACT_FORMAT_IDS = [
   "file",
   "pyinstaller",
   "node-sea",
+  "nuitka",
   "intel-hex",
   "srec",
   "esp-image",
@@ -320,6 +326,7 @@ export const integrityContradictionSchema = z.union([
   integrityContradictionBaseSchema.extend(artifactMd5PairSchema.shape),
   integrityContradictionBaseSchema.extend(artifactDfuCrc32PairSchema.shape),
   integrityContradictionBaseSchema.extend(artifactCrc32PairSchema.shape),
+  integrityContradictionBaseSchema.extend(artifactNuitkaCrc32PairSchema.shape),
 ]);
 
 /**
@@ -382,6 +389,7 @@ export const artifactInventoryResultSchema = z.strictObject({
   edges: z.array(artifactEdgeSchema),
   provenance: z.array(artifactCommandSchema),
   ines: inesInventorySchema.exactOptional(),
+  nuitka: nuitkaInventorySchema.exactOptional(),
   integrity_contradictions: z.array(integrityContradictionSchema),
   coverage: artifactInventoryCoverageSchema,
   limitations: z.array(z.string()),
@@ -429,6 +437,8 @@ export const artifactExtractionResultSchema = z.object({
   provenance: z.array(artifactCommandSchema),
   integrity_contradictions: z.array(integrityContradictionSchema),
   limitations: z.array(z.string()),
+  // Per-member CRC status and extraction-scoped Nuitka facts.
+  nuitka: nuitkaExtractionFactsSchema.exactOptional(),
 });
 
 /** Parsed artifact graph node. */

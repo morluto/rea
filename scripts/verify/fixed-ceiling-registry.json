@@ -149,6 +149,12 @@
       "reason": "An SMD dump is the same program image in 16 KiB blocks after a 512-byte copier header, so 512 blocks is that 8 MiB ceiling."
     }
   },
+  "src/artifacts/ArtifactMemberRangeReader.ts": {
+    "\"The member annotation window\"": {
+      "class": "representation",
+      "reason": "The annotator retains at most one member window per member in memory; the bound sizes that retained buffer, it is not a caller budget."
+    }
+  },
   "src/artifacts/N64RomArtifactReader.ts": {
     "\"The Nintendo 64 ROM size allowance\"": {
       "class": "format",
@@ -200,6 +206,22 @@
     "\"Node SEA duplicate-blob verification allowance\"": {
       "class": "derived",
       "reason": "Duplicate-blob verification work is bounded by the carrier's own file size, so the bound grows with the admitted input."
+    }
+  },
+  "src/artifacts/nuitka/NuitkaArtifactReader.ts": {
+    "failure.limit.name": {
+      "class": "forwarding",
+      "reason": "Projects the KAY parser's own named allowance (`failure.limit.name`); the value is declared by that parser as the recognition-time memory cap."
+    },
+    "\"The Nuitka constant integer digit ceiling\"": {
+      "class": "representation",
+      "reason": "An integer constant must materialize as one decimal string, and the runtime's conversion of a big integer to decimal grows with the square of its digit count (62 million digits take about 25 seconds). An integer whose limb count can carry more than 1,048,576 digits is never converted."
+    }
+  },
+  "src/artifacts/nuitka/NuitkaMemberStream.ts": {
+    "KAY_GLOBAL_FRAME_ALLOWANCE_NAME": {
+      "class": "forwarding",
+      "reason": "Forwards the KAY parser's own named allowance (`NUITKA_KAY_MAX_DECOMPRESSED_BYTES`, the `Nuitka KAY global frame` cap); the load phase admitted the same frame under it, so the retained inflation only repeats that decision."
     }
   },
   "src/browser/WebBundleAnalysisWorker.ts": {
