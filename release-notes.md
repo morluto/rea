@@ -1068,6 +1068,7 @@
 * **protobuf:** share the summary excerpt boundary ([#17339](https://github.com/morluto/rea/issues/17339)) ([bde0d92](https://github.com/morluto/rea/commit/bde0d92822047c33f974b3b468467ddc5c4da599))
 * **protobuf:** share trailer observation failures ([#16319](https://github.com/morluto/rea/issues/16319)) ([a290975](https://github.com/morluto/rea/commit/a290975e53f8e4e3b621d465b1d6756d73c0e377))
 * **ptx:** share version scanner comment states ([#17315](https://github.com/morluto/rea/issues/17315)) ([84f20ae](https://github.com/morluto/rea/commit/84f20aec9fa097207144b8db768b468cc75a8845))
+* **pyinstaller:** assign PYZ metadata fields once ([#17443](https://github.com/morluto/rea/issues/17443)) ([075a6a0](https://github.com/morluto/rea/commit/075a6a04a5675a6533be0e2b0ef75ad5e17171cd))
 * **pyinstaller:** share CArchive name decoding ([#16090](https://github.com/morluto/rea/issues/16090)) ([da3c31b](https://github.com/morluto/rea/commit/da3c31b346fd8dfc219184fce72492ea6008b29a))
 * **pyinstaller:** share entry source metadata ([#15843](https://github.com/morluto/rea/issues/15843)) ([6ac2074](https://github.com/morluto/rea/commit/6ac20743d044d0f2111664c34c13cd156ac43fd1))
 * **pyinstaller:** share opaque PYZ result construction ([#16313](https://github.com/morluto/rea/issues/16313)) ([795bb16](https://github.com/morluto/rea/commit/795bb16dbc0bd93485d73653c70e591ed855a9d5))
