@@ -9,6 +9,7 @@ import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { isExecutableFileSync } from "../filesystem/regularFileProbe.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { posixPathCandidates } from "../process/executableSearch.js";
+import { resolveWindowsProviderExecutable } from "../process/resolveWindowsProviderExecutable.js";
 import {
   YARA_COMMAND_REMEDIATION,
   YARA_COMMAND_SETTING,
@@ -18,7 +19,6 @@ import {
   YaraMatchesProvider,
   type YaraCommandSelection,
 } from "../yara/YaraMatchesProvider.js";
-import { resolveWindowsProviderExecutable } from "./resolveWindowsProviderExecutable.js";
 
 /** The configured command cannot be launched; every cause has the same recovery. */
 const commandUnavailable = (
