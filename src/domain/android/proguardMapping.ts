@@ -914,14 +914,14 @@ const resolveMember = <Mapped, Verifier extends string>(
     : ambiguous(query.mismatch, count, candidates);
 };
 
+type ObservedMember<Identity extends "descriptor" | "type"> = Readonly<
+  Record<"className" | "name" | Identity, string>
+>;
+
 /** Resolve an observed raw method by its DEX prototype; names alone never map. */
 export const resolveProguardMethod = (
   mapping: ProguardMapping,
-  observed: {
-    readonly className: string;
-    readonly name: string;
-    readonly descriptor: string;
-  },
+  observed: ObservedMember<"descriptor">,
   limits: Pick<MappingLimits, "candidates"> = {},
 ): ProguardResolution<MappedMethod, "descriptor"> =>
   resolveMember(
@@ -939,11 +939,7 @@ export const resolveProguardMethod = (
 /** Resolve an observed raw field by its DEX type; names alone never map. */
 export const resolveProguardField = (
   mapping: ProguardMapping,
-  observed: {
-    readonly className: string;
-    readonly name: string;
-    readonly type: string;
-  },
+  observed: ObservedMember<"type">,
   limits: Pick<MappingLimits, "candidates"> = {},
 ): ProguardResolution<MappedField, "type"> =>
   resolveMember(
