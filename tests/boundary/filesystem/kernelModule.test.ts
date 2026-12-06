@@ -5,8 +5,11 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createKernelModuleService } from "../../../src/composition/binaryDiagnostics/kernelModule.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import { runWithAnalysisOperationSnapshot } from "../../../src/domain/analysisOperationSnapshot.js";
+import { ZSTD_MAX_FRAMES_ENVIRONMENT } from "../../../src/domain/compression/zstandardFrameAllowance.js";
 import { kernelModuleSchema } from "../../../src/domain/native/kernelModule.js";
 import {
+  encodeKernelModuleContainer,
   kernelModuleFixture,
   moduleSignatureTrailer,
 } from "../../../src/native/elf/KernelModule.fixture.js";
@@ -14,6 +17,77 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
 
 describe("kernel module stable filesystem boundary", () => {
+  const twoFrameModule = async (name: string) => {
+    const root = await createTestTempDirectory("rea-kernel-module-frames-");
+    const path = join(root, name);
+    const elf = kernelModuleFixture();
+    const half = Math.floor(elf.length / 2);
+    await writeFile(
+      path,
+      Buffer.concat([
+        encodeKernelModuleContainer("zstd", elf.subarray(0, half)),
+        encodeKernelModuleContainer("zstd", elf.subarray(half)),
+      ]),
+    );
+    return path;
+  };
+
+  it("keeps a zstd frame-count refusal a resource failure with its recovery", async () => {
+    const path = await twoFrameModule("frames.ko.zst");
+    const service = createKernelModuleService();
+    try {
+      const refused = await runWithAnalysisOperationSnapshot(
+        { revision: 1, overrides: { "zstd.max_frames": 1 } },
+        () => service.inspect({ path }),
+      );
+      if (refused.ok) throw new Error("Expected a zstd.max_frames refusal");
+      expect(refused.error).toMatchObject({
+        _tag: "AnalysisResourceConstraintError",
+        operation: "inspect_kernel_module",
+        limit: { setting: "zstd.max_frames", effective_value: 1 },
+      });
+      expect(projectAnalysisError(refused.error)).toMatchObject({
+        code: "resource_constraint",
+        remediation: {
+          action: expect.stringContaining("update_analysis_settings"),
+        },
+        details: {
+          resource: "cpu",
+          limit: { setting: "zstd.max_frames", effective_value: 1 },
+          refusal: { kind: "adjustable_budget", control: "zstd.max_frames" },
+        },
+      });
+      const raised = await runWithAnalysisOperationSnapshot(
+        { revision: 1, overrides: { "zstd.max_frames": 8 } },
+        () => service.inspect({ path }),
+      );
+      if (!raised.ok) throw raised.error;
+      expect(raised.value.normalized_result.compression).toMatchObject({
+        codec: "zstd",
+        status: "decoded",
+      });
+    } finally {
+      await service.close();
+    }
+  });
+
+  it("reports a misconfigured zstd frame allowance as a configuration error", async () => {
+    const path = await twoFrameModule("frames-config.ko.zst");
+    const service = createKernelModuleService();
+    const previous = process.env[ZSTD_MAX_FRAMES_ENVIRONMENT];
+    process.env[ZSTD_MAX_FRAMES_ENVIRONMENT] = "0";
+    try {
+      const refused = await service.inspect({ path });
+      if (refused.ok) throw new Error("Expected a configuration refusal");
+      expect(refused.error._tag).toBe("ConfigurationError");
+    } finally {
+      if (previous === undefined)
+        delete process.env[ZSTD_MAX_FRAMES_ENVIRONMENT];
+      else process.env[ZSTD_MAX_FRAMES_ENVIRONMENT] = previous;
+      await service.close();
+    }
+  });
+
   it("names max_structure_bytes when its section table exceeds it", async () => {
     const root = await createTestTempDirectory("rea-kernel-module-structure-");
     const path = join(root, "demo.ko");

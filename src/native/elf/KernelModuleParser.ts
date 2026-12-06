@@ -30,7 +30,11 @@ import {
 } from "../../domain/native/elfImage.js";
 import { kernelCompressionCodecAt } from "./KernelCompressionCodec.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
-import type { ByteSource } from "../../domain/byteSource.js";
+import { bufferByteSource, type ByteSource } from "../../domain/byteSource.js";
+import {
+  decodeKernelModuleContainer,
+  type KernelModuleCodec,
+} from "./KernelModuleContainer.js";
 
 type ElfSection = Extract<ImageSection, { format: "elf" }>;
 type Report = KernelModule;
@@ -75,7 +79,9 @@ const headerFacts = (
 
 const unsupportedCompression = (
   artifact: Report["artifact"],
-  compression: NonNullable<Report["compression"]>,
+  codec: KernelModuleCodec,
+  reason: string,
+  recovery = "",
 ): Report => ({
   artifact,
   format: null,
@@ -84,10 +90,10 @@ const unsupportedCompression = (
   type: null,
   type_name: null,
   applicability: "unsupported",
-  compression,
+  compression: { codec, status: "unsupported", decoded_bytes: null },
   next_probe: {
     operation: "external_decompression",
-    rationale: `Decompress this ${compression.codec} container with an external ${compression.codec} utility into a separate file, then call inspect_kernel_module on the decompressed file. REA does not decode ${compression.codec} containers.`,
+    rationale: `Decompress this ${codec} container with an external ${codec} utility into a separate file, then call inspect_kernel_module on the decompressed file. REA did not decode this container.${recovery}`,
   },
   modinfo: null,
   versions: null,
@@ -99,21 +105,10 @@ const unsupportedCompression = (
   coverage: { status: "unsupported", examined_entries: 0 },
   limitations: [
     ...baseLimitations(),
-    "gzip, xz, and zstd kernel-module containers are not decoded. The existing ELF section decoder does not cover these whole-file codecs.",
+    reason,
     "A compressed container is not proof the payload is a kernel module.",
   ],
 });
-
-/** A recognized outer container never enters the ELF image parser. */
-const moduleCompressionReport = (
-  bytes: Buffer,
-  artifact: Report["artifact"],
-): Report | null => {
-  const codec = kernelCompressionCodecAt(bytes, 0, MODULE_CODECS);
-  return codec === null
-    ? null
-    : unsupportedCompression(artifact, { codec, status: "unsupported" });
-};
 
 const notApplicable = (
   artifact: Report["artifact"],
@@ -726,6 +721,61 @@ const finalizeKernelModule = (
   };
 };
 
+/**
+ * Decode a whole-file container within the `max_file_bytes` expanded-size
+ * budget, then inspect the decoded ELF. Offsets in the result are decoded
+ * offsets; the artifact digest and size describe the stored container.
+ */
+const parseKernelModuleContainer = async (
+  source: ByteSource,
+  artifact: Report["artifact"],
+  input: InspectKernelModuleInput,
+  codec: KernelModuleCodec,
+  signal: AbortSignal | undefined,
+): Promise<Report> => {
+  const container = await readSourceRange(source, 0, source.size);
+  const decoded = await decodeKernelModuleContainer(
+    codec,
+    container,
+    input.max_file_bytes,
+    signal,
+  );
+  if (decoded.status === "unsupported")
+    return unsupportedCompression(artifact, codec, decoded.limitation);
+  assertArtifactReadActive(signal);
+  const inner = kernelCompressionCodecAt(
+    decoded.bytes.subarray(0, 8),
+    0,
+    MODULE_CODECS,
+  );
+  // Recovery is stated against the stored file: its own codec comes first.
+  if (inner !== null)
+    return unsupportedCompression(
+      artifact,
+      codec,
+      `The decoded payload is itself a ${inner} container. Nested containers are not decoded.`,
+      ` The decompressed file is itself a ${inner} container, so decompress it with ${inner} as well before inspecting the result.`,
+    );
+  const report = await parseKernelModuleFromHandle(
+    bufferByteSource(decoded.bytes, Math.min(decoded.bytes.length, 4096)),
+    artifact,
+    input,
+    signal,
+  );
+  return {
+    ...report,
+    compression: {
+      codec,
+      status: "decoded",
+      decoded_bytes: decoded.bytes.length,
+    },
+    limitations: [
+      ...report.limitations,
+      `The ${codec} container was decoded in memory and nothing was written to disk. Section and signature offsets are offsets into the decoded ELF image, not the stored file.`,
+    ],
+  };
+};
+
 /** Decode kernel-module metadata positionally over a bounded file handle. */
 export const parseKernelModuleFromHandle = async (
   source: ByteSource,
@@ -735,8 +785,9 @@ export const parseKernelModuleFromHandle = async (
 ): Promise<Report> => {
   assertArtifactReadActive(signal);
   const magicProbe = await readSourceRange(source, 0, Math.min(source.size, 8));
-  const compressed = moduleCompressionReport(magicProbe, artifact);
-  if (compressed !== null) return compressed;
+  const codec = kernelCompressionCodecAt(magicProbe, 0, MODULE_CODECS);
+  if (codec !== null)
+    return parseKernelModuleContainer(source, artifact, input, codec, signal);
   const image = await readElfImageFromReader(
     source,
     "inspect_kernel_module",

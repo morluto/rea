@@ -16,6 +16,10 @@ import {
   type InspectKernelModuleInput,
   type KernelModule,
 } from "../../domain/native/kernelModule.js";
+import {
+  projectZstandardFrameAllowance,
+  zstandardFrameAllowanceCause,
+} from "../../domain/compression/zstandardFrameAllowance.js";
 import { elfReadBudgetLimit } from "../../domain/native/elfReadBudgets.js";
 import { err, ok } from "../../domain/result.js";
 import { KERNEL_MODULE_PROVIDER } from "../../domain/investigationProviders.js";
@@ -42,8 +46,7 @@ export class KernelModuleProvider implements KernelModulePort {
   async inspect(input: InspectKernelModuleInput, options?: ExecutionOptions) {
     let completed: KernelModule | undefined;
     let observed:
-      | { readonly sha256: string; readonly bytes: number }
-      | undefined;
+      { readonly sha256: string; readonly bytes: number } | undefined;
     try {
       return await this.#resources.run(async () => {
         const result = await withStableArtifactHandle<KernelModule>(
@@ -96,6 +99,9 @@ const kernelModuleFailure = (
       description: "kernel module",
       fallbackMessage: "Kernel module inspection failed.",
       recognise: (failure, origin) => {
+        const frameAllowance = zstandardFrameAllowanceCause(failure);
+        if (frameAllowance !== undefined)
+          return projectZstandardFrameAllowance(OPERATION, frameAllowance);
         if (isNativeStructureFailure(failure))
           return nativeStructureConstraint(OPERATION, failure);
         if (

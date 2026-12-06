@@ -9,7 +9,7 @@ import {
   replaceXzBindingForTests,
   XZ_DICTIONARY_MAX_BYTES,
   xzUncompressedSize,
-} from "./xzDecoder.js";
+} from "./XzDecoder.js";
 
 afterEach(() => {
   replaceXzBindingForTests(undefined);
@@ -466,4 +466,20 @@ it("refuses an oversized LZMA2 dictionary in a later block of a multi-block xz s
     },
   });
   expect(decodeCalls()).toBe(0);
+});
+
+it("names the caller's operation when decoding is cancelled", async () => {
+  const stream = compressXz(Buffer.alloc(256, 1));
+  const kernel = await decodeXz(
+    stream,
+    4096,
+    AbortSignal.abort(),
+    "inspect_kernel_module",
+  ).catch((error: unknown) => error);
+  const deb = await decodeXz(stream, 4096, AbortSignal.abort()).catch(
+    (error: unknown) => error,
+  );
+  expect(kernel).toBeInstanceOf(AnalysisCancelledError);
+  expect(kernel).toMatchObject({ operation: "inspect_kernel_module" });
+  expect(deb).toMatchObject({ operation: "inspect_deb_package" });
 });

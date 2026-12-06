@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import {
-  compressedKernelModuleContainer,
+  encodeKernelModuleContainer,
   kernelModuleFixture,
 } from "../../src/native/elf/KernelModule.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -133,11 +133,14 @@ cliTest(
 );
 
 cliTest(
-  "reports a compressed container without claiming the payload is a module",
+  "reads a gzip kernel module container through the CLI",
   async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-kernel-module-cli-xz-");
-    const path = join(root, "demo.ko.xz");
-    await writeFile(path, compressedKernelModuleContainer("xz"));
+    const root = await createTestTempDirectory("rea-kernel-module-cli-gz-");
+    const path = join(root, "demo.ko.gz");
+    await writeFile(
+      path,
+      encodeKernelModuleContainer("gzip", kernelModuleFixture()),
+    );
     const result = await cli.run({
       arguments: ["inspect-kernel-module", path, "--json"],
     });
@@ -146,13 +149,10 @@ cliTest(
       result.json,
     );
     expect(evidence.normalized_result).toMatchObject({
-      applicability: "unsupported",
-      format: null,
-      compression: { codec: "xz", status: "unsupported" },
-      next_probe: { operation: "external_decompression" },
-      modinfo: null,
+      applicability: "applicable",
+      compression: { codec: "gzip", status: "decoded" },
     });
-    expect(fileIdentity(evidence.subject).format).toBe("file");
+    expect(fileIdentity(evidence.subject).format).toBe("elf");
   },
 );
 

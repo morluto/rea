@@ -1,3 +1,5 @@
+import { gzipSync, zstdCompressSync } from "node:zlib";
+import { compressXz } from "../../compression/XzDecoder.js";
 import { write16, write32, writeWord } from "../BinaryInteger.fixture.js";
 const concat = (...parts: readonly Buffer[]): Buffer => Buffer.concat(parts);
 
@@ -206,7 +208,7 @@ export const kernelModuleFixture = (
   return bytes;
 };
 
-/** Whole-file compression magics this operation recognizes and does not decode. */
+/** Whole-file compression magics with no stream behind them: recognized, never decodable. */
 export const compressedKernelModuleContainer = (
   codec: "gzip" | "xz" | "zstd",
 ): Buffer => {
@@ -217,5 +219,20 @@ export const compressedKernelModuleContainer = (
       return Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00, 0x00]);
     case "zstd":
       return Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00]);
+  }
+};
+
+/** A real whole-file container of `module`, as `modinst` writes `.ko.gz`, `.ko.xz` and `.ko.zst`. */
+export const encodeKernelModuleContainer = (
+  codec: "gzip" | "xz" | "zstd",
+  module: Buffer,
+): Buffer => {
+  switch (codec) {
+    case "gzip":
+      return gzipSync(module);
+    case "xz":
+      return compressXz(module);
+    case "zstd":
+      return zstdCompressSync(module);
   }
 };
