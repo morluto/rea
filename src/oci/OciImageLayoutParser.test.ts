@@ -4282,6 +4282,31 @@ it("bounds tar members with the same max_entries budget", async () => {
   }
 });
 
+it("inspects a gzip-compressed layout through the provider", async () => {
+  const root = await createTestTempDirectory("rea-oci-tar-gz-provider-");
+  const layoutRoot = join(root, "layout");
+  const path = join(root, "layout.tar.gz");
+  const written = await writeOciImageLayoutTarFixture(layoutRoot, path, {
+    gzip: true,
+  });
+  const provider = new OciImageLayoutProvider();
+  try {
+    const result = await provider.inspect(
+      inspectOciImageLayoutInputSchema.parse({ path }),
+    );
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    if (result.ok) {
+      expect(result.value.artifact.format).toBe("tar");
+      expect(result.value.images[0]?.layers[0]).toMatchObject({
+        digest: written.layerDigest,
+        present: true,
+      });
+    }
+  } finally {
+    await provider.close();
+  }
+});
+
 it("admits a layout directory named through a symlink", async () => {
   const root = await createTestTempDirectory("rea-oci-root-symlink-");
   const layoutRoot = join(root, "layout");

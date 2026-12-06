@@ -2092,7 +2092,8 @@ const inventoryOciImageLayout = async (
               archiveOrder(blobPath(a.digest)) -
               archiveOrder(blobPath(b.digest)),
           );
-          manifestQueue.push(...tail);
+          // A wide queue overflows argument spread, so append by item.
+          for (const item of tail) manifestQueue.push(item);
           sortedUpTo = manifestQueue.length;
         }
         const next = manifestQueue[cursor];
@@ -2134,7 +2135,7 @@ const inventoryOciImageLayout = async (
         (a, b) =>
           archiveOrder(blobPath(a.digest)) - archiveOrder(blobPath(b.digest)),
       );
-      indexQueue.push(...tail);
+      for (const item of tail) indexQueue.push(item);
       sortedUpTo = indexQueue.length;
     }
     const next = indexQueue[cursor];

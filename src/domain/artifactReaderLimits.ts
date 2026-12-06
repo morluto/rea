@@ -626,6 +626,11 @@ export const artifactReaderLimitsSchema =
     dotnet_resources: dotnetResourcesReaderLimitsSchema.exactOptional(),
     zip: zipReaderLimitsSchema.exactOptional(),
     kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema.exactOptional(),
+    // Recorded before member_count joined tar admission; the group itself is
+    // as old as tar support, so only the new field is optional.
+    tar: tarReaderLimitsSchema.extend({
+      member_count: tarReaderLimitsSchema.shape.member_count.exactOptional(),
+    }),
   });
 
 /**

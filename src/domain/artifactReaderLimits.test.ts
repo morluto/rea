@@ -51,6 +51,20 @@ it("keeps Evidence recorded before Kubernetes audit-log admission", () => {
   );
 });
 
+it("keeps Evidence recorded before tar member admission", () => {
+  const resolved = resolveArtifactReaderLimits();
+  expect(resolved.tar.member_count).toBe(100_000);
+  const recorded = {
+    ...resolved,
+    tar: {
+      extended_header_bytes: resolved.tar.extended_header_bytes,
+      metadata_bytes: resolved.tar.metadata_bytes,
+    },
+  };
+  expect(artifactReaderLimitsSchema.parse(recorded)).toEqual(recorded);
+  expect(artifactReaderLimitsSchema.parse(resolved)).toEqual(resolved);
+});
+
 it("resolves ar header counts from the shared setting and keeps historical Evidence", () => {
   expect(resolveArtifactReaderLimits(undefined, 12).ar.header_count).toBe(12);
   expect(

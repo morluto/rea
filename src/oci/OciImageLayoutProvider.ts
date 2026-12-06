@@ -276,8 +276,11 @@ const openLayoutReader = async (
         { cause },
       );
     });
+    // The expanded-bytes allowance stays the reader's own: the compressed
+    // size under-admits a gzip layout, and even a stored layout reads some
+    // members more than once.
     if (isTar)
-      return new TarArtifactReader(path, undefined, resolved.size, {
+      return new TarArtifactReader(path, undefined, undefined, {
         ...DEFAULT_TAR_READER_LIMITS,
         member_count: memberCount,
       });
