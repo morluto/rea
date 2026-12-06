@@ -2,12 +2,10 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect } from "vitest";
-import { z } from "zod";
 
-import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { analyzeJavaScriptPath } from "../../support/cli/javascriptApplication.js";
 
 cliTest.for(["CLI", "stdio MCP"] as const)(
   "retains wrapped protocol.handle source registrations through %s",
@@ -33,24 +31,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       throw new Error("analysis fixture must remain inert");
     `,
     );
-    let document: unknown;
-    if (surface === "CLI") {
-      const response = await cli.run({
-        arguments: ["analyze-javascript-application", root, "--json"],
-      });
-      expect(response.exitCode, response.stderr).toBe(0);
-      document = response.json;
-    } else {
-      const { call } = await connectLocalToolsMcp();
-      const response = await call("analyze_javascript_application", {
-        input_path: root,
-      });
-      expect(response.isError, JSON.stringify(response)).not.toBe(true);
-      document = response.structuredContent;
-    }
-    const result = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(document).normalized_result;
+    const result = await analyzeJavaScriptPath(surface, cli, root);
     expect(result.summary.protocol_registrations).toBe(6);
     const schemes = result.graph.nodes.filter(
       ({ kind }) => kind === "url-scheme",

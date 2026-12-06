@@ -1,16 +1,12 @@
-import type { Element } from "@xmldom/xmldom";
 import { Budget } from "../budget.js";
-import {
-  decodeLimit,
-  malformedInput,
-  type ParseFailureError,
-} from "../parseFailure.js";
+import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
-  parseXmlDocumentWithinNodeLimit,
   xmlChildrenNamed,
   xmlFirstChildNamed,
+  xmlFirstChildTrimmedText,
 } from "../xmlDocument.js";
+import { readSvdDeviceElement } from "./firmwareSvdXml.js";
 import {
   DEFAULT_SVD_EXPANDED_CHARS,
   DEFAULT_SVD_XML_NODES,
@@ -46,12 +42,6 @@ export type SvdInterruptParseError =
   | ParseFailureError<"unsupported">
   | ParseFailureError<"limit">;
 
-const trimmedText = (element: Element | undefined): string | null => {
-  if (element === undefined) return null;
-  const text = (element.textContent ?? "").trim();
-  return text.length > 0 ? `${text}` : null;
-};
-
 /**
  * An `<interrupt><value>`: CMSIS-SVD declares it `xs:integer`, so decimal with
  * an optional `+`. Hexadecimal `0x`/`0X` is also accepted because vendor files
@@ -83,32 +73,9 @@ export const parseSvdInterruptMap = (
   const maxExpandedChars =
     options?.maxExpandedChars ?? DEFAULT_SVD_EXPANDED_CHARS;
 
-  const docResult = parseXmlDocumentWithinNodeLimit(svdXml, {
-    maximumNodes: maxXmlNodes,
-    lineEndings: "normalize",
-  });
-  if (!docResult.ok) {
-    const failure = docResult.error;
-    if ("kind" in failure && failure.kind === "node-limit") {
-      return err(
-        decodeLimit(
-          "cmsis-svd",
-          `svd_xml exceeded the ${String(failure.maximum)}-node XML ceiling`,
-          { name: "max_svd_xml_nodes", maximum: failure.maximum },
-        ),
-      );
-    }
-    return err(failure);
-  }
-
-  const root = docResult.value.documentElement;
-  if (root === null || root.localName !== "device") {
-    return err(
-      malformedInput("cmsis-svd", "CMSIS-SVD root element must be <device>."),
-    );
-  }
-
-  const peripheralsEl = xmlFirstChildNamed(root, "peripherals");
+  const root = readSvdDeviceElement(svdXml, maxXmlNodes);
+  if (!root.ok) return root;
+  const peripheralsEl = xmlFirstChildNamed(root.value, "peripherals");
   const skipped: string[] = [];
   if (peripheralsEl === undefined) {
     return ok({ byIrq: new Map(), skipped });
@@ -155,7 +122,7 @@ export const parseSvdInterruptMap = (
     peripheralsEl,
     "peripheral",
   ).entries()) {
-    const periphName = trimmedText(xmlFirstChildNamed(periphEl, "name"));
+    const periphName = xmlFirstChildTrimmedText(periphEl, "name");
     const interrupts = xmlChildrenNamed(periphEl, "interrupt");
     if (periphName === null) {
       if (interrupts.length > 0) {
@@ -176,8 +143,8 @@ export const parseSvdInterruptMap = (
       boundByPeripheral.set(periphName, boundByIrq);
     }
     for (const intEl of interrupts) {
-      const intName = trimmedText(xmlFirstChildNamed(intEl, "name"));
-      const valueText = trimmedText(xmlFirstChildNamed(intEl, "value"));
+      const intName = xmlFirstChildTrimmedText(intEl, "name");
+      const valueText = xmlFirstChildTrimmedText(intEl, "value");
       const irqNumber = valueText === null ? null : parseIrqNumber(valueText);
       if (intName === null) {
         const skippedError =

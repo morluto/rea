@@ -68,7 +68,7 @@ export interface BfltExecutable {
   readonly metadata: BfltMetadata;
   readonly segments: readonly BfltSegment[];
   readonly limitations: readonly string[];
-  /** False when a header range or the compressed body could not be served. */
+  /** True when served segments cover the entire loader image. */
   readonly complete: boolean;
 }
 
@@ -401,6 +401,18 @@ export const parseBflt = (
     }
   } else if (relocCount === 0 && !oldFormat) {
     outOfRange = 0;
+  }
+  if (complete && image !== null) {
+    const source = compressedFrom === undefined ? "file" : "inflated image";
+    const reportUnmapped = (from: number, to: number): void => {
+      if (to <= from) return;
+      limitations.push(
+        `${String(to - from)} unmapped byte(s) at offset ${hex(from)} in the ${source} are not exposed as entries.`,
+      );
+      complete = false;
+    };
+    if (tableRead) reportUnmapped(dataEnd, relocStart);
+    reportUnmapped(tableRead ? relocEnd : dataEnd, image.length);
   }
   const truncated = relocations.length < relocCount && tableRead;
   if (truncated)

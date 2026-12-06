@@ -103,13 +103,19 @@ it("ranks a self-contained .NET release's own assemblies above counted runtime f
   const report = await inspect(root);
   expect(report.candidates.map(({ family }) => family)).toEqual(["dotnet"]);
   const rows = report.next_probes.map((probe) => [
+    probe.operation,
     pathsOf(report, [probe.file_id])[0],
     probe.priority,
   ]);
+  // The fixture embeds a manifest resource, so each assembly also gets a
+  // resource inventory probe beside its metadata probe.
   expect(rows).toEqual([
-    ["OpenRA.Game.dll", "application"],
-    ["RedAlert.dll", "application"],
-    ["BeaconLib.dll", "dependency"],
+    ["inspect_managed_artifact", "OpenRA.Game.dll", "application"],
+    ["inspect_artifact", "OpenRA.Game.dll", "application"],
+    ["inspect_managed_artifact", "RedAlert.dll", "application"],
+    ["inspect_artifact", "RedAlert.dll", "application"],
+    ["inspect_managed_artifact", "BeaconLib.dll", "dependency"],
+    ["inspect_artifact", "BeaconLib.dll", "dependency"],
   ]);
   expect(report.deferred_probes).toEqual([
     expect.objectContaining({

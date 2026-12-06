@@ -2,6 +2,7 @@ import {
   unknownTarget,
   type SessionTargetIdentity,
 } from "../domain/targetIdentity.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
 import {
   observeDebuggerLaunchFile,
@@ -144,8 +145,10 @@ const gdbLaunchUnavailable = (
     {
       ...details,
       userMessage: reason,
-      remediationAction:
+      remediationAction: toolSetupRemediation(
+        "gdb",
         "Set REA_GDB_COMMAND to an installed executable GDB command, or make that command available on PATH. Check execute permission on the command and search permission on its parent directories before retrying.",
+      ),
     },
   );
 };

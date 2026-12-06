@@ -1,5 +1,5 @@
 import {
-  machoSelectionAnswersArchitecture,
+  metadataReportAnswersSelection,
   metadataReportSubjectFacts,
 } from "../../domain/apple/machoTargetSelection.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
@@ -46,12 +46,7 @@ export class RustBinaryService {
               ? { kind: "summary" }
               : { kind: "rust", ...view }
             : undefined,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          machoSelectionAnswersArchitecture(
-            report.selected_slice,
-            parameters.architecture,
-          ),
+        validateReport: metadataReportAnswersSelection,
         buildEvidence: (value, identity, parameters) => {
           const section = value.auditable_metadata;
           return observedFileEvidence(

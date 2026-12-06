@@ -1,6 +1,7 @@
 import { deflateSync } from "node:zlib";
 import { pe } from "../../domain/binaryTarget.fixture.js";
 import {
+  marshalSmallTuple as smallTuple,
   pythonPycFixture,
   pythonPycHeader,
 } from "../../python/PythonPyc.fixture.js";
@@ -285,9 +286,6 @@ const marshalPair = (
     marshalString(module.name, module.internedName === true),
     smallTuple([int32(module.typeCode), int32(offset), int32(length)]),
   ]);
-
-const smallTuple = (items: readonly Buffer[]): Buffer =>
-  Buffer.concat([Buffer.from([0x29, items.length]), ...items]);
 
 const marshalString = (text: string | Buffer, interned: boolean): Buffer => {
   const body = Buffer.isBuffer(text) ? text : Buffer.from(text, "utf8");

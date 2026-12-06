@@ -476,30 +476,23 @@ function checkGraphInvariants(
     context,
   );
 
-  if (
-    canonicalJson(graph.languages, "Reference source graph") !==
-    canonicalJson(
-      historicalSourceLanguages(graph.entries),
-      "Reference source graph",
+  for (const [field, derive, message] of [
+    [
+      "languages",
+      historicalSourceLanguages,
+      "languages must be derived from file entries",
+    ],
+    [
+      "manifests",
+      historicalSourceManifests,
+      "manifests must be derived from classified file entries",
+    ],
+  ] as const)
+    if (
+      canonicalJson(graph[field], "Reference source graph") !==
+      canonicalJson(derive(graph.entries), "Reference source graph")
     )
-  )
-    context.addIssue({
-      code: "custom",
-      message: "languages must be derived from file entries",
-      path: ["languages"],
-    });
-  if (
-    canonicalJson(graph.manifests, "Reference source graph") !==
-    canonicalJson(
-      historicalSourceManifests(graph.entries),
-      "Reference source graph",
-    )
-  )
-    context.addIssue({
-      code: "custom",
-      message: "manifests must be derived from classified file entries",
-      path: ["manifests"],
-    });
+      context.addIssue({ code: "custom", message, path: [field] });
 
   const paths = new Set(graph.entries.map(({ path }) => path));
   checkRelationships(graph, paths, context);
