@@ -502,6 +502,38 @@ const formatProbes = (
         ]
       : [];
   }
+  if (format === "coreboot-cbfs") {
+    const hasCbfsEntry = inventory.occurrences.some(
+      (row) => row.format_metadata?.kind === "coreboot-cbfs-entry",
+    );
+    if (!hasCbfsEntry) return [];
+    const hasUncompressedCode = inventory.occurrences.some(
+      (row) =>
+        row.format_metadata?.kind === "coreboot-cbfs-entry" &&
+        row.format_metadata.compression === "none" &&
+        (row.format_metadata.cbfs_type === "stage" ||
+          row.format_metadata.cbfs_type === "legacy-stage" ||
+          row.format_metadata.cbfs_type === "bootblock" ||
+          row.format_metadata.cbfs_type === "self"),
+    );
+    const probes: ArtifactInspectionResult["next_probes"] = [
+      {
+        operation: "extract_artifact",
+        rationale:
+          "Extract CBFS components (stages, payloads, ACPI tables, microcode, or config) with extract_artifact into a fresh owned directory for downstream analysis.",
+        authority: "artifact-bytes",
+      },
+    ];
+    if (hasUncompressedCode) {
+      probes.push({
+        operation: "inspect_firmware_architecture_candidates",
+        rationale:
+          "Run inspect_firmware_architecture_candidates or open_binary on extracted uncompressed CBFS stages, bootblocks, or payloads.",
+        authority: "artifact-bytes",
+      });
+    }
+    return probes;
+  }
   if (format === "dotnet-resources") return dotnetResourcesProbes(inventory);
   if (format === "android-dtbo") return androidDtboProbes(inventory);
   if (format === "directory") return directoryProbes(inventory);

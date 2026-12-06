@@ -44,6 +44,7 @@ import {
   MCUBOOT_V1_REFUSAL,
 } from "./firmware/mcuboot.js";
 import { buildMcubootImage } from "./firmware/mcuboot.fixture.js";
+import { buildCorebootCbfsRom } from "./firmware/corebootCbfs.fixture.js";
 import { twoVolumeUbiImage } from "./firmware/ubiImage.fixture.js";
 import { buildIso9660Image } from "./iso9660/iso9660.fixture.js";
 import { ISO9660_DESCRIPTOR_OFFSET } from "./iso9660/iso9660Structures.js";
@@ -604,6 +605,15 @@ it("lets a prefix the table recognizes outrank whole-file firmware probes", () =
     false,
   );
   expect(recognizesArtifactPrefix(volume, volume.length)).toBe(false);
+});
+
+it("recognizes FMAP-backed and standalone LARCHIVE Coreboot CBFS ROMs", () => {
+  const fmapRom = buildCorebootCbfsRom({ includeFmap: true });
+  expect(recognize(fmapRom)).toMatchObject(recognizedFormat("coreboot-cbfs"));
+  const directCbfs = buildCorebootCbfsRom({ includeFmap: false });
+  expect(recognize(directCbfs)).toMatchObject(
+    recognizedFormat("coreboot-cbfs"),
+  );
 });
 
 /** Minimal Unix ar archive with the given members (SysV trailing `/` or BSD `#1/N`). */
