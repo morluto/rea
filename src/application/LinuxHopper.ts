@@ -8,7 +8,11 @@ import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 
-import { execFileBoundedOutput } from "../process/ExecFileBoundedOutput.js";
+import {
+  boundedStopLiveness,
+  execFileBoundedOutput,
+  type BoundedStopTransaction,
+} from "../process/ExecFileBoundedOutput.js";
 import { execFileOutput } from "../process/ExecFileOutput.js";
 import { ArtifactReaderFailure } from "../resources/index.js";
 import {
@@ -44,6 +48,14 @@ import { errorMessage } from "../kernel/errorMessage.js";
 
 /** Package-manager output retained per stream without stopping the command. */
 const PACKAGE_MANAGER_OUTPUT_BYTES = 64 * 1024;
+/**
+ * Stop a package transaction that is still running after 15 minutes.
+ * Hopper downloads use the same bound. A missing polkit agent or a held
+ * dpkg lock must not wait without a bound. The same grace is given to a
+ * privileged `timeout` before it sends KILL.
+ */
+const PACKAGE_MANAGER_COMPLETION_MS = 15 * 60_000;
+const PACKAGE_STOP_GRACE_SECONDS = 5;
 /**
  * The only host architecture the published Linux packages declare: `dpkg-deb`
  * reports `Architecture: amd64`, the RPM lead is `x86_64`, and `.PKGINFO` has
@@ -211,23 +223,60 @@ export interface LinuxPackageInstallFailure {
   readonly stderr: string;
   /** Whether the command produced more output than was retained. */
   readonly outputTruncated: boolean;
+  /**
+   * Present when the completion window ended the transaction. `signalDelivered`
+   * is false when the privileged process could not be signalled and may still
+   * be running.
+   */
+  readonly completionWindow?: {
+    readonly timeoutMs: number;
+    readonly signalDelivered: boolean;
+  };
+  /**
+   * The leader that was still this process when the stop was not delivered.
+   * Present only for that undelivered stop.
+   */
+  readonly unfinishedTransaction?: BoundedStopTransaction;
+  /**
+   * Processes other than the leader that may still read the staged archive.
+   * Present when a pipe stayed open after the leader exited, or when a stop
+   * left a recorded worker running.
+   */
+  readonly unfinishedDescendants?: readonly BoundedStopTransaction[];
+  /**
+   * True when that stop could not see every process that might still read
+   * the staged archive.
+   */
+  readonly censusIncomplete?: true;
+}
+
+/** Processes that may still read the staged archive after the package command. */
+interface PackageArchiveHold {
+  readonly unfinishedTransaction?: BoundedStopTransaction;
+  readonly unfinishedDescendants?: readonly BoundedStopTransaction[];
+  readonly censusIncomplete?: true;
 }
 
 /** Whether the package-manager step installed the verified package. */
 type LinuxPackageCommandOutcome =
-  | { readonly status: "installed" }
-  | {
+  | ({ readonly status: "installed" } & PackageArchiveHold)
+  | ({
       readonly status: "failed";
       readonly failure: LinuxPackageInstallFailure;
-    };
+    } & PackageArchiveHold);
 
 export type LinuxPackageInstallOutcome =
   | LinuxPackageCommandOutcome
-  | { readonly status: "cancelled"; readonly cause: unknown }
-  | {
+  | ({
+      readonly status: "cancelled";
+      readonly cause: unknown;
+      /** Present when the completion window had already ended that transaction. */
+      readonly failure?: LinuxPackageInstallFailure;
+    } & PackageArchiveHold)
+  | ({
       readonly status: "runtime_unavailable";
       readonly failure: LinuxHopperPythonError;
-    };
+    } & PackageArchiveHold);
 
 /** External effects required to install the official Linux package. */
 export interface LinuxHopperInstallHost {
@@ -342,6 +391,22 @@ export type LinuxHopperInstallResult =
 export interface LinuxHopperTemporaryCleanupFailure {
   readonly path: string;
   readonly reason: string;
+  /**
+   * `transaction-exit` means a package command may still read this directory.
+   * Cleanup removes it once every recorded process has exited and the census
+   * was complete. An incomplete census keeps the directory. Without a recorded
+   * process, cleanup keeps the directory.
+   */
+  readonly retainUntil?: "transaction-exit";
+  /** The leader recorded for a `transaction-exit` hold. */
+  readonly transaction?: BoundedStopTransaction;
+  /** Descendants that can still read the directory after the leader exits. */
+  readonly descendants?: readonly BoundedStopTransaction[];
+  /**
+   * The stop could not see every process that might still read this directory.
+   * A recorded leader's exit does not release the directory.
+   */
+  readonly censusIncomplete?: true;
 }
 
 /** Own failed temporary cleanup until a later retry succeeds. */
@@ -357,9 +422,25 @@ export class LinuxHopperTemporaryCleanupOwner {
 
   async retry(
     cleanup: (path: string) => Promise<void>,
+    liveness: (
+      transaction: BoundedStopTransaction,
+    ) => "running" | "exited" | "unreadable" = boundedStopLiveness,
   ): Promise<AnalysisCleanupObservation | undefined> {
     const failures: string[] = [];
-    for (const path of this.pending.keys()) {
+    for (const [path, failure] of this.pending) {
+      const identities = [
+        ...(failure.transaction === undefined ? [] : [failure.transaction]),
+        ...(failure.descendants ?? []),
+      ];
+      if (
+        failure.retainUntil === "transaction-exit" &&
+        (failure.censusIncomplete === true ||
+          identities.length === 0 ||
+          identities.some((identity) => liveness(identity) !== "exited"))
+      ) {
+        failures.push(`${path} remains: ${failure.reason}`);
+        continue;
+      }
       try {
         await cleanup(path);
         this.pending.delete(path);
@@ -455,6 +536,67 @@ export const readLinuxDistribution = async (
   }
 };
 
+const archiveHoldCleanup = (
+  path: string,
+  hold: PackageArchiveHold | undefined,
+): LinuxHopperTemporaryCleanupFailure | undefined => {
+  if (hold === undefined) return undefined;
+  const transaction = hold.unfinishedTransaction;
+  const descendants = hold.unfinishedDescendants;
+  const identified =
+    transaction !== undefined ||
+    (descendants !== undefined && descendants.length > 0);
+  if (!identified && hold.censusIncomplete !== true) return undefined;
+  return {
+    path,
+    reason:
+      "The package transaction may still be running and can still read this directory.",
+    retainUntil: "transaction-exit",
+    ...(transaction === undefined ? {} : { transaction }),
+    ...(descendants === undefined || descendants.length === 0
+      ? {}
+      : { descendants }),
+    ...(hold.censusIncomplete === true
+      ? { censusIncomplete: true as const }
+      : {}),
+  };
+};
+
+const holdSpread = (hold: PackageArchiveHold): PackageArchiveHold => ({
+  ...(hold.unfinishedTransaction === undefined
+    ? {}
+    : { unfinishedTransaction: hold.unfinishedTransaction }),
+  ...(hold.unfinishedDescendants === undefined ||
+  hold.unfinishedDescendants.length === 0
+    ? {}
+    : { unfinishedDescendants: hold.unfinishedDescendants }),
+  ...(hold.censusIncomplete === true
+    ? { censusIncomplete: true as const }
+    : {}),
+});
+
+/**
+ * Keep the staged archive while a recorded process can still read it, or
+ * while the census could not see every process. Delivery of the completion
+ * window does not drop a hold this failure still reports. A hold from an
+ * earlier command stays. An empty hold does not need the directory.
+ */
+const retainedStagingCleanup = (
+  result: LinuxHopperInstallResult,
+  path: string,
+  installedHold: PackageArchiveHold | undefined,
+): LinuxHopperTemporaryCleanupFailure | undefined => {
+  if (result.status !== "installed" && result.status !== "failed")
+    return undefined;
+  const failure =
+    result.status === "failed" ? result.packageFailure : undefined;
+  const current = failure === undefined ? {} : holdSpread(failure);
+  return archiveHoldCleanup(
+    path,
+    mergeArchiveHold(installedHold ?? {}, current),
+  );
+};
+
 /** Download, verify, install, and read back the official Hopper Linux package. */
 export const installLinuxHopper = async (
   host: LinuxHopperInstallHost,
@@ -472,6 +614,7 @@ export const installLinuxHopper = async (
       ...(distribution === undefined ? {} : { distribution }),
     };
   let temporary: string | undefined;
+  let installedHold: PackageArchiveHold | undefined;
   let result: LinuxHopperInstallResult;
   let stage: Extract<LinuxHopperInstallResult, { status: "failed" }>["reason"] =
     "release_metadata";
@@ -542,8 +685,9 @@ export const installLinuxHopper = async (
         archive,
         options,
       );
+      installedHold = holdSpread(install);
       if (install.status === "cancelled")
-        return cancelledInstall(install.cause);
+        return cancelledInstall(install.cause, install.failure);
       if (install.status === "failed")
         return {
           status: "failed",
@@ -587,6 +731,8 @@ export const installLinuxHopper = async (
     };
   }
   if (temporary === undefined) return result;
+  const retained = retainedStagingCleanup(result, temporary, installedHold);
+  if (retained !== undefined) return { ...result, cleanupFailure: retained };
   try {
     await host.cleanup(temporary);
     return result;
@@ -730,39 +876,88 @@ const closePublisherAndRetainedScopes = async (
 export const linuxSharedLibrariesAvailable = (output: string): boolean =>
   !/(?:=>\s+not found|error while loading shared libraries)/iu.test(output);
 
+const mergeArchiveHold = (
+  left: PackageArchiveHold,
+  right: PackageArchiveHold,
+): PackageArchiveHold => {
+  const descendants = [
+    ...(left.unfinishedTransaction !== undefined &&
+    right.unfinishedTransaction !== undefined
+      ? [left.unfinishedTransaction]
+      : []),
+    ...(left.unfinishedDescendants ?? []),
+    ...(right.unfinishedDescendants ?? []),
+  ];
+  const transaction = right.unfinishedTransaction ?? left.unfinishedTransaction;
+  return {
+    ...(transaction === undefined
+      ? {}
+      : { unfinishedTransaction: transaction }),
+    ...(descendants.length === 0 ? {} : { unfinishedDescendants: descendants }),
+    ...(left.censusIncomplete === true || right.censusIncomplete === true
+      ? { censusIncomplete: true as const }
+      : {}),
+  };
+};
+
+const installedPackage = (
+  hold: PackageArchiveHold,
+): LinuxPackageInstallOutcome => ({
+  status: "installed",
+  ...holdSpread(hold),
+});
+
+const withPriorHold = (
+  outcome: Exclude<LinuxPackageInstallOutcome, { status: "installed" }>,
+  prior: PackageArchiveHold,
+): LinuxPackageInstallOutcome => ({
+  ...outcome,
+  ...holdSpread(prior),
+});
+
 const installSystemPackage = async (
   family: LinuxPackageFamily,
   archive: string,
   environment: Readonly<NodeJS.ProcessEnv>,
   signal?: AbortSignal,
 ): Promise<LinuxPackageInstallOutcome> => {
-  const cancelled = (): LinuxPackageInstallOutcome => ({
+  const cancelled = (): Extract<
+    LinuxPackageInstallOutcome,
+    { status: "cancelled" }
+  > => ({
     status: "cancelled",
     cause: signal?.reason,
   });
   const isRoot = process.getuid?.() === 0;
+  let hold: PackageArchiveHold = {};
   for (const command of linuxPackageManagerCommands(family, archive, isRoot)) {
-    if (isAborted(signal)) return cancelled();
-    // Let a running package transaction settle; do not start another after
-    // the caller cancels. Interrupting dpkg can leave configured state partial.
-    const result = await runPackageManagerCommand(command, environment);
-    if (result.status === "failed") return result;
+    if (isAborted(signal)) return withPriorHold(cancelled(), hold);
+    // The completion window is the only stop. Caller cancellation does not
+    // signal a running transaction, because interrupting dpkg can leave
+    // configured state partial. A hold from an earlier command stays when
+    // this command fails or the caller has aborted.
+    const result = await runPackageManagerCommand(command, environment, signal);
+    if (result.status !== "installed") return withPriorHold(result, hold);
+    hold = mergeArchiveHold(hold, result);
   }
-  if (isAborted(signal)) return cancelled();
-  if (family !== "deb") return { status: "installed" };
+  if (isAborted(signal)) return withPriorHold(cancelled(), hold);
+  if (family !== "deb") return installedPackage(hold);
 
   // Ubuntu splits the executable/stdlib from the embedding library. Resolve
   // the installed distribution interpreter only after python3 is configured.
   const python = await inspectLinuxHopperPythonRuntime(environment, signal);
-  if (isAborted(signal)) return cancelled();
-  if (!python.ok) return pythonInspectionFailure(python.error);
-  if (python.value.library.status === "loadable")
-    return { status: "installed" };
+  if (isAborted(signal)) return withPriorHold(cancelled(), hold);
+  if (!python.ok)
+    return withPriorHold(pythonInspectionFailure(python.error), hold);
+  if (python.value.library.status === "loadable") return installedPackage(hold);
   if (python.value.library.status === "unknown")
-    return {
-      status: "runtime_unavailable",
-      failure: linuxHopperPythonUnavailable(python.value.library),
-    };
+    return withPriorHold(
+      {
+        status: "runtime_unavailable",
+        failure: linuxHopperPythonUnavailable(python.value.library),
+      },
+      hold,
+    );
   const packageName = "libpython" + python.value.version.join(".");
   const libraryPath = python.value.library.path;
   // Only the standard Ubuntu shared ABI/layout establishes this APT mapping.
@@ -773,32 +968,41 @@ const installSystemPackage = async (
       posix.dirname(libraryPath),
     )
   )
-    return {
-      status: "runtime_unavailable",
-      failure: new LinuxHopperPythonError(
-        "configuration_unknown",
-        "Cannot determine the matching APT runtime package for " +
-          libraryPath +
-          ". Repair this interpreter's shared runtime before retrying.",
-      ),
-    };
-  if (isAborted(signal)) return cancelled();
+    return withPriorHold(
+      {
+        status: "runtime_unavailable",
+        failure: new LinuxHopperPythonError(
+          "configuration_unknown",
+          "Cannot determine the matching APT runtime package for " +
+            libraryPath +
+            ". Repair this interpreter's shared runtime before retrying.",
+        ),
+      },
+      hold,
+    );
+  if (isAborted(signal)) return withPriorHold(cancelled(), hold);
   const installed = await runPackageManagerCommand(
     debianPythonLibraryCommand(packageName, isRoot),
     environment,
+    signal,
   );
-  if (installed.status === "failed") return installed;
-  if (isAborted(signal)) return cancelled();
+  if (installed.status !== "installed") return withPriorHold(installed, hold);
+  hold = mergeArchiveHold(hold, installed);
+  if (isAborted(signal)) return withPriorHold(cancelled(), hold);
   // A successful APT exit is not proof that the selected runtime can load.
   const verified = await inspectLinuxHopperPythonRuntime(environment, signal);
-  if (isAborted(signal)) return cancelled();
-  if (!verified.ok) return pythonInspectionFailure(verified.error);
+  if (isAborted(signal)) return withPriorHold(cancelled(), hold);
+  if (!verified.ok)
+    return withPriorHold(pythonInspectionFailure(verified.error), hold);
   if (verified.value.library.status !== "loadable")
-    return {
-      status: "runtime_unavailable",
-      failure: linuxHopperPythonUnavailable(verified.value.library),
-    };
-  return { status: "installed" };
+    return withPriorHold(
+      {
+        status: "runtime_unavailable",
+        failure: linuxHopperPythonUnavailable(verified.value.library),
+      },
+      hold,
+    );
+  return installedPackage(hold);
 };
 
 /** Retain the publisher's error and any vendor request facts it observed. */
@@ -813,15 +1017,19 @@ const publisherFailure = (
   ...(error.download === undefined ? {} : { download: error.download }),
 });
 
-const cancelledInstall = (cause: unknown): LinuxHopperInstallResult => ({
+const cancelledInstall = (
+  cause: unknown,
+  packageFailure?: LinuxPackageInstallFailure,
+): LinuxHopperInstallResult => ({
   status: "failed",
   reason: "cancelled",
   cancellationReason: cause,
+  ...(packageFailure === undefined ? {} : { packageFailure }),
 });
 
 const pythonInspectionFailure = (
   failure: LinuxHopperPythonError,
-): LinuxPackageInstallOutcome =>
+): Exclude<LinuxPackageInstallOutcome, { status: "installed" }> =>
   failure.reason === "cancelled"
     ? { status: "cancelled", cause: failure.cause }
     : { status: "runtime_unavailable", failure };
@@ -829,16 +1037,41 @@ const pythonInspectionFailure = (
 interface PackageCommand {
   readonly executable: string;
   readonly args: readonly string[];
+  /** True when GNU timeout owns the deadline, including after this process exits. */
+  readonly completionBounded: boolean;
 }
+
+const timeoutCommand = (
+  executable: string,
+  args: readonly string[],
+): PackageCommand => ({
+  executable: "/usr/bin/timeout",
+  args: [
+    "--signal=TERM",
+    `--kill-after=${PACKAGE_STOP_GRACE_SECONDS}s`,
+    `${PACKAGE_MANAGER_COMPLETION_MS / 1000}s`,
+    executable,
+    ...args,
+  ],
+  completionBounded: true,
+});
 
 const withPackagePrivilege = (
   executable: string,
   args: readonly string[],
   isRoot: boolean,
-): PackageCommand =>
-  isRoot
-    ? { executable, args }
-    : { executable: "pkexec", args: [executable, ...args] };
+): PackageCommand => {
+  const bounded = timeoutCommand(executable, args);
+  // GNU timeout owns the deadline after this process exits. pkexec is only
+  // the non-root authorization step.
+  return isRoot
+    ? bounded
+    : {
+        executable: "pkexec",
+        args: [bounded.executable, ...bounded.args],
+        completionBounded: true,
+      };
+};
 
 const debianPythonLibraryCommand = (
   packageName: string,
@@ -849,24 +1082,68 @@ const debianPythonLibraryCommand = (
 const runPackageManagerCommand = async (
   command: PackageCommand,
   environment: Readonly<NodeJS.ProcessEnv>,
-): Promise<LinuxPackageCommandOutcome> => {
+  signal?: AbortSignal,
+): Promise<
+  | LinuxPackageCommandOutcome
+  | Extract<LinuxPackageInstallOutcome, { status: "cancelled" }>
+> => {
+  if (isAborted(signal)) return { status: "cancelled", cause: signal.reason };
   const output = await execFileBoundedOutput(command.executable, command.args, {
     env: environment,
     limit: PACKAGE_MANAGER_OUTPUT_BYTES,
+    timeoutMs: PACKAGE_MANAGER_COMPLETION_MS,
   });
-  return output.exitCode === 0
-    ? { status: "installed" }
-    : {
-        status: "failed",
-        failure: {
-          command: formatCommandForDisplay(command.executable, command.args),
-          exitCode: output.exitCode,
-          // Preserve the separately captured streams and truncation marker.
-          stdout: output.stdout,
-          stderr: output.stderr,
-          outputTruncated: output.outputTruncated,
-        },
-      };
+  // A transaction that exits 0 finished. A timeout that races that exit
+  // does not replace the successful result. A descendant or an incomplete
+  // census still keeps the staged archive.
+  // GNU timeout can report 124 when its immediate child exits with workers
+  // still running. SIGKILL or 137 can mean the wrapper itself was stopped.
+  // Without our own stop observation the archive may still be in use.
+  const unconfirmedWrappedStop =
+    command.completionBounded &&
+    output.stopped === undefined &&
+    (output.exitCode === 124 ||
+      output.exitCode === "SIGKILL" ||
+      output.exitCode === 137);
+  const archiveHold: PackageArchiveHold = {
+    ...holdSpread(output),
+    ...(unconfirmedWrappedStop ? { censusIncomplete: true as const } : {}),
+  };
+  if (output.exitCode === 0) return { status: "installed", ...archiveHold };
+  const windowElapsed =
+    output.stopped === "timeout" ||
+    (command.completionBounded && output.exitCode === 124);
+  // A transaction that already produced its own exit status keeps that
+  // failure. Caller cancellation replaces only a process the window ended.
+  const ownStatus =
+    typeof output.exitCode === "number" &&
+    !(command.completionBounded && output.exitCode === 124);
+  // An explicit miss means the privileged process may still be running.
+  // Omission is not that miss: the caller can still cancel.
+  const stopUndelivered =
+    output.stopped === "timeout" && output.signalDelivered === false;
+  const failure: LinuxPackageInstallFailure = {
+    command: formatCommandForDisplay(command.executable, command.args),
+    exitCode: output.exitCode,
+    stdout: output.stdout,
+    stderr: output.stderr,
+    outputTruncated: output.outputTruncated,
+    ...(windowElapsed
+      ? {
+          completionWindow: {
+            timeoutMs: PACKAGE_MANAGER_COMPLETION_MS,
+            signalDelivered:
+              output.stopped === "timeout"
+                ? output.signalDelivered === true
+                : true,
+          },
+        }
+      : {}),
+    ...archiveHold,
+  };
+  if (windowElapsed && isAborted(signal) && !ownStatus && !stopUndelivered)
+    return { status: "cancelled", cause: signal.reason, failure };
+  return { status: "failed", failure };
 };
 
 /** Preserve argument boundaries in a command shown to the user. */
