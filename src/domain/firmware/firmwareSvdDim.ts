@@ -22,10 +22,14 @@ export interface SvdExpandedRegister {
 }
 
 export type SvdCharCharger = (chars: number) => SvdTreeParseError | null;
+export type SvdStepCharger = (
+  steps: number,
+  fallbackCharWeight?: number,
+) => SvdTreeParseError | null;
 
 export interface SvdTreeBudgets {
   readonly chargeChars: SvdCharCharger;
-  readonly chargeSteps: SvdCharCharger;
+  readonly chargeSteps: SvdStepCharger;
   readonly chargeRegisters: SvdCharCharger;
 }
 
@@ -313,7 +317,7 @@ export const normalizedSvdDescription = (
 export const getPrunedSvdTreeChildren = (
   container: Element,
   caches: SvdTreeCaches,
-  chargeSteps: SvdCharCharger,
+  chargeSteps: SvdStepCharger,
   skipped?: string[],
 ): Result<readonly Element[], SvdTreeParseError> => {
   const cached = caches.prunedChildrenCache.get(container);
@@ -356,12 +360,12 @@ export const getPrunedSvdTreeChildren = (
 export const mergeSvdTreeChildren = (
   parentChildren: readonly Element[],
   childChildren: readonly Element[],
-  chargeChars: SvdCharCharger,
+  chargeSteps: SvdStepCharger,
   caches?: SvdTreeCaches,
 ): Result<readonly Element[], SvdTreeParseError> => {
   if (childChildren.length === 0) return ok(parentChildren);
   if (parentChildren.length === 0) return ok(childChildren);
-  const limitErr = chargeChars(parentChildren.length + childChildren.length);
+  const limitErr = chargeSteps(parentChildren.length + childChildren.length);
   if (limitErr !== null) return err(limitErr);
   const merged: Element[] = [];
   const indexByKey = new Map<string, number>();
@@ -487,7 +491,10 @@ const populateDimLookup = (
   if (index.dimByName !== null) return ok(index.dimByName);
   const builtDim = new Map<string, IndexedElementHit>();
   for (const candidate of index.dimCandidates) {
-    const stepErr = budgets.chargeSteps(candidate.count);
+    const stepErr = budgets.chargeSteps(
+      candidate.count,
+      CHAR_COST_PER_WORK_ITEM,
+    );
     if (stepErr !== null) return err(stepErr);
     const tokensRes = resolveSvdDimTokens(
       candidate.element,

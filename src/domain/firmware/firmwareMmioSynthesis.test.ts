@@ -866,4 +866,24 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       ).toBe(false);
     }
   });
+
+  it("keeps compact multi-hop derivedFrom SVDs within the default inspect_firmware_mmio allowance", () => {
+    const regs: string[] = [
+      `<register><name>B0</name><addressOffset>0x0</addressOffset></register>`,
+      `<register derivedFrom="B0"><name>B1</name><addressOffset>0x4</addressOffset></register>`,
+      `<register derivedFrom="B1"><name>B2</name><addressOffset>0x8</addressOffset></register>`,
+    ];
+    for (let i = 0; i < 16_000; i += 1) {
+      regs.push(
+        `<register derivedFrom="B2"><name>R${String(i)}</name><addressOffset>0x${((i + 3) * 4).toString(16)}</addressOffset></register>`,
+      );
+    }
+    const svd = parseSvdPeripheralMap(
+      `<device><peripherals><peripheral><name>P0</name><baseAddress>0x40000000</baseAddress><registers>${regs.join("")}</registers></peripheral></peripherals></device>`,
+    );
+    expect(svd.ok).toBe(true);
+    if (svd.ok) {
+      expect(svd.value.peripherals[0]?.registers.size).toBe(16_003);
+    }
+  });
 });

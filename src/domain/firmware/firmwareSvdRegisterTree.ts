@@ -7,6 +7,7 @@ import {
   type DerivedLookupContext,
 } from "./firmwareSvdDerivedLookup.js";
 import {
+  CHAR_COST_PER_WORK_ITEM,
   countSvdDimPlaceholders,
   formatSvdDimName,
   getOwningPeripheralName,
@@ -313,7 +314,10 @@ const emitTreeItemInstances = (spec: {
     tokens = tokensRes.value;
   }
 
-  const stepErr = ctx.budgets.chargeSteps(count);
+  const stepErr = ctx.budgets.chargeSteps(
+    count,
+    tag === "cluster" ? CHAR_COST_PER_WORK_ITEM : 0,
+  );
   if (stepErr !== null) return err(stepErr);
   if (tag === "register") {
     const regErr = ctx.budgets.chargeRegisters(count);
