@@ -30,7 +30,6 @@ import {
   buildResolvedSvdCatalogSteps,
   chargeSvdChars,
   resolveSvdPeripheralLayoutsSteps,
-  type PeriphScopeState,
   type RawPeriph,
   type ResolvedRegisterEntry,
   type SvdCharBudget,
@@ -374,131 +373,102 @@ function* parseSvdDocumentTemplatesSteps(
   return ok(periphTpls);
 }
 
-const buildOwnMmioOffsetMap = (
-  raw: RawPeriph,
-  scope: PeriphScopeState | undefined,
-): {
-  readonly ownOffsets: ReadonlyMap<bigint, SvdRegisterDescriptor>;
-  readonly ownMaxRegEnd: bigint;
-} => {
-  const ownOffsets = new Map<bigint, SvdRegisterDescriptor>();
-  let ownMaxRegEnd = 4n;
-  for (const r of raw.ownRegisters) {
-    const resolved: ResolvedRegisterEntry | null =
-      scope?.localResolved.get(r.regKey) ?? null;
-    const regName = resolved !== null ? resolved.displayName : r.displayName;
-    const sizeBits =
-      resolved !== null
-        ? resolved.explicitBitWidth
-        : (r.ownBitWidth ?? r.clusterBitWidth);
-    const byteWidth = BigInt(Math.max(1, (sizeBits ?? 32) >> 3));
-    const end = r.relOffset + byteWidth;
-    if (end > MAX_ADDR_SPACE_END) continue;
-    if (end > ownMaxRegEnd) ownMaxRegEnd = end;
-    const prior = ownOffsets.get(r.relOffset);
-    if (prior !== undefined && prior.name !== regName) {
-      ownOffsets.set(r.relOffset, { name: null, sizeBits });
-    } else if (prior === undefined) {
-      ownOffsets.set(r.relOffset, { name: regName, sizeBits });
-    }
-  }
-  return { ownOffsets, ownMaxRegEnd };
-};
-
-interface ResolvedMmioLayout {
-  readonly addressBlocks: readonly SvdAddressBlockRange[] | null;
+interface ProjectedMmioRegisters {
   readonly registers: ReadonlyMap<bigint, SvdRegisterDescriptor>;
   readonly maxRegEnd: bigint;
 }
 
-const resolveMmioLayoutIteratively = (
+const buildMmioRegistersFromResolved = (
+  resolvedMap: ReadonlyMap<string, ResolvedRegisterEntry>,
+): ProjectedMmioRegisters => {
+  const registers = new Map<bigint, SvdRegisterDescriptor>();
+  let maxRegEnd = 4n;
+  for (const entry of resolvedMap.values()) {
+    const sizeBits = entry.explicitBitWidth;
+    const byteWidth = BigInt(Math.max(1, (sizeBits ?? 32) >> 3));
+    const end = entry.relOffset + byteWidth;
+    if (end > MAX_ADDR_SPACE_END) continue;
+    if (end > maxRegEnd) maxRegEnd = end;
+    const prior = registers.get(entry.relOffset);
+    if (prior !== undefined && prior.name !== entry.displayName) {
+      registers.set(entry.relOffset, { name: null, sizeBits });
+    } else if (prior === undefined) {
+      registers.set(entry.relOffset, { name: entry.displayName, sizeBits });
+    }
+  }
+  return { registers, maxRegEnd };
+};
+
+const resolveAddressBlocksIteratively = (
   start: RawPeriph,
   rawByName: ReadonlyMap<string, RawPeriph>,
-  scopeByPeriph: ReadonlyMap<string, PeriphScopeState>,
-  memo: Map<string, ResolvedMmioLayout>,
-): ResolvedMmioLayout => {
-  const cached = memo.get(start.name);
-  if (cached !== undefined) return cached;
+  memo: Map<string, readonly SvdAddressBlockRange[] | null>,
+): readonly SvdAddressBlockRange[] | null => {
+  if (memo.has(start.name)) return memo.get(start.name)!;
 
   const chain: RawPeriph[] = [];
   let cursor: RawPeriph | undefined = start;
   while (cursor !== undefined && !memo.has(cursor.name)) {
     chain.push(cursor);
-    cursor =
+    if (
+      (cursor.ownAddressBlocks ?? null) !== null ||
       cursor.derivedFrom === null
-        ? undefined
-        : rawByName.get(cursor.derivedFrom);
+    ) {
+      break;
+    }
+    cursor = rawByName.get(cursor.derivedFrom);
   }
 
   for (let i = chain.length - 1; i >= 0; i -= 1) {
     const node = chain[i]!;
-    const { ownOffsets, ownMaxRegEnd } = buildOwnMmioOffsetMap(
-      node,
-      scopeByPeriph.get(node.name),
-    );
     const ownBlocks = node.ownAddressBlocks ?? null;
-    if (node.derivedFrom === null) {
-      memo.set(node.name, {
-        addressBlocks: ownBlocks,
-        registers: ownOffsets,
-        maxRegEnd: ownMaxRegEnd,
-      });
-      continue;
+    if (ownBlocks !== null || node.derivedFrom === null) {
+      memo.set(node.name, ownBlocks);
+    } else {
+      memo.set(node.name, memo.get(node.derivedFrom) ?? null);
     }
-    const parent = memo.get(node.derivedFrom)!;
-    const addressBlocks = ownBlocks !== null ? ownBlocks : parent.addressBlocks;
-    if (ownOffsets.size === 0) {
-      memo.set(node.name, {
-        addressBlocks,
-        registers: parent.registers,
-        maxRegEnd: parent.maxRegEnd,
-      });
-      continue;
-    }
-    if (parent.registers.size === 0) {
-      memo.set(node.name, {
-        addressBlocks,
-        registers: ownOffsets,
-        maxRegEnd: ownMaxRegEnd,
-      });
-      continue;
-    }
-    const merged = new Map<bigint, SvdRegisterDescriptor>(parent.registers);
-    for (const [off, desc] of ownOffsets) merged.set(off, desc);
-    memo.set(node.name, {
-      addressBlocks,
-      registers: merged,
-      maxRegEnd:
-        ownMaxRegEnd > parent.maxRegEnd ? ownMaxRegEnd : parent.maxRegEnd,
-    });
   }
-  return memo.get(start.name)!;
+  return memo.get(start.name) ?? null;
 };
 
 const assembleMmioPeripheralBlocks = (
   rawList: readonly RawPeriph[],
   rawByName: ReadonlyMap<string, RawPeriph>,
-  scopeByPeriph: ReadonlyMap<string, PeriphScopeState>,
+  periphMemo: ReadonlyMap<string, ReadonlyMap<string, ResolvedRegisterEntry>>,
   budget: SvdCharBudget,
 ): Result<SvdPeripheralBlock[], SvdPeripheralParseError> => {
-  const layoutMemo = new Map<string, ResolvedMmioLayout>();
+  const blockMemo = new Map<string, readonly SvdAddressBlockRange[] | null>();
+  const regProjectionCache = new WeakMap<
+    ReadonlyMap<string, ResolvedRegisterEntry>,
+    ProjectedMmioRegisters
+  >();
   const peripherals: SvdPeripheralBlock[] = [];
   for (const raw of rawList) {
-    const layout = resolveMmioLayoutIteratively(
+    const addressBlocks = resolveAddressBlocksIteratively(
       raw,
       rawByName,
-      scopeByPeriph,
-      layoutMemo,
+      blockMemo,
     );
+    const resolvedMap = periphMemo.get(raw.name);
+    let projected =
+      resolvedMap !== undefined
+        ? regProjectionCache.get(resolvedMap)
+        : undefined;
+    if (projected === undefined && resolvedMap !== undefined) {
+      projected = buildMmioRegistersFromResolved(resolvedMap);
+      regProjectionCache.set(resolvedMap, projected);
+    }
+    const maxRegEnd = projected?.maxRegEnd ?? 4n;
+    const registers = projected?.registers ?? new Map();
     const effectiveBlocks: readonly SvdAddressBlockRange[] =
-      layout.addressBlocks !== null
-        ? layout.addressBlocks
+      addressBlocks !== null
+        ? addressBlocks
         : [
             {
               offset: 0n,
               size:
-                layout.maxRegEnd > DEFAULT_UNDECLARED_SPAN
-                  ? layout.maxRegEnd
+                maxRegEnd > DEFAULT_UNDECLARED_SPAN
+                  ? maxRegEnd
                   : DEFAULT_UNDECLARED_SPAN,
             },
           ];
@@ -514,7 +484,7 @@ const assembleMmioPeripheralBlocks = (
       name: raw.name,
       baseAddress: raw.base,
       addressBlocks: effectiveBlocks,
-      registers: layout.registers,
+      registers,
     });
   }
   peripherals.sort((a, b) =>
@@ -656,7 +626,7 @@ export const parseSvdPeripheralMap = (
   const assembled = assembleMmioPeripheralBlocks(
     rawList,
     rawByName,
-    layoutRes.value.scopeByPeriph,
+    layoutRes.value.periphMemo,
     budget,
   );
   if (!assembled.ok) return assembled;

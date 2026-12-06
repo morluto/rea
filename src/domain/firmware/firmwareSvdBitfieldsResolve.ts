@@ -25,6 +25,7 @@ import {
   type ReboundFieldsMemo,
   copyInheritedParentMapSteps,
   mergeRegisterFieldsSteps,
+  rebindInheritedRegisterSteps,
 } from "./firmwareSvdScopeMerge.js";
 import { chargeBulkChars } from "./firmwareSvdValueParsers.js";
 
@@ -105,7 +106,7 @@ export interface RawPeriph {
   readonly ownRegisters: readonly RawRegisterEntry[];
 }
 
-export interface PeriphScopeState {
+interface PeriphScopeState {
   readonly periphName: string;
   readonly localRawByKey: ReadonlyMap<string, RawRegisterEntry>;
   readonly localResolved: Map<string, ResolvedRegisterEntry | null>;
@@ -239,16 +240,66 @@ function* finalizeResolvedRegisterSteps(
   return null;
 }
 
-const lookupSamePeriphInheritedReg = (
+type RegTargetLookup =
+  | { readonly kind: "missing" }
+  | {
+      readonly kind: "memo";
+      readonly entry: ResolvedRegisterEntry;
+      readonly ownerName: string;
+    }
+  | {
+      readonly kind: "raw";
+      readonly scope: PeriphScopeState;
+      readonly raw: RawRegisterEntry;
+      readonly ownerName: string;
+    };
+
+function* findDeclaringRegisterTargetSteps(
   ctx: ResolveContext,
-  periphName: string,
+  startPeriphName: string,
   rKey: string,
-): ResolvedRegisterEntry | null => {
-  const ownP = ctx.rawByName.get(periphName);
-  return ownP?.derivedFrom != null
-    ? (ctx.periphMemo.get(ownP.derivedFrom)?.get(rKey) ?? null)
-    : null;
-};
+  chargeHops: boolean,
+): Generator<
+  "step",
+  Result<RegTargetLookup, ParseFailureError<"limit">>,
+  void
+> {
+  const seen = new Set<string>();
+  let curr = ctx.rawByName.get(startPeriphName);
+  while (curr !== undefined) {
+    if ((++ctx.steps & 0x3ff) === 0) yield "step";
+    if (seen.has(curr.name)) return ok({ kind: "missing" });
+    seen.add(curr.name);
+    if (ctx.periphMemo.has(curr.name)) {
+      const entry = ctx.periphMemo.get(curr.name)!.get(rKey);
+      return ok(
+        entry !== undefined
+          ? { kind: "memo", entry, ownerName: curr.name }
+          : { kind: "missing" },
+      );
+    }
+    if (chargeHops) {
+      const hopLim = chargeSvdChars(ctx.budget, curr.name.length + 4);
+      if (hopLim !== null) return err(hopLim);
+    }
+    const scopeRes = yield* getOrCreateScopeSteps(ctx, curr);
+    if (!scopeRes.ok) return scopeRes;
+    const rawTarget = scopeRes.value.localRawByKey.get(rKey);
+    if (rawTarget !== undefined) {
+      return ok({
+        kind: "raw",
+        scope: scopeRes.value,
+        raw: rawTarget,
+        ownerName: curr.name,
+      });
+    }
+    curr =
+      curr.derivedFrom === null
+        ? undefined
+        : ctx.rawByName.get(curr.derivedFrom);
+  }
+  return ok({ kind: "missing" });
+}
 
 function* finishRegTaskSteps(
   ctx: ResolveContext,
@@ -259,21 +310,45 @@ function* finishRegTaskSteps(
   ctx.regVisiting.delete(visitKey);
   const { pName, rKey } = resolveDerivedRegTarget(ctx, scope, raw);
   const samePeriph = pName === scope.periphName;
-  const baseResolved = samePeriph
-    ? (scope.localResolved.get(rKey) ??
-      lookupSamePeriphInheritedReg(ctx, scope.periphName, rKey))
-    : (ctx.periphMemo.get(pName)?.get(rKey) ??
-      ctx.scopeByPeriph.get(pName)?.localResolved.get(rKey) ??
-      null);
-  if (baseResolved === null) {
+  const targetRes = yield* findDeclaringRegisterTargetSteps(
+    ctx,
+    pName,
+    rKey,
+    false,
+  );
+  if (!targetRes.ok) return targetRes.error;
+  const target = targetRes.value;
+  const rawBase =
+    target.kind === "memo"
+      ? target.entry
+      : target.kind === "raw"
+        ? (target.scope.localResolved.get(target.raw.regKey) ?? null)
+        : null;
+  if (rawBase === null || target.kind === "missing") {
     ctx.unresolved.add(
       `${scope.periphName}.${raw.svdPath}->${raw.derivedFrom!}`,
     );
     scope.localResolved.set(raw.regKey, null);
     return null;
   }
+  let effectiveBase = rawBase;
+  if (target.ownerName !== pName) {
+    const defRes = yield* resolvePeriphDefaultsSteps(ctx, pName);
+    if (!defRes.ok) return defRes.error;
+    const reboundRes = yield* rebindInheritedRegisterSteps(
+      ctx.budget,
+      ctx.rebindMemo,
+      rawBase,
+      {
+        bitWidth: rawBase.explicitBitWidth ?? defRes.value.bitWidth,
+        regAccess: rawBase.explicitAccess ?? defRes.value.access,
+      },
+    );
+    if (!reboundRes.ok) return reboundRes.error;
+    effectiveBase = reboundRes.value;
+  }
   return yield* finalizeResolvedRegisterSteps(ctx, scope, raw, {
-    resolved: baseResolved,
+    resolved: effectiveBase,
     samePeriph,
   });
 }
@@ -285,34 +360,24 @@ function* pushDerivedRegDependencySteps(
   raw: RawRegisterEntry,
 ): Generator<"step", Result<boolean, ParseFailureError<"limit">>, void> {
   const { pName, rKey } = resolveDerivedRegTarget(ctx, scope, raw);
-  const targetPeriph = ctx.rawByName.get(pName);
-  if (targetPeriph === undefined) return ok(false);
-  if (pName === scope.periphName) {
-    const sibRaw = scope.localRawByKey.get(rKey);
-    if (
-      sibRaw === undefined &&
-      lookupSamePeriphInheritedReg(ctx, pName, rKey) === null
-    ) {
-      return ok(false);
-    }
-    stack.push({ kind: "reg", scope, raw, stage: "finish" });
-    if (sibRaw !== undefined) {
-      stack.push({ kind: "reg", scope, raw: sibRaw, stage: "enter" });
-    }
-    return ok(true);
-  }
-  const scopeRes = yield* getOrCreateScopeSteps(ctx, targetPeriph);
-  if (!scopeRes.ok) return scopeRes;
-  const targetScope = scopeRes.value;
-  const sibRaw = targetScope.localRawByKey.get(rKey);
+  const targetRes = yield* findDeclaringRegisterTargetSteps(
+    ctx,
+    pName,
+    rKey,
+    true,
+  );
+  if (!targetRes.ok) return targetRes;
+  const target = targetRes.value;
+  if (target.kind === "missing") return ok(false);
   stack.push({ kind: "reg", scope, raw, stage: "finish" });
-  if (!ctx.periphMemo.has(pName) && !ctx.periphVisiting.has(pName)) {
-    stack.push({ kind: "periph", p: targetPeriph, stage: "enter" });
-  } else if (ctx.periphVisiting.has(pName) && sibRaw !== undefined) {
+  if (
+    target.kind === "raw" &&
+    !target.scope.localResolved.has(target.raw.regKey)
+  ) {
     stack.push({
       kind: "reg",
-      scope: targetScope,
-      raw: sibRaw,
+      scope: target.scope,
+      raw: target.raw,
       stage: "enter",
     });
   }
@@ -506,7 +571,6 @@ function* resolvePeripheralMapSteps(
 
 export interface ResolvedSvdPeripheralLayouts {
   readonly periphMemo: Map<string, ReadonlyMap<string, ResolvedRegisterEntry>>;
-  readonly scopeByPeriph: ReadonlyMap<string, PeriphScopeState>;
   readonly unresolved: Set<string>;
 }
 
@@ -551,7 +615,6 @@ export function* resolveSvdPeripheralLayoutsSteps(
   }
   return ok({
     periphMemo: ctx.periphMemo,
-    scopeByPeriph: ctx.scopeByPeriph,
     unresolved: ctx.unresolved,
   });
 }

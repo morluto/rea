@@ -168,18 +168,79 @@ export function* resolvePeriphDefaultsSteps(
   return ok(resolved);
 }
 
-const hasRegInPeriph = (
-  localRawByKey: ReadonlyMap<string, RawRegisterEntry>,
-  inheritedRegs: ReadonlyMap<string, ResolvedRegisterEntry> | undefined,
+const hasRegInPeripheralOwner = (
+  ctx: {
+    readonly rawByName: ReadonlyMap<string, RawPeriph>;
+    readonly rawKeyMapCache?: WeakMap<
+      readonly RawRegisterEntry[],
+      ReadonlyMap<string, RawRegisterEntry>
+    >;
+    readonly periphMemo: ReadonlyMap<
+      string,
+      ReadonlyMap<string, ResolvedRegisterEntry>
+    >;
+    readonly scopeByPeriph?: ReadonlyMap<
+      string,
+      { readonly localRawByKey: ReadonlyMap<string, RawRegisterEntry> }
+    >;
+  },
+  periphName: string,
   rKey: string,
-): boolean => localRawByKey.has(rKey) || inheritedRegs?.has(rKey) === true;
+): boolean => {
+  const local = ctx.scopeByPeriph?.get(periphName)?.localRawByKey;
+  if (local?.has(rKey)) return true;
+  const memo = ctx.periphMemo.get(periphName);
+  if (memo?.has(rKey)) return true;
+  const rawP = ctx.rawByName.get(periphName);
+  return (
+    rawP !== undefined &&
+    ctx.rawKeyMapCache?.get(rawP.ownRegisters)?.has(rKey) === true
+  );
+};
+
+const hasInheritedRegInAncestors = (
+  ctx: {
+    readonly rawByName: ReadonlyMap<string, RawPeriph>;
+    readonly rawKeyMapCache?: WeakMap<
+      readonly RawRegisterEntry[],
+      ReadonlyMap<string, RawRegisterEntry>
+    >;
+    readonly periphMemo: ReadonlyMap<
+      string,
+      ReadonlyMap<string, ResolvedRegisterEntry>
+    >;
+    readonly scopeByPeriph?: ReadonlyMap<
+      string,
+      { readonly localRawByKey: ReadonlyMap<string, RawRegisterEntry> }
+    >;
+  },
+  startPeriphName: string,
+  rKey: string,
+): boolean => {
+  const seen = new Set<string>([startPeriphName]);
+  let currName = ctx.rawByName.get(startPeriphName)?.derivedFrom ?? null;
+  while (currName !== null && !seen.has(currName)) {
+    seen.add(currName);
+    if (hasRegInPeripheralOwner(ctx, currName, rKey)) return true;
+    currName = ctx.rawByName.get(currName)?.derivedFrom ?? null;
+  }
+  return false;
+};
 
 export const resolveDerivedRegTarget = (
   ctx: {
     readonly rawByName: ReadonlyMap<string, RawPeriph>;
+    readonly rawKeyMapCache?: WeakMap<
+      readonly RawRegisterEntry[],
+      ReadonlyMap<string, RawRegisterEntry>
+    >;
     readonly periphMemo: ReadonlyMap<
       string,
       ReadonlyMap<string, ResolvedRegisterEntry>
+    >;
+    readonly scopeByPeriph?: ReadonlyMap<
+      string,
+      { readonly localRawByKey: ReadonlyMap<string, RawRegisterEntry> }
     >;
   },
   scope: {
@@ -188,15 +249,13 @@ export const resolveDerivedRegTarget = (
   },
   raw: RawRegisterEntry,
 ): { readonly pName: string; readonly rKey: string } => {
-  const parentName = ctx.rawByName.get(scope.periphName)?.derivedFrom ?? null;
-  const inheritedRegs =
-    parentName === null ? undefined : ctx.periphMemo.get(parentName);
   const parts = raw.derivedFrom!.split(".");
   if (raw.clusterPath.length > 0) {
     const relKey = regLookupKey([...raw.clusterPath, ...parts]);
     if (
       relKey !== raw.regKey &&
-      hasRegInPeriph(scope.localRawByKey, inheritedRegs, relKey)
+      (scope.localRawByKey.has(relKey) ||
+        hasInheritedRegInAncestors(ctx, scope.periphName, relKey))
     ) {
       return { pName: scope.periphName, rKey: relKey };
     }
@@ -206,7 +265,8 @@ export const resolveDerivedRegTarget = (
   }
   const samePeriphKey = regLookupKey(parts);
   if (
-    hasRegInPeriph(scope.localRawByKey, inheritedRegs, samePeriphKey) ||
+    scope.localRawByKey.has(samePeriphKey) ||
+    hasInheritedRegInAncestors(ctx, scope.periphName, samePeriphKey) ||
     !ctx.rawByName.has(parts[0]!)
   ) {
     return { pName: scope.periphName, rKey: samePeriphKey };
