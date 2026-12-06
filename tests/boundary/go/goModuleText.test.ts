@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { parseGoModuleBytes } from "../../../src/go/GoModuleText.js";
 
 it("preserves module identity and ordered settings with Go quoting", () => {
@@ -71,6 +71,28 @@ it("keeps the first valid module facts and preserves undecoded text in order", (
     unparsed_line_bytes_base64: [],
     complete: false,
   });
+});
+
+it("retains an unterminated quoted setting without allocating its decode buffer", () => {
+  const malformed = "build\t" + String.raw`bad="unfinished\"`;
+  const source = Buffer.from(
+    `build\tGOOS=linux\n${malformed}\nbuild\tGOARCH=amd64\n`,
+  );
+  const allocate = vi.spyOn(Buffer, "alloc");
+  try {
+    const result = parseGoModuleBytes(source);
+    expect(allocate).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      settings: [
+        { key: "GOOS", value: "linux" },
+        { key: "GOARCH", value: "amd64" },
+      ],
+      unparsed_lines: [malformed],
+      complete: false,
+    });
+  } finally {
+    allocate.mockRestore();
+  }
 });
 
 it("retains byte-valued producer settings and parses surrounding UTF-8 records", () => {

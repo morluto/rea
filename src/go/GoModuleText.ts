@@ -14,14 +14,15 @@ const escapes = new Map([
   ['"', 34],
 ]);
 
-/** Index of the closing quote or line end of the double-quoted field at the start of `input`. */
-const quotedFieldEnd = (input: string): number => {
+/** Locate the closing quote without decoding or allocating. */
+const closingQuoteIndex = (input: string): number | undefined => {
   for (let index = 1; index < input.length; index += 1) {
     const character = input[index];
     if (character === "\\") index += 1;
-    else if (character === '"' || character === "\n") return index;
+    else if (character === '"') return index;
+    else if (character === "\n") return undefined;
   }
-  return input.length;
+  return undefined;
 };
 
 const quoted = (input: string): { value: string; end: number } | null => {
@@ -32,9 +33,11 @@ const quoted = (input: string): { value: string; end: number } | null => {
       : { value: input.slice(1, end).replace(/\r/g, ""), end: end + 1 };
   }
   if (!input.startsWith('"')) return null;
+  const end = closingQuoteIndex(input);
+  if (end === undefined) return null;
   // Each source UTF-16 unit decodes to at most three bytes, so the field's own
   // extent bounds the output; the rest of the line does not.
-  const output = Buffer.alloc(quotedFieldEnd(input) * 3);
+  const output = Buffer.alloc(end * 3);
   let length = 0;
   for (let index = 1; index < input.length;) {
     const character = input[index];
