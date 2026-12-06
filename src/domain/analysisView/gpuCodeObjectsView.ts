@@ -1,3 +1,4 @@
+import { incrementCount } from "../valueCounts.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisTextPage } from "./analysisViewText.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
@@ -115,10 +116,7 @@ const summarizeGpuTargets = (report: GpuCodeObjects): GpuTarget[] => {
   >();
   const kernelCounts = new Map<string, number>();
   for (const kernel of report.kernels)
-    kernelCounts.set(
-      kernel.object_id,
-      (kernelCounts.get(kernel.object_id) ?? 0) + 1,
-    );
+    incrementCount(kernelCounts, kernel.object_id);
   for (const object of report.objects) {
     if (
       object.kind === "cuda-fatbin" ||
