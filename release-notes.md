@@ -1729,6 +1729,7 @@
 * **js-app:** share unavailable renderer mapping assertions ([#17247](https://github.com/morluto/rea/issues/17247)) ([faf5df1](https://github.com/morluto/rea/commit/faf5df18c340d08aaa53645e68b53bd0be60d619))
 * **json-shape:** share nested property expectations ([#16263](https://github.com/morluto/rea/issues/16263)) ([3efef07](https://github.com/morluto/rea/commit/3efef07859619106a56eb9cb77e53c58af2e12fd))
 * **json:** share comparison error assertions ([#16426](https://github.com/morluto/rea/issues/16426)) ([cc2fab4](https://github.com/morluto/rea/commit/cc2fab44d1eb9f70d7cafdc648003c714dd16c6b))
+* **json:** share observed property expectations ([#17490](https://github.com/morluto/rea/issues/17490)) ([7351308](https://github.com/morluto/rea/commit/7351308bfef182c0a708b6a10cce0b4a48c6d076))
 * **json:** share proxy observation fixtures ([#16449](https://github.com/morluto/rea/issues/16449)) ([71b9f5c](https://github.com/morluto/rea/commit/71b9f5cc014e00fcf0b389a0b983bd7e55c8c128))
 * **js:** share ambient global escape fixtures ([#17485](https://github.com/morluto/rea/issues/17485)) ([a86c17b](https://github.com/morluto/rea/commit/a86c17b3cb2350c5a9cd68bd9c95a6bb96ef8c5b))
 * **js:** share path autodetection fixture ([#16172](https://github.com/morluto/rea/issues/16172)) ([31a7159](https://github.com/morluto/rea/commit/31a71597adbcb22d26e862398333bbe3c0b3090f))
