@@ -1115,6 +1115,7 @@
 * **schema:** share compact schema field checks ([#17392](https://github.com/morluto/rea/issues/17392)) ([db54e1e](https://github.com/morluto/rea/commit/db54e1eca03d8909868348a3579d171fa492666c))
 * **schema:** share definition child traversal ([#17405](https://github.com/morluto/rea/issues/17405)) ([cf30c49](https://github.com/morluto/rea/commit/cf30c499bee4e937c07f66ff80b335a3011072b2))
 * **schema:** share reference site recording ([#17379](https://github.com/morluto/rea/issues/17379)) ([7a12719](https://github.com/morluto/rea/commit/7a12719fbee6c7c893d018ed86191833bf738f8f))
+* **schema:** use one ordered guidance set ([#17413](https://github.com/morluto/rea/issues/17413)) ([aa158d4](https://github.com/morluto/rea/commit/aa158d4180ba8e762c5af5145f32c8f9d1a62ac5))
 * **schema:** use serializer result for resolution ([#17407](https://github.com/morluto/rea/issues/17407)) ([baf2afa](https://github.com/morluto/rea/commit/baf2afa75fc8dd873c55c170e3dd72a980b6be93))
 * **session:** reuse port lifecycle option types ([#17090](https://github.com/morluto/rea/issues/17090)) ([ce6a324](https://github.com/morluto/rea/commit/ce6a324eeee04b8ea1f69d9a59f9e19bdc3f2c38))
 * **settings:** return the unknown-operation refusal as a Result ([9841b45](https://github.com/morluto/rea/commit/9841b45512317cef10a4dff1e77768dbb88d9b14))
