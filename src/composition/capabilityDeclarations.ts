@@ -116,6 +116,7 @@ import { YARA_PROVIDER_IDENTITY } from "../yara/YaraProviderIdentity.js";
 import { PYTHON_PYC_PROVIDER_IDENTITY } from "../python/PythonPycProviderIdentity.js";
 import { BAML_PROVIDER_IDENTITY } from "../dotnet/baml/BamlProviderIdentity.js";
 import { PROTOBUF_DESCRIPTORS_PROVIDER_IDENTITY } from "../dotnet/protobuf/ProtobufDescriptorsProviderIdentity.js";
+import { MANAGED_FEATURE_INVENTORY_PROVIDER_IDENTITY } from "../dotnet/features/ManagedFeatureInventoryProviderIdentity.js";
 import { DEB_PACKAGE_PROVIDER_IDENTITY } from "../deb/DebPackageProviderIdentity.js";
 import { RIZIN_DEBUGGER_PROVIDER_IDENTITY } from "../rizin/RizinDebuggerProviderIdentity.js";
 import { RIZIN_PROVIDER_IDENTITY } from "../rizin/RizinProviderIdentity.js";
@@ -515,6 +516,13 @@ export const CAPABILITY_DECLARATIONS = {
     providers: [
       providerBinding(PROTOBUF_DESCRIPTORS_PROVIDER_IDENTITY, {
         group: "PROTOBUF_DESCRIPTOR_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  managedFeatureInventory: {
+    providers: [
+      providerBinding(MANAGED_FEATURE_INVENTORY_PROVIDER_IDENTITY, {
+        group: "MANAGED_FEATURE_INVENTORY_TOOL_CONTRACTS",
       }),
     ],
   },

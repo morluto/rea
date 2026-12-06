@@ -282,6 +282,7 @@ const pathRequests: readonly [string, Record<string, unknown>][] = [
   ["inspect_baml", { path: nul }],
   ["inspect_uniffi_library", { path: nul }],
   ["recover_protobuf_descriptors", { path: nul }],
+  ["inventory_managed_features", { path: nul }],
   ["inspect_oci_image_layout", { path: nul }],
   ["inspect_yara_matches", { path: nul, rule_paths: ["/tmp/rules.yar"] }],
   ["inspect_yara_matches", { path: "/tmp/sample.bin", rule_paths: [nul] }],

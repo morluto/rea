@@ -310,6 +310,8 @@ export const ENTRY_FILES = Object.freeze(
         "baml/BamlProviderIdentity.ts",
         "protobuf/ProtobufDescriptorsProvider.ts",
         "protobuf/ProtobufDescriptorsProviderIdentity.ts",
+        "features/ManagedFeatureInventoryProvider.ts",
+        "features/ManagedFeatureInventoryProviderIdentity.ts",
       ],
       electron: ["ElectronFuseProvider.ts", "ElectronFuseProviderIdentity.ts"],
       erlang: ["BeamProvider.ts", "ErlangBeamProviderIdentity.ts"],

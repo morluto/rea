@@ -1803,6 +1803,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     ),
   ),
+  "rea-managed-feature-inventory": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/managedFeatureInventoryMcp.test.ts",
+        "advertises inventory_managed_features and inventories the assembly",
+      ),
+    ),
+    covered(
+      test(
+        "src/application/managed/ManagedFeatureInventoryService.test.ts",
+        "retains completed Evidence and caller selections on late cancellation",
+      ),
+    ),
+  ),
   "rea-baml": inProcess(
     covered(
       test(

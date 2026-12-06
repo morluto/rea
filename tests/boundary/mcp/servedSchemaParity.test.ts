@@ -745,6 +745,7 @@ const ABSOLUTE_PATH_FIELDS = [
   "inspect_vsix_package path",
   "inspect_yara_matches path",
   "inspect_yara_matches rule_paths.[]",
+  "inventory_managed_features path",
   "open_binary path",
   "open_binary snapshot_path",
   "recover_javascript_sources additional_paths.[]",
