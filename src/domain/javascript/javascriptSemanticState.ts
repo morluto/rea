@@ -250,6 +250,8 @@ export interface JavaScriptSemanticAnalysisState {
   readonly escapingThrows: t.ThrowStatement[];
   /** Store targets whose ownership is unknown or ambient, as classified by ambient indexing. */
   readonly escapingReferenceStores: WeakSet<t.MemberExpression>;
+  /** Read sites at which a getter's projected side effects were recorded. */
+  readonly projectedPropertyReadSites: WeakSet<t.Node>;
   /** Ambient object identities passed to calls whose effects are not evaluated. */
   readonly ambientEscapes: SemanticPropertyPathCoverage;
   /** Capture sites keep later opaque effects from changing earlier copies. */
