@@ -80,10 +80,10 @@ const openWithSibling = async (
       [],
     ),
   );
+  const [target] = await createBinarySessionTargets();
   onTestFinished(async () => {
     expect(await session.close()).toEqual({ ok: true, value: null });
   });
-  const [target] = await createBinarySessionTargets();
   // Request the provider by ID so the sibling can never win automatic selection.
   const opened = await session.open(target, {
     providerId: selected.identity().id,
