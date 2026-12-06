@@ -543,6 +543,7 @@
 * **compare:** share referenced string grouping ([#17519](https://github.com/morluto/rea/issues/17519)) ([cb1c091](https://github.com/morluto/rea/commit/cb1c0917b87075675d63738765a55272a1645b83))
 * **comparison:** share function-match name projection ([#17269](https://github.com/morluto/rea/issues/17269)) ([e827275](https://github.com/morluto/rea/commit/e8272757ba24ab148a57aa5feac4bae99dd207ae))
 * **comparison:** share semantic input refusals ([#15460](https://github.com/morluto/rea/issues/15460)) ([82bdf33](https://github.com/morluto/rea/commit/82bdf33eac7af5e48ff1f560da3639a74a9da0a9))
+* **compression:** centralize the decoded Zstandard output check ([#17554](https://github.com/morluto/rea/issues/17554)) ([ad1ddc4](https://github.com/morluto/rea/commit/ad1ddc4301f3fbf331a1108273cd65e4a217936c))
 * **config:** index YAML annotation targets once ([#16762](https://github.com/morluto/rea/issues/16762)) ([35b1cd7](https://github.com/morluto/rea/commit/35b1cd7e7a8c63565735cf214a2edf7b8eafa5ba))
 * **config:** reuse YAML sequence item source retention ([#16780](https://github.com/morluto/rea/issues/16780)) ([0838169](https://github.com/morluto/rea/commit/0838169c593f502b4bffca4892051aae601adde2))
 * **config:** reuse YAML source-key resolution ([#16769](https://github.com/morluto/rea/issues/16769)) ([1d22bd0](https://github.com/morluto/rea/commit/1d22bd05804afeeb042b0739e484e2e4cdd0e61d))
