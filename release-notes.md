@@ -976,6 +976,7 @@
 * **managed:** retain validated TypeDef member ranges ([#16140](https://github.com/morluto/rea/issues/16140)) ([6970af8](https://github.com/morluto/rea/commit/6970af8213a2ed269e59452765f669a052f35f7f))
 * **managed:** retain verified manifest method tokens ([#16147](https://github.com/morluto/rea/issues/16147)) ([369de39](https://github.com/morluto/rea/commit/369de39fbdb8ae3f4cd76730629913dbc6e5bba3))
 * **managed:** return native verification rows directly ([#16665](https://github.com/morluto/rea/issues/16665)) ([daa1120](https://github.com/morluto/rea/commit/daa112019863c9101524ade75185ff1d16a83c4b))
+* **managed:** reuse inspection budget builders ([#17585](https://github.com/morluto/rea/issues/17585)) ([bec6e80](https://github.com/morluto/rea/commit/bec6e80d33e68979715c6fe21de79b0a5c550da0))
 * **managed:** reuse parsed ILSpy import facts ([#16145](https://github.com/morluto/rea/issues/16145)) ([cdf12a8](https://github.com/morluto/rea/commit/cdf12a874d5126c3237c7f0866c275a22c2ffc96))
 * **managed:** reuse the BOM-preserving UTF-8 decoder ([#16228](https://github.com/morluto/rea/issues/16228)) ([7a2fa44](https://github.com/morluto/rea/commit/7a2fa449a9df2d2b192cef74760c0741a01ed3ba))
 * **managed:** reuse the checked metadata table cursor ([#16950](https://github.com/morluto/rea/issues/16950)) ([b0ccceb](https://github.com/morluto/rea/commit/b0cccebf4d6d11d918867189ff92659145eb9a4e))
