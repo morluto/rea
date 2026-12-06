@@ -1541,6 +1541,7 @@
 * **cli:** share reference-source import fixture ([#16166](https://github.com/morluto/rea/issues/16166)) ([5951ceb](https://github.com/morluto/rea/commit/5951ceb10587511fe777038800dc78d3ee1925d3))
 * **cli:** share retained JavaScript application fixtures ([#16541](https://github.com/morluto/rea/issues/16541)) ([8a808ad](https://github.com/morluto/rea/commit/8a808adc30f528e66446d817c092f6f2c25c1f82))
 * **cli:** share stream graph output fixtures ([#16388](https://github.com/morluto/rea/issues/16388)) ([fcf976e](https://github.com/morluto/rea/commit/fcf976e8aa60a6c7531c04a7fe21d121832012b3))
+* **cli:** share the objdump cleanup failure fixture ([#17529](https://github.com/morluto/rea/issues/17529)) ([1134d19](https://github.com/morluto/rea/commit/1134d19401eb2183f1af6608bda187f486c456eb))
 * **cli:** share timing flag fixture matrix ([#16327](https://github.com/morluto/rea/issues/16327)) ([b635ff7](https://github.com/morluto/rea/commit/b635ff751e53cb661016fe63d4ab32bd684f8c6d))
 * **cli:** share Unicode output capture setup ([#16307](https://github.com/morluto/rea/issues/16307)) ([246f63a](https://github.com/morluto/rea/commit/246f63a30469d5723e8b75916f6db48a9143efde))
 * **comparison:** share changed-dimension expectations ([#17068](https://github.com/morluto/rea/issues/17068)) ([4d39a2c](https://github.com/morluto/rea/commit/4d39a2cfdda8c3de86169d5a3457efdd8954fc3b))
