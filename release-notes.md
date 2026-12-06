@@ -887,6 +887,7 @@
 * **kuna:** reuse installation observation types ([#17062](https://github.com/morluto/rea/issues/17062)) ([f15a2dd](https://github.com/morluto/rea/commit/f15a2ddeeab05360a859afe941e7a9db221b743c))
 * **labview:** derive report facts during block traversal ([#15905](https://github.com/morluto/rea/issues/15905)) ([127b5a5](https://github.com/morluto/rea/commit/127b5a53cbc88f14d386cd711c5bb6596bded309))
 * **labview:** reuse the checked section table extent ([#17171](https://github.com/morluto/rea/issues/17171)) ([03004ec](https://github.com/morluto/rea/commit/03004ec6ba095cb3f5837fdfb6a5d2e7eb23b246))
+* **labview:** share PE resource count checks ([#17395](https://github.com/morluto/rea/issues/17395)) ([334c46c](https://github.com/morluto/rea/commit/334c46c9c7a0b4df2ee427ed5c59b980d4acff74))
 * **layout:** slice the selected page once ([#16077](https://github.com/morluto/rea/issues/16077)) ([38abed5](https://github.com/morluto/rea/commit/38abed5337e8793cc9c0be81d04b679383a22120))
 * **ledger:** reuse evaluation maps for orphan manifest IDs ([#15898](https://github.com/morluto/rea/issues/15898)) ([34fa343](https://github.com/morluto/rea/commit/34fa343534cfd27fb9ebdc0ef3add8501b46024f))
 * **ledger:** share Evidence links from bindings ([#15775](https://github.com/morluto/rea/issues/15775)) ([93dcb1a](https://github.com/morluto/rea/commit/93dcb1a8a87bcabb2f48f8ca69b2b5211a2409d3))
