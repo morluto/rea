@@ -13,7 +13,11 @@ export const WINDOWS_PROCESS_SAMPLE_OUTPUT_BUDGET_BYTES = 64 * 1024 * 1024;
 
 /** Caller-selected read-only sampling scope for one running Windows PE process. */
 export const windowsProcessSamplingInputSchema = z.strictObject({
-  pid: z.int().positive().describe("Existing Windows process ID to sample."),
+  pid: z
+    .int()
+    .positive()
+    .max(0xffffffff)
+    .describe("Existing Windows process ID to sample (1..4294967295)."),
   duration_ms: z
     .int()
     .min(0)
@@ -602,20 +606,8 @@ export const aggregateWindowsProcessSamples = (args: {
     first.observation.modules_truncated || endModSource.truncated;
   const hasSeparateEndpoints =
     timedSamples.length > 1 || finalModuleObservation !== undefined;
-  if (modulesTruncated && hasSeparateEndpoints) {
-    truncated = true;
-    addGap(
-      "Module load/unload deltas may be incomplete because module enumeration hit max_modules",
-    );
-  }
   const startHasUnknownPath = startModules.some((mod) => mod.path === null);
   const endHasUnknownPath = endModules.some((mod) => mod.path === null);
-  if ((startHasUnknownPath || endHasUnknownPath) && hasSeparateEndpoints) {
-    truncated = true;
-    addGap(
-      "Module load/unload deltas omit modules whose file path could not be read",
-    );
-  }
   const startKeys = new Set(
     startModules
       .map(moduleIdentityKey)
@@ -630,13 +622,31 @@ export const aggregateWindowsProcessSamples = (args: {
     first.observation.modules_available &&
     endModSource.available &&
     hasSeparateEndpoints;
-  const loadedDuringSampling = canDiffModules
+  const canComputeLoaded =
+    canDiffModules &&
+    !first.observation.modules_truncated &&
+    !startHasUnknownPath;
+  const canComputeUnloaded =
+    canDiffModules && !endModSource.truncated && !endHasUnknownPath;
+  if (canDiffModules && !canComputeLoaded) {
+    truncated = true;
+    addGap(
+      "loaded_during_sampling omitted because initial module inventory was truncated or had unreadable paths",
+    );
+  }
+  if (canDiffModules && !canComputeUnloaded) {
+    truncated = true;
+    addGap(
+      "unloaded_during_sampling omitted because final module inventory was truncated or had unreadable paths",
+    );
+  }
+  const loadedDuringSampling = canComputeLoaded
     ? endModules.filter((mod) => {
         const key = moduleIdentityKey(mod);
         return key !== null && !startKeys.has(key);
       })
     : [];
-  const unloadedDuringSampling = canDiffModules
+  const unloadedDuringSampling = canComputeUnloaded
     ? startModules.filter((mod) => {
         const key = moduleIdentityKey(mod);
         return key !== null && !endKeys.has(key);

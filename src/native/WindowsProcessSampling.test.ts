@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 
 import { currentRouteCapability } from "../application/binary/BinarySessionStatus.js";
@@ -1006,5 +1008,185 @@ describe("Windows read-only process sampling", () => {
     } finally {
       await client.close();
     }
+  });
+
+  it("rejects out-of-range DWORD PIDs at schema validation", async () => {
+    const res = await sampleWindowsProcess(
+      peTarget,
+      { pid: 4_294_967_296, duration_ms: 0 },
+      { platform: "win32" },
+    );
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBeInstanceOf(AnalysisInputError);
+  });
+
+  it("anchors duration_ms after initial setup so slow setup still observes the interval", async () => {
+    let fakeTime = 0;
+    let calls = 0;
+    const res = await sampleWindowsProcess(
+      peTarget,
+      { pid: 4242, duration_ms: 250, interval_ms: 250 },
+      {
+        platform: "win32",
+        now: () => fakeTime,
+        sleep: async (ms) => {
+          fakeTime += ms;
+        },
+        probe: async () => {
+          calls += 1;
+          if (calls === 1) {
+            // Setup + SHA-256 takes 1000 ms (> duration_ms of 250 ms).
+            fakeTime += 1000;
+            return {
+              ok: true,
+              result: makeSnapshot({
+                cpu: { kernel_time_ms: 10, user_time_ms: 20 },
+              }),
+            };
+          }
+          return {
+            ok: true,
+            result: makeSnapshot({
+              cpu: { kernel_time_ms: 20, user_time_ms: 45 },
+            }),
+          };
+        },
+      },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.value.sampling.sample_count).toBe(2);
+    expect(res.value.sampling.elapsed_ms).toBe(250);
+    expect(res.value.cpu_summary.total_cpu_delta_ms).toBe(35);
+    expect(res.value.coverage).toBe("complete");
+  });
+
+  it("omits loaded/unloaded module diffs when the corresponding endpoint inventory was truncated", async () => {
+    let fakeTime = 0;
+    let calls = 0;
+    const res = await sampleWindowsProcess(
+      peTarget,
+      { pid: 4242, duration_ms: 250, interval_ms: 250 },
+      {
+        platform: "win32",
+        now: () => fakeTime,
+        sleep: async (ms) => {
+          fakeTime += ms;
+        },
+        probe: async () => {
+          calls += 1;
+          if (calls === 1) {
+            return {
+              ok: true,
+              result: makeSnapshot({
+                modules_truncated: true,
+                total_modules: 5,
+                modules: [
+                  {
+                    path: "C:\\Program Files\\Demo\\Demo.exe",
+                    base_address: "0x140000000",
+                    size_bytes: 4_194_304,
+                  },
+                  {
+                    path: "C:\\Program Files\\Demo\\a.dll",
+                    base_address: "0x7ff800000000",
+                    size_bytes: 65_536,
+                  },
+                ],
+              }),
+            };
+          }
+          return {
+            ok: true,
+            result: makeSnapshot({
+              modules_truncated: false,
+              total_modules: 2,
+              modules: [
+                {
+                  path: "C:\\Program Files\\Demo\\Demo.exe",
+                  base_address: "0x140000000",
+                  size_bytes: 4_194_304,
+                },
+                {
+                  path: "C:\\Program Files\\Demo\\b.dll",
+                  base_address: "0x7ff810000000",
+                  size_bytes: 65_536,
+                },
+              ],
+            }),
+          };
+        },
+      },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    // Initial was truncated -> cannot claim b.dll was newly loaded.
+    expect(res.value.modules.loaded_during_sampling).toEqual([]);
+    // Final was complete -> can truthfully report a.dll unloaded.
+    expect(res.value.modules.unloaded_during_sampling).toEqual([
+      expect.objectContaining({ path: "C:\\Program Files\\Demo\\a.dll" }),
+    ]);
+    expect(res.value.coverage).toBe("partial");
+  });
+
+  it("keeps cancellation observable when caller aborts during worker cleanup", async () => {
+    const controller = new AbortController();
+    const reason = { phase: "cancel-during-close" };
+    const launcher: WindowsProcessSampleWorkerLauncher = () => ({
+      resourceId: "windows-process-sample-worker:2004",
+      request: async () => JSON.stringify({ ok: true, result: makeSnapshot() }),
+      cleanup: async () => {
+        controller.abort(reason);
+        return { cleaned: true, signaled: false };
+      },
+    });
+    const provider = new NativeWindowsProvider(
+      {},
+      "win32",
+      () => authorityWith({ processSample: true, protocolStdin: true }),
+      launcher,
+    );
+    const client = provider.createClient(peTarget);
+    try {
+      const res = await client.execute(
+        "sample_windows_process",
+        { pid: 4242, duration_ms: 0 },
+        { signal: controller.signal },
+      );
+      expect(res.ok).toBe(false);
+      if (res.ok) return;
+      expect(res.error).toBeInstanceOf(AnalysisCancelledError);
+      expect(res.error.cause).toBe(reason);
+      expect(res.error.partialObservation).toMatchObject({
+        target_sha256: peTarget.sha256,
+        sampling: { sample_count: 1 },
+      });
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("exits the worker promptly on fatal error instead of hanging on open stdin", async () => {
+    const workerPath = fileURLToPath(
+      new URL(
+        "../../scripts/windows-process-sample-worker.mjs",
+        import.meta.url,
+      ),
+    );
+    const child = spawn(process.execPath, [workerPath], {
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const stderrChunks: Buffer[] = [];
+    child.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
+    const exitCode = await new Promise<number | null>((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", (code) => resolve(code));
+      // Send a bad JSON payload while intentionally keeping stdin open.
+      child.stdin.write("{not-json\n");
+    });
+    expect(exitCode).toBe(1);
+    expect(Buffer.concat(stderrChunks).toString("utf8").length).toBeGreaterThan(
+      0,
+    );
   });
 });

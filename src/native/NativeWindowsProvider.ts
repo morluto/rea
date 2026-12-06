@@ -32,6 +32,7 @@ import {
 import { NATIVE_WINDOWS_PROVIDER_IDENTITY } from "./NativeWindowsProviderIdentity.js";
 import { nativeWindowsCapabilities } from "./NativeWindowsProviderMetadata.js";
 import {
+  finalizeWindowsProcessSampling,
   sampleWindowsProcess,
   type WindowsProcessSampleProbe,
 } from "./WindowsProcessSampling.js";
@@ -187,6 +188,7 @@ class NativeWindowsClient implements AnalysisClient {
           await runtime.close();
           this.#pendingRuntimes.delete(runtime);
         } catch (cause: unknown) {
+          sampled = finalizeWindowsProcessSampling(sampled, options?.signal);
           const cleanup = this.#cleanupFailure(
             [{ runtime, cause }],
             operation,
@@ -203,6 +205,7 @@ class NativeWindowsClient implements AnalysisClient {
           );
         }
       }
+      sampled = finalizeWindowsProcessSampling(sampled, options?.signal);
       return sampled.ok
         ? ok(
             createAnalysisExecution(sampled.value, IDENTITY, {

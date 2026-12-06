@@ -174,6 +174,18 @@ const createOutputBudgetError = (
     ),
   );
 
+/** Keep caller cancellation observable through awaited worker cleanup without masking earlier failures. */
+export const finalizeWindowsProcessSampling = (
+  result: Result<WindowsProcessSamplingResult, AnalysisError>,
+  signal?: AbortSignal,
+): Result<WindowsProcessSamplingResult, AnalysisError> => {
+  if (signal?.aborted === true && result.ok)
+    return err(
+      cancelledBy(OPERATION, signal).retainPartialObservation(result.value),
+    );
+  return result;
+};
+
 /** Sample an already-running Windows PE process read-only over a bounded interval. */
 export const sampleWindowsProcess = async (
   target: BinaryTarget,
@@ -231,9 +243,9 @@ export const sampleWindowsProcess = async (
   const isAborted = (): boolean => signal?.aborted === true;
   const cancelError = (cause?: unknown) =>
     cancelledBy(OPERATION, signal ?? carriedReason(cause));
-  const startedAt = clock();
+  let windowStartedAt = clock();
   const remainingWindowMs = (): number =>
-    Math.max(0, input.duration_ms - Math.max(0, clock() - startedAt));
+    Math.max(0, input.duration_ms - Math.max(0, clock() - windowStartedAt));
 
   const timedSamples: TimedWindowsProcessObservation[] = [];
   let finalModuleObservation: WindowsProcessModuleObservation | undefined;
@@ -373,13 +385,16 @@ export const sampleWindowsProcess = async (
     Result<WindowsProcessSamplingResult, AnalysisError>
   > => {
     // Sample 0 (always collects initial module inventory when include_modules is true).
+    // Anchor the measurement window to the first observation so initial worker startup
+    // and target SHA-256 verification never consume the sampling duration.
     const initialProbe = await invokeProbe(
       input.include_threads,
       input.include_modules,
     );
     if (!initialProbe.ok) return err(initialProbe.error.error);
+    windowStartedAt = clock();
     timedSamples.push({
-      elapsedMs: Math.max(0, clock() - startedAt),
+      elapsedMs: 0,
       observation: toDomainObservation(initialProbe.value),
     });
     if (initialProbe.value.process_exited) exitedDuringSampling = true;
@@ -445,7 +460,7 @@ export const sampleWindowsProcess = async (
         );
       }
       timedSamples.push({
-        elapsedMs: Math.max(0, clock() - startedAt),
+        elapsedMs: Math.max(0, clock() - windowStartedAt),
         observation: toDomainObservation(nextProbe.value),
       });
       if (nextProbe.value.process_exited) {
@@ -514,6 +529,17 @@ export const sampleWindowsProcess = async (
       }
     }
 
+    if (
+      input.duration_ms > 0 &&
+      timedSamples.length < 2 &&
+      !exitedDuringSampling
+    ) {
+      extraTruncated = true;
+      extraGaps.push(
+        "Only 1 sample was collected before the requested sampling window ended; interval deltas could not be measured",
+      );
+    }
+
     const report = buildReport();
     return isAborted()
       ? err(cancelError().retainPartialObservation(report))
@@ -525,6 +551,7 @@ export const sampleWindowsProcess = async (
     try {
       await ownedRuntime.close();
     } catch (cause: unknown) {
+      result = finalizeWindowsProcessSampling(result, signal);
       const cleanup = new NativeWindowsCleanupError(
         [{ runtime: ownedRuntime, cause }],
         OPERATION,
@@ -541,5 +568,5 @@ export const sampleWindowsProcess = async (
           );
     }
   }
-  return result;
+  return finalizeWindowsProcessSampling(result, signal);
 };

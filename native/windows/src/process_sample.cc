@@ -473,6 +473,7 @@ SampleOutcome executeSampleSnapshot(const SampleRequest& req) {
         snap.modules.push_back(std::move(item));
       }
       if (unreadableModules > 0) {
+        snap.modulesTruncated = true;
         snap.truncated = true;
         snap.gaps.push_back(
             "Could not query metadata for " + std::to_string(unreadableModules) +
