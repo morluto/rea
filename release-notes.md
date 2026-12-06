@@ -1476,6 +1476,7 @@
 * **ci:** reuse package lane fixture expectations ([#16027](https://github.com/morluto/rea/issues/16027)) ([21fde2f](https://github.com/morluto/rea/commit/21fde2fbfcfa75558dccec9f58241c24f108b1e6))
 * **ci:** select npm for the static context fixture ([#16524](https://github.com/morluto/rea/issues/16524)) ([149378b](https://github.com/morluto/rea/commit/149378bddb71c16b45f60e556ab393205f773e0d))
 * **ci:** share Apple verification scope fixtures ([#17156](https://github.com/morluto/rea/issues/17156)) ([83e1fd0](https://github.com/morluto/rea/commit/83e1fd030387d4f2e137afb49c488e5a8f9842f0))
+* **ci:** share batch manifest fixture reads ([#17507](https://github.com/morluto/rea/issues/17507)) ([a1c3512](https://github.com/morluto/rea/commit/a1c3512866e57c69fed66ac2748c500c4868f10d))
 * **ci:** share completed-job fixture pages ([#16700](https://github.com/morluto/rea/issues/16700)) ([94d95ca](https://github.com/morluto/rea/commit/94d95ca520be0da7d29a6a527e775740abe6ff43))
 * **ci:** share docs and code scope expectations ([#16853](https://github.com/morluto/rea/issues/16853)) ([d086ce5](https://github.com/morluto/rea/commit/d086ce5d415de49a780ce8cade5269339bed9ff5))
 * **ci:** share empty history selection expectation ([#16636](https://github.com/morluto/rea/issues/16636)) ([64cbcb7](https://github.com/morluto/rea/commit/64cbcb7662e428df6d3525e078a39300a839b074))
