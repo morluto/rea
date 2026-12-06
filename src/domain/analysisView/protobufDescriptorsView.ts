@@ -13,7 +13,7 @@ import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import { boundedList } from "../boundedList.js";
-import { excerptEnd } from "../excerpt.js";
+import { createSummaryTextBound } from "./analysisViewText.js";
 
 /** Files listed in the summary; the rest stay in the complete parent. */
 const SUMMARY_FILES = 32;
@@ -65,22 +65,17 @@ export const projectProtobufDescriptorsView = (
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
-  let textTruncated = false;
-  const bound = (value: string): string => {
-    if (value.length <= SUMMARY_TEXT_UNITS) return value;
-    textTruncated = true;
-    return value.slice(0, excerptEnd(value, SUMMARY_TEXT_UNITS));
-  };
+  const text = createSummaryTextBound(SUMMARY_TEXT_UNITS);
   const listed = boundedList(report.descriptors, SUMMARY_FILES);
   const missing = boundedList(report.missing_dependencies, SUMMARY_MISSING);
   const summary = {
     artifact: report.artifact,
     coverage: report.coverage,
-    missing_dependencies: missing.items.map(bound),
+    missing_dependencies: missing.items.map((name) => text.clip(name)),
     missing_dependency_count: report.missing_dependencies.length,
     files: listed.items.map((descriptor) => ({
-      file: bound(descriptor.file),
-      package: bound(descriptor.package),
+      file: text.clip(descriptor.file),
+      package: text.clip(descriptor.package),
       source: descriptor.source,
       message_count: descriptor.message_types.length,
       service_count: descriptor.services.length,
@@ -98,7 +93,7 @@ export const projectProtobufDescriptorsView = (
             sha256: report.descriptor_set.sha256,
           },
     rejected_count: report.rejected.length,
-    text_truncated: textTruncated,
+    text_truncated: text.truncated,
     limitation_count: report.limitations.length,
   };
   const { artifact, ...fields } = artifactSummaryViewFields(
@@ -117,7 +112,7 @@ export const projectProtobufDescriptorsView = (
           `The summary lists ${String(SUMMARY_MISSING)} of ${String(report.missing_dependencies.length)} missing imports; inspect parent Evidence ${parent.evidenceId} for the rest.`,
         ]
       : []),
-    ...(textTruncated
+    ...(text.truncated
       ? [
           `A name was truncated to fit the summary view; inspect parent Evidence ${parent.evidenceId} for the complete value.`,
         ]
