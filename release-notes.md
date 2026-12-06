@@ -1835,6 +1835,7 @@
 * **sqlite:** share inspection fixture requests ([#16119](https://github.com/morluto/rea/issues/16119)) ([58a2256](https://github.com/morluto/rea/commit/58a22567423d42e0d477e32547f89216d80ad250))
 * **sqlite:** share row assertion projection ([#16817](https://github.com/morluto/rea/issues/16817)) ([3b690f6](https://github.com/morluto/rea/commit/3b690f65233ccc1d914ed9eac2074913da5d9013))
 * **sqlite:** share short-lived database fixtures ([#16737](https://github.com/morluto/rea/issues/16737)) ([76fb4f1](https://github.com/morluto/rea/commit/76fb4f1850d550fe204a6932983c2bd5121b9518))
+* **svd:** assert the inheritance measurement bound ([#17353](https://github.com/morluto/rea/issues/17353)) ([fa83020](https://github.com/morluto/rea/commit/fa83020b60ce32ab0af14f40b5acc6471f33eb1c))
 * **swift:** reuse witness table fixture maps ([#16055](https://github.com/morluto/rea/issues/16055)) ([cadaa42](https://github.com/morluto/rea/commit/cadaa428b8ce6a882ef8f2ddd3969438cde27102))
 * **swift:** share nominal declaration fixtures ([#16659](https://github.com/morluto/rea/issues/16659)) ([65f18c4](https://github.com/morluto/rea/commit/65f18c4ca79df4331d6160185c7e2967f5c26fc4))
 * **swift:** share relative pointer fixtures ([#16308](https://github.com/morluto/rea/issues/16308)) ([958864a](https://github.com/morluto/rea/commit/958864a2ac3c34348090bb12f36c759559f9b169))
