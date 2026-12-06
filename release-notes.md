@@ -1582,6 +1582,7 @@
 * **desktop:** share archive value expectations ([#17267](https://github.com/morluto/rea/issues/17267)) ([0687fe4](https://github.com/morluto/rea/commit/0687fe439db80e018b6d0d685c1f68f10a2bd0f5))
 * **desktop:** share captured home path fixtures ([#16455](https://github.com/morluto/rea/issues/16455)) ([d11c864](https://github.com/morluto/rea/commit/d11c864a273f3d6b9f1995c4d35c2006818a9d4f))
 * **desktop:** share command output fixtures ([#17085](https://github.com/morluto/rea/issues/17085)) ([1b0b5a6](https://github.com/morluto/rea/commit/1b0b5a6e8ffc38272750079329fc210293535508))
+* **desktop:** share controller argument replies ([#17541](https://github.com/morluto/rea/issues/17541)) ([e941fc8](https://github.com/morluto/rea/commit/e941fc80183c9229b60886dd87a6fc0046217dcc))
 * **desktop:** share expected value check fixtures ([#16626](https://github.com/morluto/rea/issues/16626)) ([e27b6cf](https://github.com/morluto/rea/commit/e27b6cf96cca3c3e32cee7d3b22cea56aa7f2a05))
 * **desktop:** share expected XML element fixtures ([#16887](https://github.com/morluto/rea/issues/16887)) ([dd2735c](https://github.com/morluto/rea/commit/dd2735c61b8458f8523d77962a6693dfaed9f3db))
 * **desktop:** share export deadline test fixtures ([#15862](https://github.com/morluto/rea/issues/15862)) ([eec2009](https://github.com/morluto/rea/commit/eec2009d915bcfc92da96d15a63d396025300716))
