@@ -67,6 +67,15 @@ cp package/native/windows/build/rea-windows-x64.node native/windows/build/
 This is a manual recovery step. REA does not fetch or install the artifact
 automatically. Alternatively, build it using the Linux/MinGW lane above.
 
+## Diagnose private-directory self-test failures
+
+If `rea doctor` reports `Private root DACL allows inheritance`, Windows
+returned a private directory whose access list still allows inherited
+permissions. Run `rea doctor` from a normal PowerShell session outside the
+editor, service, or automation runner that started the failing command. If
+that succeeds, compare the two launch environments with your administrator.
+The private-directory check must succeed in the environment that will run REA.
+
 ## Boundaries
 
 - Opaque Node objects carry a native type tag, resource kind, and closed state.

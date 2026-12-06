@@ -313,6 +313,8 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
       workspace,
       "dacl-unrelated-principal",
     );
+    const inheritingDirectory = join(workspace, "dacl-inheriting");
+    await mkdir(inheritingDirectory);
     await mkdir(threeTrusteesDirectory);
     await mkdir(unrelatedPrincipalDirectory);
     observeWithWindowsPowerShell(
@@ -336,8 +338,16 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
         }
         Set-ProtectedDirectoryTrustees $env:REA_TEST_DACL_THREE_PATH @($u, $sys, $auth)
         Set-ProtectedDirectoryTrustees $env:REA_TEST_DACL_UNRELATED_PATH @($u, $auth)
+        Set-ProtectedDirectoryTrustees $env:REA_TEST_DACL_INHERITING_PATH @($u, $sys)
+        $inheriting = [IO.Directory]::GetAccessControl($env:REA_TEST_DACL_INHERITING_PATH)
+        $inheriting.SetAccessRuleProtection($false, $true)
+        [IO.Directory]::SetAccessControl($env:REA_TEST_DACL_INHERITING_PATH, $inheriting)
+        if ([IO.Directory]::GetAccessControl($env:REA_TEST_DACL_INHERITING_PATH).AreAccessRulesProtected) {
+          throw 'The inheritance test directory must have an unprotected DACL'
+        }
       `,
       {
+        REA_TEST_DACL_INHERITING_PATH: inheritingDirectory,
         REA_TEST_DACL_THREE_PATH: threeTrusteesDirectory,
         REA_TEST_DACL_UNRELATED_PATH: unrelatedPrincipalDirectory,
       },
@@ -366,6 +376,18 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
         assert.equal(
           failure.constraint,
           "Private DACL permits an unrelated principal; ace_count=2 protected=1 token_user_equals_system=0",
+        );
+        return true;
+      },
+    );
+    assert.throws(
+      () =>
+        native.call("cutter_bridge_verify_directory", [inheritingDirectory]),
+      (failure) => {
+        assert.equal(failure.win32Code, 5);
+        assert.match(
+          failure.constraint,
+          /^Private root DACL allows inheritance; ace_count=\d+ protected=0 /u,
         );
         return true;
       },
