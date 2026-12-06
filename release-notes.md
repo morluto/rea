@@ -1134,6 +1134,7 @@
 * **release:** bind checkpoint reads to the candidate ([#16107](https://github.com/morluto/rea/issues/16107)) ([37e47cd](https://github.com/morluto/rea/commit/37e47cd7bc4942a69e256d29253d48340b726414))
 * **release:** render only the selected contribution format ([#16469](https://github.com/morluto/rea/issues/16469)) ([2f0bfa1](https://github.com/morluto/rea/commit/2f0bfa1f3165d0551df3dad13c495dfa2eff724b))
 * **release:** share editorial reference membership ([#16398](https://github.com/morluto/rea/issues/16398)) ([c3634c7](https://github.com/morluto/rea/commit/c3634c71fb4738f751543c6de4b8178f0e4ac523))
+* **release:** share linker operand selection ([#17542](https://github.com/morluto/rea/issues/17542)) ([c9ac31f](https://github.com/morluto/rea/commit/c9ac31f518544ca74784e27aa32ba6d00ad158ee))
 * **release:** share metadata report assembly ([#17536](https://github.com/morluto/rea/issues/17536)) ([4496836](https://github.com/morluto/rea/commit/4496836f879e22fdeb8c52790ef6c7e7497f4969))
 * **release:** share reviewed commit resolution ([#16047](https://github.com/morluto/rea/issues/16047)) ([cf93b37](https://github.com/morluto/rea/commit/cf93b37240206a65957f6a0c9763c24175186ce8))
 * **resources:** reuse artifact cleanup failure composition ([#15459](https://github.com/morluto/rea/issues/15459)) ([b7ad8b4](https://github.com/morluto/rea/commit/b7ad8b4b219b2f26bae78ed4194b9ec966032034))
