@@ -183,9 +183,10 @@ partial success. One page returns at most 4096 ranges. Symbol lookup stops
 after 65536 entries across `.symtab` and `.dynsym` combined. Reaching that
 cap keeps `coverage.status` at `partial`. Only symbols at decoded FDE
 starts are kept, and a name is decoded only for a returned range. The names
-on one page share a fixed 16 MiB text allowance; a page that exceeds it fails
-with a resource error whose recovery is a smaller `limit`, because
-`max_ranges` and `max_file_bytes` do not raise it.
+on one page share a text budget, `max_text_bytes` (default 16 MiB, at most
+256 MiB); a page that exceeds it fails with a resource error naming that
+budget. A smaller `limit` also stays within it, because `max_ranges` and
+`max_file_bytes` do not raise it.
 
 Compressed symbol or name tables and symbol-table links that do not name a
 file-backed `SHT_STRTAB` section leave symbol names unknown and coverage
