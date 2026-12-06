@@ -31,6 +31,11 @@ export const documentationSections = [
         "/mcp-prompts",
         "getting-started/",
       ),
+      guideAtRoute(
+        "Windows quick tools launcher",
+        "/windows-quicktools",
+        "getting-started/",
+      ),
     ],
   },
   {
