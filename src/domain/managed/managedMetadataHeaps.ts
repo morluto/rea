@@ -55,6 +55,14 @@ export class MetadataRowCursor {
     return size === 2 ? this.u16() : this.u32();
   }
 
+  readString(layout: ManagedMetadataLayout): string {
+    return readMetadataString(
+      this.#reader.bytes,
+      layout,
+      this.readIndex(layout.stringIndexSize),
+    );
+  }
+
   private require(length: number): void {
     const offset = this.#offset;
     if (

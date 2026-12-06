@@ -30,26 +30,7 @@ cliTest(
     });
     await mkdir(join(home, ".cline", "data", "settings"), { recursive: true });
     await writeFile(config, original);
-    const run = () =>
-      cli.run({
-        arguments: [
-          "setup",
-          "--client",
-          "cline",
-          "--skill=false",
-          "--yes",
-          "--json",
-        ],
-        cwd: home,
-        environment: {
-          HOME: home,
-          USERPROFILE: home,
-          HOPPER_LAUNCHER_PATH: join(home, "missing-hopper"),
-          GHIDRA_INSTALL_DIR: join(home, "missing-ghidra"),
-          JAVA_HOME: join(home, "missing-java"),
-        },
-      });
-    const first = await run();
+    const first = await setupCline(cli, home);
     expect(first.exitCode, first.stdout).toBe(0);
     const configured = await readFile(config, "utf8");
     // Setup forwards the selected provider paths and raises Cline's
@@ -70,7 +51,7 @@ cliTest(
       },
     });
     expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(original);
-    const second = await run();
+    const second = await setupCline(cli, home);
     expect(second.exitCode, second.stdout).toBe(0);
     expect(await readFile(config, "utf8")).toBe(configured);
     expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(original);
@@ -89,25 +70,7 @@ cliTest(
       "settings",
       "cline_mcp_settings.json",
     );
-    const result = await cli.run({
-      arguments: [
-        "setup",
-        "--client",
-        "cline",
-        "--skill=false",
-        "--yes",
-        "--json",
-      ],
-      cwd: home,
-      environment: {
-        HOME: home,
-        USERPROFILE: home,
-        CLINE_MCP_SETTINGS_PATH: override,
-        HOPPER_LAUNCHER_PATH: join(home, "missing-hopper"),
-        GHIDRA_INSTALL_DIR: join(home, "missing-ghidra"),
-        JAVA_HOME: join(home, "missing-java"),
-      },
-    });
+    const result = await setupCline(cli, home, override);
     expect(result.exitCode, result.stdout).toBe(0);
     expect(JSON.parse(await readFile(override, "utf8"))).toEqual({
       mcpServers: {
@@ -143,13 +106,7 @@ cliTest(
         "--json",
       ],
       cwd: home,
-      environment: {
-        HOME: home,
-        USERPROFILE: home,
-        HOPPER_LAUNCHER_PATH: join(home, "missing-hopper"),
-        GHIDRA_INSTALL_DIR: join(home, "missing-ghidra"),
-        JAVA_HOME: join(home, "missing-java"),
-      },
+      environment: clineEnvironment(home),
     });
     expect(result.exitCode, result.stdout).toBe(0);
     const plan = result.json as {
@@ -166,15 +123,22 @@ cliTest(
   },
 );
 
-const clineEnvironment = (home: string) => ({
+const clineEnvironment = (home: string, settingsPath?: string) => ({
   HOME: home,
   USERPROFILE: home,
+  ...(settingsPath === undefined
+    ? {}
+    : { CLINE_MCP_SETTINGS_PATH: settingsPath }),
   HOPPER_LAUNCHER_PATH: join(home, "missing-hopper"),
   GHIDRA_INSTALL_DIR: join(home, "missing-ghidra"),
   JAVA_HOME: join(home, "missing-java"),
 });
 
-const setupCline = (cli: TestCli, home: string): Promise<CliResult> =>
+const setupCline = (
+  cli: TestCli,
+  home: string,
+  settingsPath?: string,
+): Promise<CliResult> =>
   cli.run({
     arguments: [
       "setup",
@@ -185,7 +149,7 @@ const setupCline = (cli: TestCli, home: string): Promise<CliResult> =>
       "--json",
     ],
     cwd: home,
-    environment: clineEnvironment(home),
+    environment: clineEnvironment(home, settingsPath),
   });
 
 cliTest(

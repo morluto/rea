@@ -242,6 +242,10 @@ import { desktopApplicationSummaryViewResultSchema } from "./summarySchemas/desk
 import { devicetreeSummaryViewResultSchema } from "./summarySchemas/devicetreeSummarySchema.js";
 import { evtxArchiveSummaryViewResultSchema } from "./summarySchemas/evtxArchiveSummarySchema.js";
 import { espNvsSummaryViewResultSchema } from "./summarySchemas/espNvsSummarySchema.js";
+import {
+  firmwareMmioPageViewResultSchema,
+  firmwareMmioSummaryViewResultSchema,
+} from "./summarySchemas/firmwareMmioSummarySchema.js";
 import { firmwareVectorTableSummaryViewResultSchema } from "./summarySchemas/firmwareVectorTableSummarySchema.js";
 import { labviewArtifactSummaryViewResultSchema } from "./summarySchemas/labviewArtifactSummarySchema.js";
 import {
@@ -375,6 +379,8 @@ export {
   desktopApplicationSummaryViewResultSchema,
   devicetreeSummaryViewResultSchema,
   espNvsSummaryViewResultSchema,
+  firmwareMmioPageViewResultSchema,
+  firmwareMmioSummaryViewResultSchema,
   firmwareVectorTableSummaryViewResultSchema,
   labviewArtifactSummaryViewResultSchema,
   elfDependenciesSummaryViewResultSchema,
@@ -459,6 +465,7 @@ const viewResultBase = {
     "inspect_erlang_beam",
     "inspect_devicetree",
     "inspect_esp_nvs",
+    "inspect_firmware_mmio",
     "inspect_firmware_vector_table",
     "inspect_labview_artifact",
     "inspect_byte_entropy",
@@ -842,6 +849,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     devicetreeSummaryViewResultSchema,
     evtxArchiveSummaryViewResultSchema,
     espNvsSummaryViewResultSchema,
+    firmwareMmioSummaryViewResultSchema,
     firmwareVectorTableSummaryViewResultSchema,
     labviewArtifactSummaryViewResultSchema,
     uefiFirmwareSummaryViewResultSchema,
@@ -936,6 +944,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
   }),
   uefiFirmwarePageViewResultSchema,
   uefiExtractionPageViewResultSchema,
+  firmwareMmioPageViewResultSchema,
   byteEntropyPageViewResultSchema,
   webSourceLocationMatchesViewResultSchema,
   webSourceLocationTextViewResultSchema,

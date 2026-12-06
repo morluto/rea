@@ -18,7 +18,6 @@ import {
   supportsReaHost,
 } from "./LinuxHopper.js";
 import { linuxHopperReleaseCacheLocationSettings } from "./LinuxHopperCacheDirectory.js";
-import { isDesktopBuildCheck } from "../domain/doctorProviderIds.js";
 import type {
   DoctorHost,
   DoctorProviderConfiguration,
@@ -216,49 +215,6 @@ const staticSetting = (
         ? "config"
         : "env";
   return { [name]: { value, source } };
-};
-
-/** Evaluate core health while treating unconfigured providers as optional. */
-export const doctorHealthy = (
-  checks: readonly DoctorCheck[],
-  providers: {
-    readonly hopperAvailable: boolean;
-    readonly hopperConfigured: boolean;
-    readonly providerInspections:
-      | readonly DoctorProviderInspection[]
-      | undefined;
-  },
-): boolean => {
-  const audited = checks.filter(({ name }) => !isDesktopBuildCheck(name));
-  if (providers.providerInspections === undefined)
-    return audited.every(({ ok }) => ok);
-  const providerChecks = audited.filter(
-    ({ name }) =>
-      name.startsWith("hopper") ||
-      providers.providerInspections?.some((inspection) =>
-        providerCheckName(inspection.id, name),
-      ) === true,
-  );
-  const coreHealthy = audited
-    .filter((candidate) => !providerChecks.includes(candidate))
-    .every(({ ok }) => ok);
-  const configuredProvidersHealthy = providerChecks
-    .filter(({ name }) => {
-      // Validate the supplied setting independently of provider discovery.
-      if (name === "hopper-startup-timeout") return true;
-      if (name.startsWith("hopper")) return providers.hopperConfigured;
-      return providers.providerInspections?.some(
-        (inspection) =>
-          inspection.configured && providerCheckName(inspection.id, name),
-      );
-    })
-    .every(({ ok }) => ok);
-  return (
-    coreHealthy &&
-    configuredProvidersHealthy &&
-    (providers.hopperAvailable ||
-      providers.providerInspections.some(({ available }) => available))
-  );
 };
 
 /** Runtime support follows the shared rule, which judges Bun by its Node.js compatibility. */
@@ -600,6 +556,3 @@ const hopperVerificationRemediation = (
   error.reason === "unsupported_hopper_build"
     ? unsupportedHopperRemediation(configured)
     : `Hopper publisher verification could not complete: ${error.message} Resolve the reported verification failure, then rerun rea doctor.`;
-
-const providerCheckName = (providerId: string, name: string): boolean =>
-  name === providerId || name.startsWith(`${providerId}-`);

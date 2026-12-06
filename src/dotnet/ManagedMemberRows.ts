@@ -93,7 +93,7 @@ const canIterateMemberIntervals = (
     return false;
   for (const entry of memberLists.entries) {
     const range = table === 4 ? entry.field : entry.method;
-    if (range.start.value === null || range.end === null) return false;
+    if (range.start === null || range.end === null) return false;
   }
   return true;
 };
@@ -320,16 +320,8 @@ export const parseExportedTypes = (
       const cursor = metadataRowCursor(bytes, layout, 39, row);
       const flags = cursor.u32();
       const typeDefId = cursor.u32();
-      const name = readMetadataString(
-        bytes,
-        layout,
-        cursor.readIndex(layout.stringIndexSize),
-      );
-      const namespace = readMetadataString(
-        bytes,
-        layout,
-        cursor.readIndex(layout.stringIndexSize),
-      );
+      const name = cursor.readString(layout);
+      const namespace = cursor.readString(layout);
       const implementationOffset = cursor.offset;
       const implementationRaw = cursor.readIndex(
         layout.codedIndexSize("Implementation"),

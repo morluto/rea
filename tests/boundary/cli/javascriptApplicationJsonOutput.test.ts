@@ -7,16 +7,43 @@ import { z } from "zod";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 
 const filter = "evidence_id,normalized_result.graph.nodes[0,1].node_id";
+
+const readStreamGraph = async (
+  cli: TestCli,
+  prefix: string,
+  filename: string,
+  source: string,
+) => {
+  const root = await createTestTempDirectory(prefix);
+  await writeFile(join(root, filename), source);
+  const output = await cli.run({
+    arguments: ["analyze-javascript-application", root, "--json"],
+  });
+  expect(output.exitCode).toBe(0);
+  return z
+    .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
+    .parse(output.json).normalized_result.semantic_graph;
+};
+
+const expectCandidateStreamLifecycle = (
+  graph: Awaited<ReturnType<typeof readStreamGraph>>,
+) => {
+  for (const relation of ["acquires", "releases"])
+    expect(graph.relations).toContainEqual(
+      expect.objectContaining({ relation, resolution: "candidate" }),
+    );
+};
 
 cliTest(
   "reports a replaced stream constructor as an uncertain resource",
   async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-js-stream-constructor-");
-    await writeFile(
-      join(root, "main.js"),
+    const graph = await readStreamGraph(
+      cli,
+      "rea-js-stream-constructor-",
+      "main.js",
       `
     const fs = require("node:fs");
     Object.defineProperty(fs, "ReadStream", { value: Custom });
@@ -24,26 +51,8 @@ cliTest(
     stream.close();
   `,
     );
-    const output = await cli.run({
-      arguments: ["analyze-javascript-application", root, "--json"],
-    });
-    expect(output.exitCode).toBe(0);
-    const data = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(output.json).normalized_result;
-    expect(data.semantic_graph.relations).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          relation: "acquires",
-          resolution: "candidate",
-        }),
-        expect.objectContaining({
-          relation: "releases",
-          resolution: "candidate",
-        }),
-      ]),
-    );
-    expect(data.semantic_graph.unknowns).toEqual(
+    expectCandidateStreamLifecycle(graph);
+    expect(graph.unknowns).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           family: "resource-lifecycle",
@@ -57,9 +66,10 @@ cliTest(
 cliTest(
   "retains stream resources after named constructor and validator mutations",
   async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-js-stream-named-import-");
-    await writeFile(
-      join(root, "main.mjs"),
+    const graph = await readStreamGraph(
+      cli,
+      "rea-js-stream-named-import-",
+      "main.mjs",
       `
     import fs, { ReadStream } from "node:fs";
     import { Buffer as B } from "node:buffer";
@@ -71,46 +81,23 @@ cliTest(
     writer.close();
   `,
     );
-    const output = await cli.run({
-      arguments: ["analyze-javascript-application", root, "--json"],
-    });
-    expect(output.exitCode).toBe(0);
-    const data = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(output.json).normalized_result;
     expect(
-      data.semantic_graph.relations.filter(
-        ({ relation }) => relation === "acquires",
-      ),
+      graph.relations.filter(({ relation }) => relation === "acquires"),
     ).toHaveLength(2);
     expect(
-      data.semantic_graph.relations.filter(
-        ({ relation }) => relation === "releases",
-      ),
+      graph.relations.filter(({ relation }) => relation === "releases"),
     ).toHaveLength(2);
-    expect(data.semantic_graph.relations).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          relation: "acquires",
-          resolution: "candidate",
-        }),
-        expect.objectContaining({
-          relation: "releases",
-          resolution: "candidate",
-        }),
-      ]),
-    );
+    expectCandidateStreamLifecycle(graph);
   },
 );
 
 cliTest(
   "retains stream resources after inherited prototype mutations and constructor escapes",
   async ({ cli }) => {
-    const root = await createTestTempDirectory(
+    const graph = await readStreamGraph(
+      cli,
       "rea-js-stream-shared-prototype-",
-    );
-    await writeFile(
-      join(root, "main.mjs"),
+      "main.mjs",
       `
     import fs, { ReadStream } from "node:fs";
     import { Writable } from "node:stream";
@@ -121,13 +108,6 @@ cliTest(
     const writer = fs.createWriteStream("output", { start: -1 }); writer.close();
   `,
     );
-    const output = await cli.run({
-      arguments: ["analyze-javascript-application", root, "--json"],
-    });
-    expect(output.exitCode).toBe(0);
-    const graph = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(output.json).normalized_result.semantic_graph;
     expect(
       graph.relations.filter(({ relation }) => relation === "acquires"),
     ).toHaveLength(2);

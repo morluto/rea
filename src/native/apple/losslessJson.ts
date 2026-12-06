@@ -1,3 +1,4 @@
+import { hasUnpairedSurrogate } from "../../kernel/hasUnpairedSurrogate.js";
 import { parseJsonStringLiteral } from "../../domain/jsonDuplicateMember.js";
 
 /** JSON container type a projection declined to materialize. */
@@ -280,33 +281,11 @@ class Parser {
       : this.text.slice(start + 1, this.position - 1);
     if (typeof decoded !== "string")
       throw new LosslessJsonFailure("Expected a JSON string");
-    return this.requirePairedSurrogates(decoded);
-  }
-
-  /**
-   * JSON admits \uXXXX escapes for unpaired surrogates, but the decoded text is
-   * not valid Unicode. Evidence carrying one would report malformed text as
-   * complete, so the parser refuses the string like any other malformed input.
-   * A high surrogate followed by its low surrogate escape stays valid text.
-   */
-  private requirePairedSurrogates(value: string): string {
-    for (let index = 0; index < value.length; index += 1) {
-      const unit = value.charCodeAt(index);
-      if (unit >= 0xd800 && unit <= 0xdbff) {
-        const next = index + 1 < value.length ? value.charCodeAt(index + 1) : 0;
-        if (next < 0xdc00 || next > 0xdfff)
-          throw new LosslessJsonFailure(
-            "JSON string contains an unpaired surrogate",
-          );
-        index += 1;
-        continue;
-      }
-      if (unit >= 0xdc00 && unit <= 0xdfff)
-        throw new LosslessJsonFailure(
-          "JSON string contains an unpaired surrogate",
-        );
-    }
-    return value;
+    if (hasUnpairedSurrogate(decoded))
+      throw new LosslessJsonFailure(
+        "JSON string contains an unpaired surrogate",
+      );
+    return decoded;
   }
 
   private skipString(): boolean {

@@ -169,14 +169,12 @@ const guidanceCleanupFailure = (
 };
 
 const readBundle = async (
-  readGuide: (relativePath: string) => Promise<string>,
+  readGuide: GuidanceReader,
   resources: ArtifactResourceScope,
   operation: string,
-  usePackagedCache: boolean,
 ): Promise<GuidanceBundleRead> => {
-  const preReadStamps = usePackagedCache
-    ? await statPackagedGuides()
-    : undefined;
+  const preReadStamps =
+    readGuide === readPackagedGuide ? await statPackagedGuides() : undefined;
   if (
     preReadStamps !== undefined &&
     cachedPackagedBundle !== undefined &&
@@ -187,7 +185,7 @@ const readBundle = async (
   let bundleBytes = 0;
   try {
     for (const relativePath of MANAGED_SKILL_FILES) {
-      const content = await readGuide(relativePath);
+      const content = await readGuide(relativePath, resources);
       bundleBytes += Buffer.byteLength(content, "utf8");
       if (bundleBytes > MAX_GUIDE_BUNDLE_BYTES)
         return {
@@ -370,12 +368,7 @@ export const searchGuidanceWithReader = (
   resources: ArtifactResourceScope,
 ): Promise<GuidanceResult<SearchGuidanceOutput>> =>
   runGuidanceOperation(resources, "search_guidance", (child) =>
-    searchGuidanceInScope(
-      input,
-      (path) => readGuide(path, child),
-      child,
-      readGuide === readPackagedGuide,
-    ),
+    searchGuidanceInScope(input, readGuide, child),
   );
 
 export const readGuidanceSectionWithReader = (
@@ -384,12 +377,7 @@ export const readGuidanceSectionWithReader = (
   resources: ArtifactResourceScope,
 ): Promise<GuidanceResult<ReadGuidanceSectionOutput>> =>
   runGuidanceOperation(resources, "read_guidance_section", (child) =>
-    readGuidanceSectionInScope(
-      input,
-      (path) => readGuide(path, child),
-      child,
-      readGuide === readPackagedGuide,
-    ),
+    readGuidanceSectionInScope(input, readGuide, child),
   );
 
 const invalidInput = (
@@ -409,42 +397,28 @@ export const searchGuidance = async (
 /** Reader seam keeps packaged-guide drift and missing-file behavior testable. */
 const searchGuidanceInScope = async (
   input: unknown,
-  readGuide: (relativePath: string) => Promise<string>,
+  readGuide: GuidanceReader,
   resources: ArtifactResourceScope,
-  usePackagedCache: boolean,
 ): Promise<
   Result<SearchGuidanceOutput, AnalysisInputError | ProviderCleanupError>
 > => {
   const parsed = searchGuidanceInputSchema.safeParse(input);
   if (!parsed.success)
     return invalidInput("search_guidance", input, parsed.error.issues);
+  const invalidCursor = (message: string) =>
+    invalidInput("search_guidance", input, [
+      { code: "custom", path: ["cursor"], message },
+    ]);
   const cursor =
     parsed.data.cursor === undefined
       ? undefined
       : decodeGuidanceCursor(parsed.data.cursor);
   if (parsed.data.cursor !== undefined && cursor === undefined)
-    return invalidInput("search_guidance", input, [
-      {
-        code: "custom",
-        path: ["cursor"],
-        message: "Invalid guidance continuation token",
-      },
-    ]);
+    return invalidCursor("Invalid guidance continuation token");
   const queryDigest = sha256Hex(parsed.data.query);
   if (cursor !== undefined && cursor.query !== queryDigest)
-    return invalidInput("search_guidance", input, [
-      {
-        code: "custom",
-        path: ["cursor"],
-        message: "The continuation token belongs to a different query",
-      },
-    ]);
-  const loaded = await readBundle(
-    readGuide,
-    resources,
-    "search_guidance",
-    usePackagedCache,
-  );
+    return invalidCursor("The continuation token belongs to a different query");
+  const loaded = await readBundle(readGuide, resources, "search_guidance");
   if (loaded.kind === "cleanup") return err(loaded.error);
   if (loaded.kind === "unavailable")
     return searchGuidanceResult({
@@ -478,14 +452,9 @@ const searchGuidanceInScope = async (
 
   const offset = cursor?.offset ?? 0;
   if (cursor !== undefined && offset >= ranked.length)
-    return invalidInput("search_guidance", input, [
-      {
-        code: "custom",
-        path: ["cursor"],
-        message:
-          "The continuation token does not select a remaining result page",
-      },
-    ]);
+    return invalidCursor(
+      "The continuation token does not select a remaining result page",
+    );
   const page = ranked.slice(offset, offset + parsed.data.limit);
   const hasMore = offset + page.length < ranked.length;
   return searchGuidanceResult({
@@ -705,9 +674,8 @@ export const readGuidanceSection = async (
 /** Reader seam keeps packaged-guide drift and missing-file behavior testable. */
 const readGuidanceSectionInScope = async (
   input: unknown,
-  readGuide: (relativePath: string) => Promise<string>,
+  readGuide: GuidanceReader,
   resources: ArtifactResourceScope,
-  usePackagedCache: boolean,
 ): Promise<
   Result<ReadGuidanceSectionOutput, AnalysisInputError | ProviderCleanupError>
 > => {
@@ -727,7 +695,6 @@ const readGuidanceSectionInScope = async (
     readGuide,
     resources,
     "read_guidance_section",
-    usePackagedCache,
   );
   if (loaded.kind === "cleanup") return err(loaded.error);
   if (loaded.kind === "unavailable")

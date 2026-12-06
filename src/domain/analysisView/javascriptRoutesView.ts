@@ -21,7 +21,7 @@ import {
 } from "../javascript/javascriptRouteInventory.js";
 import { javaScriptRouteMechanismSchema } from "../javascript/javascriptRouteFacts.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
-import { filterSet } from "./selectViewRows.js";
+import { filterSet, pickFields } from "./selectViewRows.js";
 import { assertOwnedView, type AdmittedView } from "./analysisViewShape.js";
 import {
   ANALYSIS_VIEW_PAGE_BYTES as PAGE_BYTES,
@@ -283,15 +283,6 @@ const candidates = <T extends { id: string }>(
   entries.sort((a, b) => a.index - b.index);
   return entries.map((entry) => entry.row);
 };
-const choose = (
-  row: Record<string, JsonValue>,
-  fields: readonly string[],
-): Record<string, JsonValue> =>
-  Object.fromEntries(
-    [...new Set(fields)]
-      .filter((field) => Object.hasOwn(row, field))
-      .map((field) => [field, row[field]!]),
-  );
 const matches = (
   values: ReadonlySet<string> | undefined,
   value: string | null,
@@ -530,7 +521,7 @@ export const projectJavaScriptRoutesView = (
         )!.row;
         return {
           item: {
-            ...choose(row, fields),
+            ...pickFields(row, fields),
             id: row.id,
             provenance: proof(occurrence),
           },
@@ -564,7 +555,7 @@ export const projectJavaScriptRoutesView = (
         matches(filters.mechanisms, row.mechanism),
       (row) => ({
         item: {
-          ...choose(row, fields),
+          ...pickFields(row, fields),
           id: row.id,
           route_id: row.route_id,
           source_id: row.source_id,
@@ -595,7 +586,7 @@ export const projectJavaScriptRoutesView = (
         matches(filters.keys, row.key) && matches(filters.statuses, row.status),
       (row) => ({
         item: {
-          ...choose(row, fields),
+          ...pickFields(row, fields),
           id: row.id,
           key: row.key,
           sha256: row.sha256,
@@ -619,7 +610,7 @@ export const projectJavaScriptRoutesView = (
       matches(filters.kinds, row.kind),
     (row) => ({
       item: {
-        ...choose(row, fields),
+        ...pickFields(row, fields),
         id: row.id,
         source_id: row.source_id,
         kind: row.kind,

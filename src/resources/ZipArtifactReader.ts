@@ -17,6 +17,7 @@ import {
   type ArtifactReaderTraversal,
   type ArtifactTraversalOptions,
 } from "./ArtifactReader.js";
+import { zipMemberSize } from "./boundedZipMember.js";
 import { ArtifactFileSource } from "./ArtifactFileSource.js";
 import { DEFAULT_ZIP_READER_LIMITS } from "../domain/artifactReaderLimits.js";
 import { artifactReaderLimitFailure } from "./ArtifactReaderLimits.js";
@@ -603,6 +604,12 @@ const decodeStrictZipUtf8 = (bytes: Uint8Array, message: string): string => {
   }
 };
 
+// Keep tiny deflate jobs in zip.js's bundled decoder to avoid a worker
+// transfer and native stream setup per member. This threshold only selects
+// the decoder. Both paths use zip.js's CRC, size, and overlap checks.
+const INLINE_ZIP_DEFLATE_BYTES = 64 * 1024;
+const ZIP_DEFLATE_METHOD = 8;
+
 const extractStream = (
   entry: FileEntry,
   verifySource: () => Promise<void>,
@@ -643,12 +650,21 @@ const extractStream = (
       output.destroy(toError(typedZipFailure(reason, entry.compressionMethod)));
     },
   });
+  const inlineDeflate =
+    entry.compressionMethod === ZIP_DEFLATE_METHOD &&
+    (zipMemberSize(entry.compressedSize) ?? Infinity) <=
+      INLINE_ZIP_DEFLATE_BYTES &&
+    (zipMemberSize(entry.uncompressedSize) ?? Infinity) <=
+      INLINE_ZIP_DEFLATE_BYTES;
   const completion = verifySource()
     .then(() =>
       entry.getData(writable, {
         signal: controller.signal,
         checkSignature: true,
         checkOverlappingEntry: true,
+        ...(inlineDeflate
+          ? { useWebWorkers: false, useCompressionStream: false }
+          : {}),
         onprogress: () => assertArtifactReadActive(signal),
       }),
     )

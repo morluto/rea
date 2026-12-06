@@ -26,7 +26,7 @@ import {
 import {
   boundedViewLimitations,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  byteBoundedItemsPage,
 } from "./analysisViewCoverage.js";
 import {
   ownedView,
@@ -292,14 +292,5 @@ export const projectArtifactExtractionView = (
   );
   const page = collectionPage(extraction, view, owner);
   if (!page.ok) return page;
-  return ok({
-    ...context,
-    items: page.value.rows,
-    byte_limited: page.value.byte_limited,
-    coverage: pageViewCoverage(
-      view.offset,
-      page.value.rows.length,
-      page.value.total,
-    ),
-  });
+  return ok(byteBoundedItemsPage(context, page.value));
 };

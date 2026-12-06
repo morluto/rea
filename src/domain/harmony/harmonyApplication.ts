@@ -104,7 +104,10 @@ export const projectHarmonyInventory = (
     }
   }
   const manifests = classifyManifests(fileEntries);
-  const classified = classify(all, manifests.components);
+  const { components: classified, runtime_families } = classify(
+    all,
+    manifests.components,
+  );
   const classifiedFiles = new Set([
     ...Object.values(classified).flat(),
     ...children,
@@ -156,7 +159,7 @@ export const projectHarmonyInventory = (
     ),
     unavailable_components: unavailable,
     app_pack_children: children,
-    runtime_families: runtimeFamilies(all, classified),
+    runtime_families,
     bridge_candidates: bridgeProjection.candidates,
     bridge_candidate_coverage: bridgeProjection.coverage,
     coverage,
@@ -209,6 +212,9 @@ const classify = (all: readonly Component[], manifests: Component[]) => {
   const native_libraries: Component[] = [];
   const javascript: Component[] = [];
   const signing: Component[] = [];
+  const families = new Set<
+    HarmonyApplicationProjectionResult["runtime_families"][number]
+  >();
   for (const component of all) {
     const { path, format } = component;
     if (HARMONY_BYTECODE_RE.test(path)) bytecode.push(component);
@@ -218,36 +224,27 @@ const classify = (all: readonly Component[], manifests: Component[]) => {
     if (format === "javascript-bundle" || HARMONY_JS_RE.test(path))
       javascript.push(component);
     if (HARMONY_SIGNING_RE.test(path)) signing.push(component);
+    if (format === "elf") families.add("native");
+    const convention = nativeRuntimeConvention(path);
+    if (convention !== null) families.add(convention);
   }
+  if (bytecode.length > 0) families.add("ark");
+  if (javascript.length > 0) families.add("javascript");
   return {
-    manifests,
-    bytecode,
-    resources,
-    native_libraries,
-    javascript,
-    signing,
+    components: {
+      manifests,
+      bytecode,
+      resources,
+      native_libraries,
+      javascript,
+      signing,
+    },
+    runtime_families: [...families].sort(compareUnicodeCodePoints),
   };
 };
 
 const isResourcePath = (path: string): boolean =>
   HARMONY_RESOURCES_INDEX_RE.test(path) || HARMONY_RESOURCES_DIR_RE.test(path);
-
-const runtimeFamilies = (
-  all: readonly Component[],
-  components: HarmonyApplicationProjectionResult["components"],
-) => {
-  const families = new Set<
-    HarmonyApplicationProjectionResult["runtime_families"][number]
-  >();
-  if (components.bytecode.length > 0) families.add("ark");
-  if (components.javascript.length > 0) families.add("javascript");
-  for (const { path, format } of all) {
-    if (format === "elf") families.add("native");
-    const convention = nativeRuntimeConvention(path);
-    if (convention !== null) families.add(convention);
-  }
-  return [...families].sort(compareUnicodeCodePoints);
-};
 
 const napiBasis = (
   path: string,

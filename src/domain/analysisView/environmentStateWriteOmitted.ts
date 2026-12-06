@@ -18,6 +18,12 @@ import type {
   SimulatedState,
 } from "./environmentStateWriteChecks.js";
 
+interface ReadIdentity {
+  readonly idField: string;
+  readonly collection: string;
+  readonly itemId?: string;
+}
+
 /**
  * Fields a type's recordings always carried that a later successful whole read shows the
  * application leaves out of an entity the state holds, as APIs that omit empty or false members
@@ -33,11 +39,7 @@ export class OmittedFields {
     state: SimulatedState,
     view: View,
     record: StateRecordFacts,
-    read: ReadBodies & {
-      readonly idField: string;
-      readonly collection: string;
-      readonly itemId?: string;
-    },
+    read: ReadBodies & ReadIdentity,
     compare: (view: View) => CheckOutcome | undefined,
   ): CheckOutcome | undefined {
     const omitted = lackedFields(state, view, record, read);
@@ -86,11 +88,7 @@ const lackedFields = (
   state: SimulatedState,
   view: StateItemView | StateListView,
   record: StateRecordFacts,
-  read: Pick<ReadBodies, "body"> & {
-    readonly idField: string;
-    readonly collection: string;
-    readonly itemId?: string;
-  },
+  read: Pick<ReadBodies, "body"> & ReadIdentity,
 ): string[] => {
   if (
     !succeeded(record) ||
@@ -109,11 +107,7 @@ const lackedFields = (
 const heldEntities = (
   state: SimulatedState,
   view: StateItemView | StateListView,
-  read: Pick<ReadBodies, "body"> & {
-    readonly idField: string;
-    readonly collection: string;
-    readonly itemId?: string;
-  },
+  read: Pick<ReadBodies, "body"> & ReadIdentity,
 ): JsonObject[] => {
   const object = view.shape === "item" ? at(read.body!, view.pointer) : null;
   const shown =

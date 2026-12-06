@@ -303,72 +303,30 @@ type BinaryTargetConstraintKey =
   | NonNullable<BinaryTargetErrorOptions["constraint"]>
   | "unconstrained";
 
+const unavailableBinaryTarget = (
+  category: "unavailable" | "unsupported_target",
+) => classified("target_unavailable", category, "change_first");
+
 const BINARY_TARGET_CLASSIFICATIONS = {
-  unconstrained: classified(
-    "target_unavailable",
-    "unavailable",
-    "change_first",
-  ),
-  directory_requires_file: classified(
-    "target_unavailable",
-    "unavailable",
-    "change_first",
-  ),
-  wasm_requires_static_inspection: classified(
-    "target_unavailable",
-    "unsupported_target",
-    "change_first",
-  ),
-  file_format_rejected: classified(
-    "target_unavailable",
-    "unsupported_target",
-    "change_first",
-  ),
+  unconstrained: unavailableBinaryTarget("unavailable"),
+  directory_requires_file: unavailableBinaryTarget("unavailable"),
+  wasm_requires_static_inspection:
+    unavailableBinaryTarget("unsupported_target"),
+  file_format_rejected: unavailableBinaryTarget("unsupported_target"),
   load_selection_rejected: classified(
     "invalid_request",
     "invalid_input",
     "change_first",
   ),
-  bundle_type_unsupported: classified(
-    "target_unavailable",
-    "unsupported_target",
-    "change_first",
-  ),
-  bundle_info_plist_decode_budget_exceeded: classified(
-    "target_unavailable",
-    "unavailable",
-    "change_first",
-  ),
-  bundle_info_plist_missing: classified(
-    "target_unavailable",
-    "unavailable",
-    "change_first",
-  ),
-  bundle_layout_ambiguous: classified(
-    "target_unavailable",
-    "unavailable",
-    "change_first",
-  ),
-  bundle_executable_undeclared: classified(
-    "target_unavailable",
-    "unavailable",
-    "change_first",
-  ),
-  bundle_program_missing: classified(
-    "target_unavailable",
-    "unavailable",
-    "change_first",
-  ),
-  bundle_current_version_missing: classified(
-    "target_unavailable",
-    "unavailable",
-    "change_first",
-  ),
-  bundle_path_escapes: classified(
-    "target_unavailable",
-    "unavailable",
-    "change_first",
-  ),
+  bundle_type_unsupported: unavailableBinaryTarget("unsupported_target"),
+  bundle_info_plist_decode_budget_exceeded:
+    unavailableBinaryTarget("unavailable"),
+  bundle_info_plist_missing: unavailableBinaryTarget("unavailable"),
+  bundle_layout_ambiguous: unavailableBinaryTarget("unavailable"),
+  bundle_executable_undeclared: unavailableBinaryTarget("unavailable"),
+  bundle_program_missing: unavailableBinaryTarget("unavailable"),
+  bundle_current_version_missing: unavailableBinaryTarget("unavailable"),
+  bundle_path_escapes: unavailableBinaryTarget("unavailable"),
 } as const satisfies Readonly<
   Record<BinaryTargetConstraintKey, AnalysisErrorClassification>
 >;
