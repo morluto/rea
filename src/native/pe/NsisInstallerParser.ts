@@ -5,9 +5,29 @@ import {
   readNsisFirstHeader,
   type NsisInstaller,
 } from "../../domain/native/nsisInstaller.js";
-import { readPeImage } from "../../domain/native/peImage.js";
-import { computePeOverlay } from "../../domain/native/peOverlay.js";
+import {
+  readPeImage,
+  type PeImageSection,
+} from "../../domain/native/peImage.js";
+import {
+  computePeOverlay,
+  type PeOverlaySectionInput,
+} from "../../domain/native/peOverlay.js";
 import { unrecognizedInput } from "../../domain/parseFailure.js";
+
+/** Project the shared PE owner's declared section facts onto overlay inputs. */
+function* overlaySections(
+  sections: readonly PeImageSection[],
+): Generator<PeOverlaySectionInput, void, undefined> {
+  for (const [index, section] of sections.entries())
+    yield {
+      index,
+      name: section.name,
+      pointerToRawData: section.raw_offset,
+      sizeOfRawData: section.raw_size,
+      characteristics: section.characteristics,
+    };
+}
 
 /**
  * Locate the NSIS first header in the bytes after one PE image and report
@@ -25,13 +45,7 @@ export const parseNsisInstaller = (
       sizeOfHeaders: image.pe_size_of_headers,
       sectionAlignment: image.pe_section_alignment,
       fileAlignment: image.pe_file_alignment,
-      sections: image.sections.map((section, index) => ({
-        index,
-        name: section.name,
-        pointerToRawData: section.raw_offset,
-        sizeOfRawData: section.raw_size,
-        characteristics: section.characteristics,
-      })),
+      sections: overlaySections(image.sections),
     },
     bytes.length,
     image.pe_data_directories[4],

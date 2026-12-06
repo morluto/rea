@@ -16,5 +16,5 @@ export interface NsisInstallerPort {
   inspect(
     input: InspectNsisInstallerInput,
     options?: ExecutionOptions,
-  ): Promise<Result<PeOverlay, AnalysisError>>;
+  ): Promise<Result<NsisInstaller, AnalysisError>>;
 }
