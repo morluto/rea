@@ -101,7 +101,8 @@ Each entry's `check.status` compares the line against the package it names:
   `observed_bytes` give what was read.
 - `missing`: no such file.
 - `not-checked`: the name is a URL or path, the entry is not a regular file, or
-  it is larger than `max_file_bytes`.
+  it is larger than what remains of `max_file_bytes`, which all package checks
+  share.
 
 A `RELEASES` file is checked against package files in its own directory. A
 `RELEASES` inside a Setup bundle is checked against the bundle member in its own
@@ -124,7 +125,7 @@ To analyze the packaged Electron app:
 
 | Budget               | Default | Maximum   | Scope                                              |
 | -------------------- | ------- | --------- | -------------------------------------------------- |
-| `max_file_bytes`     | 1 GiB   | 4 GiB - 1 | Selected file and each sibling package checked     |
+| `max_file_bytes`     | 1 GiB   | 4 GiB - 1 | Selected file; all sibling package checks together |
 | `max_entries`        | 16384   | 262144    | ZIP members of a bundle and its packages, together |
 | `max_package_bytes`  | 512 MiB | 1 GiB     | One package expanded from a Setup bundle           |
 | `max_releases_bytes` | 4 MiB   | 64 MiB    | One RELEASES file or bundled RELEASES member       |
