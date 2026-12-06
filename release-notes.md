@@ -1353,6 +1353,7 @@
 * **analysis-view:** share procedure reference page fixtures ([#16480](https://github.com/morluto/rea/issues/16480)) ([ae83a42](https://github.com/morluto/rea/commit/ae83a42131d1c7c892af6f830e1dd61cd131325a))
 * **analysis-view:** share route request fixtures ([#16462](https://github.com/morluto/rea/issues/16462)) ([32d77ca](https://github.com/morluto/rea/commit/32d77cad74e78de04e89e2a04300cb7e559f090c))
 * **analysis:** share GET descriptor fixtures ([#16423](https://github.com/morluto/rea/issues/16423)) ([090e97c](https://github.com/morluto/rea/commit/090e97c90b83d523a770aae38c05d8cee3c0f557))
+* **analysis:** share item view request fixtures ([#17441](https://github.com/morluto/rea/issues/17441)) ([2353712](https://github.com/morluto/rea/commit/235371230c2f66de94ee5a34aab73f96e1d81133))
 * **analysis:** share native view page requests ([#17393](https://github.com/morluto/rea/issues/17393)) ([72ada83](https://github.com/morluto/rea/commit/72ada8345b6fbc70bb9aaa811c058ba8fd7d9a2e))
 * **analysis:** share pseudocode page requests ([#17326](https://github.com/morluto/rea/issues/17326)) ([73c1127](https://github.com/morluto/rea/commit/73c1127c043418858946b0a790417206253da925))
 * **analysis:** share recorded GET URL projection fixtures ([#16390](https://github.com/morluto/rea/issues/16390)) ([048b396](https://github.com/morluto/rea/commit/048b39674507f7f2e7e95f1b70b38a68f04903ae))
