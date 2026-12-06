@@ -1028,8 +1028,8 @@ it.each([
 
 it("visits only selected indices while continuing byte-limited batch pages", async () => {
   const reads: number[][] = [];
-  const select = byteBoundedRows.selectByteBoundedViewRows;
-  const observeSelection: typeof select = (rows, view, selection, owner) => {
+  const select = byteBoundedRows.selectViewPageWithSingleRowFallback;
+  const observeSelection: typeof select = (rows, ...args) => {
     const visited: number[] = [];
     reads.push(visited);
     const observed = new Proxy(rows, {
@@ -1039,10 +1039,10 @@ it("visits only selected indices while continuing byte-limited batch pages", asy
         return Reflect.get(target, property, receiver);
       },
     });
-    return select(observed, view, selection, owner);
+    return select(observed, ...args);
   };
   const spy = vi
-    .spyOn(byteBoundedRows, "selectByteBoundedViewRows")
+    .spyOn(byteBoundedRows, "selectViewPageWithSingleRowFallback")
     .mockImplementation(observeSelection);
   onTestFinished(() => spy.mockRestore());
   const items = Array.from({ length: 100 }, (_, index) => ({

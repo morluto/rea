@@ -247,3 +247,31 @@ export type FirmwareHardwareFootprintReport = z.infer<
 
 export const formatFootprintHex = (value: bigint): string =>
   `0x${value.toString(16)}`;
+
+/** Hardware subsystems observed during one footprint scan, shared by every ISA decoder. */
+export interface SubsystemFlags {
+  vectorTable: boolean;
+  timersOrIrqs: boolean;
+  mpuOrPmp: boolean;
+  watchdog: boolean;
+  fpuSetup: boolean;
+}
+
+export const emptySubsystemFlags = (): SubsystemFlags => ({
+  vectorTable: false,
+  timersOrIrqs: false,
+  mpuOrPmp: false,
+  watchdog: false,
+  fpuSetup: false,
+});
+
+export const mergeSubsystemFlags = (
+  target: SubsystemFlags,
+  source: SubsystemFlags,
+): void => {
+  if (source.vectorTable) target.vectorTable = true;
+  if (source.timersOrIrqs) target.timersOrIrqs = true;
+  if (source.mpuOrPmp) target.mpuOrPmp = true;
+  if (source.watchdog) target.watchdog = true;
+  if (source.fpuSetup) target.fpuSetup = true;
+};

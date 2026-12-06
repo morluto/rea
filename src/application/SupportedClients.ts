@@ -219,19 +219,12 @@ export interface ClientSystemPaths {
  * A user-scope location decided by which configuration layers exist, which
  * only an asynchronous probe can observe.
  */
-export interface ClientLayeredLocation {
-  readonly configPath: string;
+export interface ClientLayeredLocation extends Pick<
+  SetupClient,
+  "configPath" | "inlineConfiguration" | "readUpperLayers" | "readOnlyFiles"
+> {
   /** Every file layer in load order, including `configPath`. */
   readonly configPaths: readonly string[];
-  readonly inlineConfiguration?: ClientInlineConfiguration;
-  /** Reads file-backed upper layers again, since they can change after selection. */
-  readonly readUpperLayers?: (
-    resources?: ArtifactResourceScope,
-  ) => Promise<
-    Result<ClientInlineConfiguration | undefined, ClientPathFailure>
-  >;
-  /** Files no write target may reach, whether or not they exist yet. */
-  readonly readOnlyFiles?: readonly string[];
 }
 
 /** One resolved configuration location and its detection evidence. */
@@ -550,6 +543,18 @@ export const registrationPersistenceDetail = (
     (detail): detail is string => detail !== undefined,
   );
   return details.length === 0 ? undefined : details.join(" ");
+};
+
+/**
+ * What a person must do before approving a change to this client's file, in
+ * plain words; the action detail keeps the full explanation.
+ */
+export const quitBeforeSetupPrerequisite = (
+  client: Pick<SetupClient, "name" | "displayName" | "quitBeforeSetup">,
+): string | undefined => {
+  if (client.quitBeforeSetup !== true) return undefined;
+  const name = client.displayName ?? client.name;
+  return `Quit ${name} fully before you approve (closing its window isn't enough), then start it again after setup.`;
 };
 
 /**

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import { admitRawBinary } from "../rawBinary.js";
 import {
   buildUnknownRiscvDump,
@@ -286,7 +287,7 @@ describe("firmwareHardwareFootprint limit and omission invariants", () => {
       ).toBe(true);
     }
 
-    // Early pre-allocation max_representation_bytes refusal omits exact required; full assembly reports exact required
+    // max_representation_bytes is measured once on the assembled report, so the refusal reports the exact need
     const manyPages = Buffer.alloc(64 * 8, 0);
     writeThumbPoolLoads(
       manyPages,
@@ -294,7 +295,7 @@ describe("firmwareHardwareFootprint limit and omission invariants", () => {
       128,
       Array.from({ length: 64 }, (_, i) => (0x4000_0000 + i * 0x1000) >>> 0),
     );
-    const repRefused = inspectFirmwareHardwareFootprint({
+    const repOptions = {
       artifactPath: "/fw/many_pages.bin",
       artifactSha256: "7".repeat(64),
       artifactSizeBytes: manyPages.length,
@@ -304,13 +305,22 @@ describe("firmwareHardwareFootprint limit and omission invariants", () => {
       scanBytes: manyPages,
       truncatedByScanBudget: false,
       maxApertures: 128,
+    } as const;
+    const fullReport = inspectFirmwareHardwareFootprint({
+      ...repOptions,
+      maxRepresentationBytes: 16 * 1024 * 1024,
+    });
+    expect(fullReport.ok).toBe(true);
+    const repRefused = inspectFirmwareHardwareFootprint({
+      ...repOptions,
       maxRepresentationBytes: 1_024,
     });
     expect(repRefused.ok).toBe(false);
-    if (!repRefused.ok) {
+    if (!repRefused.ok && fullReport.ok) {
       expect(repRefused.error.failure.limit).toEqual({
         name: "max_representation_bytes",
         maximum: 1_024,
+        required: jsonValueByteLength(fullReport.value),
       });
     }
   });

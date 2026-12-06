@@ -8,13 +8,13 @@ import type {
   MacosPkgRefusal,
 } from "../domain/formatMetadata/macosPkgMetadata.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { hasXarMagic } from "../domain/binaryContainer.js";
 import {
   MACOS_PKG_FORMAT,
   MACOS_PKG_MAX_TOC_UNCOMPRESSED_BYTES,
   XAR_HEADER_MIN_BYTES,
   XAR_MAGIC_TEXT,
   XAR_VERSION,
-  hasXarMagic,
   macosPkgCpioBudget,
   macosPkgLimitFailure,
   macosPkgMetadataBudget,
@@ -902,25 +902,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         0,
         metadataBudget.remainingRecords - (1 + parsed.value.bundles.length),
       );
-      metadata.packages.push({
-        path: pkg.path,
-        identifier: parsed.value.identifier,
-        version: parsed.value.version,
-        install_location: parsed.value.installLocation,
-        auth: parsed.value.auth,
-        postinstall_action: parsed.value.postinstallAction,
-        bundles: parsed.value.bundles.map((bundle) => ({
-          id: bundle.id,
-          path: bundle.path,
-          cf_bundle_identifier: bundle.cfBundleIdentifier,
-          cf_bundle_version: bundle.cfBundleVersion,
-          ...(bundle.cfBundleShortVersion === null
-            ? {}
-            : { cf_bundle_short_version: bundle.cfBundleShortVersion }),
-        })),
-        preinstall: parsed.value.preinstall,
-        postinstall: parsed.value.postinstall,
-      });
+      metadata.packages.push({ path: pkg.path, ...parsed.value });
     }
     metadata.archive_kind =
       metadata.distribution !== null

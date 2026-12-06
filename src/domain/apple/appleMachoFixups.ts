@@ -64,11 +64,7 @@ export type PointerResolution =
       readonly reason: string;
     };
 
-/** Pointer decoding for one Mach-O slice. */
-export interface PointerFixups {
-  readonly kind: "chained" | "dyld-info" | "none";
-  /** Chained pointer formats in use, such as `DYLD_CHAINED_PTR_64_OFFSET`. */
-  readonly formats: readonly string[];
+interface FixupDecodeProgress {
   readonly failures: readonly string[];
   readonly issues: readonly DecodeIssue[];
   /** Chained segments, legacy rebase streams, or bind streams this reader walked. */
@@ -78,6 +74,13 @@ export interface PointerFixups {
    * coverage survives unavailable name text, which is qualified by `issues`.
    */
   readonly decoded: number;
+}
+
+/** Pointer decoding for one Mach-O slice. */
+export interface PointerFixups extends FixupDecodeProgress {
+  readonly kind: "chained" | "dyld-info" | "none";
+  /** Chained pointer formats in use, such as `DYLD_CHAINED_PTR_64_OFFSET`. */
+  readonly formats: readonly string[];
   /** Declared legacy opcode streams examined by this owner. */
   readonly legacyRebaseStreams: number;
   readonly legacyBindStreams: number;
@@ -147,12 +150,8 @@ interface BindRunIndex {
   readonly prefixEnd: readonly bigint[];
 }
 
-interface BindFacts {
+interface BindFacts extends FixupDecodeProgress {
   readonly index: BindRunIndex;
-  readonly failures: readonly string[];
-  readonly issues: readonly DecodeIssue[];
-  readonly examined: number;
-  readonly decoded: number;
   /** All opcode locations are known, independently of name text availability. */
   readonly complete: boolean;
 }
@@ -852,13 +851,9 @@ const uleb = (
   return read.value;
 };
 
-interface RebaseFacts {
+interface RebaseFacts extends FixupDecodeProgress {
   /** Two-bit state per source byte; allocated lazily only for emitted rebases. */
   readonly membership: Uint8Array | null;
-  readonly failures: readonly string[];
-  readonly issues: readonly DecodeIssue[];
-  readonly examined: number;
-  readonly decoded: number;
   readonly unreadBytes: number;
   readonly complete: boolean;
 }

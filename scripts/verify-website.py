@@ -177,7 +177,7 @@ def check_search_metadata(site, pages):
     errors = []
     indexable = set()
     titles = set()
-    previews = {"assets/social-card.png"}
+    previews = {"assets/rea-social-card.png"}
     for path, page in pages.items():
         label = path.relative_to(site).as_posix()
         title = page.titles[0].strip() if len(page.titles) == 1 else ""

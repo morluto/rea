@@ -1,14 +1,15 @@
 import { BinaryReader, readUint16At } from "../binaryContainer.js";
 import {
+  emptySubsystemFlags,
   formatFootprintHex,
   type FootprintArchitecture,
   type FootprintArchitectureCandidate,
+  type SubsystemFlags,
 } from "./firmwareHardwareFootprint.js";
 import {
   inspectRiscvCompressed,
   inspectRiscvWord,
   type RiscvFootprintState,
-  type SubsystemFlags,
 } from "./firmwareHardwareFootprintRiscv.js";
 import { FIRMWARE_MMIO_BUDGETS } from "./firmwareMmio.js";
 import { disassembleSplitImmediateStream } from "./firmwareMmioSynthesisDecoders.js";
@@ -54,25 +55,6 @@ const isRv64ExclusiveWord = (
     return rs1 === 2 || state.rvLuiRegs.has(rs1);
   }
   return false;
-};
-
-export const emptySubsystemFlags = (): SubsystemFlags => ({
-  vectorTable: false,
-  timersOrIrqs: false,
-  mpuOrPmp: false,
-  watchdog: false,
-  fpuSetup: false,
-});
-
-export const mergeSubsystemFlags = (
-  target: SubsystemFlags,
-  source: SubsystemFlags,
-): void => {
-  if (source.vectorTable) target.vectorTable = true;
-  if (source.timersOrIrqs) target.timersOrIrqs = true;
-  if (source.mpuOrPmp) target.mpuOrPmp = true;
-  if (source.watchdog) target.watchdog = true;
-  if (source.fpuSetup) target.fpuSetup = true;
 };
 
 export function* walkRiscvInstructionStream(

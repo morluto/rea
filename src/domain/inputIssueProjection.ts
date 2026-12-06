@@ -694,20 +694,26 @@ const projectIssue = (
     );
   if (issue.code === "unrecognized_keys")
     return projectUnrecognizedKeyIssues(issue.keys, path, input, operation);
-  if (issue.code === "invalid_type")
+  if (issue.code === "invalid_type" || issue.code === "invalid_value") {
+    const invalidType = issue.code === "invalid_type";
+    const reason = !invalidType
+      ? "invalid_value"
+      : valueAtPath(input, path) === undefined
+        ? "missing_argument"
+        : "invalid_type";
     return [
       {
         path,
-        reason:
-          valueAtPath(input, path) === undefined
-            ? "missing_argument"
-            : "invalid_type",
-        expected: safeExpected(issue.expected),
+        reason,
+        expected: invalidType
+          ? safeExpected(issue.expected)
+          : issue.values.filter(isSafeExpected),
         ...(viewGuidance !== undefined
           ? { message: viewGuidance.message }
           : {}),
       },
     ];
+  }
   if (issue.code === "too_small")
     return [boundedIssue(path, "minimum", numericBound(issue.minimum), issue)];
   if (issue.code === "too_big")
@@ -720,17 +726,6 @@ const projectIssue = (
         expected: issue.format,
         ...(issue.format === "regex" && issue.message.length > 0
           ? { message: issue.message }
-          : {}),
-      },
-    ];
-  if (issue.code === "invalid_value")
-    return [
-      {
-        path,
-        reason: "invalid_value",
-        expected: issue.values.filter(isSafeExpected),
-        ...(viewGuidance !== undefined
-          ? { message: viewGuidance.message }
           : {}),
       },
     ];

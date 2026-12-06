@@ -755,6 +755,7 @@ export const ANALYSIS_SETTINGS = {
     relatedProviders: [
       "gpu-code-objects",
       "rea-dwarf-units",
+      "rea-native-toolchain",
       "rea-elf-notes",
       "rea-binary-hardening",
       "rea-elf-unwind-ranges",
@@ -772,6 +773,7 @@ export const ANALYSIS_SETTINGS = {
       "extract_artifact",
       "inspect_gpu_code_objects",
       "inspect_dwarf_units",
+      "identify_native_toolchain",
       "inspect_elf_notes",
       "inspect_binary_hardening",
       "inspect_elf_unwind_ranges",

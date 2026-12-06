@@ -1,13 +1,7 @@
+import type { SubsystemFlags } from "./firmwareHardwareFootprint.js";
+
 const signExtend32 = (val: number, bits: number): bigint =>
   BigInt((val << (32 - bits)) >> (32 - bits));
-
-export interface SubsystemFlags {
-  vectorTable: boolean;
-  timersOrIrqs: boolean;
-  mpuOrPmp: boolean;
-  watchdog: boolean;
-  fpuSetup: boolean;
-}
 
 export interface RiscvFootprintState {
   readonly isRv64: boolean;

@@ -1,15 +1,17 @@
 import { CoverageAccumulator } from "../coverageAccumulator.js";
-import { jsonStringByteLength } from "../jsonStringByteLength.js";
 import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
+  emptySubsystemFlags,
   FIRMWARE_HARDWARE_FOOTPRINT_FORMAT,
   MAX_FOOTPRINT_APERTURES,
+  mergeSubsystemFlags,
   type FirmwareHardwareFootprintReport,
   type FootprintArchitecture,
   type FootprintArchitectureCandidate,
   type FootprintMmioAperture,
+  type SubsystemFlags,
 } from "./firmwareHardwareFootprint.js";
 import {
   buildRecommendedProbes,
@@ -25,12 +27,9 @@ import {
   measureM68kVectorLayout,
   type M68kVectorLayout,
 } from "./firmwareHardwareFootprintM68k.js";
-import type { SubsystemFlags } from "./firmwareHardwareFootprintRiscv.js";
 import {
   collectRiscvFootprintAperturesSteps,
   discoverRiscvStreamsSteps,
-  emptySubsystemFlags,
-  mergeSubsystemFlags,
   selectActiveRiscvSummary,
 } from "./firmwareHardwareFootprintRiscvCandidates.js";
 import {
@@ -40,31 +39,25 @@ import {
   buildSortedApertures,
   classifyMmioPageRole,
   createDiscoveryRangePredicate,
-  discoverXtensaStreamSteps,
   resolveStreamExaminedBytes,
   type ApertureBucket,
   type StreamDiscovery,
-} from "./firmwareHardwareFootprintXtensa.js";
+} from "./firmwareHardwareFootprintScan.js";
+import { discoverXtensaStreamSteps } from "./firmwareHardwareFootprintXtensa.js";
 
-const MIN_ENVELOPE_JSON_BYTES = 760;
-const MIN_CANDIDATE_JSON_BYTES = 180;
-const MIN_APERTURE_JSON_BYTES = 152;
-const MIN_OFFSET_ITEM_JSON_BYTES = 6;
-
+/**
+ * The report is bounded by max_apertures (at most MAX_FOOTPRINT_APERTURES pages,
+ * each with at most MAX_SAMPLED_APERTURE_OFFSETS sampled offsets), so it is
+ * measured once, exactly, after assembly instead of being estimated during the scan.
+ */
 const makeRepBytesLimitError = (
   maximum: number,
-  exactRequired?: number,
+  required: number,
 ): ParseFailureError<"limit"> =>
   decodeLimit(
     FIRMWARE_HARDWARE_FOOTPRINT_FORMAT,
-    exactRequired === undefined
-      ? `Hardware footprint report exceeds max_representation_bytes (${String(maximum)}).`
-      : `Hardware footprint report requires ${String(exactRequired)} UTF-8 bytes, exceeding max_representation_bytes (${String(maximum)}).`,
-    {
-      name: "max_representation_bytes",
-      maximum,
-      ...(exactRequired === undefined ? {} : { required: exactRequired }),
-    },
+    `Hardware footprint report requires ${String(required)} UTF-8 bytes, exceeding max_representation_bytes (${String(maximum)}).`,
+    { name: "max_representation_bytes", maximum, required },
   );
 
 export interface ParseFirmwareHardwareFootprintOptions {
@@ -112,9 +105,6 @@ interface StreamScanState {
   readonly m68kLayout: M68kVectorLayout;
   readonly imageRange: AddressRange | null;
   readonly maxApertures: number;
-  readonly maxRepresentationBytes: number;
-  reservedRepBytes: number;
-  repBudgetExceeded: boolean;
   mmioProbeCompatible: boolean;
   maxMmioWindowInstructions: number;
   examinedBytes: number;
@@ -139,23 +129,13 @@ const recordOverflowPage = (state: StreamScanState, page: bigint): void => {
   }
 };
 
-const chargeRepBytes = (state: StreamScanState, delta: number): boolean => {
-  const next = state.reservedRepBytes + delta;
-  state.reservedRepBytes = next;
-  if (next > state.maxRepresentationBytes) {
-    state.repBudgetExceeded = true;
-    return false;
-  }
-  return true;
-};
-
 const recordMmioAddress = (
   state: StreamScanState,
   addr: bigint,
   mmioProbeSupported: boolean,
   sourceArch?: FootprintArchitecture,
 ): void => {
-  if (state.repBudgetExceeded || addr < 0n || addr > 0xffff_ffffn) return;
+  if (addr < 0n || addr > 0xffff_ffffn) return;
   if (inAddressRange(state.imageRange, addr)) return;
   const page = addr & ~0xfffn;
   const role = classifyMmioPageRole(page, sourceArch ?? state.effectiveArch);
@@ -167,26 +147,13 @@ const recordMmioAddress = (
       recordOverflowPage(state, page);
       return;
     }
-    if (!chargeRepBytes(state, MIN_APERTURE_JSON_BYTES)) return;
     bucket = { role, count: 0, offsetCounts: new Map() };
     state.buckets.set(page, bucket);
   }
   if (mmioProbeSupported) state.mmioProbeCompatible = true;
   bucket.count += 1;
   const pageOff = Number(addr - page);
-  const prevCnt = bucket.offsetCounts.get(pageOff);
-  if (prevCnt === undefined) {
-    if (
-      bucket.offsetCounts.size >= 1 &&
-      bucket.offsetCounts.size < MAX_SAMPLED_APERTURE_OFFSETS &&
-      !chargeRepBytes(state, MIN_OFFSET_ITEM_JSON_BYTES)
-    ) {
-      return;
-    }
-    bucket.offsetCounts.set(pageOff, 1);
-  } else {
-    bucket.offsetCounts.set(pageOff, prevCnt + 1);
-  }
+  bucket.offsetCounts.set(pageOff, (bucket.offsetCounts.get(pageOff) ?? 0) + 1);
 };
 
 const assembleFootprintReport = (
@@ -331,7 +298,8 @@ const collectArchitectureApertures = function* (
   discovery: StreamDiscovery,
 ): Generator<"step", void, void> {
   const arch = state.effectiveArch;
-  const shouldStop = () => state.repBudgetExceeded;
+  // Further pages cannot change a max_apertures refusal once it is certain.
+  const shouldStop = () => state.overflowExceededMaxBudget;
   const nonRiscvResult = yield* collectNonRiscvFootprintAddressesSteps({
     arch,
     scanBytes: options.scanBytes,
@@ -342,7 +310,7 @@ const collectArchitectureApertures = function* (
   });
   const activeRv = selectActiveRiscvSummary(discovery.riscv, arch);
   if (
-    !state.repBudgetExceeded &&
+    !state.overflowExceededMaxBudget &&
     activeRv?.mmioSeen === true &&
     isRiscvCompatibleArch(arch)
   ) {
@@ -379,18 +347,14 @@ const createScanState = (
   options: ParseFirmwareHardwareFootprintOptions,
   flags: SubsystemFlags,
   discovery: StreamDiscovery,
-  resolved: {
-    readonly topCandidate: FootprintArchitectureCandidate | null;
-    readonly initialReserved: number;
-  },
+  topCandidate: FootprintArchitectureCandidate | null,
 ): StreamScanState => {
-  const finalArch =
-    resolved.topCandidate?.architecture ?? options.architectureHint;
+  const finalArch = topCandidate?.architecture ?? options.architectureHint;
   const activeRv = selectActiveRiscvSummary(discovery.riscv, finalArch);
   if (activeRv !== null && isRiscvCompatibleArch(finalArch)) {
     mergeSubsystemFlags(flags, activeRv.flags);
   }
-  const topBaseHex = resolved.topCandidate?.candidate_base_address ?? null;
+  const topBaseHex = topCandidate?.candidate_base_address ?? null;
   const topBase =
     options.baseAddressHint ??
     (topBaseHex === null ? null : BigInt(topBaseHex));
@@ -404,8 +368,8 @@ const createScanState = (
           baseAddress: topBase,
           artifactSizeBytes: options.artifactSizeBytes,
           hasVectorHeader:
-            resolved.topCandidate?.architecture === "m68k" &&
-            resolved.topCandidate.initial_stack_pointer !== null,
+            topCandidate?.architecture === "m68k" &&
+            topCandidate.initial_stack_pointer !== null,
         })
       : { vectorTableBytes: 0, codeStartOffset: 0, skipCodeScan: false };
   return {
@@ -418,9 +382,6 @@ const createScanState = (
     m68kLayout,
     imageRange: imageRangeFor(topBase, options.artifactSizeBytes),
     maxApertures: options.maxApertures,
-    maxRepresentationBytes: options.maxRepresentationBytes,
-    reservedRepBytes: resolved.initialReserved,
-    repBudgetExceeded: false,
     mmioProbeCompatible: false,
     maxMmioWindowInstructions: 0,
     examinedBytes: 0,
@@ -463,14 +424,6 @@ export function* inspectFirmwareHardwareFootprintSteps(
 > {
   const flags = emptySubsystemFlags();
   const candidates = probeVectorHeaderCandidates(options, flags);
-  const envelopeBase =
-    MIN_ENVELOPE_JSON_BYTES + jsonStringByteLength(options.artifactPath);
-  if (
-    envelopeBase + candidates.length * MIN_CANDIDATE_JSON_BYTES >
-    options.maxRepresentationBytes
-  ) {
-    return err(makeRepBytesLimitError(options.maxRepresentationBytes));
-  }
   yield "step";
 
   const discovery = yield* discoverOptionalStreams(
@@ -482,20 +435,14 @@ export function* inspectFirmwareHardwareFootprintSteps(
     ),
   );
   appendStreamCandidates(candidates, discovery, options);
-  const initialReserved =
-    envelopeBase + candidates.length * MIN_CANDIDATE_JSON_BYTES;
-  if (initialReserved > options.maxRepresentationBytes) {
-    return err(makeRepBytesLimitError(options.maxRepresentationBytes));
-  }
 
-  const state = createScanState(options, flags, discovery, {
-    topCandidate: candidates[0] ?? null,
-    initialReserved,
-  });
+  const state = createScanState(
+    options,
+    flags,
+    discovery,
+    candidates[0] ?? null,
+  );
   yield* collectArchitectureApertures(options, state, discovery);
-  if (state.repBudgetExceeded) {
-    return err(makeRepBytesLimitError(options.maxRepresentationBytes));
-  }
   if (state.overflowPages.size > 0 || state.overflowExceededMaxBudget) {
     return err(makeMaxAperturesLimitError(state, options.maxApertures));
   }
