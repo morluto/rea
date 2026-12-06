@@ -1693,6 +1693,7 @@
 * fail loudly on setup refusals and assert exact MCP refusal and linkage facts ([#15368](https://github.com/morluto/rea/issues/15368)) ([c7fa6af](https://github.com/morluto/rea/commit/c7fa6af8a336a261dcbd3db901d376b04f07f24e))
 * **filesystem:** name the refusal behind bare toThrow assertions ([#15522](https://github.com/morluto/rea/issues/15522)) ([bf5a3b0](https://github.com/morluto/rea/commit/bf5a3b05c988da63f6bfa6de62aaeb1da3a07efe))
 * **filesystem:** reuse artifact file selection assertions ([#15709](https://github.com/morluto/rea/issues/15709)) ([330dd59](https://github.com/morluto/rea/commit/330dd598d2c636fa91c203f79a44ba8e8ee023e0))
+* **filesystem:** share descriptor open observer ([#17598](https://github.com/morluto/rea/issues/17598)) ([c744f94](https://github.com/morluto/rea/commit/c744f94a6c0c0d6fc4a69e1dae3baed9dbf47d1d))
 * **filesystem:** share file format fixture reads ([#16459](https://github.com/morluto/rea/issues/16459)) ([5272a4f](https://github.com/morluto/rea/commit/5272a4fc3c551e674387476ba3452e8d7242223b))
 * **filesystem:** share file snapshot finalization checks ([#15691](https://github.com/morluto/rea/issues/15691)) ([ecd7e69](https://github.com/morluto/rea/commit/ecd7e692cfd56eb39825bb1a26a24973d1a662a8))
 * **firmware:** check access counts with a schema-valid report ([823c2df](https://github.com/morluto/rea/commit/823c2df0688ef775adbceb0e9a704c45416c66c9))
