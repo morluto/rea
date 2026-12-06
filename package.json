@@ -458,7 +458,7 @@
     "husky": "9.1.7",
     "jscpd": "5.4.3",
     "knip": "6.48.0",
-    "lint-staged": "17.6.2",
+    "lint-staged": "17.6.3",
     "markdown-it": "15.0.3",
     "oxfmt": "0.80.0",
     "oxlint": "1.95.0",
