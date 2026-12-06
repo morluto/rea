@@ -1,4 +1,5 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
+import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
@@ -61,7 +62,7 @@ const ipk = () => {
 it.each(["tizen", "webos"] as const)(
   "inspects %s and validates its summary projection",
   async (kind) => {
-    const dir = await mkdtemp(join(process.cwd(), ".tv-service-test-"));
+    const dir = await createTestTempDirectory("rea-tv-service-test-");
     const service = new TvPackageService(new TvPackageProvider());
     try {
       const path = join(dir, kind === "tizen" ? "app.wgt" : "app.ipk");
@@ -88,13 +89,12 @@ it.each(["tizen", "webos"] as const)(
       schema.parse(view.value.normalized_result);
     } finally {
       await service.close();
-      await rm(dir, { recursive: true, force: true });
     }
   },
 );
 
 it("propagates cancellation through both parser paths", async () => {
-  const dir = await mkdtemp(join(process.cwd(), ".tv-service-test-"));
+  const dir = await createTestTempDirectory("rea-tv-service-test-");
   const service = new TvPackageService(new TvPackageProvider());
   const tizenAbort = new AbortController();
   const webosAbort = new AbortController();
@@ -133,6 +133,5 @@ it("propagates cancellation through both parser paths", async () => {
     xml.mockRestore();
     webos.mockRestore();
     await service.close();
-    await rm(dir, { recursive: true, force: true });
   }
 });

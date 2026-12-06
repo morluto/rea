@@ -467,6 +467,7 @@ const formatProbes = (
   if (format === "zip") return zipPackageProbes(inventory);
   if (format === "ar" || format === "deb")
     return [
+      ...probesForFormat(format),
       {
         operation: "inspect_webos_package",
         rationale:

@@ -13,7 +13,8 @@ import {
   tizenPackageSummarySchema,
   webosPackageSummarySchema,
 } from "../domain/analysisView/tvPackageView.js";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { join } from "node:path";
 import * as expansionBudget from "../domain/artifactExpansionBudget.js";
 
@@ -366,7 +367,7 @@ describe("TV package archive fixtures", () => {
   });
 
   it("returns cancellation when Tizen parsing is aborted", async () => {
-    const dir = await mkdtemp(join(process.cwd(), ".tv-package-test-"));
+    const dir = await createTestTempDirectory("rea-tv-package-test-");
     const provider = new TvPackageProvider();
     const controller = new AbortController();
     const parse = vi.spyOn(xmlDocument, "parseXmlDocumentWithinNodeLimit");
@@ -388,7 +389,6 @@ describe("TV package archive fixtures", () => {
     } finally {
       parse.mockRestore();
       await provider.close();
-      await rm(dir, { recursive: true, force: true });
     }
   });
   it("reads Tizen metadata, signatures and member kinds", async () => {

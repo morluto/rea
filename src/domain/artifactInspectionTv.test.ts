@@ -44,6 +44,9 @@ describe("TV package probes", () => {
       "inspect_tizen_package",
     );
   });
+  it("preserves Debian inspection alongside webOS inspection", () => {
+    expect(probes("deb", "data.tar.gz")).toContain("inspect_deb_package");
+  });
   it("suggests webOS for ar and deb containers", () => {
     expect(probes("ar", "data.tar.gz")).toContain("inspect_webos_package");
     expect(probes("deb", "data.tar.gz")).toContain("inspect_webos_package");
