@@ -6,6 +6,7 @@ import type { BinaryHardeningService } from "../application/binaryDiagnostics/Bi
 import type { ByteEntropyService } from "../application/binaryDiagnostics/ByteEntropyService.js";
 import type { DevicetreeService } from "../application/binaryDiagnostics/DevicetreeService.js";
 import type { EspNvsService } from "../application/binaryDiagnostics/EspNvsService.js";
+import type { FirmwareHardwareFootprintService } from "../application/binaryDiagnostics/FirmwareHardwareFootprintService.js";
 import type { FirmwareMmioService } from "../application/binaryDiagnostics/FirmwareMmioService.js";
 import type { FirmwareVectorTableService } from "../application/binaryDiagnostics/FirmwareVectorTableService.js";
 import type { DwarfUnitsService } from "../application/binaryDiagnostics/DwarfUnitsService.js";
@@ -343,4 +344,10 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
   firmwareVectorTable: ((service) => ({
     inspect_firmware_vector_table: applicationSummary(service),
   })) satisfies Bind<FirmwareVectorTableService>,
+  firmwareHardwareFootprint: ((service) => ({
+    inspect_firmware_hardware_footprint: {
+      admission: "application",
+      summary: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<FirmwareHardwareFootprintService>,
 } as const;

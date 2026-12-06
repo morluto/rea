@@ -60,6 +60,7 @@ import {
   UNIFFI_LIBRARY_PROVIDER,
   RELEASE_EXPOSURE_PROVIDER,
   ESP_NVS_PROVIDER,
+  FIRMWARE_HARDWARE_FOOTPRINT_PROVIDER,
   FIRMWARE_MMIO_PROVIDER,
   FIRMWARE_VECTOR_TABLE_PROVIDER,
   WEB_SCRIPT_EXPORT_PROVIDER,
@@ -317,6 +318,10 @@ export const CAPABILITY_DECLARATIONS = {
   firmwareVectorTable: singleOperation(
     FIRMWARE_VECTOR_TABLE_PROVIDER,
     "inspect_firmware_vector_table",
+  ),
+  firmwareHardwareFootprint: singleOperation(
+    FIRMWARE_HARDWARE_FOOTPRINT_PROVIDER,
+    "inspect_firmware_hardware_footprint",
   ),
   uefiAnalysis: {
     providers: [

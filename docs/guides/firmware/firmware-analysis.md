@@ -18,7 +18,11 @@ For bare-metal ARM M-profile and RISC-V images with a known load base, use
 exception vectors, external IRQ handler addresses, and optional CMSIS-SVD
 interrupt bindings without opening a session, and use
 [`inspect_firmware_mmio`](firmware-mmio.md) to find the peripheral addresses
-that ARM, Xtensa, RISC-V, MIPS32, PowerPC, and ARM64 images access. Once a firmware or kernel target is open in a native provider, use
+that ARM, Xtensa, RISC-V, MIPS32, PowerPC, and ARM64 images access, or
+[`inspect_firmware_hardware_footprint`](firmware-hardware-footprint.md) to
+triage candidate load coordinates, 4 KiB MMIO peripheral apertures, SoC family
+signatures, and active hardware subsystems in one pass. Once a firmware or
+kernel target is open in a native provider, use
 [`inspect_procedure_hardware_instructions`](hardware-instruction-channels.md) to
 extract privileged system-register, CSR, special-register, barrier, and x86 port
 I/O instructions from disassembled procedures.
