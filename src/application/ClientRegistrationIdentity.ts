@@ -8,15 +8,7 @@ import {
   realpathSync,
   statSync,
 } from "node:fs";
-import {
-  basename,
-  dirname,
-  isAbsolute,
-  join,
-  posix,
-  resolve,
-  win32,
-} from "node:path";
+import { dirname, isAbsolute, join, posix, resolve, win32 } from "node:path";
 import {
   CURRENT_ENTRYPOINT_PATH,
   normalizeEntrypointPath,
@@ -856,16 +848,6 @@ const inspectManagedShimCommand = (
   };
 };
 
-const isJavaScriptRuntimeExecutable = (interpreter: string): boolean => {
-  const binary = basename(interpreter).toLowerCase();
-  return (
-    binary === "node" ||
-    binary === "node.exe" ||
-    binary === "bun" ||
-    binary === "bun.exe"
-  );
-};
-
 const inspectDirectRegistrationCommand = (
   command: readonly string[],
   currentCommandPath: string | undefined,
@@ -904,15 +886,7 @@ const inspectDirectRegistrationCommand = (
       interpreter,
       process.execPath,
     );
-    // Another JavaScript runtime (for example Bun chosen during setup) may own
-    // the script; its entrypoint decides ownership below.
-    if (
-      interpreterIdentity !== "owned" &&
-      !(
-        interpreterIdentity === "foreign" &&
-        isJavaScriptRuntimeExecutable(interpreter)
-      )
-    ) {
+    if (interpreterIdentity !== "owned") {
       if (!currentPathAvailable)
         return {
           identity: "unknown",
