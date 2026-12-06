@@ -374,6 +374,53 @@ const decodeLibraryOptions = (
 };
 
 /**
+ * Validate per-kind section size invariants per Mac OS Runtime Architectures
+ * (section headers). Conflicting sizes are noted as limitations while the raw
+ * declared values stay intact in the output.
+ */
+const checkSectionSizes = (
+  index: number,
+  sectionKind: PefSectionKind,
+  totalSize: number,
+  unpackedSize: number,
+  packedSize: number,
+  notes: Notes,
+): void => {
+  switch (sectionKind) {
+    case "code":
+    case "unpacked-data":
+    case "constant":
+    case "executable-data":
+      if (totalSize < unpackedSize)
+        notes.add(
+          `PEF section ${index} declares totalSize ${totalSize} below unpackedSize ${unpackedSize}.`,
+        );
+      if (packedSize !== unpackedSize)
+        notes.add(
+          `PEF section ${index} ${sectionKind} declares packedSize ${packedSize} that differs from unpackedSize ${unpackedSize}.`,
+        );
+      return;
+    case "pattern-initialized-data":
+      if (totalSize < unpackedSize)
+        notes.add(
+          `PEF section ${index} declares totalSize ${totalSize} below unpackedSize ${unpackedSize}.`,
+        );
+      return;
+    case "loader":
+    case "debug":
+    case "exception":
+    case "traceback":
+      if (packedSize !== unpackedSize)
+        notes.add(
+          `PEF section ${index} ${sectionKind} declares packedSize ${packedSize} that differs from unpackedSize ${unpackedSize}.`,
+        );
+      return;
+    case "unknown":
+      return;
+  }
+};
+
+/**
  * Validate a loader entry point section index against the container section
  * count. A value of -1 means "no entry point"; anything else outside
  * [0, containerSectionCount) is reported as a limitation.
@@ -941,6 +988,14 @@ export const inspectApplePef = async (
       notes.add(
         `PEF section ${index} declared range extends past the ${source.length}-byte file.`,
       );
+    checkSectionSizes(
+      index,
+      sectionKind,
+      totalSize,
+      unpackedSize,
+      packedSize,
+      notes,
+    );
     if (packedSize > 0 && containerOffset >= sectionTableEnd)
       minSectionDataOffset =
         minSectionDataOffset === undefined

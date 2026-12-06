@@ -147,6 +147,8 @@ it("lists an out-of-range section with a truncation limitation and refuses open(
         name: "truncated",
         sectionKind: 0,
         shareKind: 4,
+        totalSize: 1024,
+        unpackedSize: 1024,
         packedSizeOverride: 1024,
         data: SAMPLE_PPC_CODE,
       },
@@ -172,6 +174,49 @@ it("lists an out-of-range section with a truncation limitation and refuses open(
     await expect(reader.open(badSection!)).rejects.toMatchObject({
       reason: "unavailable",
     });
+  } finally {
+    await reader.close();
+  }
+});
+
+it("reports conflicting section sizes as unknown coverage while preserving raw sizes", async () => {
+  const bytes = applePefContainer({
+    sections: [
+      {
+        name: "short_total",
+        sectionKind: 0,
+        shareKind: 4,
+        totalSize: 1,
+        unpackedSize: SAMPLE_PPC_CODE.length,
+        data: SAMPLE_PPC_CODE,
+      },
+      {
+        name: "short_unpacked",
+        sectionKind: 0,
+        shareKind: 4,
+        totalSize: SAMPLE_PPC_CODE.length,
+        unpackedSize: 1,
+        data: SAMPLE_PPC_CODE,
+      },
+    ],
+  });
+  const path = await writePef("conflicting-sizes.pef", bytes);
+  const reader = new ApplePefArtifactReader(path);
+  try {
+    const { coverage, metadata } = await readAll(reader);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "PEF section 0 declares totalSize 1 below unpackedSize 8.",
+          "PEF section 1 code declares packedSize 8 that differs from unpackedSize 1.",
+        ],
+      },
+    ]);
+    expect(metadata?.sections).toMatchObject([
+      { index: 0, total_size: 1, unpacked_size: 8, packed_size: 8 },
+      { index: 1, total_size: 8, unpacked_size: 1, packed_size: 8 },
+    ]);
   } finally {
     await reader.close();
   }
