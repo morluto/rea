@@ -1792,6 +1792,7 @@
 * **javascript:** share unknown loader fixture rows ([#17409](https://github.com/morluto/rea/issues/17409)) ([c5aefe3](https://github.com/morluto/rea/commit/c5aefe38fdf7504cac4ff1d9ff945a70c24324d2))
 * **javascript:** share unresolved path expectations ([#17045](https://github.com/morluto/rea/issues/17045)) ([d29fafc](https://github.com/morluto/rea/commit/d29fafc55310be76cce3bab22346aa9ae8ffa845))
 * **javascript:** share version comparison fixture nodes ([#15679](https://github.com/morluto/rea/issues/15679)) ([00b4f99](https://github.com/morluto/rea/commit/00b4f99a6624315057054cb438d992c0c310332f))
+* **javascript:** share Wakaru command stub ([#17594](https://github.com/morluto/rea/issues/17594)) ([6aed023](https://github.com/morluto/rea/commit/6aed02314d6e3502fdc0745a14c568fb690ab9df))
 * **javascript:** share Wakaru report execution fixtures ([#16593](https://github.com/morluto/rea/issues/16593)) ([d86ed5e](https://github.com/morluto/rea/commit/d86ed5e74fb2b8df27fd1d27e32d794cf39b870b))
 * **javascript:** share worker source fixtures ([#15606](https://github.com/morluto/rea/issues/15606)) ([90c07a9](https://github.com/morluto/rea/commit/90c07a92d72377ea726f37164b3c7c53c216f95a))
 * **java:** share Maven and Gradle parser failure assertions ([#15888](https://github.com/morluto/rea/issues/15888)) ([df43966](https://github.com/morluto/rea/commit/df439661d371b75fb25afa58282bcb9d86876048))
