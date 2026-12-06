@@ -1558,6 +1558,7 @@
 * **ghidra:** wait for each fixture spawn before expiring startup ([#15172](https://github.com/morluto/rea/issues/15172)) ([112aac7](https://github.com/morluto/rea/commit/112aac745bd49411922908ffbb8364769b6a2c83))
 * **glb:** share malformed image document setup ([#16221](https://github.com/morluto/rea/issues/16221)) ([b6cf28e](https://github.com/morluto/rea/commit/b6cf28ed795398674eb346ed5a5861fc5aed3c27))
 * **go:** share binary service fixture setup ([#16091](https://github.com/morluto/rea/issues/16091)) ([7616dea](https://github.com/morluto/rea/commit/7616dea80244a2c195214764e7718466ecd2ecb5))
+* **go:** share build string location expectations ([#17355](https://github.com/morluto/rea/issues/17355)) ([c58c6e7](https://github.com/morluto/rea/commit/c58c6e768cf8edc5938598d66f78cdb173ab19a3))
 * **go:** share opted-in string literal fixture reads ([#16847](https://github.com/morluto/rea/issues/16847)) ([218ae34](https://github.com/morluto/rea/commit/218ae34dca7e4984f631bc079bb8a9c550d88a2f))
 * **gpu-assets:** share GLB fixture envelopes ([#15732](https://github.com/morluto/rea/issues/15732)) ([ed6f327](https://github.com/morluto/rea/commit/ed6f32720cca339ff634ee6e5bd54af45e279856))
 * **gpu:** reuse CUDA resource fixtures ([#15594](https://github.com/morluto/rea/issues/15594)) ([ba5d56d](https://github.com/morluto/rea/commit/ba5d56dcfc8c632daf44c9eb3dd2fa46d38c4ca8))
