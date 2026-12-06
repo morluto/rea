@@ -948,6 +948,52 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     },
   },
+  "native-windows": {
+    ownership: "process",
+    stages: {
+      launch: covered(
+        test(
+          "src/native/WindowsProcessSampling.test.ts",
+          "refuses older Windows addons without processSample or protocolStdin and enforces host/target applicability",
+        ),
+      ),
+      handshake: notApplicable(
+        "The owned worker writes one NDJSON reply per probe; there is no handshake.",
+      ),
+      operation: covered(
+        test(
+          "tests/boundary/mcp/windowsProcessSamplingMcp.test.ts",
+          "serves sample_windows_process over MCP with validated PE Evidence and clean close",
+        ),
+        test(
+          "src/native/WindowsProcessSampling.test.ts",
+          "executes end-to-end through NativeWindowsProvider with an owned worker",
+        ),
+      ),
+      cancel: covered(
+        test(
+          "src/native/WindowsProcessSampling.test.ts",
+          "preserves collected partial samples when cancelled mid-window",
+        ),
+        test(
+          "src/native/WindowsProcessSampling.test.ts",
+          "stops waiting immediately on abort when a worker probe hangs and preserves the abort reason",
+        ),
+      ),
+      cleanup: covered(
+        test(
+          "src/native/WindowsProcessSampling.test.ts",
+          "retains an uncleaned Windows process sampling worker across failed close until a later retry succeeds",
+        ),
+      ),
+      retry: covered(
+        test(
+          "src/native/WindowsProcessSampling.test.ts",
+          "retains an uncleaned Windows process sampling worker across failed close until a later retry succeeds",
+        ),
+      ),
+    },
+  },
   "objdump.command": {
     ownership: "process",
     stages: {

@@ -107,6 +107,7 @@ import {
 import { MODEL_ARTIFACT_PROVIDER_IDENTITY } from "../model/ModelArtifactProviderIdentity.js";
 import { NATIVE_MACOS_PROVIDER_IDENTITY } from "../native/NativeMacosProviderIdentity.js";
 import { NATIVE_UI_PROVIDER_IDENTITY } from "../native/NativeUiProviderIdentity.js";
+import { NATIVE_WINDOWS_PROVIDER_IDENTITY } from "../native/NativeWindowsProviderIdentity.js";
 import { PWNTOOLS_PROVIDER_IDENTITY } from "../native/pwntools/PwntoolsProviderIdentity.js";
 import { OBJDUMP_PROVIDER_IDENTITY } from "../objdump/ObjdumpProviderIdentity.js";
 import { PCAP_PROVIDER_IDENTITY } from "../pcap/PcapProviderIdentity.js";
@@ -462,6 +463,13 @@ export const CAPABILITY_DECLARATIONS = {
       providerBinding(NATIVE_UI_PROVIDER_IDENTITY, [
         "observe_native_ui",
         "capture_native_ui_scenario",
+      ]),
+    ],
+  },
+  nativeWindows: {
+    providers: [
+      providerBinding(NATIVE_WINDOWS_PROVIDER_IDENTITY, [
+        "sample_windows_process",
       ]),
     ],
   },

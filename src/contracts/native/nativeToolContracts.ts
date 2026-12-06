@@ -5,6 +5,7 @@ import {
   nativeUiObservationInputSchema,
   nativeUiScenarioInputSchema,
 } from "../../domain/native/nativeUiObservation.js";
+import { windowsProcessSamplingInputSchema } from "../../domain/native/windowsProcessSampling.js";
 
 import type { ToolContract } from "../toolContractTypes.js";
 import { nativeOutputSchemas } from "../toolOutputSchemaGroups.js";
@@ -12,6 +13,7 @@ import { jsonValueSchema } from "../../domain/jsonValue.js";
 import { localPathStringSchema } from "../../domain/localPath.js";
 import type { EffectAudit } from "../toolEffects.js";
 import {
+  evidenceEffects,
   toolContractMetadata,
   nativeEvidenceEffects,
   toolEffects,
@@ -29,6 +31,11 @@ const examples: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
     pid: 123,
     window_id: 456,
     steps: [{ kind: "wait", milliseconds: 100 }],
+  },
+  sample_windows_process: {
+    pid: 123,
+    duration_ms: 2000,
+    interval_ms: 250,
   },
   demangle_swift: { symbols: ["$s4Test3fooyyF"] },
   observe_native_calls: {
@@ -190,9 +197,20 @@ export const NATIVE_MACOS_TOOL_CONTRACTS = [
   ),
 ] as const satisfies readonly ToolContract[];
 
+/** Windows-only read-only runtime process sampling contracts. */
+export const NATIVE_WINDOWS_TOOL_CONTRACTS = [
+  native(
+    "sample_windows_process",
+    nativeEvidenceEffects,
+    "Sample one already-running Windows process read-only by PID, bound to the active PE executable target (verifying live MEM_IMAGE backing-file identity and SHA-256). Measures private/working-set memory, process and per-thread CPU deltas (Toolhelp + GetThreadTimes + GetThreadDescription), handle and GDI/USER object counts, thread-pool peak-to-final settle behavior, and start/end loaded module deltas classified into system, target-directory, and third-party DLLs. Starts no target process, injects no code, and fails closed on access-denied PIDs.",
+    windowsProcessSamplingInputSchema,
+  ),
+] as const satisfies readonly ToolContract[];
+
 /** Provider-neutral native operations in public catalog order. */
 export const NATIVE_TOOL_CONTRACTS = [
   ...NATIVE_UI_TOOL_CONTRACTS,
+  ...NATIVE_WINDOWS_TOOL_CONTRACTS,
   ...NATIVE_MACOS_TOOL_CONTRACTS,
 ] as const satisfies readonly ToolContract[];
 

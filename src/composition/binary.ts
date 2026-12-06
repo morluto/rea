@@ -124,14 +124,22 @@ export const createNativeBinarySession = (
   Promise.all([
     import("../native/NativeMacOSProvider.js"),
     import("../native/NativeUiProvider.js"),
-  ]).then(([{ NativeMacOSProvider }, { NativeUiProvider }]) => {
-    const environment = snapshotEnvironment(selectedEnvironment, platform);
-    return composeBinarySession(
-      new AnalysisProviderRegistry([]),
-      [
-        new NativeMacOSProvider(environment, undefined, platform),
-        new NativeUiProvider(environment, platform),
-      ],
-      createBundleResourceFactory(environment, platform),
-    );
-  });
+    import("../native/NativeWindowsProvider.js"),
+  ]).then(
+    ([
+      { NativeMacOSProvider },
+      { NativeUiProvider },
+      { NativeWindowsProvider },
+    ]) => {
+      const environment = snapshotEnvironment(selectedEnvironment, platform);
+      return composeBinarySession(
+        new AnalysisProviderRegistry([]),
+        [
+          new NativeMacOSProvider(environment, undefined, platform),
+          new NativeUiProvider(environment, platform),
+          new NativeWindowsProvider(environment, platform),
+        ],
+        createBundleResourceFactory(environment, platform),
+      );
+    },
+  );
