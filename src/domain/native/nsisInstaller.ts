@@ -176,35 +176,67 @@ export const readNsisFirstHeader = (
     silent: (flags & NSIS_FLAG_SILENT) !== 0,
     no_crc: noCrc,
     force_crc: (flags & NSIS_FLAG_FORCE_CRC) !== 0,
-    unknown_flags: flags & ~NSIS_KNOWN_FLAGS & 0xffffffff,
+    unknown_flags: (flags & ~NSIS_KNOWN_FLAGS) >>> 0,
     header_length: headerLength,
     data_length: dataLength,
     data_end: dataEnd,
     crc_offset: noCrc ? null : dataEnd - 4,
-    header_block: classifyHeaderBlock(head, streamEnd - streamOffset),
+    header_block: classifyHeaderBlock(
+      head,
+      streamEnd - streamOffset,
+      headerLength,
+    ),
   };
 };
 
+/**
+ * Resolve how the header block is framed before reading any byte as a
+ * compressor signature: a block size word can itself look like the start of a
+ * bzip2 stream (a 1,841-byte block starts `31 07 00 00`).
+ *
+ * 1. A stored block's size equals the declared uncompressed header length.
+ * 2. A compressed non-solid block has the high bit set, fits the data, and
+ *    holds an LZMA or bzip2 stream.
+ * 3. A solid LZMA stream starts with its own properties, dictionary size and a
+ *    zero byte. Its dictionary size can set the high bit, so this runs before
+ *    a size word that merely fits.
+ * 4. Any other word that fits the data frames a non-solid block.
+ * 5. Otherwise the stream is solid bzip2 or, by elimination, raw deflate.
+ */
 const classifyHeaderBlock = (
   head: Buffer,
   available: number,
+  headerLength: number,
 ): NsisHeaderBlock => {
-  // A solid stream begins with the compressor itself, so test it first: an
-  // LZMA dictionary size can set the bit that marks a compressed size word.
-  if (isLzmaStart(head)) return { layout: "solid", compression: "lzma" };
-  if (isBzip2Start(head)) return { layout: "solid", compression: "bzip2" };
   const word = head.readUInt32LE(0);
   const compressed = (word & COMPRESSED_BIT) !== 0;
   const size = (word & ~COMPRESSED_BIT) >>> 0;
-  if (size + 4 > available)
-    // Not a plausible size word, so the stream is solid raw deflate.
-    return { layout: "solid", compression: "deflate" };
-  return {
-    layout: "non_solid",
-    compressed,
-    size,
-    compression: compressed ? streamCompression(head.subarray(4)) : "none",
-  };
+  const fits = size + 4 <= available;
+  const inner = head.subarray(4);
+  if (!compressed && fits && size === headerLength)
+    return {
+      layout: "non_solid",
+      compressed: false,
+      size,
+      compression: "none",
+    };
+  if (compressed && fits && (isLzmaStart(inner) || isBzip2Start(inner)))
+    return {
+      layout: "non_solid",
+      compressed: true,
+      size,
+      compression: streamCompression(inner),
+    };
+  if (isLzmaStart(head)) return { layout: "solid", compression: "lzma" };
+  if (fits)
+    return {
+      layout: "non_solid",
+      compressed,
+      size,
+      compression: compressed ? "deflate" : "none",
+    };
+  if (isBzip2Start(head)) return { layout: "solid", compression: "bzip2" };
+  return { layout: "solid", compression: "deflate" };
 };
 
 /** Input of `inspect_nsis_installer`; the file budget is the PE overlay budget. */

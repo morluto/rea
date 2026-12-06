@@ -43,7 +43,7 @@ export const nsisFirstHeader = (options: NsisFixtureOptions = {}): Buffer => {
   const crc = options.noCrc === true ? 0 : 4;
   const bytes = Buffer.alloc(28 + stream.length + crc);
   bytes.writeUInt32LE(
-    (options.flags ?? 0) | (options.noCrc === true ? 4 : 0),
+    ((options.flags ?? 0) | (options.noCrc === true ? 4 : 0)) >>> 0,
     0,
   );
   bytes.writeUInt32LE(0xdeadbeef, 4);

@@ -122,6 +122,63 @@ describe("parseNsisInstaller", () => {
     });
   });
 
+  it("frames a stored 1,841-byte block whose size word looks like bzip2", () => {
+    const stream = nsisStoredBlock(Buffer.alloc(1841, 3));
+    expect(stream.subarray(0, 4)).toEqual(Buffer.from([0x31, 0x07, 0, 0]));
+    const report = parse(nsisInstallerImage({ stream, headerLength: 1841 }));
+    expect(report.header_block).toEqual({
+      layout: "non_solid",
+      compressed: false,
+      size: 1841,
+      compression: "none",
+    });
+  });
+
+  it("frames a compressed 1,841-byte block whose size word looks like bzip2", () => {
+    const stream = nsisCompressedBlock(
+      Buffer.concat([
+        DEFLATE_STREAM,
+        Buffer.alloc(1841 - DEFLATE_STREAM.length),
+      ]),
+    );
+    expect(stream.subarray(0, 4)).toEqual(Buffer.from([0x31, 0x07, 0, 0x80]));
+    expect(parse(nsisInstallerImage({ stream })).header_block).toEqual({
+      layout: "non_solid",
+      compressed: true,
+      size: 1841,
+      compression: "deflate",
+    });
+  });
+
+  it("frames a compressed block holding bzip2 behind a bzip2-looking size word", () => {
+    const body = Buffer.concat([
+      BZIP2_STREAM,
+      Buffer.alloc(1841 - BZIP2_STREAM.length),
+    ]);
+    expect(
+      parse(nsisInstallerImage({ stream: nsisCompressedBlock(body) }))
+        .header_block,
+    ).toEqual({
+      layout: "non_solid",
+      compressed: true,
+      size: 1841,
+      compression: "bzip2",
+    });
+  });
+
+  it("keeps a solid LZMA stream whose dictionary bits look like a size word", () => {
+    const stream = Buffer.concat([LZMA_STREAM, Buffer.alloc(200)]);
+    expect(parse(nsisInstallerImage({ stream })).header_block).toEqual({
+      layout: "solid",
+      compression: "lzma",
+    });
+  });
+
+  it("reports the highest unknown flag bit as an unsigned value", () => {
+    const report = parse(nsisInstallerImage({ flags: 0x80000000 }));
+    expect(nsisInstallerSchema.parse(report).unknown_flags).toBe(0x80000000);
+  });
+
   it("does not read a stored block's size word as a compressed one", () => {
     const stream = nsisStoredBlock(Buffer.alloc(40, 9));
     expect(parse(nsisInstallerImage({ stream })).header_block).toMatchObject({
