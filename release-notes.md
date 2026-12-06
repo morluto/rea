@@ -1907,6 +1907,7 @@
 * **mcp:** share compact catalog summary fixtures ([#16882](https://github.com/morluto/rea/issues/16882)) ([5a706a2](https://github.com/morluto/rea/commit/5a706a2a3047d07391527218ebab2c6be0b66f01))
 * **mcp:** share complete browser capture assertions ([#16520](https://github.com/morluto/rea/issues/16520)) ([56d2fc1](https://github.com/morluto/rea/commit/56d2fc1138699a2cd4d78c40b24437449b2d7fba))
 * **mcp:** share evidence server handshake setup ([#16237](https://github.com/morluto/rea/issues/16237)) ([b3ad7ec](https://github.com/morluto/rea/commit/b3ad7ec381ec793381f9bb736513dad7d31ec03b))
+* **mcp:** share expected unreported callee coverage ([#17663](https://github.com/morluto/rea/issues/17663)) ([af45ae0](https://github.com/morluto/rea/commit/af45ae0300ec424d3942997927b718a2630b874e))
 * **mcp:** share full completion page fixtures ([#16668](https://github.com/morluto/rea/issues/16668)) ([f7642e8](https://github.com/morluto/rea/commit/f7642e83634622a9aedefd02c4480c96a01d7ee6))
 * **mcp:** share global registration client fixtures ([#15690](https://github.com/morluto/rea/issues/15690)) ([89fbd96](https://github.com/morluto/rea/commit/89fbd96bb90fa15a9129aaba31696796c1512fc0))
 * **mcp:** share held-prompt completion fixtures ([#16563](https://github.com/morluto/rea/issues/16563)) ([d7431cd](https://github.com/morluto/rea/commit/d7431cd005f36ed2378bf55f321d7103727759a6))
