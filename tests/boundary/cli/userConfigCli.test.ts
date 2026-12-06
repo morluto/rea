@@ -7,6 +7,61 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
 
 cliTest(
+  "persists the WABT directory and reports configuration origins",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-wabt-config-");
+    const xdg = join(home, ".config");
+    const saved = join(home, "wabt", "bin");
+    const override = join(home, "override", "bin");
+    const run = (args: readonly string[], wabt?: string) =>
+      cli.run({
+        arguments: [...args, "--json"],
+        cwd: home,
+        environment: {
+          HOME: home,
+          USERPROFILE: home,
+          XDG_CONFIG_HOME: xdg,
+          REA_WABT_BIN_DIRECTORY: wabt,
+        },
+        freshProcess: true,
+      });
+
+    const setting = "REA_WABT_BIN_DIRECTORY";
+    const set = await run(["config", "--set", `${setting}=${saved}`]);
+    expect(set.exitCode, set.stdout + set.stderr).toBe(0);
+    const config = join(xdg, "rea", "rea.json");
+    expect(JSON.parse(await readFile(config, "utf8"))).toMatchObject({
+      [setting]: saved,
+    });
+
+    const invalid = await run(["config", "--set", `${setting}=relative/bin`]);
+    expect(invalid.exitCode).toBe(1);
+    expect(invalid.json).toMatchObject({
+      details: {
+        settings: [
+          { setting, constraint: expect.stringContaining("absolute") },
+        ],
+      },
+    });
+    for (const [wabt, value, source] of [
+      [undefined, saved, "config"],
+      [override, override, "env"],
+    ] as const) {
+      expect(
+        (await run(["config", "--get", setting], wabt)).json,
+      ).toMatchObject({
+        setting,
+        value,
+        source,
+      });
+      expect((await run(["doctor"], wabt)).json).toMatchObject({
+        staticProviderSettings: { [setting]: { value, source } },
+      });
+    }
+  },
+);
+
+cliTest(
   "reports persisted setting origins and keeps startup recovery actionable",
   async ({ cli }) => {
     const home = await createTestTempDirectory("rea-user-config-cli-");
