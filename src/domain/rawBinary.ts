@@ -29,6 +29,7 @@ export const BINARY_ARCHITECTURES = [
   "6502",
   "m68k",
   "8051",
+  "z80",
 ] as const satisfies readonly BinaryArchitecture[];
 
 /** The admitted families as one refusal phrase, derived so it cannot drift. */
@@ -219,7 +220,7 @@ export const rawLoadIdentity = (
       };
 
 const addressWidth = (architecture: BinaryArchitecture): bigint =>
-  architecture === "6502" || architecture === "8051"
+  architecture === "6502" || architecture === "8051" || architecture === "z80"
     ? 0xffffn
     : architecture === "x86" ||
         architecture === "arm" ||
