@@ -423,6 +423,11 @@ export const documentationSections = [
         source: "guides/firmware/mcuboot-images.md",
         route: "/mcuboot-images",
       },
+      {
+        text: "Intel SPI Flash Descriptor (IFD) images",
+        source: "guides/firmware/intel-ifd.md",
+        route: "/intel-ifd",
+      },
       guideAtRoute("Intel HEX and S-record images", "/hex-records"),
       guideAtRoute("UF2 and DfuSe images", "/uf2-dfuse"),
       guideAtRoute("U-Boot legacy uImage containers", "/uimage"),

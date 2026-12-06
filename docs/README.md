@@ -132,6 +132,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Qualcomm MBN images](guides/firmware/qualcomm-mbn-images.md)
 - [Image4 containers](guides/apple/image4-containers.md)
 - [MCUboot images](guides/firmware/mcuboot-images.md)
+- [Intel SPI Flash Descriptor (IFD) images](guides/firmware/intel-ifd.md)
 - [Intel HEX and S-record images](hex-records.md)
 - [UF2 and DfuSe images](uf2-dfuse.md)
 - [U-Boot legacy uImage containers](uimage.md)

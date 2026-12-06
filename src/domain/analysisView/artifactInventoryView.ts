@@ -52,6 +52,7 @@ import {
 import { androidOtaPayloadSummaryMetadataSchema } from "./androidOtaPayloadSummary.js";
 import { androidVbmetaSummaryMetadataSchema } from "./androidVbmetaSummary.js";
 import { mcubootSummaryMetadataSchema } from "./mcubootSummary.js";
+import { intelIfdSummaryMetadataSchema } from "./intelIfdSummary.js";
 import { ubiImageSummaryMetadataSchema } from "./ubiImageSummary.js";
 import { systemdJournalObjectHeaderSchema } from "../formatMetadata/androidAndSystemMetadata.js";
 import {
@@ -226,6 +227,7 @@ export const artifactInventorySummarySchema = z.strictObject({
       androidOtaPayloadSummaryMetadataSchema,
       androidVbmetaSummaryMetadataSchema,
       mcubootSummaryMetadataSchema,
+      intelIfdSummaryMetadataSchema,
       ubiImageSummaryMetadataSchema,
     ])
     .exactOptional(),

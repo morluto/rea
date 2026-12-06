@@ -717,3 +717,15 @@ summaries, unverified signature metadata, and plaintext SHA-256/384/512 digest
 checks over `header + payload + protected_tlv`. Encrypted images keep
 `payload.bin` marked `encrypted` without exporting wrapped key bytes or
 permitting extraction. See [MCUboot images](mcuboot-images.md).
+
+## Inspect Intel SPI Flash Descriptor (IFD) images
+
+`inspect-artifact` / `extract-artifact` recognize Intel SPI Flash Descriptor
+(`0x0FF0A55A`) v1 and v2 flash dumps under `intel-ifd`. Root facts decode
+`FLMAP`/`FLCOMP`/`FLREG`/`FLMSTR`/`FLUMAP1` tables, host/ME/GbE/EC cross-region
+read/write permissions, descriptor lock posture, JEDEC VSCC entries, and
+bounded BIOS (`uefi`, `coreboot-cbfs`, `empty-erased`) and Intel ME (`$FPT`)
+probes. Present flash regions (`regions/00_descriptor.bin`, `regions/01_bios.bin`,
+`regions/02_me.bin`, etc.) are extracted directly without buffering the full
+flash image, and UEFI BIOS regions route to `inspect_uefi_firmware`. See
+[Intel SPI Flash Descriptor (IFD) images](intel-ifd.md).

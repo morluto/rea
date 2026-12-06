@@ -312,6 +312,7 @@ export interface ArtifactReader {
     | "fit"
     | "swf"
     | "mcuboot"
+    | "intel-ifd"
     | "qualcomm-mbn"
     | "apple-img4"
     | "mql-program"

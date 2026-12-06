@@ -65,6 +65,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   fit: "archive",
   swf: "archive",
   mcuboot: "archive",
+  "intel-ifd": "archive",
   "esp8266-image": "archive",
   "ntfs-mft": "archive",
   "systemd-journal": "archive",
