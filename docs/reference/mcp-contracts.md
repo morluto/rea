@@ -191,6 +191,12 @@ encrypted entries whose content is not opened; the listing remains available.
 Local Zip64 extra-field walks share a budget derived from the member region's
 byte length. Repeated references to one physical header reuse its parsed size;
 overlapping metadata that exhausts this proof budget stays unknown.
+ASAR members are listed from the header. Coverage is `complete` only when
+packed members account for every byte after the header; bytes after the last
+member, gaps between members, and the declared range of a member that cannot
+be read leave coverage `unknown`, and a limitation gives the unaccounted bytes.
+Unpacked members are stored in the `.unpacked` companion and need no packed
+bytes.
 PyInstaller inventory also preserves distinct table rows that share a logical
 path, including decoded children beneath a colliding file/directory path.
 Inventory coverage describes observed archive facts; extraction still refuses
@@ -2254,6 +2260,7 @@ when both are omitted, storage is not compared.
 UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
 (`nds-entry`), FIT images (`fit-image`), SWF binary data (`swf-binary-data`), Unix ar members (`ar-entry`),
+.NET resource set entries (`dotnet-resources-entry`), .NET assembly manifest resources (`dotnet-assembly-resource`),
 MetaTrader program resources (`mql-program-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
 each format's guide names the compared fields. A changed declaration is a
 metadata change, including when content is unavailable. A declaration that

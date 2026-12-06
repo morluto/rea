@@ -147,98 +147,51 @@ export const decodeM68kVectorEntries = (options: {
     const slotAddress = hex32((vtorAddress + rel) >>> 0);
     const identity = decodeM68kSlotIdentity(i, svdMap);
 
+    const word = hex32(rawWord);
+    let status: M68kVectorEntry["status"];
+    let targetAddress: string | null = null;
+
     if (identity.kind === "initial_stack_pointer") {
-      initialStackPointer = hex32(rawWord);
+      status = "stack_pointer";
+      initialStackPointer = word;
       if (rawWord === 0 || rawWord === 0xffff_ffff) {
         anomalies.push(
-          `Slot 0 InitialSSP is ${hex32(rawWord)}, which is not an initialized supervisor stack pointer.`,
+          `Slot 0 InitialSSP is ${word}, which is not an initialized supervisor stack pointer.`,
         );
       } else if ((rawWord & 1) === 1) {
         anomalies.push(
-          `Slot 0 InitialSSP ${hex32(rawWord)} is odd; MC68000 word/long stack pushes fault on odd addresses.`,
+          `Slot 0 InitialSSP ${word} is odd; MC68000 word/long stack pushes fault on odd addresses.`,
         );
       }
-      entries.push({
-        slot_index: i,
-        file_offset: vectorTableOffset + rel,
-        slot_address: slotAddress,
-        ...identity,
-        raw_word: hex32(rawWord),
-        target_code_address: null,
-        status: "stack_pointer",
-      });
-      continue;
-    }
-
-    if (rawWord === 0) {
-      entries.push({
-        slot_index: i,
-        file_offset: vectorTableOffset + rel,
-        slot_address: slotAddress,
-        ...identity,
-        raw_word: hex32(rawWord),
-        target_code_address: null,
-        status: "null_entry",
-      });
-      continue;
-    }
-
-    if (rawWord === 0xffff_ffff) {
-      entries.push({
-        slot_index: i,
-        file_offset: vectorTableOffset + rel,
-        slot_address: slotAddress,
-        ...identity,
-        raw_word: hex32(rawWord),
-        target_code_address: null,
-        status: "erased_entry",
-      });
-      continue;
-    }
-
-    if (identity.kind === "reserved") {
+    } else if (rawWord === 0) {
+      status = "null_entry";
+    } else if (rawWord === 0xffff_ffff) {
+      status = "erased_entry";
+    } else if (identity.kind === "reserved") {
+      status = "nonzero_reserved";
       anomalies.push(
-        `Architecturally reserved M68000 vector ${String(i)} is non-zero (${hex32(rawWord)}).`,
+        `Architecturally reserved M68000 vector ${String(i)} is non-zero (${word}).`,
       );
-      entries.push({
-        slot_index: i,
-        file_offset: vectorTableOffset + rel,
-        slot_address: slotAddress,
-        ...identity,
-        raw_word: hex32(rawWord),
-        target_code_address: null,
-        status: "nonzero_reserved",
-      });
-      continue;
-    }
-
-    if ((rawWord & 1) === 1) {
+    } else if ((rawWord & 1) === 1) {
+      status = "invalid_odd_code_address";
+      targetAddress = word;
       anomalies.push(
-        `Slot ${String(i)} (${identity.name ?? `UserVector ${String(identity.irq_number)}`}) holds odd address ${hex32(rawWord)}; 68000 instruction fetches must be 2-byte aligned.`,
+        `Slot ${String(i)} (${identity.name ?? `UserVector ${String(identity.irq_number)}`}) holds odd address ${word}; 68000 instruction fetches must be 2-byte aligned.`,
       );
-      entries.push({
-        slot_index: i,
-        file_offset: vectorTableOffset + rel,
-        slot_address: slotAddress,
-        ...identity,
-        raw_word: hex32(rawWord),
-        target_code_address: hex32(rawWord),
-        status: "invalid_odd_code_address",
-      });
-      continue;
+    } else {
+      status = "active";
+      targetAddress = word;
+      activeTargets.push({ slotIndex: i, address: word });
+      if (identity.irq_number !== null) activeIrqs.push(identity.irq_number);
     }
-
-    const targetHex = hex32(rawWord);
-    activeTargets.push({ slotIndex: i, address: targetHex });
-    if (identity.irq_number !== null) activeIrqs.push(identity.irq_number);
     entries.push({
       slot_index: i,
       file_offset: vectorTableOffset + rel,
       slot_address: slotAddress,
       ...identity,
-      raw_word: hex32(rawWord),
-      target_code_address: targetHex,
-      status: "active",
+      raw_word: word,
+      target_code_address: targetAddress,
+      status,
     });
   }
 

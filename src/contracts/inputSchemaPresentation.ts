@@ -48,62 +48,48 @@ const referencedDescription = (
 };
 
 const describeSchema = (
-  schema: unknown,
+  root: unknown,
   references: JsonSchemaReferences,
-  inherited: JsonSchemaScope | undefined,
   describeProperty: PropertyDescriber,
-  propertyDescription?: string,
 ): unknown => {
-  if (!isObject(schema)) return schema;
-  const scope = references.enter(schema, inherited);
-  const described = Object.fromEntries(
-    Object.entries(schema).map(([key, value]) => {
-      if (schemaMaps.has(key) && isObject(value))
-        return [
-          key,
-          Object.fromEntries(
-            Object.entries(value).map(([name, child]) => {
-              const description =
-                key === "properties" && isObject(child)
-                  ? (referencedDescription(references, child, scope) ??
-                    describeProperty(name, child))
-                  : undefined;
-              return [
-                name,
-                describeSchema(
-                  child,
-                  references,
-                  scope,
-                  describeProperty,
-                  description,
-                ),
-              ];
-            }),
-          ),
-        ];
-      if (schemaArrays.has(key) && Array.isArray(value))
-        return [
-          key,
-          value.map((child) =>
-            describeSchema(child, references, scope, describeProperty),
-          ),
-        ];
-      if (schemaChildren.has(key))
-        return [
-          key,
-          Array.isArray(value)
-            ? value.map((child) =>
-                describeSchema(child, references, scope, describeProperty),
-              )
-            : describeSchema(value, references, scope, describeProperty),
-        ];
-      // Annotation values and literal const/enum data are not schemas.
-      return [key, value];
-    }),
-  );
-  return propertyDescription === undefined
-    ? described
-    : { ...described, description: propertyDescription };
+  const visit = (
+    schema: unknown,
+    inherited: JsonSchemaScope | undefined,
+    propertyDescription?: string,
+  ): unknown => {
+    if (!isObject(schema)) return schema;
+    const scope = references.enter(schema, inherited);
+    const described = Object.fromEntries(
+      Object.entries(schema).map(([key, value]) => {
+        if (schemaMaps.has(key) && isObject(value))
+          return [
+            key,
+            Object.fromEntries(
+              Object.entries(value).map(([name, child]) => {
+                const description =
+                  key === "properties" && isObject(child)
+                    ? (referencedDescription(references, child, scope) ??
+                      describeProperty(name, child))
+                    : undefined;
+                return [name, visit(child, scope, description)];
+              }),
+            ),
+          ];
+        if (
+          Array.isArray(value) &&
+          (schemaArrays.has(key) || schemaChildren.has(key))
+        )
+          return [key, value.map((child) => visit(child, scope))];
+        if (schemaChildren.has(key)) return [key, visit(value, scope)];
+        // Annotation values and literal const/enum data are not schemas.
+        return [key, value];
+      }),
+    );
+    return propertyDescription === undefined
+      ? described
+      : { ...described, description: propertyDescription };
+  };
+  return visit(root, references.rootScope);
 };
 
 const objectBranch = (
@@ -221,10 +207,6 @@ const inputGroups = (
   });
 };
 
-const isObjectKeyword = (key: string) => schemaMaps.has(key);
-const isArrayKeyword = (key: string) => schemaArrays.has(key);
-const isChildKeyword = (key: string) => schemaChildren.has(key);
-
 /**
  * Remove every instance default below a schema, not only the one this keyword
  * carries, keeping the entries at `kept`. A nested default belongs to the group
@@ -256,7 +238,7 @@ const omitNestedDefaults = (
     }
     if (key === "default") continue;
     let projected = value;
-    if (isObjectKeyword(key) && isObject(value)) {
+    if (schemaMaps.has(key) && isObject(value)) {
       const mapped: Record<string, unknown> = {};
       for (const [name, child] of Object.entries(value)) {
         setOwnSchemaProperty(
@@ -271,17 +253,9 @@ const omitNestedDefaults = (
       }
       projected = mapped;
     } else if (
-      (isArrayKeyword(key) || isChildKeyword(key)) &&
-      Array.isArray(value)
+      (schemaArrays.has(key) && Array.isArray(value)) ||
+      schemaChildren.has(key)
     ) {
-      projected = value.map((child, index) =>
-        omitNestedDefaults(
-          child,
-          kept,
-          trackPaths ? [...childPath, String(index)] : path,
-        ),
-      );
-    } else if (isChildKeyword(key)) {
       projected = omitNestedDefaults(value, kept, childPath);
     }
     setOwnSchemaProperty(output, key, projected);
@@ -540,11 +514,6 @@ export const presentInputJsonSchema = (
     annotations.rootDiscriminator,
   );
   const references = new JsonSchemaReferences(flattened);
-  const described = describeSchema(
-    flattened,
-    references,
-    references.rootScope,
-    describeProperty,
-  );
+  const described = describeSchema(flattened, references, describeProperty);
   return isObject(described) ? { ...described } : flattened;
 };

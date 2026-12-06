@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import type { CliArgvSchemas } from "./argvParser.js";
 import { declaredOptionType, optionFlagName } from "./optionFields.js";
 
 /**
@@ -30,15 +31,10 @@ export interface GlobalOptionsHelp {
     | undefined;
 }
 
-export interface CommandHelp {
+export interface CommandHelp extends CliArgvSchemas {
   readonly description?: string | undefined;
   /** Printed as `name@version` in the title. */
   readonly version?: string | undefined;
-  /** Positionals, in argv order. */
-  readonly args?: z.ZodObject | undefined;
-  readonly options?: z.ZodObject | undefined;
-  /** Short alias by option key, such as `{ help: "h" }`. */
-  readonly alias?: Readonly<Record<string, string>> | undefined;
   /** A paragraph printed after the options. */
   readonly hint?: string | undefined;
   /** Omitted for an entry that accepts only its own options. */
@@ -112,7 +108,14 @@ const optionRows = (
     const short = alias?.[key];
     const value = type === "boolean" ? "" : ` <${type}>`;
     const label = `--${optionFlagName(key)}${short === undefined ? "" : `, -${short}`}${value}`;
-    return { name: label, description: fieldDescription(field, type) };
+    const description = fieldDescription(field, type);
+    return {
+      name: label,
+      description:
+        type === "array" && !/repeat/i.test(field.description ?? "")
+          ? `${description}${description === "" ? "" : " "}(repeat the flag for each value)`
+          : description,
+    };
   });
 
 /** `<required>`, `[optional]` and `<variadic...>` placeholders, in argv order. */

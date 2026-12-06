@@ -1,5 +1,5 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
-import { analysisViewPageFields } from "./analysisViewPageFields.js";
+import { analysisViewPageFields, facetPage } from "./analysisViewPageFields.js";
 import { appendToMapList } from "../appendToMapList.js";
 import {
   invalidAnalysisViewSubject,
@@ -18,7 +18,7 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { completeWithinViewCoverage } from "./analysisViewCoverage.js";
-import { selectByteBoundedFacetPage } from "./byteBoundedViewRows.js";
+import { createByteBoundedFacetSelector } from "./byteBoundedViewRows.js";
 import { analysisTextPage } from "./analysisViewText.js";
 import { evidenceFileTarget } from "../evidence.js";
 
@@ -61,32 +61,20 @@ export const pcapViewRequestSchema = z.discriminatedUnion("facet", [
   }),
 ]);
 export const pcapViewPageSchema = z.discriminatedUnion("facet", [
-  z.strictObject({ facet: z.literal("endpoints"), items: fields.endpoints }),
-  z.strictObject({
-    facet: z.literal("dns-queries"),
-    items: z.array(
+  facetPage("endpoints", fields.endpoints),
+  facetPage(
+    "dns-queries",
+    z.array(
       fields.dns_queries.element.omit({ response_addresses: true }).extend({
         retained_response_address_count: z.int().nonnegative(),
       }),
     ),
-  }),
-  z.strictObject({ facet: z.literal("tls-sni"), items: fields.tls_sni_values }),
-  z.strictObject({
-    facet: z.literal("protocols"),
-    items: fields.protocol_distribution,
-  }),
-  z.strictObject({
-    facet: z.literal("http-uris"),
-    items: fields.http_request_uris,
-  }),
-  z.strictObject({
-    facet: z.literal("unattributed-addresses"),
-    items: fields.unattributed_dns_addresses,
-  }),
-  z.strictObject({
-    facet: z.literal("dns-addresses"),
-    items: fields.unattributed_dns_addresses,
-  }),
+  ),
+  facetPage("tls-sni", fields.tls_sni_values),
+  facetPage("protocols", fields.protocol_distribution),
+  facetPage("http-uris", fields.http_request_uris),
+  facetPage("unattributed-addresses", fields.unattributed_dns_addresses),
+  facetPage("dns-addresses", fields.unattributed_dns_addresses),
   z.strictObject({
     facet: z.literal("diagnostics"),
     text: z.string(),
@@ -229,16 +217,7 @@ const selectRows = <Envelope extends { readonly parent_evidence_id: string }>(
   view: Exclude<PcapView, { facet: "diagnostics" }>,
   envelope: Envelope,
 ) => {
-  const select = <Facet extends string, Source, Row>(
-    facet: Facet,
-    rows: readonly Source[],
-    project: (row: Source) => Row,
-  ) =>
-    selectByteBoundedFacetPage(rows, view, envelope, {
-      facet,
-      label: `PCAP ${facet}`,
-      project,
-    });
+  const select = createByteBoundedFacetSelector(view, envelope, "PCAP");
   const identity = <Row>(row: Row): Row => row;
   switch (view.facet) {
     case "endpoints":

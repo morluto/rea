@@ -33,7 +33,13 @@ import type { AnalysisCleanupRetry } from "../../domain/analysisErrorRecovery.js
 import type { ProviderSelectionRejection } from "../../domain/providerSelectionError.js";
 import type { ProviderSelectionEvidenceOmission } from "./ProviderSelectionEvidence.js";
 
-interface BinarySessionStatusInput {
+export interface BinarySessionStatusOptions {
+  readonly detail?: BinarySessionDetail;
+  readonly signal?: AbortSignal;
+  readonly refreshCandidates?: boolean;
+}
+
+interface BinarySessionStatusInput extends BinarySessionStatusOptions {
   readonly investigation: InvestigationStatistics;
   readonly target: BinaryTarget | undefined;
   readonly bundleResourceRoot?: ResolvedAppBundleResourceRoot;
@@ -51,9 +57,6 @@ interface BinarySessionStatusInput {
   readonly providerOperationHealth?: ProviderOperationHealth | null;
   readonly cleanupPending?: boolean;
   readonly cleanupRetry?: AnalysisCleanupRetry;
-  readonly detail?: BinarySessionDetail;
-  readonly signal?: AbortSignal;
-  readonly refreshCandidates?: boolean;
 }
 
 /**

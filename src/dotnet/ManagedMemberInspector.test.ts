@@ -44,6 +44,14 @@ import {
   managedPeFixtureTarget,
 } from "./ManagedPe.fixture.js";
 
+const inspectMemberFixture = (bytes: Buffer) =>
+  inspectManagedMembersBytes(bytes, managedPeFixtureTarget(bytes));
+
+const partialCoverage = (...issues: unknown[]) => ({
+  state: "partial",
+  issues,
+});
+
 /** Decode real token operands for capacity tests that do not need a PE method body. */
 const decodedTokenInstructions = (
   opcode: number,
@@ -85,10 +93,7 @@ it.each([
   "rejects a wrong-kind $expected signature at its metadata owner",
   ({ options, collection, expected }) => {
     const bytes = buildManagedPeFixture(options);
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
     expect(result[collection][0]?.signature).toMatchObject({
       parse_status: "malformed",
       resolved_sha256: null,
@@ -138,10 +143,7 @@ describe("managed method body anchors", () => {
         memberRefSignature,
         ilBody: Buffer.concat([Buffer.from([(il.length << 2) | 2]), il]),
       });
-      const result = inspectManagedMembersBytes(
-        bytes,
-        managedPeFixtureTarget(bytes),
-      );
+      const result = inspectMemberFixture(bytes);
 
       expect(result.member_refs[0]?.signature.kind).toBe(
         expectedKind === "token" ? "unknown" : expectedKind,
@@ -164,10 +166,7 @@ describe("managed method body anchors", () => {
     const bytes = buildManagedPeFixture({
       ilBody: Buffer.concat([Buffer.from([(il.length << 2) | 2]), il]),
     });
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
 
     expect(result.methods[0]?.body.opcode_counts).toEqual({
       "ldloc.s": 1,
@@ -213,18 +212,12 @@ it.each([0x06000001, 0x11000001])(
     body.writeUInt32LE(1, 4);
     body[12] = 0x2a;
     const bytes = buildManagedPeFixture({ ilBody: body });
-    const initial = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const initial = inspectMemberFixture(bytes);
     const offset = initial.methods[0]?.body.file_offset;
     if (offset === null || offset === undefined)
       throw new Error("fixture body has no offset");
     bytes.writeUInt32LE(token, offset + 8);
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
     expect(result.methods[0]?.body).toMatchObject({
       status: "malformed",
       local_var_sig_token: `0x${token.toString(16).padStart(8, "0")}`,
@@ -232,12 +225,11 @@ it.each([0x06000001, 0x11000001])(
         expect.objectContaining({ opcode: "ret" }),
       ]),
     });
-    expect(result.coverage).toMatchObject({
-      state: "partial",
-      issues: [
+    expect(result.coverage).toMatchObject(
+      partialCoverage(
         expect.objectContaining({ code: "invalid-row", offset: offset + 8 }),
-      ],
-    });
+      ),
+    );
   },
 );
 
@@ -262,10 +254,7 @@ it.each([
       ilBody: body,
       standaloneSignatures: [Buffer.from([0x07, 0x01, 0xff])],
     });
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
     expect(result.methods[0]?.body).toMatchObject({
       status: "malformed",
       normalized_il_sha256: null,
@@ -321,18 +310,14 @@ it.each([
       ilBody: body,
       standaloneSignatures: [standaloneSignature],
     });
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
     expect(result.methods[0]?.body.status).toBe(status);
     if (status === "present")
       expect(result.coverage).toMatchObject({ state: "complete", issues: [] });
     else
-      expect(result.coverage).toMatchObject({
-        state: "partial",
-        issues: [expect.objectContaining({ code: expect.any(String) })],
-      });
+      expect(result.coverage).toMatchObject(
+        partialCoverage(expect.objectContaining({ code: expect.any(String) })),
+      );
   },
 );
 
@@ -400,26 +385,22 @@ it.each([
       row.readIndex(layout.blobIndexSize),
     );
     const blobOffset = blob.byteOffset - bytes.byteOffset;
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
     expect(result.methods[0]?.body).toMatchObject({
       status,
       anchors: expect.arrayContaining([
         expect.objectContaining({ opcode: "ret" }),
       ]),
     });
-    expect(result.coverage).toMatchObject({
-      state: "partial",
-      issues: [
+    expect(result.coverage).toMatchObject(
+      partialCoverage(
         expect.objectContaining({
           code,
           scope: "metadata.StandAloneSig:0x11000001.signature",
           offset: blobOffset + localOffset,
         }),
-      ],
-    });
+      ),
+    );
   },
 );
 
@@ -527,10 +508,7 @@ it.each([
     const blobOffset = memberSignatureBlobOffset(bytes, table);
     expect(bytes[blobOffset + operandOffset]).toBe(0x07);
 
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
 
     expect(result.coverage.state).toBe("partial");
     expect(result.coverage.issues).toContainEqual({
@@ -553,10 +531,7 @@ describe("managed member inspection", () => {
     const bytes = buildManagedPeFixture({
       ilBody: Buffer.concat([Buffer.from([(il.length << 2) | 2]), il]),
     });
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
 
     expect(result.methods[0]?.body.anchors.map(({ opcode }) => opcode)).toEqual(
       ["ldtoken", "pop", "ldtoken", "pop", "call", "ldfld", "pop", "ret"],
@@ -569,10 +544,7 @@ describe("managed member inspection", () => {
 
   it("inspects metadata members, signatures, CIL hashes, call edges, and field anchors", () => {
     const bytes = buildManagedPeFixture();
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
 
     expect(result.identity_scope).toEqual({
       token_identity: "build-local",
@@ -713,7 +685,7 @@ const tokenBody = (
 const attribute = "System.Runtime.Versioning.TargetFrameworkAttribute";
 const inspect = (options: Parameters<typeof buildManagedPeFixture>[0]) => {
   const bytes = buildManagedPeFixture(options);
-  return inspectManagedMembersBytes(bytes, managedPeFixtureTarget(bytes));
+  return inspectMemberFixture(bytes);
 };
 const call = 0x28;
 const ldsfld = 0x7e;
@@ -749,10 +721,7 @@ it.each([
     if (layout.blobIndexSize === 2)
       bytes.writeUInt16LE(0xffff, signatureColumn);
     else bytes.writeUInt32LE(0xffffffff, signatureColumn);
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
     expect(result.member_refs).toEqual([]);
     expect(result.coverage.state).toBe("partial");
     expect(
@@ -836,10 +805,7 @@ describe("managed TypeSpec declaring names", () => {
       const result = memberRefOnTypeSpec(Buffer.from(signature));
 
       expect(result.member_refs[0]?.parent_name).toBeNull();
-      expect(result.coverage).toMatchObject({
-        state: "partial",
-        issues: [{ code, scope }],
-      });
+      expect(result.coverage).toMatchObject(partialCoverage({ code, scope }));
     },
   );
 
@@ -849,18 +815,15 @@ describe("managed TypeSpec declaring names", () => {
     );
 
     expect(result.member_refs[0]?.parent_name).toBeNull();
-    expect(result.coverage).toMatchObject({
-      state: "partial",
-      issues: [
-        {
-          code: "invalid-row",
-          scope: "metadata.TypeSpec:0x1b000001",
-          detail: expect.stringMatching(
-            /0x25.*invalid.*row 9.*table 1.*1 rows/iu,
-          ),
-        },
-      ],
-    });
+    expect(result.coverage).toMatchObject(
+      partialCoverage({
+        code: "invalid-row",
+        scope: "metadata.TypeSpec:0x1b000001",
+        detail: expect.stringMatching(
+          /0x25.*invalid.*row 9.*table 1.*1 rows/iu,
+        ),
+      }),
+    );
   });
 });
 
@@ -875,24 +838,18 @@ describe("managed edge target declaring types", () => {
     });
 
     expect(typeSpec.member_refs[0]?.parent_name).toBeNull();
-    expect(typeSpec.coverage).toMatchObject({
-      state: "partial",
-      issues: [
-        {
-          code: "unsupported-signature",
-          scope: "metadata.TypeSpec:0x1b000001",
-        },
-      ],
-    });
-    expect(methodSpec.coverage).toMatchObject({
-      state: "partial",
-      issues: [
-        {
-          code: "unsupported-signature",
-          scope: "metadata.MethodSpec:0x2b000001",
-        },
-      ],
-    });
+    expect(typeSpec.coverage).toMatchObject(
+      partialCoverage({
+        code: "unsupported-signature",
+        scope: "metadata.TypeSpec:0x1b000001",
+      }),
+    );
+    expect(methodSpec.coverage).toMatchObject(
+      partialCoverage({
+        code: "unsupported-signature",
+        scope: "metadata.MethodSpec:0x2b000001",
+      }),
+    );
   });
 
   it("names field MemberRefs as fields and leaves mismatched member kinds unnamed", () => {
@@ -986,16 +943,13 @@ describe("managed TypeRef resolution scopes", () => {
 
       expect(result.member_refs[0]?.parent_name).toBe(attribute);
       expect(result.call_edges[0]?.target_declaring_type).toBe(attribute);
-      expect(result.coverage).toMatchObject({
-        state: "partial",
-        issues: [
-          {
-            code: "invalid-row",
-            scope: "metadata.TypeRef:0x01000001",
-            detail: expect.stringContaining(detail),
-          },
-        ],
-      });
+      expect(result.coverage).toMatchObject(
+        partialCoverage({
+          code: "invalid-row",
+          scope: "metadata.TypeRef:0x01000001",
+          detail: expect.stringContaining(detail),
+        }),
+      );
     },
   );
 });
@@ -1081,16 +1035,13 @@ describe("managed MethodSpec call targets", () => {
         ilBody: tokenBody([[call, 0x2b00_0001]]),
       });
 
-      expect(result.coverage).toMatchObject({
-        state: "partial",
-        issues: [
-          {
-            code: "invalid-row",
-            scope: "metadata.MethodSpec:0x2b000001",
-            detail: expect.stringContaining(detail),
-          },
-        ],
-      });
+      expect(result.coverage).toMatchObject(
+        partialCoverage({
+          code: "invalid-row",
+          scope: "metadata.MethodSpec:0x2b000001",
+          detail: expect.stringContaining(detail),
+        }),
+      );
     },
   );
 
@@ -1158,10 +1109,7 @@ it("reads MethodSpec arity from an unnamed MemberRef independently of parent adm
     metadataRowOffset(layout, 10, 1) + layout.codedIndexSize("MemberRefParent");
   if (layout.stringIndexSize === 2) bytes.writeUInt16LE(0xffff, nameColumn);
   else bytes.writeUInt32LE(0xffffffff, nameColumn);
-  const result = inspectManagedMembersBytes(
-    bytes,
-    managedPeFixtureTarget(bytes),
-  );
+  const result = inspectMemberFixture(bytes);
   expect(result.member_refs).toEqual([]);
   expect(result.call_edges).toMatchObject([
     {
@@ -1171,15 +1119,14 @@ it("reads MethodSpec arity from an unnamed MemberRef independently of parent adm
       target_declaring_type: null,
     },
   ]);
-  expect(result.coverage).toMatchObject({
-    state: "partial",
-    issues: [
+  expect(result.coverage).toMatchObject(
+    partialCoverage(
       expect.objectContaining({
         code: "invalid-heap-index",
         scope: "metadata.#Strings",
       }),
-    ],
-  });
+    ),
+  );
   expect(
     result.coverage.issues.some(({ scope }) =>
       scope.startsWith("metadata.MethodSpec:"),
@@ -1265,10 +1212,7 @@ describe("managed MethodDef heap admission", () => {
       expect(result.call_edges).toMatchObject([
         { target_token: "0x2b000001", target_name: "Main" },
       ]);
-      expect(result.coverage).toMatchObject({
-        state: "partial",
-        issues: [{ code, scope }],
-      });
+      expect(result.coverage).toMatchObject(partialCoverage({ code, scope }));
     },
   );
 });
@@ -1396,10 +1340,7 @@ describe("managed exported types", () => {
         },
       ],
     });
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
 
     expect(result.metadata.table_row_counts).toMatchObject({
       ExportedType: 2,
@@ -1427,10 +1368,7 @@ describe("managed exported types", () => {
 
   it("leaves exported types and user strings unknown without CLI metadata", () => {
     const bytes = buildNativePeFixture();
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
 
     expect(result.coverage.state).toBe("unavailable");
     expect(result.exported_types).toBeNull();
@@ -1440,7 +1378,7 @@ describe("managed exported types", () => {
   it("refuses member Evidence without the exported-type inventory", () => {
     const bytes = buildManagedPeFixture();
     const { exported_types: _omitted, ...withoutExported } =
-      inspectManagedMembersBytes(bytes, managedPeFixtureTarget(bytes));
+      inspectMemberFixture(bytes);
     expect(
       managedMemberInspectionSchema.safeParse(withoutExported).error?.issues[0]
         ?.path,
@@ -1458,26 +1396,20 @@ describe("managed exported types", () => {
         },
       ],
     });
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
 
     expect(result.exported_types).toMatchObject([
       { token: "0x27000001", name: "Object", implementation_token: null },
     ]);
-    expect(result.coverage).toMatchObject({
-      state: "partial",
-      issues: [
-        {
-          code: "invalid-row",
-          scope: "metadata.ExportedType:0x27000001",
-          detail: expect.stringContaining(
-            "ExportedType implementation coded index 0x25 is invalid",
-          ),
-        },
-      ],
-    });
+    expect(result.coverage).toMatchObject(
+      partialCoverage({
+        code: "invalid-row",
+        scope: "metadata.ExportedType:0x27000001",
+        detail: expect.stringContaining(
+          "ExportedType implementation coded index 0x25 is invalid",
+        ),
+      }),
+    );
   });
 });
 
@@ -1674,10 +1606,12 @@ describe("managed user string issues", () => {
     });
 
     expect(result.user_strings?.literals).toEqual([]);
-    expect(result.user_strings).toMatchObject({
-      state: "partial",
-      issues: [{ code: "invalid-string", scope: "metadata.#US:0x70000000" }],
-    });
+    expect(result.user_strings).toMatchObject(
+      partialCoverage({
+        code: "invalid-string",
+        scope: "metadata.#US:0x70000000",
+      }),
+    );
   });
 
   it.each([
@@ -1696,16 +1630,13 @@ describe("managed user string issues", () => {
       expect(result.user_strings?.literals).toEqual([
         { token, offset: expect.any(Number), value },
       ]);
-      expect(result.user_strings).toMatchObject({
-        state: "partial",
-        issues: [
-          {
-            code: "invalid-string",
-            scope: `metadata.#US:${token}`,
-            detail: expect.stringContaining("prefix wider than ECMA-335"),
-          },
-        ],
-      });
+      expect(result.user_strings).toMatchObject(
+        partialCoverage({
+          code: "invalid-string",
+          scope: `metadata.#US:${token}`,
+          detail: expect.stringContaining("prefix wider than ECMA-335"),
+        }),
+      );
     },
   );
 
@@ -1872,10 +1803,12 @@ describe("managed member decoding budget", () => {
       opcode_counts: { br: 120, ret: 1 },
     });
     const refused = inspectBudget(dense);
-    expect(refused.coverage).toMatchObject({
-      state: "partial",
-      issues: [{ code: "resource-limit", scope: "metadata.representation" }],
-    });
+    expect(refused.coverage).toMatchObject(
+      partialCoverage({
+        code: "resource-limit",
+        scope: "metadata.representation",
+      }),
+    );
     expect(refused.coverage.issues[0]?.offset).toBeGreaterThan(0);
     expect(refused.types.map(({ full_name }) => full_name)).toEqual([
       "Fixture.Program",
@@ -1923,16 +1856,13 @@ describe("managed member decoding budget", () => {
     }
 
     const result = inspectBudget(il, { section });
-    expect(result.coverage).toMatchObject({
-      state: "partial",
-      issues: [
-        {
-          code: "resource-limit",
-          scope: "metadata.representation",
-          offset: 0x0a00 + 12 + il.length, // The fixture's fat header and IL precede the section.
-        },
-      ],
-    });
+    expect(result.coverage).toMatchObject(
+      partialCoverage({
+        code: "resource-limit",
+        scope: "metadata.representation",
+        offset: 0x0a00 + 12 + il.length, // The fixture's fat header and IL precede the section.
+      }),
+    );
     expect(result.types.map(({ full_name }) => full_name)).toEqual([
       "Fixture.Program",
     ]);
@@ -1973,10 +1903,7 @@ describe("managed derived caller names", () => {
       typeName: declaringType,
       typeNamespace: "",
     });
-    const method = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    ).methods[0];
+    const method = inspectMemberFixture(bytes).methods[0];
     if (method === undefined) throw new Error("Fixture has no method");
     const decoded: DecodedMethod = {
       method,
@@ -2038,10 +1965,7 @@ describe("managed TypeDef list ownership bounds", () => {
     writeIndex(listOffset);
     writeIndex(listOffset + listIndexWidth);
 
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
 
     expect(result.types[0]).toMatchObject({
       field_list: { first_row: null, last_row: null, count: 0 },
@@ -2057,9 +1981,8 @@ describe("managed TypeDef list ownership bounds", () => {
       name: "Main",
       declaring_type: null,
     });
-    expect(result.coverage).toMatchObject({
-      state: "partial",
-      issues: [
+    expect(result.coverage).toMatchObject(
+      partialCoverage(
         expect.objectContaining({
           code: "invalid-row",
           detail: expect.stringContaining("TypeDef FieldList start 0"),
@@ -2068,8 +1991,8 @@ describe("managed TypeDef list ownership bounds", () => {
           code: "invalid-row",
           detail: expect.stringContaining("TypeDef MethodList start 0"),
         }),
-      ],
-    });
+      ),
+    );
     const selected = inspectManagedMembersBytes(
       bytes,
       managedPeFixtureTarget(bytes),
@@ -2095,10 +2018,7 @@ describe("managed TypeDef list ownership bounds", () => {
       bytes.writeUInt16LE(0, methodStartOffset);
     else bytes.writeUInt32LE(0, methodStartOffset);
 
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
 
     expect(result.methods[0]).toMatchObject({
       token: "0x06000001",
@@ -2191,10 +2111,7 @@ describe("managed TypeDef ordering across invalid coordinates", () => {
     "checks independent ordering across invalid starts: $label",
     (test) => {
       const bytes = managedMemberListStartsFixture(test.fields, test.methods);
-      const result = inspectManagedMembersBytes(
-        bytes,
-        managedPeFixtureTarget(bytes),
-      );
+      const result = inspectMemberFixture(bytes);
       expect(result.fields).toMatchObject([
         {
           token: "0x04000001",
@@ -2255,34 +2172,27 @@ describe("managed TypeDef list ordering", () => {
     writeMethodStart(1, 2);
     writeMethodStart(2, 1);
 
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
 
     expect(result.methods.map(({ declaring_type }) => declaring_type)).toEqual([
       null,
       null,
     ]);
-    expect(result.coverage).toMatchObject({
-      state: "partial",
-      issues: [
+    expect(result.coverage).toMatchObject(
+      partialCoverage(
         expect.objectContaining({
           code: "invalid-row",
           detail: expect.stringContaining(
             "MethodList start 1 decreases from preceding start 2",
           ),
         }),
-      ],
-    });
+      ),
+    );
   });
 
   it("accepts the one-based start for an empty ordinary member table", () => {
     const bytes = buildManagedPeFixture({ methodRowCount: 0 });
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
     expect(result.types[0]?.method_list).toEqual({
       first_row: null,
       last_row: null,
@@ -2295,10 +2205,7 @@ describe("managed TypeDef list ordering", () => {
 describe("managed metadata reference bounds", () => {
   it("retains members and reports an out-of-range TypeDef coded index as partial", () => {
     const bytes = buildManagedPeFixture({ extendsRaw: 12 });
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
 
     expect(result.types[0]).toMatchObject({
       token: "0x02000001",
@@ -2307,18 +2214,15 @@ describe("managed metadata reference bounds", () => {
     expect(result.fields).toHaveLength(1);
     expect(result.methods).toHaveLength(1);
     expect(result.metadata.status).toBe("partial");
-    expect(result.coverage).toMatchObject({
-      state: "partial",
-      issues: [
-        {
-          code: "invalid-row",
-          scope: "metadata.TypeDef:0x02000001",
-          detail: expect.stringMatching(
-            /TypeDef Extends.*0xc.*invalid.*row 3.*table 2.*1 rows/iu,
-          ),
-        },
-      ],
-    });
+    expect(result.coverage).toMatchObject(
+      partialCoverage({
+        code: "invalid-row",
+        scope: "metadata.TypeDef:0x02000001",
+        detail: expect.stringMatching(
+          /TypeDef Extends.*0xc.*invalid.*row 3.*table 2.*1 rows/iu,
+        ),
+      }),
+    );
     expect(result.coverage.issues[0]?.offset).toBe(
       (result.types[0]?.row_offset ?? 0) + 8,
     );
@@ -2326,28 +2230,22 @@ describe("managed metadata reference bounds", () => {
 
   it("retains a MemberRef with an out-of-range parent as an unknown partial reference", () => {
     const bytes = buildManagedPeFixture({ memberRefParentRaw: 40 });
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
 
     expect(result.member_refs[0]).toMatchObject({
       token: "0x0a000001",
       parent_token: null,
       name: ".ctor",
     });
-    expect(result.coverage).toMatchObject({
-      state: "partial",
-      issues: [
-        {
-          code: "invalid-row",
-          scope: "metadata.MemberRef:0x0a000001",
-          detail: expect.stringMatching(
-            /MemberRef parent.*0x28.*invalid.*row 5.*table 2.*1 rows/iu,
-          ),
-        },
-      ],
-    });
+    expect(result.coverage).toMatchObject(
+      partialCoverage({
+        code: "invalid-row",
+        scope: "metadata.MemberRef:0x0a000001",
+        detail: expect.stringMatching(
+          /MemberRef parent.*0x28.*invalid.*row 5.*table 2.*1 rows/iu,
+        ),
+      }),
+    );
     expect(result.coverage.issues[0]?.offset).toBe(
       result.member_refs[0]?.row_offset,
     );
@@ -2355,26 +2253,22 @@ describe("managed metadata reference bounds", () => {
 
   it("reports a null required MemberRef parent without dropping the reference", () => {
     const bytes = buildManagedPeFixture({ memberRefParentRaw: 0 });
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
 
     expect(result.member_refs[0]).toMatchObject({
       token: "0x0a000001",
       parent_token: null,
     });
-    expect(result.coverage).toMatchObject({
-      state: "partial",
-      issues: [
+    expect(result.coverage).toMatchObject(
+      partialCoverage(
         expect.objectContaining({
           code: "invalid-row",
           detail: expect.stringMatching(
             /MemberRef parent.*0x0.*null.*Class.*reference a row/i,
           ),
         }),
-      ],
-    });
+      ),
+    );
   });
 
   it("decodes deeply nested supported pointer signatures without recursion", () => {
@@ -2386,10 +2280,7 @@ describe("managed metadata reference bounds", () => {
         Buffer.from([0x08]),
       ]),
     });
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
 
     expect(result.fields[0]?.signature).toMatchObject({
       kind: "field",
@@ -2412,10 +2303,7 @@ it.each([
   "marks incomplete or reserved method signatures malformed: %j",
   (methodSignature) => {
     const bytes = buildManagedPeFixture({ methodSignature });
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
     expect(result.methods[0]?.signature).toMatchObject({
       parse_status: "malformed",
       kind: "unknown",
@@ -2439,10 +2327,7 @@ it.each([
       memberRefParentRaw: (1 << 3) | 4,
     });
     const layout = readManagedFixtureMetadataLayout(bytes);
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
 
     expect(result.member_refs[0]?.parent_name).toBeNull();
     expect(result.coverage.issues).toContainEqual({
@@ -2472,10 +2357,7 @@ it.each([
         ...bound,
       ]),
     });
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
 
     expect(result.fields[0]?.signature).toMatchObject({
       parse_status: "decoded",
@@ -2500,10 +2382,7 @@ it("decodes generic instantiation member signatures as complete coverage", () =>
       { namespace: "System", name: "ValueTuple`2" },
     ],
   });
-  const result = inspectManagedMembersBytes(
-    bytes,
-    managedPeFixtureTarget(bytes),
-  );
+  const result = inspectMemberFixture(bytes);
 
   expect(result.methods[0]?.signature).toMatchObject({
     parse_status: "decoded",
@@ -2527,23 +2406,19 @@ it.each([
   "retains a field with an invalid signature type operand: %s",
   (_name, fieldSignature) => {
     const bytes = buildManagedPeFixture({ fieldSignature });
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
     expect(result.fields[0]).toMatchObject({
       name: "counter",
       signature: { kind: "field", parse_status: "malformed", field_type: null },
     });
-    expect(result.coverage).toMatchObject({
-      state: "partial",
-      issues: [
+    expect(result.coverage).toMatchObject(
+      partialCoverage(
         expect.objectContaining({
           code: "invalid-row",
           scope: "Field:0x04000001.signature",
         }),
-      ],
-    });
+      ),
+    );
   },
 );
 
@@ -2767,10 +2642,7 @@ it("preserves leading U+FEFF as metadata name content", () => {
     methodName: "\uFEFFMain",
     fieldName: "\uFEFFcounter",
   });
-  const result = inspectManagedMembersBytes(
-    bytes,
-    managedPeFixtureTarget(bytes),
-  );
+  const result = inspectMemberFixture(bytes);
   expect(result.types[0]?.full_name).toBe("\uFEFFFixture.\uFEFFProgram");
   expect(result.methods[0]?.name).toBe("\uFEFFMain");
   expect(result.fields[0]?.name).toBe("\uFEFFcounter");
@@ -2788,19 +2660,13 @@ it.each([
   "does not interpret $label implementations as CIL",
   ({ implFlags, flags }) => {
     const bytes = buildManagedPeFixture();
-    const original = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const original = inspectMemberFixture(bytes);
     const row = original.methods[0]?.row_offset;
     expect(row).toBeDefined();
     if (row === undefined) return;
     bytes.writeUInt16LE(implFlags, row + 4);
     bytes.writeUInt16LE(bytes.readUInt16LE(row + 6) | flags, row + 6);
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
     expect(result.methods[0]?.body).toMatchObject({
       status: "partial",
       header_format: "unknown",
@@ -2827,18 +2693,12 @@ it.each([
   "preserves independent metadata when $facet name columns $nameOffsets are unreadable",
   ({ facet, nameOffsets }) => {
     const bytes = buildManagedPeFixture();
-    const original = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const original = inspectMemberFixture(bytes);
     const row = original[facet][0]?.row_offset;
     if (row === undefined) throw new Error(`Fixture must contain ${facet}`);
     for (const [index, nameOffset] of nameOffsets.entries())
       bytes.writeUInt16LE(0xffff - index, row + nameOffset);
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
 
     expect(result.module?.mvid).toBe(original.module?.mvid);
     expect(result.metadata.status).toBe("partial");
@@ -3031,10 +2891,7 @@ describe("managed member method paging", () => {
         { name: "Third", body: tokenBody([]) },
       ],
     });
-    const all = inspectManagedMembersBytes(
-      image,
-      managedPeFixtureTarget(image),
-    );
+    const all = inspectMemberFixture(image);
     expect(all.methods.map(({ name }) => name)).toEqual([
       "First",
       "Second",
@@ -3227,10 +3084,7 @@ it.each([false, true])(
         generic ? [0x06, 0x15, 0x12, 0x06, 0x01, 0x0e] : [0x06, 0x12, 0x06],
       ),
     });
-    const result = inspectManagedMembersBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectMemberFixture(bytes);
     expect(result.fields[0]?.signature).toMatchObject({
       kind: "field",
       parse_status: generic ? "malformed" : "decoded",
@@ -3286,8 +3140,10 @@ it("retains the admitted members when only #US decoding exceeds capacity", () =>
   expect(limitedMembers.types).toEqual(complete.types);
   expect(limitedMembers.methods).toEqual([]);
   expect(limitedMembers.user_strings).toBeNull();
-  expect(limitedMembers.coverage).toMatchObject({
-    state: "partial",
-    issues: [{ code: "resource-limit", scope: "metadata.representation" }],
-  });
+  expect(limitedMembers.coverage).toMatchObject(
+    partialCoverage({
+      code: "resource-limit",
+      scope: "metadata.representation",
+    }),
+  );
 });

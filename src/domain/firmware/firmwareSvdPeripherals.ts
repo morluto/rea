@@ -1,4 +1,3 @@
-import type { Element } from "@xmldom/xmldom";
 import { Budget } from "../budget.js";
 import {
   decodeLimit,
@@ -7,13 +6,15 @@ import {
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
-  parseXmlDocumentWithinNodeLimit,
   xmlChildrenNamed,
   xmlFirstChildNamed,
+  xmlFirstChildTrimmedText,
 } from "../xmlDocument.js";
+import { readSvdDeviceElement } from "./firmwareSvdXml.js";
 import {
   DEFAULT_SVD_EXPANDED_CHARS,
   DEFAULT_SVD_XML_NODES,
+  stripSvdLeadingZeros,
 } from "./firmwareMmio.js";
 
 export interface SvdRegisterDescriptor {
@@ -85,14 +86,6 @@ const intervalIndexCache = new WeakMap<
   CachedSvdIndex
 >();
 
-const stripLeadingZeros = (digits: string): string => {
-  let idx = 0;
-  while (idx < digits.length - 1 && digits.charCodeAt(idx) === 0x30) {
-    idx += 1;
-  }
-  return digits.slice(idx);
-};
-
 /** Parse an unsigned integer bounded before `BigInt` allocation to `maxAllowed` (default `2^64 - 1`). */
 const parseBigUint = (
   text: string | null,
@@ -102,25 +95,19 @@ const parseBigUint = (
   const trimmed = text.trim();
   const hexMatch = HEX_UINT.exec(trimmed);
   if (hexMatch !== null) {
-    const sig = stripLeadingZeros(hexMatch[1]!);
+    const sig = stripSvdLeadingZeros(hexMatch[1]!);
     if (sig.length > MAX_HEX_SIGNIFICANT_DIGITS) return null;
     const value = BigInt(`0x${sig}`);
     return value <= maxAllowed ? value : null;
   }
   const decMatch = DEC_UINT.exec(trimmed);
   if (decMatch !== null) {
-    const sig = stripLeadingZeros(decMatch[1]!);
+    const sig = stripSvdLeadingZeros(decMatch[1]!);
     if (sig.length > MAX_DEC_SIGNIFICANT_DIGITS) return null;
     const value = BigInt(sig);
     return value <= maxAllowed ? value : null;
   }
   return null;
-};
-
-const trimmedText = (element: Element | undefined): string | null => {
-  if (element === undefined) return null;
-  const text = (element.textContent ?? "").trim();
-  return text.length > 0 ? `${text}` : null;
 };
 
 const coalesceAddressBlocks = (
@@ -221,32 +208,9 @@ export const parseSvdPeripheralMap = (
   const maxExpandedChars =
     options?.maxExpandedChars ?? DEFAULT_SVD_EXPANDED_CHARS;
 
-  const docResult = parseXmlDocumentWithinNodeLimit(svdXml, {
-    maximumNodes: maxXmlNodes,
-    lineEndings: "normalize",
-  });
-  if (!docResult.ok) {
-    const failure = docResult.error;
-    if ("kind" in failure && failure.kind === "node-limit") {
-      return err(
-        decodeLimit(
-          "cmsis-svd",
-          `svd_xml exceeded the ${String(failure.maximum)}-node XML ceiling`,
-          { name: "max_svd_xml_nodes", maximum: failure.maximum },
-        ),
-      );
-    }
-    return err(failure);
-  }
-
-  const root = docResult.value.documentElement;
-  if (root === null || root.localName !== "device") {
-    return err(
-      malformedInput("cmsis-svd", "CMSIS-SVD root element must be <device>."),
-    );
-  }
-
-  const peripheralsEl = xmlFirstChildNamed(root, "peripherals");
+  const root = readSvdDeviceElement(svdXml, maxXmlNodes);
+  if (!root.ok) return root;
+  const peripheralsEl = xmlFirstChildNamed(root.value, "peripherals");
   const skipped: string[] = [];
   if (peripheralsEl === undefined) {
     const empty: readonly SvdPeripheralBlock[] = [];
@@ -286,10 +250,8 @@ export const parseSvdPeripheralMap = (
   const byName = new Map<string, RawPeripheral>();
 
   for (const pEl of xmlChildrenNamed(peripheralsEl, "peripheral")) {
-    const pName = trimmedText(xmlFirstChildNamed(pEl, "name"));
-    const base = parseBigUint(
-      trimmedText(xmlFirstChildNamed(pEl, "baseAddress")),
-    );
+    const pName = xmlFirstChildTrimmedText(pEl, "name");
+    const base = parseBigUint(xmlFirstChildTrimmedText(pEl, "baseAddress"));
     if (pName !== null) {
       const limitErr = chargeExpandedChars(pName.length);
       if (limitErr !== null) return err(limitErr);
@@ -316,10 +278,10 @@ export const parseSvdPeripheralMap = (
     if (blockEls.length > 0) {
       const rawBlocks: SvdAddressBlockRange[] = [];
       for (const ab of blockEls) {
-        const rawOffText = trimmedText(xmlFirstChildNamed(ab, "offset"));
+        const rawOffText = xmlFirstChildTrimmedText(ab, "offset");
         const abOff = rawOffText === null ? 0n : parseBigUint(rawOffText);
         const abSize = parseBigUint(
-          trimmedText(xmlFirstChildNamed(ab, "size")),
+          xmlFirstChildTrimmedText(ab, "size"),
           MAX_ADDR_SPACE_END,
         );
         if (
@@ -347,13 +309,11 @@ export const parseSvdPeripheralMap = (
     const regsEl = xmlFirstChildNamed(pEl, "registers");
     if (regsEl !== undefined) {
       for (const rEl of xmlChildrenNamed(regsEl, "register")) {
-        const rName = trimmedText(xmlFirstChildNamed(rEl, "name"));
+        const rName = xmlFirstChildTrimmedText(rEl, "name");
         const rOff = parseBigUint(
-          trimmedText(xmlFirstChildNamed(rEl, "addressOffset")),
+          xmlFirstChildTrimmedText(rEl, "addressOffset"),
         );
-        const rSize = parseBigUint(
-          trimmedText(xmlFirstChildNamed(rEl, "size")),
-        );
+        const rSize = parseBigUint(xmlFirstChildTrimmedText(rEl, "size"));
         const sizeBits = rSize !== null && rSize <= 64n ? Number(rSize) : null;
         const byteWidth = BigInt(Math.max(1, (sizeBits ?? 32) >> 3));
         if (

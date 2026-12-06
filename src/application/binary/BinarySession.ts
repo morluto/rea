@@ -51,7 +51,6 @@ import type {
   BinarySessionPort,
   BinaryOpenResult,
   OpenSelectionReceipt,
-  BinarySessionStatusOptions,
   BinarySessionStatusSnapshot,
 } from "./BinarySessionPort.js";
 import { binaryTargetSummary } from "./BinaryTargetSummary.js";
@@ -70,6 +69,7 @@ import { BinarySessionRecords } from "./BinarySessionRecords.js";
 import {
   binarySessionStatus,
   currentRouteCapability,
+  type BinarySessionStatusOptions,
 } from "./BinarySessionStatus.js";
 import { SessionRuntimeAvailability } from "./SessionRuntimeAvailability.js";
 import {
@@ -995,10 +995,7 @@ export class BinarySession
 
   /** Release the engine and replay state while retaining investigation history. */
   close(
-    options: Pick<ExecutionOptions, "progress"> & {
-      readonly retainProviderDocuments?: boolean;
-      readonly cleanupRetry?: AnalysisCleanupRetry;
-    } = {},
+    options: Parameters<BinarySessionPort["close"]>[0] = {},
   ): Promise<Result<EngineCloseReport | null, AnalysisError>> {
     return this.#serialize(async (admittedThrough) => {
       await this.#drainCalls(admittedThrough);
@@ -1013,9 +1010,7 @@ export class BinarySession
   closeWithSnapshot(
     path: string,
     overwrite: boolean,
-    options: Pick<ExecutionOptions, "progress"> & {
-      readonly cleanupRetry?: AnalysisCleanupRetry;
-    } = {},
+    options: Parameters<BinarySessionPort["closeWithSnapshot"]>[2] = {},
   ): Promise<Result<ClosedWithSnapshot, AnalysisError>> {
     return this.#serialize(async (admittedThrough) => {
       await this.#drainCalls(admittedThrough);
@@ -1047,9 +1042,7 @@ export class BinarySession
 
   /** Explicit whole-runtime disposal, separate from reusable engine cleanup. */
   dispose(
-    options: Pick<ExecutionOptions, "progress"> & {
-      readonly retainProviderDocuments?: boolean;
-    } = {},
+    options: Parameters<BinarySessionPort["dispose"]>[0] = {},
   ): Promise<Result<null, AnalysisError>> {
     this.beginShutdown();
     return this.#serialize(async (admittedThrough) => {
@@ -1064,12 +1057,7 @@ export class BinarySession
 
   /** Save once at an explicit boundary, then end the investigation atomically. */
   resetInvestigation(
-    options: {
-      readonly savePath?: string;
-      readonly overwrite?: boolean;
-      readonly signal?: AbortSignal;
-      readonly retryCleanup?: () => Promise<Result<null, AnalysisError>>;
-    } = {},
+    options: Parameters<BinarySessionPort["resetInvestigation"]>[0] = {},
   ): Promise<Result<ResetInvestigationReceipt, AnalysisError>> {
     if (this.#shutdownStarted)
       return Promise.resolve(

@@ -38,6 +38,12 @@ const limitation = (
 ): Limitation =>
   side === undefined ? { code, message } : { code, side, message };
 
+const oneLimitation = (
+  code: Limitation["code"],
+  message: string,
+  side?: "left" | "right",
+): Limitation[] => [limitation(code, message, side)];
+
 interface ComparisonItemContext {
   readonly leftEvidenceId: string;
   readonly rightEvidenceId: string;
@@ -51,16 +57,11 @@ interface ComparisonItemContext {
   readonly rightFieldAccessesByCaller: FieldAccessesByCaller;
 }
 
-/**
- * Declared type and name of each unpaired member, per side, whose signature
- * was not decoded, or was decoded but not resolved.
- */
-interface UndecodedOneSidedNames {
-  readonly undecoded: Readonly<Record<"left" | "right", ReadonlySet<string>>>;
-  readonly unresolved: Readonly<Record<"left" | "right", ReadonlySet<string>>>;
-  readonly unknownOwners: Readonly<
-    Record<"left" | "right", ReadonlySet<string>>
-  >;
+/** Unpaired member names in one inventory. */
+interface UnpairedNames {
+  readonly undecoded: ReadonlySet<string>;
+  readonly unresolved: ReadonlySet<string>;
+  readonly unknownOwners: ReadonlySet<string>;
 }
 
 const methodDimensions = (
@@ -399,7 +400,7 @@ const oneSidedItem = <
   identify: (member: Member) => Identity,
   columns: Columns,
   context: ComparisonItemContext,
-  undecoded: UndecodedOneSidedNames,
+  undecoded: Readonly<Record<"left" | "right", UnpairedNames>>,
 ) => {
   const opposite = side === "left" ? "right" : "left";
   const observes =
@@ -407,7 +408,7 @@ const oneSidedItem = <
   const limitations = absenceLimitations(item, identity, {
     oppositeComplete:
       context.scope[opposite].inventoryComplete[inventory] && observes(item),
-    unpaired: undecoded,
+    unpaired: undecoded[opposite],
     ownIdentityUnavailable: identityUnavailable,
     ownNameUnavailable: context.scope[side].emptyMemberNames.has(item),
     opposite,
@@ -453,81 +454,65 @@ const absenceLimitations = (
     readonly oppositeComplete: boolean;
     readonly ownIdentityUnavailable: boolean;
     readonly ownNameUnavailable: boolean;
-    readonly unpaired: UndecodedOneSidedNames;
+    readonly unpaired: UnpairedNames;
     readonly opposite: "left" | "right";
     readonly inventory: "method" | "field";
   },
 ): Limitation[] => [
   ...(opposite.ownNameUnavailable
-    ? [
-        limitation(
-          "unknown-within-incomplete-metadata",
-          `The recorded ${opposite.inventory === "method" ? "MethodDef" : "Field"} name is empty, so its nominal identity is unavailable.`,
-        ),
-      ]
+    ? oneLimitation(
+        "unknown-within-incomplete-metadata",
+        `The recorded ${opposite.inventory === "method" ? "MethodDef" : "Field"} name is empty, so its nominal identity is unavailable.`,
+      )
     : opposite.ownIdentityUnavailable
-      ? [
-          limitation(
-            "declaring-type-name-not-resolved",
-            "Declared type identity could not be resolved; a bare display name cannot establish a counterpart or absence.",
-          ),
-        ]
+      ? oneLimitation(
+          "declaring-type-name-not-resolved",
+          "Declared type identity could not be resolved; a bare display name cannot establish a counterpart or absence.",
+        )
       : []),
   ...(!opposite.ownNameUnavailable &&
-  opposite.unpaired.unknownOwners[opposite.opposite].has(member.name)
-    ? [
-        limitation(
-          "counterpart-declaring-type-name-not-resolved",
-          `The ${opposite.opposite} ${opposite.inventory} inventory has an unpaired same-named member with unresolved enclosing-name identity, so absence was not established.`,
-          opposite.opposite,
-        ),
-      ]
+  opposite.unpaired.unknownOwners.has(member.name)
+    ? oneLimitation(
+        "counterpart-declaring-type-name-not-resolved",
+        `The ${opposite.opposite} ${opposite.inventory} inventory has an unpaired same-named member with unresolved enclosing-name identity, so absence was not established.`,
+        opposite.opposite,
+      )
     : []),
   ...(opposite.oppositeComplete
     ? []
-    : [
-        limitation(
-          "unknown-within-incomplete-metadata",
-          `The ${opposite.opposite} ${opposite.inventory} inventory is incomplete, so absence was not observed.`,
-          opposite.opposite,
-        ),
-      ]),
+    : oneLimitation(
+        "unknown-within-incomplete-metadata",
+        `The ${opposite.opposite} ${opposite.inventory} inventory is incomplete, so absence was not observed.`,
+        opposite.opposite,
+      )),
   ...(member.signature.parse_status === "decoded"
     ? []
-    : [
-        limitation(
-          "signature-not-decoded",
-          `The member's ${member.signature.parse_status} signature was compared only by exact declared type, name, and signature bytes, so a changed or renamed counterpart could not be sought.`,
-        ),
-      ]),
+    : oneLimitation(
+        "signature-not-decoded",
+        `The member's ${member.signature.parse_status} signature was compared only by exact declared type, name, and signature bytes, so a changed or renamed counterpart could not be sought.`,
+      )),
   ...(member.signature.parse_status === "decoded" &&
-  opposite.unpaired.undecoded[opposite.opposite].has(identity)
-    ? [
-        limitation(
-          "counterpart-signature-not-decoded",
-          `The ${opposite.opposite} ${opposite.inventory} inventory has an unpaired member with the same declared type and name whose signature was not decoded, so it may be this member with a changed signature.`,
-          opposite.opposite,
-        ),
-      ]
+  opposite.unpaired.undecoded.has(identity)
+    ? oneLimitation(
+        "counterpart-signature-not-decoded",
+        `The ${opposite.opposite} ${opposite.inventory} inventory has an unpaired member with the same declared type and name whose signature was not decoded, so it may be this member with a changed signature.`,
+        opposite.opposite,
+      )
     : []),
   ...(unresolved(member)
-    ? [
-        limitation(
-          "signature-not-resolved",
-          `The member's signature names a type REA could not name, so it was compared by raw bytes, which name types by build-local metadata row; a counterpart whose referenced type moved rows could not be found.`,
-        ),
-      ]
+    ? oneLimitation(
+        "signature-not-resolved",
+        `The member's signature names a type REA could not name, so it was compared by raw bytes, which name types by build-local metadata row; a counterpart whose referenced type moved rows could not be found.`,
+      )
     : []),
   ...(member.signature.parse_status === "decoded" &&
   !unresolved(member) &&
-  opposite.unpaired.unresolved[opposite.opposite].has(identity)
-    ? [
-        limitation(
-          "counterpart-signature-not-resolved",
-          `The ${opposite.opposite} ${opposite.inventory} inventory has an unpaired member with the same declared type and name whose signature names a type REA could not name, so it may be this member.`,
-          opposite.opposite,
-        ),
-      ]
+  opposite.unpaired.unresolved.has(identity)
+    ? oneLimitation(
+        "counterpart-signature-not-resolved",
+        `The ${opposite.opposite} ${opposite.inventory} inventory has an unpaired member with the same declared type and name whose signature names a type REA could not name, so it may be this member.`,
+        opposite.opposite,
+      )
     : []),
 ];
 
@@ -545,19 +530,15 @@ const pairedSignatureLimitations = (
     left.signature.parse_status === "malformed" ||
     right.signature.parse_status === "malformed"
   )
-    return [
-      limitation(
-        "signature-malformed",
-        "At least one signature is malformed; equal signature bytes do not establish an unchanged member signature.",
-      ),
-    ];
+    return oneLimitation(
+      "signature-malformed",
+      "At least one signature is malformed; equal signature bytes do not establish an unchanged member signature.",
+    );
   return unresolved(left) || unresolved(right)
-    ? [
-        limitation(
-          "signature-not-resolved",
-          "At least one signature names a type REA could not resolve; equal build-local row bytes do not establish equivalent signature types.",
-        ),
-      ]
+    ? oneLimitation(
+        "signature-not-resolved",
+        "At least one signature names a type REA could not resolve; equal build-local row bytes do not establish equivalent signature types.",
+      )
     : [];
 };
 
@@ -578,7 +559,7 @@ const undecodedOneSidedNames = (members: {
     readonly left: readonly Unpaired[];
     readonly right: readonly Unpaired[];
   }[];
-}): UndecodedOneSidedNames => {
+}) => {
   const collect = (side: "left" | "right", oneSided: readonly Unpaired[]) => {
     const unknownOwners = new Set<string>();
     const undecoded = new Set<string>();
@@ -593,12 +574,9 @@ const undecodedOneSidedNames = (members: {
       for (const member of group[side]) add(member);
     return { unknownOwners, undecoded, unresolved: unresolvedNames };
   };
-  const left = collect("left", members.leftOnly);
-  const right = collect("right", members.rightOnly);
   return {
-    unknownOwners: { left: left.unknownOwners, right: right.unknownOwners },
-    undecoded: { left: left.undecoded, right: right.undecoded },
-    unresolved: { left: left.unresolved, right: right.unresolved },
+    left: collect("left", members.leftOnly),
+    right: collect("right", members.rightOnly),
   };
 };
 

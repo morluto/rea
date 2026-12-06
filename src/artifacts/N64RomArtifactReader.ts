@@ -59,8 +59,7 @@ export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadat
   }
 
   formatMetadata(): N64RomMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : structuredClone(metadata);
+    return this.snapshotMetadata(structuredClone);
   }
 
   protected override async prepareEntries(

@@ -7,7 +7,7 @@ import { setImmediate } from "node:timers/promises";
 import { assertArtifactReadActive } from "../resources/index.js";
 import type {
   ModelMetadata,
-  ModelTensor,
+  LocatedModelTensor,
 } from "../domain/model/modelArtifact.js";
 import { ModelHeaderReader } from "./ModelHeaderReader.js";
 import { unrecognizedInput } from "../domain/parseFailure.js";
@@ -18,7 +18,6 @@ import {
   modelCapacityFailure,
   ModelReportBudget,
   rejectModel,
-  rejectPickle,
 } from "./ModelFormat.js";
 import { safetensorsBits } from "./ModelTensorTypes.js";
 
@@ -125,6 +124,17 @@ class HeaderJson {
     }
     return new JsonNumber(numeric);
   }
+  #key(previous?: Readonly<Record<string, HeaderValue>>): string {
+    if (this.text[this.#position] !== '"')
+      rejectModel("Expected safetensors JSON object key");
+    const key = this.#string();
+    if (previous !== undefined && Object.hasOwn(previous, key))
+      rejectModel(`Duplicate safetensors JSON key ${key}`);
+    this.#space();
+    if (this.text[this.#position++] !== ":")
+      rejectModel("Expected safetensors JSON colon");
+    return key;
+  }
   *read(): Generator<void, HeaderValue> {
     if (this.text[0] !== "{")
       rejectModel("Safetensors header must begin with a JSON object");
@@ -161,13 +171,7 @@ class HeaderJson {
               : [];
         } else if (c === "{") {
           const object = Object.create(null) as { [key: string]: HeaderValue };
-          if (this.text[this.#position] !== '"')
-            rejectModel("Expected safetensors JSON object key");
-          const key = this.#string();
-          this.#space();
-          if (this.text[this.#position++] !== ":")
-            rejectModel("Expected safetensors JSON colon");
-          stack.push({ kind: "object", value: object, key });
+          stack.push({ kind: "object", value: object, key: this.#key() });
           continue parseValue;
         } else {
           stack.push({ kind: "array", value: [] });
@@ -203,15 +207,7 @@ class HeaderJson {
         if (next !== ",") rejectModel("Invalid safetensors JSON container");
         if (frame.kind === "object") {
           this.#space();
-          if (this.text[this.#position] !== '"')
-            rejectModel("Expected safetensors JSON object key");
-          const key = this.#string();
-          if (Object.hasOwn(frame.value, key))
-            rejectModel(`Duplicate safetensors JSON key ${key}`);
-          this.#space();
-          if (this.text[this.#position++] !== ":")
-            rejectModel("Expected safetensors JSON colon");
-          frame.key = key;
+          frame.key = this.#key(frame.value);
         }
         continue parseValue;
       }
@@ -264,16 +260,10 @@ export const readSafetensorsHeader = async (
   alignment: null;
   tensor_data_offset: number;
   metadata: ModelMetadata[];
-  tensors: ModelTensor[];
+  tensors: LocatedModelTensor[];
   limitations: string[];
 }> => {
   const budget = new ModelReportBudget();
-  // Lengths such as 640 (80 02 ...) also begin like a pickle PROTO opcode.
-  const protocol = first[1] ?? 0;
-  const pickle = first[0] === 0x80 && protocol >= 2 && protocol <= 5;
-  // ZIP's four-byte signature is also a valid little-endian header length.
-  const zip = first.equals(Buffer.from([0x50, 0x4b, 3, 4]));
-  if ((pickle || zip) && reader.size < 9) rejectPickle();
   const second = await reader.take(4);
   reader.excludeSafetensorsLengthPrefix();
   // first and second are exact four-byte takes of the little-endian u64 prefix.
@@ -281,12 +271,6 @@ export const readSafetensorsHeader = async (
     new BinaryReader(first, true, "safetensors").word(0, 32) +
     (new BinaryReader(second, true, "safetensors").word(0, 32) << 32n);
   const brace = length === 0n ? undefined : (await reader.take(1))[0];
-  // A brace after an admissible length is safetensors, even if truncated.
-  if (
-    (pickle || zip) &&
-    (brace !== 0x7b || length > BigInt(MODEL_HEADER_BYTES))
-  )
-    rejectPickle();
   // Neither GGUF magic nor a safetensors JSON header: another format's bytes, not a damaged model.
   if (brace !== 0x7b)
     throw unrecognizedInput(
@@ -333,7 +317,7 @@ export const readSafetensorsHeader = async (
       });
     }
   }
-  const tensors: ModelTensor[] = [];
+  const tensors: LocatedModelTensor[] = [];
   const unknownTypes = new Set<string>();
   const tensor_data_offset = 8 + size;
   const names = Object.keys(root)

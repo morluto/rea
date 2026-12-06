@@ -1,22 +1,20 @@
 import type { Evidence } from "../../domain/evidence.js";
 import type { EvidenceInspectionRecords } from "../../domain/evidenceRecordSummary.js";
-import type { EspFlashSelection } from "../../domain/firmware/espFlashLocation.js";
 import type { InvestigationRecordPort } from "../investigation/InvestigationRecordPort.js";
 import type { RecoveryAdmission } from "../investigation/InvestigationRetention.js";
 import type { ResetInvestigationReceipt } from "../../domain/investigationLifecycle.js";
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
-import type { NativeLoadSelection } from "../../domain/rawBinary.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import type { AnalysisSnapshot } from "../../domain/analysisSnapshot.js";
 import type { AnalysisProfileCommitment } from "../../domain/analysisProfile.js";
 import type { AnalysisProviderSelector } from "../../domain/providerSelection.js";
 import type { AnalysisProviderCandidateStatus } from "./AnalysisProviderRegistry.js";
-import type { BinarySessionDetail } from "../../contracts/sessionStatusContract.js";
+import type { BinarySessionStatusOptions } from "./BinarySessionStatus.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { AnalysisCleanupRetry } from "../../domain/analysisErrorRecovery.js";
 import type { Result } from "../../domain/result.js";
 import type { EvidenceIntegrityError } from "../../domain/evidenceErrors.js";
-import type { AnalysisSnapshotLoader } from "./BinarySessionOpen.js";
+import type { BinarySessionOpenOptions } from "./BinarySessionOpen.js";
 import type { WorkflowSnapshotRecordInput } from "./BinarySessionRecords.js";
 import type { ResolvedAppBundleResourceRoot } from "../../domain/apple/bundleResourceRoot.js";
 import type { binaryTargetSummary } from "./BinaryTargetSummary.js";
@@ -63,19 +61,13 @@ export type BinaryOpenResult =
       readonly providerIdAtCompletion: string | null;
     };
 
-/** Target lifecycle used by CLI and MCP without exposing a concrete provider. */
-export interface BinarySessionStatusOptions {
-  readonly signal?: AbortSignal;
-  readonly detail?: BinarySessionDetail;
-  readonly refreshCandidates?: boolean;
-}
-
 export interface BinarySessionStatusSnapshot {
   readonly status: JsonValue;
   /** Selection-time facts for operation advice, including in summary mode. */
   readonly pendingProviderCandidates: readonly AnalysisProviderCandidateStatus[];
 }
 
+/** Target lifecycle used by CLI and MCP without exposing a concrete provider. */
 export interface BinarySessionPort
   extends AnalysisOperationPort, InvestigationRecordPort {
   retainedEvidenceCount(): number;
@@ -111,15 +103,7 @@ export interface BinarySessionPort
   ): Promise<Result<Result<Value, AnalysisError>, AnalysisError>>;
   open(
     path: string,
-    options?: {
-      readonly signal?: AbortSignal;
-      readonly targetKind?: BinaryTarget["kind"];
-      readonly loadSelection?: NativeLoadSelection;
-      readonly espFlash?: EspFlashSelection;
-      readonly snapshot?: AnalysisSnapshot;
-      readonly loadSnapshot?: AnalysisSnapshotLoader;
-      readonly providerId?: AnalysisProviderSelector;
-    },
+    options?: Readonly<BinarySessionOpenOptions>,
   ): Promise<BinaryOpenResult>;
   /** Open a resource-only app root without selecting or inventing an executable target. */
   openBundleResources(
