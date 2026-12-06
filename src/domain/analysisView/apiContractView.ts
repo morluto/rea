@@ -26,11 +26,12 @@ import {
   boundedViewLimitations,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
+import { matchingViewFields, pickFields } from "./selectViewRows.js";
 import {
-  matchingViewFields,
-  pickFields,
-  selectViewRows,
-} from "./selectViewRows.js";
+  byteBoundedItemsPageOwner,
+  selectByteBoundedViewRows,
+  type ByteBoundedPageOwner,
+} from "./byteBoundedViewRows.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 
 export const apiContractViewContextSchema = apiContractSchema.omit({
@@ -69,6 +70,7 @@ const readReport = createAnalysisViewResultReader(
 const selectRows = (
   report: ApiContract,
   view: z.output<typeof apiContractViewRequestSchema>,
+  owner: ByteBoundedPageOwner,
 ) => {
   const select = <Row extends Record<string, unknown>, Item>(
     rows: readonly Row[],
@@ -77,8 +79,14 @@ const selectRows = (
     project: (row: Row, selected: Record<string, unknown>) => Item,
   ) => {
     const fields = view.fields ?? defaults;
-    return selectViewRows(rows, view, matchingViewFields(filters), (row) =>
-      project(row, pickFields(row, fields)),
+    return selectByteBoundedViewRows(
+      rows,
+      view,
+      {
+        matches: matchingViewFields(filters),
+        project: (row) => project(row, pickFields(row, fields)),
+      },
+      owner,
     );
   };
   if (view.collection === "operations") {
@@ -169,12 +177,21 @@ export const projectApiContractView = (
   };
   if (view.kind === "summary")
     return ok({ ...shared, ...artifactSummaryViewFields(view, context) });
-  const selected = selectRows(parsed.value, view);
-  return ok({
+  const envelope = {
     ...shared,
     ...context,
     kind: "api-contract" as const,
     view,
-    ...selectedViewPage(view.offset, selected),
-  });
+  };
+  const selected = selectRows(
+    parsed.value,
+    view,
+    byteBoundedItemsPageOwner(
+      parent.evidenceId,
+      `OpenAPI ${view.collection}`,
+      envelope,
+    ),
+  );
+  if (!selected.ok) return selected;
+  return ok({ ...envelope, ...selectedViewPage(view.offset, selected.value) });
 };
