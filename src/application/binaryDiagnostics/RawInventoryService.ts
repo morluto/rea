@@ -3,10 +3,11 @@ import { constants } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import {
-  createGunzip,
   createInflate,
+  createInflateRaw,
   type Gunzip,
   type Inflate,
+  type InflateRaw,
 } from "node:zlib";
 import type { z } from "zod";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
@@ -32,14 +33,18 @@ import {
   clipRange,
   confirmsPeSignature,
   coverageGaps,
+  Crc32,
+  EntropySampler,
   findSignatureMatches,
   mergeByteRanges,
   parseDxbcExtent,
   parsePeExtent,
-  sampleEntropy,
+  recognizeNativeRootFormat,
   ZeroRunTracker,
   inspectRawInventoryInputSchema,
   rawInventorySchema,
+  GAP_ENTROPY_SAMPLE_BYTES,
+  MAX_RAW_INVENTORY_COVERAGE_RANGES,
   MAX_SIGNATURE_BYTES,
   PE_CANDIDATE_PROBE_BYTES,
   RAW_INVENTORY_LEADING_BYTES,
@@ -52,6 +57,8 @@ import {
   type RawInventoryStreamProbe,
 } from "../../domain/native/rawInventory.js";
 import { recognizeBoundedArtifactFormat } from "../../domain/artifactFormatRecognition.js";
+import { gzipMemberHeaderBytes } from "../../domain/tarFormat.js";
+import { readUint32At } from "../../domain/binaryContainer.js";
 import { createXmlPlistSignatureProbe } from "../../domain/apple/appleArchiveFormat.js";
 import { err, type Result } from "../../domain/result.js";
 import {
@@ -130,6 +137,150 @@ const nextProbe = (
   },
 });
 
+/** What one bounded inflate feed learned; decoded bytes are counted and discarded, never returned. */
+interface ProbeFeed {
+  readonly decoded: number;
+  /** Encoded bytes the engine had consumed when the stream ended or failed. */
+  readonly written: number;
+  readonly cleanEnd: boolean;
+}
+
+/**
+ * Feed an inflate engine from `start` with one reused chunk buffer. Every
+ * write is awaited before the buffer is reused, because zlib holds the
+ * supplied buffer until its callback runs, and feeding stops as soon as the
+ * stream ends or fails. Decoded bytes are counted and observed by the caller
+ * (checksums), never retained.
+ */
+const feedInflater = async (
+  engine: Inflate | Gunzip | InflateRaw,
+  admitted: AdmittedFile,
+  start: number,
+  maxDecodedBytes: number,
+  observe: (chunk: Buffer) => void,
+): Promise<ProbeFeed> => {
+  let decoded = 0;
+  let written = 0;
+  let cleanEnd = false;
+  const done = new Promise<"end" | "error" | "close">((resolve) => {
+    engine.on("data", (piece: unknown) => {
+      const buffer = Buffer.isBuffer(piece)
+        ? piece
+        : (piece as { buffer: Buffer }).buffer;
+      decoded += buffer.length;
+      observe(buffer);
+      if (decoded > maxDecodedBytes) engine.destroy();
+    });
+    engine.on("end", () => {
+      cleanEnd = true;
+      written = engine.bytesWritten;
+      resolve("end");
+    });
+    engine.on("error", () => {
+      written = engine.bytesWritten;
+      resolve("error");
+    });
+    engine.on("close", () => resolve("close"));
+  });
+  const chunk = Buffer.alloc(RAW_INVENTORY_SCAN_CHUNK_BYTES);
+  let position = start;
+  const end = admitted.size;
+  try {
+    let settled = false;
+    while (position < end && decoded <= maxDecodedBytes) {
+      assertArtifactReadActive(admitted.signal);
+      const wanted = Math.min(chunk.length, end - position);
+      await admitted.readExactly(chunk, 0, wanted, position);
+      position += wanted;
+      const outcome = await Promise.race([
+        new Promise<"written">((resolve) => {
+          engine.write(chunk.subarray(0, wanted), () => resolve("written"));
+        }),
+        done,
+      ]);
+      if (outcome !== "written") {
+        settled = true;
+        break;
+      }
+    }
+    // Input exhausted or the decoded cap reached without a clean end: close
+    // the writable side so a truncated stream fails instead of hanging.
+    if (!settled && decoded <= maxDecodedBytes) engine.end();
+    await done;
+  } finally {
+    if (!cleanEnd) engine.destroy();
+  }
+  return {
+    decoded: Math.min(decoded, maxDecodedBytes),
+    written,
+    cleanEnd,
+  };
+};
+
+/**
+ * Probe one gzip member: parse the RFC 1952 header, inflate the raw deflate
+ * payload to its own end (unrelated trailing bytes are never fed), then
+ * verify the CRC32 and ISIZE trailer. A member whose trailer fails or is cut
+ * off is reported without an extent; a valid member followed by unrelated
+ * bytes is reported with its exact encoded extent.
+ */
+const probeGzipMember = async (
+  admitted: AdmittedFile,
+  offset: number,
+  maxDecodedBytes: number,
+): Promise<RawInventoryStreamProbe> => {
+  const headerWindow = Buffer.alloc(
+    Math.min(RAW_INVENTORY_SCAN_CHUNK_BYTES, admitted.size - offset),
+  );
+  await admitted.readExactly(headerWindow, 0, headerWindow.length, offset);
+  const headerBytes = gzipMemberHeaderBytes(headerWindow);
+  if (headerBytes === undefined)
+    return { encoded_extent: null, decoded_bytes: 0, clean_end: false };
+  const crc = new Crc32();
+  const feed = await feedInflater(
+    createInflateRaw({ info: true }),
+    admitted,
+    offset + headerBytes,
+    maxDecodedBytes,
+    (chunk) => crc.write(chunk),
+  );
+  if (!feed.cleanEnd)
+    return {
+      encoded_extent: null,
+      decoded_bytes: feed.decoded,
+      clean_end: false,
+    };
+  const extent = headerBytes + feed.written + 8;
+  if (offset + extent > admitted.size)
+    // The trailer is cut off; the member is truncated.
+    return {
+      encoded_extent: null,
+      decoded_bytes: feed.decoded,
+      clean_end: false,
+    };
+  const trailer = Buffer.alloc(8);
+  await admitted.readExactly(
+    trailer,
+    0,
+    trailer.length,
+    offset + headerBytes + feed.written,
+  );
+  if (
+    readUint32At(trailer, 0, true) !== crc.digest() ||
+    readUint32At(trailer, 4, true) !== feed.decoded % 2 ** 32
+  )
+    return {
+      encoded_extent: null,
+      decoded_bytes: feed.decoded,
+      clean_end: false,
+    };
+  return {
+    encoded_extent: extent,
+    decoded_bytes: feed.decoded,
+    clean_end: true,
+  };
+};
+
 /**
  * Bounded decompression probe for one zlib or gzip stream candidate. Decoded
  * bytes are counted and discarded; they never enter the result. The probe
@@ -142,59 +293,19 @@ const probeCompressedStream = async (
   kind: RawInventoryCandidateKind,
   maxDecodedBytes: number,
 ): Promise<RawInventoryStreamProbe> => {
-  const engine: Inflate | Gunzip =
-    kind === "gzip-stream"
-      ? createGunzip({ info: true })
-      : createInflate({ info: true });
-  let decoded = 0;
-  let encoded: number | null = null;
-  let cleanEnd = false;
-  const chunk = Buffer.alloc(RAW_INVENTORY_SCAN_CHUNK_BYTES);
-  let position = offset;
-  const end = admitted.size;
-  const finished = new Promise<"end" | "error">((resolve) => {
-    engine.on("data", (piece: unknown) => {
-      // Decoded bytes are counted and discarded; they never enter the result.
-      const buffer = Buffer.isBuffer(piece)
-        ? piece
-        : (piece as { buffer: Buffer }).buffer;
-      decoded += buffer.length;
-      if (decoded > maxDecodedBytes) engine.destroy();
-    });
-    engine.on("end", () => {
-      cleanEnd = true;
-      encoded = engine.bytesWritten;
-      resolve("end");
-    });
-    engine.on("error", () => {
-      encoded = engine.bytesWritten > 0 ? engine.bytesWritten : null;
-      resolve("error");
-    });
-    engine.on("close", () => resolve("error"));
-  });
-  try {
-    while (position < end && decoded <= maxDecodedBytes) {
-      assertArtifactReadActive(admitted.signal);
-      const wanted = Math.min(chunk.length, end - position);
-      await admitted.readExactly(chunk, 0, wanted, position);
-      position += wanted;
-      engine.write(chunk.subarray(0, wanted));
-      // Let stream events for this chunk settle before the next read; a
-      // stream can end inside the chunk, which fixes its encoded extent.
-      await new Promise((resolve) => setImmediate(resolve));
-      if (cleanEnd) break;
-    }
-    // Input exhausted or the decoded cap reached without a clean end: close
-    // the writable side so a truncated stream fails instead of hanging.
-    if (!cleanEnd && decoded <= maxDecodedBytes) engine.end();
-    await finished;
-  } finally {
-    if (!cleanEnd) engine.destroy();
-  }
+  if (kind === "gzip-stream")
+    return probeGzipMember(admitted, offset, maxDecodedBytes);
+  const feed = await feedInflater(
+    createInflate({ info: true }),
+    admitted,
+    offset,
+    maxDecodedBytes,
+    () => {},
+  );
   return {
-    encoded_extent: cleanEnd ? encoded : null,
-    decoded_bytes: Math.min(decoded, maxDecodedBytes),
-    clean_end: cleanEnd,
+    encoded_extent: feed.cleanEnd ? feed.written : null,
+    decoded_bytes: feed.decoded,
+    clean_end: feed.cleanEnd,
   };
 };
 
@@ -441,25 +552,31 @@ export class RawInventoryService {
         }),
     );
     const gapRanges = coverageGaps(examined, [...explained, ...padding]);
+    let coverageTruncated = zeroRuns.truncated;
+    const retainedGaps = gapRanges.slice(0, MAX_RAW_INVENTORY_COVERAGE_RANGES);
+    if (gapRanges.length > retainedGaps.length) coverageTruncated = true;
     const gaps: RawInventory["coverage"]["gaps"] = [];
-    for (const gap of gapRanges) {
+    for (const gap of retainedGaps) {
       assertArtifactReadActive(admitted.signal);
       let entropy: number | null = null;
       if (gap.length <= input.max_gap_entropy_bytes && gap.length > 0) {
+        // A bounded sample: a large gap is never buffered whole, and a run
+        // of tiny gaps costs one small read each, bounded by the gap budget.
+        const sampler = new EntropySampler(GAP_ENTROPY_SAMPLE_BYTES);
+        const sampleWindow = Math.min(gap.length, GAP_ENTROPY_SAMPLE_BYTES);
         const countsSample = Buffer.alloc(
-          Math.min(RAW_INVENTORY_SCAN_CHUNK_BYTES, gap.length),
+          Math.min(RAW_INVENTORY_SCAN_CHUNK_BYTES, sampleWindow),
         );
-        const parts: Buffer[] = [];
-        let remaining = gap.length;
+        let remaining = sampleWindow;
         let at = gap.offset;
         while (remaining > 0) {
           const wanted = Math.min(countsSample.length, remaining);
           await admitted.readExactly(countsSample, 0, wanted, at);
-          parts.push(Buffer.from(countsSample.subarray(0, wanted)));
+          sampler.write(countsSample.subarray(0, wanted));
           remaining -= wanted;
           at += wanted;
         }
-        entropy = sampleEntropy(Buffer.concat(parts));
+        entropy = sampler.finish();
       }
       gaps.push({
         offset: gap.offset,
@@ -478,12 +595,16 @@ export class RawInventoryService {
     const recognized =
       size === 0
         ? undefined
-        : recognizeBoundedArtifactFormat({
+        : (recognizeBoundedArtifactFormat({
             prefix,
             fileSize: size,
             xmlPlistSignature: xmlState === "matched",
-          });
+          }) ?? recognizeNativeRootFormat(prefix));
     const complete = scanning;
+    const eligibleStreams = sightings.filter(
+      (sighting) =>
+        sighting.kind === "zlib-stream" || sighting.kind === "gzip-stream",
+    ).length;
     const limitations = [
       OFFSET_LIMITATION,
       CANDIDATE_LIMITATION,
@@ -499,13 +620,14 @@ export class RawInventoryService {
             `${String(probesCapped)} compressed-stream probe(s) reached max_decoded_bytes without the stream ending; the decoded size is a lower bound.`,
           ]
         : []),
-      ...(probedStreams >= input.max_probed_streams &&
-      sightings.some(
-        (sighting) =>
-          sighting.kind === "zlib-stream" || sighting.kind === "gzip-stream",
-      )
+      ...(input.probe_streams && eligibleStreams - probedStreams > 0
         ? [
             "The probe budget was reached; remaining zlib or gzip candidates have no probe. Raise max_probed_streams or page with next_offset.",
+          ]
+        : []),
+      ...(coverageTruncated
+        ? [
+            "Coverage tracking hit the range cap; padding and gap lists are truncated for this window. Page with next_offset to continue.",
           ]
         : []),
       ...(recognized === undefined
@@ -533,6 +655,7 @@ export class RawInventoryService {
         explained_by_candidates: explained,
         zero_padding: padding,
         gaps,
+        truncated: coverageTruncated,
       },
       complete,
       next_offset: complete ? null : examinedEnd,

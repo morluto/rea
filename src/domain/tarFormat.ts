@@ -213,7 +213,9 @@ const MAX_GZIP_TAR_PROBE_BYTES =
  * Bytes of an RFC 1952 member header, including FEXTRA, FNAME, FCOMMENT and
  * FHCRC, or `undefined` when the prefix ends inside it.
  */
-const gzipHeaderBytes = (prefix: Uint8Array): number | undefined => {
+export const gzipMemberHeaderBytes = (
+  prefix: Uint8Array,
+): number | undefined => {
   if (prefix.length < 10) return undefined;
   const flags = prefix[3]!;
   let at = 10;
@@ -236,7 +238,7 @@ export const gzipTarProbePrefixBytes = (prefix: Uint8Array): number => {
   if (prefix.length < 12 || !hasGzipMagic(prefix)) return 0;
   const flags = prefix[3]!;
   if ((flags & 0x18) !== 0) {
-    const header = gzipHeaderBytes(prefix);
+    const header = gzipMemberHeaderBytes(prefix);
     return header === undefined
       ? MAX_GZIP_TAR_PROBE_BYTES
       : Math.min(
@@ -263,7 +265,7 @@ export const hasGzipTarPrefix = (prefix: Uint8Array): boolean => {
     // trailer is the reader's fact to report, not a reason to forget the tar.
     // The bound applies to compressed data after the header's optional
     // fields, so a long name or comment does not hide the first block.
-    const header = gzipHeaderBytes(prefix);
+    const header = gzipMemberHeaderBytes(prefix);
     if (header === undefined) return false;
     const input = prefix.subarray(
       0,

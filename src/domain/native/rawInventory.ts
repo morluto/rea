@@ -21,6 +21,12 @@ export const RAW_INVENTORY_LEADING_BYTES = 16;
 export const RAW_INVENTORY_SCAN_CHUNK_BYTES = 65_536;
 /** A run of NUL bytes this long or longer counts as zero padding. */
 export const MIN_ZERO_RUN_BYTES = 16;
+
+/** Padding runs or gaps retained per call; past it, coverage reports truncation. */
+export const MAX_RAW_INVENTORY_COVERAGE_RANGES = 4096;
+
+/** Largest byte sample one gap's entropy reads; larger gaps report a sampled entropy. */
+export const GAP_ENTROPY_SAMPLE_BYTES = 65_536;
 /** Header bytes read at a candidate offset to confirm and size a PE image. */
 export const PE_CANDIDATE_PROBE_BYTES = 4096;
 /** A PE declaring more sections than this is not a PE the inventory sizes. */
@@ -55,17 +61,26 @@ export interface RawInventorySignature {
   readonly validate?: (following: Uint8Array) => boolean;
 }
 
-/** A zlib header is 0x78 with a check byte making the 16-bit word a multiple of 31. */
-const zlibCheckByte = (following: Uint8Array): boolean =>
-  following.length >= 1 && ((0x78 << 8) | following[0]!) % 31 === 0;
+/** Bytes a zlib header's first byte can carry: deflate method 8, window 256 B to 32 KiB. */
+const ZLIB_CMF_BYTES = [0x08, 0x18, 0x28, 0x38, 0x48, 0x58, 0x68, 0x78];
+
+/** A zlib header is its CMF byte with a check byte making the 16-bit word a multiple of 31. */
+const zlibCheckByte =
+  (cmf: number) =>
+  (following: Uint8Array): boolean =>
+    following.length >= 1 && ((cmf << 8) | following[0]!) % 31 === 0;
+
+const zlibSignatures: readonly RawInventorySignature[] = ZLIB_CMF_BYTES.map(
+  (cmf) => ({
+    kind: "zlib-stream" as const,
+    magic: Uint8Array.of(cmf),
+    span: 2,
+    validate: zlibCheckByte(cmf),
+  }),
+);
 
 export const RAW_INVENTORY_SIGNATURES: readonly RawInventorySignature[] = [
-  {
-    kind: "zlib-stream",
-    magic: Uint8Array.of(0x78),
-    span: 2,
-    validate: zlibCheckByte,
-  },
+  ...zlibSignatures,
   { kind: "gzip-stream", magic: Uint8Array.of(0x1f, 0x8b, 0x08), span: 3 },
   { kind: "zstd-frame", magic: Uint8Array.of(0x28, 0xb5, 0x2f, 0xfd), span: 4 },
   { kind: "lz4-frame", magic: Uint8Array.of(0x04, 0x22, 0x4d, 0x18), span: 4 },
@@ -192,6 +207,10 @@ export const parsePeExtent = (
   const sectionTable = peOffset + 24 + optionalHeaderBytes;
   if (sectionTable + sections * 40 > header.length) return null;
   let extent = sectionTable + sections * 40;
+  // SizeOfHeaders covers the DOS stub, PE header and section table, rounded
+  // up by the loader; header bytes before the first section are the image's.
+  if (optionalHeaderBytes >= 64)
+    extent = Math.max(extent, readUint32At(header, peOffset + 24 + 60, true));
   for (let index = 0; index < sections; index += 1) {
     const section = sectionTable + index * 40;
     const rawBytes = readUint32At(header, section + 16, true);
@@ -286,6 +305,14 @@ export const clipRange = (
 export class ZeroRunTracker {
   #runStart: number | undefined;
   readonly #runs: ByteRange[] = [];
+  #dropped = 0;
+
+  constructor(private readonly maximum = MAX_RAW_INVENTORY_COVERAGE_RANGES) {}
+
+  /** Runs past the budget were observed but not retained. */
+  get truncated(): boolean {
+    return this.#dropped > 0;
+  }
 
   write(chunk: Uint8Array, baseOffset: number): void {
     for (let index = 0; index < chunk.length; index += 1) {
@@ -305,8 +332,12 @@ export class ZeroRunTracker {
   #close(runEnd: number): void {
     const start = this.#runStart!;
     this.#runStart = undefined;
-    if (runEnd - start >= MIN_ZERO_RUN_BYTES)
-      this.#runs.push({ offset: start, length: runEnd - start });
+    if (runEnd - start < MIN_ZERO_RUN_BYTES) return;
+    if (this.#runs.length >= this.maximum) {
+      this.#dropped += 1;
+      return;
+    }
+    this.#runs.push({ offset: start, length: runEnd - start });
   }
 }
 
@@ -317,6 +348,55 @@ export const sampleEntropy = (bytes: Uint8Array): number => {
   return entropyFromCounts(counts, bytes.length);
 };
 
+/** Byte census over a bounded sample, so a large gap is never buffered whole. */
+export class EntropySampler {
+  readonly #counts = wholeFileByteCounts();
+  #bytes = 0;
+
+  constructor(readonly maximumBytes: number) {}
+
+  get sampledBytes(): number {
+    return this.#bytes;
+  }
+
+  write(chunk: Uint8Array): void {
+    const wanted = Math.min(chunk.length, this.maximumBytes - this.#bytes);
+    if (wanted <= 0) return;
+    countByteValues(chunk.subarray(0, wanted), this.#counts);
+    this.#bytes += wanted;
+  }
+
+  finish(): number {
+    return entropyFromCounts(this.#counts, this.#bytes);
+  }
+}
+
+/** CRC-32 (IEEE 802.3, gzip trailer) computed incrementally over counted bytes. */
+export class Crc32 {
+  static readonly #table = (() => {
+    const table = new Uint32Array(256);
+    for (let index = 0; index < 256; index += 1) {
+      let value = index;
+      for (let bit = 0; bit < 8; bit += 1)
+        value = (value & 1) !== 0 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+      table[index] = value >>> 0;
+    }
+    return table;
+  })();
+
+  #crc = 0xffffffff;
+
+  write(chunk: Uint8Array): void {
+    for (const byte of chunk)
+      this.#crc =
+        (Crc32.#table[(this.#crc ^ byte) & 0xff]! ^ (this.#crc >>> 8)) >>> 0;
+  }
+
+  digest(): number {
+    return (this.#crc ^ 0xffffffff) >>> 0;
+  }
+}
+
 const offsetSchema = z
   .number()
   .int()
@@ -324,6 +404,38 @@ const offsetSchema = z
   .max(Number.MAX_SAFE_INTEGER);
 
 export const MAX_RAW_INVENTORY_CANDIDATES = 1024;
+
+/**
+ * Native root images the bounded artifact table leaves to the inventory
+ * graph's classifier. Named here from the same magics the signature table
+ * scans for, so a whole native file is routed to inspect_artifact instead of
+ * reported as unrecognized. cafebabe doubles as a Java class file, so the
+ * universal Mach-O claim needs a plausible architecture count.
+ */
+export const recognizeNativeRootFormat = (
+  prefix: Uint8Array,
+): "pe" | "elf" | "mach-o" | "mach-o-universal" | "dos-mz" | undefined => {
+  if (prefix.length < 4) return undefined;
+  if (
+    prefix[0] === 0x7f &&
+    prefix[1] === 0x45 &&
+    prefix[2] === 0x4c &&
+    prefix[3] === 0x46
+  )
+    return "elf";
+  const word = readUint32At(prefix, 0, false);
+  if (word === 0xfeedface || word === 0xfeedfacf) return "mach-o";
+  const wordLe = readUint32At(prefix, 0, true);
+  if (wordLe === 0xfeedface || wordLe === 0xfeedfacf) return "mach-o";
+  if (word === 0xcafebabe && prefix.length >= 8) {
+    const architectures = readUint32At(prefix, 4, false);
+    if (architectures >= 1 && architectures <= 32) return "mach-o-universal";
+    return undefined;
+  }
+  if (prefix[0] === 0x4d && prefix[1] === 0x5a)
+    return confirmsPeSignature(prefix) ? "pe" : "dos-mz";
+  return undefined;
+};
 export const MAX_RAW_INVENTORY_PROBED_STREAMS = 256;
 export const MAX_RAW_INVENTORY_DECODED_BYTES = 16 * 1024 * 1024;
 export const MAX_RAW_INVENTORY_GAP_ENTROPY_BYTES = 64 * 1024 * 1024;
@@ -434,6 +546,11 @@ export const rawInventorySchema = z.strictObject({
         next_probe: nextProbeSchema,
       }),
     ),
+    truncated: z
+      .boolean()
+      .describe(
+        "More padding runs or gaps existed than the retained-range budget; the retained ranges are the first ones",
+      ),
   }),
   complete: z.boolean(),
   next_offset: offsetSchema.nullable(),

@@ -1,8 +1,8 @@
-import { createHash } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { createHash, randomFillSync } from "node:crypto";
+import { open, stat, writeFile } from "node:fs/promises";
 import { deflateSync, gzipSync } from "node:zlib";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   createTestTempDirectory,
   createTestTempFile,
@@ -308,3 +308,278 @@ it("honors cancellation before admission", async () => {
     await service.close();
   }
 });
+
+/** A deflated stream whose encoded form spans several scan chunks. */
+const largeZlibArchive = async (): Promise<{
+  path: string;
+  stream: Buffer;
+  decodedBytes: number;
+}> => {
+  const root = await createTestTempDirectory("rea-raw-inventory-multichunk-");
+  const path = join(root, "large.bin");
+  // High-entropy bytes keep the encoded stream larger than one scan chunk.
+  const source = randomFillSync(Buffer.alloc(256 * 1024));
+  const stream = deflateSync(source, { level: 9 });
+  await writeFile(path, stream);
+  return { path, stream, decodedBytes: source.length };
+};
+
+it("probes a stream across many chunks and reports its exact extent", async () => {
+  const { path, stream, decodedBytes } = await largeZlibArchive();
+  const service = new RawInventoryService();
+  try {
+    const result = await service.inspect({ path });
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    if (!result.ok) return;
+    const report = rawInventorySchema.parse(result.value.normalized_result);
+    const candidate = report.candidates.find(
+      (entry) => entry.kind === "zlib-stream",
+    );
+    expect(candidate).toBeDefined();
+    expect(candidate?.extent).toBe(stream.length);
+    expect(candidate?.probe).toMatchObject({
+      encoded_extent: stream.length,
+      decoded_bytes: decodedBytes,
+      clean_end: true,
+    });
+  } finally {
+    await service.close();
+  }
+});
+
+it("detects and probes a zlib stream with a smaller deflate window", async () => {
+  const root = await createTestTempDirectory("rea-raw-inventory-window-");
+  const path = join(root, "small-window.bin");
+  const source = Buffer.from("narrow window ".repeat(400));
+  const stream = deflateSync(source, { level: 9, windowBits: 9 });
+  expect(stream[0]).toBe(0x18);
+  await writeFile(path, stream);
+  const service = new RawInventoryService();
+  try {
+    const result = await service.inspect({ path });
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    if (!result.ok) return;
+    const report = rawInventorySchema.parse(result.value.normalized_result);
+    const candidate = report.candidates.find(
+      (entry) => entry.kind === "zlib-stream",
+    );
+    expect(candidate?.probe).toMatchObject({
+      encoded_extent: stream.length,
+      decoded_bytes: source.length,
+      clean_end: true,
+    });
+  } finally {
+    await service.close();
+  }
+});
+
+it("ends a gzip member cleanly before unrelated trailing bytes", async () => {
+  const root = await createTestTempDirectory("rea-raw-inventory-gzip-");
+  const path = join(root, "member.gz");
+  const source = Buffer.from("member payload ".repeat(200));
+  const member = gzipSync(source);
+  const trailing = Buffer.alloc(512, 0xaa);
+  await writeFile(path, Buffer.concat([member, trailing]));
+  const service = new RawInventoryService();
+  try {
+    const result = await service.inspect({ path });
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    if (!result.ok) return;
+    const report = rawInventorySchema.parse(result.value.normalized_result);
+    const candidate = report.candidates.find(
+      (entry) => entry.kind === "gzip-stream",
+    );
+    expect(candidate?.offset).toBe(0);
+    expect(candidate?.extent).toBe(member.length);
+    expect(candidate?.probe).toMatchObject({
+      encoded_extent: member.length,
+      decoded_bytes: source.length,
+      clean_end: true,
+    });
+    // The trailing bytes are an ordinary gap, not a broken second member.
+    expect(report.coverage.gaps).toContainEqual({
+      offset: member.length,
+      length: trailing.length,
+      entropy: expect.any(Number) as number,
+      next_probe: expect.anything() as unknown,
+    });
+  } finally {
+    await service.close();
+  }
+});
+
+it("reports a gzip member with a bad trailer as not cleanly ended", async () => {
+  const root = await createTestTempDirectory("rea-raw-inventory-badtrailer-");
+  const path = join(root, "bad-trailer.gz");
+  const member = Buffer.from(gzipSync(Buffer.from("payload ".repeat(100))));
+  member.writeUInt32LE(
+    (member.readUInt32LE(member.length - 8) ^ 0xff) >>> 0,
+    member.length - 8,
+  );
+  await writeFile(path, member);
+  const service = new RawInventoryService();
+  try {
+    const result = await service.inspect({ path });
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    if (!result.ok) return;
+    const report = rawInventorySchema.parse(result.value.normalized_result);
+    const candidate = report.candidates.find(
+      (entry) => entry.kind === "gzip-stream",
+    );
+    expect(candidate?.extent).toBeNull();
+    expect(candidate?.probe?.clean_end).toBe(false);
+    expect(candidate?.probe?.decoded_bytes).toBe(800);
+  } finally {
+    await service.close();
+  }
+});
+
+it("routes a whole native image to inspect_artifact instead of unknown", async () => {
+  const root = await createTestTempDirectory("rea-raw-inventory-native-");
+  const pePath = join(root, "tool.exe");
+  await writeFile(pePath, minimalPe());
+  const elfPath = join(root, "tool.elf");
+  const elf = Buffer.alloc(64);
+  elf.set([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01], 0);
+  await writeFile(elfPath, elf);
+  const service = new RawInventoryService();
+  try {
+    const peResult = await service.inspect({ path: pePath });
+    expect(peResult.ok, JSON.stringify(peResult)).toBe(true);
+    if (peResult.ok) {
+      const report = rawInventorySchema.parse(peResult.value.normalized_result);
+      expect(report.recognized_format).toBe("pe");
+      expect(report.next_probes).toContainEqual({
+        operation: "inspect_artifact",
+        parameters: { path: pePath },
+      });
+    }
+    const elfResult = await service.inspect({ path: elfPath });
+    expect(elfResult.ok, JSON.stringify(elfResult)).toBe(true);
+    if (elfResult.ok) {
+      const report = rawInventorySchema.parse(
+        elfResult.value.normalized_result,
+      );
+      expect(report.recognized_format).toBe("elf");
+    }
+  } finally {
+    await service.close();
+  }
+});
+
+it("warns about the probe budget only when eligible streams went unprobed", async () => {
+  const { path } = await syntheticArchive();
+  const service = new RawInventoryService();
+  try {
+    const exact = await service.inspect({ path, max_probed_streams: 12 });
+    expect(exact.ok, JSON.stringify(exact)).toBe(true);
+    if (exact.ok) {
+      const report = rawInventorySchema.parse(exact.value.normalized_result);
+      expect(report.probed_streams).toBe(12);
+      expect(
+        report.limitations.some((line) => line.includes("probe budget")),
+      ).toBe(false);
+    }
+    const tight = await service.inspect({ path, max_probed_streams: 4 });
+    expect(tight.ok, JSON.stringify(tight)).toBe(true);
+    if (tight.ok) {
+      const report = rawInventorySchema.parse(tight.value.normalized_result);
+      expect(report.probed_streams).toBe(4);
+      expect(
+        report.limitations.some((line) => line.includes("probe budget")),
+      ).toBe(true);
+    }
+    const disabled = await service.inspect({ path, probe_streams: false });
+    expect(disabled.ok, JSON.stringify(disabled)).toBe(true);
+    if (disabled.ok) {
+      const report = rawInventorySchema.parse(disabled.value.normalized_result);
+      expect(report.probed_streams).toBe(0);
+      expect(
+        report.limitations.some((line) => line.includes("probe budget")),
+      ).toBe(false);
+    }
+  } finally {
+    await service.close();
+  }
+});
+
+it("caps retained coverage ranges and reports the truncation", async () => {
+  const root = await createTestTempDirectory("rea-raw-inventory-coverage-");
+  const path = join(root, "speckled.bin");
+  const runs = 4100;
+  const out = Buffer.alloc(runs * 32);
+  for (let run = 0; run < runs; run += 1) out[run * 32 + 16] = 0x41;
+  await writeFile(path, out);
+  const service = new RawInventoryService();
+  try {
+    const result = await service.inspect({ path });
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    if (!result.ok) return;
+    const report = rawInventorySchema.parse(result.value.normalized_result);
+    expect(report.coverage.truncated).toBe(true);
+    expect(report.coverage.zero_padding).toHaveLength(4096);
+    expect(
+      report.limitations.some((line) => line.includes("Coverage tracking")),
+    ).toBe(true);
+  } finally {
+    await service.close();
+  }
+});
+
+it.each([false, true])(
+  "retains completed Evidence when final close is cancelled (close fails: %s)",
+  async (closeFails) => {
+    const root = await createTestTempDirectory("rea-raw-inventory-close-");
+    const path = join(root, "bytes.bin");
+    await writeFile(path, Buffer.alloc(512, 0x41));
+    const controller = new AbortController();
+    const reason = new Error("cancelled during close");
+    const closeFailure = new Error("injected close failure");
+    let failClose = closeFails;
+    let closes = 0;
+    const service = new RawInventoryService({
+      stat,
+      open: async (...args) => {
+        const file = await open(...args);
+        const close = file.close.bind(file);
+        vi.spyOn(file, "close").mockImplementation(async () => {
+          closes += 1;
+          controller.abort(reason);
+          if (failClose) throw closeFailure;
+          await close();
+        });
+        return file;
+      },
+    });
+
+    const result = await service.inspect(
+      { path },
+      { signal: controller.signal },
+    );
+
+    if (result.ok) throw new Error("Expected cancellation during finalization");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisCancelledError",
+      cleanupIncomplete: closeFails,
+    });
+    expect(result.error.cause).toBe(reason);
+    expect(result.error.partialObservation).toMatchObject({
+      operation: "inspect_raw_inventory",
+      normalized_result: {
+        artifact: {
+          path,
+          bytes: 512,
+          sha256: createHash("sha256")
+            .update(Buffer.alloc(512, 0x41))
+            .digest("hex"),
+        },
+        window: { offset: 0, length: 512 },
+      },
+    });
+    expect(closes).toBe(1);
+    failClose = false;
+    await service.close();
+    expect(result.error.cleanupIncomplete).toBe(false);
+    expect(closes).toBe(closeFails ? 2 : 1);
+  },
+);

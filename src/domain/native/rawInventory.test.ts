@@ -4,11 +4,14 @@ import {
   clipRange,
   confirmsPeSignature,
   coverageGaps,
+  Crc32,
+  EntropySampler,
   findSignatureMatches,
   mergeByteRanges,
   MIN_ZERO_RUN_BYTES,
   parseDxbcExtent,
   parsePeExtent,
+  recognizeNativeRootFormat,
   sampleEntropy,
   ZeroRunTracker,
 } from "./rawInventory.js";
@@ -162,4 +165,90 @@ it("measures high entropy for random bytes and low for padding", () => {
   for (let index = 0; index < varied.length; index += 1)
     varied[index] = index % 251;
   expect(sampleEntropy(varied)!).toBeGreaterThan(7);
+});
+
+it("accepts zlib headers with smaller windows and rejects bad check bytes", () => {
+  // CMF 0x18 is a 512-byte deflate window; 0x95 is its valid check byte.
+  expect(
+    findSignatureMatches(Buffer.from([0x18, 0x95, 0x41]), 0),
+  ).toMatchObject([{ kind: "zlib-stream", offset: 0 }]);
+  expect(
+    findSignatureMatches(Buffer.from([0x08, 0x1d, 0x41]), 0),
+  ).toMatchObject([{ kind: "zlib-stream", offset: 0 }]);
+  expect(findSignatureMatches(Buffer.from([0x18, 0x96, 0x41]), 0)).toEqual([]);
+  expect(findSignatureMatches(Buffer.from([0x48, 0x00, 0x41]), 0)).toEqual([]);
+});
+
+it("sizes a bss-only PE from SizeOfHeaders", () => {
+  const header = peHeader([{ rawOffset: 0x400, rawBytes: 0 }]);
+  header.writeUInt32LE(0x400, 0x80 + 24 + 60); // SizeOfHeaders
+  expect(parsePeExtent(header, 0x1000, 0)).toBe(0x400);
+  // A PE32+ optional header (0xf0 bytes) gets the same treatment.
+  const plus = peHeader([{ rawOffset: 0x600, rawBytes: 0 }]);
+  plus.writeUInt16LE(0xf0, 0x80 + 20);
+  plus.writeUInt32LE(0x600, 0x80 + 24 + 60);
+  expect(parsePeExtent(plus, 0x1000, 0)).toBe(0x600);
+});
+
+it("caps retained zero runs and reports the truncation", () => {
+  const tracker = new ZeroRunTracker(4);
+  for (let run = 0; run < 6; run += 1) {
+    tracker.write(Buffer.alloc(32), run * 64);
+    tracker.write(Buffer.from([0x41]), run * 64 + 32);
+  }
+  const runs = tracker.finish(6 * 64);
+  expect(runs).toHaveLength(4);
+  expect(tracker.truncated).toBe(true);
+  expect(new ZeroRunTracker().truncated).toBe(false);
+});
+
+it("samples entropy incrementally with a byte cap", () => {
+  const varied = Buffer.alloc(8192);
+  for (let index = 0; index < varied.length; index += 1)
+    varied[index] = index % 251;
+  const sampler = new EntropySampler(4096);
+  sampler.write(varied.subarray(0, 2048));
+  sampler.write(varied.subarray(2048));
+  expect(sampler.sampledBytes).toBe(4096);
+  expect(sampler.finish()).toBeCloseTo(sampleEntropy(varied.subarray(0, 4096)));
+});
+
+it("computes the gzip trailer CRC-32", () => {
+  const crc = new Crc32();
+  crc.write(Buffer.from("hello"));
+  expect(crc.digest()).toBe(0x3610a686);
+  const empty = new Crc32();
+  expect(empty.digest()).toBe(0);
+});
+
+it("recognizes native root formats the bounded table leaves to the graph", () => {
+  expect(
+    recognizeNativeRootFormat(
+      peHeader([{ rawOffset: 0x200, rawBytes: 0x400 }]),
+    ),
+  ).toBe("pe");
+  expect(
+    recognizeNativeRootFormat(Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x02])),
+  ).toBe("elf");
+  expect(recognizeNativeRootFormat(Buffer.from([0xfe, 0xed, 0xfa, 0xcf]))).toBe(
+    "mach-o",
+  );
+  expect(recognizeNativeRootFormat(Buffer.from([0xcf, 0xfa, 0xed, 0xfe]))).toBe(
+    "mach-o",
+  );
+  const universal = Buffer.alloc(8);
+  universal.writeUInt32BE(0xcafebabe, 0);
+  universal.writeUInt32BE(2, 4);
+  expect(recognizeNativeRootFormat(universal)).toBe("mach-o-universal");
+  const notUniversal = Buffer.alloc(8);
+  notUniversal.writeUInt32BE(0xcafebabe, 0);
+  notUniversal.writeUInt32BE(0x0102, 4); // a Java class version, not a count
+  expect(recognizeNativeRootFormat(notUniversal)).toBeUndefined();
+  const mzOnly = peHeader([{ rawOffset: 0x200, rawBytes: 0x400 }]);
+  mzOnly.write("PX\0\0", 0x80, "latin1"); // break the PE signature
+  expect(recognizeNativeRootFormat(mzOnly)).toBe("dos-mz");
+  expect(recognizeNativeRootFormat(Buffer.from([0x4d]))).toBeUndefined();
+  expect(
+    recognizeNativeRootFormat(Buffer.from([0x00, 0x01, 0x02, 0x03])),
+  ).toBeUndefined();
 });
