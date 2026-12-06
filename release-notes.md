@@ -1507,6 +1507,7 @@
 * **erlang:** share BEAM chunk framing ([#16184](https://github.com/morluto/rea/issues/16184)) ([24573a2](https://github.com/morluto/rea/commit/24573a2a0f964cceb995d1c87a5492f0379bd8dc))
 * **esp-nvs:** share empty service report fixtures ([#16088](https://github.com/morluto/rea/issues/16088)) ([e3496a5](https://github.com/morluto/rea/commit/e3496a5c95faa21bd11abf35b67d0c39cd82a71f))
 * **esp-nvs:** share MCP client setup ([#17270](https://github.com/morluto/rea/issues/17270)) ([5bc6fee](https://github.com/morluto/rea/commit/5bc6feed5e18d58d3f4a77ea8e8249bdd04f4e1f))
+* **esp:** share flash layout plan fixtures ([#17319](https://github.com/morluto/rea/issues/17319)) ([eabe6b8](https://github.com/morluto/rea/commit/eabe6b80dca74a2821727df86ff210377d3fd046))
 * **evaluation:** cover all scenario report totals ([#16484](https://github.com/morluto/rea/issues/16484)) ([74ecd82](https://github.com/morluto/rea/commit/74ecd82a3a6c857d764fd9c6b62470e2872c5e7d))
 * **evaluation:** share completed message fixtures ([#16414](https://github.com/morluto/rea/issues/16414)) ([00d695c](https://github.com/morluto/rea/commit/00d695c944e02294eb8879b1e7bc5564e975d648))
 * **evidence:** share function dossier fixture ([#17240](https://github.com/morluto/rea/issues/17240)) ([d01e3b1](https://github.com/morluto/rea/commit/d01e3b1998058d90620dd52510506a37874ba45d))
