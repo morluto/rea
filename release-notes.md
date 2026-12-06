@@ -1931,6 +1931,7 @@
 * **process:** share the bounded normalizer fixture ([#17530](https://github.com/morluto/rea/issues/17530)) ([c7d7814](https://github.com/morluto/rea/commit/c7d7814fe4bae87d596ef85e8ea9a389d6cb63d2))
 * **process:** share V8 heap exhaustion snapshots ([#15769](https://github.com/morluto/rea/issues/15769)) ([2e8babb](https://github.com/morluto/rea/commit/2e8babb23a3eb1445e47958e259af9916af78a67))
 * **protobuf:** reuse frozen capture projection fixtures ([#16069](https://github.com/morluto/rea/issues/16069)) ([0152b21](https://github.com/morluto/rea/commit/0152b2195cf59f85dd969af4fd29dc1c6ffb8448))
+* **protobuf:** share frame fixtures ([#17584](https://github.com/morluto/rea/issues/17584)) ([f1894fb](https://github.com/morluto/rea/commit/f1894fba864b9d013c8894ceace5feb4ad33f0d4))
 * **protobuf:** share HAR record request fixtures ([#15767](https://github.com/morluto/rea/issues/15767)) ([142bc62](https://github.com/morluto/rea/commit/142bc6247126a27b2fa4b577b59bba2963ecb9e5))
 * **providers:** assert exact cancellation, cleanup and identity facts ([#15378](https://github.com/morluto/rea/issues/15378)) ([87fca13](https://github.com/morluto/rea/commit/87fca13536fb5191f21c2558c8769f16f0e47b7f))
 * **providers:** assert the specific refusal behind each bare toThrow ([#15528](https://github.com/morluto/rea/issues/15528)) ([9fabd03](https://github.com/morluto/rea/commit/9fabd0323f6b47a89d35eab41e4ddb5f56e68db4))
