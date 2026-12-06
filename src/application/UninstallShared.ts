@@ -25,6 +25,7 @@ export interface UninstallFileSystem {
   >;
   stat(path: string): Promise<ManagedPathStats>;
   realpath?(path: string): Promise<string>;
+  readlink?(path: string): Promise<string>;
   remove(path: string, recursive?: boolean): Promise<void>;
   /** Remove a directory only if it is empty; a non-empty one is kept. */
   removeEmptyDirectory?(path: string): Promise<void>;

@@ -1193,6 +1193,65 @@ the [CLI guide](cli.md). Kilo also reads its legacy extension MCP files
 `kilo.json` layer. REA neither inspects nor removes them, so a `rea` entry added
 there by hand stays in effect after uninstall.
 
+## MiMo Code
+
+Setup writes `mcp.rea` into MiMo Code's global folder: `~/.config/mimocode` on
+every platform, `$XDG_CONFIG_HOME/mimocode` when `XDG_CONFIG_HOME` is set, or
+`$MIMOCODE_HOME/config` when `MIMOCODE_HOME` is set. MiMo Code merges
+`config.json`, `mimocode.json` and `mimocode.jsonc` from that folder in that
+order. Like MiMo Code's own writer, setup edits the last of them that exists
+and creates `mimocode.jsonc` when none does. The entry is
+`{ "type": "local", "command": [...], "enabled": true }`; comments, other
+servers and other settings stay in place, and a second run changes nothing.
+MiMo Code drops a `disabled` key, so only `enabled: false` turns the entry
+off. A relative `MIMOCODE_HOME` or `XDG_CONFIG_HOME` depends on MiMo Code's
+working directory, so REA refuses it.
+
+Inside a Git worktree, doctor reads `mimocode.json` and `mimocode.jsonc`
+from the worktree root down to the working directory. It then reads those
+files in each `.mimocode` folder from the working directory back to the root.
+Outside Git, the search reaches the filesystem root. With
+`MIMOCODE_DISABLE_GIT=1`, it reads only the working directory and its
+`.mimocode` folder. With `MIMOCODE_DISABLE_PROJECT_CONFIG=1`, it skips
+these native project files and still checks the Claude Code import. It reports the entry
+that wins, for example `enabled: false` in a project `.mimocode` folder. Setup
+and uninstall never change project files.
+
+When none of its own files defines `rea`, MiMo Code imports the `rea` entry
+from Claude Code's `~/.claude.json`, then from the project's `.claude.json`.
+When setup replaces an owned user import with a native MiMo Code entry, it
+combines the imported environment with the selected settings before validating
+them and leaves Claude Code's file untouched. Setup refuses the change if
+another launcher owns that name or the resulting settings are invalid. If the
+current project imports its own `rea` entry from `.claude.json`, setup refuses
+to hide it with a global entry. Give the project a native MiMo entry first to
+preserve its launcher when adding a global registration. For a
+foreign launcher, doctor names the file that defines its command. Setup and
+uninstall also protect MiMo paths that point to the user or project Claude
+file, even when imports are disabled.
+
+Doctor reports that entry with the Claude Code path and says it is imported;
+update leaves it to Claude Code when Claude can refresh the same file. Update
+reports a stale import when managed policy blocks that refresh or
+`CLAUDE_CONFIG_DIR` points Claude Code at another file.
+Uninstall checks what MiMo Code would load after removal, including Claude
+imports from `~/.claude.json` and the current project's `.claude.json`.
+An enabled import that would take over blocks removal unless Claude Code's
+uninstall also removes it. A global MiMo symlink into a native project file
+is read-only during setup and uninstall. If MiMo Code uses only an enabled, REA-owned import and Claude Code
+uninstall targets another profile, uninstall stops before removing files or
+purging data. Setting `MIMOCODE_DISABLE_CLAUDE_CODE` or
+`MIMOCODE_DISABLE_CLAUDE_CODE_MCP` to `true` or `1` turns the import off for
+MiMo Code and for REA.
+
+REA does not read `MIMOCODE_CONFIG`, `MIMOCODE_CONFIG_DIR`,
+`MIMOCODE_CONFIG_CONTENT`, or MiMo Code's managed and remote configuration.
+Doctor reads `~/.mimocode` only when it occurs in the project search.
+On macOS arm64, MiMo Code 0.1.18
+connected to the generated entry, honored a project `enabled: false` override,
+and connected through `~/.claude.json` when the native entry was absent.
+Restart MiMo Code after setup.
+
 ## Mistral Vibe CLI
 
 For [Mistral Vibe CLI](https://docs.mistral.ai/vibe/code/cli/mcp-servers),

@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -122,6 +122,92 @@ it("rechecks registration ownership after preflight before creating any backup",
     code: "ENOENT",
   });
 });
+
+it.each(["inspect", "configure"] as const)(
+  "%s admits the Claude import when the native MiMo row disappears during discovery",
+  async (operation) => {
+    const home = await createTestTempDirectory("rea-mimo-snapshot-");
+    const client: SetupClient = {
+      name: "mimo_code",
+      registrationProfile: supportedClientRegistrationProfile("mimo_code"),
+      format: "mimo_code",
+      configPath: join(home, "mimocode.jsonc"),
+      claudeCodeImport: { path: join(home, ".claude.json"), enabled: true },
+    };
+    await writeFile(
+      client.configPath,
+      JSON.stringify({
+        mcp: { rea: { type: "local", command: ownedPackageCommand } },
+      }),
+    );
+    await writeFile(
+      join(home, ".claude.json"),
+      '{"mcpServers":{"rea":{"command":"other","args":["mcp"]}}}',
+    );
+    refresh.afterDiscovery = () => writeFile(client.configPath, "{}");
+    if (operation === "inspect") {
+      expect(
+        await inspectClientConfiguration(client, {}, ownedPackageCommand),
+      ).toMatchObject({
+        status: "invalid",
+        remediation: expect.stringContaining("foreign ownership"),
+      });
+    } else {
+      expect(
+        await configureClientConfiguration(client, {}, ownedPackageCommand),
+      ).toMatchObject({
+        status: "failed",
+        reason: "registration_ownership",
+        detail: expect.stringContaining("foreign ownership"),
+      });
+    }
+    expect(await readFile(client.configPath, "utf8")).toBe("{}");
+    await expect(
+      readFile(`${client.configPath}.rea.backup`),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "rereads the native MiMo target at every aliased user layer",
+  async () => {
+    const home = await createTestTempDirectory("rea-mimo-snapshot-alias-");
+    const target = join(home, "mimocode.jsonc");
+    const lower = join(home, "config.json");
+    const claude = join(home, ".claude.json");
+    await writeFile(
+      target,
+      JSON.stringify({
+        mcp: { rea: { type: "local", command: ownedPackageCommand } },
+      }),
+    );
+    await symlink(target, lower);
+    await writeFile(
+      claude,
+      '{"mcpServers":{"rea":{"command":"other","args":["mcp"]}}}',
+    );
+    const client: SetupClient = {
+      name: "mimo_code",
+      registrationProfile: supportedClientRegistrationProfile("mimo_code"),
+      format: "mimo_code",
+      configPath: target,
+      configPaths: [lower, target],
+      claudeCodeImport: { path: claude, enabled: true },
+    };
+    refresh.afterDiscovery = () => writeFile(target, "{}");
+    expect(
+      await configureClientConfiguration(client, {}, ownedPackageCommand),
+    ).toMatchObject({
+      status: "failed",
+      reason: "registration_ownership",
+      detail: expect.stringContaining("foreign ownership"),
+    });
+    expect(await readFile(lower, "utf8")).toBe("{}");
+    await expect(readFile(`${target}.rea.backup`)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  },
+);
 
 it("blocks an inherited foreign row before planning creation of a missing write target", async () => {
   const home = await createTestTempDirectory("rea-setup-inherited-ownership-");

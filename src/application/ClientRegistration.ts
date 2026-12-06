@@ -14,6 +14,7 @@ import {
   clientServerForcedEnabled,
   clientServerListedDisabled,
   clientRegistrationEntry,
+  mimoCodeEffectiveServer,
   clientRegistrationLauncherEntry,
   clientConfigurationSyntaxName,
   clientServerRowsReplace,
@@ -84,8 +85,32 @@ const registrationActivationSchema = registrationSchema
 
 // Codex, Kimi Code and Pi use enabled. Devin uses disabled. Grok reads its
 // disable list. OpenCode's effective document already uses the selected dialect.
-const ignoresDisabledKey = new Set(["codex", "kimi", "pi"]);
+// MiMo Code's MCP schema strips `disabled`; only `enabled: false` turns it off.
+const ignoresDisabledKey = new Set(["codex", "kimi", "pi", "mimo_code"]);
 const ignoresEnabledKey = new Set(["devin"]);
+
+const readsDisabledKey = (client: SetupClient): boolean =>
+  client.format !== "grok" && !ignoresDisabledKey.has(client.name);
+const readsEnabledKey = (client: SetupClient): boolean =>
+  !ignoresEnabledKey.has(client.registrationProfile.nativeClient);
+// Shared storage also serves ZCode. Its flag binds every reader of the row.
+const readsEnableKey = (
+  client: SetupClient,
+  dialect: ClientConfigurationDocument["dialect"] | undefined,
+): boolean =>
+  dialect === "zcode" ||
+  dialect === "zcode_fallback" ||
+  client.sharedRegistration === true;
+
+/** The entry keys `clientRegistrationActivation` reads for this client. */
+export const clientActivationKeys = (
+  client: SetupClient,
+  parsed: ClientConfigurationDocument | undefined,
+): readonly string[] => [
+  ...(readsDisabledKey(client) ? ["disabled"] : []),
+  ...(readsEnabledKey(client) ? ["enabled"] : []),
+  ...(readsEnableKey(client, parsed?.dialect) ? ["enable"] : []),
+];
 
 /** Interpret activation on the effective, validated registration. */
 export const clientRegistrationActivation = (
@@ -93,17 +118,11 @@ export const clientRegistrationActivation = (
   client: SetupClient,
   parsed: ClientConfigurationDocument,
 ): "enabled" | "disabled" => {
-  // Shared storage also serves ZCode. Its flag binds every reader of the row.
   const sharedDisabled =
-    (parsed.dialect === "zcode" ||
-      parsed.dialect === "zcode_fallback" ||
-      client.sharedRegistration === true) &&
-    registration.enable === false;
-  return (client.format !== "grok" &&
-    !ignoresDisabledKey.has(client.name) &&
-    registration.disabled === true) ||
+    readsEnableKey(client, parsed.dialect) && registration.enable === false;
+  return (readsDisabledKey(client) && registration.disabled === true) ||
     (registration.enabled === false &&
-      !ignoresEnabledKey.has(client.registrationProfile.nativeClient) &&
+      readsEnabledKey(client) &&
       !clientServerForcedEnabled(parsed, PRODUCT_IDENTITY.mcpServerKey)) ||
     sharedDisabled ||
     clientServerListedDisabled(parsed, PRODUCT_IDENTITY.mcpServerKey)
@@ -185,7 +204,8 @@ export const parseClientRegistrationLauncher = (
     dialect === "opencode" ||
     dialect === "opencode_v2" ||
     dialect === "fx" ||
-    dialect === "kilo"
+    dialect === "kilo" ||
+    dialect === "mimo_code"
       ? arrayLauncherSchema
           .transform(normalizeOpencodeLauncher)
           .safeParse(value)
@@ -265,14 +285,18 @@ export const parseClientRegistrationPolicy = (
       ? ok(parsed.data)
       : err(registrationError(parsed.error));
   }
-  // Kilo keeps OpenCode's launcher and environment shape.
-  if (client.format === "opencode" || client.format === "kilo") {
+  // Kilo and MiMo Code keep OpenCode's launcher and environment shape.
+  if (
+    client.format === "opencode" ||
+    client.format === "kilo" ||
+    client.format === "mimo_code"
+  ) {
     const entry = opencodeLauncherSchema
-      .extend({
-        environment: jsonRecordSchema(z.string()).optional(),
-      })
+      .extend({ environment: jsonRecordSchema(z.string()).optional() })
       .transform(normalizeOpencodeLauncher)
-      .safeParse(value);
+      .safeParse(
+        client.format === "mimo_code" ? mimoCodeEffectiveServer(value) : value,
+      );
     if (!entry.success) return err(registrationError(entry.error));
     value = entry.data;
   } else if (client.format === "fx" || client.format === "goose") {
@@ -315,6 +339,8 @@ const managedPolicyKeys = new Set([
   "enable",
   "serverName",
 ]);
+
+const mimoManagedPolicyKeys = new Set(["enabled", "environment"]);
 
 /** Own only fields selected by this native client's admitted profile. */
 export const clientRegistrationSourceFacts = (
@@ -545,6 +571,8 @@ export const refreshClientRegistration = (
     : clientRegistrationLauncherEntry(dialect, launcher);
   if (facts.value.nested)
     for (const key of Object.keys(fields)) delete defaults[key];
+  const managedKeys =
+    dialect === "mimo_code" ? mimoManagedPolicyKeys : managedPolicyKeys;
   const registration = writeRegistrationConnection(
     facts.value,
     {
@@ -553,8 +581,7 @@ export const refreshClientRegistration = (
         Object.entries(existing).filter(
           ([key]) =>
             !facts.value.connectionFields.has(key) &&
-            (!managedPolicyKeys.has(key) ||
-              (facts.value.nested && key === "env")),
+            (!managedKeys.has(key) || (facts.value.nested && key === "env")),
         ),
       ),
     },

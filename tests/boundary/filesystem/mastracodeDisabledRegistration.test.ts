@@ -4,7 +4,10 @@ import { expect, it } from "vitest";
 
 import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
-import { configureClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
+import {
+  configureClientConfiguration,
+  inspectClientConfiguration,
+} from "../../../src/application/SetupClientConfiguration.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -14,7 +17,6 @@ const fixture = async () => {
   const home = await createTestTempDirectory("rea-mastracode-disable-");
   const configPath = join(home, ".mastracode", "mcp.json");
   await mkdir(dirname(configPath), { recursive: true });
-  await writeFile(configPath, JSON.stringify({ mcpServers: {} }));
   const [client] = supportedClients(
     home,
     process.platform,
@@ -57,8 +59,26 @@ it("reports the saved registration stale while MASTRACODE_DISABLE_MCP is set", a
   });
 });
 
+it("refuses to preview a new registration when the launcher disables MCP", async () => {
+  const { client, configPath } = await fixture();
+  const preview = await inspectClientConfiguration(
+    client,
+    {},
+    MASTRACODE_COMMAND,
+    undefined,
+    process.platform,
+    { MASTRACODE_DISABLE_MCP: "true" },
+  );
+  expect(preview).toMatchObject({
+    status: "invalid",
+    remediation: expect.stringContaining("MASTRACODE_DISABLE_MCP"),
+  });
+  await expect(readFile(configPath)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
 it("refuses a setup repair the running Mastra Code would ignore", async () => {
   const { client, configPath } = await fixture();
+  await writeFile(configPath, JSON.stringify({ mcpServers: {} }));
   const disabled = await configureClientConfiguration(
     client,
     {},

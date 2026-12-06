@@ -178,6 +178,11 @@ export interface ClientRegistrationInspection {
    * can ask setup's own preflight whether it would refresh it.
    */
   readonly client: SetupClient;
+  /**
+   * The registration is MiMo Code's import of Claude Code's entry, which
+   * follows that file; refreshing this client would add a second entry.
+   */
+  readonly importedFrom?: "claude_code";
 }
 
 /** Project diagnostics from the same inspection used to select maintenance. */
@@ -248,6 +253,7 @@ export const readClientRegistrationInspections = async (
     const record = (
       status: ClientRegistrationStatus,
       activation: ClientRegistrationInspection["activation"] = "unknown",
+      importedFrom?: ClientRegistrationInspection["importedFrom"],
       readOnlyRegistration = false,
     ): void => {
       const withMigration =
@@ -273,6 +279,7 @@ export const readClientRegistrationInspections = async (
         activation,
         client,
         ...(readOnlyRegistration ? { readOnlyRegistration: true } : {}),
+        ...(importedFrom === undefined ? {} : { importedFrom }),
       });
     };
     const recordUnavailable = (
@@ -648,19 +655,34 @@ export const readClientRegistrationInspections = async (
               options.platform,
             )
           : undefined;
-      if (
-        registrationEnvironment !== undefined &&
-        !registrationEnvironment.ok
-      ) {
-        record({
-          client: client.name,
-          config_path: configPath,
-          ...(selectedScope === undefined ? {} : { scope: selectedScope }),
-          command: [],
-          command_identity: commandFacts.identity,
-          state: "invalid",
-          remediation: registrationEnvironment.error.message,
-        });
+      const { importedFrom } = effective;
+      const importNote =
+        importedFrom === undefined
+          ? undefined
+          : claudeCodeImportNote(
+              client,
+              configPath,
+              commandFacts.identity,
+              effective.scope,
+            );
+      const environmentFailure = registrationEnvironmentFailure(
+        registrationEnvironment,
+        effective,
+      );
+      if (environmentFailure !== undefined) {
+        record(
+          {
+            client: client.name,
+            config_path: configPath,
+            ...(selectedScope === undefined ? {} : { scope: selectedScope }),
+            command: [],
+            command_identity: commandFacts.identity,
+            state: "invalid",
+            remediation: withImportNote(importNote, environmentFailure),
+          },
+          "unknown",
+          importedFrom,
+        );
         continue;
       }
       const packageReference = commandFacts.package?.reference;
@@ -801,9 +823,10 @@ export const readClientRegistrationInspections = async (
           : undefined,
         packageReference,
         advisory:
-          timeoutInputs === undefined
+          importNote ??
+          (timeoutInputs === undefined
             ? undefined
-            : timeoutAdvisory(client, deadlinePlans, timeoutInputs),
+            : timeoutAdvisory(client, deadlinePlans, timeoutInputs)),
         configuration: effective,
         alignmentStale: alignment === "stale",
         providerSettings:
@@ -822,15 +845,23 @@ export const readClientRegistrationInspections = async (
               ),
         activation,
       });
-      record(
+      const reported: ClientRegistrationStatus =
         sharedDisabledConflict && status.state !== "aligned"
           ? { ...status, manual_conflict: "shared_disabled_activation" }
-          : status,
+          : status;
+      record(
+        importNote === undefined || reported.state === "aligned"
+          ? reported
+          : {
+              ...reported,
+              remediation: `${importNote} ${reported.remediation}`,
+            },
         clientMcpDisabled
           ? "disabled"
           : qwenApprovalUnknown || ampApprovalUnknown
             ? "unknown"
             : activation,
+        importedFrom,
         qwenReadOnly,
       );
     } catch (cause: unknown) {
@@ -960,6 +991,27 @@ const registrationAligned = ({
     ? "aligned"
     : "stale";
 };
+
+/** The client's own environment check decides first; a read that kept the launcher may report one too. */
+const registrationEnvironmentFailure = (
+  checked: Result<unknown, ConfigurationError> | undefined,
+  { environmentError }: EffectiveClientRegistrationConfiguration,
+): string | undefined =>
+  checked !== undefined && !checked.ok
+    ? checked.error.message
+    : environmentError?.detail;
+
+const withImportNote = (note: string | undefined, message: string): string =>
+  note === undefined ? message : `${note} ${message}`;
+
+/** Setup can migrate an owned user import without changing project settings. */
+const claudeCodeImportNote = (
+  client: SetupClient,
+  configPath: string,
+  identity: ClientRegistrationCommandIdentity,
+  scope: ClientRegistrationScope | undefined,
+): string =>
+  `MiMo Code imports this rea entry from Claude Code's ${configPath} because none of its own configuration defines rea${identity === "owned" && scope !== "project" ? `; rea setup --client ${client.name} gives it its own entry` : ""}.`;
 
 /** A client that rewrites its file from memory must be quit before setup. */
 const remediation = (

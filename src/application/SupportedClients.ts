@@ -50,6 +50,10 @@ import {
   openCodeUserOverridePaths,
   openCodeConfigurationPaths,
   existingOpenCodeConfigPath,
+  mimoCodeLocation,
+  mimoCodeConfigPaths,
+  mimoCodeClaudeCodeImport,
+  mimoCodeProjectSettings,
   geminiSettings,
   devinDirectory,
   clineSettingsDirectory,
@@ -118,6 +122,20 @@ export interface SetupClient {
   readonly configPathFailure?: ConfigurationError;
   /** Same-scope fallback ZCode stops loading after its first native server. */
   readonly zcodeFallbackPath?: string;
+  readonly mimoCodeProject?: {
+    readonly home: string;
+    readonly enabled: boolean;
+    readonly gitEnabled: boolean;
+  };
+  /**
+   * Claude Code's user `.claude.json`, whose `rea` entry MiMo Code imports
+   * when none of its own layers declares one. The file remains read-only
+   * for MiMo even when the environment disables the import.
+   */
+  readonly claudeCodeImport?: {
+    readonly path: string;
+    readonly enabled: boolean;
+  };
   readonly markerPath?: string;
   /** Another named client owns this same user registration. */
   readonly registrationOwner?: string;
@@ -173,6 +191,7 @@ export interface SetupClient {
     | "fx"
     | "goose"
     | "kilo"
+    | "mimo_code"
     | "vibe"
     | "unsupported";
 }
@@ -300,6 +319,9 @@ export interface ClientDefinitionBase {
   readonly format: NonNullable<SetupClient["format"]>;
   readonly quitBeforeSetup?: boolean;
   readonly zcodeFallbackPath?: (context: ClientPathContext) => string;
+  readonly claudeCodeImport?: (
+    context: ClientPathContext,
+  ) => NonNullable<SetupClient["claudeCodeImport"]>;
   readonly skillPath?: ClientPath;
   readonly configPaths?: (context: ClientPathContext) => readonly string[];
   readonly geminiSettings?: (
@@ -1407,6 +1429,19 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     format: "kilo",
   }),
   defineClient({
+    name: "mimo_code",
+    registrationConnection: {
+      kind: "flat",
+      fields: ["url"],
+      stdio: [{ kind: "required-enum", field: "type", values: ["local"] }],
+    },
+    displayName: "MiMo Code",
+    location: mimoCodeLocation,
+    configPaths: mimoCodeConfigPaths,
+    claudeCodeImport: mimoCodeClaudeCodeImport,
+    format: "mimo_code",
+  }),
+  defineClient({
     // Mistral Vibe CLI discovers personal skills in the shared ~/.agents/skills
     // directory (as well as ~/.vibe/skills). Keep REA's existing shared
     // destination instead of managing another skill copy.
@@ -1612,6 +1647,7 @@ export const supportedClients = (
         definition.format === "opencode"
           ? openCodeUserOverridePaths(context)
           : [];
+      const claudeCodeImport = definition.claudeCodeImport?.(context);
       return {
         name: definition.name,
         registrationProfile: definition.registrationProfile,
@@ -1650,6 +1686,10 @@ export const supportedClients = (
         ...(definition.zcodeFallbackPath === undefined
           ? {}
           : { zcodeFallbackPath: definition.zcodeFallbackPath(context) }),
+        ...(claudeCodeImport === undefined ? {} : { claudeCodeImport }),
+        ...(definition.format === "mimo_code"
+          ? { mimoCodeProject: mimoCodeProjectSettings(context) }
+          : {}),
         markerPath,
         ...(msixPackage === undefined ? {} : { msixPackage }),
         ...(definition.quitBeforeSetup === true

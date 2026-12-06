@@ -111,6 +111,10 @@ cliTest(
     const piOriginal = await put(piPath, {
       mcpServers: { rea: piRegistration, peer: { command: "unrelated" } },
     });
+    const mimoPath = join(project, "mimocode.jsonc");
+    const mimoOriginal = await put(mimoPath, {
+      mcp: { rea: openCodeRegistration },
+    });
     const openCodeOriginal = await put(openCodePath, {
       mcp: { servers: { rea: openCodeRegistration, peer: openCodePeer } },
     });
@@ -180,6 +184,10 @@ cliTest(
     expect(await readFile(`${sharedPath}.rea.backup`, "utf8")).toBe(
       sharedOriginal,
     );
+    expect(await readFile(mimoPath, "utf8")).toBe(mimoOriginal);
+    await expect(readFile(`${mimoPath}.rea.backup`)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     expect(await readFile(ancestor, "utf8")).toBe(ancestorOriginal);
     expect(await readFile(piUser, "utf8")).toBe(userOriginal);
     expect(await readFile(mastraPath, "utf8")).toBe(mastraOriginal);
