@@ -57,6 +57,7 @@ const responseSchema = z.discriminatedUnion("ok", [
     ok: z.literal(false),
     code: z.string(),
     message: z.string(),
+    partial: nativeUiSnapshotSchema.optional(),
   }),
 ]);
 const initialSelectionFields = new Map<string, "pid" | "window_id">([
@@ -271,13 +272,37 @@ const observeWithHelper = async (
   const interruption = options.interruption;
   const signal = interruption.signal;
   const invoke = options.invoke;
+  type Snapshot = z.infer<typeof nativeUiSnapshotSchema>;
+  type TakeFailure = {
+    readonly error: AnalysisError;
+    readonly partial?: Snapshot;
+  };
   let launchTime: number | undefined;
   let outputBytes = 0;
+  const acceptPartialSnapshot = (
+    candidate: Snapshot | undefined,
+  ): Snapshot | undefined => {
+    if (candidate === undefined) return undefined;
+    if (
+      candidate.window.pid !== input.pid ||
+      candidate.window.window_id !== input.window_id ||
+      candidate.window.executable !== target.path ||
+      (launchTime !== undefined && candidate.window.launch_time !== launchTime)
+    )
+      return undefined;
+    const candidateBytes =
+      NATIVE_UI_OUTPUT_WEIGHT * Buffer.byteLength(JSON.stringify(candidate));
+    if (outputBytes + candidateBytes > NATIVE_UI_OUTPUT_BUDGET_BYTES)
+      return undefined;
+    outputBytes += candidateBytes;
+    launchTime ??= candidate.window.launch_time;
+    return candidate;
+  };
   const take = async (
     action?: unknown,
-  ): Promise<Result<z.infer<typeof nativeUiSnapshotSchema>, AnalysisError>> => {
+  ): Promise<Result<Snapshot, TakeFailure>> => {
     const interrupted = interruption.error(operation);
-    if (interrupted !== undefined) return err(interrupted);
+    if (interrupted !== undefined) return err({ error: interrupted });
     try {
       const response = responseSchema.parse(
         await invoke(
@@ -296,39 +321,50 @@ const observeWithHelper = async (
         ),
       );
       if (!response.ok) {
+        const partial = acceptPartialSnapshot(response.partial);
+        const withPartial = (error: AnalysisError): TakeFailure =>
+          partial === undefined ? { error } : { error, partial };
+        if (response.code === "timeout")
+          return err(withPartial(interruption.deadlineFailure(operation)));
         if (response.code === "output-budget-exceeded")
           return err(
-            new AnalysisCapabilityUnavailableError(
-              NATIVE_UI_PROVIDER_IDENTITY.id,
-              operation,
-              `Scenario captures exceeded the fixed 64 MiB output budget (${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes). This release has no runtime override. native_ui_deadline_ms does not raise it.`,
-              {
-                userMessage: `Scenario captures exceeded the fixed 64 MiB output budget (${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes). This release has no runtime override.`,
-                remediationAction: `The scenario output allowance is ${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes. This release has no runtime override. Waiting, additional host memory, and native_ui_deadline_ms do not raise it. Repeating the unchanged request fails the same way.`,
-              },
+            withPartial(
+              new AnalysisCapabilityUnavailableError(
+                NATIVE_UI_PROVIDER_IDENTITY.id,
+                operation,
+                `Scenario captures exceeded the fixed 64 MiB output budget (${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes). This release has no runtime override. native_ui_deadline_ms does not raise it.`,
+                {
+                  userMessage: `Scenario captures exceeded the fixed 64 MiB output budget (${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes). This release has no runtime override.`,
+                  remediationAction: `The scenario output allowance is ${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes. This release has no runtime override. Waiting, additional host memory, and native_ui_deadline_ms do not raise it. Repeating the unchanged request fails the same way.`,
+                },
+              ),
             ),
           );
         const field = initialSelectionFields.get(response.code);
         if (launchTime === undefined && field !== undefined)
           return err(
-            new AnalysisInputError(
-              operation,
-              { userMessage: response.message },
-              [
-                {
-                  path: [field],
-                  reason: "invalid_value",
-                  message: `${response.code}: ${response.message}`,
-                },
-              ],
+            withPartial(
+              new AnalysisInputError(
+                operation,
+                { userMessage: response.message },
+                [
+                  {
+                    path: [field],
+                    reason: "invalid_value",
+                    message: `${response.code}: ${response.message}`,
+                  },
+                ],
+              ),
             ),
           );
         return err(
-          new AnalysisCapabilityUnavailableError(
-            NATIVE_UI_PROVIDER_IDENTITY.id,
-            operation,
-            `${response.code}: ${response.message}`,
-            { userMessage: response.message },
+          withPartial(
+            new AnalysisCapabilityUnavailableError(
+              NATIVE_UI_PROVIDER_IDENTITY.id,
+              operation,
+              `${response.code}: ${response.message}`,
+              { userMessage: response.message },
+            ),
           ),
         );
       }
@@ -339,20 +375,20 @@ const observeWithHelper = async (
         (launchTime !== undefined &&
           response.result.window.launch_time !== launchTime)
       )
-        return err(
-          new AnalysisCapabilityUnavailableError(
+        return err({
+          error: new AnalysisCapabilityUnavailableError(
             NATIVE_UI_PROVIDER_IDENTITY.id,
             operation,
             "Native helper returned a different target process or window",
           ),
-        );
+        });
       launchTime = response.result.window.launch_time;
       outputBytes +=
         NATIVE_UI_OUTPUT_WEIGHT *
         Buffer.byteLength(JSON.stringify(response.result));
       if (outputBytes > NATIVE_UI_OUTPUT_BUDGET_BYTES)
-        return err(
-          new AnalysisCapabilityUnavailableError(
+        return err({
+          error: new AnalysisCapabilityUnavailableError(
             NATIVE_UI_PROVIDER_IDENTITY.id,
             operation,
             `Scenario captures exceeded the fixed 64 MiB output budget (${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes). This release has no runtime override. native_ui_deadline_ms does not raise it.`,
@@ -361,45 +397,58 @@ const observeWithHelper = async (
               remediationAction: `The scenario output allowance is ${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes. This release has no runtime override. Waiting, additional host memory, and native_ui_deadline_ms do not raise it. Repeating the unchanged request fails the same way.`,
             },
           ),
-        );
+        });
       return ok(response.result);
     } catch (cause: unknown) {
-      if (cause instanceof AnalysisError) return err(cause);
+      if (cause instanceof AnalysisError) return err({ error: cause });
       if (
         cause instanceof Error &&
         "code" in cause &&
         cause.code === "ETIMEDOUT"
       )
-        return err(interruption.deadlineFailure(operation));
-      return err(
-        cause instanceof ExecFileOutputCancelledError
-          ? ((signal.aborted && cause.cause === signal.reason
-              ? interruption.error(operation)
-              : undefined) ??
+        return err({ error: interruption.deadlineFailure(operation) });
+      return err({
+        error:
+          cause instanceof ExecFileOutputCancelledError
+            ? ((signal.aborted && cause.cause === signal.reason
+                ? interruption.error(operation)
+                : undefined) ??
               cancelledBy(operation, carriedReason(cause.cause)))
-          : new ProviderAdapterError(
-              NATIVE_UI_PROVIDER_IDENTITY.id,
-              operation,
-              {
-                cause,
-                diagnostics: {
-                  helper_path:
-                    backend === "windows"
-                      ? "native/windows/build/rea-windows-x64.node"
-                      : helper,
-                  reason: errorMessage(cause),
-                  remediation:
-                    backend === "windows"
-                      ? "Windows native UI observation failed, timed out, or returned malformed capture data; verify bundled Windows native controls, UI Automation availability, and matching target privileges"
-                      : "Native helper failed, timed out, or returned malformed capture data; install compatible Xcode command-line tools and inspect local OS permissions",
+            : new ProviderAdapterError(
+                NATIVE_UI_PROVIDER_IDENTITY.id,
+                operation,
+                {
+                  cause,
+                  diagnostics: {
+                    helper_path:
+                      backend === "windows"
+                        ? "native/windows/build/rea-windows-x64.node"
+                        : helper,
+                    reason: errorMessage(cause),
+                    remediation:
+                      backend === "windows"
+                        ? "Windows native UI observation failed, timed out, or returned malformed capture data; verify bundled Windows native controls, UI Automation availability, and matching target privileges"
+                        : "Native helper failed, timed out, or returned malformed capture data; install compatible Xcode command-line tools and inspect local OS permissions",
+                  },
                 },
-              },
-            ),
-      );
+              ),
+      });
     }
   };
   const initial = await take();
-  if (!initial.ok) return initial;
+  if (!initial.ok) {
+    if (initial.error.partial !== undefined) {
+      const partialReport = nativeUiResultSchema.parse({
+        target_sha256: target.sha256,
+        initial: initial.error.partial,
+        steps: [],
+        restore: "leave-as-is",
+        limitations: nativeUiLimitations(backend, interruption.deadlineMs),
+      });
+      return err(initial.error.error.retainPartialObservation(partialReport));
+    }
+    return err(initial.error.error);
+  }
   const results: z.infer<typeof nativeUiResultSchema>["steps"] = [];
   let before = initial.value;
   let terminalFailure: AnalysisError | undefined;
@@ -408,17 +457,17 @@ const observeWithHelper = async (
       await waitForAbortableDelay(step.milliseconds, signal);
     const after = await take(step.kind === "wait" ? undefined : step);
     if (!after.ok) {
-      terminalFailure = after.error;
+      terminalFailure = after.error.error;
       results.push({
         index,
         kind: step.kind,
         before,
-        after: null,
+        after: after.error.partial ?? null,
         outcome:
-          after.error._tag === "AnalysisCancelledError"
+          terminalFailure._tag === "AnalysisCancelledError"
             ? "cancelled"
             : "failed",
-        reason: after.error.message,
+        reason: terminalFailure.message,
       });
       break;
     }

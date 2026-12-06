@@ -889,5 +889,83 @@ describe("native UI target and cancellation failures", () => {
       ok: false,
       error: { _tag: "AnalysisCapabilityUnavailableError" },
     });
+
+    const partialInitialFailure = await observeNativeUi(
+      peTarget,
+      "observe_native_ui",
+      scope,
+      {
+        environment: {},
+        platform: "win32",
+        invoke: async () => ({
+          ok: false,
+          code: "capture-failed",
+          message: "PrintWindow failed for the selected window",
+          partial: {
+            ...windowsSnapshot,
+            truncated: true,
+            gaps: ["PrintWindow failed for the selected window"],
+          },
+        }),
+      },
+    );
+    expect(partialInitialFailure.ok).toBe(false);
+    if (!partialInitialFailure.ok) {
+      expect(partialInitialFailure.error.partialObservation).toMatchObject({
+        target_sha256: peTarget.sha256,
+        initial: {
+          window: { class_name: "#32770" },
+          nodes: windowsSnapshot.nodes,
+          truncated: true,
+        },
+        steps: [],
+      });
+    }
+
+    let stepCalls = 0;
+    const partialScenarioFailure = await observeNativeUi(
+      peTarget,
+      "capture_native_ui_scenario",
+      {
+        ...scope,
+        steps: [{ kind: "click", path: [0] }],
+      },
+      {
+        environment: {},
+        platform: "win32",
+        invoke: async () => {
+          stepCalls += 1;
+          if (stepCalls === 1) return { ok: true, result: windowsSnapshot };
+          return {
+            ok: false,
+            code: "capture-failed",
+            message: "PrintWindow failed after click",
+            partial: {
+              ...windowsSnapshot,
+              window: { ...windowsSnapshot.window, title: "Clicked Dialog" },
+              truncated: true,
+              gaps: ["PrintWindow failed after click"],
+            },
+          };
+        },
+      },
+    );
+    expect(partialScenarioFailure.ok).toBe(false);
+    if (!partialScenarioFailure.ok) {
+      expect(partialScenarioFailure.error.partialObservation).toMatchObject({
+        initial: windowsSnapshot,
+        steps: [
+          {
+            index: 0,
+            kind: "click",
+            outcome: "failed",
+            after: {
+              window: { title: "Clicked Dialog" },
+              truncated: true,
+            },
+          },
+        ],
+      });
+    }
   });
 });

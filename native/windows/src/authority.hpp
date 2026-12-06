@@ -185,7 +185,7 @@ inline void retryRetainedNativeHandles() noexcept {
   }
 }
 
-enum class Kind { File, Runtime, Process, UiSession };
+enum class Kind { File, Runtime, Process };
 struct Resource {
   const Kind kind;
   bool closed = false;
@@ -232,11 +232,6 @@ struct Process : Resource {
   bool inputPending = false;
   DWORD pid = 0;
   Process() : Resource(Kind::Process) {}
-};
-struct UiSession : Resource {
-  bool pending = false;
-  std::atomic_bool cancelled{false};
-  UiSession() : Resource(Kind::UiSession) {}
 };
 
 void check(napi_status status);

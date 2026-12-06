@@ -5,9 +5,11 @@ import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.
 import { Deadline } from "../domain/deadline.js";
 import { DEFAULT_NATIVE_UI_DEADLINE_MS } from "../domain/native/nativeDeadlines.js";
 import { malformedInput } from "../domain/parseFailure.js";
+import { javaScriptRuntime } from "../domain/runtimeVersion.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { ExecFileOutputCancelledError } from "../process/ExecFileOutput.js";
+import { javaScriptWorkerMemoryLimitBytes } from "../process/JavaScriptWorkerMemoryLimit.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import {
   AnalysisCleanupLease,
@@ -29,6 +31,7 @@ import { NATIVE_UI_PROVIDER_IDENTITY } from "./NativeUiProviderIdentity.js";
 
 const MAX_NATIVE_UI_TRANSACTION_MS = 60_000;
 const MAX_WORKER_STDERR_BYTES = 64 * 1024;
+const WORKER_HEAP_BUDGET_MIB = 256;
 const WORKER_SCRIPT = fileURLToPath(
   new URL("../../scripts/windows-native-ui-worker.mjs", import.meta.url),
 );
@@ -110,6 +113,21 @@ const resolveAuthority = (
           "Install or build the matching current Windows x64 REA native controls.",
       },
     );
+  if (
+    javaScriptWorkerMemoryLimitBytes(WORKER_HEAP_BUDGET_MIB) !== null &&
+    authority.inspection.jobMemoryLimit !== true
+  )
+    throw new AnalysisCapabilityUnavailableError(
+      NATIVE_UI_PROVIDER_IDENTITY.id,
+      operation,
+      "The loaded Windows native addon does not support jobMemoryLimit required to bound isolated UI worker execution under Bun.",
+      {
+        userMessage:
+          "Windows native UI observation requires jobMemoryLimit support in the bundled Windows native controls on this runtime.",
+        remediationAction:
+          "Install or build the matching current Windows x64 REA native controls.",
+      },
+    );
   return authority;
 };
 
@@ -118,13 +136,29 @@ const launchOwnedWindowsUiWorker: WindowsUiWorkerLauncher = (
   authority,
   environment,
 ) => {
+  const workerEnvironment: NodeJS.ProcessEnv = { ...environment };
+  delete workerEnvironment.NODE_OPTIONS;
+  const memoryLimitBytes = javaScriptWorkerMemoryLimitBytes(
+    WORKER_HEAP_BUDGET_MIB,
+  );
+  const workerArgs =
+    javaScriptRuntime(process.versions).id === "node"
+      ? [
+          `--max-old-space-size=${String(WORKER_HEAP_BUDGET_MIB)}`,
+          WORKER_SCRIPT,
+        ]
+      : [WORKER_SCRIPT];
   const child = new WindowsOwnedProcess(
     process.execPath,
-    [WORKER_SCRIPT],
+    workerArgs,
     undefined,
-    { ...environment },
+    workerEnvironment,
     false,
-    { protocolStdin: true, authority },
+    {
+      protocolStdin: true,
+      authority,
+      ...(memoryLimitBytes === null ? {} : { memoryLimitBytes }),
+    },
   );
   const stdoutChunks: Buffer[] = [];
   const stderrChunks: Buffer[] = [];
@@ -137,6 +171,21 @@ const launchOwnedWindowsUiWorker: WindowsUiWorkerLauncher = (
     readonly stderr: string;
     readonly exitCode: number | null;
   }>((resolve, reject) => {
+    let settled = false;
+    const settleReject = (cause: unknown) => {
+      if (settled) return;
+      settled = true;
+      reject(cause);
+    };
+    const settleResolve = (value: {
+      readonly stdout: string;
+      readonly stderr: string;
+      readonly exitCode: number | null;
+    }) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
     child.stdout.on("data", (chunk: Buffer) => {
       if (outputOverflow) return;
       stdoutBytes += chunk.length;
@@ -153,10 +202,10 @@ const launchOwnedWindowsUiWorker: WindowsUiWorkerLauncher = (
       stderrBytes += keep.length;
       stderrChunks.push(keep);
     });
-    child.once("error", (cause: unknown) => reject(cause));
+    child.once("error", (cause: unknown) => settleReject(cause));
     child.once("close", (exitCode: number | null) => {
       if (outputOverflow) {
-        resolve({
+        settleResolve({
           stdout: JSON.stringify({
             ok: false,
             code: "output-budget-exceeded",
@@ -168,14 +217,27 @@ const launchOwnedWindowsUiWorker: WindowsUiWorkerLauncher = (
         });
         return;
       }
-      resolve({
+      settleResolve({
         stdout: Buffer.concat(stdoutChunks).toString("utf8"),
         stderr: Buffer.concat(stderrChunks).toString("utf8"),
         exitCode,
       });
     });
+    if (child.stdin === null) {
+      void child.cleanup();
+      settleReject(
+        new WindowsNativeUiWorkerError(
+          "Windows native UI worker did not open protocol stdin",
+        ),
+      );
+      return;
+    }
+    child.stdin.on("error", (cause: unknown) => {
+      void child.cleanup();
+      settleReject(cause);
+    });
     const encoded = Buffer.from(JSON.stringify(payload), "utf8");
-    child.stdin?.end(encoded);
+    child.stdin.end(encoded);
   });
 
   return {
@@ -250,33 +312,63 @@ export const createWindowsNativeUiHelperRuntime = (
         selectedEnvironment,
       );
       ownedWorkers.add(worker);
+      let abortCleanup: Promise<string | undefined> | undefined;
+      let resolveAbort: (() => void) | undefined;
+      const aborted = new Promise<void>((resolve) => {
+        resolveAbort = resolve;
+      });
       const onAbort = () => {
-        void worker.cleanup();
+        abortCleanup ??= cleanupWorker(worker);
+        resolveAbort?.();
       };
       signal.addEventListener("abort", onAbort, { once: true });
       try {
-        const outcome = await worker.result;
-        const cleanupReason = await cleanupWorker(worker);
-        if (signal.aborted)
+        const raced = await Promise.race([
+          worker.result.then((outcome) => ({
+            kind: "completed" as const,
+            outcome,
+          })),
+          aborted.then(async () => {
+            const reason = await (abortCleanup ?? cleanupWorker(worker));
+            return { kind: "aborted" as const, reason };
+          }),
+        ]);
+        if (raced.kind === "aborted") {
+          void worker.result.catch(() => undefined);
+          if (raced.reason !== undefined)
+            throw new WindowsNativeUiWorkerError(
+              `Windows native UI worker cleanup incomplete: ${raced.reason}`,
+            );
           throw new ExecFileOutputCancelledError(signal.reason);
+        }
+        const outcome = raced.outcome;
+        const cleanupReason = await (abortCleanup ?? cleanupWorker(worker));
         if (cleanupReason !== undefined)
           throw new WindowsNativeUiWorkerError(
             `Windows native UI worker cleanup incomplete: ${cleanupReason}`,
           );
-        if (outcome.exitCode !== 0)
+        if (outcome.exitCode !== 0) {
+          if (signal.aborted)
+            throw new ExecFileOutputCancelledError(signal.reason);
           throw new WindowsNativeUiWorkerError(
             `Windows native UI worker exited with code ${String(outcome.exitCode)}: ${outcome.stderr.trim() || "no stderr"}`,
           );
+        }
         const parsed = safeParseJson(outcome.stdout);
-        if (!parsed.ok)
+        if (!parsed.ok) {
+          if (signal.aborted)
+            throw new ExecFileOutputCancelledError(signal.reason);
           throw malformedInput(
             "native-ui-helper-output",
             `Windows native UI worker returned invalid JSON: ${parsed.error}`,
             { cause: parsed.cause },
           );
+        }
+        // Return completed JSON even if signal aborted at the completion edge
+        // so finishNativeUiObservation can retain the completed observation.
         return parsed.value;
       } catch (cause: unknown) {
-        await cleanupWorker(worker).catch(() => undefined);
+        await (abortCleanup ?? cleanupWorker(worker)).catch(() => undefined);
         if (signal.aborted && !(cause instanceof ExecFileOutputCancelledError))
           throw new ExecFileOutputCancelledError(signal.reason);
         if (cause instanceof Error) throw cause;

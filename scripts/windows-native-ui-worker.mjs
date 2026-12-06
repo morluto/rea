@@ -14,17 +14,8 @@ const run = async () => {
   const { addonPath, request } = payload;
   const require = createRequire(import.meta.url);
   const addon = require(addonPath);
-  const session = addon.call("ui_session_create", []);
-  try {
-    const result = await addon.call("ui_observe", [session, request]);
-    process.stdout.write(JSON.stringify(result));
-  } finally {
-    try {
-      addon.call("ui_session_close", [session]);
-    } catch {
-      // Process exit reclaims session resources if close throws.
-    }
-  }
+  const result = await addon.call("ui_observe", [request]);
+  process.stdout.write(JSON.stringify(result));
 };
 
 run().catch((cause) => {

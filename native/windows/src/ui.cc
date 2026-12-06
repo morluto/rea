@@ -7,6 +7,7 @@
 #include <uiautomation.h>
 #include <wincodec.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -27,8 +28,27 @@ constexpr uint32_t MAX_SCREENSHOT_DIMENSION = 2048;
 constexpr uint64_t WINDOWS_TO_UNIX_EPOCH_TICKS = 116444736000000000ULL;
 
 constexpr ULONG PROCESS_IMAGE_INFORMATION_CLASS = 37;
+constexpr ULONG MEMORY_BASIC_INFORMATION_CLASS = 0;
 constexpr ULONG MEMORY_MAPPED_FILENAME_INFORMATION_CLASS = 2;
 constexpr ULONG OBJECT_NAME_INFORMATION_CLASS = 1;
+constexpr NTSTATUS STATUS_ACCESS_DENIED_NT = static_cast<NTSTATUS>(0xC0000022L);
+
+using SteadyClock = std::chrono::steady_clock;
+using TimePoint = SteadyClock::time_point;
+
+bool isTimedOut(TimePoint deadline) noexcept {
+  return SteadyClock::now() >= deadline;
+}
+
+DWORD remainingTimeoutMs(TimePoint deadline, DWORD maxCapMs) noexcept {
+  const auto now = SteadyClock::now();
+  if (now >= deadline) return 0;
+  const auto remaining =
+      std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
+  if (remaining <= 0) return 0;
+  return static_cast<DWORD>(
+      std::min<int64_t>(remaining, static_cast<int64_t>(maxCapMs)));
+}
 
 typedef NTSTATUS(NTAPI* PFN_NtQueryInformationProcess)(HANDLE, ULONG, PVOID,
                                                        ULONG, PULONG);
@@ -267,6 +287,7 @@ struct PeHeaderIdentity {
 struct HashedFileFacts {
   std::string sha256;
   bool exceededLimit = false;
+  bool timedOut = false;
   std::optional<PeHeaderIdentity> pe;
 };
 
@@ -295,7 +316,7 @@ std::optional<PeHeaderIdentity> parsePeHeaderIdentity(const std::vector<unsigned
 }
 
 HashedFileFacts hashPinnedExecutable(HANDLE file, const std::wstring& path,
-                                     const std::atomic_bool& cancelled) {
+                                     TimePoint deadline) {
   BCRYPT_ALG_HANDLE algorithm = nullptr;
   require(BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0,
           "Initialize executable SHA-256 failed", path, ERROR_GEN_FAILURE);
@@ -315,15 +336,16 @@ HashedFileFacts hashPinnedExecutable(HANDLE file, const std::wstring& path,
   headerPrefix.reserve(65536);
   uint64_t total = 0;
   while (true) {
-    require(!cancelled.load(), "Native UI observation was cancelled", path,
-            ERROR_OPERATION_ABORTED);
+    if (isTimedOut(deadline)) {
+      return HashedFileFacts{{}, false, true, std::nullopt};
+    }
     DWORD count = 0;
     require(ReadFile(file, buffer.data(), static_cast<DWORD>(buffer.size()), &count, nullptr),
             "Read executable bytes failed", path);
     if (count == 0) break;
     total += count;
     if (total > MAX_EXECUTABLE_IDENTITY_BYTES) {
-      return HashedFileFacts{{}, true, std::nullopt};
+      return HashedFileFacts{{}, true, false, std::nullopt};
     }
     if (headerPrefix.size() < 65536) {
       const size_t keep = std::min<size_t>(count, 65536 - headerPrefix.size());
@@ -335,8 +357,15 @@ HashedFileFacts hashPinnedExecutable(HANDLE file, const std::wstring& path,
   std::array<unsigned char, 32> digest{};
   require(BCryptFinishHash(hash, digest.data(), static_cast<ULONG>(digest.size()), 0) == 0,
           "Finish executable SHA-256 failed", path, ERROR_GEN_FAILURE);
-  return HashedFileFacts{hexDigest(digest), false, parsePeHeaderIdentity(headerPrefix)};
+  return HashedFileFacts{hexDigest(digest), false, false,
+                         parsePeHeaderIdentity(headerPrefix)};
 }
+
+template <typename T>
+struct NtQueryResult {
+  std::optional<T> value;
+  bool accessDenied = false;
+};
 
 std::optional<std::wstring> queryObjectNtPath(HANDLE handle) {
   HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
@@ -361,26 +390,47 @@ std::optional<std::wstring> queryObjectNtPath(HANDLE handle) {
   return std::wstring(name->Buffer, name->Length / sizeof(wchar_t));
 }
 
-std::optional<SectionImageInformation> queryProcessImageInfo(HANDLE process) {
+NtQueryResult<SectionImageInformation> queryProcessImageInfo(HANDLE process) {
   HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-  if (ntdll == nullptr) return std::nullopt;
+  if (ntdll == nullptr) return {};
   auto fn = reinterpret_cast<PFN_NtQueryInformationProcess>(
       reinterpret_cast<void*>(GetProcAddress(ntdll, "NtQueryInformationProcess")));
-  if (fn == nullptr) return std::nullopt;
+  if (fn == nullptr) return {};
   SectionImageInformation info{};
   ULONG returned = 0;
-  if (fn(process, PROCESS_IMAGE_INFORMATION_CLASS, &info, sizeof(info), &returned) != 0)
-    return std::nullopt;
-  return info;
+  const NTSTATUS status =
+      fn(process, PROCESS_IMAGE_INFORMATION_CLASS, &info, sizeof(info), &returned);
+  if (status == STATUS_ACCESS_DENIED_NT) return {std::nullopt, true};
+  if (status != 0) return {};
+  return {info, false};
 }
 
-std::optional<std::wstring> queryMappedImageNtPath(HANDLE process, PVOID address) {
-  if (address == nullptr) return std::nullopt;
+NtQueryResult<PVOID> queryMappedImageBase(HANDLE process, PVOID address) {
+  if (address == nullptr) return {};
   HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-  if (ntdll == nullptr) return std::nullopt;
+  if (ntdll == nullptr) return {};
   auto fn = reinterpret_cast<PFN_NtQueryVirtualMemory>(
       reinterpret_cast<void*>(GetProcAddress(ntdll, "NtQueryVirtualMemory")));
-  if (fn == nullptr) return std::nullopt;
+  if (fn == nullptr) return {};
+  MEMORY_BASIC_INFORMATION mbi{};
+  SIZE_T returned = 0;
+  const NTSTATUS status = fn(process, address, MEMORY_BASIC_INFORMATION_CLASS,
+                             &mbi, sizeof(mbi), &returned);
+  if (status == STATUS_ACCESS_DENIED_NT) return {std::nullopt, true};
+  if (status != 0 || mbi.State != MEM_COMMIT || mbi.Type != MEM_IMAGE ||
+      mbi.AllocationBase == nullptr) {
+    return {};
+  }
+  return {mbi.AllocationBase, false};
+}
+
+NtQueryResult<std::wstring> queryMappedImageNtPath(HANDLE process, PVOID address) {
+  if (address == nullptr) return {};
+  HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+  if (ntdll == nullptr) return {};
+  auto fn = reinterpret_cast<PFN_NtQueryVirtualMemory>(
+      reinterpret_cast<void*>(GetProcAddress(ntdll, "NtQueryVirtualMemory")));
+  if (fn == nullptr) return {};
   std::vector<unsigned char> buffer(4096);
   SIZE_T returned = 0;
   NTSTATUS status = fn(process, address, MEMORY_MAPPED_FILENAME_INFORMATION_CLASS,
@@ -392,10 +442,42 @@ std::optional<std::wstring> queryMappedImageNtPath(HANDLE process, PVOID address
     status = fn(process, address, MEMORY_MAPPED_FILENAME_INFORMATION_CLASS,
                 buffer.data(), buffer.size(), &returned);
   }
-  if (status != 0) return std::nullopt;
+  if (status == STATUS_ACCESS_DENIED_NT) return {std::nullopt, true};
+  if (status != 0) return {};
   const auto* name = reinterpret_cast<const UNICODE_STRING*>(buffer.data());
-  if (name->Buffer == nullptr || name->Length == 0) return std::nullopt;
-  return std::wstring(name->Buffer, name->Length / sizeof(wchar_t));
+  if (name->Buffer == nullptr || name->Length == 0) return {};
+  return {std::wstring(name->Buffer, name->Length / sizeof(wchar_t)), false};
+}
+
+bool verifyFileIdentityMatch(HANDLE first, HANDLE second) {
+  BY_HANDLE_FILE_INFORMATION firstInfo{};
+  BY_HANDLE_FILE_INFORMATION secondInfo{};
+  if (!GetFileInformationByHandle(first, &firstInfo) ||
+      !GetFileInformationByHandle(second, &secondInfo)) {
+    return false;
+  }
+  if (firstInfo.dwVolumeSerialNumber != secondInfo.dwVolumeSerialNumber ||
+      firstInfo.nFileIndexHigh != secondInfo.nFileIndexHigh ||
+      firstInfo.nFileIndexLow != secondInfo.nFileIndexLow) {
+    return false;
+  }
+  struct FileId128Info {
+    ULONGLONG volumeSerialNumber;
+    unsigned char fileId[16];
+  };
+  constexpr FILE_INFO_BY_HANDLE_CLASS FILE_ID_INFO_CLASS =
+      static_cast<FILE_INFO_BY_HANDLE_CLASS>(0x12);
+  FileId128Info firstId{};
+  FileId128Info secondId{};
+  const BOOL hasFirstId = GetFileInformationByHandleEx(
+      first, FILE_ID_INFO_CLASS, &firstId, sizeof(firstId));
+  const BOOL hasSecondId = GetFileInformationByHandleEx(
+      second, FILE_ID_INFO_CLASS, &secondId, sizeof(secondId));
+  if (hasFirstId && hasSecondId) {
+    return firstId.volumeSerialNumber == secondId.volumeSerialNumber &&
+           std::memcmp(firstId.fileId, secondId.fileId, sizeof(firstId.fileId)) == 0;
+  }
+  return !hasFirstId && !hasSecondId;
 }
 
 bool sameNtPath(const std::wstring& a, const std::wstring& b) {
@@ -568,10 +650,24 @@ bool verifyWindowOwner(HWND hwnd, DWORD expectedPid) {
   return tid != 0 && ownerPid == expectedPid;
 }
 
-UiOutcome captureScreenshot(HWND hwnd, DWORD timeoutMs, UiSnapshot& snapshot,
-                            const std::atomic_bool& cancelled) {
-  require(!cancelled.load(), "Native UI observation was cancelled", L"",
-          ERROR_OPERATION_ABORTED);
+UiOutcome verifyProcessAlive(HANDLE process, const char* exitedCode,
+                             const char* exitedMessage) {
+  const DWORD wait = WaitForSingleObject(process, 0);
+  if (wait == WAIT_TIMEOUT) return UiOutcome{true, std::nullopt, std::nullopt};
+  if (wait == WAIT_OBJECT_0) return boundaryError(exitedCode, exitedMessage);
+  const DWORD err = GetLastError();
+  return boundaryError(
+      "process-identity-unavailable",
+      "Cannot verify whether the selected process is still running (WaitForSingleObject returned " +
+          std::to_string(wait) + ", Win32 " + std::to_string(err) + ")");
+}
+
+UiOutcome captureScreenshot(HWND hwnd, UiSnapshot& snapshot,
+                            TimePoint deadline) {
+  if (isTimedOut(deadline)) {
+    return boundaryError("timeout",
+                         "Native UI observation reached native_ui_deadline_ms before screenshot capture");
+  }
   if (IsIconic(hwnd)) {
     snapshot.gaps.push_back(
         "Selected window is minimized; PrintWindow cannot capture a minimized window");
@@ -579,11 +675,17 @@ UiOutcome captureScreenshot(HWND hwnd, DWORD timeoutMs, UiSnapshot& snapshot,
     return UiOutcome{true, std::nullopt, std::nullopt};
   }
   // Pre-flight responsiveness check: avoid blocking in PrintWindow on a hung UI thread.
-  // The runtime also executes inside a killable Job Object worker as the hard deadline guard.
+  // The runtime executes this addon inside a Job-Object-owned worker process whose
+  // TerminateJobObject cleanup is the hard deadline and cancellation boundary.
+  const DWORD probeTimeout = remainingTimeoutMs(deadline, 1000);
+  if (probeTimeout == 0) {
+    return boundaryError("timeout",
+                         "Native UI observation reached native_ui_deadline_ms before screenshot probe");
+  }
   DWORD_PTR probeResult = 0;
   if (IsHungAppWindow(hwnd) ||
       SendMessageTimeoutW(hwnd, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK,
-                          std::min<DWORD>(timeoutMs, 1000), &probeResult) == 0) {
+                          probeTimeout, &probeResult) == 0) {
     return boundaryError(
         "window-hung",
         "Selected window is unresponsive; skipping PrintWindow to preserve deadline and cancellation");
@@ -638,14 +740,19 @@ UiOutcome captureScreenshot(HWND hwnd, DWORD timeoutMs, UiSnapshot& snapshot,
     ~BitmapGuard() { if (bmp != nullptr) DeleteObject(bmp); }
   } bitmapGuard{bitmap};
 
-  require(!cancelled.load(), "Native UI observation was cancelled", L"",
-          ERROR_OPERATION_ABORTED);
+  if (isTimedOut(deadline)) {
+    return boundaryError("timeout",
+                         "Native UI observation reached native_ui_deadline_ms before PrintWindow");
+  }
 
   const HGDIOBJ previous = SelectObject(memDc, bitmap);
   BOOL printed = PrintWindow(hwnd, memDc, PW_RENDERFULLCONTENT);
   if (!printed) {
-    require(!cancelled.load(), "Native UI observation was cancelled", L"",
-            ERROR_OPERATION_ABORTED);
+    if (isTimedOut(deadline)) {
+      SelectObject(memDc, previous);
+      return boundaryError("timeout",
+                           "Native UI observation reached native_ui_deadline_ms during PrintWindow");
+    }
     printed = PrintWindow(hwnd, memDc, 0);
   }
   SelectObject(memDc, previous);
@@ -653,8 +760,10 @@ UiOutcome captureScreenshot(HWND hwnd, DWORD timeoutMs, UiSnapshot& snapshot,
     return boundaryError("capture-failed", "PrintWindow failed for the selected window");
   }
 
-  require(!cancelled.load(), "Native UI observation was cancelled", L"",
-          ERROR_OPERATION_ABORTED);
+  if (isTimedOut(deadline)) {
+    return boundaryError("timeout",
+                         "Native UI observation reached native_ui_deadline_ms after PrintWindow");
+  }
 
   // Off-screen windows often do not paint; report a gap rather than a blank black PNG.
   const int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
@@ -742,8 +851,10 @@ UiOutcome captureScreenshot(HWND hwnd, DWORD timeoutMs, UiSnapshot& snapshot,
     return boundaryError("capture-failed", "Selected-window PNG encoding failed");
   }
 
-  require(!cancelled.load(), "Native UI observation was cancelled", L"",
-          ERROR_OPERATION_ABORTED);
+  if (isTimedOut(deadline)) {
+    return boundaryError("timeout",
+                         "Native UI observation reached native_ui_deadline_ms during PNG encoding");
+  }
 
   STATSTG stat{};
   if (FAILED(stream->Stat(&stat, STATFLAG_NONAME)) || stat.cbSize.QuadPart == 0) {
@@ -778,12 +889,14 @@ UiOutcome captureScreenshot(HWND hwnd, DWORD timeoutMs, UiSnapshot& snapshot,
 
 UiOutcome performAction(IUIAutomation* automation, IUIAutomationElement* root,
                         const UiActionRequest& action, DWORD expectedPid,
-                        const std::atomic_bool& cancelled) {
-  auto ensureNotCancelled = [&]() {
-    require(!cancelled.load(), "Native UI observation was cancelled", L"",
-            ERROR_OPERATION_ABORTED);
+                        TimePoint deadline) {
+  auto timedOut = [&]() -> bool { return isTimedOut(deadline); };
+  auto timeoutOutcome = []() -> UiOutcome {
+    return boundaryError(
+        "timeout",
+        "Native UI observation reached native_ui_deadline_ms before action");
   };
-  ensureNotCancelled();
+  if (timedOut()) return timeoutOutcome();
 
   ComPtr<IUIAutomationTreeWalker> walker;
   const HRESULT walkerHr = automation->get_ControlViewWalker(walker.put());
@@ -798,7 +911,7 @@ UiOutcome performAction(IUIAutomation* automation, IUIAutomationElement* root,
   current.reset(root);
 
   for (uint32_t targetIndex : action.path) {
-    ensureNotCancelled();
+    if (timedOut()) return timeoutOutcome();
     ComPtr<IUIAutomationElement> child;
     HRESULT hr = walker->GetFirstChildElement(current.get(), child.put());
     if (FAILED(hr)) {
@@ -808,7 +921,7 @@ UiOutcome performAction(IUIAutomation* automation, IUIAutomationElement* root,
     }
     uint32_t index = 0;
     while (child && index < targetIndex) {
-      ensureNotCancelled();
+      if (timedOut()) return timeoutOutcome();
       ComPtr<IUIAutomationElement> next;
       hr = walker->GetNextSiblingElement(child.get(), next.put());
       if (FAILED(hr)) {
@@ -826,7 +939,7 @@ UiOutcome performAction(IUIAutomation* automation, IUIAutomationElement* root,
     current = std::move(child);
   }
 
-  ensureNotCancelled();
+  if (timedOut()) return timeoutOutcome();
   int ownerPid = 0;
   const HRESULT pidHr = current->get_CurrentProcessId(&ownerPid);
   if (FAILED(pidHr)) {
@@ -840,43 +953,43 @@ UiOutcome performAction(IUIAutomation* automation, IUIAutomationElement* root,
   }
 
   if (action.kind == "click") {
-    ensureNotCancelled();
+    if (timedOut()) return timeoutOutcome();
     ComPtr<IUIAutomationInvokePattern> invoke;
     if (SUCCEEDED(current->GetCurrentPatternAs(
             UIA_InvokePatternId, IID_IUIAutomationInvokePattern,
             reinterpret_cast<void**>(invoke.put()))) &&
         invoke) {
-      ensureNotCancelled();
+      if (timedOut()) return timeoutOutcome();
       const HRESULT hr = invoke->Invoke();
       if (SUCCEEDED(hr)) return UiOutcome{true, std::nullopt, std::nullopt};
       return boundaryError("action-failed",
                            "UI Automation Invoke failed with HRESULT " + formatHresult(hr));
     }
-    ensureNotCancelled();
+    if (timedOut()) return timeoutOutcome();
     ComPtr<IUIAutomationTogglePattern> toggle;
     if (SUCCEEDED(current->GetCurrentPatternAs(
             UIA_TogglePatternId, IID_IUIAutomationTogglePattern,
             reinterpret_cast<void**>(toggle.put()))) &&
         toggle) {
-      ensureNotCancelled();
+      if (timedOut()) return timeoutOutcome();
       const HRESULT hr = toggle->Toggle();
       if (SUCCEEDED(hr)) return UiOutcome{true, std::nullopt, std::nullopt};
       return boundaryError("action-failed",
                            "UI Automation Toggle failed with HRESULT " + formatHresult(hr));
     }
-    ensureNotCancelled();
+    if (timedOut()) return timeoutOutcome();
     ComPtr<IUIAutomationSelectionItemPattern> select;
     if (SUCCEEDED(current->GetCurrentPatternAs(
             UIA_SelectionItemPatternId, IID_IUIAutomationSelectionItemPattern,
             reinterpret_cast<void**>(select.put()))) &&
         select) {
-      ensureNotCancelled();
+      if (timedOut()) return timeoutOutcome();
       const HRESULT hr = select->Select();
       if (SUCCEEDED(hr)) return UiOutcome{true, std::nullopt, std::nullopt};
       return boundaryError("action-failed",
                            "UI Automation Select failed with HRESULT " + formatHresult(hr));
     }
-    ensureNotCancelled();
+    if (timedOut()) return timeoutOutcome();
     ComPtr<IUIAutomationExpandCollapsePattern> expand;
     if (SUCCEEDED(current->GetCurrentPatternAs(
             UIA_ExpandCollapsePatternId, IID_IUIAutomationExpandCollapsePattern,
@@ -889,7 +1002,7 @@ UiOutcome performAction(IUIAutomation* automation, IUIAutomationElement* root,
                              "Cannot read ExpandCollapse state: HRESULT " +
                                  formatHresult(stateHr));
       }
-      ensureNotCancelled();
+      if (timedOut()) return timeoutOutcome();
       const HRESULT hr = (state == ExpandCollapseState_Expanded)
                              ? expand->Collapse()
                              : expand->Expand();
@@ -905,7 +1018,7 @@ UiOutcome performAction(IUIAutomation* automation, IUIAutomationElement* root,
 
   if (action.kind == "scroll") {
     const bool increment = action.direction == "increment";
-    ensureNotCancelled();
+    if (timedOut()) return timeoutOutcome();
     ComPtr<IUIAutomationScrollPattern> scroll;
     if (SUCCEEDED(current->GetCurrentPatternAs(
             UIA_ScrollPatternId, IID_IUIAutomationScrollPattern,
@@ -918,7 +1031,7 @@ UiOutcome performAction(IUIAutomation* automation, IUIAutomationElement* root,
       if (vertical || horizontal) {
         const ScrollAmount delta =
             increment ? ScrollAmount_SmallIncrement : ScrollAmount_SmallDecrement;
-        ensureNotCancelled();
+        if (timedOut()) return timeoutOutcome();
         const HRESULT hr = scroll->Scroll(
             vertical ? ScrollAmount_NoAmount : delta,
             vertical ? delta : ScrollAmount_NoAmount);
@@ -927,7 +1040,7 @@ UiOutcome performAction(IUIAutomation* automation, IUIAutomationElement* root,
                              "UI Automation Scroll failed with HRESULT " + formatHresult(hr));
       }
     }
-    ensureNotCancelled();
+    if (timedOut()) return timeoutOutcome();
     ComPtr<IUIAutomationRangeValuePattern> range;
     if (SUCCEEDED(current->GetCurrentPatternAs(
             UIA_RangeValuePatternId, IID_IUIAutomationRangeValuePattern,
@@ -958,7 +1071,7 @@ UiOutcome performAction(IUIAutomation* automation, IUIAutomationElement* root,
       const double targetValue = std::clamp(
           increment ? currentValue + smallChange : currentValue - smallChange,
           minValue, maxValue);
-      ensureNotCancelled();
+      if (timedOut()) return timeoutOutcome();
       const HRESULT hr = range->SetValue(targetValue);
       if (SUCCEEDED(hr)) return UiOutcome{true, std::nullopt, std::nullopt};
       return boundaryError("action-failed",
@@ -971,7 +1084,7 @@ UiOutcome performAction(IUIAutomation* automation, IUIAutomationElement* root,
   }
 
   if (action.kind == "key-entry") {
-    ensureNotCancelled();
+    if (timedOut()) return timeoutOutcome();
     ComPtr<IUIAutomationValuePattern> valuePattern;
     if (SUCCEEDED(current->GetCurrentPatternAs(
             UIA_ValuePatternId, IID_IUIAutomationValuePattern,
@@ -992,7 +1105,7 @@ UiOutcome performAction(IUIAutomation* automation, IUIAutomationElement* root,
       if (bstr.get() == nullptr && !action.text.empty()) {
         return boundaryError("action-failed", "Failed to allocate BSTR for Value.SetValue");
       }
-      ensureNotCancelled();
+      if (timedOut()) return timeoutOutcome();
       const HRESULT hr = valuePattern->SetValue(bstr.get());
       if (SUCCEEDED(hr)) return UiOutcome{true, std::nullopt, std::nullopt};
       return boundaryError("action-failed",
@@ -1159,14 +1272,13 @@ size_t estimateNodeBytes(const UiNode& node) {
 UiOutcome captureAccessibilityTree(IUIAutomation* automation,
                                    IUIAutomationElement* root,
                                    uint32_t maxNodes, UiSnapshot& snapshot,
-                                   const std::atomic_bool& cancelled) {
-  ComPtr<IUIAutomationCondition> controlViewCondition;
-  const HRESULT condHr =
-      automation->get_ControlViewCondition(controlViewCondition.put());
-  if (FAILED(condHr) || !controlViewCondition) {
+                                   TimePoint deadline) {
+  ComPtr<IUIAutomationTreeWalker> walker;
+  const HRESULT walkerHr = automation->get_ControlViewWalker(walker.put());
+  if (FAILED(walkerHr) || !walker) {
     return boundaryError("accessibility-unavailable",
-                         "Cannot acquire UI Automation ControlView condition: HRESULT " +
-                             formatHresult(condHr));
+                         "Cannot acquire UI Automation control view walker: HRESULT " +
+                             formatHresult(walkerHr));
   }
 
   struct Pending {
@@ -1184,8 +1296,14 @@ UiOutcome captureAccessibilityTree(IUIAutomation* automation,
   for (const auto& gap : snapshot.gaps) outputBytes += gap.size() + 8;
 
   while (!stack.empty()) {
-    require(!cancelled.load(), "Native UI observation was cancelled", L"",
-            ERROR_OPERATION_ABORTED);
+    if (isTimedOut(deadline)) {
+      snapshot.truncated = true;
+      snapshot.gaps.push_back(
+          "Accessibility capture reached native_ui_deadline_ms before finishing traversal");
+      return boundaryError(
+          "timeout",
+          "Native UI observation reached native_ui_deadline_ms during accessibility capture");
+    }
     if (snapshot.nodes.size() >= maxNodes) {
       snapshot.truncated = true;
       break;
@@ -1294,55 +1412,70 @@ UiOutcome captureAccessibilityTree(IUIAutomation* automation,
     readElementValueAndActions(element, node.path, node, snapshot.gaps,
                                snapshot.truncated);
 
-    // Query direct ControlView children via FindAll to get the exact count and
-    // materialize only up to the remaining node allowance (matching macOS).
+    // Walk direct children incrementally with ControlViewWalker (identical to
+    // performAction), retaining only up to remainingCapacity COM references and
+    // bounding sibling counting to the caller-controlled max_nodes allowance.
     std::vector<ComPtr<IUIAutomationElement>> collected;
     const size_t remainingCapacity =
         (snapshot.nodes.size() + 1 + stack.size() < maxNodes)
             ? (maxNodes - snapshot.nodes.size() - 1 - stack.size())
             : 0;
     const bool allowDescend = node.path.size() < MAX_TREE_DEPTH;
+    const size_t takeLimit = allowDescend ? remainingCapacity : 0;
 
-    ComPtr<IUIAutomationElementArray> childrenArray;
-    const HRESULT childrenHr = element->FindAll(
-        TreeScope_Children, controlViewCondition.get(), childrenArray.put());
-    if (FAILED(childrenHr) || !childrenArray) {
+    ComPtr<IUIAutomationElement> child;
+    const HRESULT firstChildHr =
+        walker->GetFirstChildElement(element, child.put());
+    if (FAILED(firstChildHr)) {
       snapshot.gaps.push_back("UIA children unavailable at path " +
                               formatPath(node.path) + ": HRESULT " +
-                              formatHresult(childrenHr));
+                              formatHresult(firstChildHr));
       snapshot.truncated = true;
     } else {
-      int totalChildren = 0;
-      const HRESULT lenHr = childrenArray->get_Length(&totalChildren);
-      if (FAILED(lenHr) || totalChildren < 0) {
-        snapshot.gaps.push_back("UIA child count unavailable at path " +
-                                formatPath(node.path) + ": HRESULT " +
-                                formatHresult(lenHr));
-        snapshot.truncated = true;
-      } else {
-        node.childrenCount = static_cast<uint32_t>(totalChildren);
-        const size_t takeCount =
-            allowDescend
-                ? std::min<size_t>(remainingCapacity, static_cast<size_t>(totalChildren))
-                : 0;
-        if (static_cast<size_t>(totalChildren) > takeCount) {
+      size_t counted = 0;
+      bool countExact = true;
+      while (child) {
+        if (isTimedOut(deadline)) {
           snapshot.truncated = true;
+          snapshot.gaps.push_back(
+              "Accessibility capture reached native_ui_deadline_ms while inspecting children at path " +
+              formatPath(node.path));
+          return boundaryError(
+              "timeout",
+              "Native UI observation reached native_ui_deadline_ms during accessibility capture");
         }
-        collected.reserve(takeCount);
-        for (size_t idx = 0; idx < takeCount; ++idx) {
-          require(!cancelled.load(), "Native UI observation was cancelled", L"",
-                  ERROR_OPERATION_ABORTED);
-          ComPtr<IUIAutomationElement> child;
-          const HRESULT getHr =
-              childrenArray->GetElement(static_cast<int>(idx), child.put());
-          if (FAILED(getHr) || !child) {
-            snapshot.gaps.push_back("UIA child " + std::to_string(idx) +
-                                    " unavailable at path " + formatPath(node.path) +
-                                    ": HRESULT " + formatHresult(getHr));
-            snapshot.truncated = true;
-            break;
-          }
+        if (counted >= maxNodes) {
+          countExact = false;
+          snapshot.truncated = true;
+          snapshot.gaps.push_back(
+              "UIA child count at path " + formatPath(node.path) +
+              " exceeded the max_nodes sibling inspection allowance (" +
+              std::to_string(maxNodes) + "); increase max_nodes to inspect more children");
+          break;
+        }
+        ComPtr<IUIAutomationElement> next;
+        const HRESULT nextHr =
+            walker->GetNextSiblingElement(child.get(), next.put());
+        if (collected.size() < takeLimit) {
           collected.push_back(std::move(child));
+        } else {
+          child.reset();
+        }
+        ++counted;
+        if (FAILED(nextHr)) {
+          countExact = false;
+          snapshot.gaps.push_back("UIA sibling " + std::to_string(counted) +
+                                  " unavailable at path " + formatPath(node.path) +
+                                  ": HRESULT " + formatHresult(nextHr));
+          snapshot.truncated = true;
+          break;
+        }
+        child = std::move(next);
+      }
+      if (countExact) {
+        node.childrenCount = static_cast<uint32_t>(counted);
+        if (counted > collected.size()) {
+          snapshot.truncated = true;
         }
       }
     }
@@ -1353,6 +1486,9 @@ UiOutcome captureAccessibilityTree(IUIAutomation* automation,
     }
     outputBytes += estimateNodeBytes(node);
     if (outputBytes > MAX_SNAPSHOT_BYTES) {
+      snapshot.truncated = true;
+      snapshot.gaps.push_back(
+          "Accessibility capture reached the fixed 64 MiB scenario output budget");
       return boundaryError(
           "output-budget-exceeded",
           "Accessibility capture exceeded the fixed 64 MiB scenario output budget");
@@ -1372,13 +1508,13 @@ UiOutcome captureAccessibilityTree(IUIAutomation* automation,
   return UiOutcome{true, std::nullopt, std::nullopt};
 }
 
-UiOutcome executeObserveOnMta(const UiObserveRequest& req,
-                              const std::atomic_bool& cancelled) {
-  require(!cancelled.load(), "Native UI observation was cancelled", L"",
-          ERROR_OPERATION_ABORTED);
+UiOutcome executeObserveOnMta(const UiObserveRequest& req) {
+  const TimePoint deadline =
+      SteadyClock::now() + std::chrono::milliseconds(req.timeoutMs);
 
   // 1. Verify target process identity (PID, liveness, launch time).
-  Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, req.pid));
+  Handle process(
+      OpenProcess(PROCESS_QUERY_INFORMATION | SYNCHRONIZE, FALSE, req.pid));
   if (!process.valid()) {
     const DWORD err = GetLastError();
     if (err == ERROR_ACCESS_DENIED) {
@@ -1389,9 +1525,10 @@ UiOutcome executeObserveOnMta(const UiObserveRequest& req,
     return boundaryError("pid-not-application",
                          "No accessible running process matches the selected PID");
   }
-  if (WaitForSingleObject(process.get(), 0) == WAIT_OBJECT_0) {
-    return boundaryError("pid-not-application",
-                         "Selected process has already exited");
+  {
+    UiOutcome alive = verifyProcessAlive(
+        process.get(), "pid-not-application", "Selected process has already exited");
+    if (!alive.ok) return alive;
   }
 
   FILETIME creation{}, exitTime{}, kernel{}, user{};
@@ -1415,9 +1552,10 @@ UiOutcome executeObserveOnMta(const UiObserveRequest& req,
 
   // 2. Pin the caller-selected target file with FILE_SHARE_READ only (denying
   // concurrent writes and renames/deletes while verifying), then prove that
-  // the running process's live mapped image section (via ProcessImageInformation
-  // + MemoryMappedFilenameInformation) is backed by that exact pinned file and
-  // matches both its PE section image metadata and SHA-256 digest.
+  // the running process's live MEM_IMAGE section (via ProcessImageInformation,
+  // MemoryBasicInformation, and MemoryMappedFilenameInformation) is backed by
+  // that exact pinned file (matching canonical NT path, volume/file ID, PE
+  // section image metadata, and SHA-256 digest).
   const std::wstring normalizedTarget = ordinaryDriveSeparators(req.executable);
   Handle targetFile(CreateFileW(
       normalizedTarget.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
@@ -1435,23 +1573,56 @@ UiOutcome executeObserveOnMta(const UiObserveRequest& req,
   }
 
   const auto imageInfo = queryProcessImageInfo(process.get());
-  if (!imageInfo.has_value() || imageInfo->TransferAddress == nullptr) {
+  if (imageInfo.accessDenied) {
+    return boundaryError(
+        "process-access-denied",
+        "Access denied while querying running process image section metadata");
+  }
+  if (!imageInfo.value.has_value() || imageInfo.value->TransferAddress == nullptr) {
     return boundaryError(
         "process-identity-unavailable",
         "Cannot query running process image section metadata");
   }
+  const auto imageBase =
+      queryMappedImageBase(process.get(), imageInfo.value->TransferAddress);
+  if (imageBase.accessDenied) {
+    return boundaryError(
+        "process-access-denied",
+        "Access denied while querying running process mapped image section");
+  }
+  if (!imageBase.value.has_value()) {
+    return boundaryError(
+        "application-executable-unavailable",
+        "Cannot confirm live MEM_IMAGE backing section of the selected process");
+  }
   const auto mappedNtPathBefore =
-      queryMappedImageNtPath(process.get(), imageInfo->TransferAddress);
-  if (!mappedNtPathBefore.has_value()) {
+      queryMappedImageNtPath(process.get(), *imageBase.value);
+  if (mappedNtPathBefore.accessDenied) {
+    return boundaryError(
+        "process-access-denied",
+        "Access denied while querying live mapped backing file of the selected process");
+  }
+  if (!mappedNtPathBefore.value.has_value()) {
     return boundaryError(
         "application-executable-unavailable",
         "Cannot query live mapped backing file of the selected process image");
   }
-  if (!sameNtPath(*mappedNtPathBefore, *targetNtPath)) {
+  if (!sameNtPath(*mappedNtPathBefore.value, *targetNtPath)) {
     return boundaryError(
         "target-mismatch",
-        "Selected PID mapped executable image " + toUtf8(*mappedNtPathBefore) +
+        "Selected PID mapped executable image " + toUtf8(*mappedNtPathBefore.value) +
             " differs from active target " + toUtf8(*targetNtPath));
+  }
+  const std::wstring globalRootMappedPath =
+      L"\\\\?\\GLOBALROOT" + *mappedNtPathBefore.value;
+  Handle mappedFile(CreateFileW(
+      globalRootMappedPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+  if (!mappedFile.valid() ||
+      !verifyFileIdentityMatch(targetFile.get(), mappedFile.get())) {
+    return boundaryError(
+        "target-mismatch",
+        "Running process mapped backing file identity does not match the pinned active target");
   }
 
   LARGE_INTEGER fileSize{};
@@ -1463,18 +1634,23 @@ UiOutcome executeObserveOnMta(const UiObserveRequest& req,
   }
 
   const HashedFileFacts hashed =
-      hashPinnedExecutable(targetFile.get(), normalizedTarget, cancelled);
+      hashPinnedExecutable(targetFile.get(), normalizedTarget, deadline);
+  if (hashed.timedOut) {
+    return boundaryError(
+        "timeout",
+        "Native UI observation reached native_ui_deadline_ms during executable identity verification");
+  }
   if (hashed.exceededLimit) {
     return boundaryError(
         "target-limit",
         "Running executable exceeds the 256 MiB identity-check budget");
   }
   if (!hashed.pe.has_value() ||
-      hashed.pe->machine != imageInfo->Machine ||
-      hashed.pe->characteristics != imageInfo->ImageCharacteristics ||
-      hashed.pe->subsystem != imageInfo->SubSystemType ||
-      hashed.pe->dllCharacteristics != imageInfo->DllCharacteristics ||
-      hashed.pe->checkSum != imageInfo->CheckSum) {
+      hashed.pe->machine != imageInfo.value->Machine ||
+      hashed.pe->characteristics != imageInfo.value->ImageCharacteristics ||
+      hashed.pe->subsystem != imageInfo.value->SubSystemType ||
+      hashed.pe->dllCharacteristics != imageInfo.value->DllCharacteristics ||
+      hashed.pe->checkSum != imageInfo.value->CheckSum) {
     return boundaryError(
         "target-mismatch",
         "Running process image header metadata differs from active target executable");
@@ -1484,8 +1660,14 @@ UiOutcome executeObserveOnMta(const UiObserveRequest& req,
                          "Running executable bytes differ from the active target digest");
   }
   const auto mappedNtPathAfter =
-      queryMappedImageNtPath(process.get(), imageInfo->TransferAddress);
-  if (!mappedNtPathAfter.has_value() || !sameNtPath(*mappedNtPathAfter, *targetNtPath)) {
+      queryMappedImageNtPath(process.get(), *imageBase.value);
+  if (mappedNtPathAfter.accessDenied) {
+    return boundaryError(
+        "process-access-denied",
+        "Access denied while re-verifying mapped backing file of the selected process");
+  }
+  if (!mappedNtPathAfter.value.has_value() ||
+      !sameNtPath(*mappedNtPathAfter.value, *targetNtPath)) {
     return boundaryError(
         "target-mismatch",
         "Running process mapped executable changed during identity verification");
@@ -1508,7 +1690,13 @@ UiOutcome executeObserveOnMta(const UiObserveRequest& req,
   ComPtr<IUIAutomation> automation;
   ComPtr<IUIAutomationElement> root;
   if (req.accessibility || req.action.has_value()) {
-    automation = createAutomation(req.timeoutMs);
+    const DWORD uiaTimeout = remainingTimeoutMs(deadline, req.timeoutMs);
+    if (uiaTimeout == 0) {
+      return boundaryError(
+          "timeout",
+          "Native UI observation reached native_ui_deadline_ms before UI Automation initialization");
+    }
+    automation = createAutomation(uiaTimeout);
     if (!automation) {
       return boundaryError("accessibility-unavailable",
                            "Windows UI Automation client could not be initialized");
@@ -1536,10 +1724,12 @@ UiOutcome executeObserveOnMta(const UiObserveRequest& req,
   // 5. Perform optional scenario action (UIA patterns only, no global injection).
   if (req.action.has_value()) {
     UiOutcome actionOutcome =
-        performAction(automation.get(), root.get(), *req.action, req.pid, cancelled);
+        performAction(automation.get(), root.get(), *req.action, req.pid, deadline);
     if (!actionOutcome.ok) return actionOutcome;
-    if (WaitForSingleObject(process.get(), 0) == WAIT_OBJECT_0 ||
-        !verifyWindowOwner(hwnd, req.pid)) {
+    UiOutcome aliveAfter = verifyProcessAlive(
+        process.get(), "window-mismatch", "Selected window disappeared after action");
+    if (!aliveAfter.ok) return aliveAfter;
+    if (!verifyWindowOwner(hwnd, req.pid)) {
       return boundaryError("window-mismatch",
                            "Selected window disappeared after action");
     }
@@ -1551,17 +1741,30 @@ UiOutcome executeObserveOnMta(const UiObserveRequest& req,
   snapshot.executable = req.executable;
   snapshot.launchTime = launchTime;
   snapshot.windowClassName = readWindowClassName(hwnd);
-  if (!readWindowTitle(hwnd, snapshot.title, req.timeoutMs)) {
+  const DWORD titleTimeout = remainingTimeoutMs(deadline, 1000);
+  if (titleTimeout == 0 || !readWindowTitle(hwnd, snapshot.title, titleTimeout)) {
     snapshot.title = L"";
     snapshot.gaps.push_back("Window title timed out or could not be read");
     snapshot.truncated = true;
   }
 
+  auto failWithPartial = [&](UiOutcome failure) -> UiOutcome {
+    snapshot.truncated = true;
+    if (failure.boundary.has_value()) {
+      const std::string& msg = failure.boundary->message;
+      if (snapshot.gaps.empty() || snapshot.gaps.back() != msg) {
+        snapshot.gaps.push_back(msg);
+      }
+    }
+    failure.snapshot = std::move(snapshot);
+    return failure;
+  };
+
   // 6. Capture accessibility tree if requested.
   if (req.accessibility) {
     UiOutcome treeOutcome = captureAccessibilityTree(
-        automation.get(), root.get(), req.maxNodes, snapshot, cancelled);
-    if (!treeOutcome.ok) return treeOutcome;
+        automation.get(), root.get(), req.maxNodes, snapshot, deadline);
+    if (!treeOutcome.ok) return failWithPartial(std::move(treeOutcome));
   } else {
     snapshot.gaps.push_back("Accessibility capture was disabled");
   }
@@ -1569,11 +1772,12 @@ UiOutcome executeObserveOnMta(const UiObserveRequest& req,
   // 7. Capture selected-window screenshot if requested.
   if (req.screenshot) {
     if (!verifyWindowOwner(hwnd, req.pid)) {
-      return boundaryError("capture-window-missing",
-                           "Selected window disappeared before capture");
+      return failWithPartial(boundaryError(
+          "capture-window-missing",
+          "Selected window disappeared before capture"));
     }
-    UiOutcome shotOutcome = captureScreenshot(hwnd, req.timeoutMs, snapshot, cancelled);
-    if (!shotOutcome.ok) return shotOutcome;
+    UiOutcome shotOutcome = captureScreenshot(hwnd, snapshot, deadline);
+    if (!shotOutcome.ok) return failWithPartial(std::move(shotOutcome));
   }
 
   UiOutcome outcome;
@@ -1677,20 +1881,7 @@ UiObserveRequest parseRequest(napi_env env, napi_value reqObj) {
   return req;
 }
 
-napi_value serializeOutcome(napi_env env, const UiOutcome& outcome) {
-  napi_value root = object(env);
-  if (!outcome.ok || !outcome.snapshot.has_value()) {
-    const auto& boundary = outcome.boundary.value_or(
-        BoundaryFailure{"capture-failed", "Native UI observation failed"});
-    set(env, root, "ok", boolean(env, false));
-    set(env, root, "code", string(env, boundary.code));
-    set(env, root, "message", string(env, boundary.message));
-    return root;
-  }
-
-  const UiSnapshot& snap = *outcome.snapshot;
-  set(env, root, "ok", boolean(env, true));
-
+napi_value serializeSnapshot(napi_env env, const UiSnapshot& snap) {
   napi_value result = object(env);
   napi_value win = object(env);
   set(env, win, "pid", number(env, static_cast<double>(snap.pid)));
@@ -1791,8 +1982,25 @@ napi_value serializeOutcome(napi_env env, const UiOutcome& outcome) {
                            string(env, snap.gaps[i])));
   }
   set(env, result, "gaps", gapsArr);
+  return result;
+}
 
-  set(env, root, "result", result);
+napi_value serializeOutcome(napi_env env, const UiOutcome& outcome) {
+  napi_value root = object(env);
+  if (!outcome.ok || !outcome.snapshot.has_value()) {
+    const auto& boundary = outcome.boundary.value_or(
+        BoundaryFailure{"capture-failed", "Native UI observation failed"});
+    set(env, root, "ok", boolean(env, false));
+    set(env, root, "code", string(env, boundary.code));
+    set(env, root, "message", string(env, boundary.message));
+    if (outcome.snapshot.has_value()) {
+      set(env, root, "partial", serializeSnapshot(env, *outcome.snapshot));
+    }
+    return root;
+  }
+
+  set(env, root, "ok", boolean(env, true));
+  set(env, root, "result", serializeSnapshot(env, *outcome.snapshot));
   return root;
 }
 
@@ -1800,14 +2008,12 @@ struct UiObserveWork {
   napi_env env = nullptr;
   napi_deferred deferred = nullptr;
   napi_async_work work = nullptr;
-  napi_ref sessionReference = nullptr;
-  UiSession* session = nullptr;
   UiObserveRequest request;
   UiOutcome outcome;
   std::optional<Failure> failure;
 
-  UiObserveWork(napi_env envValue, UiSession& owner, UiObserveRequest req)
-      : env(envValue), session(&owner), request(std::move(req)) {}
+  UiObserveWork(napi_env envValue, UiObserveRequest req)
+      : env(envValue), request(std::move(req)) {}
 };
 
 void executeUiObserve(napi_env, void* pointer) noexcept {
@@ -1815,9 +2021,12 @@ void executeUiObserve(napi_env, void* pointer) noexcept {
   try {
     UiOutcome result;
     std::optional<Failure> threadFailure;
+    // Run inside a fresh MTA thread so COM apartment state is independent of
+    // the Node.js event loop and libuv worker pool. Hard cancellation/deadline
+    // enforcement is owned by the Job-Object worker process boundary.
     std::thread worker([&]() noexcept {
       try {
-        result = executeObserveOnMta(work.request, work.session->cancelled);
+        result = executeObserveOnMta(work.request);
       } catch (const Failure& failure) {
         threadFailure = failure;
       } catch (const std::exception& error) {
@@ -1843,14 +2052,19 @@ void executeUiObserve(napi_env, void* pointer) noexcept {
 
 void completeUiObserve(napi_env env, napi_status status, void* pointer) noexcept {
   std::unique_ptr<UiObserveWork> work(static_cast<UiObserveWork*>(pointer));
-  work->session->pending = false;
   if (work->work != nullptr) napi_delete_async_work(env, work->work);
-  if (work->sessionReference != nullptr)
-    napi_delete_reference(env, work->sessionReference);
   try {
     if (work->failure.has_value()) throw *work->failure;
-    require(status == napi_ok && !work->session->cancelled.load(),
-            "Native UI observation was cancelled", L"", ERROR_OPERATION_ABORTED);
+    // Preserve any completed outcome or partial snapshot rather than discarding
+    // it if libuv reports cancellation at the completion boundary.
+    if (work->outcome.ok || work->outcome.snapshot.has_value() ||
+        work->outcome.boundary.has_value()) {
+      napi_value payload = serializeOutcome(env, work->outcome);
+      check(napi_resolve_deferred(env, work->deferred, payload));
+      return;
+    }
+    require(status == napi_ok, "Native UI observation was cancelled", L"",
+            ERROR_OPERATION_ABORTED);
     napi_value payload = serializeOutcome(env, work->outcome);
     check(napi_resolve_deferred(env, work->deferred, payload));
   } catch (const Failure& failure) {
@@ -1884,48 +2098,25 @@ bool probeNativeUi() noexcept {
 
 napi_value uiCall(napi_env env, const std::wstring& operation,
                   const std::vector<napi_value>& args) {
-  if (operation == L"ui_session_create") {
-    require(args.empty(), "ui_session_create takes no arguments", L"",
-            ERROR_INVALID_PARAMETER);
-    return wrap(env, std::make_unique<UiSession>());
-  }
-  require(!args.empty(), "Native UI operation requires a session handle", L"",
-          ERROR_INVALID_PARAMETER);
-  auto& session = static_cast<UiSession&>(resource(env, args[0], Kind::UiSession));
-  if (operation == L"ui_session_cancel") {
-    require(args.size() == 1, "ui_session_cancel takes one session handle", L"",
-            ERROR_INVALID_PARAMETER);
-    session.cancelled.store(true);
-    return null(env);
-  }
-  require(!session.pending, "Native UI observation is still pending", L"", ERROR_BUSY);
-  if (operation == L"ui_session_close") {
-    require(args.size() == 1, "ui_session_close takes one session handle", L"",
-            ERROR_INVALID_PARAMETER);
-    session.closed = true;
-    return null(env);
-  }
+  // ui_observe is executed strictly inside a Job-Object-owned worker process
+  // (scripts/windows-native-ui-worker.mjs) so hung target windows can be
+  // stopped by TerminateJobObject without blocking or abandoning host resources.
   if (operation == L"ui_observe") {
-    require(args.size() == 2, "ui_observe requires session handle and request object", L"",
+    require(args.size() == 1, "ui_observe requires one request object", L"",
             ERROR_INVALID_PARAMETER);
-    UiObserveRequest request = parseRequest(env, args[1]);
-    auto work = std::make_unique<UiObserveWork>(env, session, std::move(request));
+    UiObserveRequest request = parseRequest(env, args[0]);
+    auto work = std::make_unique<UiObserveWork>(env, std::move(request));
     napi_value promise = nullptr;
     check(napi_create_promise(env, &work->deferred, &promise));
     const auto label = string(env, std::string("REA Windows native UI observation"));
     try {
-      check(napi_create_reference(env, args[0], 1, &work->sessionReference));
-      session.cancelled.store(false);
       check(napi_create_async_work(env, nullptr, label, executeUiObserve,
                                    completeUiObserve, work.get(), &work->work));
       check(napi_queue_async_work(env, work->work));
     } catch (...) {
       if (work->work != nullptr) napi_delete_async_work(env, work->work);
-      if (work->sessionReference != nullptr)
-        napi_delete_reference(env, work->sessionReference);
       throw;
     }
-    session.pending = true;
     work.release();
     return promise;
   }
