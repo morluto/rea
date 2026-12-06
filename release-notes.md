@@ -1101,6 +1101,7 @@
 * **rust:** share view page assembly ([#15651](https://github.com/morluto/rea/issues/15651)) ([2f304e5](https://github.com/morluto/rea/commit/2f304e5c293d86ed23fd153c3a526cfa0ba46d2b))
 * **saz:** share HTTP parse error construction ([#17279](https://github.com/morluto/rea/issues/17279)) ([fbc7bd1](https://github.com/morluto/rea/commit/fbc7bd197c06603b0eacba3642dc96d9623ac03f))
 * **sbom:** share CycloneDX projection result type ([#16429](https://github.com/morluto/rea/issues/16429)) ([6697cfb](https://github.com/morluto/rea/commit/6697cfbee0a68dce09981fa111978438b5eedf48))
+* **schema:** share reference site recording ([#17379](https://github.com/morluto/rea/issues/17379)) ([7a12719](https://github.com/morluto/rea/commit/7a12719fbee6c7c893d018ed86191833bf738f8f))
 * **session:** reuse port lifecycle option types ([#17090](https://github.com/morluto/rea/issues/17090)) ([ce6a324](https://github.com/morluto/rea/commit/ce6a324eeee04b8ea1f69d9a59f9e19bdc3f2c38))
 * **settings:** return the unknown-operation refusal as a Result ([9841b45](https://github.com/morluto/rea/commit/9841b45512317cef10a4dff1e77768dbb88d9b14))
 * **settings:** share ASAR setting scope metadata ([#15772](https://github.com/morluto/rea/issues/15772)) ([9cd574c](https://github.com/morluto/rea/commit/9cd574c50718080cf3a1a69866667418f41cfdfa))
