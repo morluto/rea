@@ -143,6 +143,8 @@ interface ElfScan {
   coverage: CoverageStatus;
   /** Array slots still walkable across every source, so a declared size never sets the work. */
   slotBudget: number;
+  /** Decoded bytes still allowed for compressed symbol, string and relocation sections. */
+  inflateBudget: number;
 }
 
 /**
@@ -999,6 +1001,7 @@ export const readElfInitializers = async (
     notes: new InitializerNotes(),
     coverage: "complete",
     slotBudget: MAX_NATIVE_INITIALIZER_ENTRIES,
+    inflateBudget: bytes.length,
   };
   if (scan.relocatable)
     note(
