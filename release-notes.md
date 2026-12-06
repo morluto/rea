@@ -1248,6 +1248,7 @@
 * **setup:** share packaged terminal verification ([#15997](https://github.com/morluto/rea/issues/15997)) ([2f48f57](https://github.com/morluto/rea/commit/2f48f57d3a24cd2a24c21bd2e9e601c33fe18bde))
 * **setup:** share registration inspection preflight ([#15477](https://github.com/morluto/rea/issues/15477)) ([0f37268](https://github.com/morluto/rea/commit/0f372680a304436f0ff601dcdb3a7e3660e5fdca))
 * **setup:** share registration path containment ([#15597](https://github.com/morluto/rea/issues/15597)) ([67a348e](https://github.com/morluto/rea/commit/67a348e60e326b776070e0ed7e064aaed14d37fb))
+* share accessibility comparison fingerprint construction ([#17669](https://github.com/morluto/rea/issues/17669)) ([0fa722b](https://github.com/morluto/rea/commit/0fa722b4f3b96339e03b6a735d9d4b968d6ffa2e))
 * share BAML summary presence counts ([#17631](https://github.com/morluto/rea/issues/17631)) ([fe37ded](https://github.com/morluto/rea/commit/fe37ded961435ceead1142a6e41bba43e6aa0a8a))
 * share Interface Builder summary counts ([#17635](https://github.com/morluto/rea/issues/17635)) ([781cb3a](https://github.com/morluto/rea/commit/781cb3aa1d16f762ba2f08a42f8da4486ecc8001))
 * share JavaScript fact property projection ([#17649](https://github.com/morluto/rea/issues/17649)) ([fd5e907](https://github.com/morluto/rea/commit/fd5e907f5b703812954e71db786e7afa92a250d2))
