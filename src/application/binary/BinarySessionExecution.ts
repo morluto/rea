@@ -18,6 +18,7 @@ import type {
   ExecutionOptions,
 } from "../../ports/AnalysisProvider.js";
 import { offeredOperationAlternatives } from "../OperationAlternatives.js";
+import type { ProviderAlternative } from "../OperationAlternatives.js";
 import {
   isSnapshotCacheable,
   requestsStandaloneDecompile,
@@ -40,6 +41,9 @@ export interface PreparedSessionExecution {
   readonly cached: AnalysisExecution | undefined;
 }
 
+/** Another configured provider that offers one operation for this target. */
+export type { ProviderAlternative } from "../OperationAlternatives.js";
+
 interface PrepareSessionExecutionInput {
   /** Session admission has already refused a call with no target open. */
   readonly active: ActiveExecutionBinding;
@@ -56,6 +60,14 @@ interface PrepareSessionExecutionInput {
     operation: AnalysisOperation,
     route: SessionProviderRoute,
   ) => AnalysisError | undefined;
+  /**
+   * A configured provider, other than the selected one, that declares this
+   * operation available for the current target. Absent when none does, so the
+   * refusal falls back to the inventory guidance.
+   */
+  readonly alternativeProvider: (
+    operation: AnalysisOperation,
+  ) => ProviderAlternative | undefined;
   readonly lookupSnapshot: (
     target: BinaryTarget,
     profile: AnalysisProfileCommitment,
@@ -77,6 +89,92 @@ const undeclaredOperationGuidance = (
   return `${entryComment}In MCP, inspect binary_session with detail: "complete" for candidate availability, target support, and capabilities. If a suitable candidate is available, explicitly call open_binary with the same target and its provider_id. In CLI, use rea providers to inspect readiness and capabilities; target support remains unknown until a target is selected. Select an available candidate with --provider and check the result. Switching may discard provider session edits; retained Evidence does not restore them. Candidate availability does not guarantee support for this target.`;
 };
 
+/** Recovery that names another configured provider offering the operation. */
+const providerAlternativeRemediation = (
+  operation: string,
+  providerId: string,
+  targetPath: string,
+): string =>
+  `Open the same target with provider ${providerId}, which declares ${operation} available for it: call open_binary with path ${JSON.stringify(targetPath)} and provider_id ${JSON.stringify(providerId)}, then retry ${operation}. Switching providers starts a separate analysis and discards session edits on the current one; retained Evidence is unaffected.`;
+
+/** A present but unavailable capability, the only variant carrying recovery. */
+type UnavailableCapability = Extract<
+  CapabilityDescriptor,
+  { readonly available: false }
+>;
+
+/** The refusal for an operation the selected provider cannot run here. */
+const capabilityRefusal = (
+  input: PrepareSessionExecutionInput,
+  capability: UnavailableCapability | undefined,
+): AnalysisError => {
+  const {
+    active,
+    operation,
+    isOperationAvailable,
+    isOperationAdvertised,
+    unboundOperationError,
+    alternativeProvider,
+  } = input;
+  const selectionError = unboundOperationError(operation, active.route);
+  if (selectionError !== undefined) return selectionError;
+  const providerId =
+    active.route.binding?.identity.id ?? active.route.identity.id;
+  const reason =
+    capability?.reason ?? "operation is not declared by this provider";
+  if (capability === undefined) {
+    const annotate = active.route.capabilities.get("annotate_native_function");
+    const entryCommentAvailable =
+      active.route.binding !== null &&
+      annotate?.available === true &&
+      annotate.provider.id === active.route.binding.identity.id;
+    const offered = offeredOperationAlternatives(
+      operation,
+      (alternative) =>
+        isOperationAvailable(alternative) &&
+        (isOperationAdvertised?.(alternative) ?? true),
+    );
+    return new AnalysisCapabilityUnavailableError(
+      providerId,
+      operation,
+      reason,
+      {
+        userMessage: `The selected provider does not declare ${operation}.`,
+        fallbackRemediationAction: undeclaredOperationGuidance(
+          operation,
+          entryCommentAvailable,
+        ),
+        ...(offered === undefined
+          ? {}
+          : {
+              alternatives: offered.operations,
+              remediationAction: offered.remediation,
+            }),
+      },
+    );
+  }
+  // A selected provider that declared the operation unavailable may still have
+  // a configured sibling that can run it; name that sibling, whose candidacy
+  // and target support the selection already observed.
+  const sibling = alternativeProvider(operation);
+  return new AnalysisCapabilityUnavailableError(providerId, operation, reason, {
+    ...(capability.userMessage === undefined
+      ? {}
+      : { userMessage: capability.userMessage }),
+    ...(sibling !== undefined
+      ? {
+          remediationAction: providerAlternativeRemediation(
+            operation,
+            sibling.providerId,
+            artifactTargetSelectedPath(active.target),
+          ),
+        }
+      : capability.remediation === undefined
+        ? {}
+        : { remediationAction: capability.remediation }),
+  });
+};
+
 /** Resolve capability, profile, and snapshot state before invoking a provider. */
 export const prepareSessionExecution = (
   input: PrepareSessionExecutionInput,
@@ -86,61 +184,11 @@ export const prepareSessionExecution = (
     operation,
     parameters,
     nativeSourceAdmitted,
-    isOperationAvailable,
-    isOperationAdvertised,
-    unboundOperationError,
     lookupSnapshot,
   } = input;
   const capability = active.route.capabilities.get(operation);
-  if (capability?.available !== true) {
-    const selectionError = unboundOperationError(operation, active.route);
-    if (selectionError !== undefined) return err(selectionError);
-    const entryCommentAvailable =
-      active.route.binding !== null &&
-      active.route.capabilities.get("annotate_native_function")?.available ===
-        true &&
-      active.route.capabilities.get("annotate_native_function")?.provider.id ===
-        active.route.binding.identity.id;
-    const undeclaredGuidance =
-      capability === undefined
-        ? undeclaredOperationGuidance(operation, entryCommentAvailable)
-        : undefined;
-    const offered =
-      capability === undefined
-        ? offeredOperationAlternatives(
-            operation,
-            (alternative) =>
-              isOperationAvailable(alternative) &&
-              (isOperationAdvertised?.(alternative) ?? true),
-          )
-        : undefined;
-    return err(
-      new AnalysisCapabilityUnavailableError(
-        active.route.binding?.identity.id ?? active.route.identity.id,
-        operation,
-        capability?.reason ?? "operation is not declared by this provider",
-        undeclaredGuidance === undefined
-          ? {
-              ...(capability?.userMessage === undefined
-                ? {}
-                : { userMessage: capability.userMessage }),
-              ...(capability?.remediation === undefined
-                ? {}
-                : { remediationAction: capability.remediation }),
-            }
-          : {
-              userMessage: `The selected provider does not declare ${operation}.`,
-              fallbackRemediationAction: undeclaredGuidance,
-              ...(offered === undefined
-                ? {}
-                : {
-                    alternatives: offered.operations,
-                    remediationAction: offered.remediation,
-                  }),
-            },
-      ),
-    );
-  }
+  if (capability?.available !== true)
+    return err(capabilityRefusal(input, capability));
   if (requestsStandaloneDecompile(operation, parameters)) {
     const callDestination = parameters.analysis === "call_destination";
     const declared = callDestination
