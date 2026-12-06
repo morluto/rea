@@ -295,6 +295,40 @@ describe("Delphi binary provider", () => {
     }
   });
 
+  it("binds forms that share a root class against one method lookup", async () => {
+    const methods = Array.from(
+      { length: 5_000 },
+      (_, index) => `M${index.toString(36)}`,
+    );
+    // Forms sharing a root class bind against one lookup, not one per form:
+    // rebuilding it per form took about 1.3 s here, sharing it about 0.4 s.
+    const handler = "M0";
+    const forms = Array.from({ length: 3_000 }, (_, index) => ({
+      name: `TFORM${index.toString()}`,
+      payload: form(`Form${index.toString()}`, handler),
+    }));
+    const image = delphiPeFixture({
+      classes: [
+        { name: "TObject" },
+        { name: "TForm1", parent: "TObject", methods },
+      ],
+      resources: forms,
+    });
+    const started = performance.now();
+    const result = await inspect(image.bytes);
+    const elapsed = performance.now() - started;
+    if (!result.ok) throw new Error(JSON.stringify(result.error));
+    expect(result.value.forms.items).toHaveLength(3_000);
+    expect(
+      result.value.forms.items.every(
+        (item) =>
+          item.event_handlers.length === 1 &&
+          item.event_handlers[0]?.method === handler,
+      ),
+    ).toBe(true);
+    expect(elapsed).toBeLessThan(900);
+  });
+
   it("reads no classes from a plain PE and reports no markers", async () => {
     const result = await inspect(delphiPeFixture({}).bytes);
     if (!result.ok) throw new Error(JSON.stringify(result.error));

@@ -346,6 +346,7 @@ const inspectSource = async (
   );
   scan = { ...classes, sections: segments.map((segment) => segment.name) };
 
+  const index = new DelphiClassIndex(classes.classes);
   let spent: DfmForm["stop_reason"] = null;
   for (const range of formRanges) {
     signal?.throwIfAborted();
@@ -375,7 +376,7 @@ const inspectSource = async (
       decoded.stop_reason === "max_form_properties"
     )
       spent = decoded.stop_reason;
-    const root = formClass(classes.classes, decoded.root_class);
+    const root = index.formClass(decoded.root_class);
     forms.push({
       ...range,
       ...decoded,
@@ -383,47 +384,58 @@ const inspectSource = async (
       event_handlers:
         root === undefined
           ? []
-          : dfmEventHandlers(decoded, inheritedMethods(classes.classes, root)),
+          : dfmEventHandlers(decoded, index.inheritedMethods(root)),
     });
   }
 
   return assemble();
 };
 
-/** The one validated class a form's root object names; ambiguous names bind nothing. */
-const formClass = (
-  classes: readonly DelphiClass[],
-  name: string | null,
-): DelphiClass | undefined => {
-  if (name === null) return undefined;
-  const matches = classes.filter((entry) => entry.name === name);
-  return matches.length === 1 ? matches[0] : undefined;
-};
+/**
+ * Validated classes indexed once per inspection, so forms that share a root
+ * class share its method lookup instead of rebuilding it per form.
+ */
+class DelphiClassIndex {
+  readonly #byRva: ReadonlyMap<number, DelphiClass>;
+  /** Classes by name; null marks a name more than one class carries. */
+  readonly #byName = new Map<string, DelphiClass | null>();
+  readonly #methods = new Map<DelphiClass, ReadonlyMap<string, number>>();
 
-/** Published methods of `root` and its resolved ancestors; the nearest declaration wins. */
-const inheritedMethods = (
-  classes: readonly DelphiClass[],
-  root: DelphiClass,
-): Map<string, number> => {
-  const byRva = new Map(classes.map((entry) => [entry.vmt_rva, entry]));
-  const methods = new Map<string, number>();
-  const seen = new Set<number>();
-  for (
-    let current: DelphiClass | undefined = root;
-    current !== undefined && !seen.has(current.vmt_rva);
-    current =
-      current.parent.status === "resolved"
-        ? byRva.get(current.parent.vmt_rva)
-        : undefined
-  ) {
-    seen.add(current.vmt_rva);
-    for (const method of current.published_methods) {
-      const key = method.name.toLowerCase();
-      if (!methods.has(key)) methods.set(key, method.rva);
-    }
+  constructor(classes: readonly DelphiClass[]) {
+    this.#byRva = new Map(classes.map((entry) => [entry.vmt_rva, entry]));
+    for (const entry of classes)
+      this.#byName.set(entry.name, this.#byName.has(entry.name) ? null : entry);
   }
-  return methods;
-};
+
+  /** The one validated class a form's root object names; ambiguous names bind nothing. */
+  formClass(name: string | null): DelphiClass | undefined {
+    return name === null ? undefined : (this.#byName.get(name) ?? undefined);
+  }
+
+  /** Published methods of `root` and its resolved ancestors; the nearest declaration wins. */
+  inheritedMethods(root: DelphiClass): ReadonlyMap<string, number> {
+    const cached = this.#methods.get(root);
+    if (cached !== undefined) return cached;
+    const methods = new Map<string, number>();
+    const seen = new Set<number>();
+    for (
+      let current: DelphiClass | undefined = root;
+      current !== undefined && !seen.has(current.vmt_rva);
+      current =
+        current.parent.status === "resolved"
+          ? this.#byRva.get(current.parent.vmt_rva)
+          : undefined
+    ) {
+      seen.add(current.vmt_rva);
+      for (const method of current.published_methods) {
+        const key = method.name.toLowerCase();
+        if (!methods.has(key)) methods.set(key, method.rva);
+      }
+    }
+    this.#methods.set(root, methods);
+    return methods;
+  }
+}
 
 const delphiBinaryFailure = (
   cause: unknown,
