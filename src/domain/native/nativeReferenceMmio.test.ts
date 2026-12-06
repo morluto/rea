@@ -39,16 +39,11 @@ describe("Cortex-M reference target attribution", () => {
       },
     ],
   ])("attributes %s from the architecture memory map", (target, expected) => {
-    expect(attributeNativeReferenceTarget("ARM:LE:32:Cortex", target)).toEqual(
-      expected,
-    );
+    expect(attributeNativeReferenceTarget(true, target)).toEqual(expected);
   });
 
   it("names the architectural block for the private peripheral bus", () => {
-    const mmio = attributeNativeReferenceTarget(
-      "ARM:LE:32:Cortex",
-      "0xe000e100",
-    );
+    const mmio = attributeNativeReferenceTarget(true, "0xe000e100");
     expect(mmio).toMatchObject({
       region_kind: "cortex_m_ppb_scs",
       attribution_basis: "architecture_manual",
@@ -57,55 +52,46 @@ describe("Cortex-M reference target attribution", () => {
   });
 
   it("agrees with the firmware classifier for every region it reports", () => {
-    for (const language of [
-      "ARM:LE:32:Cortex",
-      "ARM:BE:32:Cortex",
-      "ARM:LE:32:v8-m",
-      "ARM:BE:32:v8-m",
-    ])
-      for (const value of [
-        0, 0x08000000, 0x1fffffff, 0x20000000, 0x3fffffff, 0x40000000,
-        0x40021000, 0x5fffffff, 0x60000000, 0xe0000000, 0xe000e100, 0xe00fffff,
-        0xe0100000, 0xffffffff,
-      ]) {
-        const direct = classifyLoadedConstant({
-          value,
-          isa: "arm-thumb",
-          baseAddress: 0,
-          fileBytes: 0,
-          svdProfile: EMPTY_SVD_PERIPHERAL_PROFILE,
-        });
-        expect(
-          attributeNativeReferenceTarget(language, `0x${value.toString(16)}`),
-        ).toEqual({
-          region_kind: direct.regionKind,
-          attribution_basis: mmioAttributionBasis(direct.regionKind, false),
-          architectural_block: direct.architecturalBlock,
-        });
-      }
+    for (const value of [
+      0, 0x08000000, 0x1fffffff, 0x20000000, 0x3fffffff, 0x40000000, 0x40021000,
+      0x5fffffff, 0x60000000, 0xe0000000, 0xe000e100, 0xe00fffff, 0xe0100000,
+      0xffffffff,
+    ]) {
+      const direct = classifyLoadedConstant({
+        value,
+        isa: "arm-thumb",
+        baseAddress: 0,
+        fileBytes: 0,
+        svdProfile: EMPTY_SVD_PERIPHERAL_PROFILE,
+      });
+      expect(
+        attributeNativeReferenceTarget(true, `0x${value.toString(16)}`),
+      ).toEqual({
+        region_kind: direct.regionKind,
+        attribution_basis: mmioAttributionBasis(direct.regionKind, false),
+        architectural_block: direct.architecturalBlock,
+      });
+    }
+  });
+
+  it("omits attribution when the processor is not Cortex-M", () => {
+    expect(attributeNativeReferenceTarget(false, "0x40021000")).toBeUndefined();
   });
 
   it.each([
-    ["ARM:LE:32:v8", "0x40021000"],
-    ["ARM:LE:32:v7", "0x40021000"],
-    ["ARM:LE:64:v8A", "0x40021000"],
-    ["x86:LE:32:default", "0x40021000"],
-    ["", "0x40021000"],
-    ["ARM:LE:32:Cortex", "register:0x40021000"],
-    ["ARM:LE:32:Cortex", "ram:0x40021000"],
-    ["ARM:LE:32:Cortex", "0x100000000"],
-    ["ARM:LE:32:Cortex", "not-an-address"],
-  ])("omits attribution for %s at %s", (language, target) => {
-    expect(attributeNativeReferenceTarget(language, target)).toBeUndefined();
+    "register:0x40021000",
+    "ram:0x40021000",
+    "0x100000000",
+    "not-an-address",
+  ])("omits attribution for %s", (target) => {
+    expect(attributeNativeReferenceTarget(true, target)).toBeUndefined();
   });
 
   it("keeps the last 32-bit address and rejects the first one above it", () => {
-    expect(
-      attributeNativeReferenceTarget("ARM:LE:32:Cortex", "0xffffffff"),
-    ).toMatchObject({ region_kind: "other" });
-    expect(
-      attributeNativeReferenceTarget("ARM:LE:32:Cortex", "0x100000000"),
-    ).toBeUndefined();
+    expect(attributeNativeReferenceTarget(true, "0xffffffff")).toMatchObject({
+      region_kind: "other",
+    });
+    expect(attributeNativeReferenceTarget(true, "0x100000000")).toBeUndefined();
   });
 });
 

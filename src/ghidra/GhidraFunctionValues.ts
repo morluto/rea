@@ -24,6 +24,7 @@ import {
   nativeCallTargetsSchema,
 } from "../domain/native/nativeInstruction.js";
 import { attributeNativeReferenceTarget } from "../domain/native/nativeReferenceMmio.js";
+import { isCortexMLanguageId } from "./GhidraLanguageIds.js";
 
 import {
   type AnalysisInputError,
@@ -350,7 +351,7 @@ const ghidraInstruction = nativeInstructionSchema
   .transform((instruction) => {
     const attribute = (reference: (typeof instruction.references)[number]) => {
       const mmio = attributeNativeReferenceTarget(
-        instruction.architecture,
+        isCortexMLanguageId(instruction.architecture),
         reference.target_address,
       );
       return mmio === undefined ? reference : { ...reference, mmio };

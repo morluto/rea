@@ -21,20 +21,20 @@ export const nativeReferenceMmioSchema = z
     "Region of the reference target taken from the architecture memory map, never from a peripheral profile. Address-map attribution is a convention, not proof of what the device maps there; other means outside every known region. Omitted when the processor is unsupported, the address space is not the default one, or the target is above 32 bits.",
   );
 
-/** Ghidra language IDs for Cortex-M programs; other ARM variants do not share this memory map. */
-const CORTEX_M_LANGUAGE_ID = /^ARM:(?:LE|BE):32:(?:Cortex|v8-m)$/;
 const MAX_TARGET_OFFSET = 0xffff_ffffn;
 
 /**
  * Attribute a reference target on a Cortex-M program. Returns undefined when
- * the language is not Cortex-M, the target is in a non-default address space
- * (observed addresses omit the default space), or the offset exceeds 32 bits.
+ * the processor is not Cortex-M, the target is in a non-default address
+ * space (observed addresses omit the default space), or the offset exceeds
+ * 32 bits. The caller owns naming its processor: a Ghidra adapter matches
+ * its language IDs, another provider its own facts.
  */
 export const attributeNativeReferenceTarget = (
-  languageId: string,
+  isCortexM: boolean,
   targetAddress: string,
 ): z.output<typeof nativeReferenceMmioSchema> | undefined => {
-  if (!CORTEX_M_LANGUAGE_ID.test(languageId)) return undefined;
+  if (!isCortexM) return undefined;
   const coordinate = addressCoordinate(targetAddress);
   if (
     coordinate === null ||
