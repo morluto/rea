@@ -823,6 +823,7 @@
 * **graphql:** retain facts when charging their budget ([#15960](https://github.com/morluto/rea/issues/15960)) ([646e41d](https://github.com/morluto/rea/commit/646e41d3400b29f060ed8fd05d745cbdc8e04970))
 * **graphql:** reuse recorded operation definitions ([#16826](https://github.com/morluto/rea/issues/16826)) ([754b2c3](https://github.com/morluto/rea/commit/754b2c3c5ea326d51c3d964af55da807dcd3d617))
 * **graphql:** share collection page selector context ([#15904](https://github.com/morluto/rea/issues/15904)) ([8e5031b](https://github.com/morluto/rea/commit/8e5031b2e51fc5ab15051691aeb8174cbb974921))
+* **graphql:** share declaration type name projection ([#17642](https://github.com/morluto/rea/issues/17642)) ([35f5e10](https://github.com/morluto/rea/commit/35f5e10282e23fbf0ba72add557af6e2902867b7))
 * **graphql:** share required view fields ([#16406](https://github.com/morluto/rea/issues/16406)) ([6fff8e5](https://github.com/morluto/rea/commit/6fff8e57835576d168ea87a31b2acf27ba6b3e89))
 * **graph:** reuse source-to-bundle candidate identities ([#16824](https://github.com/morluto/rea/issues/16824)) ([e5f4068](https://github.com/morluto/rea/commit/e5f4068a089cf9e054087f79454322a3fd2a6239))
 * **graph:** share the feature seed text matcher ([#16829](https://github.com/morluto/rea/issues/16829)) ([37fbd69](https://github.com/morluto/rea/commit/37fbd6964e1f1278e3070ed8ad55ddef68f721b3))
