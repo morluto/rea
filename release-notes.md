@@ -1649,6 +1649,7 @@
 * **environment:** share served contact answer expectations ([#17280](https://github.com/morluto/rea/issues/17280)) ([4f4588f](https://github.com/morluto/rea/commit/4f4588f5c3717261d1300e04cc9b934789f7725d))
 * **environment:** share tag rename responses ([#17378](https://github.com/morluto/rea/issues/17378)) ([83ba816](https://github.com/morluto/rea/commit/83ba8166f916be1dcd3aa4a7ec9e9b9522d50c3c))
 * **environment:** share the loopback capture fixture ([#15196](https://github.com/morluto/rea/issues/15196)) ([6aa231d](https://github.com/morluto/rea/commit/6aa231d20fabcf6e9f7dc20a4f65fe6e9096c651))
+* **environment:** share the optional reference test exemplar ([#17559](https://github.com/morluto/rea/issues/17559)) ([67bc13b](https://github.com/morluto/rea/commit/67bc13b79f9e3899bb3adcb9aa27a8d6bb835aeb))
 * **environment:** share varied-call bundle fixtures ([#15800](https://github.com/morluto/rea/issues/15800)) ([6a6f1f8](https://github.com/morluto/rea/commit/6a6f1f827ccf1bfbcb76829830f8c4b3888c978a))
 * **erlang:** share BEAM chunk framing ([#16184](https://github.com/morluto/rea/issues/16184)) ([24573a2](https://github.com/morluto/rea/commit/24573a2a0f964cceb995d1c87a5492f0379bd8dc))
 * **esp-nvs:** share empty service report fixtures ([#16088](https://github.com/morluto/rea/issues/16088)) ([e3496a5](https://github.com/morluto/rea/commit/e3496a5c95faa21bd11abf35b67d0c39cd82a71f))
