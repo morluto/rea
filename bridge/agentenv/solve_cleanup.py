@@ -10,9 +10,16 @@ import sys
 from pathlib import Path
 
 
+_DOCKER_TIMEOUT_SECONDS = 30
+
+
 def _docker(*args: str) -> str:
     command = os.environ.get("REA_DOCKER_COMMAND") or "docker"
-    result = subprocess.run([command, *args], capture_output=True, text=True, check=False)
+    try:
+        result = subprocess.run([command, *args], capture_output=True, text=True, check=False,
+                                timeout=_DOCKER_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(f"Docker {' '.join(args[:2])} timed out after {_DOCKER_TIMEOUT_SECONDS}s") from error
     if result.returncode:
         raise RuntimeError(f"Docker {' '.join(args[:2])} failed: {result.stderr[-1000:]}")
     return result.stdout.strip()

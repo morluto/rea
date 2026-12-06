@@ -17,9 +17,13 @@ import os
 import sys
 from importlib import metadata
 from pathlib import Path
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 #: The most characters of a check's description or a run's error REA keeps.
 MAX_TEXT = 400
+#: Cap local trajectory reads so a malformed or huge JSON file cannot exhaust memory.
+MAX_TRAJECTORY_BYTES = 10 * 1024 * 1024
 
 
 def _protocol():
@@ -40,19 +44,35 @@ def _field(value, name: str):
     return value.get(name) if isinstance(value, dict) else getattr(value, name, None)
 
 
+def _file_url_path(url: str) -> Path | None:
+    """Resolve a local file:// URI on POSIX and Windows, ignoring remote hosts."""
+    parsed = urlparse(url)
+    if parsed.scheme != "file" or parsed.netloc not in ("", "localhost"):
+        return None
+    try:
+        return Path(url2pathname(parsed.path))
+    except OSError:
+        return None
+
+
 def _trajectory_end(context) -> tuple:
     """The solver's turns and cost from the last record of its local trajectory, or None for each."""
     for response in reversed(_field(context, "prompt_responses") or []):
         url = _field(response, "agent_trajectory_object_url") or ""
-        if not url.startswith("file://"):
+        path = _file_url_path(url)
+        if path is None:
             continue
         try:
-            records = json.loads(Path(url[len("file://"):]).read_text(encoding="utf-8"))
+            with path.open("r", encoding="utf-8") as handle:
+                raw = handle.read(MAX_TRAJECTORY_BYTES + 1)
+            if len(raw) > MAX_TRAJECTORY_BYTES:
+                return None, None
+            records = json.loads(raw)
         except (OSError, ValueError):
             return None, None
         last = records[-1] if isinstance(records, list) and records and isinstance(records[-1], dict) else {}
         turns, usd = last.get("num_turns"), last.get("total_cost_usd")
-        return (turns if isinstance(turns, int) else None,
+        return (turns if isinstance(turns, int) and not isinstance(turns, bool) else None,
                 float(usd) if isinstance(usd, (int, float)) and not isinstance(usd, bool) else None)
     return None, None
 
@@ -99,6 +119,10 @@ def _cleanup(result) -> dict:
 
 def main(argv: list[str]) -> int:
     protocol = _protocol()
+    if len(argv) < 5:
+        _say(protocol, {"error": "usage: solve.py <bundle> <task> <model> <agent>",
+                        "cleanup": {"unknown": False, "sandboxes": []}})
+        return 2
     bundle, task, model, agent = argv[1:5]
     try:
         from agent_env.bundle import run_bundle

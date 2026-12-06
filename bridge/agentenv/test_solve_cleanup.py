@@ -1,5 +1,6 @@
 """Exercise cleanup decisions without a live agentenv provider."""
 import asyncio
+import subprocess
 import tempfile
 import types
 import unittest
@@ -88,6 +89,12 @@ class SolveCleanupTest(unittest.TestCase):
                 self.run_cleanup()
         self.assertEqual(self.events, [])
         self.assertTrue((self.root / "unexpected").exists())
+
+    def test_docker_timeout_raises_runtime_error(self):
+        with patch.object(solve_cleanup.subprocess, "run",
+                          side_effect=subprocess.TimeoutExpired(cmd=["docker", "ps"], timeout=30)):
+            with self.assertRaisesRegex(RuntimeError, "Docker ps -aq timed out"):
+                solve_cleanup._docker("ps", "-aq")
 
 
 if __name__ == "__main__":

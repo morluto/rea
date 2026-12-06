@@ -164,6 +164,13 @@ class ComputerHelperTests(unittest.TestCase):
     def test_no_computer_keeps_exit_two(self):
         self.run_helper(no_computer=True)
 
+    def test_missing_bundle_arg_emits_json_error_and_exits_two(self):
+        proc = subprocess.run([sys.executable, str(HELPER)],
+                              capture_output=True, text=True, check=False)
+        self.assertEqual(proc.returncode, 2)
+        payload = json.loads(proc.stdout.strip())
+        self.assertIn("usage: computer.py", payload["error"])
+
 
 if __name__ == "__main__":
     unittest.main()

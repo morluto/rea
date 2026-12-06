@@ -1,9 +1,15 @@
 """Project selected verifier facts without importing or running agentenv."""
 
+import json
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
-from bridge.agentenv.solve import _solve_facts
+from bridge.agentenv import solve
+from bridge.agentenv.solve import _solve_facts, _trajectory_end
 
 
 def run_with(verifications, outcome="passed"):
@@ -62,6 +68,37 @@ class SolveFactsTest(unittest.TestCase):
                 run = run_with({"wanted": {"results": [{"id": "yes", "result": True}],
                                            "score": score}})
                 self.assertEqual(_solve_facts(run, "wanted")[0], "unscored")
+
+
+class TrajectoryAndCliTest(unittest.TestCase):
+    def test_file_uri_with_spaces_and_drive_letter_resolves_and_rejects_bool_turns(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "my trajectory.json"
+            path.write_text(json.dumps([{"num_turns": True, "total_cost_usd": 1.25}]), encoding="utf-8")
+            ctx = SimpleNamespace(prompt_responses=[{"agent_trajectory_object_url": path.as_uri()}])
+            self.assertEqual(_trajectory_end(ctx), (None, 1.25))
+
+            path.write_text(json.dumps([{"num_turns": 4, "total_cost_usd": 0.5}]), encoding="utf-8")
+            self.assertEqual(_trajectory_end(ctx), (4, 0.5))
+
+    def test_oversized_trajectory_is_ignored_without_oom(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "big.json"
+            path.write_text(json.dumps([{"num_turns": 3}]), encoding="utf-8")
+            ctx = SimpleNamespace(prompt_responses=[{"agent_trajectory_object_url": path.as_uri()}])
+            old_limit = solve.MAX_TRAJECTORY_BYTES
+            solve.MAX_TRAJECTORY_BYTES = 8
+            try:
+                self.assertEqual(_trajectory_end(ctx), (None, None))
+            finally:
+                solve.MAX_TRAJECTORY_BYTES = old_limit
+
+    def test_short_argv_emits_json_error_and_exits_two(self):
+        proc = subprocess.run([sys.executable, str(Path(solve.__file__))],
+                              capture_output=True, text=True, check=False)
+        self.assertEqual(proc.returncode, 2)
+        payload = json.loads(proc.stdout.strip())
+        self.assertIn("usage: solve.py", payload["error"])
 
 
 if __name__ == "__main__":
