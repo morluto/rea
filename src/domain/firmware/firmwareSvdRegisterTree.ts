@@ -3,7 +3,6 @@ import { malformedInput } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
   isXmlElement,
-  xmlFirstChildTrimmedText,
   xmlTrimmedAttribute,
 } from "../xmlDocument.js";
 import {
@@ -17,12 +16,13 @@ import {
   getOwningPeripheralName,
   getOwningRegistersRoot,
   getPrunedSvdTreeChildren,
+  hasCachedSvdOwnDimIndex,
   mergeSvdTreeChildren,
   normalizedSvdDescription,
-  parseSvdBigUint,
-  parseSvdBitWidth,
-  parseSvdDimSpec,
   projectedSvdDimNameLength,
+  readCachedSvdBitWidth,
+  readCachedSvdDimSpec,
+  readCachedSvdItemIdentity,
   resolveSvdDimTokens,
   type ParsedSvdDimSpec,
   type SvdCharCharger,
@@ -160,11 +160,9 @@ const resolveTreeTemplate = (
         : ok<readonly Element[]>([]);
     if (!childrenRes.ok) return childrenRes;
     return ok({
-      explicitSizeBits: parseSvdBitWidth(
-        xmlFirstChildTrimmedText(itemEl, "size"),
-      ),
+      explicitSizeBits: readCachedSvdBitWidth(itemEl, ctx.caches),
       description: normalizedSvdDescription(itemEl, ctx.caches.descCache),
-      dimOutcome: parseSvdDimSpec(itemEl),
+      dimOutcome: readCachedSvdDimSpec(itemEl, ctx.caches),
       clusterChildren: childrenRes.value,
     });
   }
@@ -183,15 +181,13 @@ const resolveTreeTemplate = (
   let description: string | null = null;
   let dimOutcome: SvdDimParseOutcome = { kind: "none" };
   for (const node of chain) {
-    explicitSizeBits ??= parseSvdBitWidth(
-      xmlFirstChildTrimmedText(node.element, "size"),
-    );
+    explicitSizeBits ??= readCachedSvdBitWidth(node.element, ctx.caches);
     description ??= normalizedSvdDescription(
       node.element,
       ctx.caches.descCache,
     );
     if (dimOutcome.kind === "none" && !node.crossedInstanceBefore) {
-      const candidateDim = parseSvdDimSpec(node.element);
+      const candidateDim = readCachedSvdDimSpec(node.element, ctx.caches);
       if (candidateDim.kind !== "none") dimOutcome = candidateDim;
     }
   }
@@ -216,6 +212,7 @@ const resolveTreeTemplate = (
       mergedChildren,
       chRes.value,
       ctx.chargeChars,
+      ctx.caches,
     );
     if (!nextMerged.ok) return nextMerged;
     mergedChildren = nextMerged.value;
@@ -249,6 +246,7 @@ export interface ExpandSvdRegisterTreeContext {
   readonly caches: SvdTreeCaches;
   readonly skipped: string[];
   readonly includeDescriptions: boolean;
+  readonly workItemCost?: number;
 }
 
 const projectExpandedChars = (spec: {
@@ -260,6 +258,7 @@ const projectExpandedChars = (spec: {
   readonly peripheralNameLen: number;
   readonly desc: string | null;
   readonly includeDescriptions: boolean;
+  readonly workItemCost: number;
 }): number => {
   const count = spec.dimSpec === null ? 1 : spec.dimSpec.dim;
   const placeholderCount =
@@ -272,12 +271,17 @@ const projectExpandedChars = (spec: {
         ? spec.rawName.length
         : projectedSvdDimNameLength(spec.rawName, placeholderCount, token);
     if (spec.tag === "cluster") {
-      total += spec.prefixLen + nameLen + CHAR_COST_PER_WORK_ITEM;
+      total += spec.prefixLen + nameLen + spec.workItemCost;
     } else {
       const descLen = spec.includeDescriptions
         ? (spec.desc?.length ?? nameLen)
         : 0;
-      total += spec.peripheralNameLen + spec.prefixLen + nameLen + descLen + 1;
+      total +=
+        spec.peripheralNameLen +
+        spec.prefixLen +
+        nameLen +
+        descLen +
+        spec.workItemCost;
     }
   }
   return total;
@@ -307,10 +311,9 @@ const emitTreeItemInstances = (spec: {
   const count = dimSpec === null ? 1 : dimSpec.dim;
   let tokens: readonly string[] = [""];
   if (dimSpec !== null) {
-    const dimIndexOwner =
-      xmlFirstChildTrimmedText(itemEl, "dimIndex") !== null
-        ? itemEl
-        : dimSpec.sourceElement;
+    const dimIndexOwner = hasCachedSvdOwnDimIndex(itemEl, ctx.caches)
+      ? itemEl
+      : dimSpec.sourceElement;
     const tokensRes = resolveSvdDimTokens(
       dimIndexOwner,
       count,
@@ -331,6 +334,7 @@ const emitTreeItemInstances = (spec: {
       peripheralNameLen: ctx.peripheralName.length,
       desc: resolved.description,
       includeDescriptions: ctx.includeDescriptions,
+      workItemCost: ctx.workItemCost ?? CHAR_COST_PER_WORK_ITEM,
     }),
   );
   if (charErr !== null) return err(charErr);
@@ -408,10 +412,7 @@ export const expandSvdRegisterTree = (
     for (const itemEl of work.children) {
       const tag = itemEl.localName;
       if (tag !== "register" && tag !== "cluster") continue;
-      const rawName = xmlFirstChildTrimmedText(itemEl, "name");
-      const offset = parseSvdBigUint(
-        xmlFirstChildTrimmedText(itemEl, "addressOffset"),
-      );
+      const { rawName, offset } = readCachedSvdItemIdentity(itemEl, ctx.caches);
       if (rawName === null || offset === null) continue;
 
       const resolvedRes = resolveTreeTemplate(itemEl, tag, rawName, {
@@ -420,6 +421,7 @@ export const expandSvdRegisterTree = (
         peripheralElements: ctx.peripheralElements,
         chargeChars: ctx.chargeChars,
         caches: ctx.caches,
+        workItemCost: ctx.workItemCost ?? CHAR_COST_PER_WORK_ITEM,
       });
       if (!resolvedRes.ok) return resolvedRes;
       const emitRes = emitTreeItemInstances({

@@ -1270,4 +1270,71 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
       ["P0_SINGLE", 0x30n],
     ]);
   });
+
+  it("caches leading-zero SVD numeric fields across nested cluster instances", () => {
+    const paddedOffset = `0x${"0".repeat(1_048_576)}4`;
+    const start = performance.now();
+    const parsed = parseCmsisSvd(`
+      <device><name>PaddedNumericSvd</name><peripherals>
+        <peripheral>
+          <name>P0</name>
+          <baseAddress>0x40000000</baseAddress>
+          <registers>
+            <cluster>
+              <dim>8</dim>
+              <dimIncrement>0x10000</dimIncrement>
+              <name>OUTER%s</name>
+              <addressOffset>0x0</addressOffset>
+              <cluster>
+                <dim>1024</dim>
+                <dimIncrement>0x10</dimIncrement>
+                <name>INNER%s</name>
+                <addressOffset>0x0</addressOffset>
+                <register>
+                  <name>R0</name>
+                  <addressOffset>${paddedOffset}</addressOffset>
+                </register>
+              </cluster>
+            </cluster>
+          </registers>
+        </peripheral>
+      </peripherals></device>
+    `);
+    expect(performance.now() - start).toBeLessThan(2_000);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.peripherals[0]?.registers).toHaveLength(8_192);
+    const hit = lookupCustomPeripheral(0x4000_0004n, parsed.value);
+    expect(hit?.kind === "matched" ? hit.register?.mnemonic : null).toBe(
+      "P0_OUTER0_INNER0_R0",
+    );
+  });
+
+  it("preserves the 16 MiB custom SVD expanded-text allowance above the 1 MiB MMIO default", () => {
+    const desc1KiB = "D".repeat(1024);
+    const parsed = parseCmsisSvd(`
+      <device><name>LargeDescArraySvd</name><peripherals>
+        <peripheral>
+          <name>P0</name>
+          <baseAddress>0x40000000</baseAddress>
+          <registers>
+            <register>
+              <dim>1024</dim>
+              <dimIncrement>0x4</dimIncrement>
+              <name>REG%s</name>
+              <description>${desc1KiB}</description>
+              <addressOffset>0x0</addressOffset>
+            </register>
+          </registers>
+        </peripheral>
+      </peripherals></device>
+    `);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.peripherals[0]?.registers).toHaveLength(1024);
+    const hit = lookupCustomPeripheral(0x4000_0008n, parsed.value);
+    expect(hit?.kind === "matched" ? hit.register?.name : null).toBe(
+      `P0 ${desc1KiB}`,
+    );
+  });
 });

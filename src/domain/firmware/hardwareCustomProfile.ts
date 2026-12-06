@@ -6,7 +6,6 @@ import type {
 import type { Devicetree } from "./devicetree.js";
 import { err, ok, type Result } from "../result.js";
 import {
-  DEFAULT_SVD_EXPANDED_CHARS,
   MAX_SVD_XML_CHARS,
   MAX_SVD_XML_NODES,
 } from "./firmwareMmio.js";
@@ -1068,6 +1067,9 @@ const projectSvdPeripheralWindow = (
   });
 };
 
+// 16 MiB / 32,768 entries: preserves the 16 MiB expanded-text allowance while bounding expanded structural items under max_svd_expanded_chars.
+const CUSTOM_SVD_WORK_ITEM_COST = 512;
+
 /**
  * Parse a CMSIS-SVD XML description into a `CustomHardwareProfile` via the
  * shared `firmwareSvdPeripherals` owner, preserving peripheral `<addressBlock>`
@@ -1086,7 +1088,8 @@ export const parseCmsisSvd = (
   }
   const parsed = parseSvdPeripheralMap(xml, {
     maxXmlNodes: MAX_SVD_XML_NODES,
-    maxExpandedChars: DEFAULT_SVD_EXPANDED_CHARS,
+    maxExpandedChars: MAX_SVD_XML_CHARS,
+    workItemCost: CUSTOM_SVD_WORK_ITEM_COST,
     includeDetails: true,
     strictAddressBlocks: true,
   });

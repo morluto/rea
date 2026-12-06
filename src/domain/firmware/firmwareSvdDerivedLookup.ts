@@ -16,6 +16,7 @@ export interface DerivedLookupContext {
   readonly peripheralElements: readonly Element[];
   readonly chargeChars: SvdCharCharger;
   readonly caches: SvdTreeCaches;
+  readonly workItemCost: number;
 }
 
 const resolveScopedRootElement = (
@@ -33,6 +34,7 @@ const resolveScopedRootElement = (
     firstPart,
     ctx.chargeChars,
     ctx.caches,
+    ctx.workItemCost,
   );
   if (!sibHit.ok) return sibHit;
   if (sibHit.value?.element.localName === "cluster") {
@@ -48,6 +50,7 @@ const resolveScopedRootElement = (
       firstPart,
       ctx.chargeChars,
       ctx.caches,
+      ctx.workItemCost,
     );
     if (!rootFirst.ok) return rootFirst;
     if (rootFirst.value?.element.localName === "cluster") {
@@ -63,6 +66,7 @@ const resolveScopedRootElement = (
     firstPart,
     ctx.chargeChars,
     ctx.caches,
+    ctx.workItemCost,
   );
   if (!periphHit.ok) return periphHit;
   const regsEl =
@@ -87,6 +91,7 @@ export const lookupSvdDerivedTarget = (
       ref,
       ctx.chargeChars,
       ctx.caches,
+      ctx.workItemCost,
     );
     if (!localHit.ok) return localHit;
     if (localHit.value !== undefined) return ok(localHit.value);
@@ -96,6 +101,7 @@ export const lookupSvdDerivedTarget = (
       ref,
       ctx.chargeChars,
       ctx.caches,
+      ctx.workItemCost,
     );
     return rootHit.ok ? ok(rootHit.value ?? null) : rootHit;
   }
@@ -119,6 +125,7 @@ export const lookupSvdDerivedTarget = (
       parts[idx]!,
       ctx.chargeChars,
       ctx.caches,
+      ctx.workItemCost,
     );
     if (!hit.ok) return hit;
     if (hit.value === undefined) return ok(null);

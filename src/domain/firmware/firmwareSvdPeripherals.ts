@@ -17,6 +17,7 @@ import {
   DEFAULT_SVD_XML_NODES,
 } from "./firmwareMmio.js";
 import {
+  CHAR_COST_PER_WORK_ITEM,
   countSvdDimPlaceholders,
   createSvdTreeCaches,
   formatSvdDimName,
@@ -24,8 +25,9 @@ import {
   mergeSvdTreeChildren,
   parseSvdBigUint,
   parseSvdBitWidth,
-  parseSvdDimSpec,
   projectedSvdDimNameLength,
+  readCachedSvdBitWidth,
+  readCachedSvdDimSpec,
   resolveSvdDimTokens,
   type SvdExpandedRegister,
 } from "./firmwareSvdDim.js";
@@ -93,7 +95,6 @@ const MAX_UINT64 = 0xffff_ffff_ffff_ffffn;
 const MAX_ADDR_SPACE_END = 0x1_0000_0000_0000_0000n;
 const MAX_SKIPPED_DIAGNOSTICS = 32;
 const DEFAULT_UNDECLARED_SPAN = 0x1000n;
-const CHAR_COST_PER_EXPANDED_INTERVAL = 16;
 // not-an-allowance: bounded memoization table evicted on overflow
 const MATCH_CACHE_CAPACITY = 4096;
 // not-an-allowance: bounds total cached reference slots across matchCache entries
@@ -265,6 +266,7 @@ const parsePeripheralAddressBlocks = (spec: {
   readonly pName: string;
   readonly instanceCount: number;
   readonly strictAddressBlocks: boolean;
+  readonly workItemCost: number;
   readonly chargeExpandedChars: (
     chars: number,
   ) => SvdPeripheralParseError | null;
@@ -286,7 +288,7 @@ const parsePeripheralAddressBlocks = (spec: {
     });
   }
   const bulkErr = spec.chargeExpandedChars(
-    spec.instanceCount * blockEls.length * CHAR_COST_PER_EXPANDED_INTERVAL,
+    spec.instanceCount * blockEls.length * spec.workItemCost,
   );
   if (bulkErr !== null) return err(bulkErr);
   const rawBlocks: SvdAddressBlockRange[] = [];
@@ -332,6 +334,7 @@ const parsePeripheralAddressBlocks = (spec: {
 export interface ParseSvdPeripheralMapOptions {
   readonly maxXmlNodes?: number;
   readonly maxExpandedChars?: number;
+  readonly workItemCost?: number;
   readonly includeDetails?: boolean;
   readonly strictAddressBlocks?: boolean;
 }
@@ -344,6 +347,7 @@ export const parseSvdPeripheralMap = (
   const maxXmlNodes = options?.maxXmlNodes ?? DEFAULT_SVD_XML_NODES;
   const maxExpandedChars =
     options?.maxExpandedChars ?? DEFAULT_SVD_EXPANDED_CHARS;
+  const workItemCost = options?.workItemCost ?? CHAR_COST_PER_WORK_ITEM;
   const includeDetails = options?.includeDetails ?? false;
   const strictAddressBlocks = options?.strictAddressBlocks ?? false;
 
@@ -406,7 +410,7 @@ export const parseSvdPeripheralMap = (
       continue;
     }
 
-    const dimOutcome = parseSvdDimSpec(pEl);
+    const dimOutcome = readCachedSvdDimSpec(pEl, caches);
     if (dimOutcome.kind === "invalid") {
       if (skipped.length < MAX_SKIPPED_DIAGNOSTICS) {
         skipped.push(
@@ -439,7 +443,8 @@ export const parseSvdPeripheralMap = (
         dimSpec === null
           ? pName.length
           : projectedSvdDimNameLength(pName, placeholderCount, token);
-      nameChars += len + (includeDetails ? (groupName?.length ?? 0) : 0);
+      nameChars +=
+        len + workItemCost + (includeDetails ? (groupName?.length ?? 0) : 0);
     }
     const nameErr = chargeExpandedChars(nameChars);
     if (nameErr !== null) return err(nameErr);
@@ -449,6 +454,7 @@ export const parseSvdPeripheralMap = (
       pName,
       instanceCount: count,
       strictAddressBlocks,
+      workItemCost,
       chargeExpandedChars,
       skipped,
     });
@@ -468,7 +474,7 @@ export const parseSvdPeripheralMap = (
     }
 
     const derivedFrom = xmlTrimmedAttribute(pEl, "derivedFrom");
-    const ownSizeBits = parseSvdBitWidth(xmlFirstChildTrimmedText(pEl, "size"));
+    const ownSizeBits = readCachedSvdBitWidth(pEl, caches);
     const step = dimSpec?.dimIncrement ?? 0n;
 
     for (let idx = 0; idx < count; idx += 1) {
@@ -586,7 +592,7 @@ export const parseSvdPeripheralMap = (
               node.name.length * 2 +
               reg.name.length +
               (reg.description?.length ?? reg.name.length) +
-              4;
+              workItemCost;
           }
           const charErr = chargeExpandedChars(inheritedChars);
           if (charErr !== null) return err(charErr);
@@ -610,6 +616,7 @@ export const parseSvdPeripheralMap = (
         parent?.mergedRegChildren ?? [],
         node.ownRegChildren,
         chargeExpandedChars,
+        caches,
       );
       if (!mergedRes.ok) return mergedRes;
       const expandedRes = expandSvdRegisterTree(mergedRes.value, {
@@ -619,6 +626,7 @@ export const parseSvdPeripheralMap = (
         caches,
         skipped,
         includeDescriptions: includeDetails,
+        workItemCost,
       });
       if (!expandedRes.ok) return expandedRes;
       const indexed = indexExpandedRegisters(
@@ -667,9 +675,7 @@ export const parseSvdPeripheralMap = (
         layout.rawAddressBlocks?.length ?? 0,
       );
       if (intervalCount > 0) {
-        const intervalErr = chargeExpandedChars(
-          intervalCount * CHAR_COST_PER_EXPANDED_INTERVAL,
-        );
+        const intervalErr = chargeExpandedChars(intervalCount * workItemCost);
         if (intervalErr !== null) return err(intervalErr);
       }
     }

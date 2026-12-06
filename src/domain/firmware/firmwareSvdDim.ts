@@ -186,6 +186,11 @@ interface SvdElementNameIndex {
   dimByName: Map<string, IndexedElementHit> | null;
 }
 
+export interface SvdTreeItemIdentity {
+  readonly rawName: string | null;
+  readonly offset: bigint | null;
+}
+
 export interface SvdTreeCaches {
   readonly descCache: WeakMap<Element, string | null>;
   readonly dimTokenCache: WeakMap<Element, readonly string[]>;
@@ -194,6 +199,10 @@ export interface SvdTreeCaches {
   readonly peripheralNameCache: WeakMap<Element, string | null>;
   readonly peripheralRegistersCache: WeakMap<Element, Element | null>;
   readonly elementIndexCache: WeakMap<readonly Element[], SvdElementNameIndex>;
+  readonly itemIdentityCache: WeakMap<Element, SvdTreeItemIdentity>;
+  readonly dimSpecCache: WeakMap<Element, SvdDimParseOutcome>;
+  readonly bitWidthCache: WeakMap<Element, number | null>;
+  readonly hasOwnDimIndexCache: WeakMap<Element, boolean>;
 }
 
 export const createSvdTreeCaches = (): SvdTreeCaches => ({
@@ -204,7 +213,63 @@ export const createSvdTreeCaches = (): SvdTreeCaches => ({
   peripheralNameCache: new WeakMap(),
   peripheralRegistersCache: new WeakMap(),
   elementIndexCache: new WeakMap(),
+  itemIdentityCache: new WeakMap(),
+  dimSpecCache: new WeakMap(),
+  bitWidthCache: new WeakMap(),
+  hasOwnDimIndexCache: new WeakMap(),
 });
+
+/** Read and cache `<name>` and `<addressOffset>` once per `<register>`/`<cluster>` element. */
+export const readCachedSvdItemIdentity = (
+  element: Element,
+  caches: SvdTreeCaches,
+): SvdTreeItemIdentity => {
+  const cached = caches.itemIdentityCache.get(element);
+  if (cached !== undefined) return cached;
+  const identity: SvdTreeItemIdentity = {
+    rawName: xmlFirstChildTrimmedText(element, "name"),
+    offset: parseSvdBigUint(xmlFirstChildTrimmedText(element, "addressOffset")),
+  };
+  caches.itemIdentityCache.set(element, identity);
+  return identity;
+};
+
+/** Parse and cache `<dim>`/`<dimIncrement>` once per element across cluster expansions. */
+export const readCachedSvdDimSpec = (
+  element: Element,
+  caches: SvdTreeCaches,
+): SvdDimParseOutcome => {
+  const cached = caches.dimSpecCache.get(element);
+  if (cached !== undefined) return cached;
+  const outcome = parseSvdDimSpec(element);
+  caches.dimSpecCache.set(element, outcome);
+  return outcome;
+};
+
+/** Parse and cache `<size>` once per element across cluster expansions. */
+export const readCachedSvdBitWidth = (
+  element: Element,
+  caches: SvdTreeCaches,
+): number | null => {
+  if (caches.bitWidthCache.has(element)) {
+    return caches.bitWidthCache.get(element) ?? null;
+  }
+  const bits = parseSvdBitWidth(xmlFirstChildTrimmedText(element, "size"));
+  caches.bitWidthCache.set(element, bits);
+  return bits;
+};
+
+/** Check and cache whether an element directly declares `<dimIndex>`. */
+export const hasCachedSvdOwnDimIndex = (
+  element: Element,
+  caches: SvdTreeCaches,
+): boolean => {
+  const cached = caches.hasOwnDimIndexCache.get(element);
+  if (cached !== undefined) return cached;
+  const hasOwn = xmlFirstChildTrimmedText(element, "dimIndex") !== null;
+  caches.hasOwnDimIndexCache.set(element, hasOwn);
+  return hasOwn;
+};
 
 export const resolveSvdDimTokens = (
   element: Element,
@@ -258,10 +323,7 @@ export const getPrunedSvdTreeChildren = (
     const tag = child.localName;
     if (tag !== "register" && tag !== "cluster") continue;
     rawVisited += 1;
-    const rawName = xmlFirstChildTrimmedText(child, "name");
-    const offset = parseSvdBigUint(
-      xmlFirstChildTrimmedText(child, "addressOffset"),
-    );
+    const { rawName, offset } = readCachedSvdItemIdentity(child, caches);
     if (rawName === null || offset === null) {
       if (skipped !== undefined && skipped.length < MAX_SKIPPED_DIAGNOSTICS) {
         skipped.push(
@@ -289,6 +351,7 @@ export const mergeSvdTreeChildren = (
   parentChildren: readonly Element[],
   childChildren: readonly Element[],
   chargeChars: SvdCharCharger,
+  caches?: SvdTreeCaches,
 ): Result<readonly Element[], SvdTreeParseError> => {
   if (childChildren.length === 0) return ok(parentChildren);
   if (parentChildren.length === 0) return ok(childChildren);
@@ -298,7 +361,10 @@ export const mergeSvdTreeChildren = (
   const indexByKey = new Map<string, number>();
   for (const list of [parentChildren, childChildren]) {
     for (const el of list) {
-      const rawName = xmlFirstChildTrimmedText(el, "name");
+      const rawName =
+        caches !== undefined
+          ? readCachedSvdItemIdentity(el, caches).rawName
+          : xmlFirstChildTrimmedText(el, "name");
       if (rawName === null) continue;
       const key = `${el.localName}:${rawName}`;
       const existingIdx = indexByKey.get(key);
@@ -383,12 +449,12 @@ const getOrBuildElementIndex = (
   const dimCandidates: SvdDimCandidate[] = [];
   for (let order = 0; order < elements.length; order += 1) {
     const element = elements[order]!;
-    const rawName = xmlFirstChildTrimmedText(element, "name");
+    const rawName = readCachedSvdItemIdentity(element, caches).rawName;
     if (rawName === null) continue;
     if (!exactByName.has(rawName)) {
       exactByName.set(rawName, { element, order });
     }
-    const dimOutcome = parseSvdDimSpec(element);
+    const dimOutcome = readCachedSvdDimSpec(element, caches);
     if (dimOutcome.kind !== "valid") continue;
     dimCandidates.push({
       element,
@@ -411,11 +477,12 @@ const populateDimLookup = (
   index: SvdElementNameIndex,
   chargeChars: SvdCharCharger,
   caches: SvdTreeCaches,
+  workItemCost: number,
 ): Result<ReadonlyMap<string, IndexedElementHit>, SvdTreeParseError> => {
   if (index.dimByName !== null) return ok(index.dimByName);
   const builtDim = new Map<string, IndexedElementHit>();
   for (const candidate of index.dimCandidates) {
-    const stepErr = chargeChars(candidate.count * CHAR_COST_PER_WORK_ITEM);
+    const stepErr = chargeChars(candidate.count * workItemCost);
     if (stepErr !== null) return err(stepErr);
     const tokensRes = resolveSvdDimTokens(
       candidate.element,
@@ -455,6 +522,7 @@ export const findIndexedSvdElementByName = (
   targetName: string,
   chargeChars: SvdCharCharger,
   caches: SvdTreeCaches,
+  workItemCost: number = CHAR_COST_PER_WORK_ITEM,
 ): Result<SvdLookupHit | undefined, SvdTreeParseError> => {
   const stepErr = chargeChars(1);
   if (stepErr !== null) return err(stepErr);
@@ -463,7 +531,7 @@ export const findIndexedSvdElementByName = (
   if (exact !== undefined && exact.order < index.minDimOrder) {
     return ok({ element: exact.element, matchedAsInstance: false });
   }
-  const dimMapRes = populateDimLookup(index, chargeChars, caches);
+  const dimMapRes = populateDimLookup(index, chargeChars, caches, workItemCost);
   if (!dimMapRes.ok) return dimMapRes;
   const dimHit = dimMapRes.value.get(targetName);
   if (
