@@ -39,7 +39,7 @@ export const wxapkgFormatFailure = (detail: string): ArtifactReaderFailure =>
   malformedArtifact("wxapkg", `wxapkg is malformed: ${detail}`);
 
 const wxapkgTruncatedFailure = (detail: string): ArtifactReaderFailure =>
-  truncatedArtifact("wxapkg", `wxapkg is malformed: ${detail}`);
+  truncatedArtifact("wxapkg", `wxapkg is truncated: ${detail}`);
 
 const directoryLimit = (limits: WxapkgReaderLimits) => (): Error =>
   artifactReaderLimitFailure(
