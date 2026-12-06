@@ -37,6 +37,16 @@ import {
 
 const execute = promisify(execFile);
 
+/**
+ * The interpreter itself, as Python reports it. `which python3` can name a
+ * pyenv, asdf or mise shim: a shell script that cannot start once a test
+ * narrows PATH to its runner directory.
+ */
+const python3Executable = async (): Promise<string> =>
+  (
+    await execute("python3", ["-I", "-c", "import sys; print(sys.executable)"])
+  ).stdout.trim();
+
 const program = (path: string, body: string) =>
   writeFile(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
 
@@ -686,7 +696,7 @@ it.skipIf(process.platform === "win32")(
       join(bin, "docker"),
       'if [ "$1" = info ]; then echo /tmp; else exit 0; fi',
     );
-    const python = (await execute("which", ["python3"])).stdout.trim();
+    const python = await python3Executable();
     const clientPython = join(root, "python-client");
     const pythonCalls = join(root, "python-calls");
     await program(
@@ -922,7 +932,7 @@ it("recognizes a gzip runtime archive with a different top folder", async () => 
   );
   expect(facts.archive).toMatchObject({ path: archive, status: "current" });
 
-  const python = (await execute("which", ["python3"])).stdout.trim();
+  const python = await python3Executable();
   const runner = join(bin, "agent-env");
   await writeFile(runner, `#!${python}\nprint('agent-env 0.9.1485')\n`, {
     mode: 0o755,
