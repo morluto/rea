@@ -256,7 +256,9 @@ export const inspectKernelModuleInputSchema = z.strictObject({
     .min(KERNEL_MODULE_READ_BUDGETS.max_file_bytes.minimum)
     .max(KERNEL_MODULE_READ_BUDGETS.max_file_bytes.maximum)
     .default(KERNEL_MODULE_READ_BUDGETS.max_file_bytes.default_value)
-    .describe("Maximum stable artifact bytes to read (default 64 MiB)"),
+    .describe(
+      "Maximum stable artifact bytes to read, and the maximum decoded bytes of a gzip, xz or zstd container (default 64 MiB)",
+    ),
   max_entries: z
     .number()
     .int()
@@ -286,7 +288,7 @@ export const inspectKernelModuleInputSchema = z.strictObject({
 
 /**
  * Observed kernel-module metadata. ET_REL images are applicable. Other ELF
- * types are not applicable. gzip, xz, and zstd containers are unsupported.
+ * types are not applicable. A gzip, xz, or zstd container is decoded in memory within max_file_bytes; one the decoders cannot take is unsupported.
  */
 export const kernelModuleSchema = z.strictObject({
   artifact: z.strictObject({
@@ -303,7 +305,14 @@ export const kernelModuleSchema = z.strictObject({
   compression: z
     .strictObject({
       codec: z.enum(["gzip", "xz", "zstd"]),
-      status: z.literal("unsupported"),
+      status: z
+        .enum(["decoded", "unsupported"])
+        .describe(
+          "decoded: the whole-file container was decoded in memory within max_file_bytes and the ELF inspected. unsupported: the container was not decoded.",
+        ),
+      decoded_bytes: uint
+        .nullable()
+        .describe("Decoded ELF size when decoded, otherwise null"),
     })
     .nullable(),
   next_probe: z
