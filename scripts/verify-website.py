@@ -35,8 +35,7 @@ def markdown_ids(path):
     """Collect GitHub heading anchors and explicit HTML IDs in local Markdown."""
     tokens = parse_markdown(path.read_text(encoding="utf-8"))
     parser = HtmlReferences()
-    identifiers = set()
-    counts = {}
+    next_suffix = {}
     for index, token in enumerate(tokens):
         if token.type == "html_block":
             parser.feed(token.content)
@@ -48,11 +47,13 @@ def markdown_ids(path):
             continue
         text = "".join(heading_text(tokens[index + 1].children or ())).lower()
         slug = "".join(c for c in text if c in "-_ " or unicodedata.category(c)[0] in "LN").replace(" ", "-")
-        count = counts.get(slug, 0)
-        identifiers.add(f"{slug}-{count}" if count else slug)
-        counts[slug] = count + 1
+        identifier = slug
+        while identifier in next_suffix:
+            identifier = f"{slug}-{next_suffix[slug]}"
+            next_suffix[slug] += 1
+        next_suffix[identifier] = 1
     parser.close()
-    return identifiers | parser.ids
+    return parser.ids.union(next_suffix)
 
 
 def checked_references(references, label, errors, *, obsolete_hint=""):
