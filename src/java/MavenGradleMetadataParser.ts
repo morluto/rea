@@ -541,6 +541,19 @@ const parseGradle = (
     packaging: null,
   };
   unresolved.coordinates(coordinates, "project", null, false);
+  let componentMetadata:
+    | ReturnType<typeof redactRecordedTransportUrl>
+    | null
+    | undefined;
+  if (component !== null) {
+    if (component.url === undefined) componentMetadata = null;
+    else if (typeof component.url === "string")
+      componentMetadata = redactRecordedTransportUrl(component.url);
+    else
+      limitations.push(
+        "Gradle component.url is not a string. The component metadata location is unknown.",
+      );
+  }
   const createdBy = gradleObject(parsed.createdBy, "createdBy");
   const createdGradle = gradleObject(createdBy?.gradle, "createdBy.gradle");
   // Count each expanded collection before any report record is built.
@@ -653,6 +666,9 @@ const parseGradle = (
     dependency_management,
     gradle: {
       format_version,
+      ...(componentMetadata === undefined
+        ? {}
+        : { component_metadata: componentMetadata }),
       created_by_gradle:
         createdGradle === null ? null : gradleText(createdGradle.version),
       variants: gradleVariants,
