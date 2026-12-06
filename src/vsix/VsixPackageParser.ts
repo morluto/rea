@@ -20,6 +20,7 @@ import {
   zipEntryNameLimitations,
   throwZipPackageFailure,
   ZIP_READER_OPTIONS,
+  ZIP_ZSTANDARD_WINDOW_CEILING,
   zipEntryPath,
   zipListingCoverage,
   zipLocalRecord,
@@ -1056,7 +1057,15 @@ export const parseVsixPackage = async (
               limitations,
             );
         } catch (cause: unknown) {
-          if (!(cause instanceof ParseFailureError)) throw cause;
+          const windowRefused =
+            cause instanceof ArtifactReaderFailure &&
+            cause.reason === "limit" &&
+            cause.fixedAllowance === ZIP_ZSTANDARD_WINDOW_CEILING;
+          if (
+            signal?.aborted ||
+            (!(cause instanceof ParseFailureError) && !windowRefused)
+          )
+            throw cause;
           limitations.push(
             `Could not read default command titles from ${DEFAULT_COMMAND_TITLES_PATH}: ${cause.message}`,
           );

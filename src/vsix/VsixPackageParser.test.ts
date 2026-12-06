@@ -1215,6 +1215,49 @@ it("keeps a Zstandard decoder window refusal as a memory limit instead of a malf
   }
 });
 
+it("retains command declarations when the optional titles need a larger Zstandard window", async () => {
+  const command = { command: "demo.run", title: "%demo.title%" };
+  const bytes = await vsixPackageFixture({
+    packageJson: JSON.stringify({
+      ...JSON.parse(defaultPackageJson),
+      contributes: { commands: [command] },
+    }),
+    extraMembers: { "extension/package.nls.json": '{"demo.title":"Run Demo"}' },
+  });
+  const original = ZipReader.prototype.getEntriesGenerator;
+  const enumeration = vi
+    .spyOn(ZipReader.prototype, "getEntriesGenerator")
+    .mockImplementation(async function* (this: ZipReader<unknown>, options) {
+      for await (const entry of original.call(this, options)) {
+        if (
+          entry.filename === "extension/package.nls.json" &&
+          !entry.directory
+        ) {
+          entry.compressionMethod = 93;
+          entry.getData = () =>
+            Promise.reject(
+              Object.assign(new Error("Frame requires too much memory"), {
+                code: "ZSTD_error_frameParameter_windowTooLarge",
+              }),
+            );
+        }
+        yield entry;
+      }
+      return true;
+    });
+  try {
+    const result = await parseVsixPackage(bytes, artifactOf(bytes), defaults);
+    expect(result.contributes.commands).toEqual([command]);
+    expect(result.limitations).toContainEqual(
+      expect.stringMatching(
+        /package\.nls\.json: ZIP Zstandard member requires a decoder window/u,
+      ),
+    );
+  } finally {
+    enumeration.mockRestore();
+  }
+});
+
 it("keeps activation events literal before classifying them as eager", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
