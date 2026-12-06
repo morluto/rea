@@ -1343,14 +1343,19 @@ const scriptsDimension = (
   for (const identity of new Set([...previous.keys(), ...next.keys()])) {
     const prior = previous.get(identity) ?? [];
     const later = next.get(identity) ?? [];
+    const bothObserved = prior.length > 0 && later.length > 0;
     const all = [...prior, ...later];
-    const fields = (
-      ["cdp_hash", "length", "is_module", "language"] as const
-    ).filter((field) => all.every((script) => script[field] !== null));
+    const metadataFields = [
+      "cdp_hash",
+      "length",
+      "is_module",
+      "language",
+    ] as const;
+    const fields = metadataFields.filter((field) =>
+      all.every((script) => script[field] !== null),
+    );
     const sourceComparable =
-      prior.length > 0 &&
-      later.length > 0 &&
-      all.every((script) => script.source.included);
+      bothObserved && all.every((script) => script.source.included);
     const mapComparable =
       prior.every(
         (script) => script.source_map_url !== null || !beforeMayOmitDeclaration,
@@ -1361,12 +1366,6 @@ const scriptsDimension = (
     // Match declarations only within the same fully observed metadata group.
     // An omitted declaration can explain one value in its own group, not a
     // declaration associated with a different observed script hash.
-    const metadataFields = [
-      "cdp_hash",
-      "length",
-      "is_module",
-      "language",
-    ] as const;
     type ScriptMetadata = Partial<
       Record<
         (typeof metadataFields)[number] | "source_sha256",
@@ -1421,8 +1420,7 @@ const scriptsDimension = (
     };
     const provenMapDifference =
       !mapComparable &&
-      prior.length > 0 &&
-      later.length > 0 &&
+      bothObserved &&
       ((afterComplete &&
         mapFactsExceed(
           prior,
@@ -1437,11 +1435,9 @@ const scriptsDimension = (
             prior,
             beforeMayOmitDeclaration,
           )));
-    if (prior.length > 0 && later.length > 0 && !mapComparable)
-      valuesComplete = false;
+    if (bothObserved && !mapComparable) valuesComplete = false;
     if (
-      prior.length > 0 &&
-      later.length > 0 &&
+      bothObserved &&
       (!fields.includes("length") ||
         !fields.includes("is_module") ||
         !fields.includes("language") ||
@@ -1470,22 +1466,15 @@ const scriptsDimension = (
       !(afterComplete && !samplesContained(priorSamples, laterSamples))
     )
       continue;
+    const sampleDigest = (samples: string[], side: "before" | "after") =>
+      digestCanonicalValue({
+        samples: samples.sort(),
+        proof: provenMapDifference ? side : null,
+      });
     if (prior.length > 0)
-      left.set(
-        identity,
-        digestCanonicalValue({
-          samples: priorSamples.sort(),
-          proof: provenMapDifference ? "before" : null,
-        }),
-      );
+      left.set(identity, sampleDigest(priorSamples, "before"));
     if (later.length > 0)
-      right.set(
-        identity,
-        digestCanonicalValue({
-          samples: laterSamples.sort(),
-          proof: provenMapDifference ? "after" : null,
-        }),
-      );
+      right.set(identity, sampleDigest(laterSamples, "after"));
   }
   return compareDimension(
     left,
@@ -1577,6 +1566,10 @@ const accessibilityProjection = (
 const storageKeysComparable = (inspection: WebPageInspection): boolean =>
   sectionsComplete(inspection, ["storage_keys"]);
 
+const storageFingerprintKey = (
+  fingerprint: WebPageInspection["storage"]["content_fingerprints"][number],
+) => `${fingerprint.scope}:${fingerprint.identity_sha256}`;
+
 const storageMap = (
   storage: WebPageInspection["storage"],
   includeKeys: boolean,
@@ -1610,7 +1603,7 @@ const storageMap = (
     add("cache", storage.cache_names);
   }
   for (const fingerprint of storage.content_fingerprints) {
-    const identity = `${fingerprint.scope}:${fingerprint.identity_sha256}`;
+    const identity = storageFingerprintKey(fingerprint);
     if (!fingerprintIdentities.has(identity)) continue;
     map.set(
       `storage:content:${identity}`,
@@ -1624,30 +1617,20 @@ const storageFingerprintIdentities = (
   before: WebPageInspection["storage"],
   after: WebPageInspection["storage"],
 ): ReadonlySet<string> => {
-  const beforeComplete = completeStorageFingerprints(before);
-  const afterComplete = completeStorageFingerprints(after);
-  const bothComplete =
-    before.fingerprints_complete && after.fingerprints_complete;
-  return bothComplete
-    ? new Set([...beforeComplete.keys(), ...afterComplete.keys()])
-    : new Set(
-        [...beforeComplete.keys()].filter((identity) =>
-          afterComplete.has(identity),
-        ),
-      );
+  const beforeComplete = completeStorageFingerprintKeys(before);
+  const afterComplete = completeStorageFingerprintKeys(after);
+  if (before.fingerprints_complete && after.fingerprints_complete)
+    return new Set([...beforeComplete, ...afterComplete]);
+  return new Set(
+    [...beforeComplete].filter((identity) => afterComplete.has(identity)),
+  );
 };
 
-const completeStorageFingerprints = (
+const completeStorageFingerprintKeys = (
   storage: WebPageInspection["storage"],
-): ReadonlyMap<
-  string,
-  WebPageInspection["storage"]["content_fingerprints"][number]
-> =>
-  new Map(
-    storage.content_fingerprints
-      .filter(({ complete }) => complete)
-      .map((fingerprint) => [
-        `${fingerprint.scope}:${fingerprint.identity_sha256}`,
-        fingerprint,
-      ]),
-  );
+): ReadonlySet<string> => {
+  const keys = new Set<string>();
+  for (const fingerprint of storage.content_fingerprints)
+    if (fingerprint.complete) keys.add(storageFingerprintKey(fingerprint));
+  return keys;
+};

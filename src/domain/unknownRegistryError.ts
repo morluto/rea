@@ -3,7 +3,7 @@ import { AnalysisError } from "./analysisErrorBase.js";
 
 /** Registry facts only the refusing ledger knows, for the caller's next step. */
 export interface UnknownRegistryFacts {
-  /** The stored head's revision, reported with a revision conflict. */
+  /** the stored head's revision for a duplicate creation or revision conflict. */
   readonly currentRevision?: number;
   /** The stored unknown that a duplicate record would have created. */
   readonly existingUnknownId?: string;

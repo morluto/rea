@@ -61,6 +61,12 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
       "tests/boundary/mcp/dwarfUnitsMcp.test.ts",
     ],
   },
+  nativeToolchain: {
+    cases: [
+      "tests/acceptance/nativeToolchainCli.test.ts",
+      "tests/boundary/mcp/nativeToolchainMcp.test.ts",
+    ],
+  },
   electronActiveObservation: {
     cases: ["tests/acceptance/applications/electronBlankPathCli.test.ts"],
   },
@@ -84,6 +90,15 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   espNvs: { cases: ["tests/boundary/mcp/espNvsMcpCli.test.ts"] },
   evmInterface: { cases: ["tests/boundary/mcp/evmInterfaceMcp.test.ts"] },
   firmwareAnalysis: { cases: ["tests/boundary/mcp/firmwareMcp.test.ts"] },
+  firmwareArchitectureCandidates: {
+    cases: ["tests/boundary/mcp/firmwareArchitectureCandidatesMcpCli.test.ts"],
+  },
+  firmwareMmio: {
+    cases: [
+      "tests/boundary/mcp/firmwareMmioLiteralPoolMcpCli.test.ts",
+      "tests/boundary/mcp/firmwareMmioSplitImmediateMcpCli.test.ts",
+    ],
+  },
   firmwareVectorTable: {
     cases: ["tests/boundary/mcp/firmwareVectorTableMcpCli.test.ts"],
   },
@@ -157,6 +172,8 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   vsixPackage: { cases: ["tests/acceptance/vsixPackageCli.test.ts"] },
   ociImageLayout: { cases: ["tests/acceptance/ociImageLayoutCli.test.ts"] },
   pythonPyc: { cases: ["tests/acceptance/pythonPycCli.test.ts"] },
+  baml: { cases: ["tests/acceptance/bamlCli.test.ts"] },
+  uniffiLibrary: { cases: ["tests/acceptance/uniffiLibraryCli.test.ts"] },
   recordedCrash: { cases: ["tests/boundary/mcp/recordedCrashMcp.test.ts"] },
   releaseExposure: { cases: ["tests/acceptance/releaseExposureCli.test.ts"] },
   reverseEngineering: {

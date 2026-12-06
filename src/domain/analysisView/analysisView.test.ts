@@ -991,14 +991,10 @@ it("counts retained range observations including repeats and skips unavailable l
   const parent = javascriptParent(
     analysisViewBindJavaScriptGraphs(analysis, graph),
   );
-  const references = projectAnalysisView(parent, {
-    kind: "javascript",
-    collection: "modules",
-    projection: "references",
-    where: {},
-    offset: 0,
-    limit: 1,
-  });
+  const references = projectAnalysisView(
+    parent,
+    moduleReferencesPage({}, 0, 1),
+  );
   const item = projectAnalysisView(parent, {
     kind: "item",
     collection: "modules",
@@ -1089,14 +1085,7 @@ it("keeps mixed observation support distinct instead of promoting a module to ob
   });
   const result = projectAnalysisView(
     javascriptParent(analysisViewBindJavaScriptGraphs(analysis, graph)),
-    {
-      kind: "javascript",
-      collection: "modules",
-      projection: "references",
-      where: {},
-      offset: 0,
-      limit: 1,
-    },
+    moduleReferencesPage({}, 0, 1),
   );
   if (!result.ok) throw result.error;
   if (result.value.kind !== "javascript")
@@ -1167,14 +1156,7 @@ it("rejects ambiguous JavaScript module paths with candidate node ids", () => {
       },
     ],
   });
-  const view = {
-    kind: "javascript",
-    collection: "modules",
-    projection: "references",
-    where: { path: "renderer.js" },
-    offset: 0,
-    limit: 1,
-  } as const;
+  const view = moduleReferencesPage({ path: "renderer.js" }, 0, 1);
   const ids: string[] = [];
   for (const offset of [0, 1, 2, Number.MAX_SAFE_INTEGER]) {
     const page = projectAnalysisView(parent, { ...view, offset });
@@ -1380,14 +1362,10 @@ it("pages actual modules, including unknown and empty paths, without unrelated r
     [null, "javascript-module"],
     ["", "source-module"],
   ] as const) {
-    const references = projectAnalysisView(parent, {
-      kind: "javascript",
-      collection: "modules",
-      projection: "references",
-      where: { path },
-      offset: 0,
-      limit: 1,
-    });
+    const references = projectAnalysisView(
+      parent,
+      moduleReferencesPage({ path }, 0, 1),
+    );
     if (!references.ok) throw references.error;
     expect(references.value).toMatchObject({
       rows: [{ path, kind }],
@@ -1633,22 +1611,8 @@ it.each(["partial", "unknown"] as const)(
     });
     for (const view of [
       { kind: "page", collection: "modules", offset: 0, limit: 10 },
-      {
-        kind: "javascript",
-        collection: "modules",
-        projection: "references",
-        where: {},
-        offset: 0,
-        limit: 10,
-      },
-      {
-        kind: "javascript",
-        collection: "modules",
-        projection: "references",
-        where: { path: "not-retained.js" },
-        offset: 0,
-        limit: 10,
-      },
+      moduleReferencesPage({}, 0, 10),
+      moduleReferencesPage({ path: "not-retained.js" }, 0, 10),
       {
         kind: "item",
         collection: "modules",
@@ -2097,38 +2061,10 @@ it("preserves exact parity and WeakMap reuse for indexed JavaScript module and f
       { kind: "item", collection: "modules", selector: { path: "a.js" } },
       { kind: "item", collection: "modules", selector: { path: "none.js" } },
       { kind: "page", collection: "modules", offset: 1, limit: 2 },
-      {
-        kind: "javascript",
-        collection: "modules",
-        projection: "references",
-        where: {},
-        offset: 1,
-        limit: 2,
-      },
-      {
-        kind: "javascript",
-        collection: "modules",
-        projection: "references",
-        where: { path: "b.js" },
-        offset: 0,
-        limit: 10,
-      },
-      {
-        kind: "javascript",
-        collection: "modules",
-        projection: "references",
-        where: { kind: "javascript-module" },
-        offset: 0,
-        limit: 10,
-      },
-      {
-        kind: "javascript",
-        collection: "modules",
-        projection: "references",
-        where: { kind: "javascript-asset", path: "b.js" },
-        offset: 0,
-        limit: 10,
-      },
+      moduleReferencesPage({}, 1, 2),
+      moduleReferencesPage({ path: "b.js" }, 0, 10),
+      moduleReferencesPage({ kind: "javascript-module" }, 0, 10),
+      moduleReferencesPage({ kind: "javascript-asset", path: "b.js" }, 0, 10),
       {
         kind: "javascript-facts",
         where: {},
@@ -2193,6 +2129,24 @@ it("preserves exact parity and WeakMap reuse for indexed JavaScript module and f
   } finally {
     parseSpy.mockRestore();
   }
+});
+
+const moduleReferencesPage = (
+  where: NonNullable<
+    Extract<
+      AnalysisViewRequest,
+      { kind: "javascript"; projection: "references" }
+    >["where"]
+  >,
+  offset: number,
+  limit: number,
+) => ({
+  kind: "javascript" as const,
+  collection: "modules" as const,
+  projection: "references" as const,
+  where,
+  offset,
+  limit,
 });
 
 const tagFactsPage = (
@@ -2357,8 +2311,7 @@ const interleavedFactsJavaScriptAnalysis = () => {
   return analysisViewBindJavaScriptGraphs(base, graph);
 };
 
-it("paginates multi-bucket JavaScript facts with exact parity across kinds, paths, and combined filters", () => {
-  const analysis = interleavedFactsJavaScriptAnalysis();
+const factViewParents = (analysis = interleavedFactsJavaScriptAnalysis()) => {
   const unsealed = javascriptParent(analysis);
   const sealedResult = freezeJsonSnapshot(structuredClone(analysis));
   const sealed: AnalysisViewParent = {
@@ -2367,6 +2320,12 @@ it("paginates multi-bucket JavaScript facts with exact parity across kinds, path
     normalizedResult: sealedResult,
   };
   const sealedNodes = (sealedResult as typeof analysis).graph.nodes;
+  return { analysis, unsealed, sealedResult, sealed, sealedNodes };
+};
+
+it("paginates multi-bucket JavaScript facts with exact parity across kinds, paths, and combined filters", () => {
+  const { analysis, unsealed, sealedResult, sealed, sealedNodes } =
+    factViewParents();
 
   const whereModes: readonly {
     readonly paths?: readonly string[];
@@ -2522,15 +2481,8 @@ it("matches unindexed output across large-offset multi-bucket seek thresholds", 
     nodes: [base.graph.nodes[0]!, ...nodes],
     edges: [],
   });
-  const analysis = analysisViewBindJavaScriptGraphs(base, graph);
-  const unsealed = javascriptParent(analysis);
-  const sealedResult = freezeJsonSnapshot(structuredClone(analysis));
-  const sealed: AnalysisViewParent = {
-    ...unsealed,
-    sealedResult: true,
-    normalizedResult: sealedResult,
-  };
-  const sealedNodes = (sealedResult as typeof analysis).graph.nodes;
+  const { analysis, unsealed, sealedResult, sealed, sealedNodes } =
+    factViewParents(analysisViewBindJavaScriptGraphs(base, graph));
   const total = 640; // 160 * 4 across 9 (kind, path) buckets; seekThreshold = max(64, 9 * 8) = 72
 
   for (const [offset, limit] of [
@@ -2561,15 +2513,8 @@ it("matches unindexed output across large-offset multi-bucket seek thresholds", 
 });
 
 it("handles missing buckets, deduplicated filters, and single-bucket fallback", () => {
-  const analysis = interleavedFactsJavaScriptAnalysis();
-  const unsealed = javascriptParent(analysis);
-  const sealedResult = freezeJsonSnapshot(structuredClone(analysis));
-  const sealed: AnalysisViewParent = {
-    ...unsealed,
-    sealedResult: true,
-    normalizedResult: sealedResult,
-  };
-  const sealedNodes = (sealedResult as typeof analysis).graph.nodes;
+  const { analysis, unsealed, sealedResult, sealed, sealedNodes } =
+    factViewParents();
 
   const edgeViews: readonly AnalysisViewRequest[] = [
     // Missing filter values mixed with populated multi-bucket filters
@@ -2631,15 +2576,8 @@ it("handles missing buckets, deduplicated filters, and single-bucket fallback", 
 });
 
 it("enforces limit boundaries and filter-order determinism across cold and warm caches", () => {
-  const analysis = interleavedFactsJavaScriptAnalysis();
-  const unsealed = javascriptParent(analysis);
-  const sealedResult = freezeJsonSnapshot(structuredClone(analysis));
-  const sealed: AnalysisViewParent = {
-    ...unsealed,
-    sealedResult: true,
-    normalizedResult: sealedResult,
-  };
-  const sealedNodes = (sealedResult as typeof analysis).graph.nodes;
+  const { analysis, unsealed, sealedResult, sealed, sealedNodes } =
+    factViewParents();
 
   // Schema rejects limit: 0
   expect(

@@ -4,6 +4,7 @@ import {
   selectByteBoundedViewRows,
 } from "./byteBoundedViewRows.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
+import { filterSet } from "./selectViewRows.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
@@ -56,7 +57,6 @@ type Selection<C extends MemberCollection, T extends Row, K extends keyof T> = {
   readonly identity: readonly K[];
   readonly name?: keyof T;
   readonly declaringType?: keyof T;
-  readonly cacheOwner?: object;
 };
 
 interface CollectionFilterIndex {
@@ -70,12 +70,11 @@ const managedViewIndexes = new WeakMap<
 >();
 
 const getCollectionFilterIndex = <T extends Row>(
-  cacheOwner: object | undefined,
+  cacheOwner: object,
   rows: readonly T[],
   key: keyof T,
 ): CollectionFilterIndex | undefined => {
-  if (cacheOwner === undefined || !isImmutableJsonSnapshot(cacheOwner))
-    return undefined;
+  if (!isImmutableJsonSnapshot(cacheOwner)) return undefined;
   let indexes = managedViewIndexes.get(rows);
   if (indexes === undefined) {
     indexes = new Map();
@@ -102,85 +101,65 @@ const collectionPage = (
   view: ManagedMembersViewRequest,
 ) => {
   const { collection } = view;
+  const select = <C extends MemberCollection, T extends Row, K extends keyof T>(
+    source: Selection<C, T, K>,
+  ) => selectRows(source, view, report);
   switch (collection) {
     case "types":
     case "exported_types":
-      return selectRows<
+      return select<
         typeof collection,
         NonNullable<ManagedMemberInspection[typeof collection]>[number],
         "token" | "row_offset"
-      >(
-        {
-          collection,
-          rows: report[collection],
-          identity: ["token", "row_offset"],
-          name: "name",
-          cacheOwner: report,
-        },
-        view,
-      );
+      >({
+        collection,
+        rows: report[collection],
+        identity: ["token", "row_offset"],
+        name: "name",
+      });
     case "fields":
     case "methods":
-      return selectRows<
+      return select<
         typeof collection,
         ManagedMemberInspection[typeof collection][number],
         "token" | "row_offset" | "declaring_type_token"
-      >(
-        {
-          collection,
-          rows: report[collection],
-          identity: ["token", "row_offset", "declaring_type_token"],
-          name: "name",
-          declaringType: "declaring_type",
-          cacheOwner: report,
-        },
-        view,
-      );
+      >({
+        collection,
+        rows: report[collection],
+        identity: ["token", "row_offset", "declaring_type_token"],
+        name: "name",
+        declaringType: "declaring_type",
+      });
     case "member_refs":
-      return selectRows(
-        {
-          collection,
-          rows: report.member_refs,
-          identity: ["token", "row_offset", "parent_token"],
-          name: "name",
-          declaringType: "parent_name",
-          cacheOwner: report,
-        },
-        view,
-      );
+      return select({
+        collection,
+        rows: report.member_refs,
+        identity: ["token", "row_offset", "parent_token"],
+        name: "name",
+        declaringType: "parent_name",
+      });
     case "call_edges":
-      return selectRows(
-        {
-          collection,
-          rows: report.call_edges,
-          identity: ["caller_token", "il_offset", "target_token", "opcode"],
-          name: "target_name",
-          declaringType: "target_declaring_type",
-          cacheOwner: report,
-        },
-        view,
-      );
+      return select({
+        collection,
+        rows: report.call_edges,
+        identity: ["caller_token", "il_offset", "target_token", "opcode"],
+        name: "target_name",
+        declaringType: "target_declaring_type",
+      });
     case "field_accesses":
-      return selectRows(
-        {
-          collection,
-          rows: report.field_accesses,
-          identity: ["method_token", "il_offset", "field_token", "opcode"],
-          name: "field_name",
-          declaringType: "field_declaring_type",
-          cacheOwner: report,
-        },
-        view,
-      );
+      return select({
+        collection,
+        rows: report.field_accesses,
+        identity: ["method_token", "il_offset", "field_token", "opcode"],
+        name: "field_name",
+        declaringType: "field_declaring_type",
+      });
     case "user_strings":
-      return selectRows(
-        {
-          collection,
-          rows: report.user_strings?.literals,
-          identity: ["token", "offset"],
-        },
-        view,
-      );
+      return select({
+        collection,
+        rows: report.user_strings?.literals,
+        identity: ["token", "offset"],
+      });
     case "unresolved_definitions":
       return sliceMemberRows(
         collection,
@@ -213,21 +192,15 @@ const selectRows = <
 >(
   source: Selection<C, T, K>,
   view: ManagedMembersViewRequest,
+  cacheOwner: ManagedMemberInspection,
 ) => {
   const rows = source.rows;
   if (rows == null) return null;
-  const names =
-    "names" in view && view.names !== undefined
-      ? new Set(view.names)
-      : undefined;
-  const declaringTypes =
-    "declaring_types" in view && view.declaring_types !== undefined
-      ? new Set(view.declaring_types)
-      : undefined;
-  const fields =
-    "fields" in view && view.fields !== undefined
-      ? new Set<string>(view.fields)
-      : undefined;
+  const names = filterSet("names" in view ? view.names : undefined);
+  const declaringTypes = filterSet(
+    "declaring_types" in view ? view.declaring_types : undefined,
+  );
+  const fields = filterSet<string>("fields" in view ? view.fields : undefined);
   const filtering = names !== undefined || declaringTypes !== undefined;
   if (!filtering && fields === undefined)
     return sliceMemberRows(source.collection, rows, view);
@@ -251,7 +224,7 @@ const selectRows = <
         : undefined;
   const filter = names ?? declaringTypes;
   if (filterKey !== undefined && filter?.size === 1) {
-    const index = getCollectionFilterIndex(source.cacheOwner, rows, filterKey);
+    const index = getCollectionFilterIndex(cacheOwner, rows, filterKey);
     const value = filter.values().next().value;
     if (index !== undefined && value !== undefined) {
       const matches = index.byValue.get(value) ?? [];

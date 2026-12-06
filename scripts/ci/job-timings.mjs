@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
 import { validateRepository } from "./github-api.mjs";
+import { isGitHubId } from "./workflow-run.mjs";
 
 const execFileAsync = promisify(execFile);
 const MAX_BUFFER = 16 * 1024 * 1024;
@@ -108,10 +109,7 @@ function validateIdentity({ repository, runId, runAttempt }) {
 }
 
 function parsePositiveInteger(value, name) {
-  if (typeof value === "string" && /^[1-9]\d*$/u.test(value)) {
-    const parsed = Number(value);
-    if (Number.isSafeInteger(parsed)) return parsed;
-  }
+  if (typeof value === "string" && isGitHubId(value)) return Number(value);
   throw new Error(`${name} must be a positive safe integer`);
 }
 
@@ -299,18 +297,11 @@ function unknownDuration(reason) {
 }
 
 function percentileSummary(values) {
-  return {
-    count: values.length,
-    p50: nearestRank(values, 0.5),
-    p95: nearestRank(values, 0.95),
-    unit: "seconds",
-  };
-}
-
-function nearestRank(values, percentile) {
-  if (values.length === 0) return null;
   const sorted = [...values].sort((left, right) => left - right);
-  return round(sorted[Math.ceil(percentile * sorted.length) - 1]);
+  const count = sorted.length;
+  const rank = (percentile) =>
+    count === 0 ? null : round(sorted[Math.ceil(percentile * count) - 1]);
+  return { count, p50: rank(0.5), p95: rank(0.95), unit: "seconds" };
 }
 
 function round(value) {
@@ -340,10 +331,12 @@ async function appendSummary(summaryPath, report, rawPath, reportPath) {
     .join("\n");
   const costRows = STEP_COSTS.map(({ key }) => {
     const samples = report.stepCosts[key];
-    const values = samples
-      .map(({ duration: item }) => item.seconds)
-      .filter((value) => value !== null);
-    return `| ${key} | ${String(samples.length)} | ${display(nearestRank(values, 0.5))} | ${samples.filter(({ duration: item }) => item.seconds === null).length} |`;
+    const { count, p50 } = percentileSummary(
+      samples
+        .map(({ duration }) => duration.seconds)
+        .filter((value) => value !== null),
+    );
+    return `| ${key} | ${String(samples.length)} | ${display(p50)} | ${samples.length - count} |`;
   }).join("\n");
   const text = [
     "### CI job timing snapshot",

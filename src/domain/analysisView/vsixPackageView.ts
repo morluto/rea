@@ -3,6 +3,7 @@ import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { vsixPackageSchema } from "../vsix/vsixPackage.js";
 import { ok } from "../result.js";
+import { excerptEnd } from "../excerpt.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -65,9 +66,7 @@ export const projectVsixPackageView = (
   ): string => {
     if (value.length <= limit) return value;
     textTruncated = true;
-    const last = value.charCodeAt(limit - 1);
-    const end = last >= 0xd800 && last <= 0xdbff ? limit - 1 : limit;
-    return value.slice(0, end);
+    return value.slice(0, excerptEnd(value, limit));
   };
   const boundNullable = (
     value: string | null,
@@ -108,21 +107,13 @@ export const projectVsixPackageView = (
     disagreement: report.engine.disagreement,
   };
   const summaryTargetPlatform = boundNullable(report.target_platform);
+  const boundEntryPoint = (entry: typeof report.entry_points.main) =>
+    entry === null
+      ? null
+      : { path: boundText(entry.path), present: entry.present };
   const summaryEntryPoints = {
-    main:
-      report.entry_points.main === null
-        ? null
-        : {
-            path: boundText(report.entry_points.main.path),
-            present: report.entry_points.main.present,
-          },
-    browser:
-      report.entry_points.browser === null
-        ? null
-        : {
-            path: boundText(report.entry_points.browser.path),
-            present: report.entry_points.browser.present,
-          },
+    main: boundEntryPoint(report.entry_points.main),
+    browser: boundEntryPoint(report.entry_points.browser),
   };
   let eagerActivationEventCount = 0;
   for (const event of report.activation_events) {

@@ -468,10 +468,11 @@ export const createdToken = (
 };
 
 /** What judging an unsent change reads: the entity before and after, the call's body and the type's other entities. */
-interface ChangeEvidence {
+export interface ChangeEvidence {
   readonly before: JsonObject;
   readonly after: JsonObject;
   readonly call: { readonly body: JsonObject };
+  /** The type's other entities, none of which may hold a value the update generated. */
   readonly others: readonly JsonObject[];
 }
 
