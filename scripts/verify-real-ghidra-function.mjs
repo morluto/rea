@@ -12,6 +12,9 @@ import {
   assertDenseSwitchDossier,
   assertDossier,
   assertLocalProcedureInfo,
+  assertProcedureInstructionSearchNoMatch,
+  assertProcedureMaskedScalarSearch,
+  assertProcedureScalarSearch,
   assertProviderText,
   assertReferenceMetadata,
   dossierSummary,
@@ -97,29 +100,97 @@ async function instructionSearchPages(client, parameters, maxInstructions) {
 }
 
 /**
- * Scalar, mnemonic and operand queries against the inventory fixture. Its
- * switch computes value ^ 0x55, which every supported compiler encodes as one
- * immediate operand.
+ * Scalar, masked-scalar, signed-scalar, absent-value, mnemonic and operand
+ * The inventory switch exposes a narrow negative scalar through its default
+ * return on x86_64 and its unscaled frame accesses on AArch64.
  */
-async function verifyInstructionSearch(client, { leaf, switchProcedure }) {
+function signedSwitchScalar(architecture) {
+  if (architecture.startsWith("x86:")) return "-1";
+  if (architecture.startsWith("AARCH64:")) return "-4";
+  throw new Error(
+    `Ghidra signed scalar probe has no fixture expectation for ${architecture}`,
+  );
+}
+
+async function verifyScalarInstructionSearch(
+  client,
+  { switchProcedure, architecture },
+) {
+  const procedure = switchProcedure.address;
   const scalar = await instructionSearch(client, {
     scalar: "0x55",
-    procedure: switchProcedure.address,
+    procedure,
   });
-  if (
-    !scalar.complete ||
-    scalar.searched.scope !== "procedure" ||
-    scalar.matches.length === 0 ||
-    scalar.matches.some(
-      (match) =>
-        match.procedure?.address !== switchProcedure.address ||
-        match.matched_scalar?.unsigned !== "0x55" ||
-        match.matched_operand === null,
-    )
-  )
-    throw new Error(
-      `Ghidra scalar instruction search drifted: ${JSON.stringify(scalar)}`,
-    );
+  assertProcedureScalarSearch(scalar, {
+    procedureAddress: procedure,
+    expectedUnsigned: "0x55",
+    expectedSigned: "85",
+    label: "positive scalar",
+  });
+  const absent = await instructionSearch(client, {
+    scalar: "0x5a5a5a5a",
+    procedure,
+  });
+  assertProcedureInstructionSearchNoMatch(absent, "absent scalar");
+
+  const expectedSigned = signedSwitchScalar(architecture);
+  const signedMatch = await instructionSearch(client, {
+    scalar: expectedSigned,
+    procedure,
+  });
+  assertProcedureScalarSearch(signedMatch, {
+    procedureAddress: procedure,
+    expectedSigned,
+    requireSignedOnly: true,
+    label: "signed scalar",
+  });
+  const signedMiss = await instructionSearch(client, {
+    scalar: "-0x55",
+    procedure,
+  });
+  assertProcedureInstructionSearchNoMatch(
+    signedMiss,
+    "nonmatching signed scalar",
+  );
+
+  // The switch's 0x55 matches when the query's bit 32 and the operand's
+  // low nibble are masked out. Keeping bit 32 makes the same query miss.
+  const maskedQuery = { scalar: "0x100000050", procedure };
+  const mask = "0xfffffff0";
+  const maskedMatch = await instructionSearch(client, {
+    ...maskedQuery,
+    scalar_mask: mask,
+  });
+  assertProcedureMaskedScalarSearch(maskedMatch, {
+    procedureAddress: procedure,
+    mask,
+    expectedMasked: maskedQuery.scalar,
+    expectedUnsigned: "0x55",
+    expectedAddress: scalar.matches[0].address,
+  });
+  const unmaskedMiss = await instructionSearch(client, maskedQuery);
+  assertProcedureInstructionSearchNoMatch(
+    unmaskedMiss,
+    "unmasked scalar_mask control",
+  );
+  const maskedMiss = await instructionSearch(client, {
+    ...maskedQuery,
+    scalar_mask: "0x1fffffff0",
+  });
+  assertProcedureInstructionSearchNoMatch(
+    maskedMiss,
+    "nonmatching masked scalar",
+  );
+}
+
+async function verifyInstructionSearch(
+  client,
+  { leaf, switchProcedure, architecture },
+) {
+  await verifyScalarInstructionSearch(client, {
+    switchProcedure,
+    architecture,
+  });
   const operand = await instructionSearch(client, {
     operand: "0x55",
     procedure: switchProcedure.address,
@@ -256,7 +327,11 @@ export async function verifyDebugFunctionOperations(
       "Ghidra read_function_instructions failed its complete fast-path contract",
     );
   assertEntryCallGraph({ branch, indirect, main, callees, callers });
-  await verifyInstructionSearch(client, { leaf, switchProcedure });
+  await verifyInstructionSearch(client, {
+    leaf,
+    switchProcedure,
+    architecture: instruction.architecture,
+  });
   const { xrefOwners, xrefOwnerFailures } = await resolveXrefOwners(
     client,
     entryXrefs,
