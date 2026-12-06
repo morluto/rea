@@ -576,6 +576,7 @@
 * **desktop:** share checkpoint difference rows ([#16425](https://github.com/morluto/rea/issues/16425)) ([00c8617](https://github.com/morluto/rea/commit/00c8617f6932c7d939946974b1c97261a382b92f))
 * **desktop:** share checkpoint version traversal ([#16272](https://github.com/morluto/rea/issues/16272)) ([ad6f213](https://github.com/morluto/rea/commit/ad6f2130ed0871969eba7889cc53718debad50c9))
 * **desktop:** share completed command answer recovery ([#15156](https://github.com/morluto/rea/issues/15156)) ([e6a39f8](https://github.com/morluto/rea/commit/e6a39f815a0854b25b7cd99c2935ba29312f802c))
+* **desktop:** share draft end value lookups ([#17328](https://github.com/morluto/rea/issues/17328)) ([2b5019b](https://github.com/morluto/rea/commit/2b5019ba034494691a5c42f422b23480db17eeaa))
 * **desktop:** share draft view selection ([#16439](https://github.com/morluto/rea/issues/16439)) ([afde236](https://github.com/morluto/rea/commit/afde23660b4cd448654a31f328df960c16809452))
 * **desktop:** share listed state difference construction ([#16374](https://github.com/morluto/rea/issues/16374)) ([6b109f7](https://github.com/morluto/rea/commit/6b109f7aa44c937083d178c49b8571e64fe70cc6))
 * **desktop:** share placed note text checks ([#16416](https://github.com/morluto/rea/issues/16416)) ([3a78b43](https://github.com/morluto/rea/commit/3a78b4324cdc52b564cff996746345cf8733b062))
