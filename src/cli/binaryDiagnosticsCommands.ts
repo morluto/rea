@@ -762,6 +762,68 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_firmware_register_bitfields"),
+    {
+      description:
+        "Decode bare-metal MMIO bitfield writes, read-modify-write bitmasks, status-poll loops, and touch-only CMSIS-SVD slices across ARM, RISC-V, and MIPS32",
+      ...singleCallerPath,
+      // Vendor CMSIS-SVD files often span multi-megabyte XML documents that
+      // exceed host command-line limits, so accept an inline JSON string, a
+      // JSON file path, or '-' (stdin).
+      jsonInputs: {
+        svd_xml:
+          "svdXml must be an inline JSON string, a JSON file path, or '-' for stdin",
+      },
+      evidenceDelivery: true,
+      fields: {
+        path: { description: "Local bare-metal firmware binary" },
+        architecture: {
+          description:
+            "Instruction set architecture: arm-thumb, arm-a32, riscv32, riscv64, or mips32le",
+        },
+        base_address: {
+          description: "Hex load base address for file offset 0",
+        },
+        scan_offset: {
+          description: "Instruction-aligned byte offset where scanning begins",
+        },
+        svd_xml: {
+          description:
+            "Optional CMSIS-SVD XML as an inline JSON string, a JSON file path, or '-' for stdin",
+        },
+        max_scan_bytes: {
+          description: "Maximum instruction bytes examined from scan_offset",
+        },
+        max_operations: {
+          description: "Maximum decoded bitfield operations retained",
+        },
+        max_svd_xml_bytes: {
+          description:
+            "Maximum UTF-8 bytes admitted in svd_xml before XML parsing",
+        },
+        max_svd_xml_nodes: {
+          description: "Maximum XML nodes admitted when parsing svd_xml",
+        },
+        max_svd_expanded_chars: {
+          description: "Maximum cumulative CMSIS-SVD metadata characters",
+        },
+        max_representation_bytes: {
+          description: "Maximum UTF-8 report representation bytes",
+        },
+        max_file_bytes: { description: "Maximum input file size in bytes" },
+      },
+    },
+    deliverWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/firmwareRegisterBitfields.js")
+        ).createFirmwareRegisterBitfieldsService(),
+      "rea-firmware-register-bitfields",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("inspect_firmware_mmio"),
     {
       description:

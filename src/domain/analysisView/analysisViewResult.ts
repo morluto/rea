@@ -76,6 +76,11 @@ import {
   espNvsViewRequestSchema,
 } from "./espNvsView.js";
 import {
+  firmwareRegisterBitfieldsSummarySchema,
+  firmwareRegisterBitfieldsViewItemsSchema,
+  firmwareRegisterBitfieldsViewRequestSchema,
+} from "./firmwareRegisterBitfieldsView.js";
+import {
   firmwareVectorTableSummarySchema,
   firmwareVectorTableViewItemsSchema,
   firmwareVectorTableViewRequestSchema,
@@ -250,6 +255,7 @@ import {
   firmwareMmioPageViewResultSchema,
   firmwareMmioSummaryViewResultSchema,
 } from "./summarySchemas/firmwareMmioSummarySchema.js";
+import { firmwareRegisterBitfieldsSummaryViewResultSchema } from "./summarySchemas/firmwareRegisterBitfieldsSummarySchema.js";
 import { firmwareVectorTableSummaryViewResultSchema } from "./summarySchemas/firmwareVectorTableSummarySchema.js";
 import { labviewArtifactSummaryViewResultSchema } from "./summarySchemas/labviewArtifactSummarySchema.js";
 import {
@@ -389,6 +395,7 @@ export {
   espNvsSummaryViewResultSchema,
   firmwareMmioPageViewResultSchema,
   firmwareMmioSummaryViewResultSchema,
+  firmwareRegisterBitfieldsSummaryViewResultSchema,
   firmwareVectorTableSummaryViewResultSchema,
   labviewArtifactSummaryViewResultSchema,
   elfDependenciesSummaryViewResultSchema,
@@ -850,6 +857,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     evtxArchiveSummaryViewResultSchema,
     espNvsSummaryViewResultSchema,
     firmwareMmioSummaryViewResultSchema,
+    firmwareRegisterBitfieldsSummaryViewResultSchema,
     firmwareVectorTableSummaryViewResultSchema,
     labviewArtifactSummaryViewResultSchema,
     uefiFirmwareSummaryViewResultSchema,
@@ -937,6 +945,14 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     view: firmwareVectorTableViewRequestSchema,
     vector_table: firmwareVectorTableSummarySchema,
     items: firmwareVectorTableViewItemsSchema,
+  }),
+  z.strictObject({
+    ...viewResultBase,
+    kind: z.literal("firmware-register-bitfields"),
+    parent_operation: z.literal("inspect_firmware_register_bitfields"),
+    view: firmwareRegisterBitfieldsViewRequestSchema,
+    register_bitfields: firmwareRegisterBitfieldsSummarySchema,
+    items: firmwareRegisterBitfieldsViewItemsSchema,
   }),
   z.strictObject({
     ...viewResultBase,
