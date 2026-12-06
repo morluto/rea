@@ -749,6 +749,19 @@ including Tracker droid facts labelled derived, and derived observations such
 as argument length and a minimized ShowCommand. See
 [Windows Shell Link shortcuts](../guides/native/windows-shortcut.md).
 
+Inspect a Windows Prefetch (`.pf`) header without executing the recorded
+program:
+
+```bash
+rea inspect-artifact /absolute/path/to/GOOGLE.EXE-1A2B3C4D.pf --json
+```
+
+The workflow reports the executable name and its hash, the declared size beside
+the observed size, the recorded run count and whether a last-run timestamp is
+present. It reads the v17 and v23 fixed headers; MAM-compressed containers are
+identified but not decoded, and the timestamp value, volumes and read-ahead
+lists stay unknown. See [Windows Prefetch files](../guides/native/windows-prefetch.md).
+
 Inspect ELF PT_NOTE and SHT_NOTE tables without executing the image:
 
 ```bash

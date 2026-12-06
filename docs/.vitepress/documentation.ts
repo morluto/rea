@@ -139,6 +139,11 @@ export const documentationSections = [
         source: "guides/native/ntfs-metadata.md",
         route: "/ntfs-metadata",
       },
+      {
+        text: "Windows Prefetch files",
+        source: "guides/native/windows-prefetch.md",
+        route: "/windows-prefetch",
+      },
       guideAtRoute("Binary hardening", "/binary-hardening"),
       guideAtRoute("ELF note tables", "/elf-notes"),
       guideAtRoute("ELF dependency tables", "/elf-dependencies"),
