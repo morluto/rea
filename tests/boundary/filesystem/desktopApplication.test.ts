@@ -65,6 +65,19 @@ const put = async (root: string, path: string, bytes: Buffer | string) => {
   await writeFile(destination, bytes);
 };
 
+it("probes an extensionless executable under usr/bin", async () => {
+  const root = await createTestTempDirectory("rea-desktop-usr-bin-");
+  const elf = Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0, 0, 0, 0]);
+  await put(root, "usr/bin/hello", elf);
+  await put(root, "usr/share/doc/hello", elf);
+  const { report } = await inspect(root);
+  const selected = report.files.find((row) => row.path === "usr/bin/hello");
+  const skipped = report.files.find((row) => row.path === "usr/share/doc/hello");
+  expect(selected?.read_status).not.toBe("not-selected");
+  expect(skipped?.read_status).toBe("not-selected");
+  expect(report.coverage.files_probed).toBe(1);
+});
+
 it.each(["NE", "LE", "LX", "PE\0\0"])(
   "admits the MZ signature before interpreting a trailing %j header as PE",
   async (signature) => {
