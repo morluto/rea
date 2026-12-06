@@ -1399,7 +1399,7 @@ UEFI operations accept up to 128 MiB per image (64 MiB per decoded stream,
 firmware and 2 for NVAR, 60-second deadline). If inspection raised `max_volumes`,
 `max_files`, or `max_depth`, pass the same limits to extraction. Inspect
 `coverage`, `limitations`, and `extraction_gaps` before relying on completeness.
-See [UEFI flash images and NVRAM stores](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-analysis.md#uefi-flash-images-and-nvar-variable-stores).
+See [UEFI flash images and NVRAM stores](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-analysis.md#uefi-flash-images-and-nvram-variable-stores).
 
 ## ESP images
 

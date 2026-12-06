@@ -6,8 +6,8 @@ older server.
 
 Start with `inspect_android_package` on the caller's APK path for package
 identity, manifest declarations, coverage, and inline Evidence. Use
-`search_android_classes` (`limit` defaults to 256; follow `next_offset` with the
-same query when `coverage` is `partial`) to find candidates, `inspect_android_class`
+`search_android_classes` (`limit` defaults to 256; follow a non-null `next_offset`
+with the same query and stop when it is `null`) to find candidates, `inspect_android_class`
 for one class's members, `inspect_android_method` for decompilation, and
 `trace_android_references` for incoming static references. Each call takes its
 own APK path and explicit selectors; do not open a native session first.
@@ -15,13 +15,16 @@ Choose an `overload_index` from the class inventory when methods are ambiguous
 instead of guessing.
 
 For `inspect_android_package`, `inspect_android_class`, `inspect_android_method`,
-and `trace_android_references`, omitting `detail` over MCP returns complete
-Evidence inline when it fits the agent result budget, and falls back to a
-retained summary when over budget or when `detail: "summary"` is requested (the
-one-shot CLI returns complete output by default unless `--detail summary --evidence_output PATH`
-is passed; `detail: "complete"` requests full inline Evidence). When summary
-delivery runs, use `normalized_result.parent_evidence_id` with
-`inspect_analysis_view` (or pass `view` alongside `detail: "summary"`):
+and `trace_android_references`, omitting `detail` returns complete Evidence
+inline when it fits the agent result budget, and otherwise returns a summary
+while retaining or caching the complete Evidence: over MCP `detail: "summary"`
+or over-budget omitted delivery retains it in the session (page with
+`normalized_result.parent_evidence_id` and `inspect_analysis_view`, or pass
+`view` alongside `detail: "summary"`); on the CLI, omitted `--detail` can also
+return an over-budget summary with the complete Evidence cached when cache
+retention is enabled even without `--evidence_output` (pass `--detail complete`
+when full inline output is required, or `--detail summary --evidence_output PATH`
+/ `--view` for explicit bundle/page delivery). When summary delivery runs over MCP:
 
 - `inspect_android_package` summary returns package/SDK/permission declarations
   and counts instead of component rows and manifest text; page with
