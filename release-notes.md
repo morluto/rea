@@ -1156,6 +1156,7 @@
 * **schema:** share definition alias merge steps ([#17487](https://github.com/morluto/rea/issues/17487)) ([daaf99d](https://github.com/morluto/rea/commit/daaf99d7de613631c41b03954e955aade5859f08))
 * **schema:** share definition child traversal ([#17405](https://github.com/morluto/rea/issues/17405)) ([cf30c49](https://github.com/morluto/rea/commit/cf30c499bee4e937c07f66ff80b335a3011072b2))
 * **schema:** share guidance result provenance ([#17505](https://github.com/morluto/rea/issues/17505)) ([4733862](https://github.com/morluto/rea/commit/4733862f1336d29a9eb23c6aeb4b09e5586cd662))
+* **schema:** share native inventory output construction ([#17509](https://github.com/morluto/rea/issues/17509)) ([4cb6740](https://github.com/morluto/rea/commit/4cb6740cbfe7113f3b5748b9fe279190058e1d21))
 * **schema:** share nested default array walk ([#17420](https://github.com/morluto/rea/issues/17420)) ([8454d2a](https://github.com/morluto/rea/commit/8454d2a9bc7be151e6f649da16730f4701f23865))
 * **schema:** share omitted JSON value check ([#17478](https://github.com/morluto/rea/issues/17478)) ([1e4600f](https://github.com/morluto/rea/commit/1e4600f19fe43dba9a7362bc2f1d0db6852510dc))
 * **schema:** share reference site recording ([#17379](https://github.com/morluto/rea/issues/17379)) ([7a12719](https://github.com/morluto/rea/commit/7a12719fbee6c7c893d018ed86191833bf738f8f))
