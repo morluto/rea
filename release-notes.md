@@ -846,6 +846,7 @@
 * **iso9660:** share primary volume descriptor fields ([#17087](https://github.com/morluto/rea/issues/17087)) ([fc1d3d3](https://github.com/morluto/rea/commit/fc1d3d38647fda98cb18edf538603e58fec1c890))
 * **iso9660:** share reader limit metadata construction ([#17207](https://github.com/morluto/rea/issues/17207)) ([f2883cf](https://github.com/morluto/rea/commit/f2883cfe50cdb19082df9c72eb3911e457f01697))
 * **iso9660:** share timestamp formatting ([#16226](https://github.com/morluto/rea/issues/16226)) ([dc6f34c](https://github.com/morluto/rea/commit/dc6f34cad7ad3afc508a4f334c092540a8f6386e))
+* **javascript:** append matched comparison limitations directly ([#17570](https://github.com/morluto/rea/issues/17570)) ([8add0d0](https://github.com/morluto/rea/commit/8add0d054cf57cf217dc5dc90d39bcc9f923e9cf))
 * **javascript:** count version comparison outcomes together ([#16057](https://github.com/morluto/rea/issues/16057)) ([345caad](https://github.com/morluto/rea/commit/345caadc6c69ebfb85362efc87e6d790d0564dea))
 * **javascript:** derive the reconstruction result from its canonical schema ([#16705](https://github.com/morluto/rea/issues/16705)) ([b8492da](https://github.com/morluto/rea/commit/b8492dac721686b2bf7a3526e1e546a72ec607ed))
 * **javascript:** derive version match keys from the schema ([#17179](https://github.com/morluto/rea/issues/17179)) ([0cb54bb](https://github.com/morluto/rea/commit/0cb54bbd0815ff8709d915f63f10786cc94d96a5))
