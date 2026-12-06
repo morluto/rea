@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 
 import { im4p } from "./apple/image4.fixture.js";
+import { applePefContainer } from "./apple/pef.fixture.js";
 import { mqlProgram } from "./mqlProgram.fixture.js";
 
 import {
@@ -509,6 +510,22 @@ it("recognizes an Image4 IM4P container", () => {
   expect(
     recognize(im4p({ payload: Buffer.from("kernel-bytes") })),
   ).toMatchObject(recognizedFormat("apple-img4"));
+});
+
+it("recognizes Classic Mac OS PEF (Joy!peff) containers across architectures", () => {
+  expect(recognize(applePefContainer({ architecture: "pwpc" }))).toMatchObject(
+    recognizedFormat("apple-pef"),
+  );
+  expect(recognize(applePefContainer({ architecture: "m68k" }))).toMatchObject(
+    recognizedFormat("apple-pef"),
+  );
+  expect(
+    recognize(
+      applePefContainer({
+        architecture: Buffer.from([0x00, 0x01, 0x02, 0x03]),
+      }),
+    ),
+  ).toMatchObject(recognizedFormat("apple-pef"));
 });
 
 it.each(["ex4", "ex5"] as const)(

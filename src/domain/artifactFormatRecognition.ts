@@ -5,6 +5,7 @@ import { hasAndroidBootImageMagic } from "./androidBootImageFormat.js";
 import { hasAndroidDtboMagic } from "./firmware/androidDtboFormat.js";
 import { hasBinaryPlistSignature } from "./apple/appleArchiveFormat.js";
 import { hasImage4Prefix } from "./apple/image4.js";
+import { hasApplePefMagic } from "./apple/pef.js";
 import { hasDfuSePrefix, isDfuSeFile } from "./firmware/dfuse.js";
 import { ESP8266_REFUSAL, recognizeEspImage } from "./firmware/espImage.js";
 import { hasFitImagesNode } from "./firmware/fitImage.js";
@@ -124,6 +125,7 @@ export type RecognizedArtifactFormat = Extract<
   | "mcuboot"
   | "qualcomm-mbn"
   | "apple-img4"
+  | "apple-pef"
   | "mql-program"
   | "ntfs-mft"
   | "systemd-journal"
@@ -278,6 +280,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
       (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgHeader(prefix),
     ),
     when("apple-img4", hasImage4Prefix),
+    when("apple-pef", hasApplePefMagic),
     when("mql-program", hasMqlProgramMagic),
     // An invalid tar header is refused only after those magics: their own
     // content can hold `ustar` at 257 without a valid tar checksum.
