@@ -396,7 +396,7 @@ const addEndpointCandidate = (
       kind: "endpoint_candidate",
       value,
       confidence: "low",
-      basis: [{ ...basis(script, detector), ...locationFields(node) }],
+      basis: [basis(script, detector, node)],
     }),
   );
 };
@@ -581,21 +581,15 @@ const addRouteFrameworkInference = (context: RouteFrameworkContext): void => {
       kind: "route_framework",
       value,
       confidence: "medium",
-      basis: [
-        {
-          ...basis(context.script, `call:${context.name}`),
-          ...locationFields(context.node),
-        },
-      ],
+      basis: [basis(context.script, `call:${context.name}`, context.node)],
     }),
   );
 };
 
-const basis = (script: IncludedScript, detector: string) => ({
+const basis = (script: IncludedScript, detector: string, node?: t.Node) => ({
   script_key: script.script_key,
   artifact_sha256: script.source.artifact.sha256,
-  line: null,
-  column: null,
+  ...(node === undefined ? { line: null, column: null } : locationFields(node)),
   detector,
 });
 
