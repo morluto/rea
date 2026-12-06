@@ -356,6 +356,7 @@
 * **analysis:** share mapping limitation representation ([#16394](https://github.com/morluto/rea/issues/16394)) ([0f3e495](https://github.com/morluto/rea/commit/0f3e4955ac26038d852049b25577f92f2b8fa1e0))
 * **analysis:** share native view parent provenance ([#17489](https://github.com/morluto/rea/issues/17489)) ([01c2819](https://github.com/morluto/rea/commit/01c281979e0ed51d90226dec39d158917b59125b))
 * **analysis:** share summary text clipping ([#17484](https://github.com/morluto/rea/issues/17484)) ([c7d1c7b](https://github.com/morluto/rea/commit/c7d1c7be76267f173ce6bb2f073da7a82a207f34))
+* **analysis:** share summary view report admission ([#17502](https://github.com/morluto/rea/issues/17502)) ([a161603](https://github.com/morluto/rea/commit/a161603e67d768d0d72155e803f7d1f6e2628590))
 * **analysis:** share unknown relationship endpoint construction ([#16377](https://github.com/morluto/rea/issues/16377)) ([8bb23fb](https://github.com/morluto/rea/commit/8bb23fb25170b471068c70432615c50999fc8b4f))
 * **analysis:** share unknown return-field projection ([#16409](https://github.com/morluto/rea/issues/16409)) ([f7de74a](https://github.com/morluto/rea/commit/f7de74a2ac5791ac233f243fd3b6daffa98e8742))
 * **android:** centralize sparse image parse failures ([#17055](https://github.com/morluto/rea/issues/17055)) ([383f52b](https://github.com/morluto/rea/commit/383f52b3eb47f05bd79757597b4bccf2c5f25a12))
