@@ -280,6 +280,8 @@ const pathRequests: readonly [string, Record<string, unknown>][] = [
   ["inspect_nuget_nupkg", { path: nul }],
   ["inspect_vsix_package", { path: nul }],
   ["inspect_baml", { path: nul }],
+  ["inspect_uniffi_library", { path: nul }],
+  ["recover_protobuf_descriptors", { path: nul }],
   ["inspect_oci_image_layout", { path: nul }],
   ["inspect_yara_matches", { path: nul, rule_paths: ["/tmp/rules.yar"] }],
   ["inspect_yara_matches", { path: "/tmp/sample.bin", rule_paths: [nul] }],

@@ -62,9 +62,9 @@ msgstr "Tác giả N0zoM1z0 · 10 tháng 10 năm 2026"
 #: website/public/blog/touhou-reconstruction/index.html:1141
 #: website/public/contributors/index.html:2538
 #: website/public/examples/dino-lab/index.html:534
-#: website/public/faq/index.html:802
+#: website/public/faq/index.html:801
 #: website/public/first-investigation/index.html:596
-#: website/public/get-started/index.html:1925
+#: website/public/get-started/index.html:1953
 #: website/public/guides/browser/index.html:569
 #: website/public/guides/ghidra-ida-ai-agent/index.html:482
 #: website/public/guides/index.html:392
@@ -74,7 +74,7 @@ msgstr "Tác giả N0zoM1z0 · 10 tháng 10 năm 2026"
 #: website/public/guides/reverse-engineering-with-ai/index.html:478
 #: website/public/guides/rl-environments/index.html:581
 #: website/public/guides/what-is-reverse-engineering/index.html:473
-#: website/public/index.html:1590 website/public/showcase/aegis/index.html:876
+#: website/public/index.html:1598 website/public/showcase/aegis/index.html:876
 #: website/public/showcase/ctf/index.html:839
 #: website/public/showcase/dx-ball/index.html:846
 #: website/public/showcase/index.html:455
@@ -2273,10 +2273,10 @@ msgctxt "page:faq/index.html"
 msgid "Terminal · agent setup"
 msgstr "Terminal · cài đặt agent"
 
-#: website/public/faq/index.html:266 website/public/faq/index.html:388
-#: website/public/faq/index.html:408 website/public/faq/index.html:431
-#: website/public/faq/index.html:516 website/public/faq/index.html:618
-#: website/public/faq/index.html:658 website/public/faq/index.html:678
+#: website/public/faq/index.html:266 website/public/faq/index.html:387
+#: website/public/faq/index.html:407 website/public/faq/index.html:430
+#: website/public/faq/index.html:515 website/public/faq/index.html:617
+#: website/public/faq/index.html:657 website/public/faq/index.html:677
 msgctxt "page:faq/index.html"
 msgid "Copy"
 msgstr "Sao chép"
@@ -2298,12 +2298,12 @@ msgstr ""
 "{ph0}Hướng dẫn thiết lập{ph1} trình bày các yêu cầu và bước phân tích đầu "
 "tiên."
 
-#: website/public/faq/index.html:351
+#: website/public/faq/index.html:350
 msgctxt "page:faq/index.html"
 msgid "Which coding agents can use REA?"
 msgstr "Những agent lập trình nào có thể dùng REA?"
 
-#: website/public/faq/index.html:352
+#: website/public/faq/index.html:351
 msgctxt "page:faq/index.html"
 msgid ""
 "Any agent that supports local MCP servers. Setup includes Claude Code, "
@@ -2318,35 +2318,35 @@ msgstr ""
 
 #. {ph0}: <a href="../get-started/#agent">
 #. {ph1}: </a>
-#: website/public/faq/index.html:359
+#: website/public/faq/index.html:358
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid "{ph0}Connect your coding agent{ph1}."
 msgstr "{ph0}Kết nối agent lập trình của bạn{ph1}."
 
-#: website/public/faq/index.html:380
+#: website/public/faq/index.html:379
 msgctxt "page:faq/index.html"
 msgid "How do I update REA?"
 msgstr "Cập nhật REA thế nào?"
 
-#: website/public/faq/index.html:407
+#: website/public/faq/index.html:406
 msgctxt "page:faq/index.html"
 msgid "Terminal · installed CLI"
 msgstr "Terminal · CLI đã cài đặt"
 
-#: website/public/faq/index.html:387
+#: website/public/faq/index.html:386
 msgctxt "page:faq/index.html"
 msgid "Terminal · refresh agent setup"
 msgstr "Terminal · làm mới cài đặt agent"
 
-#: website/public/faq/index.html:451
+#: website/public/faq/index.html:450
 msgctxt "page:faq/index.html"
 msgid "Is installing the skill from skills.sh enough?"
 msgstr "Chỉ cài skill từ skills.sh có đủ không?"
 
 #. {ph0}: <a href="#install">
 #. {ph1}: </a>
-#: website/public/faq/index.html:454
+#: website/public/faq/index.html:453
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2358,24 +2358,24 @@ msgstr ""
 " để kết nối máy chủ MCP và cài skill tương ứng, rồi khởi động lại agent để "
 "nó gọi được các công cụ."
 
-#: website/public/faq/index.html:465
+#: website/public/faq/index.html:464
 msgctxt "page:faq/index.html"
 msgid "Analysis"
 msgstr "Phân tích"
 
-#: website/public/faq/index.html:468
+#: website/public/faq/index.html:467
 msgctxt "page:faq/index.html"
 msgid "What can I analyze with REA?"
 msgstr "Tôi có thể phân tích những gì với REA?"
 
-#: website/public/faq/index.html:469
+#: website/public/faq/index.html:468
 msgctxt "page:faq/index.html"
 msgid "Start with the kind of software you have:"
 msgstr "Bắt đầu với loại phần mềm bạn có:"
 
 #. {ph0}: <a href="../guides/native/" >
 #. {ph1}: </a >
-#: website/public/faq/index.html:471
+#: website/public/faq/index.html:470
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2387,7 +2387,7 @@ msgstr ""
 
 #. {ph0}: <a href="../guides/javascript/" >
 #. {ph1}: </a >
-#: website/public/faq/index.html:476
+#: website/public/faq/index.html:475
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2399,7 +2399,7 @@ msgstr ""
 
 #. {ph0}: <a href="../guides/browser/">
 #. {ph1}: </a>
-#: website/public/faq/index.html:481
+#: website/public/faq/index.html:480
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid "{ph0}Browser pages{ph1}: scripts, requests and runtime observations."
@@ -2408,7 +2408,7 @@ msgstr ""
 
 #. {ph0}: <a href="../showcase/">
 #. {ph1}: </a>
-#: website/public/faq/index.html:486
+#: website/public/faq/index.html:485
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2420,12 +2420,12 @@ msgstr ""
 "nguyên đóng gói. {ph0}Xem các nghiên cứu điển hình{ph1} để có ví dụ phân "
 "tích chi tiết."
 
-#: website/public/faq/index.html:494
+#: website/public/faq/index.html:493
 msgctxt "page:faq/index.html"
 msgid "Do I need Hopper, Ghidra or IDA?"
 msgstr "Tôi có cần Hopper, Ghidra hoặc IDA không?"
 
-#: website/public/faq/index.html:495
+#: website/public/faq/index.html:494
 msgctxt "page:faq/index.html"
 msgid ""
 "Deep native analysis uses one of them. Static JavaScript and .NET inspection"
@@ -2436,7 +2436,7 @@ msgstr ""
 
 #. {ph0}: <a href="../get-started/#native">
 #. {ph1}: </a>
-#: website/public/faq/index.html:500
+#: website/public/faq/index.html:499
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2448,12 +2448,12 @@ msgstr ""
 "và đề xuất cài đặt. Hệ điều hành bạn dùng và chương trình cần phân tích "
 "quyết định công cụ nào dùng được. {ph0}Thiết lập phân tích native{ph1}."
 
-#: website/public/faq/index.html:508
+#: website/public/faq/index.html:507
 msgctxt "page:faq/index.html"
 msgid "Can I use REA without a coding agent?"
 msgstr "Tôi có thể sử dụng REA mà không cần agent lập trình không?"
 
-#: website/public/faq/index.html:509
+#: website/public/faq/index.html:508
 msgctxt "page:faq/index.html"
 msgid ""
 "Yes. The CLI uses the same analysis workflows. For a local JavaScript or "
@@ -2462,14 +2462,14 @@ msgstr ""
 "Có. CLI dùng cùng các quy trình phân tích. Với ứng dụng JavaScript hoặc "
 "Electron trên máy:"
 
-#: website/public/faq/index.html:515
+#: website/public/faq/index.html:514
 msgctxt "page:faq/index.html"
 msgid "Terminal · static application analysis"
 msgstr "Terminal · phân tích tĩnh ứng dụng"
 
 #. {ph0}: <a href="../get-started/#terminal">
 #. {ph1}: </a>
-#: website/public/faq/index.html:528
+#: website/public/faq/index.html:527
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2479,12 +2479,12 @@ msgstr ""
 "Thay đường dẫn bằng thư mục ứng dụng đã giải nén hoặc tệp ASAR. {ph0}Dùng "
 "CLI{ph1} để xem các cách cài đặt."
 
-#: website/public/faq/index.html:607
+#: website/public/faq/index.html:606
 msgctxt "page:faq/index.html"
 msgid "What should I ask my agent?"
 msgstr "Tôi nên hỏi agent điều gì?"
 
-#: website/public/faq/index.html:608
+#: website/public/faq/index.html:607
 msgctxt "page:faq/index.html"
 msgid ""
 "Give it a local target and one behavior to investigate. For a JavaScript or "
@@ -2501,7 +2501,7 @@ msgstr ""
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/faq/index.html:614
+#: website/public/faq/index.html:613
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
@@ -2509,7 +2509,7 @@ msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Agent lập trình của bạn"
 
 #. {ph0}: <a href="../guides/">
 #. {ph1}: </a>
-#: website/public/faq/index.html:637
+#: website/public/faq/index.html:636
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2519,18 +2519,18 @@ msgstr ""
 "Thay đường dẫn bằng chương trình của bạn. Các {ph0}hướng dẫn{ph1} có prompt "
 "cho ví dụ native, Electron và trình duyệt."
 
-#: website/public/faq/index.html:647
+#: website/public/faq/index.html:646
 msgctxt "page:faq/index.html"
 msgid "Troubleshooting"
 msgstr "Khắc phục sự cố"
 
-#: website/public/faq/index.html:650
+#: website/public/faq/index.html:649
 msgctxt "page:faq/index.html"
 msgid "Why can't my agent see the REA tools?"
 msgstr "Vì sao agent của tôi không thấy công cụ của REA?"
 
 #. {ph0}: <code>doctor</code>
-#: website/public/faq/index.html:651
+#: website/public/faq/index.html:650
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2540,7 +2540,7 @@ msgstr ""
 "Khởi động lại hoặc kết nối lại agent sau khi thiết lập. Kiểm tra đăng ký REA"
 " bằng {ph0}; với Codex:"
 
-#: website/public/faq/index.html:657
+#: website/public/faq/index.html:656
 msgctxt "page:faq/index.html"
 msgid "Terminal · check one client"
 msgstr "Terminal · kiểm tra một ứng dụng"
@@ -2548,7 +2548,7 @@ msgstr "Terminal · kiểm tra một ứng dụng"
 #. {ph0}: <code>codex</code>
 #. {ph1}: <code>claude_code</code>
 #. {ph2}: <code>cursor</code>
-#: website/public/faq/index.html:669
+#: website/public/faq/index.html:668
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2558,14 +2558,14 @@ msgstr ""
 "Thay {ph0} bằng ID ứng dụng của bạn, ví dụ {ph1} hoặc {ph2}. Nếu báo cáo cho"
 " thấy đăng ký bị thiếu hoặc đã cũ, hãy chạy thiết lập cho ứng dụng đó:"
 
-#: website/public/faq/index.html:677
+#: website/public/faq/index.html:676
 msgctxt "page:faq/index.html"
 msgid "Terminal · repair one client's setup"
 msgstr "Terminal · sửa thiết lập của một ứng dụng"
 
 #. {ph0}: <a href="../get-started/#help">
 #. {ph1}: </a>
-#: website/public/faq/index.html:689
+#: website/public/faq/index.html:688
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2577,14 +2577,14 @@ msgstr ""
 "không xuất hiện, hãy xem lỗi kết nối MCP của ứng dụng. {ph0}Xem thêm cách "
 "chẩn đoán thiết lập{ph1}."
 
-#: website/public/faq/index.html:697
+#: website/public/faq/index.html:696
 msgctxt "page:faq/index.html"
 msgid "Do I need to start Hopper first?"
 msgstr "Tôi có cần khởi động Hopper trước không?"
 
 #. {ph0}: <a href="../get-started/#native">
 #. {ph1}: </a >
-#: website/public/faq/index.html:698
+#: website/public/faq/index.html:697
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2596,14 +2596,14 @@ msgstr ""
 "hoạt giấy phép trong lần mở đầu tiên trước khi để REA phân tích tự động. "
 "{ph0}Xem thiết lập công cụ phân tích native{ph1}."
 
-#: website/public/faq/index.html:707
+#: website/public/faq/index.html:706
 msgctxt "page:faq/index.html"
 msgid "What should I do if I hit a bug?"
 msgstr "Tôi nên làm gì khi gặp lỗi?"
 
 #. {ph0}: <a href="#update">
 #. {ph1}: </a>
-#: website/public/faq/index.html:708
+#: website/public/faq/index.html:707
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2615,7 +2615,7 @@ msgstr ""
 
 #. {ph0}: <a href="https://github.com/morluto/rea/issues/new/choose" >
 #. {ph1}: </a >
-#: website/public/faq/index.html:712
+#: website/public/faq/index.html:711
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2627,17 +2627,17 @@ msgstr ""
 "loại chương trình, các bước tái hiện và thông báo lỗi. Ghi rõ tên công cụ "
 "phân tích nếu lỗi liên quan đến phân tích native."
 
-#: website/public/faq/index.html:726
+#: website/public/faq/index.html:725
 msgctxt "page:faq/index.html"
 msgid "Data and sharing"
 msgstr "Dữ liệu và chia sẻ"
 
-#: website/public/faq/index.html:729
+#: website/public/faq/index.html:728
 msgctxt "page:faq/index.html"
 msgid "Does REA upload my app?"
 msgstr "REA có tải lên ứng dụng của tôi không?"
 
-#: website/public/faq/index.html:742
+#: website/public/faq/index.html:741
 msgctxt "page:faq/index.html"
 msgid "How can I share an example or contribute?"
 msgstr "Làm sao để chia sẻ ví dụ hoặc đóng góp?"
@@ -2646,7 +2646,7 @@ msgstr "Làm sao để chia sẻ ví dụ hoặc đóng góp?"
 #. {ph1}: </a >
 #. {ph2}: <a href="https://github.com/morluto/rea/pulls">
 #. {ph3}: </a >
-#: website/public/faq/index.html:743
+#: website/public/faq/index.html:742
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2662,7 +2662,7 @@ msgstr ""
 
 #. {ph0}: <a href="https://discord.gg/GkcryMnJDM">
 #. {ph1}: </a>
-#: website/public/faq/index.html:755
+#: website/public/faq/index.html:754
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -2701,37 +2701,37 @@ msgctxt "page:faq/index.html"
 msgid "Copy REA setup command"
 msgstr "Sao chép lệnh thiết lập REA"
 
-#: website/public/faq/index.html:408
+#: website/public/faq/index.html:407
 msgctxt "page:faq/index.html"
 msgid "Copy REA update command"
 msgstr "Sao chép lệnh cập nhật REA"
 
-#: website/public/faq/index.html:388
+#: website/public/faq/index.html:387
 msgctxt "page:faq/index.html"
 msgid "Copy agent setup refresh command"
 msgstr "Sao chép lệnh làm mới thiết lập agent"
 
-#: website/public/faq/index.html:516
+#: website/public/faq/index.html:515
 msgctxt "page:faq/index.html"
 msgid "Copy REA CLI analysis command"
 msgstr "Sao chép lệnh phân tích REA CLI"
 
-#: website/public/faq/index.html:618
+#: website/public/faq/index.html:617
 msgctxt "page:faq/index.html"
 msgid "Copy example analysis prompt"
 msgstr "Sao chép prompt phân tích mẫu"
 
-#: website/public/faq/index.html:658
+#: website/public/faq/index.html:657
 msgctxt "page:faq/index.html"
 msgid "Copy client diagnosis command"
 msgstr "Sao chép lệnh chẩn đoán ứng dụng"
 
-#: website/public/faq/index.html:678
+#: website/public/faq/index.html:677
 msgctxt "page:faq/index.html"
 msgid "Copy scoped setup command"
 msgstr "Sao chép lệnh thiết lập cho một ứng dụng"
 
-#: website/public/faq/index.html:802
+#: website/public/faq/index.html:801
 msgctxt "page:faq/index.html"
 msgid "Back to top"
 msgstr "Về đầu trang"
@@ -3137,25 +3137,25 @@ msgstr "Terminal"
 #: website/public/get-started/index.html:650
 #: website/public/get-started/index.html:816
 #: website/public/get-started/index.html:846
-#: website/public/get-started/index.html:871
-#: website/public/get-started/index.html:886
-#: website/public/get-started/index.html:934
-#: website/public/get-started/index.html:967
-#: website/public/get-started/index.html:1122
-#: website/public/get-started/index.html:1184
-#: website/public/get-started/index.html:1207
-#: website/public/get-started/index.html:1231
-#: website/public/get-started/index.html:1279
-#: website/public/get-started/index.html:1354
-#: website/public/get-started/index.html:1380
-#: website/public/get-started/index.html:1397
-#: website/public/get-started/index.html:1640
-#: website/public/get-started/index.html:1699
-#: website/public/get-started/index.html:1718
-#: website/public/get-started/index.html:1742
-#: website/public/get-started/index.html:1788
-#: website/public/get-started/index.html:1818
-#: website/public/get-started/index.html:1840
+#: website/public/get-started/index.html:873
+#: website/public/get-started/index.html:888
+#: website/public/get-started/index.html:968
+#: website/public/get-started/index.html:995
+#: website/public/get-started/index.html:1150
+#: website/public/get-started/index.html:1212
+#: website/public/get-started/index.html:1235
+#: website/public/get-started/index.html:1259
+#: website/public/get-started/index.html:1307
+#: website/public/get-started/index.html:1382
+#: website/public/get-started/index.html:1408
+#: website/public/get-started/index.html:1425
+#: website/public/get-started/index.html:1668
+#: website/public/get-started/index.html:1727
+#: website/public/get-started/index.html:1746
+#: website/public/get-started/index.html:1770
+#: website/public/get-started/index.html:1816
+#: website/public/get-started/index.html:1846
+#: website/public/get-started/index.html:1868
 msgctxt "page:get-started/index.html"
 msgid "Copy"
 msgstr "Sao chép"
@@ -3224,7 +3224,7 @@ msgctxt "page:get-started/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Agent lập trình của bạn"
 
-#: website/public/get-started/index.html:867
+#: website/public/get-started/index.html:869
 msgctxt "page:get-started/index.html"
 msgid "Or run setup yourself"
 msgstr "Hoặc tự chạy thiết lập"
@@ -3290,7 +3290,7 @@ msgstr ""
 "Dán lệnh bằng {ph0} {ph1} (macOS: {ph2} {ph3}; terminal Linux: {ph4} {ph5} "
 "{ph6}), rồi nhấn Enter."
 
-#: website/public/get-started/index.html:903
+#: website/public/get-started/index.html:907
 msgctxt "page:get-started/index.html"
 msgid ""
 "Choose your client and review the setup plan. REA adds its MCP connection "
@@ -3301,7 +3301,7 @@ msgstr ""
 "skill phân tích tương ứng, đồng thời sao lưu cấu hình hiện có. REA sẽ hỏi "
 "trước khi áp dụng thay đổi."
 
-#: website/public/get-started/index.html:917
+#: website/public/get-started/index.html:942
 msgctxt "page:get-started/index.html"
 msgid "How do I restart my client?"
 msgstr "Khởi động lại ứng dụng thế nào?"
@@ -3310,7 +3310,7 @@ msgstr "Khởi động lại ứng dụng thế nào?"
 #. {ph1}: </strong>
 #. {ph2}: <kbd>⌘</kbd>
 #. {ph3}: <kbd>Q</kbd>
-#: website/public/get-started/index.html:918
+#: website/public/get-started/index.html:943
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3325,7 +3325,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/get-started/index.html:925
+#: website/public/get-started/index.html:950
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3335,7 +3335,7 @@ msgstr ""
 "{ph0}Agent chạy trong terminal{ph1} (Claude Code, Codex, Gemini CLI): thoát "
 "phiên làm việc rồi mở lại."
 
-#: website/public/get-started/index.html:1029
+#: website/public/get-started/index.html:1057
 msgctxt "page:get-started/index.html"
 msgid "How do I get a folder's full path?"
 msgstr "Lấy đường dẫn đầy đủ của một thư mục thế nào?"
@@ -3344,7 +3344,7 @@ msgstr "Lấy đường dẫn đầy đủ của một thư mục thế nào?"
 #. {ph1}: </strong>
 #. {ph2}: <em>
 #. {ph3}: </em>
-#: website/public/get-started/index.html:1031
+#: website/public/get-started/index.html:1059
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3358,7 +3358,7 @@ msgstr ""
 #. {ph1}: </strong>
 #. {ph2}: <em>
 #. {ph3}: </em>
-#: website/public/get-started/index.html:1036
+#: website/public/get-started/index.html:1064
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3370,7 +3370,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/get-started/index.html:1040
+#: website/public/get-started/index.html:1068
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3380,14 +3380,14 @@ msgstr ""
 "{ph0}Mọi hệ điều hành:{ph1} kéo thư mục vào cửa sổ terminal, đường dẫn sẽ "
 "hiện ra."
 
-#: website/public/get-started/index.html:1045
-#: website/public/get-started/index.html:1811
+#: website/public/get-started/index.html:1073
+#: website/public/get-started/index.html:1839
 msgctxt "page:get-started/index.html"
 msgid "In a terminal, put quotes around a path that contains spaces."
 msgstr ""
 "Trong terminal, hãy đặt dấu ngoặc kép quanh đường dẫn có chứa khoảng trắng."
 
-#: website/public/get-started/index.html:1633
+#: website/public/get-started/index.html:1661
 msgctxt "page:get-started/index.html"
 msgid ""
 "Analyze a JavaScript or Electron application folder or ASAR archive without "
@@ -3396,14 +3396,14 @@ msgstr ""
 "Phân tích thư mục ứng dụng JavaScript/Electron hoặc tệp lưu trữ ASAR mà "
 "không cần chạy ứng dụng:"
 
-#: website/public/get-started/index.html:1639
+#: website/public/get-started/index.html:1667
 msgctxt "page:get-started/index.html"
 msgid "Static application analysis"
 msgstr "Phân tích tĩnh ứng dụng"
 
 #. {ph0}: <code>.asar</code>
 #. {ph1}: <code>"D:/apps/example"</code>
-#: website/public/get-started/index.html:1651
+#: website/public/get-started/index.html:1679
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3413,13 +3413,13 @@ msgstr ""
 "Thay đường dẫn bằng thư mục ứng dụng đã giải nén hoặc tệp {ph0} của bạn. "
 "Trên Windows, có thể dùng đường dẫn như {ph1}."
 
-#: website/public/get-started/index.html:1657
+#: website/public/get-started/index.html:1685
 msgctxt "page:get-started/index.html"
 msgid "Where do I find an app's .asar file?"
 msgstr "Tìm tệp .asar của ứng dụng ở đâu?"
 
 #. {ph0}: <code>resources</code>
-#: website/public/get-started/index.html:1658
+#: website/public/get-started/index.html:1686
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "Electron apps usually keep it in a {ph0} folder:"
@@ -3430,7 +3430,7 @@ msgstr "Ứng dụng Electron thường đặt tệp này trong thư mục {ph0}
 #. {ph2}: <code
 #. >C:\Users\&lt;you&gt;\AppData\Local\Programs\&lt;App&gt;\resources\app.asar</code
 #. >
-#: website/public/get-started/index.html:1663
+#: website/public/get-started/index.html:1691
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Windows:{ph1} {ph2}"
@@ -3442,7 +3442,7 @@ msgstr "{ph0}Windows:{ph1} {ph2}"
 #. >/Applications/&lt;App&gt;.app/Contents/Resources/app.asar</code >
 #. {ph3}: <em>
 #. {ph4}: </em>
-#: website/public/get-started/index.html:1669
+#: website/public/get-started/index.html:1697
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3455,21 +3455,21 @@ msgstr ""
 #. {ph0}: <strong>
 #. {ph1}: </strong>
 #. {ph2}: <code>/opt/&lt;App&gt;/resources/app.asar</code>
-#: website/public/get-started/index.html:1677
+#: website/public/get-started/index.html:1705
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Linux:{ph1} often {ph2}"
 msgstr "{ph0}Linux:{ph1} thường là {ph2}"
 
 #. {ph0}: <code>app.asar</code>
-#: website/public/get-started/index.html:1682
+#: website/public/get-started/index.html:1710
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "Some apps install elsewhere. Search the app's folder for {ph0}."
 msgstr ""
 "Một số ứng dụng cài ở nơi khác. Hãy tìm {ph0} trong thư mục của ứng dụng."
 
-#: website/public/get-started/index.html:1687
+#: website/public/get-started/index.html:1715
 msgctxt "page:get-started/index.html"
 msgid ""
 "The result identifies the app, shows connections between modules and gives "
@@ -3481,36 +3481,36 @@ msgstr ""
 "được đánh dấu trong kết quả."
 
 #. {ph0}: <code>rea</code>
-#: website/public/get-started/index.html:1692
+#: website/public/get-started/index.html:1720
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "If you'd like a permanent {ph0} command in your shell:"
 msgstr "Nếu muốn có lệnh {ph0} dùng lâu dài trong shell:"
 
-#: website/public/get-started/index.html:1698
+#: website/public/get-started/index.html:1726
 msgctxt "page:get-started/index.html"
 msgid "Install the CLI"
 msgstr "Cài đặt CLI"
 
 #. {ph0}: <a href="../guides/javascript/" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1710
+#: website/public/get-started/index.html:1738
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Continue with the JavaScript application guide{ph1}"
 msgstr "{ph0}Tiếp tục với hướng dẫn ứng dụng JavaScript{ph1}"
 
-#: website/public/get-started/index.html:1227
+#: website/public/get-started/index.html:1255
 msgctxt "page:get-started/index.html"
 msgid "Connect your Ghidra installation"
 msgstr "Kết nối Ghidra đã cài"
 
-#: website/public/get-started/index.html:1197
+#: website/public/get-started/index.html:1225
 msgctxt "page:get-started/index.html"
 msgid "Connect Ghidra on Windows"
 msgstr "Kết nối Ghidra trên Windows"
 
-#: website/public/get-started/index.html:1198
+#: website/public/get-started/index.html:1226
 msgctxt "page:get-started/index.html"
 msgid ""
 "Windows x64 has experimental, read-only support for native x86 and x64 PE "
@@ -3521,14 +3521,14 @@ msgstr ""
 "x86/x64 trên ổ đĩa cục bộ cố định NTFS/ReFS. Dùng bản Ghidra 12.2 đã cài "
 "cùng JDK 25 64-bit trở lên:"
 
-#: website/public/get-started/index.html:1221
+#: website/public/get-started/index.html:1249
 msgctxt "page:get-started/index.html"
 msgid ""
 "Replace the two paths with your installations, then review setup's plan."
 msgstr ""
 "Thay hai đường dẫn bằng vị trí cài đặt của bạn, rồi xem kế hoạch thiết lập."
 
-#: website/public/get-started/index.html:1100
+#: website/public/get-started/index.html:1128
 msgctxt "page:get-started/index.html"
 msgid ""
 "Connect Hopper on macOS or Linux. Run the setup command above; it detects an"
@@ -3537,18 +3537,18 @@ msgstr ""
 "Kết nối Hopper trên macOS hoặc Linux. Chạy lệnh thiết lập ở trên; lệnh này "
 "sẽ tìm bản cài đặt sẵn có hoặc đề xuất kế hoạch cài đặt để bạn duyệt."
 
-#: website/public/get-started/index.html:1769
+#: website/public/get-started/index.html:1797
 msgctxt "page:get-started/index.html"
 msgid "Getting help"
 msgstr "Trợ giúp"
 
-#: website/public/get-started/index.html:1771
+#: website/public/get-started/index.html:1799
 msgctxt "page:get-started/index.html"
 msgid "If your agent doesn't see REA"
 msgstr "Nếu agent của bạn không thấy REA"
 
 #. {ph0}: <code>doctor</code>
-#: website/public/get-started/index.html:1772
+#: website/public/get-started/index.html:1800
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3558,22 +3558,22 @@ msgstr ""
 "Khởi động lại hoặc kết nối lại ứng dụng sau khi thiết lập. Kiểm tra kết nối "
 "REA bằng {ph0}; với Codex:"
 
-#: website/public/get-started/index.html:1783
+#: website/public/get-started/index.html:1811
 msgctxt "page:get-started/index.html"
 msgid "If a provider needs attention"
 msgstr "Nếu một công cụ phân tích cần xử lý"
 
-#: website/public/get-started/index.html:1784
+#: website/public/get-started/index.html:1812
 msgctxt "page:get-started/index.html"
 msgid "Check the provider you're using. For Ghidra:"
 msgstr "Kiểm tra công cụ phân tích bạn đang dùng. Với Ghidra:"
 
-#: website/public/get-started/index.html:1787
+#: website/public/get-started/index.html:1815
 msgctxt "page:get-started/index.html"
 msgid "Check one provider"
 msgstr "Kiểm tra một công cụ phân tích"
 
-#: website/public/get-started/index.html:1799
+#: website/public/get-started/index.html:1827
 msgctxt "page:get-started/index.html"
 msgid "The report gives the failed check and a suggested next step."
 msgstr ""
@@ -3583,7 +3583,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/get-started/index.html:1865
+#: website/public/get-started/index.html:1893
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3596,7 +3596,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/get-started/index.html:1869
+#: website/public/get-started/index.html:1897
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3610,7 +3610,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/get-started/index.html:1876
+#: website/public/get-started/index.html:1904
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3624,7 +3624,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/get-started/index.html:1880
+#: website/public/get-started/index.html:1908
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3690,22 +3690,22 @@ msgctxt "page:get-started/index.html"
 msgid "Copy REA installation prompt"
 msgstr "Sao chép prompt cài đặt REA"
 
-#: website/public/get-started/index.html:1640
+#: website/public/get-started/index.html:1668
 msgctxt "page:get-started/index.html"
 msgid "Copy JavaScript analysis command"
 msgstr "Sao chép lệnh phân tích JavaScript"
 
-#: website/public/get-started/index.html:1699
+#: website/public/get-started/index.html:1727
 msgctxt "page:get-started/index.html"
 msgid "Copy CLI installation command"
 msgstr "Sao chép lệnh cài đặt CLI"
 
-#: website/public/get-started/index.html:1788
+#: website/public/get-started/index.html:1816
 msgctxt "page:get-started/index.html"
 msgid "Copy provider diagnosis command"
 msgstr "Sao chép lệnh chẩn đoán công cụ phân tích"
 
-#: website/public/get-started/index.html:1925
+#: website/public/get-started/index.html:1953
 msgctxt "page:get-started/index.html"
 msgid "Back to top"
 msgstr "Về đầu trang"
@@ -5331,20 +5331,20 @@ msgctxt "page:index.html"
 msgid "Skip to content"
 msgstr "Chuyển đến nội dung"
 
-#: website/public/index.html:564 website/public/index.html:577
-#: website/public/index.html:575
+#: website/public/index.html:572 website/public/index.html:585
+#: website/public/index.html:583
 msgctxt "page:index.html"
 msgid "On this page"
 msgstr "Trên trang này"
 
-#: website/public/index.html:285 website/public/index.html:565
+#: website/public/index.html:293 website/public/index.html:573
 msgctxt "page:index.html"
 msgid "Set up REA"
 msgstr "Cài đặt REA"
 
 #. {ph0}: <a href="#setup" aria-current="location">
 #. {ph1}: </a>
-#: website/public/index.html:579
+#: website/public/index.html:587
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Set up REA{ph1}"
@@ -5352,7 +5352,7 @@ msgstr "{ph0}Cài đặt REA{ph1}"
 
 #. {ph0}: <a href="#dinosaur">
 #. {ph1}: </a>
-#: website/public/index.html:581
+#: website/public/index.html:589
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Dinosaur game{ph1}"
@@ -5360,7 +5360,7 @@ msgstr "{ph0}Trò chơi Dinosaur{ph1}"
 
 #. {ph0}: <a href="#calculator">
 #. {ph1}: </a>
-#: website/public/index.html:582
+#: website/public/index.html:590
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Calculator{ph1}"
@@ -5368,7 +5368,7 @@ msgstr "{ph0}Calculator{ph1}"
 
 #. {ph0}: <a href="#try-rea">
 #. {ph1}: </a>
-#: website/public/index.html:585
+#: website/public/index.html:593
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Try REA{ph1}"
@@ -5376,13 +5376,13 @@ msgstr "{ph0}Thử dùng REA{ph1}"
 
 #. {ph0}: <a href="#analyze">
 #. {ph1}: </a>
-#: website/public/index.html:586
+#: website/public/index.html:594
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Go deeper{ph1}"
 msgstr "{ph0}Khám phá sâu hơn{ph1}"
 
-#: website/public/index.html:292
+#: website/public/index.html:300
 msgctxt "page:index.html"
 msgid "Copy this into your coding agent:"
 msgstr "Dán prompt này vào agent lập trình của bạn:"
@@ -5395,26 +5395,26 @@ msgstr "Dán prompt này vào agent lập trình của bạn:"
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:295 website/public/index.html:1386
+#: website/public/index.html:303 website/public/index.html:1394
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Agent lập trình của bạn"
 
-#: website/public/index.html:300 website/public/index.html:324
-#: website/public/index.html:803 website/public/index.html:883
-#: website/public/index.html:1106 website/public/index.html:1390
-#: website/public/index.html:1476 website/public/index.html:1504
+#: website/public/index.html:308 website/public/index.html:332
+#: website/public/index.html:811 website/public/index.html:891
+#: website/public/index.html:1114 website/public/index.html:1398
+#: website/public/index.html:1484 website/public/index.html:1512
 msgctxt "page:index.html"
 msgid "Copy"
 msgstr "Sao chép"
 
-#: website/public/index.html:321
+#: website/public/index.html:329
 msgctxt "page:index.html"
 msgid "Or run this in your terminal:"
 msgstr "Hoặc chạy lệnh này trong terminal của bạn:"
 
-#: website/public/index.html:333
+#: website/public/index.html:341
 msgctxt "page:index.html"
 msgid "Approve the setup plan, then restart your agent."
 msgstr "Duyệt kế hoạch cài đặt, rồi khởi động lại agent."
@@ -5423,7 +5423,7 @@ msgstr "Duyệt kế hoạch cài đặt, rồi khởi động lại agent."
 #. {ph1}: </span>
 #. {ph2}: <span class="assembly-disclosure" aria-hidden="true" >
 #. {ph3}: </span>
-#: website/public/index.html:677
+#: website/public/index.html:685
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Original x64 · selected instructions{ph1} {ph2}{ph3}"
@@ -5431,7 +5431,7 @@ msgstr "{ph0}x64 gốc · các chỉ lệnh được chọn{ph1} {ph2}{ph3}"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/index.html:720
+#: website/public/index.html:728
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5441,24 +5441,24 @@ msgstr ""
 "“{ph0}0x5b? 0x5c?{ph1} Hai lệnh jump đến cùng một đích. Đây là những toán tử"
 " nào?”"
 
-#: website/public/index.html:724
+#: website/public/index.html:732
 msgctxt "page:index.html"
 msgid "Look up the command IDs, then label the branch."
 msgstr "Tra cứu mã lệnh, sau đó đặt nhãn cho nhánh rẽ."
 
-#: website/public/index.html:730
+#: website/public/index.html:738
 msgctxt "page:index.html"
 msgid "Divide ÷"
 msgstr "Chia ÷"
 
-#: website/public/index.html:734
+#: website/public/index.html:742
 msgctxt "page:index.html"
 msgid "Multiply ×"
 msgstr "Nhân ×"
 
 #. {ph0}: <strong >
 #. {ph1}: </strong >
-#: website/public/index.html:740
+#: website/public/index.html:748
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5468,19 +5468,19 @@ msgstr ""
 "“Số 100 thì rõ rồi. Các lệnh gọi chỉ là địa chỉ. {ph0}Lệnh nào thực hiện "
 "phép chia? Giá trị nào được truyền vào?{ph1}”"
 
-#: website/public/index.html:746
+#: website/public/index.html:754
 msgctxt "page:index.html"
 msgid "Inspect the helpers and trace the stored values."
 msgstr "Kiểm tra các hàm trợ giúp và lần theo giá trị lưu trữ."
 
-#: website/public/index.html:756
+#: website/public/index.html:764
 msgctxt "page:index.html"
 msgid "Divide"
 msgstr "Chia"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/index.html:762
+#: website/public/index.html:770
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5490,25 +5490,25 @@ msgstr ""
 "“Nhánh này nhân với đầu vào còn lại. Vậy {ph0}10% nghĩa là 10% của 200{ph1} "
 "sau dấu +.”"
 
-#: website/public/index.html:766
+#: website/public/index.html:774
 msgctxt "page:index.html"
 msgid "Name the operands and check both operator paths."
 msgstr "Đặt tên các toán hạng và kiểm tra cả hai nhánh toán tử."
 
-#: website/public/index.html:775
+#: website/public/index.html:783
 msgctxt "page:index.html"
 msgid "An analyst thinking at a computer"
 msgstr "Nhà phân tích đang suy nghĩ trước máy tính"
 
-#: website/public/index.html:784 website/public/index.html:709
-#: website/public/index.html:775
+#: website/public/index.html:792 website/public/index.html:717
+#: website/public/index.html:783
 msgctxt "page:index.html"
 msgid "Illustrative expert reasoning"
 msgstr "Minh họa quy trình suy luận chuyên sâu"
 
 #. {ph0}: <strong >
 #. {ph1}: </strong >
-#: website/public/index.html:787
+#: website/public/index.html:795
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5526,82 +5526,82 @@ msgstr ""
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:798
+#: website/public/index.html:806
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Example prompt · Calculator"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Prompt mẫu · Calculator"
 
-#: website/public/index.html:820
+#: website/public/index.html:828
 msgctxt "page:index.html"
 msgid "Example answer · based on the findings"
 msgstr "Câu trả lời mẫu · dựa trên kết quả phân tích"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/index.html:823
+#: website/public/index.html:831
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
 "After +, the % button takes {ph0}a percentage of the first number.{ph1}"
 msgstr "Sau dấu +, nút % sẽ tính {ph0}tỷ lệ phần trăm theo số đầu tiên.{ph1}"
 
-#: website/public/index.html:836
+#: website/public/index.html:844
 msgctxt "page:index.html"
 msgid "REA supplies"
 msgstr "REA cung cấp"
 
-#: website/public/index.html:837
+#: website/public/index.html:845
 msgctxt "page:index.html"
 msgid "The handler’s instructions, decompiled code and calls."
 msgstr "Chỉ lệnh của handler, mã decompile và các lệnh gọi hàm."
 
-#: website/public/index.html:842
+#: website/public/index.html:850
 msgctxt "page:index.html"
 msgid "Your agent explains"
 msgstr "Agent giải thích"
 
-#: website/public/index.html:843
+#: website/public/index.html:851
 msgctxt "page:index.html"
 msgid "Which branch applies, what it calculates and how to rebuild it."
 msgstr "Nhánh nào được dùng, nó tính gì và cách dựng lại."
 
-#: website/public/index.html:867
+#: website/public/index.html:875
 msgctxt "page:index.html"
 msgid "Why does the dinosaur get faster?"
 msgstr "Vì sao khủng long chạy nhanh dần?"
 
-#: website/public/index.html:946
+#: website/public/index.html:954
 msgctxt "page:index.html"
 msgid "Play"
 msgstr "Chơi"
 
-#: website/public/index.html:949
+#: website/public/index.html:957
 msgctxt "page:index.html"
 msgid "Jump ↑"
 msgstr "Nhảy ↑"
 
-#: website/public/index.html:950
+#: website/public/index.html:958
 msgctxt "page:index.html"
 msgid "Restart"
 msgstr "Chơi lại"
 
-#: website/public/index.html:953
+#: website/public/index.html:961
 msgctxt "page:index.html"
 msgid "Speed"
 msgstr "Tốc độ"
 
-#: website/public/index.html:963
+#: website/public/index.html:971
 msgctxt "page:index.html"
 msgid "Use the recovered acceleration rule"
 msgstr "Sử dụng quy tắc tăng tốc đã phục hồi"
 
-#: website/public/index.html:967
+#: website/public/index.html:975
 msgctxt "page:index.html"
 msgid "Original rule: start at 6, then increase toward 13."
 msgstr "Quy tắc gốc: bắt đầu ở mức 6, sau đó tăng dần lên 13."
 
-#: website/public/index.html:970
+#: website/public/index.html:978
 msgctxt "page:index.html"
 msgid "Move the slider to set your own speed. Space or Jump clears a cactus."
 msgstr ""
@@ -5613,7 +5613,7 @@ msgstr ""
 #. {ph3}: </span >
 #. {ph4}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph5}: </span>
-#: website/public/index.html:892
+#: website/public/index.html:900
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5627,18 +5627,18 @@ msgstr ""
 
 #. {ph0}: <a href="https://wayou.github.io/t-rex-runner/" >
 #. {ph1}: </a >
-#: website/public/index.html:990
+#: website/public/index.html:998
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "Inspected target: {ph0}wayou’s Chromium-derived browser edition{ph1}."
 msgstr "Mục tiêu kiểm tra: {ph0}bản web dựa trên Chromium của wayou{ph1}."
 
-#: website/public/index.html:981
+#: website/public/index.html:989
 msgctxt "page:index.html"
 msgid "Open the speed lab →"
 msgstr "Mở phòng thử tốc độ →"
 
-#: website/public/index.html:1012
+#: website/public/index.html:1020
 msgctxt "page:index.html"
 msgid "What each part does"
 msgstr "Vai trò từng phần"
@@ -5649,7 +5649,7 @@ msgstr "Vai trò từng phần"
 #. {ph3}: </span >
 #. {ph4}: <span class="flow-note" >
 #. {ph5}: </span >
-#: website/public/index.html:1014
+#: website/public/index.html:1022
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5665,7 +5665,7 @@ msgstr ""
 #. {ph3}: </span >
 #. {ph4}: <span class="flow-note" >
 #. {ph5}: </span >
-#: website/public/index.html:1021
+#: website/public/index.html:1029
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5682,7 +5682,7 @@ msgstr ""
 #. {ph3}: </span >
 #. {ph4}: <span class="flow-note" >
 #. {ph5}: </span >
-#: website/public/index.html:1029
+#: website/public/index.html:1037
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5692,13 +5692,13 @@ msgstr ""
 "{ph0}03 · Bạn{ph1}{ph2}Đổi tốc độ và chơi{ph3}{ph4}Thử mức tăng tốc gốc, rồi"
 " chọn tốc độ của riêng bạn.{ph5}"
 
-#: website/public/index.html:987
+#: website/public/index.html:995
 msgctxt "page:index.html"
 msgid "See the script, checks and how to try the analysis"
 msgstr "Xem script, các phép kiểm tra và cách tự thử phân tích"
 
 #. {ph0}: <code>index.js</code>
-#: website/public/index.html:1039
+#: website/public/index.html:1047
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5708,7 +5708,7 @@ msgstr ""
 "REA đã phân tích bản chạy trên trình duyệt qua HTTP thông qua một kết nối gỡ"
 " lỗi cục bộ và trả về {ph0} đã tải, kèm mã nguồn và mã băm (digest) của tệp."
 
-#: website/public/index.html:1052
+#: website/public/index.html:1060
 msgctxt "page:index.html"
 msgid ""
 "We called the original game’s update function in a controlled browser check,"
@@ -5722,7 +5722,7 @@ msgstr ""
 
 #. {ph0}: <a href="examples/dino-lab/">
 #. {ph1}: </a>
-#: website/public/index.html:1058
+#: website/public/index.html:1066
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5738,7 +5738,7 @@ msgstr ""
 #. {ph1}: </a>
 #. {ph2}: <a href="https://wayou.github.io/t-rex-runner/" >
 #. {ph3}: </a >
-#: website/public/index.html:1064
+#: website/public/index.html:1072
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5755,7 +5755,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <a href="assets/licenses/dinosaur.txt" >
 #. {ph3}: </a >
-#: website/public/index.html:1073
+#: website/public/index.html:1081
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5764,24 +5764,24 @@ msgstr ""
 "{ph0}Mã tốc độ đã phân tích{ph1} · {ph2}Chromium Authors · giấy phép "
 "BSD{ph3}"
 
-#: website/public/index.html:1090
+#: website/public/index.html:1098
 msgctxt "page:index.html"
 msgid "Rebuild Calculator’s % button."
 msgstr "Tái dựng nút % của Calculator."
 
-#: website/public/index.html:1209
+#: website/public/index.html:1217
 msgctxt "page:index.html"
 msgid "Reset"
 msgstr "Đặt lại"
 
-#: website/public/index.html:1217
+#: website/public/index.html:1225
 msgctxt "page:index.html"
 msgid "10% of 200 = 20. Then 200 + 20 = 220."
 msgstr "10% của 200 = 20. Sau đó 200 + 20 = 220."
 
 #. {ph0}: <code>previous = 200</code>
 #. {ph1}: <code>current = 10</code>
-#: website/public/index.html:1139
+#: website/public/index.html:1147
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "For this example, {ph0} and {ph1}."
@@ -5793,7 +5793,7 @@ msgstr "Với ví dụ này, {ph0} và {ph1}."
 #. {ph3}: </span >
 #. {ph4}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph5}: </span>
-#: website/public/index.html:1115
+#: website/public/index.html:1123
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5805,7 +5805,7 @@ msgstr ""
 "phục quy tắc sau dấu + và ×, rồi làm một máy tính nhỏ dùng cả "
 "hai.{ph3}{ph4}{ph5}"
 
-#: website/public/index.html:1145
+#: website/public/index.html:1153
 msgctxt "page:index.html"
 msgid "With +"
 msgstr "Với phép +"
@@ -5813,13 +5813,13 @@ msgstr "Với phép +"
 #. {ph0}: <span>
 #. {ph1}: </span >
 #. {ph2}: <code>10% of 200 = 20 → 200 + 20 = 220</code>
-#: website/public/index.html:1146
+#: website/public/index.html:1154
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Take 10% of the first number.{ph1}{ph2}"
 msgstr "{ph0}Tính 10% theo số đầu tiên.{ph1}{ph2}"
 
-#: website/public/index.html:1152
+#: website/public/index.html:1160
 msgctxt "page:index.html"
 msgid "With ×"
 msgstr "Với phép ×"
@@ -5827,13 +5827,13 @@ msgstr "Với phép ×"
 #. {ph0}: <span>
 #. {ph1}: </span>
 #. {ph2}: <code>200 × 0.1 = 20</code>
-#: website/public/index.html:1153
+#: website/public/index.html:1161
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Turn 10% into 0.1.{ph1}{ph2}"
 msgstr "{ph0}Đổi 10% thành 0,1.{ph1}{ph2}"
 
-#: website/public/index.html:1226
+#: website/public/index.html:1234
 msgctxt "page:index.html"
 msgid "From the installed app to a working % button"
 msgstr "Từ ứng dụng đã cài đặt đến nút % hoạt động hoàn chỉnh"
@@ -5845,7 +5845,7 @@ msgstr "Từ ứng dụng đã cài đặt đến nút % hoạt động hoàn ch
 #. {ph4}: <span class="flow-note" >
 #. {ph5}: <code>100</code>
 #. {ph6}: </span >
-#: website/public/index.html:1239
+#: website/public/index.html:1247
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5862,7 +5862,7 @@ msgstr ""
 #. {ph3}: </span >
 #. {ph4}: <span class="flow-note" >
 #. {ph5}: </span >
-#: website/public/index.html:1247
+#: website/public/index.html:1255
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5874,7 +5874,7 @@ msgstr ""
 "tắc{ph3}{ph4}Đối chiếu nhánh này với mã nguồn của Microsoft, rồi thử + và × "
 "ở trên.{ph5}"
 
-#: website/public/index.html:1282
+#: website/public/index.html:1290
 msgctxt "page:index.html"
 msgid ""
 "Inspected with REA 4.1.0: Windows Calculator 11.2508.4.0, x64. The readable "
@@ -5895,7 +5895,7 @@ msgstr ""
 #. {ph3}: </a >
 #. {ph4}: <a href="guides/native/">
 #. {ph5}: </a>
-#: website/public/index.html:1287
+#: website/public/index.html:1295
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -5905,12 +5905,12 @@ msgstr ""
 "{ph0}Mã tính phần trăm{ph1} · {ph2}Các ca kiểm thử của Microsoft{ph3} · "
 "{ph4}Hướng dẫn thiết lập cho mã native{ph5}"
 
-#: website/public/index.html:1421
+#: website/public/index.html:1429
 msgctxt "page:index.html"
 msgid "Try REA on a small app."
 msgstr "Thử dùng REA trên một ứng dụng nhỏ."
 
-#: website/public/index.html:1422
+#: website/public/index.html:1430
 msgctxt "page:index.html"
 msgid ""
 "Download our Notes example, trace its CSV export, and check one changed "
@@ -5919,17 +5919,17 @@ msgstr ""
 "Tải ứng dụng Ghi chú mẫu, lần theo chức năng xuất CSV và kiểm tra lại với "
 "một dữ liệu đầu vào đã đổi."
 
-#: website/public/index.html:1427
+#: website/public/index.html:1435
 msgctxt "page:index.html"
 msgid "Try the guided example"
 msgstr "Thử ví dụ có hướng dẫn"
 
-#: website/public/index.html:1444
+#: website/public/index.html:1452
 msgctxt "page:index.html"
 msgid "Native binaries"
 msgstr "Tệp nhị phân native"
 
-#: website/public/index.html:1445
+#: website/public/index.html:1453
 msgctxt "page:index.html"
 msgid ""
 "Inspect functions, strings, references and call relationships in executables"
@@ -5938,27 +5938,27 @@ msgstr ""
 "Kiểm tra các hàm, chuỗi, tham chiếu và mối quan hệ gọi hàm trong tệp thực "
 "thi và thư viện."
 
-#: website/public/index.html:1449
+#: website/public/index.html:1457
 msgctxt "page:index.html"
 msgid "Native analysis guide"
 msgstr "Hướng dẫn phân tích mã native"
 
-#: website/public/index.html:1452
+#: website/public/index.html:1460
 msgctxt "page:index.html"
 msgid "JavaScript & Electron"
 msgstr "JavaScript & Electron"
 
-#: website/public/index.html:1454
+#: website/public/index.html:1462
 msgctxt "page:index.html"
 msgid "Application workflows"
 msgstr "Quy trình phân tích ứng dụng"
 
-#: website/public/index.html:1457
+#: website/public/index.html:1465
 msgctxt "page:index.html"
 msgid "Browser & runtime activity"
 msgstr "Hoạt động trình duyệt & runtime"
 
-#: website/public/index.html:1458
+#: website/public/index.html:1466
 msgctxt "page:index.html"
 msgid ""
 "Capture selected browser or process activity, then compare the results "
@@ -5967,37 +5967,37 @@ msgstr ""
 "Ghi lại hoạt động của trình duyệt hoặc tiến trình đã chọn, rồi so sánh kết "
 "quả giữa các lần chạy."
 
-#: website/public/index.html:1462
+#: website/public/index.html:1470
 msgctxt "page:index.html"
 msgid "Browser observation guide"
 msgstr "Hướng dẫn quan sát hành vi trình duyệt"
 
-#: website/public/index.html:1533
+#: website/public/index.html:1541
 msgctxt "page:index.html"
 msgid "Any questions?"
 msgstr "Bạn có câu hỏi nào không?"
 
-#: website/public/index.html:300
+#: website/public/index.html:308
 msgctxt "page:index.html"
 msgid "Copy REA installation prompt"
 msgstr "Sao chép prompt cài đặt REA"
 
-#: website/public/index.html:324
+#: website/public/index.html:332
 msgctxt "page:index.html"
 msgid "Copy setup command"
 msgstr "Sao chép lệnh cài đặt"
 
-#: website/public/index.html:645
+#: website/public/index.html:653
 msgctxt "page:index.html"
 msgid "Follow the manual Calculator analysis"
 msgstr "Xem từng bước phân tích Calculator thủ công"
 
-#: website/public/index.html:803
+#: website/public/index.html:811
 msgctxt "page:index.html"
 msgid "Copy Calculator percentage question"
 msgstr "Sao chép câu hỏi về phần trăm Calculator"
 
-#: website/public/index.html:936
+#: website/public/index.html:944
 msgctxt "page:index.html"
 msgid ""
 "Dinosaur mini-game. Use the Jump button or press Space while the game is "
@@ -6006,22 +6006,22 @@ msgstr ""
 "Trò chơi khủng long. Dùng nút Nhảy hoặc nhấn phím cách khi trò chơi đang "
 "được chọn."
 
-#: website/public/index.html:883
+#: website/public/index.html:891
 msgctxt "page:index.html"
 msgid "Copy dinosaur analysis prompt"
 msgstr "Sao chép prompt phân tích khủng long"
 
-#: website/public/index.html:1166
+#: website/public/index.html:1174
 msgctxt "page:index.html"
 msgid "Choose the calculation"
 msgstr "Chọn phép tính"
 
-#: website/public/index.html:1106
+#: website/public/index.html:1114
 msgctxt "page:index.html"
 msgid "Copy Calculator analysis prompt"
 msgstr "Sao chép prompt phân tích Calculator"
 
-#: website/public/index.html:1590
+#: website/public/index.html:1598
 msgctxt "page:index.html"
 msgid "Back to top"
 msgstr "Về đầu trang"
@@ -10483,27 +10483,27 @@ msgctxt "page:guides/native/index.html"
 msgid "Recovered C · excerpt"
 msgstr "Mã C phục hồi · đoạn trích"
 
-#: website/public/index.html:552 website/public/index.html:1313
+#: website/public/index.html:560 website/public/index.html:1321
 msgctxt "page:index.html"
 msgid "Showcases →"
 msgstr "Nghiên cứu điển hình →"
 
-#: website/public/index.html:1046
+#: website/public/index.html:1054
 msgctxt "page:index.html"
 msgid "Selected settings from the inspected script"
 msgstr "Các thiết lập được chọn từ script đã kiểm tra"
 
-#: website/public/index.html:1131
+#: website/public/index.html:1139
 msgctxt "page:index.html"
 msgid "Readable summary of the % handler"
 msgstr "Tóm tắt dễ đọc về hàm xử lý nút %"
 
-#: website/public/index.html:1261
+#: website/public/index.html:1269
 msgctxt "page:index.html"
 msgid "REA · selected original instructions"
 msgstr "REA · các chỉ lệnh gốc được chọn"
 
-#: website/public/index.html:1272
+#: website/public/index.html:1280
 msgctxt "page:index.html"
 msgid "Operator IDs · Microsoft’s source"
 msgstr "Mã định danh toán tử · Nguồn từ Microsoft"
@@ -10835,7 +10835,7 @@ msgstr ""
 #. {ph4}: </span >
 #. {ph5}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph6}: </span>
-#: website/public/faq/index.html:627
+#: website/public/faq/index.html:626
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -10889,31 +10889,12 @@ msgstr ""
 
 #. {ph0}: <span class="prompt-symbol" aria-hidden="true">
 #. {ph1}: </span >
-#. {ph2}: <span id="agent-install-prompt" >
-#. {ph3}: <span translate="no">npx rea-agents@latest setup</span>
-#. {ph4}: </span >
-#. {ph5}: <span class="terminal-cursor" aria-hidden="true">
-#. {ph6}: </span>
-#: website/public/get-started/index.html:855
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"{ph0}›{ph1}{ph2}Install REA and connect it to this coding agent using {ph3}."
-" Show me the setup plan for approval, then verify the "
-"installation.{ph4}{ph5}{ph6}"
-msgstr ""
-"{ph0}›{ph1}{ph2}Cài đặt REA và kết nối nó với agent lập trình này bằng "
-"{ph3}. Cho tôi xem kế hoạch cài đặt để duyệt, rồi kiểm tra lại việc cài "
-"đặt.{ph4}{ph5}{ph6}"
-
-#. {ph0}: <span class="prompt-symbol" aria-hidden="true">
-#. {ph1}: </span >
 #. {ph2}: <span id="home-install-prompt" >
 #. {ph3}: <span translate="no">npx rea-agents@latest setup</span>
 #. {ph4}: </span >
 #. {ph5}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph6}: </span>
-#: website/public/index.html:309
+#: website/public/index.html:317
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -11140,7 +11121,7 @@ msgstr ""
 #. {ph4}: </span >
 #. {ph5}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph6}: </span>
-#: website/public/index.html:812
+#: website/public/index.html:820
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -11151,7 +11132,7 @@ msgstr ""
 "ra 220?{ph4}{ph5}{ph6}"
 
 #. {ph0}: <span translate="no">index.js</span>
-#: website/public/index.html:998
+#: website/public/index.html:1006
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "REA · loaded {ph0} · selected lines"
@@ -11165,7 +11146,7 @@ msgstr "REA · đã tải {ph0} · các dòng được chọn"
 #. {ph5}: <span class="flow-note" >
 #. {ph6}: <code>ms-calculator:</code>
 #. {ph7}: </span >
-#: website/public/index.html:1230
+#: website/public/index.html:1238
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -12570,63 +12551,63 @@ msgstr ""
 
 #. {ph0}: <a href="#showcases">
 #. {ph1}: </a>
-#: website/public/index.html:583
+#: website/public/index.html:591
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Showcases{ph1}"
 msgstr "{ph0}Nghiên cứu điển hình{ph1}"
 
-#: website/public/index.html:1307
+#: website/public/index.html:1315
 msgctxt "page:index.html"
 msgid "REA case studies."
 msgstr "Các nghiên cứu điển hình của REA."
 
-#: website/public/index.html:1317
+#: website/public/index.html:1325
 msgctxt "page:index.html"
 msgid "Android · APK analysis"
 msgstr "Android · Phân tích tệp APK"
 
-#: website/public/index.html:1318
+#: website/public/index.html:1326
 msgctxt "page:index.html"
 msgid "How an authenticator generates a login code"
 msgstr "Cách một ứng dụng xác thực tạo mã đăng nhập"
 
-#: website/public/index.html:1323
+#: website/public/index.html:1331
 msgctxt "page:index.html"
 msgid "Read the Android case study"
 msgstr "Đọc nghiên cứu điển hình Android"
 
-#: website/public/index.html:1328
+#: website/public/index.html:1336
 msgctxt "page:index.html"
 msgid "Electron · Feature tracing"
 msgstr "Electron · Lần theo tính năng"
 
-#: website/public/index.html:1329
+#: website/public/index.html:1337
 msgctxt "page:index.html"
 msgid "How Notion copies text and HTML"
 msgstr "Cách Notion sao chép văn bản và HTML"
 
-#: website/public/index.html:1334
+#: website/public/index.html:1342
 msgctxt "page:index.html"
 msgid "Read the Notion case study"
 msgstr "Đọc nghiên cứu điển hình Notion"
 
-#: website/public/index.html:1339
+#: website/public/index.html:1347
 msgctxt "page:index.html"
 msgid "Native · Reconstruction"
 msgstr "Native · Tái dựng"
 
-#: website/public/index.html:1340
+#: website/public/index.html:1348
 msgctxt "page:index.html"
 msgid "DX-Ball's sound-pan calculation"
 msgstr "Cách DX-Ball tính âm thanh trái/phải"
 
-#: website/public/index.html:1345
+#: website/public/index.html:1353
 msgctxt "page:index.html"
 msgid "Read the DX-Ball case study"
 msgstr "Đọc nghiên cứu điển hình DX-Ball"
 
-#: website/public/index.html:338 website/public/index.html:339
+#: website/public/index.html:346 website/public/index.html:347
 msgctxt "page:index.html"
 msgid "Setup options"
 msgstr "Tùy chọn thiết lập"
@@ -12947,25 +12928,12 @@ msgctxt "page:get-started/index.html"
 msgid "Copy this into your coding agent:"
 msgstr "Dán prompt này vào agent lập trình của bạn:"
 
-#: website/public/get-started/index.html:882
+#: website/public/get-started/index.html:884
 msgctxt "page:get-started/index.html"
 msgid "For one specific client, add its setup ID:"
 msgstr "Để chọn một ứng dụng cụ thể, thêm ID thiết lập của ứng dụng đó:"
 
-#. {ph0}: <code>y</code>
-#: website/public/get-started/index.html:897
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"If npm asks to download the package, type {ph0} and press Enter. In REA's "
-"client list, use the arrow keys to move, Space to select your client and "
-"Enter to continue."
-msgstr ""
-"Nếu npm hỏi có tải gói hay không, nhập {ph0} rồi nhấn Enter. Trong danh sách"
-" ứng dụng của REA, dùng phím mũi tên để di chuyển, Space để chọn ứng dụng và"
-" Enter để tiếp tục."
-
-#: website/public/get-started/index.html:908
+#: website/public/get-started/index.html:912
 msgctxt "page:get-started/index.html"
 msgid ""
 "MCP is the connection that lets your agent call REA. The skill gives it a "
@@ -12974,42 +12942,14 @@ msgstr ""
 "MCP là kết nối cho phép AI agent gọi REA. Skill hướng dẫn agent quy trình "
 "điều tra phần mềm."
 
-#: website/public/get-started/index.html:912
-msgctxt "page:get-started/index.html"
-msgid ""
-"For the first exercise, you can skip the optional Hopper installation. "
-"Restart your client when setup finishes."
-msgstr ""
-"Ở bài thực hành đầu tiên, bạn có thể bỏ qua việc cài Hopper tùy chọn. Khởi "
-"động lại ứng dụng khi thiết lập xong."
-
-#. {ph0}: <code>codex</code>
-#. {ph1}: <code>"healthy": true</code>
-#: website/public/get-started/index.html:945
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"Replace {ph0} with your client's setup ID. A successful check reports {ph1}."
-" Then ask your agent:"
-msgstr ""
-"Thay {ph0} bằng ID thiết lập của ứng dụng bạn dùng. Kiểm tra thành công sẽ "
-"báo {ph1}. Sau đó, yêu cầu AI agent:"
-
-#: website/public/get-started/index.html:951
-msgctxt "page:get-started/index.html"
-msgid "Check that REA is connected and show me which REA tools you can use."
-msgstr ""
-"Kiểm tra xem REA đã kết nối chưa và cho tôi biết bạn có thể dùng những công "
-"cụ REA nào."
-
-#: website/public/get-started/index.html:958
+#: website/public/get-started/index.html:986
 msgctxt "page:get-started/index.html"
 msgid "4. Try your first investigation"
 msgstr "4. Thử lần phân tích đầu tiên"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/get-started/index.html:959
+#: website/public/get-started/index.html:987
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13020,7 +12960,7 @@ msgstr ""
 "Ví dụ là một ứng dụng Electron gồm sáu tệp, có nút {ph0}Export notes{ph1}. "
 "Agent có thể xem mã của nó mà không cần cài hay chạy Electron."
 
-#: website/public/get-started/index.html:966
+#: website/public/get-started/index.html:994
 msgctxt "page:get-started/index.html"
 msgid "Your coding agent"
 msgstr "Agent lập trình của bạn"
@@ -13034,7 +12974,7 @@ msgstr "Agent lập trình của bạn"
 #. {ph5}: </span >
 #. {ph6}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph7}: </span>
-#: website/public/get-started/index.html:976
+#: website/public/get-started/index.html:1004
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13048,7 +12988,7 @@ msgstr ""
 " ghi ở đâu, chứa những trường nào, cùng các tệp và dòng mã liên "
 "quan.{ph5}{ph6}{ph7}"
 
-#: website/public/get-started/index.html:990
+#: website/public/get-started/index.html:1018
 msgctxt "page:get-started/index.html"
 msgid "Look for a short explanation with file and line references:"
 msgstr "Câu trả lời nên ngắn gọn, kèm tham chiếu tệp và dòng mã:"
@@ -13057,7 +12997,7 @@ msgstr "Câu trả lời nên ngắn gọn, kèm tham chiếu tệp và dòng m�
 #. {ph1}: <code>notes.csv</code>
 #. {ph2}: <code>id</code>
 #. {ph3}: <code>title</code>
-#: website/public/get-started/index.html:992
+#: website/public/get-started/index.html:1020
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13071,13 +13011,13 @@ msgstr ""
 
 #. {ph0}: <a href="../first-investigation/#check" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:999
+#: website/public/get-started/index.html:1027
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Check a prediction in the guided exercise →{ph1}"
 msgstr "{ph0}Kiểm chứng một dự đoán trong bài thực hành có hướng dẫn →{ph1}"
 
-#: website/public/get-started/index.html:1005
+#: website/public/get-started/index.html:1033
 msgctxt "page:get-started/index.html"
 msgid "Download the example yourself, or use your own app"
 msgstr "Tự tải ví dụ hoặc dùng ứng dụng của bạn"
@@ -13085,14 +13025,14 @@ msgstr "Tự tải ví dụ hoặc dùng ứng dụng của bạn"
 #. {ph0}: <a class="button" href="../examples/notes-example.zip"
 #. download="notes-example.zip" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1008
+#: website/public/get-started/index.html:1036
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Download example ZIP{ph1}"
 msgstr "{ph0}Tải tệp ZIP ví dụ{ph1}"
 
 #. {ph0}: <code>notes-example</code>
-#: website/public/get-started/index.html:1016
+#: website/public/get-started/index.html:1044
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13103,7 +13043,7 @@ msgstr ""
 "đường dẫn đến thư mục {ph0} và cùng câu hỏi về chức năng xuất."
 
 #. {ph0}: <code>/absolute/path/to/app</code>
-#: website/public/get-started/index.html:1022
+#: website/public/get-started/index.html:1050
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13113,12 +13053,12 @@ msgstr ""
 "Dùng REA để kiểm tra ứng dụng tại {ph0}. Tìm cách ứng dụng xuất dữ liệu và "
 "chỉ ra các tệp, dòng mã liên quan."
 
-#: website/public/get-started/index.html:1052
+#: website/public/get-started/index.html:1080
 msgctxt "page:get-started/index.html"
 msgid "Analyze another kind of software"
 msgstr "Phân tích loại phần mềm khác"
 
-#: website/public/get-started/index.html:1053
+#: website/public/get-started/index.html:1081
 msgctxt "page:get-started/index.html"
 msgid ""
 "Choose the section for your target. A provider is the local analysis tool "
@@ -13127,12 +13067,12 @@ msgstr ""
 "Chọn phần phù hợp với đối tượng cần phân tích. Provider là công cụ phân tích"
 " cục bộ mà REA dùng cho loại phần mềm đó."
 
-#: website/public/get-started/index.html:1058
+#: website/public/get-started/index.html:1086
 msgctxt "page:get-started/index.html"
 msgid "Native executables and libraries · Hopper, Ghidra or IDA"
 msgstr "Tệp thực thi và thư viện mã máy · Hopper, Ghidra hoặc IDA"
 
-#: website/public/get-started/index.html:1061
+#: website/public/get-started/index.html:1089
 msgctxt "page:get-started/index.html"
 msgid ""
 "Install one analysis tool on the computer running REA. The host is your "
@@ -13141,42 +13081,42 @@ msgstr ""
 "Cài một công cụ phân tích trên máy tính chạy REA. Host là hệ điều hành bạn "
 "đang dùng; target là chương trình bạn muốn kiểm tra."
 
-#: website/public/get-started/index.html:1070
+#: website/public/get-started/index.html:1098
 msgctxt "page:get-started/index.html"
 msgid "Provider"
 msgstr "Công cụ phân tích"
 
-#: website/public/get-started/index.html:1079
+#: website/public/get-started/index.html:1107
 msgctxt "page:get-started/index.html"
 msgid "Unavailable"
 msgstr "Không khả dụng"
 
-#: website/public/get-started/index.html:1085
+#: website/public/get-started/index.html:1113
 msgctxt "page:get-started/index.html"
 msgid "x64 · experimental"
 msgstr "x64 · thử nghiệm"
 
-#: website/public/get-started/index.html:1091
+#: website/public/get-started/index.html:1119
 msgctxt "page:get-started/index.html"
 msgid "Verified profiles"
 msgstr "Các cấu hình đã kiểm chứng"
 
-#: website/public/get-started/index.html:1092
+#: website/public/get-started/index.html:1120
 msgctxt "page:get-started/index.html"
 msgid "Verified headless profile"
 msgstr "Cấu hình không có giao diện đã kiểm chứng"
 
-#: website/public/get-started/index.html:1093
+#: website/public/get-started/index.html:1121
 msgctxt "page:get-started/index.html"
 msgid "See provider guide"
 msgstr "Xem hướng dẫn công cụ phân tích"
 
-#: website/public/get-started/index.html:1099
+#: website/public/get-started/index.html:1127
 msgctxt "page:get-started/index.html"
 msgid "Hopper · let setup install or connect it"
 msgstr "Hopper · để trình thiết lập cài đặt hoặc kết nối"
 
-#: website/public/get-started/index.html:1105
+#: website/public/get-started/index.html:1133
 msgctxt "page:get-started/index.html"
 msgid ""
 "Choose Hopper in setup and review its separate installation plan. On macOS, "
@@ -13188,7 +13128,7 @@ msgstr ""
 " Trên Linux, trình thiết lập chuẩn bị bản demo được hỗ trợ cùng màn hình "
 "riêng của nó."
 
-#: website/public/get-started/index.html:1133
+#: website/public/get-started/index.html:1161
 msgctxt "page:get-started/index.html"
 msgid ""
 "If macOS asks for Automation permission, allow the app that starts REA in "
@@ -13200,18 +13140,18 @@ msgstr ""
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#hopper" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1138
+#: website/public/get-started/index.html:1166
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Hopper setup and troubleshooting{ph1}"
 msgstr "{ph0}Thiết lập Hopper và xử lý sự cố{ph1}"
 
-#: website/public/get-started/index.html:1146
+#: website/public/get-started/index.html:1174
 msgctxt "page:get-started/index.html"
 msgid "Ghidra · install the free analysis tool and Java"
 msgstr "Ghidra · cài công cụ phân tích miễn phí và Java"
 
-#: website/public/get-started/index.html:1150
+#: website/public/get-started/index.html:1178
 msgctxt "page:get-started/index.html"
 msgid ""
 "Install a 64-bit JDK 25 or newer, including the Java compiler. Choose the "
@@ -13221,7 +13161,7 @@ msgstr ""
 " cài đặt phù hợp với kiến trúc máy tính của bạn."
 
 #. {ph0}: <code>ghidra_…_PUBLIC_….zip</code>
-#: website/public/get-started/index.html:1155
+#: website/public/get-started/index.html:1183
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13234,7 +13174,7 @@ msgstr ""
 #. {ph0}: <code>ghidraRun</code>
 #. {ph1}: <code>ghidraRun.bat</code>
 #. {ph2}: <code>GHIDRA_INSTALL_DIR</code>
-#: website/public/get-started/index.html:1160
+#: website/public/get-started/index.html:1188
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13249,7 +13189,7 @@ msgstr ""
 #. href="https://github.com/NationalSecurityAgency/ghidra/releases/tag/Ghidra_12.2_build"
 #. >
 #. {ph3}: </a >
-#: website/public/get-started/index.html:1166
+#: website/public/get-started/index.html:1194
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Download a JDK{ph1} · {ph2}Download Ghidra 12.2{ph3}"
@@ -13257,7 +13197,7 @@ msgstr "{ph0}Tải JDK{ph1} · {ph2}Tải Ghidra 12.2{ph3}"
 
 #. {ph0}: <code>java.home</code>
 #. {ph1}: <code>JAVA_HOME</code>
-#: website/public/get-started/index.html:1176
+#: website/public/get-started/index.html:1204
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13267,7 +13207,7 @@ msgstr ""
 "Kiểm tra Java. Lệnh đầu hiển thị {ph0}; dùng thư mục đó cho {ph1}. Lệnh thứ "
 "hai xác nhận đã cài trình biên dịch:"
 
-#: website/public/get-started/index.html:1292
+#: website/public/get-started/index.html:1320
 msgctxt "page:get-started/index.html"
 msgid ""
 "Keep these commands in the same terminal session. Rerun setup after setting "
@@ -13285,7 +13225,7 @@ msgstr ""
 #. href="https://github.com/morluto/rea/blob/main/docs/providers/windows-
 #. ghidra-p0.md" >
 #. {ph3}: </a >
-#: website/public/get-started/index.html:1297
+#: website/public/get-started/index.html:1325
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13295,12 +13235,12 @@ msgstr ""
 "{ph0}Thiết lập Ghidra và yêu cầu kiến trúc{ph1} · {ph2}Hướng dẫn Ghidra trên"
 " Windows{ph3}"
 
-#: website/public/get-started/index.html:1310
+#: website/public/get-started/index.html:1338
 msgctxt "page:get-started/index.html"
 msgid "IDA · connect an existing installation"
 msgstr "IDA · kết nối bản cài đặt sẵn có"
 
-#: website/public/get-started/index.html:1311
+#: website/public/get-started/index.html:1339
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use the IDA provider guide to prepare an upstream MCP registration. Choose "
@@ -13311,7 +13251,7 @@ msgstr ""
 "IDA. Chọn kết nối với GUI đang mở tệp nhị phân gốc, hoặc dùng tiến trình "
 "giám sát không có giao diện để mở cơ sở dữ liệu riêng."
 
-#: website/public/get-started/index.html:1316
+#: website/public/get-started/index.html:1344
 msgctxt "page:get-started/index.html"
 msgid ""
 "Verified profiles include the Windows legacy GUI and headless supervisor, "
@@ -13323,7 +13263,7 @@ msgstr ""
 "arm64 với IDA Professional 9.1. Cầu nối GUI native tùy chọn có yêu cầu riêng"
 " về phiên bản và nền tảng."
 
-#: website/public/get-started/index.html:1411
+#: website/public/get-started/index.html:1439
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use the JSON registration file you prepared with the provider guide, then "
@@ -13336,13 +13276,13 @@ msgstr ""
 #. href="https://github.com/morluto/rea/blob/main/docs/providers/ida-
 #. provider.md" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1415
+#: website/public/get-started/index.html:1443
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}IDA profiles, registration examples and verified platforms{ph1}"
 msgstr "{ph0}Cấu hình IDA, ví dụ đăng ký và nền tảng đã kiểm chứng{ph1}"
 
-#: website/public/get-started/index.html:1423
+#: website/public/get-started/index.html:1451
 msgctxt "page:get-started/index.html"
 msgid ""
 "Once connected, give your agent the original executable's full path and name"
@@ -13353,18 +13293,18 @@ msgstr ""
 
 #. {ph0}: <a href="../guides/native/">
 #. {ph1}: </a>
-#: website/public/get-started/index.html:1435
+#: website/public/get-started/index.html:1463
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Follow a native analysis example{ph1}"
 msgstr "{ph0}Làm theo ví dụ phân tích mã máy{ph1}"
 
-#: website/public/get-started/index.html:1440
+#: website/public/get-started/index.html:1468
 msgctxt "page:get-started/index.html"
 msgid "Websites, Android, .NET, firmware and other targets"
 msgstr "Website, Android, .NET, firmware và các đối tượng khác"
 
-#: website/public/get-started/index.html:1443
+#: website/public/get-started/index.html:1471
 msgctxt "page:get-started/index.html"
 msgid ""
 "Open the guide for the target you have. Each guide gives the additional "
@@ -13373,110 +13313,110 @@ msgstr ""
 "Mở hướng dẫn cho đối tượng bạn có. Mỗi hướng dẫn nêu công cụ bổ sung, host "
 "được hỗ trợ và lệnh đầu tiên."
 
-#: website/public/get-started/index.html:1451
+#: website/public/get-started/index.html:1479
 msgctxt "page:get-started/index.html"
 msgid "Target"
 msgstr "Đối tượng"
 
-#: website/public/get-started/index.html:1452
+#: website/public/get-started/index.html:1480
 msgctxt "page:get-started/index.html"
 msgid "Tools to prepare"
 msgstr "Công cụ cần chuẩn bị"
 
-#: website/public/get-started/index.html:1453
+#: website/public/get-started/index.html:1481
 msgctxt "page:get-started/index.html"
 msgid "Guide"
 msgstr "Hướng dẫn"
 
-#: website/public/get-started/index.html:1458
+#: website/public/get-started/index.html:1486
 msgctxt "page:get-started/index.html"
 msgid "JavaScript / Electron"
 msgstr "JavaScript / Electron"
 
 #. {ph0}: <a href="../guides/javascript/">
 #. {ph1}: </a>
-#: website/public/get-started/index.html:1460
-#: website/public/get-started/index.html:1465
-#: website/public/get-started/index.html:1470
-#: website/public/get-started/index.html:1480
-#: website/public/get-started/index.html:1490
-#: website/public/get-started/index.html:1500
-#: website/public/get-started/index.html:1510
-#: website/public/get-started/index.html:1520
-#: website/public/get-started/index.html:1530
-#: website/public/get-started/index.html:1540
-#: website/public/get-started/index.html:1550
-#: website/public/get-started/index.html:1560
-#: website/public/get-started/index.html:1570
-#: website/public/get-started/index.html:1580
-#: website/public/get-started/index.html:1590
-#: website/public/get-started/index.html:1600
+#: website/public/get-started/index.html:1488
+#: website/public/get-started/index.html:1493
+#: website/public/get-started/index.html:1498
+#: website/public/get-started/index.html:1508
+#: website/public/get-started/index.html:1518
+#: website/public/get-started/index.html:1528
+#: website/public/get-started/index.html:1538
+#: website/public/get-started/index.html:1548
+#: website/public/get-started/index.html:1558
+#: website/public/get-started/index.html:1568
+#: website/public/get-started/index.html:1578
+#: website/public/get-started/index.html:1588
+#: website/public/get-started/index.html:1598
+#: website/public/get-started/index.html:1608
+#: website/public/get-started/index.html:1618
+#: website/public/get-started/index.html:1628
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Open guide{ph1}"
 msgstr "{ph0}Mở hướng dẫn{ph1}"
 
-#: website/public/get-started/index.html:1463
+#: website/public/get-started/index.html:1491
 msgctxt "page:get-started/index.html"
 msgid "Website"
 msgstr "Website"
 
-#: website/public/get-started/index.html:1468
+#: website/public/get-started/index.html:1496
 msgctxt "page:get-started/index.html"
 msgid ".NET / Flutter / packages"
 msgstr ".NET / Flutter / gói phần mềm"
 
-#: website/public/get-started/index.html:1478
+#: website/public/get-started/index.html:1506
 msgctxt "page:get-started/index.html"
 msgid "Android APK"
 msgstr "Android APK"
 
-#: website/public/get-started/index.html:1488
+#: website/public/get-started/index.html:1516
 msgctxt "page:get-started/index.html"
 msgid "Android device"
 msgstr "Thiết bị Android"
 
-#: website/public/get-started/index.html:1498
+#: website/public/get-started/index.html:1526
 msgctxt "page:get-started/index.html"
 msgid "Android resources"
 msgstr "Tài nguyên Android"
 
-#: website/public/get-started/index.html:1508
+#: website/public/get-started/index.html:1536
 msgctxt "page:get-started/index.html"
 msgid "JEB project"
 msgstr "Dự án JEB"
 
-#: website/public/get-started/index.html:1518
+#: website/public/get-started/index.html:1546
 msgctxt "page:get-started/index.html"
 msgid "Firmware"
 msgstr "Firmware"
 
-#: website/public/get-started/index.html:1528
+#: website/public/get-started/index.html:1556
 msgctxt "page:get-started/index.html"
 msgid "WASM"
 msgstr "WASM"
 
-#: website/public/get-started/index.html:1558
+#: website/public/get-started/index.html:1586
 msgctxt "page:get-started/index.html"
 msgid "ELF / Linux crash"
 msgstr "ELF / sự cố Linux"
 
-#: website/public/get-started/index.html:1568
+#: website/public/get-started/index.html:1596
 msgctxt "page:get-started/index.html"
 msgid "HAR / SAZ / mitmproxy"
 msgstr "HAR / SAZ / mitmproxy"
 
-#: website/public/get-started/index.html:1578
+#: website/public/get-started/index.html:1606
 msgctxt "page:get-started/index.html"
 msgid "PCAP / PCAPNG"
 msgstr "PCAP / PCAPNG"
 
-#: website/public/get-started/index.html:1588
+#: website/public/get-started/index.html:1616
 msgctxt "page:get-started/index.html"
 msgid "Logic signals"
 msgstr "Tín hiệu logic"
 
-#: website/public/get-started/index.html:1598
+#: website/public/get-started/index.html:1626
 msgctxt "page:get-started/index.html"
 msgid "Process behavior"
 msgstr "Hành vi tiến trình"
@@ -13495,7 +13435,7 @@ msgstr "Hành vi tiến trình"
 #. {ph5}: </a >
 #. {ph6}: <a href="../guides/">
 #. {ph7}: </a>
-#: website/public/get-started/index.html:1610
+#: website/public/get-started/index.html:1638
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13505,18 +13445,18 @@ msgstr ""
 "{ph0}Hướng dẫn Flutter{ph1} · {ph2}Gói và tài nguyên{ph3} · {ph4}Bytecode "
 "EVM{ph5} · {ph6}Tất cả hướng dẫn điều tra{ph7}"
 
-#: website/public/get-started/index.html:1630
+#: website/public/get-started/index.html:1658
 msgctxt "page:get-started/index.html"
 msgid "Use REA from a terminal"
 msgstr "Dùng REA từ terminal"
 
-#: website/public/get-started/index.html:1632
+#: website/public/get-started/index.html:1660
 msgctxt "page:get-started/index.html"
 msgid "CLI commands, global installation and curl"
 msgstr "Lệnh CLI, cài đặt toàn cục và curl"
 
 #. {ph0}: <code>main</code>
-#: website/public/get-started/index.html:1729
+#: website/public/get-started/index.html:1757
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13526,7 +13466,7 @@ msgstr ""
 "Thay {ph0} bằng tên hàm hoặc địa chỉ trong danh sách hàm của đối tượng. Bạn "
 "phải cấu hình Ghidra trước."
 
-#: website/public/get-started/index.html:1776
+#: website/public/get-started/index.html:1804
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use the client check in step 3 with your setup ID. In editor clients, enable"
@@ -13536,12 +13476,12 @@ msgstr ""
 "trình soạn thảo, bật REA trong cài đặt MCP và cho phép dùng công cụ trong "
 "cuộc trò chuyện với AI agent."
 
-#: website/public/get-started/index.html:1804
+#: website/public/get-started/index.html:1832
 msgctxt "page:get-started/index.html"
 msgid "Windows, WSL and paths with spaces"
 msgstr "Windows, WSL và đường dẫn có khoảng trắng"
 
-#: website/public/get-started/index.html:1805
+#: website/public/get-started/index.html:1833
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use Windows PowerShell for Windows clients and analysis tools. If your agent"
@@ -13553,19 +13493,19 @@ msgstr ""
 "đó và dùng đường dẫn Linux. Các công cụ phân tích không có giao diện chạy "
 "trên cùng host với REA."
 
-#: website/public/get-started/index.html:1814
+#: website/public/get-started/index.html:1842
 msgctxt "page:get-started/index.html"
 msgid "Windows setup command:"
 msgstr "Lệnh thiết lập trên Windows:"
 
-#: website/public/get-started/index.html:1831
+#: website/public/get-started/index.html:1859
 msgctxt "page:get-started/index.html"
 msgid "Update or remove REA"
 msgstr "Cập nhật hoặc gỡ REA"
 
 #. {ph0}: <code>rea update</code>
 #. {ph1}: <code>npx rea-agents@latest uninstall</code>
-#: website/public/get-started/index.html:1851
+#: website/public/get-started/index.html:1879
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13578,7 +13518,7 @@ msgstr ""
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#diagnose-update-and-remove" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1857
+#: website/public/get-started/index.html:1885
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Update and uninstall details{ph1}"
@@ -13598,26 +13538,26 @@ msgstr "Sao chép lệnh thiết lập REA trên Windows"
 #: website/public/get-started/index.html:621
 #: website/public/get-started/index.html:650
 #: website/public/get-started/index.html:816
-#: website/public/get-started/index.html:871
-#: website/public/get-started/index.html:886
-#: website/public/get-started/index.html:934
-#: website/public/get-started/index.html:1122
-#: website/public/get-started/index.html:1184
-#: website/public/get-started/index.html:1207
-#: website/public/get-started/index.html:1231
-#: website/public/get-started/index.html:1279
-#: website/public/get-started/index.html:1354
-#: website/public/get-started/index.html:1380
-#: website/public/get-started/index.html:1397
-#: website/public/get-started/index.html:1718
-#: website/public/get-started/index.html:1742
-#: website/public/get-started/index.html:1818
-#: website/public/get-started/index.html:1840
+#: website/public/get-started/index.html:873
+#: website/public/get-started/index.html:888
+#: website/public/get-started/index.html:968
+#: website/public/get-started/index.html:1150
+#: website/public/get-started/index.html:1212
+#: website/public/get-started/index.html:1235
+#: website/public/get-started/index.html:1259
+#: website/public/get-started/index.html:1307
+#: website/public/get-started/index.html:1382
+#: website/public/get-started/index.html:1408
+#: website/public/get-started/index.html:1425
+#: website/public/get-started/index.html:1746
+#: website/public/get-started/index.html:1770
+#: website/public/get-started/index.html:1846
+#: website/public/get-started/index.html:1868
 msgctxt "page:get-started/index.html"
 msgid "Copy command"
 msgstr "Sao chép lệnh"
 
-#: website/public/get-started/index.html:967
+#: website/public/get-started/index.html:995
 msgctxt "page:get-started/index.html"
 msgid "Copy Notes investigation prompt"
 msgstr "Sao chép prompt phân tích ứng dụng Notes"
@@ -13669,14 +13609,14 @@ msgctxt "page:get-started/index.html"
 msgid "OpenCode · choose an AI model"
 msgstr "OpenCode · chọn mô hình AI"
 
-#: website/public/get-started/index.html:1338
+#: website/public/get-started/index.html:1366
 msgctxt "page:get-started/index.html"
 msgid "Prepare the IDA registration file"
 msgstr "Chuẩn bị tệp đăng ký IDA"
 
 #. {ph0}: <code>ida-mcp.json</code>
 #. {ph1}: <code>.txt</code>
-#: website/public/get-started/index.html:1339
+#: website/public/get-started/index.html:1367
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13691,7 +13631,7 @@ msgstr ""
 #. {ph0}: <code>idb_open</code>
 #. {ph1}: <code>idb_list</code>
 #. {ph2}: <code>idb_close</code>
-#: website/public/get-started/index.html:1346
+#: website/public/get-started/index.html:1374
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13704,7 +13644,7 @@ msgstr ""
 #. {ph0}: <code>command</code>
 #. {ph1}: <code>args</code>
 #. {ph2}: <code>env</code>
-#: website/public/get-started/index.html:1369
+#: website/public/get-started/index.html:1397
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13716,12 +13656,12 @@ msgstr ""
 "động và {ph2} nếu có vào tệp. Mở tệp nhị phân gốc trong IDA và khởi chạy "
 "plugin phía IDA trước khi yêu cầu REA kiểm tra."
 
-#: website/public/get-started/index.html:1538
+#: website/public/get-started/index.html:1566
 msgctxt "page:get-started/index.html"
 msgid "SQLite database"
 msgstr "Cơ sở dữ liệu SQLite"
 
-#: website/public/get-started/index.html:1548
+#: website/public/get-started/index.html:1576
 msgctxt "page:get-started/index.html"
 msgid "EVM bytecode"
 msgstr "Bytecode EVM"
@@ -13778,7 +13718,7 @@ msgstr ""
 "Xem và chấp thuận kế hoạch, mở lại Claude rồi {ph0}kiểm tra kết nối ở bước "
 "3{ph1}."
 
-#: website/public/get-started/index.html:1243
+#: website/public/get-started/index.html:1271
 msgctxt "page:get-started/index.html"
 msgid ""
 "Replace both paths with your existing installations. For a fresh macOS or "
@@ -13789,12 +13729,12 @@ msgstr ""
 "macOS hoặc Linux arm64, hãy biên dịch bộ dịch ngược native cho máy tính của "
 "bạn trước khi tiếp tục."
 
-#: website/public/get-started/index.html:1249
+#: website/public/get-started/index.html:1277
 msgctxt "page:get-started/index.html"
 msgid "Build Ghidra's native decompiler"
 msgstr "Biên dịch bộ dịch ngược native của Ghidra"
 
-#: website/public/get-started/index.html:1250
+#: website/public/get-started/index.html:1278
 msgctxt "page:get-started/index.html"
 msgid ""
 "On macOS, the build needs Xcode Command Line Tools, make and bison. Use the "
@@ -13806,7 +13746,7 @@ msgstr ""
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#missing-macos-native-decompiler" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1255
+#: website/public/get-started/index.html:1283
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}macOS · Intel{ph1}"
@@ -13815,7 +13755,7 @@ msgstr "{ph0}macOS · Intel{ph1}"
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#macos-arm64-native-decompiler" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1261
+#: website/public/get-started/index.html:1289
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}macOS · Apple Silicon{ph1}"
@@ -13825,19 +13765,19 @@ msgstr "{ph0}macOS · Apple Silicon{ph1}"
 #. href="https://github.com/NationalSecurityAgency/ghidra/blob/Ghidra_12.2_build/GhidraDocs/GettingStarted.md#building-
 #. native-components" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1267
+#: website/public/get-started/index.html:1295
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Linux arm64 · native build instructions{ph1}"
 msgstr "{ph0}Linux arm64 · hướng dẫn biên dịch native{ph1}"
 
-#: website/public/get-started/index.html:1275
+#: website/public/get-started/index.html:1303
 msgctxt "page:get-started/index.html"
 msgid "Then check Ghidra and save its paths for your client:"
 msgstr "Sau đó kiểm tra Ghidra và lưu đường dẫn cho ứng dụng kết nối của bạn:"
 
 #. {ph0}: <span translate="no">200 + 10%</span>
-#: website/public/index.html:633
+#: website/public/index.html:641
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "Why does Calculator give 220 for {ph0}?"
@@ -13845,28 +13785,28 @@ msgstr "Vì sao Calculator cho ra 220 với {ph0}?"
 
 #. {ph0}: <a href="#what-is-re">
 #. {ph1}: </a>
-#: website/public/index.html:580
+#: website/public/index.html:588
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}How it works{ph1}"
 msgstr "{ph0}Cách hoạt động{ph1}"
 
-#: website/public/index.html:249
+#: website/public/index.html:257
 msgctxt "page:index.html"
 msgid "Get started"
 msgstr "Bắt đầu"
 
-#: website/public/index.html:250
+#: website/public/index.html:258
 msgctxt "page:index.html"
 msgid "See an example ↓"
 msgstr "Xem một ví dụ ↓"
 
-#: website/public/index.html:595
+#: website/public/index.html:603
 msgctxt "page:index.html"
 msgid "How it works"
 msgstr "Cách hoạt động"
 
-#: website/public/index.html:597
+#: website/public/index.html:605
 msgctxt "page:index.html"
 msgid ""
 "Reverse engineering means learning how software works by inspecting the "
@@ -13877,42 +13817,42 @@ msgstr ""
 "chính chương trình đó. Với REA, agent có thể lần theo mã, giải thích một "
 "tính năng và giúp bạn dựng lại nó."
 
-#: website/public/index.html:614
+#: website/public/index.html:622
 msgctxt "page:index.html"
 msgid "Ask about one feature"
 msgstr "Hỏi về một tính năng"
 
-#: website/public/index.html:615
+#: website/public/index.html:623
 msgctxt "page:index.html"
 msgid "Give your agent a program or page and a question."
 msgstr "Đưa cho agent một chương trình hoặc trang web kèm một câu hỏi."
 
-#: website/public/index.html:618
+#: website/public/index.html:626
 msgctxt "page:index.html"
 msgid "Inspect the program"
 msgstr "Kiểm tra chương trình"
 
-#: website/public/index.html:625
+#: website/public/index.html:633
 msgctxt "page:index.html"
 msgid "Explain it, then try a change"
 msgstr "Giải thích, rồi thử thay đổi"
 
-#: website/public/index.html:626
+#: website/public/index.html:634
 msgctxt "page:index.html"
 msgid "Your agent uses the findings to explain or rebuild the feature."
 msgstr "Agent dùng kết quả phân tích để giải thích hoặc dựng lại tính năng."
 
-#: website/public/index.html:642
+#: website/public/index.html:650
 msgctxt "page:index.html"
 msgid "Follow the instructions step by step"
 msgstr "Đi qua từng chỉ lệnh"
 
-#: website/public/index.html:795
+#: website/public/index.html:803
 msgctxt "page:index.html"
 msgid "Ask your agent the same question"
 msgstr "Hỏi agent cùng câu hỏi đó"
 
-#: website/public/index.html:1007
+#: website/public/index.html:1015
 msgctxt "page:index.html"
 msgid ""
 "Start at 6. Add 0.001 each update without a collision, while speed is below "
@@ -13921,7 +13861,7 @@ msgstr ""
 "Bắt đầu từ 6. Mỗi lần cập nhật không va chạm thì cộng thêm 0,001, cho đến "
 "khi tốc độ đạt 13."
 
-#: website/public/index.html:1308
+#: website/public/index.html:1316
 msgctxt "page:index.html"
 msgid ""
 "Explore a feature in a released app or game, with code and checked results."
@@ -13929,7 +13869,7 @@ msgstr ""
 "Khám phá một tính năng trong ứng dụng hoặc trò chơi đã phát hành, kèm mã và "
 "kết quả đã kiểm tra."
 
-#: website/public/index.html:1319
+#: website/public/index.html:1327
 msgctxt "page:index.html"
 msgid ""
 "Trace Aegis's six-digit login code through its released APK, then move a "
@@ -13938,7 +13878,7 @@ msgstr ""
 "Lần theo mã đăng nhập sáu chữ số của Aegis trong APK đã phát hành, rồi di "
 "chuyển đồng hồ minh họa để xem vì sao mã thay đổi mỗi 30 giây."
 
-#: website/public/index.html:1330
+#: website/public/index.html:1338
 msgctxt "page:index.html"
 msgid ""
 "Follow Notion's packaged JavaScript to the system clipboard and see how a "
@@ -13947,7 +13887,7 @@ msgstr ""
 "Lần theo JavaScript được đóng gói của Notion đến bộ nhớ tạm hệ thống để xem "
 "thao tác sao chép giữ lại dữ liệu khối phong phú như thế nào."
 
-#: website/public/index.html:1341
+#: website/public/index.html:1349
 msgctxt "page:index.html"
 msgid ""
 "Recover how a ball's position becomes left/right sound in a 1996 Windows "
@@ -13956,12 +13896,12 @@ msgstr ""
 "Khôi phục cách vị trí quả bóng tạo ra âm thanh bên trái hoặc phải trong một "
 "trò chơi Windows năm 1996."
 
-#: website/public/index.html:1436
+#: website/public/index.html:1444
 msgctxt "page:index.html"
 msgid "Choose your target."
 msgstr "Chọn mục tiêu của bạn."
 
-#: website/public/index.html:1437
+#: website/public/index.html:1445
 msgctxt "page:index.html"
 msgid ""
 "These guides cover setup and a first investigation for each kind of "
@@ -13972,7 +13912,7 @@ msgstr ""
 
 #. {ph0}: <a href="#calculator">
 #. {ph1}: </a>
-#: website/public/index.html:850
+#: website/public/index.html:858
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -13990,13 +13930,13 @@ msgstr ""
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:1471
+#: website/public/index.html:1479
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Example prompt · Website"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Prompt mẫu · Trang web"
 
-#: website/public/index.html:1494
+#: website/public/index.html:1502
 msgctxt "page:index.html"
 msgid "Yes, this one."
 msgstr "Đúng, chính nó."
@@ -14009,7 +13949,7 @@ msgstr "Đúng, chính nó."
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:1499
+#: website/public/index.html:1507
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -14023,7 +13963,7 @@ msgstr ""
 #. {ph3}: </span >
 #. {ph4}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph5}: </span>
-#: website/public/index.html:1513
+#: website/public/index.html:1521
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -14036,18 +13976,18 @@ msgstr ""
 
 #. {ph0}: <a href="showcase/dx-ball/">
 #. {ph1}: </a>
-#: website/public/index.html:1522
+#: website/public/index.html:1530
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}See the DX-Ball case study →{ph1}"
 msgstr "{ph0}Xem nghiên cứu điển hình DX-Ball →{ph1}"
 
-#: website/public/index.html:1476
+#: website/public/index.html:1484
 msgctxt "page:index.html"
 msgid "Copy website project prompt"
 msgstr "Sao chép prompt dự án trang web"
 
-#: website/public/index.html:1504
+#: website/public/index.html:1512
 msgctxt "page:index.html"
 msgid "Copy game reconstruction prompt"
 msgstr "Sao chép prompt tái dựng trò chơi"
@@ -14059,7 +13999,7 @@ msgstr "Sao chép prompt tái dựng trò chơi"
 #. {ph4}: </span >
 #. {ph5}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph6}: </span>
-#: website/public/index.html:1485
+#: website/public/index.html:1493
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -14069,12 +14009,12 @@ msgstr ""
 "{ph0}›{ph1}{ph2}Dùng REA để phân tích {ph3}. Làm lại trang web này cho "
 "tôi.{ph4}{ph5}{ph6}"
 
-#: website/public/index.html:1466
+#: website/public/index.html:1474
 msgctxt "page:index.html"
 msgid "Try a larger project"
 msgstr "Thử một dự án lớn hơn"
 
-#: website/public/index.html:862
+#: website/public/index.html:870
 msgctxt "page:index.html"
 msgid ""
 "Let’s try two examples: change a game’s speed, then rebuild Calculator’s % "
@@ -14083,7 +14023,7 @@ msgstr ""
 "Hãy thử hai ví dụ: đổi tốc độ của một trò chơi, rồi dựng lại nút % của "
 "Calculator."
 
-#: website/public/index.html:869
+#: website/public/index.html:877
 msgctxt "page:index.html"
 msgid ""
 "The game gets faster as you run. To rebuild it with a speed control, we "
@@ -14092,7 +14032,7 @@ msgstr ""
 "Trò chơi tăng tốc khi bạn chạy. Để dựng lại nó với chức năng chỉnh tốc độ, "
 "trước hết ta cần biết tốc độ thay đổi thế nào."
 
-#: website/public/index.html:875
+#: website/public/index.html:883
 msgctxt "page:index.html"
 msgid "1. Ask about the speed"
 msgstr "1. Hỏi về tốc độ"
@@ -14105,7 +14045,7 @@ msgstr "1. Hỏi về tốc độ"
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:878
+#: website/public/index.html:886
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -14113,12 +14053,12 @@ msgid ""
 msgstr ""
 "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Câu hỏi mẫu · Trò chơi khủng long"
 
-#: website/public/index.html:901
+#: website/public/index.html:909
 msgctxt "page:index.html"
 msgid "2. Find the speed rule"
 msgstr "2. Tìm quy tắc tốc độ"
 
-#: website/public/index.html:902
+#: website/public/index.html:910
 msgctxt "page:index.html"
 msgid ""
 "REA lets the agent read the game’s running code. The speed starts at 6 and "
@@ -14127,12 +14067,12 @@ msgstr ""
 "REA cho phép agent đọc mã của trò chơi đang chạy. Tốc độ bắt đầu ở 6 và tăng"
 " một chút mỗi lần cập nhật khi còn dưới 13."
 
-#: website/public/index.html:909
+#: website/public/index.html:917
 msgctxt "page:index.html"
 msgid "3. Play the result"
 msgstr "3. Chơi thử kết quả"
 
-#: website/public/index.html:910
+#: website/public/index.html:918
 msgctxt "page:index.html"
 msgid ""
 "We rebuilt that rule in the mini-game below and added a speed slider. Press "
@@ -14141,7 +14081,7 @@ msgstr ""
 "Chúng tôi đã dựng lại quy tắc đó trong trò chơi nhỏ bên dưới và thêm thanh "
 "trượt tốc độ. Nhấn Chơi, rồi chọn tốc độ của bạn."
 
-#: website/public/index.html:975
+#: website/public/index.html:983
 msgctxt "page:index.html"
 msgid ""
 "Enable JavaScript to play. You can still read the rule and open the source "
@@ -14149,7 +14089,7 @@ msgid ""
 msgstr ""
 "Bật JavaScript để chơi. Bạn vẫn có thể đọc quy tắc và mở mã nguồn bên dưới."
 
-#: website/public/index.html:1092
+#: website/public/index.html:1100
 msgctxt "page:index.html"
 msgid ""
 "The % button does different things after + and ×. Let’s find both rules and "
@@ -14158,7 +14098,7 @@ msgstr ""
 "Nút % hoạt động khác nhau sau + và ×. Hãy tìm cả hai quy tắc và thử trong "
 "một máy tính nhỏ."
 
-#: website/public/index.html:1098
+#: website/public/index.html:1106
 msgctxt "page:index.html"
 msgid "1. Ask about the % button"
 msgstr "1. Hỏi về nút %"
@@ -14171,18 +14111,18 @@ msgstr "1. Hỏi về nút %"
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/index.html:1101
+#: website/public/index.html:1109
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Example question · Calculator"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Câu hỏi mẫu · Calculator"
 
-#: website/public/index.html:1124
+#: website/public/index.html:1132
 msgctxt "page:index.html"
 msgid "2. Find both rules"
 msgstr "2. Tìm cả hai quy tắc"
 
-#: website/public/index.html:1125
+#: website/public/index.html:1133
 msgctxt "page:index.html"
 msgid ""
 "REA helps the agent read the code behind the % button. It applies two "
@@ -14190,19 +14130,19 @@ msgid ""
 msgstr ""
 "REA giúp agent đọc mã của nút %. Mã này áp dụng hai quy tắc khác nhau:"
 
-#: website/public/index.html:1160
+#: website/public/index.html:1168
 msgctxt "page:index.html"
 msgid "3. Try the % button"
 msgstr "3. Thử nút %"
 
-#: website/public/index.html:1161
+#: website/public/index.html:1169
 msgctxt "page:index.html"
 msgid "We recreated both rules below. Choose + or ×, press %, then press =."
 msgstr ""
 "Chúng tôi dựng lại cả hai quy tắc bên dưới. Chọn + hoặc ×, nhấn %, rồi nhấn "
 "=."
 
-#: website/public/index.html:340
+#: website/public/index.html:348
 msgctxt "page:index.html"
 msgid "Setup for your platform:"
 msgstr "Thiết lập cho nền tảng của bạn:"
@@ -14210,14 +14150,14 @@ msgstr "Thiết lập cho nền tảng của bạn:"
 #. {ph0}: <a href="get-started/#curl-installation" >
 #. {ph1}: <span translate="no">curl</span>
 #. {ph2}: </a >
-#: website/public/index.html:351
+#: website/public/index.html:359
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "Other install options: {ph0}{ph1} →{ph2}"
 msgstr "Cách cài đặt khác: {ph0}{ph1} →{ph2}"
 
 #. {ph0}: <code>rea setup</code>
-#: website/public/get-started/index.html:1756
+#: website/public/get-started/index.html:1784
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14232,7 +14172,7 @@ msgstr ""
 #. setup" >
 #. {ph1}: </a >
 #. {ph2}: <code>6.4.0</code>
-#: website/public/get-started/index.html:1322
+#: website/public/get-started/index.html:1350
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14247,7 +14187,7 @@ msgstr ""
 #. {ph0}: <code>node scripts/rea.mjs doctor --provider ida --json</code>
 #. {ph1}: <code>node scripts/rea.mjs setup</code>
 #. {ph2}: <code>npx</code>
-#: website/public/get-started/index.html:1331
+#: website/public/get-started/index.html:1359
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14259,7 +14199,7 @@ msgstr ""
 
 #. {ph0}: <code>rea</code>
 #. {ph1}: <code>"$HOME/.local/bin/rea" setup</code>
-#: website/public/get-started/index.html:1760
+#: website/public/get-started/index.html:1788
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14270,7 +14210,7 @@ msgstr ""
 " đặt in ra. Trên Linux, lệnh thiết lập mặc định là {ph1}."
 
 #. {ph0}: <code>/absolute/path/to/program</code>
-#: website/public/get-started/index.html:1428
+#: website/public/get-started/index.html:1456
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14953,18 +14893,18 @@ msgstr "Về đầu trang"
 
 #. {ph0}: <a href="#rl-environments">
 #. {ph1}: </a>
-#: website/public/index.html:584
+#: website/public/index.html:592
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}RL environments{ph1}"
 msgstr "{ph0}Môi trường RL{ph1}"
 
-#: website/public/index.html:1357
+#: website/public/index.html:1365
 msgctxt "page:index.html"
 msgid "Build RL environments."
 msgstr "Xây dựng môi trường RL."
 
-#: website/public/index.html:1358
+#: website/public/index.html:1366
 msgctxt "page:index.html"
 msgid ""
 "Turn a recorded web app session into a runnable environment for training and"
@@ -14977,7 +14917,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <a href="https://x.com/reatools/status/2112574822584918075?s=20" >
 #. {ph3}: </a >
-#: website/public/index.html:1372
+#: website/public/index.html:1380
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Build an RL environment{ph1} · {ph2}Watch the demo on X{ph3}"
@@ -15065,7 +15005,7 @@ msgctxt "page:showcase/index.html"
 msgid "{ph0}Read the guide{ph1} · {ph2}Watch the video{ph3}"
 msgstr "{ph0}Đọc hướng dẫn{ph1} · {ph2}Xem video{ph3}"
 
-#: website/public/index.html:1383
+#: website/public/index.html:1391
 msgctxt "page:index.html"
 msgid "With REA set up in your agent, give it a task like this:"
 msgstr "Khi đã thiết lập REA trong agent, hãy giao cho nó một việc như sau:"
@@ -15078,7 +15018,7 @@ msgstr "Khi đã thiết lập REA trong agent, hãy giao cho nó một việc n
 #. {ph5}: </span >
 #. {ph6}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph7}: </span>
-#: website/public/index.html:1399
+#: website/public/index.html:1407
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -15094,37 +15034,37 @@ msgstr ""
 "mục {ph4}, kiểm tra thao tác nào hoạt động và cho tôi biết cách "
 "chạy.{ph5}{ph6}{ph7}"
 
-#: website/public/index.html:1411
+#: website/public/index.html:1419
 msgctxt "page:index.html"
 msgid "Example prompt. Replace the URL and folder tasks with your own."
 msgstr "Prompt mẫu. Thay URL và các thao tác thư mục bằng của bạn."
 
-#: website/public/index.html:1390
+#: website/public/index.html:1398
 msgctxt "page:index.html"
 msgid "Copy example prompt"
 msgstr "Sao chép prompt mẫu"
 
-#: website/public/index.html:546
+#: website/public/index.html:554
 msgctxt "page:index.html"
 msgid "Build RL environments →"
 msgstr "Xây dựng môi trường RL →"
 
-#: website/public/index.html:549
+#: website/public/index.html:557
 msgctxt "page:index.html"
 msgid "Record a web app for training and testing agents."
 msgstr "Ghi lại một ứng dụng web để huấn luyện và kiểm thử agent."
 
-#: website/public/index.html:553
+#: website/public/index.html:561
 msgctxt "page:index.html"
 msgid "Investigations and interactive demos."
 msgstr "Quá trình khảo sát và bản demo tương tác."
 
-#: website/public/index.html:556
+#: website/public/index.html:564
 msgctxt "page:index.html"
 msgid "Blog →"
 msgstr "Blog →"
 
-#: website/public/index.html:557
+#: website/public/index.html:565
 msgctxt "page:index.html"
 msgid "Methods and reconstruction notes."
 msgstr "Phương pháp và ghi chép về tái dựng."
@@ -15156,14 +15096,14 @@ msgstr ""
 "Dòng chữ REA màu xanh bên cạnh mã disassembly, dữ liệu hex và quy trình của "
 "agent."
 
-#: website/public/index.html:619
+#: website/public/index.html:627
 msgctxt "page:index.html"
 msgid ""
 "REA helps your agent read the code and see what the program does while it "
 "runs."
 msgstr "REA giúp agent đọc mã và xem chương trình làm gì khi đang chạy."
 
-#: website/public/index.html:1363
+#: website/public/index.html:1371
 msgctxt "page:index.html"
 msgid ""
 "Your agent records the browser's requests and the app's responses. REA uses "
@@ -15174,7 +15114,7 @@ msgstr ""
 " chúng để dựng một môi trường cục bộ, nơi các agent có thể luyện tập mà "
 "không cần chạy ứng dụng gốc."
 
-#: website/public/index.html:1368
+#: website/public/index.html:1376
 msgctxt "page:index.html"
 msgid ""
 "To support folder deletion, the recording must show the folder before "
@@ -15183,14 +15123,14 @@ msgstr ""
 "Để hỗ trợ xóa thư mục, bản ghi phải cho thấy thư mục trước khi xóa và xác "
 "nhận rằng thư mục không còn tồn tại sau đó."
 
-#: website/public/index.html:1453
+#: website/public/index.html:1461
 msgctxt "page:index.html"
 msgid "Follow the code inside a JavaScript desktop app."
 msgstr "Lần theo mã bên trong một ứng dụng máy tính viết bằng JavaScript."
 
 #. {ph0}: <a href="faq/">
 #. {ph1}: </a>
-#: website/public/index.html:1535
+#: website/public/index.html:1543
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Read the FAQ{ph1} for setup help and common questions."
@@ -15200,7 +15140,7 @@ msgstr ""
 
 #. {ph0}: <a href="https://discord.gg/GkcryMnJDM">
 #. {ph1}: </a>
-#: website/public/index.html:1539
+#: website/public/index.html:1547
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}Join Discord{ph1} to get help and discuss your investigations."
@@ -15210,13 +15150,13 @@ msgstr ""
 
 #. {ph0}: <a href="https://github.com/morluto/rea/issues/new/choose" >
 #. {ph1}: </a >
-#: website/public/index.html:1543
+#: website/public/index.html:1551
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "Report a bug or request a feature in {ph0}GitHub issues{ph1}."
 msgstr "Báo lỗi hoặc đề xuất tính năng trong {ph0}GitHub Issues{ph1}."
 
-#: website/public/index.html:632
+#: website/public/index.html:640
 msgctxt "page:index.html"
 msgid "See the full Calculator investigation"
 msgstr "Xem toàn bộ phân tích Calculator"
@@ -15275,7 +15215,7 @@ msgstr ""
 "với đăng ký MCP. Profile macOS headless yêu cầu build từ nguồn hoặc bản phát"
 " hành có hỗ trợ."
 
-#: website/public/get-started/index.html:1081
+#: website/public/get-started/index.html:1109
 msgctxt "page:get-started/index.html"
 msgid "x86_64 installer on supported distributions"
 msgstr "Trình cài đặt x86_64 trên các bản phân phối được hỗ trợ"
@@ -15302,7 +15242,7 @@ msgstr ""
 "kiện cần và cách thiết lập bằng PowerShell. Bạn cũng có thể dùng môi trường "
 "Linux như WSL."
 
-#: website/public/get-started/index.html:1111
+#: website/public/get-started/index.html:1139
 msgctxt "page:get-started/index.html"
 msgid ""
 "Automated Linux setup requires an x86_64 host running Ubuntu 24.04+, Fedora "
@@ -15334,7 +15274,7 @@ msgstr ""
 "trúc x86_64; hãy dùng Ghidra trên Linux arm64."
 
 #. {ph0}: <code>npx</code>
-#: website/public/faq/index.html:381
+#: website/public/faq/index.html:380
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -15344,7 +15284,7 @@ msgstr ""
 "REA phát hành phiên bản mới thường xuyên, kể cả các bản sửa lỗi. Nếu bạn đã "
 "thiết lập agent bằng {ph0}, hãy chạy lại lệnh thiết lập:"
 
-#: website/public/faq/index.html:399
+#: website/public/faq/index.html:398
 msgctxt "page:faq/index.html"
 msgid ""
 "Review the changes and restart your agent. Running setup again points your "
@@ -15353,13 +15293,13 @@ msgstr ""
 "Kiểm tra thay đổi và khởi động lại agent. Chạy lại lệnh thiết lập sẽ chuyển "
 "agent sang bản mới. Bạn cũng có thể nhờ agent cập nhật REA giúp bạn."
 
-#: website/public/faq/index.html:404
+#: website/public/faq/index.html:403
 msgctxt "page:faq/index.html"
 msgid "If you installed the CLI with npm:"
 msgstr "Nếu bạn đã cài CLI bằng npm:"
 
 #. {ph0}: <code>npx -y rea-agents@latest</code>
-#: website/public/faq/index.html:419
+#: website/public/faq/index.html:418
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -15369,7 +15309,7 @@ msgstr ""
 "Chạy lệnh làm mới thiết lập mà bản cập nhật hiển thị. Với lệnh CLI chạy một "
 "lần, dùng {ph0} rồi thêm lệnh cần chạy."
 
-#: website/public/get-started/index.html:1832
+#: website/public/get-started/index.html:1860
 msgctxt "page:get-started/index.html"
 msgid ""
 "To refresh your agent connection, run the latest setup command again, review"
@@ -15385,9 +15325,9 @@ msgstr ""
 #: website/public/blog/touhou-reconstruction/index.html:1115
 #: website/public/contributors/index.html:2512
 #: website/public/examples/dino-lab/index.html:508
-#: website/public/faq/index.html:776
+#: website/public/faq/index.html:775
 #: website/public/first-investigation/index.html:570
-#: website/public/get-started/index.html:1899
+#: website/public/get-started/index.html:1927
 #: website/public/guides/browser/index.html:543
 #: website/public/guides/ghidra-ida-ai-agent/index.html:456
 #: website/public/guides/index.html:366
@@ -15397,7 +15337,7 @@ msgstr ""
 #: website/public/guides/reverse-engineering-with-ai/index.html:452
 #: website/public/guides/rl-environments/index.html:555
 #: website/public/guides/what-is-reverse-engineering/index.html:447
-#: website/public/index.html:1564 website/public/showcase/aegis/index.html:850
+#: website/public/index.html:1572 website/public/showcase/aegis/index.html:850
 #: website/public/showcase/ctf/index.html:813
 #: website/public/showcase/dx-ball/index.html:820
 #: website/public/showcase/index.html:429
@@ -15416,9 +15356,9 @@ msgstr ""
 #: website/public/blog/touhou-reconstruction/index.html:1118
 #: website/public/contributors/index.html:2515
 #: website/public/examples/dino-lab/index.html:511
-#: website/public/faq/index.html:779
+#: website/public/faq/index.html:778
 #: website/public/first-investigation/index.html:573
-#: website/public/get-started/index.html:1902
+#: website/public/get-started/index.html:1930
 #: website/public/guides/browser/index.html:546
 #: website/public/guides/ghidra-ida-ai-agent/index.html:459
 #: website/public/guides/index.html:369
@@ -15428,7 +15368,7 @@ msgstr ""
 #: website/public/guides/reverse-engineering-with-ai/index.html:455
 #: website/public/guides/rl-environments/index.html:558
 #: website/public/guides/what-is-reverse-engineering/index.html:450
-#: website/public/index.html:1567 website/public/showcase/aegis/index.html:853
+#: website/public/index.html:1575 website/public/showcase/aegis/index.html:853
 #: website/public/showcase/ctf/index.html:816
 #: website/public/showcase/dx-ball/index.html:823
 #: website/public/showcase/index.html:432
@@ -15445,9 +15385,9 @@ msgstr "Sản phẩm"
 #: website/public/blog/touhou-reconstruction/index.html:1120
 #: website/public/contributors/index.html:2517
 #: website/public/examples/dino-lab/index.html:513
-#: website/public/faq/index.html:781
+#: website/public/faq/index.html:780
 #: website/public/first-investigation/index.html:575
-#: website/public/get-started/index.html:1904
+#: website/public/get-started/index.html:1932
 #: website/public/guides/browser/index.html:548
 #: website/public/guides/ghidra-ida-ai-agent/index.html:461
 #: website/public/guides/index.html:371
@@ -15457,7 +15397,7 @@ msgstr "Sản phẩm"
 #: website/public/guides/reverse-engineering-with-ai/index.html:457
 #: website/public/guides/rl-environments/index.html:560
 #: website/public/guides/what-is-reverse-engineering/index.html:452
-#: website/public/index.html:1569 website/public/showcase/aegis/index.html:855
+#: website/public/index.html:1577 website/public/showcase/aegis/index.html:855
 #: website/public/showcase/ctf/index.html:818
 #: website/public/showcase/dx-ball/index.html:825
 #: website/public/showcase/index.html:434
@@ -15475,9 +15415,9 @@ msgstr "{ph0}Bắt đầu{ph1}"
 #: website/public/blog/touhou-reconstruction/index.html:1121
 #: website/public/contributors/index.html:2518
 #: website/public/examples/dino-lab/index.html:514
-#: website/public/faq/index.html:782
+#: website/public/faq/index.html:781
 #: website/public/first-investigation/index.html:576
-#: website/public/get-started/index.html:1905
+#: website/public/get-started/index.html:1933
 #: website/public/guides/browser/index.html:549
 #: website/public/guides/ghidra-ida-ai-agent/index.html:462
 #: website/public/guides/index.html:372
@@ -15487,7 +15427,7 @@ msgstr "{ph0}Bắt đầu{ph1}"
 #: website/public/guides/reverse-engineering-with-ai/index.html:458
 #: website/public/guides/rl-environments/index.html:561
 #: website/public/guides/what-is-reverse-engineering/index.html:453
-#: website/public/index.html:1570 website/public/showcase/aegis/index.html:856
+#: website/public/index.html:1578 website/public/showcase/aegis/index.html:856
 #: website/public/showcase/ctf/index.html:819
 #: website/public/showcase/dx-ball/index.html:826
 #: website/public/showcase/index.html:435
@@ -15505,9 +15445,9 @@ msgstr "{ph0}Hướng dẫn{ph1}"
 #: website/public/blog/touhou-reconstruction/index.html:1122
 #: website/public/contributors/index.html:2519
 #: website/public/examples/dino-lab/index.html:515
-#: website/public/faq/index.html:783
+#: website/public/faq/index.html:782
 #: website/public/first-investigation/index.html:577
-#: website/public/get-started/index.html:1906
+#: website/public/get-started/index.html:1934
 #: website/public/guides/browser/index.html:550
 #: website/public/guides/ghidra-ida-ai-agent/index.html:463
 #: website/public/guides/index.html:373
@@ -15517,7 +15457,7 @@ msgstr "{ph0}Hướng dẫn{ph1}"
 #: website/public/guides/reverse-engineering-with-ai/index.html:459
 #: website/public/guides/rl-environments/index.html:562
 #: website/public/guides/what-is-reverse-engineering/index.html:454
-#: website/public/index.html:1571 website/public/showcase/aegis/index.html:857
+#: website/public/index.html:1579 website/public/showcase/aegis/index.html:857
 #: website/public/showcase/ctf/index.html:820
 #: website/public/showcase/dx-ball/index.html:827
 #: website/public/showcase/index.html:436
@@ -15535,9 +15475,9 @@ msgstr "{ph0}Nghiên cứu điển hình{ph1}"
 #: website/public/blog/touhou-reconstruction/index.html:1124
 #: website/public/contributors/index.html:2521
 #: website/public/examples/dino-lab/index.html:517
-#: website/public/faq/index.html:785
+#: website/public/faq/index.html:784
 #: website/public/first-investigation/index.html:579
-#: website/public/get-started/index.html:1908
+#: website/public/get-started/index.html:1936
 #: website/public/guides/browser/index.html:552
 #: website/public/guides/ghidra-ida-ai-agent/index.html:465
 #: website/public/guides/index.html:375
@@ -15547,7 +15487,7 @@ msgstr "{ph0}Nghiên cứu điển hình{ph1}"
 #: website/public/guides/reverse-engineering-with-ai/index.html:461
 #: website/public/guides/rl-environments/index.html:564
 #: website/public/guides/what-is-reverse-engineering/index.html:456
-#: website/public/index.html:1573 website/public/showcase/aegis/index.html:859
+#: website/public/index.html:1581 website/public/showcase/aegis/index.html:859
 #: website/public/showcase/ctf/index.html:822
 #: website/public/showcase/dx-ball/index.html:829
 #: website/public/showcase/index.html:438
@@ -15563,9 +15503,9 @@ msgstr "{ph0}Tài liệu{ph1}"
 #: website/public/blog/touhou-reconstruction/index.html:1128
 #: website/public/contributors/index.html:2525
 #: website/public/examples/dino-lab/index.html:521
-#: website/public/faq/index.html:789
+#: website/public/faq/index.html:788
 #: website/public/first-investigation/index.html:583
-#: website/public/get-started/index.html:1912
+#: website/public/get-started/index.html:1940
 #: website/public/guides/browser/index.html:556
 #: website/public/guides/ghidra-ida-ai-agent/index.html:469
 #: website/public/guides/index.html:379
@@ -15575,7 +15515,7 @@ msgstr "{ph0}Tài liệu{ph1}"
 #: website/public/guides/reverse-engineering-with-ai/index.html:465
 #: website/public/guides/rl-environments/index.html:568
 #: website/public/guides/what-is-reverse-engineering/index.html:460
-#: website/public/index.html:1577 website/public/showcase/aegis/index.html:863
+#: website/public/index.html:1585 website/public/showcase/aegis/index.html:863
 #: website/public/showcase/ctf/index.html:826
 #: website/public/showcase/dx-ball/index.html:833
 #: website/public/showcase/index.html:442
@@ -15592,9 +15532,9 @@ msgstr "Cộng đồng"
 #: website/public/blog/touhou-reconstruction/index.html:1132
 #: website/public/contributors/index.html:2529
 #: website/public/examples/dino-lab/index.html:525
-#: website/public/faq/index.html:793
+#: website/public/faq/index.html:792
 #: website/public/first-investigation/index.html:587
-#: website/public/get-started/index.html:1916
+#: website/public/get-started/index.html:1944
 #: website/public/guides/browser/index.html:560
 #: website/public/guides/ghidra-ida-ai-agent/index.html:473
 #: website/public/guides/index.html:383
@@ -15604,7 +15544,7 @@ msgstr "Cộng đồng"
 #: website/public/guides/reverse-engineering-with-ai/index.html:469
 #: website/public/guides/rl-environments/index.html:572
 #: website/public/guides/what-is-reverse-engineering/index.html:464
-#: website/public/index.html:1581 website/public/showcase/aegis/index.html:867
+#: website/public/index.html:1589 website/public/showcase/aegis/index.html:867
 #: website/public/showcase/ctf/index.html:830
 #: website/public/showcase/dx-ball/index.html:837
 #: website/public/showcase/index.html:446
@@ -15622,9 +15562,9 @@ msgstr "{ph0}X{ph1}"
 #: website/public/blog/touhou-reconstruction/index.html:1133
 #: website/public/contributors/index.html:2530
 #: website/public/examples/dino-lab/index.html:526
-#: website/public/faq/index.html:794
+#: website/public/faq/index.html:793
 #: website/public/first-investigation/index.html:588
-#: website/public/get-started/index.html:1917
+#: website/public/get-started/index.html:1945
 #: website/public/guides/browser/index.html:561
 #: website/public/guides/ghidra-ida-ai-agent/index.html:474
 #: website/public/guides/index.html:384
@@ -15634,7 +15574,7 @@ msgstr "{ph0}X{ph1}"
 #: website/public/guides/reverse-engineering-with-ai/index.html:470
 #: website/public/guides/rl-environments/index.html:573
 #: website/public/guides/what-is-reverse-engineering/index.html:465
-#: website/public/index.html:1582 website/public/showcase/aegis/index.html:868
+#: website/public/index.html:1590 website/public/showcase/aegis/index.html:868
 #: website/public/showcase/ctf/index.html:831
 #: website/public/showcase/dx-ball/index.html:838
 #: website/public/showcase/index.html:447
@@ -15652,9 +15592,9 @@ msgstr "{ph0}Người đóng góp{ph1}"
 #: website/public/blog/touhou-reconstruction/index.html:1137
 #: website/public/contributors/index.html:2534
 #: website/public/examples/dino-lab/index.html:530
-#: website/public/faq/index.html:798
+#: website/public/faq/index.html:797
 #: website/public/first-investigation/index.html:592
-#: website/public/get-started/index.html:1921
+#: website/public/get-started/index.html:1949
 #: website/public/guides/browser/index.html:565
 #: website/public/guides/ghidra-ida-ai-agent/index.html:478
 #: website/public/guides/index.html:388
@@ -15664,7 +15604,7 @@ msgstr "{ph0}Người đóng góp{ph1}"
 #: website/public/guides/reverse-engineering-with-ai/index.html:474
 #: website/public/guides/rl-environments/index.html:577
 #: website/public/guides/what-is-reverse-engineering/index.html:469
-#: website/public/index.html:1586 website/public/showcase/aegis/index.html:872
+#: website/public/index.html:1594 website/public/showcase/aegis/index.html:872
 #: website/public/showcase/ctf/index.html:835
 #: website/public/showcase/dx-ball/index.html:842
 #: website/public/showcase/index.html:451
@@ -15675,7 +15615,7 @@ msgctxt "shared"
 msgid "{ph0}MIT license{ph1}"
 msgstr "{ph0}Giấy phép MIT{ph1}"
 
-#: website/public/get-started/index.html:1733
+#: website/public/get-started/index.html:1761
 msgctxt "page:get-started/index.html"
 msgid ""
 "On macOS or Linux, prepare Node.js first. Review an installer from a release"
@@ -15757,7 +15697,7 @@ msgstr "Tải REA ở đâu cho an toàn?"
 #. {ph2}: <a href="https://www.npmjs.com/package/rea-agents" >
 #. {ph3}: <span translate="no">rea-agents</span>
 #. {ph4}: </a >
-#. {ph5}: <code>npx rea-agents@latest setup</code>
+#. {ph5}: <code>npx rea-agents setup</code>
 #: website/public/faq/index.html:287
 #, python-brace-format
 msgctxt "page:faq/index.html"
@@ -15772,7 +15712,7 @@ msgstr ""
 "{ph5}. Các chợ plugin cho agent và MCP Registry đều cài cùng gói npm đó."
 
 #. {ph0}: <code>.exe</code>
-#: website/public/faq/index.html:299
+#: website/public/faq/index.html:298
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -15782,12 +15722,12 @@ msgstr ""
 "REA không có {ph0} hay ứng dụng nào để tải về. Hãy coi mọi bản tải khác, "
 "hoặc kho mã sao chép có tên na ná, là không chính thức."
 
-#: website/public/faq/index.html:306
+#: website/public/faq/index.html:305
 msgctxt "page:faq/index.html"
 msgid "Is REA free?"
 msgstr "REA có miễn phí không?"
 
-#: website/public/faq/index.html:307
+#: website/public/faq/index.html:306
 msgctxt "page:faq/index.html"
 msgid ""
 "Yes. REA is open source under the MIT license. You use your own coding agent"
@@ -15796,12 +15736,12 @@ msgstr ""
 "Có. REA là mã nguồn mở theo giấy phép MIT. Bạn dùng agent lập trình của "
 "riêng mình và trả tiền cho mô hình AI của nó như bình thường."
 
-#: website/public/faq/index.html:535
+#: website/public/faq/index.html:534
 msgctxt "page:faq/index.html"
 msgid "Does REA recover the original source code?"
 msgstr "REA có khôi phục được mã nguồn gốc không?"
 
-#: website/public/faq/index.html:536
+#: website/public/faq/index.html:535
 msgctxt "page:faq/index.html"
 msgid ""
 "No. Compiled apps don't contain their original source code. REA returns what"
@@ -15816,7 +15756,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <a href="../showcase/ctf/">
 #. {ph3}: </a>
-#: website/public/faq/index.html:542
+#: website/public/faq/index.html:541
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -15832,7 +15772,7 @@ msgstr ""
 "byte như bản gốc, còn {ph2}trình kiểm tra flag CTF{ph3} cho thấy cùng quy "
 "trình trên một chương trình nhỏ hơn."
 
-#: website/public/faq/index.html:556
+#: website/public/faq/index.html:555
 msgctxt "page:faq/index.html"
 msgid ""
 "How is REA different from asking my agent to use Ghidra, or from a Ghidra or"
@@ -15841,7 +15781,7 @@ msgstr ""
 "REA khác gì so với việc bảo agent dùng Ghidra, hay dùng một MCP server cho "
 "Ghidra hoặc IDA?"
 
-#: website/public/faq/index.html:560
+#: website/public/faq/index.html:559
 msgctxt "page:faq/index.html"
 msgid ""
 "Those connect your agent to one tool. REA gives your agent one set of tools "
@@ -15854,7 +15794,7 @@ msgstr ""
 
 #. {ph0}: <a href="../guides/ghidra-ida-ai-agent/" >
 #. {ph1}: </a >
-#: website/public/faq/index.html:565
+#: website/public/faq/index.html:564
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -15867,14 +15807,14 @@ msgstr ""
 "tiếp tục hỏi thêm trong cùng cuộc trò chuyện. {ph0}Dùng Ghidra hoặc IDA với "
 "REA{ph1}."
 
-#: website/public/faq/index.html:575
+#: website/public/faq/index.html:574
 msgctxt "page:faq/index.html"
 msgid "Is reverse engineering legal?"
 msgstr "Kỹ thuật đảo ngược có hợp pháp không?"
 
 #. {ph0}: <a href="../guides/what-is-reverse-engineering/#legal" >
 #. {ph1}: </a >
-#: website/public/faq/index.html:576
+#: website/public/faq/index.html:575
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -17073,7 +17013,7 @@ msgstr "Về đầu trang"
 #. {ph1}: </a >
 #. {ph2}: <a href="guides/reverse-engineering-with-ai/" >
 #. {ph3}: </a >
-#: website/public/index.html:602
+#: website/public/index.html:610
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -17166,7 +17106,7 @@ msgstr ""
 
 #. {ph0}: <a href="../get-started/#native">
 #. {ph1}: </a>
-#: website/public/faq/index.html:311
+#: website/public/faq/index.html:310
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -17311,42 +17251,42 @@ msgctxt "shared"
 msgid "Contributors"
 msgstr "Người đóng góp"
 
-#: website/public/index.html:265
+#: website/public/index.html:273
 msgctxt "page:index.html"
 msgid "Follow REA on X"
 msgstr "Theo dõi REA trên X"
 
-#: website/public/index.html:279
+#: website/public/index.html:287
 msgctxt "page:index.html"
 msgid "Join REA on Discord"
 msgstr "Tham gia Discord của REA"
 
-#: website/public/index.html:650
+#: website/public/index.html:658
 msgctxt "page:index.html"
 msgid "Decode branches"
 msgstr "Đọc các nhánh"
 
-#: website/public/index.html:658
+#: website/public/index.html:666
 msgctxt "page:index.html"
 msgid "Trace calls"
 msgstr "Lần theo các lệnh gọi hàm"
 
-#: website/public/index.html:666
+#: website/public/index.html:674
 msgctxt "page:index.html"
 msgid "Recover the rule"
 msgstr "Phục hồi quy tắc tính toán"
 
-#: website/public/index.html:719
+#: website/public/index.html:727
 msgctxt "page:index.html"
 msgid "Which branch?"
 msgstr "Nhánh rẽ nào?"
 
-#: website/public/index.html:739
+#: website/public/index.html:747
 msgctxt "page:index.html"
 msgid "What do the calls do?"
 msgstr "Các lệnh gọi hàm thực hiện gì?"
 
-#: website/public/index.html:761
+#: website/public/index.html:769
 msgctxt "page:index.html"
 msgid "What is the rule?"
 msgstr "Quy tắc tính là gì?"
@@ -17724,7 +17664,7 @@ msgstr "Về đầu trang"
 
 #. {ph0}: <a href="guides/new-to-ai-agents/" >
 #. {ph1}: </a >
-#: website/public/index.html:286
+#: website/public/index.html:294
 #, python-brace-format
 msgctxt "page:index.html"
 msgid ""
@@ -17820,12 +17760,12 @@ msgctxt "page:examples/dino-lab/index.html"
 msgid "{ph0}Home{ph1} / Dinosaur speed lab"
 msgstr "{ph0}Trang chủ{ph1} / Phòng thử tốc độ khủng long"
 
-#: website/public/faq/index.html:321
+#: website/public/faq/index.html:320
 msgctxt "page:faq/index.html"
 msgid "Do I need to know how to code?"
 msgstr "Tôi có cần biết lập trình không?"
 
-#: website/public/faq/index.html:322
+#: website/public/faq/index.html:321
 msgctxt "page:faq/index.html"
 msgid ""
 "No. You ask your agent questions in plain words, and it uses REA to look "
@@ -17838,7 +17778,7 @@ msgstr ""
 
 #. {ph0}: <a href="../guides/new-to-ai-agents/" >
 #. {ph1}: </a >
-#: website/public/faq/index.html:328
+#: website/public/faq/index.html:327
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid "Never used an AI agent? {ph0}Start with the beginner's guide{ph1}."
@@ -17846,14 +17786,14 @@ msgstr ""
 "Bạn chưa từng dùng agent AI? {ph0}Hãy bắt đầu với hướng dẫn cho người "
 "mới{ph1}."
 
-#: website/public/faq/index.html:336
+#: website/public/faq/index.html:335
 msgctxt "page:faq/index.html"
 msgid "Does REA work on Windows, macOS and Linux?"
 msgstr "REA có chạy trên Windows, macOS và Linux không?"
 
 #. {ph0}: <span translate="no">Hopper</span>
 #. {ph1}: <span translate="no">Ghidra</span>
-#: website/public/faq/index.html:337
+#: website/public/faq/index.html:336
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -17869,13 +17809,13 @@ msgstr ""
 #. href="https://github.com/morluto/rea/blob/main/docs/reference/supported-
 #. targets.md" >
 #. {ph1}: </a >
-#: website/public/faq/index.html:343
+#: website/public/faq/index.html:342
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid "{ph0}See what each kind of analysis needs{ph1}."
 msgstr "{ph0}Xem mỗi kiểu phân tích cần gì{ph1}."
 
-#: website/public/faq/index.html:364
+#: website/public/faq/index.html:363
 msgctxt "page:faq/index.html"
 msgid "Which agent should I pick?"
 msgstr "Nên chọn agent nào?"
@@ -17884,7 +17824,7 @@ msgstr "Nên chọn agent nào?"
 #. {ph1}: <span translate="no">Claude Code</span>
 #. {ph2}: <span translate="no">Claude Desktop</span>
 #. {ph3}: <span translate="no">OpenCode</span>
-#: website/public/faq/index.html:365
+#: website/public/faq/index.html:364
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -17898,23 +17838,23 @@ msgstr ""
 
 #. {ph0}: <a href="../guides/new-to-ai-agents/#pick" >
 #. {ph1}: </a >
-#: website/public/faq/index.html:373
+#: website/public/faq/index.html:372
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid "{ph0}Compare them in the beginner's guide{ph1}."
 msgstr "{ph0}So sánh chúng trong hướng dẫn cho người mới{ph1}."
 
-#: website/public/faq/index.html:426
+#: website/public/faq/index.html:425
 msgctxt "page:faq/index.html"
 msgid "How do I remove REA?"
 msgstr "Làm sao để gỡ REA?"
 
-#: website/public/faq/index.html:427
+#: website/public/faq/index.html:426
 msgctxt "page:faq/index.html"
 msgid "Run this in a terminal, then restart your agent:"
 msgstr "Chạy lệnh này trong terminal, rồi khởi động lại agent:"
 
-#: website/public/faq/index.html:430
+#: website/public/faq/index.html:429
 msgctxt "page:faq/index.html"
 msgid "Terminal · remove REA"
 msgstr "Terminal · gỡ REA"
@@ -17922,7 +17862,7 @@ msgstr "Terminal · gỡ REA"
 #. {ph0}: <span translate="no">Hopper</span>
 #. {ph1}: <span translate="no">Node.js</span>
 #. {ph2}: <code>--purge-data</code>
-#: website/public/faq/index.html:442
+#: website/public/faq/index.html:441
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -17934,12 +17874,12 @@ msgstr ""
 "lại {ph0}, {ph1}, các công cụ khác và những kết quả bạn đã lưu. Thêm {ph2} "
 "để xóa cả bộ nhớ đệm của REA."
 
-#: website/public/faq/index.html:586
+#: website/public/faq/index.html:585
 msgctxt "page:faq/index.html"
 msgid "Can REA crack apps or remove copy protection?"
 msgstr "REA có crack ứng dụng hay gỡ bảo vệ chống sao chép được không?"
 
-#: website/public/faq/index.html:587
+#: website/public/faq/index.html:586
 msgctxt "page:faq/index.html"
 msgid ""
 "No. REA reads and observes programs to explain how they work. It doesn't "
@@ -17948,14 +17888,14 @@ msgstr ""
 "Không. REA đọc và quan sát chương trình để giải thích cách chúng hoạt động. "
 "Nó không sửa chương trình và không phá bảo vệ chống sao chép."
 
-#: website/public/faq/index.html:593
+#: website/public/faq/index.html:592
 msgctxt "page:faq/index.html"
 msgid "Is it safe to look at a suspicious file?"
 msgstr "Xem một tệp đáng ngờ có an toàn không?"
 
 #. {ph0}: <span translate="no">JavaScript</span>
 #. {ph1}: <span translate="no">.NET</span>
-#: website/public/faq/index.html:594
+#: website/public/faq/index.html:593
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid ""
@@ -17965,7 +17905,7 @@ msgstr ""
 "Đọc một tệp không làm nó chạy. Phân tích tĩnh chương trình native, {ph0} và "
 "{ph1} chỉ đọc các tệp bạn đưa vào."
 
-#: website/public/faq/index.html:600
+#: website/public/faq/index.html:599
 msgctxt "page:faq/index.html"
 msgid ""
 "Features that watch a program while it runs do start it, with your normal "
@@ -17976,7 +17916,7 @@ msgstr ""
 "trình đó, với quyền thông thường của bạn. Chỉ chạy phần mềm đáng ngờ trên "
 "một máy tính riêng hoặc máy ảo."
 
-#: website/public/faq/index.html:730
+#: website/public/faq/index.html:729
 msgctxt "page:faq/index.html"
 msgid ""
 "No. REA analyzes the app on your own computer. Your agent does send your "
@@ -17987,7 +17927,7 @@ msgstr ""
 "vẫn gửi câu hỏi của bạn, cùng những gì nó đọc để trả lời, tới công ty AI vận"
 " hành nó, nên chính sách quyền riêng tư của công ty đó được áp dụng."
 
-#: website/public/faq/index.html:736
+#: website/public/faq/index.html:735
 msgctxt "page:faq/index.html"
 msgid ""
 "Keep private files out of the conversation unless you're comfortable with "
@@ -17995,7 +17935,7 @@ msgid ""
 msgstr ""
 "Đừng đưa tệp riêng tư vào cuộc trò chuyện nếu bạn không thấy thoải mái."
 
-#: website/public/faq/index.html:431
+#: website/public/faq/index.html:430
 msgctxt "page:faq/index.html"
 msgid "Copy REA removal command"
 msgstr "Sao chép lệnh gỡ REA"
@@ -18278,24 +18218,24 @@ msgstr ""
 "{ph0}Agent của bạn{ph1}{ph2}Trả lời bạn{ph3}{ph4}Kèm bằng chứng REA tìm "
 "thấy, để bạn có thể kiểm tra.{ph5}"
 
-#: website/public/index.html:1224
+#: website/public/index.html:1232
 msgctxt "page:index.html"
 msgid "See how the answer was checked"
 msgstr "Xem câu trả lời được kiểm tra thế nào"
 
 #. {ph0}: <br />
-#: website/public/index.html:238
+#: website/public/index.html:246
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "Reverse engineer anything.{ph0}Reimagine everything."
 msgstr "Kỹ thuật đảo ngược mọi thứ.{ph0}Tái hình dung tất cả."
 
-#: website/public/index.html:247
+#: website/public/index.html:255
 msgctxt "page:index.html"
 msgid "So, what will you build?"
 msgstr "Vậy, bạn sẽ xây dựng gì?"
 
-#: website/public/index.html:239
+#: website/public/index.html:247
 msgctxt "page:index.html"
 msgid ""
 "Understand how software works, from what an app does on screen down to its "
@@ -18304,7 +18244,7 @@ msgstr ""
 "Hiểu phần mềm hoạt động thế nào, từ những gì ứng dụng làm trên màn hình đến "
 "mã máy của nó."
 
-#: website/public/index.html:243
+#: website/public/index.html:251
 msgctxt "page:index.html"
 msgid ""
 "Ask your agent about an app, a game or a website, and REA gives it the tools"
@@ -18312,6 +18252,153 @@ msgid ""
 msgstr ""
 "Hỏi agent của bạn về một ứng dụng, trò chơi hay trang web, và REA cho nó "
 "công cụ để khám phá bí mật đằng sau phép màu."
+
+#. {ph0}: <span class="prompt-symbol" aria-hidden="true">
+#. {ph1}: </span >
+#. {ph2}: <span id="agent-install-prompt" >
+#. {ph3}: <span translate="no">npx rea-agents setup</span>
+#. {ph4}: </span >
+#. {ph5}: <span class="terminal-cursor" aria-hidden="true">
+#. {ph6}: </span>
+#: website/public/get-started/index.html:855
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid ""
+"{ph0}›{ph1}{ph2}Install REA and connect it to this coding agent using {ph3}."
+" Show me the setup plan for approval, then verify the installation. When "
+"it's done, tell me in plain words what I can ask you to do with REA, give me"
+" one example request, and tell me if I need to restart you "
+"first.{ph4}{ph5}{ph6}"
+msgstr ""
+"{ph0}›{ph1}{ph2}Cài đặt REA và kết nối nó với agent lập trình này bằng "
+"{ph3}. Cho tôi xem kế hoạch cài đặt để duyệt, rồi kiểm tra lại việc cài đặt."
+" Khi xong, hãy giải thích bằng lời đơn giản những gì tôi có thể nhờ bạn làm "
+"với REA, cho tôi một ví dụ yêu cầu, và cho biết tôi có cần khởi động lại bạn"
+" trước không.{ph4}{ph5}{ph6}"
+
+#. {ph0}: <code>y</code>
+#: website/public/get-started/index.html:899
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid ""
+"If npm asks to download the package, type {ph0} and press Enter. In REA's "
+"client list, clients found on this computer are already selected. Use the "
+"arrow keys to move, Space to select or clear a client and Enter to continue."
+" If no client is selected, no agent can use REA."
+msgstr ""
+"Nếu npm hỏi có tải gói xuống không, hãy gõ {ph0} rồi nhấn Enter. Trong danh "
+"sách ứng dụng của REA, các ứng dụng tìm thấy trên máy tính này đã được chọn "
+"sẵn. Dùng phím mũi tên để di chuyển, Space để chọn hoặc bỏ chọn một ứng dụng"
+" và Enter để tiếp tục. Nếu không có ứng dụng nào được chọn, sẽ không AI "
+"agent nào dùng được REA."
+
+#: website/public/get-started/index.html:916
+msgctxt "page:get-started/index.html"
+msgid ""
+"For the first exercise, you can skip the optional Hopper installation. When "
+"setup finishes, its last line names the next step. Usually, that means "
+"restarting your client."
+msgstr ""
+"Với bài tập đầu tiên, bạn có thể bỏ qua bước cài đặt Hopper không bắt buộc. "
+"Khi thiết lập xong, dòng cuối cùng sẽ cho biết bước tiếp theo. Thường đó là "
+"khởi động lại ứng dụng của bạn."
+
+#: website/public/get-started/index.html:956
+msgctxt "page:get-started/index.html"
+msgid "After restarting, ask your agent:"
+msgstr "Sau khi khởi động lại, hãy yêu cầu AI agent:"
+
+#: website/public/get-started/index.html:958
+msgctxt "page:get-started/index.html"
+msgid ""
+"Check that REA is connected. Then tell me in plain words what I can ask you "
+"to do with it, with one example."
+msgstr ""
+"Kiểm tra xem REA đã được kết nối chưa. Sau đó giải thích bằng lời đơn giản "
+"những gì tôi có thể nhờ bạn làm với nó, kèm một ví dụ."
+
+#: website/public/get-started/index.html:964
+msgctxt "page:get-started/index.html"
+msgid "Check the connection from a terminal"
+msgstr "Kiểm tra kết nối từ terminal"
+
+#. {ph0}: <code>codex</code>
+#. {ph1}: <code>"healthy": true</code>
+#: website/public/get-started/index.html:979
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid ""
+"Replace {ph0} with your client's setup ID. A successful check reports {ph1}."
+msgstr ""
+"Thay {ph0} bằng ID thiết lập của ứng dụng bạn dùng. Kiểm tra thành công sẽ "
+"báo {ph1}."
+
+#: website/public/get-started/index.html:923
+msgctxt "page:get-started/index.html"
+msgid "A finished setup looks like this"
+msgstr "Thiết lập hoàn tất sẽ trông như thế này"
+
+#: website/public/get-started/index.html:937
+msgctxt "page:get-started/index.html"
+msgid ""
+"If it says no AI agent is connected yet, run setup again, make sure your "
+"agent is selected, then press Enter."
+msgstr ""
+"Nếu thấy báo chưa có AI agent nào được kết nối, hãy chạy lại thiết lập, đảm "
+"bảo AI agent của bạn đã được chọn, rồi nhấn Enter."
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "If it says no AI agent is connected yet, run setup again and press Space to "
+#~ "select your agent before pressing Enter."
+#~ msgstr ""
+#~ "Nếu thấy báo chưa có AI agent nào được kết nối, hãy chạy lại thiết lập và "
+#~ "nhấn Space để chọn AI agent của bạn trước khi nhấn Enter."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "{ph0}›{ph1}{ph2}Install REA and connect it to this coding agent using {ph3}."
+#~ " Show me the setup plan for approval, then verify the "
+#~ "installation.{ph4}{ph5}{ph6}"
+#~ msgstr ""
+#~ "{ph0}›{ph1}{ph2}Cài đặt REA và kết nối nó với agent lập trình này bằng "
+#~ "{ph3}. Cho tôi xem kế hoạch cài đặt để duyệt, rồi kiểm tra lại việc cài "
+#~ "đặt.{ph4}{ph5}{ph6}"
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "If npm asks to download the package, type {ph0} and press Enter. In REA's "
+#~ "client list, use the arrow keys to move, Space to select your client and "
+#~ "Enter to continue."
+#~ msgstr ""
+#~ "Nếu npm hỏi có tải gói hay không, nhập {ph0} rồi nhấn Enter. Trong danh sách"
+#~ " ứng dụng của REA, dùng phím mũi tên để di chuyển, Space để chọn ứng dụng và"
+#~ " Enter để tiếp tục."
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "For the first exercise, you can skip the optional Hopper installation. "
+#~ "Restart your client when setup finishes."
+#~ msgstr ""
+#~ "Ở bài thực hành đầu tiên, bạn có thể bỏ qua việc cài Hopper tùy chọn. Khởi "
+#~ "động lại ứng dụng khi thiết lập xong."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Replace {ph0} with your client's setup ID. A successful check reports {ph1}."
+#~ " Then ask your agent:"
+#~ msgstr ""
+#~ "Thay {ph0} bằng ID thiết lập của ứng dụng bạn dùng. Kiểm tra thành công sẽ "
+#~ "báo {ph1}. Sau đó, yêu cầu AI agent:"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid "Check that REA is connected and show me which REA tools you can use."
+#~ msgstr ""
+#~ "Kiểm tra xem REA đã kết nối chưa và cho tôi biết bạn có thể dùng những công "
+#~ "cụ REA nào."
 
 #~ msgctxt "page:index.html"
 #~ msgid ""

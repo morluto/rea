@@ -14,7 +14,7 @@ import {
   hasOnlyInlineTypeExportSpecifiers,
   hasOnlyInlineTypeImportSpecifiers,
   isTypeOnlyExportDeclaration,
-  isTypeOnlyImportDeclaration,
+  isTypeOnlyImport,
   isErasedJavaScriptDeclaration,
   semanticImportEqualsSpecifier,
 } from "./javascriptModuleDeclaration.js";
@@ -130,8 +130,7 @@ const hasRuntimeModuleDeclaration = (program: t.Program): boolean =>
       return semanticImportEqualsSpecifier(node) !== null;
     if (t.isImportDeclaration(node))
       return (
-        !isTypeOnlyImportDeclaration(node) &&
-        !hasOnlyInlineTypeImportSpecifiers(node)
+        !isTypeOnlyImport(node) && !hasOnlyInlineTypeImportSpecifiers(node)
       );
     if (t.isExportNamedDeclaration(node) || t.isExportAllDeclaration(node))
       return (

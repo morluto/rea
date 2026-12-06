@@ -14,7 +14,7 @@ import type {
   VulkanPipelineCacheMetadata,
 } from "../../domain/formatMetadata/mediaAssetMetadata.js";
 import { BinaryReader } from "../../domain/binaryContainer.js";
-import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
+import { decodeUtf8PreservingBomOrNull } from "../../domain/strictUtf8.js";
 import type { MediaAssetReaderLimits } from "../../domain/artifactReaderLimits.js";
 import { artifactReaderLimitFailure } from "../../resources/index.js";
 import { byteToHex } from "../../kernel/byteToHex.js";
@@ -31,6 +31,13 @@ export type MediaAssetLayout<Metadata> = AssetLayout<
   Metadata,
   MediaAssetRegion
 >;
+
+const region = (
+  path: string,
+  role: MediaAssetRegion["role"],
+  offset: number,
+  length: number,
+): MediaAssetRegion => ({ path, role, index: 0, offset, length });
 
 /**
  * Admit one more listed region against `artifact_limits.media_asset.
@@ -377,17 +384,15 @@ export const oggOpusLayout = async (
         limitations.push(
           `The OpusTags vendor string declares ${String(vendorLength)} bytes, but only ${String(tagsPrefix.length - 12)} were examined; the vendor was not read.`,
         );
-      else
-        try {
-          vendor = decodeStrictUtf8(
-            tagsPrefix.subarray(12, 12 + vendorLength),
-            "preserve",
-          );
-        } catch {
+      else {
+        vendor = decodeUtf8PreservingBomOrNull(
+          tagsPrefix.subarray(12, 12 + vendorLength),
+        );
+        if (vendor === null)
           limitations.push(
             "The OpusTags vendor string is not valid UTF-8, which RFC 7845 requires; the vendor fact was omitted.",
           );
-        }
+      }
     }
   }
 
@@ -810,23 +815,13 @@ export const bink2Layout = (
   const tableBytes = (frameCount + 1) * 4;
   const framesOffset = tableOffset + tableBytes;
   const tableBeyondDeclaredEnd = framesOffset > declaredEnd;
-  const regions: MediaAssetRegion[] = [
-    {
-      path: "frame-offsets.bin",
-      role: "frame-offset-table",
-      index: 0,
-      offset: tableOffset,
-      length: tableBytes,
-    },
+  const regions = [
+    region("frame-offsets.bin", "frame-offset-table", tableOffset, tableBytes),
   ];
   if (framesOffset < declaredEnd)
-    regions.push({
-      path: "frames.bin",
-      role: "frames",
-      index: 0,
-      offset: framesOffset,
-      length: declaredEnd - framesOffset,
-    });
+    regions.push(
+      region("frames.bin", "frames", framesOffset, declaredEnd - framesOffset),
+    );
   const fitted = fitRegions("bink2", regions, fileSize, declaredEnd);
   return {
     metadata: {
@@ -888,23 +883,11 @@ export const vulkanPipelineCacheLayout = (
   const uuid = header.subarray(16, 32).toString("hex");
   const opaqueOffset = headerSize;
   const opaqueBytes = Math.max(0, fileSize - opaqueOffset);
-  const regions: MediaAssetRegion[] = [
-    {
-      path: "header.bin",
-      role: "header",
-      index: 0,
-      offset: 0,
-      length: headerSize,
-    },
-  ];
+  const regions = [region("header.bin", "header", 0, headerSize)];
   if (opaqueBytes > 0)
-    regions.push({
-      path: "opaque.bin",
-      role: "opaque-body",
-      index: 0,
-      offset: opaqueOffset,
-      length: opaqueBytes,
-    });
+    regions.push(
+      region("opaque.bin", "opaque-body", opaqueOffset, opaqueBytes),
+    );
   const fitted = fitRegions(
     "vulkan-pipeline-cache",
     regions,

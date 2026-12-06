@@ -119,7 +119,9 @@ explicit path or endpoint and do not need it.
 - Managed PE/CLI assembly: `inspect_managed_artifact`. One that embeds
   manifest resources also inventories them with `inspect_artifact` as
   `dotnet-assembly`; extract a `.g.resources` member and inspect it as a
-  resource set; decode its `.baml` views with `inspect_baml`.
+  resource set; decode its `.baml` views with `inspect_baml`. An assembly
+  that references Google.Protobuf: `recover_protobuf_descriptors` returns its
+  `.proto` files and a FileDescriptorSet for capture decoding.
 - .NET resource set (`.resources`, such as a WPF assembly's `.g.resources`
   holding BAML): `inspect_artifact` without a provider, then
   `extract_artifact` for selected members. Serialized objects are listed by
@@ -234,6 +236,10 @@ explicit path or endpoint and do not need it.
   - Rust cargo-auditable dependencies: `inspect_rust_binary`; for selected
     crates, pass a `packages` `view` on the first call
     ([Rust binary guide](https://github.com/morluto/rea/blob/main/docs/rust-binaries.md)).
+  - A Rust library with `uniffi_*` / `UNIFFI_META_*` exports:
+    `inspect_uniffi_library` recovers its objects, methods, functions and
+    checksums without loading it
+    ([UniFFI guide](https://github.com/morluto/rea/blob/main/docs/guides/native/uniffi-libraries.md)).
   - Embedded CUDA/HIP code objects: `inspect_gpu_code_objects`; inventory
     targets first, then decode selected payloads.
   - GGUF or safetensors declarations: `inspect_model_artifact`; do not infer

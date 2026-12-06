@@ -25,16 +25,16 @@ const findHeaderBoundary = (
   return null;
 };
 
+const malformedHttp = (detail: string) =>
+  new CaptureFormatError("malformed", `SAZ HTTP ${detail}.`);
+
 /** Preserve ordered HTTP fields and the stored body; never dechunk, decompress or fetch. */
 export const decodeSazHttp = (bytes: Buffer, request: boolean) => {
   // The first blank line ends the headers. Later separators belong to the
   // stored body, which may use different line endings or contain binary data.
   const boundary = findHeaderBoundary(bytes);
   if (boundary === null)
-    throw new CaptureFormatError(
-      "malformed",
-      "SAZ HTTP message has no header/body separator.",
-    );
+    throw malformedHttp("message has no header/body separator");
   const parts = bytes
     .subarray(0, boundary.headerEnd)
     .toString("latin1")
@@ -43,38 +43,24 @@ export const decodeSazHttp = (bytes: Buffer, request: boolean) => {
   const fields = request
     ? /^(\S+) +(\S+) +(HTTP\/\d+(?:\.\d+)?)$/.exec(first)
     : /^(HTTP\/\d+(?:\.\d+)?) +(\d{3})(?: (.*))?$/.exec(first);
-  if (fields === null)
-    throw new CaptureFormatError(
-      "malformed",
-      "SAZ HTTP start line is malformed.",
-    );
+  if (fields === null) throw malformedHttp("start line is malformed");
   const headers: { name: string; value: string }[] = [];
   for (let index = 2; index < parts.length; index += 2) {
     const line = parts[index] ?? "";
     if (/^[ \t]/.test(line)) {
       const previous = headers.at(-1);
       if (previous === undefined)
-        throw new CaptureFormatError(
-          "malformed",
-          "SAZ HTTP header continuation has no field.",
-        );
+        throw malformedHttp("header continuation has no field");
       previous.value += `${parts[index - 1] ?? ""}${line}`;
       continue;
     }
     const colon = line.indexOf(":");
     // HTTP/2 pseudo-headers use the second colon as the delimiter.
     const delimiter = colon === 0 ? line.indexOf(":", 1) : colon;
-    if (delimiter < 1)
-      throw new CaptureFormatError(
-        "malformed",
-        "SAZ HTTP header is malformed.",
-      );
+    if (delimiter < 1) throw malformedHttp("header is malformed");
     const name = line.slice(0, delimiter);
     if (!/^:?[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name))
-      throw new CaptureFormatError(
-        "malformed",
-        "SAZ HTTP header name is malformed.",
-      );
+      throw malformedHttp("header name is malformed");
     headers.push({ name, value: line.slice(delimiter + 1) });
   }
   const start = request

@@ -1109,42 +1109,6 @@ const attachPartial = (cause: unknown, partial: DebPackage): never => {
   throw cause;
 };
 
-const draftReport = (fields: {
-  readonly artifact: DebPackage["artifact"];
-  readonly members: readonly DebArMember[];
-  readonly extra_member_names: readonly string[];
-  readonly format_version: string | null;
-  readonly control: DebControl | null;
-  readonly data_entries: readonly DebTarEntry[];
-  readonly md5sums_cross_check: DebPackage["md5sums_cross_check"];
-  readonly issues: readonly DebPackageIssue[];
-  readonly control_entries: number;
-  readonly examined_control_bytes: number;
-  readonly examined_data_bytes: number;
-  readonly limitations: readonly string[];
-}): DebPackage => ({
-  artifact: fields.artifact,
-  ar: {
-    magic: "!<arch>\n",
-    format_version: fields.format_version,
-    members: [...fields.members],
-    extra_member_names: [...fields.extra_member_names],
-  },
-  control: fields.control,
-  data_entries: [...fields.data_entries],
-  md5sums_cross_check: fields.md5sums_cross_check,
-  issues: [...fields.issues],
-  coverage: {
-    status: "partial",
-    ar_members: fields.members.length,
-    control_entries: fields.control_entries,
-    data_entries: fields.data_entries.length,
-    examined_control_bytes: fields.examined_control_bytes,
-    examined_data_bytes: fields.examined_data_bytes,
-  },
-  limitations: [...fields.limitations],
-});
-
 /** Decode one Debian .deb into typed Evidence facts. */
 export const parseDebPackage = async (
   bytes: Uint8Array,
@@ -1195,22 +1159,39 @@ export const parseDebPackage = async (
   let examined_data_bytes = 0;
   const controlMember = firstMembers.get("control");
   const dataMember = firstMembers.get("data");
-  const snapshot = (): DebPackage =>
-    draftReport({
+  const report = (
+    finalStatus?: DebPackage["coverage"]["status"],
+    md5sumsCrossCheck: DebPackage["md5sums_cross_check"] = null,
+  ): DebPackage => {
+    const dataEntries = dataTar?.entries ?? [];
+    const controlEntries = controlTar?.entries.length ?? 0;
+    const snapshot = finalStatus === undefined;
+    return {
       artifact,
-      members,
-      extra_member_names,
-      format_version,
+      ar: {
+        magic: "!<arch>\n",
+        format_version,
+        members: snapshot ? [...members] : members,
+        extra_member_names: snapshot
+          ? [...extra_member_names]
+          : extra_member_names,
+      },
       control,
-      data_entries: dataTar?.entries ?? [],
-      md5sums_cross_check: null,
-      issues,
-      control_entries: controlTar?.entries.length ?? 0,
-      examined_control_bytes,
-      examined_data_bytes,
-      limitations,
-    });
-  if (parsedAr.error !== undefined) attachPartial(parsedAr.error, snapshot());
+      data_entries: snapshot ? [...dataEntries] : dataEntries,
+      md5sums_cross_check: md5sumsCrossCheck,
+      issues: snapshot ? [...issues] : issues,
+      coverage: {
+        status: finalStatus ?? "partial",
+        ar_members: members.length,
+        control_entries: controlEntries,
+        data_entries: dataEntries.length,
+        examined_control_bytes,
+        examined_data_bytes,
+      },
+      limitations: snapshot ? [...limitations] : limitations,
+    };
+  };
+  if (parsedAr.error !== undefined) attachPartial(parsedAr.error, report());
   try {
     if (controlMember !== undefined) {
       const expanded = await expandArchive(
@@ -1232,7 +1213,7 @@ export const parseDebPackage = async (
         md5sumsText = parsedControl.md5sumsText;
       }
       if (controlTar.error !== undefined)
-        attachPartial(controlTar.error, snapshot());
+        attachPartial(controlTar.error, report());
     }
     if (dataMember !== undefined) {
       const expanded = await expandArchive(
@@ -1245,10 +1226,10 @@ export const parseDebPackage = async (
         resource: "max_data_bytes",
         maximum: input.max_data_bytes,
       });
-      if (dataTar.error !== undefined) attachPartial(dataTar.error, snapshot());
+      if (dataTar.error !== undefined) attachPartial(dataTar.error, report());
     }
   } catch (cause: unknown) {
-    attachPartial(cause, snapshot());
+    attachPartial(cause, report());
   }
   let md5sums_cross_check: DebPackage["md5sums_cross_check"] = null;
   if (control !== null && control.md5sums.present && md5sumsText === null)
@@ -1324,26 +1305,5 @@ export const parseDebPackage = async (
     dataMember !== undefined
       ? "complete"
       : "partial";
-  return {
-    artifact,
-    ar: {
-      magic: "!<arch>\n",
-      format_version,
-      members,
-      extra_member_names,
-    },
-    control,
-    data_entries: dataTar?.entries ?? [],
-    md5sums_cross_check,
-    issues,
-    coverage: {
-      status,
-      ar_members: members.length,
-      control_entries: controlTar?.entries.length ?? 0,
-      data_entries: dataTar?.entries.length ?? 0,
-      examined_control_bytes,
-      examined_data_bytes,
-    },
-    limitations,
-  };
+  return report(status, md5sums_cross_check);
 };
