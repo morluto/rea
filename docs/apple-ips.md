@@ -141,11 +141,18 @@ The selected file is limited to 1 MiB by default (16 MiB maximum). At most 256
 threads, 8192 frames, 1024 `usedImages` rows, and 16384 `threadState`
 register slots are examined by default (4096 / 65536 / 4096 / 262144
 maximum). Budgets are checked before each row is parsed, and body members the
-report does not interpret are syntax-checked without being kept. Fixed
-allowances bound JSON nesting (64 levels), unlisted key names per object
-(1024), and `termination.reasons` entries (256). Malformed metadata, a
+report does not interpret are syntax-checked without being kept. One fixed
+allowance bounds JSON nesting (64 levels). Malformed metadata, a
 truncated crash body, invalid UTF-8, a NUL in the text, and exhausted budgets
 fail without partial success.
+
+`max_unlisted_keys` (`--max-unlisted-keys`) bounds the member names kept per
+object for keys the report schema does not list (default 1024, range 1 to
+16384). `max_termination_reasons` (`--max-termination-reasons`) bounds
+`termination.reasons` entries (default 256, range 1 to 4096). A report over
+either budget is refused with `details.limit` naming the control, its
+effective value and range. Retry with a larger value in range; no restart is
+required. Nothing is returned partially.
 
 `max_integer_text_bytes` (`--max-integer-text-bytes` in the CLI) separately
 bounds retained decimal and hexadecimal integer text, including every derived
