@@ -378,6 +378,54 @@ export function assertRiscvAbiTableConsistent(name) {
 }
 
 /**
+ * The instructions of an `llvm-objdump --no-show-raw-insn` listing, each with
+ * the symbol whose `<name>:` header precedes it.
+ */
+const listingInstructions = (listing) => {
+  let symbol;
+  return listing.split("\n").flatMap((line) => {
+    const header = /^\s*[\da-f]+ <([^>]+)>:\s*$/u.exec(line);
+    if (header !== null) {
+      symbol = header[1];
+      return [];
+    }
+    const match = /^\s*([\da-f]+):\s+([a-z.]+)(?:\s+(.*))?$/u.exec(line);
+    if (match === null) return [];
+    const [, address, mnemonic, text = ""] = match;
+    const operands = text
+      .replace(/\s*<[^>]*>/u, "")
+      .split(",")
+      .map((operand) => operand.trim())
+      .filter((operand) => operand.length > 0);
+    return [
+      {
+        symbol,
+        address: Number.parseInt(address, 16),
+        mnemonic,
+        text,
+        operands,
+      },
+    ];
+  });
+};
+
+const immediate = (text) => {
+  const value = Number.parseInt(
+    text,
+    text.replace(/^-/u, "").startsWith("0x") ? 16 : 10,
+  );
+  assert.ok(Number.isSafeInteger(value), `Unexpected immediate ${text}`);
+  return value;
+};
+
+/** An `offset(base)` operand. */
+const memoryOperand = (operand) => {
+  const match = /^(-?(?:0x)?[\da-f]+)\((\w+)\)$/u.exec(operand);
+  assert.ok(match !== null, `Unexpected memory operand ${operand}`);
+  return { offset: immediate(match[1]), base: match[2] };
+};
+
+/**
  * Reconstruct the argument words each call in an `llvm-objdump` listing of
  * the callers writes. It interprets only the instructions that Clang -O0 uses
  * to set up arguments, in integer and float registers; any other write leaves
@@ -403,21 +451,10 @@ export function parseRiscvCallSites(listing) {
   };
   start(undefined);
   const calls = [];
-  const immediate = (text) => {
-    const value = Number.parseInt(
-      text,
-      text.replace(/^-/u, "").startsWith("0x") ? 16 : 10,
-    );
-    assert.ok(Number.isSafeInteger(value), `Unexpected immediate ${text}`);
-    return value;
-  };
   const address = (operand) => {
-    const match = /^(-?(?:0x)?[\da-f]+)\((\w+)\)$/u.exec(operand);
-    assert.ok(match !== null, `Unexpected memory operand ${operand}`);
-    const base = registers.get(match[2]);
-    return base?.stack === undefined
-      ? undefined
-      : base.stack + immediate(match[1]);
+    const { offset, base } = memoryOperand(operand);
+    const value = registers.get(base);
+    return value?.stack === undefined ? undefined : value.stack + offset;
   };
   const isRegister = (operand) =>
     /^(?:zero|ra|sp|gp|tp|t[0-6]|s(?:[0-9]|1[01])|a[0-7]|f[ast]\d+)$/u.test(
@@ -461,20 +498,10 @@ export function parseRiscvCallSites(listing) {
     return words;
   };
   const sizes = { b: 1, h: 2, w: 4 };
-  for (const line of listing.split("\n")) {
-    const header = /^\s*[\da-f]+ <([^>]+)>:\s*$/u.exec(line);
-    if (header !== null) {
-      start(header[1]);
-      continue;
-    }
-    const match = /^\s*[\da-f]+:\s+([a-z.]+)(?:\s+(.*))?$/u.exec(line);
-    if (match === null) continue;
-    const [, mnemonic, text = ""] = match;
-    const operands = text
-      .replace(/\s*<[^>]*>/u, "")
-      .split(",")
-      .map((operand) => operand.trim())
-      .filter((operand) => operand.length > 0);
+  for (const { symbol, mnemonic, text, operands } of listingInstructions(
+    listing,
+  )) {
+    if (symbol !== caller) start(symbol);
     if (
       (mnemonic === "jal" && operands[0] !== "zero") ||
       mnemonic === "jalr" ||
@@ -554,8 +581,93 @@ export function parseRiscvCallSites(listing) {
   return calls;
 }
 
-/** Disassemble the typed fixture's callers with an independent LLVM tool. */
-export async function inspectRiscvCallSites(path, callers, run = execute) {
+/**
+ * The unrelaxed callers of `rea_riscv_stop` in the soft-float build. `window`
+ * counts the instructions from the `auipc` to the `jalr`, and `entered` says
+ * whether a branch or jump reaches one of them after the `auipc`. The repair's
+ * proof holds at most four instructions that nothing else enters, so only
+ * calls inside that limit end in Ghidra's Listing.
+ */
+export const RISCV_FAR_CALLERS = {
+  rea_riscv_stop_caller: { window: 2, entered: false, terminal: true },
+  rea_riscv_window4_caller: { window: 4, entered: false, terminal: true },
+  rea_riscv_window5_caller: { window: 5, entered: false, terminal: false },
+  rea_riscv_join_caller: { window: 3, entered: true, terminal: false },
+  rea_riscv_reuse_caller: { window: 4, entered: false, terminal: true },
+};
+
+const hex = (value) => `0x${value.toString(16)}`;
+
+/**
+ * The calls in an `llvm-objdump` listing whose `jalr` target comes from an
+ * `auipc`, through any `addi`, or `and` of a register with itself. Linker relaxation would
+ * shorten such a call to one `jal`. Each RV32 target comes from the
+ * immediates, not from the listing's symbol annotations, and `fallthrough` is
+ * the next instruction in the listing.
+ */
+export function parseRiscvFarCalls(listing) {
+  const instructions = listingInstructions(listing);
+  const entries = new Set(
+    instructions.flatMap(({ mnemonic, operands }) =>
+      /^(?:b[a-z]*|j)$/u.test(mnemonic) ? [immediate(operands.at(-1))] : [],
+    ),
+  );
+  const calls = [];
+  let values = new Map();
+  for (const [index, instruction] of instructions.entries()) {
+    const { symbol, mnemonic, operands, address } = instruction;
+    if (instructions[index - 1]?.symbol !== symbol) values = new Map();
+    const [written, source, value] = operands;
+    if (mnemonic === "auipc") {
+      values.set(written, {
+        start: index,
+        value: address + immediate(source) * 0x1000,
+      });
+      continue;
+    }
+    if (mnemonic === "addi" && values.has(source)) {
+      const known = values.get(source);
+      values.set(written, { ...known, value: known.value + immediate(value) });
+      continue;
+    }
+    // A register masked with itself keeps its value.
+    if (mnemonic === "and" && source === value && values.has(source)) {
+      values.set(written, values.get(source));
+      continue;
+    }
+    if (mnemonic === "jalr") {
+      // `jalr base` and `jalr offset(base)` are aliases of `jalr ra, offset(base)`.
+      const [link, operand] =
+        operands.length === 1 ? ["ra", written] : operands;
+      const { offset, base } = operand.includes("(")
+        ? memoryOperand(operand)
+        : { offset: 0, base: operand };
+      const known = values.get(base);
+      if (link === "ra" && known !== undefined)
+        calls.push({
+          caller: symbol,
+          auipc: hex(instructions[known.start].address),
+          jalr: hex(address),
+          target: hex((known.value + offset) >>> 0),
+          window: index - known.start + 1,
+          entered: instructions
+            .slice(known.start + 1, index + 1)
+            .some((value) => entries.has(value.address)),
+          ...(instructions[index + 1] === undefined
+            ? {}
+            : { fallthrough: hex(instructions[index + 1].address) }),
+        });
+      values.delete(link);
+      continue;
+    }
+    // Branches and stores write no register; any other write ends a value.
+    if (!/^(?:b[a-z]*|j|s[bhw])$/u.test(mnemonic)) values.delete(written);
+  }
+  return calls;
+}
+
+/** Disassemble fixture symbols with an independent LLVM tool. */
+const disassembleRiscvSymbols = async (path, symbols, run) => {
   const command = fixtureCommand(FIXTURE_TOOLS.riscvObjdump);
   const options = {
     env: { ...process.env, LC_ALL: "C" },
@@ -568,7 +680,7 @@ export async function inspectRiscvCallSites(path, callers, run = execute) {
     [
       "-d",
       "--no-show-raw-insn",
-      `--disassemble-symbols=${callers.join(",")}`,
+      `--disassemble-symbols=${symbols.join(",")}`,
       path,
     ],
     options,
@@ -577,8 +689,98 @@ export async function inspectRiscvCallSites(path, callers, run = execute) {
   return {
     command,
     version: version.stdout.split("\n").find((line) => /version/iu.test(line)),
-    calls: parseRiscvCallSites(stdout),
+    listing: stdout,
   };
+};
+
+/** Disassemble the typed fixture's callers with an independent LLVM tool. */
+export async function inspectRiscvCallSites(path, callers, run = execute) {
+  const { listing, ...tool } = await disassembleRiscvSymbols(
+    path,
+    callers,
+    run,
+  );
+  return { ...tool, calls: parseRiscvCallSites(listing) };
+}
+
+/** Find the unrelaxed calls of the soft-float fixture's no-return callers. */
+export async function inspectRiscvFarCalls(path, run = execute) {
+  const { listing, ...tool } = await disassembleRiscvSymbols(
+    path,
+    Object.keys(RISCV_FAR_CALLERS),
+    run,
+  );
+  return { ...tool, calls: parseRiscvFarCalls(listing) };
+}
+
+/**
+ * REA's view of an unrelaxed call to a no-return function. The call keeps its
+ * reference to the callee, and the pseudocode calls the callee. A terminal
+ * call ends in Ghidra's Listing, its basic block has no successor, and the
+ * caller's terminal-call limitation names the callee and its flag. Any other
+ * call falls through to the next instruction, and no such limitation names it.
+ */
+export function assertRiscvFarCall({
+  call,
+  callee,
+  instruction,
+  dossier,
+  terminal,
+}) {
+  const site = BigInt(call.jalr);
+  const target = BigInt(callee.address);
+  assert.equal(BigInt(call.target), target, `${call.jalr} target`);
+  assert.equal(instruction.status, "decoded");
+  assert.equal(BigInt(instruction.address), site);
+  assert.deepEqual(
+    [
+      instruction.flow.kind,
+      instruction.flow.computed,
+      instruction.flow.conditional,
+    ],
+    ["call", true, false],
+  );
+  const flow = terminal ? "COMPUTED_CALL_TERMINATOR" : "COMPUTED_CALL";
+  assert.ok(
+    instruction.flow.classification_evidence?.some(
+      ({ source, value }) =>
+        source === "ghidra-listing-flow-type" && value === flow,
+    ),
+    `${call.jalr} Listing flow: ${JSON.stringify(instruction.flow)}`,
+  );
+  assert.ok(
+    instruction.references.some(
+      (reference) =>
+        reference.call && BigInt(reference.target_address) === target,
+    ),
+    `${call.jalr} has no call reference to ${callee.name}`,
+  );
+  const block = dossier.basic_blocks.find(
+    ({ start, end }) => BigInt(start) <= site && site < BigInt(end),
+  );
+  assert.ok(block !== undefined, `No basic block holds ${call.jalr}`);
+  if (terminal)
+    assert.deepEqual(block.successors, [], `${call.jalr} successors`);
+  else {
+    // A call that returns may end its block or stay inside it.
+    const next = BigInt(call.fallthrough);
+    assert.ok(
+      next < BigInt(block.end) ||
+        block.successors.some((successor) => BigInt(successor) === next),
+      `${call.jalr} successors ${JSON.stringify(block)} omit ${call.fallthrough}`,
+    );
+  }
+  assert.ok(
+    dossier.callees.some(({ address }) => BigInt(address) === target),
+    `${callee.name} missing from the callees`,
+  );
+  assert.match(dossier.pseudocode, new RegExp(`\\b${callee.name}\\(`, "u"));
+  const named = `Ghidra Listing reports a terminal call at 0x${site.toString(16)} to 0x${target.toString(16)} ${callee.name} (external=false, thunk=false, hasNoReturn=true);`;
+  assert.equal(
+    dossier.limitations.some((limitation) => limitation.startsWith(named)),
+    terminal,
+    `${terminal ? "No" : "A"} limitation starts ${named} ${JSON.stringify(dossier.limitations)}`,
+  );
 }
 
 const matchesWord = (call, actual, expected) =>
