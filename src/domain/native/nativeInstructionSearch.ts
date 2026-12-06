@@ -244,9 +244,30 @@ export const instructionSearchResultSchema = z
         message:
           "Instruction search reported more matches than examined instructions",
       });
-    if ((value.searched.first === null) !== (value.searched.instructions === 0))
+    if (
+      (value.searched.first === null) !== (value.searched.instructions === 0) ||
+      (value.searched.last === null) !== (value.searched.instructions === 0)
+    )
       context.addIssue({
         code: "custom",
         message: "Instruction search coverage and examined count disagree",
       });
+    value.matches.forEach((match, index) => {
+      if (
+        match.matched_operand !== null &&
+        match.matched_operand >= match.operands.length
+      )
+        context.addIssue({
+          code: "custom",
+          path: ["matches", index, "matched_operand"],
+          message:
+            "Matched operand index is outside the instruction's operands",
+        });
+      if (match.matched_scalar !== null && match.matched_operand === null)
+        context.addIssue({
+          code: "custom",
+          path: ["matches", index, "matched_operand"],
+          message: "A matched scalar must name the operand it came from",
+        });
+    });
   });

@@ -624,6 +624,46 @@ describe("instruction search provider boundary", () => {
   );
 
   it.each([
+    [
+      "a matched operand outside the operands",
+      (page: ReturnType<typeof instructionPage>) => {
+        page.matches[0]!.matched_operand = 1 as never;
+      },
+    ],
+    [
+      "a matched scalar without its operand",
+      (page: ReturnType<typeof instructionPage>) => {
+        Object.assign(page.matches[0]!, {
+          operands: ["0x55"],
+          matched_scalar: { unsigned: "0x55", signed: "85", bit_width: 8 },
+        });
+      },
+    ],
+    [
+      "examined instructions without a last address",
+      (page: ReturnType<typeof instructionPage>) => {
+        page.searched.last = null as never;
+      },
+    ],
+    [
+      "a last address with no examined instruction",
+      (page: ReturnType<typeof instructionPage>) => {
+        Object.assign(page, { matches: [] });
+        Object.assign(page.searched, { instructions: 0, first: null });
+      },
+    ],
+  ] as const)(
+    "rejects a reply with %s before creating Evidence",
+    (_label, change) => {
+      const value = instructionPage();
+      change(value);
+      expect(
+        parseGhidraInventoryResult("search_instructions", value, null).ok,
+      ).toBe(false);
+    },
+  );
+
+  it.each([
     ["match", ["matches", 0, "address"]],
     ["procedure", ["matches", 0, "procedure", "address"]],
     ["range start", ["searched", "ranges", 0, "start"]],
