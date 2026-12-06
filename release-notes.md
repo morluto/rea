@@ -538,6 +538,7 @@
 * **config:** share delimited TOML server edits ([#16034](https://github.com/morluto/rea/issues/16034)) ([6275181](https://github.com/morluto/rea/commit/62751819440179c782161dc4f441b197c0a08f9c))
 * **config:** share the final YAML member edit ([#15766](https://github.com/morluto/rea/issues/15766)) ([c19f474](https://github.com/morluto/rea/commit/c19f47445365035d72e141e4b1aa23b64302af60))
 * **config:** share Vibe TOML section writing ([#16239](https://github.com/morluto/rea/issues/16239)) ([45dc99a](https://github.com/morluto/rea/commit/45dc99a88f7e3f45836ded203046f19cc3132839))
+* **contracts:** merge validated enum branches directly ([#17475](https://github.com/morluto/rea/issues/17475)) ([f1547b0](https://github.com/morluto/rea/commit/f1547b09d32bf6b25ef48b76067a13d5139f2d99))
 * **contracts:** share API Evidence construction ([#15623](https://github.com/morluto/rea/issues/15623)) ([cab1047](https://github.com/morluto/rea/commit/cab10478700af19157abdf5c436bc729a6ef5cf6))
 * **contracts:** share compact schema alternative traversal ([#16698](https://github.com/morluto/rea/issues/16698)) ([6a8f09a](https://github.com/morluto/rea/commit/6a8f09aafe490c30872ba1cc94fdca8f59a59cf4))
 * **contracts:** share empty Evidence bundle examples ([#17077](https://github.com/morluto/rea/issues/17077)) ([0de82e5](https://github.com/morluto/rea/commit/0de82e59ed71672bc5a27b71d94c36ecd10cda87))
