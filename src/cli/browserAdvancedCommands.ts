@@ -23,7 +23,6 @@ import {
   compareWebScreenshotEvidence,
   discoverWebMcpTools,
 } from "../application/BrowserObservationService.js";
-import { CdpBrowserProvider } from "../browser/CdpBrowserProvider.js";
 import { BROWSER_TOOL_CONTRACTS } from "../contracts/browserToolContracts.js";
 import {
   isScenarioCaptureDocument,
@@ -157,10 +156,7 @@ const compareCaptures = async (
 ): Promise<unknown> => {
   if (parsed === undefined)
     throw new Error(`${operation} admits its decoded captures`);
-  const result = await compareParsedWebCaptureEvidence(
-    new CdpBrowserProvider(),
-    parsed,
-  );
+  const result = await compareParsedWebCaptureEvidence(parsed);
   return result.ok ? result.value : browserCliError(result.error);
 };
 
@@ -199,10 +195,7 @@ const registerScreenshotDiff = (cli: CliInstance, logger: Logger): void => {
     async (_input, context) => {
       const admitted = admittedContractInput(context);
       if (!admitted.ok) return browserCliError(admitted.error);
-      const result = await compareWebScreenshotEvidence(
-        new CdpBrowserProvider(),
-        admitted.value,
-      );
+      const result = await compareWebScreenshotEvidence(admitted.value);
       return result.ok ? result.value : browserCliError(result.error);
     },
   );

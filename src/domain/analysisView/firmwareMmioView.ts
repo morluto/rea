@@ -22,7 +22,7 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { indexedRow, selectViewRows } from "./selectViewRows.js";
+import { anomalyRow, indexedRow, selectViewRows } from "./selectViewRows.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 
 const SUMMARY_TOP_GROUP_LIMIT = 16;
@@ -191,15 +191,7 @@ export const projectFirmwareMmioView = (
       ? selectViewRows(r.accesses, view, filter, indexedRow)
       : view.collection === "peripheral_groups"
         ? selectViewRows(r.peripheral_groups, view, filter, indexedRow)
-        : selectViewRows(
-            r.anomalies,
-            view,
-            undefined,
-            (anomaly, source_index) => ({
-              anomaly,
-              source_index,
-            }),
-          );
+        : selectViewRows(r.anomalies, view, undefined, anomalyRow);
   return ok({
     ...shared,
     kind: "firmware-mmio" as const,
