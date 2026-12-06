@@ -1497,6 +1497,7 @@
 * **dotnet:** reuse managed metadata fixture reader ([#15622](https://github.com/morluto/rea/issues/15622)) ([6cdf88f](https://github.com/morluto/rea/commit/6cdf88f2b371a8f4b4a5c10f496221a458f45ee3))
 * **dotnet:** share artifact traversal fixture ([#17223](https://github.com/morluto/rea/issues/17223)) ([22f662e](https://github.com/morluto/rea/commit/22f662e2a33da1cc2eea0b9e4dc36a6099bdf03a))
 * **dotnet:** share bundle extraction setup ([#17019](https://github.com/morluto/rea/issues/17019)) ([0ad4665](https://github.com/morluto/rea/commit/0ad4665e1dd1d98f26dab75a7a100b61454914aa))
+* **dotnet:** share heap ambiguity issue expectations ([#17343](https://github.com/morluto/rea/issues/17343)) ([fedff77](https://github.com/morluto/rea/commit/fedff7791738677621684a8584c4f3078a7469b9))
 * **dotnet:** share managed artifact inspector fixtures ([#16305](https://github.com/morluto/rea/issues/16305)) ([517e92b](https://github.com/morluto/rea/commit/517e92b26704aee21bc057f46d0b0467d85421f7))
 * **dotnet:** share managed-member inspection fixtures ([#16574](https://github.com/morluto/rea/issues/16574)) ([c8bcb4e](https://github.com/morluto/rea/commit/c8bcb4ef8e4ab3616111a5b26029bcb2315f7abe))
 * **dotnet:** share small CIL exception sections ([#17203](https://github.com/morluto/rea/issues/17203)) ([cf89054](https://github.com/morluto/rea/commit/cf890541da00b0ff2c8724af8dea174cc7131220))
