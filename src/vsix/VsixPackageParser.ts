@@ -1,8 +1,15 @@
 import { posix } from "node:path";
+import {
+  getNodeValue,
+  parseTree,
+  stripComments,
+  type ParseError,
+} from "jsonc-parser";
 import { isRecord } from "../kernel/isRecord.js";
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
   decodeLimit,
+  hostRangeErrorKind,
   malformedInput,
   unrecognizedInput,
   ParseFailureError,
@@ -594,6 +601,65 @@ const parseVsixManifestDocument = (
   };
 };
 
+const localizedCommandKey = (title: string | null): string | undefined =>
+  title !== null &&
+  title.length > 2 &&
+  title.startsWith("%") &&
+  title.endsWith("%")
+    ? title.slice(1, -1)
+    : undefined;
+
+const addDefaultCommandTitles = (
+  commands: VsixPackage["contributes"]["commands"],
+  text: string,
+  limitations: string[],
+): void => {
+  if (
+    countJsonValues(
+      stripComments(text, " "),
+      MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
+    ) > MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES
+  ) {
+    limitations.push(
+      "Default command titles were not read: extension/package.nls.json exceeds the manifest JSON value allowance.",
+    );
+    return;
+  }
+  let messages: unknown;
+  try {
+    messages = JSON.parse(text);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    // JSONC allows comments and trailing commas in localization catalogs.
+    const errors: ParseError[] = [];
+    try {
+      const root = parseTree(text, errors, { allowTrailingComma: true });
+      if (root?.type === "object" && errors.length === 0)
+        messages = getNodeValue(root);
+    } catch (error) {
+      if (hostRangeErrorKind(error) !== "stack-overflow") throw error;
+      limitations.push(
+        "Default command titles were not read: extension/package.nls.json exceeds the JSONC parser's nesting capacity.",
+      );
+      return;
+    }
+  }
+  if (!isRecord(messages)) {
+    limitations.push(
+      "Default command titles were not read: extension/package.nls.json is not a JSON object.",
+    );
+    return;
+  }
+  for (const command of commands) {
+    const key = localizedCommandKey(command.title);
+    if (key === undefined || !Object.hasOwn(messages, key)) continue;
+    const entry = messages[key];
+    const message = isRecord(entry) ? entry.message : entry;
+    if (typeof message === "string" && message.trim() !== "")
+      command.default_title = message;
+  }
+};
+
 interface ParsedPackageJson {
   readonly identity: NonNullable<VsixPackage["package_identity"]>;
   readonly engine: string | null;
@@ -870,11 +936,11 @@ export const parseVsixPackage = async (
     let examined = 0;
     const readManifest = async (
       member: InventoriedMember | undefined,
-      missing: string,
+      missing: string | null,
       textKind: "XML" | "JSON",
     ) => {
       if (member === undefined) {
-        limitations.push(missing);
+        if (missing !== null) limitations.push(missing);
         return undefined;
       }
       let bytes: number | null = null;
@@ -939,6 +1005,38 @@ export const parseVsixPackage = async (
           },
         );
       packageParsed = parsePackageJsonDocument(packageText, limitations);
+      const commands = packageParsed.contributes.commands;
+      if (
+        commands.some(
+          (command) => localizedCommandKey(command.title) !== undefined,
+        )
+      ) {
+        const catalogPath = "extension/package.nls.json";
+        const member = uniqueByPath(catalogPath);
+        if (member !== undefined) {
+          try {
+            const catalog = await readManifest(member, null, "JSON");
+            if (catalog?.text !== undefined)
+              addDefaultCommandTitles(commands, catalog.text, limitations);
+          } catch (cause: unknown) {
+            if (!(cause instanceof ParseFailureError)) throw cause;
+            if (cause.failure.kind === "unsupported") {
+              limitations.push(
+                `Default command titles were not read from ${catalogPath}: ${cause.message}`,
+              );
+            } else if (
+              cause.failure.kind === "limit" &&
+              cause.failure.limit?.name === "max_manifest_bytes"
+            ) {
+              limitations.push(
+                `Default command titles were not read: ${catalogPath} exceeds the ${String(input.max_manifest_bytes)}-byte manifest allowance.`,
+              );
+            } else {
+              throw cause;
+            }
+          }
+        }
+      }
     }
     const interestingMembers: VsixPackage["interesting_members"] = [];
     const kindCounts = emptyKindCounts();
