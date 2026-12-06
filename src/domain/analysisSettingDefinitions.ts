@@ -154,7 +154,13 @@ const windowsChangeTimeOperations = [
   "inspect_recorded_crash",
 ] as const;
 
-/** Every Hopper and Ghidra bridge operation; their replies share one line reader. */
+/**
+ * Every Hopper, Ghidra and Cutter bridge operation. All three carry one request
+ * and one reply through a framed transport, so both bridge ceilings advertise
+ * the same operation set. bridgeMaxRequestBytes.test.ts and
+ * bridgeMaxReplyBytes.test.ts fail when a registry gains an operation that is
+ * missing here.
+ */
 const hopperAndGhidraBridgeOperations = [
   "open_binary",
   "address_name",
@@ -549,8 +555,14 @@ export const ANALYSIS_SETTINGS = {
     unit: "bytes",
     appliesAt: "next_operation",
     provider: "hopper",
-    relatedProviders: ["ghidra"],
-    operations: hopperAndGhidraBridgeOperations,
+    relatedProviders: ["ghidra", "cutter"],
+    // The Cutter reply is the authenticated frame body, so this ceiling bounds
+    // it exactly as it bounds the Hopper and Ghidra reply lines.
+    operations: [
+      ...hopperAndGhidraBridgeOperations,
+      "list_cutter_sessions",
+      "cutter_command",
+    ],
   },
   "debugger.command_deadline_ms": {
     updateMode: "runtime",
