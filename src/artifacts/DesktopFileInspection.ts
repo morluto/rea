@@ -6,6 +6,7 @@ import {
   readGodotPckHeaderFacts,
 } from "../domain/godotPckFormat.js";
 import { observeEmbeddedGodotPck } from "./GodotPckLocation.js";
+import { findUniffiExportConvention } from "./DesktopUniffiExports.js";
 import type { FileHandle } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 import type { DesktopFile, DesktopFact } from "../domain/desktopApplication.js";
@@ -62,8 +63,6 @@ const RETAINED_RANGE_BYTES = 256;
 const RETAINED_PROBE_BYTES = 512;
 /** IMAGE_COR20_HEADER's Resources directory offset. */
 const CLI_RESOURCES_DIRECTORY_OFFSET = 24;
-/** Export directories this large or smaller are searched for UniFFI names. */
-const UNIFFI_EXPORT_SCAN_BYTES = 256 * 1024;
 /** Charge the next probes that one fact can make repeat a row's local_path. */
 export const retainedFactReferenceBytes = (localPath: string): number =>
   DESKTOP_PROBES_PER_FACT *
@@ -340,25 +339,16 @@ const inspectPeFile = async (
       bytes,
     );
   if (!parsed.value.metadata.managed) {
-    // UniFFI's scaffolding names live in the export directory's name block.
     const exports = parsed.value.optionalHeader.dataDirectories[0];
-    if (
-      exports === undefined ||
-      exports.size === 0 ||
-      exports.size > UNIFFI_EXPORT_SCAN_BYTES
-    )
-      return;
-    const exportOffset = await mapped(exports.address, exports.size);
+    if (exports === undefined || exports.address === 0) return;
+    const exportOffset = await mapped(exports.address, 40);
     if (exportOffset === undefined) return;
-    const names = (await read(exportOffset, exports.size)).toString("latin1");
-    const contract = /ffi_([A-Za-z0-9_]+?)_uniffi_contract_version/u.exec(
-      names,
-    );
-    if (contract !== null || names.includes("UNIFFI_META_"))
+    const uniffi = await findUniffiExportConvention(read, size, row.path);
+    if (uniffi !== null)
       fact({
         kind: "uniffi-export-convention",
         offset: exportOffset,
-        value: { namespace: contract?.[1] ?? null },
+        value: { namespace: uniffi.namespace },
       });
     return;
   }
