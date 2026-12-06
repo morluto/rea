@@ -6,6 +6,7 @@ import {
   ZIP_READER_OPTIONS,
   isZipFileEntry,
   readBoundedZipMember,
+  throwZipPackageFailure,
   zipEntryNameLimitations,
   zipEntryPath,
   zipListingCoverage,
@@ -746,15 +747,24 @@ export const parseTizenPackage = async (
     const seenPaths = new Set<string>();
     const duplicatePaths = new Set<string>();
     let totalEntries = 0;
-    for await (const entry of reader.getEntriesGenerator()) {
+    try {
+      for await (const entry of reader.getEntriesGenerator()) {
+        signal?.throwIfAborted();
+        records.push(zipLocalRecord(entry));
+        if (!isZipFileEntry(entry)) continue;
+        totalEntries += 1;
+        if (fileEntries.length < input.max_entries) fileEntries.push(entry);
+        const path = tvPackageLogicalPath(zipEntryPath(entry));
+        if (seenPaths.has(path)) duplicatePaths.add(path);
+        seenPaths.add(path);
+      }
+    } catch (cause) {
       signal?.throwIfAborted();
-      records.push(zipLocalRecord(entry));
-      if (!isZipFileEntry(entry)) continue;
-      totalEntries += 1;
-      if (fileEntries.length < input.max_entries) fileEntries.push(entry);
-      const path = tvPackageLogicalPath(zipEntryPath(entry));
-      if (seenPaths.has(path)) duplicatePaths.add(path);
-      seenPaths.add(path);
+      throwZipPackageFailure(
+        cause,
+        TIZEN_PACKAGE_FORMAT,
+        "Samsung Tizen .wgt package",
+      );
     }
     const { state } = createArchiveState(
       fileEntries,

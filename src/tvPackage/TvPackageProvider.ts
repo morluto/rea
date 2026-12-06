@@ -235,7 +235,14 @@ export class TvPackageProvider {
           snapshot.bytes,
           input,
           options?.signal,
-        );
+        ).catch((cause: unknown) => {
+          if (
+            options?.signal?.aborted &&
+            Object.is(cause, options.signal.reason)
+          )
+            throw cancelledBy("inspect_tizen_package", options.signal);
+          throw cause;
+        });
         if (options?.signal?.aborted)
           throw cancelledBy("inspect_tizen_package", options.signal);
         return ok({
@@ -248,8 +255,6 @@ export class TvPackageProvider {
         });
       });
     } catch (cause) {
-      if (options?.signal?.aborted)
-        return err(cancelledBy("inspect_tizen_package", options.signal));
       return err(
         tvFailure(
           "inspect_tizen_package",
@@ -298,8 +303,6 @@ export class TvPackageProvider {
         });
       });
     } catch (cause) {
-      if (options?.signal?.aborted)
-        return err(cancelledBy("inspect_webos_package", options.signal));
       return err(
         tvFailure(
           "inspect_webos_package",
