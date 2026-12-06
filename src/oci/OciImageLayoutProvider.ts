@@ -1,4 +1,8 @@
+import { lstat, open } from "node:fs/promises";
+
 import { OCI_IMAGE_LAYOUT_PROVIDER_IDENTITY } from "./OciImageLayoutProviderIdentity.js";
+import { TarArtifactReader } from "../artifacts/tar/TarArtifactReader.js";
+import { recognizeTarPrefix, TAR_BLOCK_BYTES } from "../domain/tarFormat.js";
 import {
   ArtifactReaderFailure,
   ArtifactResourceScope,
@@ -77,7 +81,7 @@ const layoutFailureDialect = (
         OPERATION,
         input.path,
         OCI_IMAGE_LAYOUT_FORMAT,
-        `${cause.message} Select an OCI image-layout directory containing oci-layout, index.json, and blobs/.`,
+        `${cause.message} Select an OCI image-layout directory or tar archive containing oci-layout, index.json, and blobs/.`,
         { ...options, cause },
       );
     // A missing selection, or one under a regular-file ancestor, is a bad
@@ -89,7 +93,7 @@ const layoutFailureDialect = (
       const code = selectionErrorCode(cause.cause);
       if (code !== undefined) {
         // The path is well formed; no directory resolves at it.
-        const message = `No directory can be read at the selected path (${code}): ${input.path}.`;
+        const message = `No directory or tar archive can be read at the selected path (${code}): ${input.path}.`;
         return new AnalysisInputError(
           OPERATION,
           {
@@ -98,7 +102,7 @@ const layoutFailureDialect = (
             conformsToInputContract: true,
             userMessage: message,
             remediationAction:
-              "Select an existing OCI image-layout directory as path, then retry.",
+              "Select an existing OCI image-layout directory or tar archive as path, then retry.",
           },
           [{ path: ["path"], reason: "invalid_value", message }],
         );
@@ -113,7 +117,7 @@ const layoutFailureDialect = (
         OPERATION,
         input.path,
         OCI_IMAGE_LAYOUT_FORMAT,
-        `${cause.message} Select the OCI image-layout directory itself. Symbolic links are not followed.`,
+        `${cause.message} Select the OCI image-layout directory or tar archive itself. Symbolic links are not followed.`,
         { ...options, cause },
       );
     if (isParseLimit(cause, OCI_IMAGE_LAYOUT_FORMAT)) {
@@ -196,7 +200,54 @@ const layoutFailureDialect = (
 const layoutFailure = (cause: unknown, input: InspectOciImageLayoutInput) =>
   classifyProviderFailure(cause, layoutFailureDialect(input));
 
-/** Portable parser over one bounded, identity-checked directory. */
+/** A layout is a directory of blobs or the same tree stored as one tar archive. */
+const openLayoutReader = async (
+  path: string,
+): Promise<DirectoryArtifactReader | TarArtifactReader> => {
+  let stat;
+  try {
+    stat = await lstat(path);
+  } catch (cause: unknown) {
+    throw new DirectoryArtifactRootFailure(
+      "io",
+      `The selected path cannot be read: ${errorMessage(cause)}`,
+      { cause },
+    );
+  }
+  if (stat.isDirectory()) return new DirectoryArtifactReader(path);
+  if (stat.isFile()) {
+    // Sniff one block so a regular file that is not a tar keeps the
+    // unsupported-target refusal instead of a malformed-tar failure.
+    let handle;
+    try {
+      handle = await open(path, "r");
+    } catch (cause: unknown) {
+      throw new DirectoryArtifactRootFailure(
+        "io",
+        `The selected path cannot be read: ${errorMessage(cause)}`,
+        { cause },
+      );
+    }
+    try {
+      const prefix = Buffer.alloc(TAR_BLOCK_BYTES * 2);
+      const { bytesRead } = await handle.read(prefix, 0, prefix.length, 0);
+      if (recognizeTarPrefix(prefix.subarray(0, bytesRead)) !== undefined)
+        return new TarArtifactReader(path);
+    } finally {
+      await handle.close();
+    }
+    throw new DirectoryArtifactRootFailure(
+      "path",
+      "Selected path is a regular file that is not a tar archive.",
+    );
+  }
+  throw new ArtifactReaderFailure(
+    "path",
+    `Selected path is a ${stat.isSymbolicLink() ? "symbolic link" : "special file"}, not a directory or regular file.`,
+  );
+};
+
+/** Portable parser over one bounded, identity-checked directory or tar archive. */
 export class OciImageLayoutProvider {
   readonly identity = OCI_IMAGE_LAYOUT_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
@@ -219,7 +270,7 @@ export class OciImageLayoutProvider {
   ) {
     try {
       return await this.#resources.run(async () => {
-        const reader = new DirectoryArtifactReader(input.path);
+        const reader = await openLayoutReader(input.path);
         const owner: ArtifactResourceOwner = {
           kind: "reader",
           resource: input.path,

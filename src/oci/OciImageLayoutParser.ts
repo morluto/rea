@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import type { FileHandle } from "node:fs/promises";
+import type { Readable } from "node:stream";
 
 import { digestCanonicalValue } from "../domain/canonicalDigest.js";
 import { jsonByteLength } from "../domain/jsonSerialization.js";
@@ -34,22 +36,43 @@ import {
   DirectoryArtifactTraversalLimit,
   readArtifactFileChunks,
   streamChunkToBuffer,
+  type ArtifactEntry,
   type ArtifactReaderTraversal,
   type ArtifactTraversalOmission,
-  type DirectoryArtifactEntry,
-  type DirectoryArtifactReader,
+  type ArtifactTraversalOptions,
 } from "../resources/index.js";
 import type { FileSnapshotPartialObservation } from "../domain/fileSnapshotObservation.js";
 
 /** Limitation wording owned by the parser; tests assert delivery through these. */
 export const OCI_IMAGE_LAYOUT_LIMITATIONS = {
   directoryOnly:
-    "This workflow reads an OCI image-layout directory without decompressing layers, executing the image, or contacting a registry. Tar image layouts are not inspected.",
+    "This workflow reads an OCI image-layout directory without decompressing layers, executing the image, or contacting a registry.",
+  tarLayout:
+    "This workflow reads an OCI image-layout tar archive without decompressing layers, executing the image, or contacting a registry. Tar members outside oci-layout, index.json and blobs/ are not inspected.",
   noLayerContents:
     "Layer contents are not listed; decompression is a follow-up.",
   envRedacted:
     "Config Env values are omitted (null) because include_env_values was set to false.",
 } as const;
+
+/** The reader facts the inventory needs; the directory and tar readers both qualify. */
+export interface OciImageLayoutReader {
+  readonly format: "directory" | "tar";
+  entries(
+    signal: AbortSignal | undefined,
+    options: ArtifactTraversalOptions & {
+      readonly maximumEntries?: number;
+      readonly descendInto?: (path: string) => boolean;
+      readonly admitExaminedEntry?: () => void;
+    },
+  ): AsyncIterable<ArtifactEntry>;
+  open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable>;
+  inspectFile?<Value>(
+    entry: ArtifactEntry,
+    inspect: (file: FileHandle) => Promise<Value>,
+    signal?: AbortSignal,
+  ): Promise<Value>;
+}
 
 export class OciImageLayoutRefusal extends ParseFailureError {
   constructor(
@@ -66,10 +89,12 @@ const ROOT_INDEX_IDENTITY = "root:index.json";
 
 const OCI_INDEX_MEDIA_TYPE = "application/vnd.oci.image.index.v1+json";
 
-const BASE_LIMITATIONS = [
-  OCI_IMAGE_LAYOUT_LIMITATIONS.directoryOnly,
+const baseLimitations = (format: "directory" | "tar"): string[] => [
+  format === "tar"
+    ? OCI_IMAGE_LAYOUT_LIMITATIONS.tarLayout
+    : OCI_IMAGE_LAYOUT_LIMITATIONS.directoryOnly,
   OCI_IMAGE_LAYOUT_LIMITATIONS.noLayerContents,
-] as const;
+];
 
 /** Present string as written; blank or whitespace-only values count as absent. */
 const nonempty = (value: unknown): string | null =>
@@ -310,8 +335,8 @@ interface JsonFileBytes {
  * later fail to decode.
  */
 const readJsonFile = async <Value>(
-  reader: DirectoryArtifactReader,
-  entry: DirectoryArtifactEntry,
+  reader: OciImageLayoutReader,
+  entry: ArtifactEntry,
   maximum: number,
   signal: AbortSignal | undefined,
   label: string,
@@ -324,29 +349,45 @@ const readJsonFile = async <Value>(
     );
   if (entry.declaredSize !== null && entry.declaredSize > maximum)
     throw jsonLimit(label, maximum, entry.declaredSize);
+  const readChunks = async (
+    chunks_: AsyncIterable<unknown>,
+    release: () => void,
+  ): Promise<Value> => {
+    const budget = new Budget(maximum);
+    const hash = createHash("sha256");
+    const chunks: Buffer[] = [];
+    try {
+      for await (const raw of chunks_) {
+        abortIfNeeded(signal);
+        const chunk = streamChunkToBuffer(raw);
+        budget.charge(chunk.length, () => jsonLimit(label, maximum));
+        hash.update(chunk);
+        chunks.push(chunk);
+      }
+    } finally {
+      release();
+    }
+    const content = Buffer.concat(chunks);
+    return finish({
+      content,
+      sha256: hash.digest("hex"),
+      bytes: content.length,
+    });
+  };
   try {
-    return await reader.inspectFile(
-      entry,
-      async (file) => {
-        const budget = new Budget(maximum);
-        const hash = createHash("sha256");
-        const chunks: Buffer[] = [];
-        for await (const raw of readArtifactFileChunks(file, { signal })) {
-          abortIfNeeded(signal);
-          const chunk = streamChunkToBuffer(raw);
-          budget.charge(chunk.length, () => jsonLimit(label, maximum));
-          hash.update(chunk);
-          chunks.push(chunk);
-        }
-        const content = Buffer.concat(chunks);
-        return finish({
-          content,
-          sha256: hash.digest("hex"),
-          bytes: content.length,
-        });
-      },
-      signal,
-    );
+    // The directory reader revalidates source identity around the read; a
+    // tar member is immutable content behind the reader's own integrity.
+    if (typeof reader.inspectFile === "function")
+      return await reader.inspectFile(
+        entry,
+        (file) =>
+          readChunks(readArtifactFileChunks(file, { signal }), () => {}),
+        signal,
+      );
+    const stream = await reader.open(entry, signal);
+    return await readChunks(stream, () => {
+      stream.destroy();
+    });
   } catch (cause: unknown) {
     if (cause instanceof ParseFailureError) throw cause;
     // DirectoryArtifactReader.inspectFile wraps a callback failure as a plain
@@ -401,8 +442,8 @@ const decodeJsonDocument = (
 };
 
 const readJsonDocument = async (
-  reader: DirectoryArtifactReader,
-  entry: DirectoryArtifactEntry,
+  reader: OciImageLayoutReader,
+  entry: ArtifactEntry,
   maximum: number,
   signal: AbortSignal | undefined,
   label: string,
@@ -422,8 +463,8 @@ interface ReferencedBlob {
 }
 
 const hashBlob = async (
-  reader: DirectoryArtifactReader,
-  entry: DirectoryArtifactEntry,
+  reader: OciImageLayoutReader,
+  entry: ArtifactEntry,
   input: InspectOciImageLayoutInput,
   signal: AbortSignal | undefined,
   algorithm: "sha256" | "sha512" | undefined,
@@ -899,7 +940,7 @@ const blobLayoutPath = (
 
 /** What the directory listing establishes about one blob path. */
 type BlobLookup =
-  | { readonly state: "listed"; readonly entry: DirectoryArtifactEntry }
+  | { readonly state: "listed"; readonly entry: ArtifactEntry }
   | { readonly state: "omitted"; readonly omission: ArtifactTraversalOmission }
   | { readonly state: "unexamined"; readonly via: string }
   | { readonly state: "missing" };
@@ -940,7 +981,7 @@ const refuse = (
 
 /** Inventory one admitted OCI image-layout directory without layer decompression. */
 export const parseOciImageLayout = async (
-  reader: DirectoryArtifactReader,
+  reader: OciImageLayoutReader,
   input: InspectOciImageLayoutInput,
   signal?: AbortSignal,
 ): Promise<OciImageLayout> => {
@@ -969,7 +1010,7 @@ export const parseOciImageLayout = async (
 };
 
 const inventoryOciImageLayout = async (
-  reader: DirectoryArtifactReader,
+  reader: OciImageLayoutReader,
   input: InspectOciImageLayoutInput,
   observed: { layout?: FileSnapshotPartialObservation },
   signal?: AbortSignal,
@@ -983,37 +1024,65 @@ const inventoryOciImageLayout = async (
   ): void => {
     findings.push({ kind, digest, path, message });
   };
-  const limitations: string[] = [...BASE_LIMITATIONS];
+  const limitations: string[] = baseLimitations(reader.format);
   if (!input.include_env_values)
     limitations.push(OCI_IMAGE_LAYOUT_LIMITATIONS.envRedacted);
+  const isTar = reader.format === "tar";
+  const selectionName = isTar ? "tar archive" : "directory";
 
-  const entries: DirectoryArtifactEntry[] = [];
+  const entries: ArtifactEntry[] = [];
   // Silence from the reader is not a completeness claim.
   const traversal: { current: ArtifactReaderTraversal } = {
     current: {
       status: "unknown",
-      limitations: ["Directory traversal did not report its coverage."],
+      limitations: ["Traversal did not report its coverage."],
     },
   };
   // Directories outside blobs/ are skipped on purpose; any other omission is
   // an entry the inventory cannot account for.
   const omitted: ArtifactTraversalOmission[] = [];
   let admittedEntries = 0;
+  const entryBudgetExceeded = () =>
+    decodeLimit(
+      OCI_IMAGE_LAYOUT_FORMAT,
+      `OCI image layout exceeds the ${String(input.max_entries)}-entry budget.`,
+      { name: "max_entries", maximum: input.max_entries },
+    );
   try {
-    for await (const entry of reader.entries(signal, {
-      maximumEntries: input.max_entries,
-      descendInto: (path) => path === "blobs" || path.startsWith("blobs/"),
-      admitExaminedEntry: () => {
-        admittedEntries += 1;
-      },
-      onCoverage: (coverage) => {
-        traversal.current = coverage;
-      },
-      onOmission: (omission) => {
-        if (omission.kind !== "directory-descendants") omitted.push(omission);
-      },
-    }))
+    for await (const entry of reader.entries(
+      signal,
+      isTar
+        ? // A tar member list is already flat; the entry budget applies below.
+          {
+            onCoverage: (coverage) => {
+              traversal.current = coverage;
+            },
+            onOmission: (omission) => {
+              if (omission.kind !== "directory-descendants")
+                omitted.push(omission);
+            },
+          }
+        : {
+            maximumEntries: input.max_entries,
+            descendInto: (path) =>
+              path === "blobs" || path.startsWith("blobs/"),
+            admitExaminedEntry: () => {
+              admittedEntries += 1;
+            },
+            onCoverage: (coverage) => {
+              traversal.current = coverage;
+            },
+            onOmission: (omission) => {
+              if (omission.kind !== "directory-descendants")
+                omitted.push(omission);
+            },
+          },
+    )) {
       entries.push(entry);
+      if (isTar && entries.length > input.max_entries)
+        throw entryBudgetExceeded();
+    }
+    if (isTar) admittedEntries = entries.length;
   } catch (cause: unknown) {
     if (cause instanceof DirectoryArtifactTraversalLimit)
       throw decodeLimit(
@@ -1036,7 +1105,7 @@ const inventoryOciImageLayout = async (
   for (const limitation of traversal.current.limitations)
     if (!limitations.includes(limitation)) limitations.push(limitation);
 
-  const byPath = new Map<string, DirectoryArtifactEntry>();
+  const byPath = new Map<string, ArtifactEntry>();
   for (const entry of entries) byPath.set(entry.path, entry);
   const omittedByPath = new Map<string, ArtifactTraversalOmission>();
   for (const omission of omitted) omittedByPath.set(omission.path, omission);
@@ -1064,7 +1133,7 @@ const inventoryOciImageLayout = async (
   if (layoutEntry === undefined)
     throw malformedInput(
       OCI_IMAGE_LAYOUT_FORMAT,
-      "Selected directory has no oci-layout file.",
+      `Selected ${selectionName} has no oci-layout file.`,
     );
   if (layoutEntry.kind === "symlink")
     throw malformedInput(
@@ -1124,7 +1193,7 @@ const inventoryOciImageLayout = async (
       malformedInput(
         OCI_IMAGE_LAYOUT_FORMAT,
         indexEntry === undefined
-          ? "Selected directory has no index.json file."
+          ? `Selected ${selectionName} has no index.json file.`
           : "index.json is a symlink and was not followed.",
       ).failure,
       layoutObservation,
@@ -2043,7 +2112,7 @@ const inventoryOciImageLayout = async (
   const checkDeclaredSizes = (
     digest: string,
     path: string,
-    entry: DirectoryArtifactEntry,
+    entry: ArtifactEntry,
     declaredSizes: readonly number[],
   ): void => {
     if (entry.declaredSize === null) return;
@@ -2296,7 +2365,7 @@ const inventoryOciImageLayout = async (
   return {
     artifact: {
       path: input.path,
-      format: "directory",
+      format: reader.format,
       snapshot_sha256: snapshot,
       layout_version: layoutVersion,
       oci_layout_digest: layoutDocument.sha256,

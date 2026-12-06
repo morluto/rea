@@ -11,7 +11,10 @@ import { contractNamed } from "../../../src/cli/contractCliDescription.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { writeOciImageLayoutFixture } from "../../../src/oci/OciImageLayout.fixture.js";
+import {
+  writeOciImageLayoutFixture,
+  writeOciImageLayoutTarFixture,
+} from "../../../src/oci/OciImageLayout.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
 import { testDeliveryEnvironment } from "../../support/completeEvidenceByDefault.js";
@@ -227,3 +230,31 @@ mcpTest(
     }
   },
 );
+
+mcpTest("inspects an OCI image-layout tar archive", async ({ mcp }) => {
+  const { client, session } = await connect(mcp);
+  try {
+    const root = await createTestTempDirectory("rea-oci-mcp-tar-");
+    const path = join(root, "layout.tar");
+    const { layerDigest } = await writeOciImageLayoutTarFixture(
+      join(root, "layout"),
+      path,
+    );
+    const response = await client.callTool({
+      name: "inspect_oci_image_layout",
+      arguments: { path },
+    });
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    const evidence = completeLayoutEvidenceSchema.parse(
+      response.structuredContent,
+    );
+    expect(evidence.normalized_result.artifact.format).toBe("tar");
+    expect(evidence.normalized_result.findings).toEqual([]);
+    expect(evidence.normalized_result.images[0]?.layers[0]).toMatchObject({
+      digest: layerDigest,
+      present: true,
+    });
+  } finally {
+    await session.close();
+  }
+});

@@ -26,9 +26,9 @@ requires an absolute filesystem path and preserves that exact selection:
 }
 ```
 
-Directory form only. Tar carriers produced by `docker save` or
-`skopeo copy ... oci-archive:` are out of scope; unpack them first and inspect
-the resulting directory.
+Directory and tar archive forms. A tar carrier produced by `docker save` or
+`skopeo copy ... oci-archive:` is inspected in place, gzip-compressed or not;
+members outside `oci-layout`, `index.json` and `blobs/` are not inspected.
 
 ## Observations
 

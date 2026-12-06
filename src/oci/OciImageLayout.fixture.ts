@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+
+import {
+  gzipTarFixture,
+  tarFixture,
+  type TarFixtureMember,
+} from "../artifacts/tar/tar.fixture.js";
 
 const OCI_INDEX = "application/vnd.oci.image.index.v1+json";
 const OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json";
@@ -223,6 +229,54 @@ export const writeMultiPlatformOciImageLayoutFixture = async (
     writeJson({ imageLayoutVersion: "1.0.0" }),
   );
   return { amd64: amd64.digest, arm64: arm64.digest };
+};
+
+/** Read one written layout directory back as tar members in sorted order. */
+const layoutMembers = async (
+  root: string,
+  directory = "",
+): Promise<TarFixtureMember[]> => {
+  const members: TarFixtureMember[] = [];
+  const children = await readdir(join(root, directory), {
+    withFileTypes: true,
+  });
+  children.sort((a, b) => a.name.localeCompare(b.name));
+  for (const child of children) {
+    const relative =
+      directory === "" ? child.name : `${directory}/${child.name}`;
+    if (child.isDirectory())
+      members.push(...(await layoutMembers(root, relative)));
+    else
+      members.push({
+        name: relative,
+        data: await readFile(join(root, relative)),
+      });
+  }
+  return members;
+};
+
+/**
+ * Write the same valid layout as one tar archive (or a gzip-compressed tar)
+ * and return the fixture digests, identical to the directory form.
+ */
+export const writeOciImageLayoutTarFixture = async (
+  directory: string,
+  path: string,
+  options: OciImageLayoutFixtureOptions & { readonly gzip?: boolean } = {},
+): Promise<{
+  readonly manifestDigest: string;
+  readonly configDigest: string;
+  readonly layerDigest: string;
+  readonly indexDigest: string;
+  readonly manifestSize: number;
+}> => {
+  const digests = await writeOciImageLayoutFixture(directory, options);
+  const members = await layoutMembers(directory);
+  await writeFile(
+    path,
+    options.gzip === true ? gzipTarFixture(members) : tarFixture(members),
+  );
+  return digests;
 };
 
 /** Write nested indexes of `depth` wrapping one image manifest. */

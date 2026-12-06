@@ -45,11 +45,14 @@ import {
   writeMultiPlatformOciImageLayoutFixture,
   writeNestedOciIndexFixture,
   writeOciImageLayoutFixture,
+  writeOciImageLayoutTarFixture,
 } from "./OciImageLayout.fixture.js";
+import { TarArtifactReader } from "../artifacts/tar/TarArtifactReader.js";
 import {
   OCI_IMAGE_LAYOUT_LIMITATIONS,
   OciImageLayoutRefusal,
   parseOciImageLayout,
+  type OciImageLayoutReader,
 } from "./OciImageLayoutParser.js";
 import { OciImageLayoutProvider } from "./OciImageLayoutProvider.js";
 
@@ -63,7 +66,7 @@ const fixtureManifestDescriptor = (written: {
 });
 
 const parseFixtureLayout = (
-  reader: DirectoryArtifactReader,
+  reader: OciImageLayoutReader,
   input: z.input<typeof inspectOciImageLayoutInputSchema>,
 ) => parseOciImageLayout(reader, inspectOciImageLayoutInputSchema.parse(input));
 
@@ -4196,4 +4199,106 @@ it("checks the root index.json declaration against the index document kind", asy
   expect(
     asDocker.blobs.find((blob) => blob.digest === dockerStray)?.referenced,
   ).toBe(false);
+});
+
+it("inspects an OCI image layout stored as a tar archive", async () => {
+  const root = await createTestTempDirectory("rea-oci-tar-");
+  const layoutRoot = join(root, "layout");
+  const path = join(root, "layout.tar");
+  const written = await writeOciImageLayoutTarFixture(layoutRoot, path);
+  const reader = new TarArtifactReader(path);
+  try {
+    const report = ociImageLayoutSchema.parse(
+      await parseFixtureLayout(reader, { path }),
+    );
+    expect(report.artifact.format).toBe("tar");
+    expect(report.artifact.layout_version).toBe("1.0.0");
+    expect(report.artifact.index_digest).toBe(
+      written.indexDigest.replace("sha256:", ""),
+    );
+    expect(report.findings).toEqual([]);
+    expect(report.coverage.status).toBe("complete");
+    expect(report.images[0]?.layers[0]).toMatchObject({
+      digest: written.layerDigest,
+      present: true,
+    });
+    const hashed = report.blobs.filter((blob) => blob.hashed);
+    expect(hashed.length).toBeGreaterThan(0);
+    expect(hashed.every((blob) => blob.sha256 !== null)).toBe(true);
+    expect(report.limitations).toEqual(
+      expect.arrayContaining([
+        OCI_IMAGE_LAYOUT_LIMITATIONS.tarLayout,
+        OCI_IMAGE_LAYOUT_LIMITATIONS.noLayerContents,
+      ]),
+    );
+    expect(report.limitations).not.toContain(
+      OCI_IMAGE_LAYOUT_LIMITATIONS.directoryOnly,
+    );
+  } finally {
+    await reader.close();
+  }
+});
+
+it("inspects an OCI image layout stored as a gzip-compressed tar archive", async () => {
+  const root = await createTestTempDirectory("rea-oci-tar-gz-");
+  const layoutRoot = join(root, "layout");
+  const path = join(root, "layout.tar.gz");
+  const written = await writeOciImageLayoutTarFixture(layoutRoot, path, {
+    gzip: true,
+  });
+  const reader = new TarArtifactReader(path);
+  try {
+    const report = ociImageLayoutSchema.parse(
+      await parseFixtureLayout(reader, { path }),
+    );
+    expect(report.artifact.format).toBe("tar");
+    expect(report.findings).toEqual([]);
+    expect(report.coverage.status).toBe("complete");
+    expect(report.images[0]?.layers[0]).toMatchObject({
+      digest: written.layerDigest,
+      present: true,
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
+it("bounds tar members with the same max_entries budget", async () => {
+  const root = await createTestTempDirectory("rea-oci-tar-budget-");
+  const layoutRoot = join(root, "layout");
+  const path = join(root, "layout.tar");
+  await writeOciImageLayoutTarFixture(layoutRoot, path);
+  const reader = new TarArtifactReader(path);
+  try {
+    await expect(
+      parseFixtureLayout(reader, { path, max_entries: 2 }),
+    ).rejects.toBeInstanceOf(ParseFailureError);
+  } finally {
+    await reader.close();
+  }
+});
+
+it("projects a tar selection through the provider as inspected evidence", async () => {
+  const root = await createTestTempDirectory("rea-oci-tar-provider-");
+  const layoutRoot = join(root, "layout");
+  const path = join(root, "layout.tar");
+  const written = await writeOciImageLayoutTarFixture(layoutRoot, path);
+  const provider = new OciImageLayoutProvider();
+  try {
+    const result = await provider.inspect(
+      inspectOciImageLayoutInputSchema.parse({ path }),
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.artifact.format).toBe("tar");
+      expect(result.value.artifact.path).toBe(path);
+      expect(result.value.findings).toEqual([]);
+      expect(result.value.images[0]?.layers[0]).toMatchObject({
+        digest: written.layerDigest,
+        present: true,
+      });
+    }
+  } finally {
+    await provider.close();
+  }
 });
