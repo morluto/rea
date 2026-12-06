@@ -678,6 +678,7 @@
 * **evidence:** derive managed method status from diagnostics ([#16525](https://github.com/morluto/rea/issues/16525)) ([d955fa2](https://github.com/morluto/rea/commit/d955fa2b02fb314b220ea4a6d0023acc014399a8))
 * **evidence:** inline shared capture record grouping ([#16537](https://github.com/morluto/rea/issues/16537)) ([fb56a26](https://github.com/morluto/rea/commit/fb56a26b0b99acec2c4e5b0fc1add8df38e350d3))
 * **evidence:** keep the first serialized page with its cursor ([#16709](https://github.com/morluto/rea/issues/16709)) ([7caaf69](https://github.com/morluto/rea/commit/7caaf696431ea7c02859ef95044da95e65f185a1))
+* **evidence:** reuse artifact inventory member lookups ([#17466](https://github.com/morluto/rea/issues/17466)) ([f1bc475](https://github.com/morluto/rea/commit/f1bc4757b3cb6a9af9bfd19748c8d53bee8ddf76))
 * **evidence:** reuse canonical manifest ordering ([#15574](https://github.com/morluto/rea/issues/15574)) ([cb9e54a](https://github.com/morluto/rea/commit/cb9e54afbb43dbde9ee633e9912646e3f4399a2b))
 * **evidence:** reuse LabVIEW artifact context fields ([#16567](https://github.com/morluto/rea/issues/16567)) ([297c5e6](https://github.com/morluto/rea/commit/297c5e6eabe17012ba348bc8e63f454557458dae))
 * **evidence:** reuse observed file reports for binary metadata ([#15161](https://github.com/morluto/rea/issues/15161)) ([546f94f](https://github.com/morluto/rea/commit/546f94f76678879c088e1779784a3c389ff2bcd1))
