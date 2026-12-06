@@ -139,6 +139,11 @@ container that expands past it fails with the `file-size` resource constraint;
 raise `max_file_bytes` to retry. A damaged or truncated stream fails as a
 malformed or truncated artifact.
 
+A zstd container with more frames than `zstd.max_frames` allows fails with a
+`resource_constraint` that names the setting, its effective value and range, and
+the `update_analysis_settings` recovery. An invalid `zstd.max_frames` value fails
+as a configuration error. Neither is reported as an unsupported file.
+
 Three cases stay `unsupported`, with `compression.status` set to `unsupported`,
 `decoded_bytes` null, and `external_decompression` as the next probe: an xz
 decoder that is unavailable on the platform, an xz dictionary or zstd window

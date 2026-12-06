@@ -8,6 +8,7 @@ import {
   decodeZstandardFramesCooperative,
   ZSTANDARD_WINDOW_LOG_MAX,
 } from "../../domain/compression/zstandardExactFrame.js";
+import { ZstandardFrameAllowanceError } from "../../domain/compression/zstandardFrameAllowance.js";
 import { ZSTANDARD_TRUNCATION_REASONS } from "../../domain/compression/zstandardFrameWire.js";
 import { gunzip } from "../../domain/desktop/gzipDocument.js";
 import { decodeXz } from "../../compression/XzDecoder.js";
@@ -111,15 +112,21 @@ export const decodeKernelModuleContainer = async (
           status: "unsupported",
           limitation: `The zstd frame requires a decoder window above the ${String(2 ** ZSTANDARD_WINDOW_LOG_MAX)}-byte allowance. The stream is not necessarily corrupt, and it was not decoded.`,
         };
+      // A frame-count refusal or a bad allowance setting is a resource or
+      // configuration failure with its own recovery, not an unsupported file.
       if (
-        decoded.reason === "work_limit" ||
-        decoded.reason === "invalid_allowance"
+        decoded.reason === "invalid_allowance" &&
+        decoded.configuration !== undefined
       )
-        return {
-          status: "unsupported",
-          limitation:
-            "The zstd stream has more frames than the decoder's frame allowance (zstd.max_frames), or that allowance is misconfigured. The stream is not necessarily corrupt, and it was not decoded.",
-        };
+        throw decoded.configuration;
+      if (decoded.reason === "work_limit")
+        throw new ZstandardFrameAllowanceError(
+          {
+            maxFrames: decoded.value ?? 0,
+            source: decoded.source ?? "default",
+          },
+          decoded.offset,
+        );
       if (
         (ZSTANDARD_TRUNCATION_REASONS as readonly string[]).includes(
           decoded.reason,
