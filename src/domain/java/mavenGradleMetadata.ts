@@ -3,6 +3,7 @@ import type { AnalysisParameterLimit } from "../analysisSettings.js";
 
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
+import { parameterBudgetLimit } from "../parameterBudget.js";
 
 const uint = z.number().int().min(0).max(0xffffffff);
 
@@ -83,16 +84,16 @@ export const mavenGradleReportLimits = (
 export const mavenGradleReportLimit = (
   field: MavenGradleReportLimitField,
   effectiveValue: number,
-): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter: `report_limits.${field}`,
-  effective_value: effectiveValue,
-  unit: MAVEN_GRADLE_REPORT_LIMIT_BOUNDS[field].unit,
-  minimum: 1,
-  maximum: MAVEN_GRADLE_REPORT_LIMIT_MAXIMUM,
-  default_value: MAVEN_GRADLE_REPORT_LIMIT_BOUNDS[field].default_value,
-  applies_at: "next_call",
-});
+): AnalysisParameterLimit =>
+  parameterBudgetLimit(
+    `report_limits.${field}`,
+    {
+      ...MAVEN_GRADLE_REPORT_LIMIT_BOUNDS[field],
+      minimum: 1,
+      maximum: MAVEN_GRADLE_REPORT_LIMIT_MAXIMUM,
+    },
+    effectiveValue,
+  );
 
 /** `max_file_bytes`: the schema's bounds and omitted value. */
 export const MAVEN_GRADLE_FILE_BYTES = {
@@ -104,14 +105,12 @@ export const MAVEN_GRADLE_FILE_BYTES = {
 /** The per-call control that stopped the input read. */
 export const mavenGradleFileBytesLimit = (
   effectiveValue: number,
-): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter: "max_file_bytes",
-  effective_value: effectiveValue,
-  unit: "bytes",
-  ...MAVEN_GRADLE_FILE_BYTES,
-  applies_at: "next_call",
-});
+): AnalysisParameterLimit =>
+  parameterBudgetLimit(
+    "max_file_bytes",
+    { ...MAVEN_GRADLE_FILE_BYTES, unit: "bytes" },
+    effectiveValue,
+  );
 
 const nullableText = z.string().min(1).nullable();
 
