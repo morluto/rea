@@ -77,6 +77,11 @@ describe("Apple bundle directory admission", () => {
     "Plug.plugin",
     "Ext.systemextension",
     "Upper.FRAMEWORK",
+    "Synth.component",
+    "Synth.vst",
+    "Synth.vst3",
+    "Synth.aaxplugin",
+    "Synth.clap",
   ])("opens %s through Contents/Info.plist", async (name) => {
     const root = await createTestTempDirectory("rea-bundle-target-");
     const { bundle, program: path } = await contentsBundle(root, name);
@@ -201,6 +206,27 @@ describe("Apple bundle directories that fail closed", () => {
     // A bundle type without Info.plist must reach this typed native failure
     // instead of a route for application directories.
     expect(await findAppBundleResourceRoot(framework)).toMatchObject({
+      ok: false,
+      error: { constraint: "bundle_info_plist_missing" },
+    });
+  });
+
+  it("refuses a Windows VST3 directory, which has no Info.plist", async () => {
+    const root = await createTestTempDirectory("rea-bundle-target-");
+    const plugin = join(root, "Synth.vst3");
+    const programs = join(plugin, "Contents", "x86_64-win");
+    await mkdir(programs, { recursive: true });
+    await writeFile(join(programs, "Synth.vst3"), "MZ");
+    const canonical = await realpath(plugin);
+    expect((await failure(plugin, root)).details).toMatchObject({
+      constraint: "bundle_info_plist_missing",
+      probed_paths: [
+        join(canonical, "Contents", "Info.plist"),
+        join(canonical, "Info.plist"),
+      ],
+    });
+    // The plug-in type is known, so it is not offered a directory route.
+    expect(await findAppBundleResourceRoot(plugin)).toMatchObject({
       ok: false,
       error: { constraint: "bundle_info_plist_missing" },
     });

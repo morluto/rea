@@ -1,7 +1,3 @@
-/** Directory extensions the artifact inventory classifies as Apple bundles. */
-export const APPLE_BUNDLE_EXTENSION =
-  /\.(?:app|appex|xpc|framework|systemextension|dext|bundle|plugin|qlgenerator|mdimporter)$/iu;
-
 /** Bundle directories that binary routes open through their declared program file. */
 export const OPENABLE_APPLE_BUNDLE_EXTENSIONS = [
   ".app",
@@ -11,6 +7,15 @@ export const OPENABLE_APPLE_BUNDLE_EXTENSIONS = [
   ".systemextension",
   ".bundle",
   ".plugin",
+  // Audio plug-ins: Audio Unit, VST, VST3, AAX and CLAP. On macOS each is a
+  // loadable bundle whose Info.plist declares its program file. A Windows or
+  // Linux VST3 or AAX directory has no Info.plist, so it fails closed like
+  // any other bundle without one.
+  ".component",
+  ".vst",
+  ".vst3",
+  ".aaxplugin",
+  ".clap",
 ] as const;
 
 export type OpenableAppleBundleExtension =
@@ -40,6 +45,27 @@ const UNOPENED_APPLE_BUNDLE_EXTENSIONS: readonly string[] = [
 /** Whether a directory extension names an Apple bundle type that is not opened. */
 export const isUnopenedAppleBundleExtension = (extension: string): boolean =>
   UNOPENED_APPLE_BUNDLE_EXTENSIONS.includes(extension.toLowerCase());
+
+/**
+ * Directory extensions the artifact inventory classifies as Apple bundles:
+ * every type binary routes open, plus unopened types other than kernel
+ * extensions.
+ */
+const INVENTORIED_APPLE_BUNDLE_EXTENSIONS: ReadonlySet<string> = new Set([
+  ...OPENABLE_APPLE_BUNDLE_EXTENSIONS,
+  ".dext",
+  ".qlgenerator",
+  ".mdimporter",
+]);
+
+/** Whether a directory name ends in an extension the inventory classifies as an Apple bundle. */
+export const isInventoriedAppleBundleName = (name: string): boolean => {
+  const dot = name.lastIndexOf(".");
+  return (
+    dot >= 0 &&
+    INVENTORIED_APPLE_BUNDLE_EXTENSIONS.has(name.slice(dot).toLowerCase())
+  );
+};
 
 /** Caller-facing list of the bundle directories binary routes open. */
 export const OPENABLE_APPLE_BUNDLE_TYPES_TEXT =
