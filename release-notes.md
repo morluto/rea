@@ -1864,6 +1864,7 @@
 * **setup:** reuse Windows npm shim fixtures ([#15587](https://github.com/morluto/rea/issues/15587)) ([5d7a342](https://github.com/morluto/rea/commit/5d7a3422ae6f0b105311fed4eb0b36a3e20fd341))
 * **setup:** share capacity-test registration setup ([#16991](https://github.com/morluto/rea/issues/16991)) ([7800883](https://github.com/morluto/rea/commit/78008836dc8b98df4582f5c826d3959bc4b8a6dd))
 * **setup:** share client descriptor fixtures ([#16103](https://github.com/morluto/rea/issues/16103)) ([48cb818](https://github.com/morluto/rea/commit/48cb8187c8ca5bff264cf2edd162a1bb19398a88))
+* **setup:** share configuration transaction fixtures ([#17414](https://github.com/morluto/rea/issues/17414)) ([c10a94b](https://github.com/morluto/rea/commit/c10a94bea7e20cbcf28eecd9fb5f70b6b72d801d))
 * **setup:** share Cursor client descriptors ([#16566](https://github.com/morluto/rea/issues/16566)) ([042f330](https://github.com/morluto/rea/commit/042f3308f63b2f07b561cc9a3c0db65c551954bd))
 * **setup:** share Cursor conflict fixtures ([#17032](https://github.com/morluto/rea/issues/17032)) ([16fedbc](https://github.com/morluto/rea/commit/16fedbc1b0a07e095b3540a651085ade2930eec9))
 * **setup:** share default DSH configuration fixture ([#17404](https://github.com/morluto/rea/issues/17404)) ([e666e95](https://github.com/morluto/rea/commit/e666e9533b5b3f37e61755892b221d93b2213314))
