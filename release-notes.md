@@ -456,6 +456,7 @@
 * **audit:** share Kubernetes rejected-value handling ([#16142](https://github.com/morluto/rea/issues/16142)) ([069fa7c](https://github.com/morluto/rea/commit/069fa7ce92e74b196499e06ba6cef14612be95dd))
 * **baml:** share property record construction ([#17224](https://github.com/morluto/rea/issues/17224)) ([4dae732](https://github.com/morluto/rea/commit/4dae73289a2bb80f4d156dcf01f7cea225cc6b9e))
 * **beam:** report encoding from the selected atom decoder ([#16736](https://github.com/morluto/rea/issues/16736)) ([5a756cb](https://github.com/morluto/rea/commit/5a756cb68abdf30211484ec85e730f1d9ac7d811))
+* **beam:** reuse table counts for summary coverage ([#17671](https://github.com/morluto/rea/issues/17671)) ([db4ee8a](https://github.com/morluto/rea/commit/db4ee8a945290f762af163117d05c1eb73aba201))
 * **beam:** reuse the validated compact atom tag ([#17194](https://github.com/morluto/rea/issues/17194)) ([f3338d9](https://github.com/morluto/rea/commit/f3338d9413f6a0364d45dd1068977a4c54c69b61))
 * **beam:** share collection schema declarations ([#15823](https://github.com/morluto/rea/issues/15823)) ([656a974](https://github.com/morluto/rea/commit/656a974c4c276bb700e89e4b93e54378c5f282c6))
 * **beam:** share function row decoding ([#16201](https://github.com/morluto/rea/issues/16201)) ([a704390](https://github.com/morluto/rea/commit/a70439052beff70b7a507db82c8d64706a851da9))
