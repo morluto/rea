@@ -103,6 +103,20 @@ it("keeps the snapshot unchanged when no sibling dSYM exists", async () => {
   });
 });
 
+it("skips staging the sibling dSYM when the session reads a saved program", async () => {
+  const { root, runtime, source, bytes, sha256 } = await fixture();
+  await writeCompanionDwarf(root, Buffer.from("mach-o dwarf companion"));
+  const snapshot = await createGhidraTargetSnapshot(source, runtime, sha256, {
+    platform: "linux",
+    skipCompanionDsym: true,
+  });
+  expect(Buffer.compare(await readFile(snapshot.path), bytes)).toBe(0);
+  expect(snapshot.companionDsymSha256).toBeNull();
+  await expect(stat(`${snapshot.path}.dSYM`)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
+
 it("skips and cleans up when the sibling dSYM has an unexpected layout", async () => {
   const { root, runtime, source, sha256 } = await fixture();
   await mkdir(join(root, "source.bin.dSYM", "Contents", "Resources"), {

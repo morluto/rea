@@ -49,6 +49,12 @@ export const createGhidraTargetSnapshot = async (
     readonly signal?: AbortSignal;
     readonly platform?: NodeJS.Platform;
     readonly resourceScope?: ArtifactResourceScope;
+    /**
+     * Skip the sibling dSYM copy. An existing-project session opens its saved
+     * Program with -process instead of importing the snapshot, so no DWARF
+     * analyzer consumes a staged companion.
+     */
+    readonly skipCompanionDsym?: boolean;
   } = {},
 ): Promise<GhidraTargetSnapshot> => {
   if (!/^[a-f0-9]{64}$/u.test(expectedSha256))
@@ -135,12 +141,15 @@ export const createGhidraTargetSnapshot = async (
     // staged Mach-O keeps no __debug_info. Ghidra's DWARFAnalyzer only discovers
     // a bundle named after the staged executable's path, so stage a renamed copy
     // next to the snapshot; the runtime root owner cleans it up with the tree.
-    const companionDsymSha256 = await stageCompanionDsym(
-      sourcePath,
-      snapshotPath,
-      resources,
-      options.signal,
-    );
+    const companionDsymSha256 =
+      options.skipCompanionDsym === true
+        ? null
+        : await stageCompanionDsym(
+            sourcePath,
+            snapshotPath,
+            resources,
+            options.signal,
+          );
     return { ...snapshot, companionDsymSha256 };
   } catch (cause: unknown) {
     // The private runtime owns partial snapshot entries. Its owner removes the

@@ -243,6 +243,42 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
+  "starts an existing-project session without staging or admitting its sibling dSYM",
+  async () => {
+    const root = await createTestTempDirectory("rea-existing-project-dsym-");
+    const targetPath = join(root, "target");
+    await writeFile(targetPath, "source target bytes");
+    const sha256 = createHash("sha256")
+      .update("source target bytes")
+      .digest("hex");
+    await writeCompanionDsym(targetPath, "companion beside saved program");
+    const launcher = new GhidraFixtureLauncher("success", true);
+    launchers.push(launcher);
+    const client = new GhidraClient({
+      launcher,
+      targetPath,
+      targetSha256: sha256,
+      // The existing-project profile commits no companion digest: the saved
+      // Program is opened with -process instead of importing the snapshot.
+      companionDsymSha256: null,
+      existingProject: true,
+      providerVersion: "12.1.4",
+      profileDigest: profile.digest,
+      startupTimeoutMs: 10_000,
+    });
+    clients.push(client);
+    const started = await client.start();
+    if (!started.ok) throw started.error;
+    const runtimeRoot = launcher.runtimeRoots[0];
+    if (runtimeRoot === undefined) throw new Error("Expected one launch");
+    await expect(
+      access(join(runtimeRoot, `target-${sha256.slice(0, 12)}.bin.dSYM`)),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await client.close()).ok).toBe(true);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
   "saves completed initial analysis, leaves an unchanged checkpoint alone, and releases its lease",
   async () => {
     const f = await fixture();

@@ -1376,6 +1376,9 @@ export class GhidraClient {
           signal: deadline.signal,
           platform: this.#options.platform,
           resourceScope: this.#fileResources,
+          ...(this.#options.existingProject === true
+            ? { skipCompanionDsym: true }
+            : {}),
         },
       );
     } catch (cause: unknown) {
@@ -1396,9 +1399,14 @@ export class GhidraClient {
     }
     this.#snapshotPath = snapshot.path;
     this.#targetAdmission = snapshot.admission;
+    // An existing-project session opens its saved Program with -process and
+    // never imports the snapshot, so its profile commits no companion digest;
+    // admitting a staged one would refuse every start of the same unchanged
+    // target with no reopen able to resolve it.
     if (
+      this.#options.existingProject !== true &&
       snapshot.companionDsymSha256 !==
-      (this.#options.companionDsymSha256 ?? null)
+        (this.#options.companionDsymSha256 ?? null)
     )
       return this.#startupFailure(
         this.#failure(

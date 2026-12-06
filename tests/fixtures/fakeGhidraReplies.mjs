@@ -79,16 +79,21 @@ export const fakeGhidraSessionInfo = ({
   targetSha256,
   transport,
   timedOut,
+  existingProject = false,
 }) => ({
   name: "REA Ghidra bridge",
   run_id: runId,
   profile_digest: profileDigest,
   provider: { id: "ghidra", version: providerVersion },
-  read_only: transport !== "unix-socket",
-  analysis_complete: !timedOut,
+  read_only: existingProject || transport !== "unix-socket",
+  // A saved Program's original analysis completeness stays unknown.
+  analysis_complete: existingProject ? null : !timedOut,
+  ...(existingProject ? { existing_project: true } : {}),
   analysis_timed_out: timedOut,
   capabilities: FAKE_GHIDRA_CAPABILITIES.filter(
-    (value) => transport === "unix-socket" || !MUTATING_METHODS.includes(value),
+    (value) =>
+      (!existingProject && transport === "unix-socket") ||
+      !MUTATING_METHODS.includes(value),
   ),
   target: {
     name: "fixture",
