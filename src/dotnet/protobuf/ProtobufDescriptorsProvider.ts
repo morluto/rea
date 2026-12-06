@@ -19,6 +19,7 @@ import {
 import {
   PROTOBUF_DESCRIPTORS_FORMAT,
   protobufDescriptorBudgetLimit,
+  protobufDescriptorDepthLimit,
   type RecoverProtobufDescriptorsInput,
 } from "../../domain/managed/protobufDescriptors.js";
 import { decodeLimit } from "../../domain/parseFailure.js";
@@ -69,12 +70,14 @@ const failureFor = (
           const limit =
             name === "max_descriptor_bytes"
               ? protobufDescriptorBudgetLimit(input.max_descriptor_bytes)
-              : name === "max_metadata_representation_bytes"
-                ? managedRepresentationLimit(
-                    input.max_metadata_representation_bytes ??
-                      DEFAULT_MANAGED_REPRESENTATION_BYTES,
-                  )
-                : undefined;
+              : name === "max_descriptor_depth"
+                ? protobufDescriptorDepthLimit(input.max_descriptor_depth)
+                : name === "max_metadata_representation_bytes"
+                  ? managedRepresentationLimit(
+                      input.max_metadata_representation_bytes ??
+                        DEFAULT_MANAGED_REPRESENTATION_BYTES,
+                    )
+                  : undefined;
           if (limit === undefined) return undefined;
           return parseLimitConstraint(OPERATION, "memory", failure, {
             retryable: false,

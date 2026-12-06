@@ -16,6 +16,13 @@ export const PROTOBUF_DESCRIPTOR_BUDGET = {
   default_value: 64 * 1024 * 1024,
 } as const;
 
+/** How deeply one descriptor's messages may nest; protobuf-es decodes 100 by default. */
+export const PROTOBUF_DESCRIPTOR_DEPTH = {
+  minimum: 1,
+  maximum: 1000,
+  default_value: 100,
+} as const;
+
 /** The per-call control that stopped recovery, with the bounds the next call accepts. */
 export const protobufDescriptorBudgetLimit = (
   effectiveValue: number,
@@ -25,6 +32,18 @@ export const protobufDescriptorBudgetLimit = (
   effective_value: effectiveValue,
   unit: "bytes",
   ...PROTOBUF_DESCRIPTOR_BUDGET,
+  applies_at: "next_call",
+});
+
+/** The nesting control that stopped recovery. */
+export const protobufDescriptorDepthLimit = (
+  effectiveValue: number,
+): AnalysisParameterLimit => ({
+  control_kind: "parameter",
+  parameter: "max_descriptor_depth",
+  effective_value: effectiveValue,
+  unit: "count",
+  ...PROTOBUF_DESCRIPTOR_DEPTH,
   applies_at: "next_call",
 });
 
@@ -40,6 +59,14 @@ export const recoverProtobufDescriptorsInputSchema = z.strictObject({
     .default(PROTOBUF_DESCRIPTOR_BUDGET.default_value)
     .describe(
       "Maximum decoded FileDescriptorProto bytes to retain across the assembly; exceeding it fails without partial success",
+    ),
+  max_descriptor_depth: z
+    .int()
+    .min(PROTOBUF_DESCRIPTOR_DEPTH.minimum)
+    .max(PROTOBUF_DESCRIPTOR_DEPTH.maximum)
+    .default(PROTOBUF_DESCRIPTOR_DEPTH.default_value)
+    .describe(
+      "Maximum message nesting within one descriptor; exceeding it fails without partial success",
     ),
 });
 export type RecoverProtobufDescriptorsInput = z.infer<

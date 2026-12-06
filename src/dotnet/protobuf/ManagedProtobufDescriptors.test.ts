@@ -20,6 +20,7 @@ const recover = (bytes: Buffer, maxDescriptorBytes = 1 << 20) =>
     { path: "/x/Demo.dll", sha256: "0".repeat(64), bytes: bytes.length },
     {
       max_descriptor_bytes: maxDescriptorBytes,
+      max_descriptor_depth: 100,
       max_metadata_representation_bytes: undefined,
     },
   );
@@ -164,6 +165,7 @@ it("charges a descriptor's nested messages before decoding it", () => {
         { path: "/x/Demo.dll", sha256: "0".repeat(64), bytes: 0 },
         {
           max_descriptor_bytes: 1 << 20,
+          max_descriptor_depth: 100,
           max_metadata_representation_bytes: 2_000_000,
         },
       );
@@ -185,5 +187,46 @@ it("charges a descriptor's nested messages before decoding it", () => {
   expect((thrown as ParseFailureError | undefined)?.failure).toMatchObject({
     kind: "limit",
     limit: { name: "max_metadata_representation_bytes" },
+  });
+});
+
+it("refuses a descriptor nested deeper than max_descriptor_depth by name", () => {
+  // message_type (field 4), then nested_type (field 3) ten levels deep.
+  const nested = (depth: number): Buffer =>
+    depth === 0
+      ? Buffer.alloc(0)
+      : (() => {
+          const inner = nested(depth - 1);
+          return Buffer.concat([Buffer.of(0x1a, inner.length), inner]);
+        })();
+  const message = nested(10);
+  const name = Buffer.from("deep.proto");
+  const bytes = Buffer.concat([
+    Buffer.of(0x0a, name.length),
+    name,
+    Buffer.of(0x22, message.length),
+    message,
+  ]);
+  const literals = splitBase64(bytes);
+  expect(recover(assembly(literals)).descriptors[0]?.file).toBe("deep.proto");
+  const thrown = (() => {
+    try {
+      recoverProtobufDescriptors(
+        assembly(literals),
+        { path: "/x/Demo.dll", sha256: "0".repeat(64), bytes: 0 },
+        {
+          max_descriptor_bytes: 1 << 20,
+          max_descriptor_depth: 5,
+          max_metadata_representation_bytes: undefined,
+        },
+      );
+    } catch (cause) {
+      return cause;
+    }
+    return undefined;
+  })();
+  expect((thrown as ParseFailureError | undefined)?.failure).toMatchObject({
+    kind: "limit",
+    limit: { name: "max_descriptor_depth", maximum: 5 },
   });
 });

@@ -40,6 +40,7 @@ import {
 import {
   decodeLimit,
   malformedInput,
+  ParseFailureError,
   unsupportedInput,
 } from "../../domain/parseFailure.js";
 import { methodBody } from "../ManagedMethodBodyReader.js";
@@ -73,8 +74,6 @@ const sha256 = (bytes: Uint8Array): string => sha256Hex(bytes);
 
 /** Accounted bytes for each message object a decoded descriptor creates. */
 const DESCRIPTOR_OBJECT_BYTES = 256;
-/** Nesting a FileDescriptorProto may have; deeper input is not a descriptor. */
-const DESCRIPTOR_DEPTH = 64;
 
 /** Each message field's nested schema, by field number. */
 const nestedSchemas = new WeakMap<
@@ -107,12 +106,14 @@ const nestedSchemaOf = (
 const descriptorShape = (
   bytes: Uint8Array,
   charge: (objects: number) => void,
+  maxDepth: number,
 ): Result<null, string> => {
   const walk = (schema: DescMessage, span: Uint8Array, depth: number): void => {
-    if (depth > DESCRIPTOR_DEPTH)
-      throw malformedInput(
+    if (depth > maxDepth)
+      throw decodeLimit(
         PROTOBUF_DESCRIPTORS_FORMAT,
-        "A descriptor nests messages deeper than a FileDescriptorProto can",
+        `A descriptor nests messages deeper than max_descriptor_depth=${String(maxDepth)}`,
+        { name: "max_descriptor_depth", maximum: maxDepth },
       );
     const reader = new WireReader(span);
     const nested = nestedSchemaOf(schema);
@@ -130,7 +131,12 @@ const descriptorShape = (
     walk(FileDescriptorProtoSchema, bytes, 0);
     return ok(null);
   } catch (cause: unknown) {
-    if (cause instanceof ManagedRepresentationFailure) throw cause;
+    // Budgets stop the call; anything else means the bytes are not a descriptor.
+    if (
+      cause instanceof ManagedRepresentationFailure ||
+      (cause instanceof ParseFailureError && cause.failure.kind === "limit")
+    )
+      throw cause;
     return err("the decoded bytes are not a FileDescriptorProto");
   }
 };
@@ -195,7 +201,9 @@ const recover = (
   artifact: ProtobufDescriptors["artifact"],
   input: Pick<
     RecoverProtobufDescriptorsInput,
-    "max_descriptor_bytes" | "max_metadata_representation_bytes"
+    | "max_descriptor_bytes"
+    | "max_descriptor_depth"
+    | "max_metadata_representation_bytes"
   >,
 ): ProtobufDescriptors => {
   const pe = readManagedPeLayout(bytes);
@@ -279,13 +287,18 @@ const recover = (
       );
     // Every nested message the SDK would build counts first, so a small
     // descriptor cannot expand into millions of objects.
-    const shape = descriptorShape(decoded, (objects) =>
-      budget.reserve(objects * DESCRIPTOR_OBJECT_BYTES, null),
+    const shape = descriptorShape(
+      decoded,
+      (objects) => budget.reserve(objects * DESCRIPTOR_OBJECT_BYTES, null),
+      input.max_descriptor_depth,
     );
     if (!shape.ok) return reject(shape.error);
     let proto: FileDescriptorProto;
     try {
-      proto = fromBinary(FileDescriptorProtoSchema, decoded);
+      // The walk above admitted this depth; the SDK must not refuse it.
+      proto = fromBinary(FileDescriptorProtoSchema, decoded, {
+        recursionLimit: input.max_descriptor_depth + 1,
+      });
     } catch {
       return reject("the decoded bytes are not a FileDescriptorProto");
     }
