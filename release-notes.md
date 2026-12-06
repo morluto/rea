@@ -1886,6 +1886,7 @@
 * **png:** share visual diff fixture assembly ([#15906](https://github.com/morluto/rea/issues/15906)) ([b769284](https://github.com/morluto/rea/commit/b769284c8c261fe7c03a7c0d9be3d74606bcf3b5))
 * **process:** share directory close failure fixture ([#16497](https://github.com/morluto/rea/issues/16497)) ([5849d41](https://github.com/morluto/rea/commit/5849d4182e967e0715d578feadfc4b2d8c7896aa))
 * **process:** share recorded finalization fixtures ([#16599](https://github.com/morluto/rea/issues/16599)) ([de21915](https://github.com/morluto/rea/commit/de219154c6a3e11f47271b59cc96ba93879717b8))
+* **process:** share the bounded normalizer fixture ([#17530](https://github.com/morluto/rea/issues/17530)) ([c7d7814](https://github.com/morluto/rea/commit/c7d7814fe4bae87d596ef85e8ea9a389d6cb63d2))
 * **process:** share V8 heap exhaustion snapshots ([#15769](https://github.com/morluto/rea/issues/15769)) ([2e8babb](https://github.com/morluto/rea/commit/2e8babb23a3eb1445e47958e259af9916af78a67))
 * **protobuf:** reuse frozen capture projection fixtures ([#16069](https://github.com/morluto/rea/issues/16069)) ([0152b21](https://github.com/morluto/rea/commit/0152b2195cf59f85dd969af4fd29dc1c6ffb8448))
 * **protobuf:** share HAR record request fixtures ([#15767](https://github.com/morluto/rea/issues/15767)) ([142bc62](https://github.com/morluto/rea/commit/142bc6247126a27b2fa4b577b59bba2963ecb9e5))
