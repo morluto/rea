@@ -81,28 +81,28 @@ export type PendingNvsEntry = Omit<EspNvsEntry, "namespace"> & {
   readonly keyId: string;
 };
 
-export interface RawBlobChunk {
-  readonly pageIndex: number;
+type NvsSlotSource = Readonly<
+  Pick<
+    PendingNvsEntry,
+    | "page_index"
+    | "entry_index"
+    | "file_offset"
+    | "namespace_id"
+    | "key"
+    | "keyId"
+  >
+>;
+
+export interface RawBlobChunk extends NvsSlotSource {
   readonly pageSeqNo: number;
-  readonly entryIndex: number;
-  readonly fileOffset: number;
-  readonly nsIndex: number;
-  readonly key: string;
-  readonly keyId: string;
   readonly chunkIndex: number;
   readonly span: number;
   readonly payload: Buffer;
   readonly crcValid: boolean;
 }
 
-export interface RawBlobIndex {
-  readonly pageIndex: number;
+export interface RawBlobIndex extends NvsSlotSource {
   readonly pageSeqNo: number;
-  readonly entryIndex: number;
-  readonly fileOffset: number;
-  readonly nsIndex: number;
-  readonly key: string;
-  readonly keyId: string;
   readonly totalSize: number;
   readonly chunkCount: number;
   readonly chunkStart: number;
@@ -122,52 +122,24 @@ const CHUNK_ANY = 0xff;
 /** Namespace index 0 holds namespace definitions (`NVS_CONST_NS_INDEX`). */
 const NAMESPACE_INDEX = 0;
 
-type PrimitiveValue =
-  | { readonly dataType: EspNvsDataType; readonly integerText: string }
-  | { readonly dataType: EspNvsDataType; readonly floatText: string };
-
-const integer = (
-  dataType: EspNvsDataType,
-  read: (reader: BinaryReader, offset: number) => bigint | number,
-) => ({
-  dataType,
-  read: (reader: BinaryReader, offset: number): PrimitiveValue => ({
-    dataType,
-    integerText: String(read(reader, offset)),
-  }),
-});
-const formatFloat = (value: number): string =>
-  Object.is(value, -0) ? "-0" : String(value);
-
-const float = (
-  dataType: EspNvsDataType,
-  read: (reader: BinaryReader, offset: number) => number,
-) => ({
-  dataType,
-  read: (reader: BinaryReader, offset: number): PrimitiveValue => ({
-    dataType,
-    floatText: formatFloat(read(reader, offset)),
-  }),
-});
-
 /** The one-entry item types and their little-endian 8-byte value encodings. */
 const PRIMITIVE_TYPES: ReadonlyMap<
   number,
-  {
-    readonly dataType: EspNvsDataType;
-    readonly read: (reader: BinaryReader, offset: number) => PrimitiveValue;
-  }
+  readonly [
+    dataType: EspNvsDataType,
+    read: (reader: BinaryReader, offset: number) => number | bigint,
+  ]
 > = new Map([
-  [0x01, integer("u8", (r, o) => r.u8(o))],
-  [0x11, integer("i8", (r, o) => r.i8(o))],
-  [0x02, integer("u16", (r, o) => r.u16(o))],
-  [0x12, integer("i16", (r, o) => r.i16(o))],
-  [0x04, integer("u32", (r, o) => r.u32(o))],
-  [0x14, integer("i32", (r, o) => r.i32(o))],
-  [0x08, integer("u64", (r, o) => r.word(o, 64))],
-  [0x18, integer("i64", (r, o) => r.i64(o))],
-  [0x24, float("float", (r, o) => r.f32(o))],
-  [0x28, float("double", (r, o) => r.f64(o))],
+  [0x01, ["u8", (r, o) => r.u8(o)]],
+  [0x11, ["i8", (r, o) => r.i8(o)]],
+  [0x02, ["u16", (r, o) => r.u16(o)]],
+  [0x12, ["i16", (r, o) => r.i16(o)]],
+  [0x04, ["u32", (r, o) => r.u32(o)]],
+  [0x14, ["i32", (r, o) => r.i32(o)]],
+  [0x08, ["u64", (r, o) => r.word(o, 64)]],
+  [0x18, ["i64", (r, o) => r.i64(o)]],
+  [0x24, ["float", (r, o) => r.f32(o)]],
+  [0x28, ["double", (r, o) => r.f64(o)]],
 ]);
 
 export interface DecodedSingleSlotResult {
@@ -292,19 +264,17 @@ export const blobValues = (payload: Buffer) => ({
 const decodeVariableSpanItem = (
   context: SlotContext,
   header: {
-    readonly nsIndex: number;
+    readonly source: NvsSlotSource;
     readonly typeCode: number;
     readonly span: number;
     readonly chunkIndex: number;
-    readonly key: string;
-    readonly keyId: string;
     readonly data8: Uint8Array;
   },
   anomalies: string[],
 ): DecodedSingleSlotResult => {
-  const { nsIndex, typeCode, span, chunkIndex, key, keyId, data8 } = header;
-  const { pageBytes, pageIndex, pageSeqNo, pageFileOffset, entryIndex } =
-    context;
+  const { source, typeCode, span, chunkIndex, data8 } = header;
+  const { key } = source;
+  const { pageBytes, pageSeqNo, entryIndex } = context;
   // The consistency check bounds the declared size by the page.
   const dataSize = readUint16At(data8, 0, true);
   const declaredDataCrc = readUint32At(data8, 4, true);
@@ -314,8 +284,6 @@ const decodeVariableSpanItem = (
     pageBytes.subarray(payloadStart, payloadStart + dataSize),
   );
   const crcValid = espIdfCrc32(payload) === declaredDataCrc;
-  const fileOffset =
-    pageFileOffset + ESP_NVS_ENTRY_DATA_OFFSET + entryIndex * ENTRY_BYTES;
   if (!crcValid)
     anomalies.push(
       `${slotLabel(context, key)} failed its data CRC32${typeCode === ITEM_TYPE.BLOB_DATA ? ` (chunk ${String(chunkIndex)})` : ""}.`,
@@ -325,13 +293,8 @@ const decodeVariableSpanItem = (
     return {
       consumedSlots: span,
       blobChunk: {
-        pageIndex,
+        ...source,
         pageSeqNo,
-        entryIndex,
-        fileOffset,
-        nsIndex,
-        key,
-        keyId,
         chunkIndex,
         span,
         payload,
@@ -341,45 +304,28 @@ const decodeVariableSpanItem = (
       anomalies,
     };
   }
-  const base = {
-    page_index: pageIndex,
-    entry_index: entryIndex,
-    file_offset: fileOffset,
-    namespace_id: nsIndex,
-    key,
-    keyId,
-    raw_type_code: typeCode,
-    span,
-    crc_valid: crcValid,
-    completeness: entryCompleteness(crcValid, true),
-    superseded: false,
-  };
-  if (typeCode === ITEM_TYPE.SZ) {
+  let text: string | null = null;
+  const isString = typeCode === ITEM_TYPE.SZ;
+  if (isString) {
     const nul = payload.indexOf(0);
-    const text = utf8OrNull(nul === -1 ? payload : payload.subarray(0, nul));
+    text = utf8OrNull(nul === -1 ? payload : payload.subarray(0, nul));
     if (text === null)
       anomalies.push(
         `${slotLabel(context, key)} stores a string that is not valid UTF-8; its bytes are reported as a blob digest and preview.`,
       );
-    return {
-      consumedSlots: span,
-      immediateEntry: {
-        ...base,
-        data_type: "sz",
-        ...emptyValues,
-        ...(text === null ? blobValues(payload) : { value_text: text }),
-      },
-      ...(crcValid ? {} : { damagedItem: true }),
-      anomalies,
-    };
   }
   return {
     consumedSlots: span,
     immediateEntry: {
-      ...base,
-      data_type: "blob_v1",
+      ...source,
+      raw_type_code: typeCode,
+      span,
+      crc_valid: crcValid,
+      completeness: entryCompleteness(crcValid, true),
+      superseded: false,
+      data_type: isString ? "sz" : "blob_v1",
       ...emptyValues,
-      ...blobValues(payload),
+      ...(text === null ? blobValues(payload) : { value_text: text }),
     },
     ...(crcValid ? {} : { damagedItem: true }),
     anomalies,
@@ -467,17 +413,21 @@ export const decodeWrittenNvsSlot = (
     return { consumedSlots: span, damagedItem: true, anomalies };
   }
 
+  const source: NvsSlotSource = {
+    page_index: pageIndex,
+    entry_index: entryIndex,
+    file_offset: slotFileOffset,
+    namespace_id: nsIndex,
+    key,
+    keyId,
+  };
+
   if (typeCode === ITEM_TYPE.BLOB_IDX) {
     return {
       consumedSlots: 1,
       blobIndex: {
-        pageIndex,
+        ...source,
         pageSeqNo,
-        entryIndex,
-        fileOffset: slotFileOffset,
-        nsIndex,
-        key,
-        keyId,
         totalSize: readUint32At(data8, 0, true),
         chunkCount: data8[4]!,
         chunkStart: data8[5]!,
@@ -490,32 +440,25 @@ export const decodeWrittenNvsSlot = (
   if (isVariableLengthType(typeCode)) {
     return decodeVariableSpanItem(
       context,
-      { nsIndex, typeCode, span, chunkIndex, key, keyId, data8 },
+      { source, typeCode, span, chunkIndex, data8 },
       anomalies,
     );
   }
 
   // The consistency check admits only one-entry primitive types here.
-  const prim = PRIMITIVE_TYPES.get(typeCode)!.read(
-    pageReader,
-    slotOffset + ITEM_DATA_OFFSET,
-  );
+  const [dataType, read] = PRIMITIVE_TYPES.get(typeCode)!;
+  const value = read(pageReader, slotOffset + ITEM_DATA_OFFSET);
   return {
     consumedSlots: 1,
     immediateEntry: {
-      page_index: pageIndex,
-      entry_index: entryIndex,
-      file_offset: slotFileOffset,
-      namespace_id: nsIndex,
-      key,
-      keyId,
-      data_type: prim.dataType,
+      ...source,
+      data_type: dataType,
       raw_type_code: typeCode,
       span: 1,
       ...emptyValues,
-      ...("integerText" in prim
-        ? { value_integer: prim.integerText }
-        : { value_float: prim.floatText }),
+      ...(dataType === "float" || dataType === "double"
+        ? { value_float: Object.is(value, -0) ? "-0" : String(value) }
+        : { value_integer: String(value) }),
       crc_valid: true,
       completeness: "complete",
       superseded: false,

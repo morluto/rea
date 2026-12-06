@@ -4,15 +4,12 @@ import { join } from "node:path";
 
 import { expect } from "vitest";
 
+import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { buildMultiPayload, buildUImage } from "../fixtures/uimage.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
-import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import {
-  artifactExtractionResultSchema,
-  artifactInventoryResultSchema,
-} from "../../src/domain/artifactGraph.js";
+import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.js";
 
 cliTest(
   "inspects and extracts a uImage through the compiled CLI",
@@ -38,13 +35,7 @@ cliTest(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { graph } = readArtifactInspection(inspected);
     expect(graph.manifest.root_format).toBe("uimage");
     expect(graph.coverage.status).toBe("complete");
     expect(

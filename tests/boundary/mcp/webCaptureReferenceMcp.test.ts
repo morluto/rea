@@ -77,6 +77,8 @@ it("compares referenced captures exactly as the same captures inline", async () 
     ...page,
     detail: "complete",
   });
+  expect(before).toMatchObject({ operation: "inspect_web_page" });
+  expect(before.parameters).not.toHaveProperty("detail");
   const after = await call("inspect_web_page", { ...page, detail: "complete" });
   const inline = await call("compare_web_captures", {
     before: { inspection: before.normalized_result },

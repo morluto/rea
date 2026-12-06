@@ -9,6 +9,7 @@ import {
   pythonPycFixture,
   pythonPycHeader,
   pythonPycWithCode,
+  signedInt64Constants,
 } from "../../src/python/PythonPyc.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
@@ -107,12 +108,6 @@ const marshalUtf8 = (bytes: Buffer): Buffer => {
   const length = Buffer.alloc(4);
   length.writeUInt32LE(bytes.length);
   return Buffer.concat([Buffer.from([0x75]), length, bytes]);
-};
-
-const marshalInt64 = (value: bigint): Buffer => {
-  const payload = Buffer.alloc(8);
-  payload.writeBigInt64LE(value);
-  return Buffer.concat([Buffer.from([0x49]), payload]);
 };
 
 cliTest(
@@ -493,7 +488,7 @@ cliTest(
     const bytes = pythonPycWithCode(3394, "py37", {
       flags: 0,
       consts: [
-        ...[42n, -1n, -(1n << 63n), (1n << 63n) - 1n].map(marshalInt64),
+        ...signedInt64Constants(),
         Buffer.from([0x69, 0xd6, 0xff, 0xff, 0xff]),
       ],
     });

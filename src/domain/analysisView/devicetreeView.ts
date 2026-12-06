@@ -1,9 +1,6 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
-import type { JsonValue } from "../jsonValue.js";
-import {
-  PLACEHOLDER_COVERAGE,
-  selectByteBoundedViewRows,
-} from "./byteBoundedViewRows.js";
+import { indexedRow } from "./selectViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { z } from "zod";
 import { devicetreeSchema } from "../firmware/devicetree.js";
 import { ok } from "../result.js";
@@ -18,7 +15,6 @@ import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
   completeWithinViewCoverage,
-  pageViewCoverage,
 } from "./analysisViewCoverage.js";
 
 export const devicetreeViewRequestSchema = z.strictObject({
@@ -139,68 +135,28 @@ export const projectDevicetreeView = (
     rows: readonly Source[],
     facet: string,
     project: (row: Source, index: number) => Row,
-  ) => {
-    const selected = selectByteBoundedViewRows(
-      rows,
-      view,
-      { matches: undefined, project },
-      {
-        parentEvidenceId: parent.evidenceId,
-        envelope: {
-          ...base,
-          items: [],
-          coverage: PLACEHOLDER_COVERAGE,
-        } as unknown as JsonValue,
-        facet,
-      },
-    );
-    // Keep individually deliverable rows available even when they exceed
-    // the view allowance. The adapter applies its own limit to this singleton.
-    const first = rows[view.offset];
-    const items = selected.ok
-      ? selected.value.rows
-      : first === undefined
-        ? []
-        : [project(first, view.offset)];
-    return ok({
+  ) =>
+    ok({
       ...base,
-      items,
-      coverage: pageViewCoverage(view.offset, items.length, rows.length),
+      ...selectViewPageWithSingleRowFallback(
+        rows,
+        view,
+        { matches: undefined, project },
+        base,
+        facet,
+      ),
     });
-  };
   if (view.collection === "properties" && node !== undefined)
-    return page(
-      node.properties,
-      "devicetree property",
-      (property, source_index) => ({
-        ...property,
-        source_index,
-      }),
-    );
+    return page(node.properties, "devicetree property", indexedRow);
   if (view.collection === "nodes") {
     const rows =
       view.path === undefined ? r.nodes : node === undefined ? [] : [node];
     return page(rows, "devicetree node", ({ properties, ...entry }, index) => ({
-      ...entry,
-      source_index: view.path === undefined ? index : nodeIndex,
+      ...indexedRow(entry, view.path === undefined ? index : nodeIndex),
       property_count: properties.length,
     }));
   }
   if (view.collection === "reservations")
-    return page(
-      r.reservations,
-      "devicetree reservation",
-      (reservation, source_index) => ({
-        ...reservation,
-        source_index,
-      }),
-    );
-  return page(
-    r.references,
-    "devicetree reference",
-    (reference, source_index) => ({
-      ...reference,
-      source_index,
-    }),
-  );
+    return page(r.reservations, "devicetree reservation", indexedRow);
+  return page(r.references, "devicetree reference", indexedRow);
 };

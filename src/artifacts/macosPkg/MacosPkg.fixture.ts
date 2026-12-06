@@ -53,6 +53,27 @@ export interface CpioFixtureMember {
   readonly data?: Buffer;
 }
 
+// AppleDouble v2, one resource-fork descriptor and one byte of metadata.
+export const appleDoubleResourceFork = (): Buffer =>
+  Buffer.from(
+    "0005160700020000" + "00".repeat(16) + "00010000000200000026000000017a",
+    "hex",
+  );
+
+export const appleDoubleHardLinkMembers = (
+  metadata: Buffer,
+): readonly CpioFixtureMember[] => {
+  const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
+  return [
+    { ...linked, uid: 1, name: "ordinary", data: Buffer.from("A") },
+    { ...linked, uid: 1, name: "._ordinary" },
+    { ...linked, name: "._base", data: metadata },
+    { ...linked, name: "./base" },
+    { ...linked, name: "alias", data: Buffer.from("C") },
+    { ...linked, name: "._alias" },
+  ];
+};
+
 /** Build an uncompressed odc cpio archive, including the TRAILER!!! record. */
 export const buildCpioOdc = (members: readonly CpioFixtureMember[]): Buffer => {
   const records = [
