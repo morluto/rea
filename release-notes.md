@@ -349,6 +349,7 @@
 * **analysis-view:** share retained capture facet paging ([#16189](https://github.com/morluto/rea/issues/16189)) ([ac37460](https://github.com/morluto/rea/commit/ac37460f8e964dc01aaa1c236eee50f7029c8529))
 * **analysis-view:** share retained evidence examples ([#16628](https://github.com/morluto/rea/issues/16628)) ([59c4723](https://github.com/morluto/rea/commit/59c4723e28c4efc78f1249f3f570abf6362b0f1b))
 * **analysis-view:** share source-text result assembly ([#16343](https://github.com/morluto/rea/issues/16343)) ([663e48f](https://github.com/morluto/rea/commit/663e48fd73578f077c0f56e84805f27b1acbf500))
+* **analysis-view:** share summary text tracking ([#17614](https://github.com/morluto/rea/issues/17614)) ([c331817](https://github.com/morluto/rea/commit/c331817fe810acf946a057fcee53b41fb88f003f))
 * **analysis:** reuse finding deduplication ([#17601](https://github.com/morluto/rea/issues/17601)) ([2a93de8](https://github.com/morluto/rea/commit/2a93de88fd44097ddd88cbff09c82ed1144bf413))
 * **analysis:** reuse managed graph coverage ([#16419](https://github.com/morluto/rea/issues/16419)) ([63acffa](https://github.com/morluto/rea/commit/63acffaca4a46405236be4cd527aa0a138e49491))
 * **analysis:** reuse one-shot operation type ([#17143](https://github.com/morluto/rea/issues/17143)) ([d006e2f](https://github.com/morluto/rea/commit/d006e2fa7f85444354ba7452d86462594287d61f))
