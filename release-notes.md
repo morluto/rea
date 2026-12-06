@@ -1611,6 +1611,7 @@
 * **desktop:** share value check fixture builder ([#17383](https://github.com/morluto/rea/issues/17383)) ([155d664](https://github.com/morluto/rea/commit/155d664c6b67f14eef243783d53bedde4ec59f03))
 * **desktop:** share XML archive diff fixtures ([#16440](https://github.com/morluto/rea/issues/16440)) ([1586825](https://github.com/morluto/rea/commit/1586825b624ee6c3d9a2f612ac45b60302fba699))
 * **desktop:** share XML draft equality expectations ([#17295](https://github.com/morluto/rea/issues/17295)) ([15a68c3](https://github.com/morluto/rea/commit/15a68c32e49cee33199ec39615c028b09892d981))
+* **desktop:** share XML member pairing options ([#17558](https://github.com/morluto/rea/issues/17558)) ([b51d8d7](https://github.com/morluto/rea/commit/b51d8d773fc2ecb41692f8a1b43797bc0c2009ea))
 * **desktop:** share XML pointer fixtures ([#16428](https://github.com/morluto/rea/issues/16428)) ([6df357f](https://github.com/morluto/rea/commit/6df357fcb479455e43b090c4196d0153e1c8879f))
 * **desktop:** share XML sibling guard fixtures ([#16464](https://github.com/morluto/rea/issues/16464)) ([473869a](https://github.com/morluto/rea/commit/473869a7e6923329d74e4642c789160073a99dc3))
 * **desktop:** share zipped model fixtures ([#16906](https://github.com/morluto/rea/issues/16906)) ([6f46b12](https://github.com/morluto/rea/commit/6f46b12192cdd5c9a53d2d4fd3296b393b28cf3d))
