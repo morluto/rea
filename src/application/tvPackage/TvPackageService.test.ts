@@ -100,8 +100,8 @@ it("propagates cancellation through both parser paths", async () => {
   const webosAbort = new AbortController();
   const xml = vi.spyOn(xmlDocument, "parseXmlDocumentWithinNodeLimit");
   const originalXml = xml.getMockImplementation()!;
+  const originalWebos = webosParser.parseWebosPackage;
   const webos = vi.spyOn(webosParser, "parseWebosPackage");
-  const originalWebos = webos.getMockImplementation()!;
   try {
     const tizenPath = join(dir, "app.wgt");
     const webosPath = join(dir, "app.ipk");
