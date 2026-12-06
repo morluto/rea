@@ -53,6 +53,8 @@ export const projectBamlDocumentView = (
   if (!parsed.ok) return parsed;
   const { view, report } = parsed.value;
   const text = createSummaryTextBound(SUMMARY_TEXT_UNITS);
+  const countPresent = (field: "name" | "key" | "connection_id") =>
+    report.elements.filter((row) => row[field] !== null).length;
   const summary = {
     artifact: report.artifact,
     format: report.format,
@@ -64,13 +66,9 @@ export const projectBamlDocumentView = (
     assembly_count: report.assemblies.length,
     type_count: report.types.length,
     element_count: report.elements.length,
-    named_element_count: report.elements.filter(({ name }) => name !== null)
-      .length,
-    keyed_element_count: report.elements.filter(({ key }) => key !== null)
-      .length,
-    connection_count: report.elements.filter(
-      ({ connection_id }) => connection_id !== null,
-    ).length,
+    named_element_count: countPresent("name"),
+    keyed_element_count: countPresent("key"),
+    connection_count: countPresent("connection_id"),
     binding_count: report.bindings.length,
     resource_reference_count: report.resource_references.length,
     limitation_count: report.limitations.length,
