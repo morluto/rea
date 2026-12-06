@@ -1664,6 +1664,7 @@
 * **functions:** share call-path lattice requests ([#16687](https://github.com/morluto/rea/issues/16687)) ([a3905ff](https://github.com/morluto/rea/commit/a3905ff75057715838324d9d887627b0b35ac61e))
 * **functions:** share Evidence comparison fixtures ([#16667](https://github.com/morluto/rea/issues/16667)) ([6c6204b](https://github.com/morluto/rea/commit/6c6204b2d83c8302fc9e43eac27fc37ba9ed366e))
 * **ghidra,process:** assert the refusal each verifier and process check expects ([23d743f](https://github.com/morluto/rea/commit/23d743f945c75823739ce92c67236de123dd25fd))
+* **ghidra:** share the installation properties fixture ([#17520](https://github.com/morluto/rea/issues/17520)) ([249664c](https://github.com/morluto/rea/commit/249664c8a1d377bb0eff96ab16168d0e382a783b))
 * **ghidra:** wait for each fixture spawn before expiring startup ([#15172](https://github.com/morluto/rea/issues/15172)) ([112aac7](https://github.com/morluto/rea/commit/112aac745bd49411922908ffbb8364769b6a2c83))
 * **glb:** share malformed image document setup ([#16221](https://github.com/morluto/rea/issues/16221)) ([b6cf28e](https://github.com/morluto/rea/commit/b6cf28ed795398674eb346ed5a5861fc5aed3c27))
 * **go:** share binary service fixture setup ([#16091](https://github.com/morluto/rea/issues/16091)) ([7616dea](https://github.com/morluto/rea/commit/7616dea80244a2c195214764e7718466ecd2ecb5))
