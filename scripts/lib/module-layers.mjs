@@ -544,6 +544,17 @@ export const PROVIDER_DEPENDENCIES = Object.freeze([
     reason:
       "live packet capture selects and verifies tshark with the pcap provider's Wireshark tool configuration",
   }),
+  Object.freeze({
+    from: "oci",
+    to: "artifacts",
+    files: Object.freeze(["tar/TarArtifactReader.ts"]),
+    // An OCI image layout stored as a tar archive is read with the artifact
+    // provider's tar reader: one bounded, CRC-checking walk of the members,
+    // with gzip streams resumed in archive order, instead of a second tar
+    // parser in the OCI provider.
+    reason:
+      "OCI image layout inspection reads tar archives with the artifact provider's tar reader",
+  }),
 ]);
 
 /** Whether one provider-to-provider import is a declared dependency. */
