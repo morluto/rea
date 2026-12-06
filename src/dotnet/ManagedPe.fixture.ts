@@ -50,6 +50,8 @@ interface ManagedPeFixtureOptions {
   readonly memberRefParentRaw?: number;
   readonly memberRefRowCount?: number;
   readonly memberRefName?: string;
+  /** One name per MemberRef row; overrides memberRefName and the row count. */
+  readonly memberRefNames?: readonly string[];
   readonly memberRefSignature?: Buffer;
   /** Raw MethodDefOrRef coded values, one MethodSpec row each. */
   readonly methodSpecMethods?: readonly number[];
@@ -844,7 +846,7 @@ const fixtureIndexWidths = ({
     [4, options.fieldRowCount ?? 1],
     [6, options.methodRowCount ?? 1],
     [8, 0],
-    [10, options.memberRefRowCount ?? 1],
+    [10, options.memberRefNames?.length ?? options.memberRefRowCount ?? 1],
     [
       12,
       options.targetFramework === null
@@ -967,17 +969,22 @@ const fixtureMetadataRows = ({
     ],
     [
       10,
-      Array.from({ length: options.memberRefRowCount ?? 1 }, (_, index) =>
-        memberRefRow({
-          name: cycleName(indexes.memberRefNames, index),
-          signature: indexes.constructorSignature,
-          stringSize: heapSizes.strings,
-          blobSize: heapSizes.blobs,
-          parentSize: widths.memberRefParent,
-          ...(options.memberRefParentRaw === undefined
-            ? {}
-            : { parentRaw: options.memberRefParentRaw }),
-        }),
+      Array.from(
+        {
+          length:
+            options.memberRefNames?.length ?? options.memberRefRowCount ?? 1,
+        },
+        (_, index) =>
+          memberRefRow({
+            name: cycleName(indexes.memberRefNames, index),
+            signature: indexes.constructorSignature,
+            stringSize: heapSizes.strings,
+            blobSize: heapSizes.blobs,
+            parentSize: widths.memberRefParent,
+            ...(options.memberRefParentRaw === undefined
+              ? {}
+              : { parentRaw: options.memberRefParentRaw }),
+          }),
       ),
     ],
     [12, customAttributeRows({ options, indexes, heapSizes }, widths)],
@@ -1114,11 +1121,11 @@ const buildManagedFixtureMetadata = (
     methodName,
     (index) => strings.add(`Method${String(index)}`),
   );
-  const memberRefNames = distinctNames(
-    options.memberRefRowCount ?? 1,
-    constructorName,
-    (index) => strings.add(`Member${String(index)}`),
-  );
+  const memberRefNames =
+    options.memberRefNames?.map((name) => strings.add(name)) ??
+    distinctNames(options.memberRefRowCount ?? 1, constructorName, (index) =>
+      strings.add(`Member${String(index)}`),
+    );
   const pinvokeModuleName =
     options.pinvoke === undefined
       ? null

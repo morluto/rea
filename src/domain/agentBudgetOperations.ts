@@ -47,6 +47,7 @@ export const AGENT_BUDGET_OPERATIONS = [
   "inspect_vsix_package",
   "inspect_baml",
   "inspect_uniffi_library",
+  "recover_protobuf_descriptors",
   "inspect_wasm_artifact",
   "inspect_web_network_capture",
   "inspect_web_page",
