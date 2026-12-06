@@ -114,6 +114,24 @@ single-parameter syntax limit remain fixed ceilings; see
 Graph tools accept per-call traversal bounds (`max_depth` and `max_nodes` on
 `get_call_graph` and `trace_call_path`).
 
+`compare_functions` accepts `max_named_symbol_code_units` with
+`include_normalized_views: true`: the code units each side's named-symbol
+matching may examine (default 1,000,000, floor 1, maximum
+`Number.MAX_SAFE_INTEGER`). It never refuses the comparison. Once either side
+has spent it, a normalized view is `unknown`, and its limitations name the
+parameter, its effective value and source, and the next call. It does not raise
+the line diff of each view, which has its own per-call allowances:
+`max_normalized_diff_edits` (line edits, default 10,000) and
+`normalized_diff_timeout_ms` (default 100 ms, at most 2,147,483,647). Pseudocode
+and assembly each get the full allowances, both have floor 1, and both need
+`include_normalized_views: true`. A diff that stops leaves its view `unknown` with
+both digests and the masking record. Within its time allowance only the edit
+allowance can stop it, so the limitation names that parameter and says that
+raising it does not raise `normalized_diff_timeout_ms`; once the time allowance
+has passed it names both, since either may have stopped it. Each allowance that
+may have stopped the diff comes with its effective value, source, default and
+range, and the next call can raise it with no restart.
+
 `inspect_elf_notes` and `inspect_elf_debug_link` refuse a file above
 `max_file_bytes`, a decoded section-name table above it, or more notes than
 `max_entries` with `details.limit` naming that field

@@ -43,9 +43,27 @@ export const compareFunctionEvidence = (
   });
   if (!right.ok) return right;
   try {
+    const {
+      include_normalized_views,
+      max_named_symbol_code_units,
+      max_normalized_diff_edits,
+      normalized_diff_timeout_ms,
+    } = selected.value.input;
     const { comparison, evidence } = compareFunctionSnapshotsWithEvidence(
       left.value,
       right.value,
+      {
+        includeNormalizedViews: include_normalized_views,
+        ...(max_named_symbol_code_units === undefined
+          ? {}
+          : { maxNamedSymbolCodeUnits: max_named_symbol_code_units }),
+        ...(max_normalized_diff_edits === undefined
+          ? {}
+          : { maxNormalizedDiffEdits: max_normalized_diff_edits }),
+        ...(normalized_diff_timeout_ms === undefined
+          ? {}
+          : { normalizedDiffTimeoutMs: normalized_diff_timeout_ms }),
+      },
     );
     const leftEvidence = left.value.evidence;
     const rightEvidence = right.value.evidence;
