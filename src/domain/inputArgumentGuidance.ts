@@ -10,6 +10,7 @@ export interface ArgumentMistakeGuidance {
 const PROCEDURE_OPERATIONS: ReadonlySet<string> = new Set([
   "analyze_function",
   "annotate_native_function",
+  "find_native_type_references",
   "inspect_native_api",
   "inspect_procedure_hardware_instructions",
   "procedure_address",

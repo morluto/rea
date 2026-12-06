@@ -325,6 +325,41 @@ const projectPrimarySessionError = (
     );
   if (
     failure.kind === "remote" &&
+    (failure.remoteCode === "data_type_not_found" ||
+      failure.remoteCode === "data_type_field_not_found")
+  ) {
+    const field =
+      failure.remoteCode === "data_type_not_found" ? "type" : "field";
+    const selected = request?.[field];
+    return new AnalysisInputError(
+      operation,
+      {
+        ...context,
+        userMessage: failure.message,
+        conformsToInputContract: true,
+        remediationAction:
+          field === "type"
+            ? "Select the type by the exact category path define_native_data_types or inspect_native_data_type reports, such as /rea_caller_defined/session, then retry. A path the database does not hold leaves the type's presence in the target unknown."
+            : "Inspect the type with inspect_native_data_type and select one of its reported field or enum member names, or omit field to find every use of the type, then retry.",
+        related: {
+          operations: ["inspect_native_data_type"],
+          parameters: [field],
+        },
+      },
+      [
+        {
+          path: [field],
+          reason: "invalid_value",
+          message: failure.message,
+          ...(typeof selected === "string"
+            ? { observed: { [field]: selected } }
+            : {}),
+        },
+      ],
+    );
+  }
+  if (
+    failure.kind === "remote" &&
     (failure.remoteCode === "procedure_not_found" ||
       failure.remoteCode === "file_offset_unmapped" ||
       failure.remoteCode === "procedure_ambiguous" ||

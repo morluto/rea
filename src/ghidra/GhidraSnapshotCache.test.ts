@@ -20,6 +20,7 @@ import { ghidraProducerIdentity } from "./GhidraProducerIdentity.js";
 import type { ProducerIdentity } from "../filesystem/ProducerIdentity.js";
 import { GHIDRA_SESSION_CAPABILITIES } from "./GhidraSessionValues.js";
 import type { RelationshipCoverage } from "../domain/relationshipCoverage.js";
+import { sessionMaskReferences } from "../domain/native/nativeDataTypeReferences.fixture.js";
 
 const TARGET: BinaryTarget = {
   path: "/tmp/ghidra-cache-fixture",
@@ -123,6 +124,8 @@ const fixture = (version = "12.2", coverage?: RelationshipCoverage) => {
             throw new Error("Expected an annotation name");
           name = parameters.name;
         }
+        if (operation === "find_native_type_references")
+          return ok(sessionMaskReferences());
         if (operation === "read_binary_inventory_summary")
           return ok({
             document: "fixture",
@@ -226,6 +229,36 @@ const admitWindowsNativeSource = async (
   expect(replay.calls).toEqual([admission.operation]);
   return admission.operation;
 };
+
+describe("Ghidra type reference search replay", () => {
+  it("reobserves every query so a raised decompiler allowance is not answered from a snapshot", async () => {
+    const initial = fixture();
+    await open(initial.session);
+    // A document selector makes the read replayable for snapshot-policy reads.
+    const parameters = {
+      type: "/rea_caller_defined/session",
+      field: "mask",
+      document: "fixture",
+    };
+    for (let i = 0; i < 2; i++)
+      expect(
+        (
+          await initial.session.execute(
+            "find_native_type_references",
+            parameters,
+          )
+        ).ok,
+      ).toBe(true);
+    expect(initial.calls).toEqual([
+      "find_native_type_references",
+      "find_native_type_references",
+    ]);
+    const snapshot = initial.session.exportAnalysisSnapshot();
+    if (!snapshot.ok) throw snapshot.error;
+    expect(snapshot.value.entries).toEqual([]);
+    await initial.session.close();
+  });
+});
 
 describe("Ghidra relationship coverage replay", () => {
   it("retains degraded Evidence without replaying transient failures after recovery or import", async () => {

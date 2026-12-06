@@ -158,8 +158,19 @@ async function connect(environment = {}) {
 
 // Without debug information a Mach-O symbol keeps its leading underscore,
 // and the function's primary name may be another label at the entry.
-const procedure =
-  process.platform === "darwin" ? "_rea_session_total" : "rea_session_total";
+const symbol = (name) => (process.platform === "darwin" ? `_${name}` : name);
+const procedure = symbol("rea_session_total");
+// clear receives the annotated type too; mark only passes its unannotated
+// parameter on to clear, so only type discovery examines it.
+const clearProcedure = symbol("rea_session_clear");
+const markProcedure = symbol("rea_session_mark");
+// Positive controls for the enum, union and typedef defined with session:
+// mode_busy compares with BUSY, value_int reads union member i, and
+// count_scale takes count_t while plain_scale takes its base type.
+const modeProcedure = symbol("rea_mode_busy");
+const valueProcedure = symbol("rea_value_int");
+const countProcedure = symbol("rea_count_scale");
+const plainProcedure = symbol("rea_plain_scale");
 const sessionType = "/rea_caller_defined/session";
 const sessionDeclaration =
   "struct session { int id; char name[32]; unsigned flags; double score; struct session *next; };";
@@ -182,7 +193,26 @@ __attribute__((noinline)) double rea_session_total(const struct session *s, unsi
   for (; s; s = s->next) if (s->flags & mask) total += s->score;
   return total;
 }
-int main(void) { struct session one = { 1, "one", 16, 1.5, 0 }; return (int)rea_session_total(&one, 16); }
+__attribute__((noinline)) void rea_session_clear(struct session *s, unsigned mask) {
+  if (s->flags & mask) s->flags = 0;
+}
+__attribute__((noinline)) unsigned rea_session_mark(struct session *s, unsigned mask) {
+  unsigned before = s->flags;
+  rea_session_clear(s, mask);
+  return before;
+}
+__attribute__((noinline)) int rea_mode_busy(int mode) { return mode == 5; }
+__attribute__((noinline)) int rea_value_int(int *value) { return *value + 1; }
+__attribute__((noinline)) unsigned long rea_count_scale(unsigned long n) { return n * 3; }
+__attribute__((noinline)) unsigned long rea_plain_scale(unsigned long n) { return n * 5; }
+int main(void) {
+  struct session one = { 1, "one", 16, 1.5, 0 };
+  unsigned before = rea_session_mark(&one, 2);
+  int value = 4;
+  unsigned long scaled = rea_count_scale(2) + rea_plain_scale(3);
+  return (int)rea_session_total(&one, 16) + (int)before + rea_mode_busy(5) +
+    rea_value_int(&value) + (int)scaled;
+}
 `,
   );
   // No debug information: Ghidra must not recover the structure on its own.
@@ -1046,6 +1076,245 @@ struct rea_after { char c; int i; };`;
         assert.deepEqual(commented.annotations, updated.annotations);
         assert.equal(commented.dropped_qualifiers, undefined);
         return {};
+      },
+    );
+    await phase(
+      "field and type references follow the applied signatures",
+      async () => {
+        const cleared = await first.call("annotate_native_function", {
+          procedure: clearProcedure,
+          signature: "void clear(struct session *s, unsigned mask)",
+        });
+        assert.equal(cleared.annotations.signature_source, "user_defined");
+        const clearName = cleared.annotations.name;
+        const markName = (
+          await first.call("procedure_info", { procedure: markProcedure })
+        ).name;
+        const rows = (result, name) =>
+          result.references.filter((row) => row.procedure?.name === name);
+        // Access kinds of s->flags rows in one function from one source. The
+        // decompiler may share one field address between a test and a store,
+        // which reports that address as read-write.
+        const accesses = (result, name, source) =>
+          new Set(
+            rows(result, name)
+              .filter((row) => row.matched === "flags" && row.source === source)
+              .map((row) => row.access),
+          );
+        const reads = (kinds) => kinds.has("read") || kinds.has("read-write");
+        const writes = (kinds) => kinds.has("write") || kinds.has("read-write");
+        const field = await first.call("find_native_type_references", {
+          type: sessionType,
+          field: "flags",
+        });
+        const fieldRows = JSON.stringify(field.references);
+        assert.equal(field.field, "flags");
+        // total reads s->flags; clear tests it, then stores zero to it.
+        assert.ok(
+          reads(accesses(field, baseline.name, "function-signature")),
+          `s->flags must be a read in ${baseline.name}: ${fieldRows}`,
+        );
+        const clearKinds = accesses(field, clearName, "function-signature");
+        assert.ok(
+          reads(clearKinds) && writes(clearKinds),
+          `s->flags must be read and written in ${clearName}: ${fieldRows}`,
+        );
+        // Without discovery, mark's unannotated access is not reported.
+        assert.deepEqual(rows(field, markName), [], fieldRows);
+        assert.deepEqual(
+          {
+            discovery: field.coverage.discovery,
+            complete: field.coverage.complete,
+            signature_functions: field.coverage.signature_functions,
+          },
+          {
+            discovery: "not-requested",
+            complete: true,
+            signature_functions: 2,
+          },
+        );
+        const whole = await first.call("find_native_type_references", {
+          type: sessionType,
+        });
+        for (const name of [baseline.name, clearName])
+          assert.ok(
+            rows(whole, name).some(
+              (row) =>
+                row.access === "declaration" &&
+                row.source === "function-signature",
+            ),
+            `the signature applied to ${name} must be reported as a declaration`,
+          );
+        assert.ok(
+          whole.references.some((row) => row.matched === "next"),
+          "a whole-type query reports every member access",
+        );
+        // Discovery decompiles clear's caller mark, whose parameter takes the
+        // type from the call, and reports its read as discovered.
+        const discovered = await first.call("find_native_type_references", {
+          type: sessionType,
+          field: "flags",
+          discover_types: true,
+        });
+        assert.equal(discovered.coverage.discovery, "ran");
+        assert.ok(
+          discovered.coverage.candidate_functions >
+            field.coverage.candidate_functions,
+        );
+        assert.ok(
+          reads(accesses(discovered, markName, "decompiler-discovered")),
+          `discovery must report s->flags read in ${markName}: ${JSON.stringify(discovered.references)}`,
+        );
+        // A selected procedure outside the signature users is labeled as
+        // requested, not discovered, and discovery is not applicable.
+        const requested = await first.call("find_native_type_references", {
+          type: sessionType,
+          field: "flags",
+          procedure: markProcedure,
+          discover_types: true,
+        });
+        assert.ok(
+          reads(accesses(requested, markName, "requested-procedure")),
+          `a selected procedure's rows are requested: ${JSON.stringify(requested.references)}`,
+        );
+        assert.ok(
+          requested.references.every(
+            (row) => row.source !== "decompiler-discovered",
+          ),
+        );
+        assert.deepEqual(
+          {
+            discovery: requested.coverage.discovery,
+            signature_functions: requested.coverage.signature_functions,
+            candidate_functions: requested.coverage.candidate_functions,
+          },
+          {
+            discovery: "not-applicable",
+            signature_functions: 0,
+            candidate_functions: 1,
+          },
+        );
+        const paged = await first.call("find_native_type_references", {
+          type: sessionType,
+          limit: 1,
+        });
+        assert.equal(paged.references.length, 1);
+        assert.equal(paged.total_references, whole.total_references);
+        assert.equal(
+          paged.next_cursor,
+          whole.total_references > 1 ? "1" : null,
+        );
+        assert.match(
+          (
+            await first.refused(
+              "find_native_type_references",
+              { type: sessionType, field: "missing" },
+              "field",
+            )
+          ).action,
+          /inspect_native_data_type/u,
+        );
+        await first.refused(
+          "find_native_type_references",
+          { type: "/rea_caller_defined/absent" },
+          "type",
+        );
+        return {
+          field_references: field.total_references,
+          type_references: whole.total_references,
+          discovery_candidates: discovered.coverage.candidate_functions,
+          discovered_rows: discovered.references.filter(
+            (row) => row.source === "decompiler-discovered",
+          ).length,
+        };
+      },
+    );
+    await phase(
+      "enum members, union fields and typedefs keep their identity",
+      async () => {
+        const annotate = async (procedure_, signature_) =>
+          (
+            await first.call("annotate_native_function", {
+              procedure: procedure_,
+              signature: signature_,
+            })
+          ).annotations.name;
+        const modeName = await annotate(
+          modeProcedure,
+          "int mode_busy(enum mode m)",
+        );
+        const valueName = await annotate(
+          valueProcedure,
+          "int value_int(union value *v)",
+        );
+        const countName = await annotate(
+          countProcedure,
+          "unsigned long count_scale(count_t n)",
+        );
+        const plainName = await annotate(
+          plainProcedure,
+          "unsigned long plain_scale(unsigned long n)",
+        );
+        const rows = (result, name) =>
+          result.references.filter((row) => row.procedure?.name === name);
+        // The decompiler types 5 as BUSY where it is compared with an enum mode.
+        const member = await first.call("find_native_type_references", {
+          type: "/rea_caller_defined/mode",
+          field: "BUSY",
+        });
+        const memberRows = JSON.stringify(member.references);
+        assert.equal(member.coverage.listing_searched, false);
+        assert.ok(
+          rows(member, modeName).some(
+            (row) =>
+              row.matched === "BUSY" && row.source === "function-signature",
+          ),
+          `BUSY must be matched in ${modeName}: ${memberRows}`,
+        );
+        assert.ok(member.coverage.complete, memberRows);
+        // A union member read through the annotated pointer is a field read.
+        const field = await first.call("find_native_type_references", {
+          type: "/rea_caller_defined/value",
+          field: "i",
+        });
+        const fieldRows = JSON.stringify(field.references);
+        assert.ok(
+          rows(field, valueName).some(
+            (row) =>
+              row.matched === "i" &&
+              (row.access === "read" || row.access === "read-write") &&
+              row.source === "function-signature",
+          ),
+          `value->i must be a read in ${valueName}: ${fieldRows}`,
+        );
+        // A typedef is its own identity: plain_scale's unsigned long, and any
+        // other function using the base type, are not uses of count_t.
+        const alias = await first.call("find_native_type_references", {
+          type: "/rea_caller_defined/count_t",
+        });
+        const aliasRows = JSON.stringify(alias.references);
+        assert.ok(
+          rows(alias, countName).some(
+            (row) =>
+              row.access === "declaration" &&
+              row.matched === "count_t" &&
+              row.source === "function-signature",
+          ),
+          `count_scale's count_t parameter must be reported: ${aliasRows}`,
+        );
+        assert.deepEqual(rows(alias, plainName), [], aliasRows);
+        assert.deepEqual(
+          [...new Set(alias.references.map((row) => row.procedure?.name))],
+          [countName],
+          aliasRows,
+        );
+        assert.equal(alias.coverage.signature_functions, 1, aliasRows);
+        assert.deepEqual(alias.coverage.failed_functions, []);
+        return {
+          enum_member_references: member.total_references,
+          union_field_references: field.total_references,
+          typedef_references: alias.total_references,
+        };
       },
     );
     await first.call("close_binary");

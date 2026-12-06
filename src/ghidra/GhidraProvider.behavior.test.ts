@@ -989,6 +989,25 @@ describe("Ghidra platform support", () => {
   });
 });
 
+describe("Ghidra type reference search availability", () => {
+  const capabilityOn = (platform: NodeJS.Platform) =>
+    provider(installationHost(platform))
+      .capabilities()
+      .find((entry) => entry.operation === "find_native_type_references");
+
+  it("admits type reference search on Linux", () => {
+    expect(capabilityOn("linux")).toMatchObject({ available: true });
+  });
+
+  it("keeps type reference search outside the Windows mutation boundary", () => {
+    const capability = capabilityOn("win32");
+    expect(capability?.effects.mutatesArtifact).toBe(false);
+    expect(capability?.reason).not.toBe(
+      "Windows Ghidra P0 does not admit database mutation.",
+    );
+  });
+});
+
 describe("Ghidra PE analysis profile identity", () => {
   it("commits the PE role and managed classification to profile identity", async () => {
     const ghidra = provider(installationHost("win32"));

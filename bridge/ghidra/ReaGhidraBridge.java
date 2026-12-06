@@ -79,6 +79,14 @@ import ghidra.app.decompiler.DecompileResults;
 import ghidra.app.decompiler.DecompiledFunction;
 import ghidra.app.decompiler.ClangCaseToken;
 import ghidra.app.decompiler.ClangNode;
+import ghidra.app.decompiler.ClangFieldToken;
+import ghidra.app.decompiler.ClangToken;
+import ghidra.app.decompiler.ClangTokenGroup;
+import ghidra.app.decompiler.ClangVariableToken;
+import ghidra.app.plugin.core.navigation.locationreferences.LocationReference;
+import ghidra.app.plugin.core.navigation.locationreferences.ReferenceUtils;
+import ghidra.app.services.FieldMatcher;
+import ghidra.util.datastruct.ListAccumulator;
 import ghidra.framework.Application;
 import ghidra.app.util.bin.format.pdb.PdbParserConstants;
 import ghidra.app.util.opinion.ElfLoader;
@@ -222,6 +230,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         "read_function_instructions",
         "inspect_native_instruction",
         "inspect_native_data_type",
+        "find_native_type_references",
         "resolve_native_call_targets",
         "procedure_references",
         "xrefs"
@@ -753,6 +762,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             case "procedure_references" -> procedureReferences(request.params);
             case "resolve_containing_procedure" -> containingProcedure(request.params);
             case "inspect_native_data_type" -> inspectNativeDataType(request.params);
+            case "find_native_type_references" -> findNativeTypeReferences(request.params);
             case "inspect_native_instruction" -> inspectNativeInstruction(request.params, true);
             case "resolve_native_call_targets" -> resolveNativeCallTargets(request.params);
             case "xrefs" -> xrefs(request.params);
@@ -1909,6 +1919,367 @@ public final class ReaGhidraBridge extends HeadlessScript {
             if (metadata != null) result.add("metadata_recovery", metadata);
         }
         return result;
+    }
+
+    /** Largest find_native_type_references page and decompilation budget; the TypeScript schema owns the same bounds. */
+    private static final int MAX_TYPE_REFERENCE_PAGE = 1_000;
+    private static final int MAX_TYPE_REFERENCE_FUNCTIONS = 1_024;
+    /** PTRSUB/PTRADD/CAST/COPY chains followed to the LOAD or STORE that uses a field address. */
+    private static final int MAX_FIELD_ACCESS_DEPTH = 8;
+    /** Failed candidate functions named in coverage; the TypeScript schema owns the same bound. */
+    private static final int MAX_TYPE_REFERENCE_FAILURES = 16;
+    /** Longest failure reason kept per failed function, in UTF-16 code units. */
+    private static final int MAX_TYPE_REFERENCE_FAILURE_REASON = 1_024;
+
+    /** One observed use of the selected type or field. */
+    private record TypeReferenceRow(Address address, Function function, String access, String matched, String source) {}
+
+    /** One candidate function the decompiler did not complete, with Ghidra's reason. */
+    private record TypeReferenceFailure(Function function, String code, String reason) {}
+
+    /**
+     * Find listing data, applied signatures and decompiled code that use one
+     * database type or one of its fields. Functions whose applied signature or
+     * variables use the type are decompiled in entry order; type discovery
+     * adds their callers and functions holding typed data of the type. The
+     * decompilation budget is shared and coverage reports what it skipped.
+     */
+    private JsonObject findNativeTypeReferences(JsonObject params) throws Exception {
+        requireKeys(params, Set.of("document", "type", "field", "procedure", "discover_types", "max_functions", "limit", "cursor"));
+        requireDocument(params);
+        String typePath = requireString(params, "type");
+        String fieldName = optionalString(params, "field");
+        String procedureSelector = optionalString(params, "procedure");
+        boolean discover = requireBoolean(params, "discover_types");
+        int maxFunctions = requireBoundedInteger(params, "max_functions", 1, MAX_TYPE_REFERENCE_FUNCTIONS);
+        int limit = requireBoundedInteger(params, "limit", 1, MAX_TYPE_REFERENCE_PAGE);
+        String cursor = optionalString(params, "cursor");
+        int offset = 0;
+        if (cursor != null) {
+            if (!cursor.matches("[0-9]{1,9}"))
+                throw new RequestFailure("invalid_request", "cursor must be a next_cursor value from the same query");
+            offset = Integer.parseInt(cursor);
+        }
+        DataType selected = currentProgram.getDataTypeManager().getDataType(typePath);
+        if (selected == null)
+            throw new RequestFailure("data_type_not_found", "type " + typePath + " is not a category path the analysis database holds");
+        // Members belong to the type a typedef names, so field and enum member
+        // matching unwraps typedefs. A whole-type query keeps the selected
+        // type's identity: a typedef matches its own uses, not every use of
+        // its base type. A field query matches uses of the member owner.
+        DataType target = withoutTypedefs(selected);
+        DataType declared = fieldName == null ? selected : target;
+        if (fieldName != null && !typeHasMember(target, fieldName))
+            throw new RequestFailure(
+                "data_type_field_not_found",
+                "field " + fieldName + " is not a member of " + selected.getPathName() +
+                    (target instanceof ghidra.program.model.data.Composite || target instanceof ghidra.program.model.data.Enum
+                        ? "" : ", which is a " + dataTypeKind(target) + " type without named members")
+            );
+        Function scope = procedureSelector == null ? null : resolveProcedure(procedureSelector);
+        Map<String, TypeReferenceRow> rows = new LinkedHashMap<>();
+
+        // Defined data whose type, or a component of it, is the selected type.
+        ListAccumulator<LocationReference> listing = new ListAccumulator<>();
+        FieldMatcher matcher = fieldName == null || target instanceof ghidra.program.model.data.Enum
+            ? new FieldMatcher(target) : new FieldMatcher(target, fieldName);
+        if (!(fieldName != null && target instanceof ghidra.program.model.data.Enum))
+            ReferenceUtils.findDataTypeMatchesInDefinedData(
+                listing, currentProgram, data -> usesType(data.getDataType(), declared), matcher, monitor);
+        for (LocationReference reference : listing) {
+            monitor.checkCancelled();
+            Address address = reference.getLocationOfUse();
+            Function containing = currentProgram.getFunctionManager().getFunctionContaining(address);
+            if (scope != null && !scope.getBody().contains(address)) continue;
+            String matched = reference.getFieldName() != null && !reference.getFieldName().isEmpty()
+                ? reference.getFieldName() : fieldName != null ? fieldName : selected.getName();
+            addTypeReference(rows, new TypeReferenceRow(address, containing, "declaration", matched, "listing-typed-data"));
+        }
+
+        // Functions whose applied signature or variables use the type.
+        List<Function> signatureFunctions = new ArrayList<>();
+        Set<Function> signatureSet = new HashSet<>();
+        Iterable<Function> functions = scope == null ? currentProgram.getFunctionManager().getFunctions(true) : List.of(scope);
+        for (Function function : functions) {
+            monitor.checkCancelled();
+            if (function.isThunk()) continue;
+            boolean returns = usesType(function.getReturnType(), declared);
+            boolean uses = returns;
+            for (Variable variable : function.getAllVariables()) {
+                if (!usesType(variable.getDataType(), declared)) continue;
+                uses = true;
+                if (fieldName == null)
+                    addTypeReference(rows, new TypeReferenceRow(function.getEntryPoint(), function, "declaration", selected.getName(), "function-signature"));
+            }
+            if (fieldName == null && returns)
+                addTypeReference(rows, new TypeReferenceRow(function.getEntryPoint(), function, "declaration", selected.getName(), "function-signature"));
+            if (uses) {
+                signatureFunctions.add(function);
+                signatureSet.add(function);
+            }
+        }
+
+        // Decompilation candidates: signature users first, then discovered ones.
+        Set<Function> candidates = new LinkedHashSet<>(signatureFunctions);
+        if (scope != null) candidates.add(scope);
+        if (discover && scope == null) {
+            TreeSet<Function> discovered = new TreeSet<>(Comparator.comparing(Function::getEntryPoint));
+            for (Function function : signatureFunctions) {
+                monitor.checkCancelled();
+                for (Function caller : function.getCallingFunctions(monitor))
+                    if (!caller.isThunk() && !caller.isExternal()) discovered.add(caller);
+            }
+            for (LocationReference reference : listing) {
+                Function containing = currentProgram.getFunctionManager().getFunctionContaining(reference.getLocationOfUse());
+                if (containing != null && !containing.isThunk()) discovered.add(containing);
+            }
+            candidates.addAll(discovered);
+        }
+        int examined = 0;
+        int skipped = 0;
+        int failed = 0;
+        List<TypeReferenceFailure> failures = new ArrayList<>();
+        for (Function function : candidates) {
+            monitor.checkCancelled();
+            if (examined + failed >= maxFunctions) {
+                skipped++;
+                continue;
+            }
+            DecompileResults results;
+            TypeReferenceFailure failure = null;
+            try {
+                results = decompile(function);
+                if (results == null || results.getCCodeMarkup() == null)
+                    failure = new TypeReferenceFailure(function, "no_decompilation",
+                        function.getBody().isEmpty() ? "Ghidra has no function body to decompile."
+                            : "Ghidra completed decompilation without returning C markup.");
+            } catch (RequestFailure decompileFailure) {
+                // Cancellation and other request failures still end the query.
+                if (!decompileFailure.code.equals("decompile_failed") && !decompileFailure.code.equals("decompile_timed_out"))
+                    throw decompileFailure;
+                results = null;
+                failure = new TypeReferenceFailure(function, decompileFailure.code, decompileFailure.getMessage().strip());
+            }
+            if (failure != null) {
+                failed++;
+                if (failures.size() < MAX_TYPE_REFERENCE_FAILURES) failures.add(failure);
+                continue;
+            }
+            examined++;
+            String source = signatureSet.contains(function) ? "function-signature"
+                : function.equals(scope) ? "requested-procedure" : "decompiler-discovered";
+            collectDecompiledTypeReferences(rows, results, function, selected, declared, target, fieldName, source);
+        }
+
+        List<TypeReferenceRow> ordered = new ArrayList<>(rows.values());
+        ordered.sort(Comparator.comparing(TypeReferenceRow::address)
+            .thenComparing(TypeReferenceRow::source)
+            .thenComparing(TypeReferenceRow::matched)
+            .thenComparing(TypeReferenceRow::access));
+        if (offset > ordered.size())
+            throw new RequestFailure("invalid_request", "cursor is past the end of this query's references; repeat without cursor");
+        JsonArray references = new JsonArray();
+        int end = Math.min(ordered.size(), offset + limit);
+        for (TypeReferenceRow row : ordered.subList(offset, end)) {
+            JsonObject item = new JsonObject();
+            item.addProperty("address", canonicalAddress(row.address()));
+            if (row.function() == null) item.add("procedure", JsonNull.INSTANCE);
+            else {
+                JsonObject procedure = new JsonObject();
+                procedure.addProperty("name", row.function().getName(true));
+                procedure.addProperty("address", canonicalAddress(row.function().getEntryPoint()));
+                item.add("procedure", procedure);
+            }
+            item.addProperty("access", row.access());
+            item.addProperty("matched", row.matched());
+            item.addProperty("source", row.source());
+            references.add(item);
+        }
+        JsonObject type = new JsonObject();
+        type.addProperty("id", selected.getPathName());
+        type.addProperty("name", selected.getName());
+        type.addProperty("kind", dataTypeKind(selected));
+        JsonObject coverage = new JsonObject();
+        coverage.addProperty("listing_searched", fieldName == null || !(target instanceof ghidra.program.model.data.Enum));
+        coverage.addProperty("signature_functions", signatureFunctions.size());
+        coverage.addProperty("discovery", !discover ? "not-requested" : scope != null ? "not-applicable" : "ran");
+        coverage.addProperty("candidate_functions", candidates.size());
+        coverage.addProperty("functions_examined", examined);
+        coverage.addProperty("functions_skipped_budget", skipped);
+        coverage.addProperty("functions_failed", failed);
+        JsonArray failedFunctions = new JsonArray();
+        for (TypeReferenceFailure failure : failures) {
+            JsonObject item = new JsonObject();
+            JsonObject procedure = new JsonObject();
+            procedure.addProperty("name", failure.function().getName(true));
+            procedure.addProperty("address", canonicalAddress(failure.function().getEntryPoint()));
+            item.add("procedure", procedure);
+            item.addProperty("code", failure.code());
+            String reason = failure.reason().isEmpty() ? "Ghidra reported no reason." : failure.reason();
+            item.addProperty("reason", reason.length() <= MAX_TYPE_REFERENCE_FAILURE_REASON ? reason
+                : reason.substring(0, MAX_TYPE_REFERENCE_FAILURE_REASON - 1) + "\u2026");
+            failedFunctions.add(item);
+        }
+        coverage.add("failed_functions", failedFunctions);
+        coverage.addProperty("max_functions", maxFunctions);
+        coverage.addProperty("complete", skipped == 0 && failed == 0);
+        JsonObject result = new JsonObject();
+        result.add("type", type);
+        result.add("field", fieldName == null ? JsonNull.INSTANCE : GSON.toJsonTree(fieldName));
+        result.add("references", references);
+        result.addProperty("total_references", ordered.size());
+        result.add("next_cursor", end < ordered.size() ? GSON.toJsonTree(Integer.toString(end)) : JsonNull.INSTANCE);
+        result.add("coverage", coverage);
+        List<String> limitations = new ArrayList<>(List.of(
+            "Rows come from defined listing data, applied function signatures and variables, and decompiled C of the examined functions. A field access in a function that was not examined, or that the decompiler did not type as the selected type, is not reported; no rows with incomplete coverage is not evidence that nothing uses the type.",
+            "access is read, write or read-write when the field address reaches a LOAD or STORE in the decompiler's p-code, address-of when it flows elsewhere, declaration for typed data, parameters, locals and return types, and unknown otherwise. It describes this decompilation, not runtime behavior."
+        ));
+        if (!discover)
+            limitations.add("Type discovery did not run: only functions whose applied signature or variables use the type were decompiled. Pass discover_types true to also examine their callers and functions holding typed data of the type.");
+        if (skipped > 0)
+            limitations.add(skipped + " candidate functions were not decompiled because max_functions (" + maxFunctions + ") was reached; raise max_functions or narrow with procedure.");
+        if (failed > 0)
+            limitations.add(failed + " candidate functions could not be decompiled and were counted against max_functions without rows" +
+                (failed > failures.size() ? "; coverage.failed_functions names the first " + failures.size() : "; coverage.failed_functions names each one") +
+                " with Ghidra's reason. For decompile_timed_out raise ghidra.decompile_timeout_seconds; for decompile_failed follow the reported payload recovery.");
+        result.add("limitations", GSON.toJsonTree(limitations));
+        return result;
+    }
+
+    private static void addTypeReference(Map<String, TypeReferenceRow> rows, TypeReferenceRow row) {
+        String key = canonicalAddress(row.address()) + "\u0000" + row.matched() + "\u0000" + row.access() + "\u0000" + row.source();
+        rows.putIfAbsent(key, row);
+    }
+
+    private static DataType withoutTypedefs(DataType type) {
+        DataType current = type;
+        Set<DataType> seen = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+        while (current instanceof ghidra.program.model.data.TypeDef alias && seen.add(current))
+            current = alias.getDataType();
+        return current;
+    }
+
+    /**
+     * The type itself, or the type reached through pointers, arrays and
+     * typedefs. The walk follows the whole chain rather than stopping at a
+     * depth: Ghidra may hold chains deeper than MAX_C_TYPE_DEPTH, the bound
+     * REA applies only to the types it defines. Past that depth it tracks the
+     * types it visited, so a cyclic chain ends instead of looping.
+     */
+    private static boolean usesType(DataType candidate, DataType selected) {
+        DataType current = candidate;
+        Set<DataType> seen = null;
+        for (int depth = 0; current != null; depth++) {
+            if (sameDataType(current, selected)) return true;
+            if (depth >= MAX_C_TYPE_DEPTH) {
+                if (seen == null) seen = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+                if (!seen.add(current)) return false;
+            }
+            if (current instanceof ghidra.program.model.data.Pointer pointer) current = pointer.getDataType();
+            else if (current instanceof ghidra.program.model.data.Array array) current = array.getDataType();
+            else if (current instanceof ghidra.program.model.data.TypeDef alias) current = alias.getDataType();
+            else return false;
+        }
+        return false;
+    }
+
+    /**
+     * Identity of a database type: the same object, or the same category path
+     * and name. Structural equivalence is not identity for a named type: a
+     * typedef and its base, or two same-shaped structures in different
+     * categories, are different types. Pointers and arrays are unnamed derived
+     * types, so they compare by what they derive from.
+     */
+    private static boolean sameDataType(DataType candidate, DataType selected) {
+        if (candidate == selected) return true;
+        if (candidate instanceof ghidra.program.model.data.Pointer || candidate instanceof ghidra.program.model.data.Array)
+            return candidate.isEquivalent(selected);
+        return candidate.getDataTypePath().equals(selected.getDataTypePath());
+    }
+
+    private static boolean typeHasMember(DataType type, String name) {
+        if (type instanceof ghidra.program.model.data.Composite composite) {
+            for (ghidra.program.model.data.DataTypeComponent component : composite.getDefinedComponents())
+                if (name.equals(component.getFieldName())) return true;
+            return false;
+        }
+        if (type instanceof ghidra.program.model.data.Enum enumeration) return enumeration.contains(name);
+        return false;
+    }
+
+    private void collectDecompiledTypeReferences(
+            Map<String, TypeReferenceRow> rows,
+            DecompileResults results,
+            Function function,
+            DataType selected,
+            DataType declared,
+            DataType target,
+            String fieldName,
+            String source) throws CancelledException {
+        ClangTokenGroup markup = results.getCCodeMarkup();
+        List<ClangNode> tokens = new ArrayList<>();
+        markup.flatten(tokens);
+        boolean enumeration = target instanceof ghidra.program.model.data.Enum;
+        for (ClangNode node : tokens) {
+            monitor.checkCancelled();
+            if (node instanceof ClangFieldToken field && !enumeration) {
+                DataType owner = field.getDataType();
+                if (owner == null || !usesType(owner, target)) continue;
+                String name = field.getText();
+                if (fieldName != null && !fieldName.equals(name)) continue;
+                PcodeOp op = field.getPcodeOp();
+                Address address = op != null ? op.getSeqnum().getTarget() : field.getMinAddress();
+                if (address == null) address = function.getEntryPoint();
+                addTypeReference(rows, new TypeReferenceRow(address, function, fieldAccessKind(op), name, source));
+            } else if (node instanceof ClangVariableToken variable && enumeration) {
+                Varnode varnode = variable.getVarnode();
+                if (varnode == null || !varnode.isConstant() || variable.getHighVariable() == null) continue;
+                if (!usesType(variable.getHighVariable().getDataType(), target)) continue;
+                String name = variable.getText();
+                if (fieldName != null ? !fieldName.equals(name) : !((ghidra.program.model.data.Enum) target).contains(name)) continue;
+                PcodeOp op = variable.getPcodeOp();
+                Address address = op != null ? op.getSeqnum().getTarget() : variable.getMinAddress();
+                if (address == null) address = function.getEntryPoint();
+                addTypeReference(rows, new TypeReferenceRow(address, function, "unknown", name, source));
+            }
+        }
+        if (fieldName != null || results.getHighFunction() == null) return;
+        Iterator<HighSymbol> symbols = results.getHighFunction().getLocalSymbolMap().getSymbols();
+        while (symbols.hasNext()) {
+            HighSymbol symbol = symbols.next();
+            if (symbol.getDataType() == null || !usesType(symbol.getDataType(), declared)) continue;
+            Address declaredAt = symbol.getPCAddress() != null ? symbol.getPCAddress() : function.getEntryPoint();
+            addTypeReference(rows, new TypeReferenceRow(declaredAt, function, "declaration", selected.getName(), source));
+        }
+    }
+
+    /** How the decompiler's p-code uses the address a field token computes. */
+    private static String fieldAccessKind(PcodeOp op) {
+        if (op == null) return "unknown";
+        if (op.getOpcode() == PcodeOp.LOAD) return "read";
+        if (op.getOpcode() == PcodeOp.STORE) return "write";
+        if (op.getOutput() == null) return "unknown";
+        boolean[] uses = new boolean[3]; // read, write, escape
+        classifyFieldAddress(op.getOutput(), uses, 0);
+        if (uses[0] && uses[1]) return "read-write";
+        if (uses[1]) return "write";
+        if (uses[0]) return "read";
+        return uses[2] ? "address-of" : "unknown";
+    }
+
+    private static void classifyFieldAddress(Varnode address, boolean[] uses, int depth) {
+        Iterator<PcodeOp> descendants = address.getDescendants();
+        while (descendants.hasNext()) {
+            PcodeOp use = descendants.next();
+            int opcode = use.getOpcode();
+            if (opcode == PcodeOp.LOAD && use.getInput(1) == address) uses[0] = true;
+            else if (opcode == PcodeOp.STORE && use.getInput(1) == address) uses[1] = true;
+            else if ((opcode == PcodeOp.PTRSUB || opcode == PcodeOp.PTRADD || opcode == PcodeOp.CAST ||
+                    opcode == PcodeOp.COPY || opcode == PcodeOp.INT_ADD) &&
+                use.getOutput() != null && depth < MAX_FIELD_ACCESS_DEPTH)
+                classifyFieldAddress(use.getOutput(), uses, depth + 1);
+            else uses[2] = true;
+        }
     }
 
     private static String dataTypeKind(DataType type) {

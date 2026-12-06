@@ -34,6 +34,7 @@ export type DirectAnalysisTool =
   | "read_function_instructions"
   | "inspect_native_instruction"
   | "inspect_native_data_type"
+  | "find_native_type_references"
   | "resolve_native_call_targets"
   | "analyze_function"
   | "inspect_native_api"
