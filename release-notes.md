@@ -1495,6 +1495,7 @@
 * **elf:** share binary record fixtures ([#15486](https://github.com/morluto/rea/issues/15486)) ([f2e7bb4](https://github.com/morluto/rea/commit/f2e7bb43d7f9ac023dbec10484c5cd3702e473fa))
 * **elf:** share in-memory byte source fixtures ([#16966](https://github.com/morluto/rea/issues/16966)) ([b23d294](https://github.com/morluto/rea/commit/b23d29406199ee9cb64b087f20649e3611fdce61))
 * **elf:** share ordered import name expectations ([#16675](https://github.com/morluto/rea/issues/16675)) ([fdbcb29](https://github.com/morluto/rea/commit/fdbcb29c0c4a3f363984d90df825a2ba03fabf8e))
+* **elf:** share single-export fixtures ([#17322](https://github.com/morluto/rea/issues/17322)) ([0d425cc](https://github.com/morluto/rea/commit/0d425cc445c2405fa597035eff9f116046caa2ef))
 * **entropy:** share zero-filled file fixtures ([#16366](https://github.com/morluto/rea/issues/16366)) ([16516cd](https://github.com/morluto/rea/commit/16516cd5b321301b1a83c19314eb9f93b5964b2a))
 * **environment-state:** share timestamp-order fixtures ([#15498](https://github.com/morluto/rea/issues/15498)) ([569c4fb](https://github.com/morluto/rea/commit/569c4fbe9614cf2806333344ef9b6d322fe62e3e))
 * **environment:** reuse numbered UUID fixtures ([#16948](https://github.com/morluto/rea/issues/16948)) ([313bb76](https://github.com/morluto/rea/commit/313bb76bcda8081f0e9ecf10566738c2d8a34abf))
