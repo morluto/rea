@@ -16,6 +16,7 @@ import { megaDriveRom } from "../../../../src/domain/megaDriveRom.fixture.js";
 import { mqlProgram } from "../../../../src/domain/mqlProgram.fixture.js";
 import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
 import { psxExe } from "../../../../src/domain/psxExe.fixture.js";
+import { chromiumPak } from "../../../../src/domain/chromiumPak.fixture.js";
 import { windowsShortcutBytes } from "../../../fixtures/binaryDiagnostics/windowsShortcut.js";
 import { baml, bamlDocument, knownType } from "../../../fixtures/baml.js";
 import { createSqliteDatabaseFixture } from "../../../fixtures/sqlite/database.js";
@@ -376,6 +377,44 @@ it("inventories a PS-X EXE as psx-exe without executing it", async () => {
     inventory?.occurrences.find((row) => row.logical_path === "text.bin")
       ?.format_metadata,
   ).toEqual({ kind: "psx-exe-entry", role: "text", load_address: 0x8001_0000 });
+});
+
+it("inventories a Chromium resource pack as chromium-pak without decompressing it", async () => {
+  const directory = await createTestTempDirectory("rea-chromium-pak-");
+  const path = await writeBytes("resources.pak", () => chromiumPak())(
+    directory,
+  );
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+
+  expect(inspection.subject.root_format).toBe("chromium-pak");
+  const inventory = inspection.substeps[0]?.evidence.normalized_result;
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "chromium-pak",
+    version: 5,
+    resource_count: 4,
+    alias_count: 1,
+  });
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === "205")
+      ?.format_metadata,
+  ).toMatchObject({
+    compression: "brotli",
+    declared_uncompressed_bytes: 0x1234,
+  });
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === "150")
+      ?.format_metadata,
+  ).toMatchObject({ alias_of: 101 });
 });
 
 it.each([

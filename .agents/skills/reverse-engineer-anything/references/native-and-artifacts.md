@@ -1281,6 +1281,18 @@ truncated with the offset where it ends. Nothing is executed. `raw-binary`
 does not admit MIPS, so REA does not disassemble `text.bin`. See
 [PlayStation executables](https://github.com/morluto/rea/blob/main/docs/guides/firmware/psx-exe.md).
 
+Chromium resource packs (`chromium-pak`: `resources.pak`,
+`chrome_100_percent.pak`, `locales/*.pak` beside Chrome and Electron or CEF
+apps) are claimed by the version 4 or 5 table layout Chromium's writer
+produces, not the filename, and use the same inspection and extraction
+workflows. Each resource and each version 5 alias is a member named by its
+decimal ID; an alias serves its resource's bytes. Member metadata names the
+gzip, brotli or zstd codec from the leading bytes and the size in Chromium's
+brotli header; nothing is decompressed. IDs out of order or bytes after the
+last resource leave coverage `unknown`. Microsoft Edge's 32-bit pack layout
+is not claimed. See
+[Chromium resource packs](https://github.com/morluto/rea/blob/main/docs/guides/javascript/chromium-pak.md).
+
 Legacy Qualcomm MBN boot images (`sbl1.mbn`, `aboot.mbn`, `tz.mbn`) use the
 same inspection and extraction workflows. The header has no magic; REA claims
 it only when version 3, 5 or 6 sizes and pointers are self-consistent.

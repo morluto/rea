@@ -208,6 +208,8 @@ const PATH_SCOPES = {
     "src/domain/n64Rom*.ts",
     "src/artifacts/PsxExeArtifactReader*.ts",
     "src/domain/psxExe*.ts",
+    "src/artifacts/ChromiumPakArtifactReader*.ts",
+    "src/domain/chromiumPak*.ts",
     "src/hopper/BridgeLauncher.ts",
     "src/hopper/HopperErrors.ts",
     "tests/boundary/providers/hopper/hopperMacLaunchArguments.test.ts",

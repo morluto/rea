@@ -21,6 +21,7 @@ import { gameBoyRomRecognition } from "./gameBoyRomHeader.js";
 import { gbaRomRecognition } from "./gbaRomHeader.js";
 import { n64RomRecognition } from "./n64Rom.js";
 import { psxExeRecognition } from "./psxExe.js";
+import { chromiumPakRecognition } from "./chromiumPak.js";
 import { hasNdsHeader } from "./ndsRom.js";
 import {
   hasIso9660Signature,
@@ -86,6 +87,7 @@ export type RecognizedArtifactFormat = Extract<
   | "mega-drive-rom"
   | "n64-rom"
   | "psx-exe"
+  | "chromium-pak"
   | "zip"
   | "godot-pck"
   | "unityfs"
@@ -449,6 +451,9 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
       hasQualcommMbnHeader(prefix, fileSize)
         ? { state: "recognized", format: "qualcomm-mbn" }
         : undefined,
+    // No magic beyond a version word: the writer's table layout claims a
+    // Chromium resource pack, so it runs after every other format.
+    whenClaimed("chromium-pak", chromiumPakRecognition),
   ];
 
 /**

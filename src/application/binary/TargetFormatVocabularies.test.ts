@@ -111,6 +111,7 @@ const TARGETS: TargetFixtures = {
   "mega-drive-rom": { ...archive, format: "mega-drive-rom" },
   "n64-rom": { ...archive, format: "n64-rom" },
   "psx-exe": { ...archive, format: "psx-exe" },
+  "chromium-pak": { ...archive, format: "chromium-pak" },
   "godot-pck": { ...archive, format: "godot-pck" },
   unityfs: { ...archive, format: "unityfs" },
   wxapkg: { ...archive, format: "wxapkg" },

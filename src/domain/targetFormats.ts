@@ -25,6 +25,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "mega-drive-rom": "archive",
   "n64-rom": "archive",
   "psx-exe": "archive",
+  "chromium-pak": "archive",
   "godot-pck": "archive",
   unityfs: "archive",
   wxapkg: "archive",
