@@ -120,6 +120,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "evtx",
   "sqlite",
   "windows-shortcut",
+  "perf-data",
   "python-pyc",
   "baml",
   "devicetree",

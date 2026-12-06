@@ -835,6 +835,11 @@ const STANDALONE_FORMAT_READERS = {
     rationale:
       "Read the Shell Link target, arguments and ExtraData without resolving or executing it.",
   },
+  "perf-data": {
+    operation: "inspect_perf_data",
+    rationale:
+      "Read perf recording headers, event attributes and identifiers without replay.",
+  },
   baml: {
     operation: "inspect_baml",
     rationale:
