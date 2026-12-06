@@ -1176,6 +1176,7 @@
 * **release:** share metadata report assembly ([#17536](https://github.com/morluto/rea/issues/17536)) ([4496836](https://github.com/morluto/rea/commit/4496836f879e22fdeb8c52790ef6c7e7497f4969))
 * **release:** share reviewed commit resolution ([#16047](https://github.com/morluto/rea/issues/16047)) ([cf93b37](https://github.com/morluto/rea/commit/cf93b37240206a65957f6a0c9763c24175186ce8))
 * **resources:** reuse artifact cleanup failure composition ([#15459](https://github.com/morluto/rea/issues/15459)) ([b7ad8b4](https://github.com/morluto/rea/commit/b7ad8b4b219b2f26bae78ed4194b9ec966032034))
+* reuse producer summary schemas ([#17621](https://github.com/morluto/rea/issues/17621)) ([b054392](https://github.com/morluto/rea/commit/b0543929fda8c5ea677ff35e72a62aea19c274c1))
 * reuse shared record guards ([#17618](https://github.com/morluto/rea/issues/17618)) ([ae7fdef](https://github.com/morluto/rea/commit/ae7fdefa85f3608c03ad0de8f8d0c7a4270f1a0f))
 * **rom:** reuse handheld parser image types ([#17124](https://github.com/morluto/rea/issues/17124)) ([ec9f142](https://github.com/morluto/rea/commit/ec9f14206085f20a427c9d79f1b00ac4fa506219))
 * **rom:** share byte-to-hex projection ([#17014](https://github.com/morluto/rea/issues/17014)) ([57a3316](https://github.com/morluto/rea/commit/57a33161a36411c796049312045bd5a3dea0d265))
