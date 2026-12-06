@@ -119,6 +119,7 @@ import {
 } from "./GhidraSessionValues.js";
 import type { Result } from "../domain/result.js";
 import { GhidraSessionError } from "./GhidraSessionError.js";
+import { GhidraRemoteError } from "./protocol.js";
 import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 import { silentLogger } from "../logger.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -1901,7 +1902,7 @@ describe("Ghidra result projection", () => {
   });
 });
 
-const remoteFailure = (remoteCode: string, message: string) =>
+const remoteFailure = (remoteCode: string, message: string, cause?: unknown) =>
   provider(installationHost(), () => ({
     start: () => Promise.resolve(ok(sessionInfo())),
     callTool: () =>
@@ -1911,7 +1912,7 @@ const remoteFailure = (remoteCode: string, message: string) =>
             "remote",
             message,
             { remote_code: remoteCode },
-            { remoteCode },
+            { remoteCode, ...(cause === undefined ? {} : { cause }) },
           ),
         ),
       ),
@@ -2660,6 +2661,107 @@ describe("Ghidra instruction search", () => {
     });
     expect(projected).not.toHaveProperty("recovery");
   });
+
+  it.each(["mnemonic", "operand"] as const)(
+    "projects an invalid %s regex to that field path",
+    async (field) => {
+      const message =
+        "Invalid regex pattern [: Unclosed character class at index 0";
+      const client = await createElfClient(
+        remoteFailure(
+          "invalid_regex_pattern",
+          message,
+          new GhidraRemoteError(
+            "invalid_regex_pattern",
+            message,
+            undefined,
+            undefined,
+            field,
+          ),
+        ),
+      );
+      onTestFinished(async () => {
+        await client.close();
+      });
+      const result = await client.execute("search_instructions", {
+        [field]: "[",
+        mode: "regex",
+      });
+      if (result.ok) throw new Error("Expected an invalid regex refusal");
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "invalid_request",
+        retryable: false,
+        message,
+        details: {
+          operation: "search_instructions",
+          issues: [{ path: [field], reason: "invalid_format", message }],
+        },
+      });
+    },
+  );
+
+  it("does not attribute an unlabelled search_instructions regex failure to pattern", async () => {
+    const message =
+      "Invalid regex pattern [: Unclosed character class at index 0";
+    const client = await createElfClient(
+      remoteFailure("invalid_regex_pattern", message),
+    );
+    onTestFinished(async () => {
+      await client.close();
+    });
+    const result = await client.execute("search_instructions", {
+      mnemonic: "[",
+      mode: "regex",
+    });
+    if (result.ok) throw new Error("Expected an invalid regex refusal");
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "invalid_request",
+      message,
+      details: {
+        operation: "search_instructions",
+        issues: [{ path: [], reason: "invalid_format", message }],
+      },
+    });
+  });
+
+  it.each([undefined, "pattern"] as const)(
+    "keeps the pattern issue path for search_strings (field: %s)",
+    async (field) => {
+      const message =
+        "Invalid regex pattern [: Unclosed character class at index 0";
+      const client = await createElfClient(
+        remoteFailure(
+          "invalid_regex_pattern",
+          message,
+          field === undefined
+            ? undefined
+            : new GhidraRemoteError(
+                "invalid_regex_pattern",
+                message,
+                undefined,
+                undefined,
+                field,
+              ),
+        ),
+      );
+      onTestFinished(async () => {
+        await client.close();
+      });
+      const result = await client.execute("search_strings", {
+        pattern: "[",
+        mode: "regex",
+      });
+      if (result.ok) throw new Error("Expected an invalid regex refusal");
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "invalid_request",
+        message,
+        details: {
+          operation: "search_strings",
+          issues: [{ path: ["pattern"], reason: "invalid_format", message }],
+        },
+      });
+    },
+  );
 });
 
 describe("Ghidra decompiler failure projection", () => {

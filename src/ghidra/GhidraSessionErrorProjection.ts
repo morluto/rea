@@ -495,12 +495,22 @@ const projectPrimarySessionError = (
   if (
     failure.kind === "remote" &&
     failure.remoteCode === "invalid_regex_pattern"
-  )
+  ) {
+    const field =
+      failure.cause instanceof GhidraRemoteError
+        ? failure.cause.field
+        : undefined;
     // The bridge message already names the pattern and Java's syntax error.
     return invalidRegexPatternError(operation, failure.message, {
       ...context,
       userMessage: failure.message,
+      ...(field !== undefined
+        ? { path: [field] }
+        : operation === "search_instructions"
+          ? { path: [] }
+          : {}),
     });
+  }
   // The bridge reports not_found only for a `document` that is not the
   // open program; the caller selects the current one.
   if (failure.kind === "remote" && failure.remoteCode === "not_found")

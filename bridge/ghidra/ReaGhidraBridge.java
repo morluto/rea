@@ -1315,8 +1315,14 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return value;
     }
 
-    private static ValueMatcher instructionTextMatcher(String text, boolean regex, boolean caseSensitive, boolean whole) {
-        if (regex) return regexMatcher(text, caseSensitive);
+    private static ValueMatcher instructionTextMatcher(
+        String field,
+        String text,
+        boolean regex,
+        boolean caseSensitive,
+        boolean whole
+    ) {
+        if (regex) return regexMatcher(field, text, caseSensitive);
         if (whole) return value -> caseSensitive ? value.equals(text) : value.equalsIgnoreCase(text);
         return value -> {
             if (caseSensitive) return value.contains(text);
@@ -1354,9 +1360,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
         int limit = requireBoundedInteger(params, "limit", 1, 1000);
         int maxInstructions = requireBoundedInteger(params, "max_instructions", 1, Integer.MAX_VALUE);
         ValueMatcher mnemonicMatcher = mnemonicText == null ? null
-            : instructionTextMatcher(mnemonicText, regex, caseSensitive, true);
+            : instructionTextMatcher("mnemonic", mnemonicText, regex, caseSensitive, true);
         ValueMatcher operandMatcher = operandText == null ? null
-            : instructionTextMatcher(operandText, regex, caseSensitive, false);
+            : instructionTextMatcher("operand", operandText, regex, caseSensitive, false);
         long scalarBits = scalarValue == null ? 0 : scalarValue.longValue();
         long maskBits = maskValue == null ? -1L : maskValue.longValue();
 
@@ -4684,7 +4690,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 throw new RequestFailure("invalid_request", "ASCII candidate applies only to insensitive literals");
             matcher = mode.equals("literal")
                 ? literalMatcher(expression)
-                : regexMatcher(expression, caseSensitive);
+                : regexMatcher("pattern", expression, caseSensitive);
         }
         if (procedureSearch) {
             // Search the names exact lookup accepts, keeping one row per
@@ -8644,7 +8650,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return -1;
     }
 
-    private static ValueMatcher regexMatcher(String expression, boolean caseSensitive) {
+    private static ValueMatcher regexMatcher(String field, String expression, boolean caseSensitive) {
         Pattern pattern;
         try {
             pattern = Pattern.compile(
@@ -8657,7 +8663,11 @@ public final class ReaGhidraBridge extends HeadlessScript {
             // without retaining its cause. This producer reason is not bad syntax.
             if (exception.getDescription().equals("Stack overflow during pattern compilation"))
                 throw regexStackExhausted(expression, "compiling");
-            throw new RequestFailure("invalid_regex_pattern", "Invalid regex pattern " + expression + ": " + exception.getDescription() + " at index " + exception.getIndex());
+            throw RequestFailure.forField(
+                "invalid_regex_pattern",
+                "Invalid regex pattern " + expression + ": " + exception.getDescription() + " at index " + exception.getIndex(),
+                field
+            );
         }
         catch (StackOverflowError exhausted) {
             throw regexStackExhausted(expression, "compiling");
@@ -8933,6 +8943,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         error.addProperty("message", failure.getMessage());
         if (failure.candidates != null) error.add("candidates", failure.candidates);
         if (failure.requiredValue != null) error.addProperty("required_value", failure.requiredValue);
+        if (failure.field != null) error.addProperty("field", failure.field);
         JsonObject response = new JsonObject();
         response.addProperty("id", id);
         response.addProperty("ok", false);
@@ -9303,28 +9314,38 @@ public final class ReaGhidraBridge extends HeadlessScript {
         private final String code;
         /** Every matching selector candidate, for an ambiguous selection only. */
         private final JsonArray candidates;
-
-        RequestFailure(String code, String message) {
-            this(code, message, null);
-        }
-
         /** The measured value a per-call control must admit, for a bounded refusal only. */
         private final Integer requiredValue;
+        /** The failing request parameter name, when one code covers multiple fields. */
+        private final String field;
+
+        RequestFailure(String code, String message) {
+            this(code, message, null, null, null);
+        }
 
         RequestFailure(String code, String message, JsonArray candidates) {
-            this(code, message, candidates, null);
+            this(code, message, candidates, null, null);
         }
 
         RequestFailure(String code, String message, JsonArray candidates, Integer requiredValue) {
+            this(code, message, candidates, requiredValue, null);
+        }
+
+        RequestFailure(String code, String message, JsonArray candidates, Integer requiredValue, String field) {
             super(message);
             this.code = code;
             this.candidates = candidates;
             this.requiredValue = requiredValue;
+            this.field = field;
+        }
+
+        static RequestFailure forField(String code, String message, String field) {
+            return new RequestFailure(code, message, null, null, field);
         }
 
         /** The same failure, its facts kept, with context before its message. */
         RequestFailure prefixed(String context) {
-            return new RequestFailure(code, context + getMessage(), candidates, requiredValue);
+            return new RequestFailure(code, context + getMessage(), candidates, requiredValue, field);
         }
     }
 
