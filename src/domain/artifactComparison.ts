@@ -1,5 +1,6 @@
 import { appendToMapList } from "./appendToMapList.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
+import { uniqueSorted } from "./canonicalOrdering.js";
 import { z } from "zod";
 
 import {
@@ -222,18 +223,16 @@ export const compareArtifacts = (
     right_manifest_id: right.inventory.manifest.manifest_id,
     summary,
     changes,
-    integrity_mismatch_evidence_ids: [
-      ...new Set(
-        [left, right].flatMap((source) =>
-          source.inventory.occurrences.some(
-            (occurrence) => occurrence.hash_status === "mismatched",
-          )
-            ? source.evidence.map((record) => record.evidence_id)
-            : [],
-        ),
+    integrity_mismatch_evidence_ids: uniqueSorted(
+      [left, right].flatMap((source) =>
+        source.inventory.occurrences.some(
+          (occurrence) => occurrence.hash_status === "mismatched",
+        )
+          ? source.evidence.map((record) => record.evidence_id)
+          : [],
       ),
-    ].sort(compareUnicodeCodePoints),
-    limitations: [...new Set(limitations)].sort(compareUnicodeCodePoints),
+    ),
+    limitations: uniqueSorted(limitations),
   });
 };
 
