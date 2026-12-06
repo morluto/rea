@@ -1217,6 +1217,12 @@ it("retains native Inspector verification on every documented package host", asy
   }
 });
 
+const appleVerificationCase = (path: string) =>
+  [
+    path,
+    { code: true, apple: true, package: false, runtime: false },
+  ] satisfies [string, object];
+
 it.each([
   [
     "src/evm/client.ts",
@@ -1441,22 +1447,14 @@ it.each([
     "src/artifacts/NativeDmgArtifactReader.ts",
     { code: true, runtime: true, apple: true, package: false, evm: false },
   ],
-  [
+  appleVerificationCase(
     "tests/acceptance/artifactDmgAttachmentRecoveryCli.test.ts",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
-  [
-    "tests/process-global/dmgCancellationReason.test.ts",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
-  [
+  ),
+  appleVerificationCase("tests/process-global/dmgCancellationReason.test.ts"),
+  appleVerificationCase(
     "tests/boundary/providers/native/nativeDmgArtifactReader.test.ts",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
-  [
-    "scripts/verify/apple/example.mjs",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
+  ),
+  appleVerificationCase("scripts/verify/apple/example.mjs"),
   [
     "src/process/WindowsExecutable.ts",
     { code: true, runtime: true, package: true },
@@ -1591,26 +1589,15 @@ it.each([
     "scripts/verify-claude-client.mjs",
     { code: true, runtime: false, package: false, browser: false },
   ],
-  [
+  appleVerificationCase(
     "tests/boundary/process/darwinProcessRunTokenReader.test.ts",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
-  [
-    "tests/boundary/cli/nativePlistCli.test.ts",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
-  [
-    "tests/boundary/process/nativeUiVerifierLane.test.ts",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
-  [
+  ),
+  appleVerificationCase("tests/boundary/cli/nativePlistCli.test.ts"),
+  appleVerificationCase("tests/boundary/process/nativeUiVerifierLane.test.ts"),
+  appleVerificationCase(
     "tests/boundary/providers/native/nativeUiOffscreenWindow.test.ts",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
-  [
-    "tests/conformance/native/ui-offscreen.swift",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
+  ),
+  appleVerificationCase("tests/conformance/native/ui-offscreen.swift"),
   [
     "src/artifacts/InesArtifactReader.ts",
     { code: true, apple: true, package: false, runtime: true },
@@ -1619,22 +1606,10 @@ it.each([
     "src/domain/inesContainer.ts",
     { code: true, apple: true, docs: true, package: false, runtime: true },
   ],
-  [
-    "tests/fixtures/ines.ts",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
-  [
-    "tests/acceptance/inesContainer.test.ts",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
-  [
-    "tests/boundary/filesystem/inesArtifact.test.ts",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
-  [
-    "tests/boundary/filesystem/inesCancellation.test.ts",
-    { code: true, apple: true, package: false, runtime: false },
-  ],
+  appleVerificationCase("tests/fixtures/ines.ts"),
+  appleVerificationCase("tests/acceptance/inesContainer.test.ts"),
+  appleVerificationCase("tests/boundary/filesystem/inesArtifact.test.ts"),
+  appleVerificationCase("tests/boundary/filesystem/inesCancellation.test.ts"),
   ...[
     "scripts/ci/qualified-package-envelope.mjs",
     "scripts/ci/prepare-npm-publication.mjs",

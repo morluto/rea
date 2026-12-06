@@ -73,32 +73,27 @@ interface RelativeSpanDescriptor {
   readonly stride: number;
 }
 
-type SvdRegItemTemplate =
+type SvdRegItemTemplate = {
+  readonly name: string | null;
+  readonly derivedFrom: string | null;
+  readonly relOffset: number;
+  readonly ownSizeBits: number | null;
+  readonly dimIndex: string | null;
+  readonly expandedFrames: bigint;
+  readonly hasDerivedRef: boolean;
+} & (
   | {
       readonly kind: "register";
-      readonly name: string | null;
-      readonly derivedFrom: string | null;
-      readonly relOffset: number;
-      readonly ownSizeBits: number | null;
       readonly dim: number | null;
       readonly dimIncrement: number | null;
-      readonly dimIndex: string | null;
-      readonly expandedFrames: bigint;
-      readonly hasDerivedRef: boolean;
     }
   | {
       readonly kind: "cluster";
-      readonly name: string | null;
-      readonly derivedFrom: string | null;
-      readonly relOffset: number;
-      readonly ownSizeBits: number | null;
       readonly dim: number;
       readonly dimIncrement: number;
-      readonly dimIndex: string | null;
       readonly children: readonly SvdRegItemTemplate[];
-      readonly expandedFrames: bigint;
-      readonly hasDerivedRef: boolean;
-    };
+    }
+);
 
 interface RawSvdPeripheral {
   readonly name: string;

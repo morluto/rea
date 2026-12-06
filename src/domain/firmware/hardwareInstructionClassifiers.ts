@@ -83,12 +83,14 @@ const describeArmSystemReg = (
   return { target: fullUpper, description: null, basis: "architecture_manual" };
 };
 
-const ARM_SHARED_CONTROL_OPS: Readonly<
+type FixedInstructionTable = Readonly<
   Record<
     string,
     { readonly category: HardwareChannelCategory; readonly description: string }
   >
-> = {
+>;
+
+const ARM_SHARED_CONTROL_OPS: FixedInstructionTable = {
   dsb: {
     category: "memory_barrier",
     description: "Data Synchronization Barrier",
@@ -108,12 +110,7 @@ const ARM_SHARED_CONTROL_OPS: Readonly<
   eret: { category: "privilege_or_trap", description: "Exception Return" },
 };
 
-const ARM32_ONLY_CONTROL_OPS: Readonly<
-  Record<
-    string,
-    { readonly category: HardwareChannelCategory; readonly description: string }
-  >
-> = {
+const ARM32_ONLY_CONTROL_OPS: FixedInstructionTable = {
   swi: { category: "privilege_or_trap", description: "Supervisor Call" },
   bkpt: { category: "privilege_or_trap", description: "Software Breakpoint" },
 };
@@ -360,12 +357,7 @@ const MIPS_CP0_MOVES: ReadonlySet<string> = new Set([
   "dmtc0",
 ]);
 
-const MIPS_FIXED_OPS: Readonly<
-  Record<
-    string,
-    { readonly category: HardwareChannelCategory; readonly description: string }
-  >
-> = {
+const MIPS_FIXED_OPS: FixedInstructionTable = {
   eret: { category: "privilege_or_trap", description: "MIPS ERET" },
   deret: { category: "privilege_or_trap", description: "MIPS DERET" },
   syscall: { category: "privilege_or_trap", description: "MIPS SYSCALL" },

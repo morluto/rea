@@ -431,6 +431,25 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_uniffi_library"),
+    {
+      description:
+        "Recover a UniFFI library's objects, methods, functions and checksums from its exports without loading it",
+      ...singleCallerPath,
+      evidenceDelivery: true,
+      fields: { path: { description: "Local PE or ELF library" } },
+    },
+    deliverWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/uniffiLibrary.js")
+        ).createUniffiLibraryService(),
+      "rea-uniffi-library",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("inspect_pe_resources"),
     {
       description:

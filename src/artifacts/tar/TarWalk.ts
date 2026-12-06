@@ -286,6 +286,12 @@ export const walkTar = async (
     endOffset = offset;
     if (detail !== undefined) limitations.push(detail);
   };
+  const stopMalformedMember = (offset: number, reason: string) =>
+    stop(
+      "malformed",
+      offset,
+      `Tar ${reason} at offset ${String(offset)}; members after it were not inventoried.`,
+    );
   try {
     for (let index = 0; endState === undefined; index++) {
       if (index % 256 === 255) await setImmediate();
@@ -347,11 +353,7 @@ export const walkTar = async (
       if (parsed.state === "invalid") {
         if (headerOffset === 0)
           throw tarFormatFailure(`first ${parsed.reason}`, 0);
-        stop(
-          "malformed",
-          headerOffset,
-          `Tar ${parsed.reason} at offset ${String(headerOffset)}; members after it were not inventoried.`,
-        );
+        stopMalformedMember(headerOffset, parsed.reason);
         break;
       }
       const header = parsed.header;
@@ -382,11 +384,7 @@ export const walkTar = async (
       if (size === null || tarPaddedSize(size) > Number.MAX_SAFE_INTEGER) {
         const detail = `member size ${String(declaredSize)} is not a safe byte count`;
         if (headerOffset === 0) throw tarFormatFailure(detail, 0);
-        stop(
-          "malformed",
-          headerOffset,
-          `Tar ${detail} at offset ${String(headerOffset)}; members after it were not inventoried.`,
-        );
+        stopMalformedMember(headerOffset, detail);
         break;
       }
       const dataOffset = stream.position;
@@ -410,11 +408,7 @@ export const walkTar = async (
           paxHeaders++;
           const pax = parsePaxRecords(data);
           if ("reason" in pax) {
-            stop(
-              "malformed",
-              headerOffset,
-              `Tar ${pax.reason} at offset ${String(headerOffset)}; members after it were not inventoried.`,
-            );
+            stopMalformedMember(headerOffset, pax.reason);
             break;
           }
           // Charge each warning before its hex doubles the raw value; the

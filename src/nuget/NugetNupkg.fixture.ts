@@ -5,6 +5,7 @@ import {
   ZipWriter,
 } from "@zip.js/zip.js";
 import { crc32 } from "node:zlib";
+import { addText } from "../domain/zip/zipTextMember.fixture.js";
 
 /** Real ZIP filename carriers and their independent, format-defined readings. */
 const nupkgNameEncodingCases = [
@@ -118,14 +119,6 @@ export const ungroupedNuspec = `<?xml version="1.0" encoding="utf-8"?>
   </metadata>
 </package>
 `;
-
-const addText = async (
-  writer: ZipWriter<Uint8Array>,
-  name: string,
-  text: string,
-): Promise<void> => {
-  await writer.add(name, new TextReader(text), { level: 0 });
-};
 
 /** Inert ZIP with OPC relationships, a .nuspec, and conventional folders. */
 export const nugetNupkgFixture = async (
