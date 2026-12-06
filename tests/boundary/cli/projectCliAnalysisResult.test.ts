@@ -17,6 +17,7 @@ import {
   renderTargetFailureRecovery,
 } from "../../../src/domain/targetFailure.js";
 import { runWithAnalysisRefusalSpelling } from "../../../src/domain/analysisRefusalSpelling.js";
+import { providerAlternativeRemediation } from "../../../src/domain/providerAlternativeRecovery.js";
 import {
   cliRefusalSpelling,
   projectCliCommandOutput,
@@ -529,4 +530,35 @@ it("rewrites conflict recovery input names to CLI flags even after renaming deta
   const directProjected = projectCliCommandOutput(projected, context);
   expect(directProjected.remediation.action).toContain("(path, --binary)");
   expect(directProjected.remediation.action).not.toContain("binary_path");
+});
+
+it("spells a provider alternative with the CLI provider option and keeps the selection", () => {
+  const context = commandProjectionContext("search-bytes");
+  const spelling = cliRefusalSpelling(context);
+  const action = runWithAnalysisRefusalSpelling(spelling, () =>
+    providerAlternativeRemediation({
+      operation: "search_bytes",
+      providerId: "ghidra",
+      targetPath: "/tmp/sample.com",
+      selection: { format: "dos-com" },
+    }),
+  );
+  // The CLI never has an open_binary tool, and its next invocation needs the
+  // provider and the target selection that admitted these bytes.
+  expect(action).not.toContain("open_binary");
+  expect(action).toContain("--provider ghidra");
+  // The selected target inputs stay spelled as the contract admits them, so
+  // the caller reopens the same target under the named provider.
+  expect(action).toContain('format "dos-com"');
+});
+
+it("leaves the MCP provider alternative as the open_binary call", () => {
+  const action = providerAlternativeRemediation({
+    operation: "search_bytes",
+    providerId: "ghidra",
+    targetPath: "/tmp/sample.com",
+    selection: {},
+  });
+  expect(action).toContain('open_binary with provider_id "ghidra"');
+  expect(action).toContain('path "/tmp/sample.com"');
 });

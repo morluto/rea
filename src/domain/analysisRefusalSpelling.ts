@@ -13,12 +13,22 @@ export interface AnalysisRefusalSpelling {
   readonly control: (parameter: string, operation: string) => string;
   /** The next request to `operation` that accepts that control. */
   readonly call: (operation: string) => string;
+  /**
+   * The adapter's name for the request that selects `providerId` for the
+   * next session, such as MCP's `open_binary` argument or a CLI command's
+   * option. Undefined when this adapter has no way to make that selection,
+   * so the recovery omits it instead of naming a request the caller cannot
+   * send.
+   */
+  readonly providerSelection?: (providerId: string) => string | undefined;
 }
 
 /** MCP names a control by its contract field and the call by its tool. */
 export const MCP_REFUSAL_SPELLING: AnalysisRefusalSpelling = {
   control: (parameter) => parameter,
   call: (operation) => `the next ${operation} call`,
+  providerSelection: (providerId) =>
+    `open_binary with provider_id "${providerId}"`,
 };
 
 const spellings = new AsyncLocalStorage<AnalysisRefusalSpelling>();
