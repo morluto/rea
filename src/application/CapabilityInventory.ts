@@ -124,14 +124,6 @@ type Availability = AvailabilityFacts &
         readonly remediation: string | null;
       }
   );
-type AvailabilityModeResult =
-  | (Extract<ToolAvailabilityMode, { available: true }> & {
-      readonly reason: "available";
-    })
-  | (Extract<ToolAvailabilityMode, { available: false }> & {
-      readonly reason: ToolUnavailabilityReason;
-    });
-
 /** Recovery when unavailable modes require different actions. */
 export const MULTI_MODE_REMEDIATION =
   "No mode is currently advertised as available. Inspect each mode's missing operations and remediation.";
@@ -1163,7 +1155,8 @@ const availabilityForModes = (
   defaultMode: string | undefined,
   descriptors: ReadonlyMap<string, ProviderDescriptor>,
 ): Availability => {
-  const modeResults: AvailabilityModeResult[] = declarations.map((mode) => {
+  const failures: Exclude<Availability, { reason: "available" }>[] = [];
+  const modes: ToolAvailabilityMode[] = declarations.map((mode) => {
     const { availability, missingOperations } = composedAvailabilityFor(
       mode.requirements,
       descriptors,
@@ -1172,25 +1165,17 @@ const availabilityForModes = (
       return {
         name: mode.name,
         available: true,
-        reason: availability.reason,
         missing_operations: [],
         remediation: null,
       };
+    failures.push(availability);
     return {
       name: mode.name,
       available: false,
-      reason: availability.reason,
       missing_operations: [...missingOperations],
       remediation: availability.remediation,
     };
   });
-  const modes: ToolAvailabilityMode[] = modeResults.map(
-    ({ reason: _reason, ...mode }) => mode,
-  );
-  const availableMode = modeResults.find((mode) => mode.available);
-  const failures = modeResults.flatMap((mode) =>
-    mode.available ? [] : [mode],
-  );
   const failure = failures.sort(
     (left, right) =>
       availabilityFailurePriority(left.reason) -
@@ -1211,7 +1196,7 @@ const availabilityForModes = (
         }),
     modes,
   };
-  if (availableMode !== undefined)
+  if (modes.some((mode) => mode.available))
     return { ...facts, reason: "available", remediation: null };
   const missingOperations = [
     ...new Set(modes.flatMap((mode) => mode.missing_operations)),
