@@ -301,8 +301,8 @@ export const agentBudgetDelivery = (input: {
   readonly budget: AgentResultBudget;
   readonly recovery: AgentBudgetRecovery;
   readonly failure?: { readonly tool: string };
-  /** The summary was also over the budget, so the result was refused. */
-  readonly withheld?: true;
+  /** Why an over-budget result could not deliver its summary. */
+  readonly withheld?: true | "retention";
 }): AgentBudgetDelivery => {
   const { budget, completeBytes, evidenceId, recovery } = input;
   const source = pageSource(evidenceId, recovery);
@@ -334,11 +334,13 @@ export const agentBudgetDelivery = (input: {
       ? { retention_failure: recovery.reason }
       : {}),
     note:
-      input.withheld === true
-        ? `Complete ${input.operation} Evidence ${evidenceId} is ${sizeAndBudget(completeBytes, budget)}, and its summary is over the budget too, so neither was delivered. Nothing was truncated. ${recoveryNote(recovery)}`
-        : input.failure === undefined
-          ? `Complete ${input.operation} Evidence ${evidenceId} is ${sizeAndBudget(completeBytes, budget)}, so its summary was delivered. Nothing was truncated. ${recoveryNote(recovery)}`
-          : `The complete ${input.failure.tool} failure is ${sizeAndBudget(completeBytes, budget)}, so a bounded summary of it was delivered: details.${OMITTED_FAILURE_DETAILS} names the detail fields left out and details.${TRUNCATED_FAILURE_FIELDS} any shortened text. ${input.operation} Evidence ${evidenceId} holds every fact. ${failureRecoveryNote(recovery)}`,
+      input.withheld === "retention"
+        ? `Complete ${input.operation} Evidence ${evidenceId} is ${sizeAndBudget(completeBytes, budget)}, and its summary could not be retained, so neither was delivered. Nothing was truncated. ${recoveryNote(recovery)}`
+        : input.withheld === true
+          ? `Complete ${input.operation} Evidence ${evidenceId} is ${sizeAndBudget(completeBytes, budget)}, and its summary is over the budget too, so neither was delivered. Nothing was truncated. ${recoveryNote(recovery)}`
+          : input.failure === undefined
+            ? `Complete ${input.operation} Evidence ${evidenceId} is ${sizeAndBudget(completeBytes, budget)}, so its summary was delivered. Nothing was truncated. ${recoveryNote(recovery)}`
+            : `The complete ${input.failure.tool} failure is ${sizeAndBudget(completeBytes, budget)}, so a bounded summary of it was delivered: details.${OMITTED_FAILURE_DETAILS} names the detail fields left out and details.${TRUNCATED_FAILURE_FIELDS} any shortened text. ${input.operation} Evidence ${evidenceId} holds every fact. ${failureRecoveryNote(recovery)}`,
   };
 };
 
