@@ -1,10 +1,11 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { VISUAL_BASIC_PROVIDER } from "../../domain/investigationProviders.js";
 import {
   inspectVisualBasicInputSchema,
   type VisualBasicReport,
+  visualBasicSchema,
 } from "../../domain/native/visualBasic.js";
 import { ok } from "../../domain/result.js";
 import { visualBasicFixture } from "../../native/pe/VisualBasic.fixture.js";
@@ -82,3 +83,20 @@ it.each([
     });
   },
 );
+
+it("checks the provider's report against the output schema once", async () => {
+  const root = await createTestTempDirectory("rea-visual-basic-service-");
+  const path = join(root, "legacy.exe");
+  await writeFile(path, visualBasicFixture().bytes);
+  const parse = vi.spyOn(visualBasicSchema, "parse");
+  const safeParse = vi.spyOn(visualBasicSchema, "safeParse");
+  const service = new VisualBasicService(new VisualBasicProvider());
+  try {
+    expect(await service.inspect({ path })).toMatchObject({ ok: true });
+    expect(parse.mock.calls.length + safeParse.mock.calls.length).toBe(1);
+  } finally {
+    parse.mockRestore();
+    safeParse.mockRestore();
+    await service.close();
+  }
+});
