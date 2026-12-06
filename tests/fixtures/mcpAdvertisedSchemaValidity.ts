@@ -1,4 +1,5 @@
 import { Ajv2020 } from "ajv/dist/2020.js";
+import { isRecord } from "../../src/kernel/isRecord.js";
 import {
   jsonPointerSyntaxProblem,
   jsonPointerTokens,
@@ -69,9 +70,6 @@ export function advertisedSchemaErrors(
     }),
   );
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Resolve a local JSON Pointer reference inside one schema document. */
 export function resolveReference(schema: unknown, reference: string): unknown {
