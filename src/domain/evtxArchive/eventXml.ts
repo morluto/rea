@@ -166,6 +166,25 @@ const stripTrailingPadding = (source: string): string => {
 const stripBoundaryPadding = (source: string): string =>
   stripTrailingPadding(source).trimStart();
 
+/**
+ * The prolog trivia XML allows before the root element: blank lines and
+ * comments. Skipped only to recognise that a damaged payload is a document,
+ * never to find what it declared.
+ */
+const PROLOG_TRIVIA = /^(?:\s|<!--[\s\S]*?-->)*/u;
+
+/**
+ * Whether a payload that failed to parse opens like a document. A comment or
+ * blank line before `<Event>` is legal, so such a payload is a damaged
+ * document rather than a token stream; an instruction that did not resolve to
+ * an element (`<?pi?>`) still marks one. A character reference at the opening
+ * (`&#x3c;Event>`) needs the parse to see the element and is left to it.
+ */
+const opensLikeXmlDocument = (source: string): boolean => {
+  const opening = source.replace(PROLOG_TRIVIA, "");
+  return opensLikeXml(opening) || opening.startsWith("<?");
+};
+
 /** Decoding produced no text at all, as distinct from text that is not a document. */
 const isText = (source: string): boolean =>
   [...source].some((character) => character.trim().length > 0);
@@ -243,15 +262,12 @@ export const readEvtxEventXml = (bytes: Buffer): EvtxEventXmlResult => {
       return { ok: false, problem: "doctype-refused" };
     if (failure.kind === "limit")
       return { ok: false, problem: "element-depth-limit" };
-    // What remains is a payload that decodes to text but has no document to
-    // parse — it does not open like XML once the writer's padding is gone — so
-    // it is a BinXML token stream whose bytes happened to be valid text, not a
-    // damaged document. Unlike a syntax failure this is not reported as
-    // ill-formed, and the check cannot run before the parse: a document may
-    // open after a comment, which only the parser skips, and a character
-    // reference at the opening (`&#x3c;Event>`) makes `documentElement` its
-    // start tag.
-    if (!opensLikeXml(body)) return { ok: false, problem: "binary-xml" };
+    // What remains is a syntax failure. A payload with a document to parse —
+    // one that opens like XML after its prolog trivia — is a damaged document;
+    // one that does not is a BinXML token stream whose bytes happened to be
+    // valid text, and is reported as unsupported rather than ill-formed.
+    if (!opensLikeXmlDocument(body))
+      return { ok: false, problem: "binary-xml" };
     return { ok: false, problem: "not-well-formed" };
   }
   const document = parsed.value;

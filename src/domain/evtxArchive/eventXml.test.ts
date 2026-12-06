@@ -175,6 +175,26 @@ describe("readEvtxEventXml", () => {
     expect(result.ok).toBe(true);
   });
 
+  it("reports a damaged document that opens after a comment as ill-formed", () => {
+    // The parser skips the comment, so the payload is a document; the missing
+    // end tag is damage in it, not evidence of an unsupported token stream.
+    expect(
+      readEvtxEventXml(utf8("<!-- log --><Event><System></Event>")),
+    ).toEqual({ ok: false, problem: "not-well-formed" });
+    expect(
+      readEvtxEventXml(utf8("\n\n<!-- a --><!-- b --><Event><System></Event>")),
+    ).toEqual({ ok: false, problem: "not-well-formed" });
+    // An instruction the parser did not accept still marks a document.
+    expect(readEvtxEventXml(utf8("<?pi foo?><Event><System></Event>"))).toEqual(
+      { ok: false, problem: "not-well-formed" },
+    );
+    // Text that opens with neither trivia nor a tag stays unsupported BinXML.
+    expect(readEvtxEventXml(utf8("junk <Event><System/></Event>"))).toEqual({
+      ok: false,
+      problem: "binary-xml",
+    });
+  });
+
   it("reports a repeated System element rather than choosing one", () => {
     const result = readEvtxEventXml(utf8("<Event><System/><System/></Event>"));
     expect(result).toEqual({ ok: false, problem: "repeated-system-element" });
