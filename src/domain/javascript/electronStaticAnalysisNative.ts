@@ -8,7 +8,7 @@ import { stripQueryAndFragment } from "../artifactPathSyntax.js";
 import type { ElectronNativeAddonBindingFinding } from "./electronStaticAnalysisTypes.js";
 import {
   isTypeOnlyExportSpecifier,
-  isTypeOnlyImportSpecifier,
+  isTypeOnlyImport,
   semanticStaticModuleSource,
 } from "./javascriptModuleDeclaration.js";
 import { addLocatedFinding } from "./javascriptStaticAnalysisFindings.js";
@@ -107,8 +107,7 @@ const inspectStaticBinding = (
     let hasRuntimeSpecifier = node.specifiers.length === 0;
     for (const specifier of node.specifiers) {
       if (
-        (t.isImportSpecifier(specifier) &&
-          isTypeOnlyImportSpecifier(specifier)) ||
+        (t.isImportSpecifier(specifier) && isTypeOnlyImport(specifier)) ||
         (t.isExportSpecifier(specifier) && isTypeOnlyExportSpecifier(specifier))
       )
         continue;
