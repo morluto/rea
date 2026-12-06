@@ -60,6 +60,7 @@
 * **managed:** recover protobuf descriptors from .NET assemblies ([#17287](https://github.com/morluto/rea/issues/17287)) ([e5004c1](https://github.com/morluto/rea/commit/e5004c11eaed3c44d003f8994dee4696f0dd149c))
 * **mcp:** advertise each tool's family in tools/list _meta ([#7154](https://github.com/morluto/rea/issues/7154)) ([d840860](https://github.com/morluto/rea/commit/d840860bd79472e167fb74c7a0219c8823a2ebf3))
 * **model:** inspect PyTorch checkpoints and pickle opcodes statically ([#16257](https://github.com/morluto/rea/issues/16257)) ([d28ee2b](https://github.com/morluto/rea/commit/d28ee2b6390ea2df665ce5520768ba89f5cd0b27))
+* **native:** add read-only Windows process sampling (sample_windows_process) ([#17483](https://github.com/morluto/rea/issues/17483)) ([a4cb2b3](https://github.com/morluto/rea/commit/a4cb2b386675ff538a4bc674ce4ed90cc0cd3a48))
 * **native:** add Windows UI Automation and PrintWindow backend for observe_native_ui ([#17457](https://github.com/morluto/rea/issues/17457)) ([db62a2b](https://github.com/morluto/rea/commit/db62a2b31b8035be90166d77c3804d021bbe8904))
 * **native:** identify Nim, Zig, GHC, OCaml and D toolchains ([#16252](https://github.com/morluto/rea/issues/16252)) ([73582aa](https://github.com/morluto/rea/commit/73582aa342a731361de9d0b7f4658f6629ccb6a8))
 * **native:** recover UniFFI library interfaces from exports ([#17215](https://github.com/morluto/rea/issues/17215)) ([e1b66df](https://github.com/morluto/rea/commit/e1b66df5bc61072b5a4a7a641b6a12ce6a61cabd))
