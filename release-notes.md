@@ -1678,6 +1678,7 @@
 * **javascript:** share rejected directory import fixtures ([#17002](https://github.com/morluto/rea/issues/17002)) ([58c71c4](https://github.com/morluto/rea/commit/58c71c4e09d622c4ef6969715a689956e739ff76))
 * **javascript:** share resolved package export expectations ([#17212](https://github.com/morluto/rea/issues/17212)) ([47d0315](https://github.com/morluto/rea/commit/47d03153e84f443de05d3d5e2733a73f7bce4e73))
 * **javascript:** share resolved package import fixtures ([#17135](https://github.com/morluto/rea/issues/17135)) ([4fefe9a](https://github.com/morluto/rea/commit/4fefe9a4576ea6064de39f538fb1db0438e1c8c3))
+* **javascript:** share resolved Worker URL fixtures ([#17444](https://github.com/morluto/rea/issues/17444)) ([7980ec4](https://github.com/morluto/rea/commit/7980ec48a5b18ac0e47e589d9df4c4111bf52b18))
 * **javascript:** share response consumer fixtures ([#16445](https://github.com/morluto/rea/issues/16445)) ([5c23e89](https://github.com/morluto/rea/commit/5c23e89e369e08a413bcba9deba4451a5d764a97))
 * **javascript:** share semantic graph binding lookups ([#16321](https://github.com/morluto/rea/issues/16321)) ([1b6bc54](https://github.com/morluto/rea/commit/1b6bc54cea5deef9ab3ffe813cf6dc0719d2f171))
 * **javascript:** share semantic result value fixtures ([#16956](https://github.com/morluto/rea/issues/16956)) ([070362b](https://github.com/morluto/rea/commit/070362bf2493dceb82a1d330a0a54389f492bb80))
