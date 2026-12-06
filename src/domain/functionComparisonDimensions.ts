@@ -323,12 +323,24 @@ type ReferencedStringFact = ReturnType<
   typeof referencedStringProjection
 >[number];
 
+const groupStringsBy = <
+  Row extends ReferencedStringFact,
+  Field extends "content" | "source_offset",
+>(
+  strings: readonly Row[],
+  field: Field,
+): Map<Row[Field], Row[]> => {
+  const groups = new Map<Row[Field], Row[]>();
+  for (const string of strings) appendToMapList(groups, string[field], string);
+  return groups;
+};
+
 const compareReferencedStrings = (
   left: readonly ReferencedStringFact[],
   right: readonly ReferencedStringFact[],
 ): { readonly changed: boolean; readonly limitations: readonly string[] } => {
-  const leftGroups = groupStringsByOffset(left);
-  const rightGroups = groupStringsByOffset(right);
+  const leftGroups = groupStringsBy(left, "source_offset");
+  const rightGroups = groupStringsBy(right, "source_offset");
   const leftUnlocated = leftGroups.get(null) !== undefined;
   const rightUnlocated = rightGroups.get(null) !== undefined;
   const limitations = new Set(
@@ -403,6 +415,11 @@ const compareReferencedStrings = (
   return { changed, limitations: [...limitations] };
 };
 
+const hasDecodedContent = (
+  row: ReferencedStringFact,
+): row is ReferencedStringFact & { readonly content: string } =>
+  row.content !== null;
+
 const compareRepeatedStringRows = (
   left: readonly ReferencedStringFact[],
   right: readonly ReferencedStringFact[],
@@ -410,13 +427,10 @@ const compareRepeatedStringRows = (
   readonly changed: boolean;
   readonly limitations: readonly string[];
 } | null => {
-  if (
-    left.some(({ content }) => content === null) ||
-    right.some(({ content }) => content === null)
-  )
+  if (!left.every(hasDecodedContent) || !right.every(hasDecodedContent))
     return null;
-  const leftByContent = groupStringsByContent(left);
-  const rightByContent = groupStringsByContent(right);
+  const leftByContent = groupStringsBy(left, "content");
+  const rightByContent = groupStringsBy(right, "content");
   let changed = left.length !== right.length;
   for (const [content, rows] of leftByContent)
     changed ||= rows.length !== rightByContent.get(content)?.length;
@@ -448,17 +462,6 @@ const compareRepeatedStringRows = (
   return { changed, limitations: [...limitations] };
 };
 
-const groupStringsByContent = (
-  strings: readonly ReferencedStringFact[],
-): Map<string, ReferencedStringFact[]> => {
-  const groups = new Map<string, ReferencedStringFact[]>();
-  for (const string of strings) {
-    if (string.content === null) continue;
-    appendToMapList(groups, string.content, string);
-  }
-  return groups;
-};
-
 const sameMultiset = (
   left: Iterable<string>,
   right: Iterable<string>,
@@ -469,16 +472,6 @@ const sameMultiset = (
     leftValues.length === rightValues.length &&
     leftValues.every((value, index) => value === rightValues[index])
   );
-};
-
-const groupStringsByOffset = (
-  strings: readonly ReferencedStringFact[],
-): Map<string | null, ReferencedStringFact[]> => {
-  const groups = new Map<string | null, ReferencedStringFact[]>();
-  for (const string of strings) {
-    appendToMapList(groups, string.source_offset, string);
-  }
-  return groups;
 };
 
 const relationshipDimension = (
