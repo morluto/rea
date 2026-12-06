@@ -12,7 +12,7 @@ import {
   type MachoDataInCode,
   type MachoFunctionStarts,
 } from "../../domain/native/machoFunctionStarts.js";
-import { metadataReportSubjectFormat } from "../../domain/apple/machoTargetSelection.js";
+import { metadataReportSubjectFacts } from "../../domain/apple/machoTargetSelection.js";
 import { observedFileEvidence } from "../observedFileEvidence.js";
 import type { Result } from "../../domain/result.js";
 import * as inspection from "../ArtifactInspectionExecution.js";
@@ -49,17 +49,7 @@ export class MachoFunctionStartsService {
             OPERATION,
             parameters,
             locations(value),
-            {
-              format: metadataReportSubjectFormat({
-                format: value.format,
-                ...(value.selected_slice === undefined
-                  ? {}
-                  : { selected_slice: value.selected_slice }),
-              }),
-              ...(value.architecture === null
-                ? {}
-                : { architecture: value.architecture }),
-            },
+            metadataReportSubjectFacts(value),
           ),
       },
       rawInput,
