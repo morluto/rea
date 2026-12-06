@@ -904,6 +904,50 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     },
   },
+  "native-ui": {
+    ownership: "process",
+    stages: {
+      launch: covered(
+        test(
+          "src/native/NativeWindowsUiHelperRuntime.test.ts",
+          "refuses observation when the loaded Windows addon lacks nativeUi support",
+        ),
+      ),
+      handshake: ONE_SHOT,
+      operation: covered(
+        test(
+          "tests/boundary/mcp/nativeUiFactsMcp.test.ts",
+          "preserves scalar accessibility values in passive and scenario Evidence",
+        ),
+      ),
+      cancel: covered(
+        test(
+          "tests/boundary/providers/native/nativeUiFinalization.test.ts",
+          "retains native UI facts and caller reason when cancellation arrives during final cleanup",
+        ),
+        test(
+          "src/native/NativeWindowsUiHelperRuntime.test.ts",
+          "cancels an in-flight Windows UI session and preserves the caller abort reason",
+        ),
+      ),
+      cleanup: covered(
+        test(
+          "tests/boundary/providers/native/nativeUiRuntimeOwnership.test.ts",
+          "retains the actual helper root after failed removal and releases its exact lease on retry",
+        ),
+      ),
+      retry: covered(
+        test(
+          "tests/boundary/providers/native/nativeUiFinalization.test.ts",
+          "resolves every native UI cleanup error only after its exact runtime releases",
+        ),
+        test(
+          "src/native/NativeWindowsUiHelperRuntime.test.ts",
+          "retains a Windows UI session handle when close fails until a later retry succeeds",
+        ),
+      ),
+    },
+  },
   "objdump.command": {
     ownership: "process",
     stages: {
