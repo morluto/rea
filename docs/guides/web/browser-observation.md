@@ -151,6 +151,11 @@ estimated and maximum working-set bytes. Invalid PNG structure remains
 malformed input; encodings outside supported pixel-comparison coverage remain
 unsupported-target errors.
 
+PNG image data uses one complete zlib stream across consecutive IDAT chunks.
+The decoder ignores unused bytes in the final IDAT. A stream ending before
+that chunk starts, or using a preset dictionary, is malformed. The same stream
+can be split across chunks, including empty chunks.
+
 The conservative estimate includes the two decoder-owned decoded input
 buffers, the current image's concatenated IDAT buffer, Node zlib's default
 16 KiB output chunk backing rounded up for retained chunks, the concatenated
