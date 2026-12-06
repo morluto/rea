@@ -1146,6 +1146,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     inventory_evidence_ids: z.array(prefixedDigestSchema("ev")).min(1),
     source_complete: z.boolean(),
     items: artifactInventoryItemsSchema,
+    byte_limited: z.literal(true).optional(),
     ...viewResultBase,
   }),
 ]);
