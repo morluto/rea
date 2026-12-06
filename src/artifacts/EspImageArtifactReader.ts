@@ -23,6 +23,7 @@ import {
 } from "../domain/firmware/espImageStructures.js";
 import {
   ArtifactReaderFailure,
+  malformedFormatFailure,
   malformedArtifact,
 } from "../resources/index.js";
 import { readEspFlashRange } from "./EspFlashRegionReads.js";
@@ -216,7 +217,4 @@ export const espImageReaderFailure = (
 ): ArtifactReaderFailure =>
   failure.kind === "unsupported"
     ? new ArtifactReaderFailure("unavailable", failure.message)
-    : malformedArtifact(
-        format,
-        `${espImageLabel(format)} is malformed: ${failure.message}`,
-      );
+    : malformedFormatFailure(format, espImageLabel(format))(failure.message);

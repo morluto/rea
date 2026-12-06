@@ -9,6 +9,7 @@ import {
 } from "../domain/windows/ntfsMft.js";
 import {
   ArtifactReaderFailure,
+  malformedFormatFailure,
   malformedArtifact,
   type ArtifactEntry,
   type ArtifactReaderTraversal,
@@ -98,10 +99,7 @@ export class NtfsMftArtifactReader extends PositionalArtifactReader<ArtifactForm
 
   #failure(failure: RegionDecodeFailure): ArtifactReaderFailure {
     return failure.kind === "malformed"
-      ? malformedArtifact(
-          "ntfs-mft",
-          `$MFT stream is malformed: ${failure.message}`,
-        )
+      ? malformedFormatFailure("ntfs-mft", "$MFT stream")(failure.message)
       : new ArtifactReaderFailure(
           "limit",
           `$MFT stream exceeds a fixed limit: ${failure.message}`,
