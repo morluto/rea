@@ -743,6 +743,7 @@
 * **filesystem:** share reported missing-file checks ([#16865](https://github.com/morluto/rea/issues/16865)) ([0af8817](https://github.com/morluto/rea/commit/0af8817643d3a7d9f5169563d8e16fe7eb284138))
 * **firmware:** aggregate source spans with address runs ([#16165](https://github.com/morluto/rea/issues/16165)) ([6da69f7](https://github.com/morluto/rea/commit/6da69f7f842912da6cbf50c48f35284e7ef6af57))
 * **firmware:** derive the vector table summary schema ([#16070](https://github.com/morluto/rea/issues/16070)) ([c9b9376](https://github.com/morluto/rea/commit/c9b9376fc647b976a2878927eec70c22663be4d1))
+* **firmware:** reuse resolved SVD item scope ([#17543](https://github.com/morluto/rea/issues/17543)) ([70738d0](https://github.com/morluto/rea/commit/70738d0ee3b83f168bbd6a680d9e21b5cf626663))
 * **firmware:** reuse the DfuSe overlap range end ([#17183](https://github.com/morluto/rea/issues/17183)) ([3b7e6bb](https://github.com/morluto/rea/commit/3b7e6bb0193398d6882d0b573ec47eda0951ff49))
 * **firmware:** reuse unsigned big-endian readers ([#15646](https://github.com/morluto/rea/issues/15646)) ([1bcf6ed](https://github.com/morluto/rea/commit/1bcf6eda476bb860607843da43937678a4250920))
 * **firmware:** reuse vector table header context ([#16944](https://github.com/morluto/rea/issues/16944)) ([6815eb4](https://github.com/morluto/rea/commit/6815eb481fe0dd9d69c42dfc7ce4f4d3bf038f99))
