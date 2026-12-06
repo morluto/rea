@@ -86,14 +86,25 @@ it.each([
   },
 );
 
-it("reports a fixed dynamic-symbol ceiling that a raised budget cannot clear", async () => {
+it("names the max_imports control when declared symbols exceed its ceiling", async () => {
   const imports = Array.from({ length: 262145 }, () => ({ name: "symbol" }));
   const inspect = await inspectFixture(elfDependencyFixture({ imports }));
   const ceiling = { boundary: "dynamic_symbols", maximum: 262144 };
-  expect(countLimitOf(await inspect())).toMatchObject(ceiling);
+  const refused = await inspect();
+  expect(countLimitOf(refused)).toMatchObject(ceiling);
   expect(countLimitOf(await inspect({ max_imports: 262144 }))).toMatchObject(
     ceiling,
   );
+  if (refused.ok) throw new Error("Expected a limit failure");
+  expect(refused.error).toMatchObject({
+    limit: {
+      control_kind: "parameter",
+      parameter: "max_imports",
+      effective_value: 262144,
+      default_value: 65536,
+      required_value: 262146,
+    },
+  });
 });
 
 // A caller's abort reason is opaque: one that happens to be a parser failure
