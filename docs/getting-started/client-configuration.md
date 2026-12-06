@@ -555,6 +555,27 @@ compact input schemas keep each advertised tool within a bounded size. LM Studio
 this registration, and a local model called an REA tool through it. Linux and
 Windows remain unverified.
 
+## Muse Code
+
+For Muse Code, setup writes `mcpServers.rea` into
+`$XDG_CONFIG_HOME/muse/settings.json`, defaulting to
+`~/.config/muse/settings.json`. Muse Code documents only that location, so setup
+does not look for a second one. The entry is `{"type":"stdio","command":"rea",
+"args":["mcp"]}`: Muse Code requires `type: "stdio"` on a registration row, so a
+fresh row carries it rather than relying on a previous one.
+
+Muse Code reads `settings.json` with a required numeric `schema_version`, so
+setup writes the version this reader admits when the file does not carry one and
+keeps the number a file already declares. The reader is strict JSON: comments,
+trailing commas, and a byte order mark are refused with a report instead of a
+rewrite.
+
+`mcpServers` is the table Muse Code reads; a legacy `mcp_servers` spelling may
+also be present. Setup refuses to choose between two tables, because Muse Code
+disables MCP for the session when both exist. `rea uninstall` reads either table,
+so a row stored in the legacy spelling is still REA-owned and removable, and the
+registration appears in `rea mcp add --agent muse-code`.
+
 ## Pi
 
 For [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md),
