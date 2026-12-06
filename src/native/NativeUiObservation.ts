@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import {
   isMachOFormat,
+  isPeFormat,
   type BinaryTarget,
 } from "../domain/binaryTargetTypes.js";
 import {
@@ -31,6 +32,8 @@ import {
   createNativeUiHelperRuntime,
   type NativeUiHelperRuntime,
 } from "./NativeUiHelperRuntime.js";
+import { createWindowsNativeUiHelperRuntime } from "./NativeWindowsUiHelperRuntime.js";
+import { NATIVE_UI_PROVIDER_IDENTITY } from "./NativeUiProviderIdentity.js";
 import {
   NATIVE_UI_OUTPUT_BUDGET_BYTES,
   NATIVE_UI_OUTPUT_WEIGHT,
@@ -67,6 +70,74 @@ export type NativeUiHelper = (
   signal?: AbortSignal,
 ) => Promise<unknown>;
 
+type NativeUiBackend = "macos" | "windows";
+
+const resolveNativeUiBackend = (
+  target: BinaryTarget,
+  operation: "observe_native_ui" | "capture_native_ui_scenario",
+  platform?: NodeJS.Platform,
+): Result<NativeUiBackend, AnalysisError> => {
+  if (platform !== undefined && platform !== "darwin" && platform !== "win32")
+    return err(
+      new AnalysisCapabilityUnavailableError(
+        NATIVE_UI_PROVIDER_IDENTITY.id,
+        operation,
+        "Native UI observation requires macOS or Windows",
+      ),
+    );
+  if (platform === "darwin") {
+    if (target.kind !== "executable" || !isMachOFormat(target.format))
+      return err(
+        new AnalysisCapabilityUnavailableError(
+          NATIVE_UI_PROVIDER_IDENTITY.id,
+          operation,
+          "Native UI observation on macOS requires an active Mach-O executable or app target",
+        ),
+      );
+    return ok("macos");
+  }
+  if (platform === "win32") {
+    if (target.kind !== "executable" || !isPeFormat(target.format))
+      return err(
+        new AnalysisCapabilityUnavailableError(
+          NATIVE_UI_PROVIDER_IDENTITY.id,
+          operation,
+          "Native UI observation on Windows requires an active PE executable target",
+        ),
+      );
+    return ok("windows");
+  }
+  if (target.kind === "executable" && isMachOFormat(target.format))
+    return ok("macos");
+  if (target.kind === "executable" && isPeFormat(target.format))
+    return ok("windows");
+  return err(
+    new AnalysisCapabilityUnavailableError(
+      NATIVE_UI_PROVIDER_IDENTITY.id,
+      operation,
+      "Native UI observation requires an active Mach-O (macOS) or PE (Windows) executable target",
+    ),
+  );
+};
+
+const nativeUiLimitations = (
+  backend: NativeUiBackend,
+  deadlineMs: number,
+): readonly string[] => {
+  const shared = [
+    "Only the explicitly selected already-running process/window is admitted. REA starts no target process and does not change permissions, foreground applications, or restore application data.",
+    backend === "windows"
+      ? "Click uses UI Automation Invoke/Toggle/SelectionItem/ExpandCollapse patterns; scroll uses Scroll/RangeValue patterns; key-entry uses Value.SetValue. Unsupported elements fail without global event injection."
+      : "Click uses AXPress; scroll uses AXIncrement/AXDecrement; key-entry sets the selected element's AXValue. Unsupported elements fail without global event fallback.",
+    "Each completed action is followed immediately by capture; delayed UI changes require explicit wait steps. A failed after-capture can follow a completed action, so failure does not prove absence of application effects.",
+    "Scenarios can change app data, cause app network activity and persist changes. The caller explicitly chooses leave-as-is; automatic restoration is unsupported.",
+    backend === "windows"
+      ? `Window binding verifies exact PID, process creation time, executable file identity/SHA-256 and top-level HWND ownership for UI Automation and PrintWindow capture. Minimized or unpainted off-screen windows report a capture gap instead of an empty image. Accessibility paths can change as the UI changes; stale paths fail. Screenshots are scaled to at most 2048 pixels; scenario output is budgeted at 64 MiB. Execution uses the selected native_ui_deadline_ms of ${String(deadlineMs)} ms (omitted means ${String(DEFAULT_NATIVE_UI_DEADLINE_MS)}). One wait step stays capped at ${String(NATIVE_UI_WAIT_STEP_MAX_MS)} ms and that cap has no runtime override.`
+      : `Window matching uses exact PID and window ID for screenshots and unique accessibility geometry. Accessibility paths can change as the UI changes; stale or ambiguous paths fail. Screenshots are scaled to at most 2048 pixels; scenario output is budgeted at 64 MiB. Execution uses the selected native_ui_deadline_ms of ${String(deadlineMs)} ms (omitted means ${String(DEFAULT_NATIVE_UI_DEADLINE_MS)}). One wait step stays capped at ${String(NATIVE_UI_WAIT_STEP_MAX_MS)} ms and that cap has no runtime override.`,
+  ];
+  return shared;
+};
+
 /** Capture a selected existing app window and run explicitly selected scenarios. */
 export const observeNativeUi = async (
   target: BinaryTarget,
@@ -74,6 +145,7 @@ export const observeNativeUi = async (
   parameters: unknown,
   options: {
     environment: Readonly<NodeJS.ProcessEnv>;
+    platform?: NodeJS.Platform;
     signal?: AbortSignal | undefined;
     invoke?: NativeUiHelper;
     runtime?: NativeUiHelperRuntime;
@@ -87,12 +159,19 @@ export const observeNativeUi = async (
   ).safeParse(parameters);
   if (!parsed.success)
     return err(new AnalysisInputError(operation, { cause: parsed.error }));
+  const backend = resolveNativeUiBackend(target, operation, options.platform);
+  if (!backend.ok) return backend;
   const runtime =
     options.runtime ??
-    createNativeUiHelperRuntime(
-      options.environment,
-      parsed.data.native_ui_deadline_ms,
-    );
+    (backend.value === "windows"
+      ? createWindowsNativeUiHelperRuntime(
+          operation,
+          parsed.data.native_ui_deadline_ms,
+        )
+      : createNativeUiHelperRuntime(
+          options.environment,
+          parsed.data.native_ui_deadline_ms,
+        ));
   const interruption =
     options.interruption ??
     new NativeUiInterruptionControl(
@@ -104,15 +183,25 @@ export const observeNativeUi = async (
   let result: Result<z.infer<typeof nativeUiResultSchema>, AnalysisError>;
   try {
     try {
-      result = await observeWithHelper(target, operation, parsed.data, {
-        interruption,
-        invoke: options.invoke ?? runtime.invoke,
-      });
+      result = await observeWithHelper(
+        target,
+        operation,
+        backend.value,
+        parsed.data,
+        {
+          interruption,
+          invoke: options.invoke ?? runtime.invoke,
+        },
+      );
     } catch (cause: unknown) {
       result = err(
         cause instanceof AnalysisError
           ? cause
-          : new ProviderAdapterError("native-macos", operation, { cause }),
+          : new ProviderAdapterError(
+              NATIVE_UI_PROVIDER_IDENTITY.id,
+              operation,
+              { cause },
+            ),
       );
     }
     if (options.runtime === undefined) {
@@ -145,20 +234,13 @@ export const observeNativeUi = async (
 const observeWithHelper = async (
   target: BinaryTarget,
   operation: "observe_native_ui" | "capture_native_ui_scenario",
+  backend: NativeUiBackend,
   input: NativeUiInput,
   options: {
     interruption: NativeUiInterruptionControl;
     invoke: NativeUiHelper;
   },
 ): Promise<Result<z.infer<typeof nativeUiResultSchema>, AnalysisError>> => {
-  if (target.kind !== "executable" || !isMachOFormat(target.format))
-    return err(
-      new AnalysisCapabilityUnavailableError(
-        "native-macos",
-        operation,
-        "Native UI observation requires an active Mach-O executable or app target",
-      ),
-    );
   if (!input.screenshot && !input.accessibility)
     return err(
       new AnalysisInputError(
@@ -229,7 +311,7 @@ const observeWithHelper = async (
           );
         return err(
           new AnalysisCapabilityUnavailableError(
-            "native-macos",
+            NATIVE_UI_PROVIDER_IDENTITY.id,
             operation,
             `${response.code}: ${response.message}`,
             { userMessage: response.message },
@@ -245,7 +327,7 @@ const observeWithHelper = async (
       )
         return err(
           new AnalysisCapabilityUnavailableError(
-            "native-macos",
+            NATIVE_UI_PROVIDER_IDENTITY.id,
             operation,
             "Native helper returned a different target process or window",
           ),
@@ -257,7 +339,7 @@ const observeWithHelper = async (
       if (outputBytes > NATIVE_UI_OUTPUT_BUDGET_BYTES)
         return err(
           new AnalysisCapabilityUnavailableError(
-            "native-macos",
+            NATIVE_UI_PROVIDER_IDENTITY.id,
             operation,
             `Scenario captures exceeded the fixed 64 MiB output budget (${String(NATIVE_UI_OUTPUT_BUDGET_BYTES)} bytes). This release has no runtime override. native_ui_deadline_ms does not raise it.`,
             {
@@ -281,15 +363,24 @@ const observeWithHelper = async (
               ? interruption.error(operation)
               : undefined) ??
               cancelledBy(operation, carriedReason(cause.cause)))
-          : new ProviderAdapterError("native-macos", operation, {
-              cause,
-              diagnostics: {
-                helper_path: helper,
-                reason: errorMessage(cause),
-                remediation:
-                  "Native helper failed, timed out, or returned malformed capture data; install compatible Xcode command-line tools and inspect local OS permissions",
+          : new ProviderAdapterError(
+              NATIVE_UI_PROVIDER_IDENTITY.id,
+              operation,
+              {
+                cause,
+                diagnostics: {
+                  helper_path:
+                    backend === "windows"
+                      ? "native/windows/build/rea-windows-x64.node"
+                      : helper,
+                  reason: errorMessage(cause),
+                  remediation:
+                    backend === "windows"
+                      ? "Windows native UI observation failed, timed out, or returned malformed capture data; verify bundled Windows native controls, UI Automation availability, and matching target privileges"
+                      : "Native helper failed, timed out, or returned malformed capture data; install compatible Xcode command-line tools and inspect local OS permissions",
+                },
               },
-            }),
+            ),
       );
     }
   };
@@ -332,13 +423,7 @@ const observeWithHelper = async (
     initial: initial.value,
     steps: results,
     restore: "leave-as-is",
-    limitations: [
-      "Only the explicitly selected already-running process/window is admitted. REA starts no target process and does not change permissions, foreground applications, or restore application data.",
-      "Click uses AXPress; scroll uses AXIncrement/AXDecrement; key-entry sets the selected element's AXValue. Unsupported elements fail without global event fallback.",
-      "Each completed action is followed immediately by capture; delayed UI changes require explicit wait steps. A failed after-capture can follow a completed action, so failure does not prove absence of application effects.",
-      "Scenarios can change app data, cause app network activity and persist changes. The caller explicitly chooses leave-as-is; automatic restoration is unsupported.",
-      `Window matching uses exact PID and window ID for screenshots and unique accessibility geometry. Accessibility paths can change as the UI changes; stale or ambiguous paths fail. Screenshots are scaled to at most 2048 pixels; scenario output is budgeted at 64 MiB. Execution uses the selected native_ui_deadline_ms of ${String(interruption.deadlineMs)} ms (omitted means ${String(DEFAULT_NATIVE_UI_DEADLINE_MS)}). One wait step stays capped at ${String(NATIVE_UI_WAIT_STEP_MAX_MS)} ms and that cap has no runtime override.`,
-    ],
+    limitations: nativeUiLimitations(backend, interruption.deadlineMs),
   });
   return terminalFailure === undefined
     ? finishNativeUiObservation(ok(report), operation, interruption)

@@ -106,6 +106,7 @@ import {
 } from "../kuna/KunaProviderMetadata.js";
 import { MODEL_ARTIFACT_PROVIDER_IDENTITY } from "../model/ModelArtifactProviderIdentity.js";
 import { NATIVE_MACOS_PROVIDER_IDENTITY } from "../native/NativeMacosProviderIdentity.js";
+import { NATIVE_UI_PROVIDER_IDENTITY } from "../native/NativeUiProviderIdentity.js";
 import { PWNTOOLS_PROVIDER_IDENTITY } from "../native/pwntools/PwntoolsProviderIdentity.js";
 import { OBJDUMP_PROVIDER_IDENTITY } from "../objdump/ObjdumpProviderIdentity.js";
 import { PCAP_PROVIDER_IDENTITY } from "../pcap/PcapProviderIdentity.js";
@@ -446,9 +447,22 @@ export const CAPABILITY_DECLARATIONS = {
   ),
   nativeMacOS: {
     providers: [
-      providerBinding(NATIVE_MACOS_PROVIDER_IDENTITY, {
-        group: "NATIVE_TOOL_CONTRACTS",
-      }),
+      providerBinding(NATIVE_MACOS_PROVIDER_IDENTITY, [
+        "observe_native_calls",
+        "inspect_macho",
+        "inspect_signature",
+        "inspect_plist",
+        "list_architectures",
+        "demangle_swift",
+      ]),
+    ],
+  },
+  nativeUi: {
+    providers: [
+      providerBinding(NATIVE_UI_PROVIDER_IDENTITY, [
+        "observe_native_ui",
+        "capture_native_ui_scenario",
+      ]),
     ],
   },
   packetCapture: {
