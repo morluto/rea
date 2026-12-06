@@ -4,6 +4,11 @@ import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { coverageStatusSchema } from "../coverage.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
+import {
+  parameterBudgetLimit,
+  parameterBudgetSchema,
+  type ParameterBudget,
+} from "../parameterBudget.js";
 import { maxStructureBytesSchema } from "./nativeStructureBudget.js";
 
 /** Format identity for typed UniFFI library parse failures. */
@@ -25,28 +30,20 @@ export const UNIFFI_LIBRARY_BUDGETS = {
 } as const;
 export type UniffiLibraryBudget = keyof typeof UNIFFI_LIBRARY_BUDGETS;
 
+const uniffiBudget = (parameter: UniffiLibraryBudget): ParameterBudget => ({
+  ...UNIFFI_LIBRARY_BUDGETS[parameter],
+  unit: parameter === "max_entries" ? "count" : "bytes",
+});
+
 /** The per-call control that stopped inspection, with the bounds the next call accepts. */
 export const uniffiLibraryBudgetLimit = (
   parameter: UniffiLibraryBudget,
   effectiveValue: number,
-): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter,
-  effective_value: effectiveValue,
-  unit: parameter === "max_entries" ? "count" : "bytes",
-  ...UNIFFI_LIBRARY_BUDGETS[parameter],
-  applies_at: "next_call",
-});
+): AnalysisParameterLimit =>
+  parameterBudgetLimit(parameter, uniffiBudget(parameter), effectiveValue);
 
-const budget = (name: UniffiLibraryBudget) => {
-  const bounds = UNIFFI_LIBRARY_BUDGETS[name];
-  return z
-    .number()
-    .int()
-    .min(bounds.minimum)
-    .max(bounds.maximum)
-    .default(bounds.default_value);
-};
+const budget = (name: UniffiLibraryBudget) =>
+  parameterBudgetSchema(uniffiBudget(name));
 
 export const uniffiLibraryLimitsSchema = z.strictObject({
   max_structure_bytes: maxStructureBytesSchema,
