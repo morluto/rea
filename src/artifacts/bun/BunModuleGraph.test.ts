@@ -233,7 +233,14 @@ it("recognizes a truncated section as truncated", async () => {
   );
   expect(result).toMatchObject({
     status: "present",
-    failure: { reason: "truncated" },
+    failure: {
+      reason: "truncated",
+      // The sentence names truncation; "malformed" would send a caller to the
+      // structural recovery for a graph that is merely cut off.
+      message: expect.stringContaining(
+        "Bun standalone module graph is truncated:",
+      ),
+    },
   });
 });
 
