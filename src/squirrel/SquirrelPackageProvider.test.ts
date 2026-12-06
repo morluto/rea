@@ -309,6 +309,45 @@ it("checks RELEASES entries against the package files beside it", async () => {
   });
 });
 
+it("charges every package check to one shared max_file_bytes allowance", async () => {
+  const root = await createTestTempDirectory("rea-squirrel-shared-allowance-");
+  const first = new Uint8Array(600).fill(1);
+  const second = new Uint8Array(600).fill(2);
+  await writeFile(join(root, "DemoApp-1.0.0-full.nupkg"), first);
+  await writeFile(join(root, "DemoApp-1.0.1-full.nupkg"), second);
+  const text = releasesText([
+    {
+      sha1: sha1Hex(first),
+      filename: "DemoApp-1.0.0-full.nupkg",
+      size: first.length,
+    },
+    // A repeated name reuses the first reading and is not charged again.
+    {
+      sha1: sha1Hex(first),
+      filename: "DemoApp-1.0.0-full.nupkg",
+      size: first.length,
+    },
+    {
+      sha1: sha1Hex(second),
+      filename: "DemoApp-1.0.1-full.nupkg",
+      size: second.length,
+    },
+  ]);
+  // Each package fits max_file_bytes alone; together they do not.
+  const report = reportOf(
+    await inspectFile("RELEASES", text, { max_file_bytes: 1000 }, root),
+  );
+  expect(report.releases?.entries.map((entry) => entry.check.status)).toEqual([
+    "match",
+    "match",
+    "not-checked",
+  ]);
+  expect(report.releases?.entries[2]?.check.reason).toContain(
+    "which all package checks share",
+  );
+  expect(report.coverage.status).toBe("partial");
+});
+
 it("keeps a package file whose close failed as cleanup, not as an unchecked line", async () => {
   const root = await createTestTempDirectory("rea-squirrel-sibling-close-");
   const full = await squirrelFullPackage();
