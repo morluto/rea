@@ -216,14 +216,16 @@ const scanVolumesInRegion = async (
     localRecords.push(volume);
   }
   if (volumeLimitFrom !== undefined || discovered.limit !== null) {
+    const volumeLimited =
+      discovered.limit === null && volumeLimitFrom !== undefined;
     const detail =
       discovered.limit === "structural-records"
         ? `Structural record limit reached during volume scan under ${parentLogicalPath}.`
         : discovered.limit === "candidates"
           ? `Volume candidate limit reached under ${parentLogicalPath}.`
-          : `Firmware volume budget ${ctx.limits.maxVolumes} reached under ${parentLogicalPath}.`;
+          : `max_volumes ${ctx.limits.maxVolumes} reached under ${parentLogicalPath}.`;
     ctx.noteOmission(
-      "size-truncated",
+      volumeLimited ? "volume-limit" : "size-truncated",
       region,
       parentLogicalPath,
       volumeLimitFrom ?? mappedThrough,
@@ -334,7 +336,7 @@ const walkFiles = async (
       ctx.noteOmission(
         fileHeader.extentIssue === "unusable-header-state"
           ? "unparsed-region"
-          : "size-truncated",
+          : "malformed-length",
         fileArea,
         logicalPath,
         fileHeader.absoluteBase,
@@ -548,7 +550,7 @@ const walkSectionChain = async (
     records.push(record);
     if (draft.truncated || draft.malformed) {
       ctx.noteOmission(
-        draft.truncated ? "size-truncated" : "unparsed-region",
+        draft.truncated ? "malformed-length" : "unparsed-region",
         region,
         logicalPath,
         draft.absoluteBase,
