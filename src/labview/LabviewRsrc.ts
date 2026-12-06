@@ -157,7 +157,13 @@ const decodeSection = (
     // reader inventories it without materializing its payload.
     if (blockIdentifier === "LVzp")
       return { coding: "xor", decodedBytes: null, decoded: undefined };
-    if (stored.length < 6)
+    // LIBN stores a count and Pascal strings. RTSG stores a GUID.
+    // Bytes 4 and 5 of either plain layout can resemble a zlib header.
+    if (
+      blockIdentifier === "LIBN" ||
+      blockIdentifier === "RTSG" ||
+      stored.length < 6
+    )
       return { coding: "none", decodedBytes: null, decoded: undefined };
     const head = new BinaryReader(stored, false, FORMAT);
     const declared = head.u32(0);

@@ -57,6 +57,30 @@ describe("parseLabviewRsrc", () => {
     expect(dfds?.sections[1]?.storedBytes).toBe(4);
   });
 
+  it.each([
+    [
+      "LIBN",
+      Buffer.concat([
+        Buffer.from([0, 0, 0, 2, 24]),
+        Buffer.from("WebServiceImporter.lvlib"),
+        Buffer.from([1, 65]),
+      ]),
+    ],
+    ["RTSG", Buffer.from("1757b6b4787dea170011223344556677", "hex")],
+  ] as const)(
+    "keeps plain %s sections with a zlib-like header",
+    (identifier, stored) => {
+      const parsed = parseLabviewRsrc(singleBlockRsrc(identifier, [stored]));
+      if (!parsed.ok) throw parsed.failure;
+      expect(parsed.value.blocks[0]?.sections[0]).toMatchObject({
+        coding: "none",
+        decodedBytes: null,
+        storedBytes: stored.length,
+      });
+      expect(parsed.value.decodeOmissions).toEqual({});
+    },
+  );
+
   it("locates an RSRC container stored as a PE resource", () => {
     const bytes = peResourceFixture(true, [
       { type: 10, name: 1, language: 1033, payload: labviewContainer() },
