@@ -195,5 +195,9 @@ export const projectWasmArtifactView = (
   );
   if (!selected.ok) return selected;
   const { rows: item, total } = selected.value;
-  return result(item, pageViewCoverage(view.offset, item.length, total));
+  // The selector returns a subset of one homogeneous facet.
+  return result(
+    item as typeof rows,
+    pageViewCoverage(view.offset, item.length, total),
+  );
 };

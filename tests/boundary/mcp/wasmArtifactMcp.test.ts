@@ -929,7 +929,11 @@ it("continues WASM export pages at the byte allowance", async () => {
     (_, index) => String(index) + ":" + "é".repeat(40_000),
   );
   const evidence = createEvidence(
-    { path: value.artifact.path, sha256: value.artifact.sha256, format: "file" },
+    {
+      path: value.artifact.path,
+      sha256: value.artifact.sha256,
+      format: "file",
+    },
     { id: "historical-wabt", name: "Historical WABT", version: "1" },
     {
       operation: "inspect_wasm_artifact",
