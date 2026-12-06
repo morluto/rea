@@ -4,7 +4,7 @@ import {
 } from "../../domain/binaryContainer.js";
 import { readInitializerWord } from "./initializerWord.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { deflateSync } from "node:zlib";
+import { deflateSync, zstdCompressSync } from "node:zlib";
 import { riscvInitializers } from "./RiscvInitializers.fixture.js";
 import { readNativeInitializers } from "./NativeInitializersProvider.js";
 
@@ -487,49 +487,102 @@ describe("ELF section content admission", () => {
     expect(report.limitations.join("\n")).toContain("entry size");
   });
 
-  it.each([
-    { section: 7, label: "initializer array" },
-    { section: 4, label: "symbol table" },
-    { section: 5, label: "symbol string table" },
-    { section: 8, label: "relocation table" },
-  ])("preserves uncertainty for a compressed $label", async ({ section }) => {
-    const base = elfRelocatableCtors();
+  /** `base` with section `section` stored as an SHF_COMPRESSED section. */
+  const compressSection = (
+    base: Buffer,
+    section: number,
+    codec: "zlib" | "zstd",
+    payload?: (original: Buffer) => Buffer,
+  ): Buffer => {
     const at = 0x500 + section * 64;
     const offset = Number(base.readBigUInt64LE(at + 24));
     const size = Number(base.readBigUInt64LE(at + 32));
+    const original = base.subarray(offset, offset + size);
+    const content = payload === undefined ? original : payload(original);
     const header = Buffer.alloc(24);
-    header.writeUInt32LE(1, 0);
-    header.writeBigUInt64LE(BigInt(size), 8);
+    header.writeUInt32LE(codec === "zlib" ? 1 : 2, 0);
+    header.writeBigUInt64LE(BigInt(content.length), 8);
     header.writeBigUInt64LE(1n, 16);
     const compressed = Buffer.concat([
       header,
-      deflateSync(base.subarray(offset, offset + size)),
+      codec === "zlib" ? deflateSync(content) : zstdCompressSync(content),
     ]);
     const bytes = Buffer.concat([base, compressed]);
     bytes.writeBigUInt64LE(base.readBigUInt64LE(at + 8) | 0x800n, at + 8);
     bytes.writeBigUInt64LE(BigInt(base.length), at + 24);
     bytes.writeBigUInt64LE(BigInt(compressed.length), at + 32);
+    return bytes;
+  };
+
+  it("preserves uncertainty for a compressed initializer array", async () => {
+    const report = await read(
+      compressSection(elfRelocatableCtors(), 7, "zlib"),
+    );
+    expect(report.status).toBe("incomplete");
+    expect(report.coverage.total_entries).toBeNull();
+    expect(report.limitations.join("\n")).toContain("compressed");
+    expect(report.entries.some((entry) => entry.kind === "init_array")).toBe(
+      false,
+    );
+  });
+
+  it.each(
+    (["zlib", "zstd"] as const).flatMap((codec) =>
+      [
+        { section: 4, label: "symbol table" },
+        { section: 5, label: "symbol string table" },
+        { section: 8, label: "relocation table" },
+      ].map((entry) => ({ ...entry, codec })),
+    ),
+  )(
+    "decodes a $codec compressed $label to the uncompressed result",
+    async ({ section, codec }) => {
+      const base = elfRelocatableCtors();
+      const plain = await read(base);
+      expect(plain.status).toBe("parsed");
+      const report = await read(compressSection(base, section, codec));
+      expect(report.status).toBe("parsed");
+      expect(report.entries).toEqual(plain.entries);
+      expect(report.coverage).toEqual(plain.coverage);
+      expect(report.limitations.join("\n")).not.toContain("compressed");
+    },
+  );
+
+  it.each([
+    { section: 4, label: "symbol table" },
+    { section: 5, label: "symbol string table" },
+    { section: 8, label: "relocation table" },
+  ])("keeps a malformed compressed $label unresolved", async ({ section }) => {
+    const bytes = compressSection(elfRelocatableCtors(), section, "zlib");
+    const at = 0x500 + section * 64;
+    const offset = Number(bytes.readBigUInt64LE(at + 24));
+    bytes.fill(0xff, offset + 24, offset + 30);
     const report = await read(bytes);
     expect(report.status).toBe("incomplete");
     expect(report.coverage.total_entries).toBeNull();
     expect(report.limitations.join("\n")).toContain("compressed");
-    if (section === 7)
-      expect(report.entries.some((entry) => entry.kind === "init_array")).toBe(
-        false,
-      );
-    else {
-      const init = report.entries.find((entry) => entry.kind === "init_array");
-      expect(init).toBeDefined();
-      if (section === 5) expect(init?.symbol).toBeNull();
-      else
-        expect(init).toMatchObject({
-          resolution: "unresolved",
-          value_va: null,
-        });
-    }
-    // The uncompressed fixture remains the working comparison.
-    expect((await read(base)).status).toBe("parsed");
   });
+
+  it.each([
+    { section: 4, label: "symbol table", entry: 24 },
+    { section: 8, label: "relocation table", entry: 24 },
+  ])(
+    "does not decode a compressed $label past the admitted image size",
+    async ({ section, entry }) => {
+      const base = elfRelocatableCtors();
+      const bytes = compressSection(base, section, "zlib", (original) =>
+        Buffer.concat([
+          original,
+          Buffer.alloc(Math.ceil((base.length * 2) / entry) * entry),
+        ]),
+      );
+      const report = await read(bytes);
+      expect(report.status).toBe("incomplete");
+      expect(report.limitations.join("\n")).toContain(
+        "bounded by the admitted image size",
+      );
+    },
+  );
 
   it("does not substitute an unrelated dynamic symbol table for DT_SYMTAB", async () => {
     const bytes = elf64PieInitializers();
