@@ -1854,6 +1854,7 @@
 * **mcp:** reuse package catalog tool rows fixture ([#16066](https://github.com/morluto/rea/issues/16066)) ([c2498b8](https://github.com/morluto/rea/commit/c2498b8c756b78fdc0ff0b6cf05e456d92041b62))
 * **mcp:** reuse sensitive-count capture fixtures ([#15868](https://github.com/morluto/rea/issues/15868)) ([7cfbdb0](https://github.com/morluto/rea/commit/7cfbdb058b74910fda9206017e50f56b36ed53a5))
 * **mcp:** reuse the retained-facts fixture ([#16920](https://github.com/morluto/rea/issues/16920)) ([e58ecb5](https://github.com/morluto/rea/commit/e58ecb5094a204ee28ea1120b0d0a04f6c951177))
+* **mcp:** reuse the shared record guard ([#17597](https://github.com/morluto/rea/issues/17597)) ([32491c9](https://github.com/morluto/rea/commit/32491c9e564c4f3ab6fb180b07baf2476d63763c))
 * **mcp:** share artifact client setup ([#16234](https://github.com/morluto/rea/issues/16234)) ([01ebd15](https://github.com/morluto/rea/commit/01ebd15b6c4703438f8640c8ec44b94cbf71d2b9))
 * **mcp:** share artifact comparison fixture setup ([#16162](https://github.com/morluto/rea/issues/16162)) ([2d9a339](https://github.com/morluto/rea/commit/2d9a339afd23172af33d2305cd45de52952e7746))
 * **mcp:** share compact catalog summary fixtures ([#16882](https://github.com/morluto/rea/issues/16882)) ([5a706a2](https://github.com/morluto/rea/commit/5a706a2a3047d07391527218ebab2c6be0b66f01))
