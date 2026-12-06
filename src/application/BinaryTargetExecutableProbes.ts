@@ -55,6 +55,7 @@ import { readRiscvElfDeclarations } from "../domain/riscvIsaDeclaration.js";
 import { readXtensaElfDeclarations } from "../domain/xtensaElfDeclarations.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
+import { readArmElfAttributes } from "./ArmElfAttributes.js";
 import { readMipsElfMetadata } from "./MipsElfMetadata.js";
 
 export type ExecutableMetadataFailure =
@@ -250,6 +251,24 @@ const readElfMetadata = async (
     signal,
   );
   if (!ranges.ok) return ranges;
+  // Only a little-endian ELF32 image can select an M-profile ARM lane.
+  if (
+    parsed.value.architecture === "arm" &&
+    parsed.value.arm.elfClass === 32 &&
+    parsed.value.arm.byteOrder === "little"
+  ) {
+    const attributes = await readElfDeclarations(
+      handle,
+      bytes,
+      readArmElfAttributes(bytes, fileSize),
+      signal,
+    );
+    return ok({
+      ...parsed.value,
+      arm: { ...parsed.value.arm, attributes },
+    });
+  }
+
   if (parsed.value.architecture === "xtensa")
     return ok({
       ...parsed.value,
