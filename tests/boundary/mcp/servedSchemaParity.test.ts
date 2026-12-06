@@ -750,6 +750,7 @@ const ABSOLUTE_PATH_FIELDS = [
   "recover_javascript_sources additional_paths.[]",
   "recover_javascript_sources output_directory",
   "recover_javascript_sources path",
+  "recover_protobuf_descriptors path",
 ] as const;
 
 it("derives violations for root, nested and array path fields", async () => {

@@ -338,6 +338,11 @@ export const documentationSections = [
         source: "guides/managed/baml.md",
         route: "/baml",
       },
+      {
+        text: "Protobuf descriptors in .NET assemblies",
+        source: "guides/managed/protobuf-descriptors.md",
+        route: "/protobuf-descriptors",
+      },
       guideAtRoute("IL2CPP metadata", "/il2cpp-metadata"),
     ],
   },

@@ -11,6 +11,7 @@ import {
 import { selectedHomeDirectorySettings } from "../config/homeDirectory.js";
 import { ok, err, type Result } from "../domain/result.js";
 import { macosMajorVersion } from "../domain/macosVersion.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import type { HopperReleaseError } from "./HopperReleaseFeed.js";
 import {
   hopperSetupSupport,
@@ -368,7 +369,10 @@ const hopperRemediation = (
     return "Unset or update HOPPER_LAUNCHER_PATH to an executable Hopper launcher.";
   if (support?.supported === false)
     return `Automated Hopper setup is unavailable on this host: ${support.remediation} Configure a supported provider such as Ghidra or IDA, or set HOPPER_LAUNCHER_PATH to an existing launcher.`;
-  return "Run rea setup to install Hopper, or set HOPPER_LAUNCHER_PATH.";
+  return toolSetupRemediation(
+    "hopper",
+    "Run rea setup to install Hopper, or set HOPPER_LAUNCHER_PATH.",
+  );
 };
 
 const optionalHopperStartupTimeoutCheck = (
