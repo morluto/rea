@@ -80,6 +80,7 @@ import {
 } from "./javascript/javascriptAnalysisResourceControls.js";
 import { DEFAULT_WASM_COMMAND_TIMEOUT_MS } from "./wasm/wasmArtifact.js";
 import { YARA_SETTING_BOUNDS } from "./yara/yaraMatches.js";
+import { CAPA_SETTING_BOUNDS } from "./capa/capaMatches.js";
 import { BOUNDED_PRODUCER_LIMITS } from "./producerResourceLimits.js";
 import {
   DEFAULT_ARTIFACT_MEMBER_COUNT,
@@ -498,6 +499,41 @@ export const ANALYSIS_SETTINGS = {
     provider: "yara.command",
     operations: ["inspect_yara_matches"],
     parameter: "max_matches",
+  },
+  "capa.command_timeout_ms": {
+    updateMode: "runtime",
+    ...timer,
+    environment: "REA_CAPA_COMMAND_TIMEOUT_MS",
+    defaultValue: CAPA_SETTING_BOUNDS.command_timeout_ms.default_value,
+    minimum: CAPA_SETTING_BOUNDS.command_timeout_ms.minimum,
+    maximum: CAPA_SETTING_BOUNDS.command_timeout_ms.maximum,
+    provider: "capa.command",
+    operations: ["inspect_capa_matches"],
+    parameter: "command_timeout_ms",
+  },
+  "capa.max_output_bytes": {
+    updateMode: "runtime",
+    environment: "REA_CAPA_MAX_OUTPUT_BYTES",
+    defaultValue: CAPA_SETTING_BOUNDS.max_output_bytes.default_value,
+    minimum: CAPA_SETTING_BOUNDS.max_output_bytes.minimum,
+    maximum: CAPA_SETTING_BOUNDS.max_output_bytes.maximum,
+    unit: "bytes",
+    appliesAt: "next_operation",
+    provider: "capa.command",
+    operations: ["inspect_capa_matches"],
+    parameter: "max_output_bytes",
+  },
+  "capa.max_matches_per_rule": {
+    updateMode: "runtime",
+    environment: "REA_CAPA_MAX_MATCHES_PER_RULE",
+    defaultValue: CAPA_SETTING_BOUNDS.max_matches_per_rule.default_value,
+    minimum: CAPA_SETTING_BOUNDS.max_matches_per_rule.minimum,
+    maximum: CAPA_SETTING_BOUNDS.max_matches_per_rule.maximum,
+    unit: "count",
+    appliesAt: "next_operation",
+    provider: "capa.command",
+    operations: ["inspect_capa_matches"],
+    parameter: "max_matches_per_rule",
   },
   "browser.timeline_retained_bytes": {
     updateMode: "runtime",

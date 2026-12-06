@@ -722,6 +722,8 @@ const ABSOLUTE_PATH_FIELDS = [
   "inspect_apple_ips path",
   "inspect_baml path",
   "inspect_byte_entropy path",
+  "inspect_capa_matches path",
+  "inspect_capa_matches rules_path",
   "inspect_deb_package path",
   "inspect_devicetree path",
   "inspect_elf_debug_link candidate_path",

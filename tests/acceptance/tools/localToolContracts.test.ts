@@ -285,6 +285,8 @@ const pathRequests: readonly [string, Record<string, unknown>][] = [
   ["inventory_managed_features", { path: nul }],
   ["inspect_oci_image_layout", { path: nul }],
   ["inspect_yara_matches", { path: nul, rule_paths: ["/tmp/rules.yar"] }],
+  ["inspect_capa_matches", { path: nul }],
+  ["inspect_capa_matches", { path: "/tmp/sample.exe", rules_path: nul }],
   ["inspect_yara_matches", { path: "/tmp/sample.bin", rule_paths: [nul] }],
   ["inspect_erlang_beam", { path: nul }],
   ["inspect_binary_layout", { path: nul }],
