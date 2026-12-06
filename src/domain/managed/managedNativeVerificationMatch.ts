@@ -162,35 +162,24 @@ const moduleValueCompatibility = (
   observed: string,
   platform: ManagedNativePlatform,
 ): ModuleCompatibility => {
-  const exactCandidates = moduleCandidates(expected, platform);
-  const expectedIsAbsolutePath = isAbsoluteModulePath(expected, platform);
-  if (expectedIsAbsolutePath) {
-    const observedIsAbsolutePath = isAbsoluteModulePath(observed, platform);
-    if (!observedIsAbsolutePath) {
-      const hasMatchingFilename = exactCandidates.some(
-        (candidate) =>
-          moduleFilename(candidate, platform !== "pe", platform) ===
-          moduleFilename(observed, platform !== "pe", platform),
-      );
-      return hasMatchingFilename ? "unknown" : "mismatch";
-    }
-    const fold = platform === "pe";
-    const normalize = (path: string) =>
-      fold ? path.replaceAll("\\", "/").toLowerCase() : path;
-    return exactCandidates.some(
-      (candidate) => normalize(candidate) === normalize(observed),
-    )
-      ? "match"
-      : platform !== "pe" &&
-          platform !== "elf" &&
-          exactCandidates.some(
-            (candidate) =>
-              normalize(candidate).toLowerCase() ===
-              normalize(observed).toLowerCase(),
-          )
+  if (isAbsoluteModulePath(expected, platform)) {
+    if (!isAbsoluteModulePath(observed, platform)) {
+      const caseSensitive = platform !== "pe";
+      return moduleFilename(expected, caseSensitive, platform) ===
+        moduleFilename(observed, caseSensitive, platform)
         ? "unknown"
         : "mismatch";
+    }
+    const normalize = (path: string) =>
+      platform === "pe" ? path.replaceAll("\\", "/").toLowerCase() : path;
+    if (normalize(expected) === normalize(observed)) return "match";
+    return platform !== "pe" &&
+      platform !== "elf" &&
+      expected.toLowerCase() === observed.toLowerCase()
+      ? "unknown"
+      : "mismatch";
   }
+  const exactCandidates = moduleCandidates(expected, platform);
   if (hasModulePathSeparator(expected, platform)) {
     const isObservedAbsolute = isAbsoluteModulePath(observed, platform);
     if (!isObservedAbsolute && exactCandidates.includes(observed))
