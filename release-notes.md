@@ -931,6 +931,7 @@
 * **managed:** share member comparison counters ([#16613](https://github.com/morluto/rea/issues/16613)) ([05b8a76](https://github.com/morluto/rea/commit/05b8a761226109d214c24f8e9047673275bdf548))
 * **managed:** share member projection request construction ([#16601](https://github.com/morluto/rea/issues/16601)) ([88058d2](https://github.com/morluto/rea/commit/88058d2dd63731de1d50a8cf789c95c1130c0a1e))
 * **managed:** share member reference shape and target alignment ([#16361](https://github.com/morluto/rea/issues/16361)) ([b9716e5](https://github.com/morluto/rea/commit/b9716e531a9c55cb1d6aa43c69460fb499d0bba1))
+* **managed:** share member signature matching rounds ([#17403](https://github.com/morluto/rea/issues/17403)) ([9312efa](https://github.com/morluto/rea/commit/9312efa6584d34a2b15c903b7d1b2b727610e06c))
 * **managed:** share member signature type decoding ([#17306](https://github.com/morluto/rea/issues/17306)) ([a732f67](https://github.com/morluto/rea/commit/a732f67dac78dbf18d8b405801b20671f1b90c8e))
 * **managed:** share metadata row coordinates ([#16669](https://github.com/morluto/rea/issues/16669)) ([fac2475](https://github.com/morluto/rea/commit/fac247583d13f2d6275ddc3cc718a521f27ce4f9))
 * **managed:** share one-item limitation lists ([#17398](https://github.com/morluto/rea/issues/17398)) ([a6987c8](https://github.com/morluto/rea/commit/a6987c820db48cc0bc728d7e2c8c5ed1d59d0f72))
