@@ -1,3 +1,8 @@
+import type { JsonValue } from "../jsonValue.js";
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { appendToMapList } from "../appendToMapList.js";
 import {
@@ -238,13 +243,28 @@ export const projectBinaryLayoutView = (
       ...shared,
     });
   }
-  const items = rows.slice(view.offset, view.offset + view.limit);
-  return ok({
-    kind: "page" as const,
+  const base = { kind: "page" as const, view, ...shared };
+  type Row = (typeof rows)[number];
+  const selected = selectByteBoundedViewRows<Row, Row>(
+    rows,
     view,
+    { matches: undefined, project: (row) => row },
+    {
+      parentEvidenceId: parent.evidenceId,
+      envelope: {
+        ...base,
+        items: [],
+        coverage: PLACEHOLDER_COVERAGE,
+      } as unknown as JsonValue,
+      facet: `binary layout ${view.collection}`,
+    },
+  );
+  if (!selected.ok) return selected;
+  const { rows: items, total } = selected.value;
+  return ok({
+    ...base,
     items,
-    coverage: pageCoverage(view.offset, items.length, rows.length),
-    ...shared,
+    coverage: pageCoverage(view.offset, items.length, total),
   });
 };
 
