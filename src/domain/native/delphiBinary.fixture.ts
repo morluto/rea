@@ -48,7 +48,7 @@ export const delphiCodeSection = (
   layout: FixtureLayout = pointer === 8 ? 25 : 22,
 ) => {
   const slot = slots(pointer, layout);
-  const bytes = Buffer.alloc(0x10000);
+  const bytes = Buffer.alloc(0x100000);
   let cursor = 0x10;
   const allocate = (size: number) => {
     cursor = Math.ceil(cursor / pointer) * pointer;
