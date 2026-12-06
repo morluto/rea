@@ -381,6 +381,7 @@
 * **android:** share sparse chunk range fields ([#16627](https://github.com/morluto/rea/issues/16627)) ([4173462](https://github.com/morluto/rea/commit/4173462fb0dbd4799626b8486b5e93f77bb140a7))
 * **android:** share sparse output-size arithmetic ([#16949](https://github.com/morluto/rea/issues/16949)) ([27c2293](https://github.com/morluto/rea/commit/27c2293f01c537ed48e1ad747ad5ea8577e486a2))
 * **android:** share super table record context ([#16010](https://github.com/morluto/rea/issues/16010)) ([a7c1206](https://github.com/morluto/rea/commit/a7c1206b5bfce9c78a37af9270f221b533aedf20))
+* **android:** share the observed ProGuard member type ([#17553](https://github.com/morluto/rea/issues/17553)) ([80c09b2](https://github.com/morluto/rea/commit/80c09b2c7d751b9424c370b687c7c131337217cd))
 * **api-contract:** share parser heap admission ([#15725](https://github.com/morluto/rea/issues/15725)) ([cacaefe](https://github.com/morluto/rea/commit/cacaefe8f827b6bc01ea511df04380a2bd410805))
 * **api:** share OpenAPI view row selection ([#17448](https://github.com/morluto/rea/issues/17448)) ([417d567](https://github.com/morluto/rea/commit/417d5673afba03061304bbc33a60fb93b2c8fbc7))
 * **apktool:** derive unavailable string counts from status ([#16130](https://github.com/morluto/rea/issues/16130)) ([727331e](https://github.com/morluto/rea/commit/727331ed9571f8afe640658d376cf9e224bf4c12))
