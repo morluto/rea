@@ -2047,6 +2047,7 @@
 * require a matcher for every toThrow assertion ([#15577](https://github.com/morluto/rea/issues/15577)) ([6991e73](https://github.com/morluto/rea/commit/6991e735a27e5c6bcf19483f9968ac2ecd4e308a))
 * **resources:** reuse artifact lease owner fixture ([#16022](https://github.com/morluto/rea/issues/16022)) ([616005e](https://github.com/morluto/rea/commit/616005e7c5cc58841f299f6dcaf363b512a3f2b0))
 * **resources:** reuse bundle cleanup promise fixtures ([#15715](https://github.com/morluto/rea/issues/15715)) ([35a4370](https://github.com/morluto/rea/commit/35a43708bfa33c97bdb9e9da2e1fa6a7942eb241))
+* reuse reference source file fixtures ([#17676](https://github.com/morluto/rea/issues/17676)) ([0f0abcb](https://github.com/morluto/rea/commit/0f0abcb15b89cf22ca67a493e1d72e89e4bddaf2))
 * reuse the artifact comparison fixture for FIT ([#16926](https://github.com/morluto/rea/issues/16926)) ([fc99468](https://github.com/morluto/rea/commit/fc9946838e71af3a3c9534d53369bfa35674e685))
 * reuse the conformance fixture digest helper ([#17620](https://github.com/morluto/rea/issues/17620)) ([826dcc5](https://github.com/morluto/rea/commit/826dcc549410ce5231fe7d0bc23f00ff21d753f0))
 * **rom:** share Mega Drive decode fixtures ([#16402](https://github.com/morluto/rea/issues/16402)) ([e8bad47](https://github.com/morluto/rea/commit/e8bad4744addaf0f11a7d869cfee28f7310dfaa9))
