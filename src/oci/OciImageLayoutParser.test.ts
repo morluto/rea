@@ -49,6 +49,10 @@ import {
 } from "./OciImageLayout.fixture.js";
 import { TarArtifactReader } from "../artifacts/tar/TarArtifactReader.js";
 import {
+  tarFixture,
+  withGzipExtraField,
+} from "../artifacts/tar/tar.fixture.js";
+import {
   OCI_IMAGE_LAYOUT_LIMITATIONS,
   OciImageLayoutRefusal,
   parseOciImageLayout,
@@ -4278,6 +4282,73 @@ it("bounds tar members with the same max_entries budget", async () => {
   }
 });
 
+it("admits a layout directory named through a symlink", async () => {
+  const root = await createTestTempDirectory("rea-oci-root-symlink-");
+  const layoutRoot = join(root, "layout");
+  await writeOciImageLayoutFixture(layoutRoot);
+  const link = join(root, "layout-link");
+  await symlink(layoutRoot, link);
+  const provider = new OciImageLayoutProvider();
+  try {
+    const result = await provider.inspect(
+      inspectOciImageLayoutInputSchema.parse({ path: link }),
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value.artifact.format).toBe("directory");
+  } finally {
+    await provider.close();
+  }
+});
+
+it("inspects a gzip tar whose member header exceeds one probe block", async () => {
+  const root = await createTestTempDirectory("rea-oci-gzip-long-header-");
+  const layoutRoot = join(root, "layout");
+  const path = join(root, "layout.tar.gz");
+  await writeOciImageLayoutTarFixture(layoutRoot, path, { gzip: true });
+  // A maximum-length extra field pushes the deflate body beyond the fixed
+  // 1024-byte sniff; the probe grows until the gzip header is complete.
+  await writeFile(path, withGzipExtraField(await readFile(path), 65_000));
+  const provider = new OciImageLayoutProvider();
+  try {
+    const result = await provider.inspect(
+      inspectOciImageLayoutInputSchema.parse({ path }),
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value.artifact.format).toBe("tar");
+  } finally {
+    await provider.close();
+  }
+});
+
+it("counts unsupported tar members toward the max_entries budget", async () => {
+  const root = await createTestTempDirectory("rea-oci-tar-omitted-budget-");
+  const path = join(root, "layout.tar");
+  await writeFile(
+    path,
+    tarFixture([
+      { name: "oci-layout", data: '{"imageLayoutVersion":"1.0.0"}\n' },
+      {
+        name: "index.json",
+        data: '{"schemaVersion":2,"manifests":[]}\n',
+      },
+      { name: "dev/null", type: "3" },
+      { name: "dev/zero", type: "3" },
+    ]),
+  );
+  const reader = new TarArtifactReader(path);
+  try {
+    // 2 retained members and 2 unsupported omissions exceed an admission of
+    // 3, where retained members alone would fit.
+    await expect(
+      parseFixtureLayout(reader, { path, max_entries: 3 }),
+    ).rejects.toBeInstanceOf(ParseFailureError);
+    await expect(
+      parseFixtureLayout(reader, { path, max_entries: 3 }),
+    ).rejects.toThrow(/entry budget/u);
+  } finally {
+    await reader.close();
+  }
+});
 it("projects a tar selection through the provider as inspected evidence", async () => {
   const root = await createTestTempDirectory("rea-oci-tar-provider-");
   const layoutRoot = join(root, "layout");

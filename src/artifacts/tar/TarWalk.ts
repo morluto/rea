@@ -222,6 +222,14 @@ const retainedMetadataLimit = (limits: TarReaderLimits) => (): Error =>
     "memory",
   );
 
+const memberCountLimit = (limits: TarReaderLimits): Error =>
+  artifactReaderLimitFailure(
+    "artifact_limits.tar.member_count",
+    limits.member_count,
+    "count",
+    limits.member_count + 1,
+  );
+
 const OMITTED_TYPEFLAGS: ReadonlyMap<number, ArtifactTraversalOmissionKind> =
   new Map([
     [TAR_TYPEFLAGS.characterDevice, "character-device"],
@@ -527,6 +535,10 @@ export const walkTar = async (
             4 * (symlinkBytes?.length ?? 0),
           metadataLimit,
         );
+      // Every examined member spends the count admission before it is
+      // retained, whether it joins the inventory or is omitted.
+      if (members.length + omissions.length >= limits.member_count)
+        throw memberCountLimit(limits);
       if ("omit" in role)
         omissions.push({ path: path.replace(/\/+$/u, ""), kind: role.omit });
       else if (role.member !== "root") {

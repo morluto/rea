@@ -1058,8 +1058,16 @@ const inventoryOciImageLayout = async (
               traversal.current = coverage;
             },
             onOmission: (omission) => {
-              if (omission.kind !== "directory-descendants")
+              if (omission.kind !== "directory-descendants") {
                 omitted.push(omission);
+                // A tar has no directory walk to charge unsupported
+                // members, so each omission spends the entry admission
+                // here.
+                // Omissions arrive before the entries, so the admission is
+                // charged against the examined total, not the entries so far.
+                if (isTar && omitted.length > input.max_entries)
+                  throw entryBudgetExceeded();
+              }
             },
           }
         : {
@@ -1079,12 +1087,26 @@ const inventoryOciImageLayout = async (
           },
     )) {
       entries.push(entry);
-      if (isTar && entries.length > input.max_entries)
+      if (isTar && entries.length + omitted.length > input.max_entries)
         throw entryBudgetExceeded();
     }
     if (isTar) admittedEntries = entries.length;
   } catch (cause: unknown) {
     if (cause instanceof DirectoryArtifactTraversalLimit)
+      throw decodeLimit(
+        OCI_IMAGE_LAYOUT_FORMAT,
+        `OCI image layout exceeds the ${String(input.max_entries)}-entry budget.`,
+        { name: "max_entries", maximum: input.max_entries },
+        { cause },
+      );
+    // The tar reader's member admission counts every examined member,
+    // retained or omitted; it reads as this budget's own entry limit.
+    if (
+      isTar &&
+      cause instanceof ArtifactReaderFailure &&
+      cause.reason === "limit" &&
+      cause.readerLimit?.parameter === "artifact_limits.tar.member_count"
+    )
       throw decodeLimit(
         OCI_IMAGE_LAYOUT_FORMAT,
         `OCI image layout exceeds the ${String(input.max_entries)}-entry budget.`,
@@ -1107,6 +1129,18 @@ const inventoryOciImageLayout = async (
 
   const byPath = new Map<string, ArtifactEntry>();
   for (const entry of entries) byPath.set(entry.path, entry);
+  // Tar members stream from the archive in position order, so reads happen
+  // in that order and each open continues the reader's current stream
+  // instead of rewinding and decompressing the prefix again. Directory
+  // reads cost the same in any order.
+  const archivePositions = new Map<string, number>();
+  if (isTar)
+    for (const [position, entry] of entries.entries())
+      archivePositions.set(entry.path, position);
+  const archiveOrder = (path: string | undefined): number =>
+    archivePositions.get(path ?? "") ?? Number.MAX_SAFE_INTEGER;
+  const blobPath = (digest: string): string | undefined =>
+    blobLayoutPath(digest, parseOciDigest(digest));
   const omittedByPath = new Map<string, ArtifactTraversalOmission>();
   for (const omission of omitted) omittedByPath.set(omission.path, omission);
   // A blob omitted as a non-regular entry was observed by the reader and must
@@ -2043,8 +2077,24 @@ const inventoryOciImageLayout = async (
     drainingManifests = true;
     try {
       // Advance a cursor rather than shift(): shifting relocates the rest of
-      // the queue on every step, which is quadratic for wide layouts.
-      for (let cursor = 0; cursor < manifestQueue.length; cursor += 1) {
+      // the queue on every step, which is quadratic for wide layouts. A tar
+      // reads its members in archive order, so each new batch of enqueued
+      // manifests is sorted before draining.
+      for (
+        let cursor = 0, sortedUpTo = 0;
+        cursor < manifestQueue.length;
+        cursor += 1
+      ) {
+        if (isTar && cursor === sortedUpTo) {
+          const tail = manifestQueue.splice(cursor);
+          tail.sort(
+            (a, b) =>
+              archiveOrder(blobPath(a.digest)) -
+              archiveOrder(blobPath(b.digest)),
+          );
+          manifestQueue.push(...tail);
+          sortedUpTo = manifestQueue.length;
+        }
         const next = manifestQueue[cursor];
         if (next === undefined) break;
         await walkOneManifest(next.digest, next.mediaType, next.depth);
@@ -2071,8 +2121,22 @@ const inventoryOciImageLayout = async (
     ROOT_INDEX_IDENTITY,
   );
   // Cursor, not shift(): many index references would otherwise make draining
-  // the breadth-first queue quadratic.
-  for (let cursor = 0; cursor < indexQueue.length; cursor += 1) {
+  // the breadth-first queue quadratic. A tar reads each batch in archive
+  // order, as with the manifest queue.
+  for (
+    let cursor = 0, sortedUpTo = 0;
+    cursor < indexQueue.length;
+    cursor += 1
+  ) {
+    if (isTar && cursor === sortedUpTo) {
+      const tail = indexQueue.splice(cursor);
+      tail.sort(
+        (a, b) =>
+          archiveOrder(blobPath(a.digest)) - archiveOrder(blobPath(b.digest)),
+      );
+      indexQueue.push(...tail);
+      sortedUpTo = indexQueue.length;
+    }
     const next = indexQueue[cursor];
     if (next === undefined) break;
     const nested = await readReferencedJson(
@@ -2133,7 +2197,13 @@ const inventoryOciImageLayout = async (
     string,
     Awaited<ReturnType<typeof hashBlob>> | BlobOversize
   >();
-  for (const [digest, reference] of referenced) {
+  // Hash in archive order so a tar's blob stream keeps advancing.
+  const referencedInReadOrder = isTar
+    ? [...referenced].sort(
+        ([a], [b]) => archiveOrder(blobPath(a)) - archiveOrder(blobPath(b)),
+      )
+    : [...referenced];
+  for (const [digest, reference] of referencedInReadOrder) {
     const parsed = parseOciDigest(digest);
     if (parsed === undefined)
       recordFindingOnce(

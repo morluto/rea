@@ -97,8 +97,9 @@ A missing, malformed, or oversize `oci-layout` refuses the inspect. A missing,
 malformed, or oversize `index.json` refuses with the `oci-layout` file-snapshot
 hash preserved as a partial observation.
 
-This workflow does not decompress or list layer contents. Tar image layouts are
-not inspected.
+This workflow does not decompress or list layer contents. A tar image layout
+is inspected through its member metadata; layer bytes are hashed, not
+decoded.
 
 Evidence parameters retain only caller-selected controls; execution resolves
 omitted budgets from the documented defaults.

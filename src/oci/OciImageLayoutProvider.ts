@@ -1,8 +1,13 @@
-import { lstat, open } from "node:fs/promises";
+import { open, stat } from "node:fs/promises";
 
 import { OCI_IMAGE_LAYOUT_PROVIDER_IDENTITY } from "./OciImageLayoutProviderIdentity.js";
+import { DEFAULT_TAR_READER_LIMITS } from "../domain/artifactReaderLimits.js";
 import { TarArtifactReader } from "../artifacts/tar/TarArtifactReader.js";
-import { recognizeTarPrefix, TAR_BLOCK_BYTES } from "../domain/tarFormat.js";
+import {
+  gzipTarProbePrefixBytes,
+  recognizeTarPrefix,
+  TAR_BLOCK_BYTES,
+} from "../domain/tarFormat.js";
 import {
   ArtifactReaderFailure,
   ArtifactResourceScope,
@@ -10,8 +15,10 @@ import {
   DirectoryArtifactReader,
   DirectoryArtifactRootFailure,
   projectArtifactCloseFailure,
+  ArtifactFileCleanupFailure,
   translateArtifactFailure,
   translateArtifactOperationFailure,
+  withArtifactFileHandle,
   type ArtifactResourceOwner,
 } from "../resources/index.js";
 import {
@@ -200,13 +207,20 @@ const layoutFailureDialect = (
 const layoutFailure = (cause: unknown, input: InspectOciImageLayoutInput) =>
   classifyProviderFailure(cause, layoutFailureDialect(input));
 
-/** A layout is a directory of blobs or the same tree stored as one tar archive. */
+/**
+ * A layout is a directory of blobs or the same tree stored as one tar
+ * archive. Admission follows the directory reader's symlink semantics: stat
+ * follows the link, so a symlink naming a layout directory still opens as a
+ * directory and a symlink to an archive is sniffed like the archive itself.
+ */
 const openLayoutReader = async (
   path: string,
+  memberCount: number,
+  resources: ArtifactResourceScope,
 ): Promise<DirectoryArtifactReader | TarArtifactReader> => {
-  let stat;
+  let resolved;
   try {
-    stat = await lstat(path);
+    resolved = await stat(path);
   } catch (cause: unknown) {
     throw new DirectoryArtifactRootFailure(
       "io",
@@ -214,10 +228,14 @@ const openLayoutReader = async (
       { cause },
     );
   }
-  if (stat.isDirectory()) return new DirectoryArtifactReader(path);
-  if (stat.isFile()) {
-    // Sniff one block so a regular file that is not a tar keeps the
-    // unsupported-target refusal instead of a malformed-tar failure.
+  if (resolved.isDirectory()) return new DirectoryArtifactReader(path);
+  if (resolved.isFile()) {
+    // Sniff so a regular file that is not a tar keeps the
+    // unsupported-target refusal instead of a malformed-tar failure. The
+    // probe grows through a gzip member's optional header fields until the
+    // header is complete or the probe budget refuses the member. A failed
+    // close keeps ownership in the resource scope, so close() retries it
+    // instead of the failure being lost.
     let handle;
     try {
       handle = await open(path, "r");
@@ -228,14 +246,41 @@ const openLayoutReader = async (
         { cause },
       );
     }
-    try {
-      const prefix = Buffer.alloc(TAR_BLOCK_BYTES * 2);
-      const { bytesRead } = await handle.read(prefix, 0, prefix.length, 0);
-      if (recognizeTarPrefix(prefix.subarray(0, bytesRead)) !== undefined)
-        return new TarArtifactReader(path);
-    } finally {
-      await handle.close();
-    }
+    const isTar = await withArtifactFileHandle(
+      path,
+      handle,
+      resources,
+      undefined,
+      async (sniff) => {
+        let probe = Buffer.alloc(Math.min(TAR_BLOCK_BYTES * 2, resolved.size));
+        for (;;) {
+          const { bytesRead } = await sniff.read(probe, 0, probe.length, 0);
+          const head = probe.subarray(0, bytesRead);
+          if (recognizeTarPrefix(head) !== undefined) return true;
+          const need = gzipTarProbePrefixBytes(head);
+          // The probe is exhausted when the header is complete but not tar,
+          // or when the file holds no more bytes to grow into.
+          if (need <= head.length || head.length >= resolved.size) return false;
+          const grown = Buffer.alloc(Math.min(need, resolved.size));
+          head.copy(grown);
+          probe = grown;
+        }
+      },
+    ).catch((cause: unknown) => {
+      // A failed close is a cleanup failure with the lease retained, not a
+      // claim about the target.
+      if (cause instanceof ArtifactFileCleanupFailure) throw cause;
+      throw new DirectoryArtifactRootFailure(
+        "io",
+        `The selected path cannot be read: ${errorMessage(cause)}`,
+        { cause },
+      );
+    });
+    if (isTar)
+      return new TarArtifactReader(path, undefined, resolved.size, {
+        ...DEFAULT_TAR_READER_LIMITS,
+        member_count: memberCount,
+      });
     throw new DirectoryArtifactRootFailure(
       "path",
       "Selected path is a regular file that is not a tar archive.",
@@ -243,7 +288,7 @@ const openLayoutReader = async (
   }
   throw new ArtifactReaderFailure(
     "path",
-    `Selected path is a ${stat.isSymbolicLink() ? "symbolic link" : "special file"}, not a directory or regular file.`,
+    "Selected path is a special file, not a directory or regular file.",
   );
 };
 
@@ -270,7 +315,11 @@ export class OciImageLayoutProvider {
   ) {
     try {
       return await this.#resources.run(async () => {
-        const reader = await openLayoutReader(input.path);
+        const reader = await openLayoutReader(
+          input.path,
+          input.max_entries,
+          this.#resources,
+        );
         const owner: ArtifactResourceOwner = {
           kind: "reader",
           resource: input.path,
