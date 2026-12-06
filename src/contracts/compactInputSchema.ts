@@ -50,9 +50,6 @@ const INPUT_REDUCED_ANNOTATION =
 
 // `detail` selects between complete Evidence and a bounded summary. Without
 // its guidance, callers default to complete replies that can exceed context.
-const retainedRootPropertyDescriptions = ["detail"];
-
-/** Restore the description of root properties whose choice bounds the reply. */
 const retainRootPropertyGuidance = (
   schema: Record<string, unknown>,
   stripped: Record<string, unknown>,
@@ -62,20 +59,19 @@ const retainRootPropertyGuidance = (
     !isSchemaObject(stripped.properties)
   )
     return stripped;
-  let properties: Record<string, unknown> | undefined;
-  for (const name of retainedRootPropertyDescriptions) {
-    const source = schema.properties[name];
-    const kept = (properties ?? stripped.properties)[name];
-    if (
-      isSchemaObject(source) &&
-      isSchemaObject(kept) &&
-      typeof source.description === "string"
-    ) {
-      properties ??= { ...stripped.properties };
-      properties[name] = { ...kept, description: source.description };
-    }
-  }
-  return properties === undefined ? stripped : { ...stripped, properties };
+  const source = schema.properties.detail;
+  const kept = stripped.properties.detail;
+  if (
+    !isSchemaObject(source) ||
+    !isSchemaObject(kept) ||
+    typeof source.description !== "string"
+  )
+    return stripped;
+  const properties = {
+    ...stripped.properties,
+    detail: { ...kept, description: source.description },
+  };
+  return { ...stripped, properties };
 };
 
 const INPUT_PRUNED_GUIDANCE =
