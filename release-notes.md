@@ -1626,6 +1626,7 @@
 * **javascript:** share CLI application result parsing ([#16867](https://github.com/morluto/rea/issues/16867)) ([e7d9d17](https://github.com/morluto/rea/commit/e7d9d17ef563e5a6b0e7a1327c03cea3fc0cb861))
 * **javascript:** share empty object method fixtures ([#16621](https://github.com/morluto/rea/issues/16621)) ([47a778e](https://github.com/morluto/rea/commit/47a778e96aaec0d862bca3be8b9fcb394f75064d))
 * **javascript:** share explicit AST property expectations ([#16767](https://github.com/morluto/rea/issues/16767)) ([2374426](https://github.com/morluto/rea/commit/2374426450cc0a240fd068487c7b1a2edab42846))
+* **javascript:** share export shape summary expectations ([#17370](https://github.com/morluto/rea/issues/17370)) ([80202a2](https://github.com/morluto/rea/commit/80202a23e7647ea86c7eb37522ed11e74e8e8dbe))
 * **javascript:** share graph comparison inputs ([#15763](https://github.com/morluto/rea/issues/15763)) ([55d86fa](https://github.com/morluto/rea/commit/55d86facac584f9884ee10f06b0ba6dd69883fd0))
 * **javascript:** share literal mapping assertions ([#16360](https://github.com/morluto/rea/issues/16360)) ([7a06eba](https://github.com/morluto/rea/commit/7a06eba0f5890452bd197ba5579ff381e45266d7))
 * **javascript:** share loader cases with known ownership ([#17172](https://github.com/morluto/rea/issues/17172)) ([c06ba22](https://github.com/morluto/rea/commit/c06ba222e2a149909931c7f155669bf2dfee23b5))
