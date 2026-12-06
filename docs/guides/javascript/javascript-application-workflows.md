@@ -259,6 +259,9 @@ EventEmitter receiver with an unchanged listener contract. Replaced methods,
 escaped constructors and changes through shared module exports retain a
 candidate operation instead. An unawaited dynamic import is a Promise, not a
 module namespace.
+For child-process options, a proven non-int32 `uid` or `gid` rules out the
+spawn candidate. Nullish and unknown values do not themselves rule it out;
+an accepted integer does not establish that the host permits the launch.
 For `fs/promises.open`, a binding receiving the Promise is distinct from one
 receiving the awaited FileHandle. Awaiting the Promise later does not replace
 the original binding, but `h = await h` can replace it with the FileHandle.
