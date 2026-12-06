@@ -1854,6 +1854,7 @@
 * **vsix:** share base manifest fixture fields ([#16998](https://github.com/morluto/rea/issues/16998)) ([e59773a](https://github.com/morluto/rea/commit/e59773a6c6b4d2ec8bc9c8e54ca525611f448a54))
 * **vsix:** share main manifest fixtures ([#16285](https://github.com/morluto/rea/issues/16285)) ([8375d83](https://github.com/morluto/rea/commit/8375d83dc25bb93ebd787f96818ed85cee6736a3))
 * **vsix:** share main-file fixtures ([#17126](https://github.com/morluto/rea/issues/17126)) ([b218630](https://github.com/morluto/rea/commit/b218630ec087bafa1a616b7c3f6a84813f4afd56))
+* **vsix:** share member-kind assertions ([#17351](https://github.com/morluto/rea/issues/17351)) ([a016d88](https://github.com/morluto/rea/commit/a016d88d504606dd7adbfed8a0351b69518697e8))
 * **vsix:** share missing directory entry-point expectations ([#16793](https://github.com/morluto/rea/issues/16793)) ([016dd50](https://github.com/morluto/rea/commit/016dd501c7fbf229b6b94ab8b3970b6a93f20b89))
 * **vsix:** share resolved main entry assertions ([#17260](https://github.com/morluto/rea/issues/17260)) ([c62b9ab](https://github.com/morluto/rea/commit/c62b9abdfef841d268037f24f3fd99ca2000a12f))
 * **vsix:** share the inspection report fixture ([#15729](https://github.com/morluto/rea/issues/15729)) ([b0a6081](https://github.com/morluto/rea/commit/b0a6081ef2e8e334bcb7f77e4916ba824a73eaee))
