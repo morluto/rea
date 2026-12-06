@@ -43,6 +43,7 @@ import type { NugetNupkgService } from "../application/nuget/NugetNupkgService.j
 import type { OciImageLayoutService } from "../application/oci/OciImageLayoutService.js";
 import type { PythonPycService } from "../application/python/PythonPycService.js";
 import type { BamlService } from "../application/managed/BamlService.js";
+import type { ProtobufDescriptorsService } from "../application/managed/ProtobufDescriptorsService.js";
 import type { ReleaseExposureService } from "../application/releaseExposure/ReleaseExposureService.js";
 import type { RustBinaryService } from "../application/rust/RustBinaryService.js";
 import type { SqliteDatabaseService } from "../application/sqlite/SqliteDatabaseService.js";
@@ -266,6 +267,9 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
   baml: ((service) => ({
     inspect_baml: applicationSummary(service),
   })) satisfies Bind<BamlService>,
+  protobufDescriptors: ((service) => ({
+    recover_protobuf_descriptors: applicationSummary(service),
+  })) satisfies Bind<ProtobufDescriptorsService>,
   erlangBeam: ((service) => ({
     inspect_erlang_beam: applicationSummary(service),
   })) satisfies Bind<BeamService>,

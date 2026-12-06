@@ -308,6 +308,8 @@ export const ENTRY_FILES = Object.freeze(
         "ManagedStaticProviderMetadata.ts",
         "baml/BamlProvider.ts",
         "baml/BamlProviderIdentity.ts",
+        "protobuf/ProtobufDescriptorsProvider.ts",
+        "protobuf/ProtobufDescriptorsProviderIdentity.ts",
       ],
       electron: ["ElectronFuseProvider.ts", "ElectronFuseProviderIdentity.ts"],
       erlang: ["BeamProvider.ts", "ErlangBeamProviderIdentity.ts"],
