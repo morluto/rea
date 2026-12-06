@@ -5,6 +5,7 @@ import {
   labviewSectionSchema,
 } from "../labview/labviewArtifact.js";
 import { ok } from "../result.js";
+import type { JsonValue } from "../jsonValue.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -19,6 +20,10 @@ import {
   selectedViewPage,
 } from "./analysisViewCoverage.js";
 import { selectViewRows } from "./selectViewRows.js";
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 
 export const labviewArtifactViewRequestSchema = z.strictObject({
   kind: z.literal("labview-artifact"),
@@ -164,52 +169,61 @@ export const projectLabviewArtifactView = (
   if (view.block !== undefined && view.collection !== "sections")
     return invalidAnalysisView("block filters only the sections collection.");
 
-  const selected =
-    view.collection === "blocks"
-      ? selectViewRows(
-          r.blocks,
-          view,
-          undefined,
-          ({ identifier, sections: rows }, source_index) => ({
-            identifier,
-            section_count: rows.length,
-            source_index,
-          }),
-        )
-      : selectSections(r, index, view);
-
-  return ok({
+  const page = {
     ...shared,
     kind: "labview-artifact" as const,
     view,
     labview: facts,
-    ...selectedViewPage(view.offset, selected),
-  });
-};
+  };
+  if (view.collection === "blocks")
+    return ok({
+      ...page,
+      ...selectedViewPage(
+        view.offset,
+        selectViewRows(
+          r.blocks,
+          view,
+          undefined,
+          ({ identifier, sections }, source_index) => ({
+            identifier,
+            section_count: sections.length,
+            source_index,
+          }),
+        ),
+      ),
+    });
 
-/** Build section rows only for the requested page, from the shared index. */
-const selectSections = (
-  report: LabviewReport,
-  index: SectionIndex,
-  view: z.output<typeof labviewArtifactViewRequestSchema>,
-) => {
   const positions =
     view.block === undefined
       ? undefined
       : (index.byBlock.get(view.block) ?? []);
-  const total = positions?.length ?? index.blockOf.length;
-  const rows = [];
-  const end = Math.min(total, view.offset + view.limit);
-  for (let at = view.offset; at < end; at += 1) {
-    const source_index = positions === undefined ? at : positions[at]!;
-    const block_index = index.blockOf[source_index]!;
-    const block = report.blocks[block_index]!;
-    rows.push({
-      ...block.sections[index.sectionOf[source_index]!]!,
-      block: block.identifier,
-      block_index,
-      source_index,
-    });
-  }
-  return { rows, total };
+  const selected = selectByteBoundedViewRows(
+    positions ?? index.blockOf,
+    view,
+    {
+      matches: undefined,
+      project: (value, position) => {
+        const source_index = positions === undefined ? position : value;
+        const block_index = index.blockOf[source_index]!;
+        const block = r.blocks[block_index]!;
+        return {
+          ...block.sections[index.sectionOf[source_index]!]!,
+          block: block.identifier,
+          block_index,
+          source_index,
+        };
+      },
+    },
+    {
+      parentEvidenceId: page.parent_evidence_id,
+      envelope: {
+        ...page,
+        items: [],
+        coverage: PLACEHOLDER_COVERAGE,
+      } as JsonValue,
+      facet: "LabVIEW section",
+    },
+  );
+  if (!selected.ok) return selected;
+  return ok({ ...page, ...selectedViewPage(view.offset, selected.value) });
 };
