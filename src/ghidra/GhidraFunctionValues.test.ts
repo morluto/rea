@@ -1395,3 +1395,76 @@ it("accepts an address outside every function as an incoming-reference target, w
     ),
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
 });
+
+describe("Ghidra instruction reference MMIO attribution", () => {
+  const peripheral = {
+    ...compactReference(),
+    target_address: "0x40021000",
+    type: "DATA",
+    call: false,
+    computed: false,
+  };
+  const instruction = (architecture: string, target = "0x40021000") => ({
+    ...compactInstruction([{ ...peripheral, target_address: target }]),
+    architecture,
+    incoming_references: [{ ...peripheral, target_address: target }],
+  });
+  const parse = (value: JsonValue) => {
+    const parsed = parseGhidraFunctionResult(
+      "inspect_native_instruction",
+      value,
+    );
+    if (!parsed.ok) throw parsed.error;
+    return parsed.value.value as unknown as {
+      references: Array<Record<string, JsonValue>>;
+      incoming_references: Array<Record<string, JsonValue>>;
+    };
+  };
+  const expected = {
+    region_kind: "cortex_m_peripheral",
+    attribution_basis: "address_map_convention",
+    architectural_block: null,
+  };
+
+  it("adds mmio to references and incoming references on a Cortex-M program", () => {
+    const parsed = parse(instruction("ARM:LE:32:Cortex") as JsonValue);
+    expect(parsed.references[0]?.mmio).toEqual(expected);
+    expect(parsed.incoming_references[0]?.mmio).toEqual(expected);
+    const v8 = parse(instruction("ARM:LE:32:v8-m") as JsonValue);
+    expect(v8.references[0]?.mmio).toEqual(expected);
+  });
+
+  it.each(["x86:LE:32:default", "ARM:LE:32:v7", "MIPS:LE:32:default"])(
+    "omits mmio on %s",
+    (architecture) => {
+      const parsed = parse(instruction(architecture) as JsonValue);
+      expect(parsed.references[0]).not.toHaveProperty("mmio");
+      expect(parsed.incoming_references[0]).not.toHaveProperty("mmio");
+    },
+  );
+
+  it("omits mmio for a target in a non-default address space", () => {
+    const parsed = parse(
+      instruction("ARM:LE:32:Cortex", "register:0x40021000") as JsonValue,
+    );
+    expect(parsed.references[0]).not.toHaveProperty("mmio");
+  });
+
+  it("keeps unavailable incoming references unavailable", () => {
+    for (const incoming of [null, undefined]) {
+      const value = {
+        ...compactInstruction([peripheral]),
+        architecture: "ARM:LE:32:Cortex",
+        ...(incoming === undefined ? {} : { incoming_references: incoming }),
+      };
+      const parsed = parseGhidraFunctionResult(
+        "inspect_native_instruction",
+        value as JsonValue,
+      );
+      if (!parsed.ok) throw parsed.error;
+      const result = parsed.value.value as unknown as Record<string, JsonValue>;
+      expect(result.incoming_references).toBe(incoming);
+      expect("incoming_references" in result).toBe(incoming !== undefined);
+    }
+  });
+});

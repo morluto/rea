@@ -23,6 +23,7 @@ import {
   nativeInstructionSchema,
   nativeCallTargetsSchema,
 } from "../domain/native/nativeInstruction.js";
+import { attributeNativeReferenceTarget } from "../domain/native/nativeReferenceMmio.js";
 
 import {
   type AnalysisInputError,
@@ -305,8 +306,8 @@ const ghidraFunctionInstructionWindow = functionInstructionWindowSchema
 
 // Ghidra emits containment exactly for an interior listing address. The shared
 // schema keeps it optional: other statuses have no container.
-const ghidraInstruction = nativeInstructionSchema.superRefine(
-  (value, context) => {
+const ghidraInstruction = nativeInstructionSchema
+  .superRefine((value, context) => {
     if (
       (value.status === "not-instruction-boundary") !==
       (value.containing_instruction !== undefined)
@@ -345,8 +346,25 @@ const ghidraInstruction = nativeInstructionSchema.superRefine(
             "Ghidra containing instruction must enclose the queried byte in the same address space",
         });
     }
-  },
-);
+  })
+  .transform((instruction) => {
+    const attribute = (reference: (typeof instruction.references)[number]) => {
+      const mmio = attributeNativeReferenceTarget(
+        instruction.architecture,
+        reference.target_address,
+      );
+      return mmio === undefined ? reference : { ...reference, mmio };
+    };
+    return {
+      ...instruction,
+      references: instruction.references.map(attribute),
+      ...(instruction.incoming_references
+        ? {
+            incoming_references: instruction.incoming_references.map(attribute),
+          }
+        : {}),
+    };
+  });
 
 const resultSchemas = {
   annotate_native_function: nativeFunctionAnnotationsSchema.safeExtend({

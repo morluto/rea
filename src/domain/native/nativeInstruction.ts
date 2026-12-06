@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { nativeReferenceMmioSchema } from "./nativeReferenceMmio.js";
 
 /** Exact code or data location within the active analysis program. */
 export const nativeInstructionInputSchema = z.strictObject({
@@ -40,6 +41,7 @@ const reference = z.strictObject({
     .describe(
       "Provider reference origin, such as analysis, default, imported or user_defined; null or omission means unavailable.",
     ),
+  mmio: nativeReferenceMmioSchema.optional(),
 });
 /** Provider-decoded facts for one instruction; operand tokens preserve their native ordering. */
 export const nativeInstructionSchema = z.strictObject({
