@@ -19,10 +19,18 @@ import {
 } from "../fixtures/rust/image.js";
 import { fileIdentity } from "../fixtures/evidenceSubject.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { cliTest } from "../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
 import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
+
+const inspectRustCliEvidence = async (cli: TestCli, path: string) => {
+  const result = await cli.run({
+    arguments: ["inspect-rust-binary", path, "--json"],
+  });
+  expect(result.exitCode, result.stderr).toBe(0);
+  return toolContract("inspect_rust_binary").outputSchema.parse(result.json);
+};
 
 const connectLocalToolsMcp = lazyLocalToolsMcp();
 
@@ -64,13 +72,7 @@ cliTest(
     ] as const) {
       const path = join(root, name);
       await writeFile(path, bytes);
-      const result = await cli.run({
-        arguments: ["inspect-rust-binary", path, "--json"],
-      });
-      expect(result.exitCode, result.stderr).toBe(0);
-      const evidence = toolContract("inspect_rust_binary").outputSchema.parse(
-        result.json,
-      );
+      const evidence = await inspectRustCliEvidence(cli, path);
       const report = rustBinarySchema.parse(evidence.normalized_result);
       expect(report.auditable_metadata).toMatchObject({
         section_name: section,
@@ -151,13 +153,7 @@ cliTest(
         }),
       }),
     );
-    const result = await cli.run({
-      arguments: ["inspect-rust-binary", path, "--json"],
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_rust_binary").outputSchema.parse(
-      result.json,
-    );
+    const evidence = await inspectRustCliEvidence(cli, path);
     const report = rustBinarySchema.parse(evidence.normalized_result);
     expect(
       report.auditable_metadata?.packages.map(({ name, features }) => [
@@ -199,13 +195,7 @@ cliTest(
               fixture.type,
             ),
       );
-      const result = await cli.run({
-        arguments: ["inspect-rust-binary", path, "--json"],
-      });
-      expect(result.exitCode, result.stderr).toBe(0);
-      const evidence = toolContract("inspect_rust_binary").outputSchema.parse(
-        result.json,
-      );
+      const evidence = await inspectRustCliEvidence(cli, path);
       const report = rustBinarySchema.parse(evidence.normalized_result);
       if (fixture.supported) {
         expect(report.auditable_metadata).toMatchObject({
@@ -250,14 +240,7 @@ cliTest(
     bytes.writeUInt32LE(0x0200000c, 4);
     await writeFile(path, bytes);
 
-    const result = await cli.run({
-      arguments: ["inspect-rust-binary", path, "--json"],
-    });
-
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_rust_binary").outputSchema.parse(
-      result.json,
-    );
+    const evidence = await inspectRustCliEvidence(cli, path);
     expect(evidence.subject).toMatchObject({
       identity: { format: "mach-o", architecture: "arm64_32" },
     });
@@ -282,13 +265,7 @@ cliTest(
       ],
     });
     await writeFile(path, createRustImage({ format: "elf", payload }));
-    const result = await cli.run({
-      arguments: ["inspect-rust-binary", path, "--json"],
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_rust_binary").outputSchema.parse(
-      result.json,
-    );
+    const evidence = await inspectRustCliEvidence(cli, path);
     const report = rustBinarySchema.parse(evidence.normalized_result);
     expect(report.auditable_metadata?.format_version).toBe(4);
     expect(report.limitations.join("\n")).toContain(
@@ -351,13 +328,7 @@ cliTest(
     padRustPeDependencySection(bytes, alignedSize);
     await writeFile(path, bytes);
 
-    const result = await cli.run({
-      arguments: ["inspect-rust-binary", path, "--json"],
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_rust_binary").outputSchema.parse(
-      result.json,
-    );
+    const evidence = await inspectRustCliEvidence(cli, path);
     const metadata = rustBinarySchema.parse(
       evidence.normalized_result,
     ).auditable_metadata;
@@ -545,13 +516,7 @@ cliTest(
     const bytes = createRustImageWithGoSection("elf", "zero-address");
     const path = join(root, "mixed.elf");
     await writeFile(path, bytes);
-    const result = await cli.run({
-      arguments: ["inspect-rust-binary", path, "--json"],
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_rust_binary").outputSchema.parse(
-      result.json,
-    );
+    const evidence = await inspectRustCliEvidence(cli, path);
     expect(evidence.normalized_result).toMatchObject({
       artifact: {
         path,
