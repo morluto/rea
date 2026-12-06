@@ -1,7 +1,7 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { completeOrUnknownCoverageSchema } from "../coverage.js";
 import { z } from "zod";
-import { requireMetadataReportSubject } from "./metadataReportSubject.js";
+import { createMetadataReportReader } from "./metadataReportSubject.js";
 import {
   rustBinarySchema,
   rustAuditableMetadataSchema,
@@ -10,10 +10,7 @@ import {
   type RustBinary,
 } from "../rust/rustBinary.js";
 import { ok } from "../result.js";
-import {
-  createAnalysisViewResultReader,
-  type AnalysisViewParent,
-} from "./analysisViewParent.js";
+import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
   type AdmittedView,
@@ -90,7 +87,10 @@ export const rustBinaryViewContextSchema = z.strictObject({
   }),
 });
 
-const parseReport = createAnalysisViewResultReader(rustBinarySchema);
+export const readRustMetadataReport = createMetadataReportReader(
+  rustBinarySchema,
+  "Rust parent subject must identify the report's exact artifact.",
+);
 
 const summarize = (
   report: RustBinary,
@@ -153,15 +153,9 @@ export const projectRustBinaryView = (
     return invalidAnalysisView(
       "Rust Evidence supports summary, rust and cyclonedx views.",
     );
-  const parsed = parseReport(parent);
+  const parsed = readRustMetadataReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
-  const subject = requireMetadataReportSubject(
-    parent,
-    report,
-    "Rust parent subject must identify the report's exact artifact.",
-  );
-  if (!subject.ok) return subject;
   const metadata = report.auditable_metadata;
   const unknowns = rustBinaryUnknowns(report);
   const shared = {
