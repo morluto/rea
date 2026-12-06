@@ -1031,6 +1031,7 @@
 * **nib:** share object traversal inputs ([#17101](https://github.com/morluto/rea/issues/17101)) ([482a38b](https://github.com/morluto/rea/commit/482a38ba3fb4b4d4abaa0fd19573b0acc9ce4009))
 * **node-sea:** share budgeted table text reading ([#15776](https://github.com/morluto/rea/issues/15776)) ([3f8d97f](https://github.com/morluto/rea/commit/3f8d97f4bb6774adba739e4c50fb87af5c0c8b63))
 * **node-sea:** share ELF note table scanning ([#15644](https://github.com/morluto/rea/issues/15644)) ([374f392](https://github.com/morluto/rea/commit/374f392e1556098cc239b793a7dfbc1cbbe3cb1f))
+* **nro:** share file range projection ([#17549](https://github.com/morluto/rea/issues/17549)) ([2f6d899](https://github.com/morluto/rea/commit/2f6d899c99e621adb7148fb291047d753f13170c))
 * **ntfs:** derive attribute coverage from the recorded issue ([#16983](https://github.com/morluto/rea/issues/16983)) ([c809ee5](https://github.com/morluto/rea/commit/c809ee5405f073eeef4e16c76e1d20a5426f8be9))
 * **ntfs:** derive journal timeline rows from the report schema ([#16672](https://github.com/morluto/rea/issues/16672)) ([da5019b](https://github.com/morluto/rea/commit/da5019b8b2b739f2eed0a402a28dcca0a55213ee))
 * **ntfs:** derive MFT inventory metadata from its schema ([#16677](https://github.com/morluto/rea/issues/16677)) ([e530718](https://github.com/morluto/rea/commit/e530718f7e25f975f60d4d97db9648b2a5b63e4e))
