@@ -24,7 +24,6 @@ import {
   ArtifactReaderFailure,
   artifactReaderLimitFailure,
   artifactParseFailure,
-  normalizeArtifactPath,
   type ArtifactEntry,
 } from "../resources/index.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
@@ -32,6 +31,7 @@ import {
   PositionalArtifactReader,
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
+import { logicalResourcePath } from "./dotnet/DotnetResourcePath.js";
 
 const LIMIT_FIELDS = [
   "resource_count",
@@ -45,17 +45,6 @@ const INITIAL_HEADER_READ = 64 * 1024;
 const DATA_WINDOW_BYTES = 64 * 1024;
 
 type Read = (offset: number, length: number) => Promise<Buffer>;
-
-/** A resource name as a logical path, or null when it is not a safe path. */
-const logicalResourcePath = (name: string): string | null => {
-  try {
-    return normalizeArtifactPath(name);
-  } catch (cause: unknown) {
-    if (!(cause instanceof ArtifactReaderFailure) || cause.reason !== "path")
-      throw cause;
-    return null;
-  }
-};
 
 /** Serve entry heads from windows of the data section, read in offset order. */
 class DataWindow {
