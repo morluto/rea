@@ -1050,6 +1050,7 @@
 * **plist:** share preflight table width calculation ([#17075](https://github.com/morluto/rea/issues/17075)) ([c01de55](https://github.com/morluto/rea/commit/c01de55ec44b1a5042440ad0dc9e14593bc24d89))
 * **plist:** share projected scalar limitations ([#16392](https://github.com/morluto/rea/issues/16392)) ([542c07a](https://github.com/morluto/rea/commit/542c07ab98e687b2fa4a484e3f36a5cc805eb4bc))
 * **plist:** share streamed XML probe boundary handling ([#16905](https://github.com/morluto/rea/issues/16905)) ([d79b009](https://github.com/morluto/rea/commit/d79b009bc570c4ac81145a068866ba47d58af16a))
+* **plist:** share XML scalar source checks ([#17391](https://github.com/morluto/rea/issues/17391)) ([1a8b783](https://github.com/morluto/rea/commit/1a8b783331447483116316024ae1e2744fc58c01))
 * **plist:** share XML signature delimiter checks ([#15784](https://github.com/morluto/rea/issues/15784)) ([134af8f](https://github.com/morluto/rea/commit/134af8fa5aae587ca0a1a8d0ef728ddb68577324))
 * **png:** reuse IHDR facts in pixel comparison ([#17089](https://github.com/morluto/rea/issues/17089)) ([f8415b1](https://github.com/morluto/rea/commit/f8415b168d38344784052048aa8a039706f56667))
 * **process:** share found divergence types ([#17198](https://github.com/morluto/rea/issues/17198)) ([07dbd71](https://github.com/morluto/rea/commit/07dbd713223d9debd04555695f0ca1c111e715d6))
