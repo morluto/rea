@@ -92,20 +92,15 @@ export const parseTarNumber = (field: Uint8Array): bigint | undefined => {
   let index = 0;
   while (index < field.length && field[index] === 0x20) index++;
   let value = 0n;
-  let digits = 0;
   for (; index < field.length; index++) {
     const byte = field[index]!;
-    if (byte >= 0x30 && byte <= 0x37) {
-      value = value * 8n + BigInt(byte - 0x30);
-      digits++;
-      continue;
-    }
-    if (byte === 0 || byte === 0x20) break;
-    return undefined;
+    if (byte >= 0x30 && byte <= 0x37) value = value * 8n + BigInt(byte - 0x30);
+    else if (byte === 0 || byte === 0x20) break;
+    else return undefined;
   }
   for (; index < field.length; index++)
     if (field[index] !== 0 && field[index] !== 0x20) return undefined;
-  return digits === 0 ? 0n : value;
+  return value;
 };
 
 /** Bytes of a NUL-terminated header string field. */

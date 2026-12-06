@@ -6,11 +6,11 @@ import {
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
-  parseXmlDocumentWithinNodeLimit,
   xmlChildrenNamed,
   xmlFirstChildNamed,
   xmlFirstChildTrimmedText,
 } from "../xmlDocument.js";
+import { readSvdDeviceElement } from "./firmwareSvdXml.js";
 import {
   DEFAULT_SVD_XML_NODES,
   formatHexAddress,
@@ -73,32 +73,27 @@ interface RelativeSpanDescriptor {
   readonly stride: number;
 }
 
-type SvdRegItemTemplate =
+type SvdRegItemTemplate = {
+  readonly name: string | null;
+  readonly derivedFrom: string | null;
+  readonly relOffset: number;
+  readonly ownSizeBits: number | null;
+  readonly dimIndex: string | null;
+  readonly expandedFrames: bigint;
+  readonly hasDerivedRef: boolean;
+} & (
   | {
       readonly kind: "register";
-      readonly name: string | null;
-      readonly derivedFrom: string | null;
-      readonly relOffset: number;
-      readonly ownSizeBits: number | null;
       readonly dim: number | null;
       readonly dimIncrement: number | null;
-      readonly dimIndex: string | null;
-      readonly expandedFrames: bigint;
-      readonly hasDerivedRef: boolean;
     }
   | {
       readonly kind: "cluster";
-      readonly name: string | null;
-      readonly derivedFrom: string | null;
-      readonly relOffset: number;
-      readonly ownSizeBits: number | null;
       readonly dim: number;
       readonly dimIncrement: number;
-      readonly dimIndex: string | null;
       readonly children: readonly SvdRegItemTemplate[];
-      readonly expandedFrames: bigint;
-      readonly hasDerivedRef: boolean;
-    };
+    }
+);
 
 interface RawSvdPeripheral {
   readonly name: string;
@@ -1913,35 +1908,12 @@ export function* parseSvdPeripheralSpansSteps(
   Result<SvdPeripheralProfile, SvdPeripheralParseError>,
   void
 > {
-  const docResult = parseXmlDocumentWithinNodeLimit(svdXml, {
-    maximumNodes: maxSvdNodes,
-    lineEndings: "normalize",
-  });
-  if (!docResult.ok) {
-    const failure = docResult.error;
-    if ("kind" in failure && failure.kind === "node-limit") {
-      return err(
-        decodeLimit(
-          "cmsis-svd",
-          `svd_xml exceeded the ${String(failure.maximum)}-node XML budget`,
-          { name: "max_svd_xml_nodes", maximum: failure.maximum },
-        ),
-      );
-    }
-    return err(failure);
-  }
-
-  const root = docResult.value.documentElement;
-  if (root === null || root.localName !== "device") {
-    return err(
-      malformedInput("cmsis-svd", "CMSIS-SVD root element must be <device>."),
-    );
-  }
-
-  const peripheralsEl = xmlFirstChildNamed(root, "peripherals");
+  const root = readSvdDeviceElement(svdXml, maxSvdNodes, "budget");
+  if (!root.ok) return root;
+  const peripheralsEl = xmlFirstChildNamed(root.value, "peripherals");
   if (peripheralsEl === undefined) return ok(EMPTY_SVD_PERIPHERAL_PROFILE);
 
-  const devSizeText = xmlFirstChildTrimmedText(root, "size");
+  const devSizeText = xmlFirstChildTrimmedText(root.value, "size");
   const deviceDefaultBits =
     devSizeText !== null ? parseUnsigned32(devSizeText) : null;
 

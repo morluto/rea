@@ -51,6 +51,7 @@ import {
   failureEvidence,
 } from "../domain/agentBudgetFailure.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
+import { isRecord } from "../kernel/isRecord.js";
 
 /** Project a response-budget refusal without labeling REA's reserved string limit as Node's ceiling. */
 export const mcpResponseOverflowProjection = (input: {
@@ -909,6 +910,33 @@ const budgetedPartialObservation = (
 /** Bytes `{"error":}` adds around a projected failure on the wire. */
 const ERROR_WRAPPER_BYTES = Buffer.byteLength('{"error":}');
 
+/** A projected ledger refusal for want of retained representation allowance. */
+const isRecordCapacityRefusal = (failure: unknown): boolean =>
+  isRecord(failure) &&
+  failure.code === "resource_constraint" &&
+  isRecord(failure.details) &&
+  failure.details.operation === "record_evidence" &&
+  failure.details.resource === "capacity";
+
+/**
+ * A failure that carries completed Evidence the ledger refused for want of
+ * retained representation allowance and reports as unretained: the failure
+ * itself is that refusal, or the refusal is its `retention_error`. The failure
+ * embeds that Evidence, so the failure Evidence is larger than the record just
+ * refused and the same allowance refuses it.
+ */
+const isRefusedEvidenceCapacityFailure = (
+  projected: AnalysisErrorProjection,
+): boolean => {
+  const partial = projected.details?.partial_observation;
+  return (
+    isRecord(partial) &&
+    partial.kind === "unretained-evidence" &&
+    (isRecordCapacityRefusal(projected) ||
+      isRecordCapacityRefusal(projected.details?.retention_error))
+  );
+};
+
 /**
  * A failure whose wire text exceeds the agent result budget, retained whole
  * as `mcp_tool_error` Evidence and replaced by its bounded summary, which
@@ -939,6 +967,7 @@ const budgetedFailure = (
   const wire = { error: projected } as unknown as JsonValue;
   if (jsonValueByteLength(wire, budget.bytes + 1) <= budget.bytes)
     return undefined;
+  if (isRefusedEvidenceCapacityFailure(projected)) return undefined;
   const evidence = failureEvidence("mcp", request.tool, wire);
   if (!selection.record(evidence).ok) return undefined;
   return {

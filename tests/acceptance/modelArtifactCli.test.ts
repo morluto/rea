@@ -24,6 +24,11 @@ import {
   safetensorsFixture,
 } from "../fixtures/model/model.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import {
+  SAMPLE_TENSORS,
+  stateDictPickle,
+  storedZip,
+} from "../fixtures/model/pytorch.js";
 import { cliTest, createSharedMcpSession } from "../support/cli/cliFixture.js";
 
 /** A malformed model header is a target refusal on both adapters. */
@@ -1287,3 +1292,33 @@ cliTest(
     expect(JSON.stringify(result.json)).not.toContain("ENOENT");
   },
 );
+
+it("previews PyTorch archive records in the MCP summary and counts the rest", async () => {
+  const root = await createTestTempDirectory("rea-model-pytorch-records-");
+  const path = join(root, "checkpoint.pt");
+  await writeFile(
+    path,
+    storedZip([
+      ["archive/data.pkl", stateDictPickle(SAMPLE_TENSORS)],
+      ["archive/data/0", Buffer.alloc(24)],
+      ["archive/data/1", Buffer.alloc(8)],
+      ...Array.from(
+        { length: 30 },
+        (_, index) =>
+          [`archive/extra/${String(index)}`, Buffer.alloc(1)] as const,
+      ),
+    ]),
+  );
+  const call = await modelMcp.session.call();
+  const response = await call("inspect_model_artifact", { path });
+  expect(response.isError, JSON.stringify(response)).not.toBe(true);
+  const { summary } = modelArtifactSummaryViewResultSchema.parse(
+    parseEvidence(response.structuredContent).normalized_result,
+  );
+  expect(summary.pytorch).toMatchObject({
+    record_count: 31,
+    records_omitted: 15,
+    storage_count: 2,
+  });
+  expect(summary.pytorch?.records).toHaveLength(16);
+});

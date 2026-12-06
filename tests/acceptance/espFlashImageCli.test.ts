@@ -1,7 +1,8 @@
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, onTestFinished } from "vitest";
+import { expect } from "vitest";
 import { cliTest } from "../support/cli/cliFixture.js";
+import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   ESP32C3_APP_SEGMENTS,
@@ -16,10 +17,7 @@ import {
 } from "../../src/domain/firmware/espFlash.fixture.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import {
-  artifactExtractionResultSchema,
-  artifactInventoryResultSchema,
-} from "../../src/domain/artifactGraph.js";
+import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 
 const rootMetadata = (json: unknown) => {
   const graph = artifactInventoryResultSchema.parse(
@@ -72,13 +70,7 @@ cliTest(
       arguments: ["extract-artifact", source, "--json"],
       environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
     });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
-    onTestFinished(() =>
-      rm(result.output_root, { recursive: true, force: true }),
-    );
+    const result = readTemporaryArtifactExtraction(extracted);
     expect(
       Buffer.compare(
         await readFile(join(result.output_root, "partitions/ota_1.bin")),

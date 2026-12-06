@@ -49,6 +49,11 @@ const providerAt = async (bytes: Buffer) => {
   return { provider, ...fixture };
 };
 
+const inspectFixtureHeader = async (bytes: Buffer) => {
+  const { provider, path } = await providerAt(bytes);
+  return provider.inspect({ path, hash: "header" });
+};
+
 const readFixtureHeader = async (bytes: Buffer) => {
   const { provider, path } = await providerAt(bytes);
   const result = await provider.inspect({ path, hash: "header" });
@@ -89,10 +94,9 @@ it.each([
   async (versionBytes, little, big) => {
     // No counts are needed to explain a version refusal. Do not reinterpret
     // an unknown version's subsequent layout or publish a header observation.
-    const { provider, path } = await providerAt(
+    const result = await inspectFixtureHeader(
       Buffer.from(`47475546${versionBytes}`, "hex"),
     );
-    const result = await provider.inspect({ path, hash: "header" });
     if (result.ok) throw new Error("Unknown version admitted");
     expect(result.error).toMatchObject({
       _tag: "AnalysisTargetFailureError",
@@ -110,10 +114,9 @@ it("continues reading little-endian GGUF v2 declarations", async () => {
 });
 
 it("continues refusing the unsupported big-endian GGUF v2 layout", async () => {
-  const { provider, path } = await providerAt(
+  const result = await inspectFixtureHeader(
     ggufFixture({ version: 2, bigEndian: true }).bytes,
   );
-  const result = await provider.inspect({ path, hash: "header" });
   if (result.ok) throw new Error("Big-endian GGUF v2 admitted");
   expect(result.error).toMatchObject({
     ...MALFORMED_TARGET,
@@ -237,8 +240,7 @@ it.each([
   "rejects GGUF $name without relaxing representation constraints",
   async (tensor) => {
     const fixture = ggufFixture({ tensors: [{ ...tensor, offset: 0n }] });
-    const { provider, path } = await providerAt(fixture.bytes);
-    const result = await provider.inspect({ path, hash: "header" });
+    const result = await inspectFixtureHeader(fixture.bytes);
     if (result.ok) throw new Error("Expected format refusal");
     expect(result.error).toMatchObject({
       ...MALFORMED_TARGET,
@@ -254,7 +256,7 @@ it.each([8, 24, 40])(
     expect(report.alignment).toBe(alignment);
     expect(report.tensor_data_offset).toBe(fixture.dataOffset);
     expect(
-      report.tensors.every((row) => row.file_offset % alignment === 0),
+      report.tensors.every((row) => (row.file_offset ?? 1) % alignment === 0),
     ).toBe(true);
     expect(report.tensors[1]?.file_offset).toBe(
       fixture.dataOffset + Math.ceil(16 / alignment) * alignment,
@@ -284,8 +286,7 @@ it.each([0, 1, 2, 4, 12])(
         { key: "general.alignment", type: 4, value: base.u32(alignment) },
       ],
     });
-    const { path, provider } = await providerAt(fixture.bytes);
-    const result = await provider.inspect({ path, hash: "header" });
+    const result = await inspectFixtureHeader(fixture.bytes);
     if (result.ok) throw new Error("Invalid alignment accepted");
     expect(result.error).toMatchObject({
       ...MALFORMED_TARGET,
@@ -309,8 +310,7 @@ it.each([
     const fixture = ggufFixture({
       metadata: [{ key, type: 7, value: Buffer.from([1]) }],
     });
-    const { path, provider } = await providerAt(fixture.bytes);
-    const result = await provider.inspect({ path, hash: "header" });
+    const result = await inspectFixtureHeader(fixture.bytes);
     if (result.ok) throw new Error("Invalid metadata key accepted");
     expect(result.error).toMatchObject({
       ...MALFORMED_TARGET,
@@ -406,8 +406,7 @@ it("separates impossible string lengths from nesting capacity", async () => {
   for (const [label, bytes, allowance] of [
     ["nesting", deep.bytes, { maximum_array_frames: MODEL_METADATA_NESTING }],
   ] as const) {
-    const { path, provider } = await providerAt(bytes);
-    const result = await provider.inspect({ path, hash: "header" });
+    const result = await inspectFixtureHeader(bytes);
     if (result.ok) throw new Error(`${label} capacity was accepted`);
     // The exact reported limit excludes the header and report budgets.
     expect(result.error).toMatchObject({
@@ -438,13 +437,12 @@ it.each([
         : Buffer.concat([base.u32(7), base.u64(0n)]);
     for (let frame = 1; frame < frames; frame += 1)
       nested = Buffer.concat([base.u32(9), base.u64(1n), nested]);
-    const { provider, path } = await providerAt(
+    const result = await inspectFixtureHeader(
       ggufFixture({
         metadata: [{ key: "custom.nested", type: 9, value: nested }],
         tensors: [],
       }).bytes,
     );
-    const result = await provider.inspect({ path, hash: "header" });
     if (admitted) {
       if (!result.ok) throw result.error;
       expect(
@@ -840,8 +838,7 @@ it("validates booleans beyond an array preview without allocating the full value
       },
     ],
   });
-  const { path, provider } = await providerAt(fixture.bytes);
-  const result = await provider.inspect({ path, hash: "header" });
+  const result = await inspectFixtureHeader(fixture.bytes);
   if (result.ok) throw new Error("Invalid omitted boolean was accepted");
   expect(result.error).toMatchObject({
     ...MALFORMED_TARGET,
@@ -921,8 +918,7 @@ it.each([
         },
       ],
     });
-    const { path, provider } = await providerAt(fixture.bytes);
-    const result = await provider.inspect({ path, hash: "header" });
+    const result = await inspectFixtureHeader(fixture.bytes);
     if (result.ok) throw new Error("Invalid omitted UTF-8 string was accepted");
     expect(result.error).toMatchObject({
       ...MALFORMED_TARGET,
@@ -1192,8 +1188,7 @@ const malformed = [
   ],
 ] as const;
 it.each(malformed)("rejects %s as a malformed target", async (_name, make) => {
-  const { provider, path } = await providerAt(make());
-  const result = await provider.inspect({ path, hash: "header" });
+  const result = await inspectFixtureHeader(make());
   if (result.ok) throw new Error("Malformed model was accepted");
   expect(result.error).toMatchObject({
     ...MALFORMED_TARGET,
@@ -1322,8 +1317,7 @@ it("retains GGUF declarations and metadata when storage overlap is refused", asy
       { name: "b", type: 0, shape: [1n], offset: 0n, bytes: 4 },
     ],
   });
-  const { provider, path } = await providerAt(fixture.bytes);
-  const result = await provider.inspect({ path, hash: "header" });
+  const result = await inspectFixtureHeader(fixture.bytes);
   if (result.ok) throw new Error("Overlapping tensors admitted");
   expect(result.error).toMatchObject({
     ...MALFORMED_TARGET,
@@ -1376,8 +1370,7 @@ it("accepts nested JSON values in ignored Safetensors extension fields", async (
     `{"weight":{"dtype":"F32","shape":[1],"data_offsets":[0,4],"note":${nested}}}`,
     Buffer.alloc(4),
   );
-  const { provider, path } = await providerAt(fixture.bytes);
-  const result = await provider.inspect({ path, hash: "header" });
+  const result = await inspectFixtureHeader(fixture.bytes);
   expect(result.ok).toBe(true);
 });
 
@@ -1387,8 +1380,7 @@ it("classifies over-depth Safetensors extension JSON as a resource limit", async
     `{"weight":{"dtype":"F32","shape":[1],"data_offsets":[0,4],"note":${nested}}}`,
     Buffer.alloc(4),
   );
-  const { provider, path } = await providerAt(fixture.bytes);
-  const result = await provider.inspect({ path, hash: "header" });
+  const result = await inspectFixtureHeader(fixture.bytes);
   if (result.ok) throw new Error("Over-depth JSON was accepted");
   expect(result.error).toMatchObject({
     _tag: "AnalysisResourceConstraintError",
@@ -1407,8 +1399,7 @@ it.each([640, 896, 1152, 1408, 66_176])(
       header.padEnd(length, " "),
       Buffer.alloc(4),
     );
-    const { provider, path } = await providerAt(fixture.bytes);
-    const result = await provider.inspect({ path, hash: "header" });
+    const result = await inspectFixtureHeader(fixture.bytes);
     if (!result.ok) throw result.error;
     expect(result.value).toMatchObject({ format: "safetensors" });
     expect(result.value.tensors.map(({ name }) => name)).toEqual(["weight"]);
@@ -1417,12 +1408,6 @@ it.each([640, 896, 1152, 1408, 66_176])(
 
 it.each([
   // Protocol 2 pickle of {"a": 1}: PROTO 2, EMPTY_DICT, BINPUT 0, ...
-  ["a ZIP local header", Buffer.from("504b0304140000000000", "hex")],
-  ["a short ZIP signature", Buffer.from("504b0304", "hex")],
-  [
-    "a ZIP signature followed by a brace and an inadmissible length",
-    Buffer.from("504b0304140000007b", "hex"),
-  ],
   ["a real pickle", Buffer.from("80027d710058010000006171014b01732e", "hex")],
   // Protocol 2 pickle of {}: six bytes, shorter than a safetensors prefix.
   ["an empty dict", Buffer.from("80027d71002e", "hex")],
@@ -1431,15 +1416,30 @@ it.each([
     "a protocol 4 frame",
     Buffer.from("8004950a000000000000007d948c0161944b01732e", "hex"),
   ],
-  // The magic number torch.save writes first in its legacy format.
-  [
-    "the legacy torch.save magic",
-    Buffer.from("80028a0a6cfc9c46f9206aa850192e", "hex"),
-  ],
   // Protocol 2 pickle of "x{": its brace lands at offset 8.
   [
     "a brace after an inadmissible length",
     Buffer.from("80025802000000787b71002e", "hex"),
+  ],
+] as const)(
+  "reads pickle protocol bytes followed by %s as a pickle stream",
+  async (_case, bytes) => {
+    const report = await readFixtureHeader(bytes);
+    expect(report).toMatchObject({ format: "pickle", tensors: [] });
+  },
+);
+
+it.each([
+  ["a ZIP local header", Buffer.from("504b0304140000000000", "hex")],
+  ["a short ZIP signature", Buffer.from("504b0304", "hex")],
+  [
+    "a ZIP signature followed by a brace and an inadmissible length",
+    Buffer.from("504b0304140000007b", "hex"),
+  ],
+  // The magic number torch.save writes first, without the pickles that follow it.
+  [
+    "the legacy torch.save magic alone",
+    Buffer.from("80028a0a6cfc9c46f9206aa850192e", "hex"),
   ],
   [
     "an in-file length without a JSON brace",
@@ -1449,14 +1449,13 @@ it.each([
     ]),
   ],
 ] as const)(
-  "refuses pickle protocol bytes followed by %s",
+  "refuses %s as a damaged pickle or ZIP rather than safetensors",
   async (_case, bytes) => {
-    const { provider, path } = await providerAt(bytes);
-    const result = await provider.inspect({ path, hash: "header" });
-    if (result.ok) throw new Error("Pickle admitted");
-    expect(result.error).toMatchObject({
-      _tag: "AnalysisTargetFailureError",
-      failure: { detail: expect.stringContaining("PyTorch pickle") },
+    const result = await inspectFixtureHeader(bytes);
+    if (result.ok) throw new Error("Damaged input admitted");
+    expect(result.error).toMatchObject({ _tag: "AnalysisTargetFailureError" });
+    expect(projectAnalysisError(result.error).details).not.toMatchObject({
+      format: "safetensors",
     });
   },
 );
@@ -1468,8 +1467,7 @@ it("reports a truncated safetensors header whose length resembles a pickle marke
     }).padEnd(896, " "),
     Buffer.alloc(4),
   );
-  const { provider, path } = await providerAt(fixture.bytes.subarray(0, 500));
-  const result = await provider.inspect({ path, hash: "header" });
+  const result = await inspectFixtureHeader(fixture.bytes.subarray(0, 500));
   if (result.ok) throw new Error("Truncated model was accepted");
   expect(result.error).toMatchObject({
     ...MALFORMED_TARGET,
@@ -1595,8 +1593,7 @@ it("supports true scalar shapes and prototype-named metadata without changing th
     '{"__metadata__":{"__proto__":"raw","constructor":"kept"},"scalar":{"dtype":"F32","shape":[],"data_offsets":[0,4]}}',
     Buffer.alloc(4),
   );
-  const { path, provider } = await providerAt(fixture.bytes);
-  const result = await provider.inspect({ path, hash: "header" });
+  const result = await inspectFixtureHeader(fixture.bytes);
   if (!result.ok) throw result.error;
   expect(result.value.tensors[0]).toMatchObject({
     shape: [],
@@ -1732,10 +1729,9 @@ it.each([false, true])(
     });
     // Leave 23 bytes after the first descriptor, one short of the
     // second descriptor’s minimum framing even with an empty name.
-    const { provider, path } = await providerAt(
+    const result = await inspectFixtureHeader(
       fixture.header.subarray(0, fixture.header.length - 5),
     );
-    const result = await provider.inspect({ path, hash: "header" });
     if (result.ok) throw new Error("Truncated GGUF directory admitted");
     expect(result.error).toMatchObject(MALFORMED_TARGET);
     expect(

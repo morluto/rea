@@ -114,21 +114,16 @@ const STRICT_UTF16LE = new TextDecoder("utf-16le", {
 });
 
 /** UTF-16LE text up to the first NUL unit; null when not well-formed. */
-const utf16Text = (
-  bytes: Uint8Array,
-): { readonly text: string | null; readonly empty: boolean } => {
+const utf16Text = (bytes: Uint8Array): string | null => {
   const data = reader(bytes);
   let units = 0;
   while (units * 2 + 1 < bytes.length && data.u16(units * 2) !== 0) units += 1;
-  if (units === 0) return { text: "", empty: true };
+  if (units === 0) return "";
   try {
-    return {
-      text: STRICT_UTF16LE.decode(bytes.subarray(0, units * 2)),
-      empty: false,
-    };
+    return STRICT_UTF16LE.decode(bytes.subarray(0, units * 2));
   } catch {
     // A lone surrogate: the stored value is not text, so none is reported.
-    return { text: null, empty: false };
+    return null;
   }
 };
 
@@ -136,8 +131,8 @@ const propertySlot = (
   header: Uint8Array,
   { offset, bytes }: { readonly offset: number; readonly bytes: number },
 ): MqlProgramMetadata["properties"]["copyright"] => {
-  const { text, empty } = utf16Text(header.subarray(offset, offset + bytes));
-  if (empty) return { offset, state: "empty", text: null };
+  const text = utf16Text(header.subarray(offset, offset + bytes));
+  if (text === "") return { offset, state: "empty", text: null };
   return text === null
     ? { offset, state: "malformed", text: null }
     : { offset, state: "declared", text };
@@ -313,7 +308,7 @@ export const parseMqlProgramLayout = (
       const payloadOffset = data.u32(record);
       const unpackedSize = data.u32(record + 0x04);
       const storedSize = data.u32(record + 0x08);
-      const { text: name } = utf16Text(
+      const name = utf16Text(
         table.subarray(
           record + RECORD_NAME_OFFSET,
           record + RECORD_NAME_OFFSET + RECORD_NAME_BYTES,

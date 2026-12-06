@@ -45,6 +45,8 @@ export interface SetupDiscovery {
   readonly clients: readonly SetupClient[];
   readonly detectedClientIds: readonly string[];
   readonly defaultClientIds: readonly string[];
+  /** The interactive picker's starting choice. */
+  readonly pickerClientIds: readonly string[];
   readonly clientStates: readonly SetupClientState[];
   readonly linuxPackageFamily?: LinuxPackageFamily;
 }
@@ -107,13 +109,15 @@ export const discoverSetupState = async (input: {
               registration?.state === "stale") &&
               commandIdentity === "unknown")
           ? "unknown"
-          : ownedRegistration && registration.state === "aligned"
-            ? "configured"
-            : ownedRegistration && registration.state === "stale"
-              ? "needs_configuration"
-              : detectedIds.has(client.name)
+          : commandIdentity === "foreign"
+            ? "foreign"
+            : ownedRegistration && registration.state === "aligned"
+              ? "configured"
+              : ownedRegistration && registration.state === "stale"
                 ? "needs_configuration"
-                : "missing";
+                : detectedIds.has(client.name)
+                  ? "needs_configuration"
+                  : "missing";
     return {
       client,
       detected: detectedIds.has(client.name),
@@ -137,6 +141,7 @@ export const discoverSetupState = async (input: {
       .filter(({ format }) => format !== "unsupported")
       .map(({ name }) => name),
     defaultClientIds,
+    pickerClientIds: pickerClientIds(defaultClientIds, clientStates),
     clientStates,
     ...(linuxDistribution?.packageFamily === undefined
       ? {}
@@ -267,17 +272,16 @@ export const planSetupActions = async (input: {
   };
 };
 
+type ClientInspections = readonly {
+  readonly client: SetupClient;
+  readonly inspection: ClientConfigurationInspection;
+}[];
+
 /** Inspect each selected client's registration; the first invalid one blocks the plan. */
 const inspectSelectedClients = async (
   input: Parameters<typeof planSetupActions>[0],
   selectedClients: readonly SetupClient[],
-): Promise<
-  | readonly {
-      readonly client: SetupClient;
-      readonly inspection: ClientConfigurationInspection;
-    }[]
-  | { readonly blocker: string }
-> => {
+): Promise<ClientInspections | { readonly blocker: string }> => {
   const inspections = await Promise.all(
     selectedClients.map(async (client) => ({
       client,
@@ -314,10 +318,7 @@ export const clientEnvironment = (
 
 /** Selected clients whose registration setup writes, with the disclosed operation. */
 const plannedClientWrites = (
-  inspections: readonly {
-    readonly client: SetupClient;
-    readonly inspection: ClientConfigurationInspection;
-  }[],
+  inspections: ClientInspections,
   installHopper: boolean,
 ) =>
   inspections.flatMap(({ client, inspection }) =>
@@ -494,3 +495,25 @@ const clientConfigurationDetail = (
       : ` The profile is private: REA sets its folder ${dirname(client.configPath)} to mode 0700 and the file to 0600.`;
   return `Add the REA MCP registration for ${client.displayName ?? client.name}; preserve unrelated configuration. The backup path reflects the configuration inspected for this plan; if that file changes before execution, setup will select a recovery path for its current contents. Command: ${command.map((part) => JSON.stringify(part)).join(" ")}.${environmentDetail}${locatorDetail}${hopperDetail}${privateProfile}${persistence === undefined ? "" : ` ${persistence}`}`;
 };
+
+/**
+ * The interactive picker starts from prior REA registrations plus agents
+ * detected here that REA can connect; the reviewed plan still needs approval.
+ */
+const pickerClientIds = (
+  defaultClientIds: readonly string[],
+  clientStates: readonly SetupClientState[],
+): readonly string[] => [
+  ...new Set([
+    ...defaultClientIds,
+    ...clientStates
+      .filter(
+        ({ client, detected, status }) =>
+          detected &&
+          status === "needs_configuration" &&
+          client.format !== "unsupported" &&
+          client.configPathError === undefined,
+      )
+      .map(({ client }) => client.name),
+  ]),
+];

@@ -1,11 +1,13 @@
-import { readArtifactEntries } from "../../../tests/fixtures/artifactEntries.js";
+import {
+  entryRegions,
+  readArtifactEntries,
+} from "../../../tests/fixtures/artifactEntries.js";
 import { recognitionInput } from "../../../tests/fixtures/artifactFormatRecognition.js";
 
 import { describe, expect, it } from "vitest";
 
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
 import { recognizeArtifactFormat } from "../../domain/artifactFormatRecognition.js";
-import type { ArtifactEntry } from "../../resources/index.js";
 import {
   MediaAssetArtifactReader,
   type MediaAssetFormat,
@@ -39,13 +41,6 @@ const read = async (
   );
   return readArtifactEntries(reader);
 };
-
-const regions = (entries: readonly ArtifactEntry[]) =>
-  entries.map(({ path, byteOffset, declaredSize }) => ({
-    path,
-    byteOffset,
-    declaredSize,
-  }));
 
 describe("media asset recognition", () => {
   it.each([
@@ -127,7 +122,7 @@ describe("Ogg Opus headers", () => {
       serials: [0x1234, 0x1234],
       extent_check: "consistent",
     });
-    expect(regions(result.entries).map((row) => row.path)).toEqual([
+    expect(entryRegions(result.entries).map((row) => row.path)).toEqual([
       "pages/0.bin",
       "pages/1.bin",
       "audio.bin",
@@ -247,7 +242,7 @@ describe("Ogg Opus headers", () => {
       pages_read: 3,
       extent_check: "consistent",
     });
-    expect(regions(result.entries).map((row) => row.path)).toEqual([
+    expect(entryRegions(result.entries).map((row) => row.path)).toEqual([
       "pages/0.bin",
       "pages/1.bin",
       "pages/2.bin",
@@ -395,7 +390,7 @@ describe("RIFF XMA2 headers", () => {
         { id: "data", offset: 80, length: 4096 },
       ],
     });
-    expect(regions(result.entries)).toEqual([
+    expect(entryRegions(result.entries)).toEqual([
       { path: "chunks/0.fmt", byteOffset: 20, declaredSize: 52 },
       { path: "chunks/1.data", byteOffset: 80, declaredSize: 4096 },
     ]);
@@ -413,7 +408,7 @@ describe("RIFF XMA2 headers", () => {
         { id: "data", offset: 80, length: 4096 },
       ],
     });
-    expect(regions(result.entries)).toEqual([
+    expect(entryRegions(result.entries)).toEqual([
       { path: "chunks/0.fmt", byteOffset: 20, declaredSize: 52 },
     ]);
     expect(result.coverage[0]?.status).toBe("unknown");
@@ -462,7 +457,7 @@ describe("RIFF XMA2 headers", () => {
         { id: "data", offset: 80, length: 64 },
       ],
     });
-    expect(regions(result.entries).map((row) => row.path)).toEqual([
+    expect(entryRegions(result.entries).map((row) => row.path)).toEqual([
       "chunks/0.fmt",
       "chunks/1.data",
     ]);
@@ -565,7 +560,7 @@ describe("Bink 2 header offsets", () => {
       frame_offset_table_offset: 48,
       frame_offset_table_bytes: 12,
     });
-    expect(regions(result.entries)).toEqual([
+    expect(entryRegions(result.entries)).toEqual([
       { path: "frame-offsets.bin", byteOffset: 48, declaredSize: 12 },
       { path: "frames.bin", byteOffset: 60, declaredSize: 0x20 },
     ]);
@@ -595,7 +590,7 @@ describe("Bink 2 headers", () => {
       frame_offset_table_bytes: tableBytes,
       extent_check: "consistent",
     });
-    expect(regions(result.entries)).toEqual([
+    expect(entryRegions(result.entries)).toEqual([
       {
         path: "frame-offsets.bin",
         byteOffset: tableOffset,
@@ -763,7 +758,7 @@ describe("Bink 2 headers", () => {
       frame_offset_table_offset: tableOffset,
       frame_offset_table_bytes: tableBytes,
     });
-    expect(regions(result.entries)).toEqual([
+    expect(entryRegions(result.entries)).toEqual([
       {
         path: "frame-offsets.bin",
         byteOffset: tableOffset,
@@ -818,7 +813,7 @@ describe("Vulkan pipeline cache headers", () => {
       opaque_bytes: 2000,
       extent_check: "consistent",
     });
-    expect(regions(result.entries)).toEqual([
+    expect(entryRegions(result.entries)).toEqual([
       { path: "header.bin", byteOffset: 0, declaredSize: 32 },
       { path: "opaque.bin", byteOffset: 32, declaredSize: 2000 },
     ]);
