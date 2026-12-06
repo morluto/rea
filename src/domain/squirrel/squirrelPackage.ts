@@ -64,7 +64,7 @@ export const inspectSquirrelPackageInputSchema = z.strictObject({
   max_file_bytes: parameterBudgetSchema(
     SQUIRREL_PACKAGE_BUDGETS.max_file_bytes,
   ).describe(
-    `Maximum bytes to read from the selected file, and the total bytes shared by every package file a RELEASES entry names; packages past that total are reported as not checked (default ${String(SQUIRREL_PACKAGE_BUDGETS.max_file_bytes.default_value)})`,
+    `Maximum total bytes to read from the selected file and every package file a RELEASES entry names, counted together; packages past that total are reported as not checked (default ${String(SQUIRREL_PACKAGE_BUDGETS.max_file_bytes.default_value)})`,
   ),
   max_entries: parameterBudgetSchema(
     SQUIRREL_PACKAGE_BUDGETS.max_entries,

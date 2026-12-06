@@ -343,8 +343,32 @@ it("charges every package check to one shared max_file_bytes allowance", async (
     "not-checked",
   ]);
   expect(report.releases?.entries[2]?.check.reason).toContain(
-    "which all package checks share",
+    "which the selected file and all package checks share",
   );
+  expect(report.coverage.status).toBe("partial");
+});
+
+it("counts the selected RELEASES file in the same max_file_bytes total", async () => {
+  const root = await createTestTempDirectory("rea-squirrel-total-allowance-");
+  const pkg = new Uint8Array(600).fill(3);
+  await writeFile(join(root, "DemoApp-1.0.0-full.nupkg"), pkg);
+  const text = releasesText([
+    {
+      sha1: sha1Hex(pkg),
+      filename: "DemoApp-1.0.0-full.nupkg",
+      size: pkg.length,
+    },
+  ]);
+  // The package fits max_file_bytes alone, but not after the RELEASES file.
+  const report = reportOf(
+    await inspectFile(
+      "RELEASES",
+      text,
+      { max_file_bytes: Buffer.byteLength(text) + pkg.length - 1 },
+      root,
+    ),
+  );
+  expect(report.releases?.entries[0]?.check.status).toBe("not-checked");
   expect(report.coverage.status).toBe("partial");
 });
 
