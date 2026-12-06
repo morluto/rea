@@ -1,3 +1,4 @@
+import { BinaryReader } from "../../domain/binaryContainer.js";
 import { CoverageAccumulator } from "../../domain/coverageAccumulator.js";
 import { jsonStringByteLength } from "../../domain/jsonStringByteLength.js";
 import {
@@ -72,7 +73,6 @@ const CALLS = new Set(["call", "callvirt", "newobj"]);
 /** Instructions that push one value and pop none. */
 const SINGLE_PUSH =
   /^(?:ld(?:arg|arga|loc|loca)(?:\.[0-3s])?|ldnull|ldstr|ldsfld|ldsflda|ldtoken|ldftn|ldc\..+)$/u;
-const BRANCHES = new Set(["branch"]);
 
 type CalleeParameter = {
   readonly name: string;
@@ -103,15 +103,16 @@ const branchTargets = (
   il: Buffer,
 ): ReadonlySet<number> => {
   const targets = new Set<number>();
+  const reader = new BinaryReader(il, true, "cil");
   for (const instruction of instructions) {
-    if (BRANCHES.has(instruction.operandKind) && instruction.operand !== null)
+    if (instruction.operandKind === "branch" && instruction.operand !== null)
       targets.add(Number(instruction.operand));
     else if (instruction.operandKind === "switch") {
       // switch N, then N 32-bit targets relative to the next instruction.
-      const count = il.readUInt32LE(instruction.offset + 1);
+      const count = reader.u32(instruction.offset + 1);
       const next = instruction.offset + 5 + count * 4;
       for (let index = 0; index < count; index += 1)
-        targets.add(next + il.readInt32LE(instruction.offset + 5 + index * 4));
+        targets.add(next + reader.i32(instruction.offset + 5 + index * 4));
     }
   }
   return targets;
