@@ -42,15 +42,17 @@ no-overwrite CLI delivery. It checks the target and project files for changes.
   complete operand. The `ghidra-bridge-sources` CI job runs it for `ARM:LE:32:Cortex`,
   `ARM:LE:32:v8-m` and `Xtensa:LE:32:default`; the bytes are never executed.
 
-- `xtensa-fixture.mjs` writes a windowed-ABI Xtensa ELF from annotated
-  instruction bytes (`entry`, `l32r`, `call8`, `retw.n`), so the base lane needs
-  no Xtensa compiler. `npm run verify:ghidra:xtensa` compares REA with GNU or
-  LLVM readelf and exercises real CLI/MCP decoding, decompilation, output
-  schemas, the header-selected language, snapshots, `.xtensa.info`
-  declaration checks (call0 limitation and refusals), immutable source bytes
-  and owned cleanup. `REA_XTENSA_CC` (for example
-  `xtensa-esp32-elf-gcc`) also builds `../c/xtensa.c`; `REA_XTENSA_READELF`
-  selects the reader. It requires BYO Ghidra 12.2/JDK 25+.
+- `xtensa-fixture.mjs` writes windowed and call0 Xtensa ELF from annotated
+  instruction bytes (`entry`, `l32r`, `call8`, `retw.n`; `call0`, `callx0`,
+  `ret.n`), so the base lane needs no Xtensa compiler. `npm run
+  verify:ghidra:xtensa` compares REA with GNU or LLVM readelf and exercises
+  real CLI/MCP decoding, decompilation, output schemas, the header-selected
+  language, the call0 `__call0` prototype, snapshots, `.xtensa.info`
+  refusals, immutable source bytes and owned cleanup. `REA_XTENSA_CC` (for
+  example `xtensa-esp32-elf-gcc`) also builds `../c/xtensa.c` and, with
+  `-mabi=call0`, `../c/xtensa-call0.c`; `REA_XTENSA_LX106_CC` builds the call0
+  source with an ESP8266 compiler; `REA_XTENSA_READELF` selects the reader. It
+  requires BYO Ghidra 12.2/JDK 25+.
 
 - `ReaComputedCallCoverageProbe.java` decodes source-owned x86-64 calls
   through a writable slot, a register and a direct target, injects only the

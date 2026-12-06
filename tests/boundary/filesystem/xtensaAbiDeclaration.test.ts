@@ -7,8 +7,9 @@ import type { XtensaAbiDeclaration } from "../../../src/domain/binaryTargetTypes
 import type { ElfDeclarationRead } from "../../../src/domain/elfDeclaredRanges.js";
 import { readXtensaElfDeclarations } from "../../../src/domain/xtensaElfDeclarations.js";
 import {
-  ghidraXtensaLimitations,
+  ghidraXtensaProfileParameters,
   ghidraXtensaUnsupportedReason,
+  isGhidraXtensaCall0Target,
 } from "../../../src/ghidra/GhidraXtensaProfile.js";
 import {
   elfNote,
@@ -179,14 +180,18 @@ describe("Xtensa ELF target resolution", () => {
     );
   });
 
-  it("records call0 and admits it with the call0 limitation", async () => {
+  it("records call0 and admits the Ghidra call0 prototype lane", async () => {
     const target = await resolveFixture(xtensaElf({ abi: "1" }));
     expect(target.xtensa.abi).toEqual({ status: "declared", abi: "call0" });
     // The fixture differs from the admitted windowed one only in its ABI.
     expect(ghidraXtensaUnsupportedReason(target)).toBeNull();
-    expect(ghidraXtensaLimitations(target)).toEqual([
-      expect.stringMatching(/^Call0 ABI \(ABI=1 in \.xtensa\.info\):/u),
-    ]);
+    expect(isGhidraXtensaCall0Target(target)).toBe(true);
+    expect(ghidraXtensaProfileParameters(target)).toEqual({
+      xtensa_calling_convention: "call0-prototype-v1",
+    });
+    const windowed = await resolveFixture(xtensaElf());
+    expect(isGhidraXtensaCall0Target(windowed)).toBe(false);
+    expect(ghidraXtensaProfileParameters(windowed)).toEqual({});
   });
 
   it("reads big-endian note words and keeps the header-selected admission", async () => {
