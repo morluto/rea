@@ -50,7 +50,7 @@ export const selectObjcClassCandidates = (
 export const projectObjcClassCandidates = (
   candidates: readonly AddressedName[],
   bindingScan: ObjcClassImportBindingScan,
-): JsonValue => {
+) => {
   const classes = coalesceBoundClassAliases(candidates, bindingScan.bindings);
   return {
     count: classes.length,

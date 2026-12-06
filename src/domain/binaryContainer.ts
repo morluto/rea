@@ -818,8 +818,8 @@ export const createFileMappingIndex = (
     offset,
     tryOffset,
     prefix,
-    readCString: (bytes, address, maximumBytes) =>
-      readMappedString(bytes, access, address, maximumBytes),
+    readCString: (bytes, address, maximumBytes, onScanned) =>
+      readMappedString(bytes, access, address, maximumBytes, onScanned),
     readCStringFromReader: (readPrefix, address, maximumBytes) =>
       readMappedStringFromReader(readPrefix, access, address, maximumBytes),
   };
@@ -839,6 +839,7 @@ export interface FileMappingIndex {
     bytes: Buffer,
     address: bigint,
     maximumBytes: number,
+    onScanned?: (bytes: number) => void,
   ) => Buffer;
   /** Supply a nonempty prefix within each requested file range. */
   readonly readCStringFromReader: (
@@ -861,6 +862,7 @@ const readMappedString = (
   access: MappedStringAccess,
   address: bigint,
   maximumBytes: number,
+  onScanned?: (bytes: number) => void,
 ): Buffer => {
   const chunks: Buffer[] = [];
   let length = 0;
@@ -870,6 +872,7 @@ const readMappedString = (
     const chunk = bytes.subarray(offset, offset + size);
     const terminator = chunk.indexOf(0);
     const consumed = terminator < 0 ? size : terminator + 1;
+    onScanned?.(consumed);
     access.offset(cursor, consumed);
     if (terminator >= 0) {
       const tail = chunk.subarray(0, terminator);

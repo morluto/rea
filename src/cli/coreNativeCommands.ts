@@ -250,7 +250,13 @@ export const registerCoreNativeCommands = (
         "Load or update the local analysis snapshot",
       ),
       fields: {
-        max_records: { description: "Maximum symbol records to inspect" },
+        max_records: {
+          description: "Maximum records or class-list slots to inspect",
+        },
+        objc_class_identities_only: {
+          description:
+            "Inspect class-list names and file addresses without enumerating members",
+        },
         objc_class_import_addresses: {
           name: "objcClassImportAddress",
           description:

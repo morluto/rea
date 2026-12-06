@@ -28,6 +28,7 @@ import {
 } from "../contracts/enhancedInputs.js";
 import {
   AnalysisOutputError,
+  AnalysisResourceConstraintError,
   isAborted,
   cancelledBy,
 } from "../domain/analysisErrorCore.js";
@@ -209,13 +210,14 @@ export class EnhancedTools {
       case "inspect_native_dispatch_metadata":
         return inspectNativeDispatch(this.analysis, call.input.max_records, {
           signal,
+          classIdentitiesOnly: call.input.objc_class_identities_only,
           objcClassImportAddresses: call.input.objc_class_import_addresses,
           objcClassImportAddressesComplete:
             call.input.objc_class_import_addresses_complete,
           maxInputBytes: call.input.max_input_bytes,
         });
       case "get_objc_classes":
-        return this.#objcClasses(call.input.pattern, signal);
+        return this.#objcClasses(call.input, signal);
       case "get_objc_protocols":
         return this.#objcProtocols(signal);
       case "batch_decompile":
@@ -291,7 +293,14 @@ export class EnhancedTools {
     return ok(ownedJsonValueSchema.parse(inspected.value));
   }
 
-  async #objcClasses(pattern: string, signal?: AbortSignal): EnhancedResult {
+  async #objcClasses(
+    {
+      pattern,
+      max_input_bytes,
+      max_records = MAX_DISPATCH_METADATA_RECORDS,
+    }: z.output<typeof enhancedInputSchemas.get_objc_classes>,
+    signal?: AbortSignal,
+  ): EnhancedResult {
     const inventory = await executeFact(
       this.#observed,
       listNamesFact,
@@ -300,11 +309,23 @@ export class EnhancedTools {
     );
     if (!inventory.ok) return inventory;
     const namesExecution = inventory.value.execution;
+    const nameSubject = namesExecution.subject;
+    const isMacho =
+      nameSubject !== null &&
+      nameSubject !== undefined &&
+      isMachOFormat(nameSubject.format);
+    const unknownClassList = (reason: string) =>
+      isMacho
+        ? {
+            file_declared_classes: [],
+            class_list_coverage: { status: "unknown" as const, reason },
+          }
+        : {};
     const candidates = selectObjcClassCandidates(
       addressedNames(inventory.value.fact),
       pattern,
     );
-    if (candidates.length === 0)
+    if (candidates.length === 0 && !isMacho)
       return ok(
         projectObjcClassCandidates(candidates, {
           bindings: [],
@@ -313,34 +334,50 @@ export class EnhancedTools {
       );
 
     const addresses = [...new Set(candidates.map(({ address }) => address))];
-    const scanned = boundedList(addresses, MAX_DISPATCH_METADATA_RECORDS);
+    const scanned = boundedList(addresses, max_records);
     const bindingsExecution = await this.#observe(
       "inspect_native_dispatch_metadata",
       {
-        max_records: MAX_DISPATCH_METADATA_RECORDS,
+        max_records,
+        objc_class_identities_only: true,
         objc_class_import_addresses: [...scanned.items],
         objc_class_import_addresses_complete: scanned.omitted === 0,
+        ...(max_input_bytes === undefined ? {} : { max_input_bytes }),
       },
       signal,
     );
     if (!bindingsExecution.ok) {
-      if (!permitsCapabilityFallback(bindingsExecution.error))
+      if (
+        !permitsCapabilityFallback(bindingsExecution.error) &&
+        !(
+          bindingsExecution.error instanceof AnalysisResourceConstraintError &&
+          bindingsExecution.error.operation ===
+            "inspect_native_dispatch_metadata" &&
+          bindingsExecution.error.reportedLimits?.input_bytes !== undefined &&
+          bindingsExecution.error.reportedLimits
+            .maximum_selectable_input_bytes !== undefined &&
+          !bindingsExecution.error.cleanupIncomplete
+        )
+      )
         return bindingsExecution;
-      return ok(
-        projectObjcClassCandidates(candidates, {
+      return ok({
+        ...projectObjcClassCandidates(candidates, {
           bindings: [],
-          coverage: {
-            status: "unknown",
-            reason: bindingsExecution.error.reason,
-          },
+          coverage:
+            candidates.length === 0
+              ? { status: "not_applicable", reason: null }
+              : { status: "unknown", reason: bindingsExecution.error.reason },
         }),
-      );
+        ...unknownClassList(bindingsExecution.error.reason),
+        ...(bindingsExecution.error instanceof AnalysisResourceConstraintError
+          ? { metadata_error: projectAnalysisError(bindingsExecution.error) }
+          : {}),
+      });
     }
 
     const native = nativeDispatchMetadataResultSchema.safeParse(
       bindingsExecution.value.result,
     );
-    const nameSubject = namesExecution.subject;
     const bindingSubject = bindingsExecution.value.subject;
     const namesSelection = profileMachoTargetSelection(
       namesExecution.analysisProfile,
@@ -348,6 +385,93 @@ export class EnhancedTools {
     const nativeSelection = native.success
       ? native.data.result.target_selection
       : undefined;
+    const classList = (() => {
+      if (!isMacho) return {};
+      if (
+        !native.success ||
+        bindingSubject == null ||
+        nameSubject.architecture === undefined ||
+        nativeSelection === undefined ||
+        bindingSubject.sha256 !== nameSubject.sha256 ||
+        bindingSubject.architecture !== nameSubject.architecture ||
+        bindingSubject.format !== nameSubject.format ||
+        native.data.target_sha256 !== nameSubject.sha256 ||
+        native.data.target_architecture !== nameSubject.architecture ||
+        native.data.provider.id !== bindingsExecution.value.provider.id ||
+        !machoTargetSelectionMatchesArchitecture(
+          nativeSelection,
+          nameSubject.architecture,
+        ) ||
+        !machoTargetSelectionMatchesFormat(
+          nativeSelection,
+          nameSubject.format,
+        ) ||
+        (nameSubject.format === "mach-o-universal" &&
+          namesSelection === undefined) ||
+        (namesSelection !== undefined &&
+          namesExecution.analysisProfile?.provider.id !==
+            namesExecution.provider.id) ||
+        (namesSelection !== undefined &&
+          !sameMachoTargetSelection(namesSelection, nativeSelection))
+      )
+        return unknownClassList(
+          "The class-list reader did not prove the same Mach-O target and slice.",
+        );
+      const coverage = native.data.result.coverage.find(
+        ({ facet }) => facet === "objc_class_list",
+      );
+      if (coverage === undefined)
+        return unknownClassList(
+          "The metadata reader reported no class-list coverage.",
+        );
+      const { facet: _facet, ...class_list_coverage } = coverage;
+      const metadataStringBudget = native.data.result.coverage.find(
+        ({ facet }) => facet === "metadata_string_budget",
+      );
+      return {
+        ...(metadataStringBudget === undefined
+          ? {}
+          : { metadata_string_budget: metadataStringBudget }),
+        class_list_coverage: {
+          ...class_list_coverage,
+          ...(native.data.result.objc_class_list_slots !== undefined
+            ? { total_slots: native.data.result.objc_class_list_slots }
+            : {}),
+          ...(coverage.status === "complete" &&
+          coverage.decoded < coverage.examined
+            ? {
+                status: "partial" as const,
+                reason: "class_identity_unreadable",
+              }
+            : {}),
+        },
+        file_declared_classes:
+          native.data.result.objc_class_list_entries?.filter((entry) =>
+            entry.name.includes(pattern),
+          ) ??
+          native.data.result.objc_classes.flatMap((entry) =>
+            entry.is_meta_class === false &&
+            entry.decode?.status === "decoded" &&
+            entry.name.includes(pattern) &&
+            entry.location?.address != null
+              ? [
+                  {
+                    name: entry.name,
+                    file_declared_address: entry.location.address,
+                  },
+                ]
+              : [],
+          ),
+      };
+    })();
+    if (candidates.length === 0)
+      return ok({
+        ...projectObjcClassCandidates(candidates, {
+          bindings: [],
+          coverage: { status: "not_applicable", reason: null },
+        }),
+        ...classList,
+      });
     if (
       !native.success ||
       nameSubject === null ||
@@ -375,8 +499,8 @@ export class EnhancedTools {
       native.data.result.objc_class_import_bindings === undefined ||
       native.data.result.objc_class_import_binding_coverage === undefined
     )
-      return ok(
-        projectObjcClassCandidates(candidates, {
+      return ok({
+        ...projectObjcClassCandidates(candidates, {
           bindings: [],
           coverage: {
             status: "unknown",
@@ -384,7 +508,8 @@ export class EnhancedTools {
               "Native class-import facts did not prove matching artifact, architecture, and complete producer identity.",
           },
         }),
-      );
+        ...classList,
+      });
 
     const coverage = native.data.result.objc_class_import_binding_coverage;
     const inventoryLimitations = namesExecution.limitations;
@@ -395,8 +520,8 @@ export class EnhancedTools {
     ]
       .filter((reason): reason is string => reason !== null)
       .join("; ");
-    return ok(
-      projectObjcClassCandidates(candidates, {
+    return ok({
+      ...projectObjcClassCandidates(candidates, {
         bindings: native.data.result.objc_class_import_bindings,
         coverage: {
           status:
@@ -408,7 +533,8 @@ export class EnhancedTools {
           reason: coverageReason.length === 0 ? null : coverageReason,
         },
       }),
-    );
+      ...classList,
+    });
   }
 
   async #objcProtocols(signal?: AbortSignal): EnhancedResult {

@@ -1,4 +1,7 @@
-import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { createAppleMetadataStringBudget } from "./AppleMetadataStringBudget.js";
+import { ownedJsonValueSchema } from "../domain/jsonValue.js";
+import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
+import { NATIVE_COMMAND_OUTPUT_BUDGET_BYTES } from "../domain/native/nativeCommandOutput.js";
 import {
   readerIntegrityFailure,
   ArtifactFileCleanupFailure,
@@ -46,7 +49,11 @@ import { APPLE_DISPATCH_METADATA_ANALYSIS_PROFILE } from "./NativeMacOSProviderM
 import { NATIVE_MACOS_PROVIDER_IDENTITY as IDENTITY } from "./NativeMacosProviderIdentity.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
 import { EvidenceIntegrityError } from "../domain/evidenceErrors.js";
-import { pushDispatchCoverage } from "./AppleDispatchCoverage.js";
+import {
+  appleMetadataOutputExhausted,
+  createAppleDiagnosticBudget,
+  pushDispatchCoverage,
+} from "./AppleDispatchCoverage.js";
 import { parsePointerFixupsSteps } from "../domain/apple/appleMachoFixups.js";
 import {
   BinaryFormatFailure,
@@ -57,6 +64,7 @@ import {
   selectMachoSlice,
   type AdmittedMachoSlice,
 } from "../domain/apple/machoSliceSelection.js";
+import { readObjcClassIdentities } from "./AppleObjcClassIdentities.js";
 import { decodeObjcDispatchFacets } from "./AppleObjcDispatchFacets.js";
 import {
   createSwiftRelativeReader,
@@ -85,6 +93,7 @@ export function* decodeAppleDispatchMetadataSteps(
   objcClassImportAddresses?: readonly string[],
   objcClassImportAddressesComplete?: boolean,
   admittedSlice?: AdmittedMachoSlice,
+  classIdentitiesOnly = false,
 ): Generator<void, ObjcSwiftMetadata, void> {
   const selected = selectMachoSlice(bytes, {
     mode: "admitted",
@@ -165,19 +174,8 @@ export function* decodeAppleDispatchMetadataSteps(
       artifact_sha256: provenance.sha256,
     },
   ];
-  const string = (address: bigint) => {
-    const start = offset(address);
-    let end = start;
-    while (end < bytes.length && end - start < 4096 && bytes[end] !== 0) end++;
-    if (end === bytes.length || end - start >= 4096)
-      throw malformedInput(
-        "macho",
-        "Unterminated or oversized metadata string",
-      );
-    offset(address, end - start + 1);
-    // A metadata C string owns every code point, including an initial U+FEFF.
-    return decodeStrictUtf8(bytes.subarray(start, end), "preserve");
-  };
+  const strings = createAppleMetadataStringBudget(layout);
+  const string = strings.read;
   const result = objcSwiftMetadataSchema.parse({
     db_save_result: null,
     target_selection: {
@@ -199,6 +197,16 @@ export function* decodeAppleDispatchMetadataSteps(
           },
         }),
   });
+  if (classIdentitiesOnly) {
+    yield* readObjcClassIdentities(
+      sections,
+      decodePointer,
+      string,
+      maxRecords,
+      result,
+    );
+    return finishMetadata(result, strings.partialCoverage());
+  }
   let records = 0;
   const budget: DispatchRecordBudget = {
     truncated: false,
@@ -228,19 +236,22 @@ export function* decodeAppleDispatchMetadataSteps(
     evidence,
     offset,
   };
+  const diagnostic = createAppleDiagnosticBudget();
+  const failures: string[] = [];
   const {
-    failures,
     categoryIssues,
     examined,
     categoriesExamined,
     objcListScanTruncated,
     objcClassListScanTruncated,
+    classList,
   } = decodeObjcDispatchFacets({
     sections,
     segments,
     readers,
     budget,
     maxListSlots: maxRecords,
+    failure: (...parts) => failures.push(diagnostic(...parts)),
     result,
   });
   const swiftRelative = createSwiftRelativeReader({
@@ -314,18 +325,50 @@ export function* decodeAppleDispatchMetadataSteps(
   });
   pushDispatchCoverage({
     result,
+    diagnostic,
     failures,
     categoryIssues,
     examined,
     categoriesExamined,
     objcListScanTruncated,
     objcClassListScanTruncated,
+    classList,
     truncated: budget.truncated,
     fixups,
     declarations,
     vtables: vtables.facts(),
     swift,
   });
+  return finishMetadata(result, strings.partialCoverage());
+}
+
+function finishMetadata(
+  result: ObjcSwiftMetadata,
+  stringCoverage: ReturnType<
+    ReturnType<typeof createAppleMetadataStringBudget>["partialCoverage"]
+  >,
+): ObjcSwiftMetadata {
+  if (stringCoverage !== undefined) {
+    result.coverage.push(stringCoverage);
+    const classList = result.coverage.find(
+      (item) => item.facet === "objc_class_list",
+    );
+    if (
+      result.objc_class_list_entries !== undefined &&
+      classList?.status === "partial"
+    ) {
+      classList.reason += "; see metadata_string_budget";
+    }
+  }
+  // Report arrays can re-use decoded values in multiple fields. Check their
+  // actual aggregate JSON size before admitting the report to the provider.
+  if (
+    jsonValueByteLength(
+      ownedJsonValueSchema.parse(result),
+      NATIVE_COMMAND_OUTPUT_BUDGET_BYTES,
+    ) > NATIVE_COMMAND_OUTPUT_BUDGET_BYTES
+  )
+    throw appleMetadataOutputExhausted();
   return result;
 }
 
@@ -389,6 +432,7 @@ const inputBudgetExceeded = (
 
 /** Optional per-read selections beyond the record budget. */
 export interface AppleDispatchMetadataOptions {
+  readonly classIdentitiesOnly?: boolean | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly objcClassImportAddresses?: readonly string[] | undefined;
   /** Whether the addresses cover every class-label row; omitted is unknown. */
@@ -454,6 +498,7 @@ export const inspectAppleDispatchMetadata = async (
     options.objcClassImportAddresses,
     options.objcClassImportAddressesComplete,
     target.format === "mach-o-universal" ? target.universalSlice : undefined,
+    options.classIdentitiesOnly,
   );
   let next = steps.next();
   while (!next.done) {

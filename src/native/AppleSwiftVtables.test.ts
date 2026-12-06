@@ -5,7 +5,10 @@ import {
 import { describe, expect, it } from "vitest";
 
 import { objcSwiftMetadataSchema } from "../domain/native/objcSwiftMetadata.js";
-import { pushDispatchCoverage } from "./AppleDispatchCoverage.js";
+import {
+  createAppleDiagnosticBudget,
+  pushDispatchCoverage,
+} from "./AppleDispatchCoverage.js";
 import { decodeAppleDispatchMetadata } from "./AppleDispatchMetadata.fixture.js";
 import { createSwiftClassVtableDecoder } from "./AppleSwiftVtables.js";
 import {
@@ -281,6 +284,7 @@ it("counts examined slots and reports an unresolved async slot", () => {
 
   pushDispatchCoverage({
     result,
+    diagnostic: createAppleDiagnosticBudget(),
     failures: [],
     categoryIssues: [],
     examined: 0,
@@ -288,6 +292,7 @@ it("counts examined slots and reports an unresolved async slot", () => {
     truncated: false,
     objcListScanTruncated: false,
     objcClassListScanTruncated: false,
+    classList: { examined: 0, unread: 0, truncated: false },
     fixups: {
       kind: "none",
       formats: [],
@@ -516,6 +521,7 @@ describe("Swift vtable coverage facts: unsupported pointer fixup coverage", () =
     const result = objcSwiftMetadataSchema.parse({ db_save_result: null });
     pushDispatchCoverage({
       result,
+      diagnostic: createAppleDiagnosticBudget(),
       failures: [],
       categoryIssues: [],
       examined: 0,
@@ -523,6 +529,7 @@ describe("Swift vtable coverage facts: unsupported pointer fixup coverage", () =
       truncated: false,
       objcListScanTruncated: false,
       objcClassListScanTruncated: false,
+      classList: { examined: 0, unread: 0, truncated: false },
       fixups: {
         kind: "chained",
         formats: ["format-99"],
