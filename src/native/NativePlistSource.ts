@@ -49,8 +49,8 @@ import {
 import { NATIVE_MACOS_PROVIDER_IDENTITY as IDENTITY } from "./NativeMacosProviderIdentity.js";
 import {
   MAX_NATIVE_PLIST_BYTES,
-  nativePlistInputAllowance,
-} from "./parsers/plist.js";
+  nativePlistBudgetLimit,
+} from "../domain/native/nativePlistBudgets.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 /**
@@ -194,12 +194,14 @@ interface PlistFileInput {
   readonly selection: NativePlistSelection;
   readonly resources: ArtifactResourceScope;
   readonly signal: AbortSignal | undefined;
+  readonly maxInputBytes: number;
 }
 
 /** Translate only physical file outcomes, never a later signal or arbitrary abort value. */
 export const nativePlistFailure = (
   cause: unknown,
   selection: NativePlistSelection | undefined,
+  maxInputBytes: number = MAX_NATIVE_PLIST_BYTES,
 ): AnalysisError => {
   if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined) {
     const physical =
@@ -208,7 +210,11 @@ export const nativePlistFailure = (
         : undefined;
     const previous =
       physical?.outcome.kind === "failed"
-        ? nativePlistPrimaryFailure(artifactFilePrimaryFacts(cause), selection)
+        ? nativePlistPrimaryFailure(
+            artifactFilePrimaryFacts(cause),
+            selection,
+            maxInputBytes,
+          )
         : physical?.completionCancellation === undefined
           ? undefined
           : cancelledBy(
@@ -233,12 +239,17 @@ export const nativePlistFailure = (
     bindArtifactFileCleanup(cause, failure);
     return failure;
   }
-  return nativePlistPrimaryFailure(artifactFilePrimaryFacts(cause), selection);
+  return nativePlistPrimaryFailure(
+    artifactFilePrimaryFacts(cause),
+    selection,
+    maxInputBytes,
+  );
 };
 
 const nativePlistPrimaryFailure = (
   { cause, origin }: ArtifactFilePrimaryFacts,
   selection: NativePlistSelection | undefined,
+  maxInputBytes: number,
 ): AnalysisError => {
   if (origin === "owned-or-classified") {
     if (cause instanceof AnalysisError) return cause;
@@ -267,10 +278,11 @@ const nativePlistPrimaryFailure = (
             "inspect_plist",
             resource,
             cause.message,
-            { maximum_input_bytes: MAX_NATIVE_PLIST_BYTES },
+            { maximum_input_bytes: maxInputBytes },
             {
               cause,
-              ...nativePlistInputAllowance(),
+              retryable: false,
+              limit: nativePlistBudgetLimit("max_input_bytes", maxInputBytes),
             },
           )
         : new AnalysisResourceConstraintError(
@@ -485,7 +497,7 @@ export const readNativePlistBytes = async (
         : mapArtifactFileFailure(cause, (failure) =>
             classifyBundlePlistChange(failure, selection),
           );
-    return err(nativePlistFailure(primary, selection));
+    return err(nativePlistFailure(primary, selection, input.maxInputBytes));
   }
 };
 
@@ -494,10 +506,10 @@ const readPlistSourceBytes = async (
   file: FileHandle,
   before: BigIntStats,
 ): Promise<Buffer> => {
-  if (before.size > BigInt(MAX_NATIVE_PLIST_BYTES))
+  if (before.size > BigInt(input.maxInputBytes))
     throw new ArtifactReaderFailure(
       "limit",
-      `Selected plist exceeds ${String(MAX_NATIVE_PLIST_BYTES)} bytes: ${input.selection.path}. This release has no runtime override for this ${String(MAX_NATIVE_PLIST_BYTES)}-byte allowance.`,
+      `Selected plist exceeds the ${String(input.maxInputBytes)}-byte max_input_bytes budget: ${input.selection.path}.`,
       { boundary: "file-size" },
     );
   const bytes = Buffer.allocUnsafe(Number(before.size));
@@ -510,10 +522,10 @@ const readPlistSourceBytes = async (
     position += bytesRead;
   }
   const after = await file.stat({ bigint: true });
-  if (after.size > BigInt(MAX_NATIVE_PLIST_BYTES))
+  if (after.size > BigInt(input.maxInputBytes))
     throw new ArtifactReaderFailure(
       "limit",
-      `Selected plist grew beyond ${String(MAX_NATIVE_PLIST_BYTES)} bytes: ${input.selection.path}. This release has no runtime override for this ${String(MAX_NATIVE_PLIST_BYTES)}-byte allowance.`,
+      `Selected plist grew beyond the ${String(input.maxInputBytes)}-byte max_input_bytes budget: ${input.selection.path}.`,
       { boundary: "file-size" },
     );
   if (!sameRegularFileState(before, after) || BigInt(position) !== before.size)

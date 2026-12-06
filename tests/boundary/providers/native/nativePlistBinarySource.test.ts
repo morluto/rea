@@ -12,7 +12,10 @@ import { ArtifactFileCleanupFailure } from "../../../../src/resources/ArtifactFi
 import { ProviderAdapterError } from "../../../../src/domain/providerAdapterError.js";
 import { buildBinary, type PlistValue } from "plist";
 import { NativeMacOSProvider } from "../../../../src/native/NativeMacOSProvider.js";
-import { MAX_NATIVE_PLIST_BYTES } from "../../../../src/native/parsers/plist.js";
+import {
+  MAX_NATIVE_PLIST_BYTES,
+  nativePlistBudgetLimit,
+} from "../../../../src/domain/native/nativePlistBudgets.js";
 import { MAX_JSON_DEPTH } from "../../../../src/domain/jsonValue.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
 import { analysisRefusalRemediation } from "../../../../src/domain/analysisRefusal.js";
@@ -63,11 +66,13 @@ it("reports a binary source-size refusal as a typed resource limit", async () =>
     resource: "file-size",
     reportedLimits: { maximum_input_bytes: MAX_NATIVE_PLIST_BYTES },
     retryable: false,
-    fixedAllowance: {
-      name: "The native plist input allowance",
-      kind: "input",
-      limit: MAX_NATIVE_PLIST_BYTES,
-      unit: "bytes",
+    limit: {
+      control_kind: "parameter",
+      parameter: "max_input_bytes",
+      effective_value: MAX_NATIVE_PLIST_BYTES,
+      default_value: MAX_NATIVE_PLIST_BYTES,
+      maximum: 512 * 1024 * 1024,
+      applies_at: "next_call",
     },
   });
   const projected = projectAnalysisError(result.error);
@@ -76,9 +81,9 @@ it("reports a binary source-size refusal as a typed resource limit", async () =>
     retryable: false,
     details: {
       refusal: {
-        kind: "fixed_ceiling",
-        allowance_kind: "input",
-        limit: MAX_NATIVE_PLIST_BYTES,
+        kind: "adjustable_budget",
+        control: "max_input_bytes",
+        effective_value: MAX_NATIVE_PLIST_BYTES,
         unit: "bytes",
       },
     },
@@ -86,14 +91,9 @@ it("reports a binary source-size refusal as a typed resource limit", async () =>
   // Guidance comes from the refusal's owning formatter, not a fixed sentence.
   expect(projected.remediation.action).toBe(
     analysisRefusalRemediation({
-      kind: "fixed_ceiling",
+      kind: "adjustable_budget",
       operation: "inspect_plist",
-      ceiling: {
-        name: "The native plist input allowance",
-        kind: "input",
-        limit: MAX_NATIVE_PLIST_BYTES,
-        unit: "bytes",
-      },
+      budget: nativePlistBudgetLimit("max_input_bytes", MAX_NATIVE_PLIST_BYTES),
     }),
   );
   expect(runner.tools).toEqual([]);
@@ -102,77 +102,118 @@ it("reports a binary source-size refusal as a typed resource limit", async () =>
 const nested = (depth: number): PlistValue =>
   depth === 0 ? 1 : [nested(depth - 1)];
 
-it.each([
-  {
-    budget: "decode",
-    // Three times the source length exceeds the 64 MiB decode estimate while
-    // the source stays below the separate 64 MiB input ceiling.
-    value: { data: Buffer.alloc(22 * 1024 * 1024, 0x78) },
-    limits: { boundary: "plist-decode-bytes", maximum: 64 * 1024 * 1024 },
-    refusal: {
-      allowance: "The native binary plist decode allowance",
-      limit: 64 * 1024 * 1024,
-      unit: "bytes",
-    },
-  },
-  {
-    budget: "nesting",
-    value: nested(MAX_JSON_DEPTH - 1),
-    limits: { boundary: "plist-nesting-depth", maximum: MAX_JSON_DEPTH - 3 },
-    refusal: {
-      allowance: "The native plist nesting allowance",
-      limit: MAX_JSON_DEPTH - 3,
-      unit: "levels",
-    },
-  },
-])(
-  "names the fixed binary plist $budget allowance instead of host memory",
-  async ({ value, limits, refusal }) => {
-    const { root, path } = await binaryPath();
-    await writeFile(path, buildBinary(value));
-    const runner = new BinaryNativeRunner({
-      file: "Apple binary property list\n",
-    });
-    const client = binaryClient(root, runner);
+it("names max_decode_bytes when the decoded representation exceeds it", async () => {
+  // Three times the source length exceeds the 64 MiB decode estimate while
+  // the source stays below the separate 64 MiB input budget.
+  const { root, path } = await binaryPath();
+  await writeFile(
+    path,
+    buildBinary({ data: Buffer.alloc(22 * 1024 * 1024, 0x78) }),
+  );
+  const runner = new BinaryNativeRunner({
+    file: "Apple binary property list\n",
+  });
+  const client = binaryClient(root, runner);
 
-    const result = await client.execute("inspect_plist", { path });
-    if (result.ok) throw new Error("Expected decode allowance refusal");
-    expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
-    expect(result.error).toMatchObject({
+  const result = await client.execute("inspect_plist", { path });
+  if (result.ok) throw new Error("Expected decode budget refusal");
+  expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
+  expect(result.error).toMatchObject({
+    resource: "memory",
+    reportedLimits: {
+      boundary: "plist-decode-bytes",
+      maximum: 64 * 1024 * 1024,
+    },
+    retryable: false,
+    limit: {
+      control_kind: "parameter",
+      parameter: "max_decode_bytes",
+      effective_value: 64 * 1024 * 1024,
+      default_value: 64 * 1024 * 1024,
+      maximum: 512 * 1024 * 1024,
+      applies_at: "next_call",
+    },
+  });
+  const projected = projectAnalysisError(result.error);
+  expect(projected).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    details: {
       resource: "memory",
-      reportedLimits: limits,
-      retryable: false,
-      fixedAllowance: { kind: "parser" },
-    });
-    const projected = projectAnalysisError(result.error);
-    expect(projected).toMatchObject({
-      code: "resource_constraint",
-      retryable: false,
-      details: {
-        resource: "memory",
-        reported_limits: limits,
-        refusal: {
-          kind: "fixed_ceiling",
-          allowance_kind: "parser",
-          ...refusal,
-        },
+      refusal: {
+        kind: "adjustable_budget",
+        control: "max_decode_bytes",
+        effective_value: 64 * 1024 * 1024,
+        unit: "bytes",
       },
-    });
-    expect(projected.remediation.action).toBe(
-      analysisRefusalRemediation({
+    },
+  });
+  expect(projected.remediation.action).toBe(
+    analysisRefusalRemediation({
+      kind: "adjustable_budget",
+      operation: "inspect_plist",
+      budget: nativePlistBudgetLimit("max_decode_bytes", 64 * 1024 * 1024),
+    }),
+  );
+  const raised = await client.execute("inspect_plist", {
+    path,
+    max_decode_bytes: 256 * 1024 * 1024,
+  });
+  expect(raised.ok).toBe(true);
+  expect(runner.tools).toEqual(["file", "file"]);
+});
+
+it("names the fixed binary plist nesting allowance instead of host memory", async () => {
+  const refusal = {
+    allowance: "The native plist nesting allowance",
+    limit: MAX_JSON_DEPTH - 3,
+    unit: "levels",
+  };
+  const limits = { boundary: "plist-nesting-depth", maximum: MAX_JSON_DEPTH - 3 };
+  const { root, path } = await binaryPath();
+  await writeFile(path, buildBinary(nested(MAX_JSON_DEPTH - 1)));
+  const runner = new BinaryNativeRunner({
+    file: "Apple binary property list\n",
+  });
+  const client = binaryClient(root, runner);
+
+  const result = await client.execute("inspect_plist", { path });
+  if (result.ok) throw new Error("Expected nesting allowance refusal");
+  expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
+  expect(result.error).toMatchObject({
+    resource: "memory",
+    reportedLimits: limits,
+    retryable: false,
+    fixedAllowance: { kind: "parser" },
+  });
+  const projected = projectAnalysisError(result.error);
+  expect(projected).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    details: {
+      resource: "memory",
+      reported_limits: limits,
+      refusal: {
         kind: "fixed_ceiling",
-        operation: "inspect_plist",
-        ceiling: {
-          name: refusal.allowance,
-          kind: "parser",
-          limit: refusal.limit,
-          unit: refusal.unit,
-        },
-      }),
-    );
-    expect(runner.tools).toEqual(["file"]);
-  },
-);
+        allowance_kind: "parser",
+        ...refusal,
+      },
+    },
+  });
+  expect(projected.remediation.action).toBe(
+    analysisRefusalRemediation({
+      kind: "fixed_ceiling",
+      operation: "inspect_plist",
+      ceiling: {
+        name: refusal.allowance,
+        kind: "parser",
+        limit: refusal.limit,
+        unit: refusal.unit,
+      },
+    }),
+  );
+  expect(runner.tools).toEqual(["file"]);
+});
 
 it("keeps a malformed binary plist as a selected-input failure", async () => {
   const { root, path } = await binaryPath();

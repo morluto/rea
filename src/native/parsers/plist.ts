@@ -50,21 +50,10 @@ import {
 } from "../../domain/propertyListXmlText.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
-
-/**
- * Input ceiling matches native command output; projection is bounded separately.
- * Provisional byte allowance. This release has no runtime override.
- */
-export const MAX_NATIVE_PLIST_BYTES = 64 * 1024 * 1024;
-/** Provisional decode allowance. This release has no runtime override. */
-const MAX_NATIVE_PLIST_DECODE_BYTES = 64 * 1024 * 1024;
-
-/** Recovery for the fixed source-size ceiling. */
-export const nativePlistInputAllowance = () =>
-  fixedAllowanceOptions("The native plist input allowance", "input", {
-    limit: MAX_NATIVE_PLIST_BYTES,
-    unit: "bytes",
-  });
+import {
+  MAX_NATIVE_PLIST_DECODE_BYTES,
+  nativePlistBudgetLimit,
+} from "../../domain/native/nativePlistBudgets.js";
 
 /** Stable bundle metadata projected from one plist value. */
 export interface PlistBundleMetadata {
@@ -119,18 +108,12 @@ const plistNestingError = (
 
 const plistDecodeBudgetError = (
   cause: ParseFailureError<"limit">,
-  encoding: "XML" | "binary",
+  decodeBytes: number,
 ): AnalysisResourceConstraintError =>
-  parseLimitConstraint(
-    "inspect_plist",
-    "memory",
-    cause,
-    fixedAllowanceOptions(
-      `The native ${encoding} plist decode allowance`,
-      "parser",
-      { limit: MAX_NATIVE_PLIST_DECODE_BYTES, unit: "bytes" },
-    ),
-  );
+  parseLimitConstraint("inspect_plist", "memory", cause, {
+    retryable: false,
+    limit: nativePlistBudgetLimit("max_decode_bytes", decodeBytes),
+  });
 
 /**
  * Project a decode failure. A broken internal assumption is a REA defect, not
@@ -289,10 +272,11 @@ export const parsePlistXml = (
 /** Decode original XML bytes with their own numeric types and no conversion claim. */
 export const parsePlistXmlSource = (
   bytes: Buffer,
+  decodeBytes: number = MAX_NATIVE_PLIST_DECODE_BYTES,
 ): Result<ParsedPlist, PlistParseError | XmlPlistTextDecodeError> => {
   try {
     const text = decodeXmlPlistText(bytes);
-    preflightPropertyListDecode(bytes, MAX_NATIVE_PLIST_DECODE_BYTES, text, {
+    preflightPropertyListDecode(bytes, decodeBytes, text, {
       numberProjection: true,
       budget: "the native plist decode budget",
     });
@@ -300,7 +284,7 @@ export const parsePlistXmlSource = (
   } catch (cause: unknown) {
     if (cause instanceof XmlPlistTextDecodeError) return err(cause);
     if (isPlistDecodeBudgetFailure(cause))
-      return err(plistDecodeBudgetError(cause, "XML"));
+      return err(plistDecodeBudgetError(cause, decodeBytes));
     return err(plistOutputError(cause));
   }
 };
@@ -347,6 +331,7 @@ const projectPlistXml = (
 /** Decode binary plist source bytes before conversion can erase scalar facts. */
 export const parsePlistBinary = (
   bytes: Buffer,
+  decodeBytes: number = MAX_NATIVE_PLIST_DECODE_BYTES,
 ): Result<
   ParsedPlist,
   | AnalysisOutputError
@@ -359,16 +344,12 @@ export const parsePlistBinary = (
         "plist",
         "selected file does not have a binary plist header",
       );
-    const expansion = estimateBinaryPlistExpansion(
-      bytes,
-      MAX_NATIVE_PLIST_DECODE_BYTES,
-      {
-        budget: "the native plist decode budget",
-        numberProjection: true,
-        uidProjection: true,
-        maximumDepth: MAX_NATIVE_PLIST_NESTING_DEPTH,
-      },
-    );
+    const expansion = estimateBinaryPlistExpansion(bytes, decodeBytes, {
+      budget: "the native plist decode budget",
+      numberProjection: true,
+      uidProjection: true,
+      maximumDepth: MAX_NATIVE_PLIST_NESTING_DEPTH,
+    });
     const decoded = decodeBinaryPropertyList(bytes, expansion);
     const projected = projectPlistValue(
       decoded.value,
@@ -396,7 +377,7 @@ export const parsePlistBinary = (
   } catch (cause: unknown) {
     if (cause instanceof UnsupportedBinaryPlistUidError) return err(cause);
     if (isPlistDecodeBudgetFailure(cause))
-      return err(plistDecodeBudgetError(cause, "binary"));
+      return err(plistDecodeBudgetError(cause, decodeBytes));
     return err(plistOutputError(cause));
   }
 };

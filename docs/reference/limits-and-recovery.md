@@ -148,6 +148,8 @@ import and lambda rows combined; default 65,536, at most 1,048,576).
 
 `inspect_python_pyc` reports `details.limit` for each of its per-call budgets (`max_file_bytes`, `max_objects`, `max_depth` and `max_string_bytes`). When a pyc limit is the product of two budgets (`max_objects` and `max_depth`), the refusal lists them in `details.related_parameters` instead.
 
+`inspect_plist` reports `details.limit` for its per-call budgets (`max_input_bytes` and `max_decode_bytes`, both default 64 MiB). The XML/binary nesting allowance stays a fixed ceiling, since it derives from the Evidence JSON depth.
+
 ### Native table structure budget
 
 `inspect_elf_unwind_ranges`, `inspect_macho_function_starts`, `inspect_kernel_module`, `inspect_elf_debug_link`,
