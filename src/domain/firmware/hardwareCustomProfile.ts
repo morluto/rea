@@ -5,10 +5,7 @@ import type {
 } from "./boardPeripheralProfile.js";
 import type { Devicetree } from "./devicetree.js";
 import { err, ok, type Result } from "../result.js";
-import {
-  MAX_SVD_XML_CHARS,
-  MAX_SVD_XML_NODES,
-} from "./firmwareMmio.js";
+import { MAX_SVD_XML_CHARS, MAX_SVD_XML_NODES } from "./firmwareMmio.js";
 import {
   parseSvdPeripheralMap,
   type SvdPeripheralBlock,

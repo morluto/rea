@@ -1,10 +1,7 @@
 import type { Element } from "@xmldom/xmldom";
 import { malformedInput } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
-import {
-  isXmlElement,
-  xmlTrimmedAttribute,
-} from "../xmlDocument.js";
+import { isXmlElement, xmlTrimmedAttribute } from "../xmlDocument.js";
 import {
   lookupSvdDerivedTarget,
   type DerivedLookupContext,
