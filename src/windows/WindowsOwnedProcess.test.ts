@@ -162,6 +162,35 @@ describe("Windows native release retry", () => {
   });
 });
 
+it("delivers the final stdout bytes and eof while stderr and the job stay open", async () => {
+  vi.useFakeTimers();
+  try {
+    const { native, calls } = authority({
+      polls: [
+        { ...idlePoll, stdout: Buffer.from("{"), stdoutEnded: true },
+        { ...idlePoll, stdoutEnded: true },
+        settledPoll,
+      ],
+    });
+    const child = launch(native);
+    const output: string[] = [];
+    child.stdout.on("data", (bytes: Buffer) => output.push(bytes.toString()));
+    child.stdout.on("end", () => output.push("end"));
+    child.stderr.resume();
+    await vi.advanceTimersByTimeAsync(25);
+    expect(output).toEqual(["{", "end"]);
+    expect(child.stderr.readableEnded).toBe(false);
+    expect(calls.some(({ operation }) => operation === "process_close")).toBe(
+      false,
+    );
+    await vi.advanceTimersByTimeAsync(50);
+    expect(child.stderr.readableEnded).toBe(true);
+    expect(calls.at(-1)?.operation).toBe("process_close");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it.each([
   ["launcher exit", { exitCode: null }],
   ["stdout EOF", { stdoutEnded: false }],
@@ -501,6 +530,33 @@ describe("Windows output backpressure and cleanup", () => {
       vi.useRealTimers();
     }
   });
+
+  it.each(["stdout", "stderr"] as const)(
+    "preserves complete %s when its final chunk is backpressured",
+    async (pipe) => {
+      vi.useFakeTimers();
+      try {
+        const chunk = Buffer.alloc(65536, 0x65);
+        const { native } = authority({
+          polls: [
+            { ...idlePoll, [pipe]: chunk, [`${pipe}Ended`]: true },
+            { ...settledPoll, stderr: Buffer.alloc(0) },
+          ],
+        });
+        const child = launch(native);
+        const closed = once(child, "close");
+        await vi.advanceTimersByTimeAsync(25);
+        const output: Buffer[] = [];
+        child[pipe].on("data", (bytes: Buffer) => output.push(bytes));
+        await vi.advanceTimersByTimeAsync(25);
+        await closed;
+        expect(Buffer.concat(output).equals(chunk)).toBe(true);
+        expect(child.outputIncomplete).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("discards blocked output during cleanup so the owned job can settle", async () => {
     vi.useFakeTimers();
