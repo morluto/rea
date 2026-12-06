@@ -84,10 +84,11 @@ class TrajectoryAndCliTest(unittest.TestCase):
     def test_oversized_trajectory_is_ignored_without_oom(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "big.json"
-            path.write_text(json.dumps([{"num_turns": 3}]), encoding="utf-8")
+            # Multi-byte UTF-8 chars: 3 chars, 12 bytes in UTF-8.
+            path.write_text(json.dumps([{"num_turns": 3, "note": "😀😀😀"}]), encoding="utf-8")
             ctx = SimpleNamespace(prompt_responses=[{"agent_trajectory_object_url": path.as_uri()}])
             old_limit = solve.MAX_TRAJECTORY_BYTES
-            solve.MAX_TRAJECTORY_BYTES = 8
+            solve.MAX_TRAJECTORY_BYTES = 35
             try:
                 self.assertEqual(_trajectory_end(ctx), (None, None))
             finally:

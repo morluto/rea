@@ -63,12 +63,12 @@ def _trajectory_end(context) -> tuple:
         if path is None:
             continue
         try:
-            with path.open("r", encoding="utf-8") as handle:
+            with path.open("rb") as handle:
                 raw = handle.read(MAX_TRAJECTORY_BYTES + 1)
             if len(raw) > MAX_TRAJECTORY_BYTES:
                 return None, None
-            records = json.loads(raw)
-        except (OSError, ValueError):
+            records = json.loads(raw.decode("utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError):
             return None, None
         last = records[-1] if isinstance(records, list) and records and isinstance(records[-1], dict) else {}
         turns, usd = last.get("num_turns"), last.get("total_cost_usd")
