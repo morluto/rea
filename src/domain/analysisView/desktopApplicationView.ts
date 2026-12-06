@@ -27,6 +27,7 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
+import { createSummaryTextBound } from "./analysisViewText.js";
 import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
 import { ok } from "../result.js";
 
@@ -38,13 +39,6 @@ const DIAGNOSTIC_PREVIEW_UNITS = 256;
 const hasProbeIssues = (file: {
   readonly issues: readonly string[];
 }): boolean => file.issues.length > 0;
-
-const diagnosticTextPreview = (value: string) => {
-  let end = Math.min(value.length, DIAGNOSTIC_PREVIEW_UNITS);
-  const last = value.charCodeAt(end - 1);
-  if (end < value.length && last >= 0xd800 && last <= 0xdbff) end--;
-  return { text: value.slice(0, end), truncated: end < value.length };
-};
 
 const page = {
   kind: z.literal("desktop-application"),
@@ -211,15 +205,14 @@ export const projectDesktopApplicationView = (
       if (probeIssues.preview.length === DIAGNOSTIC_PREVIEW_FILES) continue;
       const firstIssue = file.issues[0];
       if (firstIssue === undefined) continue;
-      const path = diagnosticTextPreview(file.path);
-      const issue = diagnosticTextPreview(firstIssue);
+      const text = createSummaryTextBound(DIAGNOSTIC_PREVIEW_UNITS);
       probeIssues.preview.push({
         file_id: file.file_id,
-        path_preview: path.text,
+        path_preview: text.clip(file.path),
         read_status: file.read_status,
         issue_count: file.issues.length,
-        first_issue_preview: issue.text,
-        text_truncated: path.truncated || issue.truncated,
+        first_issue_preview: text.clip(firstIssue),
+        text_truncated: text.truncated,
       });
     }
     probeIssues.preview_truncated =
