@@ -635,6 +635,7 @@
 * **domain:** reuse parameter budget reporting ([#17582](https://github.com/morluto/rea/issues/17582)) ([116d85c](https://github.com/morluto/rea/commit/116d85cab58ccb240529af720d7ff0b540972573))
 * **domain:** share exact timestamp fraction trimming ([#17158](https://github.com/morluto/rea/issues/17158)) ([137b69e](https://github.com/morluto/rea/commit/137b69ed504640459fd8a37e3afc019d622bb92c))
 * **domain:** share string and name comparison results ([#16334](https://github.com/morluto/rea/issues/16334)) ([7e1cb05](https://github.com/morluto/rea/commit/7e1cb05849f70ec0090d282f347682e602ea02b0))
+* **domain:** share structure limit reporting ([#17583](https://github.com/morluto/rea/issues/17583)) ([c6b1cd7](https://github.com/morluto/rea/commit/c6b1cd7c0b5f43895075ec04720186d8bc73766f))
 * **dotnet:** infer the inventory identity type ([#17210](https://github.com/morluto/rea/issues/17210)) ([5ab97d2](https://github.com/morluto/rea/commit/5ab97d24ef84c6893060fe6b6a80db51bfb063ee))
 * **dotnet:** share artifact resource path handling ([#17486](https://github.com/morluto/rea/issues/17486)) ([d1966a5](https://github.com/morluto/rea/commit/d1966a5f987ad2eb42300fdd7f3746091c4ff422))
 * **dotnet:** share assembly key classification ([#17040](https://github.com/morluto/rea/issues/17040)) ([7b7fe6b](https://github.com/morluto/rea/commit/7b7fe6bbbeab76cea1aedcf0e5159ffec4c67958))
