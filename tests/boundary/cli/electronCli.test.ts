@@ -1,4 +1,5 @@
 import { parseEvidence } from "../../../src/domain/evidence.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import { spawn } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -381,7 +382,7 @@ describe("Electron CLI runtime reconciliation", () => {
     const loadStates = normalized?.static_load_states;
     if (!Array.isArray(reconciliations) || !Array.isArray(loadStates))
       throw new Error("Missing runtime reconciliation output");
-    const ambiguous = reconciliations.find(
+    const ambiguous: unknown = reconciliations.find(
       (item) =>
         isRecord(item) &&
         item.status === "ambiguous" &&
@@ -446,9 +447,6 @@ describe("Electron CLI runtime reconciliation", () => {
     });
   });
 });
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const runCliResult = async (
   arguments_: readonly string[],
