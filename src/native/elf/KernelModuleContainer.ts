@@ -1,17 +1,21 @@
-import { constants, zstdDecompressSync } from "node:zlib";
 import {
   ArtifactReaderFailure,
   malformedArtifact,
   truncatedArtifact,
+  yieldArtifactRead,
 } from "../../resources/index.js";
+import {
+  decodeZstandardFramesCooperative,
+  ZSTANDARD_WINDOW_LOG_MAX,
+} from "../../domain/compression/zstandardExactFrame.js";
+import { ZSTANDARD_TRUNCATION_REASONS } from "../../domain/compression/zstandardFrameWire.js";
 import { gunzip } from "../../domain/desktop/gzipDocument.js";
 import { decodeXz } from "../../compression/XzDecoder.js";
 
 /** Whole-file codecs `modinst` applies to a kernel module. */
 export type KernelModuleCodec = "gzip" | "xz" | "zstd";
 
-/** Largest Zstandard window the decoder accepts, as a power of two. */
-const ZSTD_WINDOW_LOG_MAX = 27;
+const OPERATION = "inspect_kernel_module";
 
 export type KernelModuleContainerDecode =
   | { readonly status: "decoded"; readonly bytes: Buffer }
@@ -49,9 +53,19 @@ export const decodeKernelModuleContainer = async (
       );
     }
     case "xz": {
-      const decoded = await decodeXz(bytes, limit, signal);
+      const decoded = await decodeXz(bytes, limit, signal, OPERATION);
       if (decoded.ok)
-        return { status: "decoded", bytes: Buffer.from(decoded.value) };
+        return {
+          status: "decoded",
+          // A view over the decoder's output, never a second copy of it.
+          bytes: Buffer.isBuffer(decoded.value)
+            ? decoded.value
+            : Buffer.from(
+                decoded.value.buffer,
+                decoded.value.byteOffset,
+                decoded.value.byteLength,
+              ),
+        };
       switch (decoded.error.kind) {
         case "too_large":
           throw tooLarge(codec, limit);
@@ -80,28 +94,47 @@ export const decodeKernelModuleContainer = async (
       }
     }
     case "zstd": {
-      try {
+      // Walk every frame so a split image decodes whole and trailing bytes are
+      // refused, whichever Node release runs.
+      const decoded = await decodeZstandardFramesCooperative(
+        bytes,
+        {
+          maxOutputLength: Math.max(1, limit),
+          windowLogMax: ZSTANDARD_WINDOW_LOG_MAX,
+        },
+        () => yieldArtifactRead(signal),
+      );
+      if (decoded.ok) return { status: "decoded", bytes: decoded.bytes };
+      if (decoded.reason === "output_limit") throw tooLarge(codec, limit);
+      if (decoded.code === "ZSTD_error_frameParameter_windowTooLarge")
         return {
-          status: "decoded",
-          bytes: zstdDecompressSync(bytes, {
-            maxOutputLength: Math.max(1, limit),
-            params: { [constants.ZSTD_d_windowLogMax]: ZSTD_WINDOW_LOG_MAX },
-          }),
+          status: "unsupported",
+          limitation: `The zstd frame requires a decoder window above the ${String(2 ** ZSTANDARD_WINDOW_LOG_MAX)}-byte allowance. The stream is not necessarily corrupt, and it was not decoded.`,
         };
-      } catch (cause: unknown) {
-        const code = (cause as { readonly code?: unknown }).code;
-        if (code === "ERR_BUFFER_TOO_LARGE") throw tooLarge(codec, limit);
-        if (code === "ZSTD_error_frameParameter_windowTooLarge")
-          return {
-            status: "unsupported",
-            limitation: `The zstd frame requires a decoder window above the ${String(2 ** ZSTD_WINDOW_LOG_MAX)}-byte allowance. The stream is not necessarily corrupt, and it was not decoded.`,
-          };
-        throw malformedArtifact(
+      if (
+        decoded.reason === "work_limit" ||
+        decoded.reason === "invalid_allowance"
+      )
+        return {
+          status: "unsupported",
+          limitation:
+            "The zstd stream has more frames than the decoder's frame allowance (zstd.max_frames), or that allowance is misconfigured. The stream is not necessarily corrupt, and it was not decoded.",
+        };
+      if (
+        (ZSTANDARD_TRUNCATION_REASONS as readonly string[]).includes(
+          decoded.reason,
+        )
+      )
+        throw truncatedArtifact(
           "zstd",
-          "The container is not a readable zstd stream.",
-          { cause },
+          "The container is a truncated zstd stream.",
         );
-      }
+      throw malformedArtifact(
+        "zstd",
+        decoded.reason === "trailing_bytes"
+          ? "The zstd container has bytes after its last frame."
+          : "The container is not a readable zstd stream.",
+      );
     }
   }
 };
