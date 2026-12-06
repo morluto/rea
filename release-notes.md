@@ -720,6 +720,7 @@
 * **evidence:** share retained-page schema dispatch ([#17232](https://github.com/morluto/rea/issues/17232)) ([8d23aef](https://github.com/morluto/rea/commit/8d23aefb89e610047b636a7161be52ebb8e9d3e9))
 * **evidence:** share revision field issue construction ([#17261](https://github.com/morluto/rea/issues/17261)) ([b8aa14f](https://github.com/morluto/rea/commit/b8aa14f2bbd968a5f132550e6cecd671d7d93aca))
 * **evidence:** share semantic event relation projection ([#16528](https://github.com/morluto/rea/issues/16528)) ([5e94333](https://github.com/morluto/rea/commit/5e94333dcbb88aafd935f4d0bb9b8313a90b2fa6))
+* **evidence:** share snapshot entry traversal ([#17537](https://github.com/morluto/rea/issues/17537)) ([5f05287](https://github.com/morluto/rea/commit/5f0528753bc42680c3653250cf911ebbb712b8a8))
 * **evidence:** share the function comparison record builder ([#16679](https://github.com/morluto/rea/issues/16679)) ([f7f3d61](https://github.com/morluto/rea/commit/f7f3d61d0b41fb87af223f70b4e8fef63ced8854))
 * **evidence:** share unknown history grouping ([#15599](https://github.com/morluto/rea/issues/15599)) ([86a56f2](https://github.com/morluto/rea/commit/86a56f23c22ab92b707350bf10455609e0abf3d2))
 * **evidence:** share unresolved text comparison output ([#16493](https://github.com/morluto/rea/issues/16493)) ([47906c1](https://github.com/morluto/rea/commit/47906c1c1da2361ca199f877a6f5651144187ba2))
