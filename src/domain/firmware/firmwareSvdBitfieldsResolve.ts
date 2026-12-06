@@ -15,8 +15,9 @@ import type {
 } from "./firmwareSvdBitfieldTypes.js";
 import {
   assembleCatalogAddressMapSteps,
+  buildRegOwnerLinks,
   getOrBuildLocalRawMapSteps,
-  resolveDerivedRegTarget,
+  resolveDerivedRegTargetSteps,
   resolvePeriphDefaultsSteps,
 } from "./firmwareSvdAddressMap.js";
 import { resolveCatalogFieldEnumsSteps } from "./firmwareSvdEnumResolve.js";
@@ -114,6 +115,11 @@ interface PeriphScopeState {
 
 interface ResolveContext {
   readonly rawByName: ReadonlyMap<string, RawPeriph>;
+  readonly regOwnerLinks: {
+    readonly firstOwner: ReadonlyMap<string, string | null>;
+    readonly nextOwner: ReadonlyMap<string, string | null>;
+  };
+  readonly regOwnerMemo: Map<string, string | null>;
   readonly rawKeyMapCache: WeakMap<
     readonly RawRegisterEntry[],
     ReadonlyMap<string, RawRegisterEntry>
@@ -254,51 +260,94 @@ type RegTargetLookup =
       readonly ownerName: string;
     };
 
+function* findDeclaringRegisterOwnerSteps(
+  ctx: ResolveContext,
+  startPeriphName: string,
+  rKey: string,
+): Generator<"step", Result<string | null, ParseFailureError<"limit">>, void> {
+  if (!ctx.rawByName.has(startPeriphName)) return ok(null);
+  if (ctx.periphMemo.has(startPeriphName)) {
+    return ok(
+      ctx.periphMemo.get(startPeriphName)!.has(rKey) ? startPeriphName : null,
+    );
+  }
+  const cacheKey = compositeKey([startPeriphName, rKey]);
+  if (ctx.regOwnerMemo.has(cacheKey)) {
+    return ok(ctx.regOwnerMemo.get(cacheKey)!);
+  }
+  let currName: string | null =
+    ctx.regOwnerLinks.firstOwner.get(startPeriphName) ?? null;
+  if (currName === null) {
+    ctx.regOwnerMemo.set(cacheKey, null);
+    return ok(null);
+  }
+  const seen = new Set<string>();
+  let ownerName: string | null = null;
+  while (currName !== null && !seen.has(currName)) {
+    if ((++ctx.steps & 0x3ff) === 0) yield "step";
+    seen.add(currName);
+    if (ctx.periphMemo.has(currName)) {
+      ownerName = ctx.periphMemo.get(currName)!.has(rKey) ? currName : null;
+      break;
+    }
+    const hopLim = chargeSvdChars(ctx.budget, currName.length + 4);
+    if (hopLim !== null) return err(hopLim);
+    const scopeRes = yield* getOrCreateScopeSteps(
+      ctx,
+      ctx.rawByName.get(currName)!,
+    );
+    if (!scopeRes.ok) return scopeRes;
+    if (scopeRes.value.localRawByKey.has(rKey)) {
+      ownerName = currName;
+      break;
+    }
+    currName = ctx.regOwnerLinks.nextOwner.get(currName) ?? null;
+  }
+  const memoLim = chargeSvdChars(
+    ctx.budget,
+    startPeriphName.length + rKey.length + 8,
+  );
+  if (memoLim !== null) return err(memoLim);
+  ctx.regOwnerMemo.set(cacheKey, ownerName);
+  return ok(ownerName);
+}
+
 function* findDeclaringRegisterTargetSteps(
   ctx: ResolveContext,
   startPeriphName: string,
   rKey: string,
-  chargeHops: boolean,
 ): Generator<
   "step",
   Result<RegTargetLookup, ParseFailureError<"limit">>,
   void
 > {
-  const seen = new Set<string>();
-  let curr = ctx.rawByName.get(startPeriphName);
-  while (curr !== undefined) {
-    if ((++ctx.steps & 0x3ff) === 0) yield "step";
-    if (seen.has(curr.name)) return ok({ kind: "missing" });
-    seen.add(curr.name);
-    if (ctx.periphMemo.has(curr.name)) {
-      const entry = ctx.periphMemo.get(curr.name)!.get(rKey);
-      return ok(
-        entry !== undefined
-          ? { kind: "memo", entry, ownerName: curr.name }
-          : { kind: "missing" },
-      );
-    }
-    if (chargeHops) {
-      const hopLim = chargeSvdChars(ctx.budget, curr.name.length + 4);
-      if (hopLim !== null) return err(hopLim);
-    }
-    const scopeRes = yield* getOrCreateScopeSteps(ctx, curr);
-    if (!scopeRes.ok) return scopeRes;
-    const rawTarget = scopeRes.value.localRawByKey.get(rKey);
-    if (rawTarget !== undefined) {
-      return ok({
-        kind: "raw",
-        scope: scopeRes.value,
-        raw: rawTarget,
-        ownerName: curr.name,
-      });
-    }
-    curr =
-      curr.derivedFrom === null
-        ? undefined
-        : ctx.rawByName.get(curr.derivedFrom);
+  const ownerRes = yield* findDeclaringRegisterOwnerSteps(
+    ctx,
+    startPeriphName,
+    rKey,
+  );
+  if (!ownerRes.ok) return ownerRes;
+  const ownerName = ownerRes.value;
+  if (ownerName === null) return ok({ kind: "missing" });
+  if (ctx.periphMemo.has(ownerName)) {
+    const entry = ctx.periphMemo.get(ownerName)!.get(rKey);
+    return ok(
+      entry !== undefined
+        ? { kind: "memo", entry, ownerName }
+        : { kind: "missing" },
+    );
   }
-  return ok({ kind: "missing" });
+  const scopeRes = yield* getOrCreateScopeSteps(
+    ctx,
+    ctx.rawByName.get(ownerName)!,
+  );
+  if (!scopeRes.ok) return scopeRes;
+  const rawTarget = scopeRes.value.localRawByKey.get(rKey);
+  return ok(
+    rawTarget !== undefined
+      ? { kind: "raw", scope: scopeRes.value, raw: rawTarget, ownerName }
+      : { kind: "missing" },
+  );
 }
 
 function* finishRegTaskSteps(
@@ -308,14 +357,13 @@ function* finishRegTaskSteps(
   visitKey: string,
 ): Generator<"step", ParseFailureError<"limit"> | null, void> {
   ctx.regVisiting.delete(visitKey);
-  const { pName, rKey } = resolveDerivedRegTarget(ctx, scope, raw);
-  const samePeriph = pName === scope.periphName;
-  const targetRes = yield* findDeclaringRegisterTargetSteps(
-    ctx,
-    pName,
-    rKey,
-    false,
+  const tgtRes = yield* resolveDerivedRegTargetSteps(ctx, scope, raw, (p, k) =>
+    findDeclaringRegisterOwnerSteps(ctx, p, k),
   );
+  if (!tgtRes.ok) return tgtRes.error;
+  const { pName, rKey } = tgtRes.value;
+  const samePeriph = pName === scope.periphName;
+  const targetRes = yield* findDeclaringRegisterTargetSteps(ctx, pName, rKey);
   if (!targetRes.ok) return targetRes.error;
   const target = targetRes.value;
   const rawBase =
@@ -359,13 +407,12 @@ function* pushDerivedRegDependencySteps(
   scope: PeriphScopeState,
   raw: RawRegisterEntry,
 ): Generator<"step", Result<boolean, ParseFailureError<"limit">>, void> {
-  const { pName, rKey } = resolveDerivedRegTarget(ctx, scope, raw);
-  const targetRes = yield* findDeclaringRegisterTargetSteps(
-    ctx,
-    pName,
-    rKey,
-    true,
+  const tgtRes = yield* resolveDerivedRegTargetSteps(ctx, scope, raw, (p, k) =>
+    findDeclaringRegisterOwnerSteps(ctx, p, k),
   );
+  if (!tgtRes.ok) return tgtRes;
+  const { pName, rKey } = tgtRes.value;
+  const targetRes = yield* findDeclaringRegisterTargetSteps(ctx, pName, rKey);
   if (!targetRes.ok) return targetRes;
   const target = targetRes.value;
   if (target.kind === "missing") return ok(false);
@@ -466,7 +513,30 @@ function* stepPeriphBuildSteps(
   for (const r of p.ownRegisters) {
     if ((++ctx.steps & 0x3ff) === 0) yield "step";
     const val = scope.localResolved.get(r.regKey);
-    if (val !== null && val !== undefined) mergedByName.set(r.regKey, val);
+    if (val !== null && val !== undefined) {
+      mergedByName.set(r.regKey, val);
+    } else if (ctx.strictDerivedFrom) {
+      const explicitBitWidth = r.ownBitWidth ?? r.clusterBitWidth;
+      const bitWidth = explicitBitWidth ?? 32;
+      const explicitAccess = r.ownAccess ?? r.clusterAccess;
+      mergedByName.set(r.regKey, {
+        regKey: r.regKey,
+        displayName: r.displayName,
+        svdPath: r.svdPath,
+        clusterPath: r.clusterPath,
+        relOffset: r.relOffset,
+        explicitBitWidth,
+        bitWidth,
+        byteWidth: (bitWidth + 7) >> 3,
+        explicitAccess,
+        regAccess: explicitAccess ?? ctx.deviceAccess,
+        definedMask: 0n,
+        maxFieldMsb: -1,
+        allFieldsHaveExplicitAccess: true,
+        fields: [],
+        rawFields64: [],
+      });
+    }
   }
   ctx.periphMemo.set(p.name, mergedByName);
   return null;
@@ -595,6 +665,8 @@ export function* resolveSvdPeripheralLayoutsSteps(
 > {
   const ctx: ResolveContext = {
     rawByName,
+    regOwnerLinks: buildRegOwnerLinks(rawByName),
+    regOwnerMemo: new Map(),
     rawKeyMapCache: new WeakMap(),
     rebindMemo: new WeakMap(),
     periphDefaults: new Map(),

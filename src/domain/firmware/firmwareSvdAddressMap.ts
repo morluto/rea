@@ -168,110 +168,103 @@ export function* resolvePeriphDefaultsSteps(
   return ok(resolved);
 }
 
-const hasRegInPeripheralOwner = (
+export function* resolveDerivedRegTargetSteps(
   ctx: {
     readonly rawByName: ReadonlyMap<string, RawPeriph>;
-    readonly rawKeyMapCache?: WeakMap<
-      readonly RawRegisterEntry[],
-      ReadonlyMap<string, RawRegisterEntry>
-    >;
-    readonly periphMemo: ReadonlyMap<
-      string,
-      ReadonlyMap<string, ResolvedRegisterEntry>
-    >;
-    readonly scopeByPeriph?: ReadonlyMap<
-      string,
-      { readonly localRawByKey: ReadonlyMap<string, RawRegisterEntry> }
-    >;
-  },
-  periphName: string,
-  rKey: string,
-): boolean => {
-  const local = ctx.scopeByPeriph?.get(periphName)?.localRawByKey;
-  if (local?.has(rKey)) return true;
-  const memo = ctx.periphMemo.get(periphName);
-  if (memo?.has(rKey)) return true;
-  const rawP = ctx.rawByName.get(periphName);
-  return (
-    rawP !== undefined &&
-    ctx.rawKeyMapCache?.get(rawP.ownRegisters)?.has(rKey) === true
-  );
-};
-
-const hasInheritedRegInAncestors = (
-  ctx: {
-    readonly rawByName: ReadonlyMap<string, RawPeriph>;
-    readonly rawKeyMapCache?: WeakMap<
-      readonly RawRegisterEntry[],
-      ReadonlyMap<string, RawRegisterEntry>
-    >;
-    readonly periphMemo: ReadonlyMap<
-      string,
-      ReadonlyMap<string, ResolvedRegisterEntry>
-    >;
-    readonly scopeByPeriph?: ReadonlyMap<
-      string,
-      { readonly localRawByKey: ReadonlyMap<string, RawRegisterEntry> }
-    >;
-  },
-  startPeriphName: string,
-  rKey: string,
-): boolean => {
-  const seen = new Set<string>([startPeriphName]);
-  let currName = ctx.rawByName.get(startPeriphName)?.derivedFrom ?? null;
-  while (currName !== null && !seen.has(currName)) {
-    seen.add(currName);
-    if (hasRegInPeripheralOwner(ctx, currName, rKey)) return true;
-    currName = ctx.rawByName.get(currName)?.derivedFrom ?? null;
-  }
-  return false;
-};
-
-export const resolveDerivedRegTarget = (
-  ctx: {
-    readonly rawByName: ReadonlyMap<string, RawPeriph>;
-    readonly rawKeyMapCache?: WeakMap<
-      readonly RawRegisterEntry[],
-      ReadonlyMap<string, RawRegisterEntry>
-    >;
-    readonly periphMemo: ReadonlyMap<
-      string,
-      ReadonlyMap<string, ResolvedRegisterEntry>
-    >;
-    readonly scopeByPeriph?: ReadonlyMap<
-      string,
-      { readonly localRawByKey: ReadonlyMap<string, RawRegisterEntry> }
-    >;
   },
   scope: {
     readonly periphName: string;
     readonly localRawByKey: ReadonlyMap<string, RawRegisterEntry>;
   },
   raw: RawRegisterEntry,
-): { readonly pName: string; readonly rKey: string } => {
+  findOwnerSteps: (
+    startPeriphName: string,
+    rKey: string,
+  ) => Generator<
+    "step",
+    Result<string | null, ParseFailureError<"limit">>,
+    void
+  >,
+): Generator<
+  "step",
+  Result<
+    { readonly pName: string; readonly rKey: string },
+    ParseFailureError<"limit">
+  >,
+  void
+> {
+  const parentName = ctx.rawByName.get(scope.periphName)?.derivedFrom ?? null;
   const parts = raw.derivedFrom!.split(".");
   if (raw.clusterPath.length > 0) {
     const relKey = regLookupKey([...raw.clusterPath, ...parts]);
-    if (
-      relKey !== raw.regKey &&
-      (scope.localRawByKey.has(relKey) ||
-        hasInheritedRegInAncestors(ctx, scope.periphName, relKey))
-    ) {
-      return { pName: scope.periphName, rKey: relKey };
+    if (relKey !== raw.regKey) {
+      if (scope.localRawByKey.has(relKey)) {
+        return ok({ pName: scope.periphName, rKey: relKey });
+      }
+      if (parentName !== null) {
+        const ownerRes = yield* findOwnerSteps(parentName, relKey);
+        if (!ownerRes.ok) return ownerRes;
+        if (ownerRes.value !== null) {
+          return ok({ pName: scope.periphName, rKey: relKey });
+        }
+      }
     }
   }
   if (parts.length === 1) {
-    return { pName: scope.periphName, rKey: regLookupKey(parts) };
+    return ok({ pName: scope.periphName, rKey: regLookupKey(parts) });
   }
   const samePeriphKey = regLookupKey(parts);
-  if (
-    scope.localRawByKey.has(samePeriphKey) ||
-    hasInheritedRegInAncestors(ctx, scope.periphName, samePeriphKey) ||
-    !ctx.rawByName.has(parts[0]!)
-  ) {
-    return { pName: scope.periphName, rKey: samePeriphKey };
+  if (scope.localRawByKey.has(samePeriphKey) || !ctx.rawByName.has(parts[0]!)) {
+    return ok({ pName: scope.periphName, rKey: samePeriphKey });
   }
-  return { pName: parts[0]!, rKey: regLookupKey(parts.slice(1)) };
+  if (parentName !== null) {
+    const ownerRes = yield* findOwnerSteps(parentName, samePeriphKey);
+    if (!ownerRes.ok) return ownerRes;
+    if (ownerRes.value !== null) {
+      return ok({ pName: scope.periphName, rKey: samePeriphKey });
+    }
+  }
+  return ok({ pName: parts[0]!, rKey: regLookupKey(parts.slice(1)) });
+}
+
+const buildNonEmptyOwnerLinks = (
+  names: Iterable<string>,
+  hasOwn: (name: string) => boolean,
+  parentOf: (name: string) => string | null,
+): {
+  readonly firstOwner: Map<string, string | null>;
+  readonly nextOwner: Map<string, string | null>;
+} => {
+  const nameList = [...names];
+  const firstOwner = new Map<string, string | null>();
+  for (const start of nameList) {
+    if (firstOwner.has(start)) continue;
+    const chain: string[] = [];
+    const seen = new Set<string>();
+    let cur: string | null = start;
+    let owner: string | null = null;
+    while (cur !== null && !seen.has(cur)) {
+      if (firstOwner.has(cur)) {
+        owner = firstOwner.get(cur) ?? null;
+        break;
+      }
+      seen.add(cur);
+      chain.push(cur);
+      if (hasOwn(cur)) {
+        owner = cur;
+        break;
+      }
+      cur = parentOf(cur);
+    }
+    for (const p of chain) firstOwner.set(p, owner);
+  }
+  const nextOwner = new Map<string, string | null>();
+  for (const p of nameList) {
+    if (!hasOwn(p)) continue;
+    const parent = parentOf(p);
+    nextOwner.set(p, parent === null ? null : (firstOwner.get(parent) ?? null));
+  }
+  return { firstOwner, nextOwner };
 };
 
 export const buildClusterOwnerLinks = <T>(
@@ -280,37 +273,24 @@ export const buildClusterOwnerLinks = <T>(
 ): {
   readonly firstOwner: Map<string, string | null>;
   readonly nextOwner: Map<string, string | null>;
-} => {
-  const firstOwner = new Map<string, string | null>();
-  for (const start of byPeriph.keys()) {
-    if (firstOwner.has(start)) continue;
-    const chain: string[] = [];
-    const seen = new Set<string>();
-    let cur: string | null | undefined = start;
-    let owner: string | null = null;
-    while (cur != null && !seen.has(cur)) {
-      if (firstOwner.has(cur)) {
-        owner = firstOwner.get(cur) ?? null;
-        break;
-      }
-      seen.add(cur);
-      chain.push(cur);
-      if ((byPeriph.get(cur)?.size ?? 0) > 0) {
-        owner = cur;
-        break;
-      }
-      cur = periphDerivedFrom.get(cur);
-    }
-    for (const p of chain) firstOwner.set(p, owner);
-  }
-  const nextOwner = new Map<string, string | null>();
-  for (const [p, map] of byPeriph) {
-    if (map.size === 0) continue;
-    const parent = periphDerivedFrom.get(p);
-    nextOwner.set(p, parent == null ? null : (firstOwner.get(parent) ?? null));
-  }
-  return { firstOwner, nextOwner };
-};
+} =>
+  buildNonEmptyOwnerLinks(
+    byPeriph.keys(),
+    (p) => (byPeriph.get(p)?.size ?? 0) > 0,
+    (p) => periphDerivedFrom.get(p) ?? null,
+  );
+
+export const buildRegOwnerLinks = (
+  rawByName: ReadonlyMap<string, RawPeriph>,
+): {
+  readonly firstOwner: Map<string, string | null>;
+  readonly nextOwner: Map<string, string | null>;
+} =>
+  buildNonEmptyOwnerLinks(
+    rawByName.keys(),
+    (p) => (rawByName.get(p)?.ownRegisters.length ?? 0) > 0,
+    (p) => rawByName.get(p)?.derivedFrom ?? null,
+  );
 
 export function* findRootClusterInPeriphSteps<T>(
   index: {

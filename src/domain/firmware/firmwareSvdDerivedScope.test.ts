@@ -213,4 +213,84 @@ describe("firmwareSvdBitfields derived width and pending field scope", () => {
       expect(errRes.error.failure.kind).toBe("malformed");
     }
   });
+
+  it("memoizes missing multi-part derivedFrom lookups across large dim arrays and deep ancestors", () => {
+    const emptyChain = Array.from({ length: 6_000 }, (_, i) => {
+      const derived = i > 0 ? ` derivedFrom="E_${String(i - 1)}"` : "";
+      const block =
+        i === 0
+          ? "<addressBlock><offset>0</offset><size>0x100</size></addressBlock>"
+          : "";
+      return `<peripheral${derived}><name>E_${String(i)}</name><baseAddress>0x${(0x4000_0000 + i * 0x100).toString(16)}</baseAddress>${block}</peripheral>`;
+    }).join("");
+    const svd = `<device><peripherals>${emptyChain}
+      <peripheral derivedFrom="E_5999"><name>LEAF</name><baseAddress>0x60000000</baseAddress><registers>
+        <register derivedFrom="MISSING.R"><dim>5000</dim><dimIncrement>0x4</dimIncrement><name>ARR_%s</name><addressOffset>0x0</addressOffset></register>
+      </registers></peripheral>
+    </peripherals></device>`;
+    const res = parseSvdPeripheralMap(svd);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.value.peripherals).toHaveLength(6_001);
+    expect(res.value.skipped.length).toBeGreaterThan(0);
+
+    const populatedAncestors = Array.from({ length: 25 }, (_, i) => {
+      const derived = i > 0 ? ` derivedFrom="H_${String(i - 1)}"` : "";
+      return `<peripheral${derived}><name>H_${String(i)}</name><baseAddress>0x${(0x7000_0000 + i * 0x100).toString(16)}</baseAddress><registers><register><name>BASE_${String(i)}</name><addressOffset>0x0</addressOffset></register></registers></peripheral>`;
+    }).join("");
+    const nonEmptyRes =
+      parseSvdPeripheralMap(`<device><peripherals>${populatedAncestors}
+      <peripheral derivedFrom="H_24"><name>HOLDER</name><baseAddress>0x71000000</baseAddress><registers>
+        <register derivedFrom="H_24.NO_SUCH_REG"><dim>5000</dim><dimIncrement>0x4</dimIncrement><name>R_%s</name><addressOffset>0x10</addressOffset></register>
+      </registers></peripheral>
+    </peripherals></device>`);
+    expect(nonEmptyRes.ok).toBe(true);
+  });
+
+  it("resolves inherited cluster-relative derivedFrom regardless of peripheral declaration order", () => {
+    const svd = `<device><size>32</size><peripherals>
+      <peripheral><name>P</name><baseAddress>0x40000000</baseAddress><registers>
+        <register derivedFrom="Q.C.DST"><name>COPY</name><addressOffset>0x0</addressOffset></register>
+      </registers></peripheral>
+      <peripheral derivedFrom="A"><name>Q</name><baseAddress>0x40001000</baseAddress><registers>
+        <cluster><name>C</name><addressOffset>0x10</addressOffset>
+          <register derivedFrom="SRC"><name>DST</name><addressOffset>0x4</addressOffset></register>
+        </cluster>
+      </registers></peripheral>
+      <peripheral><name>A</name><baseAddress>0x40002000</baseAddress><registers>
+        <cluster><name>C</name><addressOffset>0x10</addressOffset>
+          <register><name>SRC</name><addressOffset>0x0</addressOffset><fields>
+            <field><name>BIT0</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field>
+          </fields></register>
+        </cluster>
+      </registers></peripheral>
+    </peripherals></device>`;
+    const cat = parseSvdBitfieldCatalog({ svdXml: svd });
+    expect(cat.ok).toBe(true);
+    if (!cat.ok) return;
+    expect(cat.value.unresolvedDerivedFrom).toEqual([]);
+    expect(fieldNames(cat, 0x4000_0000n)).toEqual(["BIT0"]);
+    expect(fieldNames(cat, 0x4000_1014n)).toEqual(["BIT0"]);
+    expect(fieldNames(cat, 0x4000_2010n)).toEqual(["BIT0"]);
+  });
+
+  it("preserves declared MMIO register metadata and reports skipped when register derivedFrom is unresolved", () => {
+    const svd = `<device><peripherals><peripheral>
+      <name>UART</name><baseAddress>0x40000000</baseAddress>
+      <addressBlock><offset>0</offset><size>0x100</size></addressBlock>
+      <registers>
+        <register derivedFrom="MISSING"><name>CTRL</name><addressOffset>0x8</addressOffset><size>16</size></register>
+      </registers>
+    </peripheral></peripherals></device>`;
+    const parsed = parseSvdPeripheralMap(svd);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.peripherals[0]?.registers.get(0x8n)).toEqual({
+      name: "CTRL",
+      sizeBits: 16,
+    });
+    expect(parsed.value.skipped).toEqual([
+      "Unresolved CMSIS-SVD derivedFrom reference UART.CTRL->MISSING; preserved declared register metadata without inherited attributes.",
+    ]);
+  });
 });

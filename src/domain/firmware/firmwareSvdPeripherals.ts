@@ -622,6 +622,12 @@ export const parseSvdPeripheralMap = (
     }),
   );
   if (!layoutRes.ok) return layoutRes;
+  for (const ref of layoutRes.value.unresolved) {
+    recordSkipped(
+      skipped,
+      `Unresolved CMSIS-SVD derivedFrom reference ${ref}; preserved declared register metadata without inherited attributes.`,
+    );
+  }
 
   const assembled = assembleMmioPeripheralBlocks(
     rawList,
