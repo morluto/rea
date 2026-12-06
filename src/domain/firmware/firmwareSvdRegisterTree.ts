@@ -7,7 +7,6 @@ import {
   type DerivedLookupContext,
 } from "./firmwareSvdDerivedLookup.js";
 import {
-  CHAR_COST_PER_WORK_ITEM,
   countSvdDimPlaceholders,
   formatSvdDimName,
   getOwningPeripheralName,
@@ -22,9 +21,9 @@ import {
   readCachedSvdItemIdentity,
   resolveSvdDimTokens,
   type ParsedSvdDimSpec,
-  type SvdCharCharger,
   type SvdDimParseOutcome,
   type SvdExpandedRegister,
+  type SvdTreeBudgets,
   type SvdTreeCaches,
   type SvdTreeParseError,
 } from "./firmwareSvdDim.js";
@@ -58,7 +57,7 @@ const walkDerivedChain = (spec: {
     const ownRootRes = getPrunedSvdTreeChildren(
       itemRoot,
       ctx.caches,
-      ctx.chargeChars,
+      ctx.budgets.chargeSteps,
     );
     if (!ownRootRes.ok) return ownRootRes;
     scopeRootChildren = ownRootRes.value;
@@ -66,7 +65,7 @@ const walkDerivedChain = (spec: {
   let crossedInstance = false;
 
   while (nextRef !== null) {
-    const stepErr = ctx.chargeChars(1);
+    const stepErr = ctx.budgets.chargeSteps(1);
     if (stepErr !== null) return err(stepErr);
     if (chain.length > SVD_CLUSTER_DEPTH_LIMIT) {
       return err(
@@ -115,7 +114,7 @@ const walkDerivedChain = (spec: {
       const sibRes = getPrunedSvdTreeChildren(
         hit.element.parentNode,
         ctx.caches,
-        ctx.chargeChars,
+        ctx.budgets.chargeSteps,
       );
       if (!sibRes.ok) return sibRes;
       scopeChildren = sibRes.value;
@@ -127,7 +126,7 @@ const walkDerivedChain = (spec: {
       const nextRootRes = getPrunedSvdTreeChildren(
         nextRoot,
         ctx.caches,
-        ctx.chargeChars,
+        ctx.budgets.chargeSteps,
       );
       if (!nextRootRes.ok) return nextRootRes;
       scopeRootChildren = nextRootRes.value;
@@ -153,7 +152,7 @@ const resolveTreeTemplate = (
   if (firstDerived === null) {
     const childrenRes =
       tag === "cluster"
-        ? getPrunedSvdTreeChildren(itemEl, ctx.caches, ctx.chargeChars)
+        ? getPrunedSvdTreeChildren(itemEl, ctx.caches, ctx.budgets.chargeSteps)
         : ok<readonly Element[]>([]);
     if (!childrenRes.ok) return childrenRes;
     return ok({
@@ -202,13 +201,13 @@ const resolveTreeTemplate = (
     const chRes = getPrunedSvdTreeChildren(
       chain[idx]!.element,
       ctx.caches,
-      ctx.chargeChars,
+      ctx.budgets.chargeSteps,
     );
     if (!chRes.ok) return chRes;
     const nextMerged = mergeSvdTreeChildren(
       mergedChildren,
       chRes.value,
-      ctx.chargeChars,
+      ctx.budgets.chargeSteps,
       ctx.caches,
     );
     if (!nextMerged.ok) return nextMerged;
@@ -239,11 +238,10 @@ type ExpandWorkItem =
 export interface ExpandSvdRegisterTreeContext {
   readonly peripheralName: string;
   readonly peripheralElements: readonly Element[];
-  readonly chargeChars: SvdCharCharger;
+  readonly budgets: SvdTreeBudgets;
   readonly caches: SvdTreeCaches;
   readonly skipped: string[];
   readonly includeDescriptions: boolean;
-  readonly workItemCost?: number;
 }
 
 const projectExpandedChars = (spec: {
@@ -255,7 +253,6 @@ const projectExpandedChars = (spec: {
   readonly peripheralNameLen: number;
   readonly desc: string | null;
   readonly includeDescriptions: boolean;
-  readonly workItemCost: number;
 }): number => {
   const count = spec.dimSpec === null ? 1 : spec.dimSpec.dim;
   const placeholderCount =
@@ -268,17 +265,12 @@ const projectExpandedChars = (spec: {
         ? spec.rawName.length
         : projectedSvdDimNameLength(spec.rawName, placeholderCount, token);
     if (spec.tag === "cluster") {
-      total += spec.prefixLen + nameLen + spec.workItemCost;
+      total += spec.prefixLen + nameLen;
     } else {
       const descLen = spec.includeDescriptions
         ? (spec.desc?.length ?? nameLen)
         : 0;
-      total +=
-        spec.peripheralNameLen +
-        spec.prefixLen +
-        nameLen +
-        descLen +
-        spec.workItemCost;
+      total += spec.peripheralNameLen + spec.prefixLen + nameLen + descLen + 1;
     }
   }
   return total;
@@ -314,14 +306,20 @@ const emitTreeItemInstances = (spec: {
     const tokensRes = resolveSvdDimTokens(
       dimIndexOwner,
       count,
-      ctx.chargeChars,
+      ctx.budgets.chargeChars,
       ctx.caches.dimTokenCache,
     );
     if (!tokensRes.ok) return tokensRes;
     tokens = tokensRes.value;
   }
 
-  const charErr = ctx.chargeChars(
+  const stepErr = ctx.budgets.chargeSteps(count);
+  if (stepErr !== null) return err(stepErr);
+  if (tag === "register") {
+    const regErr = ctx.budgets.chargeRegisters(count);
+    if (regErr !== null) return err(regErr);
+  }
+  const charErr = ctx.budgets.chargeChars(
     projectExpandedChars({
       tag,
       rawName,
@@ -331,7 +329,6 @@ const emitTreeItemInstances = (spec: {
       peripheralNameLen: ctx.peripheralName.length,
       desc: resolved.description,
       includeDescriptions: ctx.includeDescriptions,
-      workItemCost: ctx.workItemCost ?? CHAR_COST_PER_WORK_ITEM,
     }),
   );
   if (charErr !== null) return err(charErr);
@@ -402,7 +399,7 @@ export const expandSvdRegisterTree = (
         ),
       );
     }
-    const containerErr = ctx.chargeChars(Math.max(1, work.children.length));
+    const containerErr = ctx.budgets.chargeSteps(1);
     if (containerErr !== null) return err(containerErr);
 
     const emitted: ExpandWorkItem[] = [];
@@ -416,9 +413,8 @@ export const expandSvdRegisterTree = (
         currentChildren: work.children,
         rootChildren,
         peripheralElements: ctx.peripheralElements,
-        chargeChars: ctx.chargeChars,
+        budgets: ctx.budgets,
         caches: ctx.caches,
-        workItemCost: ctx.workItemCost ?? CHAR_COST_PER_WORK_ITEM,
       });
       if (!resolvedRes.ok) return resolvedRes;
       const emitRes = emitTreeItemInstances({

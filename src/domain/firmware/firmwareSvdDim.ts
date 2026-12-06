@@ -23,6 +23,12 @@ export interface SvdExpandedRegister {
 
 export type SvdCharCharger = (chars: number) => SvdTreeParseError | null;
 
+export interface SvdTreeBudgets {
+  readonly chargeChars: SvdCharCharger;
+  readonly chargeSteps: SvdCharCharger;
+  readonly chargeRegisters: SvdCharCharger;
+}
+
 const HEX_UINT = /^0x([0-9a-fA-F]+)$/u;
 const BIN_UINT = /^(?:0b|#)([01]+)$/u;
 const DEC_UINT = /^([0-9]+)$/u;
@@ -307,13 +313,13 @@ export const normalizedSvdDescription = (
 export const getPrunedSvdTreeChildren = (
   container: Element,
   caches: SvdTreeCaches,
-  chargeChars: SvdCharCharger,
+  chargeSteps: SvdCharCharger,
   skipped?: string[],
 ): Result<readonly Element[], SvdTreeParseError> => {
   const cached = caches.prunedChildrenCache.get(container);
   if (cached !== undefined) return ok(cached);
   const pruned: Element[] = [];
-  let rawVisited = 0;
+  let discarded = 0;
   for (
     let child: Node | null = container.firstChild;
     child !== null;
@@ -322,9 +328,9 @@ export const getPrunedSvdTreeChildren = (
     if (!isXmlElement(child)) continue;
     const tag = child.localName;
     if (tag !== "register" && tag !== "cluster") continue;
-    rawVisited += 1;
     const { rawName, offset } = readCachedSvdItemIdentity(child, caches);
     if (rawName === null || offset === null) {
+      discarded += 1;
       if (skipped !== undefined && skipped.length < MAX_SKIPPED_DIAGNOSTICS) {
         skipped.push(
           `Skipped <${tag}> (${rawName ?? "unnamed"}) without a valid <addressOffset>.`,
@@ -334,8 +340,8 @@ export const getPrunedSvdTreeChildren = (
     }
     pruned.push(child);
   }
-  if (rawVisited > 0) {
-    const limitErr = chargeChars(rawVisited);
+  if (discarded > 0) {
+    const limitErr = chargeSteps(discarded);
     if (limitErr !== null) return err(limitErr);
   }
   caches.prunedChildrenCache.set(container, pruned);
@@ -475,19 +481,18 @@ const getOrBuildElementIndex = (
 
 const populateDimLookup = (
   index: SvdElementNameIndex,
-  chargeChars: SvdCharCharger,
+  budgets: SvdTreeBudgets,
   caches: SvdTreeCaches,
-  workItemCost: number,
 ): Result<ReadonlyMap<string, IndexedElementHit>, SvdTreeParseError> => {
   if (index.dimByName !== null) return ok(index.dimByName);
   const builtDim = new Map<string, IndexedElementHit>();
   for (const candidate of index.dimCandidates) {
-    const stepErr = chargeChars(candidate.count * workItemCost);
+    const stepErr = budgets.chargeSteps(candidate.count);
     if (stepErr !== null) return err(stepErr);
     const tokensRes = resolveSvdDimTokens(
       candidate.element,
       candidate.count,
-      chargeChars,
+      budgets.chargeChars,
       caches.dimTokenCache,
     );
     if (!tokensRes.ok) return tokensRes;
@@ -495,7 +500,7 @@ const populateDimLookup = (
     const placeholderCount = countSvdDimPlaceholders(candidate.rawName);
     for (let idx = 0; idx < candidate.count; idx += 1) {
       const token = tokens[idx] ?? String(idx);
-      const lenErr = chargeChars(
+      const lenErr = budgets.chargeChars(
         projectedSvdDimNameLength(candidate.rawName, placeholderCount, token),
       );
       if (lenErr !== null) return err(lenErr);
@@ -520,18 +525,15 @@ export interface SvdLookupHit {
 export const findIndexedSvdElementByName = (
   elements: readonly Element[],
   targetName: string,
-  chargeChars: SvdCharCharger,
+  budgets: SvdTreeBudgets,
   caches: SvdTreeCaches,
-  workItemCost: number = CHAR_COST_PER_WORK_ITEM,
 ): Result<SvdLookupHit | undefined, SvdTreeParseError> => {
-  const stepErr = chargeChars(1);
-  if (stepErr !== null) return err(stepErr);
   const index = getOrBuildElementIndex(elements, caches);
   const exact = index.exactByName.get(targetName);
   if (exact !== undefined && exact.order < index.minDimOrder) {
     return ok({ element: exact.element, matchedAsInstance: false });
   }
-  const dimMapRes = populateDimLookup(index, chargeChars, caches, workItemCost);
+  const dimMapRes = populateDimLookup(index, budgets, caches);
   if (!dimMapRes.ok) return dimMapRes;
   const dimHit = dimMapRes.value.get(targetName);
   if (

@@ -399,7 +399,7 @@ describe("CMSIS-SVD bounds, derived spans, and overlapping windows", () => {
     `);
     expect(bomb.ok).toBe(false);
     if (!bomb.ok) {
-      expect(bomb.error).toContain("max_svd_expanded_chars");
+      expect(bomb.error).toContain("max_svd_expanded_registers");
     }
   });
 
@@ -737,7 +737,7 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
     );
     expect(parsed.ok).toBe(false);
     if (!parsed.ok) {
-      expect(parsed.error).toContain("max_svd_expanded_chars");
+      expect(parsed.error).toContain("max_svd_expansion_steps");
     }
   });
 
@@ -951,7 +951,7 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
     );
     expect(parsed.ok).toBe(false);
     if (!parsed.ok) {
-      expect(parsed.error).toContain("max_svd_expanded_chars");
+      expect(parsed.error).toContain("max_svd_expansion_steps");
     }
   });
 
@@ -1124,7 +1124,7 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
     expect(performance.now() - start).toBeLessThan(2_000);
     expect(res.ok).toBe(false);
     if (!res.ok) {
-      expect(res.error).toContain("max_svd_expanded_chars");
+      expect(res.error).toContain("max_svd_expansion_steps");
     }
   });
 
@@ -1336,5 +1336,35 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
     expect(hit?.kind === "matched" ? hit.register?.name : null).toBe(
       `P0 ${desc1KiB}`,
     );
+  });
+
+  it("keeps text, register, and lookup-step allowances separate for large register arrays with derivedFrom", () => {
+    const arrays = Array.from(
+      { length: 20 },
+      (_, idx) =>
+        `<register><dim>1000</dim><dimIncrement>0x4</dimIncrement><name>R${idx}_%s</name><addressOffset>0x${(idx * 0x1000).toString(16)}</addressOffset></register>`,
+    ).join("");
+    const parsed = parseCmsisSvd(`
+      <device><name>DerivedArraysSvd</name><peripherals>
+        <peripheral>
+          <name>P0</name>
+          <baseAddress>0x40000000</baseAddress>
+          <registers>
+            ${arrays}
+            <register derivedFrom="R0_0">
+              <name>ALIAS</name>
+              <addressOffset>0x20000</addressOffset>
+            </register>
+          </registers>
+        </peripheral>
+      </peripherals></device>
+    `);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.peripherals[0]?.registers).toHaveLength(20_001);
+    const aliasHit = lookupCustomPeripheral(0x4002_0000n, parsed.value);
+    expect(
+      aliasHit?.kind === "matched" ? aliasHit.register?.mnemonic : null,
+    ).toBe("P0_ALIAS");
   });
 });

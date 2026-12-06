@@ -1064,8 +1064,10 @@ const projectSvdPeripheralWindow = (
   });
 };
 
-// 16 MiB / 32,768 entries: preserves the 16 MiB expanded-text allowance while bounding expanded structural items under max_svd_expanded_chars.
-const CUSTOM_SVD_WORK_ITEM_COST = 512;
+// Preserves parseCmsisSvd's separate allowances for expanded text (16 MiB),
+// emitted registers (32,768), and structural/lookup expansion steps (65,536).
+const MAX_CUSTOM_SVD_EXPANDED_REGISTERS = 32_768;
+const MAX_CUSTOM_SVD_EXPANSION_STEPS = 65_536;
 
 /**
  * Parse a CMSIS-SVD XML description into a `CustomHardwareProfile` via the
@@ -1086,7 +1088,8 @@ export const parseCmsisSvd = (
   const parsed = parseSvdPeripheralMap(xml, {
     maxXmlNodes: MAX_SVD_XML_NODES,
     maxExpandedChars: MAX_SVD_XML_CHARS,
-    workItemCost: CUSTOM_SVD_WORK_ITEM_COST,
+    maxExpandedRegisters: MAX_CUSTOM_SVD_EXPANDED_REGISTERS,
+    maxExpansionSteps: MAX_CUSTOM_SVD_EXPANSION_STEPS,
     includeDetails: true,
     strictAddressBlocks: true,
   });

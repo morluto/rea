@@ -4,8 +4,8 @@ import {
   findIndexedSvdElementByName,
   getPeripheralRegistersEl,
   getPrunedSvdTreeChildren,
-  type SvdCharCharger,
   type SvdLookupHit,
+  type SvdTreeBudgets,
   type SvdTreeCaches,
   type SvdTreeParseError,
 } from "./firmwareSvdDim.js";
@@ -14,9 +14,8 @@ export interface DerivedLookupContext {
   readonly currentChildren: readonly Element[];
   readonly rootChildren: readonly Element[];
   readonly peripheralElements: readonly Element[];
-  readonly chargeChars: SvdCharCharger;
+  readonly budgets: SvdTreeBudgets;
   readonly caches: SvdTreeCaches;
-  readonly workItemCost: number;
 }
 
 const resolveScopedRootElement = (
@@ -32,9 +31,8 @@ const resolveScopedRootElement = (
   const sibHit = findIndexedSvdElementByName(
     ctx.currentChildren,
     firstPart,
-    ctx.chargeChars,
+    ctx.budgets,
     ctx.caches,
-    ctx.workItemCost,
   );
   if (!sibHit.ok) return sibHit;
   if (sibHit.value?.element.localName === "cluster") {
@@ -48,9 +46,8 @@ const resolveScopedRootElement = (
     const rootFirst = findIndexedSvdElementByName(
       ctx.rootChildren,
       firstPart,
-      ctx.chargeChars,
+      ctx.budgets,
       ctx.caches,
-      ctx.workItemCost,
     );
     if (!rootFirst.ok) return rootFirst;
     if (rootFirst.value?.element.localName === "cluster") {
@@ -64,9 +61,8 @@ const resolveScopedRootElement = (
   const periphHit = findIndexedSvdElementByName(
     ctx.peripheralElements,
     firstPart,
-    ctx.chargeChars,
+    ctx.budgets,
     ctx.caches,
-    ctx.workItemCost,
   );
   if (!periphHit.ok) return periphHit;
   const regsEl =
@@ -89,9 +85,8 @@ export const lookupSvdDerivedTarget = (
     const localHit = findIndexedSvdElementByName(
       ctx.currentChildren,
       ref,
-      ctx.chargeChars,
+      ctx.budgets,
       ctx.caches,
-      ctx.workItemCost,
     );
     if (!localHit.ok) return localHit;
     if (localHit.value !== undefined) return ok(localHit.value);
@@ -99,9 +94,8 @@ export const lookupSvdDerivedTarget = (
     const rootHit = findIndexedSvdElementByName(
       ctx.rootChildren,
       ref,
-      ctx.chargeChars,
+      ctx.budgets,
       ctx.caches,
-      ctx.workItemCost,
     );
     return rootHit.ok ? ok(rootHit.value ?? null) : rootHit;
   }
@@ -117,15 +111,14 @@ export const lookupSvdDerivedTarget = (
     const childrenRes = getPrunedSvdTreeChildren(
       cursorEl,
       ctx.caches,
-      ctx.chargeChars,
+      ctx.budgets.chargeSteps,
     );
     if (!childrenRes.ok) return childrenRes;
     const hit = findIndexedSvdElementByName(
       childrenRes.value,
       parts[idx]!,
-      ctx.chargeChars,
+      ctx.budgets,
       ctx.caches,
-      ctx.workItemCost,
     );
     if (!hit.ok) return hit;
     if (hit.value === undefined) return ok(null);
