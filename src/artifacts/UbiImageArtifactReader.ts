@@ -89,7 +89,8 @@ export class UbiImageArtifactReader implements ArtifactReader {
     });
     this.#assertOpen(signal);
     options?.onCoverage?.({
-      status: "complete",
+      status:
+        this.#image?.volumeTable.copiesAgree === false ? "unknown" : "complete",
       limitations: [...(this.#image?.limitations ?? [])],
     });
     let index = 0;

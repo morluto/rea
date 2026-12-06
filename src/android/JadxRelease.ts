@@ -153,7 +153,10 @@ export const jadxBridgeIdentity =
     return bridgeIdentity;
   };
 
-/** Remediation when `REA_JADX_MCP_JAR` is missing or not an absolute path. */
+/**
+ * Remediation when `REA_JADX_MCP_JAR` is missing or not an absolute path.
+ * Release scripts load this module from source, so it imports nothing.
+ */
 export const JADX_JAR_CONFIGURATION_REMEDIATION = `Download the jadx-headless-mcp ${JADX_RELEASE.version} release JAR from ${JADX_RELEASE.url}, verify SHA-256 ${JADX_RELEASE.sha256}, and set REA_JADX_MCP_JAR to its absolute path. REA does not download or install it.`;
 
 /** Remediation when the selected Java runtime cannot satisfy the JADX bridge. */

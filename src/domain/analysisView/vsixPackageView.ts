@@ -3,6 +3,7 @@ import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { vsixPackageSchema } from "../vsix/vsixPackage.js";
 import { ok } from "../result.js";
+import { excerptEnd } from "../excerpt.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -16,18 +17,6 @@ import { boundedViewLimitations } from "./analysisViewCoverage.js";
 /** UTF-16 code-unit caps for summary text fields so summaries stay within the 32 KiB agent budget. */
 const SUMMARY_TEXT_UNITS = 200;
 const SUMMARY_DESCRIPTION_UNITS = 400;
-
-const truncateSummaryText = (
-  value: string,
-  limit: number,
-): { readonly text: string; readonly truncated: boolean } => {
-  if (value.length <= limit) return { text: value, truncated: false };
-  let end = limit;
-  const last = value.charCodeAt(end - 1);
-  if (end > 0 && last >= 0xd800 && last <= 0xdbff) end--;
-  if (end === 0) end = limit;
-  return { text: value.slice(0, end), truncated: true };
-};
 
 /** Package identity and counts; member rows and full text stay in the complete parent. */
 export const vsixPackageSummarySchema = vsixPackageSchema
@@ -75,9 +64,9 @@ export const projectVsixPackageView = (
     value: string,
     limit: number = SUMMARY_TEXT_UNITS,
   ): string => {
-    const bounded = truncateSummaryText(value, limit);
-    if (bounded.truncated) textTruncated = true;
-    return bounded.text;
+    if (value.length <= limit) return value;
+    textTruncated = true;
+    return value.slice(0, excerptEnd(value, limit));
   };
   const boundNullable = (
     value: string | null,
@@ -118,21 +107,13 @@ export const projectVsixPackageView = (
     disagreement: report.engine.disagreement,
   };
   const summaryTargetPlatform = boundNullable(report.target_platform);
+  const boundEntryPoint = (entry: typeof report.entry_points.main) =>
+    entry === null
+      ? null
+      : { path: boundText(entry.path), present: entry.present };
   const summaryEntryPoints = {
-    main:
-      report.entry_points.main === null
-        ? null
-        : {
-            path: boundText(report.entry_points.main.path),
-            present: report.entry_points.main.present,
-          },
-    browser:
-      report.entry_points.browser === null
-        ? null
-        : {
-            path: boundText(report.entry_points.browser.path),
-            present: report.entry_points.browser.present,
-          },
+    main: boundEntryPoint(report.entry_points.main),
+    browser: boundEntryPoint(report.entry_points.browser),
   };
   let eagerActivationEventCount = 0;
   for (const event of report.activation_events) {

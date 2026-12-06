@@ -52,23 +52,33 @@ const malformedDescriptor = (message: string) =>
     message,
   });
 
-const scalarWire = (scalar: ScalarType): ProtobufField["wire_type"] => {
-  if (scalar === ScalarType.STRING || scalar === ScalarType.BYTES) return "len";
-  if (
-    [ScalarType.DOUBLE, ScalarType.FIXED64, ScalarType.SFIXED64].includes(
-      scalar,
-    )
-  )
-    return "i64";
-  if (
-    [ScalarType.FLOAT, ScalarType.FIXED32, ScalarType.SFIXED32].includes(scalar)
-  )
-    return "i32";
-  return "varint";
-};
-
 const floatingValue = (value: number): string =>
   Object.is(value, -0) ? "-0" : String(value);
+
+type NumericScalarType = Exclude<
+  ScalarType,
+  ScalarType.STRING | ScalarType.BYTES
+>;
+type NumericScalar = readonly [
+  wire: "i64" | "i32" | "varint",
+  read: (reader: BinaryReader) => string,
+];
+
+const numericScalars: Readonly<Record<NumericScalarType, NumericScalar>> = {
+  [ScalarType.DOUBLE]: ["i64", (reader) => floatingValue(reader.double())],
+  [ScalarType.FLOAT]: ["i32", (reader) => floatingValue(reader.float())],
+  [ScalarType.INT64]: ["varint", (reader) => String(reader.int64())],
+  [ScalarType.UINT64]: ["varint", (reader) => String(reader.uint64())],
+  [ScalarType.INT32]: ["varint", (reader) => String(reader.int32())],
+  [ScalarType.FIXED64]: ["i64", (reader) => String(reader.fixed64())],
+  [ScalarType.FIXED32]: ["i32", (reader) => String(reader.fixed32())],
+  [ScalarType.BOOL]: ["varint", (reader) => String(reader.bool())],
+  [ScalarType.UINT32]: ["varint", (reader) => String(reader.uint32())],
+  [ScalarType.SFIXED32]: ["i32", (reader) => String(reader.sfixed32())],
+  [ScalarType.SFIXED64]: ["i64", (reader) => String(reader.sfixed64())],
+  [ScalarType.SINT32]: ["varint", (reader) => String(reader.sint32())],
+  [ScalarType.SINT64]: ["varint", (reader) => String(reader.sint64())],
+};
 
 // Descriptor custom options and future fields remain opaque identity facts.
 const descriptorEquality = { registry: createRegistry(), unknown: true };
@@ -198,39 +208,6 @@ const admitRegistryDescriptor = async (
     }
   }
   return ok({ ...descriptor, file: [...files.values()] });
-};
-
-const scalarValue = (reader: BinaryReader, scalar: ScalarType): string => {
-  switch (scalar) {
-    case ScalarType.DOUBLE:
-      return floatingValue(reader.double());
-    case ScalarType.FLOAT:
-      return floatingValue(reader.float());
-    case ScalarType.INT64:
-      return String(reader.int64());
-    case ScalarType.UINT64:
-      return String(reader.uint64());
-    case ScalarType.INT32:
-      return String(reader.int32());
-    case ScalarType.FIXED64:
-      return String(reader.fixed64());
-    case ScalarType.FIXED32:
-      return String(reader.fixed32());
-    case ScalarType.BOOL:
-      return String(reader.bool());
-    case ScalarType.UINT32:
-      return String(reader.uint32());
-    case ScalarType.SFIXED32:
-      return String(reader.sfixed32());
-    case ScalarType.SFIXED64:
-      return String(reader.sfixed64());
-    case ScalarType.SINT32:
-      return String(reader.sint32());
-    case ScalarType.SINT64:
-      return String(reader.sint64());
-    default:
-      throw new Error("Not a numeric protobuf scalar");
-  }
 };
 
 /** The supplied schema interprets occurrences; it never overwrites raw wire facts. */
@@ -363,12 +340,15 @@ export class ProtobufSchema implements WireSchema {
       desc.enum === undefined
         ? ScalarType[scalar].toLowerCase()
         : this.redact(desc.enum.typeName);
+    const lengthDelimited =
+      scalar === ScalarType.STRING || scalar === ScalarType.BYTES;
+    const numeric = lengthDelimited ? undefined : numericScalars[scalar];
+    const expectedWire = lengthDelimited ? "len" : (numeric?.[0] ?? "varint");
     const packed =
       desc.fieldKind === "list" &&
       field.wire_type === "len" &&
-      scalar !== ScalarType.STRING &&
-      scalar !== ScalarType.BYTES;
-    if (!packed && field.wire_type !== scalarWire(scalar)) {
+      !lengthDelimited;
+    if (!packed && field.wire_type !== expectedWire) {
       field.schema_status = "wire-type-mismatch";
       return;
     }
@@ -391,11 +371,13 @@ export class ProtobufSchema implements WireSchema {
       const enumValues = new Map<string, readonly string[]>();
       const read = () => {
         if (
-          scalarWire(scalar) === "varint" &&
+          expectedWire === "varint" &&
           readProtobufVarint(payload, reader.pos) === undefined
         )
           throw new Error("Invalid packed varint");
-        const value = scalarValue(reader, scalar);
+        if (numeric === undefined)
+          throw new Error("Not a numeric protobuf scalar");
+        const value = numeric[1](reader);
         if (desc.enum !== undefined) {
           let names = this.#enums.get(desc.enum);
           if (names === undefined) {

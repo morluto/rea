@@ -18,6 +18,9 @@ export const write32 = (
   else bytes.writeUInt32BE(value, offset);
 };
 
+export const writeWrapped32: typeof write32 = (bytes, offset, value, little) =>
+  write32(bytes, offset, value >>> 0, little);
+
 export const write64 = (
   bytes: Buffer,
   offset: number,
