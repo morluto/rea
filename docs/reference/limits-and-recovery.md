@@ -62,6 +62,15 @@ and 12,000 edges. They accept positive Java integer counts and use the respectiv
 control. Completed Evidence remains accessible, but a new function dossier is
 observed with the accepted controls instead of replaying an earlier projection.
 
+`ghidra.instruction_search_max_instructions` bounds the analyzed instructions
+one `search_instructions` page examines. It defaults to 1,000,000, accepts a
+positive Java integer count and uses the
+`REA_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS` launch seed. It never refuses
+a search: a page that reaches it returns its matches with `truncated: true`, a
+`next_cursor`, and `budget` naming the setting and the value applied. Continue
+with the cursor, or raise the setting with `update_analysis_settings` before
+the next page.
+
 The native decompiler payload control is separate from those projections and
 from decompile time. Its launch seed is
 `REA_GHIDRA_DECOMPILE_MAX_PAYLOAD_MIB`. Accepted explicit values are 1..2047 MiB:
