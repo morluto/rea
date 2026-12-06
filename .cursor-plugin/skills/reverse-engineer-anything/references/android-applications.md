@@ -13,6 +13,13 @@ own APK path and explicit selectors; do not open a native session first.
 Choose an `overload_index` from the class inventory when methods are ambiguous
 instead of guessing.
 
+Package and class summaries report declaration counts. Use
+`inspect_analysis_view` with the retained Evidence ID to page the `android`
+view's `components` facet or the `android-class` view for class members.
+Request `detail: "complete"` when those declarations are needed inline.
+`search_android_classes` defaults to 256 matches. Follow `next_offset` when
+present or pass an explicit `limit`.
+
 For JNI implementations, discover `inspect_android_jni_bindings`. Select raw
 DEX class/method identities and optional descriptors, ABI or logical library
 paths. Prefer `detail: "summary"`; complete Evidence remains retained and
@@ -29,7 +36,7 @@ For an R8/ProGuard release build with its `mapping.txt`, pass the absolute
 `detail: "summary"` to receive normalized symbols or the selected body without
 duplicate raw class metadata. Complete Evidence stays retained under the linked
 parent ID and can be exported; CLI summary delivery requires `--evidence_output`.
-Omitted or complete detail preserves the full inline response. Keep
+Request complete detail for the full inline response. Keep
 selecting by observed names; the separate `mapping` block reports each symbol
 as `mapped`, `ambiguous` or `unmapped` after checking DEX types and prototypes.
 REA does not verify that the mapping belongs to the APK build.

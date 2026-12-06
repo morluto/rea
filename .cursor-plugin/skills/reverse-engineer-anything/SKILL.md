@@ -39,7 +39,10 @@ assume work stopped; read the guide's
 When the MCP connection drops, REA could not start, or a call returns
 `cleanup_incomplete`, a retryable capacity limit or `configuration_invalid`,
 follow its [recovery ladder](references/connection-and-recovery.md#recovery-ladder)
-before retrying, restarting or repairing.
+before retrying, restarting or repairing. For target failures, use the
+[top-level retry instruction and failure details](references/connection-and-recovery.md#target-failures)
+to decide whether to wait for a stable artifact, reopen the target, or report
+the failure.
 
 Choose the installation owner before repairing registration. Plugin installs use
 [plugin recovery](references/connection-and-recovery.md#rea-installed-as-a-client-plugin);
@@ -131,7 +134,10 @@ explicit path or endpoint and do not need it.
   type and never deserialized. See
   [.NET resource sets](https://github.com/morluto/rea/blob/main/docs/guides/managed/dotnet-resources.md).
 - UEFI firmware volumes and NVAR stores: use bundled `inspect_artifact`.
-  For external firmware scanning or extraction on Linux, use
+  MCP `inspect_uefi_firmware` and `extract_uefi_firmware` default to summaries.
+  Page the retained map or extraction manifest with the `uefi-firmware` or
+  `uefi-extraction` view. Request `detail: "complete"` when the full result is
+  needed inline. For external firmware scanning or extraction on Linux, use
   `inspect_firmware_regions` or `extract_firmware` with caller-supplied
   Binwalk or Unblob. Extraction needs a caller-selected new absolute output
   directory. See the [firmware guide](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-analysis.md).

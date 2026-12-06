@@ -81,6 +81,22 @@ installed CLI's command help. Refresh the catalog if stale; do not guess fields
 from an older skill or return the entire catalog to repair one field. Correct
 all reported fields before retrying.
 
+## Target failures
+
+- In REA 7.0, read `details.failure_kind` in place of `details.format_failure`.
+  Use `details.path` and `details.reason` to identify the affected file and
+  diagnosis. A malformed or truncated file can report `unsupported_target`.
+  Handle `partial` as work stopped at a result limit and `host_io_failed` as a
+  host I/O failure.
+- Read top-level `retry` before repeating a call. For `artifact_changed` with
+  `retry: "backoff"`, wait and retry against a stable copy. If the admission
+  identity check failed, reopen the target before further analysis. Use
+  `details.integrity_check` to identify the failed check. For
+  `target_integrity_mismatch`, verify the expected checksum or digest and
+  reacquire the matching artifact.
+- For parameter-budget failures, read `details.limit` and `details.refusal`.
+  Follow the reported parameter and any `required_value` before retrying.
+
 ## Recovery ladder
 
 Follow the returned remediation. Change a request field or a `REA_*` setting
