@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { offset, uint32 } from "./primitives.js";
+import { offset, uint32, uint8 } from "./primitives.js";
 
 /**
  * Whether declared extents agree with the file: `consistent`, `truncated`
@@ -111,6 +111,15 @@ export const ktx2MetadataSchema = z.strictObject({
   /** `none`, `BasisLZ`, `Zstandard` or `ZLIB`; null for a scheme REA does not name. */
   supercompression_name: z.string().nullable(),
   dfd: ktx2Range,
+  /** Encoded KHR basic descriptor fields, when its fixed layout is known. */
+  basic_descriptor: z
+    .strictObject({
+      color_model: uint8,
+      color_primaries: uint8,
+      transfer_function: uint8,
+      flags: uint8,
+    })
+    .exactOptional(),
   kvd: ktx2Range,
   sgd: ktx2Range,
   levels: z.array(
