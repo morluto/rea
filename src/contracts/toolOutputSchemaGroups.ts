@@ -132,27 +132,18 @@ const contextFacetErrorSchema = z.discriminatedUnion("code", [
   analysisResourceErrorProjectionSchema,
   evidenceIntegrityErrorProjectionSchema,
 ]);
-const contextFacetSchema = z.discriminatedUnion("state", [
-  z.object({ state: z.literal("available"), value: jsonValueSchema }),
-  z.object({
-    state: z.literal("unavailable"),
-    reason: z.string(),
-    remediation: z.string(),
-    error: contextFacetErrorSchema.optional(),
-  }),
-]);
-const bookmarkFacetSchema = z.discriminatedUnion("state", [
-  z.object({
-    state: z.literal("available"),
-    value: z.array(analysisBookmarkSchema),
-  }),
-  z.object({
-    state: z.literal("unavailable"),
-    reason: z.string(),
-    remediation: z.string(),
-    error: contextFacetErrorSchema.optional(),
-  }),
-]);
+const contextFacetOf = <Value extends z.ZodType>(value: Value) =>
+  z.discriminatedUnion("state", [
+    z.object({ state: z.literal("available"), value }),
+    z.object({
+      state: z.literal("unavailable"),
+      reason: z.string(),
+      remediation: z.string(),
+      error: contextFacetErrorSchema.optional(),
+    }),
+  ]);
+const contextFacetSchema = contextFacetOf(jsonValueSchema);
+const bookmarkFacetSchema = contextFacetOf(z.array(analysisBookmarkSchema));
 
 /** Exact structured-content schemas shared by direct analysis providers. */
 export const officialOutputSchemas = {
