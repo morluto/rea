@@ -380,6 +380,7 @@
 * **android:** share OTA protobuf integer checks ([#17147](https://github.com/morluto/rea/issues/17147)) ([7d219eb](https://github.com/morluto/rea/commit/7d219eb4d6c7cf11c8c7103902ff5d75b62818c0))
 * **android:** share OTA truncation results ([#17067](https://github.com/morluto/rea/issues/17067)) ([cdd16e7](https://github.com/morluto/rea/commit/cdd16e7d23e72722e017ac8f17d05888ef7afd52))
 * **android:** share ProGuard ambiguity results ([#16297](https://github.com/morluto/rea/issues/16297)) ([827222b](https://github.com/morluto/rea/commit/827222b1fb0622ec75cb3cc876062337906b125e))
+* **android:** share query name filters ([#17600](https://github.com/morluto/rea/issues/17600)) ([a3d4695](https://github.com/morluto/rea/commit/a3d46956b4eaf0ba8554b280a58a949f5940b029))
 * **android:** share reference page assembly ([#16114](https://github.com/morluto/rea/issues/16114)) ([0f464dd](https://github.com/morluto/rea/commit/0f464ddd7e09f6e994980e162ffbc1acd53d3417))
 * **android:** share sparse chunk range fields ([#16627](https://github.com/morluto/rea/issues/16627)) ([4173462](https://github.com/morluto/rea/commit/4173462fb0dbd4799626b8486b5e93f77bb140a7))
 * **android:** share sparse output-size arithmetic ([#16949](https://github.com/morluto/rea/issues/16949)) ([27c2293](https://github.com/morluto/rea/commit/27c2293f01c537ed48e1ad747ad5ea8577e486a2))
