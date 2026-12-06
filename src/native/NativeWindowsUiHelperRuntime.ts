@@ -36,6 +36,13 @@ const PACKAGED_ADDON_PATH = fileURLToPath(
   new URL("../../native/windows/build/rea-windows-x64.node", import.meta.url),
 );
 
+class WindowsNativeUiWorkerError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "WindowsNativeUiWorkerError";
+  }
+}
+
 /** Narrow process-owned worker seam so hung PrintWindow/UIA calls are killable via Job Object. */
 export interface OwnedWindowsUiWorker {
   readonly resourceId: string;
@@ -217,7 +224,7 @@ export const createWindowsNativeUiHelperRuntime = (
       if (reason !== undefined) reasons.push(`${worker.resourceId}: ${reason}`);
     }
     if (reasons.length > 0)
-      throw new Error(
+      throw new WindowsNativeUiWorkerError(
         `Windows native UI worker cleanup incomplete: ${reasons.join("; ")}`,
       );
   });
@@ -253,11 +260,11 @@ export const createWindowsNativeUiHelperRuntime = (
         if (signal.aborted)
           throw new ExecFileOutputCancelledError(signal.reason);
         if (cleanupReason !== undefined)
-          throw new Error(
+          throw new WindowsNativeUiWorkerError(
             `Windows native UI worker cleanup incomplete: ${cleanupReason}`,
           );
         if (outcome.exitCode !== 0)
-          throw new Error(
+          throw new WindowsNativeUiWorkerError(
             `Windows native UI worker exited with code ${String(outcome.exitCode)}: ${outcome.stderr.trim() || "no stderr"}`,
           );
         const parsed = safeParseJson(outcome.stdout);
@@ -273,7 +280,7 @@ export const createWindowsNativeUiHelperRuntime = (
         if (signal.aborted && !(cause instanceof ExecFileOutputCancelledError))
           throw new ExecFileOutputCancelledError(signal.reason);
         if (cause instanceof Error) throw cause;
-        throw new Error(errorMessage(cause));
+        throw new WindowsNativeUiWorkerError(errorMessage(cause), { cause });
       } finally {
         signal.removeEventListener("abort", onAbort);
       }
