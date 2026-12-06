@@ -101,33 +101,28 @@ export const historicalSourceFiles = (
 export const buildSourceToBundleCandidateIndex = (
   nodes: readonly ApplicationNode[],
 ): SourceToBundleCandidateIndex => {
-  const projections = projectCurrentOccurrences(nodes);
+  const indexedNodes = new Map<string, CurrentProjection>();
   const byDigest = new Map<string, Set<string>>();
   const byPathSuffix = new Map<string, Set<string>>();
   const byBasename = new Map<string, Set<string>>();
-  for (const projection of projections) {
+  for (const projection of projectCurrentOccurrences(nodes)) {
+    const key = projectionKey(projection);
+    indexedNodes.set(key, projection);
     for (const digest of projection.digests)
-      addIndexValue(byDigest, digest, projectionKey(projection));
+      addIndexValue(byDigest, digest, key);
     for (const path of projection.paths) {
       for (const suffix of path.allowSuffix
         ? pathSuffixes(path.value)
         : [path.value]) {
-        addIndexValue(byPathSuffix, suffix, projectionKey(projection));
+        addIndexValue(byPathSuffix, suffix, key);
         const canonical = suffix.normalize("NFC");
-        if (canonical !== suffix)
-          addIndexValue(byPathSuffix, canonical, projectionKey(projection));
+        if (canonical !== suffix) addIndexValue(byPathSuffix, canonical, key);
       }
-      addIndexValue(
-        byBasename,
-        posix.basename(path.value),
-        projectionKey(projection),
-      );
+      addIndexValue(byBasename, posix.basename(path.value), key);
     }
   }
   return {
-    nodes: new Map(
-      projections.map((projection) => [projectionKey(projection), projection]),
-    ),
+    nodes: indexedNodes,
     byDigest,
     byPathSuffix,
     byBasename,
@@ -288,27 +283,28 @@ const projectCurrentNode = (node: ApplicationNode): CurrentProjection => {
           allowSuffix: resolution.kind === "suffix",
         });
     } else {
-      const sourceDigest = observation.properties.source_sha256;
+      const { properties } = observation;
+      const sourceDigest = properties.source_sha256;
       if (typeof sourceDigest === "string" && isDigest(sourceDigest))
         digests.add(sourceDigest);
       for (const key of PATH_PROPERTIES) {
         // A resolved declaration already has an owning artifact-path fact.
         if (
           key === "declared_path" &&
-          typeof observation.properties.resolved_path === "string"
+          typeof properties.resolved_path === "string"
         )
           continue;
-        addJsonPath(
-          paths,
-          observation.properties[key],
+        const value = properties[key];
+        if (typeof value !== "string") continue;
+        const artifactPath =
           key === "resolved_path" ||
-            ((key === "path" || key === "module_path") &&
-              !(
-                typeof observation.properties[key] === "string" &&
-                SCHEME_URL.test(observation.properties[key])
-              ))
-            ? "artifact"
-            : "reference",
+          ((key === "path" || key === "module_path") &&
+            !SCHEME_URL.test(value));
+        addPath(
+          paths,
+          "observation-path",
+          value,
+          artifactPath ? "artifact" : "reference",
         );
       }
     }
@@ -429,15 +425,6 @@ const matchingUnicodePaths = (
       );
     })
     .map(({ value }) => value);
-};
-
-const addJsonPath = (
-  paths: CurrentPath[],
-  value: unknown,
-  format: "artifact" | "reference",
-): void => {
-  if (typeof value === "string")
-    addPath(paths, "observation-path", value, format);
 };
 
 const addPath = (

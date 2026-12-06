@@ -21,6 +21,26 @@ export interface AssetLayout<Metadata, Region extends AssetRegion<string>> {
 
 export type AssetExtent = "consistent" | "truncated" | "trailing-bytes";
 
+export const assetLayoutEntries = <
+  Metadata extends { readonly extent_check: AssetExtent },
+  Region extends AssetRegion<string>,
+  Entry,
+>(
+  layout: AssetLayout<Metadata, Region>,
+  entryFor: (region: Region) => Entry,
+) => ({
+  entries: layout.regions.map(entryFor),
+  coverage: {
+    status:
+      layout.metadata.extent_check === "consistent" &&
+      layout.regionsExamined === "complete"
+        ? ("complete" as const)
+        : ("unknown" as const),
+    limitations: [...layout.limitations],
+  },
+  formatMetadata: layout.metadata,
+});
+
 /** Positional reads return at most the bytes remaining in the admitted file. */
 export type AssetRead = (offset: number, length: number) => Promise<Buffer>;
 

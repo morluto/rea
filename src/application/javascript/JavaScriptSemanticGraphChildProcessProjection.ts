@@ -62,10 +62,7 @@ const addChildProcessNode = (
     roleKey: spawn.processId,
     location: spawn.location,
     label: spawn.command ?? spawn.method,
-    functionNodeId:
-      spawn.ownerCallableId === null
-        ? null
-        : (context.callableNodes.get(spawn.ownerCallableId)?.node_id ?? null),
+    functionNodeId: context.callableNodeId(spawn.ownerCallableId),
     ...builtinSemanticNode(context.file, spawn, {
       argv_count: spawn.argvCount,
       command: spawn.command,
@@ -237,11 +234,7 @@ const addChildListenerNode = (
     roleKey: interaction.interactionId,
     location: interaction.listenerLocation ?? interaction.location,
     label: interaction.eventName,
-    functionNodeId:
-      interaction.ownerCallableId === null
-        ? null
-        : (context.callableNodes.get(interaction.ownerCallableId)?.node_id ??
-          null),
+    functionNodeId: context.callableNodeId(interaction.ownerCallableId),
     ...builtinSemanticNode(context.file, interaction, {
       event_name: interaction.eventName,
       method: interaction.method,
@@ -257,11 +250,7 @@ const addSignalNode = (
     roleKey: interaction.interactionId,
     location: interaction.location,
     label: interaction.signalName,
-    functionNodeId:
-      interaction.ownerCallableId === null
-        ? null
-        : (context.callableNodes.get(interaction.ownerCallableId)?.node_id ??
-          null),
+    functionNodeId: context.callableNodeId(interaction.ownerCallableId),
     ...builtinSemanticNode(context.file, interaction, {
       signal_name: interaction.signalName,
     }),

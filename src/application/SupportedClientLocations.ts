@@ -919,6 +919,34 @@ export const kiroLocation = ({
 };
 
 /**
+ * Mistral Vibe CLI's home: `VIBE_HOME` when non-empty (with leading `~`
+ * expanded to the user's home), else `~/.vibe`. A relative or drive-less
+ * `VIBE_HOME` depends on Vibe's working directory, so REA refuses it.
+ */
+export const vibeLocation = ({
+  home,
+  platform,
+  env,
+}: ClientPathContext): Result<ClientLocation, ClientPathFailure> => {
+  const override = env.VIBE_HOME?.trim();
+  const selected =
+    override !== undefined && override.length > 0
+      ? absoluteClientRoot(
+          mcporterExpandHome(override, home),
+          "VIBE_HOME",
+          "Mistral Vibe CLI",
+          platform,
+        )
+      : ok(appendCallerPath(home, ".vibe", platform));
+  return selected.ok
+    ? ok({
+        configPath: appendCallerPath(selected.value, "config.toml", platform),
+        markerPath: selected.value,
+      })
+    : selected;
+};
+
+/**
  * Junie's home: `JUNIE_HOME` for Junie CLI, else `~/.junie`. add-mcp notes the
  * JetBrains plugin always reads `~/.junie`. Junie resolves a relative
  * `JUNIE_HOME` against its own working directory, so REA refuses one.

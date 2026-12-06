@@ -64,11 +64,7 @@ export type PointerResolution =
       readonly reason: string;
     };
 
-/** Pointer decoding for one Mach-O slice. */
-export interface PointerFixups {
-  readonly kind: "chained" | "dyld-info" | "none";
-  /** Chained pointer formats in use, such as `DYLD_CHAINED_PTR_64_OFFSET`. */
-  readonly formats: readonly string[];
+interface FixupDecodeProgress {
   readonly failures: readonly string[];
   readonly issues: readonly DecodeIssue[];
   /** Chained segments, legacy rebase streams, or bind streams this reader walked. */
@@ -78,6 +74,13 @@ export interface PointerFixups {
    * coverage survives unavailable name text, which is qualified by `issues`.
    */
   readonly decoded: number;
+}
+
+/** Pointer decoding for one Mach-O slice. */
+export interface PointerFixups extends FixupDecodeProgress {
+  readonly kind: "chained" | "dyld-info" | "none";
+  /** Chained pointer formats in use, such as `DYLD_CHAINED_PTR_64_OFFSET`. */
+  readonly formats: readonly string[];
   /** Declared legacy opcode streams examined by this owner. */
   readonly legacyRebaseStreams: number;
   readonly legacyBindStreams: number;
@@ -147,12 +150,8 @@ interface BindRunIndex {
   readonly prefixEnd: readonly bigint[];
 }
 
-interface BindFacts {
+interface BindFacts extends FixupDecodeProgress {
   readonly index: BindRunIndex;
-  readonly failures: readonly string[];
-  readonly issues: readonly DecodeIssue[];
-  readonly examined: number;
-  readonly decoded: number;
   /** All opcode locations are known, independently of name text availability. */
   readonly complete: boolean;
 }
@@ -651,6 +650,7 @@ const chainedFixups = (
     if (complete) decodedRanges.add(chainIndex);
   }
   const failures = issues.map(({ message }) => message);
+  const resolveLegacy = legacyPointerResolver(segments, rebases, binds);
   const applicabilityFailures = [...rebases.failures, ...binds.failures];
   const applicabilityComplete = rebases.complete && binds.complete;
   const recordPointerFailure = (
@@ -705,43 +705,9 @@ const chainedFixups = (
               raw,
               reason: `LC_DYLD_INFO pointer-fixup applicability was not completely decoded: ${applicabilityFailures.join("; ")}`,
             };
-      const legacyBind = resolveLegacyBind(binds.index, address);
-      const legacyRebase = resolveLegacyRebase(
-        segments,
-        rebases.membership,
-        address,
-        raw,
-      );
-      if (legacyBind?.kind === "unsupported") return legacyBind;
-      if (legacyRebase?.kind === "unsupported") return legacyRebase;
-      if (
-        rebases.complete &&
-        binds.complete &&
-        hasPartialLegacyPointerWrite(segments, rebases, binds, address)
-      )
-        return {
-          kind: "unsupported",
-          reason: binds.index.exhausted
-            ? BIND_QUERY_LIMITATION
-            : "A legacy fixup partially overlaps the pointer slot",
-        };
-      if (legacyBind !== undefined && legacyRebase !== undefined)
-        return {
-          kind: "unsupported",
-          reason: `Both bind and rebase records target pointer location 0x${address.toString(16)}`,
-        };
-      if (legacyBind !== undefined && !rebases.complete)
-        return {
-          kind: "unknown",
-          raw,
-          reason: `Legacy rebase opcodes could overlap this bind location: ${rebases.failures.join("; ")}`,
-        };
-      if (legacyRebase !== undefined && !binds.complete)
-        return {
-          kind: "unknown",
-          raw,
-          reason: `Legacy bind opcodes could overlap this rebase location: ${binds.failures.join("; ")}`,
-        };
+      const legacy = resolveLegacy(address, raw);
+      if (legacy?.kind === "unsupported" || legacy?.kind === "unknown")
+        return legacy;
       // Reuse one transient view within this lookup even when retained page
       // storage is full; overlap inspection and value decoding share its facts.
       let queried:
@@ -788,14 +754,12 @@ const chainedFixups = (
       );
       const chain = ranges[chainIndex];
       // Pointers outside fixup segments, such as in __TEXT, are stored plainly.
-      if (chain === undefined)
-        return legacyBind ?? legacyRebase ?? rawPointer();
+      if (chain === undefined) return legacy ?? rawPointer();
       const within = Number(address - chain.segment.address);
       const page = Math.floor(within / chain.pageSize);
-      if (page >= chain.pageCount)
-        return legacyBind ?? legacyRebase ?? rawPointer();
+      if (page >= chain.pageCount) return legacy ?? rawPointer();
       const start = reader.u16(chain.pageStarts + page * 2);
-      if (start === 0xffff) return legacyBind ?? legacyRebase ?? rawPointer();
+      if (start === 0xffff) return legacy ?? rawPointer();
       if (POINTER_FORMATS[chain.format] === undefined)
         return {
           kind: "unsupported",
@@ -806,12 +770,8 @@ const chainedFixups = (
         const at = within % chain.pageSize;
         const locations = facts.locations;
         if (((locations[at >>> 3] ?? 0) & (1 << (at & 7))) !== 0) {
-          if (
-            legacyBind !== undefined ||
-            legacyRebase !== undefined ||
-            !applicabilityComplete
-          ) {
-            if (legacyBind !== undefined || legacyRebase !== undefined)
+          if (legacy !== undefined || !applicabilityComplete) {
+            if (legacy !== undefined)
               return {
                 kind: "unsupported",
                 reason: `Both chained and legacy fixup records target pointer location 0x${address.toString(16)}`,
@@ -837,7 +797,7 @@ const chainedFixups = (
           (facts.lastOffset === undefined || at > facts.lastOffset)
         )
           throw malformedInput("macho", facts.failure);
-        return legacyBind ?? legacyRebase ?? rawPointer();
+        return legacy ?? rawPointer();
       } catch (cause: unknown) {
         // A decode failure stays with this record; a host limit is not one.
         if (isHostLimitFailure(cause)) throw cause;
@@ -891,13 +851,9 @@ const uleb = (
   return read.value;
 };
 
-interface RebaseFacts {
+interface RebaseFacts extends FixupDecodeProgress {
   /** Two-bit state per source byte; allocated lazily only for emitted rebases. */
   readonly membership: Uint8Array | null;
-  readonly failures: readonly string[];
-  readonly issues: readonly DecodeIssue[];
-  readonly examined: number;
-  readonly decoded: number;
   readonly unreadBytes: number;
   readonly complete: boolean;
 }
@@ -1134,7 +1090,7 @@ const resolveLegacyRebase = (
   membership: Uint8Array | null,
   address: bigint,
   raw: bigint,
-): PointerResolution | undefined => {
+): DecodedPointer | undefined => {
   const state = legacyRebaseState(segments, membership, address);
   if (typeof state !== "number") return state;
   if (state === 0) return undefined;
@@ -1498,7 +1454,7 @@ function* bindRunsIn(
 const resolveLegacyBind = (
   index: BindRunIndex,
   address: bigint,
-): PointerResolution | undefined => {
+): DecodedPointer | undefined => {
   let match: BindRun | undefined;
   for (const run of bindRunsIn(index, address, address)) {
     if (match !== undefined)
@@ -1666,6 +1622,53 @@ const hasPartialLegacyPointerWrite = (
   return false;
 };
 
+/** Resolve claims from legacy streams before considering any chained record. */
+const legacyPointerResolver =
+  (segments: readonly Segment[], rebases: RebaseFacts, binds: BindFacts) =>
+  (
+    address: bigint,
+    raw: bigint,
+  ): Exclude<PointerResolution, { readonly kind: "raw" }> | undefined => {
+    const legacyBind = resolveLegacyBind(binds.index, address);
+    const legacyRebase = resolveLegacyRebase(
+      segments,
+      rebases.membership,
+      address,
+      raw,
+    );
+    if (legacyBind?.kind === "unsupported") return legacyBind;
+    if (legacyRebase?.kind === "unsupported") return legacyRebase;
+    if (
+      rebases.complete &&
+      binds.complete &&
+      hasPartialLegacyPointerWrite(segments, rebases, binds, address)
+    )
+      return {
+        kind: "unsupported",
+        reason: binds.index.exhausted
+          ? BIND_QUERY_LIMITATION
+          : "A legacy fixup partially overlaps the pointer slot",
+      };
+    if (legacyBind !== undefined && legacyRebase !== undefined)
+      return {
+        kind: "unsupported",
+        reason: `Both bind and rebase records target pointer location 0x${address.toString(16)}`,
+      };
+    if (legacyBind !== undefined && !rebases.complete)
+      return {
+        kind: "unknown",
+        raw,
+        reason: `Legacy rebase opcodes could overlap this bind location: ${rebases.failures.join("; ")}`,
+      };
+    if (legacyRebase !== undefined && !binds.complete)
+      return {
+        kind: "unknown",
+        raw,
+        reason: `Legacy bind opcodes could overlap this rebase location: ${binds.failures.join("; ")}`,
+      };
+    return legacyBind ?? legacyRebase;
+  };
+
 /** Build pointer decoding for one slice from its fixup load commands. */
 export function* parsePointerFixupsSteps(
   bytes: Buffer,
@@ -1715,6 +1718,7 @@ export function* parsePointerFixupsSteps(
       hasUnresolvedLegacyBytes: () => false,
       decode: (_address, raw) => rawPointer(raw),
     };
+  const resolveLegacy = legacyPointerResolver(segments, rebases, binds);
   const failures = [...rebases.failures, ...binds.failures];
   const issues = [...rebases.issues, ...binds.issues];
   return {
@@ -1729,46 +1733,6 @@ export function* parsePointerFixupsSteps(
     unreadRebaseBytes: rebases.unreadBytes,
     hasUnresolvedLegacyBytes: (address, size) =>
       hasUnresolvedLegacyBytes(segments, rebases, binds, address, size),
-    decode(address, raw) {
-      const match = resolveLegacyBind(binds.index, address);
-      const rebase = resolveLegacyRebase(
-        segments,
-        rebases.membership,
-        address,
-        raw,
-      );
-      if (match?.kind === "unsupported") return match;
-      if (rebase?.kind === "unsupported") return rebase;
-      if (
-        rebases.complete &&
-        binds.complete &&
-        hasPartialLegacyPointerWrite(segments, rebases, binds, address)
-      )
-        return {
-          kind: "unsupported",
-          reason: binds.index.exhausted
-            ? BIND_QUERY_LIMITATION
-            : "A legacy fixup partially overlaps the pointer slot",
-        };
-      if (match !== undefined && rebase !== undefined)
-        return {
-          kind: "unsupported",
-          reason: `Both bind and rebase records target pointer location 0x${address.toString(16)}`,
-        };
-      if (match !== undefined && !rebases.complete)
-        return {
-          kind: "unknown",
-          raw,
-          reason: `Legacy rebase opcodes could overlap this bind location: ${rebases.failures.join("; ")}`,
-        };
-      if (match !== undefined) return match;
-      if (rebase !== undefined && !binds.complete)
-        return {
-          kind: "unknown",
-          raw,
-          reason: `Legacy bind opcodes could overlap this rebase location: ${binds.failures.join("; ")}`,
-        };
-      return rebase ?? rawPointer(raw);
-    },
+    decode: (address, raw) => resolveLegacy(address, raw) ?? rawPointer(raw),
   };
 }
