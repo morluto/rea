@@ -383,32 +383,36 @@ export const replaceDelimited = (
   return result + text.slice(from);
 };
 
-/** Whether any string inside a value holds `token` delimited. */
-export const containsDelimited = (value: JsonValue, token: string): boolean => {
-  const pending: JsonValue[] = [value];
+/** Whether any scalar in a JSON value passes the test. */
+export const someJsonScalar = (
+  value: JsonValue | undefined,
+  test: (scalar: string | number | boolean | null) => boolean,
+): boolean => {
+  const pending: JsonValue[] = value === undefined ? [] : [value];
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-    if (typeof next === "string") {
-      if (delimitedOffsets(next, token).length > 0) return true;
-    } else if (typeof next === "object" && next !== null)
-      // One at a time: spreading a wide array into push overflows the call stack.
+    if (typeof next === "object" && next !== null) {
+      // Push each child separately so wide arrays do not exceed the argument limit.
       for (const child of Array.isArray(next) ? next : Object.values(next))
         pending.push(child);
+    } else if (test(next)) return true;
   }
   return false;
 };
 
+/** Whether any string inside a value holds `token` delimited. */
+export const containsDelimited = (value: JsonValue, token: string): boolean =>
+  someJsonScalar(
+    value,
+    (scalar) =>
+      typeof scalar === "string" && delimitedOffsets(scalar, token).length > 0,
+  );
+
 /** Whether any number inside a value spells `digits`. */
-export const containsNumber = (value: JsonValue, digits: string): boolean => {
-  const pending: JsonValue[] = [value];
-  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-    if (typeof next === "number") {
-      if (String(next) === digits) return true;
-    } else if (typeof next === "object" && next !== null)
-      for (const child of Array.isArray(next) ? next : Object.values(next))
-        pending.push(child);
-  }
-  return false;
-};
+export const containsNumber = (value: JsonValue, digits: string): boolean =>
+  someJsonScalar(
+    value,
+    (scalar) => typeof scalar === "number" && String(scalar) === digits,
+  );
 
 /** SHA-256 bytes of a seed, extended by counter blocks to the requested length. */
 const seededBytes = (seed: string, length: number): Uint8Array => {
