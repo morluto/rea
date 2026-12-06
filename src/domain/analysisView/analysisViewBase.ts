@@ -32,6 +32,29 @@ export const summaryViewResultBase = {
   ...viewResultBaseFields,
 } as const;
 
+/** Bind a producer's retained summary to its operation and the shared Evidence fields. */
+export const producerSummarySchema = <
+  Operation extends string,
+  Summary extends z.ZodType,
+>(
+  operation: Operation,
+  summary: Summary,
+) =>
+  z.strictObject({
+    ...summaryViewResultBase,
+    parent_operation: z.literal(operation),
+    summary,
+  });
+
+/** Keep common kind dispatch and validate the ordered page variants. */
+export const viewPageVariants = <
+  Kind extends string,
+  const Pages extends readonly z.ZodType<unknown, { kind: Kind }>[],
+>(
+  kind: z.ZodLiteral<Kind>,
+  ...pages: Pages
+) => z.object({ kind }).passthrough().pipe(z.union(pages));
+
 /** Project artifact identity, summary context, and coverage of retained members. */
 export const artifactSummaryViewFields = <
   Context extends { readonly artifact: z.output<typeof artifactSchema> },

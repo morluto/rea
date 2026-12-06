@@ -37,6 +37,7 @@ import {
   compileInventoryPathGlob,
   inventoryPathGlobSchema,
 } from "./inventoryPathGlob.js";
+import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { filterSet, pickFields } from "./selectViewRows.js";
 
 export const EXTRACT_ARTIFACT_OPERATION = "extract_artifact" as const;
@@ -53,11 +54,7 @@ const SUMMARY_SAMPLE_BYTES = 4096;
 
 const count = z.int().nonnegative();
 
-const page = {
-  kind: z.literal("artifact-extraction"),
-  offset: z.int().nonnegative().default(0),
-  limit: z.int().positive().default(64),
-};
+const page = analysisViewPageFields("artifact-extraction");
 
 /** Fields of one written file that a page may select. */
 export const extractedArtifactFieldSchema =
@@ -224,17 +221,14 @@ const collectionPage = (
       owner,
     );
   }
-  const rows: readonly (
-    | string
-    | ArtifactExtractionResult["integrity_contradictions"][number]
-  )[] =
+  const rows =
     view.collection === "residual_paths"
       ? extraction.cleanup.residual_paths
       : extraction.integrity_contradictions;
   return selectByteBoundedViewRows(
     rows,
     view,
-    { matches: undefined, project: (row) => row },
+    { matches: undefined, project: (row: (typeof rows)[number]) => row },
     owner,
   );
 };

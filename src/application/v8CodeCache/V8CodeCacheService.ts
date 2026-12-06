@@ -9,7 +9,7 @@ import {
 } from "../../domain/v8/v8CodeCache.js";
 import type { Result } from "../../domain/result.js";
 import { observedFileEvidence } from "../observedFileEvidence.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_v8_code_cache";
 
@@ -25,7 +25,7 @@ export class V8CodeCacheService {
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectV8CodeCacheInputSchema,
@@ -35,9 +35,7 @@ export class V8CodeCacheService {
         invalidOutputMessage:
           "V8 code cache provider returned malformed output or changed artifact identity.",
         toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(report, parameters),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedFileEvidence(value, identity, OPERATION, parameters, [
             {

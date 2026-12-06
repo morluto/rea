@@ -543,8 +543,7 @@ const semanticWithPropertyName = (
     !key.computed &&
     t.isIdentifier(key.object, { name: "Symbol" }) &&
     semanticStaticPropertyKey(key.property, false) === "unscopables" &&
-    resolveSemanticBindingState(state, key.object, "Symbol") === undefined &&
-    !semanticResolutionBlocked(state, key.object, "Symbol")
+    semanticBindingLookupAt(state, key.object, "Symbol").kind === "ambient"
   )
     return semanticUnscopablesKey;
   return semanticStaticPropertyKey(key, computed);

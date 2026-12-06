@@ -11,7 +11,7 @@ import {
 } from "../go/goBinary.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
-import { requireMetadataReportSubject } from "./metadataReportSubject.js";
+import { createMetadataReportReader } from "./metadataReportSubject.js";
 import {
   ownedView,
   type AdmittedView,
@@ -25,8 +25,12 @@ import {
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
+import {
+  filterSet,
+  matchingViewFields,
+  pickFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 
 const indexSchema = z.number().int().nonnegative();
 const count = z.number().int().nonnegative();
@@ -129,7 +133,10 @@ export const goBinarySummarySchema = z.strictObject({
     .exactOptional(),
 });
 
-const parseReport = createAnalysisViewResultReader(goBinarySchema);
+export const readGoMetadataReport = createMetadataReportReader(
+  goBinarySchema,
+  "Go parent subject must identify the report's exact artifact.",
+);
 
 const GO_BINARY_RUNTIME_UNKNOWN =
   "Embedded build records do not establish complete runtime dependencies or target behavior.";
@@ -189,15 +196,9 @@ export const projectGoBinaryView = (
     return invalidAnalysisView(
       "Go build Evidence supports summary, go and cyclonedx views.",
     );
-  const parsed = parseReport(parent);
+  const parsed = readGoMetadataReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
-  const subject = requireMetadataReportSubject(
-    parent,
-    report,
-    "Go parent subject must identify the report's exact artifact.",
-  );
-  if (!subject.ok) return subject;
   const info = report.build_info;
   const unknowns = goBinaryUnknowns(report);
   const stringLiterals = report.string_literals;
@@ -336,29 +337,17 @@ export const projectGoBinaryView = (
       page: { collection: view.collection, rows: [] },
       coverage: unavailableViewCoverage(),
     });
-  if (view.collection === "dependencies") {
-    const paths = filterSet(view.paths);
-    const matchDep =
-      paths === undefined
-        ? undefined
-        : (row: (typeof info.module.dependencies)[number]) =>
-            paths.has(row.path);
+  if (view.collection === "dependencies")
     return projectPage(
       view,
       info.module.dependencies,
-      matchDep,
+      matchingViewFields([["path", view.paths]]),
       dependencyFields.options,
     );
-  }
-  const keys = filterSet(view.keys);
-  const matchSetting =
-    keys === undefined
-      ? undefined
-      : (row: (typeof info.module.settings)[number]) => keys.has(row.key);
   return projectPage(
     view,
     info.module.settings,
-    matchSetting,
+    matchingViewFields([["key", view.keys]]),
     settingFields.options,
   );
 };

@@ -25,10 +25,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 import { PcapProvider } from "../../../src/pcap/PcapProvider.js";
 import { createPcapAnalysisService } from "../../../src/application/ProviderOperationServices.js";
-import {
-  CAPINFOS_COMMAND_ENV,
-  TSHARK_COMMAND_ENV,
-} from "../../../src/pcap/PcapConfiguration.js";
+import { PCAP_TOOL_REMEDIATION } from "../../../src/pcap/PcapConfiguration.js";
 import { PcapSnapshot } from "../../../src/pcap/PcapSnapshot.js";
 import {
   AnalysisCleanupLease,
@@ -283,12 +280,7 @@ it("projects a missing configured tool as a capability gap", async () => {
     code: "capability_unavailable",
     details: { provider_id: "pcap", operation: "inspect_pcap_client" },
   });
-  expect(projected.message).toContain(TSHARK_COMMAND_ENV);
-  expect(projected.message).toContain(CAPINFOS_COMMAND_ENV);
-  expect(projected.message).toContain("Wireshark 4.x");
-  expect(projected.message).toContain("PATH");
-  expect(projected.message).toContain("absolute");
-  expect(projected.message).toContain("does not install");
+  expect(projected.remediation.action).toBe(PCAP_TOOL_REMEDIATION);
 });
 
 it.skipIf(isWindows)(
@@ -616,8 +608,8 @@ it.each(["tshark", "capinfos"] as const)(
       message: expect.stringContaining(root),
       details: { provider_id: "pcap", operation: "inspect_pcap_client" },
     });
-    expect(projectAnalysisError(result.error).message).toContain(
-      "Wireshark 4.x",
+    expect(projectAnalysisError(result.error).remediation.action).toBe(
+      PCAP_TOOL_REMEDIATION,
     );
   },
 );

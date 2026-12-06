@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import type { CliArgvSchemas } from "./argvParser.js";
 import { declaredOptionType, optionFlagName } from "./optionFields.js";
 
 /**
@@ -30,15 +31,10 @@ export interface GlobalOptionsHelp {
     | undefined;
 }
 
-export interface CommandHelp {
+export interface CommandHelp extends CliArgvSchemas {
   readonly description?: string | undefined;
   /** Printed as `name@version` in the title. */
   readonly version?: string | undefined;
-  /** Positionals, in argv order. */
-  readonly args?: z.ZodObject | undefined;
-  readonly options?: z.ZodObject | undefined;
-  /** Short alias by option key, such as `{ help: "h" }`. */
-  readonly alias?: Readonly<Record<string, string>> | undefined;
   /** A paragraph printed after the options. */
   readonly hint?: string | undefined;
   /** Omitted for an entry that accepts only its own options. */
@@ -91,7 +87,7 @@ const shownDefault = (field: z.ZodType, type: string): unknown => {
   return value;
 };
 
-const fieldDescription = (field: z.ZodType, type = typeName(field)): string => {
+const fieldDescription = (field: z.ZodType, type: string): string => {
   const defaultValue = shownDefault(field, type);
   const description = field.description ?? "";
   return defaultValue === undefined
@@ -99,28 +95,38 @@ const fieldDescription = (field: z.ZodType, type = typeName(field)): string => {
     : `${description} (default: ${String(defaultValue)})`;
 };
 
+const fields = (schema: z.ZodObject | undefined) =>
+  Object.entries(
+    (schema?.shape ?? {}) as Readonly<Record<string, z.ZodType>>,
+  ).map(([key, field]) => ({ key, field, type: typeName(field) }));
+
+const optionRow = (flag: string, description: string): HelpCommandRow => ({
+  name: `--${flag}`,
+  description,
+});
+
 const optionRows = (
-  options: z.ZodObject,
+  options: z.ZodObject | undefined,
   alias: Readonly<Record<string, string>> | undefined,
 ): HelpCommandRow[] =>
-  Object.entries(options.shape as Readonly<Record<string, z.ZodType>>).map(
-    ([key, field]) => {
-      const type = typeName(field);
-      const short = alias?.[key];
-      const value = type === "boolean" ? "" : ` <${type}>`;
-      const label = `--${optionFlagName(key)}${short === undefined ? "" : `, -${short}`}${value}`;
-      return { name: label, description: fieldDescription(field, type) };
-    },
-  );
+  fields(options).map(({ key, field, type }) => {
+    const short = alias?.[key];
+    const value = type === "boolean" ? "" : ` <${type}>`;
+    const label = `${optionFlagName(key)}${short === undefined ? "" : `, -${short}`}${value}`;
+    const description = fieldDescription(field, type);
+    return optionRow(
+      label,
+      type === "array" && !/repeat/i.test(field.description ?? "")
+        ? `${description}${description === "" ? "" : " "}(repeat the flag for each value)`
+        : description,
+    );
+  });
 
 /** `<required>`, `[optional]` and `<variadic...>` placeholders, in argv order. */
-const synopsis = (name: string, args: z.ZodObject | undefined): string =>
+const synopsis = (name: string, args: ReturnType<typeof fields>): string =>
   [
     name,
-    ...Object.entries(
-      (args?.shape ?? {}) as Readonly<Record<string, z.ZodType>>,
-    ).map(([key, field]) => {
-      const type = typeName(field);
+    ...args.map(({ key, field, type }) => {
       const label =
         (type.includes("|") ? type : key) + (type === "array" ? "..." : "");
       return field._zod.optout === "optional" ? `[${label}]` : `<${label}>`;
@@ -133,47 +139,37 @@ const globalOptionRows = ({
   root,
 }: GlobalOptionsHelp): HelpCommandRow[] =>
   [
-    {
-      name: "--filter-output <keys>",
-      description: "Filter output by key paths (e.g. foo,bar.baz,a[0,3])",
-    },
-    { name: `--format <${formats.join("|")}>`, description: "Output format" },
+    optionRow(
+      "filter-output <keys>",
+      "Filter output by key paths (e.g. foo,bar.baz,a[0,3])",
+    ),
+    optionRow(`format <${formats.join("|")}>`, "Output format"),
     ...(formats.some((format) => format === "csv" || format === "tsv")
       ? [
-          {
-            name: "--columns <fields>",
-            description:
-              "Comma-separated row fields for --format csv or tsv, in output order",
-          },
+          optionRow(
+            "columns <fields>",
+            "Comma-separated row fields for --format csv or tsv, in output order",
+          ),
         ]
       : []),
-    { name: "--help", description: "Show help" },
-    { name: "--json", description: "Shorthand for --format json" },
-    {
-      name: "--llms, --llms-full",
-      description: "Print LLM-readable manifest",
-    },
-    { name: "--schema", description: "Show JSON Schema for command" },
-    {
-      name: "--token-count",
-      description: "Print token count of output (instead of output)",
-    },
-    { name: "--token-limit <n>", description: "Limit output to n tokens" },
-    {
-      name: "--token-offset <n>",
-      description: "Skip first n tokens of output",
-    },
-    { name: "--full-output", description: "Show full output envelope" },
-    {
-      name: "--no-retain",
-      description: "Write no over-budget result to the retained-Evidence cache",
-    },
+    optionRow("help", "Show help"),
+    optionRow("json", "Shorthand for --format json"),
+    optionRow("llms, --llms-full", "Print LLM-readable manifest"),
+    optionRow("schema", "Show JSON Schema for command"),
+    optionRow("token-count", "Print token count of output (instead of output)"),
+    optionRow("token-limit <n>", "Limit output to n tokens"),
+    optionRow("token-offset <n>", "Skip first n tokens of output"),
+    optionRow("full-output", "Show full output envelope"),
+    optionRow(
+      "no-retain",
+      "Write no over-budget result to the retained-Evidence cache",
+    ),
     ...(root === undefined
       ? []
       : [
-          { name: "--mcp", description: "Start as MCP stdio server" },
-          { name: "--update", description: "Update to latest version" },
-          { name: "--version", description: "Show version" },
+          optionRow("mcp", "Start as MCP stdio server"),
+          optionRow("update", "Update to latest version"),
+          optionRow("version", "Show version"),
         ]),
   ].sort((left, right) => left.name.localeCompare(right.name));
 
@@ -187,8 +183,7 @@ const globalOptionsLines = (help: GlobalOptionsHelp | undefined): string[] => {
       "Integrations:",
       ...alignedRows(help.root.integrations, false),
     );
-  const custom =
-    help.custom === undefined ? [] : optionRows(help.custom, undefined);
+  const custom = optionRows(help.custom, undefined);
   if (custom.length > 0)
     lines.push("", "Custom Global Options:", ...alignedRows(custom));
   lines.push("", "Global Options:", ...alignedRows(globalOptionRows(help)));
@@ -204,20 +199,19 @@ const title = (name: string, help: CommandHelp): string => {
 
 /** Render one command's help, without a trailing newline. */
 export const formatCommandHelp = (name: string, help: CommandHelp): string => {
+  const args = fields(help.args);
   const lines = [
     title(name, help),
     "",
-    `Usage: ${synopsis(name, help.args)}${help.options === undefined ? "" : " [options]"}`,
+    `Usage: ${synopsis(name, args)}${help.options === undefined ? "" : " [options]"}`,
   ];
-  const args = Object.entries(
-    (help.args?.shape ?? {}) as Readonly<Record<string, z.ZodType>>,
-  ).map(([key, field]) => ({
+  const argumentRows = args.map(({ key, field, type }) => ({
     name: key,
-    description: fieldDescription(field),
+    description: fieldDescription(field, type),
   }));
-  if (args.length > 0) lines.push("", "Arguments:", ...alignedRows(args));
-  const options =
-    help.options === undefined ? [] : optionRows(help.options, help.alias);
+  if (argumentRows.length > 0)
+    lines.push("", "Arguments:", ...alignedRows(argumentRows));
+  const options = optionRows(help.options, help.alias);
   if (options.length > 0) lines.push("", "Options:", ...alignedRows(options));
   if (help.hint !== undefined) lines.push("", help.hint);
   lines.push(...globalOptionsLines(help.globalOptions));

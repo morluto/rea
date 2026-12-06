@@ -1,4 +1,5 @@
 import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import {
   recordingProducerFailureDialect,
@@ -467,8 +468,10 @@ export class SigrokRecordingProvider implements SignalRecordingPort {
         },
         effectiveLimits,
         observedOutput: capturedOutput,
-        configurationHelp:
+        configurationHelp: toolSetupRemediation(
+          "sigrok",
           "On Linux, configure sigrok-cli 0.7.2 through REA_SIGROK_COMMAND and util-linux prlimit through REA_SIGROK_PRLIMIT_COMMAND (default /usr/bin/prlimit).",
+        ),
         configurationDiagnostics: (failure) =>
           failure instanceof UnattributedVersionProbeFailure
             ? { version_probe_status_owner: failure.statusOwner }

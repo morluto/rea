@@ -1,4 +1,5 @@
 import { PCAP_CAPTURE_UNSUPPORTED_HOST_REASON } from "../domain/pcap/pcapAnalysis.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { WABT_RELEASE_LINE } from "../domain/wasm/wasmArtifact.js";
 import { DEFAULT_CALL_RELATIONSHIP_DIRECTION } from "../contracts/enhancedInputs.js";
 import {
@@ -45,7 +46,7 @@ import type {
   ToolAvailabilityDeclaration,
 } from "../contracts/toolAvailability.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import { isMachOFormat } from "../domain/binaryTargetTypes.js";
+import { isMachOFormat, isPeFormat } from "../domain/binaryTargetTypes.js";
 import type {
   AnalysisOperation,
   ProviderAvailability,
@@ -123,14 +124,6 @@ type Availability = AvailabilityFacts &
         readonly remediation: string | null;
       }
   );
-type AvailabilityModeResult =
-  | (Extract<ToolAvailabilityMode, { available: true }> & {
-      readonly reason: "available";
-    })
-  | (Extract<ToolAvailabilityMode, { available: false }> & {
-      readonly reason: ToolUnavailabilityReason;
-    });
-
 /** Recovery when unavailable modes require different actions. */
 export const MULTI_MODE_REMEDIATION =
   "No mode is currently advertised as available. Inspect each mode's missing operations and remediation.";
@@ -281,8 +274,15 @@ const MACHO_TARGET_OPERATIONS: ReadonlySet<string> = new Set([
   "inspect_macho",
   "list_architectures",
   "observe_native_calls",
+]);
+/** Native UI contracts defined for an active Mach-O (macOS) or PE (Windows) executable. */
+const NATIVE_UI_TARGET_OPERATIONS: ReadonlySet<string> = new Set([
   "observe_native_ui",
   "capture_native_ui_scenario",
+]);
+/** Windows native runtime contracts defined only for an active PE executable. */
+const WINDOWS_PE_TARGET_OPERATIONS: ReadonlySet<string> = new Set([
+  "sample_windows_process",
 ]);
 
 const NAVIGATION_CONTEXT_MODES = [
@@ -609,17 +609,23 @@ const workflowAvailabilityFor = (
                 : "provider_missing",
           remediation:
             policy.androidAnalysisAvailability?.remediation ??
-            "Set REA_JADX_MCP_JAR to a caller-supplied jadx-headless-mcp JAR (rea doctor --provider jadx names its download URL and SHA-256) and provide a full JDK on Linux, macOS, or Windows x64 with its matching bundled native controls.",
+            UNCONFIGURED_JADX_REMEDIATION,
         };
   if (kind === "adb-provider")
     return ownerProbeAvailability(
       policy.adbAnalysisAvailability,
-      "Set REA_ADB_PATH to a caller-supplied adb executable or make adb available on PATH. This checks the client version only; device and serial availability depend on the request.",
+      toolSetupRemediation(
+        "adb",
+        "Set REA_ADB_PATH to a caller-supplied adb executable or make adb available on PATH. This checks the client version only; device and serial availability depend on the request.",
+      ),
     );
   if (kind === "apktool-provider")
     return ownerProbeAvailability(
       policy.apktoolAnalysisAvailability,
-      "Set REA_APKTOOL_COMMAND to a caller-supplied Apktool executable or make Apktool 2.7.0 or newer available on PATH.",
+      toolSetupRemediation(
+        "apktool",
+        "Set REA_APKTOOL_COMMAND to a caller-supplied Apktool executable or make Apktool 2.7.0 or newer available on PATH.",
+      ),
     );
   if (kind === "jeb-provider") {
     const availability = policy.jebAnalysisAvailability;
@@ -634,7 +640,10 @@ const workflowAvailabilityFor = (
           };
     return ownerProbeAvailability(
       availability,
-      "Start a JEB client serving MCP (GUI client, or headless via its programmatic launcher) and point REA_JEB_MCP_URL at it (default http://127.0.0.1:8425/mcp). REA does not install or launch JEB.",
+      toolSetupRemediation(
+        "jeb",
+        "Start a JEB client serving MCP (GUI client, or headless via its programmatic launcher) and point REA_JEB_MCP_URL at it (default http://127.0.0.1:8425/mcp). REA does not install or launch JEB.",
+      ),
     );
   }
   const browser = browserProviderAvailability(name, kind, policy);
@@ -661,16 +670,30 @@ const workflowAvailabilityFor = (
   return null;
 };
 
+/**
+ * Repair when no Android JADX provider is configured. It names no release so
+ * it cannot drift from the pinned engine the Android boundary reports.
+ */
+export const UNCONFIGURED_JADX_REMEDIATION = toolSetupRemediation(
+  "jadx",
+  "Set REA_JADX_MCP_JAR to a caller-supplied jadx-headless-mcp JAR (rea doctor --provider jadx names its download URL and SHA-256) and provide a full JDK on Linux, macOS, or Windows x64 with its matching bundled native controls.",
+);
+
 const firmwareRemediation = (
   operation: "inspect_firmware_regions" | "extract_firmware",
 ): string => {
   const requirement =
     FIRMWARE_TOOL_REQUIREMENTS[FIRMWARE_OPERATION_ENGINES[operation]];
-  return `On Linux, provide an absolute ${requirement.commandEnvironment} (${requirement.requirement}) path, util-linux prlimit and procps ps.${operation === "inspect_firmware_regions" ? "" : " Extraction also requires the selected format’s external extractor."}`;
+  return toolSetupRemediation(
+    FIRMWARE_OPERATION_ENGINES[operation],
+    `On Linux, provide an absolute ${requirement.commandEnvironment} (${requirement.requirement}) path, util-linux prlimit and procps ps.${operation === "inspect_firmware_regions" ? "" : " Extraction also requires the selected format’s external extractor."}`,
+  );
 };
 
-const PWNTOOLS_REMEDIATION =
-  "On Linux x64, set absolute REA_PWNTOOLS_PYTHON to caller-supplied Python with pwntools 4.15.0. No active binary target is required.";
+const PWNTOOLS_REMEDIATION = toolSetupRemediation(
+  "pwntools",
+  "On Linux x64, set absolute REA_PWNTOOLS_PYTHON to caller-supplied Python with pwntools 4.15.0. No active binary target is required.",
+);
 
 /** Each host-restricted feature's configuration flag and setup remediation. */
 const HOST_FEATURES: Readonly<
@@ -689,8 +712,10 @@ const HOST_FEATURES: Readonly<
   },
   javascriptRecovery: {
     enabled: (policy) => policy.javascriptRecoveryEnabled,
-    remediation:
+    remediation: toolSetupRemediation(
+      "wakaru",
       "On Linux x64, provide an absolute REA_WAKARU_COMMAND for Wakaru ^1.13.0 (verified with 1.14.0) and util-linux prlimit; see docs/guides/javascript/javascript-recovery.md#install-wakaru. No binary target is required.",
+    ),
   },
   binaryLayout: {
     enabled: (policy) => policy.binaryLayoutEnabled,
@@ -702,13 +727,17 @@ const HOST_FEATURES: Readonly<
   },
   packetCapture: {
     enabled: (policy) => policy.packetCaptureEnabled,
-    remediation:
+    remediation: toolSetupRemediation(
+      "tshark",
       "On Linux, supply TShark 4.x on PATH or through absolute REA_TSHARK_COMMAND, and util-linux prlimit (REA_TSHARK_PRLIMIT_COMMAND, default /usr/bin/prlimit). No active binary target or hardware is required; the tool is checked at execution.",
+    ),
   },
   signalRecording: {
     enabled: (policy) => policy.signalRecordingEnabled,
-    remediation:
+    remediation: toolSetupRemediation(
+      "sigrok",
       "On Linux, supply sigrok-cli 0.7.2 via absolute REA_SIGROK_COMMAND and util-linux prlimit (REA_SIGROK_PRLIMIT_COMMAND, default /usr/bin/prlimit). No active binary target or hardware is required; the tool is checked at execution.",
+    ),
   },
   evmInterface: {
     enabled: (policy) => policy.evmInterfaceEnabled,
@@ -773,8 +802,10 @@ const webModuleImportAvailability = (
           name: "native-literal-resolution",
           available: false,
           missing_operations: ["native-module-resolver"],
-          remediation:
+          remediation: toolSetupRemediation(
+            "chromium",
             "Provide an absolute REA_BROWSER_EXECUTABLE supporting import.meta.resolve; no binary target is required.",
+          ),
         },
   ],
 });
@@ -926,6 +957,26 @@ const targetAvailability = ({
       reason: "target_unsupported",
       remediation:
         "Call open_binary with a Mach-O executable or an app bundle whose main executable is Mach-O.",
+    };
+  if (
+    targetOpen &&
+    NATIVE_UI_TARGET_OPERATIONS.has(name) &&
+    (targetKind !== "executable" ||
+      (!isMachOFormat(targetFormat) && !isPeFormat(targetFormat)))
+  )
+    return {
+      reason: "target_unsupported",
+      remediation:
+        "Call open_binary with a Mach-O executable (macOS) or a PE executable (Windows).",
+    };
+  if (
+    targetOpen &&
+    WINDOWS_PE_TARGET_OPERATIONS.has(name) &&
+    (targetKind !== "executable" || !isPeFormat(targetFormat))
+  )
+    return {
+      reason: "target_unsupported",
+      remediation: "Call open_binary with a Windows PE executable target.",
     };
   return null;
 };
@@ -1104,7 +1155,8 @@ const availabilityForModes = (
   defaultMode: string | undefined,
   descriptors: ReadonlyMap<string, ProviderDescriptor>,
 ): Availability => {
-  const modeResults: AvailabilityModeResult[] = declarations.map((mode) => {
+  const failures: Exclude<Availability, { reason: "available" }>[] = [];
+  const modes: ToolAvailabilityMode[] = declarations.map((mode) => {
     const { availability, missingOperations } = composedAvailabilityFor(
       mode.requirements,
       descriptors,
@@ -1113,25 +1165,17 @@ const availabilityForModes = (
       return {
         name: mode.name,
         available: true,
-        reason: availability.reason,
         missing_operations: [],
         remediation: null,
       };
+    failures.push(availability);
     return {
       name: mode.name,
       available: false,
-      reason: availability.reason,
       missing_operations: [...missingOperations],
       remediation: availability.remediation,
     };
   });
-  const modes: ToolAvailabilityMode[] = modeResults.map(
-    ({ reason: _reason, ...mode }) => mode,
-  );
-  const availableMode = modeResults.find((mode) => mode.available);
-  const failures = modeResults.flatMap((mode) =>
-    mode.available ? [] : [mode],
-  );
   const failure = failures.sort(
     (left, right) =>
       availabilityFailurePriority(left.reason) -
@@ -1152,7 +1196,7 @@ const availabilityForModes = (
         }),
     modes,
   };
-  if (availableMode !== undefined)
+  if (modes.some((mode) => mode.available))
     return { ...facts, reason: "available", remediation: null };
   const missingOperations = [
     ...new Set(modes.flatMap((mode) => mode.missing_operations)),

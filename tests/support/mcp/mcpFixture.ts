@@ -17,6 +17,13 @@ export interface McpClientIdentity {
   readonly version: string;
 }
 
+/** Create a schema-validating client while leaving connection and teardown to the test. */
+export const createSchemaClient = (name: string) =>
+  new Client(
+    { name, version: "1" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
+
 /** Connect an SDK client while leaving teardown with the caller, including a partial handshake. */
 export const connectFixtureClient = async (
   server: McpServer,

@@ -1,3 +1,4 @@
+import { appendToMapList } from "./appendToMapList.js";
 import { countValues } from "./valueCounts.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import {
@@ -620,49 +621,46 @@ const networkMap = (
     // their counts nor fingerprints establish a change to that typed group.
     if (projection.ambiguousIdentities.has(identity)) continue;
     const shapes = sources.get(identity);
-    const values = grouped.get(identity) ?? [];
     const response: Record<string, unknown> = {};
     for (const field of projection.metadataFields.get(identity) ?? [])
       response[field] = request[field];
-    values.push(
-      digestCanonicalValue({
-        ...response,
-        redirects: request.redirects.map(
-          (
-            {
-              request_timestamp: _requestTimestamp,
-              redirect_event_timestamp: _redirectEventTimestamp,
-              ...redirect
-            },
-            index,
-          ) => {
-            const response: Partial<
-              Record<NetworkMetadataField, number | string>
-            > = {};
-            for (const field of projection.metadataFields.get(
-              redirectNetworkIdentity(identity, index),
-            ) ?? [])
-              if (redirect[field] !== null) response[field] = redirect[field];
-            return {
-              url: redirect.url,
-              response_url: redirect.response_url,
-              method: redirect.method,
-              ...response,
-            };
+    const fingerprint = digestCanonicalValue({
+      ...response,
+      redirects: request.redirects.map(
+        (
+          {
+            request_timestamp: _requestTimestamp,
+            redirect_event_timestamp: _redirectEventTimestamp,
+            ...redirect
           },
-        ),
-        ...(projection.initiatorsComplete
-          ? { initiator: request.initiator }
-          : {}),
-        ...(shapes?.request === true
-          ? { request_shape: request.body_shapes.request }
-          : {}),
-        ...(shapes?.response === true
-          ? { response_shape: request.body_shapes.response }
-          : {}),
-      }),
-    );
-    grouped.set(identity, values);
+          index,
+        ) => {
+          const response: Partial<
+            Record<NetworkMetadataField, number | string>
+          > = {};
+          for (const field of projection.metadataFields.get(
+            redirectNetworkIdentity(identity, index),
+          ) ?? [])
+            if (redirect[field] !== null) response[field] = redirect[field];
+          return {
+            url: redirect.url,
+            response_url: redirect.response_url,
+            method: redirect.method,
+            ...response,
+          };
+        },
+      ),
+      ...(projection.initiatorsComplete
+        ? { initiator: request.initiator }
+        : {}),
+      ...(shapes?.request === true
+        ? { request_shape: request.body_shapes.request }
+        : {}),
+      ...(shapes?.response === true
+        ? { response_shape: request.body_shapes.response }
+        : {}),
+    });
+    appendToMapList(grouped, identity, fingerprint);
   }
   return grouped;
 };
@@ -838,9 +836,7 @@ const webMcpDimension = (
         frame_url: tool.frame_url,
         owner_origin: tool.owner_origin,
       })}`;
-      const tools = result.get(identity) ?? [];
-      tools.push(tool);
-      result.set(identity, tools);
+      appendToMapList(result, identity, tool);
     }
     return result;
   };
@@ -1304,9 +1300,7 @@ const scriptsDimension = (
       // Inventory keys include optional metadata. Their spelling cannot prove
       // semantic identity when that metadata is missing in another capture.
       const identity = `scrg_${digestCanonicalValue(script.url)}`;
-      const items = result.get(identity) ?? [];
-      items.push(script);
-      result.set(identity, items);
+      appendToMapList(result, identity, script);
     }
     return result;
   };
@@ -1343,14 +1337,19 @@ const scriptsDimension = (
   for (const identity of new Set([...previous.keys(), ...next.keys()])) {
     const prior = previous.get(identity) ?? [];
     const later = next.get(identity) ?? [];
+    const bothObserved = prior.length > 0 && later.length > 0;
     const all = [...prior, ...later];
-    const fields = (
-      ["cdp_hash", "length", "is_module", "language"] as const
-    ).filter((field) => all.every((script) => script[field] !== null));
+    const metadataFields = [
+      "cdp_hash",
+      "length",
+      "is_module",
+      "language",
+    ] as const;
+    const fields = metadataFields.filter((field) =>
+      all.every((script) => script[field] !== null),
+    );
     const sourceComparable =
-      prior.length > 0 &&
-      later.length > 0 &&
-      all.every((script) => script.source.included);
+      bothObserved && all.every((script) => script.source.included);
     const mapComparable =
       prior.every(
         (script) => script.source_map_url !== null || !beforeMayOmitDeclaration,
@@ -1361,12 +1360,6 @@ const scriptsDimension = (
     // Match declarations only within the same fully observed metadata group.
     // An omitted declaration can explain one value in its own group, not a
     // declaration associated with a different observed script hash.
-    const metadataFields = [
-      "cdp_hash",
-      "length",
-      "is_module",
-      "language",
-    ] as const;
     type ScriptMetadata = Partial<
       Record<
         (typeof metadataFields)[number] | "source_sha256",
@@ -1421,8 +1414,7 @@ const scriptsDimension = (
     };
     const provenMapDifference =
       !mapComparable &&
-      prior.length > 0 &&
-      later.length > 0 &&
+      bothObserved &&
       ((afterComplete &&
         mapFactsExceed(
           prior,
@@ -1437,11 +1429,9 @@ const scriptsDimension = (
             prior,
             beforeMayOmitDeclaration,
           )));
-    if (prior.length > 0 && later.length > 0 && !mapComparable)
-      valuesComplete = false;
+    if (bothObserved && !mapComparable) valuesComplete = false;
     if (
-      prior.length > 0 &&
-      later.length > 0 &&
+      bothObserved &&
       (!fields.includes("length") ||
         !fields.includes("is_module") ||
         !fields.includes("language") ||
@@ -1470,22 +1460,15 @@ const scriptsDimension = (
       !(afterComplete && !samplesContained(priorSamples, laterSamples))
     )
       continue;
+    const sampleDigest = (samples: string[], side: "before" | "after") =>
+      digestCanonicalValue({
+        samples: samples.sort(),
+        proof: provenMapDifference ? side : null,
+      });
     if (prior.length > 0)
-      left.set(
-        identity,
-        digestCanonicalValue({
-          samples: priorSamples.sort(),
-          proof: provenMapDifference ? "before" : null,
-        }),
-      );
+      left.set(identity, sampleDigest(priorSamples, "before"));
     if (later.length > 0)
-      right.set(
-        identity,
-        digestCanonicalValue({
-          samples: laterSamples.sort(),
-          proof: provenMapDifference ? "after" : null,
-        }),
-      );
+      right.set(identity, sampleDigest(laterSamples, "after"));
   }
   return compareDimension(
     left,

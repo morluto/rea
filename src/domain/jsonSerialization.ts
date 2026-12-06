@@ -172,25 +172,21 @@ export function* bufferedJsonParts(parts: Iterable<string>): Generator<string> {
   if (buffer !== "") yield buffer;
 }
 
-function* encodeString(value: string): Generator<string> {
-  if (value.length <= 8192) {
-    yield JSON.stringify(value);
-    return;
-  }
+/** Keep a surrogate pair in the same JSON.stringify and UTF-8 write. */
+export const jsonStringChunkEnd = (value: string, start: number): number => {
+  const end = Math.min(start + 8192, value.length);
+  if (end === value.length) return end;
+  const last = value.charCodeAt(end - 1);
+  const next = value.charCodeAt(end);
+  return last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff
+    ? end - 1
+    : end;
+};
+
+function* encodeLongString(value: string): Generator<string> {
   yield '"';
   for (let start = 0; start < value.length;) {
-    let end = Math.min(start + 8192, value.length);
-    const last = value.charCodeAt(end - 1);
-    const next = value.charCodeAt(end);
-    // Keep a surrogate pair in the same JSON.stringify and UTF-8 write.
-    if (
-      end < value.length &&
-      last >= 0xd800 &&
-      last <= 0xdbff &&
-      next >= 0xdc00 &&
-      next <= 0xdfff
-    )
-      end -= 1;
+    const end = jsonStringChunkEnd(value, start);
     yield JSON.stringify(value.slice(start, end)).slice(1, -1);
     start = end;
   }
@@ -311,7 +307,7 @@ function* encodeValue(
         // A long string is split into surrogate-safe parts of its own.
         if (buffer !== "") yield buffer;
         buffer = "";
-        yield* encodeString(pending);
+        yield* encodeLongString(pending);
       } else {
         const frame = openContainer(
           pending,
@@ -360,7 +356,7 @@ function* encodeValue(
       else {
         if (buffer !== "") yield buffer;
         buffer = "";
-        yield* encodeString(frame.memberKey);
+        yield* encodeLongString(frame.memberKey);
       }
       buffer += pretty ? ": " : ":";
     }

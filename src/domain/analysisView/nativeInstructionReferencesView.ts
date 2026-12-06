@@ -1,8 +1,8 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { nativeViewParentContext } from "./nativeViewContext.js";
 import { z } from "zod";
 import { nativeInstructionSchema } from "../native/nativeInstruction.js";
 import { jsonValueByteLength } from "../jsonValueByteLength.js";
-import { jsonValueSchema, type JsonValue } from "../jsonValue.js";
+import type { JsonValue } from "../jsonValue.js";
 import { ok } from "../result.js";
 import {
   createAnalysisViewResultReader,
@@ -86,11 +86,7 @@ export const projectNativeInstructionReferencesView = (
   const common = {
     kind: "native-instruction-references" as const,
     view,
-    ...viewParentIdentity(parent, "inspect_native_instruction"),
-    artifact: parent.artifact ?? null,
-    source_provider: parent.provider ?? null,
-    source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,
-    source_parameters: jsonValueSchema.parse(parent.parameters ?? null),
+    ...nativeViewParentContext(parent, "inspect_native_instruction"),
     instruction: {
       address: source.address,
       status: source.status,
