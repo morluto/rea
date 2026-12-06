@@ -374,6 +374,55 @@ export const projectDesktopApplication = (
       "Inspect the declared managed metadata and references.",
     );
   }
+  // Release code the tools added for managed resources, UniFFI engines and
+  // protobuf schemas can read directly.
+  const protobufRuntime = files.some(
+    (file) => baseName(file.path).toLowerCase() === "google.protobuf.dll",
+  );
+  for (const file of classified.managed) {
+    if (RUNTIME_FACADE.test(baseName(file.path))) continue;
+    const priority = isOwn(file) ? "application" : "dependency";
+    const embedsResources = file.facts.some(
+      ({ kind }) => kind === "pe-cli-resources",
+    );
+    // Localized satellite assemblies hold only translated resources.
+    if (embedsResources && /\.resources\.dll$/iu.test(baseName(file.path))) {
+      const group = deferred.get("inspect_artifact");
+      deferred.set("inspect_artifact", {
+        operation: "inspect_artifact",
+        reason: "satellite-resources",
+        count: (group?.count ?? 0) + 1,
+        example_file_id: group?.example_file_id ?? file.file_id,
+        rationale:
+          "Localized satellite assemblies (*.resources.dll) embed only translated resources; inventory one when the question concerns a language's strings.",
+      });
+    } else if (embedsResources)
+      probe(
+        "inspect_artifact",
+        file,
+        "This assembly embeds manifest resources, such as a WPF <Assembly>.g.resources; inventory and extract them, then decode .baml views with inspect_baml.",
+        priority,
+      );
+    if (protobufRuntime && isOwn(file))
+      probe(
+        "recover_protobuf_descriptors",
+        file,
+        "Google.Protobuf ships with this release; recover the .proto descriptors this assembly's generated Reflection classes embed, as a FileDescriptorSet for decoding captured gRPC or protobuf traffic.",
+        "application",
+      );
+  }
+  for (const file of files) {
+    const uniffi = file.facts.find(
+      (fact) => fact.kind === "uniffi-export-convention",
+    );
+    if (uniffi?.kind === "uniffi-export-convention")
+      probe(
+        "inspect_uniffi_library",
+        file,
+        `This library exports UniFFI scaffolding${uniffi.value.namespace === null ? "" : ` for namespace ${uniffi.value.namespace}`}; recover its objects, methods, functions and checksums without loading it.`,
+        "application",
+      );
+  }
   candidate(
     "unity-mono",
     classified.mono,
