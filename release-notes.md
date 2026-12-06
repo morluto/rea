@@ -1117,6 +1117,7 @@
 * **rust:** share auditable metadata field validation ([#17263](https://github.com/morluto/rea/issues/17263)) ([a118169](https://github.com/morluto/rea/commit/a1181695ab614e0e53e979cf85ba228375062a28))
 * **rust:** share view page assembly ([#15651](https://github.com/morluto/rea/issues/15651)) ([2f304e5](https://github.com/morluto/rea/commit/2f304e5c293d86ed23fd153c3a526cfa0ba46d2b))
 * **saz:** share HTTP parse error construction ([#17279](https://github.com/morluto/rea/issues/17279)) ([fbc7bd1](https://github.com/morluto/rea/commit/fbc7bd197c06603b0eacba3642dc96d9623ac03f))
+* **sbom:** reuse Go module records for graph coverage ([#17451](https://github.com/morluto/rea/issues/17451)) ([d01a315](https://github.com/morluto/rea/commit/d01a315e3105953a00a6a52970c1f2aa9a7992c2))
 * **sbom:** share CycloneDX projection result type ([#16429](https://github.com/morluto/rea/issues/16429)) ([6697cfb](https://github.com/morluto/rea/commit/6697cfbee0a68dce09981fa111978438b5eedf48))
 * **sbom:** use one ordered dependency set ([#17424](https://github.com/morluto/rea/issues/17424)) ([bfbfd43](https://github.com/morluto/rea/commit/bfbfd4316d95e25490a35d8997fcd978d33aead1))
 * **schema:** restore compact detail guidance directly ([#17445](https://github.com/morluto/rea/issues/17445)) ([b0abbfc](https://github.com/morluto/rea/commit/b0abbfc61f2933e3cc87c24d6bfd1128c4e2485b))
