@@ -1,0 +1,1127 @@
+import { z } from "zod";
+import type {
+  BoardDeviceAttachment,
+  BoardMemoryWindow,
+} from "./boardPeripheralProfile.js";
+import type { Devicetree } from "./devicetree.js";
+import { err, ok, type Result } from "../result.js";
+import { MAX_SVD_XML_CHARS, MAX_SVD_XML_NODES } from "./firmwareMmio.js";
+import {
+  parseSvdPeripheralMap,
+  type SvdPeripheralBlock,
+} from "./firmwareSvdPeripherals.js";
+
+export const CUSTOM_HARDWARE_SOURCES = [
+  "devicetree",
+  "cmsis_svd",
+  "explicit",
+] as const;
+export type CustomHardwareSource = (typeof CUSTOM_HARDWARE_SOURCES)[number];
+
+export interface CustomPeripheralRegister {
+  readonly offset: bigint;
+  readonly mnemonic: string;
+  readonly name: string;
+}
+
+export interface CustomPeripheralAddressBlock {
+  readonly offset: bigint;
+  readonly sizeBytes: number;
+}
+
+export interface CustomPeripheralWindow {
+  readonly name: string;
+  readonly controllerId?: string | null;
+  readonly baseAddress: string;
+  readonly baseAddressValue: bigint;
+  readonly sizeBytes: number;
+  readonly addressBlocks?: readonly CustomPeripheralAddressBlock[];
+  readonly bus: string | null;
+  readonly compatible: readonly string[];
+  readonly status: string | null;
+  readonly registers: readonly CustomPeripheralRegister[];
+}
+
+export interface CustomDeviceControllerBinding {
+  readonly deviceId: string;
+  readonly controllerId: string;
+}
+
+export interface CustomHardwareProfile {
+  readonly id: string;
+  readonly sourceKind: CustomHardwareSource;
+  readonly sourceSha256: string | null;
+  readonly model: string | null;
+  readonly memory: readonly BoardMemoryWindow[];
+  readonly peripherals: readonly CustomPeripheralWindow[];
+  readonly devices: readonly BoardDeviceAttachment[];
+  readonly deviceBindings?: readonly CustomDeviceControllerBinding[];
+  readonly limitations: readonly string[];
+}
+
+const customPeripheralRegisterSchema = z.strictObject({
+  offset: z.bigint().nonnegative(),
+  mnemonic: z.string().min(1),
+  name: z.string().min(1),
+});
+
+const customPeripheralAddressBlockSchema = z.strictObject({
+  offset: z.bigint().nonnegative(),
+  sizeBytes: z.number().int().positive(),
+});
+
+const customPeripheralWindowSchema = z.strictObject({
+  name: z.string().min(1),
+  controllerId: z.string().nullable().optional(),
+  baseAddress: z.string(),
+  baseAddressValue: z.bigint().nonnegative(),
+  sizeBytes: z.number().int().positive(),
+  addressBlocks: z.array(customPeripheralAddressBlockSchema).optional(),
+  bus: z.string().nullable(),
+  compatible: z.array(z.string()),
+  status: z.string().nullable(),
+  registers: z.array(customPeripheralRegisterSchema),
+});
+
+export const customHardwareProfileSchema = z.strictObject({
+  id: z.string().min(1),
+  sourceKind: z.enum(CUSTOM_HARDWARE_SOURCES),
+  sourceSha256: z.string().nullable(),
+  model: z.string().nullable(),
+  memory: z.array(
+    z.strictObject({
+      id: z.string(),
+      name: z.string(),
+      kind: z.enum([
+        "code",
+        "sram",
+        "peripheral_mmio",
+        "external_device",
+        "system_control",
+        "reserved",
+      ]),
+      baseAddress: z.string(),
+      baseAddressValue: z.bigint(),
+      sizeBytes: z.number().int().positive(),
+      evidence: z.string(),
+    }),
+  ),
+  peripherals: z.array(customPeripheralWindowSchema),
+  devices: z.array(
+    z.strictObject({
+      id: z.string(),
+      name: z.string(),
+      kind: z.enum(["listed_resource", "bsp_option"]),
+      peripheralName: z.string().nullable(),
+      role: z.string(),
+      kconfigDefault: z.boolean().nullable(),
+      pins: z.array(z.string()),
+      evidence: z.string(),
+      uncertainty: z.string().optional(),
+      partNames: z.array(z.string()).optional(),
+    }),
+  ),
+  deviceBindings: z
+    .array(
+      z.strictObject({
+        deviceId: z.string().min(1),
+        controllerId: z.string().min(1),
+      }),
+    )
+    .optional(),
+  limitations: z.array(z.string()),
+});
+
+export type CustomPeripheralLookupResult =
+  | {
+      readonly kind: "matched";
+      readonly peripheral: CustomPeripheralWindow;
+      readonly register: CustomPeripheralRegister | null;
+    }
+  | {
+      readonly kind: "ambiguous";
+      readonly baseAddress: string;
+      readonly baseAddressValue: bigint;
+      readonly candidates: readonly CustomPeripheralWindow[];
+    };
+
+const ambiguousCandidateLabelCache = new WeakMap<
+  readonly CustomPeripheralWindow[],
+  readonly string[]
+>();
+
+export const formatAmbiguousPeripheralCandidates = (
+  candidates: readonly CustomPeripheralWindow[],
+): readonly string[] => {
+  const cached = ambiguousCandidateLabelCache.get(candidates);
+  if (cached !== undefined) return cached;
+  const nameCounts = new Map<string, number>();
+  const nameBusCounts = new Map<string, number>();
+  for (const item of candidates) {
+    nameCounts.set(item.name, (nameCounts.get(item.name) ?? 0) + 1);
+    const nameBusKey = `${item.name}\u0000${item.bus ?? ""}`;
+    nameBusCounts.set(nameBusKey, (nameBusCounts.get(nameBusKey) ?? 0) + 1);
+  }
+  const formatted = candidates
+    .map((item) => {
+      if ((nameCounts.get(item.name) ?? 0) <= 1) return item.name;
+      const nameBusKey = `${item.name}\u0000${item.bus ?? ""}`;
+      if ((nameBusCounts.get(nameBusKey) ?? 0) <= 1 && item.bus !== null) {
+        return `${item.name} (${item.bus})`;
+      }
+      if (item.controllerId && item.controllerId !== item.name) {
+        return `${item.name} (${item.controllerId})`;
+      }
+      return item.bus !== null ? `${item.name} (${item.bus})` : item.name;
+    })
+    .sort();
+  ambiguousCandidateLabelCache.set(candidates, formatted);
+  return formatted;
+};
+
+const peripheralRegisterIndexCache = new WeakMap<
+  CustomPeripheralWindow,
+  ReadonlyMap<string, CustomPeripheralRegister>
+>();
+
+const indexedPeripheralRegisters = (
+  peripheral: CustomPeripheralWindow,
+): ReadonlyMap<string, CustomPeripheralRegister> => {
+  const cached = peripheralRegisterIndexCache.get(peripheral);
+  if (cached !== undefined) return cached;
+  const built = new Map<string, CustomPeripheralRegister>();
+  for (const entry of peripheral.registers) {
+    const key = entry.offset.toString(16);
+    // CMSIS-SVD alternate registers may share an addressOffset; primary declaration wins.
+    if (!built.has(key)) built.set(key, entry);
+  }
+  peripheralRegisterIndexCache.set(peripheral, built);
+  return built;
+};
+
+interface IndexedCustomInterval {
+  readonly start: bigint;
+  readonly end: bigint;
+  prefixMaxEnd: bigint;
+  readonly sizeBytes: number;
+  readonly peripheralOrder: number;
+  readonly peripheral: CustomPeripheralWindow;
+}
+
+type ResolvedWindowSpanMatch =
+  | { readonly kind: "none" }
+  | { readonly kind: "matched"; readonly peripheral: CustomPeripheralWindow }
+  | {
+      readonly kind: "ambiguous";
+      readonly result: Extract<
+        CustomPeripheralLookupResult,
+        { readonly kind: "ambiguous" }
+      >;
+    };
+
+interface CachedConstantSpan {
+  readonly start: bigint;
+  readonly end: bigint;
+  readonly match: ResolvedWindowSpanMatch;
+}
+
+interface CachedCustomProfileIndex {
+  readonly intervals: readonly IndexedCustomInterval[];
+  readonly addressCache: Map<bigint, CustomPeripheralLookupResult | null>;
+  // not-an-allowance: tracks retained candidate slots in addressCache so overlapping lookups stay memory-bounded
+  cachedRefWeight: number;
+  // not-an-allowance: small ring buffer of dense constant-overlap spans to turn repeated overlapping scans into O(1)
+  readonly spanCache: CachedConstantSpan[];
+}
+
+const CUSTOM_ADDR_SPACE_END = 0x1_0000_0000_0000_0000n;
+// not-an-allowance: bounded memoization table evicted on overflow
+const CUSTOM_MATCH_CACHE_CAPACITY = 4096;
+// not-an-allowance: bounds total retained candidate references across addressCache entries
+const CUSTOM_MATCH_CACHE_MAX_REF_WEIGHT = 16_384;
+// not-an-allowance: bounded constant-overlap span cache for alternating dense-overlap queries
+const CUSTOM_SPAN_CACHE_CAPACITY = 64;
+
+const customProfileIndexCache = new WeakMap<
+  CustomHardwareProfile,
+  CachedCustomProfileIndex
+>();
+
+const buildCustomProfileIndex = (
+  profile: CustomHardwareProfile,
+): CachedCustomProfileIndex => {
+  const cached = customProfileIndexCache.get(profile);
+  if (cached !== undefined) return cached;
+
+  const intervals: IndexedCustomInterval[] = [];
+  for (let order = 0; order < profile.peripherals.length; order += 1) {
+    const peripheral = profile.peripherals[order]!;
+    if (peripheral.addressBlocks !== undefined) {
+      const outerEnd =
+        peripheral.baseAddressValue + BigInt(peripheral.sizeBytes);
+      for (const block of peripheral.addressBlocks) {
+        if (block.sizeBytes <= 0) continue;
+        const start = peripheral.baseAddressValue + block.offset;
+        if (start >= outerEnd) continue;
+        const rawEnd = start + BigInt(block.sizeBytes);
+        const end = rawEnd < outerEnd ? rawEnd : outerEnd;
+        if (end <= start) continue;
+        intervals.push({
+          start,
+          end,
+          prefixMaxEnd: 0n,
+          sizeBytes: block.sizeBytes,
+          peripheralOrder: order,
+          peripheral,
+        });
+      }
+      continue;
+    }
+    if (peripheral.sizeBytes <= 0) continue;
+    intervals.push({
+      start: peripheral.baseAddressValue,
+      end: peripheral.baseAddressValue + BigInt(peripheral.sizeBytes),
+      prefixMaxEnd: 0n,
+      sizeBytes: peripheral.sizeBytes,
+      peripheralOrder: order,
+      peripheral,
+    });
+  }
+  intervals.sort((a, b) => {
+    if (a.start !== b.start) return a.start < b.start ? -1 : 1;
+    if (a.peripheralOrder !== b.peripheralOrder) {
+      return a.peripheralOrder - b.peripheralOrder;
+    }
+    return a.end < b.end ? -1 : a.end > b.end ? 1 : 0;
+  });
+  let runningMaxEnd = 0n;
+  for (const item of intervals) {
+    if (item.end > runningMaxEnd) runningMaxEnd = item.end;
+    item.prefixMaxEnd = runningMaxEnd;
+  }
+  const built: CachedCustomProfileIndex = {
+    intervals,
+    addressCache: new Map(),
+    cachedRefWeight: 0,
+    spanCache: [],
+  };
+  customProfileIndexCache.set(profile, built);
+  return built;
+};
+
+const materializeWindowMatch = (
+  address: bigint,
+  match: ResolvedWindowSpanMatch,
+): CustomPeripheralLookupResult | null => {
+  if (match.kind === "none") return null;
+  if (match.kind === "ambiguous") return match.result;
+  const offset = address - match.peripheral.baseAddressValue;
+  const register =
+    indexedPeripheralRegisters(match.peripheral).get(offset.toString(16)) ??
+    null;
+  return {
+    kind: "matched",
+    peripheral: match.peripheral,
+    register,
+  };
+};
+
+const rememberCustomMatch = (
+  index: CachedCustomProfileIndex,
+  address: bigint,
+  result: CustomPeripheralLookupResult | null,
+): CustomPeripheralLookupResult | null => {
+  const weight =
+    1 + (result?.kind === "ambiguous" ? result.candidates.length : 0);
+  if (weight > CUSTOM_MATCH_CACHE_MAX_REF_WEIGHT) return result;
+  if (
+    index.addressCache.size >= CUSTOM_MATCH_CACHE_CAPACITY ||
+    index.cachedRefWeight + weight > CUSTOM_MATCH_CACHE_MAX_REF_WEIGHT
+  ) {
+    index.addressCache.clear();
+    index.cachedRefWeight = 0;
+  }
+  index.addressCache.set(address, result);
+  index.cachedRefWeight += weight;
+  return result;
+};
+
+interface CoveringWindowCandidate {
+  readonly peripheral: CustomPeripheralWindow;
+  readonly matchedSize: number;
+  readonly matchedStart: bigint;
+}
+
+const findRightmostCandidateIndex = (
+  intervals: readonly IndexedCustomInterval[],
+  address: bigint,
+): number => {
+  let lo = 0;
+  let hi = intervals.length - 1;
+  let candidateIdx = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (intervals[mid]!.start <= address) {
+      candidateIdx = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return candidateIdx;
+};
+
+const resolveNarrowestWindowMatch = (
+  bestByPeripheral: ReadonlyMap<number, CoveringWindowCandidate>,
+): ResolvedWindowSpanMatch => {
+  if (bestByPeripheral.size === 0) return { kind: "none" };
+  const ordered = [...bestByPeripheral.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map((entry) => entry[1]);
+  let minSize = ordered[0]!.matchedSize;
+  for (const candidate of ordered) {
+    if (candidate.matchedSize < minSize) minSize = candidate.matchedSize;
+  }
+  const narrowest = ordered.filter((item) => item.matchedSize === minSize);
+  if (narrowest.length <= 1) {
+    return { kind: "matched", peripheral: narrowest[0]!.peripheral };
+  }
+  let baseAddressValue = narrowest[0]!.matchedStart;
+  for (const item of narrowest) {
+    if (item.matchedStart > baseAddressValue) {
+      baseAddressValue = item.matchedStart;
+    }
+  }
+  return {
+    kind: "ambiguous",
+    result: {
+      kind: "ambiguous",
+      baseAddress: `0x${baseAddressValue.toString(16)}`,
+      baseAddressValue,
+      candidates: narrowest.map((item) => item.peripheral),
+    },
+  };
+};
+
+const scanCustomIntervalsForAddress = (
+  intervals: readonly IndexedCustomInterval[],
+  candidateIdx: number,
+  address: bigint,
+): {
+  readonly spanStart: bigint;
+  readonly spanEnd: bigint;
+  readonly visited: number;
+  readonly match: ResolvedWindowSpanMatch;
+} => {
+  let spanStart = 0n;
+  let spanEnd =
+    candidateIdx + 1 < intervals.length
+      ? intervals[candidateIdx + 1]!.start
+      : CUSTOM_ADDR_SPACE_END;
+  const bestByPeripheral = new Map<number, CoveringWindowCandidate>();
+  let visited = 0;
+  for (let i = candidateIdx; i >= 0; i -= 1) {
+    visited += 1;
+    const cur = intervals[i]!;
+    if (cur.prefixMaxEnd <= address) {
+      if (cur.prefixMaxEnd > spanStart) spanStart = cur.prefixMaxEnd;
+      break;
+    }
+    if (address < cur.end) {
+      if (cur.start > spanStart) spanStart = cur.start;
+      if (cur.end < spanEnd) spanEnd = cur.end;
+      const existing = bestByPeripheral.get(cur.peripheralOrder);
+      if (
+        existing === undefined ||
+        cur.sizeBytes < existing.matchedSize ||
+        (cur.sizeBytes === existing.matchedSize &&
+          cur.start < existing.matchedStart)
+      ) {
+        bestByPeripheral.set(cur.peripheralOrder, {
+          peripheral: cur.peripheral,
+          matchedSize: cur.sizeBytes,
+          matchedStart: cur.start,
+        });
+      }
+    } else if (cur.end > spanStart) {
+      spanStart = cur.end;
+    }
+  }
+  return {
+    spanStart,
+    spanEnd,
+    visited,
+    match: resolveNarrowestWindowMatch(bestByPeripheral),
+  };
+};
+
+/**
+ * Look up the most specific peripheral window and optional register offset in a
+ * custom profile using a cached augmented interval index. When a parent
+ * bus/syscon window contains a smaller child controller window, the narrower
+ * child window wins; equal-sized overlapping windows return `kind: "ambiguous"`
+ * so MMIO semantics survive while controller naming stays unresolved.
+ */
+export const lookupCustomPeripheral = (
+  address: bigint,
+  profile: CustomHardwareProfile,
+): CustomPeripheralLookupResult | null => {
+  if (profile.peripherals.length === 0) return null;
+  const index = buildCustomProfileIndex(profile);
+  const { intervals } = index;
+  if (intervals.length === 0) return null;
+
+  if (index.addressCache.has(address)) {
+    return index.addressCache.get(address) ?? null;
+  }
+  for (let i = index.spanCache.length - 1; i >= 0; i -= 1) {
+    const span = index.spanCache[i]!;
+    if (address >= span.start && address < span.end) {
+      return rememberCustomMatch(
+        index,
+        address,
+        materializeWindowMatch(address, span.match),
+      );
+    }
+  }
+
+  const candidateIdx = findRightmostCandidateIndex(intervals, address);
+  if (candidateIdx < 0) return rememberCustomMatch(index, address, null);
+
+  const scanned = scanCustomIntervalsForAddress(
+    intervals,
+    candidateIdx,
+    address,
+  );
+  if (scanned.visited > 16 && scanned.spanEnd > scanned.spanStart) {
+    if (index.spanCache.length >= CUSTOM_SPAN_CACHE_CAPACITY) {
+      index.spanCache.shift();
+    }
+    index.spanCache.push({
+      start: scanned.spanStart,
+      end: scanned.spanEnd,
+      match: scanned.match,
+    });
+  }
+  return rememberCustomMatch(
+    index,
+    address,
+    materializeWindowMatch(address, scanned.match),
+  );
+};
+
+interface RangeTuple {
+  readonly childStart: bigint;
+  readonly parentStart: bigint;
+  readonly length: bigint;
+}
+
+type BusMapping =
+  | { readonly kind: "identity" }
+  | { readonly kind: "translated"; readonly tuples: readonly RangeTuple[] }
+  | { readonly kind: "untranslated"; readonly reason: string }
+  | { readonly kind: "device_bus" };
+
+const UNSIGNED_INT_TEXT = /^(?:0x[0-9a-fA-F]+|\d+)$/u;
+const MAX_NUMERIC_LITERAL_CHARS = 128;
+const MAX_FDT_CELL_WIDTH = 4;
+const MAX_FDT_RANGE_CELLS = 4096;
+const MAX_FDT_DEPTH = 256;
+
+const parseUnsignedBigInt = (raw: string | null): bigint | null => {
+  if (raw === null) return null;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_NUMERIC_LITERAL_CHARS) {
+    return null;
+  }
+  if (!UNSIGNED_INT_TEXT.test(trimmed)) return null;
+  try {
+    const parsed = BigInt(trimmed);
+    return parsed < 0n ? null : parsed;
+  } catch {
+    return null;
+  }
+};
+
+const readUintCells = (
+  cells: readonly number[],
+  cellOffset: number,
+  cellCount: number,
+): bigint => {
+  let value = 0n;
+  for (let index = 0; index < cellCount; index += 1) {
+    value = (value << 32n) | BigInt((cells[cellOffset + index] ?? 0) >>> 0);
+  }
+  return value;
+};
+
+const readHexCells = (
+  hex: string,
+  cellOffset: number,
+  cellCount: number,
+): bigint => {
+  let value = 0n;
+  for (let index = 0; index < cellCount; index += 1) {
+    const start = (cellOffset + index) * 8;
+    value = (value << 32n) | BigInt(`0x${hex.slice(start, start + 8)}`);
+  }
+  return value;
+};
+
+const nodeShortName = (path: string): string => {
+  const leaf = path.split("/").at(-1) ?? path;
+  const base = leaf.split("@")[0];
+  return (base && base.length > 0 ? base : leaf).toUpperCase();
+};
+
+const fdtNodePropertyCache = new WeakMap<
+  Devicetree["nodes"][number],
+  ReadonlyMap<string, Devicetree["nodes"][number]["properties"][number]>
+>();
+
+const fdtCellWidthsCache = new WeakMap<
+  Devicetree["nodes"][number],
+  { readonly addressCells: number | null; readonly sizeCells: number | null }
+>();
+
+const nodeProperty = (
+  node: Devicetree["nodes"][number],
+  name: string,
+): Devicetree["nodes"][number]["properties"][number] | undefined => {
+  let byName = fdtNodePropertyCache.get(node);
+  if (byName === undefined) {
+    const built = new Map<
+      string,
+      Devicetree["nodes"][number]["properties"][number]
+    >();
+    for (const prop of node.properties) {
+      // Devicetree specification v0.4 搂2.2.4: unique property names per node; first declaration wins.
+      if (!built.has(prop.name)) built.set(prop.name, prop);
+    }
+    fdtNodePropertyCache.set(node, built);
+    byName = built;
+  }
+  return byName.get(name);
+};
+
+const validateAcyclicDevicetree = (
+  nodes: Devicetree["nodes"],
+  byPath: ReadonlyMap<string, Devicetree["nodes"][number]>,
+): Result<void, string> => {
+  const depthByPath = new Map<string, number>([["/", 0]]);
+  for (const node of nodes) {
+    if (node.path === "/") {
+      if (node.parent !== null) {
+        return err("Devicetree root node '/' must have a null parent");
+      }
+      continue;
+    }
+    if (node.parent === null) {
+      return err(`Devicetree non-root node '${node.path}' is missing a parent`);
+    }
+    const chain: string[] = [node.path];
+    const seen = new Set<string>([node.path]);
+    let cursor: string | null = node.parent;
+    let baseDepth = 0;
+    while (cursor !== null) {
+      const knownDepth = depthByPath.get(cursor);
+      if (knownDepth !== undefined) {
+        baseDepth = knownDepth;
+        break;
+      }
+      if (seen.has(cursor)) {
+        return err(
+          `Devicetree contains a cyclic parent link involving '${node.path}'`,
+        );
+      }
+      if (chain.length >= MAX_FDT_DEPTH) {
+        return err(
+          `Devicetree node '${node.path}' exceeds maximum depth ${MAX_FDT_DEPTH}`,
+        );
+      }
+      seen.add(cursor);
+      chain.push(cursor);
+      const parentNode = byPath.get(cursor);
+      if (parentNode === undefined) {
+        return err(
+          `Devicetree node '${node.path}' references missing parent '${cursor}'`,
+        );
+      }
+      cursor = parentNode.parent;
+    }
+    for (let idx = chain.length - 1; idx >= 0; idx -= 1) {
+      baseDepth += 1;
+      if (baseDepth > MAX_FDT_DEPTH) {
+        return err(
+          `Devicetree node '${node.path}' exceeds maximum depth ${MAX_FDT_DEPTH}`,
+        );
+      }
+      depthByPath.set(chain[idx]!, baseDepth);
+    }
+  }
+  return ok(undefined);
+};
+
+const parseFdtCellWidthProp = (
+  node: Devicetree["nodes"][number],
+  name: string,
+  fallback: number,
+): number | null => {
+  const prop = nodeProperty(node, name);
+  if (prop === undefined) return fallback;
+  if (
+    prop.bytes !== 4 ||
+    prop.derived.cells === null ||
+    prop.derived.cells.length !== 1
+  ) {
+    return null;
+  }
+  const width = prop.derived.cells[0]!;
+  return width >= 0 && width <= MAX_FDT_CELL_WIDTH ? width : null;
+};
+
+const getNodeFdtCellWidths = (
+  node: Devicetree["nodes"][number] | undefined,
+): {
+  readonly addressCells: number | null;
+  readonly sizeCells: number | null;
+} => {
+  if (node === undefined) return { addressCells: 2, sizeCells: 1 };
+  const cached = fdtCellWidthsCache.get(node);
+  if (cached !== undefined) return cached;
+  const parsed = {
+    addressCells: parseFdtCellWidthProp(node, "#address-cells", 2),
+    sizeCells: parseFdtCellWidthProp(node, "#size-cells", 1),
+  };
+  fdtCellWidthsCache.set(node, parsed);
+  return parsed;
+};
+
+const parseBusMapping = (
+  node: Devicetree["nodes"][number],
+  byPath: ReadonlyMap<string, Devicetree["nodes"][number]>,
+): BusMapping => {
+  if (node.path === "/") return { kind: "identity" };
+  const ranges = nodeProperty(node, "ranges");
+  if (ranges === undefined) return { kind: "device_bus" };
+  if (ranges.bytes === 0) {
+    return ranges.derived.cells !== null && ranges.derived.cells.length > 0
+      ? {
+          kind: "untranslated",
+          reason: `ranges at ${node.path} has mismatched cell and byte counts.`,
+        }
+      : { kind: "identity" };
+  }
+  const cells = ranges.derived.cells;
+  if (cells !== null && cells.length * 4 !== ranges.bytes) {
+    return {
+      kind: "untranslated",
+      reason: `ranges at ${node.path} has mismatched cell and byte counts.`,
+    };
+  }
+  if (
+    cells === null &&
+    (ranges.truncated ||
+      ranges.hex.length < ranges.bytes * 2 ||
+      !/^[0-9a-fA-F]*$/u.test(ranges.hex))
+  ) {
+    return {
+      kind: "untranslated",
+      reason: `ranges at ${node.path} exceeds 256-byte preview; child reg addresses were not mapped to CPU space.`,
+    };
+  }
+  const ownWidths = getNodeFdtCellWidths(node);
+  const childAddrCells = ownWidths.addressCells;
+  const childSizeCells = ownWidths.sizeCells;
+  const parentNode = node.parent === null ? undefined : byPath.get(node.parent);
+  const parentAddrCells = getNodeFdtCellWidths(parentNode).addressCells;
+  if (
+    childAddrCells === null ||
+    childSizeCells === null ||
+    parentAddrCells === null
+  ) {
+    return {
+      kind: "untranslated",
+      reason: `ranges at ${node.path} has unsupported cell widths.`,
+    };
+  }
+  const tupleCells = childAddrCells + parentAddrCells + childSizeCells;
+  const totalCells = cells !== null ? cells.length : ranges.bytes / 4;
+  if (
+    tupleCells === 0 ||
+    childSizeCells === 0 ||
+    totalCells > MAX_FDT_RANGE_CELLS ||
+    ranges.bytes % (tupleCells * 4) !== 0 ||
+    (cells !== null && cells.length % tupleCells !== 0)
+  ) {
+    return {
+      kind: "untranslated",
+      reason: `ranges at ${node.path} has unsupported cell widths.`,
+    };
+  }
+  const tuples: RangeTuple[] = [];
+  const readRangeCells = (offset: number, count: number): bigint =>
+    cells !== null
+      ? readUintCells(cells, offset, count)
+      : readHexCells(ranges.hex, offset, count);
+  for (let cell = 0; cell < totalCells; cell += tupleCells) {
+    tuples.push({
+      childStart: readRangeCells(cell, childAddrCells),
+      parentStart: readRangeCells(cell + childAddrCells, parentAddrCells),
+      length: readRangeCells(
+        cell + childAddrCells + parentAddrCells,
+        childSizeCells,
+      ),
+    });
+  }
+  return { kind: "translated", tuples };
+};
+
+const translateToCpuAddress = (
+  startParentPath: string | null,
+  rawAddress: bigint,
+  rawSize: bigint,
+  ctx: {
+    readonly byPath: ReadonlyMap<string, Devicetree["nodes"][number]>;
+    readonly mappings: ReadonlyMap<string, BusMapping>;
+  },
+): Result<bigint, "device_bus" | string> => {
+  let currentPath = startParentPath;
+  let currentAddr = rawAddress;
+  while (currentPath !== null) {
+    const mapping = ctx.mappings.get(currentPath);
+    const busNode = ctx.byPath.get(currentPath);
+    if (mapping === undefined || busNode === undefined) {
+      return err(`Missing parent node ${currentPath}`);
+    }
+    if (mapping.kind === "device_bus") return err("device_bus");
+    if (mapping.kind === "untranslated") return err(mapping.reason);
+    if (mapping.kind === "translated") {
+      let matchedTuple: RangeTuple | undefined;
+      for (const tuple of mapping.tuples) {
+        if (
+          currentAddr >= tuple.childStart &&
+          currentAddr + rawSize <= tuple.childStart + tuple.length
+        ) {
+          matchedTuple = tuple;
+          break;
+        }
+      }
+      if (matchedTuple === undefined) {
+        return err(
+          `Address 0x${currentAddr.toString(16)} is outside ranges of ${currentPath}.`,
+        );
+      }
+      currentAddr =
+        matchedTuple.parentStart + (currentAddr - matchedTuple.childStart);
+    }
+    currentPath = busNode.parent;
+  }
+  return ok(currentAddr);
+};
+
+const NON_MMIO_PREFIXES = [
+  "/cpus",
+  "/chosen",
+  "/aliases",
+  "/reserved-memory",
+  "/__symbols__",
+] as const;
+
+/**
+ * Build a dynamic hardware peripheral, memory, and child-device profile from a
+ * parsed Flattened Devicetree (`Devicetree`), validating parent links and `reg`
+ * encodings before translating bus `ranges`.
+ */
+export const hardwareProfileFromDevicetree = (
+  dt: Devicetree,
+): Result<CustomHardwareProfile, string> => {
+  const byPath = new Map(dt.nodes.map((node) => [node.path, node]));
+  const treeCheck = validateAcyclicDevicetree(dt.nodes, byPath);
+  if (!treeCheck.ok) return treeCheck;
+
+  const mappings = new Map(
+    dt.nodes.map((node) => [node.path, parseBusMapping(node, byPath)]),
+  );
+  const memory: BoardMemoryWindow[] = [];
+  const peripherals: CustomPeripheralWindow[] = [];
+  const devices: BoardDeviceAttachment[] = [];
+  const limitations = [...dt.limitations];
+  const controllerNameByPath = new Map<string, string>();
+  const deviceBindings: CustomDeviceControllerBinding[] = [];
+  const pendingBusChildren: {
+    readonly node: Devicetree["nodes"][number];
+    readonly parentPath: string;
+    readonly firstAddr: string;
+    readonly compatible: readonly string[];
+    readonly status: string | null;
+  }[] = [];
+
+  for (const node of dt.nodes) {
+    if (
+      node.path === "/" ||
+      NON_MMIO_PREFIXES.some(
+        (prefix) => node.path === prefix || node.path.startsWith(`${prefix}/`),
+      )
+    ) {
+      continue;
+    }
+    const regEntries = nodeProperty(node, "reg")?.derived.reg ?? null;
+    if (regEntries === null || regEntries.length === 0) continue;
+
+    const compatible = nodeProperty(node, "compatible")?.derived.strings ?? [];
+    const status = nodeProperty(node, "status")?.derived.strings?.[0] ?? null;
+    if (status === "disabled") continue;
+    const isMemory =
+      node.path === "/memory" ||
+      node.path.startsWith("/memory@") ||
+      compatible.includes("mmio-sram");
+
+    if (
+      node.parent !== null &&
+      mappings.get(node.parent)?.kind === "device_bus"
+    ) {
+      const firstAddr = regEntries[0]?.address ?? null;
+      if (firstAddr !== null) {
+        if (parseUnsignedBigInt(firstAddr) === null) {
+          return err(
+            `Devicetree node '${node.path}' has invalid reg address '${firstAddr}'`,
+          );
+        }
+        pendingBusChildren.push({
+          node,
+          parentPath: node.parent,
+          firstAddr,
+          compatible,
+          status,
+        });
+      }
+      continue;
+    }
+
+    for (const [regIndex, reg] of regEntries.entries()) {
+      if (reg.address === null || reg.size === null) continue;
+      const rawAddr = parseUnsignedBigInt(reg.address);
+      const rawSize = parseUnsignedBigInt(reg.size);
+      if (rawAddr === null || rawSize === null) {
+        return err(
+          `Devicetree node '${node.path}' has invalid reg entry (${String(reg.address)}, ${String(reg.size)})`,
+        );
+      }
+      if (rawSize <= 0n || rawSize > BigInt(Number.MAX_SAFE_INTEGER)) continue;
+
+      const translated = translateToCpuAddress(node.parent, rawAddr, rawSize, {
+        byPath,
+        mappings,
+      });
+      if (!translated.ok) {
+        if (translated.error !== "device_bus") {
+          limitations.push(translated.error);
+        }
+        continue;
+      }
+
+      const cpuAddr = translated.value;
+      const sizeBytes = Number(rawSize);
+      if (isMemory) {
+        memory.push({
+          id: regIndex === 0 ? node.path : `${node.path}#${regIndex}`,
+          name: node.path,
+          kind: "sram",
+          baseAddress: `0x${cpuAddr.toString(16)}`,
+          baseAddressValue: cpuAddr,
+          sizeBytes,
+          evidence: `DTB ${dt.artifact.sha256} memory node ${node.path}`,
+        });
+        continue;
+      }
+
+      const baseLabel = nodeShortName(node.path);
+      const name =
+        regEntries.length > 1
+          ? `${baseLabel}@0x${cpuAddr.toString(16)}#${regIndex}`
+          : `${baseLabel}@0x${cpuAddr.toString(16)}`;
+      if (!controllerNameByPath.has(node.path)) {
+        controllerNameByPath.set(node.path, name);
+      }
+      peripherals.push({
+        name,
+        controllerId: node.path,
+        baseAddress: `0x${cpuAddr.toString(16)}`,
+        baseAddressValue: cpuAddr,
+        sizeBytes,
+        bus: node.parent,
+        compatible,
+        status,
+        registers: [],
+      });
+    }
+  }
+
+  for (const child of pendingBusChildren) {
+    const controllerName = controllerNameByPath.get(child.parentPath) ?? null;
+    if (controllerName !== null) {
+      deviceBindings.push({
+        deviceId: child.node.path,
+        controllerId: child.parentPath,
+      });
+    }
+    devices.push({
+      id: child.node.path,
+      name: child.compatible[0] ?? nodeShortName(child.node.path),
+      kind: "listed_resource",
+      peripheralName: controllerName,
+      role: `Devicetree child at ${child.firstAddr}`,
+      kconfigDefault: child.status === null || child.status === "okay",
+      pins: [],
+      evidence: `DTB ${dt.artifact.sha256} node ${child.node.path}`,
+    });
+  }
+
+  return ok({
+    id: dt.summary.model ?? dt.summary.compatible?.[0] ?? dt.artifact.path,
+    sourceKind: "devicetree",
+    sourceSha256: dt.artifact.sha256,
+    model: dt.summary.model,
+    memory,
+    peripherals,
+    devices,
+    deviceBindings,
+    limitations,
+  });
+};
+
+const stripLiteralPrefix = (value: string, prefix: string | null): string =>
+  prefix !== null && value.startsWith(prefix)
+    ? value.slice(prefix.length)
+    : value;
+
+const projectSvdPeripheralWindow = (
+  block: SvdPeripheralBlock,
+): Result<CustomPeripheralWindow, string> => {
+  const expanded = block.expandedRegisters ?? [];
+  const registers: CustomPeripheralRegister[] = expanded.map((reg) => {
+    const srcMnemonicPrefix =
+      reg.sourcePeripheral !== block.name ? `${reg.sourcePeripheral}_` : null;
+    const srcNamePrefix =
+      reg.sourcePeripheral !== block.name ? `${reg.sourcePeripheral} ` : null;
+    const mnemonic = reg.name.startsWith(`${block.name}_`)
+      ? reg.name
+      : `${block.name}_${stripLiteralPrefix(reg.name, srcMnemonicPrefix)}`;
+    const rawDesc = reg.description ?? reg.name.replace(/\s+/gu, " ");
+    const name = rawDesc.startsWith(`${block.name} `)
+      ? rawDesc
+      : `${block.name} ${stripLiteralPrefix(rawDesc, srcNamePrefix)}`;
+    return { offset: reg.offset, mnemonic, name };
+  });
+
+  const inferredByteSpan = block.inferredByteSpan ?? 0n;
+  if (inferredByteSpan > BigInt(Number.MAX_SAFE_INTEGER)) {
+    return err(
+      `CMSIS-SVD peripheral '${block.name}' register span exceeds safe integer bounds`,
+    );
+  }
+  const inferredSize = inferredByteSpan > 0n ? Number(inferredByteSpan) : 0x400;
+
+  const hasDeclaredAddressBlocks = block.hasDeclaredAddressBlocks === true;
+  const addressBlocks: CustomPeripheralAddressBlock[] = [];
+  let maxBlockEnd = 0;
+  if (hasDeclaredAddressBlocks) {
+    for (const ab of block.rawAddressBlocks ?? []) {
+      const endNum = Number(ab.offset + ab.size);
+      const sizeNum = Number(ab.size);
+      if (!Number.isSafeInteger(endNum) || !Number.isSafeInteger(sizeNum)) {
+        return err(
+          `CMSIS-SVD peripheral '${block.name}' addressBlock exceeds safe integer bounds`,
+        );
+      }
+      if (endNum > maxBlockEnd) maxBlockEnd = endNum;
+      addressBlocks.push({ offset: ab.offset, sizeBytes: sizeNum });
+    }
+    if (
+      maxBlockEnd > 0 &&
+      block.baseAddress + BigInt(maxBlockEnd) > 0xffff_ffff_ffff_ffffn
+    ) {
+      return err(
+        `CMSIS-SVD peripheral '${block.name}' addressBlock exceeds 64-bit address bounds`,
+      );
+    }
+  }
+
+  return ok({
+    name: block.name,
+    controllerId: block.name,
+    baseAddress: `0x${block.baseAddress.toString(16)}`,
+    baseAddressValue: block.baseAddress,
+    sizeBytes: hasDeclaredAddressBlocks
+      ? Math.max(1, maxBlockEnd)
+      : inferredSize,
+    ...(hasDeclaredAddressBlocks ? { addressBlocks } : {}),
+    bus: block.groupName ?? null,
+    compatible: [],
+    status: "okay",
+    registers,
+  });
+};
+
+// Preserves parseCmsisSvd's separate allowances for expanded text (16 MiB),
+// emitted registers (32,768), and structural/lookup expansion steps (65,536).
+const MAX_CUSTOM_SVD_EXPANDED_REGISTERS = 32_768;
+const MAX_CUSTOM_SVD_EXPANSION_STEPS = 65_536;
+
+/**
+ * Parse a CMSIS-SVD XML description into a `CustomHardwareProfile` via the
+ * shared `firmwareSvdPeripherals` owner, preserving peripheral `<addressBlock>`
+ * spans, chained `derivedFrom` inheritance, `<cluster>` offsets, and `<dim>`
+ * register arrays under the shared firmware SVD budgets.
+ */
+export const parseCmsisSvd = (
+  xml: string,
+  options?: { readonly sha256?: string | null },
+): Result<CustomHardwareProfile, string> => {
+  if (typeof xml !== "string" || xml.trim().length === 0) {
+    return err("CMSIS-SVD input must be a non-empty XML string");
+  }
+  if (xml.length > MAX_SVD_XML_CHARS) {
+    return err("CMSIS-SVD input exceeds maximum 16 MiB text size");
+  }
+  const parsed = parseSvdPeripheralMap(xml, {
+    maxXmlNodes: MAX_SVD_XML_NODES,
+    maxExpandedChars: MAX_SVD_XML_CHARS,
+    maxExpandedRegisters: MAX_CUSTOM_SVD_EXPANDED_REGISTERS,
+    maxExpansionSteps: MAX_CUSTOM_SVD_EXPANSION_STEPS,
+    includeDetails: true,
+    strictAddressBlocks: true,
+  });
+  if (!parsed.ok) {
+    return err(parsed.error.message);
+  }
+  if (parsed.value.hasPeripheralsSection === false) {
+    return err("CMSIS-SVD <device> does not contain a <peripherals> section");
+  }
+  if (parsed.value.peripherals.length === 0) {
+    return err(
+      parsed.value.skipped[0] ??
+        "CMSIS-SVD <peripherals> did not define any valid peripheral",
+    );
+  }
+
+  const peripherals: CustomPeripheralWindow[] = [];
+  for (const block of parsed.value.peripherals) {
+    const projected = projectSvdPeripheralWindow(block);
+    if (!projected.ok) return projected;
+    peripherals.push(projected.value);
+  }
+
+  const deviceName = parsed.value.deviceName ?? "svd-device";
+  return ok({
+    id: deviceName,
+    sourceKind: "cmsis_svd",
+    sourceSha256: options?.sha256 ?? null,
+    model: deviceName,
+    memory: [],
+    peripherals,
+    devices: [],
+    limitations: [...parsed.value.skipped],
+  });
+};
