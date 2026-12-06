@@ -935,6 +935,7 @@
 * **macho:** share fixup decode progress fields ([#17214](https://github.com/morluto/rea/issues/17214)) ([3cd232e](https://github.com/morluto/rea/commit/3cd232eeeb0901df248d9db623b20a025be932be))
 * **macho:** share image table declaration checks ([#15551](https://github.com/morluto/rea/issues/15551)) ([78bd463](https://github.com/morluto/rea/commit/78bd463b3e40613fe7c1099e867b4a0447ad6661))
 * **macho:** share legacy pointer resolution ([#16036](https://github.com/morluto/rea/issues/16036)) ([617ef1a](https://github.com/morluto/rea/commit/617ef1a3366aa61470eaccda899cc3f3624502c1))
+* **macho:** share the truncated header diagnostic ([#17524](https://github.com/morluto/rea/issues/17524)) ([b67e667](https://github.com/morluto/rea/commit/b67e667477f9ceaf5a11c694e4210013754787f6))
 * **macos-pkg:** emit retained PackageInfo fields directly ([#16731](https://github.com/morluto/rea/issues/16731)) ([80be901](https://github.com/morluto/rea/commit/80be901897a1c30754cd912c06f9ef19691bf204))
 * **macos-pkg:** report XAR recovery at refusal ([#15497](https://github.com/morluto/rea/issues/15497)) ([2cb2c80](https://github.com/morluto/rea/commit/2cb2c80ce01e4e213f5e7382967f0f0a5c680ed3))
 * **macos-pkg:** share XAR entry metadata projection ([#16238](https://github.com/morluto/rea/issues/16238)) ([618ae7f](https://github.com/morluto/rea/commit/618ae7fef34ea1c7fc222cecf828a6adb4b0f0b9))
