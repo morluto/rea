@@ -22,13 +22,26 @@ const token = (value: number): number[] => [
  * External.Painter.Paint(External.Shade, Demo.Mode), loads a GUID literal and
  * another string, and calls Use with a value merged from two branches.
  */
-export const featureAssembly = (): Buffer => {
+export interface FeatureAssemblyOptions {
+  /** Mode is `: uint` with Advanced = 0xffffffff, pushed as ldc.i4.m1. */
+  readonly unsigned?: boolean;
+  /** Use(Mode)'s parameter carries a modopt before its type. */
+  readonly modifier?: boolean;
+  /** Use's body header is malformed. */
+  readonly brokenUse?: boolean;
+  /** Mode is nested in Program. */
+  readonly nested?: boolean;
+}
+
+export const featureAssembly = (
+  options: FeatureAssemblyOptions = {},
+): Buffer => {
   const { offsets } = managedUserStringHeap(USER_STRINGS);
   const literal = (index: number) => token(0x7000_0000 | offsets[index]!);
   const use = token(0x0600_0001);
   // One instruction per row, with its IL offset.
   const main = [
-    [0x1b], // 0: ldc.i4.5
+    [options.unsigned === true ? 0x15 : 0x1b], // 0: ldc.i4.5, or ldc.i4.m1
     [0x28, ...use], // 1: call Use(Mode)
     [0x18], // 6: ldc.i4.2
     [0x16], // 7: ldc.i4.0
@@ -58,9 +71,11 @@ export const featureAssembly = (): Buffer => {
     types: [
       {
         name: "Mode",
-        namespace: "Demo",
+        // A nested type has no namespace of its own.
+        namespace: options.nested === true ? "" : "Demo",
         extendsRaw: (2 << 2) | 1,
-        flags: 0x0000_0101,
+        // Sealed; public, or nested public.
+        flags: options.nested === true ? 0x0000_0102 : 0x0000_0101,
         fieldList: 1,
         methodList: 1,
       },
@@ -73,7 +88,11 @@ export const featureAssembly = (): Buffer => {
       },
     ],
     fields: [
-      { name: "value__", flags: 0x0606, signature: Buffer.from([0x06, 0x08]) },
+      {
+        name: "value__",
+        flags: 0x0606,
+        signature: Buffer.from([0x06, options.unsigned === true ? 0x09 : 0x08]),
+      },
       {
         name: "Simple",
         flags: 0x8056,
@@ -87,14 +106,29 @@ export const featureAssembly = (): Buffer => {
     ],
     // HasConstant coded indexes: Field row n is n << 2.
     constants: [
-      { typeCode: 0x08, parentRaw: 2 << 2, value: Buffer.alloc(4) },
-      { typeCode: 0x08, parentRaw: 3 << 2, value: Buffer.from([5, 0, 0, 0]) },
+      {
+        typeCode: options.unsigned === true ? 0x09 : 0x08,
+        parentRaw: 2 << 2,
+        value: Buffer.alloc(4),
+      },
+      {
+        typeCode: options.unsigned === true ? 0x09 : 0x08,
+        parentRaw: 3 << 2,
+        value: Buffer.from(
+          options.unsigned === true ? [255, 255, 255, 255] : [5, 0, 0, 0],
+        ),
+      },
     ],
     methods: [
       {
         name: "Use",
-        signature: Buffer.from([0x00, 0x01, 0x01, 0x11, mode]),
-        body: tiny([0x2a]),
+        // modopt(System.Object) is TypeRef row 3.
+        signature: Buffer.from(
+          options.modifier === true
+            ? [0x00, 0x01, 0x01, 0x20, (3 << 2) | 1, 0x11, mode]
+            : [0x00, 0x01, 0x01, 0x11, mode],
+        ),
+        body: options.brokenUse === true ? Buffer.from([0x00]) : tiny([0x2a]),
       },
       { name: "Main", body: tiny(main) },
     ],
@@ -107,5 +141,6 @@ export const featureAssembly = (): Buffer => {
       },
     ],
     userStrings: USER_STRINGS,
+    ...(options.nested === true ? { nestedClasses: [[1, 2] as const] } : {}),
   });
 };

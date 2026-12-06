@@ -1,7 +1,10 @@
 import { expect, it } from "vitest";
 import { ParseFailureError } from "../../domain/parseFailure.js";
 import { buildNativePeFixture } from "../ManagedPe.fixture.js";
-import { featureAssembly } from "../../../tests/fixtures/featureAssembly.js";
+import {
+  FIXTURE_GUID,
+  featureAssembly,
+} from "../../../tests/fixtures/featureAssembly.js";
 import { inventoryManagedFeatures } from "./ManagedFeatureInventory.js";
 
 const inventory = (bytes: Buffer, maxEntries = 1024, maxTextBytes = 1 << 20) =>
@@ -97,4 +100,61 @@ it("refuses an inventory above max_entries or max_text_bytes by name", () => {
 
 it("refuses a file without a CLI header", () => {
   expect(() => inventory(buildNativePeFixture())).toThrow(ParseFailureError);
+});
+
+it("names an unsigned enum's member from the bit pattern its constant pushes", () => {
+  const result = inventory(featureAssembly({ unsigned: true }));
+  expect(result.enums[0]).toMatchObject({
+    underlying_type: "u4",
+    members: [
+      { name: "Simple", value: "0" },
+      { name: "Advanced", value: "4294967295" },
+    ],
+  });
+  expect(result.enum_arguments[0]).toMatchObject({
+    value: "4294967295",
+    member: "Advanced",
+  });
+});
+
+it("reads a modified enum parameter's type from the signature, not its rendering", () => {
+  const result = inventory(featureAssembly({ modifier: true }));
+  expect(result.enum_arguments[0]).toMatchObject({
+    enum: "Demo.Mode",
+    member: "Advanced",
+    callee: "Demo.Program.Use",
+  });
+});
+
+it("counts a malformed method body and keeps the rest of the inventory", () => {
+  const result = inventory(featureAssembly({ brokenUse: true }));
+  expect(result.coverage).toEqual({
+    status: "partial",
+    methods: 2,
+    undecoded_methods: 1,
+  });
+  expect(result.enums).toHaveLength(1);
+  expect(result.enum_arguments).toHaveLength(3);
+});
+
+it("keeps a literal's metadata issue in coverage", () => {
+  const bytes = featureAssembly();
+  // Clear the GUID literal's required terminal flag.
+  const text = Buffer.from(FIXTURE_GUID, "utf16le");
+  const at = bytes.indexOf(text) + text.length;
+  expect(bytes[at]).toBe(1);
+  bytes[at] = 0;
+  const result = inventory(bytes);
+  expect(result.guid_literals).toHaveLength(1);
+  expect(result.coverage.status).toBe("partial");
+});
+
+it("names a nested enum the same way in its definition and at its call sites", () => {
+  const result = inventory(featureAssembly({ nested: true }));
+  const name = result.enums[0]?.type;
+  expect(name).toBe("Demo.Program/Mode");
+  expect(result.enum_arguments[0]).toMatchObject({
+    enum: name,
+    member: "Advanced",
+  });
 });
