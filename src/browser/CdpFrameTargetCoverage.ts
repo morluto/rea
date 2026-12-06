@@ -3,6 +3,25 @@ import { appendToMapList } from "../domain/appendToMapList.js";
 import { cdpStringValue, recordValue } from "./CdpCaptureValues.js";
 import type { CdpCaptureCompleteness } from "./CdpCaptureCompleteness.js";
 
+/** Target order is not ancestry order; descendants can precede their parent. */
+const descendantFrameTargets = (
+  children: ReadonlyMap<string, readonly string[]>,
+  roots: readonly string[],
+): Set<string> => {
+  const pending = [...roots];
+  const visited = new Set(roots);
+  const descendants = new Set<string>();
+  for (let index = 0; index < pending.length; index++) {
+    for (const child of children.get(pending[index]!) ?? []) {
+      descendants.add(child);
+      if (visited.has(child)) continue;
+      visited.add(child);
+      pending.push(child);
+    }
+  }
+  return descendants;
+};
+
 /**
  * A page session's frame tree and DOM snapshot omit out-of-process child
  * documents. Target.getTargets reports those separate iframe targets instead.
@@ -24,6 +43,8 @@ export const recordCdpFrameTargetCoverage = (
     return;
   }
   const children = new Map<string, string[]>();
+  const iframeIds = new Set<string>();
+  const otherPageIds: string[] = [];
   let unattributed = false;
   for (const value of targets) {
     const target = recordValue(value);
@@ -32,8 +53,10 @@ export const recordCdpFrameTargetCoverage = (
       unattributed = true;
       continue;
     }
-    if (type !== "iframe") continue;
     const id = cdpStringValue(target.targetId);
+    if (type === "page" && id && id !== selectedTargetId && !frameIds.has(id))
+      otherPageIds.push(id);
+    if (type !== "iframe") continue;
     const parentTargetId = cdpStringValue(target.parentId);
     const parentFrameId = cdpStringValue(target.parentFrameId);
     const parents = [parentTargetId, parentFrameId].filter(
@@ -43,21 +66,16 @@ export const recordCdpFrameTargetCoverage = (
       unattributed = true;
       continue;
     }
+    iframeIds.add(id);
     for (const parent of parents) appendToMapList(children, parent, id);
   }
-  // Target order is not ancestry order; descendants can precede their parent.
-  const pending = [selectedTargetId, ...frameIds];
-  const visited = new Set<string>();
-  const omitted = new Set<string>();
-  for (let index = 0; index < pending.length; index++) {
-    const parent = pending[index]!;
-    if (visited.has(parent)) continue;
-    visited.add(parent);
-    for (const child of children.get(parent) ?? []) {
-      omitted.add(child);
-      pending.push(child);
-    }
-  }
+  const omitted = descendantFrameTargets(children, [
+    selectedTargetId,
+    ...frameIds,
+  ]);
+  const foreign = descendantFrameTargets(children, otherPageIds);
+  for (const id of iframeIds)
+    if (!omitted.has(id) && !foreign.has(id)) unattributed = true;
   if (omitted.size === 0 && !unattributed) return;
   for (const section of sections) completeness.attachLimited(section);
   if (omitted.size > 0)
@@ -66,6 +84,6 @@ export const recordCdpFrameTargetCoverage = (
     );
   if (unattributed)
     limitations.push(
-      "The browser target inventory contains an invalid target or an iframe without usable identity or parent relationships; this page-session capture cannot establish whether its child-frame coverage is complete.",
+      "The browser target inventory contains an invalid target or an iframe whose page ownership could not be established; this page-session capture cannot establish whether its child-frame coverage is complete.",
     );
 };

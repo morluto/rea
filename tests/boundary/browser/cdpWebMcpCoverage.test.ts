@@ -8,6 +8,7 @@ import { trackBrowser } from "./cdpBrowserProvider.support.js";
 it.each([
   { parentId: "allowed-page", limited: true },
   { parentId: "another-page", limited: false },
+  { parentId: "missing-page", limited: true },
 ])(
   "qualifies WebMCP replay coverage for separate iframe targets (%j)",
   async ({ parentId, limited }) => {
@@ -28,6 +29,7 @@ it.each([
           return {
             targetInfos: [
               { type: "iframe", targetId: "remote-child", parentId },
+              { type: "page", targetId: "another-page" },
             ],
           };
         return undefined;

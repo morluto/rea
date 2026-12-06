@@ -95,6 +95,7 @@ it("follows remote-frame ancestry in any target order and ignores another page's
         parentId: "foreign-child",
       },
       { type: "iframe", targetId: "foreign-child", parentId: "another-page" },
+      { type: "page", targetId: "another-page" },
     ],
   }));
   for (const section of ["frames", "dom", "accessibility", "resources"])
@@ -105,15 +106,24 @@ it("follows remote-frame ancestry in any target order and ignores another page's
 
 it.each([
   { type: "iframe", targetId: "unattributed" },
+  { type: "iframe", targetId: "orphan", parentId: "missing-parent" },
+  { type: "iframe", targetId: "cycle", parentId: "cycle" },
   { type: "iframe", targetId: "", parentFrameId: "frame-main" },
   null,
 ])(
   "keeps frame coverage unknown for an unattributed target %j",
   async (target) => {
-    const { completeness } = await capture(() => ({ targetInfos: [target] }));
+    const { completeness, inspection } = await capture(() => ({
+      targetInfos: [target],
+    }));
     expect(completeness.attach_limited_sections).toEqual(
       expect.arrayContaining(["frames", "dom", "accessibility"]),
     );
+    const diff = compareWebCaptures({
+      before: { inspection, webmcp: null },
+      after: { inspection: structuredClone(inspection), webmcp: null },
+    });
+    expect(diff.dimensions.dom_structure.status).toBe("unknown");
   },
 );
 
