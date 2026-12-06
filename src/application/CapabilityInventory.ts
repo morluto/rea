@@ -7,6 +7,7 @@ import {
   FIRMWARE_TOOL_REQUIREMENTS,
 } from "../contracts/firmware/firmwareToolRequirements.js";
 import { CALL_RELATIONSHIP_TRAVERSALS } from "./CallRelationshipTraversal.js";
+import { BINARY_OVERVIEW_SOURCES } from "./BinaryOverviewSources.js";
 import { ADDRESS_CONTEXT_FACET_OPERATIONS } from "./AnalysisContextQueries.js";
 import { NATIVE_DISPATCH_METADATA_SOURCES } from "./native/NativeDispatchMetadataInspection.js";
 import { NATIVE_UI_ACTION_OPERATIONS } from "./native/NativeUiActionTrace.js";
@@ -285,13 +286,12 @@ const ENHANCED_REQUIREMENTS: ReadonlyMap<string, ProviderComposition> = new Map(
       "xrefs",
     ],
     binary_overview: [
-      { optional: "read_binary_inventory_summary" },
-      ["current_document", "list_documents"],
+      { optional: BINARY_OVERVIEW_SOURCES.aggregate },
+      BINARY_OVERVIEW_SOURCES.document,
       {
         parallel: [
           { optional: "list_segments" },
-          "list_procedures",
-          "list_strings",
+          ...BINARY_OVERVIEW_SOURCES.inventories,
         ],
       },
     ],
@@ -1099,14 +1099,18 @@ const descriptorRemediation = (descriptor: UnavailableDescriptor): string =>
 const selectionRequiredAvailability = (
   { eligible }: SelectionContext,
   requirements: readonly (string | readonly string[])[],
+  aggregateAlternative?: AnalysisOperation,
 ): Availability | undefined => {
   const providerIds = eligible
-    .filter(({ operations }) =>
-      requirements.every((requirement) =>
-        typeof requirement === "string"
-          ? operations.has(requirement)
-          : requirement.some((operation) => operations.has(operation)),
-      ),
+    .filter(
+      ({ operations }) =>
+        (aggregateAlternative !== undefined &&
+          operations.has(aggregateAlternative)) ||
+        requirements.every((requirement) =>
+          typeof requirement === "string"
+            ? operations.has(requirement)
+            : requirement.some((operation) => operations.has(operation)),
+        ),
     )
     .map(({ providerId }) => providerId);
   if (providerIds.length === 0) return undefined;
@@ -1121,9 +1125,11 @@ const composedAvailability = (
   selection: SelectionContext,
   descriptors: ReadonlyMap<string, ProviderDescriptor>,
 ): Availability => {
+  const aggregateAlternative =
+    name === "binary_overview" ? BINARY_OVERVIEW_SOURCES.aggregate : undefined;
   if (
-    name === "binary_overview" &&
-    descriptors.get("read_binary_inventory_summary")?.available === true
+    aggregateAlternative !== undefined &&
+    descriptors.get(aggregateAlternative)?.available === true
   )
     return { reason: "available", remediation: null };
   const requirements = ENHANCED_REQUIREMENTS.get(name);
@@ -1140,8 +1146,12 @@ const composedAvailability = (
           descriptors,
           selection,
         )
-      : composedAvailabilityFor(requirements, descriptors, selection)
-          .availability;
+      : composedAvailabilityFor(
+          requirements,
+          descriptors,
+          selection,
+          aggregateAlternative,
+        ).availability;
   if (name !== "trace_native_values") return result;
   const source = descriptors.get("analyze_function");
   if (source?.available !== true) return result;
@@ -1173,6 +1183,7 @@ const composedAvailabilityFor = (
   requirements: CompositionRequirements,
   descriptors: ReadonlyMap<string, ProviderDescriptor>,
   selection?: SelectionContext,
+  aggregateAlternative?: AnalysisOperation,
 ): {
   readonly availability: Availability;
   readonly missingOperations: readonly AnalysisOperation[];
@@ -1213,6 +1224,7 @@ const composedAvailabilityFor = (
       ? selectionRequiredAvailability(
           selection,
           unmet.map(({ operations }) => operations),
+          aggregateAlternative,
         )
       : undefined;
   if (pending !== undefined)

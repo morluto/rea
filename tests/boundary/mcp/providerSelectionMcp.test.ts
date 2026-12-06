@@ -26,8 +26,10 @@ import type { BinarySession } from "../../../src/application/binary/BinarySessio
 
 import {
   createAnalysisExecution,
+  type AnalysisOperation,
   type AnalysisProviderCandidate,
   type AnalysisProviderInspectionOptions,
+  type CapabilityDescriptor,
   type ProviderIdentity,
 } from "../../../src/ports/AnalysisProvider.js";
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
@@ -406,6 +408,126 @@ const expectRefreshedExplicitBinding = async (mcp: Client): Promise<void> => {
 };
 
 describe("provider selection over MCP", () => {
+  it.each([
+    { ghidra: "unavailable", choices: ["hopper", "ida"], selected: "ida" },
+    { ghidra: "absent", choices: ["hopper", "ida"], selected: "hopper" },
+    {
+      ghidra: "available",
+      choices: ["ghidra", "hopper", "ida"],
+      selected: "ghidra",
+    },
+  ])(
+    "offers every provider with a complete binary overview source when Ghidra is $ghidra",
+    async ({ ghidra, choices, selected }) => {
+      const target = await createStubHopperProject("rea-overview-provider-");
+      const starts: string[] = [];
+      const overviewResult = {
+        document: "fixture",
+        procedure_count: 0,
+        string_count: 0,
+      };
+      const observations: Partial<Record<AnalysisOperation, unknown>> = {
+        read_binary_inventory_summary: overviewResult,
+        current_document: "fixture",
+        list_documents: ["fixture"],
+      };
+      const overviewCandidate = (
+        id: string,
+        operations: readonly CapabilityDescriptor["operation"][],
+        available = true,
+      ): AnalysisProviderCandidate => {
+        const provider = candidate(id, starts, available);
+        return {
+          ...provider,
+          capabilities: () =>
+            operations.map((operation) => ({
+              ...capability(provider.identity()),
+              operation,
+            })),
+          createClient: (binary, profile, context) => {
+            const client = provider.createClient(binary, profile, context);
+            return {
+              ...client,
+              execute: (operation) =>
+                Promise.resolve(
+                  ok(
+                    createAnalysisExecution(
+                      observations[operation] ?? [],
+                      profile?.provider ?? provider.identity(),
+                    ),
+                  ),
+                ),
+            };
+          },
+        };
+      };
+      const session = composeBinarySession(
+        new AnalysisProviderRegistry([
+          overviewCandidate("ida", [
+            "list_documents",
+            "list_procedures",
+            "list_strings",
+          ]),
+          overviewCandidate("partial", ["current_document", "list_procedures"]),
+          overviewCandidate("hopper", [
+            "current_document",
+            "list_procedures",
+            "list_strings",
+          ]),
+          ...(ghidra === "absent"
+            ? []
+            : [
+                overviewCandidate(
+                  "ghidra",
+                  ["read_binary_inventory_summary"],
+                  ghidra === "available",
+                ),
+              ]),
+        ]),
+      );
+      const { client } = await createApplicationMcpHarness({ session });
+      const open = (provider_id: string) =>
+        client.callTool({
+          name: "open_binary",
+          arguments: { path: target, provider_id },
+        });
+      const overview = () =>
+        client.callTool({ name: "binary_overview", arguments: {} });
+
+      expect((await open("auto")).isError).not.toBe(true);
+      const pending = await overview();
+      expect(pending.isError).toBe(true);
+      expect(parseMcpToolError(pending)).toMatchObject({
+        error: {
+          code: "capability_unavailable",
+          details: {
+            operation: "binary_overview",
+            selection_reason: "ambiguous",
+            candidate_ids: choices,
+          },
+        },
+      });
+      const status = await sessionStatusOf(client, { detail: "summary" });
+      expect(
+        expandToolAvailability(status.parsed.tool_availability).find(
+          ({ name }) => name === "binary_overview",
+        ),
+      ).toMatchObject({
+        reason: "provider_selection_required",
+        remediation: expect.stringContaining(`one of: ${choices.join(", ")}.`),
+      });
+      expect(starts).toEqual([]);
+
+      expect((await open(selected)).isError).not.toBe(true);
+      const observed = await overview();
+      expect(observed.isError).not.toBe(true);
+      expect(structured(observed)).toMatchObject({
+        normalized_result: overviewResult,
+      });
+      expect(starts).toEqual([selected]);
+    },
+  );
+
   it("keeps open_binary and binary_session binding semantics exact", async () => {
     const target = await createStubHopperProject("rea-provider-mcp-");
     const starts: string[] = [];

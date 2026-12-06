@@ -640,13 +640,18 @@ export class AnalysisProviderRegistry {
   unboundOperationError(
     operation: string,
     selection: AnalysisProviderSelection,
+    supportsOperation: (hasOperation: (name: string) => boolean) => boolean = (
+      hasOperation,
+    ) => hasOperation(operation),
   ): ProviderSelectionError {
     const pending = selection.selectionState === "selection_required";
     const choices = pending
       ? pendingProviderCandidates(selection).filter(({ capabilities }) =>
-          capabilities.some(
-            (capability) =>
-              capability.available && capability.operation === operation,
+          supportsOperation((name) =>
+            capabilities.some(
+              (capability) =>
+                capability.available && capability.operation === name,
+            ),
           ),
         )
       : selection.candidates;
