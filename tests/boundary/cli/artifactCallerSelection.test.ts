@@ -7,6 +7,7 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createSingleEntryZip } from "../../fixtures/zipNames.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 
 cliTest.skipIf(process.platform === "win32")(
   "retains the selected archive alias without changing inventory identity",
@@ -99,5 +100,43 @@ cliTest(
       ],
     });
     expect(next.exitCode).toBe(0);
+  },
+);
+
+cliTest(
+  "identifies a Git LFS pointer instead of its missing artifact",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-lfs-pointer-");
+    const path = join(root, "texture.ktx2");
+    const oid = "a".repeat(64);
+    const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${oid}\nsize 261536\n`;
+    await writeFile(path, pointer);
+
+    const call = await cli.sharedMcpCall!();
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    expect(inspected.exitCode).not.toBe(0);
+    const response = await call("inspect_artifact", { path });
+    expect(response.isError).toBe(true);
+
+    const expected = {
+      message: expect.stringContaining("Git LFS pointer"),
+      remediation: { action: expect.stringContaining("materialized") },
+    };
+    const { error: mcpError } = parseMcpToolError(response);
+    for (const result of [inspected.json, mcpError]) {
+      expect(result).toMatchObject(expected);
+      expect(JSON.stringify(result)).toContain(`sha256:${oid}`);
+      expect(JSON.stringify(result)).toContain("261536");
+    }
+    expect(await readFile(path, "utf8")).toBe(pointer);
+
+    await writeFile(path, pointer.replace("size 261536", "size 26x"));
+    const invalid = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    expect(invalid.exitCode).not.toBe(0);
+    expect(JSON.stringify(invalid.json)).not.toContain("Git LFS pointer");
   },
 );
