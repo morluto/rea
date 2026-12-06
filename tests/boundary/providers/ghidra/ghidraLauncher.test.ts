@@ -537,7 +537,7 @@ describe("Ghidra RISC-V load preparation arguments", () => {
         compilerSpecId: "gcc",
       },
       seedPath: "/tmp/runtime/seeds/seeds.tsv",
-      disabledAnalyzers: ["Decompiler Parameter ID"],
+      disabledAnalyzersPath: "/tmp/runtime/disabled-analyzers.txt",
     };
     const script = "/package/bridge/ReaGhidraPrepareElfLoad.java";
     expect(ghidraHeadlessArguments(base)).not.toContain(script);
@@ -797,18 +797,13 @@ describe("Ghidra disabled analyzers", () => {
       ...base,
       dosCom: { loader: "ComLoader" },
       seedPath: posix.join("/tmp/runtime/seeds", "seeds.tsv"),
-      disabledAnalyzers: [
-        "Objective-C Message Analyzer",
-        "Decompiler Switch Analysis",
-      ],
+      disabledAnalyzersPath: "/tmp/runtime/disabled-analyzers.txt",
     });
     const options = arguments_.indexOf(
       posix.join("/package/bridge", "ReaGhidraAnalysisOptions.java"),
     );
     expect(arguments_[options - 1]).toBe("-preScript");
-    expect(arguments_[options + 1]).toBe(
-      "Objective-C Message Analyzer,Decompiler Switch Analysis",
-    );
+    expect(arguments_[options + 1]).toBe("/tmp/runtime/disabled-analyzers.txt");
     const prepare = arguments_.indexOf(
       posix.join("/package/bridge", "ReaGhidraPrepareCom.java"),
     );
@@ -821,24 +816,24 @@ describe("Ghidra disabled analyzers", () => {
     expect(options).toBeLessThan(arguments_.indexOf("-postScript"));
   });
 
-  it("passes the Windows script path and one literal analyzer argument", () => {
+  it("passes the Windows script path and runtime analyzer file path", () => {
     const arguments_ = ghidraHeadlessArguments({
       ...base,
       platform: "win32",
       bridgeScriptPath: "C:\\package\\bridge\\ReaGhidraBridge.java",
-      disabledAnalyzers: ["Objective-C Message Analyzer"],
+      disabledAnalyzersPath: "C:\\REA Runtime\\disabled-analyzers.txt",
     });
     const script = "C:\\package\\bridge\\ReaGhidraAnalysisOptions.java";
     const options = arguments_.indexOf(script);
     expect(arguments_.slice(options - 1, options + 2)).toEqual([
       "-preScript",
       script,
-      "Objective-C Message Analyzer",
+      "C:\\REA Runtime\\disabled-analyzers.txt",
     ]);
     expect(options).toBeLessThan(arguments_.indexOf("-postScript"));
   });
 
-  it("keeps the invocation byte-identical with no configured analyzer names", () => {
+  it("keeps the invocation byte-identical with no disabled analyzer file path", () => {
     const arguments_ = ghidraHeadlessArguments(base);
     expect(arguments_).toEqual([
       "/tmp/project",
@@ -859,9 +854,6 @@ describe("Ghidra disabled analyzers", () => {
       "/package/bridge/ReaGhidraBridge.java",
       "/tmp/session.json",
     ]);
-    expect(ghidraHeadlessArguments({ ...base, disabledAnalyzers: [] })).toEqual(
-      arguments_,
-    );
   });
 });
 
@@ -931,7 +923,7 @@ describe("Ghidra existing project", () => {
     [{ elfImageBase: "0" }, "existing_project_elf_image_base"],
     [{ seedPath: "/tmp/runtime/seeds/seeds.tsv" }, "existing_project_analysis"],
     [
-      { disabledAnalyzers: ["Decompiler Parameter ID"] },
+      { disabledAnalyzersPath: "/tmp/runtime/disabled-analyzers.txt" },
       "existing_project_analysis",
     ],
   ] as const)(
@@ -1289,6 +1281,39 @@ describe("Ghidra Windows batch command construction", () => {
     );
   });
 
+  it("passes the quoted disabled analyzer file path tuple in the Windows batch command", () => {
+    const arguments_ = ghidraHeadlessArguments({
+      platform: "win32",
+      projectRoot: "C:\\REA Runtime\\project",
+      targetPath: "C:\\REA Runtime\\target.exe",
+      bridgeScriptPath: "C:\\package\\bridge\\ReaGhidraBridge.java",
+      descriptorPath: "C:\\REA Runtime\\session.json",
+      ghidraLogPath: "C:\\REA Runtime\\ghidra.log",
+      scriptLogPath: "C:\\REA Runtime\\script.log",
+      disabledAnalyzersPath: "C:\\REA Runtime\\disabled-analyzers.txt",
+    });
+    const script = "C:\\package\\bridge\\ReaGhidraAnalysisOptions.java";
+    const options = arguments_.indexOf(script);
+    expect(arguments_.slice(options - 1, options + 2)).toEqual([
+      "-preScript",
+      script,
+      "C:\\REA Runtime\\disabled-analyzers.txt",
+    ]);
+
+    const command = ghidraHeadlessCommand({
+      environment: {},
+      platform: "win32",
+      analyzeHeadlessPath:
+        "C:\\Program Files\\Ghidra 12.2\\support\\analyzeHeadless.bat",
+      arguments: arguments_,
+      comSpec: "C:\\Windows\\System32\\cmd.exe",
+    });
+
+    expect(command.arguments[5]).toContain(
+      '"-preScript" "C:\\package\\bridge\\ReaGhidraAnalysisOptions.java" "C:\\REA Runtime\\disabled-analyzers.txt"',
+    );
+  });
+
   it.each(["C:\\targets\\%TEMP%\\fixture.exe", 'C:\\targets\\fixture".exe'])(
     "rejects a Windows command-interpreter path: %s",
     (targetPath) => {
@@ -1492,6 +1517,293 @@ describe("Ghidra GameCube DOL section file", () => {
       expect(spawnProcess).toHaveBeenCalledOnce();
       const sectionPath = join(runtime.path, "gamecube-dol-sections.txt");
       expect(await readFile(sectionPath, "utf8")).toBe(sectionFile);
+    },
+  );
+});
+
+describe("Ghidra disabled analyzers file", () => {
+  it.skipIf(process.platform === "win32")(
+    "writes parenthesized analyzer names to a POSIX runtime file and passes only its path",
+    async () => {
+      const parent = await createTestTempDirectory("rea-disabled-posix-");
+      const runtime = await createGhidraTestRuntime(parent);
+      runtimes.push(runtime);
+      const launchedHeadlessArguments: string[][] = [];
+      const spawnProcess = vi.fn(async () => {
+        throw new Error("fixture stops before process creation");
+      });
+      const javaHome = "/opt/fixture-jdk";
+      const launcher = new GhidraHeadlessLauncher({
+        environment: process.env,
+        platform: "darwin",
+        configurationDirectoryName: "ghidra_12.2_PUBLIC",
+        analyzeHeadlessPath: fixturePath,
+        javaHome,
+        bridgeScriptPath: join(parent, "ReaGhidraBridge.java"),
+        javaLaunch: async (launchOptions) => {
+          launchedHeadlessArguments.push([...launchOptions.arguments]);
+          return {
+            command: join(javaHome, "bin", "java"),
+            arguments: [],
+            environment: {},
+          };
+        },
+        spawnProcess,
+        disabledAnalyzers: [
+          "Objective-C Message Analyzer",
+          "Windows x86 Thread Environment Block (TEB) Analyzer",
+        ],
+      });
+      await launcher.launch(
+        {
+          runtimeRoot: runtime.path,
+          transport: "unix-socket",
+          endpointPath: join(runtime.path, "bridge.sock"),
+          token: "token-for-disabled-test",
+          runId: "d6fcbb66-e829-4ff6-a535-0035aec63139",
+          targetPath: "/tmp/fixture.exe",
+          targetSha256: "c".repeat(64),
+          providerVersion: "12.2",
+          profileDigest: "a".repeat(64),
+        },
+        { resourceScope: createTestArtifactResourceScope() },
+      );
+      expect(spawnProcess).toHaveBeenCalledOnce();
+      const disabledPath = join(runtime.path, "disabled-analyzers.txt");
+      expect(await readFile(disabledPath, "utf8")).toBe(
+        "Objective-C Message Analyzer\nWindows x86 Thread Environment Block (TEB) Analyzer\n",
+      );
+      const args = launchedHeadlessArguments[0] ?? [];
+      const scriptIndex = args.indexOf(
+        posix.join(parent, "ReaGhidraAnalysisOptions.java"),
+      );
+      expect(scriptIndex).toBeGreaterThan(0);
+      expect(args[scriptIndex + 1]).toBe(disabledPath);
+      expect(args.join("\0")).not.toContain(
+        "Windows x86 Thread Environment Block (TEB) Analyzer",
+      );
+
+      const emptyRuntime = await createGhidraTestRuntime(parent);
+      runtimes.push(emptyRuntime);
+      const emptyArgs: string[][] = [];
+      const emptyLauncher = new GhidraHeadlessLauncher({
+        environment: process.env,
+        platform: "darwin",
+        configurationDirectoryName: "ghidra_12.2_PUBLIC",
+        analyzeHeadlessPath: fixturePath,
+        javaHome,
+        bridgeScriptPath: join(parent, "ReaGhidraBridge.java"),
+        javaLaunch: async (launchOptions) => {
+          emptyArgs.push([...launchOptions.arguments]);
+          return {
+            command: join(javaHome, "bin", "java"),
+            arguments: [],
+            environment: {},
+          };
+        },
+        spawnProcess,
+        disabledAnalyzers: [],
+      });
+      await emptyLauncher.launch(
+        {
+          runtimeRoot: emptyRuntime.path,
+          transport: "unix-socket",
+          endpointPath: join(emptyRuntime.path, "bridge.sock"),
+          token: "token-for-disabled-empty-test",
+          runId: "d6fcbb66-e829-4ff6-a535-0035aec63139",
+          targetPath: "/tmp/fixture.exe",
+          targetSha256: "c".repeat(64),
+          providerVersion: "12.2",
+          profileDigest: "a".repeat(64),
+        },
+        { resourceScope: createTestArtifactResourceScope() },
+      );
+      await expect(
+        access(join(emptyRuntime.path, "disabled-analyzers.txt")),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+      expect(emptyArgs[0]).not.toContain(
+        posix.join(parent, "ReaGhidraAnalysisOptions.java"),
+      );
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "rejects an existing-project launch with disabledAnalyzers before writing runtime files or spawning",
+    async () => {
+      const parent = await createTestTempDirectory("rea-disabled-existing-");
+      const runtime = await createGhidraTestRuntime(parent);
+      runtimes.push(runtime);
+      const sourceProject = join(parent, "user-project");
+      await mkdir(join(sourceProject, "rea-project.rep"), {
+        recursive: true,
+      });
+      await writeFile(join(sourceProject, "rea-project.gpr"), "pre-imported");
+      const spawned: OwnedProviderProcessSpawnOptions[] = [];
+      const launcher = new GhidraHeadlessLauncher({
+        environment: process.env,
+        analyzeHeadlessPath: fixturePath,
+        platform: "linux",
+        configurationDirectoryName: "ghidra_12.2_PUBLIC",
+        javaHome: await createFakeJavaHome(parent),
+        bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
+        existingProject: {
+          projectPath: sourceProject,
+          projectName: "rea-project",
+          programName: "game.exe",
+          sha256: "a".repeat(64),
+        },
+        disabledAnalyzers: ["Decompiler Parameter ID"],
+        spawnProcess: async (options) => {
+          spawned.push(options);
+          return fakeSpawnedProcess(options.runId);
+        },
+      });
+      const launched = await launcher.launch(
+        {
+          runtimeRoot: runtime.path,
+          transport: "unix-socket",
+          endpointPath: join(runtime.path, "bridge.sock"),
+          token: "secret-token",
+          runId: "d6fcbb66-e829-4ff6-a535-0035aec63139",
+          targetPath: "/tmp/target",
+          targetSha256: "b".repeat(64),
+          providerVersion: "12.2",
+          profileDigest: "a".repeat(64),
+        },
+        { resourceScope: createTestArtifactResourceScope() },
+      );
+      expect(launched.ok).toBe(false);
+      if (launched.ok) throw new Error("launch unexpectedly succeeded");
+      expect(launched.error.cause).toMatchObject({
+        _tag: "GhidraAdmissionError",
+        code: "existing_project_analysis",
+      });
+      expect(spawned).toHaveLength(0);
+      await expect(
+        access(join(runtime.path, "disabled-analyzers.txt")),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(
+        access(join(runtime.path, "session.json")),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(access(join(runtime.path, "project"))).rejects.toMatchObject(
+        { code: "ENOENT" },
+      );
+    },
+  );
+
+  it.skipIf(process.platform !== "win32")(
+    "writes parenthesized analyzer names to a Windows private runtime file without putting parentheses in the batch command",
+    async () => {
+      const parent = await createTestTempDirectory("rea-disabled-win-");
+      const runtime = await createGhidraTestRuntime(parent);
+      runtimes.push(runtime);
+      const spawned: OwnedProviderProcessSpawnOptions[] = [];
+      const spawnProcess = vi.fn(
+        async (launchOptions: OwnedProviderProcessSpawnOptions) => {
+          spawned.push(launchOptions);
+          throw new Error("fixture stops before process creation");
+        },
+      );
+      const launcher = new GhidraHeadlessLauncher({
+        environment: process.env,
+        platform: "win32",
+        configurationDirectoryName: "ghidra_12.2_PUBLIC",
+        analyzeHeadlessPath: join(
+          parent,
+          "ghidra_12.2_PUBLIC",
+          "support",
+          "analyzeHeadless.bat",
+        ),
+        javaHome: "C:\\Java\\jdk-25",
+        bridgeScriptPath: join(parent, "ReaGhidraBridge.java"),
+        javaLaunch: async () => ({
+          command: "C:\\Java\\jdk-25\\bin\\java.exe",
+          arguments: [],
+          environment: {},
+        }),
+        spawnProcess,
+        disabledAnalyzers: [
+          "Objective-C Message Analyzer",
+          "Windows x86 Thread Environment Block (TEB) Analyzer",
+        ],
+      });
+      await launcher.launch(
+        {
+          runtimeRoot: runtime.path,
+          transport: "unix-socket",
+          endpointPath: join(runtime.path, "bridge.sock"),
+          token: "token-for-disabled-win-test",
+          runId: "d6fcbb66-e829-4ff6-a535-0035aec63139",
+          targetPath: join(parent, "fixture.exe"),
+          targetSha256: "c".repeat(64),
+          providerVersion: "12.2",
+          profileDigest: "a".repeat(64),
+        },
+        { resourceScope: createTestArtifactResourceScope() },
+      );
+      expect(spawnProcess).toHaveBeenCalledOnce();
+      const disabledPath = join(runtime.path, "disabled-analyzers.txt");
+      expect(await readFile(disabledPath, "utf8")).toBe(
+        "Objective-C Message Analyzer\nWindows x86 Thread Environment Block (TEB) Analyzer\n",
+      );
+      const commandLine = spawned[0]?.arguments[5] ?? "";
+      expect(commandLine).toContain(
+        `"-preScript" "${win32.join(parent, "ReaGhidraAnalysisOptions.java")}" "${disabledPath}"`,
+      );
+      expect(commandLine).not.toContain(
+        "Windows x86 Thread Environment Block (TEB) Analyzer",
+      );
+
+      const emptyRuntime = await createGhidraTestRuntime(parent);
+      runtimes.push(emptyRuntime);
+      const emptySpawned: OwnedProviderProcessSpawnOptions[] = [];
+      const emptyLauncher = new GhidraHeadlessLauncher({
+        environment: process.env,
+        platform: "win32",
+        configurationDirectoryName: "ghidra_12.2_PUBLIC",
+        analyzeHeadlessPath: join(
+          parent,
+          "ghidra_12.2_PUBLIC",
+          "support",
+          "analyzeHeadless.bat",
+        ),
+        javaHome: "C:\\Java\\jdk-25",
+        bridgeScriptPath: join(parent, "ReaGhidraBridge.java"),
+        javaLaunch: async () => ({
+          command: "C:\\Java\\jdk-25\\bin\\java.exe",
+          arguments: [],
+          environment: {},
+        }),
+        spawnProcess: async (
+          launchOptions: OwnedProviderProcessSpawnOptions,
+        ) => {
+          emptySpawned.push(launchOptions);
+          throw new Error("fixture stops before process creation");
+        },
+        disabledAnalyzers: [],
+      });
+      await emptyLauncher.launch(
+        {
+          runtimeRoot: emptyRuntime.path,
+          transport: "unix-socket",
+          endpointPath: join(emptyRuntime.path, "bridge.sock"),
+          token: "token-for-disabled-win-empty-test",
+          runId: "d6fcbb66-e829-4ff6-a535-0035aec63139",
+          targetPath: join(parent, "fixture.exe"),
+          targetSha256: "c".repeat(64),
+          providerVersion: "12.2",
+          profileDigest: "a".repeat(64),
+        },
+        { resourceScope: createTestArtifactResourceScope() },
+      );
+      await expect(
+        access(join(emptyRuntime.path, "disabled-analyzers.txt")),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+      expect(emptySpawned).toHaveLength(1);
+      const emptyBatchArg = emptySpawned[0]?.arguments[5];
+      expect(typeof emptyBatchArg).toBe("string");
+      expect(emptyBatchArg).toContain("analyzeHeadless.bat");
+      expect(emptyBatchArg).not.toContain("ReaGhidraAnalysisOptions.java");
     },
   );
 });

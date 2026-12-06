@@ -418,6 +418,7 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         );
       let seedPath: string | undefined;
       let gamecubeDolSectionPath: string | undefined;
+      let disabledAnalyzersPath: string | undefined;
       let extensions: readonly GhidraExtension[] = [];
       if (
         this.options.analysisSeeds !== undefined ||
@@ -477,6 +478,20 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
           platform,
         );
       }
+      if (
+        this.options.disabledAnalyzers !== undefined &&
+        this.options.disabledAnalyzers.length > 0
+      ) {
+        disabledAnalyzersPath = join(
+          dirname(paths.descriptorPath),
+          "disabled-analyzers.txt",
+        );
+        await writeGhidraRuntimeFile(
+          disabledAnalyzersPath,
+          `${this.options.disabledAnalyzers.join("\n")}\n`,
+          platform,
+        );
+      }
       if (isAborted(options.signal))
         return err(cancelledBy("open_binary", options.signal));
       const headlessArguments = ghidraHeadlessArguments({
@@ -531,9 +546,9 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
           ? {}
           : { languageOverride: this.options.languageOverride }),
         ...(seedPath === undefined ? {} : { seedPath }),
-        ...(this.options.disabledAnalyzers === undefined
+        ...(disabledAnalyzersPath === undefined
           ? {}
-          : { disabledAnalyzers: this.options.disabledAnalyzers }),
+          : { disabledAnalyzersPath }),
       });
       const scriptCommand = ghidraHeadlessCommand({
         environment: this.options.environment,
@@ -863,8 +878,8 @@ export interface GhidraHeadlessArgumentOptions {
   readonly languageOverride?: GhidraLanguageOverride;
   /** Bare-hex ElfLoader image base; the loader's default may shift the image. */
   readonly elfImageBase?: string;
-  /** Auto-analyzers disabled by the pre-analysis options script. */
-  readonly disabledAnalyzers?: readonly string[];
+  /** Private runtime file listing auto-analyzers disabled by the pre-analysis options script. */
+  readonly disabledAnalyzersPath?: string;
   /** Canonical seed snapshot passed to the pre-analysis seed script. */
   readonly seedPath?: string;
 }
@@ -883,8 +898,11 @@ type ExistingProjectOptions = Pick<
   | "riscvLoadPreparation"
   | "elfImageBase"
   | "seedPath"
-  | "disabledAnalyzers"
-> & { readonly analysisSeeds?: GhidraSeedCommitment };
+  | "disabledAnalyzersPath"
+> & {
+  readonly analysisSeeds?: GhidraSeedCommitment;
+  readonly disabledAnalyzers?: readonly string[];
+};
 
 /** Admit existing-project compatibility before any runtime writes. */
 const validateExistingProjectOptions = (
@@ -921,6 +939,7 @@ const validateExistingProjectOptions = (
     if (
       options.seedPath !== undefined ||
       options.analysisSeeds !== undefined ||
+      options.disabledAnalyzersPath !== undefined ||
       (options.disabledAnalyzers?.length ?? 0) > 0
     )
       throw new GhidraAdmissionError("existing_project_analysis");
@@ -1170,8 +1189,7 @@ export const ghidraHeadlessArguments = (
         ]),
     // Analyzer options must apply before default auto-analysis and before the
     // post-analysis repair and bridge scripts start serving.
-    ...(options.disabledAnalyzers === undefined ||
-    options.disabledAnalyzers.length === 0
+    ...(options.disabledAnalyzersPath === undefined
       ? []
       : [
           "-preScript",
@@ -1179,7 +1197,7 @@ export const ghidraHeadlessArguments = (
             bridgeDirectory,
             GHIDRA_BRIDGE_SOURCES.analysisOptions,
           ),
-          options.disabledAnalyzers.join(","),
+          options.disabledAnalyzersPath,
         ]),
     ...(existing !== undefined ||
     options.packedProgramPath !== undefined ||

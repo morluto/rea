@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { symlink, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -65,32 +65,49 @@ await withVerifierFixture(workspaceFixture, async () => {
   assert.ok(output.includes("REA_SEED_REGRESSION_OK "), output);
 
   const analyzer = "Decompiler Switch Analysis";
+  const validAnalyzersPath = join(workspace, "disabled-valid.txt");
+  await writeFile(validAnalyzersPath, `${analyzer}\n`);
   const disabled = await runHeadless(target, "analyzer-regression-valid", [
     "-preScript",
     "ReaGhidraAnalysisOptions.java",
-    analyzer,
+    validAnalyzersPath,
     "-postScript",
     "ReaAnalyzerOptionsRegressionProbe.java",
     analyzer,
   ]);
+  assert.ok(disabled.includes("REA_ANALYZER_OPTIONS_PROBE_ENTER"), disabled);
   assert.ok(
     disabled.includes(`REA_ANALYZER_OPTIONS_DISABLED_OK ${analyzer}`),
     disabled,
   );
 
-  // Installed, but Ghidra registers it only for Objective-C 2 Mach-O programs.
+  // Installed, but Ghidra registers them only for specific formats (Objective-C 2 Mach-O, PE).
   const formatSpecificAnalyzer = "Objective-C Message Analyzer";
+  const parenthesizedAnalyzer =
+    "Windows x86 Thread Environment Block (TEB) Analyzer";
+  const notApplicableAnalyzersPath = join(
+    workspace,
+    "disabled-not-applicable.txt",
+  );
+  await writeFile(
+    notApplicableAnalyzersPath,
+    `${analyzer}\n${formatSpecificAnalyzer}\n${parenthesizedAnalyzer}\n`,
+  );
   const notApplicable = await runHeadless(
     target,
     "analyzer-regression-not-applicable",
     [
       "-preScript",
       "ReaGhidraAnalysisOptions.java",
-      `${analyzer},${formatSpecificAnalyzer}`,
+      notApplicableAnalyzersPath,
       "-postScript",
       "ReaAnalyzerOptionsRegressionProbe.java",
       analyzer,
     ],
+  );
+  assert.ok(
+    notApplicable.includes("REA_ANALYZER_OPTIONS_PROBE_ENTER"),
+    notApplicable,
   );
   assert.ok(
     notApplicable.includes(
@@ -99,6 +116,7 @@ await withVerifierFixture(workspaceFixture, async () => {
         analyzers: [
           { name: analyzer, status: "disabled" },
           { name: formatSpecificAnalyzer, status: "not_applicable" },
+          { name: parenthesizedAnalyzer, status: "not_applicable" },
         ],
       })}`,
     ),
@@ -106,10 +124,12 @@ await withVerifierFixture(workspaceFixture, async () => {
   );
 
   const unknownAnalyzer = "REA Unknown Analyzer";
+  const unknownAnalyzersPath = join(workspace, "disabled-unknown.txt");
+  await writeFile(unknownAnalyzersPath, `${analyzer}\n${unknownAnalyzer}\n`);
   const rejected = await runHeadless(target, "analyzer-regression-unknown", [
     "-preScript",
     "ReaGhidraAnalysisOptions.java",
-    `${analyzer},${unknownAnalyzer}`,
+    unknownAnalyzersPath,
     "-postScript",
     "ReaAnalyzerOptionsRegressionProbe.java",
     analyzer,
@@ -124,10 +144,42 @@ await withVerifierFixture(workspaceFixture, async () => {
     rejected.includes("Processing aborted as a result of pre-script."),
     rejected,
   );
+  assert.ok(!rejected.includes("REA_ANALYZER_OPTIONS_PROBE_ENTER"), rejected);
   assert.ok(!rejected.includes("REA_ANALYZER_OPTIONS_DISABLED_OK"), rejected);
+
+  const emptyPath = join(workspace, "disabled-empty.txt");
+  await writeFile(emptyPath, "   \n\n");
+  const oversizedPath = join(workspace, "disabled-oversized.txt");
+  await writeFile(oversizedPath, "A".repeat(8193));
+  const malformedUtf8Path = join(workspace, "disabled-malformed-utf8.txt");
+  await writeFile(malformedUtf8Path, Buffer.from([0xff, 0xfe, 0x0a]));
+  const symlinkPath = join(workspace, "disabled-symlink.txt");
+  await symlink(validAnalyzersPath, symlinkPath);
+  for (const [label, filePath, expectedDiagnostic] of [
+    ["empty", emptyPath, "must list at least one analyzer name"],
+    ["oversized", oversizedPath, "exceeds 8192 bytes"],
+    ["malformed-utf8", malformedUtf8Path, "MalformedInputException"],
+    ["symlink", symlinkPath, "is not a regular file"],
+  ]) {
+    const refused = await runHeadless(target, `analyzer-regression-${label}`, [
+      "-preScript",
+      "ReaGhidraAnalysisOptions.java",
+      filePath,
+      "-postScript",
+      "ReaAnalyzerOptionsRegressionProbe.java",
+      analyzer,
+    ]);
+    assert.ok(refused.includes(expectedDiagnostic), refused);
+    assert.ok(
+      refused.includes("Processing aborted as a result of pre-script."),
+      refused,
+    );
+    assert.ok(!refused.includes("REA_ANALYZER_OPTIONS_PROBE_ENTER"), refused);
+    assert.ok(!refused.includes("REA_ANALYZER_OPTIONS_DISABLED_OK"), refused);
+  }
 });
 console.log(
-  "Real Ghidra pre-script regression passed: descending function order, out-of-range seed, BSS label, BSS code rejection, analyzer option readback, not-applicable analyzer report, unknown-analyzer abort before post-scripts, and owned-process cleanup.",
+  "Real Ghidra pre-script regression passed: descending function order, out-of-range seed, BSS label, BSS code rejection, analyzer option readback, not-applicable analyzer report, unknown-analyzer and invalid-list-file aborts before post-scripts, and owned-process cleanup.",
 );
 
 async function runHeadless(target, project, scriptArguments) {
