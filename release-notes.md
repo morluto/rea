@@ -347,6 +347,7 @@
 * **analysis:** reuse managed graph coverage ([#16419](https://github.com/morluto/rea/issues/16419)) ([63acffa](https://github.com/morluto/rea/commit/63acffaca4a46405236be4cd527aa0a138e49491))
 * **analysis:** reuse one-shot operation type ([#17143](https://github.com/morluto/rea/issues/17143)) ([d006e2f](https://github.com/morluto/rea/commit/d006e2fa7f85444354ba7452d86462594287d61f))
 * **analysis:** reuse repeated string content counts ([#17298](https://github.com/morluto/rea/issues/17298)) ([1075847](https://github.com/morluto/rea/commit/1075847fc32e1189454d549bec43d705fc9b0105))
+* **analysis:** share browser transaction singleton selection ([#17474](https://github.com/morluto/rea/issues/17474)) ([6c6204e](https://github.com/morluto/rea/commit/6c6204efb66d4167801eddaac62dd8ec9b2773cf))
 * **analysis:** share feature trace collection paging ([#16412](https://github.com/morluto/rea/issues/16412)) ([fd4c5aa](https://github.com/morluto/rea/commit/fd4c5aa1497d6bb7d30cb5a691e40d38cc9153f2))
 * **analysis:** share managed collection selection context ([#16387](https://github.com/morluto/rea/issues/16387)) ([cef2112](https://github.com/morluto/rea/commit/cef21127f7ff06fa2bcf8b598c0d5754389b8bbe))
 * **analysis:** share mapping limitation representation ([#16394](https://github.com/morluto/rea/issues/16394)) ([0f3e495](https://github.com/morluto/rea/commit/0f3e4955ac26038d852049b25577f92f2b8fa1e0))
