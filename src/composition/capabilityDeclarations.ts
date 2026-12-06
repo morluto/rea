@@ -32,6 +32,7 @@ import {
   ARTIFACT_GRAPH_PROVIDER,
   BINARY_HARDENING_PROVIDER,
   BYTE_ENTROPY_PROVIDER,
+  RAW_BYTES_PROVIDER,
   DEVICETREE_PROVIDER,
   DWARF_UNITS_PROVIDER,
   NATIVE_TOOLCHAIN_PROVIDER,
@@ -238,6 +239,14 @@ export const CAPABILITY_DECLARATIONS = {
     ],
   },
   byteEntropy: singleOperation(BYTE_ENTROPY_PROVIDER, "inspect_byte_entropy"),
+  rawBytes: {
+    providers: [
+      providerBinding(RAW_BYTES_PROVIDER, [
+        "inspect_raw_bytes",
+        "search_raw_bytes",
+      ]),
+    ],
+  },
   cutter: {
     providers: [
       providerBinding(CUTTER_PROVIDER_IDENTITY, {

@@ -1111,6 +1111,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     },
   },
+  "raw-bytes": inProcess(
+    covered(
+      test(
+        "src/application/binaryDiagnostics/RawBytesService.test.ts",
+        "finds a signature at its mutually exact raw file offset",
+      ),
+    ),
+    covered(
+      test(
+        "src/application/binaryDiagnostics/RawBytesService.test.ts",
+        "honors cancellation before admission and during the scan",
+      ),
+    ),
+  ),
   "rea-analysis-view": inProcess(
     covered(
       test(
