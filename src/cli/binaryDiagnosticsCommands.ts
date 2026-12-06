@@ -328,6 +328,24 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_nsis_installer"),
+    {
+      description:
+        "Detect an NSIS installer and report its first header and header block compression",
+      ...singleCallerPath,
+      fields: { path: { description: "Local NSIS installer executable" } },
+    },
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/nsisInstaller.js")
+        ).createNsisInstallerService(),
+      "rea-nsis-installer",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("inspect_binary_hardening"),
     {
       description:

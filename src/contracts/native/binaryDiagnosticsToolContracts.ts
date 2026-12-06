@@ -47,6 +47,10 @@ import {
   peOverlaySchema,
 } from "../../domain/native/peOverlay.js";
 import {
+  inspectNsisInstallerInputSchema,
+  nsisInstallerSchema,
+} from "../../domain/native/nsisInstaller.js";
+import {
   inspectRecordedCrashInputSchema,
   recordedCrashSchema,
 } from "../../domain/native/recordedCrash.js";
@@ -203,6 +207,23 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
       {
         title: "Report the overlay appended after a PE image",
         input: { path: "/artifacts/program" },
+      },
+    ],
+  },
+  {
+    name: "inspect_nsis_installer",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_nsis_installer", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Detect an NSIS installer appended after a PE32/PE32+ image and report what its first header declares, without executing it. Probes each 512-byte boundary from the image end for the first header (0xDEADBEEF siginfo and the NullsoftInst magic), then reports the flags (uninstaller, silent, no CRC, force CRC, unknown bits), the declared uncompressed header length, the declared data length and end, the CRC offset, bytes after the data, and how the header block begins: solid or non-solid, its stored size when non-solid, and whether it is stored, LZMA, bzip2 or raw deflate. The header block is not decompressed, so sections, pages, strings and the instruction stream are not inventoried. Compression is classified from the first stream bytes and deflate is reported by elimination. The CRC is located but not verified. Reads one stable local regular file.",
+    inputSchema: inspectNsisInstallerInputSchema,
+    outputSchema: evidenceResultOf(nsisInstallerSchema),
+    examples: [
+      {
+        title: "Inspect the NSIS first header of an installer",
+        input: { path: "/artifacts/setup.exe" },
       },
     ],
   },
