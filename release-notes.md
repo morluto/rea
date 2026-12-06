@@ -896,6 +896,7 @@
 * **json:** share optional record projection ([#16851](https://github.com/morluto/rea/issues/16851)) ([f3e5e20](https://github.com/morluto/rea/commit/f3e5e20a0a182b35c676c5ab21526c23435a50c8))
 * **json:** share parse failure construction ([#17044](https://github.com/morluto/rea/issues/17044)) ([2529109](https://github.com/morluto/rea/commit/252910967a3012a7ae70d93cda0ac45fea418b13))
 * **json:** share surrogate-safe string chunk boundaries ([#16884](https://github.com/morluto/rea/issues/16884)) ([0026fbf](https://github.com/morluto/rea/commit/0026fbfe94b6d1777f196236d112227fc5964f4e))
+* **js:** retain only unique shape discriminants ([#17508](https://github.com/morluto/rea/issues/17508)) ([d01e913](https://github.com/morluto/rea/commit/d01e913b9aae5a8e8e99ad3794d4d9a2bed494c9))
 * **js:** share final with-scope property scan ([#16192](https://github.com/morluto/rea/issues/16192)) ([c9affa1](https://github.com/morluto/rea/commit/c9affa1316d7524103d7c00116caf5c4b36e3be4))
 * **js:** share returned-reference child enqueueing ([#16186](https://github.com/morluto/rea/issues/16186)) ([bfde1a4](https://github.com/morluto/rea/commit/bfde1a4b9d75ca0d9178437df01bfc740921fb05))
 * **js:** share the type-only import predicate ([#17331](https://github.com/morluto/rea/issues/17331)) ([7d4dced](https://github.com/morluto/rea/commit/7d4dcedfe23a093ed9b2bce05bb0ed056ecad204))
