@@ -8,17 +8,22 @@ import {
 } from "../../domain/native/kernelModule.js";
 import {
   compressedKernelModuleContainer,
+  encodeKernelModuleContainer,
   kernelModuleFixture,
   modversionEntry,
   moduleSignatureTrailer,
 } from "./KernelModule.fixture.js";
+import { replaceXzBindingForTests } from "../../compression/XzDecoder.js";
 import { parseKernelModuleFromHandle } from "./KernelModuleParser.js";
 
 const artifactPath = "/artifacts/demo.ko";
 
 const parse = async (
   bytes: Buffer,
-  extra: { readonly max_entries?: number } = {},
+  extra: {
+    readonly max_entries?: number;
+    readonly max_file_bytes?: number;
+  } = {},
 ) =>
   kernelModuleSchema.parse(
     await parseKernelModuleFromHandle(
@@ -366,25 +371,93 @@ it("does not examine kernel metadata on a non-relocatable ELF", async () => {
   });
 });
 
-it.each(["gzip", "xz", "zstd"] as const)(
-  "recommends external decompression for a %s container",
+const CODECS = ["gzip", "xz", "zstd"] as const;
+
+it.each(CODECS)(
+  "decodes a %s container and inspects the ELF inside",
   async (codec) => {
-    const report = await parse(compressedKernelModuleContainer(codec));
+    const elf = kernelModuleFixture();
+    const plain = await parse(elf);
+    const container = encodeKernelModuleContainer(codec, elf);
+    const report = await parse(container);
     expect(report).toMatchObject({
-      applicability: "unsupported",
-      format: null,
-      compression: { codec, status: "unsupported" },
-      next_probe: { operation: "external_decompression" },
-      modinfo: null,
-      coverage: { status: "unsupported", examined_entries: 0 },
+      applicability: "applicable",
+      compression: { codec, status: "decoded", decoded_bytes: elf.length },
+      next_probe: null,
+      artifact: { bytes: container.length },
+      format: plain.format,
+      machine: plain.machine,
+      coverage: plain.coverage,
     });
-    expect(report.next_probe?.rationale).toContain(codec);
-    expect(report.next_probe?.rationale).toContain("external");
-    expect(report.next_probe?.rationale).toContain(
-      "call inspect_kernel_module on the decompressed file",
+    expect(report.modinfo).toEqual(plain.modinfo);
+    expect(report.versions).toEqual(plain.versions);
+    expect(report.limitations).toContainEqual(
+      expect.stringContaining("offsets into the decoded ELF image"),
     );
   },
 );
+
+it.each(CODECS)("rejects a %s stream that cannot be read", async (codec) => {
+  await expect(parse(compressedKernelModuleContainer(codec))).rejects.toThrow();
+});
+
+it.each(CODECS)(
+  "fails closed when a %s container expands past max_file_bytes",
+  async (codec) => {
+    const limit = 128;
+    await expect(
+      parse(encodeKernelModuleContainer(codec, Buffer.alloc(limit + 1)), {
+        max_file_bytes: limit,
+      }),
+    ).rejects.toMatchObject({ reason: "limit", boundary: "file-size" });
+    await expect(
+      parse(encodeKernelModuleContainer(codec, Buffer.alloc(limit)), {
+        max_file_bytes: limit,
+      }),
+    ).rejects.not.toMatchObject({ reason: "limit" });
+  },
+);
+
+it("does not decode a container nested inside a container", async () => {
+  const nested = encodeKernelModuleContainer(
+    "gzip",
+    encodeKernelModuleContainer("zstd", kernelModuleFixture()),
+  );
+  const report = await parse(nested);
+  expect(report).toMatchObject({
+    applicability: "unsupported",
+    compression: { codec: "zstd", status: "unsupported", decoded_bytes: null },
+    next_probe: { operation: "external_decompression" },
+    modinfo: null,
+  });
+  expect(report.limitations).toContainEqual(
+    expect.stringContaining("outer gzip container was decoded"),
+  );
+});
+
+it("reports an xz container as unsupported when the decoder is unavailable", async () => {
+  const container = encodeKernelModuleContainer("xz", kernelModuleFixture());
+  replaceXzBindingForTests({ status: "unavailable", cause: new Error("none") });
+  try {
+    const report = await parse(container);
+    expect(report).toMatchObject({
+      applicability: "unsupported",
+      compression: { codec: "xz", status: "unsupported", decoded_bytes: null },
+      coverage: { status: "unsupported", examined_entries: 0 },
+    });
+    expect(report.limitations).toContainEqual(
+      expect.stringContaining("xz decoder is unavailable"),
+    );
+  } finally {
+    replaceXzBindingForTests(undefined);
+  }
+});
+
+it("rejects a decoded payload that is not an ELF image", async () => {
+  await expect(
+    parse(encodeKernelModuleContainer("gzip", Buffer.from("not an elf image"))),
+  ).rejects.toThrow();
+});
 
 it("fails closed when the combined entry budget is exhausted", async () => {
   let failure: unknown;

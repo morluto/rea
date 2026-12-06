@@ -127,11 +127,24 @@ A parameter block whose `id_type` is not PKCS#7 is
 signature.
 
 gzip (`1f 8b`), xz (`fd 37 7a 58 5a 00`), and zstd (`28 b5 2f fd`) whole-file
-containers are `unsupported`. The result names `external_decompression` as the
-next probe and does not claim the payload is a kernel module. This is an external
-step, not a REA operation: neither this tool nor `extract_artifact` decodes these
-containers. Use an external gzip, xz, or zstd utility to decompress into a separate
-file, then call `inspect_kernel_module` on that file to inspect the `ET_REL` image.
+containers (`.ko.gz`, `.ko.xz`, `.ko.zst`) are decoded in memory, then the
+`ET_REL` image inside is inspected. The result reports
+`compression: { codec, status: "decoded", decoded_bytes }`. `artifact` still
+describes the stored container, so its digest and size match the file on disk.
+Section and signature offsets in the result are offsets into the decoded image.
+Nothing is written to disk.
+
+`max_file_bytes` bounds both the stored container and the decoded size. A
+container that expands past it fails with the `file-size` resource constraint;
+raise `max_file_bytes` to retry. A damaged or truncated stream fails as a
+malformed or truncated artifact.
+
+Three cases stay `unsupported`, with `compression.status` set to `unsupported`,
+`decoded_bytes` null, and `external_decompression` as the next probe: an xz
+decoder that is unavailable on the platform, an xz dictionary or zstd window
+above the decoder allowance, and a container whose decoded payload is itself a
+gzip, xz, or zstd container. The limitations say which applies. None of these
+claims the payload is a kernel module or that the stream is corrupt.
 
 Malformed ELF headers return no partial kernel-module metadata. This workflow
 does not execute the module or validate an appended signature.
