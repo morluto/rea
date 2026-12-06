@@ -1598,8 +1598,10 @@ export const buildManagedNestedTypeFixture = ({
 };
 
 /** Build a syntactically valid PE32 fixture with no CLI directory. */
-export const buildNativePeFixture = (): Buffer => {
-  const image = buildManagedPeFixture();
+export const buildNativePeFixture = (
+  options: Pick<ManagedPeFixtureOptions, "references"> = {},
+): Buffer => {
+  const image = buildManagedPeFixture(options);
   const cliDirectory = 0x84 + 20 + 96 + 14 * 8;
   image.writeUInt32LE(0, cliDirectory);
   image.writeUInt32LE(0, cliDirectory + 4);
