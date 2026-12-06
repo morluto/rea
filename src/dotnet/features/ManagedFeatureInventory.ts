@@ -36,6 +36,7 @@ import {
 } from "../../domain/managed/managedMetadataLayout.js";
 import { readManagedPeLayout } from "../../domain/managed/managedPeReader.js";
 import {
+  appendManagedParseIssues,
   ManagedReaderFailure,
   managedIssueTargetFailure,
 } from "../../domain/managed/managedReaderFailure.js";
@@ -80,6 +81,10 @@ const UNSIGNED_BITS = new Map([
 ]);
 /** Accounted bytes of one retained row beside its text. */
 const ROW_BYTES = 128;
+/** Accounted bytes of one cached non-value-type parameter slot in `callees`. */
+const PARAMETER_SLOT_BYTES = 16;
+/** Accounted bytes of one cached value-type parameter entry beside its name. */
+const PARAMETER_OBJECT_BYTES = 64;
 const CALLS = new Set(["call", "callvirt", "newobj"]);
 /** Instructions that push one value and pop none. */
 const SINGLE_PUSH =
@@ -198,7 +203,7 @@ const recover = (
   const ranges = readTypeDefinitions(bytes, layout, issues, memberLists);
   const parsedTypes = parseTypes(bytes, layout, ranges);
   const references = managedTypeReferences(bytes, layout, issues);
-  issues.push(...parsedTypes.issues);
+  appendManagedParseIssues(issues, parsedTypes.issues);
   const { operand: signatureTypeName, displayName: displayTypeName } =
     managedSignatureTypeNames(layout, issues, parsedTypes, references);
   /** One spelling, nesting included, for definitions and signature operands. */
@@ -264,7 +269,7 @@ const recover = (
     declarationTypeName: () => null,
     selected: enumTokens,
   });
-  issues.push(...fields.issues);
+  appendManagedParseIssues(issues, fields.issues);
   const membersByType = new Map<
     string,
     ManagedFeatureEnum["members"][number][]
@@ -319,18 +324,37 @@ const recover = (
     6,
     memberLists,
   );
-  const parametersOf = (blob: Buffer): CalleeParameter[] => {
-    budget.admitTransient(blob.length * 64, null);
-    return (methodValueTypeParameters(blob, layout) ?? []).map((parameter) => {
-      const table = parameter?.coordinate.table;
-      if (parameter === null || table === undefined) return null;
-      const { row } = parameter.coordinate;
-      return {
-        name: nameOf(table, row) ?? `valuetype:${String(parameter.value)}`,
-        definition: table === TYPE_DEF_TABLE ? row : null,
-      };
+  const parametersOf = (blob: Buffer, scope: string): CalleeParameter[] =>
+    budget.withTransientScope(() => {
+      budget.admitTransient(blob.length * 256, null);
+      const parsed = methodValueTypeParameters(blob, layout);
+      if (!parsed.ok) {
+        budget.reserve(ROW_BYTES, parsed.error.offset);
+        issues.push({ ...parsed.error, scope });
+        return [];
+      }
+      const parameters: CalleeParameter[] = [];
+      for (const parameter of parsed.value) {
+        const table = parameter?.coordinate.table;
+        if (parameter === null || table === undefined) {
+          budget.reserve(PARAMETER_SLOT_BYTES, null);
+          parameters.push(null);
+          continue;
+        }
+        const { row } = parameter.coordinate;
+        const name =
+          nameOf(table, row) ?? `valuetype:${String(parameter.value)}`;
+        budget.reserve(
+          PARAMETER_OBJECT_BYTES + jsonStringByteLength(name),
+          null,
+        );
+        parameters.push({
+          name,
+          definition: table === TYPE_DEF_TABLE ? row : null,
+        });
+      }
+      return parameters;
     });
-  };
   const calleeOf = (table: number, row: number): Callee | null => {
     const token = metadataToken(table, row);
     const cached = callees.get(token);
@@ -338,10 +362,13 @@ const recover = (
     let callee: Callee | null = null;
     if (table === METHOD_DEF_TABLE) {
       const definition = readMethodDefinitionRow(bytes, layout, row);
+      const name = methodName(row, definition);
+      budget.reserve(ROW_BYTES + jsonStringByteLength(name), null);
       callee = {
-        name: methodName(row, definition),
+        name,
         parameters: parametersOf(
           readMetadataBlob(bytes, layout, definition.signatureIndex),
+          `metadata.MethodDef:${token}.Signature`,
         ),
       };
     } else if (table === MEMBER_REF_TABLE) {
@@ -350,10 +377,22 @@ const recover = (
         member.parent.kind === "valid"
           ? nameOf(member.parent.table, member.parent.row)
           : null;
+      if (member.parent.kind !== "valid") {
+        budget.reserve(ROW_BYTES, member.rowOffset);
+        issues.push({
+          code: "invalid-row",
+          scope: `metadata.MemberRef:${token}.Class`,
+          detail: `MemberRef ${token} has an invalid parent reference`,
+          offset: member.rowOffset,
+        });
+      }
+      const name = `${parent ?? "(unresolved type)"}.${readMetadataString(bytes, layout, member.nameIndex)}`;
+      budget.reserve(ROW_BYTES + jsonStringByteLength(name), null);
       callee = {
-        name: `${parent ?? "(unresolved type)"}.${readMetadataString(bytes, layout, member.nameIndex)}`,
+        name,
         parameters: parametersOf(
           readMetadataBlob(bytes, layout, member.signatureIndex),
+          `metadata.MemberRef:${token}.Signature`,
         ),
       };
     } else if (table === METHOD_SPEC_TABLE) {
@@ -367,11 +406,19 @@ const recover = (
       );
       if (method.kind === "valid" && method.table !== METHOD_SPEC_TABLE)
         callee = calleeOf(method.table, method.row);
+      else {
+        budget.reserve(ROW_BYTES, cursor.start);
+        issues.push({
+          code: "invalid-row",
+          scope: `metadata.MethodSpec:${token}.Method`,
+          detail: `MethodSpec ${token} references an invalid MethodDefOrRef target`,
+          offset: cursor.start,
+        });
+      }
+      budget.reserve(ROW_BYTES, null);
+    } else {
+      budget.reserve(ROW_BYTES, null);
     }
-    budget.reserve(
-      ROW_BYTES + (callee === null ? 0 : jsonStringByteLength(callee.name)),
-      null,
-    );
     callees.set(token, callee);
     return callee;
   };
@@ -384,10 +431,13 @@ const recover = (
     const known = guids.get(reference.row);
     if (known !== undefined) return known;
     const literal = readMetadataUserString(bytes, layout, reference);
-    issues.push(...literal.issues);
+    appendManagedParseIssues(issues, literal.issues);
     const guid = GUID.exec(literal.value);
     const value = guid === null ? null : (guid[1] ?? guid[2]!).toLowerCase();
-    budget.reserve(64, null);
+    budget.reserve(
+      64 + (value === null ? 0 : jsonStringByteLength(value)),
+      null,
+    );
     guids.set(reference.row, value);
     return value;
   };
@@ -480,19 +530,21 @@ const recover = (
   let undecoded = 0;
   for (let row = 1; row <= methodRows; row += 1) {
     const definition = readMethodDefinitionRow(bytes, layout, row);
-    try {
-      if (!scanMethod(definition, methodName(row, definition))) undecoded += 1;
-    } catch (cause: unknown) {
-      // A budget stops the whole call; a malformed body is one omission.
-      const malformed =
-        (cause instanceof ManagedReaderFailure &&
-          !(cause instanceof ManagedRepresentationFailure)) ||
-        (cause instanceof ParseFailureError && cause.failure.kind !== "limit");
-      if (!malformed) throw cause;
-      undecoded += 1;
-    } finally {
-      budget.releaseTransient();
-    }
+    budget.withTransientScope(() => {
+      try {
+        if (!scanMethod(definition, methodName(row, definition)))
+          undecoded += 1;
+      } catch (cause: unknown) {
+        // A budget stops the whole call; a malformed body is one omission.
+        const malformed =
+          (cause instanceof ManagedReaderFailure &&
+            !(cause instanceof ManagedRepresentationFailure)) ||
+          (cause instanceof ParseFailureError &&
+            cause.failure.kind !== "limit");
+        if (!malformed) throw cause;
+        undecoded += 1;
+      }
+    });
   }
 
   const coverage = new CoverageAccumulator().recordComplete();
@@ -510,7 +562,7 @@ const recover = (
   // readTypeDefinitions already carries the member-list issues.
   if (issues.length > 0) {
     limitations.push(
-      `${String(issues.length)} metadata issue(s) leave some names, members or literals uncertain.`,
+      `${String(issues.length)} metadata issue(s) leave some names, signatures, members or literals uncertain.`,
     );
     coverage.recordOmission("metadata issues");
   }
