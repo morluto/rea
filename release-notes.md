@@ -1636,6 +1636,7 @@
 * **json:** share proxy observation fixtures ([#16449](https://github.com/morluto/rea/issues/16449)) ([71b9f5c](https://github.com/morluto/rea/commit/71b9f5cc014e00fcf0b389a0b983bd7e55c8c128))
 * **js:** share path autodetection fixture ([#16172](https://github.com/morluto/rea/issues/16172)) ([31a7159](https://github.com/morluto/rea/commit/31a71597adbcb22d26e862398333bbe3c0b3090f))
 * **keyed-archive:** share XML and bundle fixtures ([#15475](https://github.com/morluto/rea/issues/15475)) ([9bce30b](https://github.com/morluto/rea/commit/9bce30bd202a1c4d36c212977cf501e304af901f))
+* **kilo:** share config home fixtures ([#17348](https://github.com/morluto/rea/issues/17348)) ([18e9f6d](https://github.com/morluto/rea/commit/18e9f6d367c3f641e2658ceb83f1c6276a46d99d))
 * **kimi:** share registration status lookups ([#15886](https://github.com/morluto/rea/issues/15886)) ([95f6b4f](https://github.com/morluto/rea/commit/95f6b4f4f0918f669d51c184aa1941d4cac345f4))
 * **kiro:** share registration default path fixtures ([#17096](https://github.com/morluto/rea/issues/17096)) ([918fedd](https://github.com/morluto/rea/commit/918feddb4d152e000f15ff0b4fe6f786d335d641))
 * **labview:** share single-block RSRC fixture assembly ([#15980](https://github.com/morluto/rea/issues/15980)) ([36f26c2](https://github.com/morluto/rea/commit/36f26c263747282f67b88476bda589ef3f9410b1))
