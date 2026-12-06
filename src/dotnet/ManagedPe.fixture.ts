@@ -354,10 +354,7 @@ const assemblyRow = (
 ): Buffer =>
   Buffer.concat([
     u32(0x0000_8004),
-    u16(1),
-    u16(2),
-    u16(3),
-    u16(4),
+    ...[1, 2, 3, 4].map(u16),
     u32(flags),
     metadataIndex(0, blobSize),
     metadataIndex(name, stringSize),
@@ -372,10 +369,7 @@ const assemblyRefRow = (
   blobSize: MetadataIndexSize,
 ): Buffer =>
   Buffer.concat([
-    u16(8),
-    u16(0),
-    u16(0),
-    u16(0),
+    ...[8, 0, 0, 0].map(u16),
     u32(0),
     metadataIndex(keyOrToken, blobSize),
     metadataIndex(
