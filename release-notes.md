@@ -248,6 +248,7 @@
 * **setup:** follow the registration Copilot, Codex, and Kiro load ([#15230](https://github.com/morluto/rea/issues/15230)) ([061239a](https://github.com/morluto/rea/commit/061239a5defbba8062189d73b85f2f9fd8396556))
 * **setup:** honor OpenCode system, managed and policy configuration ([#15081](https://github.com/morluto/rea/issues/15081)) ([2afad5b](https://github.com/morluto/rea/commit/2afad5b789cd872a086289014535d544f34727a8))
 * **setup:** keep Hopper advice and plans off hosts without Hopper ([#15635](https://github.com/morluto/rea/issues/15635)) ([2271e21](https://github.com/morluto/rea/commit/2271e21a0071c8a6c529f75e3338d76ec07f2f73))
+* **setup:** name the analysis tool to add and explain missing tools ([#17297](https://github.com/morluto/rea/issues/17297)) ([fbd8952](https://github.com/morluto/rea/commit/fbd895281c3c8e0c943bdee767a871f2a0bd8fe3))
 * **setup:** name the detected host when Hopper setup does not apply ([#14449](https://github.com/morluto/rea/issues/14449)) ([57d817c](https://github.com/morluto/rea/commit/57d817cca3a3d7dbfd6f76d7046dec782476739f))
 * **setup:** name the next step after setup and preselect detected agents ([#17237](https://github.com/morluto/rea/issues/17237)) ([308e7ab](https://github.com/morluto/rea/commit/308e7aba3005f647f9b401f63f0c389cd54889f9))
 * **setup:** own bare rea only when PATH resolves to this package ([#15046](https://github.com/morluto/rea/issues/15046)) ([7915d15](https://github.com/morluto/rea/commit/7915d159387b14c1275d303aa27457d8da1fdef8))
