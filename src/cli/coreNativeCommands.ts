@@ -116,6 +116,9 @@ export const registerCoreNativeCommands = (
           description: "Instruction mnemonic; literal compares it whole",
         },
         operand: { description: "Text inside one operand" },
+        mode: {
+          description: "Match mnemonic and operand as literal text or a regex",
+        },
         scalar: {
           description: "Immediate value, decimal or 0x hexadecimal",
         },
