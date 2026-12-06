@@ -56,7 +56,9 @@ selects the working directory; use an explicit `.` when selecting that directory
 is supported by the command.
 
 Command options use the kebab-case spelling that `rea <command> --help`
-lists, such as `--max-rows`. The camelCase spelling of an option, such as
+lists, such as `--max-rows`. An option whose documented flag uses underscores
+also accepts the kebab-case spelling, so `--max_entries` and `--max-entries`
+select the same option. The camelCase spelling of an option, such as
 `--maxRows`, fails with `PARSE_ERROR` and names the documented flag:
 `Unknown flag: --maxRows. Did you mean --max-rows?` Other unknown flags,
 missing flag values and surplus positional arguments also fail with
