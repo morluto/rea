@@ -8,7 +8,9 @@ import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import type { EvidenceSubjectTarget } from "../../domain/evidence.js";
+import { providerAlternativeRemediation } from "../../domain/providerAlternativeRecovery.js";
 import { binaryTargetSelection } from "../../domain/targetIdentity.js";
+import { targetSelectionInputs } from "../../domain/targetSelectionInputs.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import type {
   AnalysisClient,
@@ -86,14 +88,6 @@ const undeclaredOperationGuidance = (
   return `${entryComment}In MCP, inspect binary_session with detail: "complete" for candidate availability, target support, and capabilities. If a suitable candidate is available, explicitly call open_binary with the same target and its provider_id. In CLI, use rea providers to inspect readiness and capabilities; target support remains unknown until a target is selected. Select an available candidate with --provider and check the result. Switching may discard provider session edits; retained Evidence does not restore them. Candidate availability does not guarantee support for this target.`;
 };
 
-/** Recovery that names another configured provider offering the operation. */
-const providerAlternativeRemediation = (
-  operation: string,
-  providerId: string,
-  targetPath: string,
-): string =>
-  `Open the same target with provider ${providerId}, which declares ${operation} available for it: call open_binary with path ${JSON.stringify(targetPath)} and provider_id ${JSON.stringify(providerId)}, then retry ${operation}. Switching providers starts a separate analysis and discards session edits on the current one; retained Evidence is unaffected.`;
-
 /** A present but unavailable capability, the only variant carrying recovery. */
 type UnavailableCapability = Extract<
   CapabilityDescriptor,
@@ -160,11 +154,12 @@ const capabilityRefusal = (
       : { userMessage: capability.userMessage }),
     ...(sibling !== undefined
       ? {
-          remediationAction: providerAlternativeRemediation(
+          remediationAction: providerAlternativeRemediation({
             operation,
-            sibling.providerId,
-            artifactTargetSelectedPath(active.target),
-          ),
+            providerId: sibling.providerId,
+            targetPath: artifactTargetSelectedPath(active.target),
+            selection: targetSelectionInputs(active.target),
+          }),
         }
       : capability.remediation === undefined
         ? {}

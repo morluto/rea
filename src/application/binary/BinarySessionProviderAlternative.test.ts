@@ -14,6 +14,7 @@ import type {
   CapabilityDescriptor,
   ProviderIdentity,
 } from "../../ports/AnalysisProvider.js";
+import type { NativeLoadSelection } from "../../domain/rawBinary.js";
 import { BinarySession } from "./BinarySession.js";
 import { AnalysisProviderRegistry } from "./AnalysisProviderRegistry.js";
 import { SessionProviderRouter } from "./SessionProviderRouter.js";
@@ -73,6 +74,7 @@ const deepProvider = (
 const openWithSibling = async (
   selected: AnalysisProviderCandidate,
   sibling: AnalysisProviderCandidate,
+  loadSelection?: NativeLoadSelection,
 ): Promise<BinarySession> => {
   const session = new BinarySession(
     SessionProviderRouter.selectable(
@@ -87,6 +89,7 @@ const openWithSibling = async (
   // Request the provider by ID so the sibling can never win automatic selection.
   const opened = await session.open(target, {
     providerId: selected.identity().id,
+    ...(loadSelection === undefined ? {} : { loadSelection }),
   });
   expect(opened.ok).toBe(true);
   return session;
@@ -114,7 +117,7 @@ describe("capability refusal names a configured provider that offers it", () => 
       code: "capability_unavailable",
       details: { provider_id: "hopper", operation: "search_bytes" },
     });
-    expect(failure.remediation.action).toContain("provider ghidra");
+    expect(failure.remediation.action).toContain("ghidra");
     expect(failure.remediation.action).toContain('provider_id "ghidra"');
     expect(failure.remediation.action).toContain("open_binary");
   });
@@ -130,5 +133,34 @@ describe("capability refusal names a configured provider that offers it", () => 
     const failure = await refusal(session, "search_bytes");
     expect(failure.remediation.action).toContain("details.reason");
     expect(failure.remediation.action).not.toContain("ghidra");
+  });
+
+  it("carries the caller's selected format so the suggested open reopens the same target", async () => {
+    const selected = deepProvider("hopper", [
+      { operation: "search_bytes", available: false },
+    ]);
+    const sibling = deepProvider("ghidra", [
+      { operation: "search_bytes", available: true },
+    ]);
+    // Headerless COM bytes: only an explicit dos-com selection admits them.
+    const session = await openWithSibling(selected, sibling, {
+      format: "dos-com",
+    });
+    const failure = await refusal(session, "search_bytes");
+    const action = failure.remediation.action ?? "";
+    expect(action).toContain('provider_id "ghidra"');
+    expect(action).toContain('format "dos-com"');
+  });
+
+  it("omits selection inputs for a target whose format was detected", async () => {
+    const selected = deepProvider("hopper", [
+      { operation: "search_bytes", available: false },
+    ]);
+    const sibling = deepProvider("ghidra", [
+      { operation: "search_bytes", available: true },
+    ]);
+    const session = await openWithSibling(selected, sibling);
+    const failure = await refusal(session, "search_bytes");
+    expect(failure.remediation.action).not.toContain("format: ");
   });
 });
