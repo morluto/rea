@@ -1883,6 +1883,7 @@
 * **runtime:** assert exact device effects, limitations and cleanup resources ([#15380](https://github.com/morluto/rea/issues/15380)) ([44d3658](https://github.com/morluto/rea/commit/44d3658e4aad9322e5ab592e137cff6c32b8e5e4))
 * **rust:** reuse the package paging fixture ([#16079](https://github.com/morluto/rea/issues/16079)) ([be815bb](https://github.com/morluto/rea/commit/be815bbd4da44e43947c1f3ed9020ad53e87a1cc))
 * **rust:** share binary service fixture setup ([#16241](https://github.com/morluto/rea/issues/16241)) ([28dcb84](https://github.com/morluto/rea/commit/28dcb8478a5772fbb2870b4590f058e0743dc97a))
+* **rust:** share CLI inspection success fixtures ([#17470](https://github.com/morluto/rea/issues/17470)) ([d53daca](https://github.com/morluto/rea/commit/d53daca06042f09e7eb7e0170d6b46164135d8c7))
 * **schema:** reuse AJV 2020 validator fixtures ([#17120](https://github.com/morluto/rea/issues/17120)) ([99bbbc1](https://github.com/morluto/rea/commit/99bbbc1c48f4b2fc6d926db78aac759a7ff608a7))
 * **schema:** share advertised-budget fixtures ([#16891](https://github.com/morluto/rea/issues/16891)) ([9f8a563](https://github.com/morluto/rea/commit/9f8a5633b06376c5a9b9437eab1c5ce93c447fc5))
 * **schemas:** share dialect union fixture branches ([#17284](https://github.com/morluto/rea/issues/17284)) ([877c6e0](https://github.com/morluto/rea/commit/877c6e094acc387def0d6c402de97681ebde8909))
