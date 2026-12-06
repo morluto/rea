@@ -36,6 +36,7 @@ import {
   xmlTrimmedDirectText,
 } from "../domain/xmlDocument.js";
 import { countJsonValues } from "../domain/jsonValue.js";
+import { joinCoverageStatus } from "../domain/coverage.js";
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { hasZipSignature } from "../domain/zipPackageFormat.js";
@@ -470,9 +471,8 @@ const unixExecutable = (entry: FileEntry): boolean => {
 interface ParsedVsixManifest {
   readonly identity: VsixPackage["vsix_identity"];
   readonly engine: string | null;
-  // null when the document could not be parsed, so its ids are unknown.
-  readonly extensionDependencies: string[] | null;
-  readonly extensionPack: string[] | null;
+  readonly extensionDependencies: string[];
+  readonly extensionPack: string[];
   readonly extensionKind: string[];
   readonly assets: VsixPackage["assets"];
 }
@@ -481,15 +481,7 @@ const parseVsixManifestDocument = (
   xml: string,
   limitations: string[],
   presentPaths: ReadonlySet<string>,
-): ParsedVsixManifest => {
-  const empty: ParsedVsixManifest = {
-    identity: null,
-    engine: null,
-    extensionDependencies: null,
-    extensionPack: null,
-    extensionKind: [],
-    assets: [],
-  };
+): ParsedVsixManifest | undefined => {
   // Count nodes as a stream first, so a compressed manifest of many tiny
   // elements is refused before its document tree is allocated.
   const parsed = parseXmlDocumentWithinNodeLimit(xml, {
@@ -513,14 +505,14 @@ const parseVsixManifestDocument = (
         ? "The selected extension.vsixmanifest declares a document type, which is unsupported."
         : VSIX_LIMITATIONS.malformedVsixmanifest,
     );
-    return empty;
+    return undefined;
   }
   const root = parsed.value.documentElement;
   if (!isXmlElement(root) || root.localName !== "PackageManifest") {
     limitations.push(
       "The selected extension.vsixmanifest root element is not PackageManifest.",
     );
-    return empty;
+    return undefined;
   }
   const namespace = root.namespaceURI ?? "";
   const metadata = xmlFirstChildNamed(root, "Metadata", namespace);
@@ -1279,7 +1271,12 @@ export const parseVsixPackage = async (
       vsixmanifest: vsix?.manifest ?? null,
       package_json: packageManifest?.manifest ?? null,
       coverage: {
-        status: listing.status,
+        // A manifest that was not selected or decoded leaves the identity and
+        // declarations it holds unread: a known gap.
+        status:
+          vsixParsed === undefined || packageParsed === undefined
+            ? joinCoverageStatus([listing.status, "partial"])
+            : listing.status,
         entries: contents.length,
         examined_manifest_bytes: examined,
       },
