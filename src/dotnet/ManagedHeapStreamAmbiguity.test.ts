@@ -28,6 +28,19 @@ const duplicateGuidFixture = (variant: Variant) =>
     variant,
   );
 
+const duplicateHeapIssue = (
+  scope: string,
+  offset: number,
+  variant: Variant,
+) => ({
+  code: "invalid-stream",
+  scope,
+  offset,
+  detail: expect.stringContaining(
+    variant === "alias" ? "same byte range" : "distinct byte ranges",
+  ),
+});
+
 it.each([
   ["forward", null],
   ["reverse", null],
@@ -48,14 +61,7 @@ it.each([
         ? [members]
         : [members, inspectManagedArtifactBytes(bytes, target), boundaries];
     const scope = "metadata.#GUID";
-    const issue = {
-      code: "invalid-stream",
-      scope,
-      offset: duplicateHeader,
-      detail: expect.stringContaining(
-        variant === "alias" ? "same byte range" : "distinct byte ranges",
-      ),
-    };
+    const issue = duplicateHeapIssue(scope, duplicateHeader, variant);
 
     for (const report of reports) {
       expect(report).toMatchObject({
@@ -135,16 +141,7 @@ it.each(["forward", "reverse", "alias"] as const)(
         variant === "alias"
           ? [{ token, offset: firstRange + 1, value: "one" }]
           : [],
-      issues: [
-        {
-          code: "invalid-stream",
-          scope: "metadata.#US",
-          offset: duplicateHeader,
-          detail: expect.stringContaining(
-            variant === "alias" ? "same byte range" : "distinct byte ranges",
-          ),
-        },
-      ],
+      issues: [duplicateHeapIssue("metadata.#US", duplicateHeader, variant)],
     });
     if (variant === "forward") {
       expect(inspectManagedArtifactBytes(bytes, target).metadata.status).toBe(
@@ -212,14 +209,7 @@ it.each(["forward", "reverse", "alias"] as const)(
         ({ scope }) => scope === "metadata.#Blob",
       );
       expect(issues).toEqual([
-        {
-          code: "invalid-stream",
-          scope: "metadata.#Blob",
-          offset: duplicateHeader,
-          detail: expect.stringContaining(
-            variant === "alias" ? "same byte range" : "distinct byte ranges",
-          ),
-        },
+        duplicateHeapIssue("metadata.#Blob", duplicateHeader, variant),
       ]);
     }
 
