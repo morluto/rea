@@ -145,6 +145,7 @@ interface ElfScan {
   slotBudget: number;
   /** Decoded bytes still allowed for compressed symbol, string and relocation sections. */
   inflateBudget: number;
+  decodedSections: Map<number, Buffer | null>;
 }
 
 /**
@@ -1002,6 +1003,7 @@ export const readElfInitializers = async (
     coverage: "complete",
     slotBudget: MAX_NATIVE_INITIALIZER_ENTRIES,
     inflateBudget: bytes.length,
+    decodedSections: new Map(),
   };
   if (scan.relocatable)
     note(

@@ -96,14 +96,31 @@ interface ImageFacts {
    * admitted. Absent: compressed sections are reported, not decoded.
    */
   inflateBudget?: number;
+  /** Decode outcome per section index, so a shared section is decoded and charged once. */
+  decodedSections?: Map<number, Buffer | null>;
 }
 
 /**
  * Decoded payload of one SHF_COMPRESSED section (ELFCOMPRESS_ZLIB or
  * ELFCOMPRESS_ZSTD), or null with the reason recorded in `notes`. The decoded
- * bytes are charged to `facts.inflateBudget`.
+ * bytes of a success, and the work a failed attempt reported, are charged to
+ * `facts.inflateBudget`. Each section is decoded at most once: the outcome,
+ * failure included, is kept for every later table that reads it.
  */
 const decodeCompressedSection = (
+  facts: ImageFacts,
+  section: NativeSection,
+  label: string,
+  notes: InitializerNotes,
+): Buffer | null => {
+  const cached = facts.decodedSections?.get(section.index);
+  if (cached !== undefined) return cached;
+  const decoded = decodeUncachedSection(facts, section, label, notes);
+  facts.decodedSections?.set(section.index, decoded);
+  return decoded;
+};
+
+const decodeUncachedSection = (
   facts: ImageFacts,
   section: NativeSection,
   label: string,
@@ -135,10 +152,15 @@ const decodeCompressedSection = (
     allowance,
     label,
   );
+  if (decoded.state === "available") {
+    facts.inflateBudget = allowance - decoded.bytes.length;
+    return decoded.bytes;
+  }
+  // A failed attempt still did the work it reports, so a crafted stream
+  // cannot be tried again and again for free.
+  if ("inflatedBytes" in decoded)
+    facts.inflateBudget = Math.max(0, allowance - decoded.inflatedBytes);
   switch (decoded.state) {
-    case "available":
-      facts.inflateBudget = allowance - decoded.bytes.length;
-      return decoded.bytes;
     case "limit":
       notes.add(
         `${label} decodes to more than the ${String(allowance)} bytes still allowed for compressed sections, which is bounded by the admitted image size; it was not decoded.`,
@@ -152,8 +174,15 @@ const decodeCompressedSection = (
     case "malformed":
       notes.add(`${label} is compressed and malformed: ${decoded.message}`);
       return null;
-    default:
-      notes.add(`${label} is compressed; it was not decoded.`);
+    case "work_limit":
+      notes.add(
+        `${label} has more Zstandard frames than ${decoded.setting} allows (${String(decoded.value)}, from ${decoded.source}; accepted ${String(decoded.minimum)} to ${String(decoded.maximum)}); it was not decoded. The stream is not necessarily corrupt.`,
+      );
+      return null;
+    case "configuration":
+      notes.add(
+        `${label} was not decoded because the Zstandard frame allowance is misconfigured: ${decoded.error.message}`,
+      );
       return null;
   }
 };
