@@ -1789,6 +1789,14 @@ destination unchanged; once publication has started, the owning operation can
 complete it.
 Inspect the returned receipt before retrying or replacing output:
 
+No-overwrite Evidence and snapshot writes publish complete bytes by hard link.
+When the host refuses that link with `EPERM`, `ENOTSUP`, `EOPNOTSUPP`, `ENOSYS`
+or `EXDEV`, the error retains `reason: hard-link-refused` and `system_code`.
+This identifies the refused operation; it does not establish that the filesystem
+lacks hard-link support. Select a directory that permits hard links, or, when
+the operation offers `overwrite`, explicitly enable it only if replacement is
+intended. That path publishes by rename. REA does not automatically switch modes.
+
 | Outcome                                                                 | Receipt                                                                    |
 | ----------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | Evidence or snapshot publication committed, then staging cleanup failed | `details.published: true`, `details.published_path`, and `details.bytes`   |

@@ -1,4 +1,5 @@
 import { unknownTarget } from "../domain/targetIdentity.js";
+import { hardLinkRefusalCode } from "../kernel/hardLinkRefusal.js";
 import { ADB_PROVIDER_IDENTITY } from "./AdbProviderIdentity.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
@@ -131,7 +132,6 @@ import {
 import {
   AdbDigestFailure,
   adbDigestError,
-  hardLinksUnsupported,
   hashAdbFile,
   prepareOutputDirectory,
   publishBugreport,
@@ -1920,7 +1920,7 @@ export class AdbProvider {
             // caller output. Its success is the publication cutoff.
             await link(stagedPath, localPath);
           } catch (cause: unknown) {
-            if (!hardLinksUnsupported(cause)) throw cause;
+            if (hardLinkRefusalCode(cause) === undefined) throw cause;
             // Exclusive creation prevents replacement, but makes the path
             // visible while the fallback writes the complete file.
             usedExclusiveFallback = true;
