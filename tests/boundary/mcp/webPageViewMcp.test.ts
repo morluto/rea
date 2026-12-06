@@ -5,9 +5,13 @@ import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { listedEvidenceCaller } from "../../support/mcp/listedEvidenceCaller.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 
+const consoleMessage = (index: number, textBytes: number) =>
+  `fixture-log-${index}:${"a".repeat(textBytes)}`;
 /** A page whose console emits `count` events, one error among them. */
-const consolePage = (count: number) =>
+const consolePage = (count: number, textBytes: number) =>
   startFakeCdpBrowser({
     commandEvents(command, origin) {
       if (command.method !== "Runtime.enable") return undefined;
@@ -19,7 +23,10 @@ const consolePage = (count: number) =>
         params: {
           type: index === count - 1 ? "error" : "log",
           timestamp: index + 1,
-          args: [],
+          args:
+            textBytes === 0
+              ? []
+              : [{ type: "string", value: consoleMessage(index, textBytes) }],
           stackTrace: {
             callFrames: [
               { url: `${origin}/app.js`, lineNumber: 1, columnNumber: 1 },
@@ -30,8 +37,8 @@ const consolePage = (count: number) =>
     },
   });
 
-const connect = async (count: number) => {
-  const browser = await consolePage(count);
+const connect = async (count: number, textBytes = 0) => {
+  const browser = await consolePage(count, textBytes);
   onTestFinished(() => browser.close());
   const { client } = await createApplicationMcpHarness({
     serverOptions: { browserObservation: new CdpBrowserProvider() },
@@ -107,6 +114,54 @@ it("returns a small page capture inline when detail is omitted", async () => {
     operation: "inspect_web_page",
     normalized_result: { console: { events: [{}, {}] } },
   });
+});
+
+it("fits the default console view to its byte allowance and preserves every matching event", async () => {
+  const count = 72;
+  const textBytes = 20_000;
+  const { call, page } = await connect(count, textBytes);
+  const summary = await call("inspect_web_page", {
+    ...page,
+    include_console_text: true,
+  });
+  const parent = summary.evidence_links[0];
+  if (parent === undefined) throw new Error("Expected a retained parent");
+  const readPage = async (offset: number) => {
+    const evidence = await call("inspect_analysis_view", {
+      source: { kind: "retained-evidence", evidence_id: parent },
+      view: { kind: "web-page", collection: "console", types: ["log"], offset },
+    });
+    const view = analysisViewResultSchema.parse(evidence.normalized_result);
+    if (view.kind !== "web-page") throw new Error("Expected a web-page view");
+    expect(Buffer.byteLength(JSON.stringify(view))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    return view;
+  };
+  const first = await readPage(0);
+  const next = first.coverage.next_offset;
+  if (next === null) throw new Error("Expected a continuation offset");
+  expect(next).toBe(first.items.length);
+  expect(next).toBeLessThan(64);
+  expect(first.coverage.total).toBe(count - 1);
+
+  const second = await readPage(next);
+  expect(second.coverage).toMatchObject({
+    total: count - 1,
+    next_offset: null,
+    exhausted: true,
+  });
+  expect(second.completeness).toEqual(first.completeness);
+  expect(second.section).toEqual(first.section);
+  expect([...first.items, ...second.items]).toMatchObject(
+    Array.from({ length: count - 1 }, (_, index) => ({
+      type: "log",
+      timestamp: index + 1,
+      text_capture: {
+        values: [{ argument_index: 0, text: consoleMessage(index, textBytes) }],
+      },
+    })),
+  );
 });
 
 it("pages a captured script's metadata without its text, and the text separately", async () => {

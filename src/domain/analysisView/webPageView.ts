@@ -21,7 +21,11 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { matchingViewFields, selectViewRows } from "./selectViewRows.js";
+import { matchingViewFields } from "./selectViewRows.js";
+import {
+  byteBoundedItemsPageOwner,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 import {
   analysisTextPage,
   analysisTextPageItemSchema,
@@ -222,16 +226,34 @@ const scriptRow = ({
   return { ...metadata, source: { included: true, artifact } };
 };
 
-const selectRows = (
+const projectCollectionPage = <Context extends { parent_evidence_id: string }>(
   report: WebPageInspection,
   view: Exclude<WebPageView, { collection: "script-source" }>,
+  context: Context,
 ) => {
   const page = <Row, Item>(
     rows: readonly Row[],
     section: z.output<typeof webPageSectionSchema>,
     matches: ((row: Row) => boolean) | undefined,
     project: (row: Row) => Item,
-  ) => ({ section, ...selectViewRows(rows, view, matches, project) });
+  ) => {
+    const envelope = { ...context, kind: "web-page" as const, view, section };
+    const selected = selectByteBoundedViewRows(
+      rows,
+      view,
+      { matches, project },
+      byteBoundedItemsPageOwner(
+        context.parent_evidence_id,
+        `web-page ${view.collection}`,
+        envelope,
+      ),
+    );
+    if (!selected.ok) return selected;
+    return ok({
+      ...envelope,
+      ...selectedViewPage(view.offset, selected.value),
+    });
+  };
   switch (view.collection) {
     case "dom": {
       const { nodes, ...dom } = report.dom;
@@ -349,12 +371,5 @@ export const projectWebPageView = (
       coverage: text.value.coverage,
     });
   }
-  const { section, ...rows } = selectRows(report, selected);
-  return ok({
-    ...context,
-    kind: "web-page" as const,
-    view: selected,
-    section,
-    ...selectedViewPage(selected.offset, rows),
-  });
+  return projectCollectionPage(report, selected, context);
 };
