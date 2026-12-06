@@ -60,6 +60,69 @@ const COMPONENT_MARKERS = [
     name: "Microsoft Visual C++ runtime",
     category: "runtime-library" as const,
   },
+  // Third-party service SDKs, by the libraries and frameworks they ship as.
+  // Crashpad and Squirrel.Mac are left out: Chromium and Electron ship them
+  // whether or not the application reports crashes or updates itself.
+  {
+    expression:
+      /(?:^|\/)(?:(?:lib)?sentry\.(?:dll|so|dylib)|sentry\.framework)$/iu,
+    name: "Sentry",
+    category: "crash-reporting" as const,
+  },
+  {
+    expression:
+      /(?:^|\/)(?:bugsplat(?:rc)?(?:64)?\.dll|bssndrpt(?:64)?\.exe)$/iu,
+    name: "BugSplat",
+    category: "crash-reporting" as const,
+  },
+  {
+    expression: /(?:^|\/)(?:firebase)?crashlytics\.framework$/iu,
+    name: "Firebase Crashlytics",
+    category: "crash-reporting" as const,
+  },
+  {
+    expression: /(?:^|\/)bugsnag\.(?:dll|framework)$/iu,
+    name: "Bugsnag",
+    category: "crash-reporting" as const,
+  },
+  {
+    expression:
+      /(?:^|\/)(?:microsoft\.appcenter\.crashes\.dll|appcentercrashes\.framework)$/iu,
+    name: "App Center Crashes",
+    category: "crash-reporting" as const,
+  },
+  {
+    expression:
+      /(?:^|\/)(?:microsoft\.appcenter\.analytics\.dll|appcenteranalytics\.framework)$/iu,
+    name: "App Center Analytics",
+    category: "analytics" as const,
+  },
+  {
+    expression: /(?:^|\/)firebaseanalytics\.framework$/iu,
+    name: "Firebase Analytics",
+    category: "analytics" as const,
+  },
+  {
+    expression: /(?:^|\/)mixpanel\.framework$/iu,
+    name: "Mixpanel",
+    category: "analytics" as const,
+  },
+  {
+    expression: /(?:^|\/)sparkle\.framework$/iu,
+    name: "Sparkle",
+    category: "auto-update" as const,
+  },
+  {
+    expression: /(?:^|\/)winsparkle\.dll$/iu,
+    name: "WinSparkle",
+    category: "auto-update" as const,
+  },
+  {
+    // electron-builder writes this feed configuration only when publishing.
+    expression: /(?:^|\/)resources\/app-update\.yml$/iu,
+    name: "electron-updater",
+    category: "auto-update" as const,
+  },
 ] as const;
 
 /** Runtime facades a self-contained .NET or Mono release ships beside its own code. */

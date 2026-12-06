@@ -136,7 +136,29 @@ release ships: Qt (`Qt5Core.dll`, `Qt6Core.dll`, `platforms/qwindows.dll`,
 `qt.conf`), SDL (`SDL2.dll`, `SDL3.dll`), wxWidgets, GTK (`ui-framework`) and
 the Microsoft Visual C++ runtime (`vcruntime140.dll`, `msvcp140.dll`;
 `runtime-library`). They are file-name conventions with
-`runtime_presence: "unknown"`. A native candidate's main executables get
+`runtime_presence: "unknown"`.
+
+Third-party services the release ships are named the same way:
+
+| Category          | Service              | Files                                                                                                    |
+| ----------------- | -------------------- | -------------------------------------------------------------------------------------------------------- |
+| `crash-reporting` | Sentry               | `sentry.dll`, `libsentry.so`, `libsentry.dylib`, `Sentry.framework`                                      |
+| `crash-reporting` | BugSplat             | `BugSplat.dll`, `BugSplat64.dll`, `BugSplatRc.dll`, `BugSplatRc64.dll`, `BsSndRpt.exe`, `BsSndRpt64.exe` |
+| `crash-reporting` | Firebase Crashlytics | `FirebaseCrashlytics.framework`, `Crashlytics.framework`                                                 |
+| `crash-reporting` | Bugsnag              | `Bugsnag.dll`, `Bugsnag.framework`                                                                       |
+| `crash-reporting` | App Center Crashes   | `Microsoft.AppCenter.Crashes.dll`, `AppCenterCrashes.framework`                                          |
+| `analytics`       | App Center Analytics | `Microsoft.AppCenter.Analytics.dll`, `AppCenterAnalytics.framework`                                      |
+| `analytics`       | Firebase Analytics   | `FirebaseAnalytics.framework`                                                                            |
+| `analytics`       | Mixpanel             | `Mixpanel.framework`                                                                                     |
+| `auto-update`     | Sparkle              | `Sparkle.framework`                                                                                      |
+| `auto-update`     | WinSparkle           | `WinSparkle.dll`                                                                                         |
+| `auto-update`     | electron-updater     | `resources/app-update.yml`, which electron-builder writes when it publishes                              |
+
+A shipped library does not show that the service is initialized, configured or
+sending data, and a missing marker does not show that a service is absent:
+statically linked or renamed code is not found. Crashpad and Squirrel.Mac are
+not named, because Chromium and Electron ship them whether or not the
+application reports crashes or updates itself. A native candidate's main executables get
 `inspect_pe_imports` and `inspect_pe_resources` (resource-tree inventory) probes
 (ELF and Mach-O get `inspect_binary_hardening` and `open_binary`). Headers are
 read for host-marked executables, for `Contents/MacOS/` entries and for
