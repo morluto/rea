@@ -75,6 +75,8 @@ const verification = await withVerifierFixture(fixture, async () => {
     REA_GHIDRA_EXECUTION_MODE: undefined,
     REA_GHIDRA_PROJECT_PATH: undefined,
     XDG_STATE_HOME: state,
+    XDG_CONFIG_HOME: join(fixture.path, "config"),
+    XDG_CACHE_HOME: join(fixture.path, "cache"),
   };
   const rea = fileURLToPath(new URL("../../rea.mjs", import.meta.url));
   async function decompile(mode, name = "checkpoint_probe", overrides = {}) {
@@ -104,7 +106,18 @@ const verification = await withVerifierFixture(fixture, async () => {
     const response = await commands.exec(
       join(installation, "support/hostedStatus"),
       [jobPath],
-      { env: { ...env, ...overrides }, timeout: 30_000 },
+      {
+        env: {
+          ...env,
+          ...overrides,
+          HOME: fixture.path,
+          JDK_JAVA_OPTIONS: JSON.stringify(`-Duser.home=${fixture.path}`),
+          JAVA_TOOL_OPTIONS: "",
+          _JAVA_OPTIONS: "",
+          GHIDRA_JAVA_OPTIONS: "",
+        },
+        timeout: 30_000,
+      },
     );
     return JSON.parse(response.stdout);
   }

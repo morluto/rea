@@ -1974,7 +1974,11 @@ work, the verified recoverable work and any observed gap. Neither counter
 predicts the remaining work before the function completes.
 
 Run the real-provider verification on Linux or macOS with a compatible Ghidra
-installation and `GHIDRA_INSTALL_DIR` set.
+installation and `GHIDRA_INSTALL_DIR` set. The verifiers stage a private copy of
+the installation for each fixture. Allow space for one complete distribution
+in the temporary directory if the filesystem cannot clone files. The checks
+cover interrupted function recovery, completed-result reuse, inferred-function
+fallback, and cancellation of a later request on a shared analysis.
 
 ```sh
 npm run verify:ghidra:accountable
