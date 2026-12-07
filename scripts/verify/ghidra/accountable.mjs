@@ -28,9 +28,11 @@ import {
 
 import { verifyHostedInterruption } from "./hosted-interruption.mjs";
 
-const installation = process.env.GHIDRA_INSTALL_DIR;
+import { copyFixtureInstallation } from "./fixture-installation.mjs";
+
+const suppliedInstallation = process.env.GHIDRA_INSTALL_DIR;
 assert.ok(
-  installation && isAbsolute(installation),
+  suppliedInstallation && isAbsolute(suppliedInstallation),
   "Set GHIDRA_INSTALL_DIR to a Ghidra installation with the hosted worker",
 );
 assert.ok(["darwin", "linux"].includes(process.platform));
@@ -49,6 +51,10 @@ fixture.releaseAfter(async () => {
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 const verification = await withVerifierFixture(fixture, async () => {
+  const installation = await copyFixtureInstallation(
+    suppliedInstallation,
+    fixture.path,
+  );
   const source = join(fixture.path, "fixture.c");
   const target = join(fixture.path, "fixture");
   await writeFile(

@@ -1,14 +1,5 @@
 import assert from "node:assert/strict";
-import {
-  access,
-  copyFile,
-  mkdir,
-  readFile,
-  readdir,
-  rename,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
+import { access, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 // The worker must exit after the host acknowledges a delta, before the
@@ -19,28 +10,8 @@ const acknowledgement = [
   "    }",
 ].join("\n");
 
-async function linkInstallationEntries(source, destination, excluded) {
-  await mkdir(destination);
-  for (const name of await readdir(source)) {
-    if (name !== excluded)
-      await symlink(join(source, name), join(destination, name));
-  }
-}
-
-async function stageInterruptibleWorker(installation, workspace) {
-  const staged = join(workspace, "ghidra");
-  const support = join(installation, "support");
-  const worker = join(support, "hosted-worker");
-  const stagedSupport = join(staged, "support");
-  const stagedWorker = join(stagedSupport, "hosted-worker");
-  await linkInstallationEntries(installation, staged, "support");
-  await linkInstallationEntries(support, stagedSupport, "hosted-worker");
-  // REA admits the worker module as a regular file and rejects symlinks.
-  await mkdir(stagedWorker);
-  await copyFile(
-    join(worker, "decompile.wasm"),
-    join(stagedWorker, "decompile.wasm"),
-  );
+async function armFixtureWorker(installation, workspace) {
+  const worker = join(installation, "support", "hosted-worker");
   const armed = join(workspace, "interrupt-after-commit");
   const interrupted = join(workspace, "interruption-receipt.json");
   const recordNext = join(workspace, "record-next-commit");
@@ -65,13 +36,13 @@ async function stageInterruptibleWorker(installation, workspace) {
     }
 `;
   await writeFile(
-    join(stagedWorker, "runner.cjs"),
+    join(worker, "runner.cjs"),
     runner.replace(
       acknowledgement,
       () => acknowledgement + "\n" + fault.trimEnd(),
     ),
   );
-  return { staged, armed, interrupted, recordNext, nextCommit };
+  return { armed, interrupted, recordNext, nextCommit };
 }
 
 const readJson = async (path) => JSON.parse(await readFile(path, "utf8"));
@@ -83,10 +54,11 @@ export async function verifyHostedInterruption({
   completedJobs,
   hostedStatus,
 }) {
-  const { staged, armed, interrupted, recordNext, nextCommit } =
-    await stageInterruptibleWorker(installation, workspace);
+  const { armed, interrupted, recordNext, nextCommit } = await armFixtureWorker(
+    installation,
+    workspace,
+  );
   const env = {
-    GHIDRA_INSTALL_DIR: staged,
     XDG_STATE_HOME: join(workspace, "state"),
   };
   const run = () => decompile("accountable", "checkpoint_probe", env);

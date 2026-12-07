@@ -28,9 +28,11 @@ import {
   createVerifierRun,
 } from "../../lib/verifier-run.mjs";
 
-const installation = process.env.GHIDRA_INSTALL_DIR;
+import { copyFixtureInstallation } from "./fixture-installation.mjs";
+
+const suppliedInstallation = process.env.GHIDRA_INSTALL_DIR;
 assert.ok(
-  installation && isAbsolute(installation),
+  suppliedInstallation && isAbsolute(suppliedInstallation),
   "Set GHIDRA_INSTALL_DIR to a Ghidra distribution with the hosted worker",
 );
 assert.ok(["darwin", "linux"].includes(process.platform));
@@ -68,6 +70,10 @@ async function connectToBridge(endpoint, signal) {
 }
 
 await withVerifierFixture(fixture, async () => {
+  const installation = await copyFixtureInstallation(
+    suppliedInstallation,
+    fixture.path,
+  );
   const path = (name) => join(fixture.path, name);
   const source = path("fixture.c");
   const binary = path("fixture");
