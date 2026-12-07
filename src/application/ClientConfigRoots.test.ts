@@ -2,7 +2,9 @@ import { expect, it } from "vitest";
 
 import {
   absoluteXdgConfigHome,
+  mcporterExpandHome,
   mcporterXdgConfigHome,
+  vscodeUserDirectory,
   xdgConfigHomeOrDefault,
 } from "./ClientConfigRoots.js";
 
@@ -33,5 +35,38 @@ it.each([
   const env = value === undefined ? {} : { XDG_CONFIG_HOME: value };
   expect(mcporterXdgConfigHome({ home, platform: "linux", env })).toBe(
     expected,
+  );
+});
+
+it("expands MCPorter home paths and VS Code POSIX user directories using the target platform", () => {
+  expect(mcporterExpandHome("~/sub/dir", "C:\\Users\\user", "win32")).toBe(
+    "C:\\Users\\user\\sub\\dir",
+  );
+  expect(mcporterExpandHome("~/sub/dir", "/home/user", "linux")).toBe(
+    "/home/user/sub/dir",
+  );
+  expect(
+    mcporterXdgConfigHome({
+      home: "C:\\Users\\user",
+      platform: "win32",
+      env: { XDG_CONFIG_HOME: " ~/xdg " },
+    }),
+  ).toBe("C:\\Users\\user\\xdg");
+  expect(
+    vscodeUserDirectory({
+      home,
+      platform: "linux",
+      env: { VSCODE_APPDATA: "/vscode-data" },
+    }),
+  ).toBe("/vscode-data/Code/User");
+  expect(
+    vscodeUserDirectory({
+      home,
+      platform: "darwin",
+      env: { VSCODE_PORTABLE: "/portable" },
+    }),
+  ).toBe("/portable/user-data/User");
+  expect(vscodeUserDirectory({ home, platform: "linux", env: {} })).toBe(
+    "/home/user/.config/Code/User",
   );
 });

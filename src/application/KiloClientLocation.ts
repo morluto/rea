@@ -164,8 +164,12 @@ export interface KiloGlobalLocation {
 }
 
 /** Evidence that Kilo's VS Code extension is installed. */
-const kiloExtensionStorage = (root: ClientRootContext): string =>
-  join(vscodeUserDirectory(root), "globalStorage", "kilocode.kilo-code");
+const kiloExtensionStorage = (root: ClientRootContext): string => {
+  const userDir = vscodeUserDirectory(root);
+  const joinPath =
+    root.platform !== "win32" && posix.isAbsolute(userDir) ? posix.join : join;
+  return joinPath(userDir, "globalStorage", "kilocode.kilo-code");
+};
 
 /**
  * The location before any probe: `kilo.json` in Kilo's config root, with

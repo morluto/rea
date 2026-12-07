@@ -2,6 +2,7 @@ import { isAbsolute, join, posix, resolve, win32 } from "node:path";
 
 import { err, ok, type Result } from "../domain/result.js";
 import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { windowsAppDataRoots } from "./MsixPackageStorage.js";
 
 /**
@@ -26,8 +27,13 @@ export interface ClientRootContext {
 export const xdgConfigHomeOrDefault = ({
   home,
   env,
-}: Pick<ClientRootContext, "home" | "env">): string =>
-  env.XDG_CONFIG_HOME || join(home, ".config");
+  platform = "linux",
+}: Pick<ClientRootContext, "home" | "env"> & {
+  readonly platform?: NodeJS.Platform;
+}): string => {
+  const joinPath = platform === "win32" ? win32.join : posix.join;
+  return env.XDG_CONFIG_HOME || joinPath(home, ".config");
+};
 
 /**
  * The XDG Base Directory rule: only an absolute `XDG_CONFIG_HOME` counts;
@@ -41,16 +47,22 @@ export const absoluteXdgConfigHome = ({
   const value = env.XDG_CONFIG_HOME;
   return value !== undefined && posix.isAbsolute(value)
     ? value
-    : join(home, ".config");
+    : posix.join(home, ".config");
 };
 
 /** MCPorter's expandHome: a leading `~` path segment names the home folder. */
-export const mcporterExpandHome = (value: string, home: string): string =>
-  value === "~"
+export const mcporterExpandHome = (
+  value: string,
+  home: string,
+  platform: NodeJS.Platform = HOST_PLATFORM.platform,
+): string => {
+  const pathApi = platform === "win32" ? win32 : posix;
+  return value === "~"
     ? home
     : value.startsWith("~/") || value.startsWith("~\\")
-      ? join(home, value.slice(2))
+      ? pathApi.join(home, value.slice(2))
       : value;
+};
 
 /**
  * MCPorter's XDG folder (`mcporterConfigCandidates`): `XDG_CONFIG_HOME` is
@@ -63,7 +75,11 @@ export const mcporterXdgConfigHome = ({
   platform,
   env,
 }: ClientRootContext): string | undefined => {
-  const value = mcporterExpandHome(env.XDG_CONFIG_HOME?.trim() ?? "", home);
+  const value = mcporterExpandHome(
+    env.XDG_CONFIG_HOME?.trim() ?? "",
+    home,
+    platform,
+  );
   return (platform === "win32" ? win32 : posix).isAbsolute(value)
     ? value
     : undefined;
@@ -82,20 +98,29 @@ export const vscodeUserDirectory = (
   { home, platform, env }: ClientRootContext,
   dataFolder = "Code",
 ): string => {
+  if (platform !== "win32") {
+    const userData =
+      env.VSCODE_PORTABLE && dataFolder === "Code"
+        ? posix.join(env.VSCODE_PORTABLE, "user-data")
+        : env.VSCODE_APPDATA
+          ? posix.join(env.VSCODE_APPDATA, dataFolder)
+          : platform === "darwin"
+            ? posix.join(home, "Library", "Application Support", dataFolder)
+            : posix.join(xdgConfigHomeOrDefault({ home, env }), dataFolder);
+    if (posix.isAbsolute(userData))
+      return posix.join(posix.resolve(userData), "User");
+    return join(resolve(env.VSCODE_CWD || process.cwd(), userData), "User");
+  }
   const userData =
     env.VSCODE_PORTABLE && dataFolder === "Code"
       ? join(env.VSCODE_PORTABLE, "user-data")
       : env.VSCODE_APPDATA
         ? join(env.VSCODE_APPDATA, dataFolder)
-        : platform === "win32"
-          ? join(windowsAppDataRoots(home, env).roaming, dataFolder)
-          : platform === "darwin"
-            ? join(home, "Library", "Application Support", dataFolder)
-            : join(xdgConfigHomeOrDefault({ home, env }), dataFolder);
+        : join(windowsAppDataRoots(home, env).roaming, dataFolder);
   // The catalog can describe Windows clients on another host; retain its
   // drive-absolute paths instead of resolving them against that host cwd.
   const absoluteUserData =
-    platform === "win32" && win32.isAbsolute(userData) && !isAbsolute(userData)
+    win32.isAbsolute(userData) && !isAbsolute(userData)
       ? userData
       : isAbsolute(userData)
         ? resolve(userData)
