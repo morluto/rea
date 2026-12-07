@@ -162,6 +162,8 @@ const moduleValueCompatibility = (
   observed: string,
   platform: ManagedNativePlatform,
 ): ModuleCompatibility => {
+  const normalizePath = (path: string) =>
+    platform === "pe" ? path.replaceAll("\\", "/").toLowerCase() : path;
   if (isAbsoluteModulePath(expected, platform)) {
     if (!isAbsoluteModulePath(observed, platform)) {
       const caseSensitive = platform !== "pe";
@@ -170,9 +172,7 @@ const moduleValueCompatibility = (
         ? "unknown"
         : "mismatch";
     }
-    const normalize = (path: string) =>
-      platform === "pe" ? path.replaceAll("\\", "/").toLowerCase() : path;
-    if (normalize(expected) === normalize(observed)) return "match";
+    if (normalizePath(expected) === normalizePath(observed)) return "match";
     return platform !== "pe" &&
       platform !== "elf" &&
       expected.toLowerCase() === observed.toLowerCase()
@@ -184,8 +184,6 @@ const moduleValueCompatibility = (
     const isObservedAbsolute = isAbsoluteModulePath(observed, platform);
     if (!isObservedAbsolute && exactCandidates.includes(observed))
       return "match";
-    const normalizePath = (path: string) =>
-      platform === "pe" ? path.replaceAll("\\", "/").toLowerCase() : path;
     if (
       !isObservedAbsolute &&
       platform === "pe" &&
