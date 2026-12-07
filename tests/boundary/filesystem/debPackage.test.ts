@@ -1,3 +1,4 @@
+import { abortXzDecodeOnPull } from "../../../src/deb/xzDecoder.fixture.js";
 import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
 import { symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -152,20 +153,7 @@ it("reports typed cancellation and preserves partial control facts during XZ dat
   );
   const controller = new AbortController();
   const reason = new Error("caller cancelled during xz data decoding");
-  replaceXzBindingForTests({
-    status: "ready",
-    api: {
-      compressSync: (input) =>
-        compressXz(typeof input === "string" ? Buffer.from(input) : input),
-      decompressStream: () =>
-        new ReadableStream<Buffer>({
-          pull() {
-            controller.abort(reason);
-            throw reason;
-          },
-        }),
-    },
-  });
+  abortXzDecodeOnPull(controller, reason);
 
   const result = await createDebPackageService().inspect(
     { path },

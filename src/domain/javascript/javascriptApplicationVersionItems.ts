@@ -210,6 +210,8 @@ const unmatchedItem = (
   context: ItemContext,
 ): ApplicationVersionComparisonItem => {
   const onLeft = side === "left";
+  const left = { left_node_id: node.node_id, right_node_id: null };
+  const right = { left_node_id: null, right_node_id: node.node_id };
   const candidatesForNode = onLeft
     ? matching.candidatesForLeft
     : matching.candidatesForRight;
@@ -235,8 +237,7 @@ const unmatchedItem = (
       status: "unknown",
       ...(onLeft
         ? {
-            left_node_id: node.node_id,
-            right_node_id: null,
+            ...left,
             match: {
               ...ambiguous,
               candidate_left_node_ids: empty,
@@ -244,8 +245,7 @@ const unmatchedItem = (
             },
           }
         : {
-            left_node_id: null,
-            right_node_id: node.node_id,
+            ...right,
             match: {
               ...ambiguous,
               candidate_left_node_ids: candidates,
@@ -288,16 +288,8 @@ const unmatchedItem = (
   return itemWithId({
     ...common,
     ...(onLeft
-      ? ({
-          status: absenceObserved ? "removed" : "unknown",
-          left_node_id: node.node_id,
-          right_node_id: null,
-        } as const)
-      : ({
-          status: absenceObserved ? "added" : "unknown",
-          left_node_id: null,
-          right_node_id: node.node_id,
-        } as const)),
+      ? { status: absenceObserved ? "removed" : "unknown", ...left }
+      : { status: absenceObserved ? "added" : "unknown", ...right }),
     match: unmatchedMatch(),
     dimensions,
     limitations,
@@ -556,34 +548,27 @@ const compareRelationships = (
   const right = relationshipFacts(pair.right, "right", context);
   return {
     different:
-      unexplainedRelationshipDifference(
-        left.paired,
-        right.paired,
-        left.possiblePaired,
-        right.possiblePaired,
-      ) ||
-      unexplainedRelationshipDifference(
-        left.unpairedShape,
-        right.unpairedShape,
-        left.possibleUnpairedShape,
-        right.possibleUnpairedShape,
-      ),
+      unexplainedRelationshipDifference(left.paired, right.paired) ||
+      unexplainedRelationshipDifference(left.unpaired, right.unpaired),
     unresolved: left.unresolved || right.unresolved,
     coverageLimited: left.coverageLimited || right.coverageLimited,
   };
 };
 
+interface RelationshipBucket {
+  readonly comparable: string[];
+  readonly possible: string[];
+}
+
 /** A candidate can explain a missing counterpart but cannot prove a change. */
 const unexplainedRelationshipDifference = (
-  left: readonly string[],
-  right: readonly string[],
-  leftPossible: readonly string[],
-  rightPossible: readonly string[],
+  left: RelationshipBucket,
+  right: RelationshipBucket,
 ): boolean => {
-  const leftCounts = countValues(left);
-  const rightCounts = countValues(right);
-  const leftCandidateCounts = countValues(leftPossible);
-  const rightCandidateCounts = countValues(rightPossible);
+  const leftCounts = countValues(left.comparable);
+  const rightCounts = countValues(right.comparable);
+  const leftCandidateCounts = countValues(left.possible);
+  const rightCandidateCounts = countValues(right.possible);
   for (const key of new Set([...leftCounts.keys(), ...rightCounts.keys()])) {
     const difference = (leftCounts.get(key) ?? 0) - (rightCounts.get(key) ?? 0);
     if (
@@ -599,21 +584,12 @@ const relationshipFacts = (
   node: ApplicationNode,
   side: "left" | "right",
   context: ItemContext,
-): {
-  readonly paired: readonly string[];
-  readonly unpairedShape: readonly string[];
-  readonly possiblePaired: readonly string[];
-  readonly possibleUnpairedShape: readonly string[];
-  readonly unresolved: boolean;
-  readonly coverageLimited: boolean;
-} => {
+) => {
   const { nodeById, adjacency } =
     side === "left" ? context.leftRelationships : context.rightRelationships;
-  const paired = side === "left" ? context.pairByLeft : context.pairByRight;
-  const matched: string[] = [];
-  const unpaired: string[] = [];
-  const possibleMatched: string[] = [];
-  const possibleUnpaired: string[] = [];
+  const matches = side === "left" ? context.pairByLeft : context.pairByRight;
+  const paired: RelationshipBucket = { comparable: [], possible: [] };
+  const unpaired: RelationshipBucket = { comparable: [], possible: [] };
   let coverageLimited = false;
   for (const {
     direction,
@@ -621,24 +597,21 @@ const relationshipFacts = (
     neighborId,
     coverageLimited: candidate,
   } of adjacency.get(node.node_id) ?? []) {
-    const mapped = paired.get(neighborId);
+    const mapped = matches.get(neighborId);
     if (candidate) coverageLimited = true;
-    if (mapped !== undefined) {
-      (candidate ? possibleMatched : matched).push(
-        `${direction}\0${relation}\0${mapped}`,
-      );
-    } else {
-      (candidate ? possibleUnpaired : unpaired).push(
-        `${direction}\0${relation}\0${nodeById.get(neighborId)?.kind ?? "unknown"}`,
-      );
-    }
+    const bucket = mapped === undefined ? unpaired : paired;
+    const neighbor =
+      mapped === undefined
+        ? (nodeById.get(neighborId)?.kind ?? "unknown")
+        : mapped;
+    bucket[candidate ? "possible" : "comparable"].push(
+      `${direction}\0${relation}\0${neighbor}`,
+    );
   }
   return {
-    paired: matched,
-    unpairedShape: unpaired,
-    possiblePaired: possibleMatched,
-    possibleUnpairedShape: possibleUnpaired,
-    unresolved: unpaired.length > 0 || possibleUnpaired.length > 0,
+    paired,
+    unpaired,
+    unresolved: unpaired.comparable.length > 0 || unpaired.possible.length > 0,
     coverageLimited,
   };
 };

@@ -128,10 +128,7 @@ const noMatchResult = (
       traced_edges: 0,
       terminal_paths: 0,
       native_handoffs: 0,
-      observed_facts: 0,
-      inferred_facts: 0,
-      unknown_facts: 0,
-      unavailable_facts: 0,
+      ...factSummary([], []),
     },
     coverage: {
       status: "no-match" as const,
@@ -423,25 +420,17 @@ const factSummary = (
   nodes: readonly ApplicationNode[],
   edges: readonly ApplicationEdge[],
 ) => {
-  let observed = 0;
-  let inferred = 0;
-  let unknown = 0;
-  let unavailable = 0;
-  const countState = (state: ApplicationEdge["evidence"]["state"]): void => {
-    if (state === "observed") observed += 1;
-    else if (state === "inferred") inferred += 1;
-    else if (state === "unknown") unknown += 1;
-    else unavailable += 1;
+  const summary = {
+    observed_facts: 0,
+    inferred_facts: 0,
+    unknown_facts: 0,
+    unavailable_facts: 0,
   };
   for (const { observations } of nodes)
-    for (const { evidence } of observations) countState(evidence.state);
-  for (const { evidence } of edges) countState(evidence.state);
-  return {
-    observed_facts: observed,
-    inferred_facts: inferred,
-    unknown_facts: unknown,
-    unavailable_facts: unavailable,
-  };
+    for (const { evidence } of observations)
+      summary[`${evidence.state}_facts`] += 1;
+  for (const { evidence } of edges) summary[`${evidence.state}_facts`] += 1;
+  return summary;
 };
 
 const traceCoverageStatus = (

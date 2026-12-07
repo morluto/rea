@@ -20,7 +20,7 @@ import {
 import {
   boundedViewMessages,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  byteBoundedItemsPage,
 } from "./analysisViewCoverage.js";
 import {
   ANALYSIS_VIEW_PAGE_BYTES as PAGE_BYTES,
@@ -290,15 +290,13 @@ export const projectWebBundleView = (
     );
     if (!selectedRows.ok) return tooLarge(view.collection);
 
-    const { rows: items, total, byte_limited } = selectedRows.value;
-    const result = {
-      ...baseEnvelope,
-      items: webBundleViewItemsSchema.parse(items),
-      byte_limited,
-      coverage: pageViewCoverage(view.offset, items.length, total),
-    };
-
-    return finishPage(view.collection, result);
+    return finishPage(
+      view.collection,
+      byteBoundedItemsPage(baseEnvelope, {
+        ...selectedRows.value,
+        rows: webBundleViewItemsSchema.parse(selectedRows.value.rows),
+      }),
+    );
   };
 
   if (view.collection === "endpoints") {

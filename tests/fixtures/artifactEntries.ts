@@ -3,14 +3,20 @@ import type {
   ArtifactEntry,
   ArtifactReader,
   ArtifactReaderTraversal,
+  ArtifactTraversalOptions,
 } from "../../src/resources/ArtifactReader.js";
 
 /** Collect the entries a reader yields, in their original order. */
 export async function collectEntries(
   reader: ArtifactReader,
+  options?: ArtifactTraversalOptions,
 ): Promise<ArtifactEntry[]> {
+  const traversal =
+    options === undefined
+      ? reader.entries()
+      : reader.entries(undefined, options);
   const entries: ArtifactEntry[] = [];
-  for await (const entry of reader.entries()) entries.push(entry);
+  for await (const entry of traversal) entries.push(entry);
   return entries;
 }
 
