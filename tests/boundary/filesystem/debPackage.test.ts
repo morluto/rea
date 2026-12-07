@@ -349,3 +349,55 @@ it("restores fixed tar fields for a PAX deletion without changing later members"
     await service.close();
   }
 });
+
+it("frames regular-file payloads after a local PAX path deletion", async () => {
+  const root = await createTestTempDirectory("rea-deb-pax-file-delete-");
+  const path = join(root, "pax-files.deb");
+  const files = [
+    { name: "first", content: "a".repeat(513) },
+    { name: "second", content: "next" },
+  ];
+  const md5sums = files
+    .map(
+      ({ name, content }) =>
+        `${createHash("md5").update(content).digest("hex")}  ${name}\n`,
+    )
+    .join("");
+  await writeFile(
+    path,
+    debPackageFixture({
+      md5sums,
+      dataEntries: [
+        {
+          name: "local",
+          type: "x",
+          content: Buffer.concat([
+            paxRecord("path", "./discarded"),
+            paxRecord("path", ""),
+          ]),
+        },
+        ...files,
+      ],
+    }),
+  );
+  const service = createDebPackageService();
+  try {
+    const result = await service.inspect({ path });
+    if (!result.ok) throw result.error;
+    expect(result.value.normalized_result).toMatchObject({
+      data_entries: files.map(({ name, content }) => ({
+        path: name,
+        type: "file",
+        size: content.length,
+      })),
+      md5sums_cross_check: {
+        listed: 2,
+        present: 2,
+        missing_from_inventory: 0,
+        missing_from_md5sums: 0,
+      },
+    });
+  } finally {
+    await service.close();
+  }
+});
