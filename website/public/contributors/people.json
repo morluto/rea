@@ -1,7 +1,7 @@
 {
   "repository": "morluto/rea",
-  "revision": "f38db8ff4ae4aed49456c772369bbe286ce8c353",
-  "updated": "2026-12-05",
+  "revision": "20656a3c3ea01f1cf650a91c32ad03126ddb36e6",
+  "updated": "2026-12-07",
   "contributors": [
     {
       "avatar_url": "https://avatars.githubusercontent.com/u/76467478?v=4",
@@ -9,7 +9,7 @@
       "id": 76467478,
       "login": "morluto",
       "type": "User",
-      "commits": 7115
+      "commits": 7125
     },
     {
       "avatar_url": "https://avatars.githubusercontent.com/u/25068?v=4",
@@ -17,7 +17,7 @@
       "id": 25068,
       "login": "vincentkoc",
       "type": "User",
-      "commits": 1644
+      "commits": 2224
     },
     {
       "id": 208281322,
@@ -33,7 +33,7 @@
       "type": "User",
       "html_url": "https://github.com/gensokyo-dev",
       "avatar_url": "https://avatars.githubusercontent.com/u/342580529?u=da2565b5b8c38aacdaba2175c967d25e284981a5&v=4",
-      "commits": 837
+      "commits": 845
     },
     {
       "avatar_url": "https://avatars.githubusercontent.com/u/161784452?v=4",
@@ -41,7 +41,7 @@
       "id": 161784452,
       "login": "N0zoM1z0",
       "type": "User",
-      "commits": 811
+      "commits": 819
     },
     {
       "id": 81847,
