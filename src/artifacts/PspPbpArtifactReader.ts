@@ -84,8 +84,7 @@ export class PspPbpArtifactReader extends PositionalArtifactReader<PspPbpMetadat
   }
 
   formatMetadata(): PspPbpMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : structuredClone(metadata);
+    return this.snapshotMetadata(structuredClone);
   }
 
   protected override async prepareEntries(
