@@ -16,7 +16,7 @@ import {
 import {
   compressXz,
   replaceXzBindingForTests,
-} from "../../../src/deb/xzDecoder.js";
+} from "../../../src/compression/XzDecoder.js";
 import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 

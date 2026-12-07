@@ -1,4 +1,4 @@
-import { constants as zlibConstants, gunzipSync } from "node:zlib";
+import { constants as zlibConstants, crc32, gunzipSync } from "node:zlib";
 
 import { isStrictUtf8 } from "./strictUtf8.js";
 
@@ -23,7 +23,7 @@ export const hasGzipMagic = (prefix: Uint8Array): boolean =>
   prefix[2] === 0x08;
 
 /** Header dialect, from the `magic` and `version` fields. */
-export type TarHeaderDialect = "ustar" | "gnu";
+export type TarHeaderDialect = "ustar" | "gnu" | "v7";
 
 export const tarHeaderDialect = (
   block: Uint8Array,
@@ -38,7 +38,9 @@ export const tarHeaderDialect = (
   // Some ustar writers leave the version field as spaces or NULs.
   if (magic.startsWith("ustar\u0000")) return "ustar";
   if (magic === "ustar  \u0000") return "gnu";
-  return undefined;
+  // V7 has no magic. Require its header checksum before claiming an otherwise
+  // unmarked block; the numeric fields are checked by parseTarHeaderBlock.
+  return tarHeaderChecksumMatches(block) ? "v7" : undefined;
 };
 
 /** Whether every byte is zero, as in the end-of-archive blocks. */
@@ -140,8 +142,7 @@ export const parseTarHeaderBlock = (block: Uint8Array): TarHeaderParse => {
   if (dialect === undefined)
     return {
       state: "invalid",
-      reason:
-        "header has no ustar magic (pre-POSIX v7 headers are unsupported)",
+      reason: "header has neither recognized tar magic nor a valid v7 checksum",
     };
   if (!tarHeaderChecksumMatches(block))
     return { state: "invalid", reason: "header checksum does not match" };
@@ -184,13 +185,13 @@ export const parseTarHeaderBlock = (block: Uint8Array): TarHeaderParse => {
       mtime,
       typeflag: block[156]!,
       linkname: fieldBytes(block, 157, 100),
-      uname: fieldBytes(block, 265, 32),
-      gname: fieldBytes(block, 297, 32),
+      uname: dialect === "v7" ? Buffer.alloc(0) : fieldBytes(block, 265, 32),
+      gname: dialect === "v7" ? Buffer.alloc(0) : fieldBytes(block, 297, 32),
     },
   };
 };
 
-/** Whether a block is a checksum-valid ustar or GNU header. */
+/** Whether a block is a checksum-valid ustar, GNU or v7 header. */
 export const hasTarHeader = (prefix: Uint8Array): boolean =>
   prefix.length >= TAR_BLOCK_BYTES &&
   parseTarHeaderBlock(prefix.subarray(0, TAR_BLOCK_BYTES)).state === "header";
@@ -283,15 +284,60 @@ export const hasGzipTarPrefix = (prefix: Uint8Array): boolean => {
   }
 };
 
-/** Plain or gzip-wrapped tar, from a file's leading bytes. */
+/** Plain, gzip- or xz-wrapped tar, from a file's leading bytes. */
 export const recognizeTarPrefix = (
   prefix: Uint8Array,
-): "none" | "gzip" | undefined =>
-  hasTarHeader(prefix) ? "none" : hasGzipTarPrefix(prefix) ? "gzip" : undefined;
+): "none" | "gzip" | "xz" | undefined =>
+  hasTarHeader(prefix)
+    ? "none"
+    : hasGzipTarPrefix(prefix)
+      ? "gzip"
+      : hasXzStreamHeader(prefix)
+        ? "xz"
+        : undefined;
+
+/** The `.xz` stream header magic (XZ spec §2.1.1). */
+const XZ_MAGIC = Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
+const XZ_STREAM_HEADER_BYTES = 12;
+/** XZ `Check` field types with a defined per-block size (spec §6.2). */
+const XZ_CHECK_BYTES: Readonly<Record<number, number>> = {
+  0x00: 0, // none
+  0x01: 4, // CRC32
+  0x04: 8, // CRC64
+  0x0a: 32, // SHA-256
+};
+
+/** Whether `bytes` begins with the `.xz` magic. */
+export const hasXzMagic = (bytes: Uint8Array): boolean =>
+  bytes.length >= XZ_MAGIC.length &&
+  XZ_MAGIC.every((byte, index) => bytes[index] === byte);
 
 /**
- * Why a first block that carries the ustar or GNU magic is not a header REA
- * reads, or `undefined` when it has no such magic or is a valid header.
+ * Whether `bytes` begins with a valid XZ stream header: magic, zero reserved
+ * stream-flag bits, a defined check type, and the header CRC32. This is the
+ * framing the magic alone cannot establish; each block's check and the block
+ * stream after it are left to the decoder, which verifies them.
+ */
+export const hasXzStreamHeader = (bytes: Uint8Array): boolean => {
+  if (bytes.length < XZ_STREAM_HEADER_BYTES) return false;
+  if (!hasXzMagic(bytes)) return false;
+  const flags0 = bytes[6]!;
+  const flags1 = bytes[7]!;
+  if (
+    flags0 !== 0x00 ||
+    (flags1 & 0xf0) !== 0 ||
+    XZ_CHECK_BYTES[flags1 & 0x0f] === undefined
+  )
+    return false;
+  const declared =
+    (bytes[8]! | (bytes[9]! << 8) | (bytes[10]! << 16) | (bytes[11]! << 24)) >>>
+    0;
+  return crc32(bytes.subarray(6, 8)) === declared;
+};
+
+/**
+ * Why a first block that carries tar magic or a valid v7 checksum is not a
+ * header REA reads, or `undefined` when it has no such evidence.
  */
 export const tarHeaderRefusal = (prefix: Uint8Array): string | undefined => {
   if (prefix.length < TAR_BLOCK_BYTES) return undefined;

@@ -8,6 +8,10 @@ import { setImmediate } from "node:timers/promises";
 
 import { artifactExpansionBudgetBytes } from "../../domain/artifactExpansionBudget.js";
 import { Budget } from "../../domain/budget.js";
+import {
+  inspectXzStreams,
+  XZ_DICTIONARY_MAX_BYTES,
+} from "../../compression/XzDecoder.js";
 import type { TarMetadata } from "../../domain/formatMetadata/packageAndGameMetadata.js";
 import type { ArtifactFormatMetadata } from "../../domain/artifactFormatMetadata.js";
 import { hasGzipMagic } from "../../domain/tarFormat.js";
@@ -16,10 +20,13 @@ import {
   ArtifactFileSource,
   ArtifactReaderFailure,
   ArtifactResourceScope,
+  artifactFixedLimitFailure,
   artifactReaderLimitFailure,
   assertArtifactReadActive,
   assertProducedEntry,
   copyArtifactEntry,
+  malformedArtifact,
+  truncatedArtifact,
   type ArtifactEntry,
   type ArtifactReader,
   type ArtifactReaderTraversal,
@@ -30,14 +37,20 @@ import { ArtifactPreparation } from "../ArtifactPreparation.js";
 import { readArtifactFileBytes } from "../ArtifactFileRange.js";
 import { OwnedAsyncArtifactStreams } from "../OwnedAsyncArtifactStreams.js";
 import {
+  hasXzTarPrefix,
   GzipTarStream,
   PlainTarStream,
   TarStreamEnded,
   type TarByteStream,
+  XzTarStream,
 } from "./TarByteStream.js";
 import { walkTar, type TarMember } from "./TarWalk.js";
 
 const CHUNK_BYTES = 64 * 1024;
+/** Enough bytes to tell a gzip or xz carrier header from a plain tar block. */
+const TAR_COMPRESSION_PROBE_BYTES = 16;
+/** Bounds the compressed preflight buffer before any native XZ allocation. */
+export const XZ_TAR_PREFLIGHT_MAX_BYTES = 64 * 1024 * 1024;
 
 type TarEntry = ArtifactEntry & {
   readonly formatMetadata: Extract<
@@ -59,11 +72,12 @@ interface PreparedTar {
 }
 
 /**
- * POSIX ustar, pax and GNU tar, stored or gzip-compressed. Preparation walks
- * every header once. Stored members are carrier ranges. Gzip members are
- * read by decompressing forward from the start; an idle decompression is
- * kept so members opened in archive order cost one pass. Every decompressed
- * byte and every stored member read is charged to the plaintext-work allowance.
+ * POSIX ustar, pax and GNU tar, stored, gzip- or xz-compressed. Preparation
+ * walks every header once. Stored members are carrier ranges. Compressed
+ * members are read by decompressing forward from the start; an idle
+ * decompression is kept so members opened in archive order cost one pass.
+ * Every decompressed byte and every stored member read is charged to the
+ * plaintext-work allowance.
  */
 export class TarArtifactReader implements ArtifactReader {
   readonly format = "tar" as const;
@@ -78,10 +92,10 @@ export class TarArtifactReader implements ArtifactReader {
   readonly #expandedBytes: number | undefined;
   #prepared: PreparedTar | undefined;
   #compression: TarMetadata["compression"] = "none";
-  /** Plaintext bytes allowed across gzip decompression and stored member reads. */
+  /** Plaintext bytes allowed across decompression and stored member reads. */
   #inflation = new Budget(0);
-  /** An idle gzip decompression positioned after the last member it served. */
-  #idle: GzipTarStream | undefined;
+  /** An idle decompression positioned after the last member it served. */
+  #idle: GzipTarStream | XzTarStream | undefined;
   #closing = false;
 
   constructor(
@@ -158,9 +172,9 @@ export class TarArtifactReader implements ArtifactReader {
       const { handle, initial } = await this.#source.read(signal);
       this.#assertOpen(signal);
       return this.#streams.open(signal, (active) =>
-        this.#compression === "gzip"
-          ? this.#gzipChunks(handle, initial.size, state.member, active)
-          : this.#storedChunks(handle, initial.size, state.member, active),
+        this.#compression === "none"
+          ? this.#storedChunks(handle, initial.size, state.member, active)
+          : this.#compressedChunks(handle, initial.size, state.member, active),
       );
     });
   }
@@ -206,19 +220,72 @@ export class TarArtifactReader implements ArtifactReader {
       "tar",
       handle,
       0,
-      Math.min(3, initial.size),
+      Math.min(TAR_COMPRESSION_PROBE_BYTES, initial.size),
       initial.size,
       signal,
     );
-    const compression = hasGzipMagic(magic) ? "gzip" : "none";
+    const compression = hasGzipMagic(magic)
+      ? "gzip"
+      : hasXzTarPrefix(magic)
+        ? "xz"
+        : "none";
     this.#compression = compression;
     this.#inflation = new Budget(
       this.#expandedBytes ?? artifactExpansionBudgetBytes(initial.size),
     );
+    if (compression === "xz") {
+      if (initial.size > XZ_TAR_PREFLIGHT_MAX_BYTES)
+        throw artifactFixedLimitFailure(
+          {
+            name: "The XZ tar compressed preflight allowance",
+            kind: "input",
+            limit: XZ_TAR_PREFLIGHT_MAX_BYTES,
+            unit: "bytes",
+          },
+          `XZ tar carrier has ${String(initial.size)} bytes, above the ${String(XZ_TAR_PREFLIGHT_MAX_BYTES)}-byte compressed preflight allowance. This release has no runtime override.`,
+          "memory",
+        );
+      const compressed = await readArtifactFileBytes(
+        "tar",
+        handle,
+        0,
+        initial.size,
+        initial.size,
+        signal,
+      );
+      const preflight = inspectXzStreams(compressed, this.#inflation.maximum);
+      if (!preflight.ok) {
+        const failure = preflight.error;
+        if (failure.kind === "too_large")
+          throw artifactReaderLimitFailure(
+            "artifact_limits.expanded_bytes",
+            this.#inflation.maximum,
+            "bytes",
+            undefined,
+            "memory",
+          );
+        if (failure.kind === "dictionary_too_large")
+          throw artifactFixedLimitFailure(
+            {
+              name: "The XZ LZMA2 dictionary allowance",
+              kind: "work",
+              limit: XZ_DICTIONARY_MAX_BYTES,
+              unit: "bytes",
+            },
+            `XZ tar carrier declares a ${String(failure.dictionaryBytes)}-byte LZMA2 dictionary, above the ${String(XZ_DICTIONARY_MAX_BYTES)}-byte allowance. This release has no runtime override.`,
+            "memory",
+          );
+        if (failure.kind === "truncated")
+          throw truncatedArtifact("xz", "XZ tar carrier is truncated.");
+        throw malformedArtifact("xz", "XZ tar carrier is malformed.");
+      }
+    }
     const stream: TarByteStream =
-      compression === "gzip"
-        ? new GzipTarStream(handle, initial.size, this.#charge)
-        : new PlainTarStream(handle, initial.size);
+      compression === "none"
+        ? new PlainTarStream(handle, initial.size)
+        : compression === "gzip"
+          ? new GzipTarStream(handle, initial.size, this.#charge)
+          : new XzTarStream(handle, initial.size, this.#charge);
     let walk;
     try {
       walk = await walkTar(stream, signal, this.limits);
@@ -243,7 +310,8 @@ export class TarArtifactReader implements ArtifactReader {
           compressedSize: null,
           executable: member.kind === "file" && (member.mode & 0o111) !== 0,
           encrypted: false,
-          // Gzip member offsets are decompressed-stream positions, not file bytes.
+          // Compressed member offsets are decompressed-stream positions, not
+          // file bytes.
           byteOffset:
             compression === "none" && member.kind === "file"
               ? member.dataOffset
@@ -320,18 +388,27 @@ export class TarArtifactReader implements ArtifactReader {
     await this.#source.read(signal);
   }
 
-  async *#gzipChunks(
+  #newCompressedStream(
+    handle: FileHandle,
+    size: number,
+  ): GzipTarStream | XzTarStream {
+    return this.#compression === "xz"
+      ? new XzTarStream(handle, size, this.#charge)
+      : new GzipTarStream(handle, size, this.#charge);
+  }
+
+  async *#compressedChunks(
     handle: FileHandle,
     size: number,
     member: TarMember,
     signal: AbortSignal,
   ): AsyncGenerator<Buffer> {
     const idle = this.#idle;
-    let stream: GzipTarStream;
+    let stream: GzipTarStream | XzTarStream;
     if (idle !== undefined && idle.position <= member.dataOffset) {
       this.#idle = undefined;
       stream = idle;
-    } else stream = new GzipTarStream(handle, size, this.#charge);
+    } else stream = this.#newCompressedStream(handle, size);
     let finished = false;
     try {
       try {
