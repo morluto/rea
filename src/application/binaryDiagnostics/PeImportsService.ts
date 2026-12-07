@@ -12,7 +12,7 @@ import {
 import { peVa } from "../../domain/native/peAddressSpace.js";
 import { observedPeEvidence } from "./observedPeEvidence.js";
 import type { Result } from "../../domain/result.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_pe_imports";
 
@@ -28,7 +28,7 @@ export class PeImportsService {
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectPeImportsInputSchema,
@@ -37,8 +37,7 @@ export class PeImportsService {
         invalidOutputMessage:
           "PE import provider returned malformed output or changed artifact identity.",
         toParameters: (input) => input,
-        validateReport: (report, input) =>
-          report.artifact.path === input.path && validReport(report, input),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedPeEvidence(
             value,
