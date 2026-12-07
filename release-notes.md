@@ -1195,6 +1195,7 @@
 * reuse canonical ordering for ledger unknowns ([#17657](https://github.com/morluto/rea/issues/17657)) ([85e419a](https://github.com/morluto/rea/commit/85e419a68eaf53570cbb22c596ce8b636570720e))
 * reuse description sample byte bound ([#17698](https://github.com/morluto/rea/issues/17698)) ([fe675dd](https://github.com/morluto/rea/commit/fe675dd3a2931a9e32334b4b11fbcb363e08d755))
 * reuse historical source manifest counts ([#17659](https://github.com/morluto/rea/issues/17659)) ([ef806d6](https://github.com/morluto/rea/commit/ef806d62bc2c88e6787fabb2ff98be61848249ff))
+* reuse ISO 9660 calendar date validation ([#17734](https://github.com/morluto/rea/issues/17734)) ([c9bc373](https://github.com/morluto/rea/commit/c9bc37315b38a2a4bd08ac9327e88a0121792c8c))
 * reuse Mach-O function-start subject projection ([#17681](https://github.com/morluto/rea/issues/17681)) ([ee469ca](https://github.com/morluto/rea/commit/ee469cac2da2c04d14d9f72339fd2850a171c499))
 * reuse Mach-O name UTF-8 fallback ([#17706](https://github.com/morluto/rea/issues/17706)) ([381157b](https://github.com/morluto/rea/commit/381157b099beb7da18bc7eb626058475a8be6c2f))
 * reuse OpenAPI view field masks ([#17728](https://github.com/morluto/rea/issues/17728)) ([c34e3b9](https://github.com/morluto/rea/commit/c34e3b9ade7e4cba4e9d0cb955c94ae5c091b98b))
