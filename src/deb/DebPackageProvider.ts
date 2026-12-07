@@ -3,7 +3,7 @@ import { errorMessage } from "../kernel/errorMessage.js";
 import {
   ArtifactResourceScope,
   completedStableArtifactObservation,
-  projectArtifactCloseFailure,
+  closeArtifactResources,
   readStableArtifact,
   type StableArtifactSnapshot,
 } from "../resources/index.js";
@@ -140,16 +140,12 @@ export class DebPackageProvider implements DebPackagePort {
   readonly identity = DEB_PACKAGE_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
 
-  async close(): Promise<void> {
-    try {
-      await this.#resources.close();
-    } catch (cause: unknown) {
-      throw projectArtifactCloseFailure(
-        cause,
-        DEB_PACKAGE_PROVIDER_IDENTITY.id,
-        OPERATION,
-      );
-    }
+  close(): Promise<void> {
+    return closeArtifactResources(
+      () => this.#resources.close(),
+      DEB_PACKAGE_PROVIDER_IDENTITY,
+      OPERATION,
+    );
   }
 
   async inspect(input: InspectDebPackageInput, options?: ExecutionOptions) {
