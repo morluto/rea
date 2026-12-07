@@ -1,3 +1,7 @@
+import {
+  byteBoundedItemsPageOwner,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { z } from "zod";
 import { pythonPycSchema } from "../python/pythonPyc.js";
@@ -14,7 +18,6 @@ import {
   filterSet,
   matchingViewFields,
   pickSourceOrderedFields,
-  selectViewRows,
 } from "./selectViewRows.js";
 
 const code = pythonPycSchema.shape.code_objects.element;
@@ -76,15 +79,26 @@ export const projectPythonPycView = (
   if (view.kind === "summary")
     return completeSummaryView(shared, view, summary, code_objects.length);
   const fields = filterSet<string>(view.fields);
-  const selected = selectViewRows(
+  const details = { pyc: summary };
+  const selected = selectByteBoundedViewRows(
     code_objects,
     view,
-    matchingViewFields([["name", view.names]]),
-    (row, source_index) => ({
-      ...(fields === undefined ? row : pickSourceOrderedFields(row, fields)),
-      source_index,
+    {
+      matches: matchingViewFields([["name", view.names]]),
+      project: (row, source_index) => ({
+        ...(fields === undefined ? row : pickSourceOrderedFields(row, fields)),
+        source_index,
+      }),
+      candidateIndices: filterSet(view.indices),
+    },
+    byteBoundedItemsPageOwner(parent.evidenceId, "Python pyc code object", {
+      ...shared,
+      kind: view.kind,
+      view,
+      ...details,
     }),
-    filterSet(view.indices),
   );
-  return selectedReportView(shared, view, { pyc: summary }, selected);
+  return selected.ok
+    ? selectedReportView(shared, view, details, selected.value)
+    : selected;
 };
