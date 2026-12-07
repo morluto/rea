@@ -2244,6 +2244,7 @@
 * share resolved semantic graph fixture relations ([#17630](https://github.com/morluto/rea/issues/17630)) ([fca9b9f](https://github.com/morluto/rea/commit/fca9b9fe7b6fef3c7c2b8594893b58b68e8012af))
 * share saved Evidence view fixtures ([#17700](https://github.com/morluto/rea/issues/17700)) ([0ec5692](https://github.com/morluto/rea/commit/0ec56920d6c55c08bb5869a9d162e03fbf5c141c))
 * share source-map limit response fixtures ([#17690](https://github.com/morluto/rea/issues/17690)) ([7d1bc46](https://github.com/morluto/rea/commit/7d1bc460fbc5e187cca705e1aac4d2a8b9c048fd))
+* share stale Claude package registration fixtures ([#17876](https://github.com/morluto/rea/issues/17876)) ([f8cf809](https://github.com/morluto/rea/commit/f8cf809fe7167936ab94420aa33c56abacb90188))
 * share static loader reference projection ([#17819](https://github.com/morluto/rea/issues/17819)) ([a5281cf](https://github.com/morluto/rea/commit/a5281cf1372fc7610870d49c6d134a2ee9ce2fc3))
 * share the artifact traversal fixture collector ([#17865](https://github.com/morluto/rea/issues/17865)) ([5043684](https://github.com/morluto/rea/commit/50436845c03b09c40f06a153ea1509a768b9add9))
 * share the book shelf fixture builder ([#17636](https://github.com/morluto/rea/issues/17636)) ([0bb8142](https://github.com/morluto/rea/commit/0bb8142beb962eab939e739972ecd696076ab6ba))
