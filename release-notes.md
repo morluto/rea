@@ -1500,6 +1500,7 @@
 * **xar:** reuse the signature recognizer ([#17011](https://github.com/morluto/rea/issues/17011)) ([b17cd21](https://github.com/morluto/rea/commit/b17cd21c01e4376356f5a199fceb131ff5acbb79))
 * **xml:** collect outermost ranges in source order ([#16235](https://github.com/morluto/rea/issues/16235)) ([e26fa4b](https://github.com/morluto/rea/commit/e26fa4bedb5116b054d617139af9c2b4a7dc23c5))
 * **xml:** let a caller admit declared ISO-8859-1 XML text ([70fc6b7](https://github.com/morluto/rea/commit/70fc6b745b7fd8cbf648b458458592d147cdb22f))
+* **xml:** reuse optional direct text reads for package metadata ([#17862](https://github.com/morluto/rea/issues/17862)) ([705c22a](https://github.com/morluto/rea/commit/705c22a4bc61b409a67d89af578b68f75b82a2be))
 * **zip:** reuse the textual view format predicate ([#15952](https://github.com/morluto/rea/issues/15952)) ([6932f97](https://github.com/morluto/rea/commit/6932f97bf466ce2da8ab652f7c5ad4a3cfa8aa6a))
 * **zip:** share local record projection ([#15716](https://github.com/morluto/rea/issues/15716)) ([1010b14](https://github.com/morluto/rea/commit/1010b14e8e503e266633cb012773376b59459f3c))
 * **zip:** share package header reader construction ([#17186](https://github.com/morluto/rea/issues/17186)) ([d7487ce](https://github.com/morluto/rea/commit/d7487ce38870ba74ba4a053677f2949542d0b2c5))
