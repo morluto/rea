@@ -2294,6 +2294,7 @@
 * share the CI scope flag fixture ([#17761](https://github.com/morluto/rea/issues/17761)) ([2eca032](https://github.com/morluto/rea/commit/2eca0325d1d6fcea54dd43d67633fbb8213fb725))
 * share the completed evaluation message fixture ([#17768](https://github.com/morluto/rea/issues/17768)) ([0dd4e69](https://github.com/morluto/rea/commit/0dd4e69668a5546596c289d2c28e10c628275107))
 * share the cooperative iterator completion helper ([#16923](https://github.com/morluto/rea/issues/16923)) ([3314cf2](https://github.com/morluto/rea/commit/3314cf250d2475c3f7a1cbc516584c6a9967380b))
+* share the default parser export comparison fixture ([#17921](https://github.com/morluto/rea/issues/17921)) ([af47900](https://github.com/morluto/rea/commit/af4790005e98cf81dc12536edefdffa694e59ce2))
 * share the ELF note record fixture ([#17771](https://github.com/morluto/rea/issues/17771)) ([3820680](https://github.com/morluto/rea/commit/382068092c78b3bfda13ea916cd05e125896eb96))
 * share the empty EVM worker reply fixture ([#17916](https://github.com/morluto/rea/issues/17916)) ([2b28df4](https://github.com/morluto/rea/commit/2b28df43932c03fd577764f5f60815aad20db7a0))
 * share the Ghidra Darwin Java probe fixture ([#17853](https://github.com/morluto/rea/issues/17853)) ([474544e](https://github.com/morluto/rea/commit/474544e9af12917bb9c024ef770b7f7518dcad7c))
