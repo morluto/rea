@@ -1215,6 +1215,7 @@
 * reuse Mach-O name UTF-8 fallback ([#17706](https://github.com/morluto/rea/issues/17706)) ([381157b](https://github.com/morluto/rea/commit/381157b099beb7da18bc7eb626058475a8be6c2f))
 * reuse managed module path normalization ([#17755](https://github.com/morluto/rea/issues/17755)) ([94059cb](https://github.com/morluto/rea/commit/94059cbf230d9749176cf7bcd5c8a8c348042c10))
 * reuse native dossier row selection for summary counts ([#17770](https://github.com/morluto/rea/issues/17770)) ([d771495](https://github.com/morluto/rea/commit/d77149500e2177de5d40ed482888edaee0516fe0))
+* reuse native matching page selection ([#17843](https://github.com/morluto/rea/issues/17843)) ([5c017e2](https://github.com/morluto/rea/commit/5c017e22dc3e0cf1c262111fe1c3c6e03aba7e2e))
 * reuse OpenAPI view field masks ([#17728](https://github.com/morluto/rea/issues/17728)) ([c34e3b9](https://github.com/morluto/rea/commit/c34e3b9ade7e4cba4e9d0cb955c94ae5c091b98b))
 * reuse ordered UEFI extraction pagination ([#17743](https://github.com/morluto/rea/issues/17743)) ([f9ece4e](https://github.com/morluto/rea/commit/f9ece4e5777b625ccd3c9c49bc67a8b860598d3a))
 * reuse producer summary schemas ([#17621](https://github.com/morluto/rea/issues/17621)) ([b054392](https://github.com/morluto/rea/commit/b0543929fda8c5ea677ff35e72a62aea19c274c1))
