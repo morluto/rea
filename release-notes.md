@@ -2235,6 +2235,7 @@
 * share saved Evidence view fixtures ([#17700](https://github.com/morluto/rea/issues/17700)) ([0ec5692](https://github.com/morluto/rea/commit/0ec56920d6c55c08bb5869a9d162e03fbf5c141c))
 * share source-map limit response fixtures ([#17690](https://github.com/morluto/rea/issues/17690)) ([7d1bc46](https://github.com/morluto/rea/commit/7d1bc460fbc5e187cca705e1aac4d2a8b9c048fd))
 * share static loader reference projection ([#17819](https://github.com/morluto/rea/issues/17819)) ([a5281cf](https://github.com/morluto/rea/commit/a5281cf1372fc7610870d49c6d134a2ee9ce2fc3))
+* share the artifact traversal fixture collector ([#17865](https://github.com/morluto/rea/issues/17865)) ([5043684](https://github.com/morluto/rea/commit/50436845c03b09c40f06a153ea1509a768b9add9))
 * share the book shelf fixture builder ([#17636](https://github.com/morluto/rea/issues/17636)) ([0bb8142](https://github.com/morluto/rea/commit/0bb8142beb962eab939e739972ecd696076ab6ba))
 * share the CI scope flag fixture ([#17761](https://github.com/morluto/rea/issues/17761)) ([2eca032](https://github.com/morluto/rea/commit/2eca0325d1d6fcea54dd43d67633fbb8213fb725))
 * share the completed evaluation message fixture ([#17768](https://github.com/morluto/rea/issues/17768)) ([0dd4e69](https://github.com/morluto/rea/commit/0dd4e69668a5546596c289d2c28e10c628275107))
