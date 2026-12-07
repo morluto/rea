@@ -1378,6 +1378,7 @@
 * share source-map declaration count increments ([#17696](https://github.com/morluto/rea/issues/17696)) ([c0e4a24](https://github.com/morluto/rea/commit/c0e4a24c4953c61d7973442280773975df7f5e8b))
 * share source-to-bundle path matching ([#17735](https://github.com/morluto/rea/issues/17735)) ([66d6026](https://github.com/morluto/rea/commit/66d6026e70037523e7d523501d3fc85e63483873))
 * share strict line framing for APT and dpkg ([#17882](https://github.com/morluto/rea/issues/17882)) ([d009fc4](https://github.com/morluto/rea/commit/d009fc49f06e49c610c8a7f01980185542be9876))
+* share summary text truncation notices ([#17904](https://github.com/morluto/rea/issues/17904)) ([c228014](https://github.com/morluto/rea/commit/c228014ae4fe05d19b87f29312f3c73bb111b7d3))
 * share TAR declaration projection across comparison sides ([#17852](https://github.com/morluto/rea/issues/17852)) ([bd73e45](https://github.com/morluto/rea/commit/bd73e4532cd49753fb5d59291eae76bddadd60d5))
 * share the Debian report array snapshot rule ([#17795](https://github.com/morluto/rea/issues/17795)) ([e308a9b](https://github.com/morluto/rea/commit/e308a9b319e049b9ad80a1333b0acaa45dc1a9ca))
 * share the empty desktop draft note guard ([#17794](https://github.com/morluto/rea/issues/17794)) ([9c63eec](https://github.com/morluto/rea/commit/9c63eeccdb327aac2f2dd595688afe1538234de0))
