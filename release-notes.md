@@ -1455,6 +1455,7 @@
 * **utmp:** reuse the parsed record layout ([#16941](https://github.com/morluto/rea/issues/16941)) ([4daa06d](https://github.com/morluto/rea/commit/4daa06d30e432d5bfda844c4872cceb340aede89))
 * **utmp:** share endian profile layouts ([#15713](https://github.com/morluto/rea/issues/15713)) ([31ccc8b](https://github.com/morluto/rea/commit/31ccc8ba515b55c79a07555d27b99c8d2a1d4828))
 * **v8:** derive printable run length from scan offsets ([#17327](https://github.com/morluto/rea/issues/17327)) ([108443d](https://github.com/morluto/rea/commit/108443db1db8d6487058647d2a59ca482a58b4e3))
+* validate skill manifest metadata once ([#17930](https://github.com/morluto/rea/issues/17930)) ([75d1788](https://github.com/morluto/rea/commit/75d1788046da21dbba60873021a808fa80b80a73))
 * **validation:** share input projection byte charges ([#16191](https://github.com/morluto/rea/issues/16191)) ([b27083b](https://github.com/morluto/rea/commit/b27083b252c3ed1c773f4aa058fc15b6d81c2cfe))
 * **validation:** share type and value issue projection ([#16805](https://github.com/morluto/rea/issues/16805)) ([9214ebf](https://github.com/morluto/rea/commit/9214ebf89a9264c79f8270e7cebf895c168e645a))
 * **vbmeta:** share hash descriptor field decoding ([#15470](https://github.com/morluto/rea/issues/15470)) ([976f865](https://github.com/morluto/rea/commit/976f8652903440042668459f2c448a0737a1bc7a))
