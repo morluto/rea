@@ -3,6 +3,7 @@ import {
   projectSessionError,
   type GhidraProjection,
 } from "./GhidraSessionErrorProjection.js";
+import { resolveGhidraHostedWorker } from "./GhidraHostedWorker.js";
 import { readRuntimeSetting } from "../config/runtimeAnalysisSettings.js";
 import { bindProcessInspectionCancellations } from "../providers/OwnedCommandCleanup.js";
 import {
@@ -23,6 +24,7 @@ import {
 } from "../domain/analysisResourceLimits.js";
 import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import type { ArtifactResourceScope } from "../resources/index.js";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { GHIDRA_BRIDGE_SOURCES } from "./GhidraBridgeSources.js";
@@ -360,7 +362,7 @@ const instructionListingAbsenceCaveat = (
 };
 
 /** Build one AnalysisClient for an admitted Ghidra target and profile. */
-export const createGhidraProviderClient = (input: {
+export const createGhidraProviderClient = async (input: {
   readonly config: AppConfig;
   readonly environment: Readonly<NodeJS.ProcessEnv>;
   readonly logger: Logger;
@@ -368,8 +370,9 @@ export const createGhidraProviderClient = (input: {
   readonly admission: GhidraClientAdmission;
   readonly context?: AnalysisClientContext;
   readonly installation: GhidraInstallationInspection;
+  readonly resources: ArtifactResourceScope;
   readonly signal: AbortSignal;
-}): Result<AnalysisClient, AnalysisError> => {
+}): Promise<Result<AnalysisClient, AnalysisError>> => {
   const { config, logger, clientFactory, context, installation } = input;
   const { target, profile } = input.admission;
   const prerequisites = ghidraClientPrerequisites(profile, installation);
@@ -385,17 +388,31 @@ export const createGhidraProviderClient = (input: {
   const checkpoint = ghidraCheckpointSelectionSchema
     .optional()
     .safeParse(committedProfile.parameters.owned_checkpoint);
+  const hostedIdentity = committedProfile.parameters.hosted_function_worker;
+  const hosted =
+    typeof hostedIdentity === "string" &&
+    config.ghidraExecutionMode !== "direct" &&
+    config.ghidraCheckpointMode !== "completed" &&
+    installation.installDir !== null
+      ? await resolveGhidraHostedWorker(
+          installation.installDir,
+          input.resources,
+          input.signal,
+        )
+      : undefined;
   if (
     !checkpoint.success ||
-    (config.ghidraCheckpointDirectory !== undefined) !==
+    (config.ghidraCheckpointDirectory !== undefined || hosted !== undefined) !==
       (checkpoint.data !== undefined) ||
-    (config.ghidraCheckpointMode === "queue") !==
-      (checkpoint.data?.queue_build !== undefined)
+    (config.ghidraCheckpointMode === "queue" || hosted !== undefined) !==
+      (checkpoint.data?.queue_build !== undefined) ||
+    hostedIdentity !== hosted?.identity ||
+    (config.ghidraExecutionMode === "accountable" && hosted === undefined)
   )
     return err(
       ghidraProfileConflict(
         "open_binary",
-        "Resolve REA_GHIDRA_CHECKPOINT_DIR into the analysis profile before opening the session.",
+        "Resolve Ghidra execution and checkpoint settings into the analysis profile before opening the session.",
       ),
     );
   const psp = isGhidraPspTarget(target);
@@ -761,6 +778,14 @@ export const createGhidraProviderClient = (input: {
               projectName: project.project_name,
               programName: project.program_name,
               sha256: project.sha256,
+            },
+          }),
+      ...(hosted === undefined || checkpoint.data === undefined
+        ? {}
+        : {
+            hostedWorker: {
+              ...hosted,
+              root: checkpoint.data.directory,
             },
           }),
       environment: input.environment,

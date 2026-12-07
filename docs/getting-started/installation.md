@@ -1927,6 +1927,57 @@ verifies caller-defined types and function signatures, their refusals and
 their restoration from a checkpoint in a new process. Lifecycle fixtures cover
 save failure/retry and cancellation during checkpoint finalization separately.
 
+#### Resume an interrupted Ghidra function
+
+An installed Ghidra distribution can advertise both the queue checkpoint and
+hosted function protocols in `support/checkpoint/capabilities.json`. REA
+automatically selects them together for stock ELF, PE and Mach-O imports on
+Linux and macOS. The installation also supplies
+`support/hosted-worker/runner.cjs` and
+`support/hosted-worker/decompile.wasm`. REA runs the worker with its own Node
+runtime. Hosted recovery applies to defined functions in the saved Program.
+Functions inferred on demand from listing data still use native decompilation.
+REA serializes hosted work and uses its native read-ahead workers in direct
+mode. Configure `GHIDRA_INSTALL_DIR` with the installed distribution path.
+
+`REA_GHIDRA_EXECUTION_MODE=accountable` requires these capabilities.
+`REA_GHIDRA_EXECUTION_MODE=direct` selects normal native function decompilation
+and disables automatic queue selection. Explicit queue or completed checkpoint
+settings still control program analysis in direct mode. Other installations
+and existing-project or specialized imports keep their established behavior
+when the execution mode is automatic. Builds that omit the optional hosted
+worker use this fallback even when the capability file is present.
+
+```sh
+rea decompile /path/to/program function_name --provider ghidra
+REA_GHIDRA_EXECUTION_MODE=direct rea decompile /path/to/program function_name --provider ghidra
+```
+
+Default storage is `${XDG_STATE_HOME:-$HOME/.local/state}/rea/ghidra-checkpoints`.
+Set `REA_GHIDRA_CHECKPOINT_DIR` to choose a different private absolute directory.
+Keep the directory and repeat the same REA command to continue an interrupted
+analysis or function. Analyzer work resumes at a verified queue boundary.
+Hosted function work resumes at the last verified native boundary and may
+repeat work beyond it. Large function batches share one independently
+verified frozen Program per checkpoint revision. If another REA session is
+opening that revision, repeat the function request after its open completes.
+A completed function retains its typed decompiler response and callback
+journal. New Programs, worker bytes and payload settings select distinct
+function jobs.
+
+For function status, pass the applicable `hosted-*/function-*` directory to
+`"$GHIDRA_INSTALL_DIR/support/hostedStatus"`. The job's `session.json`
+identifies the function address. Status reports the last observed executed
+work, the verified recoverable work and any observed gap. Neither counter
+predicts the remaining work before the function completes.
+
+Run the real-provider verification on Linux or macOS with a compatible Ghidra
+installation and `GHIDRA_INSTALL_DIR` set.
+
+```sh
+npm run verify:ghidra:accountable
+```
+
 ### Reuse an existing Ghidra project
 
 For repeated investigations, select an expanded local project marker with

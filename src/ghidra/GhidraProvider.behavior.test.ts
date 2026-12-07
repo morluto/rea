@@ -8802,3 +8802,110 @@ it.each([
     }
   },
 );
+
+it.skipIf(process.platform === "win32")(
+  "selects deployed accountable Ghidra by default and preserves explicit direct selection",
+  async () => {
+    const install = await createTestTempDirectory("rea-accountable-");
+    const state = await createTestTempDirectory("rea-accountable-state-");
+    const put = async (path: string, contents: string) => {
+      await mkdir(join(install, path, ".."), { recursive: true });
+      await writeFile(join(install, path), contents);
+    };
+    const target = executableTarget("elf", "x86_64");
+    const resolve = (mode?: "accountable" | "direct") => {
+      const config = parseConfig({
+        GHIDRA_INSTALL_DIR: install,
+        ...(mode === undefined ? {} : { REA_GHIDRA_EXECUTION_MODE: mode }),
+      });
+      if (!config.ok) throw config.error;
+      const ghidra = new GhidraProvider(
+        config.value,
+        silentLogger,
+        { XDG_STATE_HOME: state },
+        installationHost(),
+      );
+      onTestFinished(async () => {
+        await ghidra.closeOwnedResources();
+      });
+      return ghidra.resolveAnalysisProfile(target);
+    };
+    await put(
+      "support/checkpoint/capabilities.json",
+      '{"queue_checkpoint_protocol":1}',
+    );
+    expect(await resolve()).toMatchObject({
+      ok: true,
+      value: {
+        profile: {
+          parameters: expect.not.objectContaining({
+            owned_checkpoint: expect.anything(),
+          }),
+        },
+      },
+    });
+    expect(await resolve("accountable")).toMatchObject({
+      ok: false,
+      error: expect.objectContaining({
+        settings: [
+          expect.objectContaining({ setting: "REA_GHIDRA_EXECUTION_MODE" }),
+        ],
+      }),
+    });
+    await put(
+      "support/checkpoint/capabilities.json",
+      '{"queue_checkpoint_protocol":1,"durable_hosted_function_protocol":1}',
+    );
+    expect(await resolve()).toMatchObject({
+      ok: true,
+      value: {
+        profile: {
+          parameters: expect.not.objectContaining({
+            hosted_function_worker: expect.anything(),
+          }),
+        },
+      },
+    });
+    expect(await resolve("accountable")).toMatchObject({
+      ok: false,
+      error: expect.objectContaining({
+        settings: [
+          expect.objectContaining({ setting: "REA_GHIDRA_EXECUTION_MODE" }),
+        ],
+      }),
+    });
+    await Promise.all([
+      put("support/hosted-worker/runner.cjs", "runner"),
+      put("support/hosted-worker/decompile.wasm", "worker"),
+      put("Ghidra/Framework/Generic/lib/Generic.jar", "generic"),
+      put("Ghidra/Features/Base/lib/Base.jar", "analysis"),
+      put("Ghidra/Features/Decompiler/lib/Decompiler.jar", "decompiler"),
+    ]);
+    expect(await resolve()).toMatchObject({
+      ok: true,
+      value: {
+        profile: {
+          parameters: {
+            hosted_function_worker: expect.stringMatching(/^[a-f0-9]{64}$/u),
+            owned_checkpoint: {
+              directory: expect.stringContaining(
+                join(state, "rea", "ghidra-checkpoints"),
+              ),
+              queue_build: expect.stringMatching(/^[a-f0-9]{64}$/u),
+            },
+          },
+        },
+      },
+    });
+    expect(await resolve("direct")).toMatchObject({
+      ok: true,
+      value: {
+        profile: {
+          parameters: expect.not.objectContaining({
+            hosted_function_worker: expect.anything(),
+          }),
+        },
+      },
+    });
+  },
+);

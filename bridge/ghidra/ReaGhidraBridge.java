@@ -8,6 +8,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.Writer;
 import java.lang.ref.SoftReference;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.math.BigInteger;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -15,12 +17,14 @@ import java.net.SocketTimeoutException;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -109,6 +113,7 @@ import ghidra.program.model.lang.OperandType;
 import ghidra.program.model.lang.Register;
 import ghidra.program.model.scalar.Scalar;
 import ghidra.program.model.listing.Bookmark;
+import ghidra.program.model.listing.Program;
 import ghidra.program.model.listing.BookmarkType;
 import ghidra.program.model.listing.CommentType;
 import ghidra.program.model.listing.Data;
@@ -309,6 +314,14 @@ public final class ReaGhidraBridge extends HeadlessScript {
     private static AddressSpace sessionDefaultAddressSpace;
     private Path checkpointDirectory;
     private long checkpointModification;
+    private String checkpointDigest;
+    private String hostedRunId;
+    private HostedWorker hostedWorker;
+    private Object hostedAnalysis;
+    private String hostedAnalysisRevision;
+    private Method openHostedAnalysis;
+    private Method decompileHostedFunction;
+    private static final int HOSTED_WORK_BUDGET = 4096;
 
     @Override
     public void run() throws Exception {
@@ -378,18 +391,45 @@ public final class ReaGhidraBridge extends HeadlessScript {
             analysisExtensions.analyze(descriptor.analysisExtensions, currentProgram, monitor);
             // Read-only sessions keep the discovered limitation but cannot mark blocks volatile.
             protectLoaderInitializedRelocations(!descriptor.readOnly());
+            initializeHostedWorker(descriptor);
             initializeDecompiler();
             checkpointModification = currentProgram.getModificationNumber();
             serve(descriptor);
         }
         finally {
-            disposeDecompileAhead();
-            decompileAheadThreads.shutdownNow();
-            if (decompiler != null) {
-                decompiler.dispose();
-                decompiler = null;
+            try {
+                closeHostedAnalysis();
+            } finally {
+                disposeDecompileAhead();
+                decompileAheadThreads.shutdownNow();
+                if (decompiler != null) {
+                    decompiler.dispose();
+                    decompiler = null;
+                }
+                analysisExtensions.close();
             }
-            analysisExtensions.close();
+        }
+    }
+
+    private void initializeHostedWorker(SessionDescriptor descriptor) throws Exception {
+        hostedWorker = descriptor.hostedWorker;
+        if (hostedWorker == null) return;
+        if (descriptor.readOnly()) throw new IOException("Hosted recovery requires a REA-owned Program");
+        hostedRunId = descriptor.runId;
+        checkpointDigest = hostedWorker.programDigest;
+        var api = Class.forName("ghidra.app.decompiler.DurableHostedFunction",
+            true, DecompInterface.class.getClassLoader());
+        openHostedAnalysis = api.getMethod("openAnalysis", Program.class, Path.class,
+            Path.class, Path.class, Path.class, TaskMonitor.class);
+        decompileHostedFunction = openHostedAnalysis.getReturnType().getMethod("decompile",
+            Function.class, DecompileOptions.class, Path.class, int.class, int.class);
+    }
+
+    private void closeHostedAnalysis() throws Exception {
+        if (hostedAnalysis != null) {
+            ((AutoCloseable) hostedAnalysis).close();
+            hostedAnalysis = null;
+            hostedAnalysisRevision = null;
         }
     }
 
@@ -800,6 +840,15 @@ public final class ReaGhidraBridge extends HeadlessScript {
         if (force || changed) {
             if (Files.exists(output)) throw new RequestFailure("invalid_request", "Checkpoint destination already exists");
             currentProgram.saveToPackedFile(output.toFile(), monitor);
+            if (hostedWorker != null) {
+                var digest = MessageDigest.getInstance("SHA-256");
+                try (var in = new java.security.DigestInputStream(
+                        Files.newInputStream(output), digest)) {
+                    byte[] chunk = new byte[65536];
+                    while (in.read(chunk) != -1) monitor.checkCancelled();
+                }
+                checkpointDigest = bytesHex(digest.digest());
+            }
             checkpointModification = currentProgram.getModificationNumber();
             result.addProperty("path", output.toString());
         }
@@ -1773,7 +1822,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         decompiler.toggleCCode(true);
         decompiler.toggleSyntaxTree(true);
         decompiler.toggleJumpLoads(true);
-        if (!decompiler.openProgram(currentProgram)) {
+        if (hostedWorker == null && !decompiler.openProgram(currentProgram)) {
             throw new IllegalStateException("Ghidra decompiler could not open the imported Program");
         }
     }
@@ -6547,6 +6596,50 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return signatureSource.equals("analysis") ? "medium" : "low";
     }
 
+    private DecompileResults decompileHosted(Function function) throws Exception {
+        long modification = currentProgram.getModificationNumber();
+        String revision = checkpointDigest != null && checkpointModification == modification
+            ? checkpointDigest
+            : hostedBinding(hostedRunId + ":" + modification);
+        Path root = hostedWorker.root.resolve("hosted-" + revision);
+        if (!revision.equals(hostedAnalysisRevision)) {
+            closeHostedAnalysis();
+            openHostedAnalysisRevision(root);
+            hostedAnalysisRevision = revision;
+        }
+        Path job = root.resolve(
+            "function-" + hostedBinding(hostedWorker.identity + ":" + function.getEntryPoint().toString(true)
+                + ":" + decompiler.getOptions().getMaxPayloadMBytes()));
+        return (DecompileResults) decompileHostedFunction.invoke(hostedAnalysis, function,
+            decompiler.getOptions(), job, HOSTED_WORK_BUDGET, decompileTimeoutSeconds);
+    }
+
+    private void openHostedAnalysisRevision(Path root) throws Exception {
+        monitor.checkCancelled();
+        try {
+            Files.createDirectory(root, PosixFilePermissions.asFileAttribute(
+                PosixFilePermissions.fromString("rwx------")));
+        } catch (FileAlreadyExistsException exception) {
+            if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) throw exception;
+        }
+        // Completed-Program readers do not hold the analysis-queue lease.
+        // Serialize the first open across JVMs before Ghidra can replace an
+        // unpublished frozen snapshot. Later requests reuse the opened view.
+        try (FileChannel channel = FileChannel.open(root.resolve("rea-open.lock"),
+                StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+             var publication = channel.tryLock()) {
+            if (publication == null)
+                throw new IOException("Another REA session is opening this analysis revision. " +
+                    "Retry when that session has opened it.");
+            hostedAnalysis = openHostedAnalysis.invoke(null, currentProgram, root,
+                hostedWorker.node, hostedWorker.runner, hostedWorker.module, monitor);
+        }
+    }
+
+    private static String hostedBinding(String identity) throws Exception {
+        return bytesHex(MessageDigest.getInstance("SHA-256").digest(identity.getBytes(StandardCharsets.UTF_8)));
+    }
+
     private DecompileResults decompile(Function function) {
         if (function.isExternal() || function.getBody().isEmpty()) {
             return null;
@@ -6562,26 +6655,34 @@ public final class ReaGhidraBridge extends HeadlessScript {
         SoftReference<DecompileResults> retained = decompileResults.get(key);
         DecompileResults reused = retained == null ? null : retained.get();
         if (reused != null) return reused;
-        DecompileResults results = takeDecompileAhead(key, decompileTimeoutSeconds);
-        // A failure or timeout read ahead for this request already spent its
-        // deadline, so it is reported rather than started again.
-        if (results == null) results = decompiler.decompileFunction(
-            function,
-            decompileTimeoutSeconds,
-            monitor
-        );
+
+        DecompileResults results;
+        if (hostedWorker != null && !(function instanceof UndefinedFunction)) {
+            try {
+                results = decompileHosted(function);
+            } catch (Exception exception) {
+                var cause = exception instanceof InvocationTargetException invocation
+                    ? invocation.getCause() : exception;
+                if (monitor.isCancelled() || cause instanceof CancelledException)
+                    throw new RequestFailure("decompile_cancelled", "Ghidra decompilation was cancelled");
+                if (cause instanceof SocketTimeoutException)
+                    throw decompileTimedOut(function);
+                throw new RequestFailure("decompile_failed",
+                    "Ghidra hosted decompilation failed: " + diagnosticMessage(cause.getMessage()));
+            }
+        } else {
+            results = takeDecompileAhead(key, decompileTimeoutSeconds);
+            // A failure or timeout read ahead already consumed this request's deadline.
+            if (results == null) results = decompiler.decompileFunction(
+                function, decompileTimeoutSeconds, monitor);
+        }
         if (results.isCancelled()) {
             throw new RequestFailure("decompile_cancelled", "Ghidra decompilation was cancelled");
         }
         // DecompInterface disposes the native process at the limit and starts a
         // fresh one for the next request, so the session stays usable.
         if (results.isTimedOut()) {
-            throw new RequestFailure(
-                "decompile_timed_out",
-                "Ghidra decompilation of " + canonicalAddress(function.getEntryPoint()) +
-                " exceeded the " + decompileTimeoutSeconds +
-                "-second configured decompilation limit (ghidra.decompile_timeout_seconds; launch seed REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS)"
-            );
+            throw decompileTimedOut(function);
         }
         if (!results.decompileCompleted()) {
             throw new RequestFailure(
@@ -6620,7 +6721,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
      * for the queued work, at most one per queued function.
      */
     private void decompileAhead(List<String> selectors) throws Exception {
-        if (selectors.size() < 2) return;
+        // The direct read-ahead workers cannot publish a hosted continuation.
+        if (hostedWorker != null || selectors.size() < 2) return;
         long modification = currentProgram.getModificationNumber();
         Integer payloadMiB = decompileMaxPayloadMiB;
         Address own;
@@ -6893,6 +6995,13 @@ public final class ReaGhidraBridge extends HeadlessScript {
         long programModification,
         Integer maxPayloadMiB
     ) {}
+
+    private RequestFailure decompileTimedOut(Function function) {
+        return new RequestFailure("decompile_timed_out",
+            "Ghidra decompilation of " + canonicalAddress(function.getEntryPoint()) +
+                " exceeded the " + decompileTimeoutSeconds +
+                "-second configured decompilation limit (ghidra.decompile_timeout_seconds; launch seed REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS)");
+    }
 
     private String decompilePayloadRecovery() {
         int effective = decompiler.getOptions().getMaxPayloadMBytes();
@@ -8715,6 +8824,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
             keys.add("existing_project");
         if (parsed.isJsonObject() && parsed.getAsJsonObject().has("entry_context_register"))
             keys.add("entry_context_register");
+        if (parsed.isJsonObject() && parsed.getAsJsonObject().has("hosted_function_worker"))
+            keys.add("hosted_function_worker");
         JsonObject object = requireObject(parsed, keys);
         List<String> entryContext = List.of();
         if (object.has("entry_context_register")) {
@@ -8740,8 +8851,22 @@ public final class ReaGhidraBridge extends HeadlessScript {
             object.has("analysis_extensions") ? object.getAsJsonArray("analysis_extensions") : new JsonArray(),
             decompileTimeout,
             object.has("existing_project") && requireBoolean(object, "existing_project"),
-            entryContext
+            entryContext,
+            object.has("hosted_function_worker") ?
+                readHostedWorker(object.get("hosted_function_worker")) : null
         );
+    }
+
+    private static HostedWorker readHostedWorker(JsonElement value) {
+        var hosted = requireObject(value, Set.of("root", "identity", "node", "runner", "module",
+            "program_sha256"));
+        return new HostedWorker(
+            Path.of(requireString(hosted, "root")),
+            Path.of(requireString(hosted, "node")),
+            Path.of(requireString(hosted, "runner")),
+            Path.of(requireString(hosted, "module")),
+            requireSha256(hosted, "identity"),
+            hosted.get("program_sha256").isJsonNull() ? null : requireSha256(hosted, "program_sha256"));
     }
 
     private static Request parseRequest(String line, String expectedToken) {
@@ -9294,13 +9419,16 @@ public final class ReaGhidraBridge extends HeadlessScript {
         JsonArray analysisExtensions,
         int decompileTimeoutSeconds,
         boolean existingProject,
-        List<String> entryContextRegisters
+        List<String> entryContextRegisters,
+        HostedWorker hostedWorker
     ) {
         /** Existing projects and Windows (non-unix-socket) sessions have no mutation or checkpoint authority. */
         boolean readOnly() {
             return existingProject || !transport.equals("unix-socket");
         }
     }
+    private record HostedWorker(Path root, Path node, Path runner, Path module,
+        String identity, String programDigest) {}
     private static ValueFlowLimits defaultValueFlowLimits() {
         return new ValueFlowLimits(DEFAULT_HIGH_PCODE_OPS, DEFAULT_HIGH_PCODE_INPUTS_PER_OP, DEFAULT_HIGH_PCODE_DEF_USE_EDGES);
     }

@@ -99,6 +99,9 @@ const environmentSchema = z.object({
       "must be an absolute POSIX directory path",
     )
     .optional(),
+  REA_GHIDRA_EXECUTION_MODE: z
+    .enum(["auto", "accountable", "direct"])
+    .optional(),
   REA_GHIDRA_CHECKPOINT_MODE: z.enum(["completed", "queue"]).optional(),
   REA_GHIDRA_PROGRAM_NAME: ghidraProgramNameSchema.optional(),
   REA_GHIDRA_LANGUAGE_ID: ghidraLanguageIdSchema.optional(),

@@ -1,3 +1,4 @@
+import type { GhidraHostedWorker } from "./GhidraHostedWorker.js";
 import {
   processInspectionCancellationError,
   processInspectionFailure,
@@ -260,6 +261,7 @@ export interface GhidraRawBinaryImport {
 
 /** Static coordinates for an extracted Ghidra release and packaged script. */
 export interface GhidraHeadlessLauncherOptions {
+  readonly hostedWorker?: GhidraHostedWorker & { readonly root: string };
   readonly environment: Readonly<NodeJS.ProcessEnv>;
   readonly analyzeHeadlessPath: string;
   /** Release coordinate owned by installation inspection; null must not be guessed. */
@@ -485,6 +487,18 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
           target_sha256: session.targetSha256,
           provider_version: session.providerVersion,
           profile_digest: session.profileDigest,
+          ...(this.options.hostedWorker === undefined
+            ? {}
+            : {
+                hosted_function_worker: {
+                  ...this.options.hostedWorker,
+                  node: process.execPath,
+                  program_sha256:
+                    session.packedProgram?.queue === undefined
+                      ? (session.packedProgram?.sha256 ?? null)
+                      : null,
+                },
+              }),
           ...(existingProject === undefined ? {} : { existing_project: true }),
           ...(this.options.decompileTimeoutSeconds === undefined
             ? {}

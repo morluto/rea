@@ -172,6 +172,9 @@ export const parseConfig = (
     ghidraCheckpointSaveWait: parseGhidraCheckpointSaveWait(
       environment.REA_GHIDRA_CHECKPOINT_SAVE_WAIT_MS,
     ),
+    ...(env.REA_GHIDRA_EXECUTION_MODE === undefined
+      ? {}
+      : { ghidraExecutionMode: env.REA_GHIDRA_EXECUTION_MODE }),
     ...(env.REA_GHIDRA_CHECKPOINT_MODE === undefined
       ? {}
       : { ghidraCheckpointMode: env.REA_GHIDRA_CHECKPOINT_MODE }),
