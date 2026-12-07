@@ -1,3 +1,4 @@
+import { incrementCount } from "../valueCounts.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisTextPage } from "./analysisViewText.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
@@ -14,7 +15,11 @@ import {
   type GpuCodeObjects,
 } from "../gpu/gpuCodeObjects.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
-import { filterSet } from "./selectViewRows.js";
+import {
+  filterSet,
+  matchingViewFields,
+  pickSourceOrderedFields,
+} from "./selectViewRows.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -69,36 +74,35 @@ export const gpuCodeObjectsSummarySchema = gpuCodeObjectsObjectSchema
     }),
     target_preview: z.array(z.string()),
   });
+const requiredFields = {
+  objects: {
+    id: true,
+    kind: true,
+    target: true,
+    location: true,
+    metadata_location: true,
+    payload_target: true,
+    target_consistency: true,
+    inspection: true,
+  },
+  kernels: {
+    id: true,
+    object_id: true,
+    location: true,
+    sources: true,
+    representation: true,
+  },
+  targets: {
+    id: true,
+    target: true,
+    confidence: true,
+    kernel_coverage: true,
+  },
+} as const;
 export const gpuCodeObjectsItemsSchema = z.union([
-  z.array(
-    gpuObjectSchema.partial().required({
-      id: true,
-      kind: true,
-      target: true,
-      location: true,
-      metadata_location: true,
-      payload_target: true,
-      target_consistency: true,
-      inspection: true,
-    }),
-  ),
-  z.array(
-    gpuKernelSchema.partial().required({
-      id: true,
-      object_id: true,
-      location: true,
-      sources: true,
-      representation: true,
-    }),
-  ),
-  z.array(
-    gpuTargetSchema.partial().required({
-      id: true,
-      target: true,
-      confidence: true,
-      kernel_coverage: true,
-    }),
-  ),
+  z.array(gpuObjectSchema.partial().required(requiredFields.objects)),
+  z.array(gpuKernelSchema.partial().required(requiredFields.kernels)),
+  z.array(gpuTargetSchema.partial().required(requiredFields.targets)),
 ]);
 export const gpuCodeObjectsPtxPageSchema = z.strictObject({
   artifact_id: z.string(),
@@ -116,10 +120,7 @@ const summarizeGpuTargets = (report: GpuCodeObjects): GpuTarget[] => {
   >();
   const kernelCounts = new Map<string, number>();
   for (const kernel of report.kernels)
-    kernelCounts.set(
-      kernel.object_id,
-      (kernelCounts.get(kernel.object_id) ?? 0) + 1,
-    );
+    incrementCount(kernelCounts, kernel.object_id);
   for (const object of report.objects) {
     if (
       object.kind === "cuda-fatbin" ||
@@ -295,50 +296,51 @@ export const projectGpuCodeObjectsView = (
     });
   }
   const targets = filterSet(view.targets);
-  const ids = filterSet(view.ids);
-  const objectIds =
-    view.collection === "kernels" && view.object_ids !== undefined
-      ? new Set(view.object_ids)
-      : undefined;
-  const names =
-    view.collection === "kernels" && view.names !== undefined
-      ? new Set(view.names)
-      : undefined;
+  const kernels = view.collection === "kernels" ? view : undefined;
+  const matchesFields = matchingViewFields<{
+    id: string;
+    object_id?: string;
+    name?: string;
+  }>([
+    ["id", view.ids],
+    ["object_id", kernels?.object_ids],
+    ["name", kernels?.names],
+  ]);
   const rows =
     view.collection === "objects"
       ? report.objects
       : view.collection === "targets"
         ? targetRows
         : report.kernels;
-  const matchesTarget = (row: (typeof rows)[number]): boolean => {
-    if (targets === undefined) return true;
-    const target =
-      "target" in row ? row.target : byId.get(row.object_id)?.target;
-    return target !== null && target !== undefined && targets.has(target);
-  };
-  const matches = (row: (typeof rows)[number]): boolean =>
-    (ids === undefined || ids.has(row.id)) &&
-    (objectIds === undefined ||
-      ("object_id" in row && objectIds.has(row.object_id))) &&
-    (names === undefined || ("name" in row && names.has(row.name))) &&
-    matchesTarget(row);
+  const matches: ((row: (typeof rows)[number]) => boolean) | undefined =
+    targets === undefined
+      ? matchesFields
+      : (row) => {
+          if (matchesFields?.(row) === false) return false;
+          const target =
+            "target" in row ? row.target : byId.get(row.object_id)?.target;
+          return target !== null && target !== undefined && targets.has(target);
+        };
   const defaults =
     view.collection === "kernels"
-      ? new Set([
-          "id",
-          "object_id",
+      ? [
           "name",
           "parameter_count",
           "parameter_bytes",
           "registers",
           "shared_bytes",
           "private_bytes",
-          "location",
           "limitations",
-        ])
+        ]
       : undefined;
+  const selection = view.fields ?? defaults;
   const fields =
-    view.fields === undefined ? defaults : new Set<string>(view.fields);
+    selection === undefined
+      ? undefined
+      : new Set<string>([
+          ...Object.keys(requiredFields[view.collection]),
+          ...selection,
+        ]);
   const envelope = {
     kind: "gpu-code-objects" as const,
     view,
@@ -348,42 +350,13 @@ export const projectGpuCodeObjectsView = (
     ptx: null,
     coverage: PLACEHOLDER_COVERAGE,
   };
-  const project = (row: (typeof rows)[number]) => {
-    const projected: Record<string, JsonValue> = {};
-    for (const [key, value] of Object.entries(row))
-      if (
-        key === "id" ||
-        key === "object_id" ||
-        key === "location" ||
-        key === "metadata_location" ||
-        key === "kind" ||
-        key === "target" ||
-        key === "payload_target" ||
-        key === "target_consistency" ||
-        key === "inspection" ||
-        key === "sources" ||
-        key === "representation" ||
-        (view.collection === "targets" &&
-          (key === "target" ||
-            key === "confidence" ||
-            key === "kernel_coverage")) ||
-        fields === undefined ||
-        fields.has(key)
-      )
-        projected[key] = value;
-    return projected;
-  };
+  const project = (row: (typeof rows)[number]) =>
+    pickSourceOrderedFields(row, fields);
   const page = selectByteBoundedViewRows(
     rows,
     view,
     {
-      matches:
-        ids === undefined &&
-        objectIds === undefined &&
-        names === undefined &&
-        targets === undefined
-          ? undefined
-          : matches,
+      matches,
       project,
     },
     {

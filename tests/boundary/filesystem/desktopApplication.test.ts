@@ -7,6 +7,7 @@ import {
   realpath,
   unlink,
 } from "node:fs/promises";
+import { engineLibrary } from "../../fixtures/uniffiLibrary.js";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createServer as createNetServer } from "node:net";
@@ -633,10 +634,15 @@ it("offers no member probes when no managed directory has a Unity reference witn
   await put(root, "Contents/Resources/Data/Managed/Assembly-CSharp.dll", plain);
   const { report } = await inspect(root);
   expect(report.candidates.map((row) => row.family)).toEqual(["dotnet"]);
+  // The fixture embeds a manifest resource, so each assembly is also
+  // proposed for resource inventory.
   expect(report.next_probes.map((probe) => probe.operation)).toEqual([
     "inspect_managed_artifact",
+    "inspect_artifact",
     "inspect_managed_artifact",
+    "inspect_artifact",
     "inspect_managed_artifact",
+    "inspect_artifact",
   ]);
 });
 
@@ -718,6 +724,7 @@ it("recognizes an admitted root that is itself the IL2CPP backup folder", async 
   expect(backup.report.next_probes.map((probe) => probe.operation)).toEqual([
     "inspect_managed_members",
     "inspect_managed_artifact",
+    "inspect_artifact",
   ]);
   expect(
     backup.report.files.find(
@@ -731,6 +738,7 @@ it("recognizes an admitted root that is itself the IL2CPP backup folder", async 
   const ordinary = await inspect(join(parent, "Ordinary"));
   expect(ordinary.report.next_probes.map((probe) => probe.operation)).toEqual([
     "inspect_managed_artifact",
+    "inspect_artifact",
   ]);
 });
 
@@ -1109,6 +1117,7 @@ it("charges the next probes a header fact offers before retaining the fact", asy
   expect(admitted.facts.map((fact) => fact.kind)).toEqual([
     "native-image-header",
     "pe-cli-directory",
+    "pe-cli-resources",
   ]);
   expect(admitted.issues).toEqual([]);
 });
@@ -1921,6 +1930,7 @@ it("rejects expanded managed facts before serializing an over-budget value", asy
   expect(file?.facts.map((fact) => fact.kind)).toEqual([
     "native-image-header",
     "pe-cli-directory",
+    "pe-cli-resources",
   ]);
   expect(file?.issues).toContain(
     "Directory facts reached the retained metadata budget",
@@ -2009,3 +2019,88 @@ it.each([4, 5, 6, 7])(
     );
   },
 );
+
+it("points resource, protobuf and UniFFI artifacts at the tools that read them", async () => {
+  const root = await createTestTempDirectory("rea-desktop-tool-probes-");
+  const assembly = buildManagedPeFixture({ references: ["System.Runtime"] });
+  await put(root, "App.dll", assembly);
+  await put(root, "App.runtimeconfig.json", "{}");
+  await put(root, "Google.Protobuf.dll", "protobuf runtime");
+  await put(root, "de/App.resources.dll", assembly);
+  await put(root, "fr/App.resources.dll", assembly);
+  await put(root, "engine.dll", engineLibrary());
+  const { report } = await inspect(root);
+  const name = (path: string) => path.split(/[\\/]/u).slice(-2).join("/");
+  expect(
+    report.next_probes
+      .filter(({ operation }) =>
+        [
+          "inspect_artifact",
+          "recover_protobuf_descriptors",
+          "inspect_uniffi_library",
+        ].includes(operation),
+      )
+      .map(({ operation, path, priority }) => [
+        operation,
+        name(path),
+        priority,
+      ]),
+  ).toEqual([
+    ["inspect_artifact", expect.stringMatching(/App\.dll$/u), "application"],
+    [
+      "recover_protobuf_descriptors",
+      expect.stringMatching(/App\.dll$/u),
+      "application",
+    ],
+    [
+      "inspect_uniffi_library",
+      expect.stringMatching(/engine\.dll$/u),
+      "application",
+    ],
+  ]);
+  expect(
+    report.next_probes.find(
+      ({ operation }) => operation === "inspect_uniffi_library",
+    )?.rationale,
+  ).toContain("namespace engine");
+  // Satellites get no probe of either kind, only the counted group.
+  expect(
+    report.next_probes.filter(({ path }) => path.endsWith(".resources.dll")),
+  ).toEqual([]);
+  expect(report.deferred_probes).toContainEqual(
+    expect.objectContaining({
+      operation: "inspect_artifact",
+      reason: "satellite-resources",
+      count: 2,
+    }),
+  );
+});
+
+it("leaves libraries without UniFFI exports, or with malformed export directories, unmarked", async () => {
+  const root = await createTestTempDirectory("rea-desktop-no-uniffi-");
+  const engine = engineLibrary();
+  await put(root, "plain.dll", buildNativePeFixture());
+  // Repeated prefixes without the contract suffix cost one linear pass.
+  const decoy = Buffer.from(engine);
+  const at = decoy.indexOf("ffi_engine_uniffi_contract_version");
+  decoy.write("ffi_ffi_ffi_ffi_ffi_ffi_ffi_ffi_ff", at, "latin1");
+  for (
+    let index = decoy.indexOf("UNIFFI_META_");
+    index >= 0;
+    index = decoy.indexOf("UNIFFI_META_", index + 1)
+  )
+    decoy.write("ffi_ffi_ffi_", index, "latin1");
+  await put(root, "decoy.dll", decoy);
+  // An export directory whose name table lies outside the file.
+  const broken = Buffer.from(engine);
+  const optional = broken.readUInt32LE(0x3c) + 24;
+  broken.writeUInt32LE(0x7fff0000, optional + 112);
+  await put(root, "broken.dll", broken);
+  const { report } = await inspect(root);
+  expect(
+    report.files.flatMap(({ facts }) =>
+      facts.filter(({ kind }) => kind === "uniffi-export-convention"),
+    ),
+  ).toEqual([]);
+  expect(report.files.flatMap(({ issues }) => issues)).toEqual([]);
+});

@@ -49,6 +49,12 @@ import { fitFixture } from "../fit/FitImage.fixture.js";
 import { twoVolumeUbiImage } from "../../domain/firmware/ubiImage.fixture.js";
 import { sampleAndroidVbmeta } from "../../domain/firmware/androidVbmeta.fixture.js";
 
+type Classification = ReturnType<typeof classifyArtifactBytesAtPath>;
+const classification = (
+  kind: Classification["kind"],
+  format: Classification["format"],
+): Classification => ({ kind, format });
+
 it("joins only observed PE signature bytes across stream chunks", () => {
   const bytes = pe(0x8664, 8190);
   const probe = createArtifactClassificationProbe();
@@ -90,10 +96,9 @@ it("retains a PE record whose optional header crosses the retained prefix", () =
 
 it("classifies original DOS header padding as an executable", () => {
   const bytes = dosMzWithHeaderPadding();
-  expect(classifyArtifactBytesAtPath("legacy.exe", bytes)).toEqual({
-    kind: "executable",
-    format: "dos-mz",
-  });
+  expect(classifyArtifactBytesAtPath("legacy.exe", bytes)).toEqual(
+    classification("executable", "dos-mz"),
+  );
 });
 
 describe("native header admission", () => {
@@ -116,10 +121,9 @@ describe("native header admission", () => {
     { name: "Mach-O with corrupt load commands", bytes: corruptCommands() },
   ])("refuses $name as target resolution does", ({ bytes }) => {
     expect(parseExecutableHeader(bytes, "arm64").ok).toBe(false);
-    expect(classifyArtifactBytesAtPath("program", bytes)).toEqual({
-      kind: "unknown",
-      format: "unknown",
-    });
+    expect(classifyArtifactBytesAtPath("program", bytes)).toEqual(
+      classification("unknown", "unknown"),
+    );
   });
 
   it.each([
@@ -429,7 +433,7 @@ describe("bounded FAT inventory classification", () => {
           bytes.subarray(0, length),
           bytes.length,
         ),
-      ).toEqual({ kind: "unknown", format: "unknown" });
+      ).toEqual(classification("unknown", "unknown"));
     }
     expect(
       classifyArtifactBytesAtPath(
@@ -437,11 +441,10 @@ describe("bounded FAT inventory classification", () => {
         bytes.subarray(0, 28),
         bytes.length,
       ),
-    ).toEqual({ kind: "unknown", format: "unknown" });
-    expect(classifyArtifactBytesAtPath("native.class", bytes)).toEqual({
-      kind: "executable",
-      format: "mach-o-universal",
-    });
+    ).toEqual(classification("unknown", "unknown"));
+    expect(classifyArtifactBytesAtPath("native.class", bytes)).toEqual(
+      classification("executable", "mach-o-universal"),
+    );
   });
 
   it("does not classify known-CPU FAT archive slices as Mach-O", () => {
@@ -452,10 +455,9 @@ describe("bounded FAT inventory classification", () => {
         { cpu: CPU.arm64, bytes: archive },
       ]),
     );
-    expect(classifyArtifactBytesAtPath("libfat.a", bytes)).toEqual({
-      kind: "unknown",
-      format: "unknown",
-    });
+    expect(classifyArtifactBytesAtPath("libfat.a", bytes)).toEqual(
+      classification("unknown", "unknown"),
+    );
   });
 
   it.each([
@@ -471,28 +473,25 @@ describe("bounded FAT inventory classification", () => {
   ] as const)("keeps %s unknown", (_label, mutate) => {
     const bytes = fat();
     mutate(bytes);
-    expect(classifyArtifactBytesAtPath("native", bytes)).toEqual({
-      kind: "unknown",
-      format: "unknown",
-    });
+    expect(classifyArtifactBytesAtPath("native", bytes)).toEqual(
+      classification("unknown", "unknown"),
+    );
   });
 
   it("does not infer Mach-O from an out-of-bounds architecture count", () => {
     const bytes = fat();
     bytes.writeUInt32BE(0xffffffff, 4);
-    expect(classifyArtifactBytesAtPath("native", bytes)).toEqual({
-      kind: "resource",
-      format: "file",
-    });
+    expect(classifyArtifactBytesAtPath("native", bytes)).toEqual(
+      classification("resource", "file"),
+    );
   });
 
   it("does not lose unsafe FAT64 range values to number conversion", () => {
     const bytes = fat(true);
     bytes.writeBigUInt64BE(BigInt(Number.MAX_SAFE_INTEGER) + 1n, 16);
-    expect(classifyArtifactBytesAtPath("native", bytes)).toEqual({
-      kind: "unknown",
-      format: "unknown",
-    });
+    expect(classifyArtifactBytesAtPath("native", bytes)).toEqual(
+      classification("unknown", "unknown"),
+    );
   });
 
   it("requires valid ranges for every declared slice", () => {
@@ -503,10 +502,9 @@ describe("bounded FAT inventory classification", () => {
       ]),
     );
     bytes.writeUInt32BE(bytes.length, 40);
-    expect(classifyArtifactBytesAtPath("native", bytes)).toEqual({
-      kind: "unknown",
-      format: "unknown",
-    });
+    expect(classifyArtifactBytesAtPath("native", bytes)).toEqual(
+      classification("unknown", "unknown"),
+    );
   });
 
   it("requires observed slice magic for an unknown CPU type", () => {
@@ -518,11 +516,10 @@ describe("bounded FAT inventory classification", () => {
         bytes.subarray(0, 28),
         bytes.length,
       ),
-    ).toEqual({ kind: "unknown", format: "unknown" });
-    expect(classifyArtifactBytesAtPath("native", bytes)).toEqual({
-      kind: "executable",
-      format: "mach-o-universal",
-    });
+    ).toEqual(classification("unknown", "unknown"));
+    expect(classifyArtifactBytesAtPath("native", bytes)).toEqual(
+      classification("executable", "mach-o-universal"),
+    );
   });
 
   it("classifies distant FAT headers from bounded streaming observations", () => {
@@ -569,77 +566,67 @@ it("classifies nested HEX and S-record content as containers by bytes", () => {
       "firmware/update.txt",
       Buffer.from(":0300300002337A1E\n:00000001FF\n"),
     ),
-  ).toEqual({ kind: "container", format: "intel-hex" });
+  ).toEqual(classification("container", "intel-hex"));
   expect(
     classifyArtifactBytesAtPath(
       "firmware/app.s19",
       Buffer.from("S00600004844521B\n"),
     ),
-  ).toEqual({ kind: "container", format: "srec" });
+  ).toEqual(classification("container", "srec"));
   expect(
     classifyArtifactBytesAtPath(
       "firmware/bad.hex",
       Buffer.from(":0300300002337A1F\n"),
     ),
-  ).toEqual({ kind: "resource", format: "file" });
+  ).toEqual(classification("resource", "file"));
 });
 
 it("classifies nested UBI images as containers by a valid UBI# header", () => {
   const image = twoVolumeUbiImage();
-  expect(classifyArtifactBytesAtPath("nand/rootfs.ubi", image)).toEqual({
-    kind: "container",
-    format: "ubi-image",
-  });
+  expect(classifyArtifactBytesAtPath("nand/rootfs.ubi", image)).toEqual(
+    classification("container", "ubi-image"),
+  );
   image.writeUInt32BE(0, 60);
-  expect(classifyArtifactBytesAtPath("nand/rootfs.ubi", image)).toEqual({
-    kind: "resource",
-    format: "file",
-  });
+  expect(classifyArtifactBytesAtPath("nand/rootfs.ubi", image)).toEqual(
+    classification("resource", "file"),
+  );
 });
 
 it("classifies a standalone vbmeta image by AVB0 magic", () => {
   expect(
     classifyArtifactBytesAtPath("vbmeta.img", sampleAndroidVbmeta()),
-  ).toEqual({
-    kind: "container",
-    format: "android-vbmeta",
-  });
-  expect(classifyArtifactBytesAtPath("boot.img", Buffer.from("AVBf"))).toEqual({
-    kind: "resource",
-    format: "file",
-  });
+  ).toEqual(classification("container", "android-vbmeta"));
+  expect(classifyArtifactBytesAtPath("boot.img", Buffer.from("AVBf"))).toEqual(
+    classification("resource", "file"),
+  );
 });
 
 it("classifies nested ESP images as containers by bytes", () => {
   const image = espImage({ segments: ESP32C3_APP_SEGMENTS });
-  expect(classifyArtifactBytesAtPath("ota/update.dat", image)).toEqual({
-    kind: "container",
-    format: "esp-image",
-  });
+  expect(classifyArtifactBytesAtPath("ota/update.dat", image)).toEqual(
+    classification("container", "esp-image"),
+  );
   // An unsupported ESP8266 image is a plain file, not a container.
-  expect(classifyArtifactBytesAtPath("esp8266.bin", esp8266Image())).toEqual({
-    kind: "resource",
-    format: "file",
-  });
+  expect(classifyArtifactBytesAtPath("esp8266.bin", esp8266Image())).toEqual(
+    classification("resource", "file"),
+  );
 });
 
 it("classifies nested UF2 by block magics and DfuSe by prefix and suffix", () => {
   const uf2 = uf2File(uf2Image(RP2040_FAMILY, 0x1000_0000, patternBytes(300)));
-  expect(classifyArtifactBytesAtPath("firmware/update.bin", uf2)).toEqual({
-    kind: "container",
-    format: "uf2",
-  });
+  expect(classifyArtifactBytesAtPath("firmware/update.bin", uf2)).toEqual(
+    classification("container", "uf2"),
+  );
   expect(
     classifyArtifactBytesAtPath("firmware/short.uf2", uf2.subarray(0, 511)),
-  ).toEqual({ kind: "resource", format: "file" });
+  ).toEqual(classification("resource", "file"));
   const dfu = dfuseFile({
     targets: [{ alternateSetting: 0, elements: [{ address: 0, data: [1] }] }],
   });
   // The prefix alone is not DfuSe; the suffix is observed at the stream end.
-  expect(classifyArtifactBytesAtPath("firmware/update.dfu", dfu)).toEqual({
-    kind: "resource",
-    format: "file",
-  });
+  expect(classifyArtifactBytesAtPath("firmware/update.dfu", dfu)).toEqual(
+    classification("resource", "file"),
+  );
   const probe = createArtifactClassificationProbe();
   for (let offset = 0; offset < dfu.length; offset += 5)
     probe.write(dfu.subarray(offset, offset + 5));
@@ -649,7 +636,7 @@ it("classifies nested UF2 by block magics and DfuSe by prefix and suffix", () =>
       probe.finish(dfu.length),
       dfu.length,
     ),
-  ).toMatchObject({ kind: "container", format: "dfuse" });
+  ).toMatchObject(classification("container", "dfuse"));
   // Bytes the probe never saw may follow, so it reports no suffix at all.
   const partial = probe.finish(dfu.length + 1);
   expect(partial.suffix).toBeUndefined();
@@ -662,20 +649,18 @@ it("classifies an ISO 9660 image by its sector 16 descriptor, under any name", (
   const { bytes } = buildIso9660Image({
     files: [{ path: "a.txt", bytes: Buffer.from("a") }],
   });
-  expect(classifyArtifactBytesAtPath("media/disk.bin", bytes)).toEqual({
-    kind: "container",
-    format: "iso9660",
-  });
+  expect(classifyArtifactBytesAtPath("media/disk.bin", bytes)).toEqual(
+    classification("container", "iso9660"),
+  );
   // Routing needs only the signature; parsing reports the truncation.
   expect(
     classifyArtifactBytesAtPath("media/disk", bytes.subarray(0, 32_768 + 7)),
-  ).toEqual({ kind: "container", format: "iso9660" });
+  ).toEqual(classification("container", "iso9660"));
   const damaged = Buffer.from(bytes);
   damaged.write("CD002", 32_769, "latin1");
-  expect(classifyArtifactBytesAtPath("media/disk.iso", damaged)).toEqual({
-    kind: "resource",
-    format: "file",
-  });
+  expect(classifyArtifactBytesAtPath("media/disk.iso", damaged)).toEqual(
+    classification("resource", "file"),
+  );
 });
 
 it("classifies a $MFT stream by its FILE record header, under any name", () => {
@@ -683,10 +668,9 @@ it("classifies a $MFT stream by its FILE record header, under any name", () => {
   mft.write("FILE", 0, "latin1");
   mft.writeUInt32LE(1024, 28);
   for (const path of ["evidence/$MFT", "evidence/mft.raw", "evidence/records"])
-    expect(classifyArtifactBytesAtPath(path, mft)).toEqual({
-      kind: "executable",
-      format: "ntfs-mft",
-    });
+    expect(classifyArtifactBytesAtPath(path, mft)).toEqual(
+      classification("executable", "ntfs-mft"),
+    );
 });
 
 it("leaves plain content beginning with FILE unclassified as MFT", () => {
@@ -715,22 +699,20 @@ it("classifies a FIT by a /images node within the first 4 KiB", () => {
     ["firmware/boot.itb", fitFixture({ images })],
     ["firmware/boot", configurationsFirst],
   ] as const)
-    expect(classifyArtifactBytesAtPath(path, bytes)).toEqual({
-      kind: "container",
-      format: "fit",
-    });
+    expect(classifyArtifactBytesAtPath(path, bytes)).toEqual(
+      classification("container", "fit"),
+    );
   for (const bytes of [devicetreeFixture(), late])
-    expect(classifyArtifactBytesAtPath("firmware/board.dtb", bytes)).toEqual({
-      kind: "resource",
-      format: "devicetree",
-    });
+    expect(classifyArtifactBytesAtPath("firmware/board.dtb", bytes)).toEqual(
+      classification("resource", "devicetree"),
+    );
   // The devicetree header owner refuses FDT v15, so those bytes stay a file.
   expect(
     classifyArtifactBytesAtPath(
       "firmware/board.dtb",
       fitFixture({ images, version: 15 }),
     ),
-  ).toEqual({ kind: "resource", format: "file" });
+  ).toEqual(classification("resource", "file"));
 });
 
 describe("FAT prefix observation coverage", () => {
@@ -768,10 +750,9 @@ describe("bounded FAT inventory classification", () => {
     "keeps invalid or contradictory file size %s unknown",
     (size) => {
       const bytes = fat();
-      expect(classifyArtifactBytesAtPath("native", bytes, size)).toEqual({
-        kind: "unknown",
-        format: "unknown",
-      });
+      expect(classifyArtifactBytesAtPath("native", bytes, size)).toEqual(
+        classification("unknown", "unknown"),
+      );
     },
   );
 });
@@ -786,36 +767,46 @@ it("classifies a streamed XML plist whose prolog passes the retained prefix", ()
   expect(evidence.xmlPlistSignature).toBe(true);
   expect(
     classifyArtifactContent("state.archive", evidence, plist.length),
-  ).toMatchObject({
-    kind: "plist",
-    format: "plist",
-  });
+  ).toMatchObject(classification("plist", "plist"));
   const other = createArtifactClassificationProbe();
   const root = Buffer.from(`${prolog}<root><plist/></root>`);
   other.write(root);
   expect(other.finish(root.length).xmlPlistSignature).toBe(false);
 });
 
+it.each([
+  ["<plist", "/", true],
+  ["<plist", "[", false],
+  ["<!DOCTYPE plist", "[", true],
+  ["<!DOCTYPE plist", "/", false],
+])(
+  "classifies a plist name split before its delimiter (%s, %s)",
+  (name, delimiter, expected) => {
+    const probe = createArtifactClassificationProbe();
+    probe.write(Buffer.from(name));
+    probe.write(Buffer.from(delimiter));
+    expect(probe.finish(name.length + delimiter.length).xmlPlistSignature).toBe(
+      expected,
+    );
+  },
+);
+
 it("preserves path-selected inventory roles for XML content", () => {
   const xml = Buffer.from(
     '<?xml version="1.0"?><plist version="1.0"><dict/></plist>',
   );
-  expect(classifyArtifactBytesAtPath("state.archive", xml)).toEqual({
-    kind: "plist",
-    format: "plist",
-  });
-  expect(classifyArtifactBytesAtPath("state.js", xml)).toEqual({
-    kind: "javascript",
-    format: "javascript-bundle",
-  });
-  expect(classifyArtifactBytesAtPath("state.map", xml)).toEqual({
-    kind: "source-map",
-    format: "source-map",
-  });
-  expect(classifyArtifactBytesAtPath("state.asar", xml)).toEqual({
-    kind: "resource",
-    format: "file",
-  });
+  expect(classifyArtifactBytesAtPath("state.archive", xml)).toEqual(
+    classification("plist", "plist"),
+  );
+  expect(classifyArtifactBytesAtPath("state.js", xml)).toEqual(
+    classification("javascript", "javascript-bundle"),
+  );
+  expect(classifyArtifactBytesAtPath("state.map", xml)).toEqual(
+    classification("source-map", "source-map"),
+  );
+  expect(classifyArtifactBytesAtPath("state.asar", xml)).toEqual(
+    classification("resource", "file"),
+  );
 });
 
 it("keeps an auditd log a resource rather than an executable", () => {

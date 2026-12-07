@@ -8,7 +8,10 @@ import { compareWasmInterfaces } from "./WasmInterfaceComparisonService.js";
 import { retainAnalysisResultSources } from "../investigation/recordEvidenceSources.js";
 import { ok } from "../../domain/result.js";
 import type { WasmInterface } from "../../domain/wasm/wasmInterface.js";
-import { wasmArtifactFixture } from "../../../tests/fixtures/wasm/artifact.js";
+import {
+  wasmArtifactFixture,
+  wasmEvidenceFixture as evidence,
+} from "../../../tests/fixtures/wasm/artifact.js";
 
 const facts = (
   name: string,
@@ -29,27 +32,6 @@ const facts = (
     },
   ],
 });
-const evidence = (
-  interfaceFacts?: WasmInterface,
-  format: "file" | "pe" = "file",
-) => {
-  const report = wasmArtifactFixture();
-  if (interfaceFacts !== undefined) report.interface = interfaceFacts;
-  return createEvidence(
-    {
-      path: report.artifact.path,
-      sha256: report.artifact.sha256,
-      format,
-    },
-    { id: "fixture", name: "typed fixture", version: "1" },
-    {
-      operation: "inspect_wasm_artifact",
-      parameters: { path: report.artifact.path },
-      result: report,
-      confidence: "observed",
-    },
-  );
-};
 const compare = async (
   left: ReturnType<typeof evidence>,
   right: ReturnType<typeof evidence>,

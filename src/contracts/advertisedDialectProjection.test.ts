@@ -335,38 +335,24 @@ describe("product-union factoring and safe-integer bounds", () => {
             required: ["kind"],
             additionalProperties: false,
           },
-          {
+          ...["volume", "section"].map((kind) => ({
             type: "object",
             properties: {
-              kind: { const: "volume" },
+              kind: { const: kind },
               offset: { type: "integer", minimum: 0 },
             },
             required: ["kind", "offset"],
             additionalProperties: false,
-          },
-          {
-            type: "object",
-            properties: {
-              kind: { const: "section" },
-              offset: { type: "integer", minimum: 0 },
-            },
-            required: ["kind", "offset"],
-            additionalProperties: false,
-          },
+          })),
         ],
       },
       collapsed: {
         oneOf: [
-          {
+          ...["fast", "deep"].map((mode) => ({
             type: "object",
-            properties: { mode: { const: "fast" }, limit: { type: "integer" } },
+            properties: { mode: { const: mode }, limit: { type: "integer" } },
             required: ["mode"],
-          },
-          {
-            type: "object",
-            properties: { mode: { const: "deep" }, limit: { type: "integer" } },
-            required: ["mode"],
-          },
+          })),
         ],
       },
     });
@@ -406,33 +392,17 @@ describe("product-union factoring and safe-integer bounds", () => {
   });
 
   it("keeps branches separate when required, closure, descriptions, or multiple fields differ", () => {
+    const branch = (a: string, description: string, b: string) => ({
+      type: "object",
+      properties: { a: { const: a, description }, b: { const: b } },
+      required: ["a", "b"],
+    });
     const { schema } = project({
       kept_separate: {
         anyOf: [
-          {
-            type: "object",
-            properties: {
-              a: { const: "x", description: "First" },
-              b: { const: "1" },
-            },
-            required: ["a", "b"],
-          },
-          {
-            type: "object",
-            properties: {
-              a: { const: "y", description: "Second" },
-              b: { const: "1" },
-            },
-            required: ["a", "b"],
-          },
-          {
-            type: "object",
-            properties: {
-              a: { const: "z", description: "First" },
-              b: { const: "2" },
-            },
-            required: ["a", "b"],
-          },
+          branch("x", "First", "1"),
+          branch("y", "Second", "1"),
+          branch("z", "First", "2"),
         ],
       },
     });

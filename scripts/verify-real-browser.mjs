@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+import {
+  compareWebCaptureEvidence,
+  compareWebScreenshotEvidence,
+} from "../dist/application/BrowserObservationService.js";
 
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -150,7 +154,7 @@ await withVerifierCleanup(async () => {
   // capture deliberately omits source, so it cannot establish source equality.
   const repeatedSource = await provider.inspectPage(sourceCaptureInput);
   if (!repeatedSource.ok) throw repeatedSource.error;
-  const captureDiff = await provider.compareCaptures(
+  const captureDiff = await compareWebCaptureEvidence(
     compareWebCapturesInputSchema.parse({
       before: { inspection: withSource.value },
       after: { inspection: repeatedSource.value },
@@ -158,14 +162,17 @@ await withVerifierCleanup(async () => {
   );
   if (!captureDiff.ok) throw captureDiff.error;
   if (
-    captureDiff.value.dimensions.dom_structure.status !== "unchanged" ||
-    captureDiff.value.dimensions.scripts.status !== "unchanged"
+    captureDiff.value.normalized_result.dimensions.dom_structure.status !==
+      "unchanged" ||
+    captureDiff.value.normalized_result.dimensions.scripts.status !==
+      "unchanged"
   )
     throw new Error(
       `Real Chrome stable capture identities did not reconcile: ${JSON.stringify(
         {
-          dom_structure: captureDiff.value.dimensions.dom_structure,
-          scripts: captureDiff.value.dimensions.scripts,
+          dom_structure:
+            captureDiff.value.normalized_result.dimensions.dom_structure,
+          scripts: captureDiff.value.normalized_result.dimensions.scripts,
           before_completeness: withSource.value.completeness,
           after_completeness: repeatedSource.value.completeness,
         },
@@ -186,7 +193,7 @@ await withVerifierCleanup(async () => {
     screenshot.value.artifact.bytes < 1
   )
     throw new Error("Real Chrome screenshot artifact was empty");
-  const screenshotDiff = await provider.compareScreenshots(
+  const screenshotDiff = await compareWebScreenshotEvidence(
     compareWebScreenshotsInputSchema.parse({
       before: screenshot.value.artifact,
       after: screenshot.value.artifact,
@@ -194,8 +201,8 @@ await withVerifierCleanup(async () => {
   );
   if (!screenshotDiff.ok) throw screenshotDiff.error;
   if (
-    screenshotDiff.value.status !== "identical" ||
-    screenshotDiff.value.changed_pixels !== 0
+    screenshotDiff.value.normalized_result.status !== "identical" ||
+    screenshotDiff.value.normalized_result.changed_pixels !== 0
   )
     throw new Error("Real Chrome PNG artifact did not compare identically");
 

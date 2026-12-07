@@ -5,6 +5,7 @@ import {
   createJavaScriptApplicationNode,
 } from "./javascriptApplicationGraph.js";
 import {
+  graphComparisonInput,
   artifactEvidence,
   fixtureNode,
   completeCoverage,
@@ -15,7 +16,6 @@ const LEFT_SHA = "a".repeat(64);
 const RIGHT_SHA = "b".repeat(64);
 const LIMITATION =
   "Source is outside the caller-selected source_paths; it was inventoried but not analyzed.";
-const evidenceId = (character: string) => `ev_${character.repeat(64)}`;
 const node = (sha256: string, path: string) =>
   fixtureNode(
     "javascript-asset",
@@ -87,20 +87,9 @@ const compare = (
   left: ReturnType<typeof node>[],
   right: ReturnType<typeof node>[],
 ) =>
-  compareJavaScriptApplicationVersions({
-    left: {
-      evidenceId: evidenceId("1"),
-      rootArtifactSha256: LEFT_SHA,
-      graph: graph(left),
-    },
-    right: {
-      evidenceId: evidenceId("2"),
-      rootArtifactSha256: RIGHT_SHA,
-      graph: graph(right),
-    },
-    leftNativeEvidence: [],
-    rightNativeEvidence: [],
-  });
+  compareJavaScriptApplicationVersions(
+    graphComparisonInput(graph(left), graph(right)),
+  );
 
 it("keeps matched unavailable scopes unknown with their source limitation", () => {
   const leftRoot = node("d".repeat(64), "main.js");
