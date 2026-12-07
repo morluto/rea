@@ -1,6 +1,6 @@
 import { projectPeBinaryFailure } from "./PeBinaryFailure.js";
 import {
-  projectArtifactCloseFailure,
+  closeArtifactResources,
   type StableArtifactSnapshot,
   readStableArtifact,
   assertArtifactReadActive,
@@ -23,16 +23,12 @@ export class PeOverlayProvider implements PeOverlayPort {
   readonly identity = PE_OVERLAY_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
 
-  async close(): Promise<void> {
-    try {
-      await this.#resources.close();
-    } catch (cause: unknown) {
-      throw projectArtifactCloseFailure(
-        cause,
-        PE_OVERLAY_PROVIDER.id,
-        OPERATION,
-      );
-    }
+  close(): Promise<void> {
+    return closeArtifactResources(
+      () => this.#resources.close(),
+      PE_OVERLAY_PROVIDER,
+      OPERATION,
+    );
   }
 
   async inspect(input: InspectPeOverlayInput, options?: ExecutionOptions) {

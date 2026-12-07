@@ -8,7 +8,7 @@ import {
   ArtifactResourceScope,
   artifactFilePrimaryFacts,
   assertArtifactReadActive,
-  projectArtifactCloseFailure,
+  closeArtifactResources,
   projectStableArtifactFailure,
   readStableArtifact,
   type StableArtifactSnapshot,
@@ -39,12 +39,12 @@ export class EspNvsProvider implements EspNvsPort {
   readonly identity = ESP_NVS_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
 
-  async close(): Promise<void> {
-    try {
-      await this.#resources.close();
-    } catch (cause: unknown) {
-      throw projectArtifactCloseFailure(cause, ESP_NVS_PROVIDER.id, OPERATION);
-    }
+  close(): Promise<void> {
+    return closeArtifactResources(
+      () => this.#resources.close(),
+      ESP_NVS_PROVIDER,
+      OPERATION,
+    );
   }
 
   async inspect(input: EspNvsProviderInput, options?: ExecutionOptions) {
