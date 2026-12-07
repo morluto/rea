@@ -30,6 +30,7 @@ import {
   cancelledBy,
   fixedCeilingConstraint,
 } from "../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
 import {
   TIZEN_PACKAGE_FORMAT,
@@ -94,6 +95,16 @@ const tvFailureDialect = (
     const depth = xmlElementDepthConstraint(operation, input.path, cause);
     if (depth !== undefined) return depth;
     if (isParseLimit(cause, format)) {
+      if (cause.failure.limit.name === "max_expansion_bytes") {
+        return parseLimitConstraint(operation, "memory", cause, {
+          path: input.path,
+          ...fixedAllowanceOptions(
+            `The ${String(cause.failure.limit.maximum)}-byte derived package expansion allowance`,
+            "parser",
+            { limit: cause.failure.limit.maximum, unit: "bytes" },
+          ),
+        });
+      }
       const parameter = (
         Object.keys(TV_PACKAGE_BUDGETS) as TvPackageBudget[]
       ).find((name) => name === cause.failure.limit.name);

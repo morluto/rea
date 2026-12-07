@@ -11,6 +11,7 @@ import {
   tizenPackageSummaryViewResultSchema,
   webosPackageSummaryViewResultSchema,
 } from "../../domain/analysisView/summarySchemas/tvPackageSummarySchema.js";
+import * as expansionBudget from "../../domain/artifactExpansionBudget.js";
 import * as xmlDocument from "../../domain/xmlDocument.js";
 import * as webosParser from "../../tvPackage/WebosPackageParser.js";
 
@@ -135,3 +136,35 @@ it("propagates cancellation through both parser paths", async () => {
     await service.close();
   }
 });
+
+it.each(["tizen", "webos"] as const)(
+  "reports the derived expansion allowance for %s",
+  async (kind) => {
+    const dir = await createTestTempDirectory("rea-tv-service-test-");
+    const service = new TvPackageService(new TvPackageProvider());
+    const budget = vi
+      .spyOn(expansionBudget, "artifactExpansionBudgetBytes")
+      .mockReturnValue(10);
+    try {
+      const path = join(dir, kind === "tizen" ? "app.wgt" : "app.ipk");
+      await writeFile(path, kind === "tizen" ? await zip() : ipk());
+      const result =
+        kind === "tizen"
+          ? await service.inspectTizen({ path })
+          : await service.inspectWebos({ path });
+      expect(result.ok).toBe(false);
+      if (result.ok) throw new Error("Expected expansion limit");
+      expect(result.error).toMatchObject({
+        _tag: "AnalysisResourceConstraintError",
+        reportedLimits: { boundary: "max_expansion_bytes", maximum: 10 },
+        recovery: {
+          retryable: false,
+          fixedAllowance: { kind: "parser", limit: 10, unit: "bytes" },
+        },
+      });
+    } finally {
+      budget.mockRestore();
+      await service.close();
+    }
+  },
+);
