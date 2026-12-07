@@ -1252,6 +1252,7 @@
 * reuse the PE resource grouping field ([#17765](https://github.com/morluto/rea/issues/17765)) ([cc43f45](https://github.com/morluto/rea/commit/cc43f45703b516570cd25e19bb2819594c810f34))
 * reuse the reader for five retained summaries ([#17855](https://github.com/morluto/rea/issues/17855)) ([c36c3a5](https://github.com/morluto/rea/commit/c36c3a58cd472741f2a6636bf5fc44eaeedcf6fa))
 * reuse unmatched version node identities ([#17751](https://github.com/morluto/rea/issues/17751)) ([5a9a834](https://github.com/morluto/rea/commit/5a9a834a6d2adae171e783888901e7ccba9dd36b))
+* reuse XML child traversal for macOS packages ([#17886](https://github.com/morluto/rea/issues/17886)) ([0978cd1](https://github.com/morluto/rea/commit/0978cd1580a961d32636b65a6d40d84eaa346ea3))
 * **rom:** reuse handheld parser image types ([#17124](https://github.com/morluto/rea/issues/17124)) ([ec9f142](https://github.com/morluto/rea/commit/ec9f14206085f20a427c9d79f1b00ac4fa506219))
 * **rom:** share byte-to-hex projection ([#17014](https://github.com/morluto/rea/issues/17014)) ([57a3316](https://github.com/morluto/rea/commit/57a33161a36411c796049312045bd5a3dea0d265))
 * **rom:** share Mega Drive external RAM descriptor fields ([#16984](https://github.com/morluto/rea/issues/16984)) ([2b0f0fa](https://github.com/morluto/rea/commit/2b0f0fa154ddb747db2ccd71ac57171766c6191f))
