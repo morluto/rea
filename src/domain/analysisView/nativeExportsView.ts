@@ -16,7 +16,7 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { namePrefixesSchema, startsWithAny } from "./namePrefixFilter.js";
+import { nameFilter, namePrefixesSchema } from "./namePrefixFilter.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
@@ -93,8 +93,9 @@ const exportNameMatcher = (
   selectedNames: readonly string[] | undefined,
   prefixes: readonly string[] | undefined,
 ): ((row: ExportRow) => boolean) | undefined => {
-  if (selectedNames === undefined && prefixes === undefined) return undefined;
   const names = filterSet(selectedNames);
+  const matchesTextName = nameFilter(names, prefixes);
+  if (matchesTextName === undefined) return undefined;
   const encodedNames =
     names === undefined
       ? undefined
@@ -124,11 +125,7 @@ const exportNameMatcher = (
         );
       }
     }
-    return (
-      row.name !== null &&
-      (names === undefined || names.has(row.name)) &&
-      (prefixes === undefined || startsWithAny(row.name, prefixes))
-    );
+    return matchesTextName(row.name);
   };
 };
 
