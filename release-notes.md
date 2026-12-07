@@ -1342,6 +1342,7 @@
 * share desktop own-field lookups ([#17888](https://github.com/morluto/rea/issues/17888)) ([19c2e2a](https://github.com/morluto/rea/commit/19c2e2aba267b4d2e01febe5dcf336d8a0873d06))
 * share desktop text view line extraction ([#17892](https://github.com/morluto/rea/issues/17892)) ([872c965](https://github.com/morluto/rea/commit/872c965e603704183e16aa46c97cbddb1176286b))
 * share GPU view field matching ([#17675](https://github.com/morluto/rea/issues/17675)) ([525e8a0](https://github.com/morluto/rea/commit/525e8a09d7334f9b4457411c279df7b409e42067))
+* share indexed native field projections ([#17918](https://github.com/morluto/rea/issues/17918)) ([c09d98b](https://github.com/morluto/rea/commit/c09d98be425d457d43991dd072dc177e6b66ec8b))
 * share indexed static object classification ([#17744](https://github.com/morluto/rea/issues/17744)) ([af9e86b](https://github.com/morluto/rea/commit/af9e86bf5e92f30fde771e58aa25ca507814864f))
 * share indexed view pagination ([#17732](https://github.com/morluto/rea/issues/17732)) ([eb0e98a](https://github.com/morluto/rea/commit/eb0e98a4accfdc6e64fe21456b3ce097b2ea3a02))
 * share Interface Builder summary counts ([#17635](https://github.com/morluto/rea/issues/17635)) ([781cb3a](https://github.com/morluto/rea/commit/781cb3aa1d16f762ba2f08a42f8da4486ecc8001))
