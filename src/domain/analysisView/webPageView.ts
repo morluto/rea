@@ -1,4 +1,4 @@
-import { completeSummaryView } from "./analysisViewBase.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
@@ -12,10 +12,7 @@ import {
   createAnalysisViewResultReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
   ownedView,
   type AdmittedView,
@@ -340,11 +337,5 @@ export const projectWebPageView = (
     });
   }
   const { section, ...rows } = selectRows(report, selected);
-  return ok({
-    ...context,
-    kind: "web-page" as const,
-    view: selected,
-    section,
-    ...selectedViewPage(selected.offset, rows),
-  });
+  return selectedReportView(context, selected, { section }, rows);
 };
