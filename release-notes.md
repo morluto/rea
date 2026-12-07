@@ -1258,6 +1258,7 @@
 * reuse selected page projection for web execution ([#17818](https://github.com/morluto/rea/issues/17818)) ([b0d0ba1](https://github.com/morluto/rea/commit/b0d0ba10024b1a40ee643231ccd900e836579078))
 * reuse selected-page construction in four web report views ([#17887](https://github.com/morluto/rea/issues/17887)) ([745a6dd](https://github.com/morluto/rea/commit/745a6dda6643c8389da3a1537bdcfd27611506ae))
 * reuse semantic label cache slot ([#17694](https://github.com/morluto/rea/issues/17694)) ([4cd5051](https://github.com/morluto/rea/commit/4cd505196005fef4fe467c37c927093610c6ca77))
+* reuse set insertion in domain indexes ([#17906](https://github.com/morluto/rea/issues/17906)) ([1230d12](https://github.com/morluto/rea/commit/1230d1202d678f1ced0df44f0cc95104a4d433c4))
 * reuse shared record guards ([#17618](https://github.com/morluto/rea/issues/17618)) ([ae7fdef](https://github.com/morluto/rea/commit/ae7fdefa85f3608c03ad0de8f8d0c7a4270f1a0f))
 * reuse source-map budget units ([#17731](https://github.com/morluto/rea/issues/17731)) ([96740c0](https://github.com/morluto/rea/commit/96740c04246ee0f2fbf20439db27c67b6f8634a3))
 * reuse summary construction for report-specific coverage counts ([#17873](https://github.com/morluto/rea/issues/17873)) ([17dd5a7](https://github.com/morluto/rea/commit/17dd5a7e2f0a496adee4c6f1670f980243afc505))
