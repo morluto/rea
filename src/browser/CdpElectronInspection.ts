@@ -7,7 +7,6 @@ import type {
   InspectElectronPageInput,
 } from "../domain/javascript/electronObservation.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
 import type { CdpConnection, CdpReceivedEvent } from "./CdpConnection.js";
 import type { CdpEndpointDiscovery, CdpEndpointTarget } from "./CdpEndpoint.js";
 import { CdpCaptureCompleteness } from "./CdpCaptureCompleteness.js";
@@ -15,6 +14,7 @@ import {
   delayWithCancellation,
   cdpStringValue,
   reportCapture,
+  throwIfElectronInspectionCancelled,
 } from "./CdpCaptureValues.js";
 import {
   CdpMalformedReply,
@@ -876,9 +876,4 @@ const selectedMainFrame = (
       "target_changed",
     );
   return main;
-};
-
-const throwIfElectronInspectionCancelled = (signal?: AbortSignal): void => {
-  if (signal?.aborted === true)
-    throw cancelledBy("inspect_electron_page", signal);
 };
