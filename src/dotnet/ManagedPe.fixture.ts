@@ -1,4 +1,7 @@
-import { uint32LE as u32 } from "../native/BinaryInteger.fixture.js";
+import {
+  uint16LE as u16,
+  uint32LE as u32,
+} from "../native/BinaryInteger.fixture.js";
 import { createHash } from "node:crypto";
 
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
@@ -186,12 +189,6 @@ const guidHeap = (mvid: Buffer = DEFAULT_MVID): Buffer => {
   return Buffer.from(mvid);
 };
 
-const u16 = (value: number): Buffer => {
-  const bytes = Buffer.alloc(2);
-  bytes.writeUInt16LE(value, 0);
-  return bytes;
-};
-
 type MetadataIndexSize = 2 | 4;
 
 const indexSize = (rows: number, codedTagBits = 0): MetadataIndexSize =>
@@ -354,10 +351,7 @@ const assemblyRow = (
 ): Buffer =>
   Buffer.concat([
     u32(0x0000_8004),
-    u16(1),
-    u16(2),
-    u16(3),
-    u16(4),
+    ...[1, 2, 3, 4].map(u16),
     u32(flags),
     metadataIndex(0, blobSize),
     metadataIndex(name, stringSize),
@@ -372,10 +366,7 @@ const assemblyRefRow = (
   blobSize: MetadataIndexSize,
 ): Buffer =>
   Buffer.concat([
-    u16(8),
-    u16(0),
-    u16(0),
-    u16(0),
+    ...[8, 0, 0, 0].map(u16),
     u32(0),
     metadataIndex(keyOrToken, blobSize),
     metadataIndex(
@@ -1604,8 +1595,10 @@ export const buildManagedNestedTypeFixture = ({
 };
 
 /** Build a syntactically valid PE32 fixture with no CLI directory. */
-export const buildNativePeFixture = (): Buffer => {
-  const image = buildManagedPeFixture();
+export const buildNativePeFixture = (
+  options: Pick<ManagedPeFixtureOptions, "references"> = {},
+): Buffer => {
+  const image = buildManagedPeFixture(options);
   const cliDirectory = 0x84 + 20 + 96 + 14 * 8;
   image.writeUInt32LE(0, cliDirectory);
   image.writeUInt32LE(0, cliDirectory + 4);

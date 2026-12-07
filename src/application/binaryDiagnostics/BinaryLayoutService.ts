@@ -33,9 +33,7 @@ export class BinaryLayoutService {
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return this.#inspect(rawInput, options, (input) =>
-      this.provider.inspect(input, options),
-    );
+    return this.#inspect(rawInput, options, "inspect");
   }
 
   /** Complete the owned one-shot lifecycle before validating and publishing Evidence. */
@@ -43,17 +41,13 @@ export class BinaryLayoutService {
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return this.#inspect(rawInput, options, (input) =>
-      this.provider.inspectAndClose(input, options),
-    );
+    return this.#inspect(rawInput, options, "inspectAndClose");
   }
 
   async #inspect(
     rawInput: unknown,
     options: ExecutionOptions | undefined,
-    inspect: (
-      input: Parameters<BinaryLayoutPort["inspect"]>[0],
-    ) => ReturnType<BinaryLayoutPort["inspect"]>,
+    method: "inspect" | "inspectAndClose",
   ): Promise<Result<Evidence, AnalysisError>> {
     const input = parseAnalysisInput(
       OPERATION,
@@ -62,7 +56,7 @@ export class BinaryLayoutService {
       options?.signal,
     );
     if (!input.ok) return input;
-    const inspected = await inspect(input.value);
+    const inspected = await this.provider[method](input.value, options);
     if (!inspected.ok) return inspected;
     const diagnostics = binaryLayoutSchema.shape.diagnostics.safeParse(
       inspected.value.diagnostics,

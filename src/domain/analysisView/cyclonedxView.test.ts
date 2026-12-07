@@ -5,6 +5,7 @@ import {
   AnalysisTargetFailureError,
 } from "../analysisErrorCore.js";
 import { createEvidence } from "../evidence.js";
+import { freezeOwnedJsonTreeSnapshot } from "../immutableJson.js";
 import { unknownTarget } from "../targetIdentity.js";
 import {
   goBinarySchema,
@@ -1254,9 +1255,14 @@ it("names the parent input path when CycloneDX has no artifact path", () => {
   expect(result.error.path).toBe("/artifacts/layout-input");
 });
 
-it("refuses a Go parent whose subject does not match the report", () => {
+it("checks the CycloneDX parent subject after the Go summary caches report facts", () => {
   const report = goReport(null);
-  const parent = parentFor("inspect_go_binary", report);
+  const parent = {
+    ...parentFor("inspect_go_binary", report),
+    normalizedResult: freezeOwnedJsonTreeSnapshot(report),
+    sealedResult: true,
+  };
+  expect(projectAnalysisView(parent, { kind: "summary" }).ok).toBe(true);
   const identity = parent.subject?.identity;
   if (identity?.kind !== "file") throw new Error("Expected a file subject");
   const result = projectAnalysisView(

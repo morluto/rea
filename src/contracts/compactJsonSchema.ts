@@ -100,7 +100,6 @@ const childSchemaPosition = (
 
 class BudgetedSchemaSerializer {
   readonly chunks: string[] = [];
-  resolved = true;
   private readonly active = new Map<JsonSchemaScope, Set<string>>();
 
   constructor(
@@ -121,6 +120,14 @@ class BudgetedSchemaSerializer {
     return true;
   }
 
+  private isStrippedAnnotation(key: string, isRoot: boolean): boolean {
+    return (
+      this.strip &&
+      annotationKeys.has(key) &&
+      !(isRoot && key === "description")
+    );
+  }
+
   private isSkippedKey(
     key: string,
     position: SchemaPosition,
@@ -137,50 +144,25 @@ class BudgetedSchemaSerializer {
     )
       return true;
     const isRoot = mode === "root" || mode === "root-siblings";
-    return (
-      this.strip &&
-      annotationKeys.has(key) &&
-      !(isRoot && key === "description")
-    );
+    return this.isStrippedAnnotation(key, isRoot);
   }
 
-  private isEffectivelyEmpty(
+  private hasSchemaField(
     value: Record<string, unknown>,
     isRoot: boolean,
+    mode: "all" | "siblings",
   ): boolean {
     for (const key in value) {
       if (!Object.hasOwn(value, key) || value[key] === undefined) continue;
       if (
-        this.strip &&
-        annotationKeys.has(key) &&
-        !(isRoot && key === "description")
+        mode === "siblings" &&
+        (key === "$ref" ||
+          key === "$id" ||
+          key === "$anchor" ||
+          key === "$schema")
       )
         continue;
-      return false;
-    }
-    return true;
-  }
-
-  private hasSiblings(
-    value: Record<string, unknown>,
-    isRoot: boolean,
-  ): boolean {
-    for (const key in value) {
-      if (!Object.hasOwn(value, key) || value[key] === undefined) continue;
-      if (
-        key === "$ref" ||
-        key === "$id" ||
-        key === "$anchor" ||
-        key === "$schema"
-      )
-        continue;
-      if (
-        this.strip &&
-        annotationKeys.has(key) &&
-        !(isRoot && key === "description")
-      )
-        continue;
-      return true;
+      if (!this.isStrippedAnnotation(key, isRoot)) return true;
     }
     return false;
   }
@@ -239,10 +221,9 @@ class BudgetedSchemaSerializer {
       Object.hasOwn(value, "$dynamicAnchor") ||
       Object.hasOwn(value, "$recursiveAnchor")
     ) {
-      this.resolved = false;
       return false;
     }
-    if (this.isEffectivelyEmpty(value, isRoot))
+    if (!this.hasSchemaField(value, isRoot, "all"))
       return this.emitAscii(EMPTY_SCHEMA_JSON);
     if (Object.hasOwn(value, "$ref") && typeof value.$ref === "string")
       return this.visitReference(value, value.$ref, currentScope, isRoot);
@@ -261,25 +242,18 @@ class BudgetedSchemaSerializer {
     isRoot: boolean,
   ): boolean {
     let scopeRefs = this.active.get(currentScope);
-    if (scopeRefs?.has(ref)) {
-      this.resolved = false;
-      return false;
-    }
+    if (scopeRefs?.has(ref)) return false;
     const target = this.references.resolve(currentScope, ref);
     if (
       target.kind !== "target" ||
       (this.strip && this.isStrippedTarget(currentScope, target.path))
     ) {
-      this.resolved = false;
       return false;
     }
-    const siblings = this.hasSiblings(value, isRoot);
+    const siblings = this.hasSchemaField(value, isRoot, "siblings");
     // Draft 7 ignores siblings, while clients such as Ajv also apply them.
     // Do not label either interpretation an equivalent inline advertisement.
-    if (currentScope.dialect === "draft-07" && siblings) {
-      this.resolved = false;
-      return false;
-    }
+    if (currentScope.dialect === "draft-07" && siblings) return false;
     if (scopeRefs === undefined) {
       scopeRefs = new Set();
       this.active.set(currentScope, scopeRefs);
@@ -325,7 +299,7 @@ class BudgetedSchemaSerializer {
         position === "schema" &&
         key === "not" &&
         isSchemaObject(child) &&
-        this.isEffectivelyEmpty(child, false)
+        !this.hasSchemaField(child, false, "all")
       ) {
         if (!this.emitAscii("{}")) return false;
         continue;
@@ -450,10 +424,7 @@ export const inlineWithinBudget = (
     references,
     options?.stripAnnotations === true,
   );
-  if (
-    !serializer.visit(root, "schema", references.rootScope, true) ||
-    !serializer.resolved
-  )
+  if (!serializer.visit(root, "schema", references.rootScope, true))
     return undefined;
   const expanded: unknown = JSON.parse(serializer.chunks.join(""));
   if (!isSchemaObject(expanded)) return undefined;

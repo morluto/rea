@@ -1,3 +1,4 @@
+import { emptyBrowserScenarioEvents } from "./browserScenarioEmptyEvents.mjs";
 import { jsonValueSchema } from "../../src/domain/jsonValue.js";
 import { analysisViewRequestSchema } from "../../src/domain/analysisView/analysisViewRequest.js";
 import { createHash } from "node:crypto";
@@ -424,16 +425,7 @@ export const scenarioCaptureFor = (
         step(index + 1, action.step_id, action.action),
       ),
     ],
-    events: {
-      retained: 0,
-      dropped: 0,
-      items: [],
-      omissions: {
-        by_kind: [],
-        network_transactions: [],
-        network_transaction_range: null,
-      },
-    },
+    events: emptyBrowserScenarioEvents(),
     completeness: {
       status: "complete",
       equality_eligible: true,

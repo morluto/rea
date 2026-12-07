@@ -65,11 +65,6 @@ export class OmittedFields {
       : view;
   }
 
-  /** The views with the fields reads showed omitted no longer required. */
-  views(views: readonly StateView[]): StateView[] {
-    return views.map((view) => this.view(view));
-  }
-
   #note(type: string, field: string): void {
     let fields = this.#omitted.get(type);
     if (fields === undefined) {

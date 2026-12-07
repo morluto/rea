@@ -1,25 +1,12 @@
+import {
+  int16LE as i16,
+  uint16LE as u16,
+  uint32LE as u32,
+} from "../../native/BinaryInteger.fixture.js";
 import { WAVE_FORMAT_XMA2 } from "../../domain/mediaAssetFormats.js";
 
 const fill = (length: number): Buffer =>
   Buffer.from(Array.from({ length }, (_, index) => (index * 131 + 7) & 0xff));
-
-const u16 = (value: number): Buffer => {
-  const bytes = Buffer.alloc(2);
-  bytes.writeUInt16LE(value, 0);
-  return bytes;
-};
-
-const u32 = (value: number): Buffer => {
-  const bytes = Buffer.alloc(4);
-  bytes.writeUInt32LE(value, 0);
-  return bytes;
-};
-
-const i16 = (value: number): Buffer => {
-  const bytes = Buffer.alloc(2);
-  bytes.writeInt16LE(value, 0);
-  return bytes;
-};
 
 const i64 = (value: bigint): Buffer => {
   const bytes = Buffer.alloc(8);

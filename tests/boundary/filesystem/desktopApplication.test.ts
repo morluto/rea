@@ -13,6 +13,7 @@ import { execFileSync } from "node:child_process";
 import { createServer as createNetServer } from "node:net";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { writeFixtureFile as put } from "../../support/workspace/writeFixtureFiles.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
 import { createDesktopApplicationService } from "../../../src/composition/desktop.js";
 import {
@@ -58,11 +59,6 @@ const inspect = async (path: string, extra: Record<string, number> = {}) => {
   } finally {
     await service.close();
   }
-};
-const put = async (root: string, path: string, bytes: Buffer | string) => {
-  const destination = join(root, path);
-  await mkdir(join(destination, ".."), { recursive: true });
-  await writeFile(destination, bytes);
 };
 
 it.each(["NE", "LE", "LX", "PE\0\0"])(
