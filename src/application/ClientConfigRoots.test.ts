@@ -70,3 +70,40 @@ it("expands MCPorter home paths and VS Code POSIX user directories using the tar
     "/home/user/.config/Code/User",
   );
 });
+
+it.each(["linux", "darwin"] as const)(
+  "resolves relative VS Code data against a qualified %s cwd",
+  (platform) => {
+    expect(
+      vscodeUserDirectory({
+        home: "/home/user",
+        platform,
+        env: { VSCODE_APPDATA: "data", VSCODE_CWD: "/work" },
+      }),
+    ).toBe("/work/data/Code/User");
+  },
+);
+
+it("keeps qualified Windows VS Code roots independent of the host", () => {
+  expect(
+    vscodeUserDirectory({
+      home: "C:\\Users\\user",
+      platform: "win32",
+      env: { VSCODE_APPDATA: "D:\\data" },
+    }),
+  ).toBe("D:\\data\\Code\\User");
+  expect(
+    vscodeUserDirectory({
+      home: "C:\\Users\\user",
+      platform: "win32",
+      env: { VSCODE_APPDATA: "data", VSCODE_CWD: "D:\\work" },
+    }),
+  ).toBe("D:\\work\\data\\Code\\User");
+  expect(
+    vscodeUserDirectory({
+      home: "C:\\Users\\user",
+      platform: "win32",
+      env: { VSCODE_PORTABLE: "\\\\server\\share\\portable" },
+    }),
+  ).toBe("\\\\server\\share\\portable\\user-data\\User");
+});

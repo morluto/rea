@@ -88,3 +88,16 @@ describe("supportedClients completed cross-platform rows", () => {
     });
   });
 });
+
+it("completes Windows client rows with Windows separators on every host", () => {
+  const clients = supportedClients("C:\\Users\\user", "win32", {});
+  for (const [name, suffix] of [
+    ["copilot_cli", ".copilot\\mcp-config.json"],
+    ["commandcode", ".commandcode\\mcp.json"],
+    ["omp", ".omp\\agent\\mcp.json"],
+  ]) {
+    expect(clientByName(clients, name)?.configPath).toBe(
+      `C:\\Users\\user\\${suffix}`,
+    );
+  }
+});

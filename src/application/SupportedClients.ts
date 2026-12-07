@@ -328,7 +328,12 @@ const traeUserDirectory = ({
   env,
 }: ClientPathContext): string => {
   if (platform === "win32")
-    return join(windowsAppDataRoots(home, env).roaming, "Trae", "User");
+    return joinClientPath(
+      windowsAppDataRoots(home, env).roaming,
+      platform,
+      "Trae",
+      "User",
+    );
   if (platform === "darwin")
     return posix.join(home, "Library", "Application Support", "Trae", "User");
   return posix.join(xdgConfigHomeOrDefault({ home, env }), "Trae", "User");

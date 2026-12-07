@@ -1,4 +1,4 @@
-import { isAbsolute, join, posix, resolve, win32 } from "node:path";
+import { join, posix, resolve, win32 } from "node:path";
 
 import { err, ok, type Result } from "../domain/result.js";
 import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
@@ -98,49 +98,45 @@ export const vscodeUserDirectory = (
   { home, platform, env }: ClientRootContext,
   dataFolder = "Code",
 ): string => {
-  if (platform !== "win32") {
-    const userData =
-      env.VSCODE_PORTABLE && dataFolder === "Code"
-        ? posix.join(env.VSCODE_PORTABLE, "user-data")
-        : env.VSCODE_APPDATA
-          ? posix.join(env.VSCODE_APPDATA, dataFolder)
-          : platform === "darwin"
-            ? posix.join(home, "Library", "Application Support", dataFolder)
-            : posix.join(xdgConfigHomeOrDefault({ home, env }), dataFolder);
-    if (posix.isAbsolute(userData))
-      return posix.join(posix.resolve(userData), "User");
-    return join(resolve(env.VSCODE_CWD || process.cwd(), userData), "User");
-  }
+  const pathApi = platform === "win32" ? win32 : posix;
+  // Relative overrides inherit an explicit target cwd before child joins.
+  const joinDataPath = (root: string, ...parts: string[]): string =>
+    env.VSCODE_CWD &&
+    isQualifiedCallerPath(env.VSCODE_CWD, platform) &&
+    !pathApi.isAbsolute(root)
+      ? pathApi.join(root, ...parts)
+      : joinClientPath(root, platform, ...parts);
   const userData =
     env.VSCODE_PORTABLE && dataFolder === "Code"
-      ? join(env.VSCODE_PORTABLE, "user-data")
+      ? joinDataPath(env.VSCODE_PORTABLE, "user-data")
       : env.VSCODE_APPDATA
-        ? join(env.VSCODE_APPDATA, dataFolder)
-        : join(windowsAppDataRoots(home, env).roaming, dataFolder);
-  // The catalog can describe Windows clients on another host; retain its
-  // drive-absolute paths instead of resolving them against that host cwd.
-  const absoluteUserData =
-    win32.isAbsolute(userData) && !isAbsolute(userData)
-      ? userData
-      : isAbsolute(userData)
-        ? resolve(userData)
-        : resolve(env.VSCODE_CWD || process.cwd(), userData);
-  return join(absoluteUserData, "User");
+        ? joinDataPath(env.VSCODE_APPDATA, dataFolder)
+        : platform === "win32"
+          ? joinDataPath(windowsAppDataRoots(home, env).roaming, dataFolder)
+          : platform === "darwin"
+            ? joinDataPath(home, "Library", "Application Support", dataFolder)
+            : joinDataPath(xdgConfigHomeOrDefault({ home, env }), dataFolder);
+  let absoluteUserData: string;
+  if (isQualifiedCallerPath(userData, platform)) {
+    absoluteUserData = pathApi.resolve(userData);
+  } else {
+    const cwd = env.VSCODE_CWD || process.cwd();
+    absoluteUserData = isQualifiedCallerPath(cwd, platform)
+      ? pathApi.resolve(cwd, userData)
+      : resolve(cwd, userData);
+  }
+  return joinClientPath(absoluteUserData, platform, "User");
 };
 
-/**
- * Joins child segments using POSIX semantics for non-Windows targets when
- * `base` is already a POSIX-absolute root, and host `join` otherwise so
- * relative overrides, host temp fixtures, and Windows AppData layouts remain
- * intact.
- */
+/** Join qualified target roots with their platform's rules; unresolved or
+ * host-native roots retain host semantics. */
 export const joinClientPath = (
   base: string,
   platform: NodeJS.Platform,
   ...segments: string[]
 ): string =>
-  platform !== "win32" && posix.isAbsolute(base)
-    ? posix.join(base, ...segments)
+  isQualifiedCallerPath(base, platform)
+    ? (platform === "win32" ? win32 : posix).join(base, ...segments)
     : join(base, ...segments);
 
 /** A client path REA cannot place, and the user's recovery. */

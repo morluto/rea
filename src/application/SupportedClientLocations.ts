@@ -631,7 +631,7 @@ export const devinDirectory = ({
   env,
 }: ClientPathContext): string =>
   platform === "win32"
-    ? join(windowsAppDataRoots(home, env).roaming, "devin")
+    ? joinClientPath(windowsAppDataRoots(home, env).roaming, platform, "devin")
     : posix.join(xdgConfigHomeOrDefault({ home, env }), "devin");
 
 /** The Cline extension's settings in one editor's global storage. */
@@ -639,12 +639,9 @@ export const clineSettingsDirectory =
   (dataFolder: string) =>
   (context: ClientPathContext): string => {
     const userDir = vscodeUserDirectory(context, dataFolder);
-    const joinPath =
-      context.platform !== "win32" && posix.isAbsolute(userDir)
-        ? posix.join
-        : join;
-    return joinPath(
+    return joinClientPath(
       userDir,
+      context.platform,
       "globalStorage",
       "saoudrizwan.claude-dev",
       "settings",
