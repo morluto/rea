@@ -2083,6 +2083,7 @@
 * reuse the artifact comparison fixture for FIT ([#16926](https://github.com/morluto/rea/issues/16926)) ([fc99468](https://github.com/morluto/rea/commit/fc9946838e71af3a3c9534d53369bfa35674e685))
 * reuse the artifact entry collector ([#17721](https://github.com/morluto/rea/issues/17721)) ([7e86e46](https://github.com/morluto/rea/commit/7e86e46e9abbd38b59a4a9a97da3b82ff7804ee3))
 * reuse the conformance fixture digest helper ([#17620](https://github.com/morluto/rea/issues/17620)) ([826dcc5](https://github.com/morluto/rea/commit/826dcc549410ce5231fe7d0bc23f00ff21d753f0))
+* reuse the IDA leaf graph row fixture ([#17730](https://github.com/morluto/rea/issues/17730)) ([52654a6](https://github.com/morluto/rea/commit/52654a6cedb6a09c39ad431f1475965e52fc555c))
 * **rom:** share Mega Drive decode fixtures ([#16402](https://github.com/morluto/rea/issues/16402)) ([e8bad47](https://github.com/morluto/rea/commit/e8bad4744addaf0f11a7d869cfee28f7310dfaa9))
 * **runtime:** assert exact device effects, limitations and cleanup resources ([#15380](https://github.com/morluto/rea/issues/15380)) ([44d3658](https://github.com/morluto/rea/commit/44d3658e4aad9322e5ab592e137cff6c32b8e5e4))
 * **rust:** reuse the package paging fixture ([#16079](https://github.com/morluto/rea/issues/16079)) ([be815bb](https://github.com/morluto/rea/commit/be815bbd4da44e43947c1f3ed9020ad53e87a1cc))
