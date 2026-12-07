@@ -2,8 +2,11 @@ import { crc32, deflateSync } from "node:zlib";
 
 import type { WebScreenshotChangedRegions } from "./webScreenshot.js";
 
-/** Bytes per grid cell: changed-pixel count and four bounds, 32 bits each. */
-export const CHANGED_REGION_CELL_BYTES = 20;
+/**
+ * Bytes per grid cell: changed-pixel count and four bounds, 32 bits each,
+ * plus the one-byte visited mark and four-byte stack slot of the region walk.
+ */
+export const CHANGED_REGION_CELL_BYTES = 25;
 
 /** Bytes of raw RGB scanlines for a diff image, before compression. */
 export const diffImageRawBytes = (width: number, height: number): number =>
@@ -67,18 +70,16 @@ export class ChangedRegionGrid {
     this.counts[cell]! += 1;
   }
 
-  /** Regions sorted by box area, largest first, keeping at most `limit`. */
+  /**
+   * Regions sorted by box area, largest first, keeping at most `limit`. Only
+   * the kept regions are stored; the rest are counted.
+   */
   regions(limit: number): WebScreenshotChangedRegions {
     const { columns, rows, counts } = this;
     const seen = new Uint8Array(counts.length);
     const stack = new Int32Array(counts.length);
-    const found: {
-      x: number;
-      y: number;
-      width: number;
-      height: number;
-      changed_pixels: number;
-    }[] = [];
+    const kept = new RegionHeap(limit);
+    let total = 0;
     for (let start = 0; start < counts.length; start += 1) {
       if (counts[start] === 0 || seen[start] === 1) continue;
       let left = Number.MAX_SAFE_INTEGER;
@@ -111,7 +112,8 @@ export class ChangedRegionGrid {
           }
         }
       }
-      found.push({
+      total += 1;
+      kept.offer({
         x: left,
         y: top,
         width: right - left + 1,
@@ -119,16 +121,60 @@ export class ChangedRegionGrid {
         changed_pixels: changed,
       });
     }
-    found.sort(
-      (a, b) =>
-        b.width * b.height - a.width * a.height || a.y - b.y || a.x - b.x,
-    );
+    const items = kept.sorted();
     return {
       cell_pixels: this.cellPixels,
-      total: found.length,
-      omitted: Math.max(0, found.length - limit),
-      items: found.slice(0, limit),
+      total,
+      omitted: total - items.length,
+      items,
     };
+  }
+}
+
+type Region = WebScreenshotChangedRegions["items"][number];
+
+/** Negative when `a` ranks before `b`: larger box, then higher, then further left. */
+const regionOrder = (a: Region, b: Region): number =>
+  b.width * b.height - a.width * a.height || a.y - b.y || a.x - b.x;
+
+/** The best `limit` regions seen, with the worst kept one at the root. */
+class RegionHeap {
+  private readonly items: Region[] = [];
+
+  constructor(private readonly limit: number) {}
+
+  offer(region: Region): void {
+    const { items } = this;
+    if (items.length < this.limit) {
+      items.push(region);
+      let at = items.length - 1;
+      while (at > 0) {
+        const parent = (at - 1) >> 1;
+        if (regionOrder(items[parent]!, items[at]!) >= 0) break;
+        [items[parent], items[at]] = [items[at]!, items[parent]!];
+        at = parent;
+      }
+      return;
+    }
+    if (regionOrder(region, items[0]!) >= 0) return;
+    items[0] = region;
+    let at = 0;
+    for (;;) {
+      const left = 2 * at + 1;
+      const right = left + 1;
+      let worst = at;
+      if (left < items.length && regionOrder(items[left]!, items[worst]!) > 0)
+        worst = left;
+      if (right < items.length && regionOrder(items[right]!, items[worst]!) > 0)
+        worst = right;
+      if (worst === at) return;
+      [items[worst], items[at]] = [items[at]!, items[worst]!];
+      at = worst;
+    }
+  }
+
+  sorted(): Region[] {
+    return [...this.items].sort(regionOrder);
   }
 }
 

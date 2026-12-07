@@ -204,6 +204,15 @@ describe("PNG comparison memory budget", () => {
     );
   });
 
+  it("counts the later RGBA frame once when regions are recorded", () => {
+    // RGBA rows decode in place, so this pair fits the 256 MiB ceiling and
+    // fails only on its missing pixel data.
+    const image = createWebScreenshotArtifact(headerOnlyPng(5000, 4450));
+    expect(() => compareFixture({ before: image, after: image })).toThrow(
+      "Unexpected PNG size",
+    );
+  });
+
   it("classifies legal huge dimensions as a memory constraint before inflate", () => {
     const image = createWebScreenshotArtifact(headerOnlyPng(0x7fffffff, 1));
     const input = compareWebScreenshotsInputSchema.parse({
@@ -220,8 +229,7 @@ describe("PNG comparison memory budget", () => {
         resource: "memory",
         reportedLimits: {
           maximum_working_memory_bytes: 256 * 1024 * 1024,
-          // Both decoded frames plus the 16-pixel region grid.
-          estimated_working_memory_bytes: "28454158457",
+          estimated_working_memory_bytes: "25769803911",
           before_dimensions: { width: 0x7fffffff, height: 1 },
           after_dimensions: { width: 0x7fffffff, height: 1 },
         },

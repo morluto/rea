@@ -359,10 +359,12 @@ const admitPngPair = (
     estimate(after, before),
     outputBytes === 0n
       ? 0n
-      : inputBytes +
+      : // The later frame's RGBA reuses its inflated rows unless RGB samples
+        // expand into a separate buffer.
+        inputBytes +
         before.rgbaBytes +
         after.expectedRawBytes +
-        after.rgbaBytes +
+        (after.channels === 3 ? after.rgbaBytes : 0n) +
         outputBytes,
   ].reduce((maximum, value) => (value > maximum ? value : maximum), 0n);
   if (estimateBytes > BigInt(PNG_COMPARISON_WORKING_MEMORY_BYTES))

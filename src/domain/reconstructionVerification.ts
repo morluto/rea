@@ -406,6 +406,18 @@ const assessScreenshotComparison = (
   // The comparison fixes both artifact digests and the threshold. Coverage
   // stays specific to the selected captures, while the pixel replay is reusable.
   let replayBlocker = replayBlockers.get(comparison.evidence_id);
+  // Older comparisons record no region settings and replay by metrics. A
+  // record that holds regions without their settings cannot be checked.
+  if (
+    replayBlocker === undefined &&
+    parsed.value.region_cell_pixels === undefined &&
+    "changed_regions" in saved.value.result &&
+    saved.value.result.changed_regions !== undefined
+  ) {
+    replayBlocker =
+      "Recorded changed regions cannot be replayed: the comparison does not record region_cell_pixels.";
+    replayBlockers.set(comparison.evidence_id, replayBlocker);
+  }
   if (replayBlocker === undefined) {
     try {
       const parameters = parsed.value;

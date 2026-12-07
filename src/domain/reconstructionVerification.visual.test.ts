@@ -410,6 +410,25 @@ describe("visual reconstruction coverage and corroboration", () => {
     expect(claim?.limitations).toContain(
       "Retained screenshot pixels do not corroborate the recorded comparison.",
     );
+    // Regions recorded without their settings cannot be replayed.
+    const base = comparison(before, after, "different");
+    const unsettled = createEvidence(
+      unknownTarget("not-observed"),
+      browserProvider,
+      {
+        predicateType: "rea.web-screenshot-diff",
+        operation: "compare_web_screenshots",
+        parameters: base.parameters as object,
+        result: moved,
+        confidence: "derived",
+        authority: "analyst-inference",
+      },
+    );
+    const [unsettledClaim] = verify(unsettled, [before, after]).claims.items;
+    expect(unsettledClaim?.status).toBe("unknown");
+    expect(unsettledClaim?.limitations).toContain(
+      "Recorded changed regions cannot be replayed: the comparison does not record region_cell_pixels.",
+    );
   });
 
   it.each([
