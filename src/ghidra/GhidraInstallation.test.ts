@@ -77,6 +77,13 @@ const probeDarwinArm64Java = () =>
     osName: "Mac OS X",
   });
 
+const recordingJavaProbe =
+  (probed: string[], observation: () => GhidraJavaObservation = () => JAVA) =>
+  (command: string) => {
+    probed.push(command);
+    return javaProbeOk<GhidraJavaObservation>(observation());
+  };
+
 const readPropertiesAt = (expectedPath: string) => (path: string) =>
   path === expectedPath
     ? `application.version=${SUPPORTED_GHIDRA_VERSION}\napplication.java.min=${String(SUPPORTED_GHIDRA_JAVA_MAJOR)}\n`
@@ -567,14 +574,11 @@ describe("Ghidra Windows installation commitment", () => {
             candidate === javaExe ||
             candidate === WINDOWS_HEADLESS ||
             candidate === WINDOWS_DECOMPILER,
-          probeJava: (command) => {
-            probed.push(command);
-            return javaProbeOk<GhidraJavaObservation>({
-              ...JAVA,
-              home: javaHome,
-              osName: "Windows 11",
-            });
-          },
+          probeJava: recordingJavaProbe(probed, () => ({
+            ...JAVA,
+            home: javaHome,
+            osName: "Windows 11",
+          })),
         },
       );
       // The owned-process launcher admits only an absolute executable path, so a
@@ -618,14 +622,11 @@ describe("Ghidra Windows installation commitment", () => {
             candidate === "java.exe" ||
             candidate === WINDOWS_HEADLESS ||
             candidate === WINDOWS_DECOMPILER,
-          probeJava: (command) => {
-            probed.push(command);
-            return javaProbeOk<GhidraJavaObservation>({
-              ...JAVA,
-              home: "C:\\Java\\jdk-25",
-              osName: "Windows 11",
-            });
-          },
+          probeJava: recordingJavaProbe(probed, () => ({
+            ...JAVA,
+            home: "C:\\Java\\jdk-25",
+            osName: "Windows 11",
+          })),
         },
       );
       expect(probed).toEqual(["java.exe"]);
@@ -1372,10 +1373,7 @@ describe("Ghidra configuration paths", () => {
           architecture: "x64",
         },
         host({
-          probeJava: (command) => {
-            probed.push(command);
-            return javaProbeOk<GhidraJavaObservation>(JAVA);
-          },
+          probeJava: recordingJavaProbe(probed),
         }),
       );
       expect(probed).toEqual([]);
@@ -1405,10 +1403,7 @@ describe("Ghidra configuration paths", () => {
         },
         host({
           discoverInstallDirOnPath: () => undefined,
-          probeJava: (command) => {
-            probed.push(command);
-            return javaProbeOk<GhidraJavaObservation>(JAVA);
-          },
+          probeJava: recordingJavaProbe(probed),
         }),
       );
       expect(probed).toEqual([]);
