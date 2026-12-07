@@ -2502,11 +2502,14 @@ it("raises cpio member-count and decoded-archive-byte allowances when artifact_l
 });
 
 /** The trailers `stapler` appends: terminator, ticket, then a ticket trailer. */
-const stapled = (ticket: Buffer, declaredLength = ticket.length): Buffer => {
+const stapled = (
+  ticket: Buffer,
+  { declaredLength = ticket.length, version = 1, terminatorVersion = 1 } = {},
+): Buffer => {
   const trailer = (type: number, length: number): Buffer => {
     const bytes = Buffer.alloc(16);
     bytes.write("t8lr", 0, "latin1");
-    bytes.writeUInt16LE(1, 4);
+    bytes.writeUInt16LE(type === 1 ? terminatorVersion : version, 4);
     bytes.writeUInt16LE(type, 6);
     bytes.writeUInt32LE(length, 8);
     return bytes;
@@ -2562,7 +2565,25 @@ it.each([
   },
   {
     name: "a ticket trailer whose length misses the terminator",
-    bytes: Buffer.concat([component, stapled(ticket, ticket.length + 1)]),
+    bytes: Buffer.concat([
+      component,
+      stapled(ticket, { declaredLength: ticket.length + 1 }),
+    ]),
+    gap: { bytes: ticket.length + 32, fileOffset: component.length },
+    stapledTicket: null,
+  },
+  {
+    name: "a ticket trailer of an unsupported version",
+    bytes: Buffer.concat([component, stapled(ticket, { version: 2 })]),
+    gap: { bytes: ticket.length + 32, fileOffset: component.length },
+    stapledTicket: null,
+  },
+  {
+    name: "a terminator trailer of an unsupported version",
+    bytes: Buffer.concat([
+      component,
+      stapled(ticket, { terminatorVersion: 2 }),
+    ]),
     gap: { bytes: ticket.length + 32, fileOffset: component.length },
     stapledTicket: null,
   },
@@ -2605,3 +2626,14 @@ it.each([
     }
   },
 );
+
+it("reads package metadata recorded before stapled tickets were recognized", async () => {
+  const { reader } = await entriesOf(buildComponentPackage());
+  try {
+    const { stapled_ticket: _omitted, ...earlier } =
+      macosPkgMetadataSchema.parse(reader.formatMetadata());
+    expect(macosPkgMetadataSchema.parse(earlier)).toEqual(earlier);
+  } finally {
+    await reader.close();
+  }
+});

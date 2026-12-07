@@ -9,15 +9,21 @@ import type { XarHeapRange, XarToc } from "./XarToc.js";
 /** Bytes in one `package_trailer_t`: magic, version, type, length, reserved. */
 const TRAILER_BYTES = 16;
 const TRAILER_MAGIC = Buffer.from("t8lr", "latin1");
+/** The trailer version `stapler` writes. */
+const TRAILER_VERSION = 1;
 const TRAILER_TERMINATOR = 1;
 const TRAILER_TICKET = 2;
 
-/** The type and payload length of a `t8lr` trailer; undefined without the magic. */
+/**
+ * The type and payload length of a version 1 `t8lr` trailer; undefined for any
+ * other magic or version.
+ */
 const trailerFacts = (
   bytes: Buffer,
 ): { readonly type: number; readonly length: number } | undefined => {
   if (!bytes.subarray(0, 4).equals(TRAILER_MAGIC)) return undefined;
   const reader = new BinaryReader(bytes, true, MACOS_PKG_FORMAT);
+  if (reader.u16(4) !== TRAILER_VERSION) return undefined;
   return { type: reader.u16(6), length: reader.u32(8) };
 };
 
@@ -35,8 +41,9 @@ export interface StapledTicket {
  * terminator trailer, the ticket, then a ticket trailer naming its length.
  * Apple reads the chain backwards from the end of the file
  * (`registerStapledTicketInPackage` in Security's notarization.cpp). Fields
- * are little-endian. Only that exact layout, starting at or after `floor`, is
- * recognized; anything else leaves the bytes unexplained.
+ * are little-endian. Only that exact layout with version 1 trailers, starting
+ * at or after `floor`, is recognized; anything else leaves the bytes
+ * unexplained.
  */
 const readStapledTicket = async (
   handle: Pick<FileHandle, "read">,

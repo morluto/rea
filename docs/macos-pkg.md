@@ -45,8 +45,10 @@ or in a gap between ranges leave coverage `unknown`, and a limitation gives
 their size and first file offset. The one exception is a notarization ticket
 that `xcrun stapler staple` appended after the heap: a 16-byte `t8lr`
 terminator trailer, the ticket, and a 16-byte `t8lr` ticket trailer that names
-the ticket length. That layout is accounted for and reported as
-`stapled_ticket` (ticket file offset and length); the ticket is not verified.
+the ticket length, both trailers at version 1. That layout is accounted for
+and reported as `stapled_ticket` (ticket file offset and length, or `null`
+when there is none); the ticket is not verified. Evidence written before
+tickets were recognized omits `stapled_ticket`.
 
 Malformed or truncated input keeps what was safely read: a short header, a TOC
 that extends past EOF, a zlib inflate failure, an out-of-bounds heap range, a
