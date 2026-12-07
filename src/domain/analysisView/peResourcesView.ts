@@ -8,16 +8,11 @@ import {
 import { ok } from "../result.js";
 import { artifactSummaryViewFields } from "./analysisViewBase.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
-  createAnalysisViewResultReader,
+  createSummaryReportReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
+import type { AdmittedView } from "./analysisViewShape.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 
 /**
@@ -71,7 +66,10 @@ export const peResourcesSummarySchema = peResourcesSchema
     limitation_count: count,
   });
 
-const readReport = createAnalysisViewResultReader(peResourcesSchema);
+const readReport = createSummaryReportReader(
+  peResourcesSchema,
+  "PE resource Evidence supports the summary view.",
+);
 
 const summaryIdentity = (identity: PeResourceIdentity): Identity =>
   identity.kind === "id"
@@ -111,14 +109,9 @@ export const projectPeResourcesView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
 ) => {
-  const view = ownedView<SummaryAnalysisView>(admitted, "summary");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "PE resource Evidence supports the summary view.",
-    );
-  const parsed = readReport(parent);
+  const parsed = readReport(parent, admitted);
   if (!parsed.ok) return parsed;
-  const report = parsed.value;
+  const { view, report } = parsed.value;
   const summary: z.output<typeof peResourcesSummarySchema> = {
     artifact: report.artifact,
     format: report.format,

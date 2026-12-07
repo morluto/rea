@@ -2,13 +2,8 @@ import { artifactSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import { managedFeatureInventorySchema } from "../managed/managedFeatureInventory.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import type { AdmittedView } from "./analysisViewShape.js";
+import { createSummaryReportReader } from "./analysisViewParent.js";
 import { createSummaryTextBound } from "./analysisViewText.js";
 import { boundedList, type BoundedList } from "../boundedList.js";
 
@@ -56,8 +51,9 @@ export const managedFeatureInventorySummarySchema =
       limitation_count: count,
     });
 
-const readReport = createAnalysisViewResultReader(
+const readReport = createSummaryReportReader(
   managedFeatureInventorySchema,
+  "Managed feature inventory Evidence supports the summary view.",
 );
 
 /** Summarize a retained feature inventory without reading the assembly again. */
@@ -65,14 +61,9 @@ export const projectManagedFeatureInventoryView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
 ) => {
-  const view = ownedView<SummaryAnalysisView>(admitted, "summary");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "Managed feature inventory Evidence supports the summary view.",
-    );
-  const parsed = readReport(parent);
+  const parsed = readReport(parent, admitted);
   if (!parsed.ok) return parsed;
-  const report = parsed.value;
+  const { view, report } = parsed.value;
   const text = createSummaryTextBound(SUMMARY_TEXT_UNITS);
   // Kind-named enums first, then by argument sites; the sort is stable.
   const enums = boundedList(
