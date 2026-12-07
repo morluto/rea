@@ -1312,6 +1312,7 @@
 * share Markdown table row formatting ([#17776](https://github.com/morluto/rea/issues/17776)) ([53b9d38](https://github.com/morluto/rea/commit/53b9d383eed3c1e078927337e427c1059bd7b361))
 * share Maven and Gradle report assembly ([#17828](https://github.com/morluto/rea/issues/17828)) ([caf2fe9](https://github.com/morluto/rea/commit/caf2fe9aefb6e2cb7e50ea040cb0beec36259dfe))
 * share native context page coverage ([#17754](https://github.com/morluto/rea/issues/17754)) ([3a1a094](https://github.com/morluto/rea/commit/3a1a09462bd95eb3f3f92299a923f6471ac99057))
+* share native export text name matching ([#17849](https://github.com/morluto/rea/issues/17849)) ([2f5d7e4](https://github.com/morluto/rea/commit/2f5d7e4af2d11e8960d22e5a39bb8a96c4e9608d))
 * share nonpartial change graph coverage ([#17717](https://github.com/morluto/rea/issues/17717)) ([74e3395](https://github.com/morluto/rea/commit/74e3395e0ea63a3e493722e363c95454f1fa2a02))
 * share obligation authority reference merges ([#17691](https://github.com/morluto/rea/issues/17691)) ([af3bafd](https://github.com/morluto/rea/commit/af3bafdd089eb65b72bad48707b83a5d57b3900f))
 * share optional provider reporting calls ([#17686](https://github.com/morluto/rea/issues/17686)) ([7682e65](https://github.com/morluto/rea/commit/7682e6562072fc72e08934652f62379a59e60dd8))
