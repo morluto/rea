@@ -1,3 +1,4 @@
+import { hexWord } from "../kernel/hexWord.js";
 import { z } from "zod";
 
 import type {
@@ -233,10 +234,6 @@ const VECTOR_TABLE_ALIGNMENT = 128n;
 /** Admission reads vector-table words 0 and 1. */
 const VECTOR_TABLE_READ_BYTES = 8;
 const VECTOR_TABLE_READ_LAST = BigInt(VECTOR_TABLE_READ_BYTES - 1);
-/** A 32-bit word as read, at full width, unlike a canonical address. */
-const hexWord = (value: number): string =>
-  `0x${value.toString(16).padStart(8, "0")}`;
-
 /** Name the input to correct, or undefined when no single input is to blame. */
 const selectionRejected = (
   reason: string,
