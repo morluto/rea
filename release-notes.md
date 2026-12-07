@@ -2171,6 +2171,7 @@
 * share empty browser scenario event fixtures ([#17715](https://github.com/morluto/rea/issues/17715)) ([37635e4](https://github.com/morluto/rea/commit/37635e418d59f1a9ab827ea20a7c58835ff59e4d))
 * share environment save and read-back rows ([#17736](https://github.com/morluto/rea/issues/17736)) ([1c6fdc1](https://github.com/morluto/rea/commit/1c6fdc12fc9b9d3f16164113640072a5824faafc))
 * share file-scoped CLI runner setup ([#17710](https://github.com/morluto/rea/issues/17710)) ([ae21b3e](https://github.com/morluto/rea/commit/ae21b3eb6777f0b94090e29afc82c3c981749c70))
+* share fixture path accessibility checks ([#17786](https://github.com/morluto/rea/issues/17786)) ([85d2c79](https://github.com/morluto/rea/commit/85d2c798e79fcff57ab2aaef3aab1f34a0466d39))
 * share Ghidra profile configuration setup ([#17733](https://github.com/morluto/rea/issues/17733)) ([9498a7d](https://github.com/morluto/rea/commit/9498a7d2b322b998f0a20ef5dd9ad6d12e5e4c4c))
 * share HTTP request analysis fixtures ([#17677](https://github.com/morluto/rea/issues/17677)) ([6111036](https://github.com/morluto/rea/commit/61110360534681cc62712f7e7d674341f22cf507))
 * share IL2CPP fixture metadata registration ([#17622](https://github.com/morluto/rea/issues/17622)) ([0c9bc23](https://github.com/morluto/rea/commit/0c9bc231e7f920c9d6478eea1715113ca0df6217))
