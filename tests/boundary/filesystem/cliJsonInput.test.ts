@@ -101,6 +101,7 @@ describe("CLI JSON streamed input", () => {
       "false",
       "-0",
       "1e400",
+      JSON.stringify({ "": "", next: ["", "a\u0000\n", ""] }),
       '{"__proto__":{"observed":true},"constructor":2,"duplicate":1,"duplicate":3}',
       JSON.stringify({
         text: `${"x".repeat(65_524)}😀漢字�`,
