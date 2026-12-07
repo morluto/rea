@@ -2123,6 +2123,7 @@
 * share IL2CPP metadata fixture assembly ([#17705](https://github.com/morluto/rea/issues/17705)) ([66ef545](https://github.com/morluto/rea/commit/66ef545338b07983cd060c0061d636af51a1dffa))
 * share JavaScript return observation fixtures ([#17684](https://github.com/morluto/rea/issues/17684)) ([6f69a97](https://github.com/morluto/rea/commit/6f69a97691ee7a29eb02e827d784e60a1009d18c))
 * share pcap stub environment fixtures ([#17685](https://github.com/morluto/rea/issues/17685)) ([60a1e46](https://github.com/morluto/rea/commit/60a1e4615324a82d1b06835680ca2d476a685f15))
+* share PE import fixture parser setup ([#17712](https://github.com/morluto/rea/issues/17712)) ([dd57180](https://github.com/morluto/rea/commit/dd57180af4afc371f6b422d854686017ff7fc177))
 * share release-note manifest fixtures ([#17687](https://github.com/morluto/rea/issues/17687)) ([9f02bea](https://github.com/morluto/rea/commit/9f02bea5a072a87007951e5e9740f234fd1ca092))
 * share repeated TypeScript dialect fixture source ([#17639](https://github.com/morluto/rea/issues/17639)) ([995c56c](https://github.com/morluto/rea/commit/995c56c266b407508bf50383dbefec8033895416))
 * share resolved semantic graph fixture relations ([#17630](https://github.com/morluto/rea/issues/17630)) ([fca9b9f](https://github.com/morluto/rea/commit/fca9b9fe7b6fef3c7c2b8594893b58b68e8012af))
