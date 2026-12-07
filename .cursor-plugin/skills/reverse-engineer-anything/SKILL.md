@@ -40,7 +40,7 @@ When the MCP connection drops, REA could not start, or a call returns
 `cleanup_incomplete`, a retryable capacity limit or `configuration_invalid`,
 follow its [recovery ladder](references/connection-and-recovery.md#recovery-ladder)
 before retrying, restarting or repairing. For target failures, use the
-[top-level retry instruction and failure details](references/connection-and-recovery.md#target-failures)
+[top-level retry class and failure details](references/connection-and-recovery.md#target-failures)
 to decide whether to wait for a stable artifact, reopen the target, or report
 the failure.
 

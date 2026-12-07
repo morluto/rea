@@ -88,12 +88,14 @@ all reported fields before retrying.
   diagnosis. A malformed or truncated file can report `unsupported_target`.
   Handle `partial` as work stopped at a result limit and `host_io_failed` as a
   host I/O failure.
-- Read top-level `retry` before repeating a call. For `artifact_changed` with
-  `retry: "backoff"`, wait and retry against a stable copy. If the admission
-  identity check failed, reopen the target before further analysis. Use
-  `details.integrity_check` to identify the failed check. For
-  `target_integrity_mismatch`, verify the expected checksum or digest and
-  reacquire the matching artifact.
+- Read top-level `retry_class` before repeating a call. `same_call` allows
+  repeating the request after the transient condition clears, `change_first`
+  requires the change named in remediation, and `never` rules out repeating
+  the failed request. For `artifact_changed` with `same_call`, retry against
+  a stable copy. If the admission identity check failed, reopen the target
+  before further analysis. Use `details.integrity_check` to identify the
+  failed check. For `target_integrity_mismatch`, verify the expected checksum
+  or digest and reacquire the matching artifact.
 - For parameter-budget failures, read `details.limit` and `details.refusal`.
   Follow the reported parameter and any `required_value` before retrying.
 
