@@ -16,17 +16,68 @@ export const UNITY_ADDRESSABLES_BINARY_VERSIONS = [2, 3] as const;
 /** Magic, version and six section offsets precede every binary catalog body. */
 export const UNITY_ADDRESSABLES_BINARY_HEADER_BYTES = 32;
 
-/** A complete binary catalog header with the magic and a decoded version. */
-export const hasUnityAddressablesBinaryHeader = (prefix: Buffer): boolean => {
-  if (prefix.length < UNITY_ADDRESSABLES_BINARY_HEADER_BYTES) return false;
-  const header = new BinaryReader(prefix, true, UNITY_ADDRESSABLES_FORMAT);
-  return (
-    header.i32(0) === UNITY_ADDRESSABLES_BINARY_MAGIC &&
-    (UNITY_ADDRESSABLES_BINARY_VERSIONS as readonly number[]).includes(
-      header.i32(4),
-    )
-  );
+type UnityAddressablesBinaryVersion =
+  (typeof UNITY_ADDRESSABLES_BINARY_VERSIONS)[number];
+
+/** Section offsets a binary catalog header declares, in header order. */
+export interface UnityAddressablesBinarySections {
+  readonly keys: number;
+  readonly ids: number;
+  readonly instanceProvider: number;
+  readonly sceneProvider: number;
+  readonly initObjects: number;
+  readonly buildHash: number;
+}
+
+/**
+ * What the leading bytes hold of a binary catalog header. Callers decide what
+ * each state means for them: recognition, decoder selection or refusal.
+ */
+export type UnityAddressablesBinaryHeader =
+  | { readonly state: "absent" }
+  | { readonly state: "truncated" }
+  | { readonly state: "unsupported-version"; readonly version: number }
+  | {
+      readonly state: "decoded";
+      readonly version: UnityAddressablesBinaryVersion;
+      readonly sections: UnityAddressablesBinarySections;
+    };
+
+const isBinaryVersion = (
+  version: number,
+): version is UnityAddressablesBinaryVersion =>
+  (UNITY_ADDRESSABLES_BINARY_VERSIONS as readonly number[]).includes(version);
+
+/** The one reader of the binary catalog header's magic, version and offsets. */
+export const readUnityAddressablesBinaryHeader = (
+  bytes: Buffer,
+): UnityAddressablesBinaryHeader => {
+  if (bytes.length < 4) return { state: "absent" };
+  const header = new BinaryReader(bytes, true, UNITY_ADDRESSABLES_FORMAT);
+  if (header.i32(0) !== UNITY_ADDRESSABLES_BINARY_MAGIC)
+    return { state: "absent" };
+  if (bytes.length < UNITY_ADDRESSABLES_BINARY_HEADER_BYTES)
+    return { state: "truncated" };
+  const version = header.i32(4);
+  if (!isBinaryVersion(version))
+    return { state: "unsupported-version", version };
+  return {
+    state: "decoded",
+    version,
+    sections: {
+      keys: header.u32(8),
+      ids: header.u32(12),
+      instanceProvider: header.u32(16),
+      sceneProvider: header.u32(20),
+      initObjects: header.u32(24),
+      buildHash: header.u32(28),
+    },
+  };
 };
+
+/** A complete binary catalog header with the magic and a decoded version. */
+export const hasUnityAddressablesBinaryHeader = (prefix: Buffer): boolean =>
+  readUnityAddressablesBinaryHeader(prefix).state === "decoded";
 
 const count = z.number().int().nonnegative();
 const rowIndex = count;

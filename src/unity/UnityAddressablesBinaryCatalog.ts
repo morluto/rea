@@ -10,6 +10,7 @@ import {
 import {
   UNITY_ADDRESSABLES_BINARY_HEADER_BYTES,
   UNITY_ADDRESSABLES_BINARY_VERSIONS,
+  readUnityAddressablesBinaryHeader,
   type UnityAddressablesKey,
   type UnityAddressablesLocation,
   type UnityAddressablesProvider,
@@ -296,20 +297,31 @@ export function* readBinaryCatalogSteps(
   options: UnityAddressablesReadOptions,
 ): UnityAddressablesSteps {
   const reader = new BinaryReader(bytes, options);
-  reader.need(0, UNITY_ADDRESSABLES_BINARY_HEADER_BYTES, "header");
-  const version = littleEndian(bytes).u32(4) | 0;
-  if (
-    !(UNITY_ADDRESSABLES_BINARY_VERSIONS as readonly number[]).includes(version)
-  )
+  const header = readUnityAddressablesBinaryHeader(bytes);
+  if (header.state === "absent")
+    throw new UnityAddressablesFormatFailure(
+      "unrecognized-format",
+      "the file does not start with the binary ContentCatalogData magic",
+    );
+  if (header.state === "truncated")
+    throw new UnityAddressablesFormatFailure(
+      "offset-out-of-bounds",
+      `header [0, ${UNITY_ADDRESSABLES_BINARY_HEADER_BYTES}) is outside the ${bytes.length}-byte catalog`,
+    );
+  if (header.state === "unsupported-version")
     throw new UnityAddressablesFormatFailure(
       "unsupported-version",
-      `binary catalog version ${version} is not one of ${UNITY_ADDRESSABLES_BINARY_VERSIONS.join(", ")}`,
+      `binary catalog version ${header.version} is not one of ${UNITY_ADDRESSABLES_BINARY_VERSIONS.join(", ")}`,
     );
-  const header = [8, 12, 16, 20, 24, 28].map((at) =>
-    littleEndian(bytes).u32(at),
-  );
-  const [keysOffset, idOffset, instance, scene, initObjects, buildHash] =
-    header as [number, number, number, number, number, number];
+  const { version } = header;
+  const {
+    keys: keysOffset,
+    ids: idOffset,
+    instanceProvider: instance,
+    sceneProvider: scene,
+    initObjects,
+    buildHash,
+  } = header.sections;
   // Refuse an oversized key table from its length prefix, before any per-key
   // allocation; key records are then read in place at keysOffset + 8 * index.
   const keyCount = reader.count(keysOffset, 8, "key table");

@@ -1,5 +1,4 @@
-import { littleEndian } from "./UnityAddressablesShared.js";
-import { UNITY_ADDRESSABLES_BINARY_MAGIC } from "../domain/unity/unityAddressables.js";
+import { readUnityAddressablesBinaryHeader } from "../domain/unity/unityAddressables.js";
 import { readBinaryCatalogSteps } from "./UnityAddressablesBinaryCatalog.js";
 import { UnityAddressablesFormatFailure } from "./UnityAddressablesFormat.js";
 import { readJsonCatalogSteps } from "./UnityAddressablesJsonCatalog.js";
@@ -25,10 +24,8 @@ export function* readUnityAddressablesCatalogSteps(
   options: UnityAddressablesReadOptions = {},
 ): UnityAddressablesSteps {
   if (isJsonStart(bytes)) return yield* readJsonCatalogSteps(bytes, options);
-  if (
-    bytes.length >= 4 &&
-    (littleEndian(bytes).u32(0) | 0) === UNITY_ADDRESSABLES_BINARY_MAGIC
-  )
+  // Any binary header state past its magic is the binary decoder's to refuse.
+  if (readUnityAddressablesBinaryHeader(bytes).state !== "absent")
     return yield* readBinaryCatalogSteps(bytes, options);
   throw new UnityAddressablesFormatFailure(
     "unrecognized-format",
