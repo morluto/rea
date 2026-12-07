@@ -1224,6 +1224,7 @@
 * **resources:** reuse artifact cleanup failure composition ([#15459](https://github.com/morluto/rea/issues/15459)) ([b7ad8b4](https://github.com/morluto/rea/commit/b7ad8b4b219b2f26bae78ed4194b9ec966032034))
 * retain computed definition key types ([#17748](https://github.com/morluto/rea/issues/17748)) ([e7ca021](https://github.com/morluto/rea/commit/e7ca021b718f266eafd84f00f0f49cb978fc309d))
 * retain reconciliation input coverage facts ([#17699](https://github.com/morluto/rea/issues/17699)) ([661d81a](https://github.com/morluto/rea/commit/661d81a4dcdefaf2dcc1206f6f7d0ebee50fd2a2))
+* reuse Apple bundle directory set insertion ([#17919](https://github.com/morluto/rea/issues/17919)) ([44f6056](https://github.com/morluto/rea/commit/44f6056e58cf79fd5ce791ba87b85efed00198cc))
 * reuse bounded items page delivery ([#17772](https://github.com/morluto/rea/issues/17772)) ([5ba37bb](https://github.com/morluto/rea/commit/5ba37bb8e10cd2cc837ac4c82616b4ef3f161bf3))
 * reuse canonical artifact comparison ordering ([#17661](https://github.com/morluto/rea/issues/17661)) ([f85685c](https://github.com/morluto/rea/commit/f85685c8de1ba0b7a00167a5e5171b1352facc26))
 * reuse canonical change-graph edge ordering ([#17775](https://github.com/morluto/rea/issues/17775)) ([cf096c7](https://github.com/morluto/rea/commit/cf096c71b75afd28784989850ee77bd09406c5b5))
