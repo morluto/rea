@@ -1309,6 +1309,7 @@
 * share relationship comparison bucket handling ([#17703](https://github.com/morluto/rea/issues/17703)) ([6f9b4b5](https://github.com/morluto/rea/commit/6f9b4b5f97df5289f1849a4727bd92d9f6be710f))
 * share required open obligation predicate ([#17697](https://github.com/morluto/rea/issues/17697)) ([f03e945](https://github.com/morluto/rea/commit/f03e945a087a95e70b6fb28b2f589e1f994e43f3))
 * share retained artifact summary envelopes ([#17787](https://github.com/morluto/rea/issues/17787)) ([d1e396f](https://github.com/morluto/rea/commit/d1e396f0e01ebcfa9e9333341006d8da17ad2efc))
+* share retained batch row fields ([#17824](https://github.com/morluto/rea/issues/17824)) ([8f6ef1c](https://github.com/morluto/rea/commit/8f6ef1c964ecf86154d85ff0c5fe3409e4146740))
 * share retained source-map grouping keys ([#17741](https://github.com/morluto/rea/issues/17741)) ([70581c4](https://github.com/morluto/rea/commit/70581c41e6e0f0a9e00f293b302b8e75a237f244))
 * share runtime reconciliation counts ([#17680](https://github.com/morluto/rea/issues/17680)) ([82552dd](https://github.com/morluto/rea/commit/82552ddbed8bdfd740f3982d7e7e4997a09aad15))
 * share Rust dependency section note guard ([#17823](https://github.com/morluto/rea/issues/17823)) ([3fbfb02](https://github.com/morluto/rea/commit/3fbfb02077021264085f0afad0799c59fa92ed65))
