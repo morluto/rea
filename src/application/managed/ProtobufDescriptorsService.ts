@@ -7,7 +7,7 @@ import {
   recoverProtobufDescriptorsInputSchema,
 } from "../../domain/managed/protobufDescriptors.js";
 import type { Result } from "../../domain/result.js";
-import { observedFileEvidence } from "../observedFileEvidence.js";
+import { observedFileEvidenceFor } from "../observedFileEvidence.js";
 import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "recover_protobuf_descriptors";
@@ -39,8 +39,7 @@ export class ProtobufDescriptorsService {
             .filter(({ source }) => source === "assembly")
             .reduce((total, { bytes }) => total + bytes, 0) <=
             parameters.max_descriptor_bytes,
-        buildEvidence: (value, identity, parameters) =>
-          observedFileEvidence(value, identity, OPERATION, parameters),
+        buildEvidence: observedFileEvidenceFor(OPERATION),
       },
       rawInput,
       options,
