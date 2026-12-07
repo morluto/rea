@@ -975,6 +975,13 @@ describe("interactive setup completion", () => {
               availableProviders: host.providers,
               checks: [],
               identity: { skill: { state: "aligned" }, registrations },
+              scope: {
+                mode: "explicit",
+                clients: [],
+                providers: [],
+                skill: false,
+                target: null,
+              },
             },
           })};`,
           `renderInteractiveSetupResult({ ...result, nextStep: setupNextStep(result.clients, result.doctor, ${JSON.stringify(host.platform)}) });`,
