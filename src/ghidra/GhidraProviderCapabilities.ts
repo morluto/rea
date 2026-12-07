@@ -42,13 +42,24 @@ const cancelGraceClause = (cancelGrace: GhidraCancelGrace | undefined) =>
     ? `within the cancel grace, as a decompilation does (${GHIDRA_CANCEL_GRACE_SETTING}, default ${String(DEFAULT_GHIDRA_CANCEL_GRACE_MS)} ms; a session's limitations state the value it applies)`
     : `within ${String(cancelGrace.graceMs)} ms, as a decompilation does (${GHIDRA_CANCEL_GRACE_SETTING}, ${cancelGrace.source === "setting" ? "set at launch" : "default"})`;
 
-/** Health limitations shared by every fresh-import Ghidra capability. */
-const healthLimitations = (
+const initialAnalysisLimitation =
+  "The session serves operations only after Ghidra reports default auto-analysis complete; incomplete analysis does not expose partial results.";
+
+const cancellationLimitation = (
   cancelGrace: GhidraCancelGrace | undefined,
-): readonly string[] => [
-  "The session serves operations only after Ghidra reports default auto-analysis complete; incomplete analysis does not expose partial results.",
-  "Ghidra Program checkpoint mode is disabled: closing discards metadata edits; original executable bytes are unchanged. For stock ELF/PE/Mach-O on Linux/macOS, set REA_GHIDRA_CHECKPOINT_DIR to a private absolute directory before starting REA (restart MCP after changing its startup environment).",
-  `Cancelling an active Ghidra read request stops only that request when Ghidra answers it ${cancelGraceClause(cancelGrace)}. Cancelling an active edit (${[...GHIDRA_MUTATING_OPERATIONS].join(", ")}), or a read Ghidra does not answer in time, terminates the ephemeral database and discards session annotations; the selected target remains open and the next provider query imports the original artifact again.`,
+  recovery: string,
+): string =>
+  `Cancelling an active Ghidra read request stops only that request when Ghidra answers it ${cancelGraceClause(cancelGrace)}. Cancelling an active edit (${[...GHIDRA_MUTATING_OPERATIONS].join(", ")}), or a read Ghidra does not answer in time, terminates the working database; ${recovery}`;
+
+const discoveryLimitations = (automatic: boolean): readonly string[] => [
+  initialAnalysisLimitation,
+  automatic
+    ? "REA selects the mode for each target. A compatible Ghidra installation can enable queue and hosted function recovery for eligible stock ELF/PE/Mach-O imports on Linux/macOS, even without a configured directory. A checkpoint session saves metadata on normal close. An ephemeral session discards it. Check the session health limitations for the admitted mode."
+    : "The configured directory allows owned checkpoints for eligible stock imports. A checkpoint session saves metadata on normal close. Check the session health limitations for the admitted recovery mode.",
+  cancellationLimitation(
+    undefined,
+    "a reopened checkpoint session restores its last successful save; an ephemeral session imports the original artifact again.",
+  ),
 ];
 
 /** Additional limitations applied to the experimental Windows x64 P0 boundary. */
@@ -63,28 +74,47 @@ export type GhidraSessionSource =
   | "existing-project"
   | "owned-checkpoint";
 
+/** Recovery selected by the admitted profile, independent of the source project. */
+export type GhidraCheckpointRecovery = "completed" | "queue" | "hosted";
+
 /**
  * Existing databases have their own unknown analysis history; reopening does
- * not complete it. `cancelGrace` is the grace a session applies; capability
- * descriptors, which no session owns, omit it.
+ * not complete it. Health reports what the admitted session can recover.
  */
 export const ghidraHealthLimitations = (
   source: GhidraSessionSource = "fresh-import",
   cancelGrace?: GhidraCancelGrace,
-): readonly string[] =>
-  source === "existing-project"
-    ? [
-        "This session opens a caller-selected existing Ghidra project through a private copy, without import, auto-analysis or repair scripts. Original analysis completeness and settings are unknown.",
-        "The original project is never opened by Ghidra or modified. The private copy is read-only to bridge operations and deleted on close; original executable bytes are never written.",
-        "The analysis profile records the selected project content fingerprint and program name. The imported program SHA-256 must match the admitted target; the project may contain caller annotations or earlier edits, which are not fresh REA discoveries.",
-      ]
-    : source === "owned-checkpoint"
-      ? [
-          "Ghidra Program checkpoint mode is enabled (REA_GHIDRA_CHECKPOINT_DIR). Opening the same target/profile automatically restores saved analysis, names, comments and types; no separate save or restore tool is needed. Restored analysis is retained state, not a fresh discovery.",
-          "REA saves initial completed analysis and metadata changes on normal close (close_binary in MCP). A failed save retains the live session for close retry. Sessions can share a target; a save is refused when another session saved first, and its edits must be reapplied after reopening. Cancellation or process failure can lose changes after the last successful save; unfinished initial auto-analysis is not resumable.",
-          "The live project is a temporary working copy. Checkpoints persist in REA_GHIDRA_CHECKPOINT_DIR; source executables and caller-selected source projects are not modified.",
-        ]
-      : healthLimitations(cancelGrace);
+  checkpointRecovery: GhidraCheckpointRecovery = "completed",
+): readonly string[] => {
+  if (source === "existing-project")
+    return [
+      "This session opens a caller-selected existing Ghidra project through a private copy, without import, auto-analysis or repair scripts. Original analysis completeness and settings are unknown.",
+      "The original project is never opened by Ghidra or modified. The private copy is read-only to bridge operations and deleted on close; original executable bytes are never written.",
+      "The analysis profile records the selected project content fingerprint and program name. The imported program SHA-256 must match the admitted target; the project may contain caller annotations or earlier edits, which are not fresh REA discoveries.",
+    ];
+  if (source === "owned-checkpoint")
+    return [
+      "Ghidra Program checkpoint mode is enabled. Opening the same target/profile automatically restores saved analysis, names, comments and types; no separate save or restore tool is needed. Restored analysis is retained state, not a fresh discovery.",
+      "REA saves initial completed analysis and metadata changes on normal close (close_binary in MCP). A failed save retains the live session for close retry. Sessions can share a target; a save is refused when another session saved first, and its edits must be reapplied after reopening. Cancellation or process failure can lose changes after the last successful save.",
+      checkpointRecovery === "completed"
+        ? "This session restores completed Programs only; unfinished initial auto-analysis is not resumable."
+        : "Unfinished initial auto-analysis can resume from an eligible published queue checkpoint for the same target and profile.",
+      ...(checkpointRecovery === "hosted"
+        ? [
+            "Hosted function recovery can resume defined functions from a committed work unit. REA can use an automatically selected checkpoint directory; the analysis profile records the admitted path.",
+          ]
+        : []),
+      "The live project is a temporary working copy. Checkpoints persist in the directory recorded in the analysis profile; source executables and caller-selected source projects are not modified.",
+    ];
+  return [
+    initialAnalysisLimitation,
+    "Ghidra Program checkpoint mode is disabled: closing discards metadata edits; original executable bytes are unchanged. For stock ELF/PE/Mach-O on Linux/macOS, set REA_GHIDRA_CHECKPOINT_DIR to a private absolute directory before starting REA (restart MCP after changing its startup environment).",
+    cancellationLimitation(
+      cancelGrace,
+      "session annotations are discarded; the selected target remains open and the next provider query imports the original artifact again.",
+    ),
+  ];
+};
 
 const stringInventoryLimitation =
   "Only Ghidra-defined string Data is observed; packed or undefined string bytes may be absent. Completeness applies to that inventory, and an empty search does not establish that text is absent from the artifact. If an address is known, use read_bytes and xrefs to inspect bytes and references.";
@@ -153,6 +183,9 @@ export const ghidraNotInListingLimitation = (
 ): string =>
   `Ghidra's listing has no instruction or defined data at this address in this session, so no decode was attempted; this is not proof that the bytes are not code. If they are initialized code that auto-analysis did not reach, declare the address as a \`code\` seed, or a \`function\` seed for an entry point, in REA_GHIDRA_SEED_FILE for a new REA process${seedSessionRestriction[source]}; that session's seed outcome limitation counts decoded, failed and unmapped seeds.`;
 
+const addressFormatLimitation =
+  "Default-space addresses use lowercase 0x-prefixed hexadecimal; other address spaces use <percent-encoded-space>:0x<hex>.";
+
 /**
  * Facts every operation in one Ghidra session shares. They describe the
  * session, not the call, so the session owner can state them once.
@@ -160,9 +193,10 @@ export const ghidraNotInListingLimitation = (
 export const ghidraSessionCommonLimitations = (
   source: GhidraSessionSource = "fresh-import",
   cancelGrace?: GhidraCancelGrace,
+  checkpointRecovery?: GhidraCheckpointRecovery,
 ): readonly string[] => [
-  ...ghidraHealthLimitations(source, cancelGrace),
-  "Default-space addresses use lowercase 0x-prefixed hexadecimal; other address spaces use <percent-encoded-space>:0x<hex>.",
+  ...ghidraHealthLimitations(source, cancelGrace, checkpointRecovery),
+  addressFormatLimitation,
 ];
 
 /** Limitation text for one admitted operation, including the common base. */
@@ -174,10 +208,22 @@ export const limitationsFor = (
   ...ghidraOperationLimitations(operation, source),
 ];
 
+const editPersistence = (source: GhidraSessionSource | "discovery") => {
+  const prefix = "Metadata edits invalidate immutable analysis snapshots.";
+  switch (source) {
+    case "owned-checkpoint":
+      return `${prefix} Normal close saves edits to the owned checkpoint; cancellation or process failure can lose edits after the last successful save.`;
+    case "discovery":
+      return `${prefix} A checkpoint session saves edits on normal close, while an ephemeral session discards them.`;
+    default:
+      return `${prefix} Edits are discarded on close; this is not a saved Ghidra project.`;
+  }
+};
+
 /** Limitation text that belongs to one operation, without the session base. */
 export const ghidraOperationLimitations = (
   operation: string,
-  source: GhidraSessionSource = "fresh-import",
+  source: GhidraSessionSource | "discovery" = "fresh-import",
 ): readonly string[] => {
   switch (operation) {
     case "read_binary_inventory_summary":
@@ -192,17 +238,13 @@ export const ghidraOperationLimitations = (
         "A signature is one C prototype, parsed by Ghidra's C parser against the database's types and applied with USER_DEFINED source and Ghidra-assigned parameter storage; annotations.signature_source reports that source. The prototype's function name is not applied. When the function has no calling convention and the prototype names none, the compiler specification's default convention, which Ghidra uses to assign that storage, is recorded; annotations.calling_convention reports the result. const, volatile, restrict, __unaligned and __w64 have no Ghidra representation and are not recorded; dropped_qualifiers lists each one with its line, column and parameter. _Noreturn is applied.",
         "Refused with nothing applied: a thunk; an undefined type; a type name the database holds as different types; attributes, __declspec, _Alignas and asm labels; __ptr32, __ptr64, __near and __far; storage-class and inline specifiers; preprocessor directives; string and character literals; a function body, default argument or second declaration; function-pointer parameters; a repeated parameter name; a prototype Ghidra would apply differently (an array parameter, a parameter name another symbol holds, a calling convention the compiler specification lacks); and a prototype Ghidra's parser reports a diagnostic for. An undefined type name without struct, union or enum is reported as a syntax error at the next token. Ghidra's C parser cannot be cancelled: signature_max_utf16 (default 2048, range 16..4096) bounds the prototype's length and parenthesis_max_depth (default 8, range 1..12) its nesting.",
         "Annotation text rejects NUL and unpaired Unicode surrogates before mutation, with the field and UTF-16 index in the error. Supported Unicode and line endings are preserved.",
-        source === "owned-checkpoint"
-          ? "Metadata edits invalidate immutable analysis snapshots. Normal close saves edits to the owned checkpoint; cancellation or process failure can lose edits after the last successful save. CLI returns the updated dossier before cleanup."
-          : "Metadata edits invalidate immutable analysis snapshots and are discarded on close. CLI returns the updated dossier before session cleanup; this is not a saved Ghidra project.",
+        `${editPersistence(source)} CLI returns the updated dossier before session cleanup.`,
       ];
     case "define_native_data_types":
       return [
         "Definitions are parsed by Ghidra's C parser and stored in category /rea_caller_defined; inspect_native_data_type reports them with source caller-defined. They are the caller's assertions about layout, not observations of the target. Layout follows the program's data organization. Applied as written: #pragma pack (including push and pop), bit-fields, flexible and zero-length array members (stored with size 0), enum values, several typedef declarators, and function-pointer members and typedefs of the form ret (*name)(parameters), including (**name) and (*name[N]) and a calling convention written before the parenthesis. Each function-pointer type is stored as owner.member, or typedef.target for a typedef, and inspect_native_data_type reports its prototype as function_definition. const, volatile, restrict, __unaligned and __w64 have no Ghidra representation and are not recorded; dropped_qualifiers lists each one with its line and column.",
         "Refused with nothing stored: a type name the database already holds in any category, unless it is an equivalent caller-defined type, which reports unchanged; a member type name the database holds as different types; attributes (including packed, aligned and [[...]]), __declspec, __readableTo, _Alignas and asm labels; __ptr32, __ptr64, __near and __far; __pragma, _Static_assert and Objective-C @ blocks; storage-class specifiers; variable declarations and any statement that is not a struct, union, enum or typedef definition; preprocessor directives other than #pragma pack in a form Ghidra applies; string and character literals; function declarations and function types; in a function pointer, an empty parameter list (write (void)), a calling convention inside the parenthesis, _Noreturn, a parameter without a known type and a nested function-pointer parameter (typedef it instead); structs, unions or enums without members, including the empty enum Ghidra invents for an undefined tag; repeated member names; unnamed struct, union or enum definitions other than a typedef of an unnamed struct or union; an enum value, array size or bit-field width other than one decimal or hex integer literal within int, optionally negated (Ghidra evaluates expressions differently from C; write the computed value); a type chained more than 256 levels deep; and text Ghidra's parser reports a diagnostic for, such as a repeated enumerator name. Ghidra's C parser cannot be cancelled: declarations_max_utf16 (default 4096, range 16..8192) bounds the text's length, and a parenthesis outside a function-pointer declarator is refused, since Ghidra stores no other parenthesized form in a definition as written; split larger sets across calls.",
-        source === "owned-checkpoint"
-          ? "Metadata edits invalidate immutable analysis snapshots. Normal close saves edits to the owned checkpoint; cancellation or process failure can lose edits after the last successful save."
-          : "Metadata edits invalidate immutable analysis snapshots and are discarded on close; this is not a saved Ghidra project.",
+        editPersistence(source),
       ];
     case "set_address_name":
     case "set_addresses_names":
@@ -211,9 +253,7 @@ export const ghidraOperationLimitations = (
         operation === "set_address_name"
           ? "A name held by another address in the destination namespace is not moved; a false result reports its reason in raw_result.failures."
           : "set_addresses_names decides every address from the names held before the batch: addresses requesting one destination name, or a name another selected address holds, are rejected rather than ordered. Others apply in their own transactions. raw_result.failures gives each failure's reason; raw_result.conflicts lists each contested name once with its requesting and holding addresses.",
-        source === "owned-checkpoint"
-          ? "Metadata edits invalidate immutable analysis snapshots. Normal close saves edits to the owned checkpoint; cancellation or process failure can lose edits after the last successful save."
-          : "Metadata edits invalidate immutable analysis snapshots and are discarded on close; this is not a saved Ghidra project.",
+        editPersistence(source),
       ];
     case "inspect_native_load_image":
       return [ghidraLoadImageVerificationNote()];
@@ -307,8 +347,8 @@ export const ghidraOperationLimitations = (
   }
 };
 
-/** Provider-neutral capabilities advertised by every non-Windows Ghidra session. */
-export const CAPABILITIES: readonly CapabilityDescriptor[] = Object.freeze(
+/** Provider-neutral discovery capabilities before a target is admitted. */
+const CAPABILITIES: readonly CapabilityDescriptor[] = Object.freeze(
   providerOperations.map((operation) => {
     return Object.freeze({
       provider: GHIDRA_PROVIDER_IDENTITY,
@@ -341,17 +381,32 @@ export const CAPABILITIES: readonly CapabilityDescriptor[] = Object.freeze(
         changesPermissions: false,
         requiresRoot: false,
       }),
-      limitations: Object.freeze(limitationsFor(operation)),
+      limitations: Object.freeze([
+        ...discoveryLimitations(true),
+        addressFormatLimitation,
+        ...ghidraOperationLimitations(operation, "discovery"),
+      ]),
     });
   }),
 );
 
-/** Preserve operation-specific caveats while describing the opted-in lifecycle. */
-export const checkpointCapabilities = (): readonly CapabilityDescriptor[] =>
-  CAPABILITIES.map((capability) => ({
+/** Discovery describes configured choices without promising a mode for an unknown target. */
+export const freshImportCapabilities = (
+  automaticHosted: boolean,
+  checkpointConfigured: boolean,
+): readonly CapabilityDescriptor[] => {
+  if (automaticHosted) return CAPABILITIES;
+  return CAPABILITIES.map((capability) => ({
     ...capability,
-    limitations: limitationsFor(capability.operation, "owned-checkpoint"),
+    limitations: checkpointConfigured
+      ? [
+          ...discoveryLimitations(false),
+          addressFormatLimitation,
+          ...ghidraOperationLimitations(capability.operation, "discovery"),
+        ]
+      : limitationsFor(capability.operation),
   }));
+};
 
 /** Read-only project mode retains precise unavailable mutation capabilities. */
 export const existingProjectCapabilities = (
@@ -394,7 +449,7 @@ export const windowsP0Capabilities = (
   return Object.freeze(
     CAPABILITIES.map((capability): CapabilityDescriptor => {
       const limitations = Object.freeze([
-        ...capability.limitations,
+        ...limitationsFor(capability.operation),
         ...windowsP0Limitations,
       ]);
       if (capability.effects.mutatesArtifact)

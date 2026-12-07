@@ -9,8 +9,7 @@ import { resolveGhidraQueueBuild } from "./GhidraQueueBuild.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
-  checkpointCapabilities,
-  CAPABILITIES,
+  freshImportCapabilities,
   existingProjectCapabilities,
   EXISTING_PROJECT_WINDOWS_REMEDIATION,
   EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
@@ -177,9 +176,15 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       ? existingProjectCapabilities(platform)
       : platform === "win32"
         ? windowsP0Capabilities()
-        : this.config.ghidraCheckpointDirectory === undefined
-          ? CAPABILITIES
-          : checkpointCapabilities();
+        : this.#freshImportCapabilities();
+  }
+
+  #freshImportCapabilities(): readonly CapabilityDescriptor[] {
+    return freshImportCapabilities(
+      this.config.ghidraExecutionMode !== "direct" &&
+        this.config.ghidraCheckpointMode !== "completed",
+      this.config.ghidraCheckpointDirectory !== undefined,
+    );
   }
 
   async inspectAvailability(
@@ -221,9 +226,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
         this.config.ghidraExistingProject !== undefined
           ? existingProjectCapabilities(installation.platform)
           : readiness === undefined
-            ? this.config.ghidraCheckpointDirectory === undefined
-              ? CAPABILITIES
-              : checkpointCapabilities()
+            ? this.#freshImportCapabilities()
             : windowsP0Capabilities(readiness),
     };
   }

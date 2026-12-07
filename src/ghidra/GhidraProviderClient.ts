@@ -133,6 +133,7 @@ import { parseContainingProcedureResolution } from "../domain/native/nativeObser
 import { GhidraNativeAotSnapshotOwner } from "./GhidraNativeAotSnapshotOwner.js";
 import {
   ghidraHealthLimitations,
+  type GhidraCheckpointRecovery,
   type GhidraSessionSource,
   ghidraEmptyXrefsLimitation,
   ghidraEmptyIncomingReferencesLimitation,
@@ -1142,9 +1143,16 @@ export const createGhidraProviderClient = async (input: {
             projectSessionError(operation, failure, projection),
         })
       : undefined;
+  const checkpointRecovery: GhidraCheckpointRecovery =
+    hosted !== undefined
+      ? "hosted"
+      : checkpoint.data?.queue_build === undefined
+        ? "completed"
+        : "queue";
   const commonLimitations = ghidraSessionCommonLimitations(
     projection.source,
     cancelGrace,
+    checkpointRecovery,
   );
   const projectExecution = (
     operation: AnalysisOperation,
@@ -1302,7 +1310,11 @@ export const createGhidraProviderClient = async (input: {
           createAnalysisExecution(started.value, committedProfile.provider, {
             analysisProfile: committedProfile,
             ...sessionScopedLimitations(
-              ghidraHealthLimitations(projection.source, cancelGrace),
+              ghidraHealthLimitations(
+                projection.source,
+                cancelGrace,
+                checkpointRecovery,
+              ),
               [],
               sessionLimitations(operation),
             ),

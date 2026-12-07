@@ -1,20 +1,26 @@
 # Ghidra provider semantics
 
-REA imports one target into an ephemeral Ghidra database. Linux/macOS support
+REA imports one target into a temporary Ghidra working database. Linux/macOS support
 read-only analysis and atomic function-name/entry-comment edits; Windows P0 is
 read-only. The [Windows database-edit boundary and WSL2 fallback](windows-ghidra-p0.md#database-edit-boundary)
 explain unavailable annotation, name and type-definition calls. GUI controls and
 writes to caller-selected source databases are unavailable. Executable bytes
 remain unchanged.
 
-An opt-in [owned Program checkpoint](../getting-started/installation.md#automatically-checkpoint-an-owned-ghidra-program)
-retains analysis across Linux/macOS processes. It saves initial completed analysis
-and normal-close metadata changes to `REA_GHIDRA_CHECKPOINT_DIR`; cancellation
-and process failure recover only the last successfully saved state. The restored
-packed Program's digest is reported with restored observations. Initial analysis
-keeps one stable generation through its first save; later saved states bind their
-content digest in profile identity. Restoration does not turn prior
-database state into a fresh discovery. The default remains ephemeral.
+An [owned Program checkpoint](../getting-started/installation.md#automatically-checkpoint-an-owned-ghidra-program)
+retains initial completed analysis and metadata changes made before normal close across
+Linux/macOS processes. Set `REA_GHIDRA_CHECKPOINT_DIR` to select its location.
+A capable installation can also select queue and hosted function recovery automatically
+on eligible imports, using a default directory. An ephemeral session discards its edits.
+Check the session health limitations to see which mode was admitted.
+
+Cancellation and process failure can lose metadata changes made since the last successful
+save. Queue mode can resume unfinished initial analysis from an eligible published queue
+checkpoint. Completed-only mode restores a completed Program. Hosted function recovery
+can also resume a defined function from its last committed work unit. A restored packed
+Program's digest accompanies its observations. Initial analysis keeps one stable generation
+through its first save. Later saves bind the saved content digest into the analysis profile.
+Restored state retains its provenance.
 
 Use [installation](../getting-started/installation.md#ghidra) for supported hosts, prerequisites,
 configuration, startup deadlines, resource controls, and cleanup recovery.
