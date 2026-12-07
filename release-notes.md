@@ -88,6 +88,7 @@
 * **analysis-view:** fit devicetree property pages to the response budget ([#15269](https://github.com/morluto/rea/issues/15269)) ([6940e96](https://github.com/morluto/rea/commit/6940e960baa948ce416a6873286bdebb4e1af7d4))
 * **analysis-view:** fit GraphQL contract pages to byte budget ([#15240](https://github.com/morluto/rea/issues/15240)) ([1f1dd15](https://github.com/morluto/rea/commit/1f1dd15a92bc0f70bd9685464589d96e07ccc47f))
 * **analysis-view:** fit managed member pages to byte budget ([#15564](https://github.com/morluto/rea/issues/15564)) ([ba7a66b](https://github.com/morluto/rea/commit/ba7a66b6a2121af0a0eedb1ce113cb0084ed5342))
+* **analysis-view:** fit OpenAPI contract pages to byte budget ([#17803](https://github.com/morluto/rea/issues/17803)) ([382d48d](https://github.com/morluto/rea/commit/382d48d025c9a216faf2900f1036f4e3d3e946ef))
 * **analysis-view:** fit pcap fact pages to byte budget ([#15226](https://github.com/morluto/rea/issues/15226)) ([2253954](https://github.com/morluto/rea/commit/2253954eeecfefd6574d7634b03b3758d6639ba0))
 * **analysis-view:** fit Playwright trace row pages to byte budget ([#15231](https://github.com/morluto/rea/issues/15231)) ([5367fe5](https://github.com/morluto/rea/commit/5367fe5a5f84b7448d375cf8458a0d9f68cac31b))
 * **analysis-view:** fit protobuf capture pages to byte budget ([#15241](https://github.com/morluto/rea/issues/15241)) ([90777b0](https://github.com/morluto/rea/commit/90777b00a1a9502274a05213df85824bf77bc256))
