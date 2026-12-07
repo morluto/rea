@@ -67,9 +67,7 @@ export class SystemdJournalArtifactReader implements ArtifactReader {
   }
 
   formatMetadata(): ArtifactFormatMetadata | undefined {
-    return this.#metadata === undefined
-      ? undefined
-      : structuredClone(this.#metadata);
+    return structuredClone(this.#metadata);
   }
 
   async prepareContainer(
