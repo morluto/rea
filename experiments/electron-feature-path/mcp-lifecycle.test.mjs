@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
 import test from "node:test";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { createMcpSchemaValidation } from "../../tests/fixtures/mcpSchemaValidation.ts";
-import { createMcpLifecycle } from "./mcp-lifecycle.mjs";
+import { createMcpLifecycle, createStderrRecorder } from "./mcp-lifecycle.mjs";
 
 const deferred = () => {
   let resolve;
@@ -23,7 +22,6 @@ const harness = (options = {}) => {
   const notifications = [];
   const requests = [];
   const transport = {
-    stderr: new EventEmitter(),
     async send(message) {
       if (message.method === "tools/call") {
         sent.resolve();
@@ -412,18 +410,18 @@ test("cancellation before an SDK send prevents the tool request from reaching tr
 });
 
 test("stderr keeps a copied continuous prefix and drains oversized later chunks", () => {
-  const { lifecycle, transport } = harness({ stderr_limit: 8 });
+  const stderr = createStderrRecorder(8);
   const first = Buffer.from("abc");
-  transport.stderr.emit("data", first);
+  stderr.append(first);
   first.fill(120);
-  transport.stderr.emit("data", Buffer.from("defghijklmnopqrstuvwxyz"));
-  transport.stderr.emit("data", Buffer.from("!"));
-  const snapshot = lifecycle.stderrSnapshot();
+  stderr.append(Buffer.from("defghijklmnopqrstuvwxyz"));
+  stderr.append(Buffer.from("!"));
+  const snapshot = stderr.snapshot();
   assert.equal(snapshot.bytes.toString(), "abcdefgh");
   assert.equal(snapshot.total_bytes, 27);
   assert.equal(snapshot.retained_bytes, 8);
   assert.equal(snapshot.dropped_bytes, 19);
   assert.equal(snapshot.status, "truncated");
   snapshot.bytes.fill(0);
-  assert.equal(lifecycle.stderrSnapshot().bytes.toString(), "abcdefgh");
+  assert.equal(stderr.snapshot().bytes.toString(), "abcdefgh");
 });

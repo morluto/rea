@@ -1,6 +1,4 @@
-const validateLimits = (stderr_limit, cancel_after_ms, request_timeout_ms) => {
-  if (!Number.isSafeInteger(stderr_limit) || stderr_limit < 0)
-    throw new TypeError("stderr_limit must be a nonnegative safe integer.");
+const validateLimits = (cancel_after_ms, request_timeout_ms) => {
   if (
     !Number.isSafeInteger(cancel_after_ms) ||
     cancel_after_ms < 1 ||
@@ -14,24 +12,27 @@ const validateLimits = (stderr_limit, cancel_after_ms, request_timeout_ms) => {
     );
 };
 
-const retainStderr = (transport, stderr_limit) => {
+export const createStderrRecorder = (stderr_limit = 65536) => {
+  if (!Number.isSafeInteger(stderr_limit) || stderr_limit < 0)
+    throw new TypeError("stderr_limit must be a nonnegative safe integer.");
   const prefix = Buffer.alloc(stderr_limit);
   let totalBytes = 0;
   let retainedBytes = 0;
-  transport.stderr?.on("data", (chunk) => {
-    totalBytes += chunk.length;
-    const count = Math.min(chunk.length, stderr_limit - retainedBytes);
-    chunk.copy(prefix, retainedBytes, 0, count);
-    retainedBytes += count;
-  });
-
-  return () => ({
-    bytes: Buffer.from(prefix.subarray(0, retainedBytes)),
-    total_bytes: totalBytes,
-    retained_bytes: retainedBytes,
-    dropped_bytes: totalBytes - retainedBytes,
-    status: totalBytes > retainedBytes ? "truncated" : "complete",
-  });
+  return {
+    append(chunk) {
+      totalBytes += chunk.length;
+      const count = Math.min(chunk.length, stderr_limit - retainedBytes);
+      chunk.copy(prefix, retainedBytes, 0, count);
+      retainedBytes += count;
+    },
+    snapshot: () => ({
+      bytes: Buffer.from(prefix.subarray(0, retainedBytes)),
+      total_bytes: totalBytes,
+      retained_bytes: retainedBytes,
+      dropped_bytes: totalBytes - retainedBytes,
+      status: totalBytes > retainedBytes ? "truncated" : "complete",
+    }),
+  };
 };
 
 const projectState = (current, cancelled) => ({
@@ -98,18 +99,15 @@ const verifyCancellation =
     }
   };
 
-/** Cancellation and bounded stderr for this experiment's exclusively owned MCP transport. */
+/** Cancellation for this experiment's exclusively owned MCP transport. */
 export function createMcpLifecycle({
   client,
   transport,
-  stderr_limit = 65536,
   cancel_after_ms = 60000,
   request_timeout_ms = 90000,
   verify_cancelled,
 }) {
-  validateLimits(stderr_limit, cancel_after_ms, request_timeout_ms);
-
-  const stderrSnapshot = retainStderr(transport, stderr_limit);
+  validateLimits(cancel_after_ms, request_timeout_ms);
 
   let cancelled = false;
   let cancellationReason;
@@ -203,6 +201,5 @@ export function createMcpLifecycle({
     cancel,
     throwIfCancelled,
     state,
-    stderrSnapshot,
   };
 }

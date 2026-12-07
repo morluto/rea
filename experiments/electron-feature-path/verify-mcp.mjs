@@ -6,14 +6,15 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
 import Ajv2020 from "ajv/dist/2020.js";
 import { estimateTokenCount } from "tokenx";
 import { z } from "zod";
 import { parseEvidence } from "../../dist/domain/evidence.js";
 import { parseEvidenceBundle } from "../../dist/domain/evidenceBundle.js";
 import { assertCanonicalOutput } from "../../scripts/lib/canonical-output-schema.mjs";
-import { createMcpLifecycle } from "./mcp-lifecycle.mjs";
+import { createOwnedMcpStdioTransport } from "../../scripts/lib/owned-mcp-stdio.mjs";
+import { createMcpLifecycle, createStderrRecorder } from "./mcp-lifecycle.mjs";
 import { createVerifierRun, retainVerifierOwner } from "./verifier-run.mjs";
 import { traceSchema } from "./trace-contract.mjs";
 import { verifyNoTokenOwnedProcesses } from "../../dist/process/ProcessOwnership.js";
@@ -38,7 +39,15 @@ if (
   !isAbsolute(values.output)
 )
   throw new Error(
-    "Use --electron ABS_EXECUTABLE --output NEW_ABS_DIRECTORY [--baseline]",
+    "Use --electron ABS_EXECUTABLE --output NEW_ABS_DIRECTORY [--baseline | --cancel-after-ready]",
+  );
+if (
+  values["cancel-after-ready"] &&
+  (systemProcessOwnershipHost.captureBaseline === undefined ||
+    systemProcessOwnershipHost.processIdentities === undefined)
+)
+  throw new Error(
+    "--cancel-after-ready requires native process identity and baseline inspection on this host.",
   );
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -147,13 +156,18 @@ const observeFixtureOwnership = async () => {
 const fixtureReadiness = new AbortController();
 let readyOwnership;
 let readinessTask;
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: [join(root, "scripts/rea.mjs"), "mcp"],
-  cwd: root,
-  env: { PATH: process.env.PATH ?? "", REA_LOG_LEVEL: "silent" },
-  stderr: "pipe",
-});
+const stderr = createStderrRecorder();
+const transport = await createOwnedMcpStdioTransport(
+  {
+    command: process.execPath,
+    arguments: [join(root, "scripts/rea.mjs"), "mcp"],
+    cwd: root,
+    hostEnvironment: getDefaultEnvironment(),
+    env: { PATH: process.env.PATH ?? "", REA_LOG_LEVEL: "silent" },
+    sweepTokenOwnedProcesses: true,
+  },
+  { onStderr: stderr.append },
+);
 const lifecycle = createMcpLifecycle({
   client,
   transport,
@@ -232,10 +246,12 @@ process.on("SIGINT", cancel);
 process.on("SIGTERM", cancel);
 
 try {
-  captureBaseline = await run.inspect(async () => {
-    await prepareProcessOwnershipInspection();
-    return systemProcessOwnershipHost.captureBaseline();
-  });
+  if (values["cancel-after-ready"]) {
+    captureBaseline = await run.inspect(async () => {
+      await prepareProcessOwnershipInspection();
+      return systemProcessOwnershipHost.captureBaseline();
+    });
+  }
   lifecycle.throwIfCancelled();
   await client.connect(transport);
   lifecycle.throwIfCancelled();
@@ -498,12 +514,9 @@ try {
   process.off("SIGINT", cancel);
   process.off("SIGTERM", cancel);
   await run.finalize(async () => {
-    await run.diagnostic(
-      "server-stderr.txt",
-      () => lifecycle.stderrSnapshot().bytes,
-    );
+    const { bytes, ...stderrCoverage } = stderr.snapshot();
+    await run.diagnostic("server-stderr.txt", () => bytes);
     await run.diagnostic("lifecycle.json", () => {
-      const { bytes: _bytes, ...stderrCoverage } = lifecycle.stderrSnapshot();
       return JSON.stringify(
         {
           ...lifecycle.state(),

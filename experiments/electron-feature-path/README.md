@@ -61,7 +61,7 @@ node experiments/electron-feature-path/verify-mcp.mjs \
   --output /absolute/path/to/new-prototype-output
 ```
 
-The verifier uses actual stdio MCP discovery and validates the listed input schema,
+The verifier uses REA's supervised stdio MCP transport and validates the listed input schema,
 the canonical output schema and Evidence. It analyzes the fixture, traces the literal IPC
 channel, captures clicks through `capture_electron_scenario`, and compares the
 experimental trace to the resulting file. A second explicit IPC round trip and a
@@ -89,7 +89,8 @@ have disappeared. Malformed cleanup replies remain unknown. Bounded stderr inclu
 complete/truncated accounting.
 
 Exercise real cancellation after the fixture acknowledges readiness with another
-new directory and `--cancel-after-ready`. The verifier deliberately waits on a
+new directory and `--cancel-after-ready` on macOS or Linux with native process
+identity inspection. The verifier deliberately waits on a
 missing button, sends cancellation, and checks the independent cleanup proof;
 it never manufactures a canonical tool error or a partial capture reply.
 
