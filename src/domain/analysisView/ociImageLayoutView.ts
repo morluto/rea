@@ -2,14 +2,11 @@ import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { ociImageLayoutSchema } from "../oci/imageLayout.js";
 import { ok } from "../result.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
+import type { AdmittedView } from "./analysisViewShape.js";
 import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+  createSummaryReportReader,
+  type AnalysisViewParent,
+} from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
   completeWithinViewCoverage,
@@ -30,21 +27,19 @@ export const ociImageLayoutSummarySchema = ociImageLayoutSchema
     limitation_count: z.int().nonnegative(),
   });
 
-const readReport = createAnalysisViewResultReader(ociImageLayoutSchema);
+const readReport = createSummaryReportReader(
+  ociImageLayoutSchema,
+  "OCI image layout Evidence supports the summary view.",
+);
 
 /** Summarize retained OCI image-layout facts without reopening the directory. */
 export const projectOciImageLayoutView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
 ) => {
-  const view = ownedView<SummaryAnalysisView>(admitted, "summary");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "OCI image layout Evidence supports the summary view.",
-    );
-  const parsed = readReport(parent);
+  const parsed = readReport(parent, admitted);
   if (!parsed.ok) return parsed;
-  const report = parsed.value;
+  const { view, report } = parsed.value;
   return ok({
     ...viewParentIdentity(parent, "inspect_oci_image_layout"),
     artifact: {

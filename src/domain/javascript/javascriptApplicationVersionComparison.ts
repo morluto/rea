@@ -46,11 +46,7 @@ export const compareJavaScriptApplicationVersions = (
   const evidenceLinks = uniqueSorted(
     projection.items.flatMap(({ evidence_links: links }) => links),
   );
-  const omissions = {
-    left_graph_omitted_count: input.left.graph.coverage.omitted_count,
-    right_graph_omitted_count: input.right.graph.coverage.omitted_count,
-  };
-  const coverage = comparisonCoverage(input, omissions);
+  const coverage = comparisonCoverage(input);
   const semantic = {
     left: {
       evidence_id: input.left.evidenceId,
@@ -67,7 +63,7 @@ export const compareJavaScriptApplicationVersions = (
     graph: changeGraph.graph,
     coverage,
     evidence_links: evidenceLinks,
-    limitations: comparisonLimitations(input),
+    limitations: comparisonLimitations(coverage.status),
   };
   return ownedApplicationVersionComparisonResultSchema.parse({
     ...semantic,
@@ -123,29 +119,21 @@ const comparisonCounts = (
   return { summary, matching };
 };
 
-type ComparisonOmissions = ApplicationVersionComparisonResult["coverage"];
-type ComparisonOmissionCounts = Pick<
-  ComparisonOmissions,
-  "left_graph_omitted_count" | "right_graph_omitted_count"
->;
-
 const comparisonCoverage = (
   input: ApplicationVersionComparisonProjectionInput,
-  omissions: ComparisonOmissionCounts,
 ): ApplicationVersionComparisonResult["coverage"] => {
-  const context = {
-    left_graph_status: input.left.graph.coverage.status,
-    right_graph_status: input.right.graph.coverage.status,
-  };
+  const left = input.left.graph.coverage;
+  const right = input.right.graph.coverage;
   const joined = joinCoverageStatus([
-    applicationCoverageKnowledge(input.left.graph.coverage.status),
-    applicationCoverageKnowledge(input.right.graph.coverage.status),
+    applicationCoverageKnowledge(left.status),
+    applicationCoverageKnowledge(right.status),
   ]);
-  const sourceGraphsTruncated =
-    input.left.graph.coverage.truncated || input.right.graph.coverage.truncated;
+  const sourceGraphsTruncated = left.truncated || right.truncated;
   return {
-    ...context,
-    ...omissions,
+    left_graph_status: left.status,
+    right_graph_status: right.status,
+    left_graph_omitted_count: left.omitted_count,
+    right_graph_omitted_count: right.omitted_count,
     status:
       joined === "complete"
         ? "complete-within-inputs"
@@ -158,7 +146,7 @@ const comparisonCoverage = (
 };
 
 const comparisonLimitations = (
-  input: ApplicationVersionComparisonProjectionInput,
+  status: ApplicationVersionComparisonResult["coverage"]["status"],
 ): string[] =>
   uniqueSorted([
     "Application comparison never uses bundler module ordinals as persistent identity and performs no fuzzy pairing.",
@@ -166,8 +154,7 @@ const comparisonLimitations = (
     "Minified names and chunk locations are not assumed stable across versions.",
     "The comparison reads retained graphs and Evidence only; it does not execute either application.",
     "Native Evidence is linked only by exact subject digest; provider snapshot reuse remains target/provider/profile exact.",
-    ...(input.left.graph.coverage.status === "complete" &&
-    input.right.graph.coverage.status === "complete"
+    ...(status === "complete-within-inputs"
       ? []
       : [
           "At least one source graph is incomplete; unmatched entities on the opposite side remain unknown rather than added or removed.",

@@ -123,9 +123,6 @@ export const labviewVersionSection = (version = "11.0"): Buffer => {
     ((minor & 0x0f) << 20);
   const bytes = Buffer.alloc(8);
   bytes.writeUInt32BE(word >>> 0, 0);
-  bytes.writeUInt16BE(0, 4);
-  bytes.writeUInt8(0, 6);
-  bytes.writeUInt8(0, 7);
   return bytes;
 };
 

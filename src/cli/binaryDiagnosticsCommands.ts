@@ -20,7 +20,7 @@ import {
   inspectWithService,
 } from "./contractCommandRunners.js";
 import { PRODUCER_LIMITS_HELP } from "./producerLimitsOption.js";
-import { UNIVERSAL_SLICE_ARCHITECTURE_HELP } from "./universalSliceOption.js";
+import { UNIVERSAL_SLICE_ARCHITECTURE_FIELD } from "./universalSliceOption.js";
 
 type BinaryDiagnosticsOperation =
   (typeof BINARY_DIAGNOSTICS_TOOL_CONTRACTS)[number]["name"];
@@ -69,9 +69,7 @@ export const registerBinaryDiagnosticsCommands = (
           description:
             "Local ELF, Mach-O, or PE image, or a DWARF file inside a .dSYM bundle",
         },
-        architecture: {
-          description: UNIVERSAL_SLICE_ARCHITECTURE_HELP,
-        },
+        architecture: UNIVERSAL_SLICE_ARCHITECTURE_FIELD,
       },
     },
     inspectWithService(
@@ -94,9 +92,7 @@ export const registerBinaryDiagnosticsCommands = (
         path: {
           description: "Local ELF, Mach-O, or PE image",
         },
-        architecture: {
-          description: UNIVERSAL_SLICE_ARCHITECTURE_HELP,
-        },
+        architecture: UNIVERSAL_SLICE_ARCHITECTURE_FIELD,
       },
     },
     inspectWithService(
@@ -144,9 +140,7 @@ export const registerBinaryDiagnosticsCommands = (
           description:
             "Local ELF32/ELF64, thin Mach-O or universal Mach-O image",
         },
-        architecture: {
-          description: UNIVERSAL_SLICE_ARCHITECTURE_HELP,
-        },
+        architecture: UNIVERSAL_SLICE_ARCHITECTURE_FIELD,
       },
     },
     inspectWithService(
@@ -205,9 +199,7 @@ export const registerBinaryDiagnosticsCommands = (
         path: {
           description: "Local thin Mach-O or universal Mach-O image",
         },
-        architecture: {
-          description: UNIVERSAL_SLICE_ARCHITECTURE_HELP,
-        },
+        architecture: UNIVERSAL_SLICE_ARCHITECTURE_FIELD,
       },
     },
     inspectWithService(
@@ -426,6 +418,25 @@ export const registerBinaryDiagnosticsCommands = (
           await import("../composition/binaryDiagnostics/windowsShortcut.js")
         ).createWindowsShortcutService(),
       "rea-windows-shortcut",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("inspect_uniffi_library"),
+    {
+      description:
+        "Recover a UniFFI library's objects, methods, functions and checksums from its exports without loading it",
+      ...singleCallerPath,
+      evidenceDelivery: true,
+      fields: { path: { description: "Local PE or ELF library" } },
+    },
+    deliverWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/uniffiLibrary.js")
+        ).createUniffiLibraryService(),
+      "rea-uniffi-library",
     ),
   );
   registerContractCommand(

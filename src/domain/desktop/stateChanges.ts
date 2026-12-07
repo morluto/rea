@@ -4,6 +4,7 @@ import type { DesktopStateFormat } from "./stateFormats.js";
 import { holdsTagOnly, pairMembers } from "./memberPairing.js";
 import { memberLookup } from "./viewPointer.js";
 import { zipEntryAt, zipLeavesOut } from "./zipView.js";
+import { textViewLines } from "./desktopTextSyntax.js";
 import { isRecord } from "../../kernel/isRecord.js";
 import { boundedList } from "../boundedList.js";
 
@@ -236,14 +237,10 @@ const lineDifference = (
   before: JsonValue,
   after: JsonValue,
 ): DesktopStateDifference => {
-  const lines = (view: JsonValue) =>
-    isRecord(view) && Array.isArray(view.lines)
-      ? view.lines.filter((line): line is string => typeof line === "string")
-      : [];
   const counts = new Map<string, number>();
-  for (const line of lines(before))
+  for (const line of textViewLines(before))
     counts.set(line, (counts.get(line) ?? 0) - 1);
-  for (const line of lines(after))
+  for (const line of textViewLines(after))
     counts.set(line, (counts.get(line) ?? 0) + 1);
   const added: string[] = [];
   const removed: string[] = [];

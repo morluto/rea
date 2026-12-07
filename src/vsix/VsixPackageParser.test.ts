@@ -3,6 +3,7 @@ import { ParseFailureError } from "../domain/parseFailure.js";
 import { XML_ELEMENT_DEPTH_LIMIT } from "../domain/xmlDocument.js";
 import { expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
+import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -18,6 +19,7 @@ import {
   MAX_INSPECT_VSIX_PACKAGE_MEMBER_BYTES,
   VSIX_COMMANDS_CAP,
   vsixPackageSchema,
+  type VsixPackage,
 } from "../domain/vsix/vsixPackage.js";
 import {
   defaultPackageJson,
@@ -52,11 +54,7 @@ const defaults = inspectVsixPackageInputSchema.parse({
   path: "/artifacts/demo.hello-1.2.3.vsix",
 });
 
-const artifactOf = (bytes: Uint8Array) => ({
-  path: defaults.path,
-  sha256: createHash("sha256").update(bytes).digest("hex"),
-  bytes: bytes.length,
-});
+const artifactOf = (bytes: Uint8Array) => fixtureArtifact(defaults.path, bytes);
 
 const basePackageJsonFields = () => ({
   name: "hello",
@@ -771,6 +769,10 @@ it("refuses a vsixmanifest with more XML nodes than its tree allowance", async (
 
 const missingOutEntryPoint = () => ({ path: "extension/out", present: false });
 
+const expectResolvedMain = (report: VsixPackage, path: string): void => {
+  expect(report.entry_points.main).toEqual({ path, present: true });
+};
+
 const packageJsonWithMain = (main: string): string =>
   JSON.stringify({
     ...basePackageJsonFields(),
@@ -1241,10 +1243,7 @@ it("resolves dot segments in entry points under extension/", async () => {
     }),
   });
   const report = await parseFixtureReport(bytes);
-  expect(report.entry_points.main).toEqual({
-    path: "extension/out/extension.js",
-    present: true,
-  });
+  expectResolvedMain(report, "extension/out/extension.js");
   expect(report.entry_points.browser).toEqual({
     path: "extension/../outside/web.js",
     present: false,
@@ -1308,10 +1307,7 @@ it("resolves a directory main through that directory's package.json", async () =
     },
   });
   const report = await parseFixtureReport(bytes);
-  expect(report.entry_points.main).toEqual({
-    path: "extension/out/start.js",
-    present: true,
-  });
+  expectResolvedMain(report, "extension/out/start.js");
 });
 
 it("falls back to the directory index when its package.json main is missing", async () => {
@@ -1323,10 +1319,7 @@ it("falls back to the directory index when its package.json main is missing", as
     },
   });
   const report = await parseFixtureReport(bytes);
-  expect(report.entry_points.main).toEqual({
-    path: "extension/out/index.js",
-    present: true,
-  });
+  expectResolvedMain(report, "extension/out/index.js");
 });
 
 it.each([
@@ -1379,10 +1372,7 @@ it("keeps a directory package.json main targeting the extension root from matchi
     },
   });
   const withIndexReport = await parseFixtureReport(withIndex);
-  expect(withIndexReport.entry_points.main).toEqual({
-    path: "extension/index.js",
-    present: true,
-  });
+  expectResolvedMain(withIndexReport, "extension/index.js");
 
   const withoutIndex = await vsixPackageFixture({
     packageJson: packageJsonWithMain("./out"),
@@ -1490,10 +1480,7 @@ it("reads a UTF-8 BOM directory package.json main as Node does", async () => {
     },
   });
   const report = await parseFixtureReport(bytes);
-  expect(report.entry_points.main).toEqual({
-    path: "extension/out/start.js",
-    present: true,
-  });
+  expectResolvedMain(report, "extension/out/start.js");
 });
 
 it("does not use index files when the directory package.json is duplicated", async () => {
@@ -1570,10 +1557,7 @@ it("resolves a trailing-slash main to the directory index over a sibling file", 
     "extension/out/index.js": "exports.activate = () => {};",
   });
   const report = await parseFixtureReport(bytes);
-  expect(report.entry_points.main).toEqual({
-    path: "extension/out/index.js",
-    present: true,
-  });
+  expectResolvedMain(report, "extension/out/index.js");
 });
 
 it("resolves a trailing-slash main through the directory package.json", async () => {
@@ -1584,10 +1568,7 @@ it("resolves a trailing-slash main through the directory package.json", async ()
     "extension/out/index.js": "exports.activate = () => {};",
   });
   const report = await parseFixtureReport(bytes);
-  expect(report.entry_points.main).toEqual({
-    path: "extension/out/start.js",
-    present: true,
-  });
+  expectResolvedMain(report, "extension/out/start.js");
 });
 
 it("looks up a main with trailing whitespace by its literal name", async () => {
@@ -1599,10 +1580,7 @@ it("looks up a main with trailing whitespace by its literal name", async () => {
     },
   );
   const report = await parseFixtureReport(bytes);
-  expect(report.entry_points.main).toEqual({
-    path: "extension/out/start.js ",
-    present: true,
-  });
+  expectResolvedMain(report, "extension/out/start.js ");
 });
 
 it("does not trim whitespace from a directory package.json main", async () => {
@@ -1612,10 +1590,7 @@ it("does not trim whitespace from a directory package.json main", async () => {
     "extension/out/index.js": "exports.activate = () => {};",
   });
   const report = await parseFixtureReport(bytes);
-  expect(report.entry_points.main).toEqual({
-    path: "extension/out/index.js",
-    present: true,
-  });
+  expectResolvedMain(report, "extension/out/index.js");
 });
 
 it("keeps a main whose trailing separator is followed by whitespace a file path", async () => {
@@ -1624,10 +1599,7 @@ it("keeps a main whose trailing separator is followed by whitespace a file path"
     "extension/out/index.js": "exports.activate = () => {};",
   });
   const report = await parseFixtureReport(bytes);
-  expect(report.entry_points.main).toEqual({
-    path: "extension/out/ .js",
-    present: true,
-  });
+  expectResolvedMain(report, "extension/out/ .js");
 });
 
 it.each(["./out/.", "./out/sub/.."])(
@@ -1638,10 +1610,7 @@ it.each(["./out/.", "./out/sub/.."])(
       "extension/out/index.js": "exports.activate = () => {};",
     });
     const report = await parseFixtureReport(bytes);
-    expect(report.entry_points.main).toEqual({
-      path: "extension/out/index.js",
-      present: true,
-    });
+    expectResolvedMain(report, "extension/out/index.js");
   },
 );
 
@@ -1652,10 +1621,7 @@ it.each([".", "./", "./out/.."])(
       "extension/index.js": "exports.activate = () => {};",
     });
     const report = await parseFixtureReport(bytes);
-    expect(report.entry_points.main).toEqual({
-      path: "extension/index.js",
-      present: true,
-    });
+    expectResolvedMain(report, "extension/index.js");
   },
 );
 
@@ -1794,8 +1760,5 @@ it("still resolves slash-separated and extensionless entry points, including bac
     "extension/out/sub/start.js": "exports.activate = () => {};",
   });
   const nestedReport = await parseFixtureReport(nestedSlash);
-  expect(nestedReport.entry_points.main).toEqual({
-    path: "extension/out/sub/start.js",
-    present: true,
-  });
+  expectResolvedMain(nestedReport, "extension/out/sub/start.js");
 });

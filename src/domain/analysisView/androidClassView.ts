@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
@@ -17,7 +18,6 @@ import {
 } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
   byteBoundedItemsPage,
 } from "./analysisViewCoverage.js";
 import {
@@ -86,9 +86,6 @@ export const androidClassMappingSymbolRowSchema =
 
 const readClass = createAnalysisViewResultReader(classSchema);
 
-const compare = ([a, x]: [string, number], [b, y]: [string, number]) =>
-  y - x || (a < b ? -1 : a > b ? 1 : 0);
-
 const summarize = (
   value: AndroidClass,
 ): z.output<typeof androidClassSummarySchema> => {
@@ -101,12 +98,11 @@ const summarize = (
     overloads.set(method.name, (overloads.get(method.name) ?? 0) + 1);
     if (method.is_constructor) constructors++;
   }
-  const overloaded = [...overloads].filter(([, n]) => n > 1).sort(compare);
+  const overloaded = [...overloads]
+    .filter(([, n]) => n > 1)
+    .sort(([a, x], [b, y]) => y - x || (a < b ? -1 : a > b ? 1 : 0));
   const { mapping } = value;
-  const listed = boundedList(
-    overloaded.map(([name, n]) => ({ name, overloads: n })),
-    SUMMARY_OVERLOADED_NAMES,
-  );
+  const listed = boundedList(overloaded, SUMMARY_OVERLOADED_NAMES);
   return {
     engine: value.engine,
     class_name: value.class_name,
@@ -118,7 +114,10 @@ const summarize = (
       static_values: staticValues,
       inner_classes: value.inner_classes.length,
     },
-    overloaded_methods: { items: [...listed.items], omitted: listed.omitted },
+    overloaded_methods: {
+      items: listed.items.map(([name, n]) => ({ name, overloads: n })),
+      omitted: listed.omitted,
+    },
     ...(mapping === undefined
       ? {}
       : {
@@ -242,13 +241,7 @@ export const projectAndroidClassView = (
     ],
   };
   if (admitted.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view: admitted,
-      summary: summarize(value),
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, admitted, summarize(value));
   const view = admitted;
   const context = {
     ...shared,

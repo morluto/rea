@@ -1,3 +1,4 @@
+import { jsonControlEscapeLength } from "../jsonStringByteLength.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import type { Evidence } from "../evidence.js";
@@ -319,14 +320,7 @@ const escapedUnitBytes = (
   index: number,
 ): number => {
   if (unit === 0x22 || unit === 0x5c) return 2;
-  if (unit < 0x20)
-    return unit === 0x08 ||
-      unit === 0x09 ||
-      unit === 0x0a ||
-      unit === 0x0c ||
-      unit === 0x0d
-      ? 2
-      : 6;
+  if (unit < 0x20) return jsonControlEscapeLength(unit);
   if (unit < 0x80) return 1;
   if (unit < 0x800) return 2;
   // A paired surrogate is half of one four-byte character; a lone one is escaped.

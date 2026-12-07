@@ -1,3 +1,4 @@
+import { defaultParserExportComparison } from "../../fixtures/javascriptExportComparison.js";
 import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import { execFile } from "node:child_process";
 import { INLINE_EVIDENCE_MCP_ENVIRONMENT } from "../../../scripts/lib/mcp-verification-environment.mjs";
@@ -18,7 +19,10 @@ import {
   type CliCommandSession,
 } from "../../support/cli/cliCommandSession.js";
 import { definedCliEnvironment } from "../../support/cli/cliFixture.js";
-import { parseApplicationResult } from "../../support/cli/javascriptApplication.js";
+import {
+  parseApplicationResult,
+  javascriptDirectoryCliArguments,
+} from "../../support/cli/javascriptApplication.js";
 
 import {
   JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
@@ -119,6 +123,30 @@ const writeSelfImportFixture = async (root: string): Promise<void> => {
   ]);
 };
 
+const expectedSelfImport = (
+  kind: "static-import" | "require",
+  specifier: string,
+  source: string,
+  column: number,
+) =>
+  expect.objectContaining({
+    properties: expect.objectContaining({
+      kind,
+      specifier,
+    }),
+    evidence: expect.objectContaining({
+      authority: "static-relationship-inference",
+      location: expect.objectContaining({
+        available: true,
+        value: expect.objectContaining({
+          kind: "source-range",
+          source,
+          start: expect.objectContaining({ line: 1, column }),
+        }),
+      }),
+    }),
+  });
+
 const expectSelfImportEvidence = (
   graph: JavaScriptApplicationAnalysisResult["graph"],
 ): void => {
@@ -140,57 +168,9 @@ const expectSelfImportEvidence = (
   );
   expect(rawSelfImports).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({
-        properties: expect.objectContaining({
-          kind: "static-import",
-          specifier: "./esm.js",
-        }),
-        evidence: expect.objectContaining({
-          authority: "static-relationship-inference",
-          location: expect.objectContaining({
-            available: true,
-            value: expect.objectContaining({
-              kind: "source-range",
-              source: "esm.js",
-              start: expect.objectContaining({ line: 1, column: 0 }),
-            }),
-          }),
-        }),
-      }),
-      expect.objectContaining({
-        properties: expect.objectContaining({
-          kind: "require",
-          specifier: "./common.cjs",
-        }),
-        evidence: expect.objectContaining({
-          authority: "static-relationship-inference",
-          location: expect.objectContaining({
-            available: true,
-            value: expect.objectContaining({
-              kind: "source-range",
-              source: "common.cjs",
-              start: expect.objectContaining({ line: 1, column: 13 }),
-            }),
-          }),
-        }),
-      }),
-      expect.objectContaining({
-        properties: expect.objectContaining({
-          kind: "static-import",
-          specifier: "./util.ts",
-        }),
-        evidence: expect.objectContaining({
-          authority: "static-relationship-inference",
-          location: expect.objectContaining({
-            available: true,
-            value: expect.objectContaining({
-              kind: "source-range",
-              source: "util.ts",
-              start: expect.objectContaining({ line: 1, column: 0 }),
-            }),
-          }),
-        }),
-      }),
+      expectedSelfImport("static-import", "./esm.js", "esm.js", 0),
+      expectedSelfImport("require", "./common.cjs", "common.cjs", 13),
+      expectedSelfImport("static-import", "./util.ts", "util.ts", 0),
     ]),
   );
   expect(rawSelfImports).toHaveLength(3);
@@ -1087,13 +1067,7 @@ describe("Webpack factory CommonJS export keys", () => {
       normalized_result: javascriptApplicationAnalysisResultSchema,
     });
     const cliEvidence = applicationEvidenceSchema.parse(
-      await runCli([
-        "analyze-javascript-application",
-        root,
-        "--artifact-format",
-        "directory",
-        "--json",
-      ]),
+      await runCli(javascriptDirectoryCliArguments(root)),
     );
     const client = await connectedMcpClient();
     const response = await client.callTool({
@@ -1664,17 +1638,6 @@ const writeComparisonSources = (
     }),
   );
 
-// Produce comparison inputs through the shared stateless stdio workflow;
-// each consumer still executes the real CLI with its own authored sources.
-const defaultParserExportComparison = (left: unknown, right: unknown) => ({
-  left,
-  right,
-  left_module_path: "parser.mjs",
-  left_export_name: "default",
-  right_module_path: "parser.mjs",
-  right_export_name: "default",
-});
-
 const analyzeComparisonSources = async (
   root: string,
   sources: readonly string[],
@@ -1796,6 +1759,13 @@ const runCliWithRequestFile = async (
   return runCli([command, requestPath, "--json"]);
 };
 
+const inspectSavedEvidenceView = (path: string, view: unknown) =>
+  runCli([
+    "inspect-analysis-view",
+    JSON.stringify({ source: { kind: "evidence-file", path }, view }),
+    "--json",
+  ]);
+
 /** The CLI keeps complete trace JSON; the shared view owner selects from the saved file. */
 const assertTraceFileView = async (root: string, traced: unknown) => {
   const parent = parseEvidence(traced);
@@ -1805,13 +1775,8 @@ const assertTraceFileView = async (root: string, traced: unknown) => {
   };
   const tracePath = join(root, "trace.json");
   await writeFile(tracePath, JSON.stringify(parent));
-  const source = { kind: "evidence-file", path: tracePath };
   expect(
-    await runCli([
-      "inspect-analysis-view",
-      JSON.stringify({ source, view: { kind: "summary" } }),
-      "--json",
-    ]),
+    await inspectSavedEvidenceView(tracePath, { kind: "summary" }),
   ).toMatchObject({
     normalized_result: {
       kind: "summary",
@@ -1822,14 +1787,11 @@ const assertTraceFileView = async (root: string, traced: unknown) => {
     },
   });
   expect(
-    await runCli([
-      "inspect-analysis-view",
-      JSON.stringify({
-        source,
-        view: { kind: "feature-trace", collection: "nodes", limit: 1 },
-      }),
-      "--json",
-    ]),
+    await inspectSavedEvidenceView(tracePath, {
+      kind: "feature-trace",
+      collection: "nodes",
+      limit: 1,
+    }),
   ).toMatchObject({
     normalized_result: {
       kind: "feature-trace",
@@ -1899,19 +1861,12 @@ const assertSourceFileView = async (sourceCompared: unknown) => {
     requested_path: requestedPath,
   });
   await writeFile(sourceComparisonPath, JSON.stringify(fileParent));
-  const selectedSource = await runCli([
-    "inspect-analysis-view",
-    JSON.stringify({
-      source: { kind: "evidence-file", path: sourceComparisonPath },
-      view: {
-        kind: "source-to-bundle",
-        collection: "mappings",
-        source_paths: ["src/main.ts"],
-        fields: ["status"],
-      },
-    }),
-    "--json",
-  ]);
+  const selectedSource = await inspectSavedEvidenceView(sourceComparisonPath, {
+    kind: "source-to-bundle",
+    collection: "mappings",
+    source_paths: ["src/main.ts"],
+    fields: ["status"],
+  });
   expect(selectedSource).toMatchObject({
     normalized_result: {
       parent_operation: "compare_source_to_bundle",

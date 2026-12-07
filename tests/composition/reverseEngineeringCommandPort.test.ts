@@ -16,6 +16,7 @@ import type { runOwnedCommand } from "../../src/process/OwnedCommand.js";
 import {
   fixtureCommandRepair,
   ownedOutput,
+  unusedReverseEngineeringCommands,
 } from "../support/reverseEngineeringCompositionFixtures.js";
 
 it("documents caller-selected combined capture budgets for both command tools", () => {
@@ -276,26 +277,7 @@ it.each([
     const run = vi.fn(async () => ownedOutput());
     const service = new ReverseEngineeringService({
       stat,
-      commands: {
-        objdump: () =>
-          ok({
-            executable: "unused-objdump",
-            arguments: [path],
-            repair: fixtureCommandRepair,
-            identity: {
-              id: "test.objdump",
-              name: "Test objdump",
-              version: null,
-            },
-          }),
-        rizin: () =>
-          ok({
-            executable: "unused-rizin",
-            arguments: [path],
-            repair: fixtureCommandRepair,
-            identity: { id: "test.rizin", name: "Test Rizin", version: null },
-          }),
-      },
+      commands: unusedReverseEngineeringCommands(path),
       processes: { lookup: findsNoExecutable, runOwned: run },
     });
 

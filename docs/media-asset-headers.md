@@ -37,9 +37,10 @@ recognized, and inspection refuses it as truncated with the bytes it needs.
   reports the OpusTags vendor when the
   comment packet is complete and the vendor string fits the fixed 4096-byte
   root-fact bound. Regions are each examined page and, after a finished
-  comment packet, `audio.bin` for the remaining bytes. OpusTags packets that
-  continue across pages are followed until the lacing table ends the packet;
-  continued comment bytes are never folded into `audio.bin`. Pages of other
+  comment packet, `audio.bin` for the remaining bytes. OpusTags continuation
+  pages must carry the continued-packet flag and the next sequence number in
+  the Opus stream. A break preserves the pages already examined, reports
+  unknown coverage, and leaves later bytes unclassified. Pages of other
   logical streams between the Opus header pages are listed and named in a
   limitation; OpusTags is read only from the OpusHead stream's serial, as
   opusfile does. Header fields are read only inside their own packet,

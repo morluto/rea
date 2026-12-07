@@ -457,3 +457,116 @@ for (const { textLength, pageLengths } of [
     },
   );
 }
+
+mcpTest(
+  "continues byte-bounded devicetree node and reference pages",
+  async ({ mcp }) => {
+    const session = createTestBinarySession(() => {
+      throw new Error("DTB inspection must not start an engine");
+    });
+    const client = await mcp.connect(createDtbServer(session));
+    try {
+      const path = join(
+        await createTestTempDirectory("rea-dtb-paths-"),
+        "board.dtb",
+      );
+      const count = 256;
+      const leaves: FixtureNode[] = Array.from(
+        { length: count },
+        (_, index) => ({
+          name: `device-${String(index)}`,
+          properties: { "interrupt-parent": cells(1) },
+        }),
+      );
+      leaves.unshift({ name: "controller", properties: { phandle: cells(1) } });
+      const segment = "bus-" + "a".repeat(26);
+      const depth = 80;
+      let branch: FixtureNode = { name: segment, children: leaves };
+      for (let level = 1; level < depth; level++)
+        branch = { name: segment, children: [branch] };
+      await writeFile(
+        path,
+        devicetreeFixture({ name: "", children: [branch] }),
+      );
+      const response = await client.callTool({
+        name: "inspect_devicetree",
+        arguments: { path, detail: "summary", max_depth: depth + 2 },
+      });
+      expect(response.isError, JSON.stringify(response).slice(0, 400)).not.toBe(
+        true,
+      );
+      const summary = toolContract("inspect_devicetree").outputSchema.parse(
+        response.structuredContent,
+      ).normalized_result;
+      if (!("parent_evidence_id" in summary))
+        throw new Error("Expected summary");
+      await unlink(path);
+
+      const prefix = `/${segment}`.repeat(depth);
+      const rowSchema = z.object({
+        source_index: z.number(),
+        path: z.string().optional(),
+        source: z.string().optional(),
+        target: z.string().optional(),
+      });
+      const collections = [
+        { collection: "nodes", start: depth + 2 },
+        { collection: "references", start: 0 },
+      ] as const;
+      for (const { collection, start } of collections) {
+        let offset: number | null = start;
+        let seen = 0;
+        while (offset !== null) {
+          const reply = await client.callTool({
+            name: "inspect_analysis_view",
+            arguments: {
+              source: {
+                kind: "retained-evidence",
+                evidence_id: summary.parent_evidence_id,
+              },
+              view: { kind: "devicetree", collection, limit: count, offset },
+            },
+          });
+          expect(
+            reply.isError,
+            JSON.stringify(reply.structuredContent).slice(0, 400),
+          ).not.toBe(true);
+          const page = z
+            .object({
+              normalized_result: z.object({
+                items: z.array(rowSchema),
+                coverage: z.object({
+                  total: z.number(),
+                  next_offset: z.number().nullable(),
+                }),
+              }),
+            })
+            .parse(reply.structuredContent).normalized_result;
+          expect
+            .soft(
+              Buffer.byteLength(JSON.stringify(reply.structuredContent)),
+              collection,
+            )
+            .toBeLessThanOrEqual(1024 * 1024);
+          expect(page.coverage.total).toBe(start + count);
+          expect(page.items.length).toBeGreaterThan(0);
+          for (const [index, row] of page.items.entries()) {
+            expect(row.source_index).toBe(offset + index);
+            const expected = `${prefix}/device-${String(seen + index)}`;
+            if (collection === "references") {
+              expect(row.source).toBe(expected);
+              expect(row.target).toBe(`${prefix}/controller`);
+            } else expect(row.path).toBe(expected);
+          }
+          seen += page.items.length;
+          const next: number | null = page.coverage.next_offset;
+          expect(next).toBe(seen === count ? null : start + seen);
+          offset = next;
+        }
+        expect(seen).toBe(count);
+      }
+    } finally {
+      await session.close();
+    }
+  },
+);
