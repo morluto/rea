@@ -1,8 +1,7 @@
-import { completeSummaryView } from "./analysisViewBase.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { espNvsReportSchema } from "../firmware/espNvs.js";
-import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -11,10 +10,7 @@ import {
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import { anomalyRow, indexedRow, selectViewRows } from "./selectViewRows.js";
 
 export const espNvsViewRequestSchema = z.strictObject({
@@ -134,11 +130,5 @@ export const projectEspNvsView = (
           ? selectViewRows(r.namespaces, view, undefined, indexedRow)
           : selectViewRows(r.anomalies, view, undefined, anomalyRow);
 
-  return ok({
-    ...shared,
-    kind: "esp-nvs" as const,
-    view,
-    nvs: context,
-    ...selectedViewPage(view.offset, selected),
-  });
+  return selectedReportView(shared, view, { nvs: context }, selected);
 };

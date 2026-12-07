@@ -1,11 +1,10 @@
-import { completeSummaryView } from "./analysisViewBase.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { exactNames, matchesName, pageLimit } from "./uefiViewSelection.js";
 import { namedCounts } from "./analysisViewCounts.js";
 import { z } from "zod";
 import { boundedList } from "../boundedList.js";
 import { evidenceSubjectTarget } from "../evidence.js";
-import { ok } from "../result.js";
 import {
   ffsTypeNameSchema,
   guidSchema,
@@ -13,10 +12,7 @@ import {
   type UefiExtractResult,
 } from "../uefi/uefiFirmwareAnalysis.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import {
-  boundedViewLimitations,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
   createAnalysisViewResultReader,
   parentArtifactPath,
@@ -273,11 +269,10 @@ export const projectUefiExtractionView = (
       extractionSummary(r, index),
       r.files.length,
     );
-  return ok({
-    ...shared,
-    kind: "uefi-extraction" as const,
+  return selectedReportView(
+    shared,
     view,
-    uefi_extraction: index.context,
-    ...selectedViewPage(view.offset, selectedRows(view, r, index)),
-  });
+    { uefi_extraction: index.context },
+    selectedRows(view, r, index),
+  );
 };

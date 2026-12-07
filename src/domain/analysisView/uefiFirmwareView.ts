@@ -1,10 +1,9 @@
-import { completeSummaryView } from "./analysisViewBase.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { exactNames, matchesName, pageLimit } from "./uefiViewSelection.js";
 import { namedCounts } from "./analysisViewCounts.js";
 import { z } from "zod";
 import { evidenceSubjectTarget } from "../evidence.js";
-import { ok } from "../result.js";
 import {
   ffsTypeNameSchema,
   guidSchema,
@@ -16,10 +15,7 @@ import {
 } from "../uefi/uefiFirmwareAnalysis.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { indexedRow, selectViewRows } from "./selectViewRows.js";
-import {
-  boundedViewLimitations,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
   createAnalysisViewResultReader,
   parentArtifactPath,
@@ -348,11 +344,10 @@ export const projectUefiFirmwareView = (
       firmwareSummary(r, index),
       r.firmware_volumes.length,
     );
-  return ok({
-    ...shared,
-    kind: "uefi-firmware" as const,
+  return selectedReportView(
+    shared,
     view,
-    uefi_firmware: index.context,
-    ...selectedViewPage(view.offset, selectedRows(view, r, index)),
-  });
+    { uefi_firmware: index.context },
+    selectedRows(view, r, index),
+  );
 };

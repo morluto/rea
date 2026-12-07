@@ -1,11 +1,10 @@
-import { completeSummaryView } from "./analysisViewBase.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   firmwareVectorTableSchema,
   savedFirmwareVectorTableSchema,
 } from "../firmware/firmwareVectorTable.js";
-import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -14,10 +13,7 @@ import {
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import { anomalyRow, indexedRow, selectViewRows } from "./selectViewRows.js";
 
 export const firmwareVectorTableViewRequestSchema = z.strictObject({
@@ -182,11 +178,5 @@ export const projectFirmwareVectorTableView = (
                   )
                 : selectViewRows(r.anomalies, view, undefined, anomalyRow);
 
-  return ok({
-    ...shared,
-    kind: "firmware-vector-table" as const,
-    view,
-    vector_table: context,
-    ...selectedViewPage(view.offset, selected),
-  });
+  return selectedReportView(shared, view, { vector_table: context }, selected);
 };

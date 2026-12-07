@@ -1,4 +1,4 @@
-import { completeSummaryView } from "./analysisViewBase.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
@@ -9,7 +9,6 @@ import {
   elfNativeExportsSchema as elf,
   type NativeExports,
 } from "../native/nativeExports.js";
-import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -19,10 +18,7 @@ import {
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { nameFilter, namePrefixesSchema } from "./namePrefixFilter.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
   indexedRow,
   filterSet,
@@ -166,13 +162,7 @@ export const projectNativeExportsView = (
   if (view.kind === "summary")
     return completeSummaryView(shared, view, summary, exports.length);
   const deliverPage = <Row>(selected: { rows: Row[]; total: number }) =>
-    ok({
-      ...shared,
-      kind: "native-exports" as const,
-      view,
-      exports: summary,
-      ...selectedViewPage(view.offset, selected),
-    });
+    selectedReportView(shared, view, { exports: summary }, selected);
   const indices = filterSet(view.indices);
   if (view.collection === "issues") {
     const selected = selectViewRows(
