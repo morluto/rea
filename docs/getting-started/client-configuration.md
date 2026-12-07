@@ -185,6 +185,12 @@ count). Some apps limit how many tools a model can see at once:
   individual tools on or off on each server's settings page
   ([Windsurf docs](https://docs.windsurf.com/windsurf/cascade/mcp)).
 
+Tool definitions also use model context. In REA 7.0.0, the default catalog was
+455 KB (about 114K tokens using a bytes-to-tokens estimate); a local model with
+a small context window may have little room left for your instructions. OpenCode
+V2 puts MCP tools behind Code Mode by default, so they load as needed. OpenCode
+V1, or V2 with `codemode: false` for REA, sends the full tool list directly.
+
 If your app limits tools, or answers get worse with many tools, give REA fewer
 tools. Either rerun setup with only the tool families you need, for example
 `rea setup --client <id> --tool-families electron,javascript-runtime`
