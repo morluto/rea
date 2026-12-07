@@ -27,11 +27,9 @@ import {
 } from "../domain/analysisErrorBase.js";
 import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import {
-  AnalysisAccessDeniedError,
   cancelledBy,
   isAborted,
   AnalysisCapabilityUnavailableError,
-  AnalysisInputError,
   AnalysisOutputError,
 } from "../domain/analysisErrorCore.js";
 import type { AnalysisControlLimit } from "../domain/analysisSettings.js";
@@ -76,11 +74,6 @@ interface Observed {
   hashFile?: HashFile;
   /** Decoded catalog within the report budget; every later failure returns it. */
   catalog?: FittedCatalog;
-}
-
-interface FailureSite {
-  readonly path: string;
-  readonly field: Field;
 }
 
 type FileSizeRefusal = (
@@ -168,31 +161,6 @@ const hashFileLimit: FileSizeRefusal = (cause, options) => {
   });
 };
 
-const UNREADABLE_PATH_CODES = new Set([
-  "ENOENT",
-  "ENOTDIR",
-  "ELOOP",
-  "ENAMETOOLONG",
-  "EISDIR",
-]);
-
-const systemFailure = (
-  cause: Error & { code: unknown },
-  { path, field }: FailureSite,
-): AnalysisError | undefined => {
-  const code = String(cause.code);
-  if (code === "EACCES" || code === "EPERM")
-    return new AnalysisAccessDeniedError(OPERATION, path, code, { cause });
-  if (!UNREADABLE_PATH_CODES.has(code)) return undefined;
-  return new AnalysisInputError(OPERATION, { cause }, [
-    {
-      path: [field],
-      reason: "invalid_value",
-      message: `Selected artifact could not be read (${code}): ${path}.`,
-    },
-  ]);
-};
-
 /** A read's completed facts stay on whatever the failure is reported as. */
 const retainReadObservation = (
   cause: unknown,
@@ -211,15 +179,10 @@ const unityAddressablesFailureDialect = (
   fileSize: FileSizeRefusal,
   field: Field = "path",
 ): ProviderFailureDialect => {
-  const site = { path, field };
   // Provider-owned typed refusals, examined before the shared file facts.
+  // Filesystem errors on the selected file are left to the shared facts.
   const recognise = (cause: unknown) =>
-    parseFailureAnalysisError(OPERATION, path, cause) ??
-    (cause instanceof ArtifactReaderFailure
-      ? undefined
-      : cause instanceof Error && "code" in cause
-        ? systemFailure(cause, site)
-        : undefined);
+    parseFailureAnalysisError(OPERATION, path, cause);
   const unclassified = (cause: unknown, details: AnalysisErrorOptions) => {
     const failure = new ProviderAdapterError(
       UNITY_ADDRESSABLES_PROVIDER_IDENTITY.id,
