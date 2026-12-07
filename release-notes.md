@@ -1338,6 +1338,7 @@
 * share retained source-map grouping keys ([#17741](https://github.com/morluto/rea/issues/17741)) ([70581c4](https://github.com/morluto/rea/commit/70581c41e6e0f0a9e00f293b302b8e75a237f244))
 * share runtime reconciliation counts ([#17680](https://github.com/morluto/rea/issues/17680)) ([82552dd](https://github.com/morluto/rea/commit/82552ddbed8bdfd740f3982d7e7e4997a09aad15))
 * share Rust dependency section note guard ([#17823](https://github.com/morluto/rea/issues/17823)) ([3fbfb02](https://github.com/morluto/rea/commit/3fbfb02077021264085f0afad0799c59fa92ed65))
+* share selected report page construction ([#17878](https://github.com/morluto/rea/issues/17878)) ([1053783](https://github.com/morluto/rea/commit/10537833f3e9f900e746bc5e8564d79d72b0a6bf))
 * share semantic graph bucket ordering ([#17704](https://github.com/morluto/rea/issues/17704)) ([46c1fe2](https://github.com/morluto/rea/commit/46c1fe25a2f9073b1f8eae58e42efb040a2f01fc))
 * share semantic property slot writes ([#17713](https://github.com/morluto/rea/issues/17713)) ([6f6a6a4](https://github.com/morluto/rea/commit/6f6a6a44f5d48fe189f2563954095f13610c7add))
 * share skill manifest tool-count validation ([#17840](https://github.com/morluto/rea/issues/17840)) ([6020b81](https://github.com/morluto/rea/commit/6020b81a74aa07789e5898a7818ffb4ee001bc92))
