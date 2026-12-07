@@ -14,11 +14,18 @@ import {
   platformsOf,
 } from "./appleBundleAnatomy.js";
 import {
+  appleBundlePlacementSchema,
+  projectAppleBundlePlacement,
+} from "./appleBundlePlacement.js";
+import {
   isSwiftRuntimeLibrary,
   nativeRuntimeBridgeBasis,
   nativeRuntimeConvention,
 } from "../nativeConvention.js";
-import type { ParsedInventorySet } from "../artifactInventoryEvidence.js";
+import {
+  hasCompleteInventoryCoverage,
+  type ParsedInventorySet,
+} from "../artifactInventoryEvidence.js";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import {
@@ -26,6 +33,7 @@ import {
   projectCartesianCandidates,
 } from "../bridgeCandidateProjection.js";
 import {
+  applicationInventoryProjectionInputSchema,
   invalidInventoryRootFormat,
   projectedComponentSchema,
   projectionCoverage,
@@ -90,6 +98,8 @@ export const appleApplicationProjectionResultSchema = z.strictObject({
     }),
   ),
   bridge_candidate_coverage: bridgeCandidateCoverageSchema,
+  /** Omitted by historical projections, where placement was not evaluated. */
+  bundle_placement: appleBundlePlacementSchema.exactOptional(),
   coverage: projectionCoverageSchema,
   limitations: z.array(z.string()),
 });
@@ -101,9 +111,20 @@ export type AppleApplicationProjectionResult = z.infer<
 type Component = z.infer<typeof projectedComponentSchema>;
 type RootFormat = (typeof APPLE_ROOT_FORMATS)[number];
 
+export const appleApplicationProjectionInputSchema =
+  applicationInventoryProjectionInputSchema.extend({
+    include_bundle_placement: z
+      .boolean()
+      .exactOptional()
+      .describe(
+        "Include static Apple bundle placement findings and per-rule coverage.",
+      ),
+  });
+
 /** Project an already authenticated inventory without reparsing its source. */
 export const projectAppleInventory = (
   source: ParsedInventorySet,
+  includeBundlePlacement = false,
 ): Result<AppleApplicationProjectionResult, AnalysisInputError> => {
   const { evidence, inventory } = source;
   const format = inventory.manifest.root_format;
@@ -118,10 +139,15 @@ export const projectAppleInventory = (
   const { entries, limitations: unresolved } =
     projectedInventoryEntries(inventory);
   const inventoried = projectedFileComponents(entries);
-  const { roots, bundles } = projectAppleBundleAnatomy(entries, {
-    name: evidenceSubjectDisplay(evidence[0] ?? {})?.name ?? "",
-    format: rootFormat,
-  });
+  const anatomy = projectAppleBundleAnatomy(
+    entries,
+    {
+      name: evidenceSubjectDisplay(evidence[0] ?? {})?.name ?? "",
+      format: rootFormat,
+    },
+    includeBundlePlacement,
+  );
+  const { roots, bundles } = anatomy;
   const { all, unattributed } = attributeComponents(
     inventoried,
     roots,
@@ -184,6 +210,14 @@ export const projectAppleInventory = (
     runtime_families: runtimeFamilies,
     bridge_candidates: bridgeProjection.candidates,
     bridge_candidate_coverage: bridgeProjection.coverage,
+    ...(includeBundlePlacement
+      ? {
+          bundle_placement: projectAppleBundlePlacement(
+            anatomy,
+            hasCompleteInventoryCoverage(inventory, "container-entries"),
+          ),
+        }
+      : {}),
     coverage,
     limitations,
   };
