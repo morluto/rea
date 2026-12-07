@@ -719,9 +719,8 @@ const nodeIndices = (
 
 const selectFields = <Row extends object>(
   row: Row,
-  fields: (keyof Row)[] | undefined,
+  fields: readonly (keyof Row)[],
 ): Partial<Row> => {
-  if (fields === undefined) return row;
   const selected: Partial<Row> = {};
   for (const field of fields) {
     const value = row[field];
