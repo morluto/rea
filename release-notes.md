@@ -2237,6 +2237,7 @@
 * share JADX unexpected inventory controls ([#17827](https://github.com/morluto/rea/issues/17827)) ([0b0014a](https://github.com/morluto/rea/commit/0b0014af8e0a07547c85eee69333123b9712eac7))
 * share JavaScript artifact fixture directory setup ([#17729](https://github.com/morluto/rea/issues/17729)) ([f34a8e1](https://github.com/morluto/rea/commit/f34a8e1c979e159754fc5ee264a0cceb345cee2c))
 * share JavaScript AST option fixtures ([#17837](https://github.com/morluto/rea/issues/17837)) ([3f774b8](https://github.com/morluto/rea/commit/3f774b8bb153551fe9fb1e75317f5bfbe1054c8e))
+* share JavaScript directory analysis arguments ([#17881](https://github.com/morluto/rea/issues/17881)) ([48507c1](https://github.com/morluto/rea/commit/48507c1b9b268f7e958772866208d3df924b2662))
 * share JavaScript fixture analysis ([#17727](https://github.com/morluto/rea/issues/17727)) ([6d09e4c](https://github.com/morluto/rea/commit/6d09e4c5fa555c30de73a339d2400cd2dfb08f84))
 * share JavaScript return observation fixtures ([#17684](https://github.com/morluto/rea/issues/17684)) ([6f69a97](https://github.com/morluto/rea/commit/6f69a97691ee7a29eb02e827d784e60a1009d18c))
 * share MCP text result byte counting ([#17719](https://github.com/morluto/rea/issues/17719)) ([bdffac4](https://github.com/morluto/rea/commit/bdffac44f9465e572f9f77f6efe494a9ce37355e))
