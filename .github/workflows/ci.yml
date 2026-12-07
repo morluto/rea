@@ -1,4 +1,4 @@
-name: NIB compiler diagnostic
+name: NIB compiler failure replay
 
 on:
   workflow_dispatch:
@@ -6,54 +6,61 @@ on:
 permissions:
   contents: read
 
+env:
+  HUSKY: "0"
+
 jobs:
-  fixture:
+  apple-artifacts:
+    name: Real Apple artifact CLI/MCP E2E
     runs-on: macos-15
-    timeout-minutes: 8
+    # Passing runs took 10-15 minutes on macOS runners of varying speed before
+    # the discovered macOS-gated tests added about 7.5 minutes; a 15-minute
+    # budget cancelled about a third of runs. Keep a hang bounded.
+    timeout-minutes: 35
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Capture ibtool diagnostics for the native hierarchy fixture
-        shell: bash
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          package-manager-cache: false
+          node-version-file: .nvmrc
+      - name: Cache npm package downloads
+        id: npm-cache
+        uses: ./.github/actions/npm-cache
+      - run: npm ci
+      - name: Verify Apple artifact formats and metadata
+        env:
+          REA_ARTIFACT_NODE_COMPILE_CACHE: ${{ runner.temp }}/rea-artifact-node-cache
         run: |
-          sw_vers
-          xcodebuild -version
-          python3 - <<'PY'
-          from pathlib import Path
-          import hashlib, re, subprocess, tempfile
-          test = Path("tests/boundary/filesystem/nibNativeHierarchy.test.ts").read_text()
-          baseline = Path("tests/conformance/interface-builder/Main.xib").read_text()
-          field = re.search(r"`(<textField id=.*?</subviews>)`", test).group(1)
-          window = re.search(r"'(<window title=.*?<view key=\"contentView\" id=\"view\" customClass=\"NSView\">)'", test).group(1)
-          def with_field(xml):
-              return xml.replace("</subviews>", field, 1)
-          def with_window(xml):
-              return (xml.replace('<view id="view" customClass="NSView">', window, 1)
-                  .replace("</view>\n  </objects>", "</view></window>\n  </objects>", 1))
-          cases = [
-              ("baseline", baseline),
-              ("window-control", with_window(baseline)),
-              ("text-field-control", with_field(baseline)),
-              ("exact-reported-failure", with_window(with_field(baseline))),
-          ]
-          with tempfile.TemporaryDirectory() as tmp:
-              root = Path(tmp)
-              for name, xml in cases:
-                  folder = root / name
-                  location = folder / "Fixture.app" / "Contents" / "Resources"
-                  location.mkdir(parents=True)
-                  xib = folder / "Nested.xib"
-                  xib.write_text(xml, encoding="utf-8")
-                  nib = location / "Main.nib"
-                  cmd = ["/usr/bin/xcrun", "ibtool", "--errors", "--warnings", "--compile", str(nib), str(xib)]
-                  print(name, hashlib.sha256(xml.encode()).hexdigest(), flush=True)
-                  try:
-                      out = subprocess.run(cmd, capture_output=True, text=True, timeout=75)
-                      print("exit:", out.returncode, "output-present:", nib.exists(), flush=True)
-                      for stream in (out.stdout, out.stderr):
-                          if stream.strip():
-                              print(stream.replace(str(root), "<fixture>")[:8000], flush=True)
-                  except subprocess.TimeoutExpired:
-                      print("compiler timed out", flush=True)
-          PY
+          npm run build:cached
+          node scripts/verify/apple/keyed-archive.mjs
+          node scripts/verify/apple/asset-catalog.mjs
+          node scripts/verify/apple/macos-bundle.mjs
+          node scripts/verify/apple/legacy-simulator.mjs
+          node scripts/verify/apple/dispatch.mjs
+          node scripts/verify/apple/interface-builder.mjs
+      # Tests gated to macOS run in the next step; these need macOS without a gate.
+      - name: Run native Apple, iNES, and process boundary regressions
+        run: >-
+          npm run test:focused --
+          tests/acceptance/inesContainer.test.ts
+          tests/boundary/filesystem/inesArtifact.test.ts
+          tests/boundary/filesystem/inesCancellation.test.ts
+          tests/boundary/providers/hopper/bridgeBootstrapCleanup.test.ts
+          tests/boundary/providers/hopper/bridgeTargetLease.integration.test.ts
+          tests/boundary/filesystem/installScript.test.ts
+          tests/boundary/mcp/nativeSignatureTargetBindingMcp.test.ts
+          src/process/capture/FilesystemSnapshot.test.ts
+          tests/process-global/filesystemSnapshotFallbackCancellation.test.ts
+          tests/boundary/process/directAnalysisSignals.test.ts
+          tests/boundary/process/processCaptureLifecycle.test.ts
+          tests/boundary/mcp/sessionMcp.test.ts
+      # Linux lanes skip every test gated to macOS, so this lane discovers and
+      # runs all of them rather than a hand-picked list.
+      - name: Record Xcode and macOS
+        run: sw_vers && xcodebuild -version
+      - name: Run every macOS-gated test
+        run: |
+          tests="$(node scripts/ci/darwin-gated-tests.mjs)"
+          npm run test:focused -- $tests

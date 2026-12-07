@@ -63,7 +63,24 @@ const compileNestedViews = async (
     "--compile",
     nib,
     xib,
-  ]);
+  ]).catch((failure: unknown) => {
+    if (failure instanceof Error) {
+      const detail = failure as NodeJS.ErrnoException & {
+        signal?: string;
+        killed?: boolean;
+        stdout?: string;
+        stderr?: string;
+      };
+      const show = (value: unknown) =>
+        typeof value === "string" ? value.replaceAll(root, "<fixture>").slice(0, 8000) : value;
+      console.error("NIB_COMPILER_DIAGNOSTIC", JSON.stringify({
+        depth, withWindow, withTextField,
+        code: detail.code, signal: detail.signal, killed: detail.killed,
+        stdout: show(detail.stdout), stderr: show(detail.stderr),
+      }));
+    }
+    throw failure;
+  });
   return { bundle, archive: decodeNibArchive(await readFile(nib)) };
 };
 
