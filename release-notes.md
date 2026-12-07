@@ -2114,6 +2114,7 @@
 * reuse cooperative step completion helper ([#17750](https://github.com/morluto/rea/issues/17750)) ([e2cd5e0](https://github.com/morluto/rea/commit/e2cd5e0d706a0c33c18f21dded3e07de02e7ac3d))
 * reuse JavaScript view fixture provider metadata ([#17745](https://github.com/morluto/rea/issues/17745)) ([3c0316d](https://github.com/morluto/rea/commit/3c0316d5a15fefc36335bbcf63851d90c89cc5c0))
 * reuse native matching inventory Evidence ([#17739](https://github.com/morluto/rea/issues/17739)) ([e547f2a](https://github.com/morluto/rea/commit/e547f2ae60bf0a1ae9752f1a1c4cb30c2e324576))
+* reuse Python marshal fixture encoders ([#17790](https://github.com/morluto/rea/issues/17790)) ([9dbc136](https://github.com/morluto/rea/commit/9dbc13680a4d077e397b1843a9ac8eee6741883d))
 * reuse reference source file fixtures ([#17676](https://github.com/morluto/rea/issues/17676)) ([0f0abcb](https://github.com/morluto/rea/commit/0f0abcb15b89cf22ca67a493e1d72e89e4bddaf2))
 * reuse the artifact comparison fixture for FIT ([#16926](https://github.com/morluto/rea/issues/16926)) ([fc99468](https://github.com/morluto/rea/commit/fc9946838e71af3a3c9534d53369bfa35674e685))
 * reuse the artifact entry collector ([#17721](https://github.com/morluto/rea/issues/17721)) ([7e86e46](https://github.com/morluto/rea/commit/7e86e46e9abbd38b59a4a9a97da3b82ff7804ee3))
