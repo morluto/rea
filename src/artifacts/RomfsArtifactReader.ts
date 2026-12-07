@@ -73,13 +73,10 @@ export class RomfsArtifactReader extends PositionalArtifactReader<
   }
 
   formatMetadata(): RomfsMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined
-      ? undefined
-      : {
-          ...metadata,
-          superblock_checksum: { ...metadata.superblock_checksum },
-        };
+    return this.snapshotMetadata((metadata) => ({
+      ...metadata,
+      superblock_checksum: { ...metadata.superblock_checksum },
+    }));
   }
 
   protected override contentRefusal(
