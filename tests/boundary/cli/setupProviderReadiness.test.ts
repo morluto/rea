@@ -1,4 +1,4 @@
-import { access, mkdir, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { z } from "zod";
@@ -117,5 +117,48 @@ cliTest.skipIf(process.platform === "win32")(
       ]),
     });
     await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
+
+cliTest.for(["queue", "completed"] as const)(
+  "setup keeps the explicitly selected Ghidra %s checkpoint mode in the client registration",
+  async (checkpointMode, { cli }) => {
+    const home = await createTestTempDirectory("rea-setup-checkpoint-mode-");
+    const directory = join(home, "checkpoints");
+    const result = await cli.run({
+      arguments: [
+        "setup",
+        "--client",
+        "cursor",
+        "--no-skill",
+        "--yes",
+        "--json",
+      ],
+      cwd: home,
+      environment: {
+        HOME: home,
+        USERPROFILE: home,
+        XDG_CONFIG_HOME: join(home, ".config"),
+        XDG_DATA_HOME: join(home, ".local/share"),
+        XDG_CACHE_HOME: join(home, ".cache"),
+        GHIDRA_INSTALL_DIR: join(home, "missing-ghidra"),
+        REA_GHIDRA_CHECKPOINT_DIR: directory,
+        REA_GHIDRA_CHECKPOINT_MODE: checkpointMode,
+      },
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const registration = JSON.parse(
+      await readFile(join(home, ".cursor/mcp.json"), "utf8"),
+    );
+    expect(registration).toMatchObject({
+      mcpServers: {
+        rea: {
+          env: {
+            REA_GHIDRA_CHECKPOINT_DIR: directory,
+            REA_GHIDRA_CHECKPOINT_MODE: checkpointMode,
+          },
+        },
+      },
+    });
   },
 );
