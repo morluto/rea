@@ -49,7 +49,7 @@ export const orderedViewRowIndices = (
 
 /** Page in source order unless given an ordered array of valid, unique source indices. */
 export const selectViewRows = <Source, Row>(
-  rows: readonly Source[],
+  rows: ArrayLike<Source>,
   view: { readonly offset: number; readonly limit: number },
   matches: ((row: Source, index: number) => boolean) | undefined,
   project: (row: Source, index: number) => Row,
