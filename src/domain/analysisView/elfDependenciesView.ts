@@ -1,4 +1,4 @@
-import { completeSummaryView } from "./analysisViewBase.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
@@ -6,7 +6,6 @@ import {
   elfDependenciesReportSchema,
   elfDependenciesSchema,
 } from "../native/elfDependencies.js";
-import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -16,10 +15,7 @@ import {
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { nameFilter, namePrefixesSchema } from "./namePrefixFilter.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
   indexedRow,
   filterSet,
@@ -196,13 +192,7 @@ export const projectElfDependenciesView = (
     return completeSummaryView(shared, view, summary, report.needed.length);
   const indices = filterSet(view.indices);
   const finishPage = <Row>(selected: { rows: Row[]; total: number }) =>
-    ok({
-      ...shared,
-      kind: "elf-dependencies" as const,
-      view,
-      dependencies: summary,
-      ...selectedViewPage(view.offset, selected),
-    });
+    selectedReportView(shared, view, { dependencies: summary }, selected);
   if (view.collection === "issues")
     return finishPage(
       selectViewRows(report.issues, view, undefined, indexedRow, indices),

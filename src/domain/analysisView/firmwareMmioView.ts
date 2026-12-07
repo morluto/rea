@@ -1,4 +1,4 @@
-import { completeSummaryView } from "./analysisViewBase.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { z } from "zod";
 import {
   firmwareMmioAccessKindSchema,
@@ -7,11 +7,7 @@ import {
   type FirmwareMmioAccess,
   type FirmwareMmioPeripheralGroup,
 } from "../firmware/firmwareMmio.js";
-import { ok } from "../result.js";
-import {
-  boundedViewLimitations,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   createAnalysisViewResultReader,
@@ -191,11 +187,5 @@ export const projectFirmwareMmioView = (
       : view.collection === "peripheral_groups"
         ? selectViewRows(r.peripheral_groups, view, filter, indexedRow)
         : selectViewRows(r.anomalies, view, undefined, anomalyRow);
-  return ok({
-    ...shared,
-    kind: "firmware-mmio" as const,
-    view,
-    mmio: context,
-    ...selectedViewPage(view.offset, selected),
-  });
+  return selectedReportView(shared, view, { mmio: context }, selected);
 };

@@ -1,8 +1,7 @@
-import { completeSummaryView } from "./analysisViewBase.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { pythonPycSchema } from "../python/pythonPyc.js";
-import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -11,10 +10,7 @@ import {
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
   filterSet,
   matchingViewFields,
@@ -96,11 +92,5 @@ export const projectPythonPycView = (
     }),
     filterSet(view.indices),
   );
-  return ok({
-    ...shared,
-    kind: "python-pyc" as const,
-    view,
-    pyc: summary,
-    ...selectedViewPage(view.offset, selected),
-  });
+  return selectedReportView(shared, view, { pyc: summary }, selected);
 };

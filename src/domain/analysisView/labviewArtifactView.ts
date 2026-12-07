@@ -1,3 +1,4 @@
+import { selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
@@ -16,7 +17,6 @@ import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
   completeWithinViewCoverage,
-  selectedViewPage,
 } from "./analysisViewCoverage.js";
 import { selectViewRows } from "./selectViewRows.js";
 
@@ -178,13 +178,7 @@ export const projectLabviewArtifactView = (
         )
       : selectSections(r, index, view);
 
-  return ok({
-    ...shared,
-    kind: "labview-artifact" as const,
-    view,
-    labview: facts,
-    ...selectedViewPage(view.offset, selected),
-  });
+  return selectedReportView(shared, view, { labview: facts }, selected);
 };
 
 /** Build section rows only for the requested page, from the shared index. */
