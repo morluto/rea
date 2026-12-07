@@ -1,4 +1,4 @@
-import { insideArtifact } from "./artifactRange.js";
+import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { PeImportsPort } from "../../ports/binaryDiagnostics/PeImportsPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -40,31 +40,22 @@ export class PeImportsService {
         validateReport: (report, input) =>
           report.artifact.path === input.path && validReport(report, input),
         buildEvidence: (value, identity, parameters) =>
-          observedPeEvidence(value, identity, OPERATION, parameters, [
-            ...fileRange(value.import_directory),
-            ...fileRange(value.delay_import_directory),
-          ]),
+          observedPeEvidence(
+            value,
+            identity,
+            OPERATION,
+            parameters,
+            [
+              ...(value.import_directory?.locations ?? []),
+              ...(value.delay_import_directory?.locations ?? []),
+            ].map(artifactRangeLocation),
+          ),
       },
       rawInput,
       options,
     );
   }
 }
-
-const fileRange = (
-  directory: PeImports["import_directory"],
-): readonly {
-  kind: "file-offset-range";
-  start: number;
-  end: number;
-}[] =>
-  directory === null
-    ? []
-    : directory.locations.map(({ offset, bytes }) => ({
-        kind: "file-offset-range" as const,
-        start: offset,
-        end: offset + bytes,
-      }));
 
 const validReport = (
   report: PeImports,
