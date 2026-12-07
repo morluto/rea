@@ -2102,6 +2102,7 @@
 * **setup:** share Vibe registration status fixtures ([#16605](https://github.com/morluto/rea/issues/16605)) ([941f9d3](https://github.com/morluto/rea/commit/941f9d30740ac5145a9d7874f72411fbe8afe234))
 * **setup:** use owned launchers in uninstall fixtures ([#15296](https://github.com/morluto/rea/issues/15296)) ([fcdb137](https://github.com/morluto/rea/commit/fcdb1371205c576b1c0300066a7f44aeb20f7110))
 * share artifact entry and coverage collection ([#16937](https://github.com/morluto/rea/issues/16937)) ([f97e823](https://github.com/morluto/rea/commit/f97e823e7d4cc5ad008001b2447c2ac0a9568366))
+* share CDP frame-tree sequence fixtures ([#17695](https://github.com/morluto/rea/issues/17695)) ([5d33f12](https://github.com/morluto/rea/commit/5d33f12faa41202a30cad4b7a79a3000d89b3a09))
 * share completed task fixture rows ([#17624](https://github.com/morluto/rea/issues/17624)) ([80bc9fb](https://github.com/morluto/rea/commit/80bc9fbd59326e7927e878b10bcc6e6203a85434))
 * share contact fixture opening reads ([#17627](https://github.com/morluto/rea/issues/17627)) ([8d17840](https://github.com/morluto/rea/commit/8d178400173715363024d131b6800c4edeed80f5))
 * share desktop note checkpoint fixtures ([#17682](https://github.com/morluto/rea/issues/17682)) ([3c0e9d8](https://github.com/morluto/rea/commit/3c0e9d8323878beb2b099b2b32e38302a5f6cc26))
