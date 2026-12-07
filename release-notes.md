@@ -1260,6 +1260,7 @@
 * share Interface Builder summary counts ([#17635](https://github.com/morluto/rea/issues/17635)) ([781cb3a](https://github.com/morluto/rea/commit/781cb3aa1d16f762ba2f08a42f8da4486ecc8001))
 * share JavaScript fact property projection ([#17649](https://github.com/morluto/rea/issues/17649)) ([fd5e907](https://github.com/morluto/rea/commit/fd5e907f5b703812954e71db786e7afa92a250d2))
 * share optional provider reporting calls ([#17686](https://github.com/morluto/rea/issues/17686)) ([7682e65](https://github.com/morluto/rea/commit/7682e6562072fc72e08934652f62379a59e60dd8))
+* share runtime reconciliation counts ([#17680](https://github.com/morluto/rea/issues/17680)) ([82552dd](https://github.com/morluto/rea/commit/82552ddbed8bdfd740f3982d7e7e4997a09aad15))
 * share the environment empty container check ([#17647](https://github.com/morluto/rea/issues/17647)) ([1de91a4](https://github.com/morluto/rea/commit/1de91a40c913f0d6e554a38ae00688b58347df8f))
 * share the plist scalar limitation check ([#17625](https://github.com/morluto/rea/issues/17625)) ([5a54121](https://github.com/morluto/rea/commit/5a54121ff5d491d45f77c8cad86fc3e3903da520))
 * share web inference source locations ([#17673](https://github.com/morluto/rea/issues/17673)) ([c8cc947](https://github.com/morluto/rea/commit/c8cc94734cb7c8e15eb0d4437ce5b7bbcc0f32b9))
