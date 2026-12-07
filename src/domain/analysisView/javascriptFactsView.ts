@@ -387,9 +387,7 @@ const projectIndexedFacts = (
     return selectViewRows(index.all, view, undefined, project);
   if (buckets.length === 0) return { rows: [], total: 0 };
   if (buckets.length === 1)
-    return selectViewRows(buckets[0]!, view, undefined, (ordinal) =>
-      project(index.all[ordinal]!),
-    );
+    return selectViewRows(index.all, view, undefined, project, buckets[0]!);
   let total = 0;
   for (const bucket of buckets) total += bucket.length;
   if (view.offset >= total || view.limit <= 0) return { rows: [], total };
