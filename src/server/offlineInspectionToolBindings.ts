@@ -44,6 +44,7 @@ import type { OciImageLayoutService } from "../application/oci/OciImageLayoutSer
 import type { PythonPycService } from "../application/python/PythonPycService.js";
 import type { BamlService } from "../application/managed/BamlService.js";
 import type { ProtobufDescriptorsService } from "../application/managed/ProtobufDescriptorsService.js";
+import type { ManagedFeatureInventoryService } from "../application/managed/ManagedFeatureInventoryService.js";
 import type { ReleaseExposureService } from "../application/releaseExposure/ReleaseExposureService.js";
 import type { RustBinaryService } from "../application/rust/RustBinaryService.js";
 import type { SqliteDatabaseService } from "../application/sqlite/SqliteDatabaseService.js";
@@ -270,6 +271,9 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
   protobufDescriptors: ((service) => ({
     recover_protobuf_descriptors: applicationSummary(service),
   })) satisfies Bind<ProtobufDescriptorsService>,
+  managedFeatureInventory: ((service) => ({
+    inventory_managed_features: applicationSummary(service),
+  })) satisfies Bind<ManagedFeatureInventoryService>,
   erlangBeam: ((service) => ({
     inspect_erlang_beam: applicationSummary(service),
   })) satisfies Bind<BeamService>,

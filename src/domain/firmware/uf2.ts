@@ -7,7 +7,11 @@ import {
   type ArenaRun,
   type RunConflict,
 } from "./addressRuns.js";
-import type { RegionDecodeFailure, RegionDecoder } from "./regionDecoder.js";
+import {
+  regionFileSizeLimit,
+  type RegionDecodeFailure,
+  type RegionDecoder,
+} from "./regionDecoder.js";
 import { UF2_FAMILY_REGISTRY, uf2FamilyName } from "./uf2Families.js";
 import { byteToHex } from "../../kernel/byteToHex.js";
 
@@ -119,15 +123,8 @@ export const hasUf2Block = (prefix: Uint8Array): boolean =>
 export const createUf2Decoder = (
   fileBytes: number,
 ): Result<RegionDecoder<Uf2Image>, RegionDecodeFailure> =>
-  Number.isSafeInteger(fileBytes) &&
-  fileBytes >= 0 &&
-  fileBytes <= UF2_MAX_FILE_BYTES
-    ? ok(new StreamingUf2Decoder(fileBytes))
-    : err({
-        kind: "limit",
-        boundary: "file-size",
-        message: `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(UF2_MAX_FILE_BYTES)}-byte (128 MiB) ceiling`,
-      });
+  regionFileSizeLimit(fileBytes, UF2_MAX_FILE_BYTES) ??
+  ok(new StreamingUf2Decoder(fileBytes));
 
 /** Absent numbers, and groups whose numbers appear at unequal address counts. */
 const numberingFacts = (groups: Iterable<NumberingGroup>): NumberingFacts => {

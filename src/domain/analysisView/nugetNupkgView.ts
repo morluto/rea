@@ -1,17 +1,11 @@
-import { artifactSummaryViewFields } from "./analysisViewBase.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { artifactSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import { nugetNupkgSchema } from "../nuget/nupkg.js";
-import { ok } from "../result.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
+import type { AdmittedView } from "./analysisViewShape.js";
 import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { boundedViewLimitations } from "./analysisViewCoverage.js";
+  createSummaryReportReader,
+  type AnalysisViewParent,
+} from "./analysisViewParent.js";
 
 /** Package identity and counts; member rows and dependencies stay in the complete parent. */
 export const nugetNupkgSummarySchema = nugetNupkgSchema
@@ -30,21 +24,19 @@ export const nugetNupkgSummarySchema = nugetNupkgSchema
     limitation_count: z.int().nonnegative(),
   });
 
-const readReport = createAnalysisViewResultReader(nugetNupkgSchema);
+const readReport = createSummaryReportReader(
+  nugetNupkgSchema,
+  "NuGet package Evidence supports the summary view.",
+);
 
 /** Summarize retained NuGet package facts without reopening the .nupkg. */
 export const projectNugetNupkgView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
 ) => {
-  const view = ownedView<SummaryAnalysisView>(admitted, "summary");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "NuGet package Evidence supports the summary view.",
-    );
-  const parsed = readReport(parent);
+  const parsed = readReport(parent, admitted);
   if (!parsed.ok) return parsed;
-  const report = parsed.value;
+  const { view, report } = parsed.value;
   const summary = {
     artifact: report.artifact,
     identity: report.identity,
@@ -60,16 +52,10 @@ export const projectNugetNupkgView = (
     content_count: report.contents.length,
     limitation_count: report.limitations.length,
   };
-  const { artifact, ...fields } = artifactSummaryViewFields(
-    view,
+  return artifactSummaryView(parent, view, {
+    operation: "inspect_nuget_nupkg",
     summary,
-    summary.content_count,
-  );
-  return ok({
-    ...viewParentIdentity(parent, "inspect_nuget_nupkg"),
-    artifact,
-    limitations: boundedViewLimitations(parent, report.limitations),
-    unknowns: [],
-    ...fields,
+    examined: summary.content_count,
+    reportLimitations: report.limitations,
   });
 };

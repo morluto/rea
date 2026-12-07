@@ -39,100 +39,93 @@ export const apiContractViewContextSchema = apiContractSchema.omit({
   diagnostics: true,
   limitations: true,
 });
+const requiredFields = {
+  operations: {
+    operation_id: true,
+    operation_key: true,
+    source_pointer: true,
+    state: true,
+    reason: true,
+  },
+  pathReferences: {
+    reference_id: true,
+    source_pointer: true,
+    state: true,
+    credential_redacted: true,
+  },
+  diagnostics: { diagnostic_id: true, source_pointer: true, code: true },
+} as const;
 export const apiContractViewItemsSchema = z.union([
   z.array(
-    apiContractOperationSchema.partial().required({
-      operation_id: true,
-      operation_key: true,
-      source_pointer: true,
-      state: true,
-      reason: true,
-    }),
+    apiContractOperationSchema.partial().required(requiredFields.operations),
   ),
   z.array(
-    apiContractPathReferenceSchema.partial().required({
-      reference_id: true,
-      source_pointer: true,
-      state: true,
-      credential_redacted: true,
-    }),
-  ),
-  z.array(
-    apiContractDiagnosticSchema
+    apiContractPathReferenceSchema
       .partial()
-      .required({ diagnostic_id: true, source_pointer: true, code: true }),
+      .required(requiredFields.pathReferences),
+  ),
+  z.array(
+    apiContractDiagnosticSchema.partial().required(requiredFields.diagnostics),
   ),
 ]);
 const readReport = createAnalysisViewResultReader(
   z.union([apiContractSchema, graphqlContractSchema]),
 );
-const selectOperations = (
-  report: ApiContract,
-  view: Extract<
-    z.output<typeof apiContractViewRequestSchema>,
-    { collection: "operations" }
-  >,
-) => {
-  const fields = view.fields ?? ["method", "path", "declared_id"];
-  return selectViewRows(
-    report.operations,
-    view,
-    matchingViewFields<ApiContract["operations"][number]>([
-      ["operation_id", view.operation_ids],
-      ["operation_key", view.operation_keys],
-      ["method", view.methods],
-      ["path", view.paths],
-      ["state", view.states],
-      ["declared_id", view.declared_ids],
-    ]),
-    (row) => ({
-      ...pickFields(row, fields),
-      operation_id: row.operation_id,
-      operation_key: row.operation_key,
-      source_pointer: row.source_pointer,
-      state: row.state,
-      reason: row.reason,
-    }),
-  );
-};
-
 const selectRows = (
   report: ApiContract,
   view: z.output<typeof apiContractViewRequestSchema>,
 ) => {
-  if (view.collection === "operations") return selectOperations(report, view);
-  if (view.collection === "path-item-references") {
-    const fields = view.fields ?? ["path", "reference", "target_pointer"];
-    return selectViewRows(
-      report.path_item_references,
-      view,
-      matchingViewFields<ApiContract["path_item_references"][number]>([
-        ["reference_id", view.reference_ids],
+  const select = <
+    Row extends Record<string, unknown>,
+    Key extends keyof Row & string,
+  >(
+    rows: readonly Row[],
+    filters: readonly [keyof Row, readonly string[] | undefined][],
+    defaults: readonly string[],
+    required: Readonly<Record<Key, true>>,
+  ) => {
+    const fields = [...(view.fields ?? defaults), ...Object.keys(required)];
+    return selectViewRows(rows, view, matchingViewFields(filters), (row) => {
+      const selected = pickFields(row, fields) as Partial<Row> & Pick<Row, Key>;
+      if (
+        view.collection === "path-item-references" &&
+        row.reason !== undefined
+      )
+        Object.assign(selected, { reason: row.reason });
+      return selected;
+    });
+  };
+  if (view.collection === "operations") {
+    return select(
+      report.operations,
+      [
+        ["operation_id", view.operation_ids],
+        ["operation_key", view.operation_keys],
+        ["method", view.methods],
+        ["path", view.paths],
         ["state", view.states],
-      ]),
-      (row) => ({
-        ...pickFields(row, fields),
-        reference_id: row.reference_id,
-        source_pointer: row.source_pointer,
-        state: row.state,
-        credential_redacted: row.credential_redacted,
-        ...(row.reason === undefined ? {} : { reason: row.reason }),
-      }),
+        ["declared_id", view.declared_ids],
+      ],
+      ["method", "path", "declared_id"],
+      requiredFields.operations,
     );
   }
-  const fields = view.fields ?? ["message"];
-  return selectViewRows(
+  if (view.collection === "path-item-references") {
+    return select(
+      report.path_item_references,
+      [
+        ["reference_id", view.reference_ids],
+        ["state", view.states],
+      ],
+      ["path", "reference", "target_pointer"],
+      requiredFields.pathReferences,
+    );
+  }
+  return select(
     report.diagnostics,
-    view,
-    matchingViewFields<ApiContract["diagnostics"][number]>([
-      ["code", view.codes],
-    ]),
-    (row) => ({
-      ...pickFields(row, fields),
-      diagnostic_id: row.diagnostic_id,
-      source_pointer: row.source_pointer,
-      code: row.code,
-    }),
+    [["code", view.codes]],
+    ["message"],
+    requiredFields.diagnostics,
   );
 };
 

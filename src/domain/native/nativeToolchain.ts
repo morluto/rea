@@ -835,29 +835,23 @@ export const classifyToolchainMarkers = (
       },
     };
   }
-  if (supported.length > 1)
-    return {
-      candidates,
-      verdict: {
-        status: "unknown",
-        language: null,
-        confidence: null,
-        unknown_reason: "conflicting_markers",
-        version: null,
-        basis: `Markers support more than one toolchain: ${supported.map((candidate) => LANGUAGE_LABELS[candidate.language]).join(", ")}.`,
-      },
-    };
+  const conflicting = supported.length > 1;
+  const noMarkers = candidates.length === 0;
   return {
     candidates,
     verdict: {
       status: "unknown",
       language: null,
       confidence: null,
-      unknown_reason:
-        candidates.length === 0 ? "no_markers" : "insufficient_markers",
+      unknown_reason: conflicting
+        ? "conflicting_markers"
+        : noMarkers
+          ? "no_markers"
+          : "insufficient_markers",
       version: null,
-      basis:
-        candidates.length === 0
+      basis: conflicting
+        ? `Markers support more than one toolchain: ${supported.map((candidate) => LANGUAGE_LABELS[candidate.language]).join(", ")}.`
+        : noMarkers
           ? "No listed Nim, Zig, GHC, OCaml or D marker was observed in the examined bytes."
           : "Observed markers are too few or too weak: a toolchain needs two distinct markers, one of them strong.",
     },

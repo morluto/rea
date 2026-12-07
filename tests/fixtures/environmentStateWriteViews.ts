@@ -174,6 +174,15 @@ export const RESTAMPED_ROWS: readonly TimedCaptureRow[] = [
   ],
 ];
 
+const putAndReadBack = (
+  path: string,
+  body: Required<TimedCaptureRow>[2],
+  request: TimedCaptureRow[4],
+): TimedCaptureRow[] => [
+  ["PUT", path, body, 200, request],
+  ["GET", path, body],
+];
+
 /** One save leaves its slug as sent; the other demonstrates regeneration, in either recording order. */
 export const slugSaveRows = (
   derivedFirst: boolean,
@@ -181,21 +190,12 @@ export const slugSaveRows = (
 ): readonly TimedCaptureRow[] => {
   const saved = { ...SEED_TAGS[0]!, ...(customSlug ? { slug: "custom" } : {}) };
   const renamed = springTideTables();
-  const saves: TimedCaptureRow[][] = [
-    [
-      ["PUT", "/api/tags/1", saved, 200, saved],
-      ["GET", "/api/tags/1", saved],
-    ],
-    [
-      [
-        "PUT",
-        "/api/tags/2",
-        renamed,
-        200,
-        { ...SEED_TAGS[1]!, name: renamed.name },
-      ],
-      ["GET", "/api/tags/2", renamed],
-    ],
+  const saves = [
+    putAndReadBack("/api/tags/1", saved, saved),
+    putAndReadBack("/api/tags/2", renamed, {
+      ...SEED_TAGS[1]!,
+      name: renamed.name,
+    }),
   ];
   return [
     ...STALE_SLUG_ROWS.slice(0, 3),
@@ -240,15 +240,9 @@ export const clockSaveRows = (
     title: "Fresh save",
     updated_at: bookClock(freshIndex),
   };
-  const saves: TimedCaptureRow[][] = [
-    [
-      ["PUT", "/api/posts/1", saved, 200, saved],
-      ["GET", "/api/posts/1", saved],
-    ],
-    [
-      ["PUT", "/api/posts/2", stamped, 200, { ...fresh, title: stamped.title }],
-      ["GET", "/api/posts/2", stamped],
-    ],
+  const saves = [
+    putAndReadBack("/api/posts/1", saved, saved),
+    putAndReadBack("/api/posts/2", stamped, { ...fresh, title: stamped.title }),
   ];
   return [
     ["GET", "/api/posts", [held, fresh]],

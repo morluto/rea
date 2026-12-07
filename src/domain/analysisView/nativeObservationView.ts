@@ -229,19 +229,21 @@ const contextRows = (
           rows: selectedRows(source.limitations, view, textRow),
         },
       };
-    case "result-limitations":
-      return {
+    case "result-limitations": {
+      const { result_limitations: limitations } = source;
+      const context = {
         facet: view.facet,
         view: { ...view, facet: view.facet },
-        total: source.result_limitations?.length ?? null,
-        items: {
-          type: "result-limitations" as const,
-          rows:
-            source.result_limitations === null
-              ? null
-              : selectedRows(source.result_limitations, view, textRow),
-        },
       };
+      const items = { type: "result-limitations" as const };
+      return limitations === null
+        ? { ...context, total: null, items: { ...items, rows: null } }
+        : {
+            ...context,
+            total: limitations.length,
+            items: { ...items, rows: selectedRows(limitations, view, textRow) },
+          };
+    }
   }
 };
 
@@ -296,36 +298,22 @@ export const projectNativeObservationView = (
       kind: "native-context" as const,
       parent_operation: source.value.operation,
     };
-    if (selected.facet === "result-limitations") {
-      const { total, ...page } = selected;
+    if (selected.total === null) {
+      const { total: _total, ...page } = selected;
       return ok({
         ...shared,
         ...page,
-        coverage:
-          total === null
-            ? unavailableViewCoverage()
-            : pageViewCoverage(
-                view.offset,
-                page.items.rows?.length ?? 0,
-                total,
-              ),
-        unknowns:
-          total === null
-            ? [
-                "Result limitations are not applicable to this primitive observation; null does not report an examined empty list.",
-              ]
-            : common.unknowns,
+        coverage: unavailableViewCoverage(),
+        unknowns: [
+          "Result limitations are not applicable to this primitive observation; null does not report an examined empty list.",
+        ],
       });
     }
     const { total, ...page } = selected;
     return ok({
       ...shared,
       ...page,
-      coverage: pageViewCoverage(
-        view.offset,
-        page.items.rows?.length ?? 0,
-        total,
-      ),
+      coverage: pageViewCoverage(view.offset, page.items.rows.length, total),
     });
   }
   const selection = view.kind === "summary" ? { offset: 0, limit: 64 } : view;

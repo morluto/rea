@@ -70,13 +70,15 @@ const JAVA: GhidraJavaObservation = {
   runtime: "jdk",
 };
 
+const readPropertiesAt = (expectedPath: string) => (path: string) =>
+  path === expectedPath
+    ? `application.version=${SUPPORTED_GHIDRA_VERSION}\napplication.java.min=${String(SUPPORTED_GHIDRA_JAVA_MAJOR)}\n`
+    : undefined;
+
 const host = (
   overrides: Partial<GhidraInstallationHost> = {},
 ): GhidraInstallationHost => ({
-  readText: (path) =>
-    path === PROPERTIES
-      ? `application.version=${SUPPORTED_GHIDRA_VERSION}\napplication.java.min=${String(SUPPORTED_GHIDRA_JAVA_MAJOR)}\n`
-      : undefined,
+  readText: readPropertiesAt(PROPERTIES),
   executable: (path) =>
     path === HEADLESS || path === MAC_DECOMPILER || path === LINUX_DECOMPILER,
   probeJava: () => javaProbeOk<GhidraJavaObservation>(JAVA),
@@ -480,10 +482,7 @@ describe("Ghidra Windows installation commitment", () => {
     const windowsHost: GhidraInstallationHost = {
       platform: "win32",
       architecture: "x64",
-      readText: (path) =>
-        path === WINDOWS_PROPERTIES
-          ? `application.version=${SUPPORTED_GHIDRA_VERSION}\napplication.java.min=${String(SUPPORTED_GHIDRA_JAVA_MAJOR)}\n`
-          : undefined,
+      readText: readPropertiesAt(WINDOWS_PROPERTIES),
       executable: (path) =>
         path === WINDOWS_HEADLESS || path === WINDOWS_DECOMPILER,
       probeJava: (command, environment) => {
@@ -556,10 +555,7 @@ describe("Ghidra Windows installation commitment", () => {
         {
           platform: "win32",
           architecture: "x64",
-          readText: (candidate) =>
-            candidate === WINDOWS_PROPERTIES
-              ? `application.version=${SUPPORTED_GHIDRA_VERSION}\napplication.java.min=${String(SUPPORTED_GHIDRA_JAVA_MAJOR)}\n`
-              : undefined,
+          readText: readPropertiesAt(WINDOWS_PROPERTIES),
           executable: (candidate) =>
             candidate === javaExe ||
             candidate === WINDOWS_HEADLESS ||
@@ -607,10 +603,7 @@ describe("Ghidra Windows installation commitment", () => {
         {
           platform: "win32",
           architecture: "x64",
-          readText: (candidate) =>
-            candidate === WINDOWS_PROPERTIES
-              ? `application.version=${SUPPORTED_GHIDRA_VERSION}\napplication.java.min=${String(SUPPORTED_GHIDRA_JAVA_MAJOR)}\n`
-              : undefined,
+          readText: readPropertiesAt(WINDOWS_PROPERTIES),
           // Accepting the resolved candidate keeps this a control: only a search
           // that skips relative entries can stay on the bare command.
           executable: (candidate) =>
