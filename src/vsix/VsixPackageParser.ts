@@ -556,12 +556,8 @@ const parseVsixManifestDocument = (
               logical === null ? null : presentPaths.has(logical.toLowerCase()),
           };
         });
-  const metadataText = (name: string) => {
-    const element = metadataChild(name);
-    return element === undefined ? null : xmlTrimmedDirectText(element);
-  };
-  const displayName = metadataText("DisplayName");
-  const description = metadataText("Description");
+  const displayName = xmlTrimmedDirectText(metadataChild("DisplayName"));
+  const description = xmlTrimmedDirectText(metadataChild("Description"));
   const identityAttribute = (name: string) =>
     identityElement === undefined
       ? null
