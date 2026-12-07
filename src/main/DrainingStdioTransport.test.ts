@@ -507,3 +507,45 @@ it("releases publication admission after a response write exceeds the EOF deadli
     await server.close();
   }
 });
+
+it("finishes EOF drain when cancellation preceded the response write", async () => {
+  const stdin = new PassThrough();
+  let finishWrite: (() => void) | undefined;
+  const stdout = new Writable({
+    highWaterMark: 1,
+    write(_chunk, _encoding, callback) {
+      finishWrite = callback;
+    },
+  });
+  const transport = new DrainingStdioTransport(stdin, stdout);
+  const received: JSONRPCMessage[] = [];
+  transport.onmessage = (message) => received.push(message);
+  let closed = false;
+  transport.onclose = () => {
+    closed = true;
+  };
+  await transport.start();
+  stdin.write('{"jsonrpc":"2.0","id":1,"method":"tools/call"}\n');
+  stdin.write(
+    '{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}\n',
+  );
+  expect(received).toHaveLength(2);
+  const sending = transport.send({ jsonrpc: "2.0", id: 1, result: {} });
+  stdin.end();
+  try {
+    // Let the EOF drain check run while the write is still held.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(closed).toBe(false);
+    const completeWrite = finishWrite;
+    finishWrite = undefined;
+    completeWrite?.();
+    await sending;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(closed).toBe(true);
+  } finally {
+    finishWrite?.();
+    await transport.close();
+    await sending.catch(() => undefined);
+  }
+});

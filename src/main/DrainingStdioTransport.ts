@@ -163,9 +163,10 @@ export class DrainingStdioTransport implements Transport {
 
   private settlePending(id: RequestId): void {
     const count = this.pendingCounts.get(id);
-    if (count === undefined) return;
-    if (count <= 1) this.pendingCounts.delete(id);
-    else this.pendingCounts.set(id, count - 1);
+    if (count !== undefined) {
+      if (count <= 1) this.pendingCounts.delete(id);
+      else this.pendingCounts.set(id, count - 1);
+    }
     if (
       this.stdinEnded &&
       this.pendingCounts.size === 0 &&
@@ -307,6 +308,3 @@ export const createDrainingStdioServe =
         onDeliveryError,
       }),
     });
-
-/** Serve MCP over stdio while draining admitted requests on stdin EOF. */
-export const serveDrainingStdio: McpServe = createDrainingStdioServe();
