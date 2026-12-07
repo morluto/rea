@@ -1441,6 +1441,7 @@
 * share source-map declaration count increments ([#17696](https://github.com/morluto/rea/issues/17696)) ([c0e4a24](https://github.com/morluto/rea/commit/c0e4a24c4953c61d7973442280773975df7f5e8b))
 * share source-map decoder close errors ([#18005](https://github.com/morluto/rea/issues/18005)) ([c45c300](https://github.com/morluto/rea/commit/c45c3000627e9a995ddf49772ac70ad98b01a02c))
 * share source-to-bundle path matching ([#17735](https://github.com/morluto/rea/issues/17735)) ([66d6026](https://github.com/morluto/rea/commit/66d6026e70037523e7d523501d3fc85e63483873))
+* share stable ELF artifact inspection ([#18015](https://github.com/morluto/rea/issues/18015)) ([fef7eaf](https://github.com/morluto/rea/commit/fef7eafcf48b396933723e48211f97cbfe5fb568))
 * share strict line framing for APT and dpkg ([#17882](https://github.com/morluto/rea/issues/17882)) ([d009fc4](https://github.com/morluto/rea/commit/d009fc49f06e49c610c8a7f01980185542be9876))
 * share summary text truncation notices ([#17904](https://github.com/morluto/rea/issues/17904)) ([c228014](https://github.com/morluto/rea/commit/c228014ae4fe05d19b87f29312f3c73bb111b7d3))
 * share TAR declaration projection across comparison sides ([#17852](https://github.com/morluto/rea/issues/17852)) ([bd73e45](https://github.com/morluto/rea/commit/bd73e4532cd49753fb5d59291eae76bddadd60d5))
