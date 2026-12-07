@@ -1,3 +1,7 @@
+import {
+  byteBoundedItemsPageOwner,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
@@ -18,12 +22,7 @@ import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { nameFilter, namePrefixesSchema } from "./namePrefixFilter.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { artifactReportContext } from "./analysisViewCoverage.js";
-import {
-  indexedRow,
-  filterSet,
-  pickFields,
-  selectViewRows,
-} from "./selectViewRows.js";
+import { indexedRow, filterSet, pickFields } from "./selectViewRows.js";
 
 const peRow = pe.shape.exports.element;
 const elfRow = elf.shape.exports.element;
@@ -158,19 +157,29 @@ export const projectNativeExportsView = (
   };
   if (view.kind === "summary")
     return completeSummaryView(shared, view, summary, exports.length);
-  const deliverPage = <Row>(selected: { rows: Row[]; total: number }) =>
-    selectedReportView(shared, view, { exports: summary }, selected);
+  const details = { exports: summary };
   const indices = filterSet(view.indices);
-  if (view.collection === "issues") {
-    const selected = selectViewRows(
-      issues,
+  const owner = byteBoundedItemsPageOwner(
+    parent.evidenceId,
+    `native export ${view.collection}`,
+    { ...shared, kind: view.kind, view, ...details },
+  );
+  const deliverPage = <Row, Item>(
+    rows: readonly Row[],
+    project: (row: Row, sourceIndex: number) => Item,
+    matches?: (row: Row) => boolean,
+  ) => {
+    const selected = selectByteBoundedViewRows(
+      rows,
       view,
-      undefined,
-      indexedRow,
-      indices,
+      { matches, project, candidateIndices: indices },
+      owner,
     );
-    return deliverPage(selected);
-  }
+    return selected.ok
+      ? selectedReportView(shared, view, details, selected.value)
+      : selected;
+  };
+  if (view.collection === "issues") return deliverPage(issues, indexedRow);
   const allowed =
     report.format === "pe" ? peRow.keyof().options : elfRow.keyof().options;
   const fields =
@@ -195,6 +204,5 @@ export const projectNativeExportsView = (
     source_index,
   });
   const matchesName = exportNameMatcher(view.names, view.name_prefixes);
-  const selected = selectViewRows(rows, view, matchesName, projectRow, indices);
-  return deliverPage(selected);
+  return deliverPage(rows, projectRow, matchesName);
 };
