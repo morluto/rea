@@ -1299,6 +1299,7 @@
 * **signals:** share CLI Evidence verification ([#16170](https://github.com/morluto/rea/issues/16170)) ([1f72e69](https://github.com/morluto/rea/commit/1f72e699e430be477cc787b9bb0c4804dda96782))
 * **signals:** share UART verifier waveform generation ([#16051](https://github.com/morluto/rea/issues/16051)) ([22c7535](https://github.com/morluto/rea/commit/22c7535b7e2742e3aabdf707cba334d513980489))
 * simplify Go view unknowns ([#17623](https://github.com/morluto/rea/issues/17623)) ([7a456b2](https://github.com/morluto/rea/commit/7a456b241f6da79c66f477931612090215a225c5))
+* simplify source-map own property checks ([#17742](https://github.com/morluto/rea/issues/17742)) ([ca99724](https://github.com/morluto/rea/commit/ca9972486d0c40ea13e908f947681b7f7375164b))
 * **skill:** share manifest metadata errors ([#16811](https://github.com/morluto/rea/issues/16811)) ([5412f4b](https://github.com/morluto/rea/commit/5412f4baffb12c2e740c3c74f324fec350c0f18b))
 * **snapshot:** share content digest projection ([#15478](https://github.com/morluto/rea/issues/15478)) ([5d00450](https://github.com/morluto/rea/commit/5d004504f37aa9e42c011bcb0147ef53811e48f4))
 * **snapshot:** share provider and workflow entry key assembly ([#16193](https://github.com/morluto/rea/issues/16193)) ([6131c04](https://github.com/morluto/rea/commit/6131c040f0771e3c3b9f6d4c566e2d819a08b203))
