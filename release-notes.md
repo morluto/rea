@@ -1301,6 +1301,7 @@
 * share JavaScript feature trace fact counts ([#17764](https://github.com/morluto/rea/issues/17764)) ([ef67892](https://github.com/morluto/rea/commit/ef67892c93ad039b19196ede114ba336d83126c3))
 * share JSON record name selection ([#17707](https://github.com/morluto/rea/issues/17707)) ([e8f279b](https://github.com/morluto/rea/commit/e8f279b21500abcccc83cdc51731fcdc228a5733))
 * share Markdown table row formatting ([#17776](https://github.com/morluto/rea/issues/17776)) ([53b9d38](https://github.com/morluto/rea/commit/53b9d383eed3c1e078927337e427c1059bd7b361))
+* share Maven and Gradle report assembly ([#17828](https://github.com/morluto/rea/issues/17828)) ([caf2fe9](https://github.com/morluto/rea/commit/caf2fe9aefb6e2cb7e50ea040cb0beec36259dfe))
 * share native context page coverage ([#17754](https://github.com/morluto/rea/issues/17754)) ([3a1a094](https://github.com/morluto/rea/commit/3a1a09462bd95eb3f3f92299a923f6471ac99057))
 * share nonpartial change graph coverage ([#17717](https://github.com/morluto/rea/issues/17717)) ([74e3395](https://github.com/morluto/rea/commit/74e3395e0ea63a3e493722e363c95454f1fa2a02))
 * share obligation authority reference merges ([#17691](https://github.com/morluto/rea/issues/17691)) ([af3bafd](https://github.com/morluto/rea/commit/af3bafdd089eb65b72bad48707b83a5d57b3900f))
