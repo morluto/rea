@@ -7,7 +7,7 @@ import {
   isDirectEntrypoint,
 } from "./process/CurrentEntrypointPath.js";
 
-import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { serveDrainingStdio } from "./main/DrainingStdioTransport.js";
 
 import { parseConfig } from "./config/parseConfig.js";
 import type { McpHttpCommand } from "./cliBuiltinArguments.js";
@@ -20,7 +20,6 @@ import { SERVER_START_FAILED } from "./server/serverStartFailure.js";
 import {
   createExitStatus,
   latchSignalShutdown,
-  registerProcessShutdown,
   registerSignalShutdown,
   type ExitStatus,
   type SignalLatch,
@@ -33,12 +32,12 @@ import {
 const runtimeDependencies = (): RuntimeDependencies => ({
   env: process.env,
   stdin: process.stdin,
-  serve: serveStdio,
+  serve: serveDrainingStdio,
   writeStderr: (text) => process.stderr.write(text),
   setExitCode: (code) => {
     process.exitCode = code;
   },
-  registerShutdown: registerProcessShutdown,
+  registerShutdown: (handler) => registerSignalShutdown(() => handler()),
 });
 
 /** Replace stdio with the streamable HTTP listener; signals alone end it, never stdin. */
