@@ -422,6 +422,11 @@ const parseTar = (
   // to the next one, and override global values for it.
   const globalPax: Partial<Record<(typeof PAX_KEYS)[number], string>> = {};
   const globalUndecodable = new Set<string>();
+  // An empty local record suppresses the inherited value for this entry.
+  const paxText = (key: PaxKey): string | undefined => {
+    const local = pax[key];
+    return local === "" ? undefined : (local ?? globalPax[key]);
+  };
   // Global numeric fields are parsed once per global record, not per entry:
   // a long global value would otherwise be rescanned for every later row.
   let globalUid: number | undefined;
@@ -499,7 +504,8 @@ const parseTar = (
     const rawName = tarText(header.subarray(0, 100));
     const headerName =
       prefix.text.length > 0 ? `${prefix.text}/${rawName.text}` : rawName.text;
-    const rawPath = pax.path ?? globalPax.path ?? longname?.text ?? headerName;
+    const paxPath = paxText("path");
+    const rawPath = paxPath ?? longname?.text ?? headerName;
     const storedSize = extension
       ? size
       : tarStoredDataBytes(typeFlag, rawPath, size);
@@ -622,24 +628,22 @@ const parseTar = (
           `global PAX text repeated into ${memberName} entries exceeds the selected ${byteBudget.resource} budget of ${String(byteBudget.maximum)} at offset ${String(offset)}.`,
         ),
       };
-    const fileFields = { ...globalPax, ...pax };
-    const undecodableField = (key: string) =>
-      pax[key as keyof typeof pax] !== undefined
+    const undecodableField = (key: PaxKey) =>
+      pax[key] !== undefined
         ? paxUndecodable.has(key)
         : globalUndecodable.has(key);
-    const path = logicalTarPath(
-      fileFields.path ?? longname?.text ?? headerName,
-    );
+    const path = logicalTarPath(rawPath);
     const headerLink = tarText(header.subarray(157, 257));
-    const linkText = fileFields.linkpath ?? longlink?.text ?? headerLink.text;
+    const paxLink = paxText("linkpath");
+    const linkText = paxLink ?? longlink?.text ?? headerLink.text;
     const link = linkText.length === 0 ? null : linkText;
     const nameUndecodable =
-      fileFields.path !== undefined
+      paxPath !== undefined
         ? undecodableField("path")
         : (longname?.undecodable ??
           (rawName.undecodable || prefix.undecodable));
     const linkUndecodable =
-      fileFields.linkpath !== undefined
+      paxLink !== undefined
         ? undecodableField("linkpath")
         : (longlink?.undecodable ?? headerLink.undecodable);
     if (nameUndecodable || linkUndecodable) result.undecodableNames += 1;
@@ -653,10 +657,10 @@ const parseTar = (
       (pax.gid === undefined ? globalGid : paxId(pax.gid)) ??
       nonNegativeTarNumber(header.subarray(116, 124));
     const user = nonempty(
-      fileFields.uname ?? trimField(ascii(header.subarray(265, 297))),
+      paxText("uname") ?? trimField(ascii(header.subarray(265, 297))),
     );
     const group = nonempty(
-      fileFields.gname ?? trimField(ascii(header.subarray(297, 329))),
+      paxText("gname") ?? trimField(ascii(header.subarray(297, 329))),
     );
     const type = isTarDirectoryHeader(typeFlag, rawPath)
       ? "directory"
