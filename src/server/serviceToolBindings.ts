@@ -138,6 +138,7 @@ import {
   readSessionStatus,
   type SessionStatusToolOptions,
 } from "./sessionStatusTool.js";
+import { jsonValueResult } from "./jsonValueResult.js";
 
 /** The runtime settings owner and the delivery whose limits it reports. */
 export interface AnalysisSettingsToolOptions {
@@ -206,12 +207,6 @@ const analysisViewOverflowSource = (input: unknown): JsonValue | undefined => {
     ? ownedJsonValueSchema.parse(parsed.data.source)
     : undefined;
 };
-
-/** Deliver a workflow's typed output as the JSON value its contract declares. */
-const jsonValueResult = <Error>(
-  result: Result<unknown, Error>,
-): Result<JsonValue, Error> =>
-  result.ok ? ok(ownedJsonValueSchema.parse(result.value)) : result;
 
 type Bind<Service> = (
   service: Service,
