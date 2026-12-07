@@ -2158,6 +2158,7 @@
 * require a matcher for every toThrow assertion ([#15577](https://github.com/morluto/rea/issues/15577)) ([6991e73](https://github.com/morluto/rea/commit/6991e735a27e5c6bcf19483f9968ac2ecd4e308a))
 * **resources:** reuse artifact lease owner fixture ([#16022](https://github.com/morluto/rea/issues/16022)) ([616005e](https://github.com/morluto/rea/commit/616005e7c5cc58841f299f6dcaf363b512a3f2b0))
 * **resources:** reuse bundle cleanup promise fixtures ([#15715](https://github.com/morluto/rea/issues/15715)) ([35a4370](https://github.com/morluto/rea/commit/35a43708bfa33c97bdb9e9da2e1fa6a7942eb241))
+* reuse available-provider results in request service fixtures ([#17884](https://github.com/morluto/rea/issues/17884)) ([b4a0f2a](https://github.com/morluto/rea/commit/b4a0f2afc369f001d05636e626869ed8a43a439a))
 * reuse cooperative step completion helper ([#17750](https://github.com/morluto/rea/issues/17750)) ([e2cd5e0](https://github.com/morluto/rea/commit/e2cd5e0d706a0c33c18f21dded3e07de02e7ac3d))
 * reuse ELF export fixture integer writers ([#17848](https://github.com/morluto/rea/issues/17848)) ([7e698f0](https://github.com/morluto/rea/commit/7e698f0b016edf9de4e7045c15b0c5ac97c539ee))
 * reuse JavaScript view fixture provider metadata ([#17745](https://github.com/morluto/rea/issues/17745)) ([3c0316d](https://github.com/morluto/rea/commit/3c0316d5a15fefc36335bbcf63851d90c89cc5c0))
