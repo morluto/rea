@@ -1297,6 +1297,7 @@
 * share accessibility comparison fingerprint construction ([#17669](https://github.com/morluto/rea/issues/17669)) ([0fa722b](https://github.com/morluto/rea/commit/0fa722b4f3b96339e03b6a735d9d4b968d6ffa2e))
 * share application comparison coverage projection ([#17683](https://github.com/morluto/rea/issues/17683)) ([10ed3fd](https://github.com/morluto/rea/commit/10ed3fde0869809cf5bc9106e24df742f05343e5))
 * share BAML summary presence counts ([#17631](https://github.com/morluto/rea/issues/17631)) ([fe37ded](https://github.com/morluto/rea/commit/fe37ded961435ceead1142a6e41bba43e6aa0a8a))
+* share browser scenario completeness fields ([#17854](https://github.com/morluto/rea/issues/17854)) ([211d42e](https://github.com/morluto/rea/commit/211d42ee9c4678385cc32f8bdd68d59898914323))
 * share desktop capture checkpoint names ([#17825](https://github.com/morluto/rea/issues/17825)) ([44d1993](https://github.com/morluto/rea/commit/44d1993978a2ea8a1c3625acbedf1b1d7caf9d34))
 * share desktop export path-list formatting ([#17788](https://github.com/morluto/rea/issues/17788)) ([9a16e7e](https://github.com/morluto/rea/commit/9a16e7ef5875158300915ad9fa73aa385a61dda6))
 * share desktop file presence verdict ([#17774](https://github.com/morluto/rea/issues/17774)) ([537d6fb](https://github.com/morluto/rea/commit/537d6fb8e71395507f90d590985d5554e3d405f5))
