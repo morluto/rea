@@ -67,6 +67,7 @@ import {
   appleDoubleHardLinkMembers,
   appleDoubleResourceFork,
   gzipCpio,
+  gzipEmptyCpioMembers,
   buildXar,
 } from "./macosPkg/MacosPkg.fixture.js";
 import {
@@ -1908,22 +1909,15 @@ it("populates linkTarget for XAR and cpio symlinks, keeps raw cpio target bytes,
 });
 
 it("enforces a package-wide cpio member cap across multiple Payload archives", async () => {
-  const emptyMembers = (prefix: string, count: number) =>
-    gzipCpio(
-      Array.from({ length: count }, (_, index) => ({
-        name: `${prefix}${String(index)}`,
-        mode: 0o100644,
-      })),
-    );
   const { reader, entries, coverage } = await entriesOf(
     buildXar({
       files: [
         { path: "A.pkg", type: "directory" },
-        { path: "A.pkg/Payload", bytes: emptyMembers("a", 2500) },
+        { path: "A.pkg/Payload", bytes: gzipEmptyCpioMembers("a", 2500) },
         { path: "B.pkg", type: "directory" },
-        { path: "B.pkg/Payload", bytes: emptyMembers("b", 2500) },
+        { path: "B.pkg/Payload", bytes: gzipEmptyCpioMembers("b", 2500) },
         { path: "C.pkg", type: "directory" },
-        { path: "C.pkg/Payload", bytes: emptyMembers("c", 10) },
+        { path: "C.pkg/Payload", bytes: gzipEmptyCpioMembers("c", 10) },
       ],
     }),
     "multi-archive-cpio-cap.pkg",
@@ -2407,19 +2401,12 @@ it("strips repeated leading ./ prefixes from cpio member names while preserving 
 });
 
 it("raises cpio member-count and decoded-archive-byte allowances when artifact_limits.expanded_bytes is raised", async () => {
-  const emptyMembers = (prefix: string, count: number) =>
-    gzipCpio(
-      Array.from({ length: count }, (_, index) => ({
-        name: `${prefix}${String(index)}`,
-        mode: 0o100644,
-      })),
-    );
   const manyMembersPkg = buildXar({
     files: [
       { path: "A.pkg", type: "directory" },
-      { path: "A.pkg/Payload", bytes: emptyMembers("a", 2500) },
+      { path: "A.pkg/Payload", bytes: gzipEmptyCpioMembers("a", 2500) },
       { path: "B.pkg", type: "directory" },
-      { path: "B.pkg/Payload", bytes: emptyMembers("b", 2500) },
+      { path: "B.pkg/Payload", bytes: gzipEmptyCpioMembers("b", 2500) },
     ],
   });
 
