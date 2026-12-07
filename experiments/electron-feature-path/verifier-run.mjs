@@ -47,6 +47,7 @@ export function createVerifierRun({
   onFailure,
 }) {
   let cleanupUnsafe = false;
+  let inspectorCleanupPending = false;
   let unsafeReply;
   const failures = [];
   const inspectionCleanup = new Map();
@@ -84,10 +85,10 @@ export function createVerifierRun({
     if (!cleanupUnsafe) unsafeReply = previousUnsafeReply;
     return facts;
   };
+  const cleanupUnverified = () =>
+    cleanupUnsafe || inspectorCleanupPending || inspectionCleanup.size > 0;
   const mustRetain = () =>
-    cleanupUnsafe ||
-    inspectionCleanup.size > 0 ||
-    !lifecycle.state().safe_to_close;
+    cleanupUnverified() || !lifecycle.state().safe_to_close;
   const attempt = async (stage, action, ownsResource = false) => {
     try {
       return { ok: true, value: await action() };
@@ -108,17 +109,24 @@ export function createVerifierRun({
     try {
       // Resolve inspector ownership before releasing the last server handle;
       // diagnostics must reflect any failure of this cleanup too.
-      await attempt("close-inspector", closeHost, true);
+      inspectorCleanupPending = !(await attempt("close-inspector", closeHost))
+        .ok;
+      const pendingResources = inspectionCleanup.size;
       for (const [key, { owner, failure }] of inspectionCleanup) {
-        await attempt(
-          "close-inspector-resource",
-          async () => {
-            if (owner === undefined) throw failure;
-            await owner.close();
-            inspectionCleanup.delete(key);
-          },
-          true,
-        );
+        await attempt("close-inspector-resource", async () => {
+          if (owner === undefined) throw failure;
+          await owner.close();
+          inspectionCleanup.delete(key);
+        });
+      }
+      if (
+        inspectorCleanupPending &&
+        inspectionCleanup.size < pendingResources
+      ) {
+        // A released preparation resource can unblock the inspector's close.
+        inspectorCleanupPending = !(
+          await attempt("retry-close-inspector", closeHost)
+        ).ok;
       }
       if (!mustRetain()) {
         await attempt("close-client", closeClient, true);
@@ -142,7 +150,7 @@ export function createVerifierRun({
     diagnostic,
     finalize,
     state: () => ({
-      cleanup_unverified: cleanupUnsafe,
+      cleanup_unverified: cleanupUnverified(),
       must_retain: mustRetain(),
       failures: [...failures],
     }),

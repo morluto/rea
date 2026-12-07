@@ -132,6 +132,51 @@ for (const retryFails of [false, true]) {
   });
 }
 
+for (const captureCleanupUnknown of [false, true]) {
+  test(`releasing the helper lets the inspector close without erasing ${captureCleanupUnknown ? "pending" : "verified"} capture cleanup`, async () => {
+    const helperCloseError = new Error("Inspector helper is temporarily held");
+    let helperCloses = 0;
+    const helper = {
+      close: async () => {
+        calls.push("close-helper");
+        if (++helperCloses === 1) throw helperCloseError;
+      },
+    };
+    const { run, calls } = harness({
+      closeHost: async () => {
+        calls.push("inspector");
+        await helper.close();
+      },
+    });
+    const preparation = new DarwinProcessOwnershipInspectionError(
+      "Inspector preparation failed",
+      { cleanupOwner: helper },
+    );
+    await assert.rejects(
+      run.inspect(async () => {
+        throw preparation;
+      }),
+      (cause) => cause === preparation,
+    );
+    if (captureCleanupUnknown) {
+      run.observeReply("capture_electron_scenario", errorReply());
+    }
+    await run.finalize(async () => {});
+    assert.equal(run.state().cleanup_unverified, captureCleanupUnknown);
+    assert.deepEqual(calls, [
+      "inspector",
+      "close-helper",
+      "close-helper",
+      "inspector",
+      "close-helper",
+      ...(captureCleanupUnknown
+        ? ["report-retention", "retain"]
+        : ["client", "transport"]),
+    ]);
+    assert.equal(run.state().failures[0].cause, helperCloseError);
+  });
+}
+
 test("cleanup_incomplete is owned before an ENOSPC reply artifact can fail", async () => {
   const noSpace = Object.assign(new Error("No space for the raw reply"), {
     code: "ENOSPC",
