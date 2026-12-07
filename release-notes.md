@@ -1197,6 +1197,7 @@
 * reuse historical source manifest counts ([#17659](https://github.com/morluto/rea/issues/17659)) ([ef806d6](https://github.com/morluto/rea/commit/ef806d62bc2c88e6787fabb2ff98be61848249ff))
 * reuse Mach-O function-start subject projection ([#17681](https://github.com/morluto/rea/issues/17681)) ([ee469ca](https://github.com/morluto/rea/commit/ee469cac2da2c04d14d9f72339fd2850a171c499))
 * reuse Mach-O name UTF-8 fallback ([#17706](https://github.com/morluto/rea/issues/17706)) ([381157b](https://github.com/morluto/rea/commit/381157b099beb7da18bc7eb626058475a8be6c2f))
+* reuse OpenAPI view field masks ([#17728](https://github.com/morluto/rea/issues/17728)) ([c34e3b9](https://github.com/morluto/rea/commit/c34e3b9ade7e4cba4e9d0cb955c94ae5c091b98b))
 * reuse producer summary schemas ([#17621](https://github.com/morluto/rea/issues/17621)) ([b054392](https://github.com/morluto/rea/commit/b0543929fda8c5ea677ff35e72a62aea19c274c1))
 * reuse reconciliation input coverage facts ([#17722](https://github.com/morluto/rea/issues/17722)) ([ce315f0](https://github.com/morluto/rea/commit/ce315f04843ed3d70ba7659013dfffb68fc1e144))
 * reuse recorded list count validation ([#17674](https://github.com/morluto/rea/issues/17674)) ([a859483](https://github.com/morluto/rea/commit/a85948398a3a84e1bc4f6b4d553f5844f143fa83))
