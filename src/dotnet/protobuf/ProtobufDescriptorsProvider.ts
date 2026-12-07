@@ -10,11 +10,11 @@ import {
 } from "../../resources/index.js";
 import type { ProtobufDescriptorsPort } from "../../ports/managed/ProtobufDescriptorsPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
-import type { AnalysisParameterLimit } from "../../domain/analysisSettings.js";
 import {
   DEFAULT_MANAGED_REPRESENTATION_BYTES,
   DEFAULT_MANAGED_SNAPSHOT_BYTES,
   managedRepresentationLimit,
+  managedSnapshotLimit,
 } from "../../domain/managed/managedInspectionLimits.js";
 import {
   PROTOBUF_DESCRIPTORS_FORMAT,
@@ -33,18 +33,6 @@ import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFa
 import { recoverProtobufDescriptors } from "./ManagedProtobufDescriptors.js";
 
 const OPERATION = "recover_protobuf_descriptors";
-
-/** The selected snapshot ceiling, as the managed tools report it. */
-const snapshotLimit = (effectiveValue: number): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter: "max_snapshot_bytes",
-  effective_value: effectiveValue,
-  unit: "bytes",
-  minimum: 1,
-  maximum: Number.MAX_SAFE_INTEGER,
-  default_value: DEFAULT_MANAGED_SNAPSHOT_BYTES,
-  applies_at: "next_call",
-});
 
 const failureFor = (
   cause: unknown,
@@ -97,7 +85,7 @@ const failureFor = (
             {
               retryable: false,
               limit: {
-                ...snapshotLimit(snapshotBytes),
+                ...managedSnapshotLimit(snapshotBytes),
                 ...selectedFileRequirement(failure),
               },
             },

@@ -40,28 +40,33 @@ export const apiContractViewContextSchema = apiContractSchema.omit({
   diagnostics: true,
   limitations: true,
 });
+const requiredFields = {
+  operations: {
+    operation_id: true,
+    operation_key: true,
+    source_pointer: true,
+    state: true,
+    reason: true,
+  },
+  pathReferences: {
+    reference_id: true,
+    source_pointer: true,
+    state: true,
+    credential_redacted: true,
+  },
+  diagnostics: { diagnostic_id: true, source_pointer: true, code: true },
+} as const;
 export const apiContractViewItemsSchema = z.union([
   z.array(
-    apiContractOperationSchema.partial().required({
-      operation_id: true,
-      operation_key: true,
-      source_pointer: true,
-      state: true,
-      reason: true,
-    }),
+    apiContractOperationSchema.partial().required(requiredFields.operations),
   ),
   z.array(
-    apiContractPathReferenceSchema.partial().required({
-      reference_id: true,
-      source_pointer: true,
-      state: true,
-      credential_redacted: true,
-    }),
-  ),
-  z.array(
-    apiContractDiagnosticSchema
+    apiContractPathReferenceSchema
       .partial()
-      .required({ diagnostic_id: true, source_pointer: true, code: true }),
+      .required(requiredFields.pathReferences),
+  ),
+  z.array(
+    apiContractDiagnosticSchema.partial().required(requiredFields.diagnostics),
   ),
 ]);
 const readReport = createAnalysisViewResultReader(
@@ -72,19 +77,31 @@ const selectRows = (
   view: z.output<typeof apiContractViewRequestSchema>,
   owner: ByteBoundedPageOwner,
 ) => {
-  const select = <Row extends Record<string, unknown>, Item>(
+  const select = <
+    Row extends Record<string, unknown>,
+    Key extends keyof Row & string,
+  >(
     rows: readonly Row[],
     filters: readonly [keyof Row, readonly string[] | undefined][],
     defaults: readonly string[],
-    project: (row: Row, selected: Record<string, unknown>) => Item,
+    required: Readonly<Record<Key, true>>,
   ) => {
-    const fields = view.fields ?? defaults;
+    const fields = [...(view.fields ?? defaults), ...Object.keys(required)];
     return selectByteBoundedViewRows(
       rows,
       view,
       {
         matches: matchingViewFields(filters),
-        project: (row) => project(row, pickFields(row, fields)),
+        project: (row) => {
+          const selected = pickFields(row, fields) as Partial<Row> &
+            Pick<Row, Key>;
+          if (
+            view.collection === "path-item-references" &&
+            row.reason !== undefined
+          )
+            Object.assign(selected, { reason: row.reason });
+          return selected;
+        },
       },
       owner,
     );
@@ -101,14 +118,7 @@ const selectRows = (
         ["declared_id", view.declared_ids],
       ],
       ["method", "path", "declared_id"],
-      (row, selected) => ({
-        ...selected,
-        operation_id: row.operation_id,
-        operation_key: row.operation_key,
-        source_pointer: row.source_pointer,
-        state: row.state,
-        reason: row.reason,
-      }),
+      requiredFields.operations,
     );
   }
   if (view.collection === "path-item-references") {
@@ -119,26 +129,14 @@ const selectRows = (
         ["state", view.states],
       ],
       ["path", "reference", "target_pointer"],
-      (row, selected) => ({
-        ...selected,
-        reference_id: row.reference_id,
-        source_pointer: row.source_pointer,
-        state: row.state,
-        credential_redacted: row.credential_redacted,
-        ...(row.reason === undefined ? {} : { reason: row.reason }),
-      }),
+      requiredFields.pathReferences,
     );
   }
   return select(
     report.diagnostics,
     [["code", view.codes]],
     ["message"],
-    (row, selected) => ({
-      ...selected,
-      diagnostic_id: row.diagnostic_id,
-      source_pointer: row.source_pointer,
-      code: row.code,
-    }),
+    requiredFields.diagnostics,
   );
 };
 

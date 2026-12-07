@@ -166,10 +166,10 @@ export const projectErlangBeamView = (
       sha256: identity.artifact.sha256,
     },
     limitations: boundedViewLimitations(parent, limitations),
-    unknowns: (["atoms", "exports", "imports", "lambdas"] as const)
-      .filter((key) => summary.counts[key] === null)
+    unknowns: Object.entries(summary.counts)
+      .filter(([, count]) => count === null)
       .map(
-        (key) =>
+        ([key]) =>
           `No ${key} table was decoded; runtime absence is not established.`,
       ),
   };
@@ -179,7 +179,7 @@ export const projectErlangBeamView = (
       kind: "summary" as const,
       view,
       summary,
-      coverage: completeWithinViewCoverage(chunks.length),
+      coverage: completeWithinViewCoverage(summary.counts.chunks),
     });
   const rows = parsed.value[view.collection];
   const { items, coverage } =

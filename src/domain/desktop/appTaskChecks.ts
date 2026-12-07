@@ -560,13 +560,12 @@ const verdict = (
 ): Verdict => {
   switch (check.kind) {
     case "file_present":
-      return entry === undefined
-        ? fail(`${check.file} does not exist`)
-        : pass(`${check.file} exists`);
-    case "file_absent":
-      return entry === undefined
-        ? pass(`${check.file} does not exist`)
-        : fail(`${check.file} exists`);
+    case "file_absent": {
+      const present = entry !== undefined;
+      return (present === (check.kind === "file_present") ? pass : fail)(
+        `${check.file} ${present ? "exists" : "does not exist"}`,
+      );
+    }
     case "lines_present":
     case "lines_absent":
     case "line_count":

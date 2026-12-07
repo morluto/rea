@@ -1,3 +1,4 @@
+import { textBytes } from "../../support/mcp/toolResult.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { randomBytes } from "node:crypto";
 import { readdir, writeFile } from "node:fs/promises";
@@ -59,12 +60,6 @@ const entropyTarget = async (bytes: number) => {
   const path = join(root, "bytes");
   await writeFile(path, randomBytes(bytes));
   return { path, block_size: 256 };
-};
-
-const textBytes = (content: unknown): number => {
-  const [first] = Array.isArray(content) ? content : [];
-  if (first?.type !== "text") throw new Error("Missing MCP text result");
-  return Buffer.byteLength(String(first.text));
 };
 
 type Delivery = {

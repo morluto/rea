@@ -1,6 +1,6 @@
 import type { kubernetesAuditLogMetadataSchema } from "../formatMetadata/androidAndSystemMetadata.js";
 import type { ReadonlySchemaOutput } from "../formatMetadata/primitives.js";
-import { AuditLogLines } from "./auditLogLines.js";
+import { AuditLogLines, auditLogFileSizeLimit } from "./auditLogLines.js";
 import { ok, err, type Result } from "../result.js";
 import { z } from "zod";
 import { Budget } from "../budget.js";
@@ -510,12 +510,5 @@ export const createKubernetesAuditLogDecoder = (
   fileBytes: number,
   maxLineBytes = DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS.line_bytes,
 ): Result<RegionDecoder<KubernetesAuditInventory>, RegionDecodeFailure> =>
-  Number.isSafeInteger(fileBytes) &&
-  fileBytes >= 0 &&
-  fileBytes <= KUBERNETES_AUDIT_LOG_MAX_FILE_BYTES
-    ? ok(new KubernetesAuditScanner(maxLineBytes))
-    : err({
-        kind: "limit",
-        message: `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(KUBERNETES_AUDIT_LOG_MAX_FILE_BYTES)}-byte (4 GiB) ceiling`,
-        boundary: "file-size",
-      });
+  auditLogFileSizeLimit(fileBytes, KUBERNETES_AUDIT_LOG_MAX_FILE_BYTES) ??
+  ok(new KubernetesAuditScanner(maxLineBytes));

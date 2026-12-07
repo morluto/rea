@@ -8,6 +8,7 @@ import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   executeWorkflowFixture,
+  scopeFlags,
   workflowFixtureEnvironment,
 } from "../../support/workflowGit.js";
 
@@ -28,15 +29,6 @@ const workflow = async (filename = "ci.yml") =>
       ),
     })
     .parse(parse(await readRepoFile(`../../../.github/workflows/${filename}`)));
-
-const scopeFlags = async () =>
-  z
-    .object({ CI_FLAGS: z.array(z.string()) })
-    .parse(
-      await import(
-        new URL("../../../scripts/ci/scopes.mjs", import.meta.url).href
-      ),
-    ).CI_FLAGS;
 
 it("opts only the Noble binary-layout toolchain into the Ubuntu Azure archive fallback", async () => {
   const archive = "./.github/actions/ubuntu-archive";

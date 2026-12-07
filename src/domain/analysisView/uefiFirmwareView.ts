@@ -2,7 +2,6 @@ import { viewParentIdentity } from "./viewParentIdentity.js";
 import { exactNames, matchesName, pageLimit } from "./uefiViewSelection.js";
 import { namedCounts } from "./analysisViewCounts.js";
 import { z } from "zod";
-import { boundedList } from "../boundedList.js";
 import { evidenceSubjectTarget } from "../evidence.js";
 import { ok } from "../result.js";
 import {
@@ -253,12 +252,12 @@ const sectionFilter = (view: SectionsView) =>
 
 const fileRowOf = ({ volume, file }: FileEntry, index: number) => {
   const { sections, ...rest } = file;
-  const listed = boundedList(sections, UEFI_FILE_ROW_SECTION_LIMIT);
   return {
     ...rest,
     volume_logical_path: volume,
-    section_count: listed.items.length + listed.omitted,
-    sections: listed.items.map((section) => ({
+    section_count: sections.length,
+    // sample-cap: File rows preview sections and report the full section count.
+    sections: sections.slice(0, UEFI_FILE_ROW_SECTION_LIMIT).map((section) => ({
       type_name: section.type_name,
       offset: section.offset,
       header_length: section.header_length,

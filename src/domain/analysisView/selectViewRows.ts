@@ -47,18 +47,18 @@ export const orderedViewRowIndices = (
   return ordered.sort((left, right) => left - right);
 };
 
-/** Preserve original indices and count every match while projecting only the requested page. */
+/** Page in source order unless given an ordered array of valid, unique source indices. */
 export const selectViewRows = <Source, Row>(
   rows: readonly Source[],
   view: { readonly offset: number; readonly limit: number },
   matches: ((row: Source, index: number) => boolean) | undefined,
   project: (row: Source, index: number) => Row,
-  candidateIndices?: ReadonlySet<number>,
+  candidateIndices?: ReadonlySet<number> | readonly number[],
 ): { rows: Row[]; total: number } => {
   const ordered =
-    candidateIndices === undefined
-      ? undefined
-      : orderedViewRowIndices(rows.length, candidateIndices);
+    candidateIndices !== undefined && "has" in candidateIndices
+      ? orderedViewRowIndices(rows.length, candidateIndices)
+      : candidateIndices;
   const count = ordered?.length ?? rows.length;
   const selected: Row[] = [];
   if (matches === undefined) {

@@ -1,4 +1,4 @@
-import { mkdtemp, realpath, writeFile } from "node:fs/promises";
+import { access, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -32,6 +32,13 @@ export const createTestTempDirectory = async (
   });
   return canonicalDirectory;
 };
+
+/** Check whether a fixture path is accessible. */
+export const fixturePathExists = (path: string) =>
+  access(path).then(
+    () => true,
+    () => false,
+  );
 
 /** Write a single fixture in a fresh directory owned by the current test. */
 export const createTestTempFile = async (

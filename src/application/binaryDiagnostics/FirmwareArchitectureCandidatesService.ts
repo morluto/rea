@@ -10,7 +10,7 @@ import {
 } from "../../domain/firmware/firmwareArchitectureCandidates.js";
 import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_firmware_architecture_candidates";
 
@@ -77,7 +77,7 @@ export class FirmwareArchitectureCandidatesService {
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
     const selectedParameters = callerAnalysisParameters(rawInput);
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectFirmwareArchitectureCandidatesInputSchema,
@@ -87,9 +87,7 @@ export class FirmwareArchitectureCandidatesService {
         invalidOutputMessage:
           "Firmware architecture candidate provider returned malformed output or changed artifact identity.",
         toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(report, parameters),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           createEvidence(
             {

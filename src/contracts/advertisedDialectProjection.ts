@@ -215,7 +215,9 @@ const isStringEnum = (branch: unknown): branch is Schema =>
   Array.isArray(branch.enum) &&
   onlyKeys(branch, ["type", "enum", "description"]);
 
-const isNonEmptyStringEnum = (branch: unknown): branch is Schema =>
+const isNonEmptyStringEnum = (
+  branch: unknown,
+): branch is Schema & { enum: readonly string[] } =>
   isStringEnum(branch) && isStringList(branch.enum) && branch.enum.length > 0;
 
 const sameNonPropertyKeywords = (left: Schema, right: Schema): boolean => {
@@ -229,58 +231,59 @@ const sameNonPropertyKeywords = (left: Schema, right: Schema): boolean => {
   return true;
 };
 
-const singleDifferingStringEnumKey = (
-  left: Schema,
+interface EnumUnionGroup {
+  branch: unknown;
+  diffKey?: string;
+}
+
+const mergeBranchOnEnumProperty = (
+  group: EnumUnionGroup,
   right: Schema,
-): string | undefined => {
+): boolean => {
+  const left = group.branch;
   if (
+    !isRecord(left) ||
     left.type !== "object" ||
     right.type !== "object" ||
     !isRecord(left.properties) ||
     !isRecord(right.properties) ||
     !sameNonPropertyKeywords(left, right)
   )
-    return undefined;
+    return false;
   const leftProps = left.properties;
   const rightProps = right.properties;
   if (Object.keys(leftProps).length !== Object.keys(rightProps).length)
-    return undefined;
+    return false;
   let diffKey: string | undefined;
   for (const key in leftProps) {
     if (!Object.hasOwn(leftProps, key)) continue;
-    if (!Object.hasOwn(rightProps, key)) return undefined;
+    if (!Object.hasOwn(rightProps, key)) return false;
     if (isDeepStrictEqual(leftProps[key], rightProps[key])) continue;
-    if (diffKey !== undefined) return undefined;
+    if (diffKey !== undefined) return false;
     diffKey = key;
   }
-  if (diffKey === undefined) return undefined;
+  if (
+    diffKey === undefined ||
+    (group.diffKey !== undefined && group.diffKey !== diffKey)
+  )
+    return false;
   const leftProp = leftProps[diffKey];
   const rightProp = rightProps[diffKey];
-  if (!isNonEmptyStringEnum(leftProp) || !isNonEmptyStringEnum(rightProp))
-    return undefined;
-  return leftProp.description === rightProp.description ? diffKey : undefined;
-};
+  if (
+    !isNonEmptyStringEnum(leftProp) ||
+    !isNonEmptyStringEnum(rightProp) ||
+    leftProp.description !== rightProp.description
+  )
+    return false;
 
-const mergeBranchOnEnumProperty = (
-  groupBranch: Schema,
-  incomingBranch: Schema,
-  diffKey: string,
-): Schema => {
-  const leftProps = groupBranch.properties as Schema;
-  const rightProps = incomingBranch.properties as Schema;
-  const leftEnum = leftProps[diffKey] as Schema;
-  const rightEnum = rightProps[diffKey] as Schema;
-  const nextProps = { ...leftProps };
-  setOwnSchemaProperty(nextProps, diffKey, {
-    ...leftEnum,
-    enum: [
-      ...new Set([
-        ...(leftEnum.enum as readonly string[]),
-        ...(rightEnum.enum as readonly string[]),
-      ]),
-    ],
+  const properties = { ...leftProps };
+  setOwnSchemaProperty(properties, diffKey, {
+    ...leftProp,
+    enum: [...new Set([...leftProp.enum, ...rightProp.enum])],
   });
-  return { ...groupBranch, properties: nextProps };
+  group.branch = { ...left, properties };
+  group.diffKey = diffKey;
+  return true;
 };
 
 /**
@@ -288,8 +291,8 @@ const mergeBranchOnEnumProperty = (
  * and property except one string-enum discriminator collapse into one branch.
  */
 const factorObjectEnumUnions = (branches: readonly unknown[]): unknown[] => {
-  const groups: { branch: unknown; diffKey?: string }[] = [];
-  for (const branch of branches) {
+  const groups: EnumUnionGroup[] = [];
+  branches: for (const branch of branches) {
     if (
       !isRecord(branch) ||
       branch.type !== "object" ||
@@ -298,21 +301,10 @@ const factorObjectEnumUnions = (branches: readonly unknown[]): unknown[] => {
       groups.push({ branch });
       continue;
     }
-    let matched = false;
     for (const group of groups) {
-      if (!isRecord(group.branch)) continue;
-      const diffKey = singleDifferingStringEnumKey(group.branch, branch);
-      if (
-        diffKey !== undefined &&
-        (group.diffKey === undefined || group.diffKey === diffKey)
-      ) {
-        group.branch = mergeBranchOnEnumProperty(group.branch, branch, diffKey);
-        group.diffKey = diffKey;
-        matched = true;
-        break;
-      }
+      if (mergeBranchOnEnumProperty(group, branch)) continue branches;
     }
-    if (!matched) groups.push({ branch });
+    groups.push({ branch });
   }
   return groups.map((group) => group.branch);
 };
@@ -321,25 +313,15 @@ const factorObjectEnumUnions = (branches: readonly unknown[]): unknown[] => {
 const typeListForm = (out: Schema): Schema => {
   if (!isStringList(out.type)) return out;
   const { type, description, items, ...constraints } = out;
-  const branches: Schema[] = [];
-  for (const member of type as readonly string[]) {
-    if (member === "null") {
-      branches.push({ type: "null" });
-    } else if (member === "array") {
-      branches.push({
-        type: "array",
-        ...constraints,
-        // An open item schema can require reduced presentation, but it
-        // cannot imply that the array accepts only object items.
-        items: isRecord(items) ? items : {},
-      });
-    } else {
-      branches.push({ type: member, ...constraints });
-    }
-  }
   return {
     ...(description === undefined ? {} : { description }),
-    anyOf: branches,
+    anyOf: Array.from(type as readonly string[], (member) => {
+      if (member === "null") return { type: member };
+      const branch: Schema = { type: member, ...constraints };
+      // An open item schema cannot imply that the array accepts only object items.
+      if (member === "array") branch.items = isRecord(items) ? items : {};
+      return branch;
+    }),
   };
 };
 
