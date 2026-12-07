@@ -23,9 +23,7 @@ export const excerptText = (text: string): ExcerptText => text as ExcerptText;
  * Text that fits is returned whole.
  */
 export const ellipsisExcerpt = (text: string, maximum: number): ExcerptText =>
-  text.length <= maximum
-    ? excerptText(text)
-    : excerptText(`${text.slice(0, excerptEnd(text, maximum))}…`);
+  formattedEllipsisExcerpt(text, maximum);
 
 /**
  * Cut `text` to at most `maximum` UTF-16 code units without splitting a
