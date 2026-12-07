@@ -896,8 +896,17 @@ function* applyLogicalRootRedactionSteps(
   ) {
     const res = normalizeLogicalPath(target.path, mapping);
     if (res.kind === "mapped") {
+      // Preserve the display name before rewriting the path: when the target IS
+      // the mapped root (path === mapping.root), res.path becomes the bare
+      // logical prefix (e.g. "workspace://") and basename() would return an
+      // empty string, causing evidenceSubject to fall back to "artifact".
+      const preservedName =
+        "name" in target && target.name != null
+          ? target.name
+          : basename(target.path) || undefined;
       effectiveTarget = {
         ...target,
+        ...(preservedName !== undefined ? { name: preservedName } : {}),
         path: res.path,
       };
     } else if (res.kind === "outside-root") {

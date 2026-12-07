@@ -180,12 +180,22 @@ function* mapDeclaredPathsSteps(
   return current;
 }
 
-// Keep the same field names as the public Evidence envelope in validation errors.
-const observationJsonSchema = z.object({
-  parameters: jsonObjectSchema,
-  raw_result: jsonValueSchema.nullable(),
-  normalized_result: jsonValueSchema,
-});
+const parseWithFieldPrefix = <T>(
+  schema: z.ZodType<T>,
+  value: unknown,
+  field: string,
+): T => {
+  const result = schema.safeParse(value);
+  if (!result.success) {
+    throw new z.ZodError(
+      result.error.issues.map((issue) => ({
+        ...issue,
+        path: [field, ...issue.path],
+      })),
+    );
+  }
+  return result.data;
+};
 
 /**
  * Maps the exact filesystem fields declared by the Evidence producer.
@@ -238,18 +248,36 @@ export function* redactEvidenceObservationPathsSteps(
     });
   }
 
-  // Admit the original values before mapping, including scalar results.
-  const admitted = observationJsonSchema.parse({
-    parameters: observation.parameters,
-    raw_result: observation.rawResult ?? null,
-    normalized_result: observation.result,
-  });
+  // Admit mutable inputs once; reuse an already-sealed snapshot directly to
+  // avoid copying it a second time through the final evidence schema parse.
+  const admittedParameters = parseWithFieldPrefix(
+    jsonObjectSchema,
+    observation.parameters,
+    "parameters",
+  );
+  const admittedRawResult =
+    observation.rawResult == null
+      ? observation.rawResult
+      : parseWithFieldPrefix(
+          jsonValueSchema,
+          observation.rawResult,
+          "raw_result",
+        );
+  // ImmutableJsonSnapshot is already validated and owned; pass it through
+  // without an extra deep copy.
+  const originalResult: JsonValue = isImmutableJsonSnapshot(observation.result)
+    ? observation.result
+    : parseWithFieldPrefix(
+        jsonValueSchema,
+        observation.result,
+        "normalized_result",
+      );
+
   const newParameters = (yield* mapDeclaredPathsSteps(
-    admitted.parameters,
+    admittedParameters,
     observation.logicalPathFields?.parameters ?? [],
     mapString,
   )) as Record<string, JsonValue>;
-  const originalResult = admitted.normalized_result;
   const mappedResult = yield* mapDeclaredPathsSteps(
     originalResult,
     observation.logicalPathFields?.result ?? [],
@@ -261,10 +289,10 @@ export function* redactEvidenceObservationPathsSteps(
   if (isImmutableJsonSnapshot(observation.result))
     yield* jsonValueValidationSteps(newResult);
   const newRawResult =
-    observation.rawResult === undefined || observation.rawResult === null
-      ? observation.rawResult
+    admittedRawResult === undefined || admittedRawResult === null
+      ? admittedRawResult
       : yield* mapDeclaredPathsSteps(
-          admitted.raw_result,
+          admittedRawResult,
           observation.logicalPathFields?.rawResult ?? [],
           mapString,
         );
