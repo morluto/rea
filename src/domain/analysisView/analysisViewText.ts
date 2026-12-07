@@ -20,6 +20,13 @@ export const createSummaryTextBound = (maximum: number) => {
   }
   return {
     clip,
+    truncationNotice(evidenceId: string, subject = "A name"): string[] {
+      return truncated
+        ? [
+            `${subject} was truncated to fit the summary view; inspect parent Evidence ${evidenceId} for the complete value.`,
+          ]
+        : [];
+    },
     get truncated() {
       return truncated;
     },

@@ -132,11 +132,7 @@ export const projectManagedFeatureInventoryView = (
     ...omissionNotice(enums, "enums"),
     ...omissionNotice(ranked, "enum argument groups"),
     ...omissionNotice(guids, "GUID literals"),
-    ...(text.truncated
-      ? [
-          `A name was truncated to fit the summary view; inspect parent Evidence ${parent.evidenceId} for the complete value.`,
-        ]
-      : []),
+    ...text.truncationNotice(parent.evidenceId),
   ];
   return artifactSummaryView(parent, view, {
     operation: "inventory_managed_features",

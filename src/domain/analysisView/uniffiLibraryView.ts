@@ -81,11 +81,7 @@ export const projectUniffiLibraryView = (
           `The summary omits ${String(listed.omitted)} of ${String(report.namespaces.length)} namespaces; inspect parent Evidence ${parent.evidenceId} for the rest.`,
         ]
       : []),
-    ...(text.truncated
-      ? [
-          `A namespace name was truncated to fit the summary view; inspect parent Evidence ${parent.evidenceId} for the complete value.`,
-        ]
-      : []),
+    ...text.truncationNotice(parent.evidenceId, "A namespace name"),
   ];
   return artifactSummaryView(parent, view, {
     operation: "inspect_uniffi_library",
