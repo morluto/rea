@@ -1,4 +1,4 @@
-import { PassThrough } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import type { JSONRPCMessage } from "@modelcontextprotocol/server";
 import { DrainingStdioTransport } from "./DrainingStdioTransport.js";
@@ -226,5 +226,59 @@ describe("DrainingStdioTransport", () => {
     stdin.end();
     await closedPromise;
     expect(timedOutCount).toBe(2);
+  });
+
+  it("waits for an in-flight backpressured send() even if cancelled before EOF", async () => {
+    const stdin = new PassThrough();
+    const written: string[] = [];
+    let releaseWrite: (() => void) | undefined;
+    const stdout = new Writable({
+      highWaterMark: 1,
+      write(chunk: Buffer, _encoding, callback) {
+        written.push(chunk.toString("utf8"));
+        releaseWrite = () => callback();
+      },
+    });
+    const transport = new DrainingStdioTransport(stdin, stdout, {
+      drainTimeoutMs: 5_000,
+    });
+    let closed = false;
+    const closedPromise = new Promise<void>((resolve) => {
+      transport.onclose = () => {
+        closed = true;
+        resolve();
+      };
+    });
+    await transport.start();
+
+    stdin.write(
+      JSON.stringify({ jsonrpc: "2.0", id: 11, method: "tools/call" }) + "\n",
+    );
+    await new Promise((r) => setTimeout(r, 20));
+
+    const sendPromise = transport.send({
+      jsonrpc: "2.0",
+      id: 11,
+      result: { payload: "x".repeat(32) },
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(releaseWrite).toBeDefined();
+
+    stdin.write(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        method: "notifications/cancelled",
+        params: { requestId: 11 },
+      }) + "\n",
+    );
+    stdin.end();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(closed).toBe(false);
+
+    releaseWrite?.();
+    await sendPromise;
+    await closedPromise;
+    expect(closed).toBe(true);
+    expect(written.join("")).toContain('"id":11');
   });
 });

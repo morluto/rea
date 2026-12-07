@@ -31,6 +31,8 @@ export class DrainingStdioTransport implements Transport {
   private readonly drainTimeoutMs: number;
   private readonly onDrainTimeout: ((pendingCount: number) => void) | undefined;
   private readonly pendingCounts = new Map<RequestId, number>();
+  private readonly sendingCounts = new Map<RequestId, number>();
+  private activeSends = 0;
   private started = false;
   private closed = false;
   private stdinEnded = false;
@@ -72,10 +74,12 @@ export class DrainingStdioTransport implements Transport {
     // Allow any buffered frames piped to proxyInput to dispatch before checking pendingCounts.
     setImmediate(() => {
       if (this.closed) return;
-      if (this.pendingCounts.size === 0) {
+      if (this.pendingCounts.size === 0 && this.activeSends === 0) {
         this.finishDrain();
         return;
       }
+      // Keep the timer referenced while draining so a hung unresolved promise
+      // cannot let Node exit 0 before the timeout diagnostic runs.
       this.drainTimer = setTimeout(() => {
         if (this.closed) return;
         const remaining = [...this.pendingCounts.values()].reduce(
@@ -85,7 +89,6 @@ export class DrainingStdioTransport implements Transport {
         if (remaining > 0) this.onDrainTimeout?.(remaining);
         void this.close().catch(() => undefined);
       }, this.drainTimeoutMs);
-      this.drainTimer.unref();
     });
   };
 
@@ -102,12 +105,23 @@ export class DrainingStdioTransport implements Transport {
     this.pendingCounts.set(id, (this.pendingCounts.get(id) ?? 0) + 1);
   }
 
+  private cancelPending(id: RequestId): void {
+    const pending = this.pendingCounts.get(id) ?? 0;
+    const sending = this.sendingCounts.get(id) ?? 0;
+    if (pending > sending) this.settlePending(id);
+  }
+
   private settlePending(id: RequestId): void {
     const count = this.pendingCounts.get(id);
     if (count === undefined) return;
     if (count <= 1) this.pendingCounts.delete(id);
     else this.pendingCounts.set(id, count - 1);
-    if (this.stdinEnded && this.pendingCounts.size === 0) this.finishDrain();
+    if (
+      this.stdinEnded &&
+      this.pendingCounts.size === 0 &&
+      this.activeSends === 0
+    )
+      this.finishDrain();
   }
 
   private detachStdin(): void {
@@ -130,7 +144,7 @@ export class DrainingStdioTransport implements Transport {
       ) {
         const cancelledId = message.params?.["requestId"];
         if (typeof cancelledId === "string" || typeof cancelledId === "number")
-          this.settlePending(cancelledId);
+          this.cancelPending(cancelledId);
       }
       this.onmessage?.(message);
     };
@@ -145,6 +159,8 @@ export class DrainingStdioTransport implements Transport {
       }
       this.detachStdin();
       this.pendingCounts.clear();
+      this.sendingCounts.clear();
+      this.activeSends = 0;
       this.onclose?.();
     };
     await this.inner.start();
@@ -160,14 +176,35 @@ export class DrainingStdioTransport implements Transport {
     message: JSONRPCMessage,
     _options?: TransportSendOptions,
   ): Promise<void> {
+    const responseId =
+      (isJSONRPCResultResponse(message) || isJSONRPCErrorResponse(message)) &&
+      message.id !== undefined
+        ? message.id
+        : undefined;
+    this.activeSends += 1;
+    if (responseId !== undefined)
+      this.sendingCounts.set(
+        responseId,
+        (this.sendingCounts.get(responseId) ?? 0) + 1,
+      );
     try {
       await this.inner.send(message);
     } finally {
-      if (
-        (isJSONRPCResultResponse(message) || isJSONRPCErrorResponse(message)) &&
-        message.id !== undefined
-      )
-        this.settlePending(message.id);
+      this.activeSends = Math.max(0, this.activeSends - 1);
+      if (responseId !== undefined) {
+        const sending = this.sendingCounts.get(responseId);
+        if (sending !== undefined) {
+          if (sending <= 1) this.sendingCounts.delete(responseId);
+          else this.sendingCounts.set(responseId, sending - 1);
+        }
+        this.settlePending(responseId);
+      } else if (
+        this.stdinEnded &&
+        this.pendingCounts.size === 0 &&
+        this.activeSends === 0
+      ) {
+        this.finishDrain();
+      }
     }
   }
 
@@ -180,6 +217,8 @@ export class DrainingStdioTransport implements Transport {
     }
     this.detachStdin();
     this.pendingCounts.clear();
+    this.sendingCounts.clear();
+    this.activeSends = 0;
     this.proxyInput.destroy();
     await this.inner.close();
   }
