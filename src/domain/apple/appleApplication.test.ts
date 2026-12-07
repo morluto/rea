@@ -1562,6 +1562,43 @@ describe("Apple bundle placement ownership", () => {
     ]);
   });
 
+  it("recognizes a framework by metadata in any version when the active version is unknown", () => {
+    const framework = "Contents/Frameworks/Core.framework";
+    const result = projectEvidence(
+      inventoryEvidence("directory", "Fixture.app", [
+        { path: "Contents/Info.plist", format: "plist" },
+        macho("Contents/MacOS/Fixture"),
+        {
+          path: `${framework}/Versions/A/Resources/Info.plist`,
+          format: "plist",
+        },
+        {
+          path: `${framework}/Versions/B/Resources/Info.plist`,
+          format: "plist",
+        },
+        // The named executable is not readable as Mach-O; only a helper is.
+        { path: `${framework}/Versions/A/Core` },
+        macho(`${framework}/Versions/A/helper`),
+      ]),
+      true,
+    );
+    expect(result.bundles).toContainEqual(
+      expect.objectContaining({
+        path: framework,
+        role: "framework",
+        layout: "versioned-framework",
+        info_plist_path: null,
+      }),
+    );
+    expect(
+      result.bundle_placement?.findings.filter(
+        ({ path, rules }) =>
+          path === framework &&
+          rules.includes("grouping-directory-in-code-location"),
+      ),
+    ).toEqual([]);
+  });
+
   it("applies framework-only rules to frameworks, not to any Versions directory", () => {
     const root = "Payload/Mobile.app";
     const result = projectEvidence(

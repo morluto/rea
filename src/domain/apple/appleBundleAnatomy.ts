@@ -216,7 +216,7 @@ const detectBundles = (
     } satisfies Omit<Bundle, "parent_path">;
     return !includePlacement ||
       rootSet.has(path) ||
-      hasBundleAnatomy(bundle, tree)
+      hasBundleAnatomy(bundle, directories, tree)
       ? [bundle]
       : [];
   });
@@ -227,14 +227,21 @@ const detectBundles = (
   }));
 };
 
-/** A layout directory alone can be an empty grouping folder. */
+/**
+ * A layout directory alone can be an empty grouping folder. An Info.plist in
+ * any content directory corroborates the bundle: with several framework
+ * versions the applicable plist is unknown, but each one was still observed.
+ */
 const hasBundleAnatomy = (
   bundle: Omit<Bundle, "parent_path">,
+  directories: readonly string[],
   tree: Tree,
 ): boolean => {
   if (
-    bundle.info_plist_path !== null &&
-    !tree.duplicateFiles.has(bundle.info_plist_path)
+    directories.some((directory) => {
+      const plist = infoPlistIn(directory, bundle.layout, tree);
+      return plist !== null && !tree.duplicateFiles.has(plist);
+    })
   )
     return true;
   const name = tailOf(bundle.path).replace(/\.framework$/iu, "");
@@ -404,7 +411,15 @@ const infoPlistPath = (
   // inventory) decides which plist applies, so the plist stays unknown.
   if (directories.length !== 1) return null;
   const directory = directories[0];
-  if (directory === undefined) return null;
+  return directory === undefined ? null : infoPlistIn(directory, layout, tree);
+};
+
+/** The Info.plist one content directory holds, by its layout's convention. */
+const infoPlistIn = (
+  directory: string,
+  layout: Bundle["layout"],
+  tree: Tree,
+): string | null => {
   if (layout === "macos-deep") return namedFile(tree, directory, "Info.plist");
   // A framework version keeps Info.plist in Resources/ (CoreFoundation's
   // version-0 layout). A flattened macOS framework is that directory without
