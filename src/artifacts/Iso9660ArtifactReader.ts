@@ -120,7 +120,7 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
     super(path, "ISO 9660 image", admitted);
   }
 
-  formatMetadata(): Iso9660Metadata | undefined {
+  override formatMetadata(): Iso9660Metadata | undefined {
     return this.snapshotMetadata((metadata) => ({ ...metadata }));
   }
 
