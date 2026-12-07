@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
@@ -13,7 +14,6 @@ import {
 } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
 import {
@@ -307,13 +307,7 @@ export const projectWebPageView = (
     ],
   };
   if (selected.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view: selected,
-      summary: summarize(report),
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, selected, summarize(report));
   // Every page keeps the capture's completeness and its section's context,
   // so an empty or short page still says whether the section was observed.
   const context = { ...shared, completeness: report.completeness };

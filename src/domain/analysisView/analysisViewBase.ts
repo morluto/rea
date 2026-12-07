@@ -59,6 +59,20 @@ export const viewPageVariants = <
   ...pages: Pages
 ) => z.object({ kind }).passthrough().pipe(z.union(pages));
 
+/** Publish one complete report summary with its retained view context. */
+export const completeSummaryView = <Context extends object, Summary>(
+  context: Context,
+  view: z.output<typeof summaryViewSchema>,
+  summary: Summary,
+) =>
+  ok({
+    ...context,
+    kind: "summary" as const,
+    view,
+    summary,
+    coverage: completeWithinViewCoverage(1),
+  });
+
 /** Project artifact identity, summary context, and coverage of retained members. */
 export const artifactSummaryViewFields = <
   Context extends { readonly artifact: z.output<typeof artifactSchema> },

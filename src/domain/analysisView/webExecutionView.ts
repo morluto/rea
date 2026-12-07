@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
@@ -14,7 +15,6 @@ import {
 } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
 import {
@@ -295,13 +295,7 @@ export const projectWebExecutionView = (
     ],
   };
   if (admitted.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view: admitted,
-      summary: summarize(report),
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, admitted, summarize(report));
   const view = admitted;
   const pageContext = { ...shared, ...pageContextOf(report) };
   const page = <View extends WebExecutionView, Row>(

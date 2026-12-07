@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
@@ -23,7 +24,6 @@ import {
 } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
   byteBoundedItemsPage,
 } from "./analysisViewCoverage.js";
 import {
@@ -199,13 +199,7 @@ export const projectApktoolResourcesView = (
     ],
   };
   if (admitted.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view: admitted,
-      summary: summarize(report),
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, admitted, summarize(report));
   const view = admitted;
   if (view.facet === "manifest") {
     if (report.manifest === null)
