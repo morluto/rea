@@ -3,6 +3,7 @@ import {
   int32LE as i32,
 } from "../native/BinaryInteger.fixture.js";
 import { createHash } from "node:crypto";
+import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
 import { expect, it } from "vitest";
 import {
   inspectPythonPycInputSchema,
@@ -36,11 +37,7 @@ const defaults = inspectPythonPycInputSchema.parse({
   path: "/artifacts/sample.pyc",
 });
 
-const pycArtifact = (bytes: Buffer) => ({
-  path: defaults.path,
-  sha256: createHash("sha256").update(bytes).digest("hex"),
-  bytes: bytes.length,
-});
+const pycArtifact = (bytes: Buffer) => fixtureArtifact(defaults.path, bytes);
 
 const root = (report: PythonPyc) => {
   const code = report.code_objects[0];
