@@ -2178,6 +2178,7 @@
 * share source-map limit response fixtures ([#17690](https://github.com/morluto/rea/issues/17690)) ([7d1bc46](https://github.com/morluto/rea/commit/7d1bc460fbc5e187cca705e1aac4d2a8b9c048fd))
 * share the book shelf fixture builder ([#17636](https://github.com/morluto/rea/issues/17636)) ([0bb8142](https://github.com/morluto/rea/commit/0bb8142beb962eab939e739972ecd696076ab6ba))
 * share the CI scope flag fixture ([#17761](https://github.com/morluto/rea/issues/17761)) ([2eca032](https://github.com/morluto/rea/commit/2eca0325d1d6fcea54dd43d67633fbb8213fb725))
+* share the completed evaluation message fixture ([#17768](https://github.com/morluto/rea/issues/17768)) ([0dd4e69](https://github.com/morluto/rea/commit/0dd4e69668a5546596c289d2c28e10c628275107))
 * share the cooperative iterator completion helper ([#16923](https://github.com/morluto/rea/issues/16923)) ([3314cf2](https://github.com/morluto/rea/commit/3314cf250d2475c3f7a1cbc516584c6a9967380b))
 * share the normalized browser report fixture ([#17650](https://github.com/morluto/rea/issues/17650)) ([7cea620](https://github.com/morluto/rea/commit/7cea620168486561bcb262d21b8bf34aff06a85f))
 * share UEFI result assertions ([#17753](https://github.com/morluto/rea/issues/17753)) ([16e493d](https://github.com/morluto/rea/commit/16e493dde2b41a462211f6548b1e2ec4e3bb3046))
