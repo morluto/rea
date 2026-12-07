@@ -264,6 +264,42 @@ describe("Ogg Opus headers", () => {
     expect(result.contents.get("audio.bin")?.includes(0x41)).toBe(false);
   });
 
+  it.each([
+    {
+      boundary: "a fresh packet",
+      flags: 0,
+      sequence: 2,
+      diagnostic: "continued-packet flag",
+    },
+    {
+      boundary: "a page sequence gap",
+      flags: 1,
+      sequence: 3,
+      diagnostic: "expected Ogg page sequence 2",
+    },
+  ])("keeps OpusTags incomplete after $boundary", async (test) => {
+    const tags = opusTagsPacket(Buffer.from("short"), [
+      Buffer.from(`TITLE=${"x".repeat(300)}`),
+    ]);
+    const result = await read(
+      "ogg-opus",
+      oggOpusSpannedTagsFixture({ ...test, tags }),
+    );
+    expect(result.metadata).toMatchObject({
+      kind: "ogg-opus",
+      vendor: null,
+      page_sequences: [0, 1],
+      extent_check: "trailing-bytes",
+    });
+    expect([...result.contents.keys()]).toEqual(["pages/0.bin", "pages/1.bin"]);
+    expect(result.coverage[0]).toMatchObject({
+      status: "unknown",
+      limitations: expect.arrayContaining([
+        expect.stringContaining(test.diagnostic),
+      ]),
+    });
+  });
+
   it("inventories many OpusTags continuation pages by position without reading comment payloads", async () => {
     const tagPages = 48;
     const bytes = oggOpusManyTagsPagesFixture(tagPages);
