@@ -1,6 +1,9 @@
 import { zstdCompressSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
-import { compressXz } from "../compression/xzDecoder.js";
+import {
+  compressXz,
+  replaceXzBindingForTests,
+} from "../compression/xzDecoder.js";
 import * as expansionBudget from "../domain/artifactExpansionBudget.js";
 import { inspectWebosPackageInputSchema } from "../domain/tvPackage/tvPackage.js";
 import { parseWebosPackage } from "./WebosPackageParser.js";
@@ -69,6 +72,35 @@ describe("webOS archive boundaries", () => {
       input,
     );
     expect(result.appinfo?.id).toBe("example");
+  });
+  it("reports the webOS operation when XZ decoding is cancelled", async () => {
+    const controller = new AbortController();
+    const reason = new Error("stop XZ decoding");
+    const bytes = ar([["data.tar.xz", compressXz(tar([]))]]);
+    replaceXzBindingForTests({
+      status: "ready",
+      api: {
+        compressSync: vi.fn(),
+        decompressStream: () =>
+          new ReadableStream<Buffer>({
+            pull() {
+              controller.abort(reason);
+              throw reason;
+            },
+          }),
+      },
+    });
+    try {
+      await expect(
+        parseWebosPackage(bytes, input, controller.signal),
+      ).rejects.toMatchObject({
+        _tag: "AnalysisCancelledError",
+        operation: "inspect_webos_package",
+        cause: reason,
+      });
+    } finally {
+      replaceXzBindingForTests(undefined);
+    }
   });
   it("retains fields after a blank control continuation", async () => {
     const body =
@@ -307,6 +339,17 @@ describe("webOS archive boundaries", () => {
     await expect(
       parseWebosPackage(ar([["data.tar", truncated]]), input),
     ).rejects.toThrow(/truncated tar entry data/i);
+  });
+  it("reports GNU sparse tar entries as unsupported", async () => {
+    await expect(
+      parseWebosPackage(
+        ar([["data.tar", tar([{ name: "sparse", type: "S" }])]]),
+        input,
+      ),
+    ).rejects.toMatchObject({
+      failure: { kind: "unsupported" },
+      message: expect.stringContaining("GNU sparse entry"),
+    });
   });
   it("rejects partial tar headers and missing end markers", async () => {
     const complete = tar([{ name: "a", body: "x" }]);
