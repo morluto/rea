@@ -54,16 +54,7 @@ export const isSidecar = (path: string): boolean => {
 export const isWithinAnyRoot = (
   path: string,
   rootSet: ReadonlySet<string>,
-): boolean => {
-  if (rootSet.size === 0) return false;
-  if (rootSet.has(".") || rootSet.has(path)) return true;
-  let slash = path.lastIndexOf("/");
-  while (slash > 0) {
-    if (rootSet.has(path.slice(0, slash))) return true;
-    slash = path.lastIndexOf("/", slash - 1);
-  }
-  return false;
-};
+): boolean => rootSet.has(".") || findWithinRoot(path, rootSet) !== null;
 
 /** Find the path or its closest exact ancestor, with `"."` as the selected-root fallback. */
 export const findWithinRoot = (
