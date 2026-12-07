@@ -16,7 +16,7 @@ import {
 } from "../../src/domain/analysisErrorCore.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { err, ok as resultOk } from "../../src/domain/result.js";
-import { CAPABILITIES as GHIDRA_CAPABILITIES } from "../../src/ghidra/GhidraProviderCapabilities.js";
+import { freshImportCapabilities } from "../../src/ghidra/GhidraProviderCapabilities.js";
 import { GHIDRA_PROVIDER_IDENTITY } from "../../src/ghidra/GhidraProviderMetadata.js";
 import {
   createAnalysisExecution,
@@ -317,7 +317,7 @@ describe("named Ghidra one-shot snapshot replay", () => {
     const calls: { operation: string; parameters: unknown }[] = [];
     const provider: AnalysisProvider = {
       identity: () => GHIDRA_PROVIDER_IDENTITY,
-      capabilities: () => GHIDRA_CAPABILITIES,
+      capabilities: () => freshImportCapabilities(true, false),
       resolveAnalysisProfile: async () => resultOk({ profile }),
       createClient: () => {
         if (failOnStart)
