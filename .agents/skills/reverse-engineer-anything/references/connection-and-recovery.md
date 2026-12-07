@@ -51,7 +51,8 @@ every target-free operation stopped. Never invent a missing Evidence reference.
 Allow the host tool deadline to cover execution, cancellation/cleanup, and
 response delivery. In Codex, the setting is
 `mcp_servers.<server-id>.tool_timeout_sec` in **seconds**, not
-`startup_timeout_sec`. Select a value for the actual operation budget and
+`startup_timeout_sec`; in an Antigravity plugin, `mcp_config.json` configures
+`timeoutSeconds` in **seconds**. Select a value for the actual operation budget and
 headroom, not a universal timeout. See the
 [official MCP configuration reference](https://learn.chatgpt.com/docs/extend/mcp?surface=cli).
 Apply configuration changes only within the authorized scope, preserving
@@ -116,22 +117,26 @@ is not a recommendation to change it. Do not invent a setting. Host memory and
 
 ## REA installed as a client plugin
 
-A Claude Code, Codex, or Cursor Marketplace plugin owns its `rea` server and
-this skill. Doctor's `--client` and `--skill` checks and `rea setup` read and
-write only setup-owned state, so for a plugin-only install they report
+An Antigravity, Claude Code, Codex, or Cursor Marketplace plugin owns its `rea`
+server and this skill. Doctor's `--client` and `--skill` checks and `rea setup`
+read and write only setup-owned state, so for a plugin-only install they report
 `missing`, and applying setup would add a second `rea` server. If this skill
 was loaded from a plugin, or the client lists a `rea` plugin, do not prepare a
 setup plan for missing tools. Instead:
 
 - Check that the plugin is installed and enabled with the client's own
-  listing: `claude plugin list` and `/mcp` in Claude Code, `codex plugin list`
-  in Codex, and Cursor's plugin settings for a Marketplace install.
+  listing: `agy plugin list` or **Customizations > Installed** in Antigravity,
+  `claude plugin list` and `/mcp` in Claude Code, `codex plugin list` in Codex,
+  and Cursor's plugin settings for a Marketplace install.
 - Restart or reconnect the client, then read its launch error for the `rea`
   server if tools are still absent. Claude Code and Codex start the plugin's
   bundled runtime; a missing build or version mismatch requires a reinstall,
-  or a fresh build when developing from source. A Cursor Marketplace install
-  starts `npx` at the version pinned in the plugin's `mcp.json`. A failed
-  download needs network access to that published version.
+  or a fresh build when developing from source. An Antigravity plugin runs
+  `${PLUGIN_ROOT}/scripts/antigravity-mcp-launcher.mjs`, which uses the bundled
+  runtime when present or installs the pinned version into
+  `${PLUGIN_DATA}/runtime`. A Cursor Marketplace install starts `npx` at the
+  version pinned in the plugin's `mcp.json`. A failed download needs network
+  access to that published version.
 - Check analysis engines through the connected server's
   `binary_session.result.tool_availability`. `rea doctor --provider <id> --json`
   from a shell reports that shell's environment, which can differ from the

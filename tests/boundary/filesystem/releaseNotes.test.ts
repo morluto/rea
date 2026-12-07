@@ -58,9 +58,11 @@ jobs:
 `;
 
 const pluginManifests = [
+  ".antigravity-plugin/plugin.json",
   ".claude-plugin/plugin.json",
   ".codex-plugin/plugin.json",
 ] as const;
+const antigravityServerConfig = "mcp_config.json";
 const pluginServerConfig = ".codex-plugin/mcp.json";
 
 const pluginMarketplaces = [
@@ -73,12 +75,23 @@ const pluginMarketplace = (version: string, packageName = "rea-agents") => ({
   ],
 });
 
-const pluginServer = (version: string, command = "node") => ({
+const pluginServer = (
+  version: string,
+  command = "node",
+  path = pluginServerConfig,
+) => ({
   mcpServers: {
     rea: {
       command,
-      args: ["./scripts/plugin-mcp-launcher.mjs", version],
-      startup_timeout_sec: 30,
+      args: [
+        path === antigravityServerConfig
+          ? "${PLUGIN_ROOT}/scripts/antigravity-mcp-launcher.mjs"
+          : "./scripts/plugin-mcp-launcher.mjs",
+        version,
+      ],
+      ...(path === antigravityServerConfig
+        ? { timeoutSeconds: 450 }
+        : { startup_timeout_sec: 30 }),
     },
   },
 });
@@ -90,22 +103,33 @@ const pluginManifestFor = (
     skills = ["./skill"],
     command = "node",
   }: { skills?: string[]; command?: string } = {},
-) => ({
-  version,
-  skills,
-  mcpServers:
-    path === ".codex-plugin/plugin.json"
-      ? "./.codex-plugin/mcp.json"
-      : {
-          rea: {
-            command,
-            args: [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs",
-              version,
-            ],
+) => {
+  if (path === ".antigravity-plugin/plugin.json") {
+    return {
+      version,
+      skills:
+        skills.length === 1 && skills[0] === "./skill"
+          ? ".antigravity-plugin/skills"
+          : skills[0],
+    };
+  }
+  return {
+    version,
+    skills,
+    mcpServers:
+      path === ".codex-plugin/plugin.json"
+        ? "./.codex-plugin/mcp.json"
+        : {
+            rea: {
+              command,
+              args: [
+                "${CLAUDE_PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs",
+                version,
+              ],
+            },
           },
-        },
-});
+  };
+};
 
 beforeAll(async () => {
   const workspace = await createTestWorkspace("rea-release-notes-seed-");
@@ -132,6 +156,10 @@ beforeAll(async () => {
   await writeFile(
     join(directory, pluginServerConfig),
     JSON.stringify(pluginServer("6.3.0")),
+  );
+  await writeFile(
+    join(directory, antigravityServerConfig),
+    JSON.stringify(pluginServer("6.3.0", "node", antigravityServerConfig)),
   );
   for (const path of pluginMarketplaces) {
     await mkdir(join(directory, dirname(path)), { recursive: true });
@@ -481,6 +509,10 @@ it("binds publication to complete recorded history and the reviewed base", async
     join(f.directory, pluginServerConfig),
     JSON.stringify(pluginServer("6.4.0")),
   );
+  await writeFile(
+    join(f.directory, antigravityServerConfig),
+    JSON.stringify(pluginServer("6.4.0", "node", antigravityServerConfig)),
+  );
   for (const path of pluginMarketplaces)
     await writeFile(
       join(f.directory, path),
@@ -490,6 +522,7 @@ it("binds publication to complete recorded history and the reviewed base", async
     "add",
     "CHANGELOG.md",
     ...pluginManifests,
+    antigravityServerConfig,
     pluginServerConfig,
     ...pluginMarketplaces,
   ]);
@@ -569,6 +602,10 @@ it.each([
     content: pluginManifestFor(".claude-plugin/plugin.json", "6.4.0", {
       command: "other-launcher",
     }),
+  },
+  {
+    path: antigravityServerConfig,
+    content: pluginServer("6.4.0", "other-launcher", antigravityServerConfig),
   },
   {
     path: pluginServerConfig,

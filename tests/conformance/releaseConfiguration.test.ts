@@ -17,6 +17,8 @@ const pluginManifests = [
   ".codex-plugin/plugin.json",
 ] as const;
 const pluginServerConfig = ".codex-plugin/mcp.json";
+const antigravityPluginManifest = ".antigravity-plugin/plugin.json";
+const antigravityPluginServer = "mcp_config.json";
 const cursorPluginManifest = ".cursor-plugin/plugin.json";
 const cursorPluginServer = "mcp.json";
 
@@ -94,6 +96,12 @@ describe("plugin manifests", () => {
       expect.arrayContaining([
         ...pluginManifests,
         pluginServerConfig,
+        antigravityPluginManifest,
+        ".antigravity-plugin/README.md",
+        ".antigravity-plugin/skills",
+        "agents/rea-analyst.md",
+        antigravityPluginServer,
+        "scripts/antigravity-mcp-launcher.mjs",
         cursorPluginManifest,
         ".cursor-plugin/skills",
         cursorPluginServer,
@@ -135,6 +143,30 @@ describe("plugin manifests", () => {
       });
     },
   );
+});
+
+describe("Antigravity plugin release pin", () => {
+  it("pins the Antigravity server launcher and manifest to the package version", async () => {
+    const packageJson = (await readJson("package.json")) as { version: string };
+    expect(await readJson(antigravityPluginManifest)).toMatchObject({
+      name: "rea",
+      version: packageJson.version,
+      skills: ".antigravity-plugin/skills",
+      logo: "assets/rea-plugin.png",
+    });
+    expect(await readJson(antigravityPluginServer)).toEqual({
+      mcpServers: {
+        rea: {
+          command: "node",
+          args: [
+            "${PLUGIN_ROOT}/scripts/antigravity-mcp-launcher.mjs",
+            packageJson.version,
+          ],
+          timeoutSeconds: 450,
+        },
+      },
+    });
+  });
 });
 
 describe("Cursor Marketplace release pin", () => {
@@ -267,6 +299,22 @@ it("advances the version exposed in metadata, installation examples, and plugin 
       },
     },
   });
+  expect(updatedJson(antigravityPluginManifest)).toMatchObject({
+    version: nextVersion,
+    skills: ".antigravity-plugin/skills",
+  });
+  expect(updatedJson(antigravityPluginServer)).toMatchObject({
+    mcpServers: {
+      rea: {
+        command: "node",
+        args: [
+          "${PLUGIN_ROOT}/scripts/antigravity-mcp-launcher.mjs",
+          nextVersion,
+        ],
+        timeoutSeconds: 450,
+      },
+    },
+  });
   expect(updatedJson(cursorPluginManifest)).toMatchObject({
     version: nextVersion,
     skills: ".cursor-plugin/skills",
@@ -316,6 +364,8 @@ describe("plugin release pins", () => {
   it.each([
     ...pluginManifests,
     pluginServerConfig,
+    antigravityPluginManifest,
+    antigravityPluginServer,
     cursorPluginManifest,
     cursorPluginServer,
   ])("stores %s in the form Release Please rewrites it to", async (path) => {

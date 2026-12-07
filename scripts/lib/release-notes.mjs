@@ -382,6 +382,8 @@ const GITHUB_ACTIONS_EXAMPLE_PIN =
   /(?<=--save-exact rea-agents@)\S+(?= # x-release-please-version$)/mu;
 
 const VERSION_ONLY_PLUGIN_METADATA = new Set([
+  ".antigravity-plugin/plugin.json",
+  "mcp_config.json",
   ".claude-plugin/plugin.json",
   ".codex-plugin/plugin.json",
   ".codex-plugin/mcp.json",

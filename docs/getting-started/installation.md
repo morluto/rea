@@ -2289,6 +2289,28 @@ Publishing the listing is a separate maintainer step at
 [cursor.com/marketplace/publish](https://cursor.com/marketplace/publish).
 This repository change does not submit the plugin.
 
+### Antigravity plugin
+
+The Antigravity manifest is `.antigravity-plugin/plugin.json` with
+`mcp_config.json` and `agents/rea-analyst.md` at the repository root and the
+bundled skill under `.antigravity-plugin/skills/reverse-engineer-anything`. That
+skill directory is a generated copy of `.agents/skills/reverse-engineer-anything`,
+and `node scripts/generate-antigravity-plugin-skill.mjs --check` fails when the
+copy drifts.
+
+To install the plugin from GitHub or a local checkout:
+
+```bash
+agy plugin install https://github.com/morluto/rea
+```
+
+Antigravity starts the plugin's `rea` MCP server through
+`scripts/antigravity-mcp-launcher.mjs` (`timeoutSeconds: 450`), which runs an
+exact version-matched local build when present or installs the pinned
+`rea-agents` release into `${PLUGIN_DATA}/runtime` on first launch. Do not run
+`rea setup --client antigravity` while the plugin is enabled, as both register
+a `rea` server.
+
 ## MCP Registry
 
 REA is published in the official MCP Registry as `io.github.morluto/rea`. Registry

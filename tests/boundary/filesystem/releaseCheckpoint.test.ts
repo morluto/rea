@@ -53,9 +53,26 @@ async function metadata(
   versioning?: string,
 ) {
   await mkdir(join(directory, "src"), { recursive: true });
-  for (const path of [...pluginManifestPaths, ".cursor-plugin/plugin.json"])
+  for (const path of [
+    ...pluginManifestPaths,
+    ".antigravity-plugin/plugin.json",
+    ".cursor-plugin/plugin.json",
+  ])
     await mkdir(join(directory, dirname(path)), { recursive: true });
   const files = {
+    ".antigravity-plugin/plugin.json": { version },
+    "mcp_config.json": {
+      mcpServers: {
+        rea: {
+          command: "node",
+          args: [
+            "${PLUGIN_ROOT}/scripts/antigravity-mcp-launcher.mjs",
+            version,
+          ],
+          timeoutSeconds: 450,
+        },
+      },
+    },
     ".claude-plugin/plugin.json": pluginManifest(version),
     ".codex-plugin/plugin.json": {
       version,
@@ -1026,6 +1043,7 @@ it.each([
     path: ".codex-plugin/plugin.json",
     manifest: { version: "5.1.0", mcpServers: "./.codex-plugin/mcp.json" },
   },
+  { path: ".antigravity-plugin/plugin.json", manifest: { version: "5.1.0" } },
   { path: ".cursor-plugin/plugin.json", manifest: { version: "5.1.0" } },
 ])("rejects a stale manifest version in $path", async ({ path, manifest }) => {
   const f = await fixture();
@@ -1044,6 +1062,22 @@ it.each([
   {
     path: ".claude-plugin/plugin.json",
     manifest: pluginManifest("6.0.0", "5.1.0"),
+    failure: "launches version 5.1.0; release branch requires 6.0.0",
+  },
+  {
+    path: "mcp_config.json",
+    manifest: {
+      mcpServers: {
+        rea: {
+          command: "node",
+          args: [
+            "${PLUGIN_ROOT}/scripts/antigravity-mcp-launcher.mjs",
+            "5.1.0",
+          ],
+          timeoutSeconds: 450,
+        },
+      },
+    },
     failure: "launches version 5.1.0; release branch requires 6.0.0",
   },
   {

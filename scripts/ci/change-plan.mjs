@@ -403,6 +403,7 @@ export function planChanges(request, repository) {
       reasons.push(`Unowned runtime source: ${file}`);
     } else if (
       file.startsWith(".agents/skills/") ||
+      file.startsWith(".antigravity-plugin/skills/") ||
       file.startsWith(".cursor-plugin/skills/")
     ) {
       selected.runtime = true;

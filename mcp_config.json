@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "rea": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/antigravity-mcp-launcher.mjs",
+        "7.0.0"
+      ],
+      "timeoutSeconds": 450
+    }
+  }
+}

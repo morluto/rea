@@ -122,7 +122,8 @@ A fixed ceiling needs a registry entry with its class and reason in
   `docs/getting-started/cli.md`.
 - Describe the format for agents in
   `.agents/skills/reverse-engineer-anything/references/native-and-artifacts.md`,
-  then run `npm run cursor-plugin:generate`.
+  then run `npm run antigravity-plugin:generate` and
+  `npm run cursor-plugin:generate`.
 
 ## Check
 

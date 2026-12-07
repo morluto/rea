@@ -135,11 +135,17 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     "package/package.json",
     "package/npm-shrinkwrap.json",
     "package/skills/reverse-engineer-anything/SKILL.md",
+    "package/.antigravity-plugin/plugin.json",
+    "package/.antigravity-plugin/README.md",
+    "package/.antigravity-plugin/skills/reverse-engineer-anything/SKILL.md",
     "package/.claude-plugin/plugin.json",
     "package/.codex-plugin/plugin.json",
     "package/.codex-plugin/mcp.json",
     "package/.cursor-plugin/plugin.json",
+    "package/agents/rea-analyst.md",
     "package/mcp.json",
+    "package/mcp_config.json",
+    "package/scripts/antigravity-mcp-launcher.mjs",
   ].filter((archivePath) => packedFileSet.has(archivePath));
   if (metadataCandidates.length > 0) {
     await commands.exec("tar", [
@@ -260,6 +266,34 @@ export async function verifyPackagePack({ root, workspace, commands }) {
       )
         throw new Error(`Packaged plugin ${path} is missing its shared icon`);
   }
+  const antigravityManifest = await readPackedJson(
+    "package/.antigravity-plugin/plugin.json",
+  );
+  const antigravityServer = await readPackedJson("package/mcp_config.json");
+  const antigravityLogo = String(antigravityManifest.logo ?? "").replace(
+    /^\.\//u,
+    "",
+  );
+  const antigravitySkill =
+    "package/.antigravity-plugin/skills/reverse-engineer-anything/SKILL.md";
+  if (
+    antigravityManifest.version !== packedManifest.version ||
+    antigravityManifest.skills !== ".antigravity-plugin/skills" ||
+    antigravityLogo !== "assets/rea-plugin.png" ||
+    antigravityServer.mcpServers?.rea?.command !== "node" ||
+    JSON.stringify(antigravityServer.mcpServers?.rea?.args) !==
+      JSON.stringify([
+        "${PLUGIN_ROOT}/scripts/antigravity-mcp-launcher.mjs",
+        packedManifest.version,
+      ]) ||
+    !packedFileSet.has(`package/${antigravityLogo}`) ||
+    !packedFileSet.has("package/.antigravity-plugin/README.md") ||
+    !packedFileSet.has("package/agents/rea-analyst.md") ||
+    !packedFileSet.has(antigravitySkill)
+  )
+    throw new Error(
+      "Packaged Antigravity plugin does not ship the pinned server, skill, agent, and logo",
+    );
   const cursorManifest = await readPackedJson(
     "package/.cursor-plugin/plugin.json",
   );
@@ -287,7 +321,10 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     );
   if (packedFileSet.has("package/.mcp.json"))
     throw new Error("Plugin metadata must not register a project MCP server");
-  if (!packedFileSet.has("package/scripts/plugin-mcp-launcher.mjs"))
+  if (
+    !packedFileSet.has("package/scripts/antigravity-mcp-launcher.mjs") ||
+    !packedFileSet.has("package/scripts/plugin-mcp-launcher.mjs")
+  )
     throw new Error("Packaged plugin launcher is missing");
   if (
     skill.includes(`${packedManifest.name}@latest`) ||

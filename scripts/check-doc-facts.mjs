@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { syncAntigravityPluginSkill } from "./lib/antigravity-plugin-bundle.mjs";
 import { syncCursorPluginSkill } from "./lib/cursor-plugin-bundle.mjs";
 import { assertDocumentationFacts } from "./lib/docs-facts.mjs";
 import { ensureGeneratedFile } from "./lib/generated-file.mjs";
@@ -145,6 +146,7 @@ if (!arguments_.has("--built")) {
           generateCommand: "npm run docs:generate",
         }),
       ),
+      syncAntigravityPluginSkill({ root, check: true }),
       syncCursorPluginSkill({ root, check: true }),
       runCheckScript("scripts/generate-package-metadata.mjs"),
       runCheckScript("scripts/generate-skill-metadata.mjs"),
