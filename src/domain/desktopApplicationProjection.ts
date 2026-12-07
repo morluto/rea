@@ -133,6 +133,7 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
     markerBasis: COMPONENT_MARKERS.map((): DesktopFile[] => []),
   };
 
+  const matchedGroups = new Set<DesktopFile[]>();
   for (const file of files) {
     let hasCli = false;
     let hasUnityRef = false;
@@ -141,12 +142,6 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
     let hasSupportedMetadata = false;
     let hasIl2cppLib = false;
     let hasNativeImage = false;
-    let hasGodot = false;
-    let hasUnityfs = false;
-    let hasGamemaker = false;
-    let hasUnreal = false;
-    let hasElectron = false;
-    let hasElectronManifest = false;
     if (file.kind === "directory") classified.directories.set(file.path, file);
 
     for (const fact of file.facts) {
@@ -181,22 +176,22 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
           hasNativeImage = true;
           break;
         case "godot-pck-header":
-          hasGodot = true;
+          matchedGroups.add(classified.godot);
           break;
         case "unityfs-header":
-          hasUnityfs = true;
+          matchedGroups.add(classified.unityfs);
           break;
         case "gamemaker-form-header":
-          hasGamemaker = true;
+          matchedGroups.add(classified.gamemaker);
           break;
         case "unreal-container-convention":
-          hasUnreal = true;
+          matchedGroups.add(classified.unreal);
           break;
         case "electron-asar-convention":
-          hasElectron = true;
+          matchedGroups.add(classified.electron);
           break;
         case "electron-app-directory-convention":
-          hasElectronManifest = true;
+          matchedGroups.add(classified.electronManifests);
           break;
       }
     }
@@ -216,12 +211,10 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
       if (hasSupportedMetadata) classified.supportedMetadata.push(file);
     }
     if (hasIl2cppLib && hasNativeImage) classified.il2cpp.push(file);
-    if (hasGodot) classified.godot.push(file);
-    if (hasUnityfs) classified.unityfs.push(file);
-    if (hasGamemaker) classified.gamemaker.push(file);
-    if (hasUnreal) classified.unreal.push(file);
-    if (hasElectron) classified.electron.push(file);
-    if (hasElectronManifest) classified.electronManifests.push(file);
+    if (matchedGroups.size > 0) {
+      for (const group of matchedGroups) group.push(file);
+      matchedGroups.clear();
+    }
     for (let i = 0; i < COMPONENT_MARKERS.length; i++)
       if (COMPONENT_MARKERS[i]!.expression.test(file.path))
         classified.markerBasis[i]!.push(file);
