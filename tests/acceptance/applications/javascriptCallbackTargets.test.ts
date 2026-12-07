@@ -1,3 +1,4 @@
+import { javascriptDirectoryCliArguments } from "../../support/cli/javascriptApplication.js";
 import { execFile } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -11,7 +12,6 @@ import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { verifyJavaScriptReturnShapes } from "../../fixtures/javascriptReturnShapes.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-import { COMPLETE_DETAIL } from "../../support/completeDetail.js";
 
 const createCallbackFixture = async () => {
   const root = await createTestTempDirectory("rea-callback-targets-");
@@ -164,14 +164,7 @@ cliTest(
   async ({ cli }) => {
     const root = await createCallbackFixture();
     const analyzed = await cli.run({
-      arguments: [
-        "analyze-javascript-application",
-        ...COMPLETE_DETAIL,
-        root,
-        "--artifact-format",
-        "directory",
-        "--json",
-      ],
+      arguments: javascriptDirectoryCliArguments(root),
     });
     expect(analyzed.exitCode, analyzed.stderr).toBe(0);
     const contract = toolContract("analyze_javascript_application");

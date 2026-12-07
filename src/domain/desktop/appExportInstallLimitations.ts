@@ -9,24 +9,19 @@ const unmappedLibraries = (
   ...(installed.library_packages_reason === undefined
     ? []
     : [installed.library_packages_reason]),
-  ...(installed.missing_libraries?.length
-    ? [
-        `not found on the capture host: ${installed.missing_libraries.join(", ")}`,
-      ]
-    : []),
-  ...(installed.unpackaged_libraries?.length
-    ? [`owned by no package: ${installed.unpackaged_libraries.join(", ")}`]
-    : []),
-  ...(installed.uninstallable_library_packages?.length
-    ? [
-        `in packages neither the Ubuntu 24.04 archive nor a declared repository offers: ${installed.uninstallable_library_packages.join(", ")}`,
-      ]
-    : []),
-  ...(stranded.length > 0
-    ? [
-        `in packages only the apt repositories left out offer: ${stranded.join(", ")}`,
-      ]
-    : []),
+  ...(
+    [
+      [installed.missing_libraries, "not found on the capture host"],
+      [installed.unpackaged_libraries, "owned by no package"],
+      [
+        installed.uninstallable_library_packages,
+        "in packages neither the Ubuntu 24.04 archive nor a declared repository offers",
+      ],
+      [stranded, "in packages only the apt repositories left out offer"],
+    ] as const
+  ).flatMap(([libraries, detail]) =>
+    libraries?.length ? [`${detail}: ${libraries.join(", ")}`] : [],
+  ),
 ];
 
 /** What the export says about a package file the computer downloads and installs. */
@@ -41,7 +36,25 @@ const packageFileLimitations = (
     : [
         `REA could not read a package name from these dependencies, so the computer does not install them: ${file.unreadDependencies.join(", ")}.`,
       ]),
+  ...providerLimitations(installed.package_file),
 ];
+
+/** What the export says about dependencies installed as the packages that provided them on the capture host, or why it could not tell which did. */
+const providerLimitations = (
+  file: DesktopPackage["package_file"],
+): readonly string[] => {
+  const provided = Object.entries(file?.dependency_providers ?? {});
+  return [
+    ...(provided.length === 0
+      ? []
+      : [
+          `The capture host had no package named by these dependencies, so the computer installs the packages that provided them there instead: ${provided.map(([name, by]) => `${name} as ${by.join(" and ")}`).join(", ")}.`,
+        ]),
+    ...(file?.dependency_providers_reason === undefined
+      ? []
+      : [`${file.dependency_providers_reason}.`]),
+  ];
+};
 
 /** What the export says about an AppImage or tarball the computer downloads and unpacks. */
 const downloadLimitations = (download: DownloadInstall): readonly string[] => [

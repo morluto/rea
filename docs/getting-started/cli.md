@@ -58,7 +58,14 @@ is supported by the command.
 Command options use the kebab-case spelling that `rea <command> --help`
 lists, such as `--max-rows`. The camelCase spelling of an option, such as
 `--maxRows`, fails with `PARSE_ERROR` and names the documented flag:
-`Unknown flag: --maxRows. Did you mean --max-rows?`
+`Unknown flag: --maxRows. Did you mean --max-rows?` Other unknown flags,
+missing flag values and surplus positional arguments also fail with
+`PARSE_ERROR` before the command runs.
+
+An option shown as `<array>` in help takes one value per flag: repeat the
+flag for each value, as in `--allowed-origins https://example.com
+--allowed-origins https://example.org`. A JSON array string counts as one
+value, not several.
 
 For a numeric option whose `--schema` also accepts decimal strings, the string
 branch carries the same numeric range as the integer branch, so a client that
@@ -267,6 +274,47 @@ names in a Unity `global-metadata.dat`, use
 analysis. See the [managed-code guide](../guides/managed/managed-code-analysis.md)
 for supported deployment forms, selection semantics, and coverage limits.
 
+A managed assembly that embeds resources inventories them as
+`dotnet-assembly` members. A `.resources` file extracted from it, such as a
+WPF assembly's `.g.resources` with its BAML documents, is an artifact too:
+inventory its named resources and extract them.
+
+```bash
+rea extract-artifact /absolute/path/App.exe --output-root /absolute/path/assembly --json
+rea inspect-artifact /absolute/path/App.g.resources --json
+rea extract-artifact /absolute/path/App.g.resources --output-root /absolute/path/resources --json
+```
+
+Serialized objects are listed by type and never deserialized. See
+[.NET resource sets](../guides/managed/dotnet-resources.md).
+
+Decode an extracted `.baml` view's element tree, names, bindings and resource
+references without loading WPF:
+
+```bash
+rea inspect-baml /absolute/path/resources/views/mainwindow.baml --json
+```
+
+See [WPF BAML documents](../guides/managed/baml.md).
+
+Recover the protobuf descriptors a managed assembly embeds, and a
+FileDescriptorSet for decoding captured payloads:
+
+```bash
+rea recover-protobuf-descriptors /absolute/path/App.Client.dll --json
+```
+
+See [protobuf descriptors](../guides/managed/protobuf-descriptors.md).
+
+List a managed assembly's enums, the enum constants its calls pass, and its
+GUID literals:
+
+```bash
+rea inventory-managed-features /absolute/path/App.exe --json
+```
+
+See [feature inventory](../guides/managed/feature-inventory.md).
+
 ## SQLite snapshots
 
 For a local database snapshot, use `rea inspect-sqlite-database PATH --json`.
@@ -335,7 +383,7 @@ rea inspect-artifact game.pck --detail summary --evidence_output evidence.json -
 rea extract-artifact game.pck --json
 ```
 
-Formats 2, 3 and 4 retain header, directory and integrity facts. Compact delivery
+Formats 1, 2, 3 and 4 retain header, directory and integrity facts. Compact delivery
 keeps complete Evidence in the requested bundle. See [Godot PCK](../godot-pck.md)
 for embedded packs, batch queries and unknown encrypted coverage.
 
@@ -370,7 +418,15 @@ rea extract-artifact firmware.bin --json
 
 The inventory lists each segment with its ESP-IDF load classification, the
 checksum and SHA-256 results, the descriptor and any Secure Boot v2 signature
-blocks. See [ESP images](../esp-image.md) for recognition, coverage and refusals.
+blocks. An ESP8266 image shares the ESP32 magic and is never detected; name
+the chip to read its header, segments and checksum:
+
+```sh
+rea inspect-artifact 0x00000.bin --target-format esp8266-image --json
+rea extract-artifact 0x00000.bin --target-format esp8266-image --json
+```
+
+See [ESP images](../esp-image.md) for recognition, coverage and refusals.
 
 Inspect an ESP flash dump, or one read from a flash address other than 0:
 
@@ -414,6 +470,19 @@ rea extract-artifact ./firmware.bin --json
 See [U-Boot uImage](../uimage.md) for verified CRCs, physical component ranges,
 unknown names, resource limits and retained views. Compressed bytes stay stored.
 
+Inspect a macOS flat installer package without `pkgutil` or installer
+execution:
+
+```sh
+rea inspect-artifact installer.pkg --detail summary --evidence_output evidence.json --json
+rea extract-artifact installer.pkg --json
+```
+
+The portable XAR reader reports header and TOC facts, Distribution/PackageInfo
+fields, gzip cpio Scripts and Payload members, and named refusals for pbzx
+payloads or truncated archives. XAR signatures are not verified. See
+[macOS flat installer packages](../macos-pkg.md).
+
 Inspect an Android A/B OTA `payload.bin` (CrAU v2) without applying the update:
 
 ```sh
@@ -423,6 +492,27 @@ rea extract-artifact ./payload.bin --json
 
 See [Android OTA update payloads](../guides/firmware/android-ota-payload.md) for manifest
 facts, signature counting, REPLACE/ZERO reconstruction and delta limits.
+
+Inventory an Android sparse image and expand it to one raw partition image
+without `simg2img`:
+
+```sh
+rea inspect-artifact ./system.img --json
+rea extract-artifact ./system.img --json
+```
+
+See [Android sparse images](../guides/firmware/android-sparse-image.md) for chunk
+facts, DONT_CARE handling, unverified checksums and the expansion allowance.
+
+Inventory the volumes of a UBI image or NAND dump and reassemble each one:
+
+```sh
+rea inspect-artifact ./nand.ubi --detail summary --evidence_output nand.json --json
+rea extract-artifact ./nand.ubi --json
+```
+
+See [UBI images](../guides/firmware/ubi-images.md) for eraseblock layout, the volume
+table, LEB reassembly and missing-LEB refusals.
 
 `inspect-artifact` and `extract-artifact` also read ZIP members compressed with
 Zstandard (standard method 93). They retain the shared ZIP CRC, declared-size,
@@ -471,6 +561,20 @@ See [Android boot images](../android-boot-image.md) for header versions 0 throug
 4, vendor ramdisk table entries, stored compression, and the unverified AVB
 footer. `ANDROID!` does not record boot versus init_boot versus recovery.
 
+Inspect a standalone Android Verified Boot vbmeta image:
+
+```sh
+rea inspect-artifact ./vbmeta.img --json
+rea extract-artifact ./vbmeta.img --json
+```
+
+See [Android Verified Boot vbmeta images](../guides/firmware/android-vbmeta.md)
+for the header, descriptors, stored public key, and the fact that nothing is
+verified.
+
+Standalone `dtbo.img` partition tables (`0xd7b7ab1e`) can also be inspected
+and extracted with `inspect-artifact` and `extract-artifact`; see [Android DTBO partition images](../android-dtbo.md).
+
 Inventory and extract an ISO 9660 disc image without mounting it:
 
 ```sh
@@ -480,6 +584,118 @@ rea extract-artifact ./installer.iso --json
 
 See [ISO 9660 disc images](../guides/firmware/iso9660-images.md) for volume facts, Joliet
 names, multi-extent and interleaved files, and what is not decoded.
+
+Inventory and extract a Nintendo Switch NSO module or NRO executable:
+
+```sh
+rea inspect-artifact ./main.nso --json
+rea extract-artifact ./main.nso --json
+```
+
+See [Switch executables](../guides/firmware/switch-executables.md) for header facts, segment
+hashes, LZ4 decompression limits and NRO assets.
+
+Inventory and extract a uClinux bFLT flat executable:
+
+```sh
+rea inspect-artifact ./busybox.bflt --detail summary --evidence_output busybox.json --json
+rea extract-artifact ./busybox.bflt --json
+```
+
+See [uClinux bFLT flat executables](../bflt-executables.md) for header facts,
+segments, gzip and gzdata bodies, and the limitations kept beside the facts.
+
+Inventory and extract a Game Boy, Game Boy Color or Game Boy Advance ROM:
+
+```sh
+rea inspect-artifact ./game.gb --detail summary --json
+rea extract-artifact ./game.gba --json
+```
+
+See [Game Boy ROMs](../guides/firmware/game-boy-roms.md) and
+[Game Boy Advance ROMs](../guides/firmware/gba-roms.md) for the header facts,
+checksums, logo match, and the limitations kept beside them.
+
+Inventory and extract a Nintendo DS ROM's CPU binaries, overlays, and files:
+
+```sh
+rea inspect-artifact ./game.nds --detail summary --json
+rea extract-artifact ./game.nds --json
+```
+
+See [Nintendo DS ROMs](../guides/firmware/nds-roms.md) for header detection, member paths,
+checksum and range limitations, and what is not decoded.
+
+Inventory and extract a Sega Mega Drive or Genesis ROM, including an SMD dump:
+
+```sh
+rea inspect-artifact ./game.bin --detail summary --json
+rea extract-artifact ./game.smd --json
+```
+
+See [Sega Mega Drive ROMs](../guides/firmware/mega-drive-roms.md) for the vector
+table, checksum, SMD de-interleave, and the raw m68k hand-off.
+Inventory and extract a Nintendo 64 ROM. z64, v64 and n64 dumps all yield a
+big-endian `program.z64`:
+
+```sh
+rea inspect-artifact ./game.z64 --detail summary --json
+rea extract-artifact ./game.z64 --json
+```
+
+See [Nintendo 64 ROMs](../guides/firmware/n64-roms.md) for byte order, the
+cartridge header, the CIC variant, the CRC pair and the fixed 64 MiB ceiling.
+
+Inventory and extract a PlayStation executable (PS-X EXE):
+
+```sh
+rea inspect-artifact ./SLUS_000.01 --detail summary --json
+rea extract-artifact ./SLUS_000.01 --json
+```
+
+See [PlayStation executables](../guides/firmware/psx-exe.md) for the header
+fields, the region marker, and the size check against the declared text.
+
+Inventory and extract a Qualcomm MBN boot image or an ELF image with a hash segment:
+
+```sh
+rea inspect-artifact ./sbl1.mbn --json
+rea extract-artifact ./sbl1.mbn --json
+```
+
+See [Qualcomm MBN images](../guides/firmware/qualcomm-mbn-images.md) for header
+recognition, regions, hash segments and what is not verified.
+
+Inventory and extract an Image4 firmware container:
+
+```sh
+rea inspect-artifact ./kernelcache.im4p --json
+rea extract-artifact ./kernelcache.im4p --json
+```
+
+See [Image4 containers](../guides/apple/image4-containers.md) for IM4P, IM4M
+and IMG4 facts, keybag reporting, and what is not decrypted.
+
+Inventory a MetaTrader 4 or 5 compiled program and extract its stored ranges:
+
+```sh
+rea inspect-artifact ./Expert.ex5 --json
+rea extract-artifact ./Indicator.ex4 --json
+```
+
+See [MetaTrader compiled programs](../guides/artifacts/mql-programs.md) for
+header facts, properties, resources and what is not decoded.
+
+Inventory and extract an MCUboot (`0x96f3b83d`) firmware image:
+
+```sh
+rea inspect-artifact ./zephyr.signed.bin --json
+rea extract-artifact ./zephyr.signed.bin --json
+```
+
+See [MCUboot images](../guides/firmware/mcuboot-images.md) for header and TLV
+fields, plaintext digest checks, encrypted payload handling and raw-binary
+hand-off.
 
 Inspect local model declarations without loading weights:
 
@@ -516,6 +732,7 @@ Rust or configuring a disassembler:
 
 ```bash
 rea inspect-rust-binary /absolute/path/to/program --json
+rea inspect-uniffi-library /absolute/path/to/engine.dll --json
 ```
 
 The same workflow reports package names, versions, sources, the root package,
@@ -583,6 +800,20 @@ only, and a declared section that could not be decoded is partial coverage. Pass
 opened; pass the DWARF file inside it. See
 [DWARF compile units](../guides/native/dwarf-units.md).
 
+Identify a Nim, Zig, GHC, OCaml or D toolchain, including in a stripped image:
+
+```bash
+rea identify-native-toolchain /absolute/path/to/program --json
+```
+
+The workflow lists each observed runtime symbol, message, mangled name, path
+and producer marker with its file offset and section, and derives the verdict
+from those markers only. Conflicting, too few or no markers are unknown. A
+version is reported only when a marker states it. `--max-scan-bytes` bounds
+the bytes searched, `--max-version-bytes` bounds the stated versions kept, and
+`coverage` reports what was examined and which limit stopped it. See
+[native toolchain identification](../guides/native/native-toolchain.md).
+
 Inspect ELF separate debug-file linkage without executing the image:
 
 ```bash
@@ -632,6 +863,18 @@ counts ranges that match a symbol, ranges without a symbol, and whether the
 reported present, absent, or incomplete and is not decoded. A missing unwind table is
 observed absence of those declarations. See
 [ELF unwind function ranges](../guides/native/elf-unwind-ranges.md).
+
+List Mach-O function starts and data-in-code entries without executing the
+image:
+
+```bash
+rea inspect-macho-function-starts /absolute/path/to/program --json
+```
+
+The workflow reports `LC_FUNCTION_STARTS` VM addresses and `LC_DATA_IN_CODE`
+entries (offset, length, kind, and the owning start). Universal Mach-O files
+need `--architecture`. Counts cover every entry. See
+[Mach-O function starts and data in code](../guides/native/macho-function-starts.md).
 
 Inspect an Apple `.ips` crash report without executing a target:
 
@@ -687,6 +930,18 @@ The workflow reports the pinned CPython version for the magic, PEP 552 hash or
 mtime/size fields, nested function names, and bytecode SHA-256. Bytecode is
 not decompiled. See [CPython pyc inspection](../python-pyc.md).
 
+Inspect a local Debian `.deb` without installing it or running maintainer
+scripts:
+
+```bash
+rea inspect-deb-package /absolute/path/to/hello_2.03-1_all.deb --json
+```
+
+The workflow reports the ar members, control identity and parsed
+relationships, which maintainer scripts are present, and a bounded data.tar
+inventory. gzip, zstd, xz, and uncompressed members are decoded; bzip2 and
+lzma are unsupported. See [Debian package inspection](../deb-package.md).
+
 Inspect an Erlang BEAM file without executing bytecode:
 
 ```bash
@@ -720,6 +975,45 @@ The workflow reports package identity, license and repository fields as present,
 dependency groups with version ranges, and a ZIP contents inventory with
 path-derived folder roles. Missing or malformed `.nuspec` members still return
 the inventory with limitations. See [NuGet packages](../guides/managed/nuget-nupkg.md).
+
+Inspect a VS Code `.vsix` without installing the extension or contacting a
+marketplace:
+
+```bash
+rea inspect-vsix-package /absolute/path/to/demo.hello-1.2.3.vsix --json
+```
+
+The workflow reports identity from `extension.vsixmanifest` and
+`extension/package.json`, engine range, activation events, a contributes
+summary, hashed native/wasm/executable members, and a ZIP contents inventory.
+Missing or malformed manifests still return the inventory with limitations.
+See [VS Code extension packages](../guides/managed/vsix-package.md).
+
+Inspect an OCI image-layout directory without unpacking a tar, decompressing
+layers, or contacting a registry:
+
+```bash
+rea inspect-oci-image-layout /absolute/path/to/busybox.oci --json
+```
+
+The workflow reports layout version, index entries, image config facts, layers,
+and streamed digest verification of present referenced blobs. Missing blobs,
+digest mismatches, and similar defects are findings. Env values are kept
+unless `--no-include-env-values` is selected. Directory form only. See
+[OCI image layouts](../guides/artifacts/oci-image-layout.md).
+
+Scan a local file with YARA rule files you supply, using the installed `yara`
+command:
+
+```bash
+rea inspect-yara-matches /absolute/path/to/sample.bin \
+  --rule_paths /absolute/path/to/packers.yar --json
+```
+
+The workflow reports matching rules with tags, metadata and string match
+offsets, bound to the SHA-256 of the file and of each rule file. Set
+`REA_YARA_COMMAND` when `yara` is not on `PATH`. A rule that does not compile
+is an input error naming its file. See [YARA rule matches](../guides/native/yara-matches.md).
 
 Complete `rea decompile --json` Evidence can be saved and inspected through
 `inspect-analysis-view` with an inline source and
@@ -929,6 +1223,9 @@ for its matching target; an MCP provider may still start before returning a
 cached result. `close_binary` accepts `snapshot_path` and optional
 `overwrite: true` to save before releasing provider resources. A failed save
 leaves the session open so the caller can resolve the output failure.
+Snapshot and Evidence bundle writes never replace the open target, even with
+`overwrite: true`: `close_binary`, `reset_investigation` and
+`export_evidence_bundle` refuse that destination and ask for another one.
 
 When a validated snapshot does not match the selected binding, the error's
 `details.binding_mismatch` reports confirmed target identities, provider
@@ -990,6 +1287,23 @@ the observed artifact kind. Restoring the snapshot validates its contents and
 checks its binding to the target, provider and profile.
 
 ## Import, export and compare Evidence
+
+Evidence `provider` identifies the producer of the observation. Optional
+`provider_selection` records the captured selection of a fresh Hopper, Ghidra,
+IDA, or Kuna execution, including candidate availability, target support, and
+rejection codes. The execution must match the selected native provider and its
+known profile facts. Unknown version or profile facts remain unknown.
+
+Generic retention, imports, and snapshot replay preserve supplied metadata,
+including its absence; opening another provider does not rewrite history.
+Artifact, browser, managed, and capture output does not acquire native selection
+metadata. REA-derived summaries and views cite their attributed native sources
+without claiming to be native observations themselves.
+
+Selection metadata on an Evidence envelope does not change its `evidence_id`.
+A nested Evidence value remains the exact input captured by its parent: later
+admission metadata on the separately retained source does not rewrite that
+embedded value or the parent's commitment.
 
 Evidence records retain artifact identity, source locations, observations,
 inferences and unresolved findings. Validate an existing bundle, export its
@@ -1073,7 +1387,8 @@ The JSON workflow commands supporting this option are:
 
 - `trace-application-feature`, `trace-javascript-semantics`,
   `compare-application-versions`, `compare-javascript-export-shapes`,
-  `compare-source-to-bundle`, and `reconcile-javascript-runtime`.
+  `compare-source-to-bundle`, `compare-static-and-observed-endpoints`, and
+  `reconcile-javascript-runtime`.
 - `import-managed-reconstruction`, `verify-managed-native-boundaries`, and
   `project-managed-application-graph`.
 - `project-android-application-graph`, `project-apple-application-graph`, and
@@ -1303,7 +1618,8 @@ rea mcp --http --port 8765
 `--host` and `--port` default to `MCP_HOST` and `MCP_PORT` from the environment,
 then to `127.0.0.1` and an ephemeral port. A bind outside loopback requires
 `MCP_ALLOWED_HOSTS` or `--allowed-hosts`, a comma-separated list of client host
-names or IP addresses without URLs or ports.
+names or IP addresses without URLs or ports. On a loopback bind the declared
+names are admitted in addition to the loopback names.
 
 Repeat `--allowed-hosts` to append names, or put multiple names in one
 comma-separated value. All occurrences are validated together and deduplicated
@@ -1546,8 +1862,9 @@ backups identify the original bytes, and identical repeats create no new backup.
 Client IDs are case-insensitive for the helper-compatible catalog; documented
 aliases include `droid`/`factory`, `gemini`, `grok`, `kilo`/`kilocode`, `kimi`,
 `kiro`, `mastra`, `pi-agent`, `hermes-agent`, `cline-vscode`, and
-`codeium`/`cascade`. `github-copilot` selects VS Code; use
-`github-copilot-cli` for Copilot CLI. Amp uses `--agent amp`.
+`codeium`/`cascade`. `github-copilot` and `github-copilot-cli` select native
+Copilot configuration. Use `vscode` or `vscode_local` for VS Code's Local
+harness. Amp uses `--agent amp`.
 
 Kilo project registration follows its native configuration layers and requires a
 verified Git worktree. Selected `KILO_CONFIG`, `KILO_CONFIG_DIR` and
@@ -1658,6 +1975,12 @@ retain their complete typed diagnostic projection even when the selector matches
 a field such as `code` or `message`, or names a missing field. `--full-output`
 controls whether the outer `{ok, error, meta}` envelope is included.
 Selected own JSON members, including `__proto__`, remain ordinary output data.
+
+Array selectors retain an array result: `rows[0].name` selects the first row,
+and `rows[-1].name` selects the last. A slice excludes its end index;
+`rows[1,]` selects from the second row onward, `rows[,2]` selects the first two,
+and `rows[]` selects every row. `[index]` requires a finite integer. An index
+outside the array selects no rows.
 
 Sibling array slices that select different fields are combined by original row
 index and emitted in source order, regardless of selector order. Selecting a
@@ -1776,7 +2099,8 @@ the total token count and have no next offset.
 
 ### `inspect-devicetree`
 
-Inspect an explicit local FDT v16/v17 blob without execution or an external tool.
+Inspect an explicit local FDT blob without execution or an external tool. Supports
+v16, v17 and later versions backwards compatible with v17.
 Returns header, reservations, node/property tree, derived standard values and
 selected phandle references. See [devicetree inspection](../devicetree.md) for
 limits and retained-view pagination.
@@ -1795,6 +2119,16 @@ rea inspect-pe-load-config /absolute/path/to/application.exe --json
 Reports TLS callbacks and size-covered load-config fields without execution.
 Use `--max-callbacks` and `--max-file-bytes` to set read budgets. See
 [PE TLS and load configuration](../pe-load-config.md).
+
+### PE overlay
+
+```sh
+rea inspect-pe-overlay /absolute/path/to/application.exe --json
+```
+
+Reports where the PE image ends on disk and the bytes appended after it. A
+certificate table inside that span is split from the other ranges. Use
+`--max-file-bytes` to set the read budget. See [PE overlay](../guides/native/pe-overlay.md).
 
 ### Binary hardening
 

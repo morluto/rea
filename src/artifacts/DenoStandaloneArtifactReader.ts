@@ -6,11 +6,15 @@ import type {
   DenoStandaloneMetadata,
 } from "../domain/formatMetadata/packageAndGameMetadata.js";
 import type { JsonValue } from "../domain/jsonValue.js";
+import {
+  DEFAULT_DENO_READER_LIMITS,
+  type DenoReaderLimits,
+} from "../domain/artifactReaderLimits.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import {
   assertArtifactReadActive,
   ArtifactReaderFailure,
-  artifactFixedLimitFailure,
+  artifactReaderLimitFailure,
   type ArtifactEntry,
   ArtifactPathRegistry,
   normalizeArtifactPath,
@@ -32,14 +36,12 @@ import { ArtifactEmbeddedFormatProbes } from "./ArtifactEmbeddedFormatProbes.js"
 import {
   DENO_CHILD_SUFFIXES,
   DENO_PATH_LENGTH_LIMITATION,
-  DENO_PATH_PARTS_LIMITATION,
   DENO_UNSAFE_PATH_LIMITATION,
   denoLogicalPathFits,
-  MAX_DENO_LOGICAL_PATH_PARTS,
+  denoPathPartsLimitation,
   type DenoVfsMember,
 } from "./deno/DenoVirtualFs.js";
 
-const MAX_DENO_LOGICAL_PATH_NODES = 250_000;
 const UNLISTED_VFS_LIMITATION =
   "The Deno compile virtual filesystem could not be listed, so its files are not inventoried.";
 /**
@@ -49,7 +51,6 @@ const UNLISTED_VFS_LIMITATION =
 const NON_PORTABLE_PATH_CHARACTERS = /[:\\*?"<>|\u0001-\u001f]/gu;
 const percentEscape = (character: string): string =>
   `%${character.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`;
-export const MAX_DENO_RETAINED_BYTES = 256 * 1024 * 1024;
 
 interface RemoteDestination {
   readonly path: string;
@@ -68,6 +69,8 @@ export class DenoStandaloneArtifactReader extends PositionalArtifactReader<
   constructor(
     private readonly path: string,
     admitted?: StableRegularFileDescriptor | DenoStandaloneAdmission,
+    private readonly limits: DenoReaderLimits = DEFAULT_DENO_READER_LIMITS,
+    private readonly expandedBytes?: number,
   ) {
     const descriptor =
       admitted !== undefined && "kind" in admitted ? admitted.source : admitted;
@@ -78,8 +81,7 @@ export class DenoStandaloneArtifactReader extends PositionalArtifactReader<
   }
 
   formatMetadata(): DenoStandaloneMetadata | undefined {
-    const header = this.preparedFormatMetadata;
-    return header === undefined ? undefined : { ...header };
+    return this.snapshotMetadata((header) => ({ ...header }));
   }
 
   override async close(): Promise<void> {
@@ -125,40 +127,44 @@ export class DenoStandaloneArtifactReader extends PositionalArtifactReader<
         return bytes;
       },
       signal,
+      this.limits,
     );
     const header = sectionHeader(location, section);
+    const retainedAllowance = this.limits.retained_bytes;
     let retainedBytes = jsonValueByteLength(
       header as JsonValue,
-      MAX_DENO_RETAINED_BYTES,
+      retainedAllowance,
     );
-    if (retainedBytes > MAX_DENO_RETAINED_BYTES)
-      throw denoRetainedLimit(retainedBytes);
+    if (retainedBytes > retainedAllowance)
+      throw denoRetainedLimit(retainedAllowance);
     let declaredPlaintext = 0n;
     const expansionBudget = BigInt(
-      artifactExpansionBudgetBytes(location.length),
+      this.expandedBytes ?? artifactExpansionBudgetBytes(location.length),
     );
     const paths = new ArtifactPathRegistry({
-      maxParts: MAX_DENO_LOGICAL_PATH_PARTS,
-      maxNodes: MAX_DENO_LOGICAL_PATH_NODES,
+      group: "deno",
+      maxParts: this.limits.path_parts,
+      maxNodes: this.limits.path_nodes,
     });
     const entries = new Map<string, ArtifactEntry>();
     const admit = (entry: ArtifactEntry): void => {
       if (entry.declaredSize !== null) {
         declaredPlaintext += BigInt(entry.declaredSize);
         if (declaredPlaintext > expansionBudget)
-          throw new ArtifactReaderFailure(
-            "limit",
-            `Deno compile readable entries declare ${String(declaredPlaintext)} plaintext bytes, exceeding this section's ${String(expansionBudget)}-byte expansion budget. This release has no runtime override. Host memory and NODE_OPTIONS do not raise it.`,
-            { boundary: "capacity" },
+          throw artifactReaderLimitFailure(
+            "artifact_limits.expanded_bytes",
+            Number(expansionBudget),
+            "bytes",
+            // Entries after this one are not counted: a lower bound only.
           );
       }
       paths.reservePath(entry.path);
       retainedBytes += jsonValueByteLength(
         (entry.formatMetadata ?? null) as JsonValue,
-        Math.max(0, MAX_DENO_RETAINED_BYTES - retainedBytes),
+        Math.max(0, retainedAllowance - retainedBytes),
       );
-      if (retainedBytes > MAX_DENO_RETAINED_BYTES)
-        throw denoRetainedLimit(retainedBytes);
+      if (retainedBytes > retainedAllowance)
+        throw denoRetainedLimit(retainedAllowance);
       entries.set(entry.adapterKey, entry);
     };
     if (section.vfs.listing === "listed") {
@@ -167,7 +173,11 @@ export class DenoStandaloneArtifactReader extends PositionalArtifactReader<
         admit(vfsEntry(location.offset, section, member));
       }
     }
-    const remotePlans = assignRemoteDestinations(section, paths);
+    const remotePlans = assignRemoteDestinations(
+      section,
+      paths,
+      this.limits.path_parts,
+    );
     for (const module of section.remoteModules.modules) {
       assertArtifactReadActive(signal);
       const destination = remotePlans.get(module.index);
@@ -281,42 +291,38 @@ const vfsEntry = (
   );
 };
 
+const REMOTE_CHILD_REGIONS = [
+  ["transpiled", "remote-transpiled"],
+  ["sourceMap", "remote-source-map"],
+  ["cjsExportAnalysis", "remote-cjs-export-analysis"],
+] as const;
+
+/** Keep the stored regions and their reserved paths in the same order. */
+const projectRemoteRegions = <T>(
+  module: DenoRemoteModule,
+  path: string,
+  project: (
+    role: DenoStandaloneEntryMetadata["role"],
+    range: DenoByteRange,
+    path: string,
+  ) => T,
+): T[] => {
+  const rows = [project("remote-module", module.data, path)];
+  for (const [field, role] of REMOTE_CHILD_REGIONS) {
+    const range = module[field];
+    if (range !== null)
+      rows.push(project(role, range, `${path}${DENO_CHILD_SUFFIXES[field]}`));
+  }
+  return rows;
+};
+
 const remoteEntries = (
   sectionOffset: number,
   section: DenoParsedSection,
   module: DenoRemoteModule,
   destination: RemoteDestination,
 ): ArtifactEntry[] => {
-  const regions: readonly {
-    readonly role: DenoStandaloneEntryMetadata["role"];
-    readonly range: DenoByteRange;
-  }[] = [
-    { role: "remote-module", range: module.data },
-    ...(module.transpiled === null
-      ? []
-      : [{ role: "remote-transpiled" as const, range: module.transpiled }]),
-    ...(module.sourceMap === null
-      ? []
-      : [{ role: "remote-source-map" as const, range: module.sourceMap }]),
-    ...(module.cjsExportAnalysis === null
-      ? []
-      : [
-          {
-            role: "remote-cjs-export-analysis" as const,
-            range: module.cjsExportAnalysis,
-          },
-        ]),
-  ];
-  return regions.map(({ role, range }) => {
-    const suffix =
-      role === "remote-module"
-        ? ""
-        : role === "remote-transpiled"
-          ? DENO_CHILD_SUFFIXES.transpiled
-          : role === "remote-source-map"
-            ? DENO_CHILD_SUFFIXES.sourceMap
-            : DENO_CHILD_SUFFIXES.cjsExportAnalysis;
-    const path = `${destination.path}${suffix}`;
+  return projectRemoteRegions(module, destination.path, (role, range, path) => {
     const metadata: DenoStandaloneEntryMetadata = {
       kind: "deno-standalone-entry",
       role,
@@ -381,6 +387,7 @@ const remoteUrlSuffix = (url: URL): string => {
 const remoteDestination = (
   section: DenoParsedSection,
   module: DenoRemoteModule,
+  maximumParts: number,
 ): RemoteDestination => {
   const fallback = `deno-remote/${String(module.index)}`;
   const text = section.specifierText.get(module.specifierId) ?? null;
@@ -409,14 +416,11 @@ const remoteDestination = (
   }
   let parts = 1;
   for (let index = 0; index < candidate.length; index += 1)
-    if (
-      candidate.charCodeAt(index) === 47 &&
-      ++parts > MAX_DENO_LOGICAL_PATH_PARTS
-    )
+    if (candidate.charCodeAt(index) === 47 && ++parts > maximumParts)
       return {
         path: fallback,
         sourcePath: text,
-        limitations: [DENO_PATH_PARTS_LIMITATION],
+        limitations: [denoPathPartsLimitation(maximumParts)],
       };
   let normalized: string;
   try {
@@ -459,18 +463,8 @@ const SHARED_REMOTE_PATH_LIMITATION =
 const remoteConcretePaths = (
   path: string,
   module: DenoRemoteModule,
-): readonly string[] => [
-  path,
-  ...(module.transpiled === null
-    ? []
-    : [`${path}${DENO_CHILD_SUFFIXES.transpiled}`]),
-  ...(module.sourceMap === null
-    ? []
-    : [`${path}${DENO_CHILD_SUFFIXES.sourceMap}`]),
-  ...(module.cjsExportAnalysis === null
-    ? []
-    : [`${path}${DENO_CHILD_SUFFIXES.cjsExportAnalysis}`]),
-];
+): readonly string[] =>
+  projectRemoteRegions(module, path, (_role, _range, concrete) => concrete);
 
 /**
  * Query strings stay in the logical path. A remote path that is equal to, or
@@ -480,6 +474,7 @@ const remoteConcretePaths = (
 const assignRemoteDestinations = (
   section: DenoParsedSection,
   paths: ArtifactPathRegistry,
+  maximumParts: number,
 ): ReadonlyMap<number, RemoteDestination> => {
   const modules = section.remoteModules.modules;
   const assigned = new Map<number, RemoteDestination>();
@@ -493,7 +488,7 @@ const assignRemoteDestinations = (
       paths.reservePath(concrete);
   };
   for (const module of modules) {
-    const natural = remoteDestination(section, module);
+    const natural = remoteDestination(section, module, maximumParts);
     if (fits(module, natural.path)) {
       assigned.set(module.index, natural);
       take(module, natural.path);
@@ -522,14 +517,15 @@ const assignRemoteDestinations = (
   return assigned;
 };
 
-const denoRetainedLimit = (claimed: number): ArtifactReaderFailure =>
-  artifactFixedLimitFailure(
-    {
-      name: "The Deno compile retained metadata allowance",
-      kind: "parser",
-      limit: MAX_DENO_RETAINED_BYTES,
-      unit: "bytes",
-    },
-    `The retained metadata claims ${String(claimed)} bytes, above ${String(MAX_DENO_RETAINED_BYTES)} bytes.`,
+/**
+ * `jsonValueByteLength` stops counting once its budget is exceeded, so the
+ * counted size understates the requirement and is not reported as required.
+ */
+const denoRetainedLimit = (allowance: number): ArtifactReaderFailure =>
+  artifactReaderLimitFailure(
+    "artifact_limits.deno.retained_bytes",
+    allowance,
+    "bytes",
+    undefined,
     "memory",
   );

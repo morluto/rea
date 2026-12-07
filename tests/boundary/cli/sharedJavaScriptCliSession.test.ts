@@ -18,12 +18,11 @@ import {
   encodeCliSessionFrame,
   MAX_CLI_SESSION_FRAME_BYTES,
 } from "../../support/cli/cliCommandSessionFrames.mjs";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
-import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 import {
-  COMPLETE_DETAIL,
-  completeApplicationAnalysis,
-} from "../../support/completeDetail.js";
+  analyzeJavaScriptDirectory,
+  writeSessionApp,
+} from "../../support/cli/javascriptApplication.js";
+import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 
 // Inert process models exercise escalation without waiting for real I/O.
 const MOCK_SHUTDOWN_GRACE_MS = 1;
@@ -890,7 +889,7 @@ test("keeps a malformed JSON command's failure status and serves the next comman
     "app.mjs": "export function current() { return 1; }\n",
   });
   const recovered = await session.run(
-    command(completeApplicationAnalysis(root), environment),
+    command(["analyze-javascript-application", root, "--json"], environment),
   );
   expect(recovered.exitCode, recovered.stderr).toBe(0);
   expect(recovered.json).toMatchObject({
@@ -932,7 +931,7 @@ test("closes the real JavaScript CLI worker through its resource cleanup", async
     "app.mjs": "export function current() { return 1; }\n",
   });
   const analyzed = await session.run(
-    command(completeApplicationAnalysis(root), {
+    command(["analyze-javascript-application", root, "--json"], {
       PATH: process.env.PATH ?? "",
       REA_LOG_LEVEL: "silent",
     }),
@@ -959,22 +958,10 @@ const normalized = (result: CliResult) =>
 
 const analyzeArguments = (root: string): readonly string[] => [
   "analyze-javascript-application",
-  ...COMPLETE_DETAIL,
   root,
   "--format",
   "json",
 ];
-
-const writeApplication = async (prefix: string): Promise<string> => {
-  const root = await createTestTempDirectory(prefix);
-  await writeFixtureFiles(root, {
-    "package.json": JSON.stringify({ main: "main.cjs" }),
-    "main.cjs":
-      'const { BrowserWindow } = require("electron"); new BrowserWindow().loadFile("index.html");',
-    "index.html": "page",
-  });
-  return root;
-};
 
 cliTest(
   "matches a fresh CLI process and reuses that process for the same environment",
@@ -1028,7 +1015,7 @@ cliTest(
 cliTest(
   "reuses one CLI process across JavaScript application directories",
   async ({ cli, cliCommandSession }) => {
-    const firstRoot = await writeApplication("rea-shared-cli-");
+    const firstRoot = await writeSessionApp("rea-shared-cli-");
     const fresh = await cli.run({
       freshProcess: true,
       arguments: analyzeArguments(firstRoot),
@@ -1043,7 +1030,7 @@ cliTest(
     const pid = cliCommandSession.processId();
     expect(pid).toEqual(expect.any(Number));
 
-    const secondRoot = await writeApplication("rea-shared-cli-next-");
+    const secondRoot = await writeSessionApp("rea-shared-cli-next-");
     const freshNext = await cli.run({
       freshProcess: true,
       arguments: analyzeArguments(secondRoot),

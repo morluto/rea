@@ -1,5 +1,9 @@
 import type { AnalysisSettings } from "../application/AnalysisSettings.js";
 import { DEFAULT_MCP_MAX_INPUT_ELEMENTS } from "../config/mcpInputBudget.js";
+import {
+  DEFAULT_MCP_TOOLS_LIST_PAGE_BUDGET,
+  type McpToolsListPageBudget,
+} from "../config/mcpToolsListPageBudget.js";
 import type {
   Implementation,
   Icon,
@@ -35,7 +39,10 @@ import { RequestTrackingMcpServer } from "./RequestTrackingMcpServer.js";
 import { AnalysisTargetFailureError } from "../domain/analysisErrorCore.js";
 import { DISCOVER_TOOLS } from "../contracts/catalog/catalogDiscovery.js";
 import { ProgressiveToolCatalog } from "./ProgressiveToolCatalog.js";
-import type { WithAdmittedAnalysis } from "./analysisAdmission.js";
+import type {
+  ToolAdmission,
+  WithAdmittedAnalysis,
+} from "./analysisAdmission.js";
 import { canReferenceInlineEvidence } from "./evidenceInputRegistration.js";
 import { currentMcpToolRequest } from "./McpToolRequest.js";
 import type { PromptCompletionSource } from "./promptCompletion.js";
@@ -46,14 +53,21 @@ import {
   COMPACT_INPUT_SCHEMA_PRESENTATION,
 } from "../contracts/mcpSchemaPresentation.js";
 import { ErrorEvidenceTransport } from "./ErrorEvidenceTransport.js";
+import type {
+  AdvertisedToolCatalog,
+  AdvertisedToolDescriptor,
+} from "./toolCatalogSearch.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { RETAINED_SUMMARY_VIEW_TOOL } from "./retainedSummaryDelivery.js";
+import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
+import { registerRetainedEvidenceResource } from "./retainedEvidenceResource.js";
 
 /** Capture caller selections and issues at the canonical SDK validation boundary. */
 const captureInputValidation = <Schema extends StandardSchemaWithJSON>(
   tool: string,
   schema: Schema,
   pageable: boolean,
+  record: () => EvidenceWriter["recordEvidence"] | undefined,
 ): Schema => {
   const standard = schema["~standard"];
   // Zod issues feed field-level diagnostics; the delivery selection is
@@ -75,10 +89,13 @@ const captureInputValidation = <Schema extends StandardSchemaWithJSON>(
             };
           if (zod && result.issues === undefined)
             context?.captureCallerParameters(tool, value, result.value);
-          if (result.issues === undefined && context?.tool === tool)
+          // A refused call is captured too: its input error is delivered
+          // under the same agent result budget as any other failure.
+          if (context?.tool === tool)
             context.deliverySelection = {
               detail: isRecord(value) ? value.detail : undefined,
               pageable,
+              record: record(),
             };
           return result;
         };
@@ -137,11 +154,14 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
   private readonly transportCloseHooks: (() => void)[] = [];
   private transportOncloseInstalled = false;
   private progressiveCatalog: ProgressiveToolCatalog | undefined;
+  private discoveryTool: RegisteredTool | undefined;
   private catalogChangeDepth = 0;
   private catalogChanged = false;
   analysisSettings: AnalysisSettings | undefined;
   /** Transport-owned Evidence uses the same lifetime as application writes. */
   withAdmittedAnalysis: WithAdmittedAnalysis | undefined;
+  /** Session admission, read when the SDK refuses a tool's arguments. */
+  toolAdmission: ToolAdmission | undefined;
   private identity: ReturnType<typeof createCatalogIdentity> | undefined;
 
   /** Register an awaitable cleanup hook settled during {@link close}. */
@@ -260,12 +280,32 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
       },
       () => this.delivery,
     );
+    this.discoveryTool = adapter;
     this.progressiveCatalog = catalog;
   }
 
   override sendToolListChanged(): void {
     if (this.catalogChangeDepth > 0) this.catalogChanged = true;
     else super.sendToolListChanged();
+  }
+
+  private evidenceLookup: EvidenceLookup | undefined;
+  private servesRetainedEvidence = false;
+
+  /**
+   * Serve `rea://evidence/{evidence_id}` from the session ledger. The
+   * template is registered once, before connecting, so the resource
+   * capability is advertised; a deferred server registers it before its
+   * runtime, and its ledger lookup attaches with the runtime.
+   */
+  serveRetainedEvidence(lookup: EvidenceLookup | undefined): void {
+    if (lookup !== undefined) this.evidenceLookup = lookup;
+    if (this.servesRetainedEvidence) return;
+    this.servesRetainedEvidence = true;
+    registerRetainedEvidenceResource(this, () => ({
+      lookup: this.evidenceLookup,
+      budgetBytes: this.delivery.resultBudgetBytes,
+    }));
   }
 
   /** Attach the process-owned session only after lazy runtime construction. */
@@ -321,6 +361,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
       | ReadonlySet<string>
       | undefined = undefined,
     recordedTools?: ReadonlySet<string>,
+    readonly toolsListPageBudget: McpToolsListPageBudget = DEFAULT_MCP_TOOLS_LIST_PAGE_BUDGET,
   ) {
     const maximumInputElements =
       options.maxToolInputElements ?? DEFAULT_MCP_MAX_INPUT_ELEMENTS;
@@ -381,6 +422,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
                   name,
                   presented.inputSchema as StandardSchemaWithJSON,
                   this.advertisesTool(RETAINED_SUMMARY_VIEW_TOOL),
+                  () => this.recordEvidence,
                 ),
               }),
           ...(outputSchema === undefined ? {} : { outputSchema }),
@@ -527,6 +569,31 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     return registered;
   }
 
+  /** Snapshot currently enabled (advertised) tools for unknown-tool hints. */
+  private advertisedToolCatalog(): AdvertisedToolCatalog {
+    const tools: AdvertisedToolDescriptor[] = [];
+    for (const [name, registered] of this.registrations) {
+      if (registered.enabled)
+        tools.push({ name, description: registered.description });
+    }
+    const discoveryAvailable =
+      this.progressiveCatalog !== undefined &&
+      this.discoveryTool?.enabled === true;
+    if (discoveryAvailable)
+      tools.push({
+        name: DISCOVER_TOOLS.name,
+        description:
+          this.discoveryTool?.description ?? DISCOVER_TOOLS.description,
+      });
+    return {
+      tools,
+      discoveryAvailable,
+      ...(discoveryAvailable && this.progressiveCatalog !== undefined
+        ? { unloadedTools: this.progressiveCatalog.unloadedTools() }
+        : {}),
+    };
+  }
+
   /** Preserve the SDK transport lifecycle while retaining oversized errors. */
   override connect(transport: Transport): Promise<void> {
     // HTTP reuses the analysis server after draining the previous transport.
@@ -538,9 +605,12 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
         () => this.recordEvidence,
         () => this.delivery,
         () => this.withAdmittedAnalysis,
+        () => this.toolAdmission,
         this.presentation.output,
         this.maximumInputElements,
         this.evidenceReferenceAlternatives,
+        this.toolsListPageBudget,
+        () => this.advertisedToolCatalog(),
       ),
     );
   }

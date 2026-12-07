@@ -1,25 +1,33 @@
 import { z } from "zod";
-import type { ContractCommandContext } from "./contractCommand.js";
+import type { Logger } from "pino";
+import { JAVASCRIPT_APPLICATION_CONTRACT } from "../contracts/javascript/javascriptApplicationContract.js";
+import {
+  registerContractCommand,
+  type ContractCommandContext,
+} from "./contractCommand.js";
+import type { CliInstance } from "./types.js";
 import type { AnalysisViewRequest } from "../domain/analysisView/analysisViewRequest.js";
 import { publishCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 import { JAVASCRIPT_APPLICATION_PROVIDER } from "../domain/investigationProviders.js";
 import { createProgressReporter } from "../ports/ProgressReporter.js";
-import {
-  ArtifactReaderFailure,
-  ArtifactResourceScope,
-} from "../resources/index.js";
-import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
+import { ArtifactResourceScope } from "../resources/index.js";
+import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { completeProviderEvidence } from "../application/ProviderOperationExecution.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { javaScriptSourcePathsSchema } from "../domain/javascript/javascriptSourceSelection.js";
 import { parseCliJsonInput } from "./cliJsonInput.js";
 import { writeCliProgressLine } from "./cliProgress.js";
 import { ownCliProcessResource } from "./cliResources.js";
+import type { AnalysisCallerLifetime } from "../domain/analysisErrorBase.js";
+import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
+import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
+import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
+import { artifactCloseFailureDialect } from "../providers/artifactCloseFailure.js";
 
 const OPERATION = "analyze_javascript_application";
+const CLI_ERROR = "JavaScript application analysis failed";
 
 /**
  * Combine repeated `--source-path` values with `--source-paths-json`, an inline
@@ -57,13 +65,15 @@ export const cliJavaScriptSourcePaths = async (
 };
 
 /**
- * One parked JavaScript worker for one CLI host. A healthy worker stays
- * parked between that host's commands. Independent hosts do not share it.
+ * JavaScript resources for one CLI host. Reusable hosts park healthy workers;
+ * invocation hosts finalize them before returning analysis. Hosts do not share scopes.
  */
 export class CliJavaScriptAnalysisHost {
   #retainedScope: ArtifactResourceScope | undefined;
-  /** One shutdown shared by the exit callback and the dispatch `finally`. */
+  /** Concurrent callers share one shutdown attempt; failed close stays retryable. */
   #closing: Promise<void> | undefined;
+
+  constructor(readonly callerLifetime: AnalysisCallerLifetime = "continuing") {}
 
   scope(): ArtifactResourceScope {
     this.#retainedScope ??= new ArtifactResourceScope();
@@ -123,39 +133,68 @@ export const runCliJavaScriptApplicationAnalysis = async (
     { minimumIntervalMs: 0 },
   );
   const resources = host.scope();
-  const result = await analyzeJavaScriptApplication(input, resources, {
+  let result = await analyzeJavaScriptApplication(input, resources, {
     sourceAnalysis: javascriptSourceAnalysis,
     environment,
     progress,
     ...(signal === undefined ? {} : { signal }),
   });
+  let completedBeforeCleanup:
+    | ReturnType<typeof completeProviderEvidence>
+    | undefined;
   try {
     // Retry failed owners without stopping a healthy parked worker.
     await resources.retryCleanup();
   } catch (cause: unknown) {
-    const cleanup = ArtifactReaderFailure.cleanupObservation(
+    const failure = classifyProviderFailure(
       cause,
-      "JavaScript application resources",
-    );
-    const failure = new ProviderCleanupError(
-      JAVASCRIPT_APPLICATION_PROVIDER.id,
-      cleanup.resources,
-      { reason: cleanup.reason },
-      { cause, operation: "analyze_javascript_application" },
+      artifactCloseFailureDialect(
+        JAVASCRIPT_APPLICATION_PROVIDER.id,
+        OPERATION,
+        "JavaScript application resources",
+      ),
     );
     const completed = result.ok
       ? completeProviderEvidence(result.value, signal)
       : result;
-    if (completed.ok) failure.retainPartialObservation(completed.value);
-    return cliError(
-      completed.ok
+    if (completed.ok) {
+      completedBeforeCleanup = completed;
+      failure.retainPartialObservation(completed.value);
+    }
+    result = {
+      ok: false,
+      error: completed.ok
         ? failure
-        : analysisErrorWithCleanupFailure(
+        : analysisErrorWithCleanupDependencies(
             completed.error,
             failure,
             "analyze_javascript_application",
           ),
+    };
+  }
+  if (host.callerLifetime === "invocation") {
+    const finalized = await finishAnalysisCommand(
+      async () => result,
+      host,
+      JAVASCRIPT_APPLICATION_PROVIDER.id,
+      OPERATION,
+      signal ?? new AbortController().signal,
+      undefined,
+      {
+        recoverResolvedCleanup: () =>
+          completedBeforeCleanup?.ok ? completedBeforeCleanup.value : undefined,
+      },
     );
+    const output = finalized.ok
+      ? finalized
+      : { ok: false as const, error: { error: CLI_ERROR, ...finalized.error } };
+    return delivery === undefined
+      ? projectCliAnalysisResult(output)
+      : publishCliAnalysisEvidence(output, {
+          ...delivery,
+          operation: OPERATION,
+          signal: signal ?? new AbortController().signal,
+        });
   }
   const completed = result.ok
     ? completeProviderEvidence(result.value, signal)
@@ -177,7 +216,7 @@ export const runCliJavaScriptApplicationAnalysis = async (
 const cliError = (
   error: Parameters<typeof projectAnalysisError>[0],
 ): JsonValue => ({
-  error: "JavaScript application analysis failed",
+  error: CLI_ERROR,
   ...projectAnalysisError(error),
 });
 
@@ -231,7 +270,10 @@ export const javaScriptApplicationCliProjection = (target: string) =>
  * delivering Evidence as the caller selected.
  */
 export const runJavaScriptApplicationCommand =
-  (environment: Readonly<Record<string, string | undefined>>) =>
+  (
+    environment: Readonly<Record<string, string | undefined>>,
+    host: CliJavaScriptAnalysisHost = processJavaScriptAnalysis,
+  ) =>
   async (
     input: object & { readonly source_paths?: readonly string[] | undefined },
     {
@@ -258,5 +300,29 @@ export const runJavaScriptApplicationCommand =
       environment,
       signal,
       delivery,
+      host,
     );
   };
+
+export const registerJavaScriptApplicationCommand = (
+  cli: CliInstance,
+  logger: Logger,
+  environment: Readonly<Record<string, string | undefined>>,
+  javascriptAnalysis?: CliJavaScriptAnalysisHost,
+): void => {
+  registerContractCommand(
+    cli,
+    logger,
+    JAVASCRIPT_APPLICATION_CONTRACT,
+    {
+      description:
+        "Statically reconstruct a local JavaScript/Electron application",
+      ...javaScriptApplicationCliProjection(
+        "ASAR or extracted application path",
+      ),
+      evidenceDelivery: true,
+      viewDelivery: { invalidJson: "view must be valid JSON" },
+    },
+    runJavaScriptApplicationCommand(environment, javascriptAnalysis),
+  );
+};

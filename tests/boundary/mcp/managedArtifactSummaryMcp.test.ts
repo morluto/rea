@@ -103,12 +103,12 @@ it("returns a first-call overview and pages the unchanged source after its file 
     expect(complete.operation).toBe("inspect_managed_artifact");
     expect(complete.evidence_id).toBe(parent.evidence_id);
   }
-  const reused = await client.callTool({
+  const boundaries = await client.callTool({
     name: "inspect_managed_native_boundaries",
-    arguments: {},
+    arguments: { path },
   });
-  expect(reused.isError).not.toBe(true);
-  expect(parseEvidence(reused.structuredContent).subject?.local_path).toBe(
+  expect(boundaries.isError).not.toBe(true);
+  expect(parseEvidence(boundaries.structuredContent).subject?.local_path).toBe(
     path,
   );
   const original = JSON.stringify(parent);
@@ -159,7 +159,7 @@ it("keeps malformed metadata, empty returned rows and historical null subjects e
   const { client } = await createHarness();
   const completeReply = await client.callTool({
     name: "inspect_managed_artifact",
-    arguments: { detail: "complete", path },
+    arguments: { path },
   });
   expect(completeReply.isError).not.toBe(true);
   const parent = parseEvidence(completeReply.structuredContent);
@@ -260,7 +260,7 @@ it("refuses selected delivery before file access when the server cannot retain E
   }
   const complete = await client.callTool({
     name: "inspect_managed_artifact",
-    arguments: { detail: "complete", path },
+    arguments: { path },
   });
   expect(complete.isError).not.toBe(true);
   expect(

@@ -1,12 +1,13 @@
+import { parentPath } from "../inventoryParentPath.js";
 import { z } from "zod";
 import type { MachoReadFailure } from "./machoContainer.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
+import { CoverageAccumulator } from "../coverageAccumulator.js";
 import { machoArchitectureFamily } from "./machoCpuIdentity.js";
 import { cancelledBy } from "../analysisErrorCore.js";
 
 import {
   compatibleSlice,
-  directoryOf,
   expandPrefix,
   resolveTreePath,
   type Expansion,
@@ -96,9 +97,14 @@ export const machoSliceSchema = z.strictObject({
   fat_alignment_exponent: z.int().nonnegative().nullable(),
   file_type: z.enum(["execute", "dylib", "bundle", "other"]),
   file_type_code: z.int().nonnegative(),
-  /** Raw LC_BUILD_VERSION platform number; null means no such command was observed. */
+  /**
+   * The one build platform the image declares. Null when no
+   * LC_BUILD_VERSION/version-min command was observed, or when the
+   * declarations name more than one platform (for example a zippered macOS
+   * and macCatalyst image); `platforms` distinguishes the two.
+   */
   platform: z.int().nonnegative().nullable(),
-  /** Every distinct build platform declared by LC_BUILD_VERSION/version-min commands. */
+  /** Each LC_BUILD_VERSION/version-min platform declaration, in load-command order. */
   platforms: z.array(z.int().nonnegative()),
   install_name: z.string().nullable(),
   dependencies: z.array(dependencySchema),
@@ -111,7 +117,10 @@ export type MachoDependency = z.infer<typeof dependencySchema>;
 export type MachoSlice = z.infer<typeof machoSliceSchema>;
 
 /** Header parse of one file; an unreadable image keeps the owner's failure. */
-export type MachoImageFacts =
+export type MachoImageFacts = {
+  /** End of a verified FAT table, including a declared hidden ARM64 row. */
+  readonly fatTableEnd?: number;
+} & (
   | {
       readonly status: "parsed";
       readonly slices: readonly MachoSlice[];
@@ -119,7 +128,8 @@ export type MachoImageFacts =
       readonly hiddenSlices?: readonly MachoSlice[];
     }
   | { readonly status: "failed"; readonly failure: MachoReadFailure }
-  | { readonly status: "not-mach-o" };
+  | { readonly status: "not-mach-o" }
+);
 
 /** Return every slice that can participate in architecture selection. */
 export const machoImageSlices = (
@@ -318,7 +328,7 @@ const candidateTemplates = (
 ): CandidateTemplate[] => {
   const name = dependency.install_name;
   if (!name.startsWith("@rpath/")) {
-    const expansion = expandCandidatePath(name, directoryOf(loader), context);
+    const expansion = expandCandidatePath(name, parentPath(loader), context);
     return [
       {
         expansion,
@@ -332,7 +342,7 @@ const candidateTemplates = (
   const owners = [...chain].reverse();
   return owners.flatMap((owner) =>
     (context.loaded.get(owner)?.slice.rpaths ?? []).map((rpath) => {
-      const base = expandCandidatePath(rpath, directoryOf(owner), context);
+      const base = expandCandidatePath(rpath, parentPath(owner), context);
       const lookupPath = base.scope === "target" ? base.lookupPath : undefined;
       const expansion: Expansion = {
         scope: base.scope,
@@ -731,16 +741,23 @@ const projectTraceResult = (input: {
     edges: [...input.edges],
     findings: deriveFindings(input.edges, input.rootSlices),
     coverage: {
-      status:
-        unparsed.length === 0 &&
-        input.withoutArchitecture.length === 0 &&
-        input.environmentRoots.size === 0 &&
-        input.unknownArchitectureCandidates.size === 0 &&
-        input.unknownPlatformCandidates.size === 0 &&
-        input.undecodableSymlinkTargets.size === 0 &&
-        input.rootEnumeration?.status !== "unknown"
-          ? "complete"
-          : "partial",
+      status: (() => {
+        const acc = new CoverageAccumulator().recordComplete();
+        if (unparsed.length > 0) acc.recordOmission("unparsed images");
+        if (input.withoutArchitecture.length > 0)
+          acc.recordOmission("roots without architecture");
+        if (input.environmentRoots.size > 0)
+          acc.recordOmission("environment roots");
+        if (input.unknownArchitectureCandidates.size > 0)
+          acc.recordOmission("unknown architecture candidates");
+        if (input.unknownPlatformCandidates.size > 0)
+          acc.recordOmission("unknown platform candidates");
+        if (input.undecodableSymlinkTargets.size > 0)
+          acc.recordOmission("undecodable symlink targets");
+        if (input.rootEnumeration?.status === "unknown")
+          acc.recordOmission("root enumeration unknown");
+        return acc.finalizeKnown();
+      })(),
       unparsed_images: unparsed,
       roots_without_architecture: [...input.withoutArchitecture],
     },

@@ -1,4 +1,3 @@
-import type { StableArtifactSnapshot } from "./readStableArtifact.js";
 import type {
   AnalysisError,
   AnalysisErrorOptions,
@@ -19,14 +18,20 @@ import {
   completedStableArtifactObservation,
   type CompletedStableArtifact,
 } from "./StableArtifactObservation.js";
-import { isSelectedRegularFileError } from "../filesystem/RegularFile.js";
+import {
+  isSelectedRegularFileError,
+  RejectedRegularFileSymlink,
+} from "../filesystem/RegularFile.js";
 import {
   AnalysisAccessDeniedError,
   AnalysisArtifactChangedError,
   AnalysisInputError,
+  type AnalysisInputErrorOptions,
   AnalysisTargetFailureError,
   cancelledBy,
   carriedReason,
+  type AnalysisCancelledError,
+  type CancelledOptions,
 } from "../domain/analysisErrorCore.js";
 
 /**
@@ -67,6 +72,18 @@ export const readerIntegrityFailure = (
         },
       );
 
+/** Carry the artifact reader's observed abort reason into the analysis error. */
+export const artifactFileCancellationError = (
+  operation: string,
+  failure: ArtifactReaderFailure,
+  options?: CancelledOptions,
+): AnalysisCancelledError =>
+  cancelledBy(
+    operation,
+    carriedReason(artifactFileCancellationCause(failure)),
+    options,
+  );
+
 /** Preserve ownership classification for stable-file identity and cancellation. */
 export const projectOwnedArtifactIdentityFailure = (
   facts: ArtifactFilePrimaryFacts,
@@ -82,10 +99,7 @@ export const projectOwnedArtifactIdentityFailure = (
   if (cause.reason === "integrity")
     return readerIntegrityFailure(operation, path, cause);
   if (cause.reason === "cancelled")
-    return cancelledBy(
-      operation,
-      carriedReason(artifactFileCancellationCause(cause)),
-    );
+    return artifactFileCancellationError(operation, cause);
   return undefined;
 };
 
@@ -139,38 +153,76 @@ export const projectSelectedArtifactFileFailure = (
       ...options,
       cause,
     });
-  if (isSelectedRegularFileError(cause))
-    return new AnalysisInputError(operation, { ...options, cause }, [
+  if (isSelectedRegularFileError(cause)) {
+    // The path is well formed; the host refused it as a regular file.
+    // A rejected symlink names itself; other refusals name the errno.
+    const message =
+      cause instanceof RejectedRegularFileSymlink
+        ? cause.message
+        : `Selected ${description} could not be read (${String(cause.code)}): ${path}.`;
+    return new AnalysisInputError(
+      operation,
       {
-        path: requestFieldPath(field),
-        reason: "invalid_value",
-        message: `Selected ${description} could not be read (${String(cause.code)}): ${path}.`,
+        ...options,
+        cause,
+        userMessage: message,
+        // A selected symlink whose regular-file target was verified names it.
+        remediationAction:
+          cause instanceof RejectedRegularFileSymlink &&
+          cause.resolvedPath !== undefined
+            ? regularFileSymlinkRecovery(cause.resolvedPath)
+            : `Select an existing, readable regular file as ${requestFieldPath(field).join(".")}, then retry.`,
+        conformsToInputContract: true,
       },
-    ]);
+      [
+        {
+          path: requestFieldPath(field),
+          reason: "invalid_value",
+          message,
+        },
+      ],
+    );
+  }
   return undefined;
 };
 
-/** Explain the selected image read budget and its fixed upper bound. */
-export const imageFileSizeRemediation = (
-  selectedBytes: number,
-  maximumBytes: number,
-): string =>
-  selectedBytes >= maximumBytes
-    ? `The image exceeds the ${String(maximumBytes)}-byte input ceiling this operation accepts. This release has no runtime override. Select a smaller artifact.`
-    : `Raise max_file_bytes above ${String(selectedBytes)} bytes or select a smaller artifact; the limit is the caller-selected input read budget.`;
+/**
+ * The selected file's measured size as a refused file-size budget's
+ * `required_value`, so the shared refusal owner can say whether raising the
+ * budget can admit the file.
+ */
+export const selectedFileRequirement = (
+  cause: ArtifactReaderFailure,
+): { readonly required_value?: number } =>
+  cause.observedBytes !== undefined &&
+  cause.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
+    ? { required_value: Number(cause.observedBytes) }
+    : {};
 
 /** Name an observed regular-file retry that admission will validate again. */
 export const regularFileSymlinkRecovery = (resolvedPath: string): string =>
   `Retry with the resolved regular file path ${resolvedPath}. The selected symlink is not admitted; the retry will validate the target again.`;
 
-/** Offer the verified regular-file target after a selected symlink is rejected. */
-export const stableArtifactInputRecovery = (cause: ArtifactReaderFailure) =>
-  cause.reason === "path" && cause.resolvedPath !== undefined
+/**
+ * Input-refusal options for a rejected artifact path. A selected symlink whose
+ * regular-file target was verified conforms to the input contract, so the
+ * refusal names that target; any other rejected path is left to the schema.
+ */
+export const stableArtifactInputOptions = (
+  cause: unknown,
+  options: AnalysisErrorOptions = {},
+): AnalysisInputErrorOptions =>
+  cause instanceof ArtifactReaderFailure &&
+  cause.reason === "path" &&
+  cause.resolvedPath !== undefined
     ? {
-        remediationAction: regularFileSymlinkRecovery(cause.resolvedPath),
+        ...options,
+        cause,
         conformsToInputContract: true,
+        userMessage: cause.message,
+        remediationAction: regularFileSymlinkRecovery(cause.resolvedPath),
       }
-    : {};
+    : { ...options, cause };
 
 /** Report a rejected artifact path with its source-provided recovery. */
 export const stableArtifactInputFailure = (
@@ -181,7 +233,7 @@ export const stableArtifactInputFailure = (
 ): AnalysisInputError =>
   new AnalysisInputError(
     operation,
-    { ...options, cause, ...stableArtifactInputRecovery(cause) },
+    stableArtifactInputOptions(cause, options),
     [
       {
         path: requestFieldPath(field),
@@ -205,18 +257,24 @@ const artifactCleanupFailure = (
   );
 };
 
-/** Project descriptor cleanup while keeping its exact leases bound to the error. */
+/** Build the provider cleanup error and bind it to the reader's exact leases. */
+export const artifactFileCleanupError = (
+  cause: unknown,
+  providerId: string,
+  operation: string,
+): ProviderCleanupError | undefined => {
+  if (!(cause instanceof ArtifactReaderFailure)) return undefined;
+  const error = artifactCleanupFailure(cause, providerId, operation);
+  if (error !== undefined) bindArtifactFileCleanup(cause, error);
+  return error;
+};
+
+/** Preserve the original close failure when the reader has no cleanup evidence. */
 export const projectArtifactCloseFailure = (
   cause: unknown,
   providerId: string,
   operation: string,
-): unknown => {
-  if (!(cause instanceof ArtifactReaderFailure)) return cause;
-  const error = artifactCleanupFailure(cause, providerId, operation);
-  if (error === undefined) return cause;
-  bindArtifactFileCleanup(cause, error);
-  return error;
-};
+): unknown => artifactFileCleanupError(cause, providerId, operation) ?? cause;
 
 /** Close a provider's descriptor scope and preserve its cleanup leases on failure. */
 export const closeArtifactResources = async (

@@ -5,9 +5,9 @@ import type { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 import { err, ok, type Result } from "../domain/result.js";
-import { safeParseJson } from "../domain/safeJson.js";
 import { schemaAnnotations } from "../domain/schemaAnnotations.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
+import { cliJsonText } from "./cliJsonOption.js";
 import type {
   CliEvidenceTargets,
   CliInputBranches,
@@ -122,18 +122,7 @@ export const jsonTextField = (declared: z.ZodType, flag: string): z.ZodType => {
       : declared;
   const expected =
     core(value) instanceof z.ZodObject ? "a JSON object" : "valid JSON";
-  const decoded = z
-    .string()
-    .transform((text, context) => {
-      const parsed = safeParseJson(text);
-      if (parsed.ok) return parsed.value;
-      context.addIssue({
-        code: "custom",
-        message: `${flag} must be ${expected}`,
-      });
-      return z.NEVER;
-    })
-    .pipe(value);
+  const decoded = cliJsonText(`${flag} must be ${expected}`).pipe(value);
   const admitted = admitsOmission(declared) ? decoded.optional() : decoded;
   return declared.description === undefined
     ? admitted

@@ -1,3 +1,4 @@
+import { availableFixtureProvider } from "../../fixtures/analysisExecution.js";
 import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
 import type { PcapRequest } from "../../../src/domain/pcap/pcapAnalysis.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -31,9 +32,7 @@ const clientIdentity = {
 
 it("advertises exact valid pcap schemas and records inline evidence through MCP", async () => {
   const provider: RequestAnalysisPort<PcapRequest> = {
-    async inspectAvailability() {
-      return { status: "available", code: null, reason: null, diagnostics: {} };
-    },
+    inspectAvailability: async () => availableFixtureProvider(),
     async close() {},
     async execute(request) {
       if (request.operation === "inspect_pcap_client")
@@ -116,7 +115,7 @@ it("advertises exact valid pcap schemas and records inline evidence through MCP"
 
   const inspected = await client.callTool({
     name: "inspect_pcap_capture",
-    arguments: { detail: "complete", path: "/captures/session.pcap" },
+    arguments: { path: "/captures/session.pcap" },
   });
   expect(inspected.isError).not.toBe(true);
   const text = (inspected.content as { readonly text?: string }[])

@@ -22,6 +22,7 @@ import {
   zipEntryAt,
   zipLeavesOutAt,
 } from "./zipView.js";
+import { textViewLines } from "./desktopTextSyntax.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
 /** One file as the app's data/get reports it: its view, or why it has none. An absent file has no entry. */
@@ -164,10 +165,7 @@ const lineVerdict = (
 ): Verdict => {
   const read = viewOf(check, entry, "text");
   if ("passed" in read) return read;
-  const lines =
-    isRecord(read.view) && Array.isArray(read.view.lines)
-      ? read.view.lines.filter((line) => typeof line === "string")
-      : [];
+  const lines = textViewLines(read.view);
   const file = check.file;
   if (check.kind === "lines_present") {
     const missing = check.lines.find((line) => !lines.includes(line));
@@ -560,13 +558,12 @@ const verdict = (
 ): Verdict => {
   switch (check.kind) {
     case "file_present":
-      return entry === undefined
-        ? fail(`${check.file} does not exist`)
-        : pass(`${check.file} exists`);
-    case "file_absent":
-      return entry === undefined
-        ? pass(`${check.file} does not exist`)
-        : fail(`${check.file} exists`);
+    case "file_absent": {
+      const present = entry !== undefined;
+      return (present === (check.kind === "file_present") ? pass : fail)(
+        `${check.file} ${present ? "exists" : "does not exist"}`,
+      );
+    }
     case "lines_present":
     case "lines_absent":
     case "line_count":

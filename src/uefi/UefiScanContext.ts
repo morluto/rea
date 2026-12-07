@@ -166,7 +166,8 @@ export class UefiScanContext {
 
   noteLimitations(lines: readonly string[]): void {
     for (const line of lines) {
-      if (this.limitations.length >= 512) break;
+      if (this.limitations.length >= UEFI_FIRMWARE_LIMITS.limitationLines)
+        break;
       this.limitations.push(line);
     }
   }
@@ -294,7 +295,7 @@ export class UefiScanContext {
         logicalPath,
         payload,
         "depth-limited",
-        `Decode depth limit reached under ${logicalPath}.`,
+        `max_depth ${this.limits.maxDepth} reached at a compressed stream under ${logicalPath}.`,
       );
     if (maxOutputBytes <= 0)
       return this.noteCarrierGap(

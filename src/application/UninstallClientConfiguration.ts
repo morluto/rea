@@ -11,6 +11,7 @@ import { clientRegistrationOwnership } from "./ClientRegistration.js";
 import { dshDocument } from "./DshCordisPatch.js";
 import type { SetupClient } from "./SupportedClients.js";
 import {
+  aggregateUninstallStatus,
   item,
   type UninstallAction,
   type UninstallFileSystem,
@@ -24,6 +25,7 @@ export const uninstallConfigPaths = (
     ...(client.readOnlyLowerLayers === true
       ? [client.configPath]
       : (client.configPaths ?? [client.configPath])),
+    ...(client.retiredConfigPaths ?? []),
     ...(client.msixPackage === undefined
       ? []
       : [
@@ -207,14 +209,7 @@ export const collapseUninstallItems = (
     if (first === undefined)
       throw new Error("Uninstall outcome group has no actions.");
     if (actions.length === 1) return { name, ...first };
-    const status = actions.reduce(
-      (selected, action) =>
-        uninstallStatusPriority(action.status) >
-        uninstallStatusPriority(selected)
-          ? action.status
-          : selected,
-      first.status,
-    );
+    const status = aggregateUninstallStatus(actions);
     return {
       name,
       status,
@@ -222,23 +217,4 @@ export const collapseUninstallItems = (
       actions,
     };
   });
-};
-
-const uninstallStatusPriority = (status: UninstallItem["status"]): number => {
-  switch (status) {
-    case "failed":
-      return 3;
-    case "removed":
-      return 2;
-    case "retained":
-      return 1;
-    case "skipped":
-      return 0;
-    default: {
-      const exhaustive: never = status;
-      throw new TypeError(
-        `Unhandled uninstall item status: ${String(exhaustive)}`,
-      );
-    }
-  }
 };

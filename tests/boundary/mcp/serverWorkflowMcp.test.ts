@@ -1,18 +1,16 @@
+import { fixedAnalysisMcpConnector } from "../../fixtures/fixedAnalysisMcpConnector.js";
+import { structured } from "../../support/mcp/toolResult.js";
+import { describeToolPrerequisite } from "../../../src/contracts/toolAvailability.js";
 import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 import {
   canonicalOutputSchema,
   withCanonicalOutputSchema,
 } from "../../fixtures/canonicalOutputSchema.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { ok as resultOk } from "../../../src/domain/result.js";
-import type { CallToolResult } from "@modelcontextprotocol/server";
 import { afterEach, expect, it } from "vitest";
 
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import type {
-  AnalysisClient,
-  AnalysisOperationPort,
-} from "../../../src/ports/AnalysisProvider.js";
+import type { AnalysisClient } from "../../../src/ports/AnalysisProvider.js";
 import { observed as ok } from "../../fixtures/analysisExecution.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { advertiseTool } from "../../../src/contracts/advertisedTool.js";
@@ -32,27 +30,7 @@ afterEach(async () => {
   );
 });
 
-const connect = async (analysis: AnalysisOperationPort) => {
-  const server = createServer({ kind: "fixed", analysis });
-  return connectFixtureClient(
-    server,
-    {
-      name: "integration-test",
-      version: "1.0.0",
-    },
-    resources,
-  );
-};
-
-const structured = (result: CallToolResult): Record<string, unknown> => {
-  if (result.isError === true) return parseMcpToolError(result);
-  if (
-    typeof result.structuredContent !== "object" ||
-    result.structuredContent === null
-  )
-    throw new Error("missing structured result");
-  return Object.fromEntries(Object.entries(result.structuredContent));
-};
+const connect = fixedAnalysisMcpConnector(resources, "integration-test");
 
 it("executes a realistic workflow: list methods, decompile selected, get xrefs", async () => {
   const client = await connect({
@@ -79,7 +57,7 @@ it("executes a realistic workflow: list methods, decompile selected, get xrefs",
 
   const listResult = await client.callTool({
     name: "list_procedures",
-    arguments: { detail: "complete" },
+    arguments: {},
   });
   expect(listResult.isError).not.toBe(true);
   expect(structured(listResult)).toMatchObject({
@@ -91,7 +69,7 @@ it("executes a realistic workflow: list methods, decompile selected, get xrefs",
 
   const decompileResult = await client.callTool({
     name: "procedure_pseudo_code",
-    arguments: { detail: "complete", procedure: "0x1000" },
+    arguments: { procedure: "0x1000" },
   });
   expect(structured(decompileResult)).toMatchObject({
     normalized_result: "pseudo for 0x1000",
@@ -173,7 +151,10 @@ it("advertises the complete currently available inventory with a session", async
     expect(tool.description, tool.name).toBe(
       advertiseTool(
         {
-          description: contract.description,
+          description: describeToolPrerequisite(
+            contract.description,
+            "availability" in contract ? contract.availability : undefined,
+          ),
           inputSchema: advertisedInputJsonSchema(contract),
         },
         advertisedToolPresentation("off"),

@@ -1,4 +1,5 @@
 import {
+  type AnalysisCleanupLease,
   type ArtifactResourceScope,
   ArtifactReaderFailure,
   artifactFileCancellationCause,
@@ -29,7 +30,7 @@ import {
   observeStableFile,
   StableFileHashFailure,
 } from "../filesystem/StableFileHash.js";
-import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
+import type { KunaSpecCloseOwner } from "./KunaSpecIdentity.js";
 import { prepareProcessOwnershipInspection } from "../process/ProcessOwnershipObservation.js";
 import type { ProviderProcessSupervisor } from "../process/ProviderProcess.js";
 import {
@@ -145,9 +146,9 @@ export interface KunaExportRequest {
   readonly signal: AbortSignal;
   readonly copyResources: ArtifactResourceScope;
   readonly retainFailedFileClose: (
-    owner: OwnedFileHandle,
+    owner: KunaSpecCloseOwner,
     resource: string,
-  ) => void;
+  ) => AnalysisCleanupLease;
   readonly onStatus: (status: KunaExportStatus) => void;
   readonly launcher?: KunaProcessLauncher | undefined;
   /** Deadline accepted when the export started. Later setting changes do not rewrite it. */
@@ -302,6 +303,7 @@ export const exportKunaProject = async (
       signal,
       launcher: request.launcher,
       retainFailedFileClose: request.retainFailedFileClose,
+      trackSpecScan: (work) => request.copyResources.track(work),
     });
     if (outcome.kind === "ok")
       return { ok: true as const, snapshot: outcome.snapshot };

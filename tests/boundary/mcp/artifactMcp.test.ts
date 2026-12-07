@@ -43,19 +43,30 @@ import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   createSingleEntryZip,
-  rewriteSingleEntryZipName,
+  rewriteZipMemberName,
 } from "../../fixtures/zipNames.js";
 
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { mcpTest as it } from "../../support/mcp/mcpFixture.js";
+import { mcpTest as it, type TestMcp } from "../../support/mcp/mcpFixture.js";
 import { ownArtifactSession } from "../../support/mcp/artifactSession.js";
 import { ArtifactProvider } from "../../../src/artifacts/ArtifactProvider.js";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../../../src/contracts/artifactComparisonExample.js";
 import { createServer } from "../../../src/server/createServer.js";
-import { createArtifactBinarySession } from "../../../src/composition/binary.js";
+import { createArtifactBinarySession } from "../../../src/composition/artifactSession.js";
 import { observed } from "../../fixtures/analysisExecution.js";
 import { cArchiveExecutable } from "../../../src/artifacts/pyinstaller/CArchive.fixture.js";
 import { compareUnicodeCodePoints } from "../../../src/domain/unicodeCodePointOrder.js";
+import { callOk } from "../../support/mcp/toolResult.js";
+
+const connect = (
+  mcp: TestMcp,
+  session: Parameters<typeof ownArtifactSession>[0],
+  name: string,
+): Promise<Client> =>
+  mcp.connect(createServer({ kind: "session", session }), {
+    name,
+    version: "1",
+  });
 
 it("refuses an artifact parent and summary when its actual inventory source cannot be recorded", async ({
   mcp,
@@ -70,11 +81,7 @@ it("refuses an artifact parent and summary when its actual inventory source cann
   await writeFile(archive, await zip.close());
   const session = await createArtifactBinarySession({});
   ownArtifactSession(session, onTestFinished);
-  const server = createServer({ kind: "session", session });
-  const client = await mcp.connect(server, {
-    name: "artifact-source-refusal",
-    version: "1",
-  });
+  const client = await connect(mcp, session, "artifact-source-refusal");
   const attempted: Evidence[] = [];
   const failure = new EvidenceIntegrityError(
     "controlled inventory source recording refusal",
@@ -149,11 +156,7 @@ it.for([
 
     const session = createTestBinarySession(new ArtifactProvider(process.env));
     ownArtifactSession(session, onTestFinished);
-    const server = createServer({ kind: "session", session });
-    const client = await mcp.connect(server, {
-      name: "asar-integrity-test",
-      version: "1",
-    });
+    const client = await connect(mcp, session, "asar-integrity-test");
     try {
       const opened = await client.callTool({
         name: "open_binary",
@@ -163,7 +166,7 @@ it.for([
 
       const result = await client.callTool({
         name: "inspect_artifact",
-        arguments: { detail: "complete" },
+        arguments: {},
       });
       expect(result.isError).toBe(true);
       const projected = parseMcpToolError(result);
@@ -187,6 +190,7 @@ it.for([
             related_parameters: ["integrity_policy"],
           },
           retryable: false,
+          retry_class: "never",
           remediation: { action: projected.error.message },
         },
       });
@@ -213,11 +217,7 @@ it("extracts an active archive through MCP when requested", async ({
 
   const session = createTestBinarySession(new ArtifactProvider(process.env));
   ownArtifactSession(session, onTestFinished);
-  const server = createServer({ kind: "session", session });
-  const client = await mcp.connect(server, {
-    name: "artifact-extract-test",
-    version: "1",
-  });
+  const client = await connect(mcp, session, "artifact-extract-test");
   let outputRoot: string | undefined;
   try {
     const opened = await client.callTool({
@@ -258,21 +258,17 @@ it("preserves raw legacy ZIP name bytes and CP437 path interpretation through MC
   const rawName = Buffer.from([0xc7, 0xd1, 0xb1, 0xdb, 0x2e, 0x74, 0x78, 0x74]);
   await writeFile(
     archive,
-    rewriteSingleEntryZipName(
+    rewriteZipMemberName(
       await createSingleEntryZip("name.txt"),
       "name.txt",
       rawName,
-      false,
+      { utf8Flag: false },
     ),
   );
 
   const session = createTestBinarySession(new ArtifactProvider(process.env));
   ownArtifactSession(session, onTestFinished);
-  const server = createServer({ kind: "session", session });
-  const client = await mcp.connect(server, {
-    name: "legacy-zip-name-test",
-    version: "1",
-  });
+  const client = await connect(mcp, session, "legacy-zip-name-test");
   try {
     const opened = await client.callTool({
       name: "open_binary",
@@ -281,7 +277,7 @@ it("preserves raw legacy ZIP name bytes and CP437 path interpretation through MC
     expect(opened.isError).not.toBe(true);
     const inspected = await client.callTool({
       name: "inspect_artifact",
-      arguments: { detail: "complete" },
+      arguments: {},
     });
     expect(inspected.isError).not.toBe(true);
     const result = toolEvidence(inspected.structuredContent);
@@ -324,11 +320,7 @@ it("extracts a macOS app bundle through MCP", async ({
 
   const session = createTestBinarySession(new ArtifactProvider(process.env));
   ownArtifactSession(session, onTestFinished);
-  const server = createServer({ kind: "session", session });
-  const client = await mcp.connect(server, {
-    name: "artifact-extract-app-test",
-    version: "1",
-  });
+  const client = await connect(mcp, session, "artifact-extract-app-test");
   let outputRoot: string | undefined;
   try {
     const opened = await client.callTool({
@@ -386,20 +378,12 @@ it("records an explicitly continued mismatch, preserves verified siblings, and n
 
   const session = createTestBinarySession(new ArtifactProvider(process.env));
   ownArtifactSession(session, onTestFinished);
-  const server = createServer({ kind: "session", session });
-  const client = await mcp.connect(server, {
-    name: "asar-continue-test",
-    version: "1",
-  });
+  const client = await connect(mcp, session, "asar-continue-test");
   try {
-    await client.callTool({
-      name: "open_binary",
-      arguments: { path: archive },
-    });
+    await callOk(client, "open_binary", { path: archive });
     const result = await client.callTool({
       name: "inspect_artifact",
       arguments: {
-        detail: "complete",
         integrity_policy: "record-and-continue",
       },
     });
@@ -512,11 +496,7 @@ it("rejects inline artifact Evidence whose content does not match its ID", async
     close: () => Promise.resolve(resultOk(null)),
   }));
   ownArtifactSession(session, onTestFinished);
-  const server = createServer({ kind: "session", session });
-  const client = await mcp.connect(server, {
-    name: "artifact-authority-test",
-    version: "1",
-  });
+  const client = await connect(mcp, session, "artifact-authority-test");
   try {
     const result = await client.callTool({
       name: "compare_artifacts",
@@ -550,11 +530,7 @@ it("compares inline inventory Evidence without prior session calls", async ({
     close: () => Promise.resolve(resultOk(null)),
   }));
   ownArtifactSession(session, onTestFinished);
-  const server = createServer({ kind: "session", session });
-  const client = await mcp.connect(server, {
-    name: "artifact-ownership-test",
-    version: "1",
-  });
+  const client = await connect(mcp, session, "artifact-ownership-test");
   try {
     const result = await client.callTool({
       name: "compare_artifacts",
@@ -597,11 +573,7 @@ it("returns full artifact graphs inline and compares changed inventories", async
   await writeFile(changedArchive, await changedWriter.close());
   const session = createTestBinarySession(new ArtifactProvider(process.env));
   ownArtifactSession(session, onTestFinished);
-  const server = createServer({ kind: "session", session });
-  const client = await mcp.connect(server, {
-    name: "artifact-mcp-test",
-    version: "1",
-  });
+  const client = await connect(mcp, session, "artifact-mcp-test");
   try {
     const opened = await client.callTool({
       name: "open_binary",
@@ -610,7 +582,7 @@ it("returns full artifact graphs inline and compares changed inventories", async
     expect(opened.isError).not.toBe(true);
     const inspected = await client.callTool({
       name: "inspect_artifact",
-      arguments: { detail: "complete" },
+      arguments: {},
     });
     expect(inspected.isError).not.toBe(true);
     const inspectionResult = toolEvidence(inspected.structuredContent);
@@ -642,7 +614,7 @@ it("returns full artifact graphs inline and compares changed inventories", async
     ]);
     const inventory = await client.callTool({
       name: "inspect_artifact",
-      arguments: { detail: "complete" },
+      arguments: {},
     });
     expect(inventory.isError).not.toBe(true);
     const inventoryResult = toolEvidence(inventory.structuredContent);
@@ -679,7 +651,7 @@ it("returns full artifact graphs inline and compares changed inventories", async
     expect(openedChanged.isError).not.toBe(true);
     const changedInventory = await client.callTool({
       name: "inspect_artifact",
-      arguments: { detail: "complete" },
+      arguments: {},
     });
     const changedResult = toolEvidence(changedInventory.structuredContent);
     const changedInspection = z
@@ -734,11 +706,7 @@ it("compares summary Evidence through retained complete inspection parents", asy
 
   const session = createTestBinarySession(new ArtifactProvider(process.env));
   ownArtifactSession(session, onTestFinished);
-  const server = createServer({ kind: "session", session });
-  const client = await mcp.connect(server, {
-    name: "artifact-summary-mcp-test",
-    version: "1",
-  });
+  const client = await connect(mcp, session, "artifact-summary-mcp-test");
   try {
     const summaries = [];
     for (const path of [archive, changedArchive]) {
@@ -841,7 +809,7 @@ const inspectArtifactInventoryThroughMcp = async (
   expect(opened.isError).not.toBe(true);
   const reply = await client.callTool({
     name: "inspect_artifact",
-    arguments: { detail: "complete" },
+    arguments: {},
   });
   expect(reply.isError).not.toBe(true);
   const inspection = artifactInspectionResultSchema.parse(
@@ -959,11 +927,7 @@ it("does not apply PyInstaller declaration unknowns to foreign metadata or neste
   await writeFile(archive, pyInstallerComparisonArchive("m", false));
   const session = createTestBinarySession(new ArtifactProvider(process.env));
   ownArtifactSession(session, onTestFinished);
-  const server = createServer({ kind: "session", session });
-  const client = await mcp.connect(server, {
-    name: "pyinstaller-scope-test",
-    version: "1",
-  });
+  const client = await connect(mcp, session, "pyinstaller-scope-test");
   try {
     const observed = await inspectArtifactInventoryThroughMcp(client, archive);
     const foreign = withForeignMetadataAndNestedZipMember(observed);
@@ -1067,11 +1031,7 @@ it("compares PyInstaller declaration facts without inventing payload identity", 
   ]);
   const session = createTestBinarySession(new ArtifactProvider(process.env));
   ownArtifactSession(session, onTestFinished);
-  const server = createServer({ kind: "session", session });
-  const client = await mcp.connect(server, {
-    name: "pyinstaller-compare-test",
-    version: "1",
-  });
+  const client = await connect(mcp, session, "pyinstaller-compare-test");
   try {
     const left = await inspectArtifactInventoryThroughMcp(client, leftPath);
     const right = await inspectArtifactInventoryThroughMcp(client, rightPath);
@@ -1232,11 +1192,7 @@ it("discovers artifact target prerequisites and preserves typed MCP refusals", a
     new ArtifactProvider(process.env, "darwin"),
   );
   ownArtifactSession(session, onTestFinished);
-  const server = createServer({ kind: "session", session });
-  const client = await mcp.connect(server, {
-    name: "artifact-availability-test",
-    version: "1",
-  });
+  const client = await connect(mcp, session, "artifact-availability-test");
   const operations = [
     "decode_interface_builder",
     "inspect_asset_catalog",
@@ -1308,7 +1264,7 @@ it("discovers artifact target prerequisites and preserves typed MCP refusals", a
             error: { code: "unsupported_target" },
           });
       }
-      await client.callTool({ name: "close_binary", arguments: {} });
+      await callOk(client, "close_binary");
     }
     await writeFile(
       join(contents, "state.plist"),
@@ -1339,7 +1295,7 @@ it("discovers artifact target prerequisites and preserves typed MCP refusals", a
         arguments: { path: "Contents/state.plist" },
       });
       expect(inspected.isError, JSON.stringify(inspected)).not.toBe(true);
-      await client.callTool({ name: "close_binary", arguments: {} });
+      await callOk(client, "close_binary");
     }
   } finally {
     await mcp.close();
@@ -1372,11 +1328,7 @@ it("attributes ASAR integrity contradictions to their actual inputs and withhold
   await createPackageWithOptions(source, currentArchive, {});
   const session = createTestBinarySession(new ArtifactProvider(process.env));
   ownArtifactSession(session, onTestFinished);
-  const server = createServer({ kind: "session", session });
-  const client = await mcp.connect(server, {
-    name: "artifact-attribution",
-    version: "1",
-  });
+  const client = await connect(mcp, session, "artifact-attribution");
   try {
     const observations = [];
     for (const path of [
@@ -1391,10 +1343,7 @@ it("attributes ASAR integrity contradictions to their actual inputs and withhold
       ).not.toBe(true);
       const inspected = await client.callTool({
         name: "inspect_artifact",
-        arguments: {
-          detail: "complete",
-          integrity_policy: "record-and-continue",
-        },
+        arguments: { integrity_policy: "record-and-continue" },
       });
       expect(inspected.isError).not.toBe(true);
       observations.push(toolEvidence(inspected.structuredContent));
@@ -1550,18 +1499,14 @@ it("evaluates hypotheses for an unchanged artifact member the comparison omits f
   }
   const session = createTestBinarySession(new ArtifactProvider(process.env));
   ownArtifactSession(session, onTestFinished);
-  const server = createServer({ kind: "session", session });
-  const client = await mcp.connect(server, {
-    name: "artifact-unchanged-member",
-    version: "1",
-  });
+  const client = await connect(mcp, session, "artifact-unchanged-member");
   try {
     const inventories = [];
     for (const archive of archives) {
       inventories.push(
         await inspectArtifactInventoryThroughMcp(client, archive),
       );
-      await client.callTool({ name: "close_binary", arguments: {} });
+      await callOk(client, "close_binary");
     }
     const [left, right] = inventories;
     if (left === undefined || right === undefined)

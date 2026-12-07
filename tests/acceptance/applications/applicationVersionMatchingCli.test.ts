@@ -3,19 +3,11 @@ import { join } from "node:path";
 
 import { expect } from "vitest";
 
-import { parseEvidence } from "../../../src/domain/evidence.js";
+import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
-import { applicationVersionComparisonResultSchema } from "../../../src/domain/javascript/javascriptApplicationVersionComparisonSchemas.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-import {
-  COMPLETE_DETAIL,
-  completeApplicationAnalysis,
-} from "../../support/completeDetail.js";
-
-/** Analyze an application with its complete Evidence inline. */
-const analyzeComplete = (application: string): string[] =>
-  completeApplicationAnalysis(application);
+import { compareJavaScriptApplicationVersions } from "../../support/cli/javascriptApplication.js";
 
 cliTest(
   "keeps unavailable source-selection scopes unknown in version comparisons",
@@ -35,7 +27,6 @@ cliTest(
       const response = await cli.run({
         arguments: [
           "analyze-javascript-application",
-          ...COMPLETE_DETAIL,
           application,
           ...(selected ? ["--source-path", "main.js"] : []),
           "--json",
@@ -75,15 +66,10 @@ cliTest(
       name: string,
     ) => {
       const inputPath = join(root, `${name}.json`);
-      await writeFile(inputPath, JSON.stringify({ left, right }));
-      const response = await cli.run({
-        arguments: ["compare-application-versions", inputPath, "--json"],
-        environment: { REA_LOG_LEVEL: "silent" },
+      return compareJavaScriptApplicationVersions(cli, inputPath, {
+        left,
+        right,
       });
-      expect(response.exitCode, response.stderr).toBe(0);
-      return applicationVersionComparisonResultSchema.parse(
-        parseEvidence(response.json).normalized_result,
-      );
     };
     const forward = await compare(full, selected, "forward");
     const reverse = await compare(selected, full, "reverse");
@@ -160,7 +146,7 @@ cliTest(
           `globalThis.webpackChunkApp.push([[1], {17(module, exports) {${side === 1 ? left : right}}}]);`,
         );
       const response = await cli.run({
-        arguments: analyzeComplete(application),
+        arguments: ["analyze-javascript-application", application, "--json"],
         environment: { REA_LOG_LEVEL: "silent" },
       });
       expect(response.exitCode, response.stderr).toBe(0);
@@ -185,15 +171,10 @@ cliTest(
       );
     });
     const inputPath = join(root, "comparison.json");
-    await writeFile(inputPath, JSON.stringify({ left, right }));
-    const response = await cli.run({
-      arguments: ["compare-application-versions", inputPath, "--json"],
-      environment: { REA_LOG_LEVEL: "silent" },
+    const result = await compareJavaScriptApplicationVersions(cli, inputPath, {
+      left,
+      right,
     });
-    expect(response.exitCode, response.stderr).toBe(0);
-    const result = applicationVersionComparisonResultSchema.parse(
-      parseEvidence(response.json).normalized_result,
-    );
     expect(result.coverage.status).toBe("complete-within-inputs");
     for (const [name] of pairs) {
       const isRename = name.startsWith("rename");
@@ -287,7 +268,7 @@ cliTest(
         );
         await writeFile(join(application, "chunk.js"), bundle);
         const response = await cli.run({
-          arguments: analyzeComplete(application),
+          arguments: ["analyze-javascript-application", application, "--json"],
           environment: { REA_LOG_LEVEL: "silent" },
         });
         expect(response.exitCode, response.stderr).toBe(0);
@@ -320,15 +301,10 @@ cliTest(
       return nodes;
     });
     const inputPath = join(root, "comparison.json");
-    await writeFile(inputPath, JSON.stringify({ left, right }));
-    const response = await cli.run({
-      arguments: ["compare-application-versions", inputPath, "--json"],
-      environment: { REA_LOG_LEVEL: "silent" },
+    const result = await compareJavaScriptApplicationVersions(cli, inputPath, {
+      left,
+      right,
     });
-    expect(response.exitCode, response.stderr).toBe(0);
-    const result = applicationVersionComparisonResultSchema.parse(
-      parseEvidence(response.json).normalized_result,
-    );
 
     expect(result.left.root_artifact_sha256).not.toBe(
       result.right.root_artifact_sha256,
@@ -380,7 +356,7 @@ cliTest(
           `module.exports = ${JSON.stringify(name)};\n`,
         );
         const response = await cli.run({
-          arguments: analyzeComplete(application),
+          arguments: ["analyze-javascript-application", application, "--json"],
           environment: { REA_LOG_LEVEL: "silent" },
         });
         expect(response.exitCode, response.stderr).toBe(0);
@@ -412,15 +388,10 @@ cliTest(
       return node;
     });
     const inputPath = join(root, "comparison.json");
-    await writeFile(inputPath, JSON.stringify({ left, right }));
-    const response = await cli.run({
-      arguments: ["compare-application-versions", inputPath, "--json"],
-      environment: { REA_LOG_LEVEL: "silent" },
+    const result = await compareJavaScriptApplicationVersions(cli, inputPath, {
+      left,
+      right,
     });
-    expect(response.exitCode, response.stderr).toBe(0);
-    const result = applicationVersionComparisonResultSchema.parse(
-      parseEvidence(response.json).normalized_result,
-    );
 
     const item = result.items.find(
       ({ left_node_id }) => left_node_id === sourceModules[0]?.node_id,
@@ -490,23 +461,18 @@ cliTest(
       );
       await writeFile(join(application, "src/util.js"), utilSource);
       const response = await cli.run({
-        arguments: analyzeComplete(application),
+        arguments: ["analyze-javascript-application", application, "--json"],
         environment: { REA_LOG_LEVEL: "silent" },
       });
       expect(response.exitCode, response.stderr).toBe(0);
       return parseEvidence(response.json);
     };
-    const compare = async (left: unknown, right: unknown) => {
+    const compare = async (left: Evidence, right: Evidence) => {
       const inputPath = join(root, `comparison-${Math.random()}.json`);
-      await writeFile(inputPath, JSON.stringify({ left, right }));
-      const response = await cli.run({
-        arguments: ["compare-application-versions", inputPath, "--json"],
-        environment: { REA_LOG_LEVEL: "silent" },
+      return compareJavaScriptApplicationVersions(cli, inputPath, {
+        left,
+        right,
       });
-      expect(response.exitCode, response.stderr).toBe(0);
-      return applicationVersionComparisonResultSchema.parse(
-        parseEvidence(response.json).normalized_result,
-      );
     };
     const exportsOf = (evidence: { normalized_result: unknown }) =>
       javascriptApplicationAnalysisResultSchema

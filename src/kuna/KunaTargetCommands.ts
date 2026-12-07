@@ -1,4 +1,5 @@
 import {
+  artifactFileCleanupError,
   ArtifactFileCleanupFailure,
   artifactFilePrimaryFacts,
   bindArtifactFileCleanup,
@@ -48,7 +49,7 @@ import {
   classifyProviderFailure,
   type ProviderFailureDialect,
 } from "../providers/classifyProviderFailure.js";
-import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
+import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 interface WorkspaceRoot {
@@ -235,7 +236,9 @@ export class KunaTargetCommands {
               [resource],
             );
             this.#resources.retain({ kind: "lease", resource, lease });
-            failedHashClose = { owner, lease };
+            if (owner instanceof OwnedFileHandle)
+              failedHashClose = { owner, lease };
+            return lease;
           },
         });
         if (outcome.kind === "retained") {
@@ -354,19 +357,12 @@ export class KunaTargetCommands {
     try {
       return await this.#resources.run(work);
     } catch (cause: unknown) {
-      if (
-        cause instanceof ArtifactReaderFailure &&
-        cause.cleanup !== undefined
-      ) {
-        const failure = new ProviderCleanupError(
-          KUNA_PROVIDER_ID,
-          cause.cleanup.resources,
-          { reason: cause.cleanup.reason },
-          { cause, operation },
-        );
-        bindArtifactFileCleanup(cause, failure);
-        return err(failure);
-      }
+      const fileCleanup = artifactFileCleanupError(
+        cause,
+        KUNA_PROVIDER_ID,
+        operation,
+      );
+      if (fileCleanup !== undefined) return err(fileCleanup);
       if (this.#closing && cause instanceof ArtifactReaderFailure)
         return err(cancelledBy(operation, carriedReason(cause)));
       throw cause;

@@ -11,19 +11,8 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { observed } from "../../fixtures/analysisExecution.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
+import { webBundleContainmentSource } from "../../fixtures/webBundleAnalysis.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
-
-const capturedSource = `
-  fetch("/api/orders");
-  navigator.modelContext.registerTool({
-    name: "search_orders",
-    description: "Search orders",
-    inputSchema: {
-      type: "object",
-      properties: { query: { type: "string" } }
-    }
-  });
-`;
 
 const resources: Array<{ close(): Promise<unknown> }> = [];
 const browsers: Array<{ close(): Promise<unknown> }> = [];
@@ -37,7 +26,7 @@ it("retains timeout Evidence and recovers on the same MCP server", async () => {
   const browser = await startFakeCdpBrowser({
     commandResult: ({ method }) =>
       method === "Debugger.getScriptSource"
-        ? { scriptSource: capturedSource }
+        ? { scriptSource: webBundleContainmentSource }
         : undefined,
   });
   browsers.push(browser);
@@ -71,7 +60,6 @@ it("retains timeout Evidence and recovers on the same MCP server", async () => {
   const interrupted = await client.callTool({
     name: "analyze_web_bundle",
     arguments: {
-      detail: "complete",
       cdp_endpoint: browser.endpoint,
       allowed_origins: [browser.allowedOrigin],
       target_id: "allowed-page",
@@ -140,7 +128,6 @@ it("retains timeout Evidence and recovers on the same MCP server", async () => {
   const recovered = await client.callTool({
     name: "analyze_web_bundle",
     arguments: {
-      detail: "complete",
       cdp_endpoint: browser.endpoint,
       allowed_origins: [browser.allowedOrigin],
       target_id: "allowed-page",

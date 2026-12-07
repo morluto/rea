@@ -23,6 +23,87 @@ registration through the actual client, including a reduced `PATH` when checking
 desktop or service startup. Record the client version and launch environment
 separately from terminal doctor results. See [launcher troubleshooting](../getting-started/client-configuration.md#launchers-and-path).
 
+### Check the catalog delivered by a native client
+
+`npm run verify:codex-client` uses the installed Codex app-server and an isolated
+`CODEX_HOME`. It reads the registered servers and their tool names after startup.
+The production REA server must expose the selected families. Two probes must
+receive the literal selector with both the short and structured `env_vars`
+spellings, and a third must start with the selector absent. Use
+`REA_VERIFY_CODEX_COMMAND` to select a specific executable, including a desktop
+build's bundled CLI. On a registration failure, the verifier prints the path to
+a JSON report with the status response and the last 64 KiB of client stderr.
+The desktop Work window has its own registration path.
+
+Run `npm run verify:claude-client -- scoped-chat`,
+`npm run verify:gemini-client -- scoped-chat`, or
+`npm run verify:opencode-client -- scoped-chat` with that client installed.
+Each lane passes `--tool-families electron,javascript-runtime` only to REA setup.
+The client launches with the setting absent from its environment. A loopback
+model checks the exact registered tool names and returns a final answer.
+Claude Code can advertise deferred names in its system reminder. OpenCode V2
+can expose the namespace through its paginated Code Mode search. The receipt
+reports how many schemas the client actually sent inline.
+
+The **Native MCP registration** workflow runs pinned client versions on changes
+to the covered paths and on manual dispatch. Its weekly Linux jobs check the
+current npm releases. Linux client jobs run in containers with tracked source
+and no injected GitHub credentials or runner mounts. The OpenCode Windows job
+runs on a hosted Windows runner. It builds and installs the tested revision in
+temporary directories, then saves the call receipt and package provenance. The
+Codex job uploads its registration failure report when available.
+
+### Check a desktop release
+
+Use this manual check when verifying a new ChatGPT Work build or investigating
+a desktop-specific report. Routine PR coverage runs the native CLI checks above
+unattended. Work reads project registrations through a separate launch path.
+
+In a disposable, trusted project, add these entries to `.codex/config.toml`.
+Use the absolute path to Node, the probe in a checkout with `npm ci`, and two
+unused receipt paths in an existing writable directory. Keep the selector out
+of the parent environment so that only the literal registration supplies it.
+
+```toml
+[mcp_servers.probe_literal]
+command = "/absolute/path/to/node"
+args = [
+  "/checkout/scripts/verify/clients/environment-probe.mjs",
+  "/test-project/literal.json",
+]
+env_vars = ["LANG"]
+[mcp_servers.probe_literal.env]
+REA_MCP_TOOL_FAMILIES = "electron,javascript-runtime"
+
+[mcp_servers.probe_control]
+command = "/absolute/path/to/node"
+args = [
+  "/checkout/scripts/verify/clients/environment-probe.mjs",
+  "/test-project/control.json",
+]
+env_vars = ["LANG"]
+```
+
+1. Open the test project in a fresh Work window and send an ordinary message,
+   such as “Reply OK without using tools.” The client starts its MCP servers as
+   part of the turn. A tool call or approval is unnecessary.
+2. Read both JSON receipts after the turn. Each probe writes its receipt after
+   MCP initialization. The literal registration should report
+   `probe_environment_selected` and the control `probe_environment_absent`.
+   If neither file appears, check the project, executable, probe, and output
+   paths before interpreting the result.
+3. To investigate structured environment references, change only the control's
+   `env_vars` to `[{name="LANG", source="local"}]`. Give both servers unused
+   receipt paths, open a fresh Work window, and repeat. Then move the structured
+   reference to the literal registration and restore the control to `["LANG"]`.
+   Repeat with fresh paths and a fresh window. A missing receipt that follows
+   the structured spelling distinguishes that failure from a server starting
+   with a missing selector.
+
+Record the app build, bundled CLI version, and receipts for each registration.
+Record a stream error separately from the handshake result. The same build can
+complete a turn while a server is missing. [Worked example](https://github.com/morluto/rea/issues/15077#issuecomment-7259889703)
+
 ## Published Pi code-mode renderer limit
 
 A separate probe of the published `@earendil-works/pi-codemode` 1.1.0 and 1.2.0
@@ -157,18 +238,52 @@ Google API compatibility remains unverified. The lane disables
 the client's memory-based relaunch to preserve the caller's Node heap budget.
 
 `verify:opencode-client` requires an installed OpenCode (verified with
-`opencode-ai@1.18.35`); select it with `REA_VERIFY_OPENCODE_COMMAND`.
-The optional POSIX lane configures isolated XDG roots and `OPENCODE_CONFIG_DIR`,
-checks setup plans, backups, preserved JSONC comments and idempotence, activates
-the installed skill, validates all forwarded input schemas and verifies complete
-JavaScript Evidence for a Unicode path. JSONC is the default fixture; set
+`@opencode/cli@2.2.7` / `opencode v2.2.7` on native Windows packaged-runtime
+`call` and on POSIX `scoped-chat`; the prior `opencode-ai@1.18.35` POSIX
+result was for OpenCode V1); select it with
+`REA_VERIFY_OPENCODE_COMMAND`. The lane configures isolated XDG roots,
+`OPENCODE_CONFIG_DIR` and a redirected home, checks setup plans, backups,
+preserved JSONC comments and idempotence, and activates the installed skill.
+When `call` runs against a matching packaged runtime, it validates all
+forwarded input schemas and verifies complete JavaScript Evidence for a
+Unicode path. The selected runtime must have the same package name, version
+and tool names as this checkout. Catalog and Evidence fixtures use the selected
+runtime's contracts, including its schema rules; matching names alone do not
+establish schema equality. An incompatible package is refused before the client
+runs.
+JSONC is the default fixture; set
 `REA_VERIFY_OPENCODE_CONFIG_FORMAT=json` for JSON. Use `-- chat` for ordinary
-chat or `REA_VERIFY_RUNTIME_ROOT` for a production-only installed package.
-The native core runs with external plugins disabled through `OPENCODE_PURE`;
-the local OpenAI-compatible fixture has a caller-declared one-million-token
-context and synthetic usage. Skills use an explicit isolated `skills.paths`
-directory, so default OS-home discovery remains unverified. Live model APIs and
-native Windows are also unverified.
+chat with REA enabled, or `-- scoped-chat` to check a reduced registered catalog
+through OpenCode V2's paginated Code Mode search. On Windows, `call` requires
+`REA_VERIFY_RUNTIME_ROOT` pointing at a matching packaged runtime or build:
+this checkout's native artifact cannot complete the JavaScript Evidence step,
+so Windows source-checkout call coverage remains unverified. The native-client
+CI lane builds matching Windows controls, packs and installs the runtime from
+the tested head, then records its source revision and package digest beside the
+V2 call receipt. On POSIX,
+checked-in V2 coverage is `scoped-chat` Code Mode catalog search only; POSIX V2
+`call` and JavaScript Evidence remain unverified.
+`REA_VERIFY_RUNTIME_ROOT` still selects an optional production-only installed
+package that matches this checkout.
+The default lane targets OpenCode V2: it registers REA in the native
+`mcp.servers` table, reads additional skill sources from the `skills` array,
+grants tool access with a `permissions` ruleset, and starts a private server so
+the shared background service cannot supply the caller's own configuration.
+OpenCode V2 groups MCP tools behind its Code Mode tool by default. Call and
+chat set the documented `codemode: false` server option so the lane observes
+the forwarded catalog as direct function tools; setup preserves that
+client-owned option across its refresh. The lane refuses foreign project and
+system configuration, managed preferences, and automatically discovered plugin
+directories before starting the client. Other discovered skills remain outside
+this isolation claim. Scoped-chat leaves Code Mode enabled
+and asserts the paginated `execute` search. Set
+`REA_VERIFY_OPENCODE_DIALECT=v1` for the OpenCode V1 dialect, which keeps the
+legacy `mcp` table, the `skills.paths` map, the `permission` map,
+`OPENCODE_PURE` plugin isolation and the V1 `name` skill argument.
+The local OpenAI-compatible fixture has a caller-declared one-million-token
+context and synthetic usage. Skills use an explicit isolated directory, so
+default OS-home discovery remains unverified. Live model APIs remain
+unverified.
 
 `verify:claude-client` requires installed Claude Code (verified with
 `@anthropic-ai/claude-code@2.1.296` on POSIX and native Windows); select it

@@ -3,6 +3,7 @@ import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { SdkErrorCode } from "@modelcontextprotocol/client";
 import { packagedJadxBridgeIdentity } from "../../support/packagedJadxBridge.js";
+import { processGroupHasStopped } from "../../support/process/observePosixProcess.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { expect, it as test, onTestFinished, vi } from "vitest";
 import {
@@ -684,6 +685,7 @@ it("completes large class inventories with exact case-sensitive search semantics
   const full = await service.execute("search_android_classes", {
     path: apk,
     query: "",
+    limit: 10_000,
   });
   if (!full.ok) throw full.error;
   const inventory = androidResultSchemas.search_android_classes.parse(
@@ -704,6 +706,7 @@ it("completes large class inventories with exact case-sensitive search semantics
   const filtered = await service.execute("search_android_classes", {
     path: apk,
     query: "Class",
+    limit: 10_000,
   });
   if (!filtered.ok) throw filtered.error;
   const matches = androidResultSchemas.search_android_classes.parse(
@@ -798,6 +801,7 @@ it("preserves duplicate class-name rows and occurrence counts", async () => {
   const full = await service.execute("search_android_classes", {
     path: apk,
     query: "",
+    limit: 10_000,
   });
   if (!full.ok) throw full.error;
   const fullResult = androidResultSchemas.search_android_classes.parse(
@@ -1137,10 +1141,7 @@ it("bounds each upstream call by the selected deadline instead of a fixed limit"
     await session.close();
   }
   expect(pids).toHaveLength(1);
-  for (const pid of pids)
-    expect(() => process.kill(-pid, 0)).toThrowError(
-      expect.objectContaining({ code: "ESRCH" }),
-    );
+  for (const pid of pids) expect(await processGroupHasStopped(pid)).toBe(true);
 });
 
 it("reports missing explicit tools without trying to install or launch them", async () => {

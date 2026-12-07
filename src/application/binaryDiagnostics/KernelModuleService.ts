@@ -1,8 +1,9 @@
-import { insideArtifact } from "./artifactRange.js";
+import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { KernelModulePort } from "../../ports/binaryDiagnostics/KernelModulePort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import type { Evidence } from "../../domain/evidence.js";
+import { observedFileEvidence } from "../observedFileEvidence.js";
 import { elfObjectTypeName } from "../../domain/native/elfNotes.js";
 import {
   inspectKernelModuleInputSchema,
@@ -17,7 +18,7 @@ import {
 } from "../../domain/native/kernelModule.js";
 import { elfArchitecture } from "../../domain/elfFixedHeader.js";
 import type { Result } from "../../domain/result.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_kernel_module";
 
@@ -35,7 +36,7 @@ export class KernelModuleService {
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectKernelModuleInputSchema,
@@ -45,35 +46,19 @@ export class KernelModuleService {
         invalidOutputMessage:
           "Kernel module provider returned malformed output or changed artifact identity.",
         toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(report, parameters),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) => {
           const architecture =
             value.machine === null ? undefined : elfArchitecture(value.machine);
-          const locations = [
-            { kind: "artifact-path" as const, path: value.artifact.path },
-            ...rangesOf(value).map((range) => ({
-              kind: "file-offset-range" as const,
-              start: range.offset,
-              end: range.offset + range.bytes,
-            })),
-          ];
-          return createEvidence(
-            {
-              path: value.artifact.path,
-              format: value.applicability === "unsupported" ? "file" : "elf",
-              sha256: value.artifact.sha256,
-              ...(architecture === undefined ? {} : { architecture }),
-            },
+          return observedFileEvidence(
+            value,
             identity,
+            OPERATION,
+            parameters,
+            rangesOf(value).map(artifactRangeLocation),
             {
-              operation: OPERATION,
-              parameters,
-              result: value,
-              confidence: "observed",
-              limitations: value.limitations,
-              locations,
+              format: value.applicability === "unsupported" ? "file" : "elf",
+              ...(architecture === undefined ? {} : { architecture }),
             },
           );
         },
@@ -103,28 +88,26 @@ const rangesOf = (report: KernelModule): Range[] => {
   return found;
 };
 
+const entrySectionConsistent = ({
+  status,
+  reason,
+  location,
+  sha256,
+  entries,
+}: NonNullable<KernelModule["modinfo" | "versions"]>): boolean => {
+  if (status === "malformed" || status === "unsupported")
+    return reason !== null && entries.length === 0;
+  if (reason !== null) return false;
+  return status === "present"
+    ? location !== null && sha256 !== null
+    : location === null && sha256 === null && entries.length === 0;
+};
+
 const modinfoConsistent = (
   modinfo: NonNullable<KernelModule["modinfo"]>,
   input: InspectKernelModuleInput,
 ): boolean => {
-  const closed =
-    modinfo.status === "malformed" || modinfo.status === "unsupported";
-  if (closed) {
-    if (modinfo.reason === null || modinfo.entries.length !== 0) return false;
-  } else if (modinfo.reason !== null) return false;
-  if (modinfo.status === "absent" || modinfo.status === "unknown") {
-    if (
-      modinfo.location !== null ||
-      modinfo.sha256 !== null ||
-      modinfo.entries.length !== 0
-    )
-      return false;
-  }
-  if (
-    modinfo.status === "present" &&
-    (modinfo.location === null || modinfo.sha256 === null)
-  )
-    return false;
+  if (!entrySectionConsistent(modinfo)) return false;
   return modinfo.entries.every((entry, index) => {
     if (entry.index !== index) return false;
     if (new Set(entry.omitted_fields).size !== entry.omitted_fields.length)
@@ -164,24 +147,7 @@ const versionsConsistent = (
     versions.entry_bytes !== KERNEL_MODULE_VERSION_ENTRY_BYTES
   )
     return false;
-  const closed =
-    versions.status === "malformed" || versions.status === "unsupported";
-  if (closed) {
-    if (versions.reason === null || versions.entries.length !== 0) return false;
-  } else if (versions.reason !== null) return false;
-  if (versions.status === "absent" || versions.status === "unknown") {
-    if (
-      versions.location !== null ||
-      versions.sha256 !== null ||
-      versions.entries.length !== 0
-    )
-      return false;
-  }
-  if (
-    versions.status === "present" &&
-    (versions.location === null || versions.sha256 === null)
-  )
-    return false;
+  if (!entrySectionConsistent(versions)) return false;
   const width = versions.layout === "elf64_unsigned_long_name56" ? 16 : 8;
   return versions.entries.every((entry, index) => {
     if (entry.index !== index || entry.crc_hex.length !== width) return false;
