@@ -1,3 +1,4 @@
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
@@ -11,11 +12,7 @@ import {
   createAnalysisViewResultReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  completeWithinViewCoverage,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
   ownedView,
   type AdmittedView,
@@ -166,14 +163,10 @@ const summarize = (report: WebPageInspection): WebPageSummary => {
   const byType: Record<string, number> = {};
   for (const event of report.console.events)
     byType[event.type] = (byType[event.type] ?? 0) + 1;
-  const { nodes: _dom, ...dom } = report.dom;
-  const { nodes: _accessibility, ...accessibility } = report.accessibility;
-  const {
-    requests: _requests,
-    websocket_connections: _sockets,
-    ...network
-  } = report.network;
-  const { events: _events, ...consoleContext } = report.console;
+  const { nodes: domNodes, ...dom } = report.dom;
+  const { nodes: accessibilityNodes, ...accessibility } = report.accessibility;
+  const { requests, websocket_connections, ...network } = report.network;
+  const { events, ...consoleContext } = report.console;
   return {
     browser: report.browser,
     target: report.target,
@@ -189,12 +182,12 @@ const summarize = (report: WebPageInspection): WebPageSummary => {
       quota_bytes: report.storage.quota_bytes,
     },
     counts: {
-      dom_nodes: report.dom.nodes.length,
-      accessibility_nodes: report.accessibility.nodes.length,
-      console_events: report.console.events.length,
+      dom_nodes: domNodes.length,
+      accessibility_nodes: accessibilityNodes.length,
+      console_events: events.length,
       console_events_by_type: byType,
-      network_requests: report.network.requests.length,
-      websocket_connections: report.network.websocket_connections.length,
+      network_requests: requests.length,
+      websocket_connections: websocket_connections.length,
       scripts: report.scripts.items.length,
       resources: report.resources.length,
       frames: report.frames.length,
@@ -311,13 +304,7 @@ export const projectWebPageView = (
     ],
   };
   if (selected.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view: selected,
-      summary: summarize(report),
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, selected, summarize(report));
   // Every page keeps the capture's completeness and its section's context,
   // so an empty or short page still says whether the section was observed.
   const context = { ...shared, completeness: report.completeness };
@@ -350,11 +337,5 @@ export const projectWebPageView = (
     });
   }
   const { section, ...rows } = selectRows(report, selected);
-  return ok({
-    ...context,
-    kind: "web-page" as const,
-    view: selected,
-    section,
-    ...selectedViewPage(selected.offset, rows),
-  });
+  return selectedReportView(context, selected, { section }, rows);
 };

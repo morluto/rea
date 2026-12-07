@@ -42,6 +42,18 @@ export const writeWord = (
   else write32(bytes, offset, Number(value), little);
 };
 
+export const uint16LE = (value: number): Buffer => {
+  const bytes = Buffer.alloc(2);
+  bytes.writeUInt16LE(value);
+  return bytes;
+};
+
+export const int16LE = (value: number): Buffer => {
+  const bytes = Buffer.alloc(2);
+  bytes.writeInt16LE(value);
+  return bytes;
+};
+
 export const uint32LE = (value: number): Buffer => {
   const bytes = Buffer.alloc(4);
   bytes.writeUInt32LE(value);

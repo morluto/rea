@@ -76,6 +76,10 @@ const runFilteredCli = (
     expectedExitCode,
   );
 
+const namedRowsDocument = freezeRecursively({
+  rows: [{ name: "first" }, { name: "second" }, { name: "third" }],
+});
+
 it.each([
   ["rows[0].name", ["first"]],
   ["rows[1].name", ["second"]],
@@ -87,19 +91,13 @@ it.each([
   ["rows[-4].name", []],
   ["rows[3].name", []],
 ] as const)("selects the requested rows for %s", async (filter, names) => {
-  const value = freezeRecursively({
-    rows: [{ name: "first" }, { name: "second" }, { name: "third" }],
-  });
-  const output = await runFilteredCli(value, "json", filter);
+  const output = await runFilteredCli(namedRowsDocument, "json", filter);
   expect(JSON.parse(output)).toEqual({ rows: names.map((name) => ({ name })) });
 });
 
 it("keeps index and open-ended selections consistent in JSON Lines", async () => {
-  const value = freezeRecursively({
-    rows: [{ name: "first" }, { name: "second" }, { name: "third" }],
-  });
   const output = await runFilteredCli(
-    value,
+    namedRowsDocument,
     "jsonl",
     "rows[0].name,rows[-1,].name",
   );
@@ -113,11 +111,7 @@ it("keeps index and open-ended selections consistent in JSON Lines", async () =>
 });
 
 it("selects indices directly from a root array in source order", async () => {
-  const value = freezeRecursively([
-    { name: "first" },
-    { name: "second" },
-    { name: "third" },
-  ]);
+  const value = namedRowsDocument.rows;
   const output = await runFilteredCli(value, "json", "[-1].name,[0].name");
   expect(JSON.parse(output)).toEqual([{ name: "first" }, { name: "third" }]);
 });

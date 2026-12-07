@@ -15,7 +15,7 @@ import {
 } from "../../domain/native/dwarfUnits.js";
 import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 import { observedFileEvidence } from "../observedFileEvidence.js";
 import { artifactRangeLocation } from "./artifactRange.js";
 
@@ -33,7 +33,7 @@ export class DwarfUnitsService {
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectDwarfUnitsInputSchema,
@@ -42,9 +42,7 @@ export class DwarfUnitsService {
         invalidOutputMessage:
           "DWARF compile-unit provider returned malformed output or changed artifact identity.",
         toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(report, parameters),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) => {
           const locations = [
             ...value.sections.flatMap((section) =>

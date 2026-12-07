@@ -858,14 +858,14 @@ const electronProviderAvailability = (
   policy: AvailabilityPolicy,
 ): Availability | null => {
   if (kind !== "electron-provider") return null;
-  if (name === "capture_electron_scenario")
-    return configuredProviderAvailability(
-      policy.electronAutomationEnabled,
-      "Start REA with the Electron scenario provider available.",
-    );
+  const scenario = name === "capture_electron_scenario";
   return configuredProviderAvailability(
-    policy.electronObservationEnabled,
-    "Start REA with its Electron observation provider available.",
+    scenario
+      ? policy.electronAutomationEnabled
+      : policy.electronObservationEnabled,
+    scenario
+      ? "Start REA with the Electron scenario provider available."
+      : "Start REA with its Electron observation provider available.",
   );
 };
 
@@ -874,15 +874,13 @@ const browserProviderAvailability = (
   kind: ToolKind,
   policy: AvailabilityPolicy,
 ): Availability | null => {
-  if (name === "capture_browser_scenario")
-    return configuredProviderAvailability(
-      policy.browserScenarioEnabled,
-      "Start REA with its browser scenario provider available.",
-    );
-  if (kind !== "browser-provider") return null;
+  const scenario = name === "capture_browser_scenario";
+  if (!scenario && kind !== "browser-provider") return null;
   return configuredProviderAvailability(
-    policy.browserObservationEnabled,
-    "Start REA with its browser observation provider available.",
+    scenario ? policy.browserScenarioEnabled : policy.browserObservationEnabled,
+    scenario
+      ? "Start REA with its browser scenario provider available."
+      : "Start REA with its browser observation provider available.",
   );
 };
 

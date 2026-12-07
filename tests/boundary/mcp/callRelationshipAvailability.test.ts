@@ -12,7 +12,6 @@ import type {
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import { ok } from "../../../src/domain/result.js";
 import type { ProviderRejectionCode } from "../../../src/domain/providerSelection.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { expandToolAvailability } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
 import {
   noProviderEffects,
@@ -20,7 +19,7 @@ import {
 } from "../../fixtures/analysisExecution.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createSessionMcpHarness } from "./sessionMcpHarness.js";
+import { createSessionMcpHarness, readInventory } from "./sessionMcpHarness.js";
 
 const resources: Array<{ close(): Promise<unknown> }> = [];
 let directory: string | undefined;
@@ -104,7 +103,7 @@ describe("call relationship capability inventory at the public MCP boundary", ()
         scenario === FULL_SCENARIO ? undefined : "off",
       );
       const toolsBefore = await mcp.listTools();
-      const before = await sessionInventory(mcp);
+      const before = await readInventory(mcp);
       const opened = await mcp.callTool({
         name: "open_binary",
         arguments: { path: first },
@@ -112,10 +111,10 @@ describe("call relationship capability inventory at the public MCP boundary", ()
       expect(opened.isError).not.toBe(true);
 
       try {
-        const inventory = await sessionInventory(mcp);
+        const inventory = await readInventory(mcp);
         await assertDirectExecution(mcp, scenario, calls);
         assertInventory(inventory, scenario);
-        const after = await sessionInventory(mcp);
+        const after = await readInventory(mcp);
         expect((await mcp.listTools()).tools.map(({ name }) => name)).toEqual(
           toolsBefore.tools.map(({ name }) => name),
         );
@@ -141,7 +140,7 @@ describe("call relationship capability inventory at the public MCP boundary", ()
       () => relationshipProvider(FULL_SCENARIO, []),
       resources,
     );
-    const inventory = await sessionInventory(mcp);
+    const inventory = await readInventory(mcp);
     expect(inventory.result.open).toBe(false);
     expect(
       Object.fromEntries(
@@ -157,15 +156,8 @@ describe("call relationship capability inventory at the public MCP boundary", ()
   });
 });
 
-const sessionInventory = async (mcp: Client) => {
-  const result = await mcp.callTool({ name: "binary_session", arguments: {} });
-  return toolContract("binary_session").outputSchema.parse(
-    result.structuredContent,
-  );
-};
-
 const callToolAvailability = (
-  inventory: Awaited<ReturnType<typeof sessionInventory>>,
+  inventory: Awaited<ReturnType<typeof readInventory>>,
 ) =>
   expandToolAvailability(inventory.result.tool_availability).filter((entry) =>
     ["trace_call_path", "get_call_graph"].includes(entry.name),
@@ -281,7 +273,7 @@ const assertDirectExecution = async (
 };
 
 const assertInventory = (
-  inventory: Awaited<ReturnType<typeof sessionInventory>>,
+  inventory: Awaited<ReturnType<typeof readInventory>>,
   scenario: Scenario,
 ): void => {
   const available = callToolAvailability(inventory);

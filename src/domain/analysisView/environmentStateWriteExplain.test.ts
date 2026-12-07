@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { numberedUuid as ID } from "../../../tests/fixtures/numberedUuid.js";
 import type { JsonValue } from "../jsonValue.js";
 import type { JsonObject } from "./environmentStateRules.js";
 import {
@@ -1003,8 +1004,6 @@ it("searches a wide request body for a copied value in linear time", () => {
   expect(ruleFor(result.rules, "note")).toBeUndefined();
 });
 
-const ID = (n: number): string =>
-  `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const steps = (...ids: number[]): JsonValue =>
   ids.map((id, index) => ({ id: ID(id), text: `Step ${String(index)}` }));
 

@@ -1,13 +1,9 @@
 import { expect, it } from "vitest";
 
+import { requestsFor } from "./javascriptSemanticAnalysis.fixture.js";
 import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
 
 /** Known invalid Node request paths produce no request observation. */
-const requestsFor = (body: string) =>
-  analyzeJavaScriptSemantics(
-    `import http from "node:http";\nimport https from "node:https";\nfunction f() { ${body}; }`,
-  ).requestOperations;
-
 it.each([
   [`http.request({ host: "h", path: "/a b" })`],
   [`http.request({ host: "h", path: " " })`],

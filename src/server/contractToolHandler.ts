@@ -182,6 +182,7 @@ export const createEvidenceToolHandler =
     recordEvidence?: EvidenceWriter["recordEvidence"],
     withAdmittedAnalysis?: WithAdmittedAnalysis,
     viewSource?: (input: unknown) => JsonValue | undefined,
+    retainResult?: (input: unknown) => boolean,
   ) =>
   <TOperation extends string>(contract: ToolContract<TOperation>) =>
   (input: unknown, context: ServerContext) =>
@@ -201,7 +202,9 @@ export const createEvidenceToolHandler =
           server,
           result,
           contract,
-          recordEvidence,
+          result.ok && retainResult?.(input) === false
+            ? undefined
+            : recordEvidence,
           viewSource === undefined ? undefined : () => viewSource(input),
         );
       },

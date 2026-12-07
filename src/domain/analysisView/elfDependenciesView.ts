@@ -1,11 +1,11 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { ok } from "../result.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import {
   elfDependenciesReportSchema,
   elfDependenciesSchema,
 } from "../native/elfDependencies.js";
-import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -16,8 +16,7 @@ import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { nameFilter, namePrefixesSchema } from "./namePrefixFilter.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
-  boundedViewLimitations,
-  completeWithinViewCoverage,
+  artifactReportContext,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
 import { indexedRow, filterSet, pickFields } from "./selectViewRows.js";
@@ -180,9 +179,7 @@ export const projectElfDependenciesView = (
     limitation_count: report.limitations.length,
   };
   const shared = {
-    ...viewParentIdentity(parent, "inspect_elf_dependencies"),
-    artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
-    limitations: boundedViewLimitations(parent, report.limitations),
+    ...artifactReportContext(parent, "inspect_elf_dependencies", report),
     unknowns:
       report.coverage.status === "complete"
         ? []
@@ -192,13 +189,7 @@ export const projectElfDependenciesView = (
           ],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      summary,
-      coverage: completeWithinViewCoverage(report.needed.length),
-    });
+    return completeSummaryView(shared, view, summary, report.needed.length);
   const indices = filterSet(view.indices);
   const context = {
     ...shared,
