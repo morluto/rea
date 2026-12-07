@@ -1269,6 +1269,7 @@
 * share inventory exact-field matching ([#17689](https://github.com/morluto/rea/issues/17689)) ([8da6008](https://github.com/morluto/rea/commit/8da600899c162e31bf65ae70a009b44a741f5f98))
 * share JavaScript fact property projection ([#17649](https://github.com/morluto/rea/issues/17649)) ([fd5e907](https://github.com/morluto/rea/commit/fd5e907f5b703812954e71db786e7afa92a250d2))
 * share JSON record name selection ([#17707](https://github.com/morluto/rea/issues/17707)) ([e8f279b](https://github.com/morluto/rea/commit/e8f279b21500abcccc83cdc51731fcdc228a5733))
+* share nonpartial change graph coverage ([#17717](https://github.com/morluto/rea/issues/17717)) ([74e3395](https://github.com/morluto/rea/commit/74e3395e0ea63a3e493722e363c95454f1fa2a02))
 * share obligation authority reference merges ([#17691](https://github.com/morluto/rea/issues/17691)) ([af3bafd](https://github.com/morluto/rea/commit/af3bafdd089eb65b72bad48707b83a5d57b3900f))
 * share optional provider reporting calls ([#17686](https://github.com/morluto/rea/issues/17686)) ([7682e65](https://github.com/morluto/rea/commit/7682e6562072fc72e08934652f62379a59e60dd8))
 * share provider observation diagnostics copying ([#17709](https://github.com/morluto/rea/issues/17709)) ([7c35fab](https://github.com/morluto/rea/commit/7c35fab1de2d50e9a252295a9e20c9ca338fd2e0))
