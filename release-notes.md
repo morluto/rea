@@ -1271,6 +1271,7 @@
 * reuse the model view index selection ([#17668](https://github.com/morluto/rea/issues/17668)) ([0829aa6](https://github.com/morluto/rea/commit/0829aa61353e1921ae1690dee98c29fbc8ed6b5a))
 * reuse the PE resource grouping field ([#17765](https://github.com/morluto/rea/issues/17765)) ([cc43f45](https://github.com/morluto/rea/commit/cc43f45703b516570cd25e19bb2819594c810f34))
 * reuse the reader for five retained summaries ([#17855](https://github.com/morluto/rea/issues/17855)) ([c36c3a5](https://github.com/morluto/rea/commit/c36c3a58cd472741f2a6636bf5fc44eaeedcf6fa))
+* reuse the retained session summary reader ([#17917](https://github.com/morluto/rea/issues/17917)) ([8fa9d6d](https://github.com/morluto/rea/commit/8fa9d6d5cd898ed71b5ace86c40eb0c01f6aad6e))
 * reuse unmatched version node identities ([#17751](https://github.com/morluto/rea/issues/17751)) ([5a9a834](https://github.com/morluto/rea/commit/5a9a834a6d2adae171e783888901e7ccba9dd36b))
 * reuse XML child traversal for macOS packages ([#17886](https://github.com/morluto/rea/issues/17886)) ([0978cd1](https://github.com/morluto/rea/commit/0978cd1580a961d32636b65a6d40d84eaa346ea3))
 * **rom:** reuse handheld parser image types ([#17124](https://github.com/morluto/rea/issues/17124)) ([ec9f142](https://github.com/morluto/rea/commit/ec9f14206085f20a427c9d79f1b00ac4fa506219))
