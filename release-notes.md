@@ -2180,6 +2180,7 @@
 * share the CI scope flag fixture ([#17761](https://github.com/morluto/rea/issues/17761)) ([2eca032](https://github.com/morluto/rea/commit/2eca0325d1d6fcea54dd43d67633fbb8213fb725))
 * share the completed evaluation message fixture ([#17768](https://github.com/morluto/rea/issues/17768)) ([0dd4e69](https://github.com/morluto/rea/commit/0dd4e69668a5546596c289d2c28e10c628275107))
 * share the cooperative iterator completion helper ([#16923](https://github.com/morluto/rea/issues/16923)) ([3314cf2](https://github.com/morluto/rea/commit/3314cf250d2475c3f7a1cbc516584c6a9967380b))
+* share the ELF note record fixture ([#17771](https://github.com/morluto/rea/issues/17771)) ([3820680](https://github.com/morluto/rea/commit/382068092c78b3bfda13ea916cd05e125896eb96))
 * share the normalized browser report fixture ([#17650](https://github.com/morluto/rea/issues/17650)) ([7cea620](https://github.com/morluto/rea/commit/7cea620168486561bcb262d21b8bf34aff06a85f))
 * share UEFI result assertions ([#17753](https://github.com/morluto/rea/issues/17753)) ([16e493d](https://github.com/morluto/rea/commit/16e493dde2b41a462211f6548b1e2ec4e3bb3046))
 * share unnamed reference comparison fixtures ([#17708](https://github.com/morluto/rea/issues/17708)) ([f2c4dbd](https://github.com/morluto/rea/commit/f2c4dbd4549a662a9860e1cfba05cab2a5db196d))
