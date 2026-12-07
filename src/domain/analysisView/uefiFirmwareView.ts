@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { exactNames, matchesName, pageLimit } from "./uefiViewSelection.js";
 import { namedCounts } from "./analysisViewCounts.js";
@@ -17,7 +18,6 @@ import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { indexedRow, selectViewRows } from "./selectViewRows.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
 import {
@@ -342,13 +342,12 @@ export const projectUefiFirmwareView = (
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      summary: firmwareSummary(r, index),
-      coverage: completeWithinViewCoverage(r.firmware_volumes.length),
-    });
+      firmwareSummary(r, index),
+      r.firmware_volumes.length,
+    );
   return ok({
     ...shared,
     kind: "uefi-firmware" as const,

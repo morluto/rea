@@ -64,13 +64,14 @@ export const completeSummaryView = <Context extends object, Summary>(
   context: Context,
   view: z.output<typeof summaryViewSchema>,
   summary: Summary,
+  examined = 1,
 ) =>
   ok({
     ...context,
     kind: "summary" as const,
     view,
     summary,
-    coverage: completeWithinViewCoverage(1),
+    coverage: completeWithinViewCoverage(examined),
   });
 
 /** Project artifact identity, summary context, and coverage of retained members. */
