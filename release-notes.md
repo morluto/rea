@@ -2132,6 +2132,7 @@
 * share HTTP request analysis fixtures ([#17677](https://github.com/morluto/rea/issues/17677)) ([6111036](https://github.com/morluto/rea/commit/61110360534681cc62712f7e7d674341f22cf507))
 * share IL2CPP fixture metadata registration ([#17622](https://github.com/morluto/rea/issues/17622)) ([0c9bc23](https://github.com/morluto/rea/commit/0c9bc231e7f920c9d6478eea1715113ca0df6217))
 * share IL2CPP metadata fixture assembly ([#17705](https://github.com/morluto/rea/issues/17705)) ([66ef545](https://github.com/morluto/rea/commit/66ef545338b07983cd060c0061d636af51a1dffa))
+* share JavaScript fixture analysis ([#17727](https://github.com/morluto/rea/issues/17727)) ([6d09e4c](https://github.com/morluto/rea/commit/6d09e4c5fa555c30de73a339d2400cd2dfb08f84))
 * share JavaScript return observation fixtures ([#17684](https://github.com/morluto/rea/issues/17684)) ([6f69a97](https://github.com/morluto/rea/commit/6f69a97691ee7a29eb02e827d784e60a1009d18c))
 * share MCP text result byte counting ([#17719](https://github.com/morluto/rea/issues/17719)) ([bdffac4](https://github.com/morluto/rea/commit/bdffac44f9465e572f9f77f6efe494a9ce37355e))
 * share pcap stub environment fixtures ([#17685](https://github.com/morluto/rea/issues/17685)) ([60a1e46](https://github.com/morluto/rea/commit/60a1e4615324a82d1b06835680ca2d476a685f15))
