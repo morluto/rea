@@ -809,30 +809,28 @@ export const renderStateList = (
   whole = true,
 ): JsonValue => {
   const shown = listItems(base, view.pointer);
-  const listed = shown?.length;
-  const counted = view.counters.reduce(
-    (body, name) => {
-      const observed = counterAt(base, name);
-      if (listed === undefined || recordedItemCount(observed) !== listed)
-        return body;
-      return withCounter(body, name, formatItemCount(items.length, observed!));
-    },
-    replaceAt(base, view.pointer, [...items]),
-  );
-  if (!whole || shown === undefined || !isObject(counted)) return counted;
-  const lists = (view.listed_ids ?? []).filter(
-    ({ member, field }) =>
-      isObject(base) &&
-      listsIds(ownMember(base, member), shown, field) &&
-      items.every((item) => ownMember(item, field) !== undefined),
-  );
-  if (lists.length === 0) return counted;
-  const body: JsonObject = { ...counted };
-  for (const { member, field } of lists)
+  const replaced = replaceAt(base, view.pointer, [...items]);
+  if (shown === undefined) return replaced;
+  const counted = view.counters.reduce((body, name) => {
+    const observed = counterAt(base, name);
+    return recordedItemCount(observed) === shown.length
+      ? withCounter(body, name, formatItemCount(items.length, observed!))
+      : body;
+  }, replaced);
+  if (!whole || !isObject(base) || !isObject(counted)) return counted;
+  let body: JsonObject | undefined;
+  for (const { member, field } of view.listed_ids ?? []) {
+    if (
+      !listsIds(ownMember(base, member), shown, field) ||
+      !items.every((item) => ownMember(item, field) !== undefined)
+    )
+      continue;
+    body ??= { ...counted };
     setOwnMember(
       body,
       member,
       items.map((item) => ownMember(item, field)!),
     );
-  return body;
+  }
+  return body ?? counted;
 };

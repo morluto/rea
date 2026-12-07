@@ -188,6 +188,10 @@ export interface AnalysisViewToolOptions {
   readonly agentBudgetSeed?: string | undefined;
 }
 
+const transientViewPageSchema = z.looseObject({
+  retain_page: z.literal(false),
+});
+
 const viewInputSourceSchema = z.looseObject({
   source: analysisViewSourceSchema,
 });
@@ -509,6 +513,8 @@ const SERVICE_TOOL_BINDINGS = {
     inspect_analysis_view: {
       admission: "application",
       viewSource: analysisViewOverflowSource,
+      retainResult: (input) =>
+        !transientViewPageSchema.safeParse(input).success,
       run: (input, { signal }) =>
         inspectAnalysisView(input, retention.evidenceById, {
           ...(signal === undefined ? {} : { signal }),

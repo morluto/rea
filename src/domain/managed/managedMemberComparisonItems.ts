@@ -38,6 +38,12 @@ const limitation = (
 ): Limitation =>
   side === undefined ? { code, message } : { code, side, message };
 
+const oneLimitation = (
+  code: Limitation["code"],
+  message: string,
+  side?: "left" | "right",
+): Limitation[] => [limitation(code, message, side)];
+
 interface ComparisonItemContext {
   readonly leftEvidenceId: string;
   readonly rightEvidenceId: string;
@@ -360,20 +366,33 @@ const compareReferenceTargets = <Edge extends ReferenceEdge>(
   return { sameShape: true, changed, unknown };
 };
 
-const methodIdentity = (item: Method): NonNullable<MethodItem["left"]> => ({
+const memberIdentity = (item: Method | Field) => ({
   token: item.token,
   declaring_type: item.declaring_type,
   name: item.name,
   signature_sha256: item.signature.raw_sha256,
+});
+
+const methodIdentity = (item: Method): NonNullable<MethodItem["left"]> => ({
+  ...memberIdentity(item),
   normalized_il_sha256: item.body.normalized_il_sha256,
 });
 
-const fieldIdentity = (item: Field): NonNullable<FieldItem["left"]> => ({
-  token: item.token,
-  declaring_type: item.declaring_type,
-  name: item.name,
-  signature_sha256: item.signature.raw_sha256,
+const matchedComparison = ({
+  basis,
+  confidence,
+}: (ManagedMethodMatches | ManagedFieldMatches)["pairs"][number]) => ({
+  status: "matched" as const,
+  basis,
+  confidence,
+  candidate_left_tokens: [],
+  candidate_right_tokens: [],
 });
+
+const pairedMemberStatus = (
+  changed: boolean,
+  limitations: readonly Limitation[],
+) => (changed ? "changed" : limitations.length > 0 ? "unknown" : "unchanged");
 
 const unmatchedComparison = (): UnmatchedComparison => ({
   status: "unmatched",
@@ -454,75 +473,59 @@ const absenceLimitations = (
   },
 ): Limitation[] => [
   ...(opposite.ownNameUnavailable
-    ? [
-        limitation(
-          "unknown-within-incomplete-metadata",
-          `The recorded ${opposite.inventory === "method" ? "MethodDef" : "Field"} name is empty, so its nominal identity is unavailable.`,
-        ),
-      ]
+    ? oneLimitation(
+        "unknown-within-incomplete-metadata",
+        `The recorded ${opposite.inventory === "method" ? "MethodDef" : "Field"} name is empty, so its nominal identity is unavailable.`,
+      )
     : opposite.ownIdentityUnavailable
-      ? [
-          limitation(
-            "declaring-type-name-not-resolved",
-            "Declared type identity could not be resolved; a bare display name cannot establish a counterpart or absence.",
-          ),
-        ]
+      ? oneLimitation(
+          "declaring-type-name-not-resolved",
+          "Declared type identity could not be resolved; a bare display name cannot establish a counterpart or absence.",
+        )
       : []),
   ...(!opposite.ownNameUnavailable &&
   opposite.unpaired.unknownOwners.has(member.name)
-    ? [
-        limitation(
-          "counterpart-declaring-type-name-not-resolved",
-          `The ${opposite.opposite} ${opposite.inventory} inventory has an unpaired same-named member with unresolved enclosing-name identity, so absence was not established.`,
-          opposite.opposite,
-        ),
-      ]
+    ? oneLimitation(
+        "counterpart-declaring-type-name-not-resolved",
+        `The ${opposite.opposite} ${opposite.inventory} inventory has an unpaired same-named member with unresolved enclosing-name identity, so absence was not established.`,
+        opposite.opposite,
+      )
     : []),
   ...(opposite.oppositeComplete
     ? []
-    : [
-        limitation(
-          "unknown-within-incomplete-metadata",
-          `The ${opposite.opposite} ${opposite.inventory} inventory is incomplete, so absence was not observed.`,
-          opposite.opposite,
-        ),
-      ]),
+    : oneLimitation(
+        "unknown-within-incomplete-metadata",
+        `The ${opposite.opposite} ${opposite.inventory} inventory is incomplete, so absence was not observed.`,
+        opposite.opposite,
+      )),
   ...(member.signature.parse_status === "decoded"
     ? []
-    : [
-        limitation(
-          "signature-not-decoded",
-          `The member's ${member.signature.parse_status} signature was compared only by exact declared type, name, and signature bytes, so a changed or renamed counterpart could not be sought.`,
-        ),
-      ]),
+    : oneLimitation(
+        "signature-not-decoded",
+        `The member's ${member.signature.parse_status} signature was compared only by exact declared type, name, and signature bytes, so a changed or renamed counterpart could not be sought.`,
+      )),
   ...(member.signature.parse_status === "decoded" &&
   opposite.unpaired.undecoded.has(identity)
-    ? [
-        limitation(
-          "counterpart-signature-not-decoded",
-          `The ${opposite.opposite} ${opposite.inventory} inventory has an unpaired member with the same declared type and name whose signature was not decoded, so it may be this member with a changed signature.`,
-          opposite.opposite,
-        ),
-      ]
+    ? oneLimitation(
+        "counterpart-signature-not-decoded",
+        `The ${opposite.opposite} ${opposite.inventory} inventory has an unpaired member with the same declared type and name whose signature was not decoded, so it may be this member with a changed signature.`,
+        opposite.opposite,
+      )
     : []),
   ...(unresolved(member)
-    ? [
-        limitation(
-          "signature-not-resolved",
-          `The member's signature names a type REA could not name, so it was compared by raw bytes, which name types by build-local metadata row; a counterpart whose referenced type moved rows could not be found.`,
-        ),
-      ]
+    ? oneLimitation(
+        "signature-not-resolved",
+        `The member's signature names a type REA could not name, so it was compared by raw bytes, which name types by build-local metadata row; a counterpart whose referenced type moved rows could not be found.`,
+      )
     : []),
   ...(member.signature.parse_status === "decoded" &&
   !unresolved(member) &&
   opposite.unpaired.unresolved.has(identity)
-    ? [
-        limitation(
-          "counterpart-signature-not-resolved",
-          `The ${opposite.opposite} ${opposite.inventory} inventory has an unpaired member with the same declared type and name whose signature names a type REA could not name, so it may be this member.`,
-          opposite.opposite,
-        ),
-      ]
+    ? oneLimitation(
+        "counterpart-signature-not-resolved",
+        `The ${opposite.opposite} ${opposite.inventory} inventory has an unpaired member with the same declared type and name whose signature names a type REA could not name, so it may be this member.`,
+        opposite.opposite,
+      )
     : []),
 ];
 
@@ -540,19 +543,15 @@ const pairedSignatureLimitations = (
     left.signature.parse_status === "malformed" ||
     right.signature.parse_status === "malformed"
   )
-    return [
-      limitation(
-        "signature-malformed",
-        "At least one signature is malformed; equal signature bytes do not establish an unchanged member signature.",
-      ),
-    ];
+    return oneLimitation(
+      "signature-malformed",
+      "At least one signature is malformed; equal signature bytes do not establish an unchanged member signature.",
+    );
   return unresolved(left) || unresolved(right)
-    ? [
-        limitation(
-          "signature-not-resolved",
-          "At least one signature names a type REA could not resolve; equal build-local row bytes do not establish equivalent signature types.",
-        ),
-      ]
+    ? oneLimitation(
+        "signature-not-resolved",
+        "At least one signature names a type REA could not resolve; equal build-local row bytes do not establish equivalent signature types.",
+      )
     : [];
 };
 
@@ -787,20 +786,10 @@ export const buildMethodItems = (
         },
         "Managed comparison",
       )}`,
-      status: observedChange
-        ? "changed"
-        : limitations.length > 0
-          ? "unknown"
-          : "unchanged",
+      status: pairedMemberStatus(observedChange, limitations),
       left: methodIdentity(pair.left.item),
       right: methodIdentity(pair.right.item),
-      match: {
-        status: "matched",
-        basis: pair.basis,
-        confidence: pair.confidence,
-        candidate_left_tokens: [],
-        candidate_right_tokens: [],
-      },
+      match: matchedComparison(pair),
       dimensions,
       evidence_links: [context.leftEvidenceId, context.rightEvidenceId],
       limitations,
@@ -853,20 +842,10 @@ export const buildFieldItems = (
         },
         "Managed comparison",
       )}`,
-      status: changed
-        ? "changed"
-        : signatureLimitations.length > 0
-          ? "unknown"
-          : "unchanged",
-      left: fieldIdentity(pair.left.item),
-      right: fieldIdentity(pair.right.item),
-      match: {
-        status: "matched",
-        basis: pair.basis,
-        confidence: pair.confidence,
-        candidate_left_tokens: [],
-        candidate_right_tokens: [],
-      },
+      status: pairedMemberStatus(changed, signatureLimitations),
+      left: memberIdentity(pair.left.item),
+      right: memberIdentity(pair.right.item),
+      match: matchedComparison(pair),
       evidence_links: [context.leftEvidenceId, context.rightEvidenceId],
       limitations: signatureLimitations,
     });
@@ -882,7 +861,7 @@ export const buildFieldItems = (
           member,
           side,
           "field",
-          fieldIdentity,
+          memberIdentity,
           {},
           context,
           undecoded,

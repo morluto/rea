@@ -354,18 +354,10 @@ const readHeader = async (
     return berFailure(cause, offset);
   }
   const contentStart = offset + header.headerLength;
-  if (header.length === null)
-    return {
-      ...header,
-      indefinite: true,
-      start: offset,
-      contentStart,
-      contentEnd: limit,
-      end: limit,
-      nonMinimal: false,
-    };
-  const contentEnd = contentStart + header.length;
-  if (!Number.isSafeInteger(contentEnd) || contentEnd > limit)
+  const length = header.length;
+  const indefinite = length === null;
+  const contentEnd = indefinite ? limit : contentStart + length;
+  if (!indefinite && (!Number.isSafeInteger(contentEnd) || contentEnd > limit))
     throw truncatedInput(
       FORMAT,
       `Image4 value at offset ${offset} extends past its parent.`,
@@ -373,15 +365,17 @@ const readHeader = async (
     );
   return {
     ...header,
-    indefinite: false,
+    indefinite,
     start: offset,
     contentStart,
     contentEnd,
     end: contentEnd,
-    nonMinimal: nonMinimalLengthOctets(
-      header.headerLength - header.identifierLength,
-      header.length,
-    ),
+    nonMinimal:
+      !indefinite &&
+      nonMinimalLengthOctets(
+        header.headerLength - header.identifierLength,
+        length,
+      ),
   };
 };
 
@@ -1353,6 +1347,8 @@ const buildPayload = async (
   };
 };
 
+type ManifestContents = Pick<Image4ManifestFacts, "properties" | "objects">;
+
 const parseManifestKids = async (
   kids: readonly DerValue[],
   walk: Walk,
@@ -1375,20 +1371,10 @@ const parseManifestKids = async (
         );
     } else notes.add("Image4 manifest version is not an unsigned decimal.");
   }
-  const properties: Image4Property[] = [];
-  const objects: Image4ObjectFacts[] = [];
+  const contents: ManifestContents = { properties: [], objects: [] };
   const body = kids[2];
   if (body === undefined) notes.add("Image4 manifest body is absent.");
-  else
-    await consumeManifest(
-      body,
-      walk,
-      depth + 1,
-      notes,
-      counter,
-      properties,
-      objects,
-    );
+  else await consumeManifest(body, walk, depth + 1, notes, counter, contents);
   let signatureSize: number | null = null;
   const signature = kids[3];
   if (signature === undefined)
@@ -1406,8 +1392,7 @@ const parseManifestKids = async (
   for (const extra of kids.slice(5)) unknownTag(extra, notes);
   return {
     version,
-    properties,
-    objects,
+    ...contents,
     signature_size: signatureSize,
     certificate_chain_size: certificateChainSize,
   };
@@ -1443,8 +1428,7 @@ const consumeManifest = async (
   depth: number,
   notes: Notes,
   counter: PropertyCounter,
-  properties: Image4Property[],
-  objects: Image4ObjectFacts[],
+  contents: ManifestContents,
 ): Promise<void> => {
   if (value.kind === "stopped") {
     unknownTag(value, notes);
@@ -1463,15 +1447,7 @@ const consumeManifest = async (
       return;
     }
     if (inner !== value) {
-      await consumeManifest(
-        inner,
-        walk,
-        depth + 1,
-        notes,
-        counter,
-        properties,
-        objects,
-      );
+      await consumeManifest(inner, walk, depth + 1, notes, counter, contents);
       return;
     }
   }
@@ -1484,15 +1460,7 @@ const consumeManifest = async (
   if (named.kind === "container") {
     if (isSequence(value) || isSet(value)) {
       for (const kid of kids)
-        await consumeManifest(
-          kid,
-          walk,
-          depth + 1,
-          notes,
-          counter,
-          properties,
-          objects,
-        );
+        await consumeManifest(kid, walk, depth + 1, notes, counter, contents);
       return;
     }
     unknownTag(value, notes);
@@ -1514,21 +1482,20 @@ const consumeManifest = async (
     );
   if (name === "MANB") {
     for (const kid of kids.slice(1))
-      await consumeManifest(
-        kid,
-        walk,
-        depth + 1,
-        notes,
-        counter,
-        properties,
-        objects,
-      );
+      await consumeManifest(kid, walk, depth + 1, notes, counter, contents);
     return;
   }
   if (name === "MANP") {
     const body = kids[1];
     if (body !== undefined)
-      await takeProperties(body, walk, depth + 1, notes, counter, properties);
+      await takeProperties(
+        body,
+        walk,
+        depth + 1,
+        notes,
+        counter,
+        contents.properties,
+      );
     for (const extra of kids.slice(2)) unknownTag(extra, notes);
     return;
   }
@@ -1551,7 +1518,11 @@ const consumeManifest = async (
   for (const property of objectProperties)
     if (property.name === "DGST" && property.value.type === "octet")
       digest = property.value.hex;
-  objects.push({ name, digest_hex: digest, properties: objectProperties });
+  contents.objects.push({
+    name,
+    digest_hex: digest,
+    properties: objectProperties,
+  });
 };
 
 const collectRestoreNames = async (

@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { addToMapSet } from "../addToMapSet.js";
 import type { ProjectedInventoryEntry } from "../mobileApplicationGraphProjection.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
 import { APPLE_BUNDLE_EXTENSION } from "./appleBundleTypes.js";
@@ -53,16 +54,7 @@ export const isSidecar = (path: string): boolean => {
 export const isWithinAnyRoot = (
   path: string,
   rootSet: ReadonlySet<string>,
-): boolean => {
-  if (rootSet.size === 0) return false;
-  if (rootSet.has(".") || rootSet.has(path)) return true;
-  let slash = path.lastIndexOf("/");
-  while (slash > 0) {
-    if (rootSet.has(path.slice(0, slash))) return true;
-    slash = path.lastIndexOf("/", slash - 1);
-  }
-  return false;
-};
+): boolean => rootSet.has(".") || findWithinRoot(path, rootSet) !== null;
 
 /** Find the path or its closest exact ancestor, with `"."` as the selected-root fallback. */
 export const findWithinRoot = (
@@ -212,9 +204,7 @@ const indexTree = (entries: readonly Entry[]): Tree => {
     for (const [index, segment] of segments.entries()) {
       const leaf = index === segments.length - 1;
       if (!leaf || kind === "directory") {
-        const names = directories.get(parent) ?? new Set<string>();
-        names.add(segment);
-        directories.set(parent, names);
+        addToMapSet(directories, parent, segment);
       } else if (kind === "file") {
         const children = files.get(parent) ?? new Map<string, Entry>();
         children.set(segment, entry);

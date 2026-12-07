@@ -867,32 +867,36 @@ export const resolveProguardClass = (
 };
 
 /** One observed member and the residual identity its candidates must match. */
-interface MemberQuery<Mapped> {
-  readonly records: readonly ClassRecord[];
-  readonly candidates: (record: ClassRecord) => readonly MemberRecord<Mapped>[];
+interface MemberQuery<Mapped, Verifier extends "descriptor" | "type"> {
+  readonly verifier: Verifier;
+  readonly members: (
+    owner: ClassRecord,
+  ) => ReadonlyMap<string, readonly MemberRecord<Mapped>[]>;
   readonly matches: (record: MemberRecord<Mapped>) => boolean;
-  readonly mismatch: "descriptor-mismatch" | "type-mismatch";
 }
 
 /** Shared fail-closed member rule: only one identity-verified candidate maps. */
-const resolveMember = <Mapped, Verifier extends string>(
-  query: MemberQuery<Mapped>,
-  verifier: Verifier,
-  sampleLimit: number,
+const resolveMember = <Mapped, Verifier extends "descriptor" | "type">(
+  mapping: ProguardMapping,
+  observed: Readonly<{ className: string; name: string }>,
+  limits: Pick<MappingLimits, "candidates">,
+  query: MemberQuery<Mapped, Verifier>,
 ): ProguardResolution<Mapped, Verifier> => {
+  const records = mapping.classes.get(observed.className) ?? [];
+  const sampleLimit = limits.candidates ?? PROGUARD_MAPPING_LIMITS.candidates;
   const candidates: Mapped[] = [];
   const verified: Mapped[] = [];
   let count = 0;
   let verifiedCount = 0;
   let conflict = false;
   let only: Mapped | undefined;
-  for (const owner of query.records) {
-    for (const record of query.candidates(owner)) {
+  for (const owner of records) {
+    for (const record of query.members(owner).get(observed.name) ?? []) {
       count++;
       if (candidates.length < sampleLimit) candidates.push(record.mapped);
       conflict ||= record.residualConflict;
       if (
-        query.records.length > 1 ||
+        records.length > 1 ||
         record.residualConflict ||
         !query.matches(record)
       )
@@ -903,60 +907,46 @@ const resolveMember = <Mapped, Verifier extends string>(
     }
   }
   if (count === 0) return { status: "unmapped" };
-  if (query.records.length > 1)
+  if (records.length > 1)
     return ambiguous("ambiguous-class", count, candidates);
   if (conflict)
     return ambiguous("residual-signature-conflict", count, candidates);
   if (only !== undefined && verifiedCount === 1)
-    return { status: "mapped", mapped: only, verified_by: verifier };
+    return { status: "mapped", mapped: only, verified_by: query.verifier };
   return verifiedCount > 1
     ? ambiguous("multiple-records", verifiedCount, verified)
-    : ambiguous(query.mismatch, count, candidates);
+    : ambiguous(`${query.verifier}-mismatch`, count, candidates);
 };
+
+type ObservedMember<Identity extends "descriptor" | "type"> = Readonly<
+  Record<"className" | "name" | Identity, string>
+>;
 
 /** Resolve an observed raw method by its DEX prototype; names alone never map. */
 export const resolveProguardMethod = (
   mapping: ProguardMapping,
-  observed: {
-    readonly className: string;
-    readonly name: string;
-    readonly descriptor: string;
-  },
+  observed: ObservedMember<"descriptor">,
   limits: Pick<MappingLimits, "candidates"> = {},
 ): ProguardResolution<MappedMethod, "descriptor"> =>
-  resolveMember(
-    {
-      records: mapping.classes.get(observed.className) ?? [],
-      candidates: (record) => record.methods.get(observed.name) ?? [],
-      matches: (record) =>
-        matchesResidualDescriptor(mapping, record, observed.descriptor),
-      mismatch: "descriptor-mismatch",
-    },
-    "descriptor",
-    limits.candidates ?? PROGUARD_MAPPING_LIMITS.candidates,
-  );
+  resolveMember(mapping, observed, limits, {
+    verifier: "descriptor",
+    members: (record) => record.methods,
+    matches: (record) =>
+      matchesResidualDescriptor(mapping, record, observed.descriptor),
+  });
 
 /** Resolve an observed raw field by its DEX type; names alone never map. */
 export const resolveProguardField = (
   mapping: ProguardMapping,
-  observed: {
-    readonly className: string;
-    readonly name: string;
-    readonly type: string;
-  },
+  observed: ObservedMember<"type">,
   limits: Pick<MappingLimits, "candidates"> = {},
 ): ProguardResolution<MappedField, "type"> =>
-  resolveMember(
-    {
-      records: mapping.classes.get(observed.className) ?? [],
-      candidates: (record) => record.fields.get(observed.name) ?? [],
-      matches: (record) =>
-        record.residual !== undefined
-          ? record.residual === observed.type
-          : matchResidualType(mapping, record.mapped.type, observed.type, 0) ===
-            observed.type.length,
-      mismatch: "type-mismatch",
-    },
-    "type",
-    limits.candidates ?? PROGUARD_MAPPING_LIMITS.candidates,
-  );
+  resolveMember(mapping, observed, limits, {
+    verifier: "type",
+    members: (record) => record.fields,
+    matches: (record) =>
+      record.residual !== undefined
+        ? record.residual === observed.type
+        : matchResidualType(mapping, record.mapped.type, observed.type, 0) ===
+          observed.type.length,
+  });

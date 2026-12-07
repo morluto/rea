@@ -1,4 +1,7 @@
-import { binaryPlistObjectTable } from "../../../tests/fixtures/binaryPlistObjectTable.js";
+import {
+  binaryPlistInt64 as int64,
+  binaryPlistObjectTable,
+} from "../../../tests/fixtures/binaryPlistObjectTable.js";
 import { describe, expect, it } from "vitest";
 import { parseBinary } from "plist";
 
@@ -403,13 +406,6 @@ const sharedScalarEntries = (scalar: Buffer): Buffer => {
     [8, scalarOffset, scalarOffset, siblingOffset],
     tableOffset,
   );
-};
-
-const int64 = (value: bigint): Buffer => {
-  const bytes = Buffer.alloc(9);
-  bytes[0] = 0x13;
-  bytes.writeBigInt64BE(value, 1);
-  return bytes;
 };
 
 describe("binary plist shared object-table entries", () => {

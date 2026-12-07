@@ -26,7 +26,7 @@ import type {
 } from "../../../src/domain/binaryTargetTypes.js";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { GhidraProvider } from "../../../src/ghidra/GhidraProvider.js";
-import { ghidraProcessorUnsupportedReason } from "../../../src/ghidra/GhidraPspProfile.js";
+import { ghidraProcessorUnsupportedReason } from "../../../src/ghidra/GhidraProcessorAdmission.js";
 import { inspectGhidraPspExtension } from "../../../src/ghidra/GhidraPspExtension.js";
 import {
   SUPPORTED_GHIDRA_JAVA_MAJOR,
@@ -47,13 +47,12 @@ const controls = vi.hoisted(() => ({
 }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
+  const { withObservedOpens } =
+    await import("../../fixtures/descriptorCloseFailure.js");
   return {
-    ...actual,
-    open: async (...args: Parameters<typeof actual.open>) => {
-      const handle = await actual.open(...args);
-      controls.file?.(handle, String(args[0]));
-      return handle;
-    },
+    ...withObservedOpens(actual, {
+      opened: (path, handle) => controls.file?.(handle, String(path)),
+    }),
     opendir: async (...args: Parameters<typeof actual.opendir>) => {
       const handle = await actual.opendir(...args);
       controls.directory?.(handle);

@@ -73,32 +73,27 @@ interface RelativeSpanDescriptor {
   readonly stride: number;
 }
 
-type SvdRegItemTemplate =
+type SvdRegItemTemplate = {
+  readonly name: string | null;
+  readonly derivedFrom: string | null;
+  readonly relOffset: number;
+  readonly ownSizeBits: number | null;
+  readonly dimIndex: string | null;
+  readonly expandedFrames: bigint;
+  readonly hasDerivedRef: boolean;
+} & (
   | {
       readonly kind: "register";
-      readonly name: string | null;
-      readonly derivedFrom: string | null;
-      readonly relOffset: number;
-      readonly ownSizeBits: number | null;
       readonly dim: number | null;
       readonly dimIncrement: number | null;
-      readonly dimIndex: string | null;
-      readonly expandedFrames: bigint;
-      readonly hasDerivedRef: boolean;
     }
   | {
       readonly kind: "cluster";
-      readonly name: string | null;
-      readonly derivedFrom: string | null;
-      readonly relOffset: number;
-      readonly ownSizeBits: number | null;
       readonly dim: number;
       readonly dimIncrement: number;
-      readonly dimIndex: string | null;
       readonly children: readonly SvdRegItemTemplate[];
-      readonly expandedFrames: bigint;
-      readonly hasDerivedRef: boolean;
-    };
+    }
+);
 
 interface RawSvdPeripheral {
   readonly name: string;
@@ -698,20 +693,19 @@ const lookupInRegTree = (
   return dimIndex.get(targetName) ?? null;
 };
 
-interface HopLookupResult {
+interface SvdItemScope {
+  readonly scopeItems: readonly SvdRegItemTemplate[] | null;
+  readonly peripheral: ResolvedPeripheralLayout;
+  readonly defaultBits: number | null;
+}
+
+interface HopLookupResult extends SvdItemScope {
   readonly hit: ScopeLookupHit;
-  readonly nextScopeItems: readonly SvdRegItemTemplate[] | null;
-  readonly nextPeripheral: ResolvedPeripheralLayout;
-  readonly enclosingDefaultBits: number | null;
 }
 
 const lookupSingleDerivedHop = (
   ref: string,
-  state: {
-    readonly scopeItems: readonly SvdRegItemTemplate[] | null;
-    readonly peripheral: ResolvedPeripheralLayout;
-    readonly enclosingDefaultBits: number | null;
-  },
+  state: SvdItemScope,
   ctx: SvdDerivedItemResolverContext,
 ): HopLookupResult | null => {
   if (!ref.includes(".")) {
@@ -720,9 +714,9 @@ const lookupSingleDerivedHop = (
       if (localHit !== null) {
         return {
           hit: localHit,
-          nextScopeItems: state.scopeItems,
-          nextPeripheral: state.peripheral,
-          enclosingDefaultBits: state.enclosingDefaultBits,
+          scopeItems: state.scopeItems,
+          peripheral: state.peripheral,
+          defaultBits: state.defaultBits,
         };
       }
     }
@@ -730,16 +724,16 @@ const lookupSingleDerivedHop = (
     if (rootHit === null) return null;
     return {
       hit: rootHit,
-      nextScopeItems: null,
-      nextPeripheral: state.peripheral,
-      enclosingDefaultBits: state.peripheral.effectiveDefaultBits,
+      scopeItems: null,
+      peripheral: state.peripheral,
+      defaultBits: state.peripheral.effectiveDefaultBits,
     };
   }
 
   const parts = ref.split(".").filter((p) => p.length > 0);
   if (parts.length === 0) return null;
   let curPeripheral = state.peripheral;
-  let curBits = state.enclosingDefaultBits;
+  let curBits = state.defaultBits;
   let curItems: readonly SvdRegItemTemplate[] | null = null;
   let startIdx = 0;
 
@@ -751,9 +745,9 @@ const lookupSingleDerivedHop = (
     if (parts.length === 1) {
       return {
         hit: siblingHit,
-        nextScopeItems: state.scopeItems,
-        nextPeripheral: curPeripheral,
-        enclosingDefaultBits: curBits,
+        scopeItems: state.scopeItems,
+        peripheral: curPeripheral,
+        defaultBits: curBits,
       };
     }
     curBits = siblingHit.item.ownSizeBits ?? curBits;
@@ -765,9 +759,9 @@ const lookupSingleDerivedHop = (
       if (parts.length === 1) {
         return {
           hit: rootFirst,
-          nextScopeItems: null,
-          nextPeripheral: curPeripheral,
-          enclosingDefaultBits: curPeripheral.effectiveDefaultBits,
+          scopeItems: null,
+          peripheral: curPeripheral,
+          defaultBits: curPeripheral.effectiveDefaultBits,
         };
       }
       curBits =
@@ -784,9 +778,9 @@ const lookupSingleDerivedHop = (
       if (parts.length === 2) {
         return {
           hit: secondHit,
-          nextScopeItems: null,
-          nextPeripheral: curPeripheral,
-          enclosingDefaultBits: curBits,
+          scopeItems: null,
+          peripheral: curPeripheral,
+          defaultBits: curBits,
         };
       }
       if (secondHit.item.kind !== "cluster") return null;
@@ -803,9 +797,9 @@ const lookupSingleDerivedHop = (
     if (idx === parts.length - 1) {
       return {
         hit: stepHit,
-        nextScopeItems: curItems,
-        nextPeripheral: curPeripheral,
-        enclosingDefaultBits: curBits,
+        scopeItems: curItems,
+        peripheral: curPeripheral,
+        defaultBits: curBits,
       };
     }
     if (stepHit.item.kind !== "cluster") return null;
@@ -828,11 +822,7 @@ interface ResolvedClusterFacts {
 
 const resolveRegisterItemFacts = (
   item: Extract<SvdRegItemTemplate, { readonly kind: "register" }>,
-  state: {
-    readonly scopeItems: readonly SvdRegItemTemplate[] | null;
-    readonly peripheral: ResolvedPeripheralLayout;
-    readonly defaultBits: number | null;
-  },
+  state: SvdItemScope,
   ctx: SvdDerivedItemResolverContext,
 ): ResolvedRegFacts | null => {
   if (item.derivedFrom === null) {
@@ -847,11 +837,7 @@ const resolveRegisterItemFacts = (
   let resolvedInc: number | null = item.dimIncrement;
   let allowInheritedDim = item.dim === null;
   let curRef: string | null = item.derivedFrom;
-  let curState = {
-    scopeItems: state.scopeItems,
-    peripheral: state.peripheral,
-    enclosingDefaultBits: state.defaultBits,
-  };
+  let curState = state;
   const visited = new Set<SvdRegItemTemplate>([item]);
   let hops = 0;
 
@@ -874,17 +860,12 @@ const resolveRegisterItemFacts = (
       resolvedDim = target.dim;
       resolvedInc ??= target.dimIncrement;
     }
-    curState = {
-      scopeItems: hop.nextScopeItems,
-      peripheral: hop.nextPeripheral,
-      enclosingDefaultBits: hop.enclosingDefaultBits,
-    };
+    curState = hop;
     curRef = target.derivedFrom;
   }
 
   return {
-    bitWidth:
-      resolvedBits ?? curState.enclosingDefaultBits ?? state.defaultBits,
+    bitWidth: resolvedBits ?? curState.defaultBits ?? state.defaultBits,
     dim: resolvedDim,
     dimIncrement: resolvedInc,
   };
@@ -892,11 +873,7 @@ const resolveRegisterItemFacts = (
 
 const resolveClusterItemFacts = (
   item: Extract<SvdRegItemTemplate, { readonly kind: "cluster" }>,
-  state: {
-    readonly scopeItems: readonly SvdRegItemTemplate[] | null;
-    readonly peripheral: ResolvedPeripheralLayout;
-    readonly defaultBits: number | null;
-  },
+  state: SvdItemScope,
   ctx: SvdDerivedItemResolverContext,
 ): ResolvedClusterFacts | null => {
   if (item.derivedFrom === null) {
@@ -910,11 +887,7 @@ const resolveClusterItemFacts = (
   > = [item];
   const visited = new Set<SvdRegItemTemplate>([item]);
   let curRef: string | null = item.derivedFrom;
-  let curState = {
-    scopeItems: state.scopeItems,
-    peripheral: state.peripheral,
-    enclosingDefaultBits: state.defaultBits,
-  };
+  let curState = state;
 
   while (curRef !== null) {
     if (chainNewestFirst.length > MAX_SVD_DERIVED_ITEM_DEPTH) return null;
@@ -924,11 +897,7 @@ const resolveClusterItemFacts = (
     if (visited.has(target)) return null;
     visited.add(target);
     chainNewestFirst.push(target);
-    curState = {
-      scopeItems: hop.nextScopeItems,
-      peripheral: hop.nextPeripheral,
-      enclosingDefaultBits: hop.enclosingDefaultBits,
-    };
+    curState = hop;
     curRef = target.derivedFrom;
   }
 
@@ -960,8 +929,7 @@ const resolveClusterItemFacts = (
   }
 
   return {
-    clusterBits:
-      resolvedBits ?? curState.enclosingDefaultBits ?? state.defaultBits,
+    clusterBits: resolvedBits ?? curState.defaultBits ?? state.defaultBits,
     children: mergedChildren,
   };
 };

@@ -3,6 +3,7 @@ import {
   classifyLoadedConstant,
   EMPTY_SVD_PERIPHERAL_PROFILE,
   parseSvdPeripheralSpans,
+  type SvdPeripheralProfile,
 } from "./firmwareLiteralPoolRegions.js";
 import { scanFirmwareLiteralPools } from "./firmwareLiteralPoolScanner.js";
 
@@ -33,6 +34,18 @@ const literalPoolFile = (
   artifact: { path, sha256: digestDigit.repeat(64), bytes: fileBytes.length },
   fileBytes,
 });
+
+const classifyThumbConstant = (
+  value: number,
+  svdProfile: SvdPeripheralProfile,
+) =>
+  classifyLoadedConstant({
+    value,
+    isa: "arm-thumb",
+    baseAddress: 0x0800_0000,
+    fileBytes: 64,
+    svdProfile,
+  });
 
 describe("firmwareLiteralPools domain scanner", () => {
   it("decodes Thumb-1 LDR and Thumb-2 LDR.W loads, attributes SCB.VTOR and SVD peripherals, and skips forward pool data words", () => {
@@ -385,57 +398,27 @@ describe("firmwareLiteralPools domain scanner", () => {
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
 
-    const leafHit = classifyLoadedConstant({
-      value: 0x4000_4800,
-      isa: "arm-thumb",
-      baseAddress: 0x0800_0000,
-      fileBytes: 64,
-      svdProfile: parsed.value,
-    });
+    const leafHit = classifyThumbConstant(0x4000_4800, parsed.value);
     expect(leafHit).toMatchObject({
       svdPeripheral: "TIM_LEAF",
       svdRegisterOffset: "0x800",
     });
 
-    const unknownExtent = classifyLoadedConstant({
-      value: 0x4000_8010,
-      isa: "arm-thumb",
-      baseAddress: 0x0800_0000,
-      fileBytes: 64,
-      svdProfile: parsed.value,
-    });
+    const unknownExtent = classifyThumbConstant(0x4000_8010, parsed.value);
     expect(unknownExtent).toMatchObject({
       svdPeripheral: null,
     });
 
-    const inGapB = classifyLoadedConstant({
-      value: 0x5000_0804,
-      isa: "arm-thumb",
-      baseAddress: 0x0800_0000,
-      fileBytes: 64,
-      svdProfile: parsed.value,
-    });
+    const inGapB = classifyThumbConstant(0x5000_0804, parsed.value);
     expect(inGapB).toMatchObject({
       svdPeripheral: "GAP_B",
       svdRegisterOffset: "0x4",
     });
 
-    const unmappedGap = classifyLoadedConstant({
-      value: 0x5000_0400,
-      isa: "arm-thumb",
-      baseAddress: 0x0800_0000,
-      fileBytes: 64,
-      svdProfile: parsed.value,
-    });
+    const unmappedGap = classifyThumbConstant(0x5000_0400, parsed.value);
     expect(unmappedGap.svdPeripheral).toBeNull();
 
-    const secondBlockA = classifyLoadedConstant({
-      value: 0x5000_1020,
-      isa: "arm-thumb",
-      baseAddress: 0x0800_0000,
-      fileBytes: 64,
-      svdProfile: parsed.value,
-    });
+    const secondBlockA = classifyThumbConstant(0x5000_1020, parsed.value);
     expect(secondBlockA).toMatchObject({
       svdPeripheral: "SPARSE_A",
       svdRegisterOffset: "0x1020",
@@ -444,13 +427,8 @@ describe("firmwareLiteralPools domain scanner", () => {
 
   it("attributes ARMv7-M and ARMv8-M SCS register blocks (NVIC STIR, SAU, MPU, FPU) and leaves reserved PPB gaps unnamed", () => {
     const checkBlock = (addr: number) =>
-      classifyLoadedConstant({
-        value: addr,
-        isa: "arm-thumb",
-        baseAddress: 0x0800_0000,
-        fileBytes: 64,
-        svdProfile: EMPTY_SVD_PERIPHERAL_PROFILE,
-      }).architecturalBlock;
+      classifyThumbConstant(addr, EMPTY_SVD_PERIPHERAL_PROFILE)
+        .architecturalBlock;
 
     expect(checkBlock(0xe000_ef00)).toBe("NVIC");
     expect(checkBlock(0xe000_edd0)).toBe("SAU");
@@ -607,43 +585,19 @@ describe("firmwareLiteralPools domain scanner", () => {
     if (!parsed.ok) return;
 
     // Element 0 (0x40020000) and element 1 (0x40021000) match, while unmapped gap 0x40020800 stays null.
+    expect(classifyThumbConstant(0x4002_0000, parsed.value).svdPeripheral).toBe(
+      "GAPPED_PERIPH",
+    );
+    expect(classifyThumbConstant(0x4002_1000, parsed.value).svdPeripheral).toBe(
+      "GAPPED_PERIPH",
+    );
     expect(
-      classifyLoadedConstant({
-        value: 0x4002_0000,
-        isa: "arm-thumb",
-        baseAddress: 0x0800_0000,
-        fileBytes: 64,
-        svdProfile: parsed.value,
-      }).svdPeripheral,
-    ).toBe("GAPPED_PERIPH");
-    expect(
-      classifyLoadedConstant({
-        value: 0x4002_1000,
-        isa: "arm-thumb",
-        baseAddress: 0x0800_0000,
-        fileBytes: 64,
-        svdProfile: parsed.value,
-      }).svdPeripheral,
-    ).toBe("GAPPED_PERIPH");
-    expect(
-      classifyLoadedConstant({
-        value: 0x4002_0800,
-        isa: "arm-thumb",
-        baseAddress: 0x0800_0000,
-        fileBytes: 64,
-        svdProfile: parsed.value,
-      }).svdPeripheral,
+      classifyThumbConstant(0x4002_0800, parsed.value).svdPeripheral,
     ).toBeNull();
 
     // Duplicate alternate registers in TIE_A must not hide competing equal-span TIE_B.
     expect(
-      classifyLoadedConstant({
-        value: 0x4003_0000,
-        isa: "arm-thumb",
-        baseAddress: 0x0800_0000,
-        fileBytes: 64,
-        svdProfile: parsed.value,
-      }).svdPeripheral,
+      classifyThumbConstant(0x4003_0000, parsed.value).svdPeripheral,
     ).toBeNull();
 
     // Derived peripheral amplification exceeding max_svd_nodes fails before allocating intervals and reports required count.
@@ -685,13 +639,8 @@ describe("firmwareLiteralPools domain scanner", () => {
     expect(deepChainRes.ok).toBe(true);
     if (!deepChainRes.ok) return;
     expect(
-      classifyLoadedConstant({
-        value: 0x4000_0000 + chainDepth * 0x10,
-        isa: "arm-thumb",
-        baseAddress: 0x0800_0000,
-        fileBytes: 64,
-        svdProfile: deepChainRes.value,
-      }).svdPeripheral,
+      classifyThumbConstant(0x4000_0000 + chainDepth * 0x10, deepChainRes.value)
+        .svdPeripheral,
     ).toBe(`P_${String(chainDepth)}`);
   });
 
@@ -936,22 +885,10 @@ describe("firmwareLiteralPools domain scanner", () => {
     expect(elapsedMs).toBeLessThan(1500);
     if (!denseRes.ok) return;
     expect(
-      classifyLoadedConstant({
-        value: 0x4000_0000,
-        isa: "arm-thumb",
-        baseAddress: 0x0800_0000,
-        fileBytes: 64,
-        svdProfile: denseRes.value,
-      }).svdPeripheral,
+      classifyThumbConstant(0x4000_0000, denseRes.value).svdPeripheral,
     ).toBe("OV_0");
     expect(
-      classifyLoadedConstant({
-        value: 0x4000_0008,
-        isa: "arm-thumb",
-        baseAddress: 0x0800_0000,
-        fileBytes: 64,
-        svdProfile: denseRes.value,
-      }).svdPeripheral,
+      classifyThumbConstant(0x4000_0008, denseRes.value).svdPeripheral,
     ).toBeNull();
 
     // 4. Empty child elements inside a large dim cluster are pruned once at template creation without 90,000x re-walks.
@@ -975,38 +912,16 @@ describe("firmwareLiteralPools domain scanner", () => {
     const inhRes = parseSvdPeripheralSpans(inheritedSizeSvd);
     expect(inhRes.ok).toBe(true);
     if (inhRes.ok) {
-      expect(
-        classifyLoadedConstant({
-          value: 0x4002_0100,
-          isa: "arm-thumb",
-          baseAddress: 0x0800_0000,
-          fileBytes: 64,
-          svdProfile: inhRes.value,
-        }),
-      ).toMatchObject({
+      expect(classifyThumbConstant(0x4002_0100, inhRes.value)).toMatchObject({
         svdPeripheral: "CHILD",
         svdRegisterOffset: "0x100",
       });
-      expect(
-        classifyLoadedConstant({
-          value: 0x4002_0004,
-          isa: "arm-thumb",
-          baseAddress: 0x0800_0000,
-          fileBytes: 64,
-          svdProfile: inhRes.value,
-        }),
-      ).toMatchObject({
+      expect(classifyThumbConstant(0x4002_0004, inhRes.value)).toMatchObject({
         svdPeripheral: "CHILD",
         svdRegisterOffset: "0x4",
       });
       expect(
-        classifyLoadedConstant({
-          value: 0x4002_0000,
-          isa: "arm-thumb",
-          baseAddress: 0x0800_0000,
-          fileBytes: 64,
-          svdProfile: inhRes.value,
-        }).svdPeripheral,
+        classifyThumbConstant(0x4002_0000, inhRes.value).svdPeripheral,
       ).toBeNull();
     }
 
@@ -1045,18 +960,25 @@ describe("firmwareLiteralPools domain scanner", () => {
       expect(compactArrRes.value.intervals).toHaveLength(1);
     }
 
-    // 8. Reverse-declared 4,000-deep derivedFrom chain adding 1 distinct register per peripheral shares persistent links without O(N^2) heap copies and refuses promptly.
+    // 8. The reverse-declared chain shares inherited registers. It reaches the
+    // logical measurement ceiling before the budget for allocated tree nodes.
     const chainPeriphs = Array.from({ length: 4_000 }, (_, i) => {
       const derived = i < 3_999 ? ` derivedFrom="CH_${String(i + 1)}"` : "";
       return `<peripheral${derived}><name>CH_${String(i)}</name><baseAddress>0x${(0x5000_0000 + i * 0x1000).toString(16)}</baseAddress><size>32</size><registers><register><name>R_${String(i)}</name><addressOffset>0x${(i * 4).toString(16)}</addressOffset></register></registers></peripheral>`;
     }).join("");
-    const chainStart = performance.now();
     const chainRes = parseSvdPeripheralSpans(
       `<device><peripherals>${chainPeriphs}</peripherals></device>`,
       200_000,
     );
-    expect(chainRes.ok).toBe(false);
-    expect(performance.now() - chainStart).toBeLessThan(1000);
+    if (chainRes.ok) throw new Error("expected the SVD measurement limit");
+    // The first 1,414 layouts account for 1,000,405 logical frames.
+    const { detail, ...failure } = chainRes.error.failure;
+    expect(failure).toEqual({
+      kind: "limit",
+      format: "cmsis-svd",
+      limit: { name: "max_svd_xml_nodes", maximum: 200_000 },
+    });
+    expect(detail).toMatch(/\b1000405\b/u);
 
     // 9. 12,000-peripheral derivedFrom chain repeatedly overriding the same register "R" replaces shadowed nodes in O(log K) and completes in linearithmic time.
     const overrideChainPeriphs = Array.from({ length: 12_000 }, (_, i) => {
@@ -1168,13 +1090,7 @@ describe("firmwareLiteralPools domain scanner", () => {
     expect(regAndBlockRes.ok).toBe(true);
     if (regAndBlockRes.ok) {
       const checkAddr = (value: number) =>
-        classifyLoadedConstant({
-          value,
-          isa: "arm-thumb",
-          baseAddress: 0x0800_0000,
-          fileBytes: 64,
-          svdProfile: regAndBlockRes.value,
-        });
+        classifyThumbConstant(value, regAndBlockRes.value);
       expect(checkAddr(0x4004_0020)).toMatchObject({
         svdPeripheral: "NARROW_REGS",
         svdRegisterOffset: "0x20",

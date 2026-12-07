@@ -18,6 +18,7 @@ import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
 import { buildPspPbpFixture } from "../../../../src/domain/pspPbp.fixture.js";
 import { psxExe } from "../../../../src/domain/psxExe.fixture.js";
 import { windowsShortcutBytes } from "../../../fixtures/binaryDiagnostics/windowsShortcut.js";
+import { baml, bamlDocument, knownType } from "../../../fixtures/baml.js";
 import { createSqliteDatabaseFixture } from "../../../fixtures/sqlite/database.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { buildFv } from "../../../fixtures/uefiImage.js";
@@ -131,6 +132,17 @@ it.each([
     create: writeBytes("module.pyc", pythonPyc),
     format: "python-pyc",
     operation: "inspect_python_pyc",
+  },
+  {
+    name: "a WPF BAML document",
+    create: writeBytes("view.baml", () =>
+      bamlDocument(
+        baml.elementStart(knownType("System.Windows.Controls.Grid")),
+        baml.elementEnd(),
+      ),
+    ),
+    format: "baml",
+    operation: "inspect_baml",
   },
   {
     name: "a flattened devicetree",

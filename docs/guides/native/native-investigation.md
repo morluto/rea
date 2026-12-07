@@ -1302,13 +1302,35 @@ not an atomic observation of a running process or whole-program class coverage.
 
 ## Native desktop observation
 
-`observe_native_ui` captures one explicitly selected existing PID/window ID.
-Screenshots use a selected-window ScreenCaptureKit
-filter on macOS 14+; accessibility reads stay within that window. Missing Screen
-Recording/Accessibility permissions produce actionable errors without broad
-capture or automatic permission prompts. Executable bytes and process launch
-time guard against a different target or PID reuse. AX selection requires one
-unique geometry match; ambiguity fails closed.
+`observe_native_ui` captures one explicitly selected existing PID/window ID on
+macOS (Mach-O targets) and Windows (PE targets).
+
+- On **macOS 14+**, screenshots use a selected-window ScreenCaptureKit filter
+  and accessibility reads use macOS Accessibility (`AXUIElement`) within that
+  window. Missing Screen Recording/Accessibility permissions produce actionable
+  errors without broad capture or automatic permission prompts. AX selection
+  requires one unique geometry match; ambiguity fails closed.
+- On **Windows x64**, each capture runs inside a Job-Object-owned worker process
+  loading the bundled native addon (`rea-windows-x64.node`). UI Automation
+  (`IUIAutomation` / `IUIAutomation2` with bounded connection and transaction
+  timeouts on a dedicated MTA thread) binds directly to the selected top-level
+  `HWND`, and selected-window screenshots use a pre-flight responsiveness check
+  (`IsHungAppWindow` and `SendMessageTimeoutW(WM_NULL)`) plus `PrintWindow` and
+  WIC PNG encoding. Because the worker runs inside an owned Job Object,
+  cancellation and `native_ui_deadline_ms` terminate even a hung capture without
+  abandoning host resources. Nodes include optional Windows metadata
+  (`automation_id`, `class_name`, Win32 `control_id`, `is_enabled`, and
+  `bounds`), and the window header includes its Win32 `class_name`. Minimized or
+  unpainted off-screen windows report a capture gap instead of returning a blank
+  image. Target identity pins the caller-selected executable read-only
+  (`FILE_SHARE_READ`), verifies the running process's live mapped image section
+  (`ProcessImageInformation` and `MemoryMappedFilenameInformation`) matches that
+  pinned file, cross-checks PE section metadata, and verifies the SHA-256
+  digest. Access denial on elevated or protected processes fails closed without
+  attempting elevation.
+
+On both platforms, executable file identity/bytes and process launch time guard
+against a different target or PID reuse.
 
 Accessibility node values preserve strings, finite numbers and booleans as their
 original JSON scalar types. Values that JSON cannot represent faithfully,
@@ -1328,9 +1350,12 @@ URL or unresolved executable path leaves identity unknown and reports
 after the initial capture remains an observation failure with collected facts.
 Permission and other helper failures retain their specific remediation text.
 
-`capture_native_ui_scenario` takes AX child-index paths for press, increment/
-decrement scrolling and text-value entry, or bounded waits. No global event
-injection is used. Unsupported AX actions fail explicitly. The result preserves
+`capture_native_ui_scenario` takes child-index paths for click, increment/
+decrement scrolling and text-value entry, or bounded waits. On macOS, actions
+use `AXPress`, `AXIncrement`/`AXDecrement`, and `AXValue`; on Windows, actions
+use UI Automation patterns (`Invoke`/`Toggle`/`SelectionItem`/`ExpandCollapse`,
+`Scroll`/`RangeValue`, and `Value.SetValue`). No global event
+injection is used on either platform. Unsupported actions fail explicitly. The result preserves
 ordered before/after captures and gaps; an action may have occurred before a
 post-action capture fails. Application state is left as-is; REA does not attempt
 to restore it. Failed or cancelled scenarios return a typed error with the
@@ -1344,10 +1369,63 @@ One wait step stays capped at 180000 ms. That cap has no runtime override.
 The operation deadline is `native_ui_deadline_ms` (omitted means 180000 ms)
 and does not raise the wait-step cap. The complete scenario result has a
 64 MiB output budget. Screenshots are scaled to
-at most 2,048 pixels and captured only for the selected window. REA compiles one
-owned helper per scenario, removes its temporary compiler cache and stops its
-helper on cancellation. It does not launch or own the selected application. UI
-actions may change application data or trigger network activity.
+at most 2,048 pixels and captured only for the selected window. On macOS, REA
+compiles one owned helper per scenario, removes its temporary compiler cache
+and stops its helper on cancellation; on Windows, REA runs each capture inside
+a Job-Object-owned worker process so cancellation and `native_ui_deadline_ms`
+terminate even a hung capture without abandoning host resources. REA does not
+launch or own the selected application. UI actions may change application data
+or trigger network activity.
+
+## Windows read-only process sampling
+
+`sample_windows_process` / `rea sample-windows-process <pe-executable> --pid <pid>`
+samples one explicitly selected already-running Windows process read-only
+against the active PE executable target. REA starts no target process, injects
+no DLL or code, and requests no elevation. Each sampling call runs its native
+probes inside a reusable Job-Object-owned worker process so caller cancellation
+terminates even a stalled backing-file read without abandoning host resources.
+
+Before sampling begins, the bundled Windows x64 native addon
+(`rea-windows-x64.node`, `processSample` capability) pins the active PE target
+with `FILE_SHARE_READ`, confirms the selected PID's live `MEM_IMAGE` backing
+section (`ProcessImageInformation`, `MemoryBasicInformation`,
+`MemoryMappedFilenameInformation`, volume/file ID, PE header metadata, and
+SHA-256), and records the process creation time (`launch_time`). Subsequent
+intervals re-verify PID liveness, creation time, and mapped backing path.
+Elevated or protected PIDs fail closed with `process-access-denied`. If only
+`PROCESS_VM_READ` is denied while `PROCESS_QUERY_INFORMATION` succeeds, module
+enumeration is reported as unavailable with an explicit gap while memory, CPU,
+thread, handle, and GUI counters remain collected.
+
+Measured counters and summaries:
+
+- **Memory** (`GetProcessMemoryInfo`): private usage, working set, OS lifetime
+  peak working set, pagefile usage, and page faults, plus interval deltas and
+  `private_receded_from_peak_bytes` / `working_set_receded_from_peak_bytes` to
+  distinguish transient buffer growth from retained allocations.
+- **CPU and threads** (`GetProcessTimes`, `CreateToolhelp32Snapshot`,
+  `GetThreadTimes`, `GetThreadDescription`): process kernel/user CPU deltas,
+  per-thread CPU deltas keyed by `(tid, creation_time)` so TID reuse is never
+  conflated, thread names when set, and `threads_receded_from_peak` to separate
+  thread-pool settle behavior from leaks.
+- **Handles and GUI objects** (`GetProcessHandleCount`, `GetGuiResources`):
+  kernel handles, GDI object counts, and USER object counts with interval
+  deltas.
+- **Loaded modules** (`EnumProcessModulesEx`, `GetModuleFileNameExW`,
+  `GetModuleInformation`): start and end module inventories classified into
+  `system` (under `%SystemRoot%`), `target-directory`, and `third-party`
+  (shell extensions, hooks, or injected DLLs), plus `loaded_during_sampling`
+  and `unloaded_during_sampling` deltas.
+
+Caller controls bound every dimension: `duration_ms` (`0` for a single
+snapshot, up to 180000 ms, default 2000), `interval_ms` (50..60000, default
+250), `max_samples` (1..1000, default 100), `max_threads` (1..4096, default
+256), `max_modules` (1..4096, default 512), `include_threads`, and
+`include_modules`, alongside the fixed 64 MiB output budget. Cancelling
+mid-window returns `AnalysisCancelledError` with all already-collected samples
+in `partial_observation`; if the target exits mid-window, collected samples are
+returned cleanly with `exited_during_sampling: true` and `coverage: "partial"`.
 
 ## Native call observation
 

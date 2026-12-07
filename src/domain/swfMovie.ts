@@ -55,6 +55,9 @@ const truncated = (
     extent: { availableBytes, requiredBytes },
   } as const);
 
+const shortBody = (message: string, body: Buffer, required: number) =>
+  truncated(message, body.length + HEADER_BYTES, required + HEADER_BYTES);
+
 const limit = (
   parameter: ArtifactReaderLimitParameter,
   size: { readonly effective: number; readonly required?: number },
@@ -280,22 +283,14 @@ const readTags = (
       );
     const tagOffset = offset;
     if (body.length - offset < 2)
-      return truncated(
-        "SWF tag header ends early.",
-        body.length + HEADER_BYTES,
-        offset + HEADER_BYTES + 2,
-      );
+      return shortBody("SWF tag header ends early.", body, offset + 2);
     const header = reader.u16(offset);
     offset += 2;
     const code = header >> 6;
     let length = header & 0x3f;
     if (length === 0x3f) {
       if (body.length - offset < 4)
-        return truncated(
-          "SWF long tag header ends early.",
-          body.length + HEADER_BYTES,
-          offset + HEADER_BYTES + 4,
-        );
+        return shortBody("SWF long tag header ends early.", body, offset + 4);
       length = reader.i32(offset);
       offset += 4;
       if (length < 0)
@@ -303,11 +298,7 @@ const readTags = (
     }
     const end = offset + length;
     if (end > body.length)
-      return truncated(
-        "SWF tag payload ends early.",
-        body.length + HEADER_BYTES,
-        end + HEADER_BYTES,
-      );
+      return shortBody("SWF tag payload ends early.", body, end);
     const read = tags.read(code, tagOffset, offset, body.subarray(offset, end));
     if (!read.ok) return read;
     if (code === END)
@@ -356,11 +347,7 @@ const parseMovie = (
   const stageBytes = Math.ceil((5 + 4 * width) / 8);
   const firstTag = stageBytes + 4;
   if (firstTag > body.length)
-    return truncated(
-      "SWF stage or frame header ends early.",
-      size,
-      firstTag + HEADER_BYTES,
-    );
+    return shortBody("SWF stage or frame header ends early.", body, firstTag);
   const reader = new BinaryReader(body, true, "swf");
   const tags = readTags(reader, firstTag, limits);
   if (!tags.ok) return tags;

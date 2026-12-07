@@ -23,7 +23,7 @@ import {
   boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  byteBoundedItemsPage,
 } from "./analysisViewCoverage.js";
 import {
   ANALYSIS_VIEW_PAGE_BYTES as PAGE_BYTES,
@@ -312,13 +312,7 @@ export const projectAndroidPackageView = (
   );
   if (!selectedRows.ok) return tooLarge();
 
-  const { rows: items, total, byte_limited } = selectedRows.value;
-  const result = {
-    ...envelope,
-    items,
-    byte_limited,
-    coverage: pageViewCoverage(view.offset, items.length, total),
-  };
+  const result = byteBoundedItemsPage(envelope, selectedRows.value);
   return viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
     ? tooLarge()
     : ok(result);

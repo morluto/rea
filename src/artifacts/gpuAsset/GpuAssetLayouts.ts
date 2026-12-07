@@ -17,6 +17,7 @@ import { BinaryReader } from "../../domain/binaryContainer.js";
 import { boundedList } from "../../domain/boundedList.js";
 import { parseLastWinsJson } from "../../domain/jsonDuplicateMember.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
+import { asRecord } from "../../kernel/isRecord.js";
 
 export type GpuAssetRegion = AssetRegion<GpuAssetRegionMetadata["role"]>;
 export type GpuAssetLayout<Metadata> = AssetLayout<Metadata, GpuAssetRegion>;
@@ -285,12 +286,6 @@ const GLB_MIME_EXTENSIONS = new Map([
 
 const arrayOf = (value: unknown): readonly unknown[] =>
   Array.isArray(value) ? value : [];
-const asRecord = (
-  value: unknown,
-): Readonly<Record<string, unknown>> | undefined =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
 const indexOf = (value: unknown): number | undefined =>
   Number.isSafeInteger(value) && (value as number) >= 0
     ? (value as number)
@@ -528,6 +523,14 @@ export const glbLayout = async (
 };
 
 /** KTX 1.1: header, key/value data and one image-size-prefixed region per mip level. */
+const ktxLevel = (index: number, offset: number, length: number) => ({
+  path: `levels/${String(index)}.bin`,
+  role: "level" as const,
+  index,
+  offset,
+  length,
+});
+
 export const ktxLayout = async (
   header: Buffer,
   fileSize: number,
@@ -573,30 +576,23 @@ export const ktxLayout = async (
   // Each stored block is a uint32 imageSize, then its images. A non-array cube map
   // declares one face's size and stores six faces, each padded to 4 bytes.
   const cube = faces === 6 && arrayElements === 0;
-  for (let level = 0; level < storedLevels; level++) {
+  for (; levelsRead < storedLevels; levelsRead++) {
     const sizeBytes = await read(at, 4);
     if (sizeBytes.length < 4) break;
     const imageSize = u32(sizeBytes, 0);
     const stored = cube
       ? 6 * (imageSize + ((4 - (imageSize % 4)) % 4))
       : imageSize;
-    regions.push({
-      path: `levels/${String(level)}.bin`,
-      role: "level",
-      index: level,
-      offset: at + 4,
-      length: stored,
-    });
-    levelsRead++;
+    regions.push(ktxLevel(levelsRead, at + 4, stored));
     at += 4 + stored + ((4 - (stored % 4)) % 4);
   }
   const fit = fitRegions("KTX", regions, fileSize, at);
-  if (levelsRead < storedLevels)
+  const missingLevels = levelsRead < storedLevels;
+  if (missingLevels)
     fit.limitations.push(
       `KTX requires ${String(storedLevels)} image data block(s) but the file ends at ${String(fileSize)} after ${String(levelsRead)}; the file is truncated.`,
     );
-  const extent: AssetExtent =
-    levelsRead < storedLevels ? "truncated" : fit.extent;
+  const extent: AssetExtent = missingLevels ? "truncated" : fit.extent;
   return {
     metadata: {
       kind: "ktx",
@@ -684,13 +680,7 @@ export const ktx2Layout = async (
         ? []
         : [{ path, role, index: 0, ...range } satisfies GpuAssetRegion],
     ),
-    ...levelRows.map((row, level): GpuAssetRegion => ({
-      path: `levels/${String(level)}.bin`,
-      role: "level",
-      index: level,
-      offset: row.offset,
-      length: row.length,
-    })),
+    ...levelRows.map((row, level) => ktxLevel(level, row.offset, row.length)),
   ];
   const declaredEnd = Math.max(
     80 + levels * 24,

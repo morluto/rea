@@ -182,12 +182,11 @@ const collectSharedHandlers = (
   return groups;
 };
 
-const summarizeSvdBindings = (options: {
-  readonly supplied: boolean;
-  readonly activeIrqNumbers: readonly number[];
-  readonly svdMap: ReadonlyMap<number, SvdIrqLookupEntry>;
-}) => {
-  const { supplied, activeIrqNumbers, svdMap } = options;
+const summarizeSvdBindings = (
+  options: Pick<ParseFirmwareVectorTableOptions, "svdSupplied" | "svdMap">,
+  activeIrqNumbers: readonly number[],
+) => {
+  const { svdSupplied: supplied, svdMap } = options;
   if (!supplied) {
     return {
       supplied: false,
@@ -312,23 +311,20 @@ export const minimumVectorTableBytes = (
   return POINTER_TABLE_REQUIRED_LEADING_SLOTS * WORD_BYTES;
 };
 
-interface ReportContext {
+interface TableHeaderContext {
   readonly options: ParseFirmwareVectorTableOptions;
   readonly baseAddress: number;
   readonly vtorUnsigned: number;
   readonly entryCount: number;
   readonly addressableEntries: number;
   readonly limitations: string[];
+}
+
+interface ReportContext extends TableHeaderContext {
   readonly anomalies: string[];
 }
 
-interface TableHeaderInput {
-  readonly options: ParseFirmwareVectorTableOptions;
-  readonly baseAddress: number;
-  readonly vtorUnsigned: number;
-  readonly entryCount: number;
-  readonly addressableEntries: number;
-  readonly limitations: string[];
+interface TableHeaderInput extends TableHeaderContext {
   readonly consumedBytes: number;
   readonly vtorAligned: boolean | null;
   readonly slotWidthLabel?: string;
@@ -447,18 +443,14 @@ const buildRiscvVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
     // Every slot with a jump target is an active target.
     recognized_riscv_slot_count: recognizedSlots,
     shared_handler_groups: collectSharedHandlers(activeTargets),
-    svd_interrupts: summarizeSvdBindings({
-      supplied: options.svdSupplied,
-      activeIrqNumbers: activeIrqs,
-      svdMap: options.svdMap,
-    }),
+    svd_interrupts: summarizeSvdBindings(options, activeIrqs),
     anomalies: ctx.anomalies,
     limitations,
   };
 };
 
 const buildArmArVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
-  const { options, baseAddress, vtorUnsigned, anomalies, limitations } = ctx;
+  const { options, vtorUnsigned, anomalies, limitations } = ctx;
   const cappedEntries = Math.min(ctx.entryCount, ARM_AR_VECTOR_SLOT_COUNT);
   const vbarAligned = vtorUnsigned % ARM_AR_VBAR_ALIGNMENT_BYTES === 0;
   if (!vbarAligned) {
@@ -483,12 +475,8 @@ const buildArmArVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
       ? `Decoded the ${String(ARM_AR_VECTOR_SLOT_COUNT)} architectural ARM A/R exception slots (examining ${String(consumedBytes)} bytes including referenced literal-pool words); bytes past offset ${String(options.vectorTableOffset + consumedBytes)} are outside the 8-slot exception table.`
       : undefined;
   const header = finalizeTableHeader({
-    options,
-    baseAddress,
-    vtorUnsigned,
+    ...ctx,
     entryCount: cappedEntries,
-    addressableEntries: ctx.addressableEntries,
-    limitations,
     consumedBytes,
     vtorAligned: vbarAligned,
     ...(customCap === undefined ? {} : { customCapReason: customCap }),
@@ -604,18 +592,14 @@ const buildAvrVectorReport = (
     avr_slots: decoded.slots,
     recognized_avr_slot_count: decoded.activeTargets.length,
     shared_handler_groups: collectSharedHandlers(decoded.activeTargets),
-    svd_interrupts: summarizeSvdBindings({
-      supplied: options.svdSupplied,
-      activeIrqNumbers: decoded.activeIrqs,
-      svdMap: options.svdMap,
-    }),
+    svd_interrupts: summarizeSvdBindings(options, decoded.activeIrqs),
     anomalies,
     limitations,
   };
 };
 
 const buildM68kVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
-  const { options, baseAddress, vtorUnsigned, anomalies, limitations } = ctx;
+  const { options, vtorUnsigned, anomalies, limitations } = ctx;
   const cappedEntries = Math.min(
     ctx.entryCount,
     M68K_MAX_ARCHITECTURAL_VECTORS,
@@ -643,16 +627,11 @@ const buildM68kVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
       ? `Decoded all ${String(M68K_MAX_ARCHITECTURAL_VECTORS)} architectural M68000 exception vectors (1024 bytes); bytes past offset ${String(options.vectorTableOffset + consumedBytes)} lie outside the 1024-byte vector table.`
       : undefined;
   const header = finalizeTableHeader({
-    options,
-    baseAddress,
-    vtorUnsigned,
+    ...ctx,
     entryCount: decoded.entries.length,
-    addressableEntries: ctx.addressableEntries,
-    limitations,
     consumedBytes,
     vtorAligned: null,
     ...(customCap === undefined ? {} : { customCapReason: customCap }),
-    decodedSlotBytes: consumedBytes,
     architecturalTableBytes: M68K_MAX_ARCHITECTURAL_VECTORS * WORD_BYTES,
   });
   limitations.push(
@@ -674,11 +653,7 @@ const buildM68kVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
     m68k_entries: decoded.entries,
     active_m68k_entry_count: decoded.activeTargets.length,
     shared_handler_groups: collectSharedHandlers(decoded.activeTargets),
-    svd_interrupts: summarizeSvdBindings({
-      supplied: options.svdSupplied,
-      activeIrqNumbers: decoded.activeIrqs,
-      svdMap: options.svdMap,
-    }),
+    svd_interrupts: summarizeSvdBindings(options, decoded.activeIrqs),
     anomalies,
     limitations,
   };
@@ -746,11 +721,7 @@ const buildArmVectorReport = (
     arm_entries: entries,
     active_arm_entry_count: activeTargets.length,
     shared_handler_groups: collectSharedHandlers(activeTargets),
-    svd_interrupts: summarizeSvdBindings({
-      supplied: options.svdSupplied,
-      activeIrqNumbers: activeIrqs,
-      svdMap: options.svdMap,
-    }),
+    svd_interrupts: summarizeSvdBindings(options, activeIrqs),
     anomalies,
     limitations: ctx.limitations,
   };

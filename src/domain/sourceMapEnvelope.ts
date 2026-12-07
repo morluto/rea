@@ -45,7 +45,7 @@ export const classifySourceMapSection = (
       kind: "invalid",
       reason: "Indexed source-map section must be an object.",
     };
-  if (Object.prototype.hasOwnProperty.call(section, "url"))
+  if (Object.hasOwn(section, "url"))
     return typeof section.url === "string"
       ? { kind: "external", url: section.url }
       : {
@@ -72,8 +72,7 @@ export const classifySourceMapSections = (
 ): SourceMapSectionList => {
   if (!isRecord(map))
     return { kind: "invalid", reason: "Source map must be an object." };
-  if (!Object.prototype.hasOwnProperty.call(map, "sections"))
-    return { kind: "regular" };
+  if (!Object.hasOwn(map, "sections")) return { kind: "regular" };
   return Array.isArray(map.sections)
     ? { kind: "indexed", sections: map.sections }
     : {
