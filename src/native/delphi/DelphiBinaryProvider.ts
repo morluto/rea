@@ -392,22 +392,37 @@ const inspectSource = async (
 };
 
 /**
- * Validated classes indexed once per inspection, so forms that share a root
- * class share its lookups instead of rebuilding them per form. Each class keeps
- * only its own published methods, so the index holds one entry per method
- * already counted by `max_published_members`; inherited lookups walk the chain.
+ * Validated classes indexed once per inspection. Each published method name
+ * maps to the classes that declare it, so the index holds one entry per method
+ * already counted by `max_published_members`. A form's handler lookup walks
+ * its root's parent chain once and then inspects only the declarations of
+ * each distinct handler name; a name no class declares costs one map lookup.
  */
 class DelphiClassIndex {
   readonly #byRva: ReadonlyMap<number, DelphiClass>;
   /** Classes by name; null marks a name more than one class carries. */
   readonly #byName = new Map<string, DelphiClass | null>();
-  /** A class's own published methods by lowercase name; its first declaration wins. */
-  readonly #own = new Map<DelphiClass, ReadonlyMap<string, number>>();
+  /** Lowercase method name to each declaring class and its first declaration's RVA. */
+  readonly #declarations = new Map<
+    string,
+    { readonly owner: DelphiClass; readonly rva: number }[]
+  >();
 
   constructor(classes: readonly DelphiClass[]) {
     this.#byRva = new Map(classes.map((entry) => [entry.vmt_rva, entry]));
-    for (const entry of classes)
+    for (const entry of classes) {
       this.#byName.set(entry.name, this.#byName.has(entry.name) ? null : entry);
+      const declared = new Set<string>();
+      for (const method of entry.published_methods) {
+        const key = method.name.toLowerCase();
+        if (declared.has(key)) continue;
+        declared.add(key);
+        const list = this.#declarations.get(key);
+        if (list === undefined)
+          this.#declarations.set(key, [{ owner: entry, rva: method.rva }]);
+        else list.push({ owner: entry, rva: method.rva });
+      }
+    }
   }
 
   /** The one validated class a form's root object names; ambiguous names bind nothing. */
@@ -415,40 +430,52 @@ class DelphiClassIndex {
     return name === null ? undefined : (this.#byName.get(name) ?? undefined);
   }
 
-  /** Published methods of `root` and its resolved ancestors; the nearest declaration wins. */
+  /**
+   * Published methods of `root` and its resolved ancestors; the nearest
+   * declaration wins. The lookup is meant for one form: it keeps the root's
+   * chain and each distinct name's answer only while that form binds.
+   */
   inheritedMethods(root: DelphiClass): {
     get(name: string): number | undefined;
   } {
-    return { get: (name) => this.#inherited(root, name.toLowerCase()) };
+    let chain: Map<DelphiClass, number> | undefined;
+    const answers = new Map<string, number | undefined>();
+    return {
+      get: (name) => {
+        const key = name.toLowerCase();
+        if (answers.has(key)) return answers.get(key);
+        const declarations = this.#declarations.get(key);
+        let rva: number | undefined;
+        if (declarations !== undefined) {
+          chain ??= this.#chain(root);
+          let nearest = Number.POSITIVE_INFINITY;
+          for (const { owner, rva: candidate } of declarations) {
+            const depth = chain.get(owner);
+            if (depth !== undefined && depth < nearest) {
+              nearest = depth;
+              rva = candidate;
+            }
+          }
+        }
+        answers.set(key, rva);
+        return rva;
+      },
+    };
   }
 
-  #inherited(root: DelphiClass, key: string): number | undefined {
-    const seen = new Set<DelphiClass>();
+  /** `root` and its resolved ancestors by distance from `root`; a parent cycle ends the walk. */
+  #chain(root: DelphiClass): Map<DelphiClass, number> {
+    const chain = new Map<DelphiClass, number>();
     for (
       let current: DelphiClass | undefined = root;
-      current !== undefined && !seen.has(current);
+      current !== undefined && !chain.has(current);
       current =
         current.parent.status === "resolved"
           ? this.#byRva.get(current.parent.vmt_rva)
           : undefined
-    ) {
-      seen.add(current);
-      const rva = this.#ownMethods(current).get(key);
-      if (rva !== undefined) return rva;
-    }
-    return undefined;
-  }
-
-  #ownMethods(entry: DelphiClass): ReadonlyMap<string, number> {
-    const cached = this.#own.get(entry);
-    if (cached !== undefined) return cached;
-    const methods = new Map<string, number>();
-    for (const method of entry.published_methods) {
-      const key = method.name.toLowerCase();
-      if (!methods.has(key)) methods.set(key, method.rva);
-    }
-    this.#own.set(entry, methods);
-    return methods;
+    )
+      chain.set(current, chain.size);
+    return chain;
   }
 }
 
