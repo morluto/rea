@@ -2293,6 +2293,7 @@
 * share desktop note checkpoint fixtures ([#17682](https://github.com/morluto/rea/issues/17682)) ([3c0e9d8](https://github.com/morluto/rea/commit/3c0e9d8323878beb2b099b2b32e38302a5f6cc26))
 * share desktop single-file fixture writes ([#17693](https://github.com/morluto/rea/issues/17693)) ([cb56e7a](https://github.com/morluto/rea/commit/cb56e7a836a73dc7e48acea753f30e11485637f2))
 * share desktop XML archive-entry fixture ([#17851](https://github.com/morluto/rea/issues/17851)) ([b9e4647](https://github.com/morluto/rea/commit/b9e464724f43cdd4a870e0f1093510743bcef078))
+* share Electron fuse fixture assembly ([#17966](https://github.com/morluto/rea/issues/17966)) ([102152e](https://github.com/morluto/rea/commit/102152eaa6aef7c08cb55cdd772d53ef4c0dac56))
 * share empty browser scenario event fixtures ([#17715](https://github.com/morluto/rea/issues/17715)) ([37635e4](https://github.com/morluto/rea/commit/37635e418d59f1a9ab827ea20a7c58835ff59e4d))
 * share environment comparison JSON fixtures ([#17835](https://github.com/morluto/rea/issues/17835)) ([387d443](https://github.com/morluto/rea/commit/387d4435b8eddbfcd5240c57a0cf9450fbc20d07))
 * share environment save and read-back rows ([#17736](https://github.com/morluto/rea/issues/17736)) ([1c6fdc1](https://github.com/morluto/rea/commit/1c6fdc12fc9b9d3f16164113640072a5824faafc))
