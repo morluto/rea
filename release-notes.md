@@ -613,6 +613,7 @@
 * **deb:** share partial ar format failures ([#16919](https://github.com/morluto/rea/issues/16919)) ([27d85f0](https://github.com/morluto/rea/commit/27d85f0659994bd4450d4d690977eee2010789c2))
 * **deb:** share the relationship report field list ([#16583](https://github.com/morluto/rea/issues/16583)) ([d2323a4](https://github.com/morluto/rea/commit/d2323a454f910b66f7db6db3c87da4064b83f2cb))
 * **deb:** track the first archive member by role ([#16717](https://github.com/morluto/rea/issues/16717)) ([0408e14](https://github.com/morluto/rea/commit/0408e14e18b462a0d9b2582a64d2d69c3bf1816e))
+* default the web page view row projection ([#17902](https://github.com/morluto/rea/issues/17902)) ([926cb8e](https://github.com/morluto/rea/commit/926cb8ea251606d3a1684469cc471c601edcc57d))
 * **deno:** reuse section UTF-8 decoders ([#17363](https://github.com/morluto/rea/issues/17363)) ([a80b6b7](https://github.com/morluto/rea/commit/a80b6b79a93501161d5353fe1f8617bd26efc740))
 * **deno:** share embedded module region projection ([#16781](https://github.com/morluto/rea/issues/16781)) ([f330848](https://github.com/morluto/rea/commit/f3308487e9e418d699662cc02b05e01d3f26c3d2))
 * **deno:** share extracted text assertions in verifier ([#16151](https://github.com/morluto/rea/issues/16151)) ([b29d9d0](https://github.com/morluto/rea/commit/b29d9d0a4357df5b1fa33aa591b9a09ff1e3c52f))
