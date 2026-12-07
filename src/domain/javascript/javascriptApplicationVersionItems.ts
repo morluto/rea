@@ -210,6 +210,8 @@ const unmatchedItem = (
   context: ItemContext,
 ): ApplicationVersionComparisonItem => {
   const onLeft = side === "left";
+  const left = { left_node_id: node.node_id, right_node_id: null };
+  const right = { left_node_id: null, right_node_id: node.node_id };
   const candidatesForNode = onLeft
     ? matching.candidatesForLeft
     : matching.candidatesForRight;
@@ -235,8 +237,7 @@ const unmatchedItem = (
       status: "unknown",
       ...(onLeft
         ? {
-            left_node_id: node.node_id,
-            right_node_id: null,
+            ...left,
             match: {
               ...ambiguous,
               candidate_left_node_ids: empty,
@@ -244,8 +245,7 @@ const unmatchedItem = (
             },
           }
         : {
-            left_node_id: null,
-            right_node_id: node.node_id,
+            ...right,
             match: {
               ...ambiguous,
               candidate_left_node_ids: candidates,
@@ -288,16 +288,8 @@ const unmatchedItem = (
   return itemWithId({
     ...common,
     ...(onLeft
-      ? ({
-          status: absenceObserved ? "removed" : "unknown",
-          left_node_id: node.node_id,
-          right_node_id: null,
-        } as const)
-      : ({
-          status: absenceObserved ? "added" : "unknown",
-          left_node_id: null,
-          right_node_id: node.node_id,
-        } as const)),
+      ? { status: absenceObserved ? "removed" : "unknown", ...left }
+      : { status: absenceObserved ? "added" : "unknown", ...right }),
     match: unmatchedMatch(),
     dimensions,
     limitations,
