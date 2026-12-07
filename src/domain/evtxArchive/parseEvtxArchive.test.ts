@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { evtxChunkChecksum as chunkCrc } from "../../../tests/fixtures/evtxLog.js";
 import { describe, expect, it } from "vitest";
 import { evtxArchiveSchema } from "./evtxArchive.js";
 import { parseEvtxArchive } from "./parseEvtxArchive.js";
@@ -13,20 +14,6 @@ const artifact = {
 const FILE_HEADER_BYTES = 128;
 const CHUNK_BYTES = 65_536;
 const CHUNK_HEADER_BYTES = 512;
-
-/**
- * Computed here rather than shared with the parser: a fixture that reused the
- * parser's own routine would keep passing if that routine were wrong.
- */
-const crc32 = (bytes: Buffer): number => {
-  let crc = 0xffffffff;
-  for (const byte of bytes) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit += 1)
-      crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-};
 
 /** Builds a 128-byte file header with the fields this inventory reads. */
 const fileHeader = (chunks: number): Buffer => {
@@ -92,15 +79,6 @@ const chunk = (
   bytes.writeUInt32LE(chunkCrc(bytes), 0x7c);
   return bytes;
 };
-
-/** CRC32 of the chunk header with the stored checksum field omitted. */
-const chunkCrc = (bytes: Buffer): number =>
-  crc32(
-    Buffer.concat([
-      bytes.subarray(0, 0x78),
-      bytes.subarray(0x80, CHUNK_HEADER_BYTES),
-    ]),
-  );
 
 const evtx = (chunks: readonly Buffer[]): Buffer =>
   Buffer.concat([fileHeader(chunks.length), ...chunks]);

@@ -5,6 +5,7 @@ import { open } from "node:fs/promises";
 
 import { expect, it, vi } from "vitest";
 import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
+import { collectArtifactTraversal as collect } from "../../../tests/fixtures/artifactEntries.js";
 
 import {
   elfNote,
@@ -1790,12 +1791,6 @@ it("rejects a confirmed Deno section when header and segment widths disagree", a
     failure: { reason: "malformed" },
   });
 });
-
-async function collect<T>(values: AsyncIterable<T>): Promise<T[]> {
-  const result: T[] = [];
-  for await (const value of values) result.push(value);
-  return result;
-}
 
 it.each(["retry", "independent caller", "physical failure"] as const)(
   "keeps Deno inventory available after failed preparation: %s",

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { writeFile } from "node:fs/promises";
 import { expect, it, onTestFinished } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { expectOk } from "../../tests/support/expectResultValue.js";
 import { guidBytes } from "../../tests/fixtures/uefiImage.js";
 import { UEFI_FIRMWARE_LIMITS } from "../domain/uefi/uefiLimits.js";
 import {
@@ -14,19 +15,6 @@ import { scanEdk2VariableStores } from "./UefiEdk2Nvram.js";
 import { scanAmiNvramStores } from "./UefiNvram.js";
 import { UefiAnalysisProvider } from "./UefiAnalysisProvider.js";
 import { Budget } from "../domain/budget.js";
-
-const expectOk = <
-  T extends
-    | { readonly ok: true; readonly value: { readonly result: unknown } }
-    | { readonly ok: false; readonly error: unknown },
->(
-  executed: T,
-): Extract<T, { readonly ok: true }> => {
-  if (!executed.ok) {
-    throw new Error(JSON.stringify(executed.error, null, 2));
-  }
-  return executed as Extract<T, { readonly ok: true }>;
-};
 
 const NVAR_MAGIC = Buffer.from("NVAR", "ascii");
 

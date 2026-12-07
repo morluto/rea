@@ -124,21 +124,19 @@ const summarizeInterfaceBuilder = (
   limitationCount: number,
 ) => {
   const { graph } = report;
+  const counts = {
+    nodes: graph.nodes.length,
+    edges: graph.edges.length,
+    coverage: graph.coverage.length,
+  };
   const total =
-    report.documents.length +
-    graph.nodes.length +
-    graph.edges.length +
-    graph.coverage.length;
+    report.documents.length + counts.nodes + counts.edges + counts.coverage;
   return {
     summary: interfaceBuilderSummarySchema.parse({
       target_sha256: report.target_sha256,
       provider: graph.provider,
       documents: report.documents,
-      available_counts: {
-        nodes: graph.nodes.length,
-        edges: graph.edges.length,
-        coverage: graph.coverage.length,
-      },
+      available_counts: counts,
       node_kinds: tally(graph.nodes.map((node) => node.kind)),
       edge_relations: tally(graph.edges.map((edge) => edge.relation)),
       coverage_statuses: tally(graph.coverage.map((row) => row.status)),

@@ -48,6 +48,7 @@ import {
 } from "./webBundleAnalyzerAst.js";
 import { createJavaScriptRpcScan } from "./javascript/javascriptRpcEndpoints.js";
 import { semanticStaticModuleSource } from "./javascript/javascriptModuleDeclaration.js";
+import { addFindingOnce } from "./javascript/javascriptStaticAnalysisFindings.js";
 import { parseCapturedJavaScriptSource } from "./javascript/javascriptSourceParser.js";
 import {
   semanticPrecisionControl,
@@ -349,7 +350,7 @@ interface AddEdgeContext {
 
 const addEdge = (context: AddEdgeContext): void => {
   const key = `edge\0${context.script.script_key}\0${context.kind}\0${context.specifier}`;
-  addUnique(context.accumulator, key, () =>
+  addFindingOnce(context.accumulator, key, () =>
     context.accumulator.edges.push({
       from_script_key: context.script.script_key,
       kind: context.kind,
@@ -390,12 +391,12 @@ const addEndpointCandidate = (
   ]);
   // This is a per-script candidate inventory, not a callsite list. Keep the
   // first representative source position without multiplying inline records.
-  addUnique(accumulator, key, () =>
+  addFindingOnce(accumulator, key, () =>
     accumulator.inferences.push({
       kind: "endpoint_candidate",
       value,
       confidence: "low",
-      basis: [{ ...basis(script, detector), ...locationFields(node) }],
+      basis: [basis(script, detector, node)],
     }),
   );
 };
@@ -431,7 +432,7 @@ const addProvenRequestEndpoint = (
     return;
   }
   const site = location(script.script_key, node);
-  addUnique(
+  addFindingOnce(
     accumulator,
     compositeKey([
       "unresolved-endpoint",
@@ -447,7 +448,7 @@ const addProvenRequestEndpoint = (
 const addFinding = (context: AddFindingContext): void => {
   const value = sanitizeEndpointCandidate(context.rawValue);
   const key = `finding\0${context.mechanism}\0${context.script.script_key}\0${value}`;
-  addUnique(context.accumulator, key, () =>
+  addFindingOnce(context.accumulator, key, () =>
     context.collection.push({
       value,
       mechanism: context.mechanism,
@@ -524,7 +525,7 @@ const addWebMcpDeclaration = (
   // Property names are a variable-length source-derived list: NUL-joins
   // would collapse ["a\0b"] with ["a", "b"] and drop a declaration.
   const key = compositeKey(["webmcp", script.script_key, metadata]);
-  addUnique(accumulator, key, () =>
+  addFindingOnce(accumulator, key, () =>
     accumulator.webMcp.push({
       ...metadata,
       trust: "page-declared-untrusted",
@@ -550,7 +551,7 @@ const detectVendorFingerprints = (
   for (const detector of vendorDetectors) {
     if (!detector.patterns.some((pattern) => text.includes(pattern))) continue;
     const key = `vendor\0${script.script_key}\0${detector.value}`;
-    addUnique(accumulator, key, () =>
+    addFindingOnce(accumulator, key, () =>
       accumulator.inferences.push({
         kind: detector.kind,
         value: detector.value,
@@ -575,36 +576,20 @@ const addRouteFrameworkInference = (context: RouteFrameworkContext): void => {
       ? "React Router-compatible route API"
       : "Generic route registration API";
   const key = `route-framework\0${context.script.script_key}\0${value}`;
-  addUnique(context.accumulator, key, () =>
+  addFindingOnce(context.accumulator, key, () =>
     context.accumulator.inferences.push({
       kind: "route_framework",
       value,
       confidence: "medium",
-      basis: [
-        {
-          ...basis(context.script, `call:${context.name}`),
-          ...locationFields(context.node),
-        },
-      ],
+      basis: [basis(context.script, `call:${context.name}`, context.node)],
     }),
   );
 };
 
-const addUnique = (
-  accumulator: AnalysisAccumulator,
-  key: string,
-  add: () => void,
-): void => {
-  if (accumulator.seen.has(key)) return;
-  accumulator.seen.add(key);
-  add();
-};
-
-const basis = (script: IncludedScript, detector: string) => ({
+const basis = (script: IncludedScript, detector: string, node?: t.Node) => ({
   script_key: script.script_key,
   artifact_sha256: script.source.artifact.sha256,
-  line: null,
-  column: null,
+  ...(node === undefined ? { line: null, column: null } : locationFields(node)),
   detector,
 });
 

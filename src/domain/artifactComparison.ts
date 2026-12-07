@@ -1,5 +1,6 @@
 import { appendToMapList } from "./appendToMapList.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
+import { uniqueSorted } from "./canonicalOrdering.js";
 import { z } from "zod";
 
 import {
@@ -222,18 +223,16 @@ export const compareArtifacts = (
     right_manifest_id: right.inventory.manifest.manifest_id,
     summary,
     changes,
-    integrity_mismatch_evidence_ids: [
-      ...new Set(
-        [left, right].flatMap((source) =>
-          source.inventory.occurrences.some(
-            (occurrence) => occurrence.hash_status === "mismatched",
-          )
-            ? source.evidence.map((record) => record.evidence_id)
-            : [],
-        ),
+    integrity_mismatch_evidence_ids: uniqueSorted(
+      [left, right].flatMap((source) =>
+        source.inventory.occurrences.some(
+          (occurrence) => occurrence.hash_status === "mismatched",
+        )
+          ? source.evidence.map((record) => record.evidence_id)
+          : [],
       ),
-    ].sort(compareUnicodeCodePoints),
-    limitations: [...new Set(limitations)].sort(compareUnicodeCodePoints),
+    ),
+    limitations: uniqueSorted(limitations),
   });
 };
 
@@ -737,14 +736,14 @@ const occurrenceMetadata = (
     right.format_metadata?.kind === "tar-entry";
   // When both byte observations exist, compare the link through that owner.
   // Historical TAR evidence still contributes its decoded link declaration.
-  const leftFormat =
-    bothTarLinkTargets && left.format_metadata?.kind === "tar-entry"
-      ? { ...left.format_metadata, link_name: null }
-      : left?.format_metadata;
-  const rightFormat =
-    bothTarLinkTargets && right.format_metadata?.kind === "tar-entry"
-      ? { ...right.format_metadata, link_name: null }
-      : right?.format_metadata;
+  const declaration = (occurrence: ArtifactOccurrence | undefined) => {
+    const metadata = occurrence?.format_metadata;
+    return formatMetadataDeclaration(
+      bothTarLinkTargets && metadata?.kind === "tar-entry"
+        ? { ...metadata, link_name: null }
+        : metadata,
+    );
+  };
   return {
     asarPacking: compareAsarPacking(left?.unpacked, right?.unpacked),
     encryption: left?.encrypted === right?.encrypted ? "unchanged" : "changed",
@@ -753,10 +752,7 @@ const occurrenceMetadata = (
       right,
       options.compareDirectorySourceNames,
     ),
-    ...compareFormatDeclarations(
-      formatMetadataDeclaration(leftFormat),
-      formatMetadataDeclaration(rightFormat),
-    ),
+    ...compareFormatDeclarations(declaration(left), declaration(right)),
   };
 };
 

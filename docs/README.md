@@ -108,6 +108,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [.NET resource sets](guides/managed/dotnet-resources.md)
 - [WPF BAML documents](guides/managed/baml.md)
 - [Protobuf descriptors in .NET assemblies](guides/managed/protobuf-descriptors.md)
+- [Feature inventory of .NET assemblies](guides/managed/feature-inventory.md)
 - [.NET single-file bundles](dotnet-bundles.md)
 - [IL2CPP metadata](il2cpp-metadata.md)
 

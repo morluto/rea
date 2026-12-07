@@ -4,6 +4,7 @@ import { localPathStringSchema } from "../localPath.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
 import { digestSchema } from "../digests.js";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
+import { parameterBudgetLimit } from "../parameterBudget.js";
 import { analysisParameterLimitSchema } from "../analysisSettingDefinitions.js";
 
 /** ZIP stores a member name length in a 16-bit field. */
@@ -87,16 +88,12 @@ export const flutterApkLimits = (
 export const flutterApkLimit = (
   field: FlutterApkLimitField,
   limits: FlutterApkLimits,
-): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter: `apk_limits.${field}`,
-  effective_value: limits[field],
-  unit: FLUTTER_APK_LIMIT_BOUNDS[field].unit,
-  minimum: 1,
-  maximum: FLUTTER_APK_LIMIT_BOUNDS[field].maximum,
-  default_value: FLUTTER_APK_LIMIT_BOUNDS[field].default_value,
-  applies_at: "next_call",
-});
+): AnalysisParameterLimit =>
+  parameterBudgetLimit(
+    `apk_limits.${field}`,
+    { ...FLUTTER_APK_LIMIT_BOUNDS[field], minimum: 1 },
+    limits[field],
+  );
 
 /** Recovery for an exhausted `apk_limits` field. */
 export const flutterApkLimitRecovery = (

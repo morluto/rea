@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
@@ -14,8 +15,7 @@ import {
 } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
-  pageViewCoverage,
+  selectedViewPage,
 } from "./analysisViewCoverage.js";
 import {
   ownedView,
@@ -295,32 +295,22 @@ export const projectWebExecutionView = (
     ],
   };
   if (admitted.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view: admitted,
-      summary: summarize(report),
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, admitted, summarize(report));
   const view = admitted;
   const pageContext = { ...shared, ...pageContextOf(report) };
   const page = <View extends WebExecutionView, Row>(
     selection: View,
-    items: Row[],
-    total: number,
+    selected: { rows: Row[]; total: number },
   ) =>
     ok({
       ...pageContext,
       kind: "web-execution" as const,
       view: selection,
-      items,
-      coverage: pageViewCoverage(selection.offset, items.length, total),
+      ...selectedViewPage(selection.offset, selected),
     });
   switch (view.collection) {
-    case "functions": {
-      const rows = selectFunctionRows(report, view);
-      return page(view, rows.rows, rows.total);
-    }
+    case "functions":
+      return page(view, selectFunctionRows(report, view));
     case "requests": {
       const methods = filterSet(view.methods);
       const rows = selectViewRows(
@@ -329,7 +319,7 @@ export const projectWebExecutionView = (
         methods === undefined ? undefined : (row) => methods.has(row.method),
         (row) => row,
       );
-      return page(view, rows.rows, rows.total);
+      return page(view, rows);
     }
     case "sources": {
       const ids = filterSet(view.script_ids);
@@ -339,7 +329,7 @@ export const projectWebExecutionView = (
         ids === undefined ? undefined : (row) => ids.has(row.script_id),
         sourceRow,
       );
-      return page(view, rows.rows, rows.total);
+      return page(view, rows);
     }
     case "source-text": {
       const text = sourceTextPage(report, view);

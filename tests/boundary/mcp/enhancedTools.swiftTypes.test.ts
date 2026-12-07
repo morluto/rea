@@ -183,6 +183,12 @@ describe("Swift category uncertainty through MCP", () => {
       "_$s6Nested8EnvelopeV007jvrtDBlCAEycfC",
       "_$s6Nested8EnvelopeV007jvrtDBlCMa",
     ];
+    const expectedUnclassified = () =>
+      names.map((name) => ({
+        name,
+        mangled_names: [name],
+        reason: "category_not_decoded",
+      }));
     const procedures = [
       ...names.map((name, index) => ({
         address: `0x${String(index + 1)}`,
@@ -219,11 +225,7 @@ describe("Swift category uncertainty through MCP", () => {
           items: names.map((name) => ({ name, mangled_names: [name] })),
         },
       },
-      unclassified: names.map((name) => ({
-        name,
-        mangled_names: [name],
-        reason: "category_not_decoded",
-      })),
+      unclassified: expectedUnclassified(),
     });
 
     for (const category of ["classes", "enums"] as const) {
@@ -237,11 +239,7 @@ describe("Swift category uncertainty through MCP", () => {
       expect(filtered).toMatchObject({
         total: selected,
         categories: { [category]: { count: selected }, other: { count: 0 } },
-        unclassified: names.map((name) => ({
-          name,
-          mangled_names: [name],
-          reason: "category_not_decoded",
-        })),
+        unclassified: expectedUnclassified(),
       });
     }
   });
