@@ -17,6 +17,8 @@ import {
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
+  completeDelivery,
+  summaryDelivery,
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
@@ -82,14 +84,10 @@ export const webSourceLocationSummarySchema =
   webSourceLocationContextSchema.extend({
     matches: z.array(webSourceLocationMatchViewSchema),
   });
-export const webSourceLocationCompleteDeliveryShape = {
-  detail: z.literal("complete").optional().default("complete"),
-  view: z.never().exactOptional(),
-};
-export const webSourceLocationSummaryDeliveryShape = {
-  detail: z.literal("summary"),
-  view: webSourceLocationViewRequestSchema.exactOptional(),
-};
+export const webSourceLocationCompleteDeliveryShape = completeDelivery();
+export const webSourceLocationSummaryDeliveryShape = summaryDelivery(
+  webSourceLocationViewRequestSchema,
+);
 const readReport = createAnalysisViewResultReader(
   webSourceLocationResultSchema,
 );

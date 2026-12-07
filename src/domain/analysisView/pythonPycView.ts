@@ -3,6 +3,8 @@ import { z } from "zod";
 import { pythonPycSchema } from "../python/pythonPyc.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
+  completeDelivery,
+  summaryDelivery,
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
@@ -30,14 +32,10 @@ export const pythonPycViewRequestSchema = z.strictObject({
   limit: z.int().positive().default(64),
 });
 
-export const pythonPycCompleteDeliveryShape = {
-  detail: z.literal("complete").optional().default("complete"),
-  view: z.never().exactOptional(),
-};
-export const pythonPycSummaryDeliveryShape = {
-  detail: z.literal("summary"),
-  view: pythonPycViewRequestSchema.exactOptional(),
-};
+export const pythonPycCompleteDeliveryShape = completeDelivery();
+export const pythonPycSummaryDeliveryShape = summaryDelivery(
+  pythonPycViewRequestSchema,
+);
 
 export const pythonPycViewItemsSchema = z.array(
   code.partial().extend({ source_index: z.int().nonnegative() }),
