@@ -31,8 +31,7 @@ export const xdgConfigHomeOrDefault = ({
 }: Pick<ClientRootContext, "home" | "env"> & {
   readonly platform?: NodeJS.Platform;
 }): string => {
-  const joinPath = platform === "win32" ? win32.join : posix.join;
-  return env.XDG_CONFIG_HOME || joinPath(home, ".config");
+  return env.XDG_CONFIG_HOME || joinClientPath(home, platform, ".config");
 };
 
 /**
