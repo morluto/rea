@@ -1,10 +1,11 @@
-import { execFile } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
+import { createVerifierCommands } from "../../../scripts/lib/verify-commands.mjs";
+import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
+import type { VerifierCommandExitError } from "../../../scripts/lib/verify-commands.mjs";
 import { xcodeIbtoolAvailable } from "../../fixtures/ibtool.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { decodeNibArchive } from "../../../src/artifacts/apple/NibArchive.js";
@@ -19,29 +20,32 @@ import {
 } from "../../fixtures/interfaceBuilderMalformedUid.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-const compile = promisify(execFile);
-
-const compileNib = (xib: string, nib: string) =>
-  compile("/usr/bin/xcrun", [
-    "ibtool",
-    "--errors",
-    "--warnings",
-    "--compile",
-    nib,
-    xib,
-  ]).catch((cause: unknown) => {
-    // ibtool writes its structured diagnostic plist to stdout.
-    if (
-      cause instanceof Error &&
-      "stdout" in cause &&
-      typeof cause.stdout === "string" &&
-      cause.stdout.length > 0
-    )
-      throw new Error(`${cause.message.trimEnd()}\n${cause.stdout.trimEnd()}`, {
-        cause,
-      });
-    throw cause;
-  });
+const compileNib = async (xib: string, nib: string): Promise<void> => {
+  const commands = await createVerifierCommands();
+  onTestFinished(() => commands.close());
+  await withVerifierCleanup(async () => {
+    try {
+      await commands.exec(
+        "/usr/bin/xcrun",
+        ["ibtool", "--errors", "--warnings", "--compile", nib, xib],
+        { timeout: 90_000 },
+      );
+    } catch (cause: unknown) {
+      // ibtool writes its structured diagnostic plist to stdout.
+      if (cause instanceof Error && cause.name === "VerifierCommandExitError") {
+        const { stdout } = (cause as VerifierCommandExitError).snapshot;
+        if (stdout.text.length > 0)
+          throw new Error(
+            `${cause.message.trimEnd()}\n${stdout.text.trimEnd()}`,
+            {
+              cause,
+            },
+          );
+      }
+      throw cause;
+    }
+  }, [() => commands.close()]);
+};
 
 const compileNestedViews = async (
   depth: number,
