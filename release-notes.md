@@ -1193,6 +1193,7 @@
 * **release:** share linker operand selection ([#17542](https://github.com/morluto/rea/issues/17542)) ([c9ac31f](https://github.com/morluto/rea/commit/c9ac31f518544ca74784e27aa32ba6d00ad158ee))
 * **release:** share metadata report assembly ([#17536](https://github.com/morluto/rea/issues/17536)) ([4496836](https://github.com/morluto/rea/commit/4496836f879e22fdeb8c52790ef6c7e7497f4969))
 * **release:** share reviewed commit resolution ([#16047](https://github.com/morluto/rea/issues/16047)) ([cf93b37](https://github.com/morluto/rea/commit/cf93b37240206a65957f6a0c9763c24175186ce8))
+* remove duplicate Protobuf selector work ([#17833](https://github.com/morluto/rea/issues/17833)) ([74f0d92](https://github.com/morluto/rea/commit/74f0d923abf29e5cd09663f9bfb112fc503aa0a2))
 * render listed IDs in one pass ([#17688](https://github.com/morluto/rea/issues/17688)) ([30c5c84](https://github.com/morluto/rea/commit/30c5c84aed1f28ceb9abf4ad704022e062941c8c))
 * **resources:** reuse artifact cleanup failure composition ([#15459](https://github.com/morluto/rea/issues/15459)) ([b7ad8b4](https://github.com/morluto/rea/commit/b7ad8b4b219b2f26bae78ed4194b9ec966032034))
 * retain computed definition key types ([#17748](https://github.com/morluto/rea/issues/17748)) ([e7ca021](https://github.com/morluto/rea/commit/e7ca021b718f266eafd84f00f0f49cb978fc309d))
