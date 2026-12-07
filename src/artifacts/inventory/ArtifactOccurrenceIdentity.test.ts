@@ -35,17 +35,7 @@ const observeArchive = async (order: readonly string[]) => {
     });
   await writeFile(path, await writer.close());
   const inventory = await inventoryArtifact(path);
-  const evidence = createEvidence(
-    { path, sha256: inventory.manifest.root_sha256, format: "zip" },
-    { id: "rea-artifact-graph", name: "artifact inventory", version: "1" },
-    {
-      operation: "inventory_artifact",
-      parameters: {},
-      result: inventory,
-      confidence: "observed",
-      authority: "shipped-artifact",
-    },
-  );
+  const evidence = zipInventoryEvidence(path, inventory);
   return { inventory, evidence };
 };
 
@@ -126,23 +116,7 @@ describe("content identity and occurrence facts", () => {
       await writeFile(path, await writer.close());
       const inventory = await inventoryArtifact(path);
       const projectionResult = projectAppleInventory(
-        parseArtifactInventoryEvidence([
-          createEvidence(
-            { path, sha256: inventory.manifest.root_sha256, format: "zip" },
-            {
-              id: "rea-artifact-graph",
-              name: "artifact inventory",
-              version: "1",
-            },
-            {
-              operation: "inventory_artifact",
-              parameters: {},
-              result: inventory,
-              confidence: "observed",
-              authority: "shipped-artifact",
-            },
-          ),
-        ]),
+        parseArtifactInventoryEvidence([zipInventoryEvidence(path, inventory)]),
       );
       if (!projectionResult.ok) throw projectionResult.error;
       const projection = projectionResult.value;

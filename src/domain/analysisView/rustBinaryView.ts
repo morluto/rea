@@ -1,7 +1,7 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { completeOrUnknownCoverageSchema } from "../coverage.js";
 import { z } from "zod";
-import { requireMetadataReportSubject } from "./metadataReportSubject.js";
+import { createMetadataReportReader } from "./metadataReportSubject.js";
 import {
   rustBinarySchema,
   rustAuditableMetadataSchema,
@@ -10,10 +10,7 @@ import {
   type RustBinary,
 } from "../rust/rustBinary.js";
 import { ok } from "../result.js";
-import {
-  createAnalysisViewResultReader,
-  type AnalysisViewParent,
-} from "./analysisViewParent.js";
+import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
   type AdmittedView,
@@ -28,7 +25,7 @@ import {
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { filterSet, selectViewRows } from "./selectViewRows.js";
+import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
 
 const count = z.number().int().nonnegative();
 
@@ -90,7 +87,10 @@ export const rustBinaryViewContextSchema = z.strictObject({
   }),
 });
 
-const parseReport = createAnalysisViewResultReader(rustBinarySchema);
+export const readRustMetadataReport = createMetadataReportReader(
+  rustBinarySchema,
+  "Rust parent subject must identify the report's exact artifact.",
+);
 
 const summarize = (
   report: RustBinary,
@@ -153,15 +153,9 @@ export const projectRustBinaryView = (
     return invalidAnalysisView(
       "Rust Evidence supports summary, rust and cyclonedx views.",
     );
-  const parsed = parseReport(parent);
+  const parsed = readRustMetadataReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
-  const subject = requireMetadataReportSubject(
-    parent,
-    report,
-    "Rust parent subject must identify the report's exact artifact.",
-  );
-  if (!subject.ok) return subject;
   const metadata = report.auditable_metadata;
   const unknowns = rustBinaryUnknowns(report);
   const shared = {
@@ -190,21 +184,11 @@ export const projectRustBinaryView = (
       summary,
       coverage: completeWithinViewCoverage(1),
     });
-  if (metadata === null)
-    return ok({
-      kind: "rust" as const,
-      view,
-      ...shared,
-      rust: summary,
-      page: { collection: view.collection, rows: [] },
-      coverage: unavailableViewCoverage(),
-    });
-  const rustPage = <Collection extends "packages" | "edges", Row>(
+  const rustPage = <Collection extends "packages" | "edges", Row, Coverage>(
     collection: Collection,
-    selected: { rows: Row[]; total: number },
-  ) => {
-    const { items, coverage } = selectedViewPage(view.offset, selected);
-    return ok({
+    { items, coverage }: { items: Row[]; coverage: Coverage },
+  ) =>
+    ok({
       kind: "rust" as const,
       view,
       ...shared,
@@ -212,7 +196,11 @@ export const projectRustBinaryView = (
       page: { collection, rows: items },
       coverage,
     });
-  };
+  if (metadata === null)
+    return rustPage(view.collection, {
+      items: [],
+      coverage: unavailableViewCoverage(),
+    });
   const indices = filterSet(view.indices);
   const fields = filterSet<string>(view.fields);
   if (view.collection === "packages") {
@@ -224,31 +212,21 @@ export const projectRustBinaryView = (
         : (row: (typeof metadata.packages)[number]) =>
             (names?.has(row.name) ?? true) &&
             (versions?.has(row.version) ?? true);
-    const projectPackage = (
-      row: (typeof metadata.packages)[number],
-      index: number,
-    ) => ({
-      index,
-      ...((fields?.has("name") ?? true) && { name: row.name }),
-      ...((fields?.has("version") ?? true) && { version: row.version }),
-      ...((fields?.has("source") ?? true) && { source: row.source }),
-      ...((fields?.has("kind") ?? true) && { kind: row.kind }),
-      ...((fields?.has("root") ?? true) && { root: row.root }),
-      ...(fields?.has("dependencies") === true && {
-        dependencies: row.dependencies,
-      }),
-      ...(fields?.has("features") === true && {
-        features: row.features,
-      }),
-    });
+    const defaults = ["name", "version", "source", "kind", "root"];
+    const columns =
+      fields === undefined
+        ? defaults
+        : [...defaults, "dependencies", "features"].filter((field) =>
+            fields.has(field),
+          );
     const selected = selectViewRows(
       metadata.packages,
       view,
       matchPackage,
-      projectPackage,
+      (row, index) => ({ index, ...pickFields(row, columns) }),
       indices,
     );
-    return rustPage("packages", selected);
+    return rustPage("packages", selectedViewPage(view.offset, selected));
   }
   const from = filterSet(view.from_indices);
   const to = filterSet(view.to_indices);
@@ -258,22 +236,15 @@ export const projectRustBinaryView = (
       : (row: (typeof metadata.dependency_edges)[number]) =>
           (from?.has(row.from_index) ?? true) &&
           (to?.has(row.to_index) ?? true);
-  const projectEdge = (
-    row: (typeof metadata.dependency_edges)[number],
-    index: number,
-  ) => ({
-    index,
-    ...((fields?.has("from_index") ?? true) && {
-      from_index: row.from_index,
-    }),
-    ...((fields?.has("to_index") ?? true) && { to_index: row.to_index }),
-  });
+  const columns = ["from_index", "to_index"].filter(
+    (field) => fields?.has(field) ?? true,
+  );
   const selected = selectViewRows(
     metadata.dependency_edges,
     view,
     matchEdge,
-    projectEdge,
+    (row, index) => ({ index, ...pickFields(row, columns) }),
     indices,
   );
-  return rustPage("edges", selected);
+  return rustPage("edges", selectedViewPage(view.offset, selected));
 };

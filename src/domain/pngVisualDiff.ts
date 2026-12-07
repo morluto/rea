@@ -14,6 +14,7 @@ import {
   createPngChunkReader,
   hasPngSignature,
   readPngIhdrFacts,
+  type PngIhdrFacts,
 } from "./pngHeader.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { fixedAllowanceOptions } from "./fixedAllowanceRemediation.js";
@@ -130,7 +131,7 @@ const parsePng = (
     throw new TypeError("Invalid PNG signature");
   const readChunk = createPngChunkReader(bytes);
   let offset = 8;
-  let header: ReturnType<typeof parseHeader> | undefined;
+  let header: PngIhdrFacts | undefined;
   const compressed: Buffer[] = [];
   let sawEnd = false;
   let sawPalette = false;
@@ -148,7 +149,9 @@ const parsePng = (
     if (type === "IHDR") {
       if (offset !== 8 || header !== undefined)
         throw new TypeError("Invalid PNG header order");
-      header = parseHeader(data);
+      const parsed = readPngIhdrFacts(data);
+      if (!parsed.ok) throw new TypeError(parsed.error);
+      header = parsed.value;
     } else if (header === undefined)
       throw new TypeError("Invalid PNG header order");
     else if (type === "tRNS") {
@@ -215,7 +218,11 @@ const parsePng = (
       "png",
       unsupportedReason,
     );
-  if (!header.supported)
+  if (
+    header.bitDepth !== 8 ||
+    (header.colorType !== 2 && header.colorType !== 6) ||
+    header.interlaceMethod !== 0
+  )
     throw unsupportedTarget(
       "compare_web_screenshots",
       field,
@@ -223,14 +230,14 @@ const parsePng = (
       "PNG encoding is not supported for pixel comparison.",
     );
   const pixels = BigInt(header.width) * BigInt(header.height);
+  const channels = header.colorType === 6 ? 4 : 3;
   const expectedRawBytes =
-    (BigInt(header.width) * BigInt(header.channels) + 1n) *
-    BigInt(header.height);
+    (BigInt(header.width) * BigInt(channels) + 1n) * BigInt(header.height);
   return {
     bytes,
     width: header.width,
     height: header.height,
-    channels: header.channels,
+    channels,
     compressed,
     transparentColor,
     expectedRawBytes,
@@ -375,24 +382,6 @@ const inflatePng = (compressed: Buffer, maxOutputLength: number): Buffer => {
       throw new TypeError("Invalid PNG image data", { cause });
     throw cause;
   }
-};
-
-const parseHeader = (data: Buffer) => {
-  const parsed = readPngIhdrFacts(data);
-  if (!parsed.ok) throw new TypeError(parsed.error);
-  const { width, height, bitDepth, colorType, interlaceMethod } = parsed.value;
-  return {
-    width,
-    height,
-    colorType,
-    bitDepth,
-    interlace: interlaceMethod,
-    channels: colorType === 6 ? 4 : 3,
-    supported:
-      bitDepth === 8 &&
-      (colorType === 2 || colorType === 6) &&
-      interlaceMethod === 0,
-  };
 };
 
 const unfilter = (

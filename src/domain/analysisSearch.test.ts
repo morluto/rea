@@ -7,6 +7,18 @@ import {
   matchProcedureNames,
 } from "./analysisSearch.js";
 
+const predicate = (
+  pattern: string,
+  mode: "literal" | "regex",
+  caseSensitive: boolean,
+) =>
+  analysisSearchPredicate({
+    pattern,
+    mode,
+    case_sensitive: caseSensitive,
+    document: undefined,
+  });
+
 it("uses Unicode simple case folding for literal substrings", () => {
   const matchesSigma = literalSubstringPredicate("Σ", false);
   expect(matchesSigma("ΟΣ")).toBe(true);
@@ -27,30 +39,11 @@ it.each([
 ])(
   "retains native literal match %s in %s when case is ignored",
   (pattern, value) => {
-    expect(
-      analysisSearchPredicate({
-        pattern,
-        mode: "literal",
-        case_sensitive: false,
-        document: undefined,
-      })(value),
-    ).toBe(true);
-    expect(
-      analysisSearchPredicate({
-        pattern,
-        mode: "literal",
-        case_sensitive: true,
-        document: undefined,
-      })(value),
-    ).toBe(value.includes(pattern));
-    expect(
-      analysisSearchPredicate({
-        pattern,
-        mode: "regex",
-        case_sensitive: false,
-        document: undefined,
-      })(value),
-    ).toBe(true);
+    expect(predicate(pattern, "literal", false)(value)).toBe(true);
+    expect(predicate(pattern, "literal", true)(value)).toBe(
+      value.includes(pattern),
+    );
+    expect(predicate(pattern, "regex", false)(value)).toBe(true);
   },
 );
 
@@ -64,28 +57,16 @@ it.each([
 ] as const)(
   "keeps insensitive literal syntax for %s in %s",
   (pattern, value, expected) => {
-    const common = { pattern, document: undefined, mode: "literal" as const };
-    expect(
-      analysisSearchPredicate({ ...common, case_sensitive: false })(value),
-    ).toBe(expected);
-    expect(
-      analysisSearchPredicate({ ...common, case_sensitive: true })(value),
-    ).toBe(value.includes(pattern));
+    expect(predicate(pattern, "literal", false)(value)).toBe(expected);
+    expect(predicate(pattern, "literal", true)(value)).toBe(
+      value.includes(pattern),
+    );
   },
 );
 
 it("keeps explicit regex semantics and invalid-pattern input errors", () => {
-  const common = {
-    document: undefined,
-    mode: "regex" as const,
-    case_sensitive: false,
-  };
-  expect(
-    analysisSearchPredicate({ ...common, pattern: "^\u03c3$" })("\u03c2"),
-  ).toBe(true);
-  expect(() => analysisSearchPredicate({ ...common, pattern: "[" })).toThrow(
-    "search",
-  );
+  expect(predicate("^\u03c3$", "regex", false)("\u03c2")).toBe(true);
+  expect(() => predicate("[", "regex", false)).toThrow("search");
 });
 
 it("preserves single-alias matches, primary fallback and duplicate ordering", () => {
@@ -106,14 +87,7 @@ it("preserves single-alias matches, primary fallback and duplicate ordering", ()
 it("handles empty patterns and Unicode simple case folding boundaries", () => {
   expect(literalSubstringPredicate("", false)("")).toBe(true);
   expect(literalSubstringPredicate("", false)("Δelta")).toBe(true);
-  expect(
-    analysisSearchPredicate({
-      pattern: "",
-      mode: "regex",
-      case_sensitive: false,
-      document: undefined,
-    })(""),
-  ).toBe(true);
+  expect(predicate("", "regex", false)("")).toBe(true);
   expect(literalSubstringPredicate("::123", false)("ns::123_fn")).toBe(true);
   expect(literalSubstringPredicate("::123", false)("ns:123_fn")).toBe(false);
   // Kelvin sign (U+212A) and long s (U+017F) fold to k/s under ECMAScript iu,

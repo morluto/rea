@@ -11,6 +11,7 @@ import {
 import { selectedHomeDirectorySettings } from "../config/homeDirectory.js";
 import { ok, err, type Result } from "../domain/result.js";
 import { macosMajorVersion } from "../domain/macosVersion.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import type { HopperReleaseError } from "./HopperReleaseFeed.js";
 import {
   hopperSetupSupport,
@@ -18,7 +19,6 @@ import {
   supportsReaHost,
 } from "./LinuxHopper.js";
 import { linuxHopperReleaseCacheLocationSettings } from "./LinuxHopperCacheDirectory.js";
-import { isDesktopBuildCheck } from "../domain/doctorProviderIds.js";
 import type {
   DoctorHost,
   DoctorProviderConfiguration,
@@ -218,49 +218,6 @@ const staticSetting = (
   return { [name]: { value, source } };
 };
 
-/** Evaluate core health while treating unconfigured providers as optional. */
-export const doctorHealthy = (
-  checks: readonly DoctorCheck[],
-  providers: {
-    readonly hopperAvailable: boolean;
-    readonly hopperConfigured: boolean;
-    readonly providerInspections:
-      | readonly DoctorProviderInspection[]
-      | undefined;
-  },
-): boolean => {
-  const audited = checks.filter(({ name }) => !isDesktopBuildCheck(name));
-  if (providers.providerInspections === undefined)
-    return audited.every(({ ok }) => ok);
-  const providerChecks = audited.filter(
-    ({ name }) =>
-      name.startsWith("hopper") ||
-      providers.providerInspections?.some((inspection) =>
-        providerCheckName(inspection.id, name),
-      ) === true,
-  );
-  const coreHealthy = audited
-    .filter((candidate) => !providerChecks.includes(candidate))
-    .every(({ ok }) => ok);
-  const configuredProvidersHealthy = providerChecks
-    .filter(({ name }) => {
-      // Validate the supplied setting independently of provider discovery.
-      if (name === "hopper-startup-timeout") return true;
-      if (name.startsWith("hopper")) return providers.hopperConfigured;
-      return providers.providerInspections?.some(
-        (inspection) =>
-          inspection.configured && providerCheckName(inspection.id, name),
-      );
-    })
-    .every(({ ok }) => ok);
-  return (
-    coreHealthy &&
-    configuredProvidersHealthy &&
-    (providers.hopperAvailable ||
-      providers.providerInspections.some(({ available }) => available))
-  );
-};
-
 /** Runtime support follows the shared rule, which judges Bun by its Node.js compatibility. */
 export const nodeCheck = ({
   runtime,
@@ -269,28 +226,23 @@ export const nodeCheck = ({
     remediation: `Install ${SUPPORTED_NODE_VERSION_PROSE}.`,
     classification: "missing_dependency",
   } as const;
-  if (runtime.id === "node")
-    return {
-      ...check(
-        "node",
-        supportsJavaScriptRuntime(runtime),
-        runtime.version,
-        failure,
-      ),
-      details: { runtime: "node", version: runtime.version },
-    };
+  const isNode = runtime.id === "node";
   return {
     ...check(
       "node",
       supportsJavaScriptRuntime(runtime),
-      `Bun ${runtime.version} (Node.js ${runtime.nodeCompatibilityVersion} compatibility)`,
+      isNode
+        ? runtime.version
+        : `Bun ${runtime.version} (Node.js ${runtime.nodeCompatibilityVersion} compatibility)`,
       failure,
     ),
-    details: {
-      runtime: "bun",
-      version: runtime.version,
-      node_compatibility_version: runtime.nodeCompatibilityVersion,
-    },
+    details: isNode
+      ? { runtime: "node", version: runtime.version }
+      : {
+          runtime: "bun",
+          version: runtime.version,
+          node_compatibility_version: runtime.nodeCompatibilityVersion,
+        },
   };
 };
 
@@ -412,7 +364,10 @@ const hopperRemediation = (
     return "Unset or update HOPPER_LAUNCHER_PATH to an executable Hopper launcher.";
   if (support?.supported === false)
     return `Automated Hopper setup is unavailable on this host: ${support.remediation} Configure a supported provider such as Ghidra or IDA, or set HOPPER_LAUNCHER_PATH to an existing launcher.`;
-  return "Run rea setup to install Hopper, or set HOPPER_LAUNCHER_PATH.";
+  return toolSetupRemediation(
+    "hopper",
+    "Run rea setup to install Hopper, or set HOPPER_LAUNCHER_PATH.",
+  );
 };
 
 const optionalHopperStartupTimeoutCheck = (
@@ -600,6 +555,3 @@ const hopperVerificationRemediation = (
   error.reason === "unsupported_hopper_build"
     ? unsupportedHopperRemediation(configured)
     : `Hopper publisher verification could not complete: ${error.message} Resolve the reported verification failure, then rerun rea doctor.`;
-
-const providerCheckName = (providerId: string, name: string): boolean =>
-  name === providerId || name.startsWith(`${providerId}-`);

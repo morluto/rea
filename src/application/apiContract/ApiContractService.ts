@@ -1,10 +1,6 @@
-import { getHeapStatistics } from "node:v8";
 import type { ArtifactResourceScope } from "../../resources/index.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import {
-  AnalysisInputError,
-  AnalysisResourceConstraintError,
-} from "../../domain/analysisErrorCore.js";
+import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import type { Evidence } from "../../domain/evidence.js";
 import { jsonValueValidationSteps } from "../../domain/jsonValue.js";
 import { err, ok, type Result } from "../../domain/result.js";
@@ -19,10 +15,12 @@ import {
 } from "../../domain/apiContract/apiContractQuery.js";
 import { parseApiContractSteps } from "../../domain/apiContract/parseApiContract.js";
 import { parseAnalysisInput } from "../AnalysisInput.js";
-import { nativeJsonParseRequiredBytes } from "../JsonInputFile.js";
 import { parseUtf8Json } from "../Utf8JsonInput.js";
 import { apiContractEvidence } from "./ApiContractEvidence.js";
-import { readApiContract } from "./ApiContractRead.js";
+import {
+  apiContractParseMemoryFailure,
+  readApiContract,
+} from "./ApiContractRead.js";
 import { completeApiContractSteps } from "./ApiContractTraversal.js";
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
 
@@ -35,26 +33,12 @@ const decodeDocument = (
   bytes: Buffer,
   path: string,
 ): Result<unknown, AnalysisError> => {
-  const required = nativeJsonParseRequiredBytes(bytes.length);
-  const available = getHeapStatistics().total_available_size;
-  if (required > available)
-    return err(
-      new AnalysisResourceConstraintError(
-        operation,
-        "memory",
-        "Insufficient parser headroom for the admitted JSON representation expansion.",
-        {
-          input_bytes: bytes.length,
-          required_bytes: required,
-          available_heap_bytes: available,
-        },
-        {
-          measuredExhaustion: true,
-          remediationAction:
-            "Select a smaller complete document or free parser memory; paging a reply does not reduce JSON parsing work.",
-        },
-      ),
-    );
+  const memoryFailure = apiContractParseMemoryFailure(
+    bytes.length,
+    "Insufficient parser headroom for the admitted JSON representation expansion.",
+    "Select a smaller complete document or free parser memory; paging a reply does not reduce JSON parsing work.",
+  );
+  if (memoryFailure !== undefined) return err(memoryFailure);
   try {
     const parsed = parseUtf8Json(bytes, operation, path);
     return parsed.ok

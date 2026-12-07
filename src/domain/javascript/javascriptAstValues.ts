@@ -629,6 +629,15 @@ const indexMemberMayOwn = (
     : (member.firstSpread >= 0 && index >= member.firstSpread) ||
       (index < member.elements.length && member.elements[index] != null));
 
+const staticPropertyResult = (
+  property: t.ObjectProperty | t.ObjectMethod,
+): StaticObjectProperty => {
+  const value = objectDataPropertyValue(property);
+  return value === undefined
+    ? { status: "dynamic" }
+    : { status: "explicit", property, value };
+};
+
 const readStaticObjectProperty = (
   source: StaticObjectPropertySource,
   name: string,
@@ -662,10 +671,7 @@ const readStaticObjectProperty = (
     const { property, key } = member;
     if (key === null) return { status: "dynamic" };
     if (key !== name) continue;
-    const value = objectDataPropertyValue(property);
-    return value === undefined
-      ? { status: "dynamic" }
-      : { status: "explicit", property, value };
+    return staticPropertyResult(property);
   }
   return prototypeMaySupply ? { status: "dynamic" } : { status: "missing" };
 };
@@ -715,14 +721,7 @@ const indexStaticObjectProperties = (
       fallback = "dynamic";
       break;
     } else if (!properties.has(member.key)) {
-      const { property, key } = member;
-      const value = objectDataPropertyValue(property);
-      properties.set(
-        key,
-        value === undefined
-          ? { status: "dynamic" }
-          : { status: "explicit", property, value },
-      );
+      properties.set(member.key, staticPropertyResult(member.property));
     }
   }
   return (name) =>

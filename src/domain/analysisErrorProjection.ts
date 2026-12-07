@@ -1,4 +1,5 @@
 import { projectArtifactIntegrityDetails } from "./artifactIntegrity.js";
+import type { AnalysisErrorProjectionTags } from "./analysisErrorProjectionSchema.js";
 import {
   cleanupRetryRecovery,
   cleanupRetryRemediation,
@@ -83,6 +84,21 @@ const relatedInputDetails = (
     : { related_providers: [...related.providers] }),
 });
 
+const projectTopLevelError = (
+  error: AnalysisError,
+  callerLifetime: AnalysisCallerLifetime,
+  omit?: "captured-output" | "partial-observation",
+): AnalysisErrorProjection =>
+  projectError(
+    error,
+    {
+      capturedOutput: omit !== "captured-output",
+      partialObservation: omit !== "partial-observation",
+      secondary: true,
+    },
+    callerLifetime,
+  );
+
 /**
  * Project expected failures into exhaustive, secret-safe caller fields. The
  * default describes a continuing caller, such as an MCP connection, and is
@@ -93,46 +109,21 @@ const relatedInputDetails = (
 export const projectAnalysisError = (
   error: AnalysisError,
   callerLifetime: AnalysisCallerLifetime = "continuing",
-): AnalysisErrorProjection =>
-  projectError(
-    error,
-    {
-      capturedOutput: true,
-      partialObservation: true,
-      secondary: true,
-    },
-    callerLifetime,
-  );
+): AnalysisErrorProjection => projectTopLevelError(error, callerLifetime);
 
 /** Cleanup history references output retained by its enclosing error owner. */
 export const projectAnalysisErrorWithoutCapturedOutput = (
   error: AnalysisError,
   callerLifetime: AnalysisCallerLifetime = "continuing",
 ): AnalysisErrorProjection =>
-  projectError(
-    error,
-    {
-      capturedOutput: false,
-      partialObservation: true,
-      secondary: true,
-    },
-    callerLifetime,
-  );
+  projectTopLevelError(error, callerLifetime, "captured-output");
 
 /** Bounded fallback when the completed observation itself cannot be delivered. */
 export const projectAnalysisErrorWithoutPartialObservation = (
   error: AnalysisError,
   callerLifetime: AnalysisCallerLifetime = "continuing",
 ): AnalysisErrorProjection =>
-  projectError(
-    error,
-    {
-      capturedOutput: true,
-      partialObservation: false,
-      secondary: true,
-    },
-    callerLifetime,
-  );
+  projectTopLevelError(error, callerLifetime, "partial-observation");
 
 export interface UnretainedEvidenceCandidate {
   readonly field: "partial_observation" | "completed_observation";
@@ -970,6 +961,14 @@ const lifecycleErrorDetails = (
       ...(error.probedPaths === undefined
         ? {}
         : { probed_paths: [...error.probedPaths] }),
+      ...(error.observedContent === undefined
+        ? {}
+        : {
+            file_bytes: error.observedContent.fileBytes,
+            leading_bytes: Buffer.from(
+              error.observedContent.leadingBytes,
+            ).toString("hex"),
+          }),
       ...(error.systemCode === undefined
         ? {}
         : { system_code: error.systemCode, boundary: "filesystem-read" }),
@@ -980,41 +979,8 @@ const lifecycleErrorDetails = (
 export interface AnalysisErrorProjection extends Readonly<
   Record<string, JsonValue>
 > {
-  readonly code:
-    | "invalid_request"
-    | "access_denied"
-    | "artifact_changed"
-    | "unreadable_output"
-    | "capability_unavailable"
-    | "unsupported_target"
-    | "provider_unavailable"
-    | "provider_timeout"
-    | "resource_constraint"
-    | "cancelled"
-    | "artifact_integrity_mismatch"
-    | "artifact_operation_failed"
-    | "evidence_integrity_mismatch"
-    | "partial"
-    | "target_integrity_mismatch"
-    | "input_conflict"
-    | "host_io_failed"
-    | "process_capture_failed"
-    | "cleanup_incomplete"
-    | "revision_conflict"
-    | "configuration_invalid"
-    | "target_unavailable"
-    | "execution_failure";
-  readonly category:
-    | "invalid_input"
-    | "unsupported_provider"
-    | "unsupported_target"
-    | "integrity_mismatch"
-    | "partial"
-    | "cancelled"
-    | "timeout"
-    | "resource_constraint"
-    | "unavailable"
-    | "execution_failure";
+  readonly code: AnalysisErrorProjectionTags["code"];
+  readonly category: AnalysisErrorProjectionTags["category"];
   readonly message: string;
   /** True exactly when `retry_class` is `same_call`. */
   readonly retryable: boolean;

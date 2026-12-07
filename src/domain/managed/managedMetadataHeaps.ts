@@ -55,6 +55,14 @@ export class MetadataRowCursor {
     return size === 2 ? this.u16() : this.u32();
   }
 
+  readString(layout: ManagedMetadataLayout): string {
+    return readMetadataString(
+      this.#reader.bytes,
+      layout,
+      this.readIndex(layout.stringIndexSize),
+    );
+  }
+
   private require(length: number): void {
     const offset = this.#offset;
     if (
@@ -311,13 +319,10 @@ export const readMetadataUserString = (
   const start = heap.offset + index;
   const decoded = compressedLength(bytes, start, scope, "userString");
   const content = start + decoded.prefix;
+  const invalidUserString = (detail: string) =>
+    managedFailure("invalid-string", scope, detail, start);
   if (content > heap.offset + heap.size - decoded.length)
-    throw managedFailure(
-      "invalid-string",
-      scope,
-      "User string leaves #US",
-      start,
-    );
+    throw invalidUserString("User string leaves #US");
   const budget = managedDecodeBudget(layout);
   // A wider length prefix than the value needs still reads unambiguously, so
   // it is reported like the flag rather than discarding the literal. It is
@@ -340,19 +345,13 @@ export const readMetadataUserString = (
   if (index === 0) {
     if (decoded.length === 0)
       return { offset: start, value: "", issues: conformance() };
-    throw managedFailure(
-      "invalid-string",
-      scope,
+    throw invalidUserString(
       `#US offset 0 is the reserved empty entry, but it encodes ${String(decoded.length)} byte(s)`,
-      start,
     );
   }
   if (decoded.length % 2 !== 1)
-    throw managedFailure(
-      "invalid-string",
-      scope,
+    throw invalidUserString(
       "User string length is not UTF-16 code units plus one terminal flag byte",
-      start,
     );
   const units = (decoded.length - 1) / 2;
   // Admit the literal before scanning it: JSON spends at most six bytes per

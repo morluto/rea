@@ -1,4 +1,4 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { nativeViewParentContext } from "./nativeViewContext.js";
 import {
   filterSet,
   pickSourceOrderedFields,
@@ -20,7 +20,6 @@ import {
   nativeDolLoadImageSchema,
 } from "../native/nativeLoadImage.js";
 import { nativeAddressObservationSchema } from "../native/nativeAddress.js";
-import { jsonValueSchema } from "../jsonValue.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -122,48 +121,27 @@ export const nativeLoadImageViewItemsSchema = z.discriminatedUnion(
   ],
 );
 
+const verificationDetails = { observations: true, limitations: true } as const;
+const verificationWithChecks = {
+  ...verificationDetails,
+  checks: true,
+} as const;
+
 // Keep the format owner's verification states and small identity facts. A
 // measured unsupported format must never become a verified empty check set.
 export const nativeLoadImageSummarySchema = z.strictObject({
   verification: z.union([
-    nativeUnsupportedLoadImageSchema.omit({
-      observations: true,
-      limitations: true,
-    }),
-    nativeDosMzLoadImageSchema.omit({
-      observations: true,
-      limitations: true,
-      checks: true,
-    }),
-    nativeDosComVerifiedComLoaderLoadImageSchema.omit({
-      observations: true,
-      limitations: true,
-      checks: true,
-    }),
-    nativeDosComVerifiedBinaryLoaderLoadImageSchema.omit({
-      observations: true,
-      limitations: true,
-      checks: true,
-    }),
-    nativeDosComMismatchLoadImageSchema.omit({
-      observations: true,
-      limitations: true,
-      checks: true,
-    }),
-    nativeRawLoadImageSchema.omit({
-      observations: true,
-      limitations: true,
-      checks: true,
-    }),
-    nativeSegmentsLoadImageSchema.omit({
-      observations: true,
-      limitations: true,
-      checks: true,
-    }),
+    nativeUnsupportedLoadImageSchema.omit(verificationDetails),
+    nativeDosMzLoadImageSchema.omit(verificationWithChecks),
+    nativeDosComVerifiedComLoaderLoadImageSchema.omit(verificationWithChecks),
+    nativeDosComVerifiedBinaryLoaderLoadImageSchema.omit(
+      verificationWithChecks,
+    ),
+    nativeDosComMismatchLoadImageSchema.omit(verificationWithChecks),
+    nativeRawLoadImageSchema.omit(verificationWithChecks),
+    nativeSegmentsLoadImageSchema.omit(verificationWithChecks),
     nativeDolLoadImageSchema.omit({
-      observations: true,
-      limitations: true,
-      checks: true,
+      ...verificationWithChecks,
       sections: true,
     }),
   ]),
@@ -229,11 +207,7 @@ export const projectNativeLoadImageView = (
   const report = parsed.value;
   const observed = report.observations;
   const { observations: _, limitations, ...verification } = report;
-  const {
-    checks: __,
-    sections: ___,
-    ...smallVerification
-  } = {
+  const { checks, sections, ...smallVerification } = {
     checks: undefined,
     sections: undefined,
     ...verification,
@@ -248,11 +222,7 @@ export const projectNativeLoadImageView = (
     ...identity
   } = observed;
   const shared = {
-    ...viewParentIdentity(parent, "inspect_native_load_image"),
-    artifact: parent.artifact ?? null,
-    source_provider: parent.provider ?? null,
-    source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,
-    source_parameters: jsonValueSchema.parse(parent.parameters ?? null),
+    ...nativeViewParentContext(parent, "inspect_native_load_image"),
     limitations: boundedViewLimitations(parent, limitations),
     unknowns: [
       "Counts and pages describe retained provider observations, not complete runtime mappings or relocation behavior.",
@@ -275,8 +245,8 @@ export const projectNativeLoadImageView = (
           entry_points: entry_points.length,
           entry_context: entry_context.length,
           metadata_recovery: metadata_recovery?.length ?? null,
-          checks: "checks" in report ? report.checks.length : null,
-          sections: "sections" in report ? report.sections.length : null,
+          checks: checks?.length ?? null,
+          sections: sections?.length ?? null,
         },
       },
       coverage: completeWithinViewCoverage(1),
@@ -284,13 +254,9 @@ export const projectNativeLoadImageView = (
 
   const selected =
     view.collection === "checks"
-      ? "checks" in report
-        ? report.checks
-        : undefined
+      ? checks
       : view.collection === "sections"
-        ? "sections" in report
-          ? report.sections
-          : undefined
+        ? sections
         : observed[view.collection];
   const page = selected === undefined ? undefined : selectRows(selected, view);
   return ok({

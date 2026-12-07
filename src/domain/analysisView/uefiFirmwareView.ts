@@ -1,5 +1,5 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
-import { exactNames, indexedRow, pageLimit } from "./uefiViewSelection.js";
+import { exactNames, matchesName, pageLimit } from "./uefiViewSelection.js";
 import { namedCounts } from "./analysisViewCounts.js";
 import { z } from "zod";
 import { boundedList } from "../boundedList.js";
@@ -15,11 +15,11 @@ import {
   type UefiSectionRecord,
 } from "../uefi/uefiFirmwareAnalysis.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { selectViewRows } from "./selectViewRows.js";
+import { indexedRow, selectViewRows } from "./selectViewRows.js";
 import {
   boundedViewLimitations,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  selectedViewPage,
 } from "./analysisViewCoverage.js";
 import {
   createAnalysisViewResultReader,
@@ -239,12 +239,9 @@ const fileFilter = (view: FilesView) =>
   view.volume_path === undefined
     ? undefined
     : ({ volume, file }: FileEntry): boolean =>
-        (view.guids === undefined || view.guids.includes(file.guid)) &&
-        (view.ui_names === undefined ||
-          (file.ui_string !== null &&
-            view.ui_names.includes(file.ui_string))) &&
-        (view.type_names === undefined ||
-          view.type_names.includes(file.type_name)) &&
+        matchesName(view.guids, file.guid) &&
+        matchesName(view.ui_names, file.ui_string) &&
+        matchesName(view.type_names, file.type_name) &&
         (view.volume_path === undefined || view.volume_path === volume);
 
 const sectionFilter = (view: SectionsView) =>
@@ -252,8 +249,7 @@ const sectionFilter = (view: SectionsView) =>
     ? undefined
     : ({ file, section }: SectionEntry): boolean =>
         (view.file_path === undefined || view.file_path === file) &&
-        (view.type_names === undefined ||
-          view.type_names.includes(section.type_name));
+        matchesName(view.type_names, section.type_name);
 
 const fileRowOf = ({ volume, file }: FileEntry, index: number) => {
   const { sections, ...rest } = file;
@@ -354,13 +350,11 @@ export const projectUefiFirmwareView = (
       summary: firmwareSummary(r, index),
       coverage: completeWithinViewCoverage(r.firmware_volumes.length),
     });
-  const { rows, total } = selectedRows(view, r, index);
   return ok({
     ...shared,
     kind: "uefi-firmware" as const,
     view,
     uefi_firmware: index.context,
-    items: rows,
-    coverage: pageViewCoverage(view.offset, rows.length, total),
+    ...selectedViewPage(view.offset, selectedRows(view, r, index)),
   });
 };

@@ -8,6 +8,7 @@ import type { EspFlashSelection } from "../domain/firmware/espFlashLocation.js";
 import { ANDROID_OTA_PAYLOAD_LIMITATIONS } from "../domain/firmware/androidOtaPayload.js";
 import { ANDROID_SPARSE_IMAGE_LIMITATIONS } from "../domain/firmware/androidSparseImage.js";
 import { ESP_IMAGE_LIMITATIONS } from "../domain/firmware/espImageFacts.js";
+import { MCUBOOT_INVENTORY_SCOPE } from "../domain/firmware/mcuboot.js";
 import { UBI_IMAGE_LIMITATIONS } from "../domain/firmware/ubiImage.js";
 import {
   ZIP_PACKAGE_FORMATS,
@@ -41,14 +42,21 @@ import {
 import { EspImageArtifactReader } from "./EspImageArtifactReader.js";
 import { SwfArtifactReader } from "./SwfArtifactReader.js";
 import { FitArtifactReader } from "./FitArtifactReader.js";
+import { McubootArtifactReader } from "./McubootArtifactReader.js";
 import type { GodotPckAdmission } from "./GodotPckLocation.js";
 import { GodotPckArtifactReader } from "./GodotPckArtifactReader.js";
 import { InesArtifactReader } from "./InesArtifactReader.js";
+import {
+  GameBoyRomArtifactReader,
+  GbaRomArtifactReader,
+} from "./HandheldRomArtifactReader.js";
 import { MegaDriveRomArtifactReader } from "./MegaDriveRomArtifactReader.js";
 import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
+import { PsxExeArtifactReader } from "./PsxExeArtifactReader.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
 import { Image4ArtifactReader } from "./Image4ArtifactReader.js";
+import { MqlProgramArtifactReader } from "./MqlProgramArtifactReader.js";
 import { QualcommMbnArtifactReader } from "./QualcommMbnArtifactReader.js";
 import { HexRecordArtifactReader } from "./HexRecordArtifactReader.js";
 import { MachOSliceArtifactReader } from "./MachOSliceArtifactReader.js";
@@ -75,6 +83,9 @@ import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
 import { ArArtifactReader } from "./ArArtifactReader.js";
+import { DotnetAssemblyArtifactReader } from "./DotnetAssemblyArtifactReader.js";
+import type { DotnetAssemblyAdmission } from "./dotnet/DotnetAssemblyAdmission.js";
+import { DotnetResourcesArtifactReader } from "./DotnetResourcesArtifactReader.js";
 import { TarArtifactReader } from "./tar/TarArtifactReader.js";
 import {
   GpuAssetArtifactReader,
@@ -105,11 +116,6 @@ export interface ArtifactReaderConstruction {
    * and the container's own bytes; universal Mach-O lipo records consume it.
    */
   readonly integrity?: ArtifactIntegrityPolicyName | undefined;
-  /**
-   * First per-record header a windowed reader retains. Only a page of the
-   * `format_record_headers` view sets it; inventory always starts at 0.
-   */
-  readonly recordHeaderStart?: number | undefined;
 }
 
 export interface FormatDescriptor {
@@ -149,6 +155,10 @@ function admittedAs(
   kind: "asar",
   options: ArtifactReaderConstruction,
 ): AsarAdmission | ReturnType<typeof sourceOf>;
+function admittedAs(
+  kind: "dotnet-assembly",
+  options: ArtifactReaderConstruction,
+): DotnetAssemblyAdmission | ReturnType<typeof sourceOf>;
 function admittedAs(
   kind: "dotnet-bundle",
   options: ArtifactReaderConstruction,
@@ -283,13 +293,17 @@ function container<Id extends ArtifactFormatId>(
     : withReader(id, capabilities, createReader);
 }
 
+const EXTRACTABLE_ROLE_CONTAINER = {
+  roleContainer: true,
+  retainClassifiedSource: true,
+  extractable: true,
+  absentInventory: "unavailable",
+} as const satisfies Partial<FormatCapabilities>;
+
 /** GPU asset containers: declared header facts and stored regions, nothing decoded. */
 const gpuAsset = <Id extends GpuAssetFormat>(id: Id) =>
   container(id, {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "GPU asset inventory reports declared header fields and the byte regions they name. Texture, mesh and image payloads are not decoded or decompressed.",
     createReader: (path, options) =>
@@ -299,10 +313,7 @@ const gpuAsset = <Id extends GpuAssetFormat>(id: Id) =>
 /** Media asset containers: declared header facts and stored regions, nothing decoded. */
 const mediaAsset = <Id extends MediaAssetFormat>(id: Id) =>
   container(id, {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "Media asset inventory reports declared header fields and the byte regions they name. Audio, video and pipeline-cache payloads are not decoded.",
     createReader: (path, options) =>
@@ -316,10 +327,7 @@ const mediaAsset = <Id extends MediaAssetFormat>(id: Id) =>
 
 const switchExecutable = <Id extends "nso" | "nro">(id: Id) =>
   container(id, {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       id === "nso"
         ? "NSO inventory reports header facts and text, rodata and data segments. LZ4-compressed segments are decompressed within artifact_limits.expanded_bytes and hashed against the header; code is not disassembled or executed."
@@ -334,6 +342,18 @@ const switchExecutable = <Id extends "nso" | "nro">(id: Id) =>
   });
 
 const NON_ZIP_FORMATS = {
+  "dotnet-assembly": container("dotnet-assembly", {
+    retainClassifiedSource: true,
+    absentInventory: "root",
+    readerLimitation:
+      ".NET assembly inventory lists each manifest resource embedded in the CLI Resources directory as its stored bytes; nothing is decoded, and linked resources are named but live in other files.",
+    createReader: (path, options) =>
+      new DotnetAssemblyArtifactReader(
+        path,
+        admittedAs("dotnet-assembly", options),
+        options.readerLimits?.dotnet_assembly,
+      ),
+  }),
   "dotnet-bundle": container("dotnet-bundle", {
     retainClassifiedSource: true,
     absentInventory: "root",
@@ -375,10 +395,7 @@ const NON_ZIP_FORMATS = {
       new NativeDmgArtifactReader(path, options.environment),
   }),
   pkg: container("pkg", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "macOS flat installer inventory reads the XAR header, zlib TOC, Distribution/PackageInfo, gzip cpio Scripts and gzip cpio Payload members. XAR signatures are not verified. pbzx/xz payloads, Bom contents and installer JavaScript are not decoded or executed.",
     createReader: (path, options) =>
@@ -418,10 +435,7 @@ const NON_ZIP_FORMATS = {
     },
   }),
   ines: container("ines", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     createReader: (path, options) => {
       const source = sourceOf(options);
       if (source === undefined)
@@ -434,10 +448,7 @@ const NON_ZIP_FORMATS = {
     },
   }),
   "godot-pck": container("godot-pck", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "PCK inventory establishes packaged bytes and metadata; scenes, binary resources, GDScript bytecode and runtime signal behavior were not decoded.",
     createReader: (path, options) =>
@@ -449,20 +460,14 @@ const NON_ZIP_FORMATS = {
       ),
   }),
   unityfs: container("unityfs", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "UnityFS inventory establishes packaged bytes and metadata; serialized objects, textures, meshes and runtime asset behavior were not decoded.",
     createReader: (path, options) =>
       new UnityFsArtifactReader(path, sourceOf(options)),
   }),
   wxapkg: container("wxapkg", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "wxapkg inventory establishes packaged member names and stored bytes; wxml/wxss sources, compiled bundles and runtime behavior are not reconstructed. V1MMWX-encrypted packages are unsupported.",
     createReader: (path, options) =>
@@ -474,20 +479,25 @@ const NON_ZIP_FORMATS = {
       ),
   }),
   ar: container("ar", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "Unix ar inventory reports stored members and thin archive references. Archive symbol tables are counted and external members are never opened.",
     createReader: (path, options) =>
       new ArArtifactReader(path, sourceOf(options), options.readerLimits?.ar),
   }),
+  "dotnet-resources": container("dotnet-resources", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      ".NET resource set inventory lists each named resource as a member: strings as their UTF-8 bytes, byte arrays and streams as their payload, primitives as their stored bytes with a decoded value. Serialized objects are listed by type name and never deserialized.",
+    createReader: (path, options) =>
+      new DotnetResourcesArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.dotnet_resources,
+      ),
+  }),
   tar: container("tar", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "tar inventory lists ustar, pax and GNU members of a plain or gzip-compressed tar stream. Hard links, devices, FIFOs and sparse members are reported as omissions and not read; member bytes are not interpreted.",
     createReader: (path, options) =>
@@ -498,11 +508,30 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.tar,
       ),
   }),
+  "game-boy-rom": container("game-boy-rom", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "Game Boy ROM inventory reports the cartridge header at 0x100..0x150: entry code, boot logo match, title, CGB and SGB flags, cartridge type, declared ROM and RAM sizes, licensee codes, version, and the declared and computed header and global checksums. header.bin and program.bin are stored ranges. Nothing is executed or patched; a checksum, logo or size disagreement is a limitation.",
+    createReader: (path, options) =>
+      new GameBoyRomArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  "gba-rom": container("gba-rom", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "Game Boy Advance ROM inventory reports the cartridge header at 0x00..0xC0: entry branch, boot logo match, title, game and maker codes, fixed value, unit and device type, version, the declared and computed complement check, and whether the multiboot fields could apply. header.bin and program.bin are stored ranges. Nothing is executed or patched; a logo or complement disagreement is a limitation.",
+    createReader: (path, options) =>
+      new GbaRomArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
   nds: container("nds", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "Nintendo DS ROM inventory reports cartridge header facts and lists the ARM9 and ARM7 binaries, overlay files and NitroROM filesystem files as stored byte ranges. Secure-area encryption, compression and NitroARC archives inside files are not decoded.",
     createReader: (path, options) =>
@@ -513,24 +542,29 @@ const NON_ZIP_FORMATS = {
       ),
   }),
   "mega-drive-rom": container("mega-drive-rom", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "Mega Drive ROM inventory reports the 68000 vector table and the header at 0x100, checks the declared checksum against the word sum from 0x200 through the declared ROM end, and serves vectors.bin, header.bin and program.bin. An SMD copier dump is de-interleaved into that program image. 32X and Sega CD strings are reported and not decoded further. Nothing is executed.",
     createReader: (path, options) =>
       new MegaDriveRomArtifactReader(path, sourceOf(options)),
   }),
   "n64-rom": container("n64-rom", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "Nintendo 64 ROM inventory reports cartridge header facts, the IPL3/CIC variant and the CRC pair when that variant is known. header.bin, ipl3.bin and program.z64 are big-endian ranges: stored when the dump is z64, decoded when it is v64 or n64. Nothing is executed or patched. A CRC mismatch is a limitation.",
     createReader: (path, options) =>
       new N64RomArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  "psx-exe": container("psx-exe", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "PS-X EXE inventory reports the 2048-byte header: initial PC and GP, text, data and BSS ranges, stack base and offset, the region marker, and whether the file length agrees with the declared text size. header.bin and text.bin are stored ranges. Nothing is executed or patched; a size disagreement is a limitation.",
+    createReader: (path, options) =>
+      new PsxExeArtifactReader(
         path,
         sourceOf(options),
         options.readerLimits?.expanded_bytes,
@@ -545,10 +579,7 @@ const NON_ZIP_FORMATS = {
   bink2: mediaAsset("bink2"),
   "vulkan-pipeline-cache": mediaAsset("vulkan-pipeline-cache"),
   uimage: container("uimage", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "uImage inventory establishes the 64-byte legacy header facts and stored payload bytes. Compressed payloads are not decompressed, and the image is not executed.",
     createReader: (path, options) =>
@@ -557,20 +588,14 @@ const NON_ZIP_FORMATS = {
   nso: switchExecutable("nso"),
   nro: switchExecutable("nro"),
   "android-boot-image": container("android-boot-image", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "Android boot image inventory establishes header facts and stored component bytes. Payloads are not decompressed, the v4 signature and AVB footer are not verified, and the image is not executed.",
     createReader: (path, options) =>
       new AndroidBootImageArtifactReader(path, sourceOf(options)),
   }),
   "android-dtbo": container("android-dtbo", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "Android DTBO inventory establishes dt_table_header and dt_table_entry table facts, verifies leading 0xd00dfeed FDT magic on uncompressed entries, and bounds stored entry bytes. Compressed payloads are not decompressed, device trees are not overlaid, and images are not executed.",
     createReader: (path, options) =>
@@ -582,19 +607,13 @@ const NON_ZIP_FORMATS = {
       ),
   }),
   "android-ota-payload": container("android-ota-payload", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation: ANDROID_OTA_PAYLOAD_LIMITATIONS.inventoryScope,
     createReader: (path, options) =>
       new AndroidOtaPayloadArtifactReader(path, sourceOf(options)),
   }),
   "android-vbmeta": container("android-vbmeta", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "Android vbmeta inventory exposes the authentication block, public key, public key metadata, and decoded descriptors as stored children. AVB footers on partition images other than boot images are out of scope.",
     createReader: (path, options) =>
@@ -605,10 +624,7 @@ const NON_ZIP_FORMATS = {
       ),
   }),
   "android-sparse-image": container("android-sparse-image", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation: ANDROID_SPARSE_IMAGE_LIMITATIONS.inventoryScope,
     createReader: (path, options) =>
       new AndroidSparseImageArtifactReader(
@@ -631,19 +647,13 @@ const NON_ZIP_FORMATS = {
       ),
   }),
   "ubi-image": container("ubi-image", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation: UBI_IMAGE_LIMITATIONS.inventoryScope,
     createReader: (path, options) =>
       new UbiImageArtifactReader(path, sourceOf(options)),
   }),
   iso9660: container("iso9660", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "ISO 9660 inventory establishes volume descriptor facts, the directory tree (Joliet names when present) and stored file bytes. Rock Ridge and UDF structures and El Torito boot images are not decoded, and nothing is mounted or executed.",
     createReader: (path, options) =>
@@ -692,6 +702,7 @@ const NON_ZIP_FORMATS = {
   sqlite: described("sqlite", plain),
   "windows-shortcut": described("windows-shortcut", plain),
   "python-pyc": described("python-pyc", plain),
+  baml: described("baml", plain),
   devicetree: described("devicetree", plain),
   "esp-nvs": described("esp-nvs", plain),
   deb: described("deb", plain),
@@ -722,59 +733,47 @@ const NON_ZIP_FORMATS = {
       ),
   }),
   "intel-hex": container("intel-hex", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "Intel HEX/S-record inventory decodes data records into address-contiguous regions. It does not establish CPU, byte order, memory map, or that a declared start address is executable; gaps are unwritten, not zero.",
     createReader: (path, options) =>
       new HexRecordArtifactReader(path, "intel-hex", sourceOf(options)),
   }),
   srec: container("srec", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "Intel HEX/S-record inventory decodes data records into address-contiguous regions. It does not establish CPU, byte order, memory map, or that a declared start address is executable; gaps are unwritten, not zero.",
     createReader: (path, options) =>
       new HexRecordArtifactReader(path, "srec", sourceOf(options)),
   }),
   "esp-image": container("esp-image", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation: ESP_IMAGE_LIMITATIONS.inventoryScope,
     createReader: (path, options) =>
       new EspImageArtifactReader(path, sourceOf(options)),
   }),
+  "esp8266-image": container("esp8266-image", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation: ESP_IMAGE_LIMITATIONS.esp8266InventoryScope,
+    createReader: (path, options) =>
+      new EspImageArtifactReader(path, sourceOf(options), "esp8266-image"),
+  }),
   uf2: container("uf2", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "UF2 inventory decodes main-flash block payloads into address-contiguous regions per familyID. It does not establish CPU, byte order, memory map, or an entry point; a familyID names a target family, and gaps are unwritten, not zero.",
     createReader: (path, options) =>
       new Uf2ArtifactReader(path, sourceOf(options)),
   }),
   dfuse: container("dfuse", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "DfuSe inventory lists each target element as one region at its declared address. It does not establish CPU, byte order, memory map, or an entry point; an alternate setting selects a device memory, not an address space REA can interpret.",
     createReader: (path, options) =>
       new DfuSeArtifactReader(path, sourceOf(options)),
   }),
   bflt: container("bflt", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "bFLT inventory reports the flat header and serves text (header included), data and the relocation table at their loader offsets. gzip bodies are inflated in memory under artifact_limits.expanded_bytes (capped at 128 MiB); relocations are not applied, and the executable is not run. The header does not name a CPU.",
     createReader: (path, options) =>
@@ -785,10 +784,7 @@ const NON_ZIP_FORMATS = {
       ),
   }),
   "esp-flash-image": container("esp-flash-image", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "ESP flash layout inventory reads a dump's bootloader region, partition table and partitions and decodes the bootloader and app partitions as ESP images. The OTA selection is derived without app rollback or anti-rollback, and the running partition is unknown. Partitions, nvs_keys included, are extracted as ordinary data; nothing is decrypted.",
     createReader: (path, options) =>
@@ -799,10 +795,7 @@ const NON_ZIP_FORMATS = {
       ),
   }),
   swf: container("swf", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "SWF inventory covers top-level tags and DefineBinaryData payloads. Embedded SWF signatures are candidates that can be inspected after extraction. Script execution and nested sprite timelines are outside this inventory.",
     createReader: (path, options) =>
@@ -814,30 +807,46 @@ const NON_ZIP_FORMATS = {
       ),
   }),
   fit: container("fit", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "FIT inventory reports each /images node's stored bytes and its declared type, architecture, OS, compression, load and entry. Image data is not decompressed or decrypted, signatures are not verified, nothing is executed, and load and entry addresses are declarations.",
     createReader: (path, options) =>
-      new FitArtifactReader(path, sourceOf(options), options.integrity),
+      new FitArtifactReader(
+        path,
+        sourceOf(options),
+        options.integrity,
+        options.readerLimits?.expanded_bytes,
+      ),
   }),
   "apple-img4": container("apple-img4", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "Image4 inventory reports IM4P, IM4M and IMG4 structure. Payload bytes are ranged as stored. Keybags are reported and not decrypted. Signatures and certificates are not checked. Compressed payloads are not expanded.",
     createReader: (path, options) =>
       new Image4ArtifactReader(path, sourceOf(options)),
   }),
-  "qualcomm-mbn": container("qualcomm-mbn", {
+  "mql-program": container("mql-program", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "MetaTrader EX4 and EX5 inventory reports the container, program type, build value, the copyright, link and version properties, and the resource table. The code body and resource payloads are listed as stored byte ranges; REA does not decrypt, decompress, disassemble or decompile them. #property description and other source facts are not in the readable header.",
+    createReader: (path, options) =>
+      new MqlProgramArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  mcuboot: container("mcuboot", {
     roleContainer: true,
     retainClassifiedSource: true,
     extractable: true,
     absentInventory: "unavailable",
+    readerLimitation: MCUBOOT_INVENTORY_SCOPE,
+    createReader: (path, options) =>
+      new McubootArtifactReader(path, sourceOf(options), options.integrity),
+  }),
+  "qualcomm-mbn": container("qualcomm-mbn", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
       "Qualcomm MBN inventory reports the header fields (40 bytes for v3 and v5, 48 for v6) and the stored code, signature, certificate-chain and metadata ranges. For an ELF image whose program headers declare a Qualcomm hash segment it decodes the hash-segment header, hash count and per-program-header hash positions, listing the first 64 positions inline. Signatures and certificates are located, not verified; hashes are not recomputed and nothing is executed. Ranges outside the file or the ELF hash segment are reported as limitations and omitted from inventory.",
     createReader: (path, options) =>
@@ -859,9 +868,7 @@ const NON_ZIP_FORMATS = {
     readerLimitation:
       "Systemd journal inventory reports the file header and the first 32 object headers, including counts by object type, declared header and arena sizes, and object extents; later object headers page through inspect_analysis_view's format_record_headers collection, which re-reads the unchanged file. Object payloads are not decompressed or decoded, so entries, fields, timestamps and boot filters are not available; file integrity and authenticity are not established.",
     createReader: (path, options) =>
-      new SystemdJournalArtifactReader(path, sourceOf(options), {
-        objectHeaderStart: options.recordHeaderStart ?? 0,
-      }),
+      new SystemdJournalArtifactReader(path, sourceOf(options)),
   }),
   "auditd-log": described("auditd-log", {
     ...plain,

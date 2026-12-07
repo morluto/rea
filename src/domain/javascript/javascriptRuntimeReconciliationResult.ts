@@ -1,6 +1,7 @@
 import type { JavaScriptApplicationGraph } from "./javascriptApplicationGraph.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
+import { countValues } from "../valueCounts.js";
 import {
   reconciliationInputCoverage,
   type ReconciliationInputStatus,
@@ -102,28 +103,29 @@ const captureSummaries = (
 
 const reconciliationSummary = (
   input: ReconciliationProjection,
-): JavaScriptRuntimeReconciliationResult["summary"] => ({
-  runtime_targets: countBy(input.runtime.entities, "kind", "target"),
-  runtime_frames: countBy(input.runtime.entities, "kind", "frame"),
-  runtime_scripts: countBy(input.runtime.entities, "kind", "script"),
-  runtime_workers: countBy(input.runtime.entities, "kind", "worker"),
-  matched: countBy(input.matching.items, "status", "matched"),
-  ambiguous: countBy(input.matching.items, "status", "ambiguous"),
-  unmatched: countBy(input.matching.items, "status", "unmatched"),
-  unknown: countBy(input.matching.items, "status", "unknown"),
-  static_loaded: countBy(input.loadStates.states, "status", "loaded"),
-  static_resident: countBy(
-    input.loadStates.states,
-    "status",
-    "resident-in-loaded-asset",
-  ),
-  static_not_observed: countBy(
-    input.loadStates.states,
-    "status",
-    "not-observed-in-capture",
-  ),
-  static_unknown: countBy(input.loadStates.states, "status", "unknown"),
-});
+): JavaScriptRuntimeReconciliationResult["summary"] => {
+  const runtime = countValues(input.runtime.entities.map(({ kind }) => kind));
+  const matching = countValues(
+    input.matching.items.map(({ status }) => status),
+  );
+  const loads = countValues(
+    input.loadStates.states.map(({ status }) => status),
+  );
+  return {
+    runtime_targets: runtime.get("target") ?? 0,
+    runtime_frames: runtime.get("frame") ?? 0,
+    runtime_scripts: runtime.get("script") ?? 0,
+    runtime_workers: runtime.get("worker") ?? 0,
+    matched: matching.get("matched") ?? 0,
+    ambiguous: matching.get("ambiguous") ?? 0,
+    unmatched: matching.get("unmatched") ?? 0,
+    unknown: matching.get("unknown") ?? 0,
+    static_loaded: loads.get("loaded") ?? 0,
+    static_resident: loads.get("resident-in-loaded-asset") ?? 0,
+    static_not_observed: loads.get("not-observed-in-capture") ?? 0,
+    static_unknown: loads.get("unknown") ?? 0,
+  };
+};
 
 const sourceMapAuthority = (
   input: ReconciliationProjection,
@@ -199,9 +201,3 @@ const reconciliationLimitations = (completion: CompletionFlags): string[] =>
         ]
       : []),
   ]);
-
-const countBy = <Item extends Record<Key, string>, Key extends keyof Item>(
-  items: readonly Item[],
-  key: Key,
-  value: Item[Key],
-): number => items.filter((item) => item[key] === value).length;

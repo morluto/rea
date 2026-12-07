@@ -12,15 +12,12 @@ import {
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import {
   copyYamlAliasSource,
-  preserveYamlAliasValues,
   resolveYamlEditPath,
 } from "./YamlConfigurationAliases.js";
 import {
-  materializeUnresolvedYamlAliases,
-  retainYamlConfigurationSource,
+  editYamlConfigurationMember,
   initializeEmptyYamlMapping,
   yamlConfigurationValue,
-  yamlAliasValues,
   retainYamlScalarSource,
 } from "./YamlConfigurationSource.js";
 
@@ -255,29 +252,6 @@ export const editGooseConfigurationYaml = (
       );
   }
   const sourcePath = resolveYamlEditPath(document, path);
-  const previous = document.getIn(sourcePath, true);
-  const parent = document.getIn(sourcePath.slice(0, -1), true);
-  const removedKey =
-    value === undefined && isMap(parent)
-      ? parent.items.find((pair) => pair.key === sourcePath.at(-1))?.key
-      : undefined;
-  const aliasValues = yamlAliasValues(previous, document);
-  const retained = preserveYamlAliasValues(document, [previous, removedKey]);
-  if (value === undefined) {
-    if (!document.deleteIn(sourcePath)) return text;
-  } else {
-    document.setIn(
-      sourcePath,
-      isMap(previous) || isSeq(previous)
-        ? retainYamlConfigurationSource(
-            previous,
-            document.createNode(value),
-            retained,
-            document,
-          )
-        : value,
-    );
-    materializeUnresolvedYamlAliases(document, aliasValues);
-  }
+  if (!editYamlConfigurationMember(document, sourcePath, value)) return text;
   return document.toString({ lineWidth: 0 });
 };
