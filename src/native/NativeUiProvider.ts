@@ -1,3 +1,4 @@
+import { retryNativeRuntimeCleanup } from "./retryNativeRuntimeCleanup.js";
 import { NativeOperationQueue } from "./NativeOperationQueue.js";
 import type { NativeUiToolName } from "../contracts/native/nativeToolContracts.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -160,7 +161,7 @@ class NativeUiClient implements AnalysisClient {
 
   close(): Promise<Result<null, AnalysisError>> {
     return this.#operations.run(async () => {
-      const failures = await this.#retryCleanup();
+      const failures = await retryNativeRuntimeCleanup(this.#pendingRuntimes);
       if (failures.length > 0)
         return err(this.#cleanupFailure(failures, "close_binary"));
       this.#closed = true;
@@ -182,7 +183,9 @@ class NativeUiClient implements AnalysisClient {
             "Native UI provider client is closed",
           ),
         );
-      const earlierCleanupFailures = await this.#retryCleanup();
+      const earlierCleanupFailures = await retryNativeRuntimeCleanup(
+        this.#pendingRuntimes,
+      );
       if (earlierCleanupFailures.length > 0)
         return err(this.#cleanupFailure(earlierCleanupFailures, operation));
       const deadline = readNativeDeadline(
@@ -265,24 +268,6 @@ class NativeUiClient implements AnalysisClient {
         interruption.dispose();
       }
     });
-  }
-
-  async #retryCleanup(): Promise<
-    Array<{ readonly runtime: NativeUiHelperRuntime; readonly cause: unknown }>
-  > {
-    const failures: Array<{
-      readonly runtime: NativeUiHelperRuntime;
-      readonly cause: unknown;
-    }> = [];
-    for (const runtime of this.#pendingRuntimes) {
-      try {
-        await runtime.close();
-        this.#pendingRuntimes.delete(runtime);
-      } catch (cause: unknown) {
-        failures.push({ runtime, cause });
-      }
-    }
-    return failures;
   }
 
   #cleanupFailure(
