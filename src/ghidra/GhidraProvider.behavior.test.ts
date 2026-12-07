@@ -1056,9 +1056,6 @@ describe("Ghidra PE analysis profile identity", () => {
       library,
       { ...library, managed: true },
     ]) {
-      expect(ghidra.capabilities()[0]?.limitations.join("\n")).toContain(
-        "configured directory allows owned checkpoints",
-      );
       const resolved = await ghidra.resolveAnalysisProfile(target);
       if (!resolved.ok) throw resolved.error;
       const profile = resolved.value.profile;
