@@ -2236,6 +2236,7 @@
 * reuse the artifact scope fixture in five boundary suites ([#17860](https://github.com/morluto/rea/issues/17860)) ([1a76b29](https://github.com/morluto/rea/commit/1a76b29daab38750d376b21980f5cb61900b8ce4))
 * reuse the conformance fixture digest helper ([#17620](https://github.com/morluto/rea/issues/17620)) ([826dcc5](https://github.com/morluto/rea/commit/826dcc549410ce5231fe7d0bc23f00ff21d753f0))
 * reuse the IDA leaf graph row fixture ([#17730](https://github.com/morluto/rea/issues/17730)) ([52654a6](https://github.com/morluto/rea/commit/52654a6cedb6a09c39ad431f1475965e52fc555c))
+* reuse the MCP session availability reader ([#17969](https://github.com/morluto/rea/issues/17969)) ([cd5c870](https://github.com/morluto/rea/commit/cd5c870069d37f3846b74ff67bd546416aaf91f5))
 * reuse the ROM fixture SHA-256 helper ([#17777](https://github.com/morluto/rea/issues/17777)) ([d06d32b](https://github.com/morluto/rea/commit/d06d32b2a4bbce9e8b810a4ab7fe1f128110b006))
 * reuse the workflow fixture executor ([#17763](https://github.com/morluto/rea/issues/17763)) ([c4eadaf](https://github.com/morluto/rea/commit/c4eadaf3bc6cec9cf3d37545ea228ef3b2ad0a08))
 * reuse UniFFI return buffer fixtures ([#17766](https://github.com/morluto/rea/issues/17766)) ([19181cd](https://github.com/morluto/rea/commit/19181cd318b18a9024a57eac9decc88aac776c6e))
