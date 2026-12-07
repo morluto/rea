@@ -1,5 +1,6 @@
 import { zstdCompressSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
+import { compressXz } from "../compression/xzDecoder.js";
 import * as expansionBudget from "../domain/artifactExpansionBudget.js";
 import { inspectWebosPackageInputSchema } from "../domain/tvPackage/tvPackage.js";
 import { parseWebosPackage } from "./WebosPackageParser.js";
@@ -57,6 +58,18 @@ const pax = (key: string, value: string) => {
 };
 
 describe("webOS archive boundaries", () => {
+  it("reads an XZ-compressed data archive", async () => {
+    const result = await parseWebosPackage(
+      ar([
+        [
+          "data.tar.xz",
+          compressXz(tar([{ name: "appinfo.json", body: '{"id":"example"}' }])),
+        ],
+      ]),
+      input,
+    );
+    expect(result.appinfo?.id).toBe("example");
+  });
   it("retains fields after a blank control continuation", async () => {
     const body =
       "Package: example\nDescription: summary\n \n continued\nVersion: 1.2\n";
@@ -150,6 +163,31 @@ describe("webOS archive boundaries", () => {
       [long, long],
       ["second", long],
     ]);
+  });
+  it("uses PAX size to read data and locate the following entry", async () => {
+    const data = "a".repeat(600);
+    const archive = tar([
+      { name: "pax", type: "x", body: pax("size", String(data.length)) },
+      { name: "first", body: data },
+      { name: "appinfo.json", body: '{"id":"example"}' },
+    ]);
+    // The header's size differs from the PAX override; update its checksum.
+    const header = archive.subarray(1024, 1536);
+    header.write("00000000000\0", 124);
+    header.fill(32, 148, 156);
+    header.write(
+      header
+        .reduce((a, b) => a + b, 0)
+        .toString(8)
+        .padStart(6, "0") + "\0 ",
+      148,
+    );
+    const result = await parseWebosPackage(ar([["data.tar", archive]]), input);
+    expect(result.contents.map((entry) => entry.path)).toEqual([
+      "first",
+      "appinfo.json",
+    ]);
+    expect(result.appinfo?.id).toBe("example");
   });
   it.each(["control", "appinfo.json"])(
     "rejects duplicate and non-regular %s manifests",
