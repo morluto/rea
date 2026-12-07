@@ -2109,6 +2109,7 @@
 * reuse the conformance fixture digest helper ([#17620](https://github.com/morluto/rea/issues/17620)) ([826dcc5](https://github.com/morluto/rea/commit/826dcc549410ce5231fe7d0bc23f00ff21d753f0))
 * reuse the IDA leaf graph row fixture ([#17730](https://github.com/morluto/rea/issues/17730)) ([52654a6](https://github.com/morluto/rea/commit/52654a6cedb6a09c39ad431f1475965e52fc555c))
 * reuse the workflow fixture executor ([#17763](https://github.com/morluto/rea/issues/17763)) ([c4eadaf](https://github.com/morluto/rea/commit/c4eadaf3bc6cec9cf3d37545ea228ef3b2ad0a08))
+* reuse UniFFI return buffer fixtures ([#17766](https://github.com/morluto/rea/issues/17766)) ([19181cd](https://github.com/morluto/rea/commit/19181cd318b18a9024a57eac9decc88aac776c6e))
 * reuse zero initialization in LabVIEW fixtures ([#17738](https://github.com/morluto/rea/issues/17738)) ([8dcf49c](https://github.com/morluto/rea/commit/8dcf49cfa11f378a4f5d369c46818e20cefe0e42))
 * **rom:** share Mega Drive decode fixtures ([#16402](https://github.com/morluto/rea/issues/16402)) ([e8bad47](https://github.com/morluto/rea/commit/e8bad4744addaf0f11a7d869cfee28f7310dfaa9))
 * **runtime:** assert exact device effects, limitations and cleanup resources ([#15380](https://github.com/morluto/rea/issues/15380)) ([44d3658](https://github.com/morluto/rea/commit/44d3658e4aad9322e5ab592e137cff6c32b8e5e4))
