@@ -1,4 +1,7 @@
-import { uint32LE as u32 } from "../native/BinaryInteger.fixture.js";
+import {
+  uint16LE as u16,
+  uint32LE as u32,
+} from "../native/BinaryInteger.fixture.js";
 import { createHash } from "node:crypto";
 
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
@@ -184,12 +187,6 @@ const guidHeap = (mvid: Buffer = DEFAULT_MVID): Buffer => {
   if (mvid.length !== 16)
     throw new RangeError("Managed PE fixture MVID must be 16 bytes");
   return Buffer.from(mvid);
-};
-
-const u16 = (value: number): Buffer => {
-  const bytes = Buffer.alloc(2);
-  bytes.writeUInt16LE(value, 0);
-  return bytes;
 };
 
 type MetadataIndexSize = 2 | 4;
