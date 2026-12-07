@@ -210,18 +210,17 @@ export const sourceToBundleCandidateIdentity = (
     ? candidate.current_node_id
     : fileOccurrenceKey(candidate.current_file_occurrence);
 
+interface OccurrenceGroup {
+  readonly occurrence: JavaScriptFileOccurrence;
+  readonly observations: ApplicationNode["observations"][number][];
+}
+
 const projectCurrentOccurrences = (
   nodes: readonly ApplicationNode[],
 ): CurrentProjection[] => {
   const groups = new Map<string, CurrentProjection>();
   for (const node of nodes) {
-    const occurrences = new Map<
-      string,
-      {
-        occurrence: JavaScriptFileOccurrence;
-        observations: ApplicationNode["observations"][number][];
-      }
-    >();
+    const occurrences = new Map<string, OccurrenceGroup>();
     for (const observation of node.observations) {
       const parsed = javaScriptFileOccurrenceSchema.safeParse(
         observation.properties.file_occurrence,
@@ -240,30 +239,19 @@ const projectCurrentOccurrences = (
       groups.set(node.node_id, projectCurrentNode(node));
       continue;
     }
-    for (const [key, { occurrence, observations }] of occurrences) {
-      const projected = projectCurrentNode({ ...node, observations });
-      const previous = groups.get(key);
-      groups.set(key, {
-        ...projected,
-        occurrence,
-        node: previous?.node ?? node,
-        representations: [
-          ...new Set([...(previous?.representations ?? []), node.node_id]),
-        ].sort(compareUnicodeCodePoints),
-        digests: new Set([
-          occurrence.sha256,
-          ...projected.digests,
-          ...(previous?.digests ?? []),
-        ]),
-        paths: uniquePaths([...projected.paths, ...(previous?.paths ?? [])]),
-      });
-    }
+    for (const [key, group] of occurrences)
+      groups.set(key, projectCurrentNode(node, group, groups.get(key)));
   }
   return [...groups.values()];
 };
 
-const projectCurrentNode = (node: ApplicationNode): CurrentProjection => {
+const projectCurrentNode = (
+  node: ApplicationNode,
+  group?: OccurrenceGroup,
+  previous?: CurrentProjection,
+): CurrentProjection => {
   const digests = new Set<string>();
+  if (group !== undefined) digests.add(group.occurrence.sha256);
   const paths: CurrentPath[] = [];
   if (node.identity.strategy === "content-digest")
     digests.add(node.identity.sha256);
@@ -273,7 +261,7 @@ const projectCurrentNode = (node: ApplicationNode): CurrentProjection => {
   }
   if (node.identity.strategy === "canonical-path")
     addPath(paths, "canonical-path", node.identity.path, "artifact");
-  for (const observation of node.observations) {
+  for (const observation of group?.observations ?? node.observations) {
     if (node.identity.strategy === "source-map-original") {
       const resolution = observation.source_map_reference?.resolution;
       if (resolution !== undefined && resolution.kind !== "unresolved")
@@ -309,11 +297,21 @@ const projectCurrentNode = (node: ApplicationNode): CurrentProjection => {
       }
     }
   }
+  if (previous !== undefined)
+    for (const digest of previous.digests) digests.add(digest);
   return {
-    node,
-    representations: [node.node_id],
+    node: previous?.node ?? node,
+    representations:
+      previous === undefined
+        ? [node.node_id]
+        : [...new Set([...previous.representations, node.node_id])].sort(
+            compareUnicodeCodePoints,
+          ),
     digests,
-    paths: uniquePaths(paths),
+    paths: uniquePaths(
+      previous === undefined ? paths : [...paths, ...previous.paths],
+    ),
+    ...(group === undefined ? {} : { occurrence: group.occurrence }),
   };
 };
 
