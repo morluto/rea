@@ -1314,6 +1314,7 @@
 * share source-map declaration count increments ([#17696](https://github.com/morluto/rea/issues/17696)) ([c0e4a24](https://github.com/morluto/rea/commit/c0e4a24c4953c61d7973442280773975df7f5e8b))
 * share source-to-bundle path matching ([#17735](https://github.com/morluto/rea/issues/17735)) ([66d6026](https://github.com/morluto/rea/commit/66d6026e70037523e7d523501d3fc85e63483873))
 * share the Debian report array snapshot rule ([#17795](https://github.com/morluto/rea/issues/17795)) ([e308a9b](https://github.com/morluto/rea/commit/e308a9b319e049b9ad80a1333b0acaa45dc1a9ca))
+* share the empty desktop draft note guard ([#17794](https://github.com/morluto/rea/issues/17794)) ([9c63eec](https://github.com/morluto/rea/commit/9c63eeccdb327aac2f2dd595688afe1538234de0))
 * share the environment empty container check ([#17647](https://github.com/morluto/rea/issues/17647)) ([1de91a4](https://github.com/morluto/rea/commit/1de91a40c913f0d6e554a38ae00688b58347df8f))
 * share the managed signature limitation predicate ([#17778](https://github.com/morluto/rea/issues/17778)) ([f458167](https://github.com/morluto/rea/commit/f458167332e4fb3b531b2a6081c2efd7f1eee7bb))
 * share the plist scalar limitation check ([#17625](https://github.com/morluto/rea/issues/17625)) ([5a54121](https://github.com/morluto/rea/commit/5a54121ff5d491d45f77c8cad86fc3e3903da520))
