@@ -536,6 +536,7 @@
 * **cli:** reuse owned result writes ([#16573](https://github.com/morluto/rea/issues/16573)) ([24ca2cb](https://github.com/morluto/rea/commit/24ca2cbbe5e5ce8a0832c9447d2626078b88eeb7))
 * **cli:** reuse parsed completion flags ([#16248](https://github.com/morluto/rea/issues/16248)) ([a6533ca](https://github.com/morluto/rea/commit/a6533ca1602cd085473aa43d317e484f4e0c9b9b))
 * **cli:** reuse shared projection fields ([#17043](https://github.com/morluto/rea/issues/17043)) ([eb2597e](https://github.com/morluto/rea/commit/eb2597e48712ee7d8b7aed539bd20f52c9a5f460))
+* **cli:** reuse universal slice option metadata ([#17879](https://github.com/morluto/rea/issues/17879)) ([8c9722e](https://github.com/morluto/rea/commit/8c9722e420335b9e99bcc93eb54d115a4e979086))
 * **cli:** share application workflow registration ([#15872](https://github.com/morluto/rea/issues/15872)) ([76259e7](https://github.com/morluto/rea/commit/76259e71cd67d5db3f103c8ae0e7dce03a053364))
 * **cli:** share bare flag assignment ([#15845](https://github.com/morluto/rea/issues/15845)) ([7e5531e](https://github.com/morluto/rea/commit/7e5531ec3c24a7e12a19fc1a442be398d91f342f))
 * **cli:** share binary diagnostics path declarations ([#15810](https://github.com/morluto/rea/issues/15810)) ([3cb459d](https://github.com/morluto/rea/commit/3cb459d8ad6332b2552d34a5b8d0577fe5208262))
