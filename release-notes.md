@@ -2166,6 +2166,7 @@
 * share the book shelf fixture builder ([#17636](https://github.com/morluto/rea/issues/17636)) ([0bb8142](https://github.com/morluto/rea/commit/0bb8142beb962eab939e739972ecd696076ab6ba))
 * share the cooperative iterator completion helper ([#16923](https://github.com/morluto/rea/issues/16923)) ([3314cf2](https://github.com/morluto/rea/commit/3314cf250d2475c3f7a1cbc516584c6a9967380b))
 * share the normalized browser report fixture ([#17650](https://github.com/morluto/rea/issues/17650)) ([7cea620](https://github.com/morluto/rea/commit/7cea620168486561bcb262d21b8bf34aff06a85f))
+* share UEFI result assertions ([#17753](https://github.com/morluto/rea/issues/17753)) ([16e493d](https://github.com/morluto/rea/commit/16e493dde2b41a462211f6548b1e2ec4e3bb3046))
 * share unnamed reference comparison fixtures ([#17708](https://github.com/morluto/rea/issues/17708)) ([f2c4dbd](https://github.com/morluto/rea/commit/f2c4dbd4549a662a9860e1cfba05cab2a5db196d))
 * share unrelated TOML value assertions ([#16928](https://github.com/morluto/rea/issues/16928)) ([2ee94d4](https://github.com/morluto/rea/commit/2ee94d4a18ec77d0ef8271cc26390ff83d549429))
 * share unused reverse engineering command stubs ([#17714](https://github.com/morluto/rea/issues/17714)) ([a37959c](https://github.com/morluto/rea/commit/a37959c5037a864d6912a2e97e7cbc1cac1d06fb))
