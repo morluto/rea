@@ -114,19 +114,16 @@ export const buildJavaScriptExportShapeChanges = (
       ? []
       : diffPair(left, right, pair.discriminant, input.evidenceLinks);
   });
-  const unpairedLeft = input.pairing.unpairedLeft.flatMap((index) => {
-    const shape = input.leftShapes[index];
-    return shape === undefined
-      ? []
-      : [unpairedChange("left", shape, input.evidenceLinks)];
-  });
-  const unpairedRight = input.pairing.unpairedRight.flatMap((index) => {
-    const shape = input.rightShapes[index];
-    return shape === undefined
-      ? []
-      : [unpairedChange("right", shape, input.evidenceLinks)];
-  });
-  return [...paired, ...unpairedLeft, ...unpairedRight];
+  for (const [side, indexes, shapes] of [
+    ["left", input.pairing.unpairedLeft, input.leftShapes],
+    ["right", input.pairing.unpairedRight, input.rightShapes],
+  ] as const)
+    indexes.forEach((index) => {
+      const shape = shapes[index];
+      if (shape !== undefined)
+        paired.push(unpairedChange(side, shape, input.evidenceLinks));
+    });
+  return paired;
 };
 
 /** List observed property names per retained variant, including unknown values. */
