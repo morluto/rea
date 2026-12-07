@@ -1365,6 +1365,7 @@
 * share browser observation admission checks ([#17958](https://github.com/morluto/rea/issues/17958)) ([95c6907](https://github.com/morluto/rea/commit/95c69076ec6482e4ca7cba8d3fefce72fd580e1a))
 * share browser scenario completeness fields ([#17854](https://github.com/morluto/rea/issues/17854)) ([211d42e](https://github.com/morluto/rea/commit/211d42ee9c4678385cc32f8bdd68d59898914323))
 * share caller-visible Evidence integrity errors ([#17933](https://github.com/morluto/rea/issues/17933)) ([72961fc](https://github.com/morluto/rea/commit/72961fcabe19f07d98eb77cb641384ac070decdb))
+* share capability mode projection ([#18006](https://github.com/morluto/rea/issues/18006)) ([90f98af](https://github.com/morluto/rea/commit/90f98affd23bcbbe00f211847931294d98ecafcd))
 * share desktop capture checkpoint names ([#17825](https://github.com/morluto/rea/issues/17825)) ([44d1993](https://github.com/morluto/rea/commit/44d1993978a2ea8a1c3625acbedf1b1d7caf9d34))
 * share desktop export path-list formatting ([#17788](https://github.com/morluto/rea/issues/17788)) ([9a16e7e](https://github.com/morluto/rea/commit/9a16e7ef5875158300915ad9fa73aa385a61dda6))
 * share desktop file marker grouping ([#17936](https://github.com/morluto/rea/issues/17936)) ([1805b3a](https://github.com/morluto/rea/commit/1805b3af0c127a656a13b5b189bda607117633a7))
