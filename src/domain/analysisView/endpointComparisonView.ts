@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
@@ -19,7 +20,6 @@ import {
 } from "./analysisViewShape.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
 import {
@@ -168,13 +168,7 @@ export const projectEndpointComparisonView = (
         : [],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      summary: context,
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, view, context);
   const selected = selectComparisonRows(parsed.value, view);
   return ok({
     ...shared,
