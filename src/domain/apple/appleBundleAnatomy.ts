@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { addToMapSet } from "../addToMapSet.js";
 import type { ProjectedInventoryEntry } from "../mobileApplicationGraphProjection.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
 import { APPLE_BUNDLE_EXTENSION } from "./appleBundleTypes.js";
@@ -212,9 +213,7 @@ const indexTree = (entries: readonly Entry[]): Tree => {
     for (const [index, segment] of segments.entries()) {
       const leaf = index === segments.length - 1;
       if (!leaf || kind === "directory") {
-        const names = directories.get(parent) ?? new Set<string>();
-        names.add(segment);
-        directories.set(parent, names);
+        addToMapSet(directories, parent, segment);
       } else if (kind === "file") {
         const children = files.get(parent) ?? new Map<string, Entry>();
         children.set(segment, entry);
