@@ -1200,6 +1200,7 @@
 * reuse canonical equality for function comparison ([#17752](https://github.com/morluto/rea/issues/17752)) ([3534ba8](https://github.com/morluto/rea/commit/3534ba835b3aec8edae5ab24f2ba471980b6bee4))
 * reuse canonical ordering for ledger unknowns ([#17657](https://github.com/morluto/rea/issues/17657)) ([85e419a](https://github.com/morluto/rea/commit/85e419a68eaf53570cbb22c596ce8b636570720e))
 * reuse description sample byte bound ([#17698](https://github.com/morluto/rea/issues/17698)) ([fe675dd](https://github.com/morluto/rea/commit/fe675dd3a2931a9e32334b4b11fbcb363e08d755))
+* reuse export shape coverage projection ([#17779](https://github.com/morluto/rea/issues/17779)) ([4fbc850](https://github.com/morluto/rea/commit/4fbc850622a399350fe177d16c08101172260da3))
 * reuse historical source manifest counts ([#17659](https://github.com/morluto/rea/issues/17659)) ([ef806d6](https://github.com/morluto/rea/commit/ef806d62bc2c88e6787fabb2ff98be61848249ff))
 * reuse ISO 9660 calendar date validation ([#17734](https://github.com/morluto/rea/issues/17734)) ([c9bc373](https://github.com/morluto/rea/commit/c9bc37315b38a2a4bd08ac9327e88a0121792c8c))
 * reuse JavaScript route view parent identity ([#17758](https://github.com/morluto/rea/issues/17758)) ([13645f0](https://github.com/morluto/rea/commit/13645f0e405d1fe508659a193a03024305522acf))
