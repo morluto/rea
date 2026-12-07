@@ -128,6 +128,21 @@ export const vscodeUserDirectory = (
   return join(absoluteUserData, "User");
 };
 
+/**
+ * Joins child segments using POSIX semantics for non-Windows targets when
+ * `base` is already a POSIX-absolute root, and host `join` otherwise so
+ * relative overrides, host temp fixtures, and Windows AppData layouts remain
+ * intact.
+ */
+export const joinClientPath = (
+  base: string,
+  platform: NodeJS.Platform,
+  ...segments: string[]
+): string =>
+  platform !== "win32" && posix.isAbsolute(base)
+    ? posix.join(base, ...segments)
+    : join(base, ...segments);
+
 /** A client path REA cannot place, and the user's recovery. */
 export interface ClientRootFailure {
   readonly path: string;

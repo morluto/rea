@@ -19,12 +19,10 @@ import {
   resolveHermesClientHome,
 } from "./HermesClientHome.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-import {
-  appendCallerPath,
-  isQualifiedCallerPath,
-} from "../filesystem/callerPath.js";
+import { appendCallerPath } from "../filesystem/callerPath.js";
 import {
   type ClientRootFailure,
+  joinClientPath,
   vscodeUserDirectory,
   xdgConfigHomeOrDefault,
 } from "./ClientConfigRoots.js";
@@ -324,21 +322,6 @@ export interface ClientDefinitionBase {
   ) => Promise<Result<ClientLayeredLocation, ClientPathFailure>>;
 }
 
-const joinClientFile = (
-  directory: string,
-  platform: NodeJS.Platform,
-  ...segments: string[]
-): string =>
-  platform === "win32"
-    ? (isQualifiedCallerPath(directory, "win32") ? win32 : { join }).join(
-        directory,
-        ...segments,
-      )
-    : (posix.isAbsolute(directory) ? posix : { join }).join(
-        directory,
-        ...segments,
-      );
-
 const traeUserDirectory = ({
   home,
   platform,
@@ -630,7 +613,7 @@ const defineClient = <const Definition extends ClientDefinitionInput>(
 };
 
 const cortexConfigPath = (context: ClientPathContext): string =>
-  join(devinDirectory(context), "mcp_config.json");
+  joinClientPath(devinDirectory(context), context.platform, "mcp_config.json");
 
 const typeAndUrlMcpConnection = {
   kind: "flat",
@@ -682,7 +665,7 @@ const clineEditorClient = <
     registrationConnection: { kind: "cline" },
     displayName,
     configPath: (context: ClientPathContext) =>
-      joinClientFile(
+      joinClientPath(
         markerPath(context),
         context.platform,
         "cline_mcp_settings.json",
@@ -823,23 +806,37 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     },
     displayName: "Gemini CLI",
     geminiSettings,
-    configPath: ({ home, env }: ClientPathContext) =>
-      join(env.GEMINI_CLI_HOME || home, ".gemini", "settings.json"),
-    markerPath: ({ home, env }: ClientPathContext) =>
-      join(env.GEMINI_CLI_HOME || home, ".gemini"),
+    configPath: ({ home, env, platform }: ClientPathContext) =>
+      joinClientPath(
+        env.GEMINI_CLI_HOME || home,
+        platform,
+        ".gemini",
+        "settings.json",
+      ),
+    markerPath: ({ home, env, platform }: ClientPathContext) =>
+      joinClientPath(env.GEMINI_CLI_HOME || home, platform, ".gemini"),
     // Antigravity keeps its configuration under the same .gemini directory,
     // so the directory alone does not show Gemini CLI. Its own settings,
     // trusted-folder records and session state do.
     discoveryPaths: (context: ClientPathContext) => {
-      const root = join(context.env.GEMINI_CLI_HOME || context.home, ".gemini");
+      const root = joinClientPath(
+        context.env.GEMINI_CLI_HOME || context.home,
+        context.platform,
+        ".gemini",
+      );
       return [
-        join(root, "settings.json"),
+        joinClientPath(root, context.platform, "settings.json"),
         geminiSettings(context).trustedFoldersPath,
-        join(root, "tmp"),
+        joinClientPath(root, context.platform, "tmp"),
       ];
     },
-    skillPath: ({ home, env }: ClientPathContext) =>
-      join(env.GEMINI_CLI_HOME || home, ".agents", "skills"),
+    skillPath: ({ home, env, platform }: ClientPathContext) =>
+      joinClientPath(
+        env.GEMINI_CLI_HOME || home,
+        platform,
+        ".agents",
+        "skills",
+      ),
     format: "json",
   }),
   defineClient({
@@ -938,7 +935,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     },
     displayName: "GitHub Copilot",
     configPath: (context: ClientPathContext) =>
-      joinClientFile(
+      joinClientPath(
         copilotDirectory(context),
         context.platform,
         "mcp-config.json",
@@ -955,7 +952,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     registrationConnection: { kind: "commandcode" },
     displayName: "Command Code",
     configPath: (context: ClientPathContext) =>
-      joinClientFile(
+      joinClientPath(
         commandCodeDirectory(context),
         context.platform,
         "mcp.json",
@@ -1028,7 +1025,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     displayName: "VS Code (Local harness)",
     registrationApplicability: true,
     configPath: (context: ClientPathContext) =>
-      joinClientFile(
+      joinClientPath(
         vscodeUserDirectory(context),
         context.platform,
         "mcp.json",
@@ -1046,7 +1043,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     displayName: "Trae",
     skillPath: [".trae", "skills"],
     configPath: (context: ClientPathContext) =>
-      join(traeUserDirectory(context), "mcp.json"),
+      joinClientPath(traeUserDirectory(context), context.platform, "mcp.json"),
     markerPath: traeUserDirectory,
     format: "json",
   }),
@@ -1103,7 +1100,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     configPath: (context: ClientPathContext) => {
       const directory = ompAgentDirectory(context);
       return directory.ok
-        ? ok(joinClientFile(directory.value, context.platform, "mcp.json"))
+        ? ok(joinClientPath(directory.value, context.platform, "mcp.json"))
         : directory;
     },
     markerPath: ompAgentDirectory,
@@ -1128,6 +1125,8 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     },
     displayName: "Pi",
     configPath: (context: ClientPathContext) =>
+      // piAgentDirectory already normalizes overrides (including relative ones)
+      // for the target platform, so join mcp.json with the target rules too.
       (context.platform === "win32" ? win32 : posix).join(
         piAgentDirectory(context),
         "mcp.json",
@@ -1265,7 +1264,7 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     registrationConnection: { kind: "cline" },
     displayName: "Cline VS Code extension",
     configPath: (context: ClientPathContext) =>
-      joinClientFile(
+      joinClientPath(
         clineVscodeSettingsDirectory(context),
         context.platform,
         "cline_mcp_settings.json",
@@ -1389,7 +1388,11 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     displayName: "Junie",
     location: junieLocation,
     junieSettings: (context: ClientPathContext, { markerPath }) => ({
-      userConfigPath: join(markerPath, "config.json"),
+      userConfigPath: joinClientPath(
+        markerPath,
+        context.platform,
+        "config.json",
+      ),
       ...(context.env.JUNIE_MCP_DEFAULT_LOCATIONS === undefined
         ? {}
         : { mcpDefaultLocations: context.env.JUNIE_MCP_DEFAULT_LOCATIONS }),

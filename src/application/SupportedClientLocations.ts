@@ -19,6 +19,7 @@ import {
   absoluteClientRoot,
   clientPathDependence,
   absoluteXdgConfigHome,
+  joinClientPath,
   mcporterExpandHome,
   mcporterXdgConfigHome,
   vscodeUserDirectory,
@@ -452,17 +453,6 @@ const openCodeOverrideDirectory = (
   return directory === undefined || directory === "" ? undefined : directory;
 };
 
-const joinForPlatformIfQualified = (
-  base: string,
-  platform: NodeJS.Platform,
-  ...segments: string[]
-): string => {
-  const pathApi = platform === "win32" ? win32 : posix;
-  return isQualifiedCallerPath(base, platform)
-    ? pathApi.join(base, ...segments)
-    : join(base, ...segments);
-};
-
 const resolveForPlatformIfQualified = (
   base: string,
   platform: NodeJS.Platform,
@@ -476,11 +466,7 @@ const resolveForPlatformIfQualified = (
 
 export const opencodeDirectory = (context: ClientPathContext): string =>
   openCodeOverrideDirectory(context.env) ??
-  joinForPlatformIfQualified(
-    xdgConfigHomeOrDefault(context),
-    context.platform,
-    "opencode",
-  );
+  joinClientPath(xdgConfigHomeOrDefault(context), context.platform, "opencode");
 
 const openCodeExplicitConfigPath = ({
   platform,
@@ -550,7 +536,7 @@ export const openCodeUserOverridePaths = (
 export const openCodeConfigurationPaths = (
   context: ClientPathContext,
 ): readonly string[] => {
-  const directory = joinForPlatformIfQualified(
+  const directory = joinClientPath(
     xdgConfigHomeOrDefault(context),
     context.platform,
     "opencode",
@@ -589,13 +575,9 @@ export const existingOpenCodeConfigPath = (
     }) ??
     resolveForPlatformIfQualified(
       overrideDirectory !== undefined
-        ? joinForPlatformIfQualified(
-            overrideDirectory,
-            context.platform,
-            "opencode.json",
-          )
+        ? joinClientPath(overrideDirectory, context.platform, "opencode.json")
         : (explicitPath ??
-            joinForPlatformIfQualified(
+            joinClientPath(
               opencodeDirectory(context),
               context.platform,
               "opencode.json",
