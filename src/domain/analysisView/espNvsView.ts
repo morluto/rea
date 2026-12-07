@@ -1,3 +1,7 @@
+import {
+  byteBoundedItemsPageOwner,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { z } from "zod";
 import { espNvsReportSchema } from "../firmware/espNvs.js";
@@ -10,7 +14,7 @@ import {
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { artifactReportContext } from "./analysisViewCoverage.js";
-import { anomalyRow, indexedRow, selectViewRows } from "./selectViewRows.js";
+import { anomalyRow, indexedRow } from "./selectViewRows.js";
 
 export const espNvsViewRequestSchema = z.strictObject({
   kind: z.literal("esp-nvs"),
@@ -111,21 +115,41 @@ export const projectEspNvsView = (
       "namespace filters only the entries collection.",
     );
 
-  const selected =
-    view.collection === "entries"
-      ? selectViewRows(
-          r.entries,
-          view,
-          view.namespace === undefined
-            ? undefined
-            : (entry) => entry.namespace === view.namespace,
-          indexedRow,
-        )
-      : view.collection === "pages"
-        ? selectViewRows(r.pages, view, undefined, indexedRow)
-        : view.collection === "namespaces"
-          ? selectViewRows(r.namespaces, view, undefined, indexedRow)
-          : selectViewRows(r.anomalies, view, undefined, anomalyRow);
-
-  return selectedReportView(shared, view, { nvs: context }, selected);
+  const details = { nvs: context };
+  const owner = byteBoundedItemsPageOwner(
+    parent.evidenceId,
+    `ESP NVS ${view.collection}`,
+    { ...shared, kind: view.kind, view, ...details },
+  );
+  const page = <Row, Item>(
+    rows: readonly Row[],
+    project: (row: Row, sourceIndex: number) => Item,
+    matches?: (row: Row) => boolean,
+  ) => {
+    const selected = selectByteBoundedViewRows(
+      rows,
+      view,
+      { matches, project },
+      owner,
+    );
+    return selected.ok
+      ? selectedReportView(shared, view, details, selected.value)
+      : selected;
+  };
+  switch (view.collection) {
+    case "entries":
+      return page(
+        r.entries,
+        indexedRow,
+        view.namespace === undefined
+          ? undefined
+          : (entry) => entry.namespace === view.namespace,
+      );
+    case "pages":
+      return page(r.pages, indexedRow);
+    case "namespaces":
+      return page(r.namespaces, indexedRow);
+    case "anomalies":
+      return page(r.anomalies, anomalyRow);
+  }
 };
