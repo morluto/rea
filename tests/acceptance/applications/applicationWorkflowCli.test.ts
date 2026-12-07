@@ -18,7 +18,10 @@ import {
   type CliCommandSession,
 } from "../../support/cli/cliCommandSession.js";
 import { definedCliEnvironment } from "../../support/cli/cliFixture.js";
-import { parseApplicationResult } from "../../support/cli/javascriptApplication.js";
+import {
+  parseApplicationResult,
+  javascriptDirectoryCliArguments,
+} from "../../support/cli/javascriptApplication.js";
 
 import {
   JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
@@ -1063,13 +1066,7 @@ describe("Webpack factory CommonJS export keys", () => {
       normalized_result: javascriptApplicationAnalysisResultSchema,
     });
     const cliEvidence = applicationEvidenceSchema.parse(
-      await runCli([
-        "analyze-javascript-application",
-        root,
-        "--artifact-format",
-        "directory",
-        "--json",
-      ]),
+      await runCli(javascriptDirectoryCliArguments(root)),
     );
     const client = await connectedMcpClient();
     const response = await client.callTool({
@@ -1772,6 +1769,13 @@ const runCliWithRequestFile = async (
   return runCli([command, requestPath, "--json"]);
 };
 
+const inspectSavedEvidenceView = (path: string, view: unknown) =>
+  runCli([
+    "inspect-analysis-view",
+    JSON.stringify({ source: { kind: "evidence-file", path }, view }),
+    "--json",
+  ]);
+
 /** The CLI keeps complete trace JSON; the shared view owner selects from the saved file. */
 const assertTraceFileView = async (root: string, traced: unknown) => {
   const parent = parseEvidence(traced);
@@ -1781,13 +1785,8 @@ const assertTraceFileView = async (root: string, traced: unknown) => {
   };
   const tracePath = join(root, "trace.json");
   await writeFile(tracePath, JSON.stringify(parent));
-  const source = { kind: "evidence-file", path: tracePath };
   expect(
-    await runCli([
-      "inspect-analysis-view",
-      JSON.stringify({ source, view: { kind: "summary" } }),
-      "--json",
-    ]),
+    await inspectSavedEvidenceView(tracePath, { kind: "summary" }),
   ).toMatchObject({
     normalized_result: {
       kind: "summary",
@@ -1798,14 +1797,11 @@ const assertTraceFileView = async (root: string, traced: unknown) => {
     },
   });
   expect(
-    await runCli([
-      "inspect-analysis-view",
-      JSON.stringify({
-        source,
-        view: { kind: "feature-trace", collection: "nodes", limit: 1 },
-      }),
-      "--json",
-    ]),
+    await inspectSavedEvidenceView(tracePath, {
+      kind: "feature-trace",
+      collection: "nodes",
+      limit: 1,
+    }),
   ).toMatchObject({
     normalized_result: {
       kind: "feature-trace",
@@ -1875,19 +1871,12 @@ const assertSourceFileView = async (sourceCompared: unknown) => {
     requested_path: requestedPath,
   });
   await writeFile(sourceComparisonPath, JSON.stringify(fileParent));
-  const selectedSource = await runCli([
-    "inspect-analysis-view",
-    JSON.stringify({
-      source: { kind: "evidence-file", path: sourceComparisonPath },
-      view: {
-        kind: "source-to-bundle",
-        collection: "mappings",
-        source_paths: ["src/main.ts"],
-        fields: ["status"],
-      },
-    }),
-    "--json",
-  ]);
+  const selectedSource = await inspectSavedEvidenceView(sourceComparisonPath, {
+    kind: "source-to-bundle",
+    collection: "mappings",
+    source_paths: ["src/main.ts"],
+    fields: ["status"],
+  });
   expect(selectedSource).toMatchObject({
     normalized_result: {
       parent_operation: "compare_source_to_bundle",

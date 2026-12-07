@@ -8,16 +8,11 @@ import {
 import { ok } from "../result.js";
 import { artifactSummaryViewFields } from "./analysisViewBase.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
-  createAnalysisViewResultReader,
+  createSummaryReportReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
+import type { AdmittedView } from "./analysisViewShape.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 
 /**
@@ -71,7 +66,10 @@ export const peResourcesSummarySchema = peResourcesSchema
     limitation_count: count,
   });
 
-const readReport = createAnalysisViewResultReader(peResourcesSchema);
+const readReport = createSummaryReportReader(
+  peResourcesSchema,
+  "PE resource Evidence supports the summary view.",
+);
 
 const summaryIdentity = (identity: PeResourceIdentity): Identity =>
   identity.kind === "id"
@@ -83,11 +81,11 @@ const summaryIdentity = (identity: PeResourceIdentity): Identity =>
       };
 
 /** Count resources per identity; names are keyed by their exact UTF-16 bytes. */
-const countBy = <Row extends { resource_count: number }>(
+const countBy = <Key extends "type" | "language">(
   resources: PeResources["resources"],
-  key: "type" | "language",
-  toRow: (identity: Identity) => Row,
+  key: Key,
 ) => {
+  type Row = Record<Key, Identity> & { resource_count: number };
   const counts = new Map<string, Row>();
   for (const resource of resources) {
     const identity = resource[key];
@@ -96,7 +94,11 @@ const countBy = <Row extends { resource_count: number }>(
         ? `id:${String(identity.id)}`
         : `name:${identity.utf16le_hex}`;
     const entry = counts.get(id);
-    if (entry === undefined) counts.set(id, toRow(summaryIdentity(identity)));
+    if (entry === undefined)
+      counts.set(id, {
+        [key]: summaryIdentity(identity),
+        resource_count: 1,
+      } as Row);
     else entry.resource_count += 1;
   }
   return byteBoundedList([...counts.values()], COUNT_LIST_BYTES);
@@ -107,14 +109,9 @@ export const projectPeResourcesView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
 ) => {
-  const view = ownedView<SummaryAnalysisView>(admitted, "summary");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "PE resource Evidence supports the summary view.",
-    );
-  const parsed = readReport(parent);
+  const parsed = readReport(parent, admitted);
   if (!parsed.ok) return parsed;
-  const report = parsed.value;
+  const { view, report } = parsed.value;
   const summary: z.output<typeof peResourcesSummarySchema> = {
     artifact: report.artifact,
     format: report.format,
@@ -124,14 +121,8 @@ export const projectPeResourcesView = (
     directory_count: report.directories.length,
     resource_count: report.resources.length,
     icon_group_count: report.icon_groups.length,
-    types: countBy(report.resources, "type", (type) => ({
-      type,
-      resource_count: 1,
-    })),
-    languages: countBy(report.resources, "language", (language) => ({
-      language,
-      resource_count: 1,
-    })),
+    types: countBy(report.resources, "type"),
+    languages: countBy(report.resources, "language"),
     limitation_count: report.limitations.length,
   };
   return ok({

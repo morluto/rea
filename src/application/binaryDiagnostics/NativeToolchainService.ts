@@ -16,7 +16,7 @@ import {
 } from "../../domain/native/nativeToolchain.js";
 import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 import { observedFileEvidence } from "../observedFileEvidence.js";
 import { artifactRangeLocation } from "./artifactRange.js";
 
@@ -34,7 +34,7 @@ export class NativeToolchainService {
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: identifyNativeToolchainInputSchema,
@@ -43,9 +43,7 @@ export class NativeToolchainService {
         invalidOutputMessage:
           "Native toolchain provider returned malformed output or changed artifact identity.",
         toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(report, parameters),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedFileEvidence(
             value,

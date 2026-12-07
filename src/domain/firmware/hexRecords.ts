@@ -5,7 +5,11 @@ import {
   type ArenaRun,
   type RunConflict,
 } from "./addressRuns.js";
-import type { RegionDecodeFailure, RegionDecoder } from "./regionDecoder.js";
+import {
+  regionFileSizeLimit,
+  type RegionDecodeFailure,
+  type RegionDecoder,
+} from "./regionDecoder.js";
 import {
   COLON,
   CR,
@@ -82,15 +86,8 @@ export const createHexRecordDecoder = (
   encoding: HexRecordEncoding,
   fileBytes: number,
 ): Result<RegionDecoder<HexRecordImage>, RegionDecodeFailure> =>
-  Number.isSafeInteger(fileBytes) &&
-  fileBytes >= 0 &&
-  fileBytes <= HEX_RECORD_MAX_FILE_BYTES
-    ? ok(new StreamingHexRecordDecoder(encoding, fileBytes))
-    : err({
-        kind: "limit",
-        boundary: "file-size",
-        message: `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(HEX_RECORD_MAX_FILE_BYTES)}-byte (128 MiB) ceiling`,
-      });
+  regionFileSizeLimit(fileBytes, HEX_RECORD_MAX_FILE_BYTES) ??
+  ok(new StreamingHexRecordDecoder(encoding, fileBytes));
 
 const formatFailure = (line: number, detail: string): RegionDecodeFailure => ({
   kind: "malformed",

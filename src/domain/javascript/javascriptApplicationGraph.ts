@@ -507,24 +507,16 @@ export const mergeJavaScriptApplicationNodes = (
     }
   >();
   for (const node of nodes) {
-    const group = groups.get(node.node_id);
+    let group = groups.get(node.node_id);
     if (group === undefined) {
-      groups.set(node.node_id, {
-        node,
-        observations: new Map(
-          node.observations.map((observation) => [
-            observation.observation_id,
-            observation,
-          ]),
-        ),
-      });
-      continue;
-    }
-    if (
+      group = { node, observations: new Map() };
+      groups.set(node.node_id, group);
+    } else if (
       node.kind !== group.node.kind ||
       canonicalJson(node.identity) !== canonicalJson(group.node.identity)
-    )
+    ) {
       throw new TypeError("Colliding JAG node identifiers disagree");
+    }
     for (const observation of node.observations)
       group.observations.set(observation.observation_id, observation);
   }

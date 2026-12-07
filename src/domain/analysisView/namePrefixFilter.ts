@@ -18,11 +18,12 @@ export const startsWithAny = (
 
 /** A name filter over exact names and prefixes; undefined when unfiltered. */
 export const nameFilter = (
-  names: readonly string[] | undefined,
+  names: readonly string[] | ReadonlySet<string> | undefined,
   prefixes: readonly string[] | undefined,
 ) => {
   if (names === undefined && prefixes === undefined) return undefined;
-  const exact = filterSet(names);
+  const exact =
+    names !== undefined && "has" in names ? names : filterSet(names);
   return (name: string | null) =>
     name !== null &&
     (exact === undefined || exact.has(name)) &&

@@ -3,7 +3,6 @@ import {
   PLACEHOLDER_COVERAGE,
   selectByteBoundedViewRows,
 } from "./byteBoundedViewRows.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
 import { appendToMapList } from "../appendToMapList.js";
 import {
   analysisViewInputError,
@@ -26,7 +25,7 @@ import type {
 } from "./analysisViewShape.js";
 import { assertOwnedView } from "./analysisViewShape.js";
 import {
-  boundedViewLimitations,
+  artifactReportContext,
   boundedViewMessages,
   completeWithinViewCoverage as completeCoverage,
   pageViewCoverage as pageCoverage,
@@ -144,12 +143,7 @@ const selectIndexed = <Row>(
 };
 
 const parentFields = (parent: AnalysisViewParent, layout: BinaryLayout) => ({
-  ...viewParentIdentity(parent, "inspect_binary_layout"),
-  artifact: {
-    path: layout.artifact.path,
-    sha256: layout.artifact.sha256,
-  },
-  limitations: boundedViewLimitations(parent, layout.limitations),
+  ...artifactReportContext(parent, "inspect_binary_layout", layout),
   unknowns: boundedViewMessages(
     layoutUnknowns(layout),
     parent.evidenceId,

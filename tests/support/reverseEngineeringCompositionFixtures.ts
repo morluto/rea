@@ -1,3 +1,5 @@
+import type { ReverseEngineeringCommandPort } from "../../src/application/reverse/ReverseEngineeringCommandPort.js";
+import { ok } from "../../src/domain/result.js";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { OwnedCommandFailure } from "../../src/process/OwnedCommand.js";
@@ -61,3 +63,23 @@ export const fixtureCommandRepair = {
   setting: "REA_FIXTURE_COMMAND",
   remediationAction: "Configure the fixture command.",
 } as const;
+
+/** Profiles for failure tests that stub command execution. */
+export const unusedReverseEngineeringCommands = (
+  path: string,
+): ReverseEngineeringCommandPort => ({
+  objdump: () =>
+    ok({
+      executable: "unused-objdump",
+      arguments: [path],
+      repair: fixtureCommandRepair,
+      identity: { id: "test.objdump", name: "Test objdump", version: null },
+    }),
+  rizin: () =>
+    ok({
+      executable: "unused-rizin",
+      arguments: [path],
+      repair: fixtureCommandRepair,
+      identity: { id: "test.rizin", name: "Test Rizin", version: null },
+    }),
+});

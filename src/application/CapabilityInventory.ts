@@ -46,7 +46,7 @@ import type {
   ToolAvailabilityDeclaration,
 } from "../contracts/toolAvailability.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import { isMachOFormat } from "../domain/binaryTargetTypes.js";
+import { isMachOFormat, isPeFormat } from "../domain/binaryTargetTypes.js";
 import type {
   AnalysisOperation,
   ProviderAvailability,
@@ -124,14 +124,6 @@ type Availability = AvailabilityFacts &
         readonly remediation: string | null;
       }
   );
-type AvailabilityModeResult =
-  | (Extract<ToolAvailabilityMode, { available: true }> & {
-      readonly reason: "available";
-    })
-  | (Extract<ToolAvailabilityMode, { available: false }> & {
-      readonly reason: ToolUnavailabilityReason;
-    });
-
 /** Recovery when unavailable modes require different actions. */
 export const MULTI_MODE_REMEDIATION =
   "No mode is currently advertised as available. Inspect each mode's missing operations and remediation.";
@@ -282,8 +274,15 @@ const MACHO_TARGET_OPERATIONS: ReadonlySet<string> = new Set([
   "inspect_macho",
   "list_architectures",
   "observe_native_calls",
+]);
+/** Native UI contracts defined for an active Mach-O (macOS) or PE (Windows) executable. */
+const NATIVE_UI_TARGET_OPERATIONS: ReadonlySet<string> = new Set([
   "observe_native_ui",
   "capture_native_ui_scenario",
+]);
+/** Windows native runtime contracts defined only for an active PE executable. */
+const WINDOWS_PE_TARGET_OPERATIONS: ReadonlySet<string> = new Set([
+  "sample_windows_process",
 ]);
 
 const NAVIGATION_CONTEXT_MODES = [
@@ -859,14 +858,14 @@ const electronProviderAvailability = (
   policy: AvailabilityPolicy,
 ): Availability | null => {
   if (kind !== "electron-provider") return null;
-  if (name === "capture_electron_scenario")
-    return configuredProviderAvailability(
-      policy.electronAutomationEnabled,
-      "Start REA with the Electron scenario provider available.",
-    );
+  const scenario = name === "capture_electron_scenario";
   return configuredProviderAvailability(
-    policy.electronObservationEnabled,
-    "Start REA with its Electron observation provider available.",
+    scenario
+      ? policy.electronAutomationEnabled
+      : policy.electronObservationEnabled,
+    scenario
+      ? "Start REA with the Electron scenario provider available."
+      : "Start REA with its Electron observation provider available.",
   );
 };
 
@@ -875,15 +874,13 @@ const browserProviderAvailability = (
   kind: ToolKind,
   policy: AvailabilityPolicy,
 ): Availability | null => {
-  if (name === "capture_browser_scenario")
-    return configuredProviderAvailability(
-      policy.browserScenarioEnabled,
-      "Start REA with its browser scenario provider available.",
-    );
-  if (kind !== "browser-provider") return null;
+  const scenario = name === "capture_browser_scenario";
+  if (!scenario && kind !== "browser-provider") return null;
   return configuredProviderAvailability(
-    policy.browserObservationEnabled,
-    "Start REA with its browser observation provider available.",
+    scenario ? policy.browserScenarioEnabled : policy.browserObservationEnabled,
+    scenario
+      ? "Start REA with its browser scenario provider available."
+      : "Start REA with its browser observation provider available.",
   );
 };
 
@@ -958,6 +955,26 @@ const targetAvailability = ({
       reason: "target_unsupported",
       remediation:
         "Call open_binary with a Mach-O executable or an app bundle whose main executable is Mach-O.",
+    };
+  if (
+    targetOpen &&
+    NATIVE_UI_TARGET_OPERATIONS.has(name) &&
+    (targetKind !== "executable" ||
+      (!isMachOFormat(targetFormat) && !isPeFormat(targetFormat)))
+  )
+    return {
+      reason: "target_unsupported",
+      remediation:
+        "Call open_binary with a Mach-O executable (macOS) or a PE executable (Windows).",
+    };
+  if (
+    targetOpen &&
+    WINDOWS_PE_TARGET_OPERATIONS.has(name) &&
+    (targetKind !== "executable" || !isPeFormat(targetFormat))
+  )
+    return {
+      reason: "target_unsupported",
+      remediation: "Call open_binary with a Windows PE executable target.",
     };
   return null;
 };
@@ -1136,7 +1153,8 @@ const availabilityForModes = (
   defaultMode: string | undefined,
   descriptors: ReadonlyMap<string, ProviderDescriptor>,
 ): Availability => {
-  const modeResults: AvailabilityModeResult[] = declarations.map((mode) => {
+  const failures: Exclude<Availability, { reason: "available" }>[] = [];
+  const modes: ToolAvailabilityMode[] = declarations.map((mode) => {
     const { availability, missingOperations } = composedAvailabilityFor(
       mode.requirements,
       descriptors,
@@ -1145,25 +1163,17 @@ const availabilityForModes = (
       return {
         name: mode.name,
         available: true,
-        reason: availability.reason,
         missing_operations: [],
         remediation: null,
       };
+    failures.push(availability);
     return {
       name: mode.name,
       available: false,
-      reason: availability.reason,
       missing_operations: [...missingOperations],
       remediation: availability.remediation,
     };
   });
-  const modes: ToolAvailabilityMode[] = modeResults.map(
-    ({ reason: _reason, ...mode }) => mode,
-  );
-  const availableMode = modeResults.find((mode) => mode.available);
-  const failures = modeResults.flatMap((mode) =>
-    mode.available ? [] : [mode],
-  );
   const failure = failures.sort(
     (left, right) =>
       availabilityFailurePriority(left.reason) -
@@ -1184,7 +1194,7 @@ const availabilityForModes = (
         }),
     modes,
   };
-  if (availableMode !== undefined)
+  if (modes.some((mode) => mode.available))
     return { ...facts, reason: "available", remediation: null };
   const missingOperations = [
     ...new Set(modes.flatMap((mode) => mode.missing_operations)),

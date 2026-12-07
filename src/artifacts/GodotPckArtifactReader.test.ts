@@ -1,3 +1,4 @@
+import { collectEntries as list } from "../../tests/fixtures/artifactEntries.js";
 import { ArtifactResourceScope } from "../resources/index.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import {
@@ -30,7 +31,6 @@ import {
   ArtifactReaderFailure,
   type ArtifactEntry,
   type ArtifactReaderTraversal,
-  type ArtifactTraversalOptions,
 } from "../resources/ArtifactReader.js";
 import { ArtifactEmbeddedFormatProbes } from "./ArtifactEmbeddedFormatProbes.js";
 import { GodotPckArtifactReader } from "./GodotPckArtifactReader.js";
@@ -40,16 +40,6 @@ const writePck = async (bytes: Buffer): Promise<string> => {
   const path = join(await createTestTempDirectory("rea-godot-pck-"), "game");
   await writeFile(path, bytes);
   return path;
-};
-
-const list = async (
-  reader: GodotPckArtifactReader,
-  options?: ArtifactTraversalOptions,
-): Promise<ArtifactEntry[]> => {
-  const entries: ArtifactEntry[] = [];
-  for await (const entry of reader.entries(undefined, options))
-    entries.push(entry);
-  return entries;
 };
 
 const withReader = async <T>(

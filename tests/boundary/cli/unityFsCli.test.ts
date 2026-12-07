@@ -80,6 +80,10 @@ cliTest.for([false, true])(
     expect(inventory.occurrences[0]!.format_metadata).toMatchObject({
       declared_size: original.length,
     });
+    expect(inventory.coverage.status).toBe("unknown");
+    expect(inventory.limitations).toContain(
+      `${String(directory.length)} byte(s) after the declared UnityFS bundle, starting at offset ${String(original.length)}, were not exposed as entries.`,
+    );
     const outputRoot = join(root, "extracted");
     const extracted = await cli.run({
       arguments: [

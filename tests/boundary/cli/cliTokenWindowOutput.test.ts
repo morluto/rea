@@ -40,22 +40,25 @@ const renderWindow = async (
   return { handled, text: readText() };
 };
 
+const expectedWindowText = (value: unknown, fullOutput: boolean) =>
+  `${formatCliOutput(
+    fullOutput
+      ? {
+          ok: true,
+          data: value,
+          meta: { command: "fixture", duration: "0ms" },
+        }
+      : value,
+    "toon",
+  )}\n`;
+
 describe("successful CLI token windows", () => {
   it.each([undefined, null, ""])(
     "preserves the full-output data field for a fitting empty value (%j)",
     async (value) => {
       const page = await renderWindow(value, 0, 1000, true);
       expect(page.handled).toBe(true);
-      expect(page.text).toBe(
-        `${formatCliOutput(
-          {
-            ok: true,
-            data: value,
-            meta: { command: "fixture", duration: "0ms" },
-          },
-          "toon",
-        )}\n`,
-      );
+      expect(page.text).toBe(expectedWindowText(value, true));
     },
   );
 
@@ -71,18 +74,7 @@ describe("successful CLI token windows", () => {
       const value = { text: "😀é", nested: { value: 42 } };
       const page = await renderWindow(value, 0, 1000, fullOutput);
       expect(page.handled).toBe(true);
-      expect(page.text).toBe(
-        `${formatCliOutput(
-          fullOutput
-            ? {
-                ok: true,
-                data: value,
-                meta: { command: "fixture", duration: "0ms" },
-              }
-            : value,
-          "toon",
-        )}\n`,
-      );
+      expect(page.text).toBe(expectedWindowText(value, fullOutput));
       expect(page.text).not.toContain("nextOffset");
       expect(page.text).not.toContain("[truncated:");
     },

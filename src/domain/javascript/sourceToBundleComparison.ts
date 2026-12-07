@@ -335,20 +335,19 @@ const mappingId = (
 
 const comparisonSummary = (
   items: readonly SourceToBundleComparisonItem[],
-): SourceToBundleComparisonResult["summary"] => ({
-  unchanged: countStatus(items, "unchanged"),
-  modified: countStatus(items, "modified"),
-  removed: countStatus(items, "removed"),
-  split: countStatus(items, "split"),
-  merged: countStatus(items, "merged"),
-  duplicated: countStatus(items, "duplicated"),
-  unknown: countStatus(items, "unknown"),
-});
-
-const countStatus = (
-  items: readonly SourceToBundleComparisonItem[],
-  status: SourceToBundleComparisonItem["status"],
-): number => items.filter((item) => item.status === status).length;
+): SourceToBundleComparisonResult["summary"] => {
+  const summary = {
+    unchanged: 0,
+    modified: 0,
+    removed: 0,
+    split: 0,
+    merged: 0,
+    duplicated: 0,
+    unknown: 0,
+  };
+  for (const { status } of items) summary[status] += 1;
+  return summary;
+};
 
 interface CoverageFactors {
   readonly input: SourceToBundleComparisonInput;

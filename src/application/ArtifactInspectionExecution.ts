@@ -72,6 +72,17 @@ export interface ArtifactInspectionSpec<TInput, TParameters, TReport> {
   ) => AnalysisViewRequest | undefined;
 }
 
+/** Match the selected artifact path before checking provider-specific report facts. */
+export const reportAtPath =
+  <Report extends { readonly artifact: { readonly path: string } }, Parameters>(
+    validate: (report: Report, parameters: Parameters) => boolean,
+  ) =>
+  (
+    report: Report,
+    parameters: Parameters & { readonly path: string },
+  ): boolean =>
+    report.artifact.path === parameters.path && validate(report, parameters);
+
 const NO_RETENTION: AnalysisViewRetention = {
   evidenceById: undefined,
   recordEvidence: undefined,

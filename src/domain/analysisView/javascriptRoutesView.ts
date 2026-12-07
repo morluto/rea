@@ -21,6 +21,7 @@ import {
 } from "../javascript/javascriptRouteInventory.js";
 import { javaScriptRouteMechanismSchema } from "../javascript/javascriptRouteFacts.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { filterSet, pickFields } from "./selectViewRows.js";
 import { assertOwnedView, type AdmittedView } from "./analysisViewShape.js";
 import {
@@ -354,11 +355,7 @@ export const projectJavaScriptRoutesView = (
   const shared = {
     kind: "javascript-routes" as const,
     view,
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: operation as
-      | "analyze_javascript_application"
-      | "analyze_web_bundle",
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, operation),
     artifact,
     capture_url,
     inventory_id: inventory.inventory_id,
