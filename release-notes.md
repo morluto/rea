@@ -1201,6 +1201,7 @@
 * reuse retained collections for web summary counts ([#17646](https://github.com/morluto/rea/issues/17646)) ([f57608d](https://github.com/morluto/rea/commit/f57608da65a10b36d54aa1e1b03e5203c6d81307))
 * reuse semantic label cache slot ([#17694](https://github.com/morluto/rea/issues/17694)) ([4cd5051](https://github.com/morluto/rea/commit/4cd505196005fef4fe467c37c927093610c6ca77))
 * reuse shared record guards ([#17618](https://github.com/morluto/rea/issues/17618)) ([ae7fdef](https://github.com/morluto/rea/commit/ae7fdefa85f3608c03ad0de8f8d0c7a4270f1a0f))
+* reuse task difficulty solve counts ([#17723](https://github.com/morluto/rea/issues/17723)) ([d10d294](https://github.com/morluto/rea/commit/d10d294b5ae83ba71f545b92c1d505f36fafc581))
 * reuse the desktop diagnostic text bound ([#17654](https://github.com/morluto/rea/issues/17654)) ([0d07ab0](https://github.com/morluto/rea/commit/0d07ab06a896d68d6a66cfb53b338d7d3b03b423))
 * reuse the FIT declaration projection helper ([#17651](https://github.com/morluto/rea/issues/17651)) ([1a0dda8](https://github.com/morluto/rea/commit/1a0dda84e51cfb75181cb4c52e36074dfd5f3214))
 * reuse the GPU kernel count helper ([#17665](https://github.com/morluto/rea/issues/17665)) ([8230548](https://github.com/morluto/rea/commit/823054835b44f10be08715ce0798914b71e71a48))
