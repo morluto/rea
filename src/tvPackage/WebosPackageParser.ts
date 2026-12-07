@@ -92,7 +92,12 @@ const decompressTarMember = async (
     return raw;
   }
   if (lower.endsWith(".tar.xz") || raw.subarray(0, 6).equals(XZ_MAGIC)) {
-    const result = await decodeXz(raw, budget.remaining, signal);
+    const result = await decodeXz(
+      raw,
+      budget.remaining,
+      signal,
+      "inspect_webos_package",
+    );
     if (!result.ok) {
       if (result.error.kind === "too_large")
         throw decodeLimit(
@@ -210,7 +215,9 @@ const walkTarEntries = (
   let totalEntries = 0;
   let manifestCount = 0;
   const result = parseTar<
-    ParseFailureError<"malformed"> | ParseFailureError<"limit">
+    | ParseFailureError<"malformed">
+    | ParseFailureError<"limit">
+    | ParseFailureError<"unsupported">
   >(
     tarBytes,
     Number.MAX_SAFE_INTEGER,
@@ -222,13 +229,16 @@ const walkTarEntries = (
       onBlock: () => {
         if (signal?.aborted) throw cancelledBy("inspect_webos_package", signal);
       },
-      formatFailure: (kind, message) =>
-        malformedInput(
+      formatFailure: (kind, message) => {
+        if (kind === "unsupported")
+          return unsupportedInput(WEBOS_PACKAGE_FORMAT, message);
+        return malformedInput(
           WEBOS_PACKAGE_FORMAT,
           kind === "truncated" && message.startsWith("tar member in ")
             ? `Truncated tar entry data: ${message}`
             : message,
-        ),
+        );
+      },
       capacityFailure: (name, maximum, message) =>
         decodeLimit(WEBOS_PACKAGE_FORMAT, message, { name, maximum }),
       allowanceFailure: (name, maximum, message) =>
