@@ -11,6 +11,9 @@ import type {
   ReconstructionObligationLedger,
 } from "./reconstructionObligationLedgerSchemas.js";
 
+const isRequiredOpen = ({ required, status }: ReconstructionObligation) =>
+  required && status !== "verified";
+
 /** Derive the ledger summary from the obligation facts. */
 export const summarizeReconstructionObligations = (
   obligations: readonly ReconstructionObligation[],
@@ -18,9 +21,7 @@ export const summarizeReconstructionObligations = (
   total: obligations.length,
   required: obligations.filter(({ required }) => required).length,
   verified: obligations.filter(({ status }) => status === "verified").length,
-  required_open: obligations.filter(
-    ({ required, status }) => required && status !== "verified",
-  ).length,
+  required_open: obligations.filter(isRequiredOpen).length,
   by_status: countBy(
     obligations,
     obligationCategories.statuses,
@@ -50,9 +51,7 @@ export const reconstructionObligationLedgerStatus = (
   limitations: readonly string[],
 ): ReconstructionObligationLedger["status"] => {
   if (obligations.length === 0) return "unknown";
-  const requiredOpen = obligations.filter(
-    ({ required, status }) => required && status !== "verified",
-  );
+  const requiredOpen = obligations.filter(isRequiredOpen);
   if (
     requiredOpen.some(
       ({ status, diagnostics }) =>
