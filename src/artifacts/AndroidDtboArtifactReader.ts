@@ -88,7 +88,7 @@ export class AndroidDtboArtifactReader extends PositionalArtifactReader<AndroidD
     this.#expandedBytes = expandedBytes;
   }
 
-  formatMetadata(): AndroidDtboMetadata | undefined {
+  override formatMetadata(): AndroidDtboMetadata | undefined {
     return this.snapshotMetadata((metadata) => ({ ...metadata }));
   }
 
