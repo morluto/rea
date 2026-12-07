@@ -1355,6 +1355,7 @@
 * share desktop text view line extraction ([#17892](https://github.com/morluto/rea/issues/17892)) ([872c965](https://github.com/morluto/rea/commit/872c965e603704183e16aa46c97cbddb1176286b))
 * share ELF debug-link report validation ([#17949](https://github.com/morluto/rea/issues/17949)) ([a7741eb](https://github.com/morluto/rea/commit/a7741ebffaab7664b6308fbf7f9b7a669a406238))
 * share exact native integer conversion ([#17950](https://github.com/morluto/rea/issues/17950)) ([adb4f16](https://github.com/morluto/rea/commit/adb4f16ee02c71b456250d08cebac9c580c6e8ad))
+* share fixed-width binary word formatting ([#17956](https://github.com/morluto/rea/issues/17956)) ([cb39274](https://github.com/morluto/rea/commit/cb39274aada7b048de669dd2582811f587b373e8))
 * share Go metadata page construction ([#17922](https://github.com/morluto/rea/issues/17922)) ([80c8739](https://github.com/morluto/rea/commit/80c873971fda03b484615b14ff15e52b084293ef))
 * share GPU view field matching ([#17675](https://github.com/morluto/rea/issues/17675)) ([525e8a0](https://github.com/morluto/rea/commit/525e8a09d7334f9b4457411c279df7b409e42067))
 * share handheld ROM hex formatting ([#17935](https://github.com/morluto/rea/issues/17935)) ([8e7ba25](https://github.com/morluto/rea/commit/8e7ba2599e16d7d635f4aa60cac03b2ee83538e8))
