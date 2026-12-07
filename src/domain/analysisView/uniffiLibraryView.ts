@@ -1,8 +1,6 @@
-import { artifactSummaryViewFields } from "./analysisViewBase.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { artifactSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import { uniffiLibrarySchema } from "../native/uniffiLibrary.js";
-import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -11,7 +9,6 @@ import {
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import { createSummaryTextBound } from "./analysisViewText.js";
 import { boundedList } from "../boundedList.js";
 
@@ -85,11 +82,6 @@ export const projectUniffiLibraryView = (
     text_truncated: text.truncated,
     limitation_count: report.limitations.length,
   };
-  const { artifact, ...fields } = artifactSummaryViewFields(
-    view,
-    summary,
-    summary.namespace_count,
-  );
   const required = [
     ...(listed.omitted > 0
       ? [
@@ -102,11 +94,11 @@ export const projectUniffiLibraryView = (
         ]
       : []),
   ];
-  return ok({
-    ...viewParentIdentity(parent, "inspect_uniffi_library"),
-    artifact,
-    limitations: boundedViewLimitations(parent, report.limitations, required),
-    unknowns: [],
-    ...fields,
+  return artifactSummaryView(parent, view, {
+    operation: "inspect_uniffi_library",
+    summary,
+    examined: summary.namespace_count,
+    reportLimitations: report.limitations,
+    requiredLimitations: required,
   });
 };

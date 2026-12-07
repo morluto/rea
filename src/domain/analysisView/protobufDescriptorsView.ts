@@ -1,8 +1,6 @@
-import { artifactSummaryViewFields } from "./analysisViewBase.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { artifactSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import { protobufDescriptorsSchema } from "../managed/protobufDescriptors.js";
-import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -11,7 +9,6 @@ import {
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import { boundedList } from "../boundedList.js";
 import { createSummaryTextBound } from "./analysisViewText.js";
 
@@ -96,11 +93,6 @@ export const projectProtobufDescriptorsView = (
     text_truncated: text.truncated,
     limitation_count: report.limitations.length,
   };
-  const { artifact, ...fields } = artifactSummaryViewFields(
-    view,
-    summary,
-    summary.file_count,
-  );
   const required = [
     ...(listed.omitted > 0
       ? [
@@ -118,11 +110,11 @@ export const projectProtobufDescriptorsView = (
         ]
       : []),
   ];
-  return ok({
-    ...viewParentIdentity(parent, "recover_protobuf_descriptors"),
-    artifact,
-    limitations: boundedViewLimitations(parent, report.limitations, required),
-    unknowns: [],
-    ...fields,
+  return artifactSummaryView(parent, view, {
+    operation: "recover_protobuf_descriptors",
+    summary,
+    examined: summary.file_count,
+    reportLimitations: report.limitations,
+    requiredLimitations: required,
   });
 };

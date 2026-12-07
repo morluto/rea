@@ -1,15 +1,12 @@
-import { artifactSummaryViewFields } from "./analysisViewBase.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { artifactSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import { bamlDocumentSchema } from "../managed/baml.js";
-import { ok } from "../result.js";
 import { createSummaryTextBound } from "./analysisViewText.js";
 import type { AdmittedView } from "./analysisViewShape.js";
 import {
   createSummaryReportReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import { boundedViewLimitations } from "./analysisViewCoverage.js";
 
 /** UTF-16 code-unit cap for summary names so summaries stay within the agent budget. */
 const SUMMARY_TEXT_UNITS = 200;
@@ -73,24 +70,15 @@ export const projectBamlDocumentView = (
     resource_reference_count: report.resource_references.length,
     limitation_count: report.limitations.length,
   };
-  const { artifact, ...fields } = artifactSummaryViewFields(
-    view,
+  return artifactSummaryView(parent, view, {
+    operation: "inspect_baml",
     summary,
-    summary.element_count,
-  );
-  return ok({
-    ...viewParentIdentity(parent, "inspect_baml"),
-    artifact,
-    limitations: boundedViewLimitations(
-      parent,
-      report.limitations,
-      text.truncated
-        ? [
-            `The class or root type name was truncated to fit the summary view; inspect parent Evidence ${parent.evidenceId} for the complete value.`,
-          ]
-        : [],
-    ),
-    unknowns: [],
-    ...fields,
+    examined: summary.element_count,
+    reportLimitations: report.limitations,
+    requiredLimitations: text.truncated
+      ? [
+          `The class or root type name was truncated to fit the summary view; inspect parent Evidence ${parent.evidenceId} for the complete value.`,
+        ]
+      : [],
   });
 };

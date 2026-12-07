@@ -1,15 +1,12 @@
-import { artifactSummaryViewFields } from "./analysisViewBase.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { artifactSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import { vsixPackageSchema } from "../vsix/vsixPackage.js";
-import { ok } from "../result.js";
 import { createSummaryTextBound } from "./analysisViewText.js";
 import type { AdmittedView } from "./analysisViewShape.js";
 import {
   createSummaryReportReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import { boundedViewLimitations } from "./analysisViewCoverage.js";
 
 /** UTF-16 code-unit caps for summary text fields so summaries stay within the 32 KiB agent budget. */
 const SUMMARY_TEXT_UNITS = 200;
@@ -128,20 +125,11 @@ export const projectVsixPackageView = (
     interesting_member_count: report.interesting_members.length,
     limitation_count: report.limitations.length,
   };
-  const { artifact, ...fields } = artifactSummaryViewFields(
-    view,
+  return artifactSummaryView(parent, view, {
+    operation: "inspect_vsix_package",
     summary,
-    summary.content_count,
-  );
-  return ok({
-    ...viewParentIdentity(parent, "inspect_vsix_package"),
-    artifact,
-    limitations: boundedViewLimitations(
-      parent,
-      report.limitations,
-      requiredLimitations,
-    ),
-    unknowns: [],
-    ...fields,
+    examined: summary.content_count,
+    reportLimitations: report.limitations,
+    requiredLimitations,
   });
 };
