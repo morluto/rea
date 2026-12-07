@@ -22,6 +22,7 @@ import {
 import { readPeOptionalHeaderStructure } from "../peOptionalHeader.js";
 import {
   BinaryFormatFailure,
+  rejectMalformedBinary as reject,
   BinaryReader,
   DEFAULT_NATIVE_STRUCTURE_BYTES,
   declaredFileRange,
@@ -125,9 +126,6 @@ export type ElfSectionDirectory = NativeSectionDirectory & {
   readonly elf_type: number;
 };
 
-const reject = (message: string): never => {
-  throw new BinaryFormatFailure("malformed", message);
-};
 const requireSectionNames = (
   result: ElfCompressedSectionResult | undefined,
 ): ElfCompressedSectionResult => {

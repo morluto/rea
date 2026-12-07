@@ -63,7 +63,7 @@ import {
   readGnuPropertyWordsSteps,
 } from "../elf/ElfNoteParser.js";
 import {
-  BinaryFormatFailure,
+  rejectMalformedBinary as malformed,
   BinaryResourceFailure,
   DEFAULT_NATIVE_STRUCTURE_BYTES,
   nativeStructureFailure,
@@ -129,10 +129,6 @@ const NON_EXECUTABLE_STACK_DEFAULT = new Set([
   EM_AARCH64,
   EM_RISCV,
 ]);
-
-function malformed(message: string): never {
-  throw new BinaryFormatFailure("malformed", message);
-}
 
 const exact = (value: bigint, label: string): number => {
   if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
