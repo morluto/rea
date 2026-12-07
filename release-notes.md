@@ -103,6 +103,7 @@
 * **android:** declare Android mapping and JNI fixed allowances ([#15183](https://github.com/morluto/rea/issues/15183)) ([31cec30](https://github.com/morluto/rea/commit/31cec30f51fb59b28a1849a67d09ab79b1c40094))
 * **api-contract:** report structured retained-facts allowance ([#15256](https://github.com/morluto/rea/issues/15256)) ([3f62602](https://github.com/morluto/rea/commit/3f6260249cdba6e665264308e48bc9d5daaeb049))
 * **apktool:** name apktool.yml when an Apktool 3 string escape is invalid ([#15530](https://github.com/morluto/rea/issues/15530)) ([8e4e067](https://github.com/morluto/rea/commit/8e4e06704fa4c66045b38f02f088a9c799e7cec9))
+* **application:** resolve client configuration paths for target platform ([#17850](https://github.com/morluto/rea/issues/17850)) ([364ae75](https://github.com/morluto/rea/commit/364ae752f1963732f974a05d225e1aa89fc28c69))
 * **artifacts/ar:** list members recorded under absolute paths ([#15631](https://github.com/morluto/rea/issues/15631)) ([3ff4a50](https://github.com/morluto/rea/commit/3ff4a5048169cc6af5d015a173d3aebc30fba6b3)), refs [#15618](https://github.com/morluto/rea/issues/15618)
 * **artifacts/ar:** read COFF long names before llvm-lib's newline pad ([#16274](https://github.com/morluto/rea/issues/16274)) ([f4e6c87](https://github.com/morluto/rea/commit/f4e6c8716373b44d00b24e3d954c38562bcb52f0))
 * **artifacts/ar:** recognize COFF EC symbol tables ([#16467](https://github.com/morluto/rea/issues/16467)) ([bde2994](https://github.com/morluto/rea/commit/bde2994aa7263aab3f4731c6f010798387e8e2ff))
