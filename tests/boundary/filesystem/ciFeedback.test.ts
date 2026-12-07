@@ -1,5 +1,8 @@
 import { execFile } from "node:child_process";
-import { workflowFixtureEnvironment } from "../../support/workflowGit.js";
+import {
+  scopeFlags,
+  workflowFixtureEnvironment,
+} from "../../support/workflowGit.js";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,14 +21,6 @@ import { npmInvocation } from "../../../scripts/lib/npm-invocation.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const execute = promisify(execFile);
-const scopeFlags = async () =>
-  z
-    .object({ CI_FLAGS: z.array(z.string()) })
-    .parse(
-      await import(
-        new URL("../../../scripts/ci/scopes.mjs", import.meta.url).href
-      ),
-    ).CI_FLAGS;
 const workflow = async () =>
   z
     .object({
