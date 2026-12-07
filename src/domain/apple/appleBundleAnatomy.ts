@@ -1,3 +1,4 @@
+import { parentPath } from "../inventoryParentPath.js";
 import { z } from "zod";
 
 import { addToMapSet } from "../addToMapSet.js";
@@ -159,7 +160,7 @@ const applicationRoots = (
     if (index >= 0) found.add(segments.slice(0, index + 1).join("/"));
   }
   return [...found]
-    .filter((root) => !isWithinAnyRoot(parentDirectory(root), found))
+    .filter((root) => !isWithinAnyRoot(parentPath(root), found))
     .sort(compare);
 };
 
@@ -226,16 +227,12 @@ const joinPath = (directory: string, name: string): string =>
 
 const directoryOf = (bundle: string): string => (bundle === "." ? "" : bundle);
 
-/** Inverse of joinPath: the directory part of an inventory path. */
-const parentDirectory = (path: string): string =>
-  path.slice(0, Math.max(0, path.lastIndexOf("/")));
-
 const enclosingBundle = (
   path: string,
   bundles: ReadonlySet<string>,
 ): string | null => {
   if (path === ".") return null;
-  return findWithinRoot(parentDirectory(path), bundles);
+  return findWithinRoot(parentPath(path), bundles);
 };
 
 /** Resolve the layout and its applicable directories from the same tree. */
@@ -378,7 +375,7 @@ export const platformsOf = (bundles: readonly Bundle[]): ("ios" | "macos")[] =>
         if (
           layout === "shallow" &&
           plist !== null &&
-          parentDirectory(plist) === directoryOf(path)
+          parentPath(plist) === directoryOf(path)
         )
           return ["ios" as const];
         return [];
