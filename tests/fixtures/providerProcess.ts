@@ -1,6 +1,11 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import type { ProviderProcessHandle } from "../../src/process/ProviderProcess.js";
+import { OwnedCommandFailure } from "../../src/process/OwnedCommand.js";
+import type {
+  ProviderProcessHandle,
+  ProviderProcessSnapshot,
+} from "../../src/process/ProviderProcess.js";
+import { testWaitDeadline } from "../support/testWait.js";
 
 const fixturePath = fileURLToPath(
   new URL("./providerProcess.mjs", import.meta.url),
@@ -15,19 +20,25 @@ export const spawnProviderProcessFixture = (
     | "graceful"
     | "invalid-utf8"
     | "valid-multibyte"
+    | "late-stderr"
     | "stubborn",
   value?: number,
 ): ChildProcess =>
   spawn(
     process.execPath,
     [fixturePath, mode, ...(value === undefined ? [] : [String(value)])],
-    { stdio: ["ignore", "pipe", "pipe"] },
+    {
+      stdio:
+        mode === "late-stderr"
+          ? ["ignore", "pipe", "pipe", "pipe"]
+          : ["ignore", "pipe", "pipe"],
+    },
   );
 
 /** Wait until a long-lived fixture has installed its signal behavior. */
 export const waitForProviderProcessReady = (
   child: ProviderProcessHandle,
-  timeoutMs = 2_000,
+  timeoutMs = testWaitDeadline(),
 ): Promise<void> =>
   new Promise((resolve, reject) => {
     const stdout = child.stdout;
@@ -63,7 +74,7 @@ export const waitForProviderProcessReady = (
 /** Read the distinct process-group leader created by the detached-child mode. */
 export const waitForDetachedProviderChild = (
   child: ProviderProcessHandle,
-  timeoutMs = 2_000,
+  timeoutMs = testWaitDeadline(),
 ): Promise<number> =>
   new Promise((resolve, reject) => {
     const stdout = child.stdout;
@@ -106,4 +117,31 @@ export const stopProviderProcessFixture = async (
   });
   child.kill("SIGKILL");
   await exited;
+};
+
+/** Build an owned-process snapshot with a complete V8 heap diagnostic. */
+export const v8HeapExhaustionFailure = (
+  message: string,
+  stderr: string,
+  termination: Pick<ProviderProcessSnapshot, "exitCode" | "signal"> = {
+    exitCode: null,
+    signal: "SIGABRT",
+  },
+): OwnedCommandFailure => {
+  const bytes = Buffer.byteLength(stderr);
+  return new OwnedCommandFailure("process", message, {
+    stdout: { text: "", bytes: 0, observedBytes: 0 },
+    stderr: { text: stderr, bytes, observedBytes: bytes },
+    exitCode: termination.exitCode,
+    signal: termination.signal,
+    runtimeExhaustion: {
+      runtime: "v8",
+      area: "heap",
+      stream: "stderr",
+      line: stderr.trim(),
+      lineComplete: true,
+      truncated: false,
+      invalidUtf8: false,
+    },
+  });
 };

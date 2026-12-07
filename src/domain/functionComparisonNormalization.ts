@@ -1,7 +1,15 @@
+import { hasStableNativeSymbol } from "./native/nativeSymbol.js";
 import { canonicalJson } from "./comparisonSemantics.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
+import {
+  nativeAddressCoordinateInputSchema,
+  nativeAddressInputSchema,
+} from "./native/nativeAddress.js";
 
-import type { FunctionSnapshot } from "./functionDossierEvidence.js";
+import type {
+  FunctionSnapshotCoordinateContext,
+  FunctionSnapshot,
+} from "./functionDossierEvidence.js";
 import type { FunctionComparisonResult } from "./functionComparisonSchemas.js";
 
 export const identityProjection = (snapshot: FunctionSnapshot) => ({
@@ -15,38 +23,73 @@ export const identityProjection = (snapshot: FunctionSnapshot) => ({
 export const functionMatch = (
   left: FunctionSnapshot,
   right: FunctionSnapshot,
+  coordinateContext: FunctionSnapshotCoordinateContext,
 ): FunctionComparisonResult["function_match"] => {
-  const leftName = left.dossier.procedure.name;
-  const rightName = right.dossier.procedure.name;
-  const stableNames = !isAutoName(leftName) && !isAutoName(rightName);
-  if (stableNames && leftName === rightName)
-    return {
-      status: "matched",
-      method: "symbol",
-      left_name: leftName,
-      right_name: rightName,
-    };
+  const names = {
+    left_name: left.dossier.procedure.name,
+    right_name: right.dossier.procedure.name,
+  };
+  if (coordinateContext === "common") {
+    const leftEntry = nativeAddressInputSchema.safeParse(
+      left.dossier.procedure.address,
+    );
+    const rightEntry = nativeAddressInputSchema.safeParse(
+      right.dossier.procedure.address,
+    );
+    if (leftEntry.success && rightEntry.success)
+      return leftEntry.data === rightEntry.data
+        ? {
+            status: "matched",
+            method: "same-entry",
+            entry_address: leftEntry.data,
+            ...names,
+          }
+        : { status: "mismatched", method: "explicit", ...names };
+  }
+  if (left.evidence.evidence_id === right.evidence.evidence_id)
+    return { status: "matched", method: "same-evidence", ...names };
+  if (coordinateContext === "common")
+    return { status: "ambiguous", method: "explicit", ...names };
+  const stableNames =
+    hasStableNativeSymbol(names.left_name, left.dossier.procedure.symbol) &&
+    hasStableNativeSymbol(names.right_name, right.dossier.procedure.symbol);
+  if (stableNames && names.left_name === names.right_name)
+    return { status: "matched", method: "symbol", ...names };
   return {
-    status: stableNames ? "mismatched" : "ambiguous",
+    status:
+      stableNames && coordinateContext === "cross-artifact"
+        ? "mismatched"
+        : "ambiguous",
     method: "explicit",
-    left_name: leftName,
-    right_name: rightName,
+    ...names,
   };
 };
 
 export const normalizeCfg = (
   blocks: FunctionSnapshot["dossier"]["basic_blocks"],
+  entryAddress: string,
 ): readonly unknown[] | null => {
+  const entry = parseAddress(entryAddress);
+  if (entry === null) return null;
   const parsed: {
     block: (typeof blocks)[number];
     start: bigint;
     end: bigint;
   }[] = [];
+  let space: string | null | undefined;
   for (const block of blocks) {
     const start = parseAddress(block.start);
     const end = parseAddress(block.end);
-    if (start === null || end === null || end <= start) return null;
-    parsed.push({ block, start, end });
+    if (
+      start === null ||
+      end === null ||
+      start.space !== end.space ||
+      (space !== undefined && start.space !== space) ||
+      end.offset <= start.offset
+    )
+      return null;
+    space = start.space;
+    parsed.push({ block, start: start.offset, end: end.offset });
   }
   const ordered = parsed.sort((left, right) =>
     left.start < right.start ? -1 : left.start > right.start ? 1 : 0,
@@ -54,117 +97,24 @@ export const normalizeCfg = (
   if (new Set(ordered.map(({ start }) => start)).size !== ordered.length)
     return null;
   const indices = new Map(ordered.map(({ start }, index) => [start, index]));
+  if (entry.space !== space || !indices.has(entry.offset)) return null;
   const graph = [];
   for (const { block, start, end } of ordered) {
     const successors: number[] = [];
     for (const address of block.successors) {
       const parsedAddress = parseAddress(address);
-      if (parsedAddress === null) return null;
-      const index = indices.get(parsedAddress);
+      if (parsedAddress === null || parsedAddress.space !== space) return null;
+      const index = indices.get(parsedAddress.offset);
       if (index === undefined) return null;
       successors.push(index);
     }
     graph.push({
+      entry: start === entry.offset,
       size: String(end - start),
       successors: successors.sort((left, right) => left - right),
     });
   }
   return graph;
-};
-
-type ReferenceEdge = FunctionSnapshot["dossier"]["outgoing_references"][number];
-
-/**
- * A named endpoint survives relocation. An unnamed endpoint is identified
- * only by its address, which names one location only within one artifact;
- * across artifacts it stays unknown (null).
- */
-const referenceEndpoint = (
-  procedure: ReferenceEdge["source_procedure"],
-  address: string,
-  sameArtifact: boolean,
-): string | { readonly address: string } | null =>
-  procedure !== null ? procedure.name : sameArtifact ? { address } : null;
-
-export const referenceProjection = (
-  snapshot: FunctionSnapshot,
-  sameArtifact: boolean,
-) =>
-  sorted(
-    [
-      ...snapshot.dossier.incoming_references.map((item) => ({
-        direction: "in",
-        item,
-      })),
-      ...snapshot.dossier.outgoing_references.map((item) => ({
-        direction: "out",
-        item,
-      })),
-    ].map(({ direction, item }) => ({
-      direction,
-      source: referenceEndpoint(
-        item.source_procedure,
-        item.source_address,
-        sameArtifact,
-      ),
-      target: referenceEndpoint(
-        item.target_procedure,
-        item.target_address,
-        sameArtifact,
-      ),
-    })),
-  );
-
-export const referenceKindProjection = (
-  snapshot: FunctionSnapshot,
-  sameArtifact: boolean,
-): readonly unknown[] | null => {
-  const edges = [
-    ...snapshot.dossier.incoming_references.map((edge) => ({
-      direction: "in",
-      edge,
-    })),
-    ...snapshot.dossier.outgoing_references.map((edge) => ({
-      direction: "out",
-      edge,
-    })),
-  ];
-  if (edges.some(({ edge }) => !edge.kind.available)) return null;
-  return sorted(
-    edges.map(({ direction, edge }) => {
-      if (!edge.kind.available)
-        throw new TypeError(
-          "Reference-kind availability changed during projection",
-        );
-      return {
-        direction,
-        source: referenceEndpoint(
-          edge.source_procedure,
-          edge.source_address,
-          sameArtifact,
-        ),
-        target: referenceEndpoint(
-          edge.target_procedure,
-          edge.target_address,
-          sameArtifact,
-        ),
-        type: edge.kind.type,
-        flow: edge.kind.flow,
-        call: edge.kind.call,
-        jump: edge.kind.jump,
-        data: edge.kind.data,
-        read: edge.kind.read,
-        write: edge.kind.write,
-        indirect: edge.kind.indirect,
-        computed: edge.kind.computed,
-        conditional: edge.kind.conditional,
-        terminal: edge.kind.terminal,
-        primary: edge.kind.primary,
-        operand_index: edge.kind.operand_index,
-        external: edge.kind.external,
-      };
-    }),
-  );
 };
 
 export const commentProjection = (
@@ -178,21 +128,33 @@ export const commentProjection = (
   return values.some(({ offset }) => offset === null) ? null : sorted(values);
 };
 
-export const stringAndNameProjection = (
+export const referencedStringProjection = (snapshot: FunctionSnapshot) => {
+  const values = snapshot.dossier.referenced_strings.map(
+    ({ source_address: sourceAddress, value, decoding, string }) => ({
+      source_offset: relativeAddress(
+        sourceAddress,
+        snapshot.dossier.procedure.address,
+      ),
+      content: decoding === undefined ? value : null,
+      decoding_reason: decoding?.reason ?? null,
+      metadata:
+        string === undefined
+          ? null
+          : {
+              encoding: string.encoding,
+              termination: string.termination,
+              byte_length: string.byte_length,
+            },
+    }),
+  );
+  return sorted(values);
+};
+
+export const nameAndSwiftProjection = (
   snapshot: FunctionSnapshot,
   includeSwiftLiterals = true,
 ): readonly unknown[] | null => {
   const values = [
-    ...snapshot.dossier.referenced_strings.map(
-      ({ source_address: sourceAddress, value }) => ({
-        kind: "string",
-        source_offset: relativeAddress(
-          sourceAddress,
-          snapshot.dossier.procedure.address,
-        ),
-        value,
-      }),
-    ),
     ...snapshot.dossier.referenced_names.map(
       ({ source_address: sourceAddress, value }) => ({
         kind: "name",
@@ -204,7 +166,8 @@ export const stringAndNameProjection = (
       }),
     ),
     ...(includeSwiftLiterals
-      ? (snapshot.dossier.swift_string_literals ?? [])
+      ? // optional-fact-default: swiftLiteralCoverage reports an absent inventory.
+        (snapshot.dossier.swift_string_literals ?? [])
       : []
     ).map(
       ({
@@ -261,15 +224,26 @@ export const swiftLiteralSitesConflict = (
   return false;
 };
 
+/** Omitted literal inventory differs from an observed empty inventory. */
+export const swiftLiteralCoverage = (
+  snapshot: FunctionSnapshot,
+): "absent" | "complete" | "partial" =>
+  // optional-fact-default: absent omissions with present literals is complete.
+  (snapshot.dossier.swift_string_literal_omissions ?? []).length > 0
+    ? "partial"
+    : snapshot.dossier.swift_string_literals === undefined
+      ? "absent"
+      : "complete";
+
 const swiftLiteralSites = (snapshot: FunctionSnapshot) => {
   const base = snapshot.dossier.procedure.address;
-  const omissions = snapshot.dossier.swift_string_literal_omissions ?? [];
   const site = (sourceAddress: string, registers: readonly string[]) => {
     const offset = relativeAddress(sourceAddress, base);
     return offset === null ? null : canonicalJson([offset, registers]);
   };
   // Keep the same literal facts the full strings_names projection compares.
   const values = new Map<string, string[]>();
+  // optional-fact-default: swiftLiteralCoverage reports an absent inventory.
   for (const literal of snapshot.dossier.swift_string_literals ?? []) {
     const key = site(literal.source_address, literal.registers);
     if (key === null) continue;
@@ -281,13 +255,11 @@ const swiftLiteralSites = (snapshot: FunctionSnapshot) => {
       ].sort(compareUnicodeCodePoints),
     );
   }
-  const complete =
-    snapshot.dossier.swift_string_literals !== undefined &&
-    omissions.length === 0;
+  const complete = swiftLiteralCoverage(snapshot) === "complete";
   return { values, complete };
 };
 
-export const sorted = (values: readonly unknown[]): readonly unknown[] =>
+export const sorted = <T>(values: readonly T[]): readonly T[] =>
   values
     .map((value) => ({
       value,
@@ -296,17 +268,18 @@ export const sorted = (values: readonly unknown[]): readonly unknown[] =>
     .sort((left, right) => compareUnicodeCodePoints(left.json, right.json))
     .map(({ value }) => value);
 
-/** Recognize address-derived procedure names without excluding named FUN_ symbols. */
-export const isAutoName = (name: string): boolean =>
-  /^(?:sub_[0-9a-f]+|fcn\.[0-9a-f]+|FUN_[0-9a-f]+)$/iu.test(name);
-
-const parseAddress = (value: string): bigint | null =>
-  /^0x[0-9a-f]+$/iu.test(value) ? BigInt(value) : null;
+const parseAddress = (value: string) => {
+  const parsed = nativeAddressCoordinateInputSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+};
 
 const relativeAddress = (value: string, base: string): string | null => {
   const parsed = parseAddress(value);
   const parsedBase = parseAddress(base);
-  return parsed === null || parsedBase === null || parsed < parsedBase
+  return parsed === null ||
+    parsedBase === null ||
+    parsed.space !== parsedBase.space ||
+    parsed.offset < parsedBase.offset
     ? null
-    : String(parsed - parsedBase);
+    : String(parsed.offset - parsedBase.offset);
 };

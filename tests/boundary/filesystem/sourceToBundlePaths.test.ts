@@ -1,3 +1,6 @@
+import { EvidenceIntegrityError } from "../../../src/domain/evidenceErrors.js";
+import { resolveSourceToBundleReference } from "../../../src/application/javascript/SourceToBundleReference.js";
+import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -7,11 +10,93 @@ import { parseApplicationGraphEvidence } from "../../../src/application/javascri
 import { findApplicationFeatureSeeds } from "../../../src/domain/javascript/javascriptFeatureSeed.js";
 import { compareSourceToBundle } from "../../../src/domain/javascript/sourceToBundleComparison.js";
 import {
-  resolveJavaScriptSourceMapReferences,
+  resolveJavaScriptSourceMapReference,
   resolveJavaScriptSourceMapUrl,
 } from "../../../src/domain/javascript/javascriptSourceMapPaths.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { importReferenceSource } from "../../support/referenceSourceResourceScope.js";
+
+const singleSourceMap = (source: string, sourceRoot?: string | null): string =>
+  JSON.stringify({
+    version: 3,
+    sources: [source],
+    ...(sourceRoot === undefined ? {} : { sourceRoot }),
+    sourcesContent: ["export const value = 2;"],
+    names: [],
+    mappings: "AAAA",
+  });
+
+it.each([
+  { current: "export const value = 1;", status: "unchanged" },
+  { current: "export const value = 2;", status: "modified" },
+])(
+  "counts a file's asset, module, and exports as one $status occurrence",
+  async ({ current: source, status }) => {
+    const root = await createTestTempDirectory("rea-source-representations-");
+    const previous = join(root, "previous");
+    const current = join(root, "current");
+    await Promise.all([mkdir(previous), mkdir(current)]);
+    await Promise.all([
+      writeFile(join(previous, "index.js"), "export const value = 1;"),
+      writeFile(join(current, "index.js"), source),
+    ]);
+    const { comparison } = await compareTrees(previous, current);
+    expect(comparison.items).toEqual([
+      expect.objectContaining({
+        source_path: "index.js",
+        status,
+        candidates: [
+          expect.objectContaining({
+            current_file_occurrence: expect.objectContaining({
+              path: "index.js",
+            }),
+            representation_node_ids: expect.any(Array),
+          }),
+        ],
+      }),
+    ]);
+    expect(
+      comparison.items[0]?.candidates[0]?.representation_node_ids?.length,
+    ).toBeGreaterThan(1);
+    for (const id of comparison.items[0]?.candidates[0]
+      ?.representation_node_ids ?? [])
+      expect(comparison.unmapped_current_node_ids).not.toContain(id);
+  },
+);
+
+it("retains two physical occurrences when equal bytes share an asset node", async () => {
+  const root = await createTestTempDirectory("rea-source-occurrences-");
+  const previous = join(root, "previous");
+  const current = join(root, "current");
+  await Promise.all([mkdir(previous), mkdir(current)]);
+  const source = "export const value = 1;";
+  await Promise.all([
+    writeFile(join(previous, "index.js"), source),
+    writeFile(join(current, "index.js"), source),
+    writeFile(join(current, "copy.js"), source),
+  ]);
+  const { comparison } = await compareTrees(previous, current);
+  expect(comparison.items).toEqual([
+    expect.objectContaining({
+      source_path: "index.js",
+      status: "duplicated",
+      candidates: expect.arrayContaining([
+        expect.objectContaining({
+          current_file_occurrence: expect.objectContaining({
+            path: "index.js",
+          }),
+        }),
+        expect.objectContaining({
+          current_file_occurrence: expect.objectContaining({ path: "copy.js" }),
+        }),
+      ]),
+    }),
+  ]);
+  expect(comparison.items[0]?.candidates).toHaveLength(2);
+  for (const candidate of comparison.items[0]?.candidates ?? [])
+    for (const id of candidate.representation_node_ids ?? [])
+      expect(comparison.unmapped_current_node_ids).not.toContain(id);
+});
 
 it("keeps literal hash characters in historical/current filesystem paths", async () => {
   const root = await createTestTempDirectory("rea-source-path-");
@@ -95,6 +180,53 @@ it("matches source-map originals named relative to the map", async () => {
 });
 
 it.each([
+  { root: "../src/", expected: "https://example.test/src/index.js" },
+  // webpack 5 and tsc emit an empty root for map-relative sources.
+  { root: "", expected: "https://example.test/maps/index.js" },
+  { root: null, expected: "https://example.test/maps/index.js" },
+  { root: "/", expected: "https://example.test/index.js" },
+  { root: "./", expected: "https://example.test/maps/index.js" },
+  { root: " ", expected: "https://example.test/index.js" },
+  {
+    root: "https://cdn.example/src",
+    expected: "https://cdn.example/src/index.js",
+  },
+])("resolves sourceRoot $root according to ECMA-426", ({ root, expected }) => {
+  expect(
+    resolveJavaScriptSourceMapUrl(
+      "index.js",
+      root,
+      "https://example.test/maps/app.js.map",
+    ),
+  ).toBe(expected);
+});
+
+it.each([
+  {
+    mapPath: "maps/app.js.map",
+    sourceRoot: "../src/",
+    source: "index.js",
+    expected: "src/index.js",
+  },
+  {
+    mapPath: "maps/app.js.map",
+    sourceRoot: "",
+    source: "index.js",
+    expected: "maps/index.js",
+    decoy: "index.js",
+  },
+  {
+    mapPath: "pkg/dist/cjs/main.js.map",
+    sourceRoot: "",
+    source: "../../src/a.js",
+    expected: "pkg/src/a.js",
+  },
+  {
+    mapPath: "maps/app.js.map",
+    sourceRoot: null,
+    source: "index.js",
+    expected: "maps/index.js",
+  },
   {
     mapPath: "pkg/dist/main.js.map",
     source: "..\\src\\a.js",
@@ -121,6 +253,7 @@ it.each([
     sourceRoot: "../src",
     source: "/vendor/a.js",
     expected: "pkg/src/vendor/a.js",
+    expectedUrlPath: "pkg/src//vendor/a.js",
     decoy: "vendor/a.js",
   },
   {
@@ -180,6 +313,7 @@ it.each([
     source,
     sourceRoot,
     expected,
+    expectedUrlPath,
     decoy: decoyPath = "src/a.js",
   }) => {
     if (sourceRoot !== undefined) {
@@ -188,8 +322,10 @@ it.each([
         sourceRoot,
         `https://example.test/${mapPath}`,
       );
+      if (resolved === null)
+        throw new Error("Expected a valid resolved source URL");
       expect(decodeURIComponent(new URL(resolved).pathname)).toBe(
-        `/${expected}`,
+        `/${expectedUrlPath ?? expected}`,
       );
     }
     const root = await createTestTempDirectory("rea-nested-map-");
@@ -203,17 +339,7 @@ it.each([
     await Promise.all([
       writeFile(join(previous, expected), "export const value = 1;"),
       writeFile(join(previous, decoyPath), "export const decoy = 99;"),
-      writeFile(
-        join(current, mapPath),
-        JSON.stringify({
-          version: 3,
-          sources: [source],
-          ...(sourceRoot === undefined ? {} : { sourceRoot }),
-          sourcesContent: ["export const value = 2;"],
-          names: [],
-          mappings: "AAAA",
-        }),
-      ),
+      writeFile(join(current, mapPath), singleSourceMap(source, sourceRoot)),
     ]);
     const { comparison } = await compareTrees(previous, current);
     const correct = comparison.items.find(
@@ -253,13 +379,7 @@ it("retains every map location when identical map artifacts merge", async () => 
   const root = await createTestTempDirectory("rea-source-map-merged-");
   const previous = join(root, "previous");
   const current = join(root, "current");
-  const map = JSON.stringify({
-    version: 3,
-    sources: ["../src/x.js"],
-    sourcesContent: ["export const value = 2;"],
-    names: [],
-    mappings: "AAAA",
-  });
+  const map = singleSourceMap("../src/x.js");
   for (const prefix of ["a", "b"]) {
     await Promise.all([
       mkdir(join(previous, prefix, "src"), { recursive: true }),
@@ -415,16 +535,7 @@ it.each([
     ]);
     await Promise.all([
       writeFile(join(previous, "src/a.js"), "export const value = 1;"),
-      writeFile(
-        join(current, "maps/main.js.map"),
-        JSON.stringify({
-          version: 3,
-          sources: [source],
-          sourcesContent: ["export const value = 2;"],
-          names: [],
-          mappings: "AAAA",
-        }),
-      ),
+      writeFile(join(current, "maps/main.js.map"), singleSourceMap(source)),
     ]);
     const { comparison, application } = await compareTrees(previous, current);
     expect(application.graph.nodes).toContainEqual(
@@ -459,16 +570,7 @@ it.each(["#original.js", "?version.js", "?version.js#original.js"])(
     await Promise.all([
       writeFile(join(previous, "src/a.js"), "export const value = 1;"),
       writeFile(join(previous, `src/a.js${suffix}`), "export const decoy = 3;"),
-      writeFile(
-        join(current, "maps/main.js.map"),
-        JSON.stringify({
-          version: 3,
-          sources: [source],
-          sourcesContent: ["export const value = 2;"],
-          names: [],
-          mappings: "AAAA",
-        }),
-      ),
+      writeFile(join(current, "maps/main.js.map"), singleSourceMap(source)),
     ]);
     const { comparison, application } = await compareTrees(previous, current);
     const actual = comparison.items.find(
@@ -519,16 +621,7 @@ it.each([
     await Promise.all([
       writeFile(join(previous, expected), "export const value = 1;"),
       writeFile(join(previous, decoy), "export const decoy = 3;"),
-      writeFile(
-        join(current, "maps/main.map"),
-        JSON.stringify({
-          version: 3,
-          sources: [source],
-          sourcesContent: ["export const value = 2;"],
-          names: [],
-          mappings: "AAAA",
-        }),
-      ),
+      writeFile(join(current, "maps/main.map"), singleSourceMap(source)),
     ]);
     const { comparison, application } = await compareTrees(previous, current);
     const actual = comparison.items.find(
@@ -582,16 +675,7 @@ it.each([
     ]);
     await Promise.all([
       writeFile(join(previous, historicalPath), "export const value = 1;"),
-      writeFile(
-        join(current, "maps.js/main.js.map"),
-        JSON.stringify({
-          version: 3,
-          sources: [source],
-          sourcesContent: ["export const value = 2;"],
-          names: [],
-          mappings: "AAAA",
-        }),
-      ),
+      writeFile(join(current, "maps.js/main.js.map"), singleSourceMap(source)),
     ]);
     const { comparison, application } = await compareTrees(previous, current);
     const original = application.graph.nodes.find(
@@ -662,7 +746,8 @@ it("rejects static application Evidence whose subject path disagrees with its re
   const analyzed = await analyzeJavaScriptApplication({ input_path: root });
   if (!analyzed.ok) throw analyzed.error;
   const subject = analyzed.value.subject;
-  if (subject === null) throw new Error("Analysis Evidence subject missing");
+  if (subject.identity.kind !== "file")
+    throw new Error("Analysis Evidence subject missing");
   const inconsistent = {
     ...analyzed.value,
     subject: {
@@ -673,7 +758,9 @@ it("rejects static application Evidence whose subject path disagrees with its re
 
   const parsed = parseApplicationGraphEvidence(inconsistent);
   expect(parsed.ok).toBe(false);
-  if (!parsed.ok)
+  if (!parsed.ok) {
+    expect(parsed.error).not.toBeInstanceOf(EvidenceIntegrityError);
+    if (parsed.error instanceof EvidenceIntegrityError) throw parsed.error;
     expect(parsed.error.issues).toContainEqual(
       expect.objectContaining({
         path: ["subject"],
@@ -681,6 +768,7 @@ it("rejects static application Evidence whose subject path disagrees with its re
         message: expect.stringContaining("subject must match"),
       }),
     );
+  }
 });
 
 const compareTrees = async (previous: string, current: string) => {
@@ -805,8 +893,43 @@ it.each([
   "checks encoded source-map separators in the parsed pathname of $source",
   ({ source, expected }) => {
     expect(
-      resolveJavaScriptSourceMapReferences([source], null, "ordinary.js.map")[0]
+      resolveJavaScriptSourceMapReference(source, null, "ordinary.js.map")
         ?.resolution,
     ).toEqual({ kind: "suffix", path: expected });
   },
 );
+
+it("cancels historical graph file reads and rejects malformed JSON through the owning reader", async () => {
+  const root = await createTestTempDirectory("rea-reference-read-");
+  const path = join(root, "reference.json");
+  await writeFile(path, "{malformed");
+  const resources = new ArtifactResourceScope();
+  try {
+    const malformed = await resolveSourceToBundleReference(
+      { kind: "file", path },
+      undefined,
+      resources,
+    );
+    expect(malformed).toMatchObject({
+      ok: false,
+      error: { _tag: "EvidenceFileError", reason: "invalid-json" },
+    });
+    for (const abortBefore of [true, false]) {
+      const controller = new AbortController();
+      if (abortBefore) controller.abort("cancelled test read");
+      const pending = resolveSourceToBundleReference(
+        { kind: "file", path },
+        controller.signal,
+        resources,
+      );
+      if (!abortBefore) controller.abort("cancelled test read");
+      expect(await pending).toMatchObject({
+        ok: false,
+        error: { _tag: "AnalysisCancelledError" },
+      });
+    }
+  } finally {
+    await resources.close();
+  }
+  expect(resources.hasPending).toBe(false);
+});

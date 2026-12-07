@@ -11,6 +11,7 @@ import { estimateTokenCount } from "tokenx";
 import { z } from "zod";
 import { parseEvidence } from "../../dist/domain/evidence.js";
 import { parseEvidenceBundle } from "../../dist/domain/evidenceBundle.js";
+import { assertCanonicalOutput } from "../../scripts/lib/canonical-output-schema.mjs";
 import { createMcpLifecycle } from "./mcp-lifecycle.mjs";
 import { createVerifierRun, retainVerifierOwner } from "./verifier-run.mjs";
 import { traceSchema } from "./trace-contract.mjs";
@@ -227,10 +228,7 @@ try {
       },
     );
     assert.notEqual(reply.isError, true, `${name} failed; see ${output}`);
-    assert.ok(
-      ajv.validate(tool.outputSchema, reply.structuredContent),
-      JSON.stringify(ajv.errors),
-    );
+    assertCanonicalOutput(ajv, tool, reply);
     return facts.evidence ?? reply.structuredContent;
   };
 

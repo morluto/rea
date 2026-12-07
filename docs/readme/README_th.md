@@ -1,280 +1,203 @@
 <div align="center">
 
-[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · **ไทย** · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md)
-· [Ελληνικά](README_el.md)
+<img src="../assets/rea-logo.png" alt="โลโก้ REA: Reverse Engineer Anything" width="200">
 
 # REA: Reverse Engineer Anything
 
-### MCP เดียวสำหรับวิศวกรรมย้อนกลับ ทั้งไบนารี แอปพลิเคชัน และพฤติกรรมขณะทำงาน
-
 **เห็นฟีเจอร์ที่ชอบแล้วอยากรู้ว่าทำงานอย่างไร? เข้าใจได้ลึกถึงระดับไบนารี**
 
-[![npm version](https://img.shields.io/npm/v/rea-agents?style=flat-square&color=cb3837)](https://www.npmjs.com/package/rea-agents)
-[![MCP tool catalog](https://img.shields.io/badge/MCP-tool_catalog-5c4ee5?style=flat-square)](../mcp-contracts.md#generated-catalog)
-[![Node.js requirements](https://img.shields.io/badge/Node.js-requirements-339933?style=flat-square&logo=nodedotjs&logoColor=white)](#current-status)
+ถามเอเจนต์เขียนโค้ดของคุณเกี่ยวกับแอป เกม หรือเว็บไซต์ได้เลย REA ช่วยให้เอเจนต์มองเข้าไปข้างใน<br />
+อธิบายว่าฟีเจอร์ทำงานอย่างไร แสดงหลักฐาน และสร้างเวอร์ชันของคุณเองสำหรับโปรเจกต์ของคุณ
+
+[![ดาวบน GitHub](https://img.shields.io/github/stars/morluto/rea?style=flat-square&logo=github)](https://github.com/morluto/rea/stargazers)
+[![ยอดดาวน์โหลด npm รายเดือน](https://img.shields.io/npm/dm/rea-agents?style=flat-square&label=npm%20downloads)](https://www.npmjs.com/package/rea-agents)
+[![สัญญาอนุญาต MIT](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](../../LICENSE)
 [![skills.sh](https://skills.sh/b/morluto/rea?style=flat-square)](https://skills.sh/morluto/rea/reverse-engineer-anything)
-[![MIT license](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](../../LICENSE)
-[![Discord](https://img.shields.io/discord/1556595354999332884?logo=discord&logoColor=white&label=Discord&color=5865F2)](https://discord.gg/GkcryMnJDM)
 
-<a href="https://trendshift.io/repositories/82054?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-82054" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/82054" alt="morluto%2Frea | Trendshift" width="250" height="55"/></a>
+<sub>[English](../../README.md) · [简体中文](README_zh.md) · [繁體中文](README_zh-TW.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · **ไทย** · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md) · [Ελληνικά](README_el.md) · [മലയാളം](README_ml.md) · [Roman Urdu](README_ur-Latn.md) · [Română](README_ro.md) · [Български](README_bg.md) · [हिन्दी](README_hi.md) · [Nederlands](README_nl.md) · [বাংলা](README_bn.md)</sub>
 
-**[เว็บไซต์](https://rea.tools/th/) · [คู่มือ](https://rea.tools/th/guides/) · [ตัวอย่างการใช้งาน](https://rea.tools/th/showcase/)**
-
-[เริ่มต้นอย่างรวดเร็ว](#เริ่มต้นอย่างรวดเร็ว) · [REA ทำงานอย่างไร](#rea-ทำงานอย่างไร) · [สิ่งที่วิเคราะห์ได้](#สิ่งที่วิเคราะห์ได้) · [ตัวอย่างการใช้งาน](#ตัวอย่างการใช้งาน) · [คำถามที่พบบ่อย](#คำถามที่พบบ่อย) · [เครื่องมือ GNU objdump และ Rizin](../reverse-engineering-tools.md) · [เอกสาร](#เอกสาร)
-
-<code>npx rea-agents setup</code>
-
-</div>
-
-> [!IMPORTANT]
-> แหล่งทางการของ REA: [morluto/rea](https://github.com/morluto/rea), [rea.tools](https://rea.tools/), [rea-agents](https://www.npmjs.com/package/rea-agents) (npm).
-> โปรดใช้ลิงก์ติดตั้งและรุ่นเผยแพร่จากแหล่งทางการเหล่านี้ ชื่อที่เก็บโค้ดที่คล้ายกันหรือ README ที่คัดลอกมาไม่ได้ยืนยันว่าไฟล์ดาวน์โหลดเป็นของทางการ
-
-<div align="center">
+<a href="https://rea.tools/th/get-started/"><img alt="เริ่มต้นใช้งาน" src="https://img.shields.io/badge/Get%20started-4493F8?style=for-the-badge" height="40"></a> <a href="https://discord.gg/GkcryMnJDM"><img alt="มาร่วมกับเราบน Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="ติดตาม REA บน X" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
 
 <br />
 
-<img src="../assets/rea-hopper-analysis.png" alt="REA เริ่มบริดจ์การวิเคราะห์ภายใน Hopper ขณะตรวจสอบไบนารีเนทีฟ" width="1200" />
+<img src="../assets/readme/hero.jpg" alt="เอเจนต์เขียนโค้ดของคุณถาม REA ว่า /usr/bin/true ทำอะไร REA เปิดโปรแกรมใน Hopper พบจุดเริ่มต้นที่ 0x100000368 และแสดงคำสั่งสองคำสั่ง คือ mov w0, #0x0 และ ret โปรแกรมรายงานว่าสำเร็จแล้วจบการทำงาน" width="1000" />
 
-<br /><br />
-
-<table aria-label="ชุมชน REA">
-<tr>
-<td align="center" width="360">
-  <a href="https://discord.gg/GkcryMnJDM">
-    <img src="../assets/discord.svg" height="42" alt="Discord" /><br />
-    <strong>เข้าร่วมชุมชนวิศวกรรมย้อนกลับ</strong>
-  </a><br />
-  <sub>Discord · ถามตอบ · แบ่งปันผลงาน</sub>
-</td>
-</tr>
-</table>
-
-<br />
+<sub>REA เปิดโปรแกรมจริงใน Hopper ให้เอเจนต์ คำตอบที่ได้มาพร้อมคำสั่งที่เป็นที่มาของคำตอบนั้น</sub>
 
 </div>
 
----
+## REA ทำอะไรได้
 
-เห็นฟีเจอร์ในแอปที่อยากนำมาใช้ในผลิตภัณฑ์ของคุณเองหรือไม่? ขอให้เอเจนต์ของคุณตรวจสอบด้วย REA เอเจนต์สามารถวิเคราะห์แอปโดยไม่ต้องมีซอร์สโค้ด อธิบายการทำงานของฟีเจอร์ แสดงหลักฐาน และสร้างเวอร์ชันสำหรับโปรเจกต์ของคุณได้
+เห็นฟีเจอร์ในแอปที่อยากให้มีในผลิตภัณฑ์ของคุณเองหรือไม่? ขอให้เอเจนต์ของคุณ
+ตรวจสอบด้วย REA เอเจนต์สามารถตรวจสอบแอปได้โดยไม่ต้องมีซอร์สโค้ด อธิบายว่าฟีเจอร์
+ทำงานอย่างไร แสดงหลักฐาน และสร้างเวอร์ชันสำหรับโปรเจกต์ของคุณได้
 
-REA เชื่อมเอเจนต์ของคุณกับเครื่องมือสำหรับตรวจสอบไบนารีเนทีฟ แอป JavaScript และ Electron แอสเซมบลี .NET และเว็บไซต์ คุณใช้เครื่องมือเดียวกันจากเทอร์มินัลได้ การวิเคราะห์ทำงานบนเครื่องของคุณ และผลลัพธ์มีทั้งหลักฐานและข้อจำกัดที่ประกอบแต่ละข้อสรุป
+REA เชื่อมเอเจนต์ของคุณกับเครื่องมือสำหรับตรวจสอบไบนารีเนทีฟ แอป JavaScript และ
+Electron แอสเซมบลี .NET และเว็บไซต์ คุณใช้เครื่องมือเดียวกันนี้จากเทอร์มินัลได้ด้วย
+การวิเคราะห์ทำงานบนคอมพิวเตอร์ของคุณ และทุกข้อสรุปมาพร้อมหลักฐานและข้อจำกัด
+ที่อยู่เบื้องหลัง
 
-ขั้นตอนตั้งค่าจะลงทะเบียน REA กับเอเจนต์และติดตั้งคำแนะนำการทำงานที่ตรงกัน การวิเคราะห์เนทีฟใช้ Hopper หรือ Ghidra ที่ติดตั้งอยู่แล้วได้ และขั้นตอนตั้งค่าสามารถติดตั้ง Hopper เพิ่มเติมเมื่อได้รับอนุมัติ การวิเคราะห์ JavaScript แบบสถิตไม่ต้องใช้เอนจินทั้งสองนี้
+## เริ่มต้นใช้งาน
 
-> **[เยี่ยมชมเว็บไซต์ REA](https://rea.tools/th/)** เพื่อดูคำแนะนำการตั้งค่า คู่มือพร้อมภาพประกอบ และกรณีศึกษาจริง
+**[ทำตามคู่มือการตั้งค่าที่ rea.tools](https://rea.tools/th/get-started/)**
+คู่มือจะพาคุณทำทีละขั้นตอนสำหรับคอมพิวเตอร์และเอเจนต์ของคุณ และมีข้อความให้คัดลอก
+ไปวาง เพื่อให้เอเจนต์ตั้งค่า REA ให้คุณ
 
-## เริ่มต้นอย่างรวดเร็ว
+ไม่เคยใช้เอเจนต์ AI มาก่อน? เริ่มจาก[คู่มือสำหรับมือใหม่](https://rea.tools/th/guides/new-to-ai-agents/) ไม่คุ้นกับคำนี้? อ่าน[วิศวกรรมย้อนกลับคืออะไร](https://rea.tools/th/guides/what-is-reverse-engineering/)
 
-### ตั้งค่าเอเจนต์
-
-เมื่อติดตั้ง Node.js และ npm แล้ว ให้เรียกใช้:
+เมื่อติดตั้ง [Node.js](https://rea.tools/th/get-started/#install-node) แล้ว ให้รัน
+คำสั่งนี้จากโฟลเดอร์ที่เชื่อถือได้ ซึ่งอยู่นอกโปรเจกต์ที่คุณจะวิเคราะห์:
 
 ```bash
 npx rea-agents setup
 ```
 
-เลือกเอเจนต์ ตรวจสอบการเปลี่ยนแปลงที่เสนอ แล้วอนุมัติ ขั้นตอนตั้งค่าจะเพิ่มเซิร์ฟเวอร์ MCP ของ REA และคำแนะนำการทำงานที่ตรงกัน พร้อมสำรองการตั้งค่าที่มีอยู่ จากนั้นเริ่มเอเจนต์ใหม่
+เลือกเอเจนต์ของคุณ อนุมัติแผนการตั้งค่า แล้วเริ่มเอเจนต์ใหม่ ขั้นตอนตั้งค่าจะสำรอง
+การตั้งค่าเดิมของคุณไว้ก่อน การวิเคราะห์เนทีฟใช้ Hopper, Ghidra, IDA หรือ Kuna ได้
+หากคุณมีอยู่แล้ว และขั้นตอนตั้งค่าสามารถติดตั้ง Hopper ให้ได้หลังจากถามคุณก่อน
+จากนั้นลอง[การตรวจสอบครั้งแรกของคุณ](https://rea.tools/th/first-investigation/)
 
-ขั้นตอนตั้งค่ารองรับ Claude Code, Codex, Cursor, Gemini CLI, Grok Build และ[เอเจนต์อื่น ๆ](../installation.md#supported-agents) ดู[การติดตั้งและตั้งค่า](../installation.md) สำหรับการตั้งค่าผู้ให้บริการวิเคราะห์และการลงทะเบียน MCP ด้วยตนเอง
+หากต้องการอัปเดตในภายหลัง ให้รัน `npx rea-agents@latest setup` อีกครั้ง หรือขอให้
+เอเจนต์อัปเดต REA ให้ ดาวน์โหลด REA จากรีโพซิทอรีนี้ [rea.tools](https://rea.tools/th/)
+หรือ[แพ็กเกจ npm rea-agents](https://www.npmjs.com/package/rea-agents) เท่านั้น
 
-### ถามเอเจนต์
+ขั้นตอนตั้งค่าใช้ได้กับ[เอเจนต์ที่รองรับ](../getting-started/installation.md#supported-agents)
+ส่วนเอเจนต์อื่นที่รองรับเซิร์ฟเวอร์ MCP บนเครื่องใช้
+[การลงทะเบียนด้วยตนเอง](../getting-started/installation.md#mcp-registry) ได้
+[คู่มือการติดตั้ง](../getting-started/installation.md) ยังครอบคลุมการอัปเดตและ
+การแก้ไขปัญหาด้วย
 
-```text
-ตรวจสอบว่าการค้นหาในแอป Notes ทำงานอย่างไร แสดงหลักฐานให้ฉันดู และสร้างฟีเจอร์ที่คล้ายกันสำหรับโปรเจกต์ของฉัน
-```
+## ตัวอย่างการใช้งาน
 
-แทนที่ Notes ด้วยแอปเป้าหมายและฟีเจอร์ที่คุณต้องการเข้าใจ
+แต่ละตัวอย่างเริ่มจากคำถามเดียวที่ถามเอเจนต์ อ่านกรณีศึกษาเพื่อดูหลักฐานที่ REA
+ส่งกลับมา และวิธีตรวจสอบผลลัพธ์
 
-### ใช้เทอร์มินัล
+### เกมไดโนเสาร์: เปลี่ยนความเร็วของเกม
 
-ตรวจสอบไดเรกทอรีแอป JavaScript/Electron ที่แตกไฟล์แล้ว หรือไฟล์ ASAR:
+<a href="https://rea.tools/th/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="เกมไดโนเสาร์ที่สร้างใหม่ขณะกำลังกระโดด พร้อมแถบเลื่อนปรับความเร็ว ข้างคำตอบของเอเจนต์: ความเร็วเริ่มที่ 6 และเพิ่มขึ้น 0.001 ทุกครั้งที่อัปเดต ตราบใดที่ยังต่ำกว่า 13" width="800" /></a>
 
-```bash
-npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
-```
+หากฎที่ทำให้เกมเร็วขึ้นเรื่อย ๆ แล้วสร้างเกมใหม่พร้อมแถบเลื่อนปรับความเร็ว
+[เล่นเกมที่สร้างใหม่](https://rea.tools/th/examples/dino-lab/)
 
-ผลลัพธ์ประกอบด้วยโมดูล การนำเข้า ขอบเขตของ Electron และหลักฐาน แทนที่พาธด้วยเป้าหมายของคุณ เช่น `"D:/apps/example"` บน Windows
+### Notion: ติดตามการคัดลอกจากหน้าเพจไปจนถึงคลิปบอร์ด
 
-หากต้องการติดตั้งคำสั่ง `rea` สำหรับใช้งานเป็นประจำ:
+<a href="https://rea.tools/th/showcase/notion/"><img src="../assets/readme/notion.jpg" alt="เส้นทางของการคัดลอกใน Notion จากหน้าเพจผ่าน preload และโปรเซสหลักไปยังคลิปบอร์ดของ Electron เชื่อมกันด้วยช่องทาง notion:clipboard:write" width="800" /></a>
 
-```bash
-npm install --global rea-agents
-rea --help
-```
+ติดตามทีละขั้นว่าแอป Notion บนเดสก์ท็อปคัดลอกข้อความและ HTML อย่างไร พร้อมโค้ด
+ในแต่ละขั้น [อ่านกรณีศึกษา](https://rea.tools/th/showcase/notion/)
 
-สำหรับการวิเคราะห์เนทีฟ ให้ตั้งค่าผู้ให้บริการวิเคราะห์ก่อน ดู[คู่มือ CLI และ Evidence](../cli.md) สำหรับคำสั่งเนทีฟ การเลือกผู้ให้บริการ สแนปช็อต และการใช้งานในสคริปต์
+### Aegis: สร้างรหัสเข้าสู่ระบบของแอป Android ขึ้นใหม่
 
-### อัปเดต REA
+<a href="https://rea.tools/th/showcase/aegis/"><img src="../assets/readme/aegis.jpg" alt="เดโมที่แปลงเวลาบนนาฬิกาเป็นช่วง 30 วินาทีและรหัสหกหลัก ข้างคำตอบของเอเจนต์: แอปนำหมายเลขช่วงเวลามารวมกับคีย์ของบัญชี" width="800" /></a>
 
-REA เปลี่ยนแปลงอย่างรวดเร็ว และรุ่นใหม่มีการแก้ไขบั๊กอยู่บ่อยครั้ง โปรดอัปเดตการติดตั้งของคุณให้เป็นปัจจุบัน
+หาว่าแอปยืนยันตัวตน Aegis สร้างรหัสเข้าสู่ระบบหกหลักอย่างไร แล้วสร้างการคำนวณนั้น
+ขึ้นใหม่พร้อมนาฬิกาที่คุณเลื่อนเวลาได้ [อ่านกรณีศึกษา](https://rea.tools/th/showcase/aegis/)
 
-สำหรับ CLI ที่ติดตั้งผ่าน npm:
+### DX-Ball: กู้คืนการแพนเสียงของเกม
 
-```bash
-rea update
-```
+<a href="https://rea.tools/th/showcase/dx-ball/"><img src="../assets/readme/dx-ball.jpg" alt="การคำนวณแพนเสียงของ DX-Ball ตั้งแต่ฟังก์ชันที่ 0x00406400 ไปจนถึงโค้ด C ที่ดูแลต่อได้ ตรวจเทียบกับกรณีจากต้นฉบับ 3,205 กรณี" width="800" /></a>
 
-หากต้องการปรับปรุงการลงทะเบียนเอเจนต์และสกิลให้เป็นปัจจุบัน ให้เรียกใช้คำสั่งตั้งค่าที่แสดงหลังการอัปเดต
+กู้คืนว่าตำแหน่งของก้อนอิฐกำหนดทิศทางที่คุณได้ยินเสียงกระทบอย่างไร และตรวจโค้ด C
+ที่สร้างใหม่เทียบกับต้นฉบับใน 3,205 กรณี
+[อ่านกรณีศึกษา](https://rea.tools/th/showcase/dx-ball/) ·
+[รีโพซิทอรีการสร้างขึ้นใหม่](https://github.com/N0zoM1z0/dx-ball)
 
-หากใช้ `npx` ให้อัปเดตการตั้งค่าเอเจนต์ด้วย:
+### CTF: แก้โจทย์ตัวตรวจ flag
 
-```bash
-npx rea-agents@latest setup
-```
+<a href="https://rea.tools/th/showcase/ctf/"><img src="../assets/readme/ctf.jpg" alt="มาสก์หนึ่งของตัวตรวจ flag ที่เลือกตำแหน่งเดียว ข้างคำตอบของเอเจนต์: มาสก์ 26 ตัวให้สมการ 26 สมการ และเมื่อแก้สมการจะได้ flag" width="800" /></a>
 
-ตรวจสอบการเปลี่ยนแปลงการตั้งค่าและเริ่มเอเจนต์ใหม่ สำหรับคำสั่ง CLI ที่ใช้ครั้งเดียว ให้ใช้ `npx rea-agents@latest` ตามด้วยคำสั่งที่ต้องการ
+หาการตรวจสอบในโจทย์ masked squares ของ DownUnderCTF เปลี่ยนให้เป็นสมการ แล้วยืนยัน
+flag กับโปรแกรมต้นฉบับ [อ่านกรณีศึกษา](https://rea.tools/th/showcase/ctf/)
+
+### TH04: กู้คืนวงแหวนกระสุนของเกม DOS
+
+<a href="https://rea.tools/th/showcase/th04/"><img src="../assets/readme/th04.jpg" alt="วงแหวนกระสุนสองวง วงละ 16 นัด วงหนึ่งอยู่กับที่และอีกวงเล็งไปที่ผู้เล่น ห่างกัน 16 หน่วยมุม" width="800" /></a>
+
+หาว่าเกม PC-98 จัดระยะวงแหวนกระสุนและเล็งไปที่ผู้เล่นอย่างไร
+[อ่านกรณีศึกษา](https://rea.tools/th/showcase/th04/) ·
+[รีโพซิทอรีการสร้างขึ้นใหม่](https://github.com/N0zoM1z0/th04)
+
+[ดูกรณีศึกษาทั้งหมด](https://rea.tools/th/showcase/)
+
+เคยใช้ REA กับอะไรที่น่าสนใจไหม? แบ่งปันผ่าน
+[issue](https://github.com/morluto/rea/issues) หรือ
+[pull request](https://github.com/morluto/rea/pulls) พร้อมบอกเป้าหมาย คำถามของคุณ
+และสิ่งที่คุณค้นพบ
 
 ## REA ทำงานอย่างไร
 
-เอเจนต์เรียก REA ผ่าน MCP เพื่อตรวจสอบเป้าหมายและติดตามโค้ดที่เกี่ยวข้อง REA ส่งข้อค้นพบกลับมาพร้อมหลักฐาน เอเจนต์ใช้ข้อมูลนี้เพื่อถามคำถามต่อ อธิบายพฤติกรรม หรือเขียนและทดสอบการนำไปใช้งาน คำสั่ง CLI ใช้กระบวนการเดียวกัน
+1. **คุณถาม**เอเจนต์เกี่ยวกับแอป เกม หรือเว็บไซต์บนคอมพิวเตอร์ของคุณ
+2. **REA มองเข้าไปข้างใน**ให้เอเจนต์ ด้วยเครื่องมืออย่าง Hopper, Ghidra หรือ IDA
+   และค้นหาโค้ดที่อยู่เบื้องหลังฟีเจอร์
+3. **เอเจนต์อ่านหลักฐาน** ได้แก่ โค้ด ตำแหน่งที่โค้ดถูกใช้ และสิ่งที่ยังไม่รู้
+   เอเจนต์ถาม REA ต่อได้
+4. **เอเจนต์นำสิ่งที่ได้เรียนรู้ไปใช้** เพื่ออธิบายฟีเจอร์ หรือสร้างและทดสอบเวอร์ชัน
+   สำหรับโปรเจกต์ของคุณ
 
-![กระบวนการตรวจสอบด้วย REA: เอเจนต์ถามเกี่ยวกับเป้าหมายบนเครื่อง REA ตรวจสอบและติดตามด้วยเครื่องมือวิเคราะห์ แล้วเอเจนต์ใช้โค้ด การอ้างอิง และสิ่งที่ยังไม่ทราบที่ได้รับกลับมาเพื่ออธิบาย สร้าง และทดสอบ](../../website/public/assets/figures/rea-investigation-flow.svg)
-
-[เปิดภาพขนาดเต็ม](../../website/public/assets/figures/rea-investigation-flow.svg)
+เอเจนต์เชื่อมต่อกับ REA ผ่าน MCP และเครื่องมือบรรทัดคำสั่งก็ทำขั้นตอนเดียวกัน
 
 <a id="current-status"></a>
 
 ## สิ่งที่วิเคราะห์ได้
 
-REA ต้องใช้ Node.js 22.x (>=22.19), 24.x (>=24.11) หรือ 26+ และ npm เครื่องมือเพิ่มเติมและแพลตฟอร์มที่รองรับขึ้นอยู่กับเป้าหมาย:
-
-| เป้าหมาย                      | สิ่งที่ REA ส่งกลับ                                                                   | ข้อกำหนดและคู่มือ                                                                                                              |
-| ---------------------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| ไบนารีเนทีฟ                    | โค้ดเทียม แอสเซมบลี สตริง สัญลักษณ์ การเรียก และการอ้างอิง                                | Hopper, Ghidra หรือ IDA; [การวิเคราะห์เนทีฟ](../native-investigation.md)                                                       |
-| โครงสร้าง ELF แบบออฟไลน์       | เซกชัน เซกเมนต์ สัญลักษณ์/รีโลเคชันต้นฉบับ และตัวเลือกกลไกป้องกันที่พบจากการวิเคราะห์แบบสถิต      | pwntools ที่ผู้ใช้จัดเตรียมบน Linux x64; [การวินิจฉัยไบนารี](../binary-diagnostics.md)                                                |
-| ไบต์โค้ด EVM                   | ตัวเลือกฟังก์ชันสำหรับการเรียก ออฟเซ็ตไบต์ อาร์กิวเมนต์และความสามารถในการเปลี่ยนสถานะที่อนุมานได้ | ไฟล์บนเครื่องที่มีไบต์ดิบหรือข้อมูลเลขฐานสิบหกบน Linux x64; [คู่มือ EVM แบบออฟไลน์](../evm-bytecode.md)                                    |
-| Rust binaries                | Embedded cargo-auditable dependency list                                        | [Rust binaries](../rust-binaries.md)                                                                                       |
-| ข้อมูลการแครชของ Linux ที่บันทึกไว้ | ระเบียน note ดิบ รีจิสเตอร์/สัญญาณของทุกเธรดที่บันทึกไว้ และตัวเลือกการแมปเพิ่มเติม              | pwntools ที่ผู้ใช้จัดเตรียมบน Linux x64; เลือกใช้ GDB/pwndbg เพิ่มเติมได้; [การแครชที่บันทึกไว้](../recorded-crashes.md)                     |
-| JavaScript / Electron        | โมดูล การนำเข้า ซอร์สแมป เส้นทาง IPC และความสัมพันธ์กับส่วนเสริมเนทีฟ                      | Node.js และ npm; [การวิเคราะห์แอปพลิเคชัน](../javascript-application-workflows.md)                                             |
-| เว็บไซต์                       | โครงสร้างหน้า สคริปต์ ข้อมูลเครือข่ายที่สังเกตได้ และภาพหน้าจอที่ร้องขอ                         | เบราว์เซอร์ในตระกูล Chrome; [การวิเคราะห์ผ่านเบราว์เซอร์](../browser-observation.md)                                               |
-| ข้อมูลเครือข่ายที่บันทึกไว้           | คำขอ คำตอบ เพย์โหลดที่ปรากฏ และตำแหน่งต้นทาง                                         | HAR; mitmdump บน Linux สำหรับข้อมูลที่บันทึกในรูปแบบเนทีฟของ mitmproxy; [คู่มือการบันทึกข้อมูล](../web-network-captures.md)                |
-| การจับแพ็กเก็ต                  | จุดเชื่อมต่อ, DNS, TLS SNI, การกระจายโปรโตคอล และคำขอ HTTP                          | tshark และ capinfos ที่ผู้เรียกจัดเตรียม; [คู่มือ pcap](../pcap-analysis.md)                                                         |
-| แอสเซมบลี .NET                | เมทาดาทา คำสั่ง CIL การพึ่งพาเนทีฟที่ประกาศไว้ และการเปรียบเทียบผลการบิลด์                  | การตรวจสอบแบบสถิต; [คู่มือโค้ดแบบจัดการ](../managed-code-analysis.md)                                                            |
-| APK ของ Android              | การประกาศใน manifest คลาส เมธอดที่ดีคอมไพล์ และการอ้างอิง                             | JADX แบบไม่มี GUI และ JDK แบบเต็มบน Linux/macOS/Windows x64; [คู่มือ Android](../android-analysis.md)                            |
-| อุปกรณ์ Android                | อุปกรณ์ แพ็กเกจ โพรเซส บันทึก ดัมพ์ ภาพหน้าจอ และการถ่ายโอน APK/ไฟล์                      | adb ที่ผู้เรียกจัดเตรียม (โปรแกรมจำลองหรืออุปกรณ์จริง); [คู่มือ ADB](../adb-device-analysis.md)                                          |
-| โปรเจกต์ JEB                  | หน่วยโปรเจกต์จากเอนจิน, แฮชของอาร์ติแฟกต์ และซูโดโค้ดของไทป์/เมท็อด                       | ไคลเอนต์ JEB ที่ผู้เรียกเริ่มและให้บริการ MCP เลือกด้วย REA_JEB_MCP_URL; [คู่มือ JEB](../jeb-analysis.md)                                 |
-| ทรัพยากร Android              | ไฟล์ manifest ที่ถอดรหัสแล้ว ตารางสตริง ภาษา และข้อมูลเวอร์ชัน                            | ตัวเรียก Apktool ที่ผู้เรียกจัดเตรียม; [คู่มือทรัพยากร](../apktool-resource-analysis.md)                                                |
-| แอป Flutter                  | แฮชสแนปชอต Dart, แฮชไลบรารีราย ABI และที่มาของบิลด์เอนจิน                             | ไม่ต้อง (วิเคราะห์ APK แบบ static); [คู่มือ Flutter](../flutter-analysis.md)                                                      |
-| เฟิร์มแวร์                      | พื้นที่ข้อมูล ผลการแตกไฟล์ และการส่งต่อไปวิเคราะห์เนทีฟ                                     | Binwalk / Unblob บน Linux; [คู่มือเฟิร์มแวร์](../firmware-analysis.md)                                                           |
-| แพ็กเก็ตที่บันทึกไว้                | ฟิลด์ที่เลือก ค่าซ้ำ ตัวกรอง และกฎการถอดรหัส                                             | Linux: TShark 4.x + prlimit; [คู่มือไฟล์แคปเจอร์](../packet-captures.md)                                                        |
-| สัญญาณลอจิกที่บันทึกไว้             | คำอธิบายจากตัวถอดรหัส ช่วงตัวอย่าง และข้อมูลวินิจฉัย                                       | Linux: sigrok-cli 0.7.2 + prlimit; [คู่มือสัญญาณ](../signal-recordings.md)                                                     |
-| แพ็กเกจและทรัพยากร             | รายการไฟล์ ค่าแฮช plist โครงสร้างบันเดิลของ Apple และทรัพยากรที่แตกออกมา                | [คู่มืออาร์ติแฟกต์และ JavaScript](../javascript-artifact-reconstruction.md), [แอปพลิเคชัน Apple](../apple-application-analysis.md) |
-| พฤติกรรมของโปรเซส             | เอาต์พุตเทอร์มินัล การโต้ตอบ ข้อมูลการสิ้นสุดและระบบไฟล์ที่สังเกตได้ และการเปรียบเทียบการรัน       | Linux/macOS ที่มี PTY เนทีฟ; [การบันทึกโปรเซส](../process-capture.md)                                                            |
-
-การตรวจสอบ JavaScript และ .NET แบบสถิตอ่านไฟล์ที่ให้มาโดยไม่รันแอปพลิเคชัน การบันทึกขณะทำงานจะรันหรือโต้ตอบกับเป้าหมายที่เลือกโดยใช้สิทธิ์ของผู้ใช้คุณ คู่มือการทำงานแต่ละฉบับอธิบายผลที่เกิดขึ้นไว้
+REA รองรับไบนารีเนทีฟ แอป JavaScript และ Electron เว็บไซต์ แอสเซมบลี .NET
+แอป Android เฟิร์มแวร์ รวมถึงกิจกรรมขณะทำงานและกิจกรรมเครือข่ายที่บันทึกไว้ ดู
+[เป้าหมายที่รองรับและข้อกำหนด](../reference/supported-targets.md) และ
+[คู่มือ](https://rea.tools/th/guides/)
 
 <a id="choosing-a-deep-analysis-provider"></a>
 
-รูปแบบไบนารีเนทีฟและแพลตฟอร์มที่รองรับแตกต่างกันตามผู้ให้บริการวิเคราะห์ ดู[การตั้งค่า Hopper และ Ghidra](../installation.md#hopper), [คู่มือ IDA](../ida-provider.md) และ[การรองรับ Ghidra บน Windows แบบทดลอง](../windows-ghidra-p0.md) Ghidra ยังรองรับ[การวิเคราะห์ DOS แบบ 16 บิต](../ghidra-dos.md) สำหรับการเลือกผู้ให้บริการ ดู[คู่มือ CLI](../cli.md#choose-a-provider) ตรวจสอบ[ความพร้อมใช้งานในแต่ละรุ่น](../installation.md#released-package-and-main) สำหรับฟีเจอร์ที่เพิ่มหลังรุ่นล่าสุดบน npm
+สำหรับการดีคอมไพล์เนทีฟ ให้เลือกเครื่องมือวิเคราะห์ที่รองรับรูปแบบไฟล์เป้าหมายและ
+ระบบปฏิบัติการของคุณ ดู
+[การเลือกเครื่องมือวิเคราะห์เชิงลึก](../reference/supported-targets.md#choosing-a-deep-analysis-provider) ใช้ Ghidra หรือ IDA อยู่แล้ว? ดู[ใช้ Ghidra หรือ IDA กับเอเจนต์ AI](https://rea.tools/th/guides/ghidra-ida-ai-agent/)
 
-## ตัวอย่างการใช้งาน
+## มีอะไรให้อีก
 
-[![ภาพประกอบกรณีศึกษาการแพนเสียงใน DX-Ball บริดจ์คลิปบอร์ดของ Notion และวงแหวนกระสุนใน TH04](../assets/rea-showcases.png)](https://rea.tools/th/showcase/)
+- **เครื่องมือบรรทัดคำสั่ง** รันการวิเคราะห์แบบเดียวกันจากเทอร์มินัล เช่น
+  `npx -y rea-agents@latest analyze-javascript-application /path/to/app --json`
+  ดู[คู่มือ CLI และ Evidence](../getting-started/cli.md)
+- **สภาพแวดล้อมฝึกซ้อมสำหรับเอเจนต์** สร้างสำเนาในเครื่องของเซสชันเว็บที่บันทึกไว้
+  หรือแอปเดสก์ท็อป Linux เพื่อให้เอเจนต์ฝึกทำงานและตรวจผลลัพธ์ของตัวเองได้ ดู
+  [สร้างสภาพแวดล้อม RL](https://rea.tools/th/guides/rl-environments/)
 
-### DX-Ball: สร้างการคำนวณแพนเสียงขึ้นใหม่
+## มีคำถาม?
 
-ติดตามการเรียกเสียงไปยังฟังก์ชันช่วยแปลงตำแหน่งเป็นค่าแพน ตรวจสอบคำสั่ง และแปลงโค้ดเทียมที่ยังไม่สมบูรณ์เป็น C การสร้างขึ้นใหม่นี้ผ่านการทดสอบ 3,205 กรณีเทียบกับ x86 ต้นฉบับ และสร้างไบต์ทั้ง 63 ไบต์ของฟังก์ชันที่คอมไพล์แล้วได้ตรงกัน
-
-[อ่านกรณีศึกษา](https://rea.tools/th/showcase/dx-ball/) · [รีโพซิทอรีการสร้างขึ้นใหม่](https://github.com/N0zoM1z0/dx-ball)
-
-### Notion: ติดตามบริดจ์คลิปบอร์ดของ Electron
-
-ค้นหา API คลิปบอร์ดของ renderer ติดตามผ่าน preload และ IPC ไปยังโปรเซสหลัก แล้วตรวจสอบรูปแบบคลิปบอร์ดที่มีข้อมูลการจัดรูปแบบ
-
-[อ่านกรณีศึกษา](https://rea.tools/th/showcase/notion/)
-
-### TH04: กู้คืนการคำนวณวงแหวนกระสุนของ DOS
-
-ตรวจสอบคำสั่ง 16 บิตของเกมต้นฉบับบน PC-98 กู้คืนการคำนวณมุมคงที่และมุมเล็งเป้าหมาย แล้วเปรียบเทียบ C++ ที่สร้างขึ้นใหม่กับผลลัพธ์จากคอมไพเลอร์ในยุคนั้น
-
-[อ่านกรณีศึกษา](https://rea.tools/th/showcase/th04/) · [รีโพซิทอรีการสร้างขึ้นใหม่](https://github.com/N0zoM1z0/th04)
-
-หากคุณใช้ REA กับสิ่งที่น่าสนใจ เราอยากเห็นผลงานของคุณ แบ่งปันกรณีของคุณผ่าน [issue](https://github.com/morluto/rea/issues) หรือ [pull request](https://github.com/morluto/rea/pulls) พร้อมระบุเป้าหมาย คำถามของคุณ REA ช่วยอย่างไร และสิ่งที่คุณค้นพบ
-
-## คำถามที่พบบ่อย
-
-<details>
-<summary><strong>เอเจนต์ใดใช้ REA ได้บ้าง?</strong></summary>
-
-เอเจนต์ใดก็ตามที่รองรับเซิร์ฟเวอร์ MCP บนเครื่อง ขั้นตอนตั้งค่าจะกำหนดค่าให้กับ[เอเจนต์ที่รองรับ](../installation.md#supported-agents) ส่วนไคลเอนต์อื่นใช้[การลงทะเบียน MCP ด้วยตนเอง](../installation.md#mcp-registry) ได้
-
-</details>
-
-<details>
-<summary><strong>จำเป็นต้องมี Hopper, Ghidra หรือ IDA หรือไม่?</strong></summary>
-
-การวิเคราะห์เนทีฟเชิงลึกต้องใช้หนึ่งในเครื่องมือเหล่านี้ การตรวจสอบ JavaScript และ .NET แบบสถิตทำงานได้โดยไม่มีเอนจินวิเคราะห์เนทีฟ ขั้นตอนตั้งค่าสามารถติดตั้ง Hopper หลังได้รับอนุมัติ ส่วน Ghidra และ IDA ใช้การติดตั้งที่คุณมีอยู่แล้ว ดู[การตั้งค่าผู้ให้บริการวิเคราะห์](../installation.md#hopper)
-
-</details>
-
-<details>
-<summary><strong>ต้องเริ่ม Hopper ก่อนหรือไม่?</strong></summary>
-
-REA เริ่ม Hopper เมื่อการดำเนินการต้องใช้ บน macOS อาจมีหน้าต่างเมื่อรันครั้งแรกให้เลือกโหมดทดลองหรือเปิดใช้ใบอนุญาต ดู[การเริ่ม Hopper และการแก้ไขปัญหา](../installation.md#launcher-paths-and-troubleshooting)
-
-</details>
-
-<details>
-<summary><strong>การติดตั้งสกิลจาก skills.sh ทำอะไร?</strong></summary>
-
-สกิลให้คำแนะนำการตรวจสอบแก่เอเจนต์ ใช้ `npx rea-agents setup` เพื่อลงทะเบียนเซิร์ฟเวอร์ MCP ของ REA และติดตั้งคำแนะนำที่ตรงกัน แล้วเริ่มเอเจนต์ใหม่ ดู[การติดตั้งเฉพาะสกิล](../installation.md#skill-only-installation)
-
-</details>
-
-<details>
-<summary><strong>REA ส่งกลับโค้ดแบบใด?</strong></summary>
-
-การวิเคราะห์เนทีฟส่งกลับโค้ดเทียมและแอสเซมบลี การวิเคราะห์ JavaScript/Electron กู้คืนโมดูลและความสัมพันธ์ระหว่างโมดูล เอเจนต์ใช้ข้อค้นพบเหล่านี้เพื่อเขียนและทดสอบการนำไปใช้งาน ดูตัวอย่างที่ทำจริงใน[ตัวอย่างการใช้งาน](#ตัวอย่างการใช้งาน)
-
-</details>
-
-<details>
-<summary><strong>REA อัปโหลดแอปของฉันหรือไม่?</strong></summary>
-
-REA วิเคราะห์เป้าหมายบนเครื่องของคุณ เอเจนต์ได้รับผลลัพธ์ของเครื่องมือ และผู้ให้บริการโมเดลของเอเจนต์มีนโยบายข้อมูลของตนเอง
-
-</details>
-
-<details>
-<summary><strong>ควรทำอย่างไรเมื่อพบข้อผิดพลาด?</strong></summary>
-
-อัปเดตก่อน รุ่นล่าสุดอาจแก้ไขปัญหานี้แล้ว
-
-สำหรับ CLI ที่ติดตั้งผ่าน npm:
-
-```bash
-rea update
-```
-
-สำหรับการตั้งค่าเอเจนต์ผ่าน `npx`:
-
-```bash
-npx rea-agents@latest setup
-```
-
-หากใช้เอเจนต์ ให้ทำ[การปรับปรุงการตั้งค่า](#อัปเดต-rea) ให้เสร็จแล้วเริ่มเอเจนต์ใหม่ ลองงานเดิมอีกครั้ง หากยังพบปัญหา ให้[เปิด issue](https://github.com/morluto/rea/issues) พร้อมระบุรุ่น REA ประเภทเป้าหมาย ขั้นตอนทำให้เกิดปัญหา และข้อความข้อผิดพลาด
-
-</details>
+สงสัยว่าต้องมี Hopper ไหม แอปของคุณจะถูกอัปโหลดหรือเปล่า หรือควรทำอย่างไรเมื่อ
+มีบางอย่างผิดพลาด? [คำถามที่พบบ่อย](https://rea.tools/th/faq/) มีคำตอบ และคุณถาม
+ได้เสมอบน [Discord](https://discord.gg/GkcryMnJDM)
 
 ## เอกสาร
 
-เริ่มจาก[คู่มือพร้อมตัวอย่าง](https://rea.tools/th/guides/) บนเว็บไซต์ สำหรับตัวเลือก ข้อกำหนดเบื้องต้น และสัญญาผลลัพธ์ที่แน่นอน:
+เริ่มจาก[คู่มือพร้อมตัวอย่าง](https://rea.tools/th/guides/)บนเว็บไซต์ สำหรับตัวเลือก
+ข้อกำหนดเบื้องต้น และสัญญาผลลัพธ์ที่แน่นอน:
 
-- [การติดตั้งและตั้งค่า](../installation.md): การลงทะเบียนเอเจนต์ การตั้งค่าผู้ให้บริการ การอัปเดต และการถอนการติดตั้ง
-- [ความพร้อมใช้งานและการแก้ไขปัญหา](../installation.md#check-readiness-for-your-task): ตรวจวินิจฉัยเอเจนต์หรือเอนจินวิเคราะห์หนึ่งตัว
-- [CLI และ Evidence](../cli.md): คำสั่ง การเลือกผู้ให้บริการ สแนปช็อต การนำเข้า/ส่งออก และรหัสการสิ้นสุด
-- [สัญญา MCP](../mcp-contracts.md) และ[พรอมป์ต์สำหรับเอเจนต์](../mcp-prompts.md): ผลลัพธ์เครื่องมือ เซสชัน และการตรวจสอบตามคำแนะนำ
-- [แค็ตตาล็อกเครื่องมือ](../mcp-contracts.md#generated-catalog): รายการเครื่องมือ ผู้ให้บริการ และคำสั่ง CLI ที่สร้างระหว่างการบิลด์
-- [แผนพัฒนา](../roadmap.md): งานที่วางแผนไว้และรายการติดตามความสามารถ
+- [การติดตั้งและตั้งค่า](../getting-started/installation.md): การลงทะเบียนเอเจนต์ การตั้งค่าผู้ให้บริการ การอัปเดต และการถอนการติดตั้ง
+- [ความพร้อมใช้งานและการแก้ไขปัญหา](../getting-started/installation.md#check-readiness-for-your-task): ตรวจวินิจฉัยเอเจนต์หรือเอนจินวิเคราะห์หนึ่งตัว
+- [CLI และ Evidence](../getting-started/cli.md): คำสั่ง การเลือกผู้ให้บริการ สแนปช็อต การนำเข้า/ส่งออก และรหัสการสิ้นสุด
+- [สัญญา MCP](../reference/mcp-contracts.md) และ[พรอมป์ต์สำหรับเอเจนต์](../getting-started/mcp-prompts.md): ผลลัพธ์เครื่องมือ เซสชัน และการตรวจสอบตามคำแนะนำ
+- [แค็ตตาล็อกเครื่องมือ](../reference/mcp-contracts.md#generated-catalog): รายการเครื่องมือ ผู้ให้บริการ และคำสั่ง CLI ที่สร้างขึ้นโดยอัตโนมัติ
 
-รายงานช่องโหว่ผ่าน [SECURITY.md](../../SECURITY.md)
+รายงานช่องโหว่ด้านความปลอดภัยตาม [SECURITY.md](../../SECURITY.md)
 
-## ประวัติดาว
+## ชุมชน
 
-🎉 **250,000 ดาวบน GitHub — ขอบคุณทุกคน!**
+- **[Discord](https://discord.gg/GkcryMnJDM)**: ถามคำถามและแบ่งปันสิ่งที่คุณกำลังตรวจสอบ
+- **[X (@reatools)](https://x.com/reatools)**: รุ่นใหม่และตัวอย่างการใช้งานใหม่
+- **[GitHub issues](https://github.com/morluto/rea/issues)**: รายงานบั๊ก หรือขอฟีเจอร์หรือรูปแบบไฟล์ใหม่
 
-ขอบคุณทุกคนที่ใช้ REA รายงานบั๊ก เสนอฟีเจอร์ ทดสอบบิลด์ และช่วยแก้ไข
+## การมีส่วนร่วม
+
+เรายินดีรับความช่วยเหลือในการพัฒนา REA! [เปิด issue](https://github.com/morluto/rea/issues)
+เพื่อรายงานบั๊กหรือเสนอฟีเจอร์ หรือ[ส่ง pull request](https://github.com/morluto/rea/pulls)
+เพื่อปรับปรุงโค้ดหรือเอกสาร ดู [CONTRIBUTING.md](../../CONTRIBUTING.md) สำหรับการตั้งค่า
+สภาพแวดล้อมพัฒนาและการตรวจสอบ และดู[คู่มือการทดสอบ](../development/testing.md)
+สำหรับแนวทางการตรวจยืนยัน
+
+ขอบคุณทุกคนที่ใช้ REA รายงานบั๊ก ทดสอบบิลด์ และร่วมส่งการแก้ไข
+
+<a href="https://rea.tools/th/contributors/">
+  <img src="../../website/public/contributors/avatars.png" alt="ผู้ร่วมพัฒนา REA" />
+</a>
 
 <a href="https://www.star-history.com/?repos=morluto%2Frea&amp;type=date">
   <picture>
@@ -288,30 +211,26 @@ npx rea-agents@latest setup
 
 ดูแนวทางการใช้งานอย่างรับผิดชอบใน [DISCLAIMER.md](../../DISCLAIMER.md)
 
-REA มีไว้สำหรับการวิจัย การศึกษา การทำงานร่วมกัน การอนุรักษ์ซอฟต์แวร์ และการวิเคราะห์ซอฟต์แวร์ที่คุณเป็นเจ้าของหรือได้รับอนุญาตให้ตรวจสอบ โดยปฏิบัติตามกฎหมาย
+จุดยืนของโครงการต่อการใช้งานที่ผิดกฎหมายหรือไม่ได้รับอนุญาตครอบคลุม REA ทุกรุ่น
+ทุกช่องทางการเผยแพร่ และทุกแพลตฟอร์ม โดยแต่ละสำเนายังคงอยู่ภายใต้สัญญาอนุญาต
+ที่ใช้บังคับกับสำเนานั้น
 
-The project's position on illegal or unauthorized use covers all REA
-versions, distribution channels, and platforms; each copy retains its
-applicable licenses.
-
-## การมีส่วนร่วม
-
-เรายินดีรับความช่วยเหลือในการพัฒนา REA! [เปิด issue](https://github.com/morluto/rea/issues) เพื่อรายงานบั๊กหรือเสนอฟีเจอร์ หรือ[ส่ง pull request](https://github.com/morluto/rea/pulls) เพื่อปรับปรุงโค้ดหรือเอกสาร
-
-ดู [CONTRIBUTING.md](../../CONTRIBUTING.md) สำหรับการตั้งค่าสภาพแวดล้อมพัฒนาและการตรวจสอบ ดู[การทดสอบ](../testing.md) สำหรับแนวทางการตรวจยืนยัน และ[แผนผังสถาปัตยกรรม](../architecture.mermaid) สำหรับโครงสร้างโปรเจกต์
+REA มีไว้สำหรับการวิจัย การศึกษา การทำงานร่วมกัน การอนุรักษ์ซอฟต์แวร์ และการวิเคราะห์
+ซอฟต์แวร์ที่คุณเป็นเจ้าของหรือได้รับอนุญาตให้ตรวจสอบ โดยปฏิบัติตามกฎหมาย
 
 ## สัญญาอนุญาต
 
 [MIT](../../LICENSE)
 
-REA-authored code is licensed under MIT. Third-party material retains its own
-licenses and copyright notices; see [Third-party notices](../../THIRD_PARTY_NOTICES.md)
-for the dependency inventory, preserved license texts, and external-tool terms.
+โค้ดที่ REA เขียนขึ้นใช้สัญญาอนุญาต MIT เนื้อหาของบุคคลที่สามยังคงใช้สัญญาอนุญาต
+และประกาศลิขสิทธิ์ของตนเอง ดู[ประกาศเกี่ยวกับบุคคลที่สาม](../../THIRD_PARTY_NOTICES.md)
+สำหรับรายการส่วนประกอบที่ใช้ ข้อความสัญญาอนุญาตที่เก็บรักษาไว้ และเงื่อนไขของ
+เครื่องมือภายนอก
 
-**You must legally obtain and be authorized to use commercial tools**, including
-IDA Pro / Hex-Rays decompilers, Hopper, and JEB, under their applicable licenses.
-REA grants no tool license, key, or activation entitlement. Trials and demos
-remain subject to vendor terms, including user, feature, automation, and output
-sharing restrictions. Cracked copies, stolen keys, unauthorized key sharing,
-and bypassing license restrictions are not authorized. This guidance does not
-amend MIT or third-party licenses.
+**คุณต้องได้รับเครื่องมือเชิงพาณิชย์มาอย่างถูกกฎหมายและได้รับอนุญาตให้ใช้งาน**
+รวมถึง IDA Pro / ตัวดีคอมไพล์ Hex-Rays, Hopper และ JEB ตามสัญญาอนุญาตที่ใช้บังคับ
+REA ไม่ได้ให้สัญญาอนุญาต คีย์ หรือสิทธิ์การเปิดใช้งานเครื่องมือใด ๆ รุ่นทดลองและ
+รุ่นสาธิตยังคงอยู่ภายใต้เงื่อนไขของผู้จำหน่าย รวมถึงข้อจำกัดด้านผู้ใช้ ฟีเจอร์
+การทำงานอัตโนมัติ และการแบ่งปันผลลัพธ์ ไม่อนุญาตให้ใช้สำเนาที่ถูกแคร็ก คีย์ที่ถูกขโมย
+การแบ่งปันคีย์โดยไม่ได้รับอนุญาต หรือการหลีกเลี่ยงข้อจำกัดของสัญญาอนุญาต
+แนวทางนี้ไม่ได้แก้ไขสัญญาอนุญาต MIT หรือสัญญาอนุญาตของบุคคลที่สาม

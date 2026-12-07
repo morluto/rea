@@ -6,7 +6,7 @@ import {
 import { canonicalJsonDigestSteps } from "../canonicalJsonDigestSteps.js";
 import { canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import { uniqueSorted } from "../canonicalOrdering.js";
+import { firstNonIncreasingIndex, uniqueSorted } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import {
   freezeJsonSnapshot,
@@ -69,32 +69,17 @@ const normalizeIdentity = (
     ? { ...identity, basis: uniqueSorted(identity.basis) }
     : identity;
 
-const nodeSemantic = (node: Pick<ApplicationNode, "kind" | "identity">) => ({
-  kind: node.kind,
-  identity: node.identity,
-});
-
 const nodeId = (node: Pick<ApplicationNode, "kind" | "identity">): string =>
-  `jag_node_${digestCanonicalValue(nodeSemantic(node), "JavaScript Application Graph")}`;
-
-const observationSemantic = (
-  nodeIdentifier: string,
-  observation: Omit<
-    z.infer<typeof applicationNodeObservationSchema>,
-    "observation_id"
-  >,
-) => ({ node_id: nodeIdentifier, ...observation });
+  `jag_node_${digestCanonicalValue(
+    { kind: node.kind, identity: node.identity },
+    "JavaScript Application Graph",
+  )}`;
 
 const observationId = (
   nodeIdentifier: string,
-  observation: Omit<
-    z.infer<typeof applicationNodeObservationSchema>,
-    "observation_id"
-  >,
+  observation: Omit<ApplicationNode["observations"][number], "observation_id">,
 ): string =>
-  `jag_observation_${digestCanonicalValue(
-    observationSemantic(nodeIdentifier, observation),
-  )}`;
+  `jag_observation_${digestCanonicalValue({ node_id: nodeIdentifier, ...observation })}`;
 
 type EdgeSemantic = Omit<ApplicationEdge, "edge_id">;
 
@@ -110,18 +95,13 @@ const sortedUniqueIssue = (
   label: string,
   context: GraphIssueContext,
 ): void => {
-  for (let index = 1; index < values.length; index += 1) {
-    if (
-      compareUnicodeCodePoints(values[index - 1] ?? "", values[index] ?? "") < 0
-    )
-      continue;
+  const index = firstNonIncreasingIndex(values);
+  if (index !== undefined)
     context.addIssue({
       code: "custom",
       message: `${label} must be sorted and unique by Unicode code point`,
       path: [...path, index],
     });
-    return;
-  }
 };
 
 const checkEvidenceNormalization = (
@@ -155,6 +135,7 @@ const checkEvidenceNormalization = (
     "ast-static-analysis",
     "static-relationship-inference",
     "native-analysis-provider",
+    "managed-static-analysis",
   ].includes(evidence.authority);
   if (runtimeLocation && staticAuthority)
     context.addIssue({
@@ -244,6 +225,7 @@ const observationMatchesIdentity = (
       return false;
     const location = evidence.location.value;
     return (
+      evidence.evidence_ids.includes(identity.capture_evidence_id) &&
       location.capture_sha256 === identity.capture_sha256 &&
       [location.target_key, location.frame_key, location.script_key].includes(
         identity.runtime_key,
@@ -468,9 +450,18 @@ export type JavaScriptApplicationGraph = z.infer<
   typeof javascriptApplicationGraphSchema
 >;
 
+export type ApplicationGraphComparisonSource = {
+  readonly evidenceId: string;
+  readonly rootArtifactSha256: string;
+  readonly graph: JavaScriptApplicationGraph;
+};
+
 /** Build one normalized application entity and derive all semantic IDs. */
 export const createJavaScriptApplicationNode = (
   input: unknown,
+  qualifyEvidence?: (
+    evidence: ApplicationGraphEvidence,
+  ) => ApplicationGraphEvidence,
 ): ApplicationNode => {
   const parsed = applicationNodeInputSchema.parse(input);
   // These properties are newly parsed and exclusively owned. Authenticate
@@ -483,7 +474,9 @@ export const createJavaScriptApplicationNode = (
     .map((observation) => {
       const semantic = {
         ...observation,
-        evidence: normalizeEvidence(observation.evidence),
+        evidence: normalizeEvidence(
+          qualifyEvidence?.(observation.evidence) ?? observation.evidence,
+        ),
         identifier_strategy: OBSERVATION_IDENTIFIER_STRATEGY,
       };
       return applicationNodeObservationSchema.parse({
@@ -502,15 +495,57 @@ export const createJavaScriptApplicationNode = (
   });
 };
 
+/** Merge authenticated entities, retaining every distinct observation. */
+export const mergeJavaScriptApplicationNodes = (
+  nodes: readonly ApplicationNode[],
+): ApplicationNode[] => {
+  const groups = new Map<
+    string,
+    {
+      node: ApplicationNode;
+      observations: Map<string, ApplicationNode["observations"][number]>;
+    }
+  >();
+  for (const node of nodes) {
+    let group = groups.get(node.node_id);
+    if (group === undefined) {
+      group = { node, observations: new Map() };
+      groups.set(node.node_id, group);
+    } else if (
+      node.kind !== group.node.kind ||
+      canonicalJson(node.identity) !== canonicalJson(group.node.identity)
+    ) {
+      throw new TypeError("Colliding JAG node identifiers disagree");
+    }
+    for (const observation of node.observations)
+      group.observations.set(observation.observation_id, observation);
+  }
+  return [...groups.values()].map(({ node, observations }) =>
+    createJavaScriptApplicationNode({
+      kind: node.kind,
+      identity: node.identity,
+      observations: [...observations.values()].map(
+        ({ observation_id: _id, identifier_strategy: _strategy, ...value }) =>
+          value,
+      ),
+    }),
+  );
+};
+
 /** Build one normalized directed relationship and derive its semantic ID. */
 export const createJavaScriptApplicationEdge = (
   input: unknown,
+  qualifyEvidence?: (
+    evidence: ApplicationGraphEvidence,
+  ) => ApplicationGraphEvidence,
 ): ApplicationEdge => {
   const parsed = applicationEdgeInputSchema.parse(input);
   freezeJsonSnapshot(parsed.properties);
   const semantic = {
     ...parsed,
-    evidence: normalizeEvidence(parsed.evidence),
+    evidence: normalizeEvidence(
+      qualifyEvidence?.(parsed.evidence) ?? parsed.evidence,
+    ),
     identifier_strategy: EDGE_IDENTIFIER_STRATEGY,
   };
   return applicationEdgeSchema.parse({

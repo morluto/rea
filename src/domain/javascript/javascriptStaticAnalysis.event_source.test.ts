@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { analyzeJavaScriptStaticSource } from "./javascriptStaticAnalysis.js";
-
-const endpoints = (source: string) =>
-  analyzeJavaScriptStaticSource(source).endpoints.map(
-    ({ kind, value, mechanism }) => ({ kind, value, mechanism }),
-  );
+import {
+  analyzeJavaScriptStaticSource,
+  endpoints,
+} from "../../../tests/fixtures/javascriptStaticAnalysis.js";
 
 describe("server-sent event endpoints", () => {
   it("reports EventSource URLs like WebSocket URLs", () => {
@@ -34,7 +32,15 @@ describe("server-sent event endpoints", () => {
     ]);
   });
 
-  it("keeps a dynamic EventSource URL unreported", () => {
-    expect(endpoints("new EventSource(url);")).toEqual([]);
+  it("retains a dynamic EventSource target as partial source evidence", () => {
+    expect(
+      analyzeJavaScriptStaticSource("new EventSource(url);").endpoints,
+    ).toEqual([
+      expect.objectContaining({
+        value: "url",
+        mechanism: "call:EventSource",
+        resolution: "partial",
+      }),
+    ]);
   });
 });

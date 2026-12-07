@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import test from "node:test";
 import { promisify } from "node:util";
 import { createEvidence } from "../../dist/domain/evidence.js";
+import { unknownTarget } from "../../dist/domain/targetIdentity.js";
 import { createVerifierRun } from "./verifier-run.mjs";
 
 const errorReply = (code = "cleanup_incomplete") => ({
@@ -61,7 +62,7 @@ const captureReply = (change = (result) => result) => {
     limitations: ["Controlled contract fixture, not a real Electron run."],
   };
   const evidence = createEvidence(
-    undefined,
+    unknownTarget("not-observed"),
     {
       id: "fixture-electron",
       name: "Controlled Electron fixture",

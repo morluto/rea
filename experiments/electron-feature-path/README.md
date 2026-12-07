@@ -61,8 +61,8 @@ node experiments/electron-feature-path/verify-mcp.mjs \
   --output /absolute/path/to/new-prototype-output
 ```
 
-The verifier uses actual stdio MCP discovery and validates advertised input/output
-schemas and canonical Evidence. It analyzes the fixture, traces the literal IPC
+The verifier uses actual stdio MCP discovery and validates the listed input schema,
+the canonical output schema and Evidence. It analyzes the fixture, traces the literal IPC
 channel, captures clicks through `capture_electron_scenario`, and compares the
 experimental trace to the resulting file. A second explicit IPC round trip and a
 visible UI barrier flush observations after the export handler; no sleep is used
@@ -116,7 +116,7 @@ unknowns rather than presenting this partial relation as a complete execution pa
 
 ## Local verification record
 
-### Current macOS verification — 2026-10-15
+### macOS verification — 2026-10-15
 
 Executed PR head `c05c082bf700f719c4efd5f60f103bf45b293292` in a fresh
 worktree, preserving the existing checkout. This head includes the main merge;

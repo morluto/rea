@@ -1,100 +1,172 @@
+import {
+  JsonSchemaReferences,
+  type JsonSchemaScope,
+} from "./jsonSchemaReferences.js";
 import { z } from "zod";
 
 import type { ToolContract } from "./toolContractTypes.js";
 import { advertisedInputExamples } from "./advertisedInputExamples.js";
+import { presentInputJsonSchema } from "./inputSchemaPresentation.js";
+import { fallbackPropertyDescription } from "./propertyFallbackDescriptions.js";
+import { presentOutputJsonSchema } from "./outputSchemaPresentation.js";
 import {
-  advertisedReferenceExpansionBudget,
-  inputSchemaWithinReferenceExpansionBudget,
-  presentInputJsonSchema,
-} from "./inputSchemaPresentation.js";
+  schemaArrays,
+  schemaChildren,
+  schemaMaps,
+  schemaLiteralValues,
+} from "./jsonSchemaKeywords.js";
 import { digestCanonicalValue } from "../domain/canonicalDigest.js";
-
-const PROPERTY_DESCRIPTIONS: Readonly<Record<string, string>> = {
-  addresses: "Ordered provider-normalized procedure addresses to analyze.",
-  after: "The later or right-hand observation to compare.",
-  before: "The earlier or left-hand observation to compare.",
-  boundary_id: "Exact reconstruction boundary identifier to evaluate.",
-  case_sensitive:
-    "Whether text matching distinguishes uppercase and lowercase.",
-  cdp_endpoint: "Literal loopback Chrome DevTools Protocol endpoint.",
-  comment: "Exact analyst comment text to write.",
-  comparisons: "Validated comparison Evidence records to aggregate.",
-  coverage: "Exact reconstruction-coverage commitment to verify.",
-  direction: "Direction in which to traverse or compare relationships.",
-  document: "Exact provider document or program identity.",
-  error: "Structured, caller-actionable error when the operation fails.",
-  evidence: "Evidence record produced by this operation.",
-  evidence_id: "Stable identifier of the recorded Evidence observation.",
-  executable: "Command name or executable path to run.",
-  format: "Declared input artifact format.",
-  name: "Exact name used by this operation.",
-  pattern:
-    "Literal text or regular expression used to filter matching results.",
-  phase: "Current plan or execution phase of the operation.",
-  plan: "Content-bound execution plan and its digest commitment.",
-  query: "Non-empty feature or text query to investigate.",
-  question: "Concrete unresolved question to retain for later investigation.",
-  result: "Primary structured result returned by this operation.",
-  left: "Left-hand input used for comparison or differential execution.",
-  limits:
-    "Resource budgets that bound execution and retained output for this operation.",
-  mode: "Operation mode that selects the requested behavior.",
-  overwrite: "Whether an existing destination may be replaced.",
-  path: "Local filesystem path used by this operation.",
-  provider_id:
-    "Exact deep-analysis provider ID, or automatic selection when omitted.",
-  right: "Right-hand input used for comparison or differential execution.",
-  source_evidence:
-    "Evidence records supporting the prepared source transformation.",
-  status: "Current lifecycle or verification status.",
-  summary: "Concise evidence-backed summary of the result.",
-  symbols: "Ordered Swift symbols to demangle.",
-  target_id:
-    "Exact CDP target identifier selected from the endpoint's target listing.",
-  unknown_id: "Exact residual-unknown identifier.",
-};
+import { shareOutputDefinitions } from "./outputSchemaDefinitions.js";
+import {
+  getEvidenceInputContract,
+  isDeclaredEvidenceRecord,
+} from "../domain/evidenceInputContract.js";
+import { isRecord } from "../kernel/isRecord.js";
+import {
+  presentObjectRoot,
+  schemaAnnotations,
+} from "../domain/schemaAnnotations.js";
+import { agentBudgetSummaryResultOf } from "../domain/agentResultBudget.js";
+import { isAgentBudgetOperation } from "../domain/agentBudgetOperations.js";
 
 type JsonSchemaProjection = z.ZodType["~standard"]["jsonSchema"]["input"];
+
+// Contracts are immutable module values. Build each advertised wrapper once so
+// its memoized projection serves every server in the process, not only the
+// server that registered it.
+const advertisedInputSchemas = new WeakMap<ToolContract, z.ZodType>();
+const advertisedOutputSchemas = new WeakMap<ToolContract, z.ZodType>();
+
+const oncePerContract = <
+  Contract extends ToolContract,
+  Schema extends z.ZodType,
+>(
+  cache: WeakMap<ToolContract, z.ZodType>,
+  contract: Contract,
+  build: () => Schema,
+): Schema => {
+  const cached = cache.get(contract);
+  if (cached !== undefined) return cached as Schema;
+  const built = build();
+  cache.set(contract, built);
+  return built;
+};
+
+/** The instruction an advertised complete observation carries after its description. */
+export const COMPLETE_OBSERVATION_GUIDANCE =
+  "Pass the complete returned normalized_result unchanged. Its fields are omitted from this declaration; the server still validates the complete canonical observation.";
+
+/**
+ * Apply typed presentation annotations while Zod projects an advertised input.
+ * Running inside this projection only keeps `--schema`, output schemas and
+ * every other JSON Schema conversion of the same Zod schema canonical.
+ */
+const presentAnnotatedInput = ({
+  zodSchema,
+  jsonSchema,
+}: {
+  readonly zodSchema: z.core.$ZodType;
+  readonly jsonSchema: Record<string, unknown>;
+}): void => {
+  if (isDeclaredEvidenceRecord(zodSchema)) {
+    const description =
+      typeof jsonSchema.description === "string"
+        ? jsonSchema.description
+        : undefined;
+    for (const key of Object.keys(jsonSchema)) delete jsonSchema[key];
+    Object.assign(jsonSchema, {
+      ...(description === undefined ? {} : { description }),
+      anyOf: [
+        {
+          type: "object",
+          properties: {
+            kind: { type: "string", enum: ["retained-evidence"] },
+            evidence_id: { type: "string" },
+          },
+          required: ["kind", "evidence_id"],
+          additionalProperties: false,
+        },
+        { type: "object" },
+      ],
+    });
+    return;
+  }
+  if (schemaAnnotations(zodSchema)?.completeObservation !== true) return;
+  // These operands are complete producer results, not fields an agent builds,
+  // so the wire declaration omits the repeated result schema.
+  if (jsonSchema.type !== "object")
+    throw new TypeError(
+      "A complete observation annotation requires an object schema",
+    );
+  const description = [jsonSchema.description, COMPLETE_OBSERVATION_GUIDANCE]
+    .filter((text) => typeof text === "string")
+    .join(" ");
+  for (const key of Object.keys(jsonSchema)) delete jsonSchema[key];
+  Object.assign(jsonSchema, { type: "object", description });
+};
+
+/**
+ * Declare `type: "object"` on a union root whose alternatives are all objects,
+ * after its combinator, where Zod places root metadata.
+ */
+const objectRoot = ({
+  $defs,
+  ...root
+}: Record<string, unknown>): Record<string, unknown> => ({
+  ...root,
+  type: "object",
+  ...($defs === undefined ? {} : { $defs }),
+});
 
 /** Attach caller guidance to a canonical schema for the SDK wire projection. */
 export const toolInputSchemaWithMetadata = <Contract extends ToolContract>(
   contract: Contract,
 ): Contract["inputSchema"] =>
-  withAdvertisedJsonSchema(
-    contract.inputSchema,
-    "input",
-    (project) => (options) => {
-      const shared = project({
-        ...options,
-        libraryOptions: { reused: "ref", ...options.libraryOptions },
-      });
-      const examples = advertisedInputExamples(contract);
-      return {
-        // Sharing definitions only helps clients that resolve them. A client
-        // rendering declarations from a shared expansion budget degrades
-        // every reference past it to `unknown`, so an input whose shared form
-        // exceeds the budget is re-projected without shared definitions.
-        ...inputSchemaWithinReferenceExpansionBudget(
-          presentInputJsonSchema(shared, fallbackPropertyDescription),
-          () =>
-            presentInputJsonSchema(
-              project({
-                ...options,
-                libraryOptions: {
-                  ...options.libraryOptions,
-                  reused: "inline",
-                },
+  oncePerContract(advertisedInputSchemas, contract, () =>
+    withAdvertisedJsonSchema(
+      contract.inputSchema,
+      "input",
+      (project) => (options) => {
+        const inline = project({
+          ...options,
+          libraryOptions: {
+            ...options.libraryOptions,
+            reused: "inline",
+            override: presentAnnotatedInput,
+          },
+        });
+        const examples = advertisedInputExamples(contract);
+        const presented = presentInputJsonSchema(
+          inline,
+          fallbackPropertyDescription,
+          schemaAnnotations(contract.inputSchema),
+        );
+        const sourceGuidance = getEvidenceInputContract(contract.inputSchema)
+          .hasEvidence
+          ? 'Declared Evidence fields accept complete records or {"kind":"retained-evidence","evidence_id":"ev_..."}. For a complete source, use the summary\'s parent_evidence_id.'
+          : undefined;
+        return {
+          // Keep advertised parameters self-contained for clients that do not
+          // resolve local references. The registered canonical schema remains
+          // responsible for runtime validation.
+          ...presented,
+          ...(sourceGuidance === undefined
+            ? {}
+            : {
+                description: [presented.description, sourceGuidance]
+                  .filter((text) => typeof text === "string")
+                  .join(" "),
               }),
-              fallbackPropertyDescription,
-            ),
-          advertisedReferenceExpansionBudget,
-        ),
-        ...(examples.length === 0 ? {} : { examples }),
-      };
-    },
+          ...(examples.length === 0 ? {} : { examples }),
+        };
+      },
+    ),
   );
 
-/** Return the same complete input JSON Schema projection registered on MCP. */
+/**
+ * Return the input JSON Schema registered on MCP. It keeps canonical patterns;
+ * `advertiseToolInput` derives what a client receives from it.
+ */
 export const advertisedInputJsonSchema = <Contract extends ToolContract>(
   contract: Contract,
 ): Record<string, unknown> =>
@@ -102,30 +174,104 @@ export const advertisedInputJsonSchema = <Contract extends ToolContract>(
     target: "draft-2020-12",
   }) as Record<string, unknown>;
 
+/**
+ * Every structured result MCP delivers for a contract: its declared output,
+ * and for an operation whose omitted `detail` is budgeted, also the
+ * `{summary, delivery}` result that replaces complete Evidence over the
+ * agent result budget. The delivery layer owns that alternative, so no
+ * contract declares it.
+ */
+const deliveredOutputSchema = (contract: ToolContract): z.ZodType =>
+  isAgentBudgetOperation(contract.name)
+    ? presentObjectRoot(
+        z.union([
+          contract.outputSchema as unknown as z.ZodObject,
+          agentBudgetSummaryResultOf(contract.outputSchema),
+        ]),
+      )
+    : contract.outputSchema;
+
 /** Share output definitions and content-bound validator identities on the wire. */
 export const toolOutputSchemaWithMetadata = <Contract extends ToolContract>(
   contract: Contract,
 ): Contract["outputSchema"] =>
-  withAdvertisedJsonSchema(
-    contract.outputSchema,
-    "output",
-    (project) => (options) => {
-      const shared = project({
-        ...options,
-        libraryOptions: { reused: "ref", ...options.libraryOptions },
-      });
-      // An explicit ID owns the reference base. Relative external references
-      // also depend on that base, so leave those projections unchanged.
-      if ("$id" in shared || hasRelativeSchemaReference(shared)) return shared;
-      return {
-        ...shared,
-        $id: `urn:rea:tool-output:sha256:${digestCanonicalValue(
-          { target: options.target, schema: shared },
-          "Tool output schema",
-        )}`,
-      };
+  oncePerContract(advertisedOutputSchemas, contract, () => {
+    const delivered = deliveredOutputSchema(contract);
+    return withAdvertisedJsonSchema(
+      delivered,
+      "output",
+      (project) => (options) => {
+        const projected = project({
+          ...options,
+          libraryOptions: { reused: "ref", ...options.libraryOptions },
+        });
+        const shared = shareOutputDefinitions(
+          presentOutputJsonSchema(
+            schemaAnnotations(delivered)?.objectRoot === true
+              ? objectRoot(projected)
+              : projected,
+          ),
+        );
+        // An explicit ID owns the reference base. Relative external references
+        // also depend on that base, so leave those projections unchanged.
+        if ("$id" in shared || hasRelativeSchemaReference(shared))
+          return shared;
+        return {
+          ...shared,
+          $id: `urn:rea:tool-output:sha256:${digestCanonicalValue(
+            { target: options.target, schema: shared },
+            "Tool output schema",
+          )}`,
+        };
+      },
+    ) as Contract["outputSchema"];
+  });
+
+/**
+ * Return the canonical output JSON Schema registered on MCP for a target: the
+ * complete projection of the contract's output, which the full output profile
+ * lists. A client that validates a reply uses it whatever the selected profile
+ * advertises.
+ */
+export const advertisedOutputJsonSchema = <Contract extends ToolContract>(
+  contract: Contract,
+  target: Parameters<JsonSchemaProjection>[0]["target"] = "draft-2020-12",
+): Record<string, unknown> =>
+  toolOutputSchemaWithMetadata(contract)["~standard"].jsonSchema.output({
+    target,
+  }) as Record<string, unknown>;
+
+/** A wire projection already proven object-rooted, or its original schema. */
+const OBJECT_ROOT_OUTPUT_STUB: Readonly<Record<string, unknown>> =
+  Object.freeze({ type: "object" });
+
+/** Whether every valid instance of this output schema has an object root. */
+export const hasGuaranteedObjectOutputRoot = (schema: unknown): boolean =>
+  schema instanceof z.ZodObject ||
+  (schema instanceof z.core.$ZodType &&
+    schemaAnnotations(schema)?.objectRoot === true);
+
+/**
+ * Omit canonical JSON Schema generation on a server profile that strips
+ * `outputSchema` from `tools/list`, preserving runtime `~standard.validate`
+ * and object-root identity for wire codecs without running a 5 MB projection.
+ */
+export const omitAdvertisedOutputJsonSchema = <Schema>(
+  schema: Schema,
+): Schema => {
+  const standard = Reflect.get(schema as object, "~standard");
+  if (!isRecord(standard)) return schema;
+  const jsonSchema = Reflect.get(standard, "jsonSchema");
+  if (!isRecord(jsonSchema)) return schema;
+  if (typeof Reflect.get(jsonSchema, "output") !== "function") return schema;
+  return {
+    ...(schema as object),
+    "~standard": {
+      ...standard,
+      jsonSchema: { ...jsonSchema, output: () => OBJECT_ROOT_OUTPUT_STUB },
     },
-  );
+  } as Schema;
+};
 
 /**
  * Apply a wire-presentation transform to one schema's advertised input
@@ -136,11 +282,12 @@ export const toolOutputSchemaWithMetadata = <Contract extends ToolContract>(
 export const transformAdvertisedInputJsonSchema = <Schema>(
   schema: Schema,
   transform: (projected: Record<string, unknown>) => Record<string, unknown>,
+  resolveCached?: (target: string) => Record<string, unknown> | undefined,
 ): Schema => {
   const standard = Reflect.get(schema as object, "~standard");
-  if (!isSchemaRecord(standard)) return schema;
+  if (!isRecord(standard)) return schema;
   const jsonSchema = Reflect.get(standard, "jsonSchema");
-  if (!isSchemaRecord(jsonSchema)) return schema;
+  if (!isRecord(jsonSchema)) return schema;
   const project = Reflect.get(jsonSchema, "input");
   if (typeof project !== "function") return schema;
   const byTarget = new Map<string, Record<string, unknown>>();
@@ -152,13 +299,15 @@ export const transformAdvertisedInputJsonSchema = <Schema>(
     if (cacheable) {
       const cached = byTarget.get(target);
       if (cached !== undefined) return cached;
+      const seeded = resolveCached?.(target);
+      if (seeded !== undefined) {
+        byTarget.set(target, seeded);
+        return seeded;
+      }
     }
     const projected = (project as (options: unknown) => unknown)(options);
-    const transformed = isSchemaRecord(projected)
-      ? transform(projected)
-      : projected;
-    if (cacheable && isSchemaRecord(transformed))
-      byTarget.set(target, transformed);
+    const transformed = isRecord(projected) ? transform(projected) : projected;
+    if (cacheable && isRecord(transformed)) byTarget.set(target, transformed);
     return transformed;
   };
   return {
@@ -170,25 +319,77 @@ export const transformAdvertisedInputJsonSchema = <Schema>(
   } as Schema;
 };
 
+type SchemaPosition = "schema" | "map" | "unknown";
+
 const hasRelativeSchemaReference = (
   schema: Record<string, unknown>,
 ): boolean => {
-  const pending: unknown[] = [schema];
-  const visited = new WeakSet<object>();
+  // Local pointers can make even annotation values executable schemas. Keep
+  // their resource root and traversal role separate from ordinary instance data.
+  const references = new JsonSchemaReferences(schema);
+  const pending: {
+    value: unknown;
+    scope: JsonSchemaScope | undefined;
+    position: SchemaPosition;
+  }[] = [{ value: schema, scope: references.rootScope, position: "schema" }];
+  const visited = new WeakMap<
+    JsonSchemaScope,
+    Record<SchemaPosition, WeakSet<object>>
+  >();
   while (pending.length > 0) {
-    const current = pending.pop();
-    if (current === null || typeof current !== "object" || visited.has(current))
+    const entry = pending.pop()!;
+    const current = entry.value;
+    if (current === null || typeof current !== "object") continue;
+    const { position } = entry;
+    const scope =
+      position !== "map" && isRecord(current)
+        ? references.enter(current, entry.scope)
+        : entry.scope;
+    if (scope === undefined) return true;
+    let positions = visited.get(scope);
+    if (positions === undefined) {
+      positions = {
+        schema: new WeakSet(),
+        map: new WeakSet(),
+        unknown: new WeakSet(),
+      };
+      visited.set(scope, positions);
+    }
+    if (positions[position].has(current)) continue;
+    positions[position].add(current);
+    if (Array.isArray(current)) {
+      for (const value of current) pending.push({ value, scope, position });
       continue;
-    visited.add(current);
+    }
     for (const [key, value] of Object.entries(current)) {
       if (
+        position !== "map" &&
         ["$id", "$ref", "$dynamicRef", "$recursiveRef"].includes(key) &&
-        typeof value === "string" &&
-        !value.startsWith("#") &&
-        !URL.canParse(value)
-      )
-        return true;
-      if (value !== null && typeof value === "object") pending.push(value);
+        typeof value === "string"
+      ) {
+        if (key === "$dynamicRef" || key === "$recursiveRef") return true;
+        if (!value.startsWith("#") && !URL.canParse(value)) return true;
+        if (key !== "$id" && value.startsWith("#")) {
+          const target = references.resolve(scope, value);
+          // Unknown anchors are already examined at their schema positions.
+          // Unresolvable pointers retain the existing reference base.
+          if (target.kind === "unresolved") return true;
+          if (target.kind === "target")
+            pending.push({ value: target.value, scope, position: "schema" });
+        }
+      }
+      if (position === "schema" && schemaLiteralValues.has(key)) continue;
+      const childPosition =
+        position === "map"
+          ? "schema"
+          : position === "schema" && schemaMaps.has(key)
+            ? "map"
+            : position === "schema" &&
+                (schemaArrays.has(key) || schemaChildren.has(key))
+              ? "schema"
+              : "unknown";
+      if (value !== null && typeof value === "object")
+        pending.push({ value, scope, position: childPosition });
     }
   }
   return false;
@@ -197,9 +398,7 @@ const hasRelativeSchemaReference = (
 const withAdvertisedJsonSchema = <Schema extends z.ZodType>(
   canonical: Schema,
   io: "input" | "output",
-  advertise: (project: JsonSchemaProjection) => JsonSchemaProjection = (
-    project,
-  ) => project,
+  advertise: (project: JsonSchemaProjection) => JsonSchemaProjection,
 ): Schema => {
   // Zod's input projection drops root metadata when a descendant transforms.
   // Preserve the parser and let the SDK own conversion of everything else.
@@ -237,39 +436,4 @@ const memoizeByTarget = (
     byTarget.set(options.target, projected);
     return projected;
   };
-};
-
-const isSchemaRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const fallbackPropertyDescription = (property: string): string | undefined => {
-  const explicit = Object.hasOwn(PROPERTY_DESCRIPTIONS, property)
-    ? PROPERTY_DESCRIPTIONS[property]
-    : undefined;
-  if (explicit !== undefined) return explicit;
-  const words = property.replaceAll("_", " ");
-  if (property.startsWith("max_"))
-    return `Maximum permitted ${words.slice(4)} for this operation.`;
-  if (property.startsWith("include_"))
-    return `Whether to include ${words.slice(8)} in the result.`;
-  if (property.startsWith("expected_"))
-    return `Expected ${words.slice(9)} used to reject stale or mismatched input.`;
-  if (property.endsWith("_sha256"))
-    return `Exact SHA-256 digest of ${words.slice(0, -7)}.`;
-  if (property.endsWith("_evidence_id"))
-    return `Exact Evidence identifier for the ${words.slice(0, -12)} observation.`;
-  if (property.endsWith("_evidence_ids"))
-    return `Ordered Evidence identifiers for the ${words.slice(0, -13)} observations.`;
-  if (property.endsWith("_path"))
-    return `Local filesystem path for ${words.slice(0, -5)}.`;
-  if (property.endsWith("_uri"))
-    return `Canonical URI for ${words.slice(0, -4)}.`;
-  if (property.endsWith("_bytes"))
-    return `Byte count for ${words.slice(0, -6)}.`;
-  if (property.endsWith("_root") || property.endsWith("_roots"))
-    return `Local filesystem ${words} selected for this operation.`;
-  if (property.startsWith("is_") || property.startsWith("has_"))
-    return `Whether ${words}.`;
-  // A generic sentence would only restate the property name in every schema.
-  return undefined;
 };

@@ -1,36 +1,43 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
+import { clientRegistrationOwnership } from "../../../src/application/ClientRegistration.js";
+import {
+  currentClientRegistrationCommand,
+  classifyClientRegistrationCommand,
+} from "../../../src/application/ClientRegistrationIdentity.js";
+import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { delimiter, dirname, join, relative, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse as parseJsonc, type ParseError } from "jsonc-parser";
 
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
 import { configureClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
-import { systemUninstallHost } from "../../../src/application/Uninstall.js";
+import {
+  runUninstall,
+  systemUninstallHost,
+} from "../../../src/application/Uninstall.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
 import { PRODUCT_IDENTITY } from "../../../src/identity.js";
-import {
-  classifyClientRegistrationCommand,
-  isOwnedClientRegistrationCommand,
-} from "../../../src/application/ClientRegistrationIdentity.js";
 import {
   CURRENT_ENTRYPOINT_PATH,
   normalizeEntrypointPath,
 } from "../../../src/process/CurrentEntrypointPath.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import {
-  clearClientLocationEnvironment,
-  NPX_REGISTRATION_COMMAND,
-} from "../../fixtures/clientEnvironment.js";
+import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 
-const command = NPX_REGISTRATION_COMMAND;
+const command = currentClientRegistrationCommand();
 
 beforeEach(clearClientLocationEnvironment);
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
 
 const getClients = (home: string) =>
-  supportedClients(home).filter(({ name }) =>
+  supportedClients(home, HOST_PLATFORM.platform).filter(({ name }) =>
     [
       "opencode",
       "antigravity",
@@ -43,12 +50,20 @@ const getClients = (home: string) =>
     ].includes(name),
   );
 
+/** Read registrations under this host's client layout. */
+const hostRegistrationStatuses = (home: string) =>
+  readClientRegistrationStatuses(home, undefined, {
+    platform: HOST_PLATFORM.platform,
+  });
+
 describe("additional client configuration dialects", () => {
   it("does not uninstall a Node registration whose relative script only matches this process cwd", async () => {
     if (CURRENT_ENTRYPOINT_PATH === undefined)
       throw new Error("test runner entrypoint is unavailable");
     const home = await createTestTempDirectory("rea-relative-uninstall-");
-    const cursor = supportedClients(home).find(({ name }) => name === "cursor");
+    const cursor = supportedClients(home, HOST_PLATFORM.platform).find(
+      ({ name }) => name === "cursor",
+    );
     if (cursor === undefined) throw new Error("missing Cursor client");
     await mkdir(cursor.markerPath ?? home, { recursive: true });
     const relativeScript = relative(process.cwd(), CURRENT_ENTRYPOINT_PATH);
@@ -62,7 +77,9 @@ describe("additional client configuration dialects", () => {
     );
 
     expect(
-      await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH),
+      await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
+        platform: HOST_PLATFORM.platform,
+      }),
     ).toContainEqual(
       expect.objectContaining({
         client: "cursor",
@@ -139,7 +156,7 @@ describe("additional client configuration dialects", () => {
     if (name === "vscode" || name === "omp" || name === "pi")
       expect(registration).toMatchObject({
         type: "stdio",
-        command: "npx",
+        command: command[0],
         args: command.slice(1),
       });
     if (name === "copilot_cli")
@@ -148,11 +165,11 @@ describe("additional client configuration dialects", () => {
       expect(registration).toMatchObject({
         transport: "stdio",
         enabled: true,
-        command: "npx",
+        command: command[0],
         args: command.slice(1),
       });
 
-    const statuses = await readClientRegistrationStatuses(home);
+    const statuses = await hostRegistrationStatuses(home);
     expect(statuses).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ client: name, state: "aligned", command }),
@@ -236,8 +253,106 @@ describe("OpenCode JSONC registration edits", () => {
       reason: "readback",
     });
     expect(await readFile(client.configPath, "utf8")).toBe(invalid);
+    await expect(
+      readFile(`${client.configPath}.rea.backup`),
+    ).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
+
+const ownedCursorRow = `"rea": { "command": ${JSON.stringify(command[0])}, "args": ${JSON.stringify(command.slice(1))} }`;
+const cursorPeer = '"peer": { "command": "peer" }';
+const cursorFollowing = '"following": { "command": "following" }';
+const peer = { peer: { command: "peer" } };
+const following = { following: { command: "following" } };
+
+it.each<{
+  name: string;
+  body: string;
+  remaining: Record<string, unknown>;
+  comments?: readonly string[];
+  repeat?: true;
+}>([
+  { name: "only row", body: ownedCursorRow, remaining: {} },
+  {
+    name: "only row before a block comment and trailing comma",
+    body: `${ownedCursorRow} /* trailing block */,`,
+    remaining: {},
+    comments: ["/* trailing block */"],
+  },
+  {
+    name: "only row before a line comment and trailing comma",
+    body: `${ownedCursorRow} // trailing line\n,`,
+    remaining: {},
+    comments: ["// trailing line"],
+  },
+  {
+    name: "first row before a same-line sibling",
+    body: `${ownedCursorRow} /* before sibling */, ${cursorFollowing}`,
+    remaining: following,
+    comments: ["/* before sibling */"],
+  },
+  {
+    name: "middle row between block comments and a same-line sibling",
+    body: `${cursorPeer}, // peer's note\n/* before owned */ ${ownedCursorRow} /* after owned */, ${cursorFollowing}`,
+    remaining: { ...peer, ...following },
+    comments: ["// peer's note", "/* before owned */", "/* after owned */"],
+  },
+  {
+    name: "middle row before a line comment and separate comma",
+    body: `${cursorPeer},\n// before owned\n${ownedCursorRow} // after owned\n,\n${cursorFollowing}`,
+    remaining: { ...peer, ...following },
+    comments: ["// before owned", "// after owned"],
+  },
+  {
+    name: "last row before both same-line closing braces",
+    body: `${cursorPeer}, // peer's note\n${ownedCursorRow}`,
+    remaining: peer,
+    comments: ["// peer's note"],
+    repeat: true,
+  },
+])(
+  "uninstall removes Cursor's $name and preserves JSONC",
+  async ({ body, remaining, comments = [], repeat }) => {
+    const home = await createTestTempDirectory("rea-cursor-jsonc-remove-");
+    const configPath = join(home, ".cursor", "mcp.json");
+    await mkdir(join(home, ".cursor"));
+    const original = `{ // Client preferences\n"theme": "dark",\n"mcpServers": {\n${body}}}\n`;
+    const firstBackup = `${configPath}.rea.backup`;
+    const historical = '{"theme":"before setup"}\n';
+    await writeFile(configPath, original);
+    if (repeat) await writeFile(firstBackup, historical);
+    const uninstall = () => runUninstall(false, systemUninstallHost(home));
+    const removed = await uninstall();
+    expect(removed).toMatchObject({
+      status: "complete",
+      items: expect.arrayContaining([
+        expect.objectContaining({ name: "cursor", status: "removed" }),
+      ]),
+    });
+
+    const current = await readFile(configPath, "utf8");
+    const errors: ParseError[] = [];
+    expect(parseJsonc(current, errors, { allowTrailingComma: true })).toEqual({
+      theme: "dark",
+      mcpServers: remaining,
+    });
+    expect(errors).toEqual([]);
+    expect(current).toContain("// Client preferences");
+    for (const comment of comments) expect(current).toContain(comment);
+    const recovery = repeat
+      ? `${firstBackup}.${createHash("sha256").update(original).digest("hex")}.recovery`
+      : firstBackup;
+    expect(await readFile(recovery, "utf8")).toBe(original);
+    if (repeat) {
+      expect((await uninstall()).items).toContainEqual(
+        expect.objectContaining({ name: "cursor", status: "skipped" }),
+      );
+      expect(await readFile(configPath, "utf8")).toBe(current);
+      expect(await readFile(firstBackup, "utf8")).toBe(historical);
+      expect(await readFile(recovery, "utf8")).toBe(original);
+    }
+  },
+);
 
 const parseOpenCode = (text: string): Record<string, unknown> => {
   const errors: ParseError[] = [];
@@ -289,10 +404,10 @@ describe("OpenCode V2 native server table", () => {
       timeout: { catalog: 30000 },
       servers: {
         other: { type: "local", command: ["node", "other.js"] },
-        rea: { type: "local", command: [...command] },
+        rea: { type: "local", command: [...command], disabled: false },
       },
     });
-    expect(await readClientRegistrationStatuses(home)).toEqual(
+    expect(await hostRegistrationStatuses(home)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           client: "opencode",
@@ -321,7 +436,7 @@ describe("OpenCode V2 native server table", () => {
       `${JSON.stringify({ mcp: { servers: { rea: { type: "local", command: stale } } } })}\n`,
     );
 
-    expect(await readClientRegistrationStatuses(home)).toEqual(
+    expect(await hostRegistrationStatuses(home)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ client: "opencode", command: stale }),
       ]),
@@ -332,7 +447,9 @@ describe("OpenCode V2 native server table", () => {
     expect(
       parseOpenCode(await readFile(client.configPath, "utf8")).mcp,
     ).toEqual({
-      servers: { rea: { type: "local", command: [...command] } },
+      servers: {
+        rea: { type: "local", command: [...command], disabled: false },
+      },
     });
     expect((await systemUninstallHost(home).removeClient(client)).status).toBe(
       "removed",
@@ -351,7 +468,7 @@ describe("OpenCode V2 native server table", () => {
       `{ "mcp": { "servers": {}, "rea": ${legacyEntry} } }\n`,
     );
 
-    expect(await readClientRegistrationStatuses(home)).toEqual(
+    expect(await hostRegistrationStatuses(home)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           client: "opencode",
@@ -367,33 +484,6 @@ describe("OpenCode V2 native server table", () => {
       parseOpenCode(await readFile(client.configPath, "utf8")).mcp,
     ).toEqual({
       servers: {},
-    });
-  });
-
-  it("treats a V2 table holding a server named type as native", async () => {
-    const { home, client } = await openCodeClient("rea-opencode-type-server-");
-    const typeServer = { type: "local", command: ["node", "type.js"] };
-    await writeFile(
-      client.configPath,
-      `${JSON.stringify({ mcp: { servers: { type: typeServer, rea: { type: "local", command } } } })}\n`,
-    );
-
-    expect(await readClientRegistrationStatuses(home)).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          client: "opencode",
-          state: "aligned",
-          command,
-        }),
-      ]),
-    );
-    expect((await systemUninstallHost(home).removeClient(client)).status).toBe(
-      "removed",
-    );
-    expect(
-      parseOpenCode(await readFile(client.configPath, "utf8")).mcp,
-    ).toEqual({
-      servers: { type: typeServer },
     });
   });
 
@@ -414,6 +504,180 @@ describe("OpenCode V2 native server table", () => {
       servers,
       rea: { type: "local", command: [...command], enabled: true },
     });
+  });
+});
+
+it("removes an owned V2 array launcher despite obsolete args beside a server named type", async () => {
+  const { home, client } = await openCodeClient("rea-opencode-type-server-");
+  const typeServer = { type: "local", command: ["node", "type.js"] };
+  const original = JSON.stringify({
+    mcp: {
+      servers: {
+        type: typeServer,
+        rea: { type: "local", command, args: [1] },
+      },
+    },
+  });
+  await writeFile(client.configPath, original);
+  expect(await hostRegistrationStatuses(home)).toContainEqual(
+    expect.objectContaining({
+      client: "opencode",
+      config_path: client.configPath,
+      state: "aligned",
+      command_identity: "owned",
+      command,
+    }),
+  );
+  expect((await systemUninstallHost(home).removeClient(client)).status).toBe(
+    "removed",
+  );
+  expect(parseOpenCode(await readFile(client.configPath, "utf8")).mcp).toEqual({
+    servers: { type: typeServer },
+  });
+  expect(await readFile(`${client.configPath}.rea.backup`, "utf8")).toBe(
+    original,
+  );
+});
+
+describe("OpenCode project-scoped registration", () => {
+  it("discovers a project-only launcher and keeps it selected over a stale user launcher", async () => {
+    const home = await createTestTempDirectory("rea-opencode-project-home-");
+    const projectDir = await createTestTempDirectory(
+      "rea-opencode-project-cwd-",
+    );
+    vi.spyOn(process, "cwd").mockReturnValue(projectDir);
+
+    const configuration = (argv: readonly string[]) => ({
+      mcp: {
+        servers: { rea: { type: "local", command: argv, disabled: false } },
+      },
+    });
+    const projectPath = join(projectDir, "opencode.json");
+    await writeFile(projectPath, JSON.stringify(configuration(command)));
+    const options = { platform: HOST_PLATFORM.platform, environment: {} };
+    const projectRegistration = {
+      client: "opencode",
+      state: "aligned",
+      scope: "project",
+      config_path: projectPath,
+      command,
+      remediation: null,
+    };
+    expect(
+      await readClientRegistrationStatuses(home, undefined, options),
+    ).toContainEqual(expect.objectContaining(projectRegistration));
+
+    const userClient = supportedClients(home, HOST_PLATFORM.platform, {}).find(
+      ({ name }) => name === "opencode",
+    );
+    if (userClient === undefined) throw new Error("missing OpenCode client");
+    const stale = ["npx", "-y", "rea-agents@1.0.0", "mcp"];
+    await mkdir(dirname(userClient.configPath), { recursive: true });
+    await writeFile(
+      userClient.configPath,
+      JSON.stringify({
+        mcp: { rea: { type: "local", command: stale, enabled: true } },
+      }),
+    );
+
+    expect(
+      await readClientRegistrationStatuses(home, undefined, {
+        ...options,
+        scope: "user",
+      }),
+    ).toContainEqual(
+      expect.objectContaining({
+        client: "opencode",
+        state: "stale",
+        config_path: userClient.configPath,
+        command: stale,
+      }),
+    );
+    expect(
+      await readClientRegistrationStatuses(home, undefined, options),
+    ).toContainEqual(expect.objectContaining(projectRegistration));
+  });
+
+  it("directs project launcher migration and activation repairs to the project file", async () => {
+    const home = await createTestTempDirectory("rea-opencode-stale-home-");
+    const projectDir = await createTestTempDirectory(
+      "rea-opencode-project-cwd-",
+    );
+    vi.spyOn(process, "cwd").mockReturnValue(projectDir);
+
+    const alignedCommand = command;
+    const staleCommand = ["npx", "-y", "rea-agents@1.0.0", "mcp"];
+
+    const projectConfigPath = resolve(projectDir, "opencode.json");
+    await writeFile(
+      projectConfigPath,
+      JSON.stringify({
+        mcp: {
+          servers: {
+            rea: {
+              type: "local",
+              command: staleCommand,
+              enabled: true,
+            },
+          },
+        },
+      }),
+    );
+
+    const statuses = await readClientRegistrationStatuses(home, undefined, {
+      platform: HOST_PLATFORM.platform,
+      environment: {},
+    });
+    const status = statuses.find(({ client }) => client === "opencode");
+    expect(status).toMatchObject({
+      client: "opencode",
+      state: "stale",
+      scope: "project",
+      config_path: projectConfigPath,
+    });
+    expect(status?.remediation).toContain(
+      `Replace the launcher in ${projectConfigPath} with the installed JavaScript runtime and REA entry script`,
+    );
+    expect(status?.remediation).toContain(
+      "remove the project override and run rea setup --client opencode",
+    );
+
+    // Disabled project registration
+    await writeFile(
+      projectConfigPath,
+      JSON.stringify({
+        mcp: {
+          servers: {
+            rea: {
+              type: "local",
+              command: alignedCommand,
+              disabled: true,
+            },
+          },
+        },
+      }),
+    );
+    const disabledStatuses = await readClientRegistrationStatuses(
+      home,
+      undefined,
+      {
+        platform: HOST_PLATFORM.platform,
+        environment: {},
+      },
+    );
+    const disabledStatus = disabledStatuses.find(
+      ({ client }) => client === "opencode",
+    );
+    expect(disabledStatus).toMatchObject({
+      client: "opencode",
+      state: "stale",
+      scope: "project",
+      config_path: projectConfigPath,
+    });
+    expect(disabledStatus?.remediation).toContain(
+      `Update or remove the rea registration in ${projectConfigPath}`,
+    );
+    expect(disabledStatus?.remediation).not.toMatch(/\brun\s+rea\s+setup\b/iu);
   });
 });
 
@@ -534,58 +798,345 @@ describe("platform-aware client config paths", () => {
 });
 
 describe("client registration command ownership", () => {
+  it.skipIf(process.platform === "win32").each([
+    ["rea", "rea-agents"],
+    ["rea-agents", "rea"],
+  ])(
+    "recognizes %s through its %s launcher alias",
+    async (registered, current) => {
+      const root = await createTestTempDirectory("rea-launcher-alias-");
+      const script = join(root, "entry.mjs");
+      await writeFile(script, "// owned dispatcher\n");
+      await symlink(script, join(root, registered));
+      await symlink(script, join(root, current));
+      for (const command of [
+        [join(root, registered), "mcp"],
+        [process.execPath, join(root, registered), "mcp"],
+      ]) {
+        expect(
+          classifyClientRegistrationCommand(command, join(root, current)),
+        ).toBe("owned");
+      }
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "distinguishes a confirmed different script from an unresolved alias",
+    async () => {
+      const root = await createTestTempDirectory("rea-launcher-foreign-");
+      const owned = join(root, "entry.mjs");
+      const foreign = join(root, "other.mjs");
+      await writeFile(owned, "// owned\n");
+      await writeFile(foreign, "// foreign\n");
+      await symlink(owned, join(root, "rea"));
+      await symlink(foreign, join(root, "rea-agents"));
+      await symlink(join(root, "missing.mjs"), join(root, "missing"));
+      for (const candidate of ["rea-agents", "missing"]) {
+        const command = [join(root, candidate), "mcp"];
+        expect(
+          classifyClientRegistrationCommand(command, join(root, "rea")),
+        ).toBe(candidate === "missing" ? "unknown" : "foreign");
+      }
+    },
+  );
+
+  it
+    .skipIf(process.platform === "win32")
+    .each(["registered", "current"] as const)(
+    "preserves unknown identity when the %s alias cannot resolve",
+    async (unresolved) => {
+      const root = await createTestTempDirectory("rea-launcher-unresolved-");
+      const script = join(root, "entry.mjs");
+      await writeFile(script, "// current dispatcher\n");
+      await symlink(join(root, "removed-release.mjs"), join(root, "dangling"));
+      await symlink(join(root, "cycle-b"), join(root, "cycle-a"));
+      await symlink(join(root, "cycle-a"), join(root, "cycle-b"));
+      for (const alias of ["dangling", "cycle-a"]) {
+        const registered =
+          unresolved === "registered" ? join(root, alias) : script;
+        const current = unresolved === "current" ? join(root, alias) : script;
+        for (const command of [
+          [registered, "mcp"],
+          [process.execPath, registered, "mcp"],
+        ])
+          expect(classifyClientRegistrationCommand(command, current)).toBe(
+            "unknown",
+          );
+      }
+    },
+  );
+});
+
+describe("client launcher traversal semantics", () => {
+  it.skipIf(process.platform === "win32")(
+    "distinguishes native executable traversal from Node script argument selection",
+    async () => {
+      const root = await createTestTempDirectory(
+        "rea-launcher-parent-segment-",
+      );
+      const current = join(root, "entry.mjs");
+      const foreign = join(root, "other", "entry.mjs");
+      await mkdir(join(root, "other", "child"), { recursive: true });
+      await writeFile(current, "// current dispatcher\n");
+      await writeFile(foreign, "// foreign dispatcher\n");
+      await symlink(join(root, "other", "child"), join(root, "link"));
+      const candidate = `${root}/link/../entry.mjs`;
+      expect(await readFile(candidate, "utf8")).toBe("// foreign dispatcher\n");
+      expect(
+        await readFile(normalizeEntrypointPath(candidate, "node")!, "utf8"),
+      ).toBe("// current dispatcher\n");
+      expect(
+        await readFile(normalizeEntrypointPath(candidate, "bun")!, "utf8"),
+      ).toBe("// foreign dispatcher\n");
+      expect(
+        classifyClientRegistrationCommand([candidate, "mcp"], current),
+      ).toBe("unknown");
+      expect(
+        classifyClientRegistrationCommand([candidate, "mcp"], foreign),
+      ).toBe("unknown");
+      expect(
+        classifyClientRegistrationCommand(
+          [process.execPath, candidate, "mcp"],
+          current,
+        ),
+      ).toBe("owned");
+      const unresolvable = `${root}/missing/../entry.mjs`;
+      await expect(
+        readFile(normalizeEntrypointPath(unresolvable, "bun")!, "utf8"),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+      expect(
+        classifyClientRegistrationCommand([unresolvable, "mcp"], current),
+      ).toBe("unknown");
+      expect(
+        classifyClientRegistrationCommand([current, "mcp"], unresolvable),
+      ).toBe("unknown");
+      expect(
+        classifyClientRegistrationCommand(
+          [process.execPath, unresolvable, "mcp"],
+          current,
+        ),
+      ).toBe("owned");
+      const nodeAlias = join(root, "node-alias");
+      await symlink(process.execPath, nodeAlias);
+      expect(
+        classifyClientRegistrationCommand([nodeAlias, current, "mcp"], current),
+      ).toBe("owned");
+      const missingNode = join(root, "removed-runtime", "node");
+      expect(
+        classifyClientRegistrationCommand(
+          [missingNode, current, "mcp"],
+          current,
+        ),
+      ).toBe("unknown");
+      const packageRoot = join(root, "node_modules", "rea-agents");
+      const packageScript = join(packageRoot, "scripts", "rea.mjs");
+      await mkdir(join(packageRoot, "scripts"), { recursive: true });
+      await writeFile(
+        join(packageRoot, "package.json"),
+        JSON.stringify({
+          name: "rea-agents",
+          bin: { rea: "scripts/rea.mjs" },
+        }),
+      );
+      await writeFile(packageScript, "// package dispatcher\n");
+      expect(
+        classifyClientRegistrationCommand(
+          [missingNode, packageScript, "mcp"],
+          current,
+        ),
+      ).toBe("owned");
+    },
+  );
+
   it("recognizes prior exact REA releases while rejecting foreign package commands", () => {
-    expect(isOwnedClientRegistrationCommand(["rea", "mcp"], undefined)).toBe(
-      true,
-    );
     const cwdMatchingEntry = resolve("./rea");
     expect(
       classifyClientRegistrationCommand(["./rea", "mcp"], cwdMatchingEntry),
     ).toBe("unknown");
     expect(
-      isOwnedClientRegistrationCommand(["./rea", "mcp"], cwdMatchingEntry),
-    ).toBe(false);
-    expect(
-      isOwnedClientRegistrationCommand(
+      classifyClientRegistrationCommand(
         ["npx", "-y", `${PRODUCT_IDENTITY.packageName}@3.2.0`, "mcp"],
         undefined,
       ),
-    ).toBe(true);
+    ).toBe("owned");
     expect(
-      isOwnedClientRegistrationCommand(
+      classifyClientRegistrationCommand(
         ["npx", "-y", "another-package", "mcp"],
         undefined,
       ),
-    ).toBe(false);
+    ).toBe("foreign");
     expect(
-      isOwnedClientRegistrationCommand(
+      classifyClientRegistrationCommand(
         ["bunx", `${PRODUCT_IDENTITY.packageName}@3.2.0`, "mcp"],
         undefined,
       ),
-    ).toBe(true);
+    ).toBe("owned");
     expect(
-      isOwnedClientRegistrationCommand(
+      classifyClientRegistrationCommand(
         ["bunx", "another-package", "mcp"],
         undefined,
       ),
-    ).toBe(false);
+    ).toBe("foreign");
     expect(
-      isOwnedClientRegistrationCommand(
+      classifyClientRegistrationCommand(
         [process.execPath, "/packaged/rea.mjs", "mcp"],
         "/packaged/rea.mjs",
       ),
-    ).toBe(true);
+    ).toBe("owned");
     expect(
-      isOwnedClientRegistrationCommand(
+      classifyClientRegistrationCommand(
         [process.execPath, resolve("unknown"), "mcp"],
         normalizeEntrypointPath(""),
       ),
-    ).toBe(false);
+    ).toBe("unknown");
     expect(
-      isOwnedClientRegistrationCommand(
+      classifyClientRegistrationCommand(
         ["node", "/packaged/other-agent.mjs", "mcp"],
         "/packaged/rea.mjs",
       ),
-    ).toBe(false);
+    ).toBe("unknown");
   });
+
+  it.skipIf(process.platform === "win32")(
+    "owns a bare rea command only when PATH resolves to this package",
+    async () => {
+      const root = await createTestTempDirectory("rea-bare-path-");
+      const packageRoot = join(
+        root,
+        "node_modules",
+        PRODUCT_IDENTITY.packageName,
+      );
+      const script = join(packageRoot, "scripts", "rea.mjs");
+      await mkdir(dirname(script), { recursive: true });
+      await writeFile(
+        join(packageRoot, "package.json"),
+        JSON.stringify({
+          name: PRODUCT_IDENTITY.packageName,
+          version: "0.0.0",
+        }),
+      );
+      await writeFile(script, "#!/usr/bin/env node\n");
+      const bin = join(root, "bin");
+      await mkdir(bin, { recursive: true });
+      const launcher = join(bin, PRODUCT_IDENTITY.cliBinary);
+      await symlink(script, launcher);
+      const { chmod } = await import("node:fs/promises");
+      await chmod(script, 0o755);
+      await chmod(launcher, 0o755);
+
+      const ownedPath = `${bin}${delimiter}${process.env.PATH ?? ""}`;
+      expect(
+        classifyClientRegistrationCommand(["rea", "mcp"], undefined, {
+          environment: { ...process.env, PATH: ownedPath },
+        }),
+      ).toBe("owned");
+      expect(
+        classifyClientRegistrationCommand(["rea", "mcp"], script, {
+          environment: { ...process.env, PATH: ownedPath },
+        }),
+      ).toBe("owned");
+
+      const foreignRoot = await createTestTempDirectory("rea-bare-foreign-");
+      const foreignBin = join(foreignRoot, "bin");
+      await mkdir(foreignBin, { recursive: true });
+      const foreign = join(foreignBin, PRODUCT_IDENTITY.cliBinary);
+      await writeFile(foreign, "#!/bin/sh\necho foreign\n");
+      await chmod(foreign, 0o755);
+      const foreignPath = `${foreignBin}${delimiter}${process.env.PATH ?? ""}`;
+      expect(
+        classifyClientRegistrationCommand(["rea", "mcp"], undefined, {
+          environment: { ...process.env, PATH: foreignPath },
+        }),
+      ).toBe("unknown");
+      expect(
+        classifyClientRegistrationCommand(["rea", "mcp"], script, {
+          environment: { ...process.env, PATH: foreignPath },
+        }),
+      ).toBe("foreign");
+
+      expect(
+        classifyClientRegistrationCommand(["rea", "mcp"], script, {
+          environment: {
+            ...process.env,
+            PATH: `.${delimiter}${bin}`,
+          },
+        }),
+      ).toBe("unknown");
+
+      const cwdSpy = vi.spyOn(process, "cwd").mockImplementation(() => {
+        throw Object.assign(new Error("cwd removed"), { code: "ENOENT" });
+      });
+      try {
+        expect(
+          classifyClientRegistrationCommand(["rea", "mcp"], script, {
+            environment: {
+              ...process.env,
+              PATH: `..${delimiter}${bin}`,
+            },
+          }),
+        ).toBe("unknown");
+      } finally {
+        cwdSpy.mockRestore();
+      }
+
+      expect(
+        classifyClientRegistrationCommand(["rea", "mcp"], script, {
+          unresolvedPath: true,
+        }),
+      ).toBe("unknown");
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "owns a bare rea command through a registration PATH override",
+    async () => {
+      const root = await createTestTempDirectory("rea-bare-env-path-");
+      const packageRoot = join(
+        root,
+        "node_modules",
+        PRODUCT_IDENTITY.packageName,
+      );
+      const script = join(packageRoot, "scripts", "rea.mjs");
+      await mkdir(dirname(script), { recursive: true });
+      await writeFile(
+        join(packageRoot, "package.json"),
+        JSON.stringify({
+          name: PRODUCT_IDENTITY.packageName,
+          version: "0.0.0",
+        }),
+      );
+      await writeFile(script, "#!/usr/bin/env node\n");
+      const bin = join(root, "bin");
+      await mkdir(bin, { recursive: true });
+      const launcher = join(bin, PRODUCT_IDENTITY.cliBinary);
+      await symlink(script, launcher);
+      const { chmod } = await import("node:fs/promises");
+      await chmod(script, 0o755);
+      await chmod(launcher, 0o755);
+
+      expect(
+        classifyClientRegistrationCommand(["rea", "mcp"], script, {
+          environment: { PATH: bin },
+        }),
+      ).toBe("owned");
+
+      const fxClient = {
+        name: "fx",
+        registrationProfile: supportedClientRegistrationProfile("fx"),
+        format: "fx",
+        configPath: join(root, "fx.json"),
+      } as const;
+      expect(
+        clientRegistrationOwnership(
+          {
+            type: "local",
+            command: ["rea", "mcp"],
+            environment: { PATH: bin },
+          },
+          fxClient,
+          script,
+        ),
+      ).toBe("owned");
+    },
+  );
 });

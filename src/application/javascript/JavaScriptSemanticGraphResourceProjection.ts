@@ -1,4 +1,3 @@
-import { createJavaScriptSemanticGraphUnknown } from "../../domain/javascript/javascriptSemanticGraph.js";
 import type { JavaScriptSemanticGraphNode } from "../../domain/javascript/javascriptSemanticGraphSchemas.js";
 import type { JavaScriptSemanticResourceOperation } from "../../domain/javascript/javascriptSemanticIr.js";
 import {
@@ -6,7 +5,11 @@ import {
   addSemanticGraphRelation,
   addSemanticGraphUnknown,
 } from "./JavaScriptSemanticGraphConstruction.js";
-import { unknownSemanticEvidence } from "./JavaScriptSemanticGraphEvidence.js";
+import {
+  builtinSemanticNode,
+  builtinSemanticRelation,
+  unknownSemanticEvidence,
+} from "./JavaScriptSemanticGraphEvidence.js";
 import type { SemanticFlowProjectionContext } from "./JavaScriptSemanticGraphFlowProjection.js";
 
 /** Project built-in resource acquisition and exact local release handles. */
@@ -21,14 +24,26 @@ export const projectSemanticResources = (
     }),
   );
   for (const operation of context.ir.resourceOperations)
-    if (operation.kind === "acquire")
+    if (operation.kind === "acquire") {
+      const callSite = context.callSiteAt(operation.location);
+      const resource = resourceNodes.get(operation.resourceId);
       addSemanticGraphRelation(context.state, {
-        source: context.callSiteAt(operation.location),
-        target: resourceNodes.get(operation.resourceId),
+        source: callSite,
+        target: resource,
         relation: "acquires",
-        resolution: "resolved",
+        ...builtinSemanticRelation(context.file, operation),
       });
-    else projectRelease(context, operation, resourceNodes);
+      if (operation.resolution === "partial")
+        addSemanticGraphUnknown(context.state, {
+          node_id: callSite?.node_id ?? null,
+          family: "resource-lifecycle",
+          relation_kinds: ["acquires"],
+          reason: "ambiguous-target",
+          detail: `Static ${operation.method} resource acquisition is uncertain.`,
+          candidate_node_ids: resource === undefined ? [] : [resource.node_id],
+          evidence: unknownSemanticEvidence(context.file, operation.location),
+        });
+    } else projectRelease(context, operation, resourceNodes);
 };
 
 const addResourceNode = (
@@ -40,12 +55,10 @@ const addResourceNode = (
     roleKey: operation.resourceId,
     location: operation.location,
     label: operation.method,
-    functionNodeId:
-      operation.ownerCallableId === null
-        ? null
-        : (context.callableNodes.get(operation.ownerCallableId)?.node_id ??
-          null),
-    properties: { method: operation.method },
+    functionNodeId: context.callableNodeId(operation.ownerCallableId),
+    ...builtinSemanticNode(context.file, operation, {
+      method: operation.method,
+    }),
   });
 
 const projectRelease = (
@@ -63,25 +76,16 @@ const projectRelease = (
       source: callSite,
       target: resource,
       relation: "releases",
-      resolution:
-        operation.resolution === "complete" ? "resolved" : "candidate",
+      ...builtinSemanticRelation(context.file, operation),
     });
   if (operation.resolution === "complete") return;
-  addSemanticGraphUnknown(
-    context.state,
-    createJavaScriptSemanticGraphUnknown(
-      {
-        node_id: callSite?.node_id ?? null,
-        family: "resource-lifecycle",
-        relation_kinds: ["releases"],
-        reason: "ambiguous-target",
-        detail: `Static ${operation.method} resource ownership is ambiguous.`,
-        candidate_node_ids: resources.map(
-          ({ node_id: identifier }) => identifier,
-        ),
-        evidence: unknownSemanticEvidence(context.file, operation.location),
-      },
-      context.state.evidenceContexts,
-    ),
-  );
+  addSemanticGraphUnknown(context.state, {
+    node_id: callSite?.node_id ?? null,
+    family: "resource-lifecycle",
+    relation_kinds: ["releases"],
+    reason: "ambiguous-target",
+    detail: `Static ${operation.method} resource ownership is ambiguous.`,
+    candidate_node_ids: resources.map(({ node_id: identifier }) => identifier),
+    evidence: unknownSemanticEvidence(context.file, operation.location),
+  });
 };

@@ -18,7 +18,7 @@ import type {
 } from "./javascriptExportShapeComparisonSchemas.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { semanticCallableIdForNode } from "./javascriptSemanticProjection.js";
-import { unwrapJavaScriptExpression } from "./javascriptAstValues.js";
+import { unwrapPureSemanticSequenceExpression } from "./javascriptSemanticCallResolution.js";
 import {
   resolveSemanticBindingState,
   type JavaScriptSemanticAnalysisState,
@@ -28,7 +28,7 @@ import { evaluateSemanticExpression } from "./javascriptSemanticValues.js";
 import { range } from "./javascriptStaticAnalysisHelpers.js";
 import { semanticReturnCoverage } from "./javascriptSemanticCoverage.js";
 import { semanticCallableResultExpressions } from "./javascriptSemanticCallableResults.js";
-import { semanticReadInitializers } from "./javascriptSemanticMutationInitializers.js";
+import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
 
 interface ReturnExpression {
   readonly node: t.Node | null;
@@ -54,6 +54,10 @@ export const collectSemanticReturns = (
     const expressions = directReturnExpressions(node);
     const sites: JavaScriptSemanticReturnSite[] = [];
     for (const expression of expressions) {
+      const returned =
+        expression.node === null
+          ? null
+          : unwrapPureSemanticSequenceExpression(expression.node, state);
       sites.push({
         returnSiteId: semanticReturnSiteId(
           callable.callableId,
@@ -61,9 +65,10 @@ export const collectSemanticReturns = (
         ),
         location: expression.location,
         identityReferenceLocation:
-          expression.node !== null && t.isIdentifier(expression.node)
-            ? range(expression.node)
+          returned !== null && t.isIdentifier(returned)
+            ? range(returned)
             : null,
+        valueExpressionLocation: returned === null ? null : range(returned),
         value:
           expression.node === null
             ? { status: "unknown", reason: "Return has no value." }
@@ -161,7 +166,7 @@ const callableIdsForBinding = (
   const selected =
     read === undefined
       ? binding
-      : semanticReadInitializers(binding, read, state.parentsByNode);
+      : semanticBindingAtRead(binding, read, state).binding;
   const initializer = selected.initializers[0];
   if (
     initializer === undefined ||
@@ -186,7 +191,7 @@ const callableIdsForNode = (
   seen: ReadonlySet<string>,
   snapshot = false,
 ): string[] => {
-  const unwrapped = unwrapJavaScriptExpression(node).node;
+  const unwrapped = unwrapPureSemanticSequenceExpression(node, state);
   if (unwrapped !== node)
     return callableIdsForNode(unwrapped, state, admitted, seen, snapshot);
   const direct = semanticCallableIdForNode(node);
@@ -230,55 +235,47 @@ const flattenValue = (
   coverage: ProjectedPropertyCoverage[],
   presence: "present" | "absent" | "unknown-coverage" = "present",
 ): void => {
-  if (presence !== "present") {
-    fields.push({
-      path,
-      presence,
-      state: "unknown",
-      value: null,
-      reason:
-        "reason" in value ? value.reason : "Property presence is uncertain.",
-    });
-    return;
+  if (presence === "present") {
+    if (value.status === "literal") {
+      fields.push({
+        path,
+        presence,
+        state: "literal",
+        value: value.value,
+        reason: null,
+      });
+      return;
+    }
+    if (value.status === "union") {
+      fields.push({
+        path,
+        presence,
+        state: "union",
+        value: [...value.values],
+        reason: null,
+      });
+      return;
+    }
+    if (!("reason" in value)) {
+      const container = semanticContainer(value);
+      coverage.push({ path, ...container.coverage });
+      for (const slot of container.slots)
+        flattenValue(
+          slot.value,
+          `${path}${semanticPropertyPointer([slot.name])}`,
+          fields,
+          coverage,
+          slot.presence,
+        );
+      return;
+    }
   }
-  if (value.status === "literal") {
-    fields.push({
-      path,
-      presence,
-      state: "literal",
-      value: value.value,
-      reason: null,
-    });
-    return;
-  }
-  if (value.status === "union") {
-    fields.push({
-      path,
-      presence,
-      state: "union",
-      value: [...value.values],
-      reason: null,
-    });
-    return;
-  }
-  if ("reason" in value) {
-    fields.push({
-      path,
-      presence,
-      state: "unknown",
-      value: null,
-      reason: value.reason,
-    });
-    return;
-  }
-  const container = semanticContainer(value);
-  coverage.push({ path, ...container.coverage });
-  for (const slot of container.slots)
-    flattenValue(
-      slot.value,
-      `${path}${semanticPropertyPointer([slot.name])}`,
-      fields,
-      coverage,
-      slot.presence,
-    );
+  fields.push({
+    path,
+    presence,
+    state: "unknown",
+    value: null,
+    reason:
+      "reason" in value ? value.reason : "Property presence is uncertain.",
+  });
 };

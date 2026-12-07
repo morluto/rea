@@ -81,17 +81,20 @@ requiring the reader to understand either language. Show a simple agent prompt
 and the specific facts REA supplies to answer it.
 
 Put compact setup at the beginning of the homepage: a copyable installation
-prompt and the ordinary setup command. Then explain what reverse engineering
+prompt, with the terminal command and platform options in open native disclosures.
+Keep the setup-guide link visible. Then explain what reverse engineering
 means and what it lets someone do, before the worked examples.
 Begin each example with its goal and the reason to inspect that program.
 Name the actual evidence REA returned and what the agent did with it.
 Give long pages a short table of contents with concrete section names. Preserve
 the reading width: the homepage uses the side gutter when it has room,
-and a collapsible sticky menu on smaller screens. Highlight the current
+and a collapsible sticky menu after the opening section on smaller screens. Highlight the current
 section, keep fragment links usable without JavaScript, and leave room above
 the destination for the sticky control. Make Get started the primary opening
-action. Keep short Showcases and Blog descriptions below the opening actions,
-with the original equal-width introduction and setup columns on desktop.
+action. Give RL environments, Showcases and Blog their own row of links and
+short descriptions below the introduction and setup. Use equal columns for
+the introduction and setup on large screens, then stack them before either
+column becomes cramped.
 Use a short introduction and one three-step overview before the examples.
 Let introductory prose wrap naturally across the container, independently of
 the narrower heading width. Add a brief transition before the worked examples.
@@ -102,8 +105,9 @@ Prefer ordinary paragraphs to repeated goal, finding and role panels. Reserve
 bold text and blue highlights for a meaningful code selection or action, not
 every takeaway. Keep source, interpretation and new code attributed to their
 respective roles. On mobile, the demo can precede its supporting code once its
-purpose is clear. Put the detailed manual/agent comparison and verification
-flows in native disclosures so the main reading path stays compact. Retain the
+purpose is clear. Show the full Calculator manual/agent comparison by default,
+using an open native disclosure so readers can collapse it. Keep supporting
+verification flows in closed disclosures. Retain the
 authored examples, source excerpts, investigation steps and useful prompts when
 reordering the page. Opening an investigation should reveal its explanation
 and code without another layer of hidden analysis.
@@ -234,31 +238,37 @@ The shared stylesheet defines the site. Its core colors are:
 
 | Token      | Light     | Dark      | Use                              |
 | ---------- | --------- | --------- | -------------------------------- |
-| `--page`   | `#ffffff` | `#1e1e2e` | Page background                  |
-| `--ink`    | `#20252b` | `#cdd6f4` | Main text                        |
-| `--muted`  | `#5b6570` | `#a6adc8` | Secondary text                   |
-| `--line`   | `#e0e5e9` | `#45475a` | Section and component boundaries |
-| `--soft`   | `#f4f6f8` | `#181825` | Code and supporting surfaces     |
-| `--accent` | `#294f82` | `#89b4fa` | Links and meaningful highlights  |
+| `--page`   | `#ffffff` | `#0b0e11` | Page background                  |
+| `--ink`    | `#14191e` | `#edf2f6` | Main text                        |
+| `--muted`  | `#56626d` | `#9ba6b1` | Secondary text                   |
+| `--line`   | `#dbe3ea` | `#242c34` | Section and component boundaries |
+| `--soft`   | `#edf2f6` | `#11161b` | Code and supporting surfaces     |
+| `--accent` | `#0b6c9a` | `#4cc3ff` | Links and meaningful highlights  |
 
-The header's sun/moon button switches between light and dark. On the first visit,
-the site follows the system preference; a manual choice is saved for later visits
-and shared across pages and languages on that host. Without JavaScript, the site
+The header's sun/moon button switches between light and dark. The site starts in
+dark; a manual choice is saved for later visits and shared across pages and
+languages on that host. Without JavaScript, the site
 uses the light palette and hides the switch.
 
-`assets/theme.js` applies the choice before styles load and owns theme changes.
-The stylesheet scopes the dark palette to `data-theme="dark"` on the root,
-using [Catppuccin Mocha](https://github.com/catppuccin/palette) colors (MIT).
+The theme template applies the initial choice before styles load. The deferred
+`assets/theme.js` handles subsequent theme changes.
+The stylesheet scopes the dark palette to `data-theme="dark"` on the root.
+Both palettes take their blue from the REA logo.
 Any new fixed color needs a dark counterpart in that section. Keep selector
 specificity unchanged with `:where()` when scoping component rules.
 Embedded SVGs inherit the page's `color-scheme`; canvas demos listen for
-`website-theme-change` to redraw. Check both themes, including a manual choice
-that differs from the system preference.
+`website-theme-change` to redraw. Check both themes, including a manual switch
+to light that persists across pages.
 
 Use the system sans-serif stack for prose and the shared monospace stack for
-code. The content container is at most 1080px wide, with article text limited to
-760px. The header has its own 1320px container so navigation and utility controls
-fit together. At 1100px and below, navigation moves to a separate row. Reuse the
+code. Korean editions use Noto Sans KR from Google Fonts, with local Korean
+fonts as fallbacks; code retains the shared monospace fonts for Latin glyphs.
+The homepage content container is at most 1200px wide. Other pages use 1080px,
+with article text limited to 760px. The header has its own 1320px container.
+Keep its primary navigation to Get started, Showcases, Blog, Guides and
+Contributors, with FAQ in the footer. Utility controls have quiet borders and
+clear hover and keyboard focus states. At 1100px and below, navigation moves
+to a separate row and the homepage introduction and setup stack. Reuse the
 existing heading sizes, line heights, section spacing and component classes.
 
 Whitespace separates ideas. Thin rules identify sections. Headings establish
