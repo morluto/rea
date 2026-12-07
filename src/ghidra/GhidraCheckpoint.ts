@@ -505,7 +505,7 @@ export class GhidraCheckpoint {
       state: this.#state,
       ...(this.#restoredQueue === undefined
         ? {}
-        : { restore_provenance: this.#restoredQueue }),
+        : { restore_provenance: { ...this.#restoredQueue } }),
       ...(this.#queueAttempt === undefined
         ? {}
         : { queue_attempt: { ...this.#queueAttempt } }),
