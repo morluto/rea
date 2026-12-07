@@ -1,11 +1,15 @@
 import { createHash } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
-import { fileUrlScopeKey } from "../../../src/browser/CdpFileScope.js";
+import {
+  fileScopeKey,
+  fileUrlScopeKey,
+} from "../../../src/browser/CdpFileScope.js";
 import { listBrowserTargetsInputSchema } from "../../../src/domain/browserObservation.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { captureWebScreenshotInputSchema } from "../../../src/domain/webScreenshot.js";
@@ -31,19 +35,26 @@ const fakeWithFilePage = async (url: string, options: FakeOptions = {}) => {
   return browser;
 };
 
-const capture = async (endpoint: string, allowedFilePaths: readonly string[]) =>
+const capture = async (
+  endpoint: string,
+  allowedFilePaths: readonly string[],
+  options: Parameters<CdpBrowserProvider["captureScreenshot"]>[1] = {},
+) =>
   await new CdpBrowserProvider().captureScreenshot(
     captureWebScreenshotInputSchema.parse({
       cdp_endpoint: endpoint,
       target_id: "electron-page",
       allowed_file_paths: allowedFilePaths,
     }),
+    options,
   );
 
 describe("file: page scope keys", () => {
   it("names a host-less file URL by its path, ignoring query and fragment", () => {
-    expect(fileUrlScopeKey("file:///tmp/a%20b.html?x=1#top")).toBe(
-      "file:///tmp/a b.html",
+    // The platform's own absolute path: a drive letter on Windows.
+    const path = resolve("/tmp/a b.html");
+    expect(fileUrlScopeKey(`${pathToFileURL(path).href}?x=1#top`)).toBe(
+      fileScopeKey(path),
     );
     expect(fileUrlScopeKey("file://server/share/page.html")).toBeUndefined();
     expect(fileUrlScopeKey("file:///tmp/a%2Fb.html")).toBeUndefined();
@@ -156,6 +167,54 @@ describe("file: page screenshots", () => {
     expect(result.value.limitations).toContain(
       `REA could not read ${page.path} after capture, so the page's file has no digest.`,
     );
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "does not wait on a named pipe at the allowed path",
+    async () => {
+      const page = await pageFile();
+      await rm(page.path);
+      execFileSync("mkfifo", [page.path]);
+      const browser = await fakeWithFilePage(page.url);
+      const result = await capture(browser.endpoint, [page.path]);
+      if (!result.ok) throw result.error;
+      expect(result.value.document_file).toEqual({
+        path: page.path,
+        sha256: null,
+        bytes: null,
+      });
+      expect(result.value.limitations).toContain(
+        `${page.path} is not a regular file, so REA did not read it and the page's file has no digest.`,
+      );
+    },
+    10_000,
+  );
+
+  it("keeps the finished capture when cancelled while hashing", async () => {
+    const page = await pageFile();
+    const browser = await fakeWithFilePage(page.url);
+    const controller = new AbortController();
+    const result = await capture(browser.endpoint, [page.path], {
+      signal: controller.signal,
+      progress: {
+        report: async ({ terminal }) => {
+          // The capture has finished; only hashing remains.
+          if (terminal === true) controller.abort();
+        },
+      },
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error._tag).toBe("AnalysisCancelledError");
+    // The finished screenshot is kept with the cancellation.
+    expect(result.error.partialObservation).toMatchObject({
+      target: { target_id: "electron-page", url: page.url },
+      artifact: { media_type: "image/png" },
+      document_file: { path: page.path, sha256: null, bytes: null },
+      limitations: expect.arrayContaining([
+        "Hashing the page's file stopped at cancellation after the capture finished, so the page's file has no digest.",
+      ]),
+    });
   });
 
   it("rejects navigation to a file that was not allowed", async () => {

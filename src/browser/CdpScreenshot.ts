@@ -27,7 +27,8 @@ import { classifyCdpFrameUrl } from "./CdpCaptureDocuments.js";
 import { CdpCaptureCompleteness } from "./CdpCaptureCompleteness.js";
 import { readPngHeaderDimensions } from "../domain/pngHeader.js";
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { withOwnedRegularFile } from "../filesystem/OwnedRegularFile.js";
+import { NonRegularFileReadError } from "../filesystem/RegularFile.js";
 import { fileUrlPath } from "./CdpFileScope.js";
 import { FILE_PAGE_ORIGIN } from "../domain/browserObservation.js";
 
@@ -196,7 +197,15 @@ export const captureCdpScreenshot = async (
     captured_at: new Date().toISOString(),
     viewport: screenshot.dimensions,
     artifact: createWebScreenshotArtifact(screenshot.bytes),
-    ...(documentFile === undefined ? {} : { document_file: documentFile }),
+    ...(documentFile === undefined
+      ? {}
+      : {
+          document_file: {
+            path: documentFile.path,
+            sha256: documentFile.sha256,
+            bytes: documentFile.bytes,
+          },
+        }),
     completeness: navigation.completeness.snapshot(),
     limitations: [
       ...(unverified ? [unverifiedDocumentLimitation(selected)] : []),
@@ -204,41 +213,92 @@ export const captureCdpScreenshot = async (
       "REA does not scroll, evaluate JavaScript, or capture beyond the current viewport.",
       ...(documentFile === undefined
         ? []
-        : [
-            documentFile.sha256 === null
-              ? `REA could not read ${documentFile.path} after capture, so the page's file has no digest.`
-              : "The page's file is hashed after capture; a change to the file between page load and hashing is not detected.",
-          ]),
+        : [documentFileLimitation(documentFile)]),
     ],
   };
 };
 
+interface DocumentFile {
+  readonly path: string;
+  readonly sha256: string | null;
+  readonly bytes: number | null;
+  /** Why the digest is null; never part of the result. */
+  readonly missing?: "unreadable" | "not_regular_file" | "cancelled";
+}
+
+const documentFileLimitation = (file: DocumentFile): string => {
+  switch (file.missing) {
+    case undefined:
+      return "The page's file is hashed after capture; a change to the file between page load and hashing is not detected.";
+    case "not_regular_file":
+      return `${file.path} is not a regular file, so REA did not read it and the page's file has no digest.`;
+    case "cancelled":
+      return "Hashing the page's file stopped at cancellation after the capture finished, so the page's file has no digest.";
+    case "unreadable":
+    default:
+      return `REA could not read ${file.path} after capture, so the page's file has no digest.`;
+  }
+};
+
+const HASH_CHUNK_BYTES = 64 * 1024;
+
 /**
- * Hash the local file a `file:` page loaded. A read failure leaves the digest
- * null rather than failing a capture that already succeeded.
+ * Hash the local file a `file:` page loaded. The capture has already
+ * succeeded, so a file REA cannot read, or cancellation while hashing, leaves
+ * the digest null instead of discarding the screenshot. The file is opened
+ * without blocking and read only if it is a regular file: a named pipe or
+ * device would otherwise wait for a writer forever.
  */
 const hashDocumentFile = async (
   url: string,
   signal: AbortSignal | undefined,
-): Promise<{ path: string; sha256: string | null; bytes: number | null }> => {
+): Promise<DocumentFile> => {
   const path = fileUrlPath(url);
   if (path === undefined)
     throw new BrowserObservationError(screenshotOperation, "protocol_error");
+  const missing = (reason: NonNullable<DocumentFile["missing"]>) => ({
+    path,
+    sha256: null,
+    bytes: null,
+    missing: reason,
+  });
+  // A call, so each check reads the signal again.
+  const cancelled = () => signal?.aborted === true;
+  if (cancelled()) return missing("cancelled");
   try {
-    const hash = createHash("sha256");
-    let bytes = 0;
-    for await (const chunk of createReadStream(
-      path,
-      signal === undefined ? {} : { signal },
-    ) as AsyncIterable<Buffer>) {
-      hash.update(chunk);
-      bytes += chunk.byteLength;
-    }
-    return { path, sha256: hash.digest("hex"), bytes };
+    // Admission opens without blocking and accepts only a regular file.
+    return await withOwnedRegularFile(path, {}, async ({ handle }) => {
+      const hash = createHash("sha256");
+      const buffer = Buffer.alloc(HASH_CHUNK_BYTES);
+      let bytes = 0;
+      for (;;) {
+        if (cancelled()) return missing("cancelled");
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+        if (bytesRead === 0) break;
+        hash.update(buffer.subarray(0, bytesRead));
+        bytes += bytesRead;
+      }
+      return { path, sha256: hash.digest("hex"), bytes };
+    });
   } catch (cause: unknown) {
-    if (signal?.aborted === true) throw cause;
-    return { path, sha256: null, bytes: null };
+    return missing(
+      hasCause(cause, NonRegularFileReadError)
+        ? "not_regular_file"
+        : "unreadable",
+    );
   }
+};
+
+const hasCause = (
+  error: unknown,
+  type: abstract new (...args: never[]) => unknown,
+): boolean => {
+  for (let current = error, depth = 0; depth < 8; depth += 1) {
+    if (current instanceof type) return true;
+    if (!(current instanceof Error)) return false;
+    current = current.cause;
+  }
+  return false;
 };
 
 /** Parse CSS clip geometry and device-pixel coverage at their owning boundary. */

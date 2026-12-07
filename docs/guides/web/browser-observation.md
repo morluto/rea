@@ -184,8 +184,11 @@ rea capture-web-screenshot http://127.0.0.1:9222 TARGET_ID \
 
 A capture of a file page records `document_file` with the path, SHA-256 and
 size of the file, read after the capture. A change to the file between page
-load and hashing is not detected, and a file REA cannot read leaves the digest
-`null` with a limitation. Navigating to a file that was not allowed during
+load and hashing is not detected. A file REA cannot read, or a path that is
+not a regular file such as a named pipe, leaves the digest `null` with a
+limitation; REA does not wait on a pipe. Cancelling while the file is hashed
+returns the cancellation with the finished screenshot as its
+`partial_observation`. Navigating to a file that was not allowed during
 capture is refused like leaving the origin scope. Other browser operations
 still exclude `file:` pages.
 

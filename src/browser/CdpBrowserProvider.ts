@@ -451,6 +451,8 @@ export class CdpBrowserProvider implements BrowserObservationPort {
             options,
             captureCdpScreenshot,
             this.#owner,
+            // A cancelled capture keeps the screenshot it already finished.
+            (screenshot) => screenshot,
           ),
         ),
       );
