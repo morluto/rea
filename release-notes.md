@@ -522,6 +522,7 @@
 * **ci:** share workflow identity validation ([#16204](https://github.com/morluto/rea/issues/16204)) ([b894741](https://github.com/morluto/rea/commit/b8947412f7a1617990fb71e9f60e452a4ea37549))
 * **ci:** simplify ordered failure predicates ([#16113](https://github.com/morluto/rea/issues/16113)) ([e6a4a20](https://github.com/morluto/rea/commit/e6a4a20ea8224298161a97cab6784e60f64806ed))
 * **ci:** simplify portable test failure details ([#16415](https://github.com/morluto/rea/issues/16415)) ([c2b3ca2](https://github.com/morluto/rea/commit/c2b3ca2b112f7742da702a33e9b4710ff46d2e4d))
+* classify static JavaScript module format in one pass ([#17791](https://github.com/morluto/rea/issues/17791)) ([20656a3](https://github.com/morluto/rea/commit/20656a3c3ea01f1cf650a91c32ad03126ddb36e6))
 * **cli:** build manifest headings once ([#17626](https://github.com/morluto/rea/issues/17626)) ([39cb1e0](https://github.com/morluto/rea/commit/39cb1e080372f402f3daf5b94a783db1cf9cd8a3))
 * **cli:** collect projected command fields once ([#16206](https://github.com/morluto/rea/issues/16206)) ([f464877](https://github.com/morluto/rea/commit/f4648773cffb974540a4b8486142f94b2f5b1037))
 * **cli:** derive Android dispatch from the selected contract ([#16600](https://github.com/morluto/rea/issues/16600)) ([d96b027](https://github.com/morluto/rea/commit/d96b0274496b08330e9f99db016fb71b7d54feea))
