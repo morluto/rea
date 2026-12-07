@@ -62,6 +62,30 @@ const buildActiveNvsPage = (
   return page;
 };
 
+const connectNvsClient = async (name: string) => {
+  const session = createTestBinarySession(() => {
+    throw new Error("No deep provider should start");
+  });
+  const server = createServer(
+    { kind: "session", session },
+    { environment: {}, logger: silentLogger },
+  );
+  const client = new Client(
+    { name, version: "1" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
+  onTestFinished(async () => {
+    await client.close();
+    await server.close();
+    await session.close();
+  });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  return client;
+};
+
 describe("inspect_esp_nvs CLI and MCP parity", () => {
   it("decodes an NVS slice inside a flash dump with CLI and advertised MCP parity", async () => {
     const dir = await createTestTempDirectory("rea-esp-nvs-");
@@ -71,26 +95,7 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
 
     await writeFile(flashPath, Buffer.concat([prefix, page]));
 
-    const session = createTestBinarySession(() => {
-      throw new Error("No deep provider should start");
-    });
-    const server = createServer(
-      { kind: "session", session },
-      { environment: {}, logger: silentLogger },
-    );
-    const client = new Client(
-      { name: "esp-nvs-test", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    onTestFinished(async () => {
-      await client.close();
-      await server.close();
-      await session.close();
-    });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
+    const client = await connectNvsClient("esp-nvs-test");
 
     const mcpRes = await client.callTool({
       name: "inspect_esp_nvs",
@@ -171,26 +176,7 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
     ]);
     await writeFile(nvsPath, page);
 
-    const session = createTestBinarySession(() => {
-      throw new Error("No deep provider should start");
-    });
-    const server = createServer(
-      { kind: "session", session },
-      { environment: {}, logger: silentLogger },
-    );
-    const client = new Client(
-      { name: "esp-nvs-retained-test", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    onTestFinished(async () => {
-      await client.close();
-      await server.close();
-      await session.close();
-    });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
+    const client = await connectNvsClient("esp-nvs-retained-test");
 
     const exact = await client.callTool({
       name: "inspect_esp_nvs",

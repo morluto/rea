@@ -1,14 +1,12 @@
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, onTestFinished } from "vitest";
+import { expect } from "vitest";
 import { cliTest } from "../support/cli/cliFixture.js";
+import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import {
-  artifactExtractionResultSchema,
-  artifactInventoryResultSchema,
-} from "../../src/domain/artifactGraph.js";
+import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 import { DEFAULT_ANDROID_DTBO_READER_LIMITS } from "../../src/domain/artifactReaderLimits.js";
 import { ANDROID_DTBO_MAGIC } from "../../src/domain/firmware/androidDtboFormat.js";
 import {
@@ -70,13 +68,7 @@ cliTest(
       arguments: ["extract-artifact", source, "--json"],
       environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
     });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const extractedResult = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
-    onTestFinished(() =>
-      rm(extractedResult.output_root, { recursive: true, force: true }),
-    );
+    const extractedResult = readTemporaryArtifactExtraction(extracted);
     expect(extractedResult.containment_verified).toBe(true);
 
     const firstOut = join(extractedResult.output_root, "dtbo-0.dtbo");

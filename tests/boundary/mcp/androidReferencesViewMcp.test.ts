@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import type { AndroidAnalysisPort } from "../../../src/ports/android/AndroidAnalysisPort.js";
 import { ok } from "../../../src/domain/result.js";
+import { availableFixtureProvider } from "../../fixtures/analysisExecution.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { listedEvidenceCaller } from "../../support/mcp/listedEvidenceCaller.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -59,9 +60,7 @@ const connect = async (count: number) => {
   const path = join(root, "probe.apk");
   await writeOrderedZip(path, ["AndroidManifest.xml", "classes.dex"]);
   const provider: AndroidAnalysisPort = {
-    async inspectAvailability() {
-      return { status: "available", code: null, reason: null, diagnostics: {} };
-    },
+    inspectAvailability: async () => availableFixtureProvider(),
     async close() {},
     async execute(_target, request) {
       if (request.operation !== "trace_android_references")

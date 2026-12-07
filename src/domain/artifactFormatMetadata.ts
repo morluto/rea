@@ -1,6 +1,14 @@
 import { z } from "zod";
 import { arEntryMetadataSchema, arMetadataSchema } from "./arFormat.js";
 import {
+  dotnetAssemblyMetadataSchema,
+  dotnetAssemblyResourceMetadataSchema,
+} from "./formatMetadata/dotnetAssemblyMetadata.js";
+import {
+  dotnetResourcesEntryMetadataSchema,
+  dotnetResourcesMetadataSchema,
+} from "./formatMetadata/dotnetResourcesMetadata.js";
+import {
   androidSuperImageMetadataSchema,
   androidSuperPartitionMetadataSchema,
 } from "./formatMetadata/androidSuperImageMetadata.js";
@@ -123,6 +131,10 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   tarEntryMetadataSchema,
   arMetadataSchema,
   arEntryMetadataSchema,
+  dotnetResourcesMetadataSchema,
+  dotnetResourcesEntryMetadataSchema,
+  dotnetAssemblyMetadataSchema,
+  dotnetAssemblyResourceMetadataSchema,
   switchExecutableMetadataSchema,
   switchExecutableEntryMetadataSchema,
   pyInstallerMetadataSchema,
@@ -274,6 +286,18 @@ const declarationsByKind: {
         : {}),
     }),
   },
+  "dotnet-resources":
+    "The headers, type table and hash checks come from the resource set's own bytes, which content comparison covers.",
+  /** Value identity that member bytes alone do not carry. */
+  "dotnet-resources-entry": declaredFields(
+    "value_kind",
+    "type_code",
+    "user_type_name",
+  ),
+  "dotnet-assembly":
+    "The resource rows and directory come from the assembly's own bytes, which content comparison covers.",
+  /** What the manifest declares beyond the bytes: its visibility flags. The offset is layout. */
+  "dotnet-assembly-resource": declaredFields("flags"),
   tar: "Its fields come from the archive's own bytes, which content comparison covers.",
   /**
    * What a header declares about a member beyond its bytes: its type, its
@@ -508,17 +532,17 @@ const declarationsByKind: {
    * placement: the image's name, index and data position are layout.
    */
   "fit-image": {
-    declaration: (metadata) => ({
-      type: metadata.type,
-      arch: metadata.arch,
-      os: metadata.os,
-      compression: metadata.compression,
-      load: metadata.load,
-      entry: metadata.entry,
-      image_data: metadata.image_data,
-      cipher_present: metadata.cipher_present,
-      cipher_algo: metadata.cipher_algo,
-    }),
+    ...declaredFields(
+      "type",
+      "arch",
+      "os",
+      "compression",
+      "load",
+      "entry",
+      "image_data",
+      "cipher_present",
+      "cipher_algo",
+    ),
     unreadable: (metadata) => metadata.unreadable_fields,
   },
 };

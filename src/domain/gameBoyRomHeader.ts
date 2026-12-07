@@ -1,4 +1,4 @@
-import { byteToHex } from "../kernel/byteToHex.js";
+import { hexBytes } from "../kernel/byteToHex.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { sha256Hex as sha256 } from "../kernel/sha256Hex.js";
 import type {
@@ -139,10 +139,7 @@ export const registerGameBoyTestLogo = (logo: Uint8Array): void => {
   testTopHalves.add(top);
 };
 
-const hexBytes = (bytes: Uint8Array): string =>
-  Array.from(bytes, (byte) => byteToHex(byte)).join("");
-
-const hex = (value: number, digits: number): string =>
+export const hex = (value: number, digits: number): string =>
   `0x${value.toString(16).padStart(digits, "0")}`;
 
 /** Printable ASCII before the first NUL; any other byte renders as `?`. */
@@ -320,11 +317,7 @@ export const parseGameBoyRom = (
     );
   const limitations: string[] = [];
   // The length was checked above, so every header read stays in range.
-  const reader = new BinaryReader(
-    Buffer.from(header.buffer, header.byteOffset, header.byteLength),
-    true,
-    GAME_BOY_FORMAT,
-  );
+  const reader = BinaryReader.fromView(header, true, GAME_BOY_FORMAT);
   const byte = (offset: number): number => reader.u8(offset);
 
   const nintendoLogo = logoStatus(header);

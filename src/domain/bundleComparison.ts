@@ -174,15 +174,10 @@ const compareRecords = (
       limitations: [],
     });
   }
-  const common = [...leftIds].filter(
-    (id) => rightIds.has(id) && !pairedLeft.has(id) && !pairedRight.has(id),
-  );
-  const removed = [...leftIds].filter(
-    (id) => !pairedLeft.has(id) && (!rightIds.has(id) || pairedRight.has(id)),
-  );
-  const added = [...rightIds].filter(
-    (id) => !pairedRight.has(id) && (!leftIds.has(id) || pairedLeft.has(id)),
-  );
+  for (const id of pairedLeft) leftIds.delete(id);
+  for (const id of pairedRight) rightIds.delete(id);
+  const removed = [...leftIds].filter((id) => !rightIds.has(id));
+  const added = [...rightIds].filter((id) => !leftIds.has(id));
   for (const [ids, side] of [
     [removed, "left"],
     [added, "right"],
@@ -204,7 +199,7 @@ const compareRecords = (
   return {
     changes,
     summary: {
-      records_unchanged: common.length + pairs.length - changed,
+      records_unchanged: leftIds.size - removed.length + pairs.length - changed,
       records_added: 0,
       records_removed: 0,
       records_changed: changed,
