@@ -24,6 +24,7 @@ import {
   BinaryFormatFailure,
   rejectMalformedBinary as reject,
   BinaryReader,
+  exactBinaryNumber,
   DEFAULT_NATIVE_STRUCTURE_BYTES,
   declaredFileRange,
   nativeStructureFailure,
@@ -133,11 +134,8 @@ const requireSectionNames = (
     return reject("ELF section-name decode was not satisfied");
   return result;
 };
-const exact = (value: bigint): number => {
-  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
-    reject("Native offset exceeds exact host precision");
-  return Number(value);
-};
+const exact = (value: bigint): number =>
+  exactBinaryNumber(value, "Native offset");
 const directoryRequest = (
   fileSize: number,
   offset: bigint,
