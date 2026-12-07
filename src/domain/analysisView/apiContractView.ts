@@ -1,4 +1,7 @@
-import { artifactSummaryViewFields } from "./analysisViewBase.js";
+import {
+  artifactSummaryViewFields,
+  selectedReportView,
+} from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { graphqlContractSchema } from "../apiContract/graphqlContract.js";
 import { projectGraphqlContractView } from "./graphqlContractView.js";
@@ -22,10 +25,7 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  boundedViewLimitations,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
   matchingViewFields,
   pickFields,
@@ -165,11 +165,5 @@ export const projectApiContractView = (
   if (view.kind === "summary")
     return ok({ ...shared, ...artifactSummaryViewFields(view, context) });
   const selected = selectRows(parsed.value, view);
-  return ok({
-    ...shared,
-    ...context,
-    kind: "api-contract" as const,
-    view,
-    ...selectedViewPage(view.offset, selected),
-  });
+  return selectedReportView({ ...shared, ...context }, view, {}, selected);
 };

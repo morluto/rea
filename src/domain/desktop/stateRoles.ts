@@ -159,11 +159,11 @@ export const roleFacts = (
   const stateTails = named
     .map(hiddenTail)
     .filter((tail): tail is string => tail !== null);
+  const selections = [...(state.selected_paths ?? [])].sort(
+    (left, right) => right.physical.length - left.physical.length,
+  );
   const selected = new Set(
-    (state.selected_paths ?? []).flatMap((entry) => [
-      entry.path,
-      entry.physical,
-    ]),
+    selections.flatMap(({ path, physical }) => [path, physical]),
   );
   const sqliteSidecars = sqliteSidecarRoots(state.content_roots, selected);
   return {
@@ -173,19 +173,14 @@ export const roleFacts = (
     sqliteSidecars,
     selectedRoots: state.content_roots.filter((root) => {
       const relative = homePath(root, host.home);
-      const chosen = (state.selected_paths ?? []).some(
-        (entry) => entry.path === root || entry.physical === root,
-      );
       return (
         !sqliteSidecars.has(root) &&
-        (chosen ||
+        (selected.has(root) ||
           (!stateDirectories.includes(root) &&
             (relative === null || !stateTails.includes(relative))))
       );
     }),
-    selections: [...(state.selected_paths ?? [])].sort(
-      (left, right) => right.physical.length - left.physical.length,
-    ),
+    selections,
     titles: session.windows
       .filter((window) => window.application)
       .flatMap((window) => window.titles),
