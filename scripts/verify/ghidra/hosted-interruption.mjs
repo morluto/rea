@@ -100,8 +100,20 @@ export async function verifyHostedInterruption({
   await rename(job, parked);
 
   await writeFile(armed, "", { flag: "wx" });
-  await assert.rejects(run, { name: "VerifierCommandExitError" });
-  const fault = await readJson(interrupted);
+  let invocationFailure;
+  await assert.rejects(run, (error) => {
+    invocationFailure = error;
+    return error.name === "VerifierCommandExitError";
+  });
+  let fault;
+  try {
+    fault = await readJson(interrupted);
+  } catch (cause) {
+    throw new AggregateError(
+      [invocationFailure, cause],
+      "The hosted request failed before the verifier recorded the interruption",
+    );
+  }
   assert.equal(dirname(fault.attempt), job);
   assert.ok(Number.isSafeInteger(fault.work));
   const interruptedStatus = await hostedStatus(job, env);
