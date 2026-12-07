@@ -455,8 +455,8 @@ and settings inspection reports it. The stdio frame limit,
 `REA_MCP_MAX_RESPONSE_BYTES`, stays a separate transport safety net.
 
 When complete Evidence fits, it is delivered inline as before. When it does
-not, the work is never truncated, and it is refused only when even its summary
-does not fit:
+not, the complete result remains intact. Delivery can be withheld when its
+summary exceeds the budget or cannot be retained:
 
 - MCP retains the complete Evidence in the session and returns
   `{"summary": …, "delivery": …}`, the shape the CLI prints. `summary` is the
@@ -469,8 +469,9 @@ does not fit:
   is its serialization, so the facts reach the model whether its client
   forwards only `structuredContent` (Codex, VS Code) or only text (Gemini
   CLI, LangChain). Each budgeted tool's output schema admits this result.
-- When the summary itself is over the budget, MCP returns a
-  `resource_constraint` error instead. The complete Evidence is still retained,
+- When the summary exceeds the budget or cannot be retained, MCP returns a
+  `resource_constraint` error instead. For a retention failure, the
+  delivery note says the summary could not be retained. The complete Evidence is still retained,
   and `details.reported_limits.agent_budget` carries the same delivery facts,
   including `next`, so the next call pages the record within the budget.
   The CLI prints the delivery facts without the summary, and `--evidence_output`
