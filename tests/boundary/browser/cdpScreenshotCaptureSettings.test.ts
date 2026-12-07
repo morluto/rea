@@ -28,8 +28,15 @@ const viewport = {
   scale: 1,
 };
 
-const metrics = (content?: { width: number; height: number }) => ({
-  visualViewport: viewport,
+const metrics = (
+  content?: { width: number; height: number },
+  devicePixels = 1,
+) => ({
+  visualViewport: {
+    ...viewport,
+    clientWidth: viewport.clientWidth * devicePixels,
+    clientHeight: viewport.clientHeight * devicePixels,
+  },
   cssVisualViewport: viewport,
   ...(content === undefined
     ? {}
@@ -42,11 +49,13 @@ const capture = async (
     readonly content?: { width: number; height: number };
     readonly image?: { width: number; height: number };
     readonly failClear?: boolean;
+    readonly devicePixels?: number;
   } = {},
 ) => {
   const fake: FakeOptions = {
     commandResult: ({ method }) => {
-      if (method === "Page.getLayoutMetrics") return metrics(options.content);
+      if (method === "Page.getLayoutMetrics")
+        return metrics(options.content, options.devicePixels);
       if (method === "Emulation.setDeviceMetricsOverride") return {};
       if (method === "Emulation.clearDeviceMetricsOverride")
         return options.failClear === true ? undefined : {};
@@ -143,6 +152,56 @@ describe("screenshot capture settings", () => {
     );
   });
 
+  it("keeps a failed clear beside the capture failure", async () => {
+    const { result } = await capture(
+      { viewport: { width: 2, height: 2 } },
+      { image: { width: 0, height: 2 }, failClear: true },
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toMatchObject({ reason: "protocol_error" });
+    expect(result.error.secondaryFailures).toEqual([
+      expect.objectContaining({
+        reason: "cleanup_failed",
+        detail:
+          "REA could not clear its viewport override; the page keeps the emulated size until another override replaces it or the target closes.",
+      }),
+    ]);
+  });
+
+  it("runs one capture's override at a time on a target", async () => {
+    const browser = await startFakeCdpBrowser({
+      commandResult: ({ method }) => {
+        if (method === "Page.getLayoutMetrics") return metrics();
+        if (method.startsWith("Emulation.")) return {};
+        if (method === "Page.captureScreenshot") return screenshotData(2, 2);
+        return undefined;
+      },
+    });
+    onTestFinished(() => browser.close());
+    const input = (width: number) =>
+      captureWebScreenshotInputSchema.parse({
+        cdp_endpoint: browser.endpoint,
+        allowed_origins: [browser.allowedOrigin],
+        target_id: "allowed-page",
+        viewport: { width, height: 2 },
+      });
+    const provider = new CdpBrowserProvider();
+    const results = await Promise.all([
+      provider.captureScreenshot(input(3)),
+      provider.captureScreenshot(input(4)),
+    ]);
+    for (const result of results) if (!result.ok) throw result.error;
+    const emulation = browser.commands
+      .filter(({ method }) => method.startsWith("Emulation."))
+      .map(({ method, params }) =>
+        method === "Emulation.setDeviceMetricsOverride"
+          ? `set ${String((params as { width: number }).width)}`
+          : "clear",
+      );
+    expect(emulation).toEqual(["set 3", "clear", "set 4", "clear"]);
+  });
+
   it("captures the whole page layout beyond the viewport", async () => {
     const { result, sent } = await capture(
       { full_page: true },
@@ -195,6 +254,46 @@ describe("screenshot capture settings", () => {
     });
     expect(result.value.limitations).toContain(
       "The page layout is 2 x 20000 CSS pixels; the capture covers 2 x 16384 from its top left, within 16384 device pixels per side.",
+    );
+  });
+
+  it("cuts a full page at the device scale factor and returns device pixels", async () => {
+    const { result, sent } = await capture(
+      {
+        full_page: true,
+        viewport: { width: 2, height: 2, device_scale_factor: 2 },
+      },
+      {
+        devicePixels: 2,
+        content: { width: 2, height: 10_000 },
+        image: { width: 4, height: 16_384 },
+      },
+    );
+    if (!result.ok) throw result.error;
+    expect(
+      sent.find(({ method }) => method === "Page.captureScreenshot")?.params,
+    ).toMatchObject({
+      clip: { x: 0, y: 0, width: 2, height: 8_192, scale: 1 },
+    });
+    expect(result.value).toMatchObject({
+      viewport: { width: 4, height: 16_384 },
+      page: {
+        content: { width: 2, height: 10_000 },
+        captured: { width: 2, height: 8_192 },
+      },
+      completeness: { status: "truncated", truncated_sections: ["screenshot"] },
+    });
+  });
+
+  it("refuses a full-page image narrower than the requested area", async () => {
+    const { result } = await capture(
+      { full_page: true },
+      { content: { width: 6, height: 2 }, image: { width: 3, height: 2 } },
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(JSON.stringify(projectAnalysisError(result.error))).toContain(
+      "The screenshot does not cover the requested page area.",
     );
   });
 
