@@ -15,6 +15,15 @@ const CELLS =
   "/root/children/[name=Sheet]/children/[name=Cells]/children/[name=Cell]";
 const SELECTIONS = "/root/children/[name=Sheet]/children/[name=Selections]";
 
+const xmlEntry = (name: string, view: string) => ({
+  name,
+  size: view.length,
+  sha256: view,
+  format: "xml",
+  view: xml(view),
+  view_error: null,
+});
+
 /** A spreadsheet's save: where the cursor was, its cells, and what the app stamps on the file. */
 const workbook = (save: {
   cursor: string;
@@ -290,21 +299,13 @@ describe("draftTaskFiles noise in the app's own state", () => {
 });
 
 describe("draftTaskFiles upkeep in an archive", () => {
-  const entry = (name: string, view: string) => ({
-    name,
-    size: view.length,
-    sha256: view,
-    format: "xml",
-    view: xml(view),
-    view_error: null,
-  });
   const archive = (content: string, text: string, heading = text) => ({
     entries: [
-      entry(
+      xmlEntry(
         "content.xml",
         `<office><body><p name="Title">${content}</p></body></office>`,
       ),
-      entry(
+      xmlEntry(
         "styles.xml",
         `<styles xmlns:loext="urn:loext" xmlns:fo="urn:fo"><style name="Text">${text}</style><style name="Heading">${heading}</style></styles>`,
       ),
@@ -403,14 +404,6 @@ describe("draftTaskFiles layout beside a text edit", () => {
 });
 
 describe("draftTaskFiles for a presentation whose save after a reload rewrote its styles", () => {
-  const entry = (name: string, view: string) => ({
-    name,
-    size: view.length,
-    sha256: view,
-    format: "xml",
-    view: xml(view),
-    view_error: null,
-  });
   const NS =
     'xmlns:office="o" xmlns:draw="d" xmlns:presentation="p" xmlns:text="t" xmlns:style="s"';
   /** Slides as Impress keeps them: frames by class, each with an automatic style it shares and renumbers. */
@@ -433,8 +426,8 @@ describe("draftTaskFiles for a presentation whose save after a reload rewrote it
     ).join("")}</office:master-styles></office:document-styles>`;
   const deck = (title: string, wrapped: boolean) => ({
     entries: [
-      entry("content.xml", slides(title)),
-      entry("styles.xml", masters(wrapped, wrapped ? "0.9cm" : "0.6cm")),
+      xmlEntry("content.xml", slides(title)),
+      xmlEntry("styles.xml", masters(wrapped, wrapped ? "0.9cm" : "0.6cm")),
     ],
     entry_count: 2,
     truncated: false,
