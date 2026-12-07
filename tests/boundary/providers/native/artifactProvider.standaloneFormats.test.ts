@@ -6,6 +6,10 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import {
+  binaryCatalog,
+  sampleCatalog,
+} from "../../../fixtures/unity/addressables.js";
 import { im4p } from "../../../../src/domain/apple/image4.fixture.js";
 import { bfltFile } from "../../../../src/domain/bfltExecutable.fixture.js";
 import {
@@ -148,6 +152,14 @@ it.each([
     create: writeBytes("board.dtb", devicetreeBlob),
     format: "devicetree",
     operation: "inspect_devicetree",
+  },
+  {
+    name: "a binary Unity Addressables catalog",
+    create: writeBytes("catalog.bin", () =>
+      binaryCatalog(sampleCatalog(), { version: 3 }),
+    ),
+    format: "unity-addressables-catalog",
+    operation: "inspect_unity_addressables",
   },
   {
     name: "an ESP-IDF NVS partition",

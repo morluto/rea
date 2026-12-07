@@ -170,6 +170,10 @@ const TARGETS: TargetFixtures = {
   "python-pyc": { ...artifact, format: "python-pyc" },
   baml: { ...artifact, format: "baml" },
   devicetree: { ...artifact, format: "devicetree" },
+  "unity-addressables-catalog": {
+    ...artifact,
+    format: "unity-addressables-catalog",
+  },
   "esp-nvs": { ...artifact, format: "esp-nvs" },
   deb: { ...artifact, format: "deb" },
   "labview-rsrc": { ...artifact, format: "labview-rsrc" },

@@ -1,3 +1,5 @@
+import type { JsonValue } from "../jsonValue.js";
+
 export const indexedRow = <Row extends object>(
   row: Row,
   source_index: number,
@@ -92,6 +94,22 @@ export const pickFields = <Row extends Record<string, unknown>>(
     if (Object.hasOwn(row, field)) picked[field] = row[field];
   }
   return picked;
+};
+
+/** Copy the selected columns of one retained row in row order; the source index always stays. */
+export const selectRowFields = (
+  row: object,
+  index: number,
+  fields: ReadonlySet<string> | undefined,
+): { index: number } & Record<string, JsonValue> => {
+  const item: { index: number } & Record<string, JsonValue> = { index };
+  const values = row as Readonly<Record<string, JsonValue | undefined>>;
+  for (const key of Object.keys(values)) {
+    const value = values[key];
+    if (value !== undefined && (fields === undefined || fields.has(key)))
+      item[key] = value;
+  }
+  return item;
 };
 
 /** Select own row fields in source order. An omitted selection copies the row. */

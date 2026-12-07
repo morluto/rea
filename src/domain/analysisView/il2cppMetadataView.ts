@@ -1,12 +1,15 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
-import { filterSet, selectViewRows } from "./selectViewRows.js";
+import {
+  filterSet,
+  selectRowFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 import { z } from "zod";
 import {
   invalidAnalysisViewSubject,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
-import type { JsonValue } from "../jsonValue.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import {
   il2cppMetadataImageSchema,
@@ -353,21 +356,6 @@ const parseMetadataReport = (
   return ok(checked);
 };
 
-const selectFields = (
-  row: Row,
-  index: number,
-  fields: Set<string> | undefined,
-) => {
-  const item: { index: number } & Record<string, JsonValue> = { index };
-  const values: Readonly<Record<string, JsonValue>> = row;
-  for (const key of Object.keys(values)) {
-    const value = values[key];
-    if (value !== undefined && (fields === undefined || fields.has(key)))
-      item[key] = value;
-  }
-  return item;
-};
-
 /** Compile caller selections once; large batches do not multiply per-row work. */
 const selection = (view: Request, report: Report) => {
   const names = filterSet("names" in view ? view.names : undefined);
@@ -610,7 +598,7 @@ export const projectIl2cppMetadataView = (
   const matches = selection(view, report);
   const selectedFields = filterSet<string>(view.fields);
   const project = (row: Row, index: number) =>
-    selectFields(row, index, selectedFields);
+    selectRowFields(row, index, selectedFields);
   const { rows: items, total } = selectViewRows(
     rows,
     view,

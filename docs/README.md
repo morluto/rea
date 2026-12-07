@@ -156,6 +156,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [CPython pyc inspection](python-pyc.md)
 - [Erlang BEAM files](erlang-beam.md)
 - [Godot PCK archives](godot-pck.md)
+- [Unity Addressables catalogs](guides/artifacts/unity-addressables.md)
 - [UnityFS AssetBundle archives](unityfs.md)
 - [iNES containers](ines-containers.md)
 - [Game Boy ROMs](guides/firmware/game-boy-roms.md)

@@ -39,6 +39,7 @@ import { hasBfltMagic } from "./bfltExecutable.js";
 import { hasMqlProgramMagic } from "./mqlProgram.js";
 import { hasNroMagic, hasNsoMagic } from "./switchExecutable.js";
 import { hasUnityFsHeader } from "./unityfsFormat.js";
+import { hasUnityAddressablesBinaryHeader } from "./unity/unityAddressables.js";
 import { hasMftFileRecordHeader } from "./windows/ntfsMft.js";
 import { hasSystemdJournalHeader } from "./linux/systemdJournal.js";
 import { hasAuditdLogRecord } from "./linux/auditdLog.js";
@@ -144,6 +145,7 @@ export const STANDALONE_ARTIFACT_FORMATS = [
   "python-pyc",
   "baml",
   "devicetree",
+  "unity-addressables-catalog",
   "esp-nvs",
   "deb",
   "labview-rsrc",
@@ -415,6 +417,9 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
       }
       return { state: "recognized", format: "devicetree" };
     },
+    // The four-byte magic alone is too weak for arbitrary bytes; the complete
+    // header must also name a decoded catalog version.
+    when("unity-addressables-catalog", hasUnityAddressablesBinaryHeader),
     // Binary plists, including keyed archives, often use other extensions.
     when("labview-rsrc", hasLabviewRsrcHeader),
     when("plist", hasBinaryPlistSignature),
