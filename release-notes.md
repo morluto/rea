@@ -2,7 +2,7 @@
 ---
 
 
-## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-06)
+## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-07)
 
 
 ### ⚠ BREAKING CHANGES
@@ -2096,6 +2096,7 @@
 * share artifact entry and coverage collection ([#16937](https://github.com/morluto/rea/issues/16937)) ([f97e823](https://github.com/morluto/rea/commit/f97e823e7d4cc5ad008001b2447c2ac0a9568366))
 * share completed task fixture rows ([#17624](https://github.com/morluto/rea/issues/17624)) ([80bc9fb](https://github.com/morluto/rea/commit/80bc9fbd59326e7927e878b10bcc6e6203a85434))
 * share contact fixture opening reads ([#17627](https://github.com/morluto/rea/issues/17627)) ([8d17840](https://github.com/morluto/rea/commit/8d178400173715363024d131b6800c4edeed80f5))
+* share desktop note checkpoint fixtures ([#17682](https://github.com/morluto/rea/issues/17682)) ([3c0e9d8](https://github.com/morluto/rea/commit/3c0e9d8323878beb2b099b2b32e38302a5f6cc26))
 * share HTTP request analysis fixtures ([#17677](https://github.com/morluto/rea/issues/17677)) ([6111036](https://github.com/morluto/rea/commit/61110360534681cc62712f7e7d674341f22cf507))
 * share IL2CPP fixture metadata registration ([#17622](https://github.com/morluto/rea/issues/17622)) ([0c9bc23](https://github.com/morluto/rea/commit/0c9bc231e7f920c9d6478eea1715113ca0df6217))
 * share repeated TypeScript dialect fixture source ([#17639](https://github.com/morluto/rea/issues/17639)) ([995c56c](https://github.com/morluto/rea/commit/995c56c266b407508bf50383dbefec8033895416))
