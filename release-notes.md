@@ -2244,6 +2244,7 @@
 * share MCP text result byte counting ([#17719](https://github.com/morluto/rea/issues/17719)) ([bdffac4](https://github.com/morluto/rea/commit/bdffac44f9465e572f9f77f6efe494a9ce37355e))
 * share member state query fixtures ([#17796](https://github.com/morluto/rea/issues/17796)) ([2b42ce2](https://github.com/morluto/rea/commit/2b42ce284938adf3305bdf5612fe1c1f0e7c9665))
 * share native matching Evidence references ([#17822](https://github.com/morluto/rea/issues/17822)) ([6dd477f](https://github.com/morluto/rea/commit/6dd477f018714bb6b770e932e8843a1a55da8f3b))
+* share offline analysis-view bundle arguments ([#17885](https://github.com/morluto/rea/issues/17885)) ([a5e604f](https://github.com/morluto/rea/commit/a5e604f2641037bc84271247a55ada95639c96e1))
 * share parser fixture artifact metadata ([#17785](https://github.com/morluto/rea/issues/17785)) ([bc9ca0a](https://github.com/morluto/rea/commit/bc9ca0a22c9b9407699f6465429a2213b1829c6f))
 * share pcap stub environment fixtures ([#17685](https://github.com/morluto/rea/issues/17685)) ([60a1e46](https://github.com/morluto/rea/commit/60a1e4615324a82d1b06835680ca2d476a685f15))
 * share PE import fixture parser setup ([#17712](https://github.com/morluto/rea/issues/17712)) ([dd57180](https://github.com/morluto/rea/commit/dd57180af4afc371f6b422d854686017ff7fc177))
