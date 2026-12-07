@@ -1277,6 +1277,7 @@
 * share required open obligation predicate ([#17697](https://github.com/morluto/rea/issues/17697)) ([f03e945](https://github.com/morluto/rea/commit/f03e945a087a95e70b6fb28b2f589e1f994e43f3))
 * share runtime reconciliation counts ([#17680](https://github.com/morluto/rea/issues/17680)) ([82552dd](https://github.com/morluto/rea/commit/82552ddbed8bdfd740f3982d7e7e4997a09aad15))
 * share semantic graph bucket ordering ([#17704](https://github.com/morluto/rea/issues/17704)) ([46c1fe2](https://github.com/morluto/rea/commit/46c1fe25a2f9073b1f8eae58e42efb040a2f01fc))
+* share semantic property slot writes ([#17713](https://github.com/morluto/rea/issues/17713)) ([6f6a6a4](https://github.com/morluto/rea/commit/6f6a6a44f5d48fe189f2563954095f13610c7add))
 * share source-map declaration count increments ([#17696](https://github.com/morluto/rea/issues/17696)) ([c0e4a24](https://github.com/morluto/rea/commit/c0e4a24c4953c61d7973442280773975df7f5e8b))
 * share the environment empty container check ([#17647](https://github.com/morluto/rea/issues/17647)) ([1de91a4](https://github.com/morluto/rea/commit/1de91a40c913f0d6e554a38ae00688b58347df8f))
 * share the plist scalar limitation check ([#17625](https://github.com/morluto/rea/issues/17625)) ([5a54121](https://github.com/morluto/rea/commit/5a54121ff5d491d45f77c8cad86fc3e3903da520))
