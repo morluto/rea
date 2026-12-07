@@ -1,5 +1,6 @@
 import { posix } from "node:path";
 
+import { addToMapSet } from "../addToMapSet.js";
 import {
   compareUnicodeCodePoints,
   compositeKey,
@@ -108,17 +109,16 @@ export const buildSourceToBundleCandidateIndex = (
   for (const projection of projectCurrentOccurrences(nodes)) {
     const key = projectionKey(projection);
     indexedNodes.set(key, projection);
-    for (const digest of projection.digests)
-      addIndexValue(byDigest, digest, key);
+    for (const digest of projection.digests) addToMapSet(byDigest, digest, key);
     for (const path of projection.paths) {
       for (const suffix of path.allowSuffix
         ? pathSuffixes(path.value)
         : [path.value]) {
-        addIndexValue(byPathSuffix, suffix, key);
+        addToMapSet(byPathSuffix, suffix, key);
         const canonical = suffix.normalize("NFC");
-        if (canonical !== suffix) addIndexValue(byPathSuffix, canonical, key);
+        if (canonical !== suffix) addToMapSet(byPathSuffix, canonical, key);
       }
-      addIndexValue(byBasename, posix.basename(path.value), key);
+      addToMapSet(byBasename, posix.basename(path.value), key);
     }
   }
   return {
@@ -477,14 +477,4 @@ const uniquePaths = (paths: readonly CurrentPath[]): CurrentPath[] =>
 const pathSuffixes = (path: string): string[] => {
   const parts = path.split("/");
   return parts.map((_, index) => parts.slice(index).join("/"));
-};
-
-const addIndexValue = (
-  index: Map<string, Set<string>>,
-  key: string,
-  nodeId: string,
-): void => {
-  const values = index.get(key) ?? new Set<string>();
-  values.add(nodeId);
-  index.set(key, values);
 };
