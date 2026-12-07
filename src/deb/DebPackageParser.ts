@@ -1156,21 +1156,20 @@ export const parseDebPackage = async (
   ): DebPackage => {
     const dataEntries = dataTar?.entries ?? [];
     const controlEntries = controlTar?.entries.length ?? 0;
-    const snapshot = finalStatus === undefined;
+    const snapshot = <Row>(rows: Row[]): Row[] =>
+      finalStatus === undefined ? [...rows] : rows;
     return {
       artifact,
       ar: {
         magic: "!<arch>\n",
         format_version,
-        members: snapshot ? [...members] : members,
-        extra_member_names: snapshot
-          ? [...extra_member_names]
-          : extra_member_names,
+        members: snapshot(members),
+        extra_member_names: snapshot(extra_member_names),
       },
       control,
-      data_entries: snapshot ? [...dataEntries] : dataEntries,
+      data_entries: snapshot(dataEntries),
       md5sums_cross_check: md5sumsCrossCheck,
-      issues: snapshot ? [...issues] : issues,
+      issues: snapshot(issues),
       coverage: {
         status: finalStatus ?? "partial",
         ar_members: members.length,
@@ -1179,7 +1178,7 @@ export const parseDebPackage = async (
         examined_control_bytes,
         examined_data_bytes,
       },
-      limitations: snapshot ? [...limitations] : limitations,
+      limitations: snapshot(limitations),
     };
   };
   if (parsedAr.error !== undefined) attachPartial(parsedAr.error, report());
