@@ -7,7 +7,7 @@ import {
   devicetreeSchema,
 } from "../../domain/firmware/devicetree.js";
 import type { Result } from "../../domain/result.js";
-import { observedFileEvidence } from "../observedFileEvidence.js";
+import { observedFileEvidenceFor } from "../observedFileEvidence.js";
 import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_devicetree";
@@ -38,8 +38,7 @@ export class DevicetreeService {
           report.artifact.bytes <= input.max_file_bytes &&
           report.nodes.length <= input.max_nodes &&
           report.coverage.examined_properties <= input.max_properties,
-        buildEvidence: (value, identity, parameters) =>
-          observedFileEvidence(value, identity, OPERATION, parameters),
+        buildEvidence: observedFileEvidenceFor(OPERATION),
       },
       rawInput,
       options,

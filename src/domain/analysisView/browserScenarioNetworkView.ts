@@ -70,6 +70,9 @@ const transactionsByCapture = new WeakMap<
   readonly TransactionGroup[]
 >();
 
+const onlyValue = <T>(values: ReadonlySet<T>): T | undefined =>
+  values.size === 1 ? values.values().next().value : undefined;
+
 /** Keep all observed alternatives; one missing event never erases its transaction. */
 export const browserScenarioTransactionGroups = (
   capture: RetainedBrowserScenarioCapture,
@@ -102,20 +105,14 @@ export const browserScenarioTransactionGroups = (
   }
   const result = [...groups].map(
     ([transaction_id, group]): TransactionGroup => {
-      const status = group.statuses.values().next().value;
+      const status = onlyValue(group.statuses);
       return Object.freeze({
         transaction_id,
         source_item_indices: Object.freeze(group.indices),
-        origin:
-          group.origins.size === 1
-            ? (group.origins.values().next().value ?? null)
-            : null,
-        resource_type:
-          group.resourceTypes.size === 1
-            ? (group.resourceTypes.values().next().value ?? null)
-            : null,
+        origin: onlyValue(group.origins) ?? null,
+        resource_type: onlyValue(group.resourceTypes) ?? null,
         status_class:
-          group.statuses.size === 1 && status !== undefined
+          status !== undefined
             ? statusClass.parse(`${String(Math.floor(status / 100))}xx`)
             : group.statuses.size === 0 && group.failed
               ? "failed"

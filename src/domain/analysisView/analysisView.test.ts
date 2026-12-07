@@ -77,6 +77,28 @@ const nativeParent = (
   artifact: { path: "/fixtures/example.exe", sha256: "a".repeat(64) },
 });
 
+const nativePage = (
+  facet: Extract<AnalysisViewRequest, { kind: "native" }>["facet"],
+  offset: number,
+  limit: number,
+) => ({ kind: "native", facet, offset, limit }) as const;
+
+type LayoutItemRequest = Extract<
+  AnalysisViewRequest,
+  { kind: "item"; collection: "sections" | "symbols" }
+>;
+const layoutItem = (
+  collection: LayoutItemRequest["collection"],
+  selector: LayoutItemRequest["selector"],
+) => ({ kind: "item", collection, selector }) as const;
+
+type ModuleItemRequest = Extract<
+  AnalysisViewRequest,
+  { kind: "item"; collection: "modules" }
+>;
+const moduleItem = (selector: ModuleItemRequest["selector"]) =>
+  ({ kind: "item", collection: "modules", selector }) as const;
+
 it("returns input errors for malformed parent Evidence identifiers before projection", () => {
   for (const evidenceId of [`xx_${"a".repeat(64)}`, "ev_bad"])
     expect(
@@ -92,12 +114,7 @@ it("returns input errors for malformed parent Evidence identifiers before projec
 
 it("projects native procedure and bounded assembly and high-pcode with exact parent identity", () => {
   const parent = nativeParent();
-  const procedure = projectAnalysisView(parent, {
-    kind: "native",
-    facet: "procedure",
-    offset: 0,
-    limit: 64,
-  });
+  const procedure = projectAnalysisView(parent, nativePage("procedure", 0, 64));
   if (!procedure.ok) throw procedure.error;
   expect(procedure.value).toMatchObject({
     kind: "native",
@@ -106,23 +123,16 @@ it("projects native procedure and bounded assembly and high-pcode with exact par
     item: { address: "0x401000" },
   });
   expect(procedure.value.view_digest).not.toBe(parent.evidenceId.slice(3));
-  const assembly = projectAnalysisView(parent, {
-    kind: "native",
-    facet: "assembly",
-    offset: 0,
-    limit: 1,
-  });
+  const assembly = projectAnalysisView(parent, nativePage("assembly", 0, 1));
   if (!assembly.ok) throw assembly.error;
   expect(assembly.value).toMatchObject({
     coverage: { examined: 1, total: 2, next_offset: 1 },
     item: ["0x401000: CALL 0x401020"],
   });
-  const flow = projectAnalysisView(parent, {
-    kind: "native",
-    facet: "value_flow_operations",
-    offset: 0,
-    limit: 1,
-  });
+  const flow = projectAnalysisView(
+    parent,
+    nativePage("value_flow_operations", 0, 1),
+  );
   if (!flow.ok) throw flow.error;
   expect(flow.value).toMatchObject({ item: [{ opcode: "COPY" }] });
 });
@@ -322,12 +332,7 @@ it("keeps provider-unavailable facets unknown in the analyze_function summary", 
 });
 
 it("rejects invalid native parents, unsupported source operations and singleton offsets", () => {
-  const view = {
-    kind: "native",
-    facet: "assembly",
-    offset: 0,
-    limit: 4,
-  } as const;
+  const view = nativePage("assembly", 0, 4);
   expect(projectAnalysisView(nativeParent({}), view)).toMatchObject({
     ok: false,
     error: { _tag: "AnalysisInputError" },
@@ -347,23 +352,13 @@ it("rejects invalid native parents, unsupported source operations and singleton 
     error: { _tag: "AnalysisInputError" },
   });
   expect(
-    projectAnalysisView(nativeParent(), {
-      kind: "native",
-      facet: "procedure",
-      offset: 1,
-      limit: 2,
-    }),
+    projectAnalysisView(nativeParent(), nativePage("procedure", 1, 2)),
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
 });
 
 it("preserves native API limitations and unavailable residual unknowns", () => {
   const original = functionDossierSchema.parse(ghidraFunctionDossier());
-  const view = {
-    kind: "native",
-    facet: "procedure",
-    offset: 0,
-    limit: 64,
-  } as const;
+  const view = nativePage("procedure", 0, 64);
   const unavailable = projectAnalysisView(
     nativeParent({
       ...original,
@@ -420,12 +415,10 @@ it("pages every retained dossier collection and the native API record", () => {
       | "swift_string_literals",
     result: unknown = original,
   ) => {
-    const view = projectAnalysisView(nativeParent(result), {
-      kind: "native",
-      facet,
-      offset: 0,
-      limit: 64,
-    });
+    const view = projectAnalysisView(
+      nativeParent(result),
+      nativePage(facet, 0, 64),
+    );
     if (!view.ok) throw view.error;
     return view.value;
   };
@@ -472,12 +465,10 @@ it("pages every retained dossier collection and the native API record", () => {
       },
     }),
   ).toMatchObject({ item: { available: false, reason: "not recorded" } });
-  const api = projectAnalysisView(nativeParent(), {
-    kind: "native",
-    facet: "native_api",
-    offset: 0,
-    limit: 64,
-  });
+  const api = projectAnalysisView(
+    nativeParent(),
+    nativePage("native_api", 0, 64),
+  );
   if (!api.ok) throw api.error;
   expect(api.value).toMatchObject({
     item: original.native_api,
@@ -491,12 +482,7 @@ it("reports the malformed native dossier field", () => {
       ...functionDossierSchema.parse(ghidraFunctionDossier()),
       pseudocode: 12,
     }),
-    {
-      kind: "native",
-      facet: "pseudocode",
-      offset: 0,
-      limit: 64,
-    },
+    nativePage("pseudocode", 0, 64),
   );
   expect(result).toMatchObject({
     ok: false,
@@ -536,19 +522,9 @@ it("native pseudocode pages do not split surrogate pairs", () => {
   const original = functionDossierSchema.parse(ghidraFunctionDossier());
   const parent = nativeParent({ ...original, pseudocode: "ab😀cd" });
   expect(
-    projectAnalysisView(parent, {
-      kind: "native",
-      facet: "pseudocode",
-      offset: 3,
-      limit: 2,
-    }),
+    projectAnalysisView(parent, nativePage("pseudocode", 3, 2)),
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
-  const safe = projectAnalysisView(parent, {
-    kind: "native",
-    facet: "pseudocode",
-    offset: 2,
-    limit: 3,
-  });
+  const safe = projectAnalysisView(parent, nativePage("pseudocode", 2, 3));
   if (!safe.ok) throw safe.error;
   expect(safe.value).toMatchObject({
     item: { text: "😀c", unit: "utf16-code-units" },
@@ -558,7 +534,7 @@ it("native pseudocode pages do not split surrogate pairs", () => {
 
 it.each([
   { kind: "page", collection: "sections", offset: 0, limit: 500 },
-  { kind: "native", facet: "assembly", offset: 0, limit: 500 },
+  nativePage("assembly", 0, 500),
 ])(
   "accepts caller-selected page sizes and rejects malformed bounds: $kind",
   (view) => {
@@ -602,22 +578,20 @@ it("projects layout summary, facet, item, and stable pages", () => {
   if (mitigations.value.kind !== "facet")
     throw new Error("expected facet view");
   expect(mitigations.value.facet).toEqual(layout.mitigations);
-  const data = projectAnalysisView(parent, {
-    kind: "item",
-    collection: "sections",
-    selector: { name: ".data" },
-  });
+  const data = projectAnalysisView(
+    parent,
+    layoutItem("sections", { name: ".data" }),
+  );
   if (!data.ok) throw data.error;
   if (data.value.kind !== "item") throw new Error("expected item view");
   expect(data.value.item).toMatchObject({
     index: 2,
     name: { display: ".data" },
   });
-  const indexed = projectAnalysisView(parent, {
-    kind: "item",
-    collection: "sections",
-    selector: { index: 0 },
-  });
+  const indexed = projectAnalysisView(
+    parent,
+    layoutItem("sections", { index: 0 }),
+  );
   if (!indexed.ok) throw indexed.error;
   expect(indexed.value.view_digest).not.toBe(data.value.view_digest);
   expect(indexed.value.view_digest).not.toBe(parent.evidenceId.slice(3));
@@ -685,32 +659,25 @@ it.each(["sections", "symbols"] as const)(
         [collection]: [opaque, valid],
       },
     };
-    const selected = projectAnalysisView(parent, {
-      kind: "item",
-      collection,
-      selector: { name: "�name" },
-    });
+    const selected = projectAnalysisView(
+      parent,
+      layoutItem(collection, { name: "�name" }),
+    );
     expect(selected).toMatchObject({ ok: true, value: { item: valid } });
     expect(
-      projectAnalysisView(parent, {
-        kind: "item",
-        collection,
-        selector: { name: "\ud800name" },
-      }).ok,
+      projectAnalysisView(
+        parent,
+        layoutItem(collection, { name: "\ud800name" }),
+      ).ok,
     ).toBe(false);
     expect(
-      projectAnalysisView(parent, {
-        kind: "item",
-        collection,
-        selector: { name: "provider-formatted-name" },
-      }).ok,
+      projectAnalysisView(
+        parent,
+        layoutItem(collection, { name: "provider-formatted-name" }),
+      ).ok,
     ).toBe(false);
     expect(
-      projectAnalysisView(parent, {
-        kind: "item",
-        collection,
-        selector: { index: 0 },
-      }),
+      projectAnalysisView(parent, layoutItem(collection, { index: 0 })),
     ).toMatchObject({ ok: true, value: { item: opaque } });
     expect(parent.normalizedResult[collection]).toEqual([opaque, valid]);
   },
@@ -730,11 +697,7 @@ it.each([
     };
     expect(isImmutableJsonSnapshot(layout[collection])).toBe(false);
     const select = (name: string) =>
-      projectAnalysisView(parent, {
-        kind: "item",
-        collection,
-        selector: { name },
-      });
+      projectAnalysisView(parent, layoutItem(collection, { name }));
 
     const first = select(name);
     expect(first).toMatchObject({
@@ -752,11 +715,10 @@ it.each([
 
 it("rejects ambiguous layout names with candidate indexes", () => {
   const parent = layoutParent();
-  const result = projectAnalysisView(parent, {
-    kind: "item",
-    collection: "sections",
-    selector: { name: ".text" },
-  });
+  const result = projectAnalysisView(
+    parent,
+    layoutItem("sections", { name: ".text" }),
+  );
   expect(result).toMatchObject({
     ok: false,
     error: {
@@ -831,11 +793,7 @@ it("projects JavaScript summary and preserves selected module observations", () 
   });
   expect(JSON.stringify(summary.value)).not.toMatch(/"graph"/);
   expect(summary.value.summary).not.toHaveProperty("semantic_graph");
-  const item = projectAnalysisView(parent, {
-    kind: "item",
-    collection: "modules",
-    selector: { path: "renderer.js" },
-  });
+  const item = projectAnalysisView(parent, moduleItem({ path: "renderer.js" }));
   if (!item.ok) throw item.error;
   if (item.value.kind !== "item") throw new Error("expected item view");
   expect(item.value.item).toMatchObject({
@@ -995,11 +953,10 @@ it("counts retained range observations including repeats and skips unavailable l
     parent,
     moduleReferencesPage({}, 0, 1),
   );
-  const item = projectAnalysisView(parent, {
-    kind: "item",
-    collection: "modules",
-    selector: { node_id: node.node_id },
-  });
+  const item = projectAnalysisView(
+    parent,
+    moduleItem({ node_id: node.node_id }),
+  );
   if (!references.ok) throw references.error;
   if (!item.ok) throw item.error;
   expect(references.value).toMatchObject({
@@ -1138,11 +1095,10 @@ it("rejects ambiguous JavaScript module paths with candidate node ids", () => {
   const parent = javascriptParent(
     analysisViewBindJavaScriptGraphs(analysis, graph),
   );
-  const result = projectAnalysisView(parent, {
-    kind: "item",
-    collection: "modules",
-    selector: { path: "renderer.js" },
-  });
+  const result = projectAnalysisView(
+    parent,
+    moduleItem({ path: "renderer.js" }),
+  );
   if (result.ok) throw new Error("expected ambiguous path");
   expect(result.error).toMatchObject({
     _tag: "AnalysisInputError",
@@ -1238,11 +1194,7 @@ it("keeps export bindings out of module pages and path selection", () => {
     examined: 1,
     exhausted: true,
   });
-  const item = projectAnalysisView(parent, {
-    kind: "item",
-    collection: "modules",
-    selector: { path: "renderer.js" },
-  });
+  const item = projectAnalysisView(parent, moduleItem({ path: "renderer.js" }));
   if (!item.ok) throw item.error;
   if (item.value.kind !== "item") throw new Error("expected item view");
   expect(item.value.item).toMatchObject({ node_id: original.node_id });
@@ -1353,11 +1305,7 @@ it("pages actual modules, including unknown and empty paths, without unrelated r
       expect.objectContaining({ kind: "source-module", path: "" }),
     ]),
   );
-  const emptyPath = projectAnalysisView(parent, {
-    kind: "item",
-    collection: "modules",
-    selector: { path: "" },
-  });
+  const emptyPath = projectAnalysisView(parent, moduleItem({ path: "" }));
   for (const [path, kind] of [
     [null, "javascript-module"],
     ["", "source-module"],
@@ -1376,11 +1324,7 @@ it("pages actual modules, including unknown and empty paths, without unrelated r
   const role = nodes.find((node) => node.kind === "electron-renderer");
   if (role === undefined) throw new Error("missing role");
   expect(
-    projectAnalysisView(parent, {
-      kind: "item",
-      collection: "modules",
-      selector: { node_id: role.node_id },
-    }).ok,
+    projectAnalysisView(parent, moduleItem({ node_id: role.node_id })).ok,
   ).toBe(false);
 });
 
@@ -1613,11 +1557,7 @@ it.each(["partial", "unknown"] as const)(
       { kind: "page", collection: "modules", offset: 0, limit: 10 },
       moduleReferencesPage({}, 0, 10),
       moduleReferencesPage({ path: "not-retained.js" }, 0, 10),
-      {
-        kind: "item",
-        collection: "modules",
-        selector: { path: "renderer.js" },
-      },
+      moduleItem({ path: "renderer.js" }),
     ] as const) {
       const result = projectAnalysisView(parent, view);
       if (!result.ok) throw result.error;
@@ -1665,11 +1605,7 @@ it("does not match unavailable layout names using a display placeholder", () => 
         ],
       },
     },
-    {
-      kind: "item",
-      collection: "sections",
-      selector: { name: "<unavailable>" },
-    },
+    layoutItem("sections", { name: "<unavailable>" }),
   );
   expect(result.ok).toBe(false);
 });
@@ -1707,11 +1643,10 @@ it("rejects unsupported parent operations and incompatible collections", () => {
     ok: false,
     error: { _tag: "AnalysisInputError" },
   });
-  const sectionsOnJs = projectAnalysisView(javascriptParent(), {
-    kind: "item",
-    collection: "sections",
-    selector: { name: ".text" },
-  });
+  const sectionsOnJs = projectAnalysisView(
+    javascriptParent(),
+    layoutItem("sections", { name: ".text" }),
+  );
   expect(sectionsOnJs).toMatchObject({
     ok: false,
     error: { _tag: "AnalysisInputError" },
@@ -1759,12 +1694,7 @@ it("preserves selected native facet unavailability instead of an exhausted empty
     ["comments", "Typed comments unavailable"],
     ["incoming_references", "Typed references unavailable"],
   ] as const) {
-    const result = projectAnalysisView(parent, {
-      kind: "native",
-      facet,
-      offset: 0,
-      limit: 8,
-    });
+    const result = projectAnalysisView(parent, nativePage(facet, 0, 8));
     if (!result.ok) throw result.error;
     expect(result.value).toMatchObject({
       item: { available: false, reason },
@@ -1804,11 +1734,7 @@ it("selects a unique content-deduplicated module by any retained path", () => {
     analysisViewBindJavaScriptGraphs(source, graph),
   );
   for (const path of ["renderer.js", "renderer-alias.js"]) {
-    const selected = projectAnalysisView(parent, {
-      kind: "item",
-      collection: "modules",
-      selector: { path },
-    });
+    const selected = projectAnalysisView(parent, moduleItem({ path }));
     if (!selected.ok) throw selected.error;
     expect(selected.value).toMatchObject({
       kind: "item",
@@ -2055,11 +1981,11 @@ it("preserves exact parity and WeakMap reuse for indexed JavaScript module and f
   try {
     const views: AnalysisViewRequest[] = [
       { kind: "summary" },
-      { kind: "item", collection: "modules", selector: { node_id: ids.modB } },
-      { kind: "item", collection: "modules", selector: { node_id: "missing" } },
-      { kind: "item", collection: "modules", selector: { path: "c.js" } },
-      { kind: "item", collection: "modules", selector: { path: "a.js" } },
-      { kind: "item", collection: "modules", selector: { path: "none.js" } },
+      moduleItem({ node_id: ids.modB }),
+      moduleItem({ node_id: "missing" }),
+      moduleItem({ path: "c.js" }),
+      moduleItem({ path: "a.js" }),
+      moduleItem({ path: "none.js" }),
       { kind: "page", collection: "modules", offset: 1, limit: 2 },
       moduleReferencesPage({}, 1, 2),
       moduleReferencesPage({ path: "b.js" }, 0, 10),
@@ -2311,8 +2237,7 @@ const interleavedFactsJavaScriptAnalysis = () => {
   return analysisViewBindJavaScriptGraphs(base, graph);
 };
 
-it("paginates multi-bucket JavaScript facts with exact parity across kinds, paths, and combined filters", () => {
-  const analysis = interleavedFactsJavaScriptAnalysis();
+const factViewParents = (analysis = interleavedFactsJavaScriptAnalysis()) => {
   const unsealed = javascriptParent(analysis);
   const sealedResult = freezeJsonSnapshot(structuredClone(analysis));
   const sealed: AnalysisViewParent = {
@@ -2321,6 +2246,12 @@ it("paginates multi-bucket JavaScript facts with exact parity across kinds, path
     normalizedResult: sealedResult,
   };
   const sealedNodes = (sealedResult as typeof analysis).graph.nodes;
+  return { analysis, unsealed, sealedResult, sealed, sealedNodes };
+};
+
+it("paginates multi-bucket JavaScript facts with exact parity across kinds, paths, and combined filters", () => {
+  const { analysis, unsealed, sealedResult, sealed, sealedNodes } =
+    factViewParents();
 
   const whereModes: readonly {
     readonly paths?: readonly string[];
@@ -2476,15 +2407,8 @@ it("matches unindexed output across large-offset multi-bucket seek thresholds", 
     nodes: [base.graph.nodes[0]!, ...nodes],
     edges: [],
   });
-  const analysis = analysisViewBindJavaScriptGraphs(base, graph);
-  const unsealed = javascriptParent(analysis);
-  const sealedResult = freezeJsonSnapshot(structuredClone(analysis));
-  const sealed: AnalysisViewParent = {
-    ...unsealed,
-    sealedResult: true,
-    normalizedResult: sealedResult,
-  };
-  const sealedNodes = (sealedResult as typeof analysis).graph.nodes;
+  const { analysis, unsealed, sealedResult, sealed, sealedNodes } =
+    factViewParents(analysisViewBindJavaScriptGraphs(base, graph));
   const total = 640; // 160 * 4 across 9 (kind, path) buckets; seekThreshold = max(64, 9 * 8) = 72
 
   for (const [offset, limit] of [
@@ -2515,15 +2439,8 @@ it("matches unindexed output across large-offset multi-bucket seek thresholds", 
 });
 
 it("handles missing buckets, deduplicated filters, and single-bucket fallback", () => {
-  const analysis = interleavedFactsJavaScriptAnalysis();
-  const unsealed = javascriptParent(analysis);
-  const sealedResult = freezeJsonSnapshot(structuredClone(analysis));
-  const sealed: AnalysisViewParent = {
-    ...unsealed,
-    sealedResult: true,
-    normalizedResult: sealedResult,
-  };
-  const sealedNodes = (sealedResult as typeof analysis).graph.nodes;
+  const { analysis, unsealed, sealedResult, sealed, sealedNodes } =
+    factViewParents();
 
   const edgeViews: readonly AnalysisViewRequest[] = [
     // Missing filter values mixed with populated multi-bucket filters
@@ -2585,15 +2502,8 @@ it("handles missing buckets, deduplicated filters, and single-bucket fallback", 
 });
 
 it("enforces limit boundaries and filter-order determinism across cold and warm caches", () => {
-  const analysis = interleavedFactsJavaScriptAnalysis();
-  const unsealed = javascriptParent(analysis);
-  const sealedResult = freezeJsonSnapshot(structuredClone(analysis));
-  const sealed: AnalysisViewParent = {
-    ...unsealed,
-    sealedResult: true,
-    normalizedResult: sealedResult,
-  };
-  const sealedNodes = (sealedResult as typeof analysis).graph.nodes;
+  const { analysis, unsealed, sealedResult, sealed, sealedNodes } =
+    factViewParents();
 
   // Schema rejects limit: 0
   expect(
@@ -2718,10 +2628,8 @@ it("caches sealed inspect_byte_entropy and analyze_function parents across repea
       true,
     );
     expect(
-      projectAnalysisView(
-        { ...sealedNative },
-        { kind: "native", facet: "procedure", offset: 0, limit: 64 },
-      ).ok,
+      projectAnalysisView({ ...sealedNative }, nativePage("procedure", 0, 64))
+        .ok,
     ).toBe(true);
     expect(dossierSpy).toHaveBeenCalledTimes(1);
   } finally {

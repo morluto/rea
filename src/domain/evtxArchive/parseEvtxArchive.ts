@@ -14,6 +14,7 @@ import {
 const CHUNK_MAGIC = "ElfChnk\u0000";
 
 const EMPTY_CHUNK_SLOT = Buffer.alloc(EVTX_ARCHIVE_CHUNK_BYTES);
+const RECORD_ENDPOINTS = ["first", "last"] as const;
 const FILE_HEADER_BYTES = 128;
 const CHUNK_HEADER_BYTES = 512;
 const RECORD_HEADER_BYTES = 24;
@@ -410,28 +411,19 @@ export const parseEvtxArchive = (
     const statedFirstRecordId = readRecordId(reader(chunk), 0x18);
     const statedLastRecordId = readRecordId(reader(chunk), 0x20);
     const inventory = readChunk(chunk, index, index, state);
-    if (
-      inventory.first_event_record_id !== null &&
-      statedFirstRecordId !== inventory.first_event_record_id
-    )
-      diagnose(
-        state,
-        index,
-        null,
-        "first-record-id-mismatch",
-        `Chunk at position ${index} states its first record identifier is ${statedFirstRecordId}, but the first record reads ${inventory.first_event_record_id}.`,
-      );
-    if (
-      inventory.last_event_record_id !== null &&
-      statedLastRecordId !== inventory.last_event_record_id
-    )
-      diagnose(
-        state,
-        index,
-        null,
-        "last-record-id-mismatch",
-        `Chunk at position ${index} states its last record identifier is ${statedLastRecordId}, but the last record reads ${inventory.last_event_record_id}.`,
-      );
+    for (const endpoint of RECORD_ENDPOINTS) {
+      const observed = inventory[`${endpoint}_event_record_id`];
+      const stated =
+        endpoint === "first" ? statedFirstRecordId : statedLastRecordId;
+      if (observed !== null && stated !== observed)
+        diagnose(
+          state,
+          index,
+          null,
+          `${endpoint}-record-id-mismatch`,
+          `Chunk at position ${index} states its ${endpoint} record identifier is ${stated}, but the ${endpoint} record reads ${observed}.`,
+        );
+    }
     // A mismatched header checksum stays visible in `chunks[].checksum`, but
     // the summary view omits `chunks`, so an analyst reading only the summary
     // would see zero diagnostics and complete coverage over a chunk whose

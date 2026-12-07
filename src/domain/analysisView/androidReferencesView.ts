@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
@@ -25,7 +26,6 @@ import {
 import {
   boundedViewLimitations,
   byteBoundedItemsPage,
-  completeWithinViewCoverage,
 } from "./analysisViewCoverage.js";
 import {
   ownedView,
@@ -275,13 +275,7 @@ export const projectAndroidReferencesView = (
     ],
   };
   if (admitted.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view: admitted,
-      summary: summarize(trace),
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, admitted, summarize(trace));
   const view = admitted;
   const { references, engine: _engine, ...target } = trace;
   const context = {

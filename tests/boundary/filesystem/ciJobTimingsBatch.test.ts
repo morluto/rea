@@ -11,6 +11,11 @@ const batchScript = fileURLToPath(
   new URL("../../../scripts/ci/job-timings-batch.mjs", import.meta.url),
 );
 
+const readBatchManifest = async (outputDirectory: string) =>
+  JSON.parse(
+    await readFile(join(outputDirectory, "batch-manifest.json"), "utf8"),
+  );
+
 it("collects the latest attempt for recent completed CI and Release runs into a bounded manifest", async () => {
   const recent = new Date().toISOString();
   const fixture = await createFixture([
@@ -50,12 +55,7 @@ it("collects the latest attempt for recent completed CI and Release runs into a 
     completedJobs(41, 1, "Cancelled lane", "cancelled", recent, 30),
   ]);
   const result = await runBatch(fixture);
-  const manifest = JSON.parse(
-    await readFile(
-      join(fixture.outputDirectory, "batch-manifest.json"),
-      "utf8",
-    ),
-  );
+  const manifest = await readBatchManifest(fixture.outputDirectory);
   const calls = JSON.parse(await readFile(fixture.calls, "utf8"));
 
   for (const workflow of ["ci.yml", "release.yml"])
@@ -169,12 +169,7 @@ it("counts only confirmed prediction attempts and assigned portable runner time"
     [{ jobs }],
   ]);
   await runBatch(fixture);
-  const manifest = JSON.parse(
-    await readFile(
-      join(fixture.outputDirectory, "batch-manifest.json"),
-      "utf8",
-    ),
-  );
+  const manifest = await readBatchManifest(fixture.outputDirectory);
   expect(manifest.runs[0].selectionShadow).toEqual({
     measuredSeconds: 90,
     unknownJobs: 1,
@@ -202,12 +197,7 @@ it("records listing and per-run errors without claiming complete coverage", asyn
     { jobs: "malformed" },
   ]);
   await runBatch(fixture);
-  const manifest = JSON.parse(
-    await readFile(
-      join(fixture.outputDirectory, "batch-manifest.json"),
-      "utf8",
-    ),
-  );
+  const manifest = await readBatchManifest(fixture.outputDirectory);
   expect(manifest.selection.exhaustive).toBe(false);
   expect(manifest.errors).toMatchObject([
     { scope: "workflow:Release" },
@@ -253,12 +243,7 @@ it("retains a partial manifest when its collection budget is exhausted", async (
     ],
     { cwd: fixture.directory, env: fixtureEnvironment(fixture) },
   );
-  const manifest = JSON.parse(
-    await readFile(
-      join(fixture.outputDirectory, "batch-manifest.json"),
-      "utf8",
-    ),
-  );
+  const manifest = await readBatchManifest(fixture.outputDirectory);
   expect(manifest.coverage).toMatchObject({
     selectedRuns: 2,
     collectedRuns: 0,

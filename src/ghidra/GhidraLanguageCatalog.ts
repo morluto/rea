@@ -1,3 +1,4 @@
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import { readFile, readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -88,12 +89,7 @@ const languageDirectories = async (
     try {
       modules = await readdir(join(installDir, root));
     } catch (cause: unknown) {
-      if (
-        cause instanceof Error &&
-        "code" in cause &&
-        (cause.code === "ENOENT" || cause.code === "ENOTDIR")
-      )
-        continue;
+      if (isMissingPathError(cause)) continue;
       throw cause;
     }
     for (const module of modules.sort())
@@ -223,12 +219,7 @@ const discoverLanguageDefinitionFiles = async (
         entries = await readdir(directory);
       } catch (cause: unknown) {
         // A module may contain no language directory; inability to read one is not absence.
-        if (
-          cause instanceof Error &&
-          "code" in cause &&
-          (cause.code === "ENOENT" || cause.code === "ENOTDIR")
-        )
-          return;
+        if (isMissingPathError(cause)) return;
         throw cause;
       }
       const ldefs: string[] = [];

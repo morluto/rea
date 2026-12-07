@@ -288,6 +288,33 @@ rea extract-artifact /absolute/path/App.g.resources --output-root /absolute/path
 Serialized objects are listed by type and never deserialized. See
 [.NET resource sets](../guides/managed/dotnet-resources.md).
 
+Decode an extracted `.baml` view's element tree, names, bindings and resource
+references without loading WPF:
+
+```bash
+rea inspect-baml /absolute/path/resources/views/mainwindow.baml --json
+```
+
+See [WPF BAML documents](../guides/managed/baml.md).
+
+Recover the protobuf descriptors a managed assembly embeds, and a
+FileDescriptorSet for decoding captured payloads:
+
+```bash
+rea recover-protobuf-descriptors /absolute/path/App.Client.dll --json
+```
+
+See [protobuf descriptors](../guides/managed/protobuf-descriptors.md).
+
+List a managed assembly's enums, the enum constants its calls pass, and its
+GUID literals:
+
+```bash
+rea inventory-managed-features /absolute/path/App.exe --json
+```
+
+See [feature inventory](../guides/managed/feature-inventory.md).
+
 ## SQLite snapshots
 
 For a local database snapshot, use `rea inspect-sqlite-database PATH --json`.
@@ -678,6 +705,7 @@ Rust or configuring a disassembler:
 
 ```bash
 rea inspect-rust-binary /absolute/path/to/program --json
+rea inspect-uniffi-library /absolute/path/to/engine.dll --json
 ```
 
 The same workflow reports package names, versions, sources, the root package,

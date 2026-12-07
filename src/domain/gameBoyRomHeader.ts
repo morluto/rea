@@ -144,7 +144,7 @@ export const registerGameBoyTestLogo = (logo: Uint8Array): void => {
   testTopHalves.add(top);
 };
 
-const hex = (value: number, digits: number): string =>
+export const hex = (value: number, digits: number): string =>
   `0x${value.toString(16).padStart(digits, "0")}`;
 
 /** Printable ASCII before the first NUL; any other byte renders as `?`. */

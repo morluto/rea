@@ -74,6 +74,18 @@ export class BinaryFormatFailure extends ParseFailureError<FormatTargetFailureKi
   }
 }
 
+/** Reject a malformed native structure without more specific source facts. */
+export function rejectMalformedBinary(message: string): never {
+  throw new BinaryFormatFailure("malformed", message);
+}
+
+/** Convert a native field only when the host can represent it exactly. */
+export const exactBinaryNumber = (value: bigint, label: string): number => {
+  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
+    rejectMalformedBinary(`${label} exceeds exact host precision`);
+  return Number(value);
+};
+
 /** A missing file span is a candidate miss; conflicting owners are malformed. */
 export class BinaryMappingFailure extends BinaryFormatFailure {
   constructor(

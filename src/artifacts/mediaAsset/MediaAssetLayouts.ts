@@ -14,7 +14,7 @@ import type {
   VulkanPipelineCacheMetadata,
 } from "../../domain/formatMetadata/mediaAssetMetadata.js";
 import { BinaryReader } from "../../domain/binaryContainer.js";
-import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
+import { decodeUtf8PreservingBomOrNull } from "../../domain/strictUtf8.js";
 import type { MediaAssetReaderLimits } from "../../domain/artifactReaderLimits.js";
 import { artifactReaderLimitFailure } from "../../resources/index.js";
 import { byteToHex } from "../../kernel/byteToHex.js";
@@ -31,6 +31,13 @@ export type MediaAssetLayout<Metadata> = AssetLayout<
   Metadata,
   MediaAssetRegion
 >;
+
+const region = (
+  path: string,
+  role: MediaAssetRegion["role"],
+  offset: number,
+  length: number,
+): MediaAssetRegion => ({ path, role, index: 0, offset, length });
 
 /**
  * Admit one more listed region against `artifact_limits.media_asset.
@@ -207,7 +214,7 @@ export const oggOpusLayout = async (
   const limitations: string[] = [];
   let at = 0;
   let cutOff: OggPageCutOff | undefined;
-  let tagsPacketOpen = false;
+  let lastCommentPage: OggPageRecord | undefined;
   let tagsComplete = false;
   let otherStreamPages = 0;
   let secondPacketNotTags = false;
@@ -252,8 +259,24 @@ export const oggOpusLayout = async (
       continue;
     }
 
+    // Check packet continuity before reading any of the next page's payload.
+    if (lastCommentPage !== undefined) {
+      if ((page.headerType & OGG_CONTINUED_PACKET) === 0) {
+        limitations.push(
+          `The page at offset ${String(page.offset)} does not set the continued-packet flag for OpusTags.`,
+        );
+        break;
+      }
+      const expectedSequence = (lastCommentPage.sequence + 1) >>> 0;
+      if (page.sequence !== expectedSequence) {
+        limitations.push(
+          `OpusTags expected Ogg page sequence ${String(expectedSequence)} but found ${String(page.sequence)} at offset ${String(page.offset)}.`,
+        );
+        break;
+      }
+    }
     const prefixLength =
-      !tagsPacketOpen && page.packetLength < OPUS_TAGS.length
+      lastCommentPage === undefined && page.packetLength < OPUS_TAGS.length
         ? 0
         : Math.min(page.packetLength, TAGS_PREFIX_LIMIT - tagsPrefixBytes);
     const chunk =
@@ -264,29 +287,24 @@ export const oggOpusLayout = async (
       cutOff = { kind: "truncated", requiredEnd: page.offset + page.length };
       break;
     }
-    if (!tagsPacketOpen) {
-      if (
-        chunk === undefined ||
+    if (
+      lastCommentPage === undefined &&
+      (chunk === undefined ||
         chunk.length < OPUS_TAGS.length ||
-        !chunk.subarray(0, OPUS_TAGS.length).equals(OPUS_TAGS)
-      ) {
-        // RFC 7845 section 3 requires OpusTags as the stream's second packet.
-        secondPacketNotTags = true;
-        limitations.push(
-          `The Opus stream's second packet, on the page at offset ${String(page.offset)}, is not OpusTags; no comment header was read.`,
-        );
-        break;
-      }
-      tagsPacketOpen = true;
-    } else if ((page.headerType & OGG_CONTINUED_PACKET) === 0) {
+        !chunk.subarray(0, OPUS_TAGS.length).equals(OPUS_TAGS))
+    ) {
+      // RFC 7845 section 3 requires OpusTags as the stream's second packet.
+      secondPacketNotTags = true;
       limitations.push(
-        `The OpusTags packet continues onto the page at offset ${String(page.offset)}, but that page does not set the continued-packet flag.`,
+        `The Opus stream's second packet, on the page at offset ${String(page.offset)}, is not OpusTags; no comment header was read.`,
       );
+      break;
     }
     if (chunk !== undefined) {
       tagsPrefixChunks.push(chunk);
       tagsPrefixBytes += chunk.length;
     }
+    lastCommentPage = page;
     pages.push(page);
     at = page.offset + page.length;
     if (!page.continues) {
@@ -313,7 +331,7 @@ export const oggOpusLayout = async (
       "The OpusHead page carries more than the single OpusHead packet RFC 7845 allows; only the OpusHead packet was read.",
     );
   // Completing OpusTags ends the walk immediately after retaining that page.
-  const lastTagsPage = tagsComplete ? pages.at(-1) : undefined;
+  const lastTagsPage = tagsComplete ? lastCommentPage : undefined;
   if (lastTagsPage !== undefined && lastTagsPage.bytesAfterFirstPacket > 0)
     limitations.push(
       `The page at offset ${String(lastTagsPage.offset)} that ends OpusTags also starts another packet; RFC 7845 requires audio to begin on a fresh page.`,
@@ -327,7 +345,12 @@ export const oggOpusLayout = async (
       `${String(otherStreamPages)} examined page(s) belong to other logical streams; they are listed as pages and not interpreted.`,
     );
 
-  if (tagsPacketOpen && !tagsComplete && !truncated && at >= fileSize)
+  if (
+    lastCommentPage !== undefined &&
+    !tagsComplete &&
+    !truncated &&
+    at >= fileSize
+  )
     // A finished page still declared packet continuation past EOF.
     truncated = true;
 
@@ -357,7 +380,7 @@ export const oggOpusLayout = async (
   const mappingFamily = head.u8(18);
 
   let vendor: string | null = null;
-  if (tagsPacketOpen) {
+  if (tagsComplete) {
     // Only the packet prefix that holds the vendor is assembled; comment
     // payloads, which may be large pictures, stay in their page regions.
     const tagsPrefix = Buffer.concat(tagsPrefixChunks, tagsPrefixBytes);
@@ -377,17 +400,15 @@ export const oggOpusLayout = async (
         limitations.push(
           `The OpusTags vendor string declares ${String(vendorLength)} bytes, but only ${String(tagsPrefix.length - 12)} were examined; the vendor was not read.`,
         );
-      else
-        try {
-          vendor = decodeStrictUtf8(
-            tagsPrefix.subarray(12, 12 + vendorLength),
-            "preserve",
-          );
-        } catch {
+      else {
+        vendor = decodeUtf8PreservingBomOrNull(
+          tagsPrefix.subarray(12, 12 + vendorLength),
+        );
+        if (vendor === null)
           limitations.push(
             "The OpusTags vendor string is not valid UTF-8, which RFC 7845 requires; the vendor fact was omitted.",
           );
-        }
+      }
     }
   }
 
@@ -399,15 +420,16 @@ export const oggOpusLayout = async (
     offset: page.offset,
     length: page.length,
   }));
-  let regionsExamined: "complete" | "unknown" = "complete";
   let declaredEnd = pageEnd;
   // RFC 7845 requires an OpusTags packet; a file that ends before it holds
   // an incomplete header, not a complete stream.
   const endedBeforeTags =
-    !truncated && !tagsPacketOpen && !secondPacketNotTags && at >= fileSize;
+    !truncated &&
+    lastCommentPage === undefined &&
+    !secondPacketNotTags &&
+    at >= fileSize;
   if (endedBeforeTags) {
     truncated = true;
-    regionsExamined = "unknown";
     limitations.push(
       `The file ends at offset ${String(fileSize)} before the OpusTags packet RFC 7845 requires after OpusHead.`,
     );
@@ -415,15 +437,11 @@ export const oggOpusLayout = async (
     limitations.push(
       `An Ogg page at offset ${String(at)} is cut off; later pages were not listed.`,
     );
-    regionsExamined = "unknown";
-  } else if (tagsPacketOpen && !tagsComplete) {
-    regionsExamined = "unknown";
+  } else if (lastCommentPage !== undefined && !tagsComplete) {
     limitations.push(
       `OpusTags still continues at offset ${String(pageEnd)}; later bytes were not classified as audio.`,
     );
-  } else if (!tagsComplete) {
-    regionsExamined = "unknown";
-  } else if (pageEnd < fileSize) {
+  } else if (tagsComplete && pageEnd < fileSize) {
     // Bytes after the identification/comment pages are the opaque audio stream.
     regions.push({
       path: "audio.bin",
@@ -438,7 +456,8 @@ export const oggOpusLayout = async (
   const extent =
     truncated || fitted.extent === "truncated"
       ? "truncated"
-      : fitted.extent === "trailing-bytes" || (tagsPacketOpen && !tagsComplete)
+      : fitted.extent === "trailing-bytes" ||
+          (lastCommentPage !== undefined && !tagsComplete)
         ? "trailing-bytes"
         : "consistent";
   return {
@@ -463,7 +482,7 @@ export const oggOpusLayout = async (
     },
     regions: fitted.regions,
     limitations: [...limitations, ...fitted.limitations],
-    regionsExamined,
+    regionsExamined: tagsComplete && !truncated ? "complete" : "unknown",
   };
 };
 
@@ -816,23 +835,13 @@ export const bink2Layout = (
   const tableBytes = (frameCount + 1) * 4;
   const framesOffset = tableOffset + tableBytes;
   const tableBeyondDeclaredEnd = framesOffset > declaredEnd;
-  const regions: MediaAssetRegion[] = [
-    {
-      path: "frame-offsets.bin",
-      role: "frame-offset-table",
-      index: 0,
-      offset: tableOffset,
-      length: tableBytes,
-    },
+  const regions = [
+    region("frame-offsets.bin", "frame-offset-table", tableOffset, tableBytes),
   ];
   if (framesOffset < declaredEnd)
-    regions.push({
-      path: "frames.bin",
-      role: "frames",
-      index: 0,
-      offset: framesOffset,
-      length: declaredEnd - framesOffset,
-    });
+    regions.push(
+      region("frames.bin", "frames", framesOffset, declaredEnd - framesOffset),
+    );
   const fitted = fitRegions("bink2", regions, fileSize, declaredEnd);
   return {
     metadata: {
@@ -894,23 +903,11 @@ export const vulkanPipelineCacheLayout = (
   const uuid = header.subarray(16, 32).toString("hex");
   const opaqueOffset = headerSize;
   const opaqueBytes = Math.max(0, fileSize - opaqueOffset);
-  const regions: MediaAssetRegion[] = [
-    {
-      path: "header.bin",
-      role: "header",
-      index: 0,
-      offset: 0,
-      length: headerSize,
-    },
-  ];
+  const regions = [region("header.bin", "header", 0, headerSize)];
   if (opaqueBytes > 0)
-    regions.push({
-      path: "opaque.bin",
-      role: "opaque-body",
-      index: 0,
-      offset: opaqueOffset,
-      length: opaqueBytes,
-    });
+    regions.push(
+      region("opaque.bin", "opaque-body", opaqueOffset, opaqueBytes),
+    );
   const fitted = fitRegions(
     "vulkan-pipeline-cache",
     regions,

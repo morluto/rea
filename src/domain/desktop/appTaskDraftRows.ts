@@ -109,24 +109,14 @@ export const rowSuggestions = (
     const newRows = indexRows(table);
     for (const [id, row] of newRows.keyed) {
       const previous = oldRows.keyed.get(id);
-      if (previous === undefined)
-        push(
-          "row_present",
-          rowWhere(table, row, (column) => !table.key.includes(column)),
-        );
-      else
-        push(
-          "row_present",
-          rowWhere(
-            table,
-            row,
-            (column) =>
+      const includeColumn =
+        previous === undefined
+          ? (column: string) => !table.key.includes(column)
+          : (column: string) =>
               table.key.includes(column) ||
               JSON.stringify(row[table.columns.indexOf(column)]) !==
-                JSON.stringify(previous[old.columns.indexOf(column)]),
-          ),
-          previous,
-        );
+                JSON.stringify(previous[old.columns.indexOf(column)]);
+      push("row_present", rowWhere(table, row, includeColumn), previous);
     }
     for (const [id, row] of oldRows.keyed)
       if (!newRows.keyed.has(id))

@@ -4,16 +4,11 @@ import { peImportsSchema } from "../native/peImports.js";
 import { ok } from "../result.js";
 import { artifactSummaryViewFields } from "./analysisViewBase.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
-  createAnalysisViewResultReader,
+  createSummaryReportReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
+import type { AdmittedView } from "./analysisViewShape.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 
 /**
@@ -52,19 +47,19 @@ export const peImportsSummarySchema = peImportsSchema
     limitation_count: count,
   });
 
-const readReport = createAnalysisViewResultReader(peImportsSchema);
+const readReport = createSummaryReportReader(
+  peImportsSchema,
+  "PE import Evidence supports the summary view.",
+);
 
 /** Summarize retained PE import facts without reopening the image. */
 export const projectPeImportsView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
 ) => {
-  const view = ownedView<SummaryAnalysisView>(admitted, "summary");
-  if (view === undefined)
-    return invalidAnalysisView("PE import Evidence supports the summary view.");
-  const parsed = readReport(parent);
+  const parsed = readReport(parent, admitted);
   if (!parsed.ok) return parsed;
-  const report = parsed.value;
+  const { view, report } = parsed.value;
   const rows = (["imports", "delay_imports"] as const).flatMap((table) =>
     report[table].map(({ name, functions }) => ({
       name,
