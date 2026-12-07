@@ -1207,6 +1207,7 @@
 * reuse canonical change-graph edge ordering ([#17775](https://github.com/morluto/rea/issues/17775)) ([cf096c7](https://github.com/morluto/rea/commit/cf096c71b75afd28784989850ee77bd09406c5b5))
 * reuse canonical equality for function comparison ([#17752](https://github.com/morluto/rea/issues/17752)) ([3534ba8](https://github.com/morluto/rea/commit/3534ba835b3aec8edae5ab24f2ba471980b6bee4))
 * reuse canonical ordering for ledger unknowns ([#17657](https://github.com/morluto/rea/issues/17657)) ([85e419a](https://github.com/morluto/rea/commit/85e419a68eaf53570cbb22c596ce8b636570720e))
+* reuse complete report summary construction ([#17866](https://github.com/morluto/rea/issues/17866)) ([87b8402](https://github.com/morluto/rea/commit/87b8402710272d974be8ef072ab1b452b3e340ac))
 * reuse description sample byte bound ([#17698](https://github.com/morluto/rea/issues/17698)) ([fe675dd](https://github.com/morluto/rea/commit/fe675dd3a2931a9e32334b4b11fbcb363e08d755))
 * reuse environment recorded-read counts ([#17784](https://github.com/morluto/rea/issues/17784)) ([b17a560](https://github.com/morluto/rea/commit/b17a5604ec815fb7db9d20019385774d5fe8ee94))
 * reuse EVTX and native trace summary readers ([#17856](https://github.com/morluto/rea/issues/17856)) ([b8f0621](https://github.com/morluto/rea/commit/b8f06219ff6653dece19a23e9666e68a9cabb304))
