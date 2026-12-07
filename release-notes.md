@@ -1310,6 +1310,7 @@
 * share retained artifact summary envelopes ([#17787](https://github.com/morluto/rea/issues/17787)) ([d1e396f](https://github.com/morluto/rea/commit/d1e396f0e01ebcfa9e9333341006d8da17ad2efc))
 * share retained source-map grouping keys ([#17741](https://github.com/morluto/rea/issues/17741)) ([70581c4](https://github.com/morluto/rea/commit/70581c41e6e0f0a9e00f293b302b8e75a237f244))
 * share runtime reconciliation counts ([#17680](https://github.com/morluto/rea/issues/17680)) ([82552dd](https://github.com/morluto/rea/commit/82552ddbed8bdfd740f3982d7e7e4997a09aad15))
+* share Rust dependency section note guard ([#17823](https://github.com/morluto/rea/issues/17823)) ([3fbfb02](https://github.com/morluto/rea/commit/3fbfb02077021264085f0afad0799c59fa92ed65))
 * share semantic graph bucket ordering ([#17704](https://github.com/morluto/rea/issues/17704)) ([46c1fe2](https://github.com/morluto/rea/commit/46c1fe25a2f9073b1f8eae58e42efb040a2f01fc))
 * share semantic property slot writes ([#17713](https://github.com/morluto/rea/issues/17713)) ([6f6a6a4](https://github.com/morluto/rea/commit/6f6a6a44f5d48fe189f2563954095f13610c7add))
 * share source-map declaration count increments ([#17696](https://github.com/morluto/rea/issues/17696)) ([c0e4a24](https://github.com/morluto/rea/commit/c0e4a24c4953c61d7973442280773975df7f5e8b))
