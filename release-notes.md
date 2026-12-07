@@ -2304,6 +2304,7 @@
 * share the macOS package empty CPIO member fixture ([#17864](https://github.com/morluto/rea/issues/17864)) ([61dd419](https://github.com/morluto/rea/commit/61dd419340782172e86ddc82a0121ed539cec01a))
 * share the normalized browser report fixture ([#17650](https://github.com/morluto/rea/issues/17650)) ([7cea620](https://github.com/morluto/rea/commit/7cea620168486561bcb262d21b8bf34aff06a85f))
 * share the OCI index fixture descriptor writer ([#17793](https://github.com/morluto/rea/issues/17793)) ([59dd736](https://github.com/morluto/rea/commit/59dd73610b3a431b8c83ea841e35bae9b146f36c))
+* share the reconstruction call diagnostic fixture ([#17923](https://github.com/morluto/rea/issues/17923)) ([9488e0a](https://github.com/morluto/rea/commit/9488e0a00919ebafce02e70a4a81339356e29377))
 * share the web bundle containment source fixture ([#17872](https://github.com/morluto/rea/issues/17872)) ([8ad2958](https://github.com/morluto/rea/commit/8ad2958f29619dcf53060b50a9eeb1d1a0856455))
 * share UEFI result assertions ([#17753](https://github.com/morluto/rea/issues/17753)) ([16e493d](https://github.com/morluto/rea/commit/16e493dde2b41a462211f6548b1e2ec4e3bb3046))
 * share unnamed reference comparison fixtures ([#17708](https://github.com/morluto/rea/issues/17708)) ([f2c4dbd](https://github.com/morluto/rea/commit/f2c4dbd4549a662a9860e1cfba05cab2a5db196d))
