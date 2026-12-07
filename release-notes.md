@@ -445,6 +445,7 @@
 * **artifacts:** share recognizer claim mapping ([#15807](https://github.com/morluto/rea/issues/15807)) ([d071d24](https://github.com/morluto/rea/commit/d071d240febdda356d1f8b3f28fdaa28b8970067))
 * **artifacts:** share stable chunk option types ([#17000](https://github.com/morluto/rea/issues/17000)) ([fab10a3](https://github.com/morluto/rea/commit/fab10a360964f976f42c526d78f9bd11b3ba3e83))
 * **artifacts:** share stored record comparison ([#15493](https://github.com/morluto/rea/issues/15493)) ([e62fb2c](https://github.com/morluto/rea/commit/e62fb2cf494800f9ce716f2cdb450e96cec1b90b))
+* **artifacts:** share unavailable inventory coverage ([#17877](https://github.com/morluto/rea/issues/17877)) ([0bda220](https://github.com/morluto/rea/commit/0bda220966c391ff4657fd2a3a9950d5a5597312))
 * **artifacts:** share unavailable JavaScript evidence construction ([#15821](https://github.com/morluto/rea/issues/15821)) ([26756f3](https://github.com/morluto/rea/commit/26756f3c28f4252da03549440eb0c487e6cbd6e6))
 * **asn1:** share constructed BER child traversal ([#16895](https://github.com/morluto/rea/issues/16895)) ([92c1a57](https://github.com/morluto/rea/commit/92c1a577fe7edf52787a731e4c8d8641d4cc496f))
 * **audit:** derive readonly Linux metadata from schemas ([#16654](https://github.com/morluto/rea/issues/16654)) ([a05ea54](https://github.com/morluto/rea/commit/a05ea5413004505bacd81c54555599af2f6933d5))
