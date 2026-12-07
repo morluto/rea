@@ -1,3 +1,7 @@
+import {
+  byteBoundedItemsPageOwner,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
@@ -296,13 +300,29 @@ export const projectWebExecutionView = (
   const view = admitted;
   const pageContext = { ...shared, ...pageContextOf(report) };
   switch (view.collection) {
-    case "functions":
-      return selectedReportView(
-        pageContext,
-        view,
-        {},
-        selectFunctionRows(report, view),
+    case "functions": {
+      const { rows, total } = selectFunctionRows(report, view);
+      // Function selection already applies the filtered offset across scripts.
+      // Fit that candidate page, then retain the total for its continuation.
+      const selected = selectByteBoundedViewRows(
+        rows,
+        { offset: 0, limit: view.limit },
+        { matches: undefined, project: (row) => row },
+        byteBoundedItemsPageOwner(parent.evidenceId, "web execution function", {
+          ...pageContext,
+          kind: view.kind,
+          view,
+        }),
       );
+      return selected.ok
+        ? selectedReportView(
+            pageContext,
+            view,
+            {},
+            { rows: selected.value.rows, total },
+          )
+        : selected;
+    }
     case "requests": {
       const methods = filterSet(view.methods);
       const rows = selectViewRows(

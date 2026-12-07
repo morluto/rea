@@ -1,4 +1,5 @@
 import { expect, it, onTestFinished } from "vitest";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { WebRuntimeService } from "../../../src/application/WebRuntimeService.js";
 import { CdpWebRuntimeProvider } from "../../../src/browser/execution/CdpWebRuntimeProvider.js";
 import { webExecutionPageViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/webExecutionSummarySchemas.js";
@@ -202,4 +203,84 @@ it("returns a small execution observation inline unless summary is requested", a
       parent_operation: "observe_web_execution",
     },
   });
+});
+
+it("continues large executed-function pages within the view byte budget", async () => {
+  const count = 40;
+  const longName = "f".repeat(32 * 1024);
+  const browser = await startRuntimeBrowser({
+    commandResult: (command, origin) =>
+      command.method === "Profiler.takePreciseCoverage"
+        ? {
+            timestamp: 13,
+            result: [
+              {
+                scriptId: "script-a",
+                url: `${origin}/same.js`,
+                functions: Array.from({ length: count + 1 }, (_, index) => ({
+                  functionName: `${longName}${index}`,
+                  isBlockCoverage: true,
+                  ranges: [
+                    {
+                      startOffset: 0,
+                      endOffset: 8,
+                      count: index === 0 ? 0 : 1,
+                    },
+                  ],
+                })),
+              },
+            ],
+          }
+        : undefined,
+  });
+  onTestFinished(() => browser.close());
+  const { client } = await createApplicationMcpHarness({
+    serverOptions: {
+      webRuntime: new WebRuntimeService(new CdpWebRuntimeProvider()),
+    },
+    testDelivery: "budgeted",
+  });
+  const { call } = await listedEvidenceCaller(client);
+  const summary = await call("observe_web_execution", {
+    cdp_endpoint: browser.endpoint,
+    target_id: "allowed-page",
+    observation_ms: 5,
+    detail: "summary",
+  });
+  const source = {
+    kind: "retained-evidence",
+    evidence_id: summary.evidence_links[0],
+  };
+  const read = async (offset: number) => {
+    const page = await call("inspect_analysis_view", {
+      source,
+      view: {
+        kind: "web-execution",
+        collection: "functions",
+        script_ids: ["script-a"],
+        executed_only: true,
+        offset,
+        limit: count,
+      },
+    });
+    expect(
+      Buffer.byteLength(JSON.stringify(page.normalized_result)),
+    ).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
+    return page.normalized_result as {
+      items: { function_index: number }[];
+      coverage: { total: number; next_offset: number | null };
+    };
+  };
+  const first = await read(0);
+  expect(first.items.length).toBeGreaterThan(0);
+  expect(first.items.length).toBeLessThan(count);
+  expect(first.coverage).toMatchObject({
+    total: count,
+    next_offset: first.items.length,
+  });
+  const last = await read(first.items.length);
+  expect(
+    [...first.items, ...last.items].map((row) => row.function_index),
+  ).toEqual(Array.from({ length: count }, (_, index) => index + 1));
+  expect(last.coverage).toMatchObject({ total: count, next_offset: null });
 });
