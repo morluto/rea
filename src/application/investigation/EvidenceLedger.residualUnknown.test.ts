@@ -97,6 +97,41 @@ const update = (
     ...overrides,
   });
 
+it.each(["record", "atomic"] as const)(
+  "reports the current head revision when %s creation collides after an update",
+  (mode) => {
+    const store = ledger();
+    const request = input(
+      "Does duplicate recovery retain the current revision?",
+    );
+    const created = store.recordUnknown(request, mutation("created"));
+    if (!created.ok) throw created.error;
+    const updated = store.updateUnknown(
+      update(created.value),
+      mutation("updated"),
+    );
+    if (!updated.ok) throw updated.error;
+    const before = store.export();
+    const duplicate =
+      mode === "record"
+        ? store.recordUnknown(request, mutation("duplicate"))
+        : store.recordWithUnknown(
+            evidence("addition"),
+            request,
+            mutation("duplicate"),
+          );
+    expect(duplicate.ok).toBe(false);
+    if (duplicate.ok)
+      throw new Error("expected duplicate creation to be refused");
+    expect(projectAnalysisError(duplicate.error).details).toMatchObject({
+      reason: "already-exists",
+      existing_unknown_id: updated.value.unknown_id,
+      current_revision: updated.value.revision,
+    });
+    expect(store.export()).toEqual(before);
+  },
+);
+
 describe("residual unknown registry reads and identity", () => {
   it("seals mutation Evidence without freezing caller-owned inputs", () => {
     const store = ledger();
@@ -295,6 +330,59 @@ describe("residual unknown dependency histories", () => {
   });
 });
 
+it("pages combined Unknown filters in ID order and sees revised heads", () => {
+  const store = ledger();
+  const rows = Array.from({ length: 12 }, (_, index) => {
+    const result = store.recordUnknown(
+      input(`Question ${String(index)}`, {
+        domain: index < 8 ? "protocol" : "other",
+        severity: index % 2 === 0 ? "high" : "low",
+      }),
+      mutation(`page-${String(index)}`),
+    );
+    if (!result.ok) throw result.error;
+    return result.value;
+  });
+  const matches = [rows[0]!, rows[2]!, rows[4]!, rows[6]!].sort((left, right) =>
+    left.unknown_id.localeCompare(right.unknown_id),
+  );
+  const query = {
+    status: "open",
+    severity: "high",
+    domain: "protocol",
+  } as const;
+  expect(store.listUnknownsPage({ ...query, offset: 1, limit: 1 })).toEqual({
+    items: matches.slice(1, 2),
+    total: 4,
+    offset: 1,
+    next_offset: 2,
+  });
+  expect(store.listUnknownsPage({ ...query, offset: 4, limit: 1 })).toEqual({
+    items: [],
+    total: 4,
+    offset: 4,
+    next_offset: null,
+  });
+  expect(store.listUnknownsPage({ ...query, offset: 9, limit: 1 })).toEqual({
+    items: [],
+    total: 4,
+    offset: 9,
+    next_offset: null,
+  });
+  expect(
+    store.updateUnknown(update(matches[0]!), mutation("page-revision")).ok,
+  ).toBe(true);
+  expect(store.listUnknownsPage({ ...query, limit: 1 })).toEqual({
+    items: matches.slice(1, 2),
+    total: 3,
+    offset: 0,
+    next_offset: 1,
+  });
+  expect(
+    store.listUnknowns({ ...query, status: "investigating" }),
+  ).toMatchObject([{ unknown_id: matches[0]!.unknown_id, revision: 2 }]);
+});
+
 describe("residual unknown registry resolution and history", () => {
   it("rejects inference for observed resolution, then accepts matching live evidence", () => {
     const store = ledger();
@@ -392,7 +480,16 @@ describe("residual unknown registry resolution and history", () => {
           index === 0 ? { ...unknown, question: "tampered" } : unknown,
         ),
       }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        issues: expect.arrayContaining([
+          expect.objectContaining({
+            path: ["unknowns", 0, "unknown_id"],
+            code: "custom",
+          }),
+        ]),
+      }),
+    );
   });
 
   it("merges independent histories commutatively and rejects divergent heads atomically", () => {
@@ -477,7 +574,16 @@ describe("residual unknown imported identity", () => {
     ]);
     const before = serializeEvidenceBundle(initialBundle);
 
-    expect(() => parseEvidenceBundle(invalidBundle)).toThrow();
+    expect(() => parseEvidenceBundle(invalidBundle)).toThrow(
+      expect.objectContaining({
+        issues: [
+          expect.objectContaining({
+            path: ["unknowns", 0, "unknown_id"],
+            code: "custom",
+          }),
+        ],
+      }),
+    );
     expect(store.import(invalidBundle).ok).toBe(false);
     expect(serializeEvidenceBundle(store.export())).toBe(before);
 

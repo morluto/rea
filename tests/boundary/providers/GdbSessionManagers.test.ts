@@ -88,9 +88,13 @@ describe("persistent debugger session managers", () => {
         version: FAKE_GDB_VERSION,
       });
 
+    const [owned] = fixtureOwner.ownedProcesses();
+    expect(owned?.observedExit()).toBeUndefined();
     const closed = await manager.close(started.value.session_id);
     expect(closed.ok).toBe(true);
     expect(manager.status(started.value.session_id)).toBeUndefined();
+    // The close itself stopped GDB, before the fixture owner's cleanup.
+    expect(owned?.observedExit()).toBeDefined();
   });
 
   it("recovers GDB commands after either runtime cap is reset to an invalid seed", async () => {
@@ -192,9 +196,10 @@ describe("persistent debugger session managers", () => {
           operation: "start_gdb_session",
           message: expect.stringContaining("automatic-loading disable command"),
           partialObservation: {
-            raw_result: {
+            normalized_result: {
               records: expect.arrayContaining([expect.stringContaining(reply)]),
             },
+            raw_result: null,
           },
         },
       });

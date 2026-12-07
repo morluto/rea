@@ -142,16 +142,16 @@ const assertNodeResolutionControls = (
     );
   expect(() =>
     createRequire(join(root, "missing.cjs")).resolve("./missing/"),
-  ).toThrow();
+  ).toThrow(expect.objectContaining({ code: "MODULE_NOT_FOUND" }));
   expect(() =>
     createRequire(join(root, "main.cts")).resolve("./folder.js/."),
-  ).toThrow();
+  ).toThrow(expect.objectContaining({ code: "MODULE_NOT_FOUND" }));
   expect(() =>
     createRequire(join(root, "only-bare.cjs")).resolve("./only/"),
-  ).toThrow();
+  ).toThrow(expect.objectContaining({ code: "MODULE_NOT_FOUND" }));
   expect(() =>
     createRequire(join(root, "invalid-manifest.cjs")).resolve("./broken"),
-  ).toThrow();
+  ).toThrow(expect.objectContaining({ code: "ERR_INVALID_PACKAGE_CONFIG" }));
   expect(createRequire(join(root, "escape.cjs")).resolve("../outside/")).toBe(
     outside,
   );

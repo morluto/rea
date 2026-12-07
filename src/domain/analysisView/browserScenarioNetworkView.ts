@@ -1,7 +1,8 @@
 import { z } from "zod";
 import type { RetainedBrowserScenarioCapture } from "../browserScenarioCapture.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
-import { compareAsciiStrings } from "../canonicalOrdering.js";
+import { incrementCount } from "../valueCounts.js";
+import { sortedCountEntries } from "./analysisViewCounts.js";
 
 const count = z.int().nonnegative();
 const statusClass = z
@@ -69,6 +70,9 @@ const transactionsByCapture = new WeakMap<
   readonly TransactionGroup[]
 >();
 
+const onlyValue = <T>(values: ReadonlySet<T>): T | undefined =>
+  values.size === 1 ? values.values().next().value : undefined;
+
 /** Keep all observed alternatives; one missing event never erases its transaction. */
 export const browserScenarioTransactionGroups = (
   capture: RetainedBrowserScenarioCapture,
@@ -101,20 +105,14 @@ export const browserScenarioTransactionGroups = (
   }
   const result = [...groups].map(
     ([transaction_id, group]): TransactionGroup => {
-      const status = group.statuses.values().next().value;
+      const status = onlyValue(group.statuses);
       return Object.freeze({
         transaction_id,
         source_item_indices: Object.freeze(group.indices),
-        origin:
-          group.origins.size === 1
-            ? (group.origins.values().next().value ?? null)
-            : null,
-        resource_type:
-          group.resourceTypes.size === 1
-            ? (group.resourceTypes.values().next().value ?? null)
-            : null,
+        origin: onlyValue(group.origins) ?? null,
+        resource_type: onlyValue(group.resourceTypes) ?? null,
         status_class:
-          group.statuses.size === 1 && status !== undefined
+          status !== undefined
             ? statusClass.parse(`${String(Math.floor(status / 100))}xx`)
             : group.statuses.size === 0 && group.failed
               ? "failed"
@@ -132,22 +130,6 @@ export const browserScenarioTransactionGroups = (
   if (reusable) transactionsByCapture.set(capture, result);
   return result;
 };
-
-const increment = <Key>(values: Map<Key, number>, key: Key): void => {
-  values.set(key, (values.get(key) ?? 0) + 1);
-};
-const sorted = <Key extends string | null>(
-  values: ReadonlyMap<Key, number>,
-): [Key, number][] =>
-  [...values].sort(([left], [right]) =>
-    left === right
-      ? 0
-      : left === null
-        ? -1
-        : right === null
-          ? 1
-          : compareAsciiStrings(left, right),
-  );
 
 /** Null selection/counts preserve legacy unknowns and unrequested network observation. */
 export const summarizeBrowserScenarioNetwork = (
@@ -174,9 +156,9 @@ export const summarizeBrowserScenarioNetwork = (
     if (!group.has_request) withoutRequest += 1;
     if (group.ambiguous) ambiguous += 1;
     if (group.failed) failed += 1;
-    increment(origins, group.origin);
-    increment(resources, group.resource_type);
-    increment(statuses, group.status_class);
+    incrementCount(origins, group.origin);
+    incrementCount(resources, group.resource_type);
+    incrementCount(statuses, group.status_class);
   }
   return {
     selected,
@@ -184,16 +166,18 @@ export const summarizeBrowserScenarioNetwork = (
     without_request: withoutRequest,
     ambiguous_transactions: ambiguous,
     failed_transactions: failed,
-    by_origin: sorted(origins).map(([origin, transactions]) => ({
+    by_origin: sortedCountEntries(origins).map(([origin, transactions]) => ({
       origin,
       transactions,
     })),
-    by_resource_type: sorted(resources).map(
+    by_resource_type: sortedCountEntries(resources).map(
       ([resource_type, transactions]) => ({ resource_type, transactions }),
     ),
-    by_status_class: sorted(statuses).map(([status_class, transactions]) => ({
-      status_class,
-      transactions,
-    })),
+    by_status_class: sortedCountEntries(statuses).map(
+      ([status_class, transactions]) => ({
+        status_class,
+        transactions,
+      }),
+    ),
   };
 };

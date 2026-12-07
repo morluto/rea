@@ -10,6 +10,8 @@ import {
   ArtifactPathRegistry,
   normalizeArtifactPath,
   ArtifactReaderFailure,
+  malformedArtifact,
+  truncatedArtifact,
   artifactFixedLimitFailure,
   artifactReaderLimitFailure,
   abortIfNeeded,
@@ -68,9 +70,10 @@ export const findDotnetBundleHeader = async (
       ).word(index - 8, 64);
       // HostWriter.IsBundle uses the first apphost marker. Later markers may
       // belong to embedded native apphosts, whose coordinates are not this host's.
-      if (offset === 0n) return null;
-      if (offset > BigInt(size - 12))
-        fail(".NET bundle header is outside the host file");
+      // An offset outside the host file cannot name a bundle header here, so treat
+      // the carrier as not holding a .NET bundle rather than aborting outer native
+      // classification.
+      if (offset === 0n || size < 12 || offset > BigInt(size - 12)) return null;
       return Number(offset);
     }
     return undefined;
@@ -124,14 +127,14 @@ export const readDotnetBundle = async (
   limits: DotnetBundleReaderLimits = DEFAULT_DOTNET_BUNDLE_READER_LIMITS,
 ): Promise<DotnetBundle> => {
   const cursor = new BundleCursor(handle, size, headerOffset, limits, signal);
-  const majorVersion = await cursor.u32();
-  const minorVersion = await cursor.u32();
+  const majorVersion = await cursor.readNumber("u32");
+  const minorVersion = await cursor.readNumber("u32");
   if (![1, 2, 6].includes(majorVersion) || minorVersion !== 0)
     throw new ArtifactReaderFailure(
       "unavailable",
       `Unsupported .NET bundle header ${majorVersion}.${minorVersion}; supported versions are 1.0, 2.0 and 6.0`,
     );
-  const count = await cursor.i32();
+  const count = await cursor.readNumber("i32");
   if (count < 0) fail(".NET bundle entry count is negative");
   // Include the bundle ID length prefix and, starting at v2, the two
   // configuration ranges and flags. Each row has a type and a path prefix.
@@ -168,15 +171,9 @@ export const readDotnetBundle = async (
   }
   const files: DotnetBundleFile[] = [];
   const paths = new ArtifactPathRegistry({
+    group: "dotnet_bundle",
     maxParts: limits.path_parts,
     maxNodes: limits.path_nodes,
-    limitFailure: (field, maximum, required) =>
-      artifactReaderLimitFailure(
-        `artifact_limits.dotnet_bundle.${field}`,
-        maximum,
-        "count",
-        required,
-      ),
   });
   let expandedBytes = 0n;
   for (let index = 0; index < count; index++) {
@@ -190,7 +187,7 @@ export const readDotnetBundle = async (
       fail(
         `.NET bundle entry crosses the manifest or file boundary (entry ${index + 1}, offset ${declaredOffset}, stored size ${declaredStoredSize})`,
       );
-    const fileType = await cursor.u8();
+    const fileType = await cursor.readNumber("u8");
     const path = await cursor.string((count - index - 1) * minimumEntry);
     const offset = Number(declaredOffset);
     const storedSize = Number(declaredStoredSize);
@@ -269,7 +266,16 @@ class BundleCursor {
 
   #requireRemaining(length: number): number {
     const remaining = this.remainingBytes;
-    if (length > remaining) fail("Truncated .NET bundle manifest");
+    if (length > remaining)
+      throw truncatedArtifact(
+        "dotnet-bundle",
+        "Truncated .NET bundle manifest",
+        {
+          offset: this.#position,
+          availableBytes: remaining,
+          requiredBytes: length,
+        },
+      );
     return remaining;
   }
 
@@ -304,7 +310,14 @@ class BundleCursor {
           cacheOffset + read,
         );
         abortIfNeeded(this.signal);
-        if (reply.bytesRead === 0) fail("Truncated .NET bundle manifest");
+        // The read stays inside the measured remainder, so a short read
+        // means the file changed underneath it.
+        if (reply.bytesRead === 0)
+          throw new ArtifactReaderFailure(
+            "integrity",
+            ".NET bundle manifest ended before the measured file size",
+            { integrityCheck: "read-coverage" },
+          );
         read += reply.bytesRead;
       }
       this.#cache = new BinaryReader(bytes, true, "dotnet-bundle");
@@ -315,19 +328,9 @@ class BundleCursor {
     return at;
   }
 
-  async u8(): Promise<number> {
-    const at = await this.#advance(1);
-    return this.#cache.u8(at);
-  }
-
-  async u32(): Promise<number> {
-    const at = await this.#advance(4);
-    return this.#cache.u32(at);
-  }
-
-  async i32(): Promise<number> {
-    const at = await this.#advance(4);
-    return this.#cache.i32(at);
+  async readNumber(kind: "u8" | "u32" | "i32"): Promise<number> {
+    const at = await this.#advance(kind === "u8" ? 1 : 4);
+    return this.#cache[kind](at);
   }
 
   async nonnegativeI64(): Promise<bigint> {
@@ -345,7 +348,7 @@ class BundleCursor {
   async string(minimumTailBytes: number): Promise<string> {
     let length = 0;
     for (let shift = 0; shift <= 28; shift += 7) {
-      const byte = await this.u8();
+      const byte = await this.readNumber("u8");
       // BinaryReader.ReadString uses a nonnegative signed Int32 length.
       if (shift === 28 && byte > 7) fail("Invalid .NET bundle string length");
       length += (byte & 127) * 2 ** shift;
@@ -365,10 +368,10 @@ class BundleCursor {
       try {
         return decodeStrictUtf8(bytes, "preserve");
       } catch (cause) {
-        throw new ArtifactReaderFailure(
-          "format",
+        throw malformedArtifact(
+          "dotnet-bundle",
           "Invalid UTF-8 in .NET bundle manifest",
-          { cause },
+          { cause, offset: this.#cacheOffset + at, field: "manifest-string" },
         );
       }
     }
@@ -397,5 +400,5 @@ const exactManifestInteger = (value: bigint): number => {
 };
 
 const fail = (message: string): never => {
-  throw new ArtifactReaderFailure("format", message);
+  throw malformedArtifact("dotnet-bundle", message);
 };

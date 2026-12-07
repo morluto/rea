@@ -80,10 +80,6 @@ export const withinLexicalDirectory = (
   );
 };
 
-/** True when a POSIX spelling contains a `..` segment, whose meaning only the filesystem knows. */
-export const hasParentTraversal = (value: string): boolean =>
-  value.split("/").includes("..");
-
 const lexicalDirectory = (value: string, platform: NodeJS.Platform): string => {
   const pathApi = platform === "win32" ? win32 : posix;
   const normalized = absoluteCallerPath(value, { platform });

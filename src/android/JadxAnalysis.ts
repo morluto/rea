@@ -12,7 +12,9 @@ import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import type { JsonValue } from "../domain/jsonValue.js";
+import { isRecord } from "../kernel/isRecord.js";
 import type { AndroidNativeDeclarations } from "../domain/android/androidNativeDeclarations.js";
 import type { AndroidJniLibraries } from "./AndroidJniLibraries.js";
 import {
@@ -149,26 +151,18 @@ const parsedClassSummary = (
   raw: JsonValue,
   request: ClassRequest,
 ): ClassSummary => {
-  if (
-    raw !== null &&
-    typeof raw === "object" &&
-    !Array.isArray(raw) &&
-    "reference_target" in raw
-  )
-    throw new AnalysisOutputError(
-      request.operation,
-      "External prototypes are not an APK class definition",
-    );
-  if (
-    raw !== null &&
-    typeof raw === "object" &&
-    !Array.isArray(raw) &&
-    typeof raw.error === "string"
-  )
-    throw new AnalysisOutputError(
-      request.operation,
-      `JADX class summary failed: ${raw.error}`,
-    );
+  if (isRecord(raw)) {
+    if ("reference_target" in raw)
+      throw new AnalysisOutputError(
+        request.operation,
+        "External prototypes are not an APK class definition",
+      );
+    if (typeof raw.error === "string")
+      throw new AnalysisOutputError(
+        request.operation,
+        `JADX class summary failed: ${raw.error}`,
+      );
+  }
   const summary = jadxClassSchema.safeParse(raw);
   if (!summary.success)
     throw new AnalysisOutputError(
@@ -224,12 +218,7 @@ const referenceSummary = async (
     method_name: request.input.method_name,
     reference_target: true,
   });
-  if (
-    raw === null ||
-    typeof raw !== "object" ||
-    Array.isArray(raw) ||
-    raw.reference_target !== "external"
-  )
+  if (!isRecord(raw) || raw.reference_target !== "external")
     return parsedClassSummary(raw, request);
   const parsed = jadxExternalReferenceSummarySchema.safeParse(raw);
   if (!parsed.success)
@@ -297,10 +286,15 @@ const searchClasses = async (
   loaded: z.infer<typeof jadxLoadSchema>,
   engine: Engine,
 ): Promise<JsonValue> => {
+  const matchOffset = request.input.offset ?? 0;
+  const matchLimit = request.input.limit;
+  // One match past the page proves whether another page follows.
+  const stopAfter = matchOffset + matchLimit;
   const matches: string[] = [];
-  const pageSize = 4096;
+  const maximumPageSize = 4096;
   let offset = 0;
   do {
+    const pageSize = Math.min(maximumPageSize, stopAfter - matches.length + 1);
     const page = await tools.listClasses({
       query: request.input.query,
       offset,
@@ -333,9 +327,14 @@ const searchClasses = async (
       );
     matches.push(...page.items);
     offset = page.next_offset;
+    if (matches.length > stopAfter) break;
   } while (offset < loaded.class_count);
+  const pagedMatches = matches.slice(matchOffset, stopAfter);
+  const nextOffset = matches.length > stopAfter ? stopAfter : null;
+  const truncated =
+    pagedMatches.length < matches.length || offset < loaded.class_count;
   const occurrences = new Map<string, number>();
-  for (const name of matches)
+  for (const name of pagedMatches)
     occurrences.set(name, (occurrences.get(name) ?? 0) + 1);
   const duplicateNames = [...occurrences]
     .filter(([, count]) => count > 1)
@@ -344,9 +343,10 @@ const searchClasses = async (
     engine,
     query: request.input.query,
     total_classes: loaded.class_count,
-    matches,
+    matches: pagedMatches,
+    next_offset: nextOffset,
     duplicate_names: duplicateNames,
-    coverage: "complete",
+    coverage: truncated ? "partial" : "complete",
   });
 };
 
@@ -493,11 +493,14 @@ export const analyzeJadxRequest = async (
         "memory",
         "JNI relationship facts exceed the bounded retained report allowance.",
         { limit_bytes: ANDROID_JNI_REPORT_BYTES },
-        {
-          retryable: false,
-          remediationAction:
-            "Select fewer ABI or library occurrences; raw declaration uniqueness remains global.",
-        },
+        fixedAllowanceOptions(
+          "The Android JNI relationship report allowance",
+          "report",
+          {
+            limit: ANDROID_JNI_REPORT_BYTES,
+            unit: "bytes",
+          },
+        ),
       );
     return androidResultSchemas.inspect_android_jni_bindings.parse({
       ...projected.value,

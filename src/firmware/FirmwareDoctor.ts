@@ -8,6 +8,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { ArtifactReaderFailure } from "../resources/index.js";
 import type {
+  DoctorFailureClassification,
   DoctorProviderCheck,
   DoctorProviderInspection,
 } from "../ports/DoctorProviderInspection.js";
@@ -548,15 +549,14 @@ const diagnostic = (
   name: string,
   ok: boolean,
   detail: string,
-  classification: DoctorProviderCheck["classification"],
+  classification: DoctorFailureClassification,
   remediation: string,
 ): DoctorProviderCheck => ({
   name,
-  ok,
   detail,
-  classification,
-  code: ok ? null : "provider_unavailable",
-  remediation: ok ? null : remediation,
+  ...(ok
+    ? { ok: true, classification: "healthy", code: null, remediation: null }
+    : { ok: false, classification, code: "provider_unavailable", remediation }),
 });
 
 const unfinishedProbe = (name: string): DoctorProviderCheck =>

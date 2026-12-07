@@ -45,13 +45,20 @@ Ghidra lanes use the [supported Ghidra and JDK installation](getting-started/ins
 | `npm run verify:ghidra:project-coverage`   | POSIX host; selected-project call coverage, real MCP, retained Evidence and an unexecuted host fixture                                                      | Host C compiler, supported Ghidra and JDK                             |
 | `npm run verify:ghidra:seeds`              | POSIX; raw x86 fixture; seed ordering, BSS labels, analyzer readback, not-applicable and unknown analyzer names                                             | supported Ghidra and JDK                                              |
 | `npm run verify:ghidra:swift`              | macOS x64/arm64 Mach-O                                                                                                                                      | Host Swift compiler, supported Ghidra and JDK                         |
-| `npm run verify:ghidra:riscv`              | Linux/macOS x64/arm64 host; source-owned RV32/RV64 double-float and RV32 ilp32 ELF through CLI and MCP                                                      | RISC-V Clang, LLD, LLVM readelf and objdump, supported Ghidra and JDK |
+| `npm run verify:ghidra:riscv`              | Linux/macOS x64/arm64 host; source-owned RV32/RV64 double-float and RV32 ilp32 and ilp32f ELF through CLI and MCP                                           | RISC-V Clang, LLD, LLVM readelf and objdump, supported Ghidra and JDK |
+| `npm run verify:ghidra:xtensa`             | Linux/macOS host; source-owned windowed Xtensa ELF written from annotated bytes; optional C fixture                                                         | GNU or LLVM readelf, supported Ghidra and JDK; optional Espressif GCC |
 | `npm run verify:ghidra:switch`             | Linux x64 ELF; GCC/Clang `-O2` and stripped switch fixtures; does not cover the Clang `-O0` non-zero-base defect                                            | GCC, Clang, GNU nm/objdump/strip, supported Ghidra and JDK            |
 | `npm run verify:ghidra:aarch64-jump-table` | Any supported Ghidra host; AArch64 ELF; signed/unsigned byte/halfword tables; `and #0xff` byte-offset table expected unrecovered on 12.2; host ARM64 Mach-O | Clang with AArch64 target support, supported Ghidra and JDK           |
 | `npm run verify:ghidra:cross-format`       | Any supported Ghidra host; also analyzes AArch64 ELF, x86-64 PE, and x86-64 Mach-O                                                                          | `clang`, LLD, and `lld-link` in addition to host-lane prerequisites   |
 | `npm run verify:ghidra:windows`            | Controlled Windows x64 with native x86-64 PE; `-- --x86` selects native x86 PE                                                                              | supported Ghidra and JDK, and the matching native artifact            |
 | `npm run verify:ghidra:dol`                | Any supported Ghidra host; source-owned PowerPC GameCube DOL fixture built from a linker script (never executed)                                            | Clang with PowerPC target, LLD, GNU readelf, supported Ghidra and JDK |
 | `npm run verify:ghidra:ppc64`              | Linux/macOS Ghidra host; source-owned ELFv2 PPC64 executables in both byte orders through CLI and MCP (never executed)                                      | Clang with PowerPC target, LLD, GNU readelf, supported Ghidra and JDK |
+
+The Xtensa lane writes its base fixture from annotated instruction bytes, so it
+needs no Xtensa compiler. It also opens copies with changed `.xtensa.info`
+declarations: a call0 copy opens with its limitation, and copies that declare
+absolute literals or unrecognized values, or have no section, are refused.
+`REA_XTENSA_CC` adds a C fixture built with Espressif's GCC.
 
 The optional Swift lane compiles a source-owned fixture and checks modern and
 provider-demangled procedure names through real stdio MCP, with and without the
@@ -419,8 +426,11 @@ at the same upstream commit, using `tests/conformance/ida/inventory.c` built
 with `clang -O0 -arch arm64` and the procedure `_rea_fixture_add` (Mach-O C
 symbols carry a leading underscore). Before the headless session waited out
 the transient `busy` health a worker can report right after opening, that lane
-failed intermittently on that host. Linux headless, modern attached GUI tools,
-other engine versions and architectures remain unverified; see the
+failed intermittently on that host. The headless profile has also passed on
+Windows x64 with IDA Pro 9.5 at the same commit, using the fixture built as an
+x86-64 PE with llvm-mingw `clang -O0` and Windows `whoami.exe`. Linux
+headless, modern attached GUI tools, other engine versions and architectures
+remain unverified; see the
 [provider guide](providers/ida-provider.md).
 
 Native IDA MCP verification uses `"protocol": "native"` with an already-running native plugin and requires `--second-procedure other_function --second-marker unique_second_body_text` to exercise GUI function switching and a return to the first function. These options remain optional for other profiles. The literal marker must appear in the second function's pseudocode and be absent from the first. Native cloud/widget failures are reported without hidden retries.
@@ -541,8 +551,8 @@ CLI/stdio MCP load-image parity, exact source bytes, both functions, the
 `bsr.b` call reference, decompilation through address and file offset, rejection
 of a misaligned entry and of a mapping past `0xffffffff` without replacing the
 active session, and runtime cleanup. Windows Ghidra P0 does not admit m68k, so
-this is not a Windows lane. Recorded on Ghidra 12.1.4 (no longer accepted); not
-yet re-run on 12.2. The recorded run was on macOS; Linux has not been exercised.
+this is not a Windows lane. It passed on Ghidra 12.2 with JDK 25 on macOS
+arm64; Linux has not been exercised.
 The lane uses the [supported Ghidra and JDK installation](getting-started/installation.md#ghidra).
 
 `npm run verify:ghidra:raw` uses a generated ARM little-endian headerless image
@@ -561,6 +571,39 @@ overlay space find the pattern. This lane does not build an overlapping-load ELF
 does not call CLI `search-bytes`, and does not page an overlay search across a
 snapshot reopen. AArch64 remains covered by deterministic tests rather than this
 real-provider lane. See [raw binary analysis](providers/raw-binary.md).
+
+`npm run verify:ghidra:cortex-m` checks ARM M-profile raw images through the
+compiled CLI and stdio MCP server. It needs the supported Ghidra and JDK
+installation and LLVM with Thumb targets and the Cortex-M55 CPU (`clang` and `llvm-objdump`, or
+`REA_CLANG` and `REA_LLVM_OBJDUMP`). Its source-owned fixtures are:
+
+- a Cortex-M0 (`armv6-m`) image at bases `0x0` and `0x08000000`;
+- the same image after a 256-byte boot2-style header, opened with
+  `vector_table_address`;
+- a Thumb-2 image (`movw`, `movt`, `ldr.w`, `it`, `cbz`) opened as `armv7-m` at
+  `0x0` and as `armv7e-m` at `0x08000000`;
+- an `armv8-m.base` image with `movw`, `movt`, `cbz` and `udiv`;
+- an `armv8-m.main` image that sets `MSPLIM`;
+- an `armv8.1-m.main` (Cortex-M55) image at `0x0` with a `wls`/`le`
+  low-overhead loop around the MVE instructions `vldrw`, `vctp` and `vstrw`.
+  Ghidra 12.1.4 does not follow the loop's exits, so for this image the lane
+  requires the code after the loop to stay undisassembled, records both loop
+  branches' flow, and checks that the results report the limitation.
+
+LLVM assembles each fixture's annotated source to the same bytes and names each
+instruction, with `-mcpu=cortex-m55 -mfloat-abi=hard` for the MVE fixture;
+Ghidra must decode the same mnemonics in Thumb state. The lane
+also checks:
+
+- the Reset-derived entry, and that it is the only entry Ghidra reports;
+- the `segments` load image and its `TMode` check;
+- decompilation of the Cortex-M0 image;
+- refusal of an odd entry with its code address, while the session is kept;
+- CLI/MCP parity and unchanged legacy identity;
+- snapshot reuse across base spellings, and refusal across variants;
+- unchanged source bytes and owned cleanup.
+
+It does not execute target code, model peripherals, or qualify Windows.
 
 `npm run verify:ghidra:loader-relocation` runs
 `tests/conformance/ghidra/ReaLoaderRelocationProbe.java` inside a real Linux
@@ -755,10 +798,20 @@ allowed: Vitest's skip state does not establish whether a skipped module was
 required on that runner. Review the listed skips against platform and provider
 prerequisites; the inventory alone does not prove every required case ran.
 
-Scheduled qualification is admitted hourly at minute 23. A forced full run at
-03:23 UTC refreshes runner and dependency drift every day. Other hourly runs
-can reuse a successful full-qualification receipt for the exact source SHA
-from the same repository's trusted CI workflow on its default branch. Both the
+Scheduled full qualification is admitted every six hours at minute 23 (03:23,
+09:23, 15:23, and 21:23 UTC). A forced full run at
+03:23 UTC refreshes runner and dependency drift every day. Scheduled fast main
+sweeps run on the intervening two-hour slots (01:23, 05:23, 07:23, 11:23,
+13:23, 17:23, 19:23, and 23:23 UTC), running the complete portable suite,
+publishing `test-timings-fast`, and running changed host/provider lanes since
+the last verified scheduled ancestor. Pushes to `main` default to the `warm`
+tier (running `static`, `build`, advertised-schema verification, and refreshing
+shared caches without replaying the 12-shard portable suite); setting
+`REA_CI_FULL_ON_PUSH=true` restores per-push fast verification. Other scheduled
+runs can reuse a successful receipt for the exact source SHA
+from the same repository's trusted CI workflow on its default branch (full
+qualification requires `ci-full-qualification-v1`; fast sweeps accept either
+`ci-full-qualification-v1` or `ci-fast-sweep-v1`). Both the
 receipt and original workflow run must be less than 24 hours old, so retrying an
 old gate cannot renew stale proof. Missing, expired, failed, foreign, or uncertain proof runs full
 validation; API lookup failure also runs full. Lookups examine at most 100 named
@@ -788,6 +841,8 @@ rejecting failed, cancelled, or unexpectedly skipped work. It rejects missing or
 unknown tiers and requires every canonical scope to be explicitly `true` or
 `false`; incomplete classification cannot silently omit verification lanes.
 The aggregate remains cancellable so superseded runs release their slots.
+After successful classification, `Portable tests` starts a runner only when
+the code scope is selected. Every code tier requires its merged report to pass.
 Branch protection
 should require this aggregate, `Static checks`, `Portable tests`, and
 `Conventional PR title`. Title validation runs separately on PR opening,
@@ -811,18 +866,18 @@ provider workflows and the Android smoke test retain their explicit triggers.
 
 CI exercises the pinned Node.js runtime on native hosted runners:
 
-| Host                  | Runner             | Baseline checks                                                                             |
-| --------------------- | ------------------ | ------------------------------------------------------------------------------------------- |
-| Linux x64             | `ubuntu-latest`    | Installed package and real Node Inspector CLI/MCP                                           |
-| Linux arm64 (aarch64) | `ubuntu-24.04-arm` | Installed package and real Node Inspector CLI/MCP                                           |
-| macOS 15 arm64        | `macos-15`         | Installed package and real Node Inspector CLI/MCP                                           |
-| macOS 15 x64          | `macos-15-intel`   | Installed package and real Node Inspector CLI/MCP (hourly, dispatch, release and `ci:full`) |
-| Windows x64           | `windows-latest`   | Curated capabilities, native controls, installed package and real Node Inspector CLI/MCP    |
+| Host                  | Runner             | Baseline checks                                                                                |
+| --------------------- | ------------------ | ---------------------------------------------------------------------------------------------- |
+| Linux x64             | `ubuntu-latest`    | Installed package and real Node Inspector CLI/MCP                                              |
+| Linux arm64 (aarch64) | `ubuntu-24.04-arm` | Installed package and real Node Inspector CLI/MCP                                              |
+| macOS 15 arm64        | `macos-15`         | Installed package and real Node Inspector CLI/MCP                                              |
+| macOS 15 x64          | `macos-15-intel`   | Installed package and real Node Inspector CLI/MCP (scheduled, dispatch, release and `ci:full`) |
+| Windows x64           | `windows-latest`   | Curated capabilities, native controls, installed package and real Node Inspector CLI/MCP       |
 
 macOS x64 is the slowest package host. Ordinary PRs and main pushes omit it,
 so darwin x64 installed-package and Inspector regressions surface in full
-qualification. Schedule admission can be delayed by GitHub; the hourly trigger
-does not guarantee an hourly completed result. Release publication waits for
+qualification. Schedule admission can be delayed by GitHub; the six-hour trigger
+does not guarantee a completed result on every interval. Release publication waits for
 its own complete result at the exact released revision.
 
 Package lanes assert the actual Node platform/architecture before verification
@@ -878,10 +933,10 @@ timing data is reused; live provider results are never cached. Turbo outputs are
 restored by task hash, with trusted default-branch runs as cache writers and PRs
 as restore-only consumers. The static job also restores its Turbo snapshot;
 each task revalidates its own input hash before reusing outputs or diagnostics.
-The Node pin and npm install settings are global hash inputs. Knip runs only
-in full qualification, with `--cache` and a GitHub cache of
+The Node pin and npm install settings are global hash inputs. Knip runs in the
+build job on every code change, with `--cache` and a GitHub cache of
 `node_modules/.cache/knip`. The saved key includes the commit SHA. Restore uses
-the configuration prefix, so the next trusted full run can publish a refreshed
+the configuration prefix, so the next trusted run can publish a refreshed
 snapshot. That cache is an AST cache keyed by file mtime and size, so a
 fresh checkout often misses it; Turbo still hashes the Knip task inputs. Knip
 includes its ignore rules and VitePress
@@ -1056,8 +1111,11 @@ elf2image`, including `--secure-pad-v2`, `--ram-only-header` and
 `--pad-to-size`, signs one with RSA, ECDSA P-256 and P-384 keys, and compares
 REA's facts with `esptool image-info` and `espsecure signature-info-v2`. It
 compares extracted segments and signature blocks with the producer's bytes,
-and derives malformed images and ESP8266 v1 and v3 images. It checks each
-tool before building and warns when esptool is not the pinned v5.6.0.
+and derives malformed images. It builds ESP8266 v1 and v3 images, checks that
+REA refuses them without the chip, and compares their
+`--target-format esp8266-image` reads with `esptool image-info --chip
+esp8266`. It checks each tool before building and warns when esptool is not
+the pinned v5.6.0.
 `REA_XTENSA_ESP32_GCC` adds an ESP32 Xtensa build. See
 [ESP images](esp-image.md).
 

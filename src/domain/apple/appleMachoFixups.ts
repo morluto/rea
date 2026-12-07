@@ -64,11 +64,7 @@ export type PointerResolution =
       readonly reason: string;
     };
 
-/** Pointer decoding for one Mach-O slice. */
-export interface PointerFixups {
-  readonly kind: "chained" | "dyld-info" | "none";
-  /** Chained pointer formats in use, such as `DYLD_CHAINED_PTR_64_OFFSET`. */
-  readonly formats: readonly string[];
+interface FixupDecodeProgress {
   readonly failures: readonly string[];
   readonly issues: readonly DecodeIssue[];
   /** Chained segments, legacy rebase streams, or bind streams this reader walked. */
@@ -78,6 +74,13 @@ export interface PointerFixups {
    * coverage survives unavailable name text, which is qualified by `issues`.
    */
   readonly decoded: number;
+}
+
+/** Pointer decoding for one Mach-O slice. */
+export interface PointerFixups extends FixupDecodeProgress {
+  readonly kind: "chained" | "dyld-info" | "none";
+  /** Chained pointer formats in use, such as `DYLD_CHAINED_PTR_64_OFFSET`. */
+  readonly formats: readonly string[];
   /** Declared legacy opcode streams examined by this owner. */
   readonly legacyRebaseStreams: number;
   readonly legacyBindStreams: number;
@@ -147,12 +150,8 @@ interface BindRunIndex {
   readonly prefixEnd: readonly bigint[];
 }
 
-interface BindFacts {
+interface BindFacts extends FixupDecodeProgress {
   readonly index: BindRunIndex;
-  readonly failures: readonly string[];
-  readonly issues: readonly DecodeIssue[];
-  readonly examined: number;
-  readonly decoded: number;
   /** All opcode locations are known, independently of name text availability. */
   readonly complete: boolean;
 }
@@ -480,6 +479,20 @@ const hasPartialChainedPointer = (
   return false;
 };
 
+const legacyApplicability = (rebases: RebaseFacts, binds: BindFacts) => {
+  const failures = [...rebases.failures, ...binds.failures];
+  const complete = rebases.complete && binds.complete;
+  const rawPointer = (raw: bigint): PointerResolution =>
+    complete
+      ? { kind: "raw", target: raw }
+      : {
+          kind: "unknown",
+          raw,
+          reason: `LC_DYLD_INFO pointer-fixup applicability was not completely decoded: ${failures.join("; ")}`,
+        };
+  return { failures, complete, rawPointer };
+};
+
 const chainedFixups = (
   image: FixupImage,
   range: { readonly offset: number; readonly size: number },
@@ -651,8 +664,8 @@ const chainedFixups = (
     if (complete) decodedRanges.add(chainIndex);
   }
   const failures = issues.map(({ message }) => message);
-  const applicabilityFailures = [...rebases.failures, ...binds.failures];
-  const applicabilityComplete = rebases.complete && binds.complete;
+  const resolveLegacy = legacyPointerResolver(segments, rebases, binds);
+  const applicability = legacyApplicability(rebases, binds);
   const recordPointerFailure = (
     reason: string,
     address: bigint,
@@ -697,51 +710,9 @@ const chainedFixups = (
     hasUnresolvedLegacyBytes: (address, size) =>
       hasUnresolvedLegacyBytes(segments, rebases, binds, address, size),
     decode(address, raw) {
-      const rawPointer = (): PointerResolution =>
-        applicabilityComplete
-          ? { kind: "raw", target: raw }
-          : {
-              kind: "unknown",
-              raw,
-              reason: `LC_DYLD_INFO pointer-fixup applicability was not completely decoded: ${applicabilityFailures.join("; ")}`,
-            };
-      const legacyBind = resolveLegacyBind(binds.index, address);
-      const legacyRebase = resolveLegacyRebase(
-        segments,
-        rebases.membership,
-        address,
-        raw,
-      );
-      if (legacyBind?.kind === "unsupported") return legacyBind;
-      if (legacyRebase?.kind === "unsupported") return legacyRebase;
-      if (
-        rebases.complete &&
-        binds.complete &&
-        hasPartialLegacyPointerWrite(segments, rebases, binds, address)
-      )
-        return {
-          kind: "unsupported",
-          reason: binds.index.exhausted
-            ? BIND_QUERY_LIMITATION
-            : "A legacy fixup partially overlaps the pointer slot",
-        };
-      if (legacyBind !== undefined && legacyRebase !== undefined)
-        return {
-          kind: "unsupported",
-          reason: `Both bind and rebase records target pointer location 0x${address.toString(16)}`,
-        };
-      if (legacyBind !== undefined && !rebases.complete)
-        return {
-          kind: "unknown",
-          raw,
-          reason: `Legacy rebase opcodes could overlap this bind location: ${rebases.failures.join("; ")}`,
-        };
-      if (legacyRebase !== undefined && !binds.complete)
-        return {
-          kind: "unknown",
-          raw,
-          reason: `Legacy bind opcodes could overlap this rebase location: ${binds.failures.join("; ")}`,
-        };
+      const legacy = resolveLegacy(address, raw);
+      if (legacy?.kind === "unsupported" || legacy?.kind === "unknown")
+        return legacy;
       // Reuse one transient view within this lookup even when retained page
       // storage is full; overlap inspection and value decoding share its facts.
       let queried:
@@ -788,14 +759,13 @@ const chainedFixups = (
       );
       const chain = ranges[chainIndex];
       // Pointers outside fixup segments, such as in __TEXT, are stored plainly.
-      if (chain === undefined)
-        return legacyBind ?? legacyRebase ?? rawPointer();
+      if (chain === undefined) return legacy ?? applicability.rawPointer(raw);
       const within = Number(address - chain.segment.address);
       const page = Math.floor(within / chain.pageSize);
       if (page >= chain.pageCount)
-        return legacyBind ?? legacyRebase ?? rawPointer();
+        return legacy ?? applicability.rawPointer(raw);
       const start = reader.u16(chain.pageStarts + page * 2);
-      if (start === 0xffff) return legacyBind ?? legacyRebase ?? rawPointer();
+      if (start === 0xffff) return legacy ?? applicability.rawPointer(raw);
       if (POINTER_FORMATS[chain.format] === undefined)
         return {
           kind: "unsupported",
@@ -806,12 +776,8 @@ const chainedFixups = (
         const at = within % chain.pageSize;
         const locations = facts.locations;
         if (((locations[at >>> 3] ?? 0) & (1 << (at & 7))) !== 0) {
-          if (
-            legacyBind !== undefined ||
-            legacyRebase !== undefined ||
-            !applicabilityComplete
-          ) {
-            if (legacyBind !== undefined || legacyRebase !== undefined)
+          if (legacy !== undefined || !applicability.complete) {
+            if (legacy !== undefined)
               return {
                 kind: "unsupported",
                 reason: `Both chained and legacy fixup records target pointer location 0x${address.toString(16)}`,
@@ -819,7 +785,7 @@ const chainedFixups = (
             return {
               kind: "unknown",
               raw,
-              reason: `Incomplete legacy fixup streams could overlap chained pointer location 0x${address.toString(16)}: ${applicabilityFailures.join("; ")}`,
+              reason: `Incomplete legacy fixup streams could overlap chained pointer location 0x${address.toString(16)}: ${applicability.failures.join("; ")}`,
             };
           }
           const decoded = decodeChainedPointer(
@@ -837,7 +803,7 @@ const chainedFixups = (
           (facts.lastOffset === undefined || at > facts.lastOffset)
         )
           throw malformedInput("macho", facts.failure);
-        return legacyBind ?? legacyRebase ?? rawPointer();
+        return legacy ?? applicability.rawPointer(raw);
       } catch (cause: unknown) {
         // A decode failure stays with this record; a host limit is not one.
         if (isHostLimitFailure(cause)) throw cause;
@@ -891,13 +857,9 @@ const uleb = (
   return read.value;
 };
 
-interface RebaseFacts {
+interface RebaseFacts extends FixupDecodeProgress {
   /** Two-bit state per source byte; allocated lazily only for emitted rebases. */
   readonly membership: Uint8Array | null;
-  readonly failures: readonly string[];
-  readonly issues: readonly DecodeIssue[];
-  readonly examined: number;
-  readonly decoded: number;
   readonly unreadBytes: number;
   readonly complete: boolean;
 }
@@ -973,14 +935,19 @@ function* readRebaseStreamSteps(
     )
       throw malformedInput("macho", "Rebase location exceeds the source file");
     const fact = type === 1 ? REBASE_POINTER : REBASE_NON_POINTER;
-    const admitted =
-      count < BigInt(index.workRemaining) ? count : BigInt(index.workRemaining);
-    for (let indexOffset = 0n; indexOffset < admitted; indexOffset++) {
-      const fileOffset = Number(firstFileOffset + indexOffset * stride);
+    const budget = BigInt(index.workRemaining);
+    const admitted = count < budget ? count : budget;
+    // Every emitted offset fits the Buffer. A stride between two admitted
+    // offsets fits too. Keep the post-run cursor in uint64 arithmetic.
+    const fileStride = admitted > 1n ? Number(stride) : 0;
+    const visitsToMark = Number(admitted);
+    let fileOffset = Number(firstFileOffset);
+    for (let visit = 0; visit < visitsToMark; visit++) {
       markRebaseLocation(index, fileOffset, fact, bytes.length);
+      fileOffset += fileStride;
       if (++visits % 4096 === 0) yield;
     }
-    index.workRemaining -= Number(admitted);
+    index.workRemaining -= visitsToMark;
     if (admitted < count)
       throw malformedInput(
         "macho",
@@ -1129,7 +1096,7 @@ const resolveLegacyRebase = (
   membership: Uint8Array | null,
   address: bigint,
   raw: bigint,
-): PointerResolution | undefined => {
+): DecodedPointer | undefined => {
   const state = legacyRebaseState(segments, membership, address);
   if (typeof state !== "number") return state;
   if (state === 0) return undefined;
@@ -1194,10 +1161,10 @@ const sleb = (bytes: Buffer, cursor: { at: number }, end: number): bigint => {
 /** Registers of the `LC_DYLD_INFO` bind state machine. */
 interface BindState {
   type: number;
-  ordinal: number;
+  ordinal: number | undefined;
   ordinalFailure: string | null;
   segmentIndex: number;
-  symbol: SymbolName;
+  symbol: SymbolName | undefined;
   weak: boolean;
   addend: bigint;
   address: bigint;
@@ -1205,13 +1172,13 @@ interface BindState {
 
 /** Apply a bind opcode that sets a register; false when the opcode is not one. */
 const setBindRegister = (
-  image: FixupImage,
-  stream: { readonly cursor: { at: number }; readonly end: number },
+  segments: readonly Segment[],
+  bytes: Buffer,
+  cursor: { at: number },
   state: BindState,
   byte: number,
 ): boolean => {
-  const { bytes } = image;
-  const { cursor, end } = stream;
+  const end = bytes.length;
   const immediate = byte & 0x0f;
   switch (byte & 0xf0) {
     case 0x10:
@@ -1236,8 +1203,7 @@ const setBindRegister = (
       return true;
     case 0x40: {
       const stop = bytes.indexOf(0, cursor.at);
-      if (stop < 0 || stop >= end)
-        throw truncatedInput("macho", "Unterminated bind symbol");
+      if (stop < 0) throw truncatedInput("macho", "Unterminated bind symbol");
       state.symbol = symbolName(bytes.subarray(cursor.at, stop));
       state.weak = (immediate & 0x1) !== 0;
       cursor.at = stop + 1;
@@ -1250,7 +1216,7 @@ const setBindRegister = (
       state.addend = sleb(bytes, cursor, end);
       return true;
     case 0x70: {
-      const segment = image.segments[immediate];
+      const segment = segments[immediate];
       if (segment === undefined)
         throw malformedInput("macho", "Bind segment index is out of range");
       state.segmentIndex = immediate;
@@ -1273,17 +1239,20 @@ function* readBindStreamSteps(
   range: FixupCommands["binds"][number],
   binds: BindRun[],
 ): Generator<void, void, void> {
-  const { bytes } = image;
-  const end = range.offset + range.size;
-  if (end > bytes.length)
+  const fileEnd = range.offset + range.size;
+  if (fileEnd > image.bytes.length)
     throw malformedInput("macho", "Bind opcodes exceed the target");
-  const cursor = { at: range.offset };
+  // A non-owning view keeps both operands and symbol scans inside the command.
+  const bytes = image.bytes.subarray(range.offset, fileEnd);
+  const end = bytes.length;
+  const cursor = { at: 0 };
   const state: BindState = {
     type: range.stream === "lazy" ? 1 : 0,
-    ordinal: 0,
+    // Weak streams supply dyld's special weak-lookup ordinal implicitly.
+    ordinal: range.stream === "weak" ? -3 : undefined,
     ordinalFailure: null,
     segmentIndex: -1,
-    symbol: { symbol: "" },
+    symbol: undefined,
     weak: false,
     addend: 0n,
     address: 0n,
@@ -1316,11 +1285,19 @@ function* readBindStreamSteps(
     try {
       if (state.ordinalFailure !== null)
         throw malformedInput("macho", state.ordinalFailure);
-      const resolvedLibrary = libraryFacts(state.ordinal, image.dylibs);
+      const { ordinal, symbol } = state;
+      if (symbol === undefined)
+        throw malformedInput("macho", "Legacy bind has no selected symbol");
+      if (ordinal === undefined)
+        throw malformedInput(
+          "macho",
+          "Legacy bind has no selected library ordinal",
+        );
+      const resolvedLibrary = libraryFacts(ordinal, image.dylibs);
       const imported: Import = {
-        ...state.symbol,
+        ...symbol,
         binding_source: range.stream,
-        library_ordinal: state.ordinal,
+        library_ordinal: ordinal,
         ...(range.stream === "weak" ? { library: null } : resolvedLibrary),
         weak: state.weak,
         addend: state.addend,
@@ -1345,10 +1322,7 @@ function* readBindStreamSteps(
       };
     }
     const previous = binds.at(-1);
-    const sameBinding = (
-      left: BindRun["binding"],
-      right: BindRun["binding"],
-    ) =>
+    const sameBinding = (left: BindRun["binding"], right: BindRun["binding"]) =>
       left.kind === "unsupported" && right.kind === "unsupported"
         ? left.reason === right.reason &&
           (left.binding === undefined || right.binding === undefined
@@ -1383,7 +1357,7 @@ function* readBindStreamSteps(
   while (cursor.at < end) {
     if (++opcodes % 4096 === 0) yield;
     const byte = bytes[cursor.at++] ?? 0;
-    if (setBindRegister(image, { cursor, end }, state, byte)) continue;
+    if (setBindRegister(image.segments, bytes, cursor, state, byte)) continue;
     switch (byte & 0xf0) {
       case 0x00:
         // DONE separates lazy-bind entries; other streams end here.
@@ -1486,7 +1460,7 @@ function* bindRunsIn(
 const resolveLegacyBind = (
   index: BindRunIndex,
   address: bigint,
-): PointerResolution | undefined => {
+): DecodedPointer | undefined => {
   let match: BindRun | undefined;
   for (const run of bindRunsIn(index, address, address)) {
     if (match !== undefined)
@@ -1522,26 +1496,30 @@ function* parseLegacyBindsSteps(
       failures.push(`${stream.stream} bind opcodes: ${errorMessage(cause)}`);
     }
   }
+  // Applicability is complete when every write location is known, even if
+  // an individual binding target could not be decoded.
   const complete = failures.length === 0;
   const issues = failures.map((message) =>
     issue("pointer_fixups", "bind_stream_decode_failed", message),
   );
   for (const run of runs) {
-    if (run.binding.kind !== "unsupported" || run.binding.binding === undefined)
-      continue;
+    const { binding } = run;
+    if (binding.kind !== "unsupported") continue;
     issues.push(
       issue(
         "pointer_fixups",
-        run.type !== 1
-          ? "non_pointer_bind"
-          : run.binding.binding.symbol === null
-            ? "bind_symbol_text_unavailable"
-            : "bind_library_text_unavailable",
-        run.binding.reason,
+        binding.binding === undefined
+          ? "bind_target_unresolved"
+          : run.type !== 1
+            ? "non_pointer_bind"
+            : binding.binding.symbol === null
+              ? "bind_symbol_text_unavailable"
+              : "bind_library_text_unavailable",
+        binding.reason,
         `0x${run.start.toString(16)}`,
       ),
     );
-    failures.push(run.binding.reason);
+    failures.push(binding.reason);
   }
   return {
     index: indexBindRuns(runs, image.bytes.length),
@@ -1650,6 +1628,53 @@ const hasPartialLegacyPointerWrite = (
   return false;
 };
 
+/** Resolve claims from legacy streams before considering any chained record. */
+const legacyPointerResolver =
+  (segments: readonly Segment[], rebases: RebaseFacts, binds: BindFacts) =>
+  (
+    address: bigint,
+    raw: bigint,
+  ): Exclude<PointerResolution, { readonly kind: "raw" }> | undefined => {
+    const legacyBind = resolveLegacyBind(binds.index, address);
+    const legacyRebase = resolveLegacyRebase(
+      segments,
+      rebases.membership,
+      address,
+      raw,
+    );
+    if (legacyBind?.kind === "unsupported") return legacyBind;
+    if (legacyRebase?.kind === "unsupported") return legacyRebase;
+    if (
+      rebases.complete &&
+      binds.complete &&
+      hasPartialLegacyPointerWrite(segments, rebases, binds, address)
+    )
+      return {
+        kind: "unsupported",
+        reason: binds.index.exhausted
+          ? BIND_QUERY_LIMITATION
+          : "A legacy fixup partially overlaps the pointer slot",
+      };
+    if (legacyBind !== undefined && legacyRebase !== undefined)
+      return {
+        kind: "unsupported",
+        reason: `Both bind and rebase records target pointer location 0x${address.toString(16)}`,
+      };
+    if (legacyBind !== undefined && !rebases.complete)
+      return {
+        kind: "unknown",
+        raw,
+        reason: `Legacy rebase opcodes could overlap this bind location: ${rebases.failures.join("; ")}`,
+      };
+    if (legacyRebase !== undefined && !binds.complete)
+      return {
+        kind: "unknown",
+        raw,
+        reason: `Legacy bind opcodes could overlap this rebase location: ${binds.failures.join("; ")}`,
+      };
+    return legacyBind ?? legacyRebase;
+  };
+
 /** Build pointer decoding for one slice from its fixup load commands. */
 export function* parsePointerFixupsSteps(
   bytes: Buffer,
@@ -1675,16 +1700,7 @@ export function* parsePointerFixupsSteps(
   if (commands.chained !== null) {
     return chainedFixups(image, commands.chained, rebases, binds);
   }
-  const applicabilityFailures = [...rebases.failures, ...binds.failures];
-  const applicabilityComplete = rebases.complete && binds.complete;
-  const rawPointer = (raw: bigint): PointerResolution =>
-    applicabilityComplete
-      ? { kind: "raw", target: raw }
-      : {
-          kind: "unknown",
-          raw,
-          reason: `LC_DYLD_INFO pointer-fixup applicability was not completely decoded: ${applicabilityFailures.join("; ")}`,
-        };
+  const applicability = legacyApplicability(rebases, binds);
   if (commands.binds.length === 0 && commands.rebases.length === 0)
     return {
       kind: "none",
@@ -1697,8 +1713,9 @@ export function* parsePointerFixupsSteps(
       legacyBindStreams: 0,
       unreadRebaseBytes: 0,
       hasUnresolvedLegacyBytes: () => false,
-      decode: (_address, raw) => rawPointer(raw),
+      decode: (_address, raw) => applicability.rawPointer(raw),
     };
+  const resolveLegacy = legacyPointerResolver(segments, rebases, binds);
   const failures = [...rebases.failures, ...binds.failures];
   const issues = [...rebases.issues, ...binds.issues];
   return {
@@ -1713,46 +1730,7 @@ export function* parsePointerFixupsSteps(
     unreadRebaseBytes: rebases.unreadBytes,
     hasUnresolvedLegacyBytes: (address, size) =>
       hasUnresolvedLegacyBytes(segments, rebases, binds, address, size),
-    decode(address, raw) {
-      const match = resolveLegacyBind(binds.index, address);
-      const rebase = resolveLegacyRebase(
-        segments,
-        rebases.membership,
-        address,
-        raw,
-      );
-      if (match?.kind === "unsupported") return match;
-      if (rebase?.kind === "unsupported") return rebase;
-      if (
-        rebases.complete &&
-        binds.complete &&
-        hasPartialLegacyPointerWrite(segments, rebases, binds, address)
-      )
-        return {
-          kind: "unsupported",
-          reason: binds.index.exhausted
-            ? BIND_QUERY_LIMITATION
-            : "A legacy fixup partially overlaps the pointer slot",
-        };
-      if (match !== undefined && rebase !== undefined)
-        return {
-          kind: "unsupported",
-          reason: `Both bind and rebase records target pointer location 0x${address.toString(16)}`,
-        };
-      if (match !== undefined && !rebases.complete)
-        return {
-          kind: "unknown",
-          raw,
-          reason: `Legacy rebase opcodes could overlap this bind location: ${rebases.failures.join("; ")}`,
-        };
-      if (match !== undefined) return match;
-      if (rebase !== undefined && !binds.complete)
-        return {
-          kind: "unknown",
-          raw,
-          reason: `Legacy bind opcodes could overlap this rebase location: ${binds.failures.join("; ")}`,
-        };
-      return rebase ?? rawPointer(raw);
-    },
+    decode: (address, raw) =>
+      resolveLegacy(address, raw) ?? applicability.rawPointer(raw),
   };
 }

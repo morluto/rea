@@ -355,6 +355,7 @@ describe("Mach-O metadata span mapping", () => {
     unmapped.writeUInt32LE(0, 60);
     const data = mappingSegment(0x2000n, 256, 128);
     const opcodes = Buffer.from([
+      0x30, // SET_DYLIB_SPECIAL_IMM self
       0x40,
       ...Buffer.from("_local\0"),
       0x51,
@@ -590,7 +591,9 @@ describe("native Mach-O slice selection", () => {
       layoutFor(Buffer.from(mismatched), "arm64", fatSliceRange(mismatched, 0)),
     ).toThrow(/disagrees/u);
 
-    const unaligned = original.slice();
+    // One spare byte keeps the shifted slice inside the file.
+    const unaligned = new Uint8Array(original.length + 1);
+    unaligned.set(original);
     new DataView(unaligned.buffer).setUint32(16, 4097, false);
     expect(() =>
       layoutFor(Buffer.from(unaligned), "arm64", fatSliceRange(unaligned, 0)),
@@ -747,6 +750,7 @@ it.each([LC.DYLD_INFO, LC.DYLD_INFO_ONLY])(
       kind: "bind",
       symbol: "_weak_fixture",
       binding_source: "weak",
+      library_ordinal: -3,
       library: null,
     });
     expect(decoded.decode(0x2010n, 0n)).toMatchObject({
@@ -895,8 +899,11 @@ describe("native Mach-O fixup load command boundaries", () => {
           bytes.length,
         ),
       ).toMatchObject({
-        status: "malformed",
-        reason: expect.stringContaining("not UTF-8"),
+        status: "failed",
+        failure: expect.objectContaining({
+          kind: "malformed",
+          detail: expect.stringContaining("not UTF-8"),
+        }),
       });
     },
   );
@@ -920,8 +927,9 @@ it.each([0, 129])(
         ? {
             ok: false,
             error: {
-              kind: "malformed",
+              kind: "target",
               message: "FAT header declares no architectures",
+              failure: { kind: "malformed", format: "macho" },
             },
           }
         : { ok: true, value: { fileOffset: 0, selection: null } },

@@ -15,6 +15,12 @@ import { isRecord } from "../../kernel/isRecord.js";
 const own = (record: Record<string, JsonValue>, key: string) =>
   Object.hasOwn(record, key) ? record[key] : undefined;
 
+/** An element's attributes; none for any other value. */
+export const attributesOf = (member: JsonValue) => {
+  const attributes = isRecord(member) ? own(member, "attributes") : undefined;
+  return isRecord(attributes) ? attributes : {};
+};
+
 /**
  * A member's selectors as its name and the ids they are counted by, the
  * number its name is counted by and then the conditions after the name; how
@@ -215,34 +221,6 @@ const partnersOf = (versions: readonly CountedVersion[]) => {
 };
 
 /**
- * The ids of the pairs `byKey` lists that a member holds both values of
- * without spelling them, one key ranking past its first `MAX_PAIRED`; a pair
- * of two such keys once.
- */
-const unspelledPairs = (
-  member: Candidates,
-  attributes: Record<string, JsonValue>,
-  byKey: ReadonlyMap<string, ReadonlySet<string>>,
-): string[] => {
-  const unpaired = member.pairable.slice(MAX_PAIRED);
-  const past = new Set(unpaired);
-  const ids: string[] = [];
-  for (const key of unpaired)
-    for (const other of byKey.get(key) ?? []) {
-      const [left, right] = [own(attributes, key), own(attributes, other)];
-      if (
-        typeof left === "string" &&
-        typeof right === "string" &&
-        !(past.has(other) && other < key)
-      )
-        ids.push(
-          `${String(member.number)}${pairSuffix({ key, value: left }, { key: other, value: right })}`,
-        );
-    }
-  return ids;
-};
-
-/**
  * Count each pair a member holds both values of but never spelled, as it
  * ranks one of the keys past its `MAX_PAIRED`, for the pairs some member of
  * either version spells: their selector matches that member too. Only the
@@ -260,8 +238,20 @@ export const countUnspelledPairs = (versions: readonly CountedVersion[]) => {
       const byKey = member && partners.get(member.number);
       if (member === undefined || byKey === undefined || !isRecord(attributes))
         return;
-      for (const id of unspelledPairs(member, attributes, byKey))
-        if (spelled(id)) counts.set(id, (counts.get(id) ?? 0) + 1);
+      const unpaired = member.pairable.slice(MAX_PAIRED);
+      const past = new Set(unpaired);
+      for (const key of unpaired)
+        for (const other of byKey.get(key) ?? []) {
+          const [left, right] = [own(attributes, key), own(attributes, other)];
+          if (
+            typeof left !== "string" ||
+            typeof right !== "string" ||
+            (past.has(other) && other < key)
+          )
+            continue;
+          const id = `${String(member.number)}${pairSuffix({ key, value: left }, { key: other, value: right })}`;
+          if (spelled(id)) counts.set(id, (counts.get(id) ?? 0) + 1);
+        }
     });
 };
 
@@ -281,28 +271,20 @@ const keptIdentifier = (
     : undefined;
 };
 
-/** Whether an element holds elements and no text of its own, as Gnumeric's `gnm:Sheet` its name and cells. */
-const holdsElements = (member: JsonValue) => {
+/** Root containers hold repeated tags; nested members can hold any elements. */
+const holdsChildren = (member: JsonValue, nested: boolean) => {
   const children = isRecord(member) ? own(member, "children") : undefined;
-  const all = Array.isArray(children) ? children : [];
-  return (
-    all.some((child) => isRecord(child)) &&
-    all.every((child) => typeof child !== "string" || child.trim() === "")
-  );
-};
-
-/** Whether an element holds a list, two or more elements of one tag and no text of its own, as Dia's layer its boxes. */
-const isContainer = (member: JsonValue) => {
-  const children = isRecord(member) ? own(member, "children") : undefined;
-  const all = Array.isArray(children) ? children : [];
-  const tags = all.flatMap((child) => {
+  if (
+    !Array.isArray(children) ||
+    children.some((child) => typeof child === "string" && child.trim() !== "")
+  )
+    return false;
+  if (nested) return children.some((child) => isRecord(child));
+  const tags = children.flatMap((child) => {
     const tag = isRecord(child) ? own(child, "name") : undefined;
     return typeof tag === "string" ? [tag] : [];
   });
-  return (
-    new Set(tags).size < tags.length &&
-    all.every((child) => typeof child !== "string" || child.trim() === "")
-  );
+  return new Set(tags).size < tags.length;
 };
 
 /**
@@ -321,14 +303,10 @@ export const holdingCondition = (
   older: JsonValue,
   nested = false,
 ): string | undefined => {
-  const attributesOf = (member: JsonValue) => {
-    const attributes = isRecord(member) ? own(member, "attributes") : undefined;
-    return isRecord(attributes) ? attributes : {};
-  };
+  if (!holdsChildren(newer, nested)) return undefined;
   const [after, before] = [attributesOf(newer), attributesOf(older)];
-  const identifiers = (nested ? holdsElements : isContainer)(newer)
-    ? Object.keys(after).filter(isIdentifyingAttribute)
-    : [];
+  const identifiers = Object.keys(after).filter(isIdentifyingAttribute);
+  if (!nested && identifiers.length === 0) return undefined;
   const named = (key: string) => key.toLowerCase() === "name";
   const theirs = new Set(childConditions(older));
   const children = childConditions(newer).filter(
@@ -338,9 +316,9 @@ export const holdingCondition = (
   );
   const kept = (keys: readonly string[]) =>
     keys.flatMap((key) => keptIdentifier(after, before, key) ?? [])[0];
-  return identifiers.length === 0 && !(nested && holdsElements(newer))
-    ? undefined
-    : (kept(identifiers.filter((key) => !named(key))) ??
-        children[0] ??
-        kept(identifiers.filter(named)));
+  return (
+    kept(identifiers.filter((key) => !named(key))) ??
+    children[0] ??
+    kept(identifiers.filter(named))
+  );
 };

@@ -1,3 +1,4 @@
+import { int32LE as int32 } from "../../src/native/BinaryInteger.fixture.js";
 import { createHash } from "node:crypto";
 import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -9,11 +10,13 @@ import {
   cArchiveExecutable,
   cArchiveBytecodeExecutable,
   pyzArchive,
+  storedPyzMember,
 } from "../../src/artifacts/pyinstaller/CArchive.fixture.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { expectCarrierProbes } from "../fixtures/nativeCarrierProbes.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
 const onefile = async (
@@ -92,12 +95,6 @@ const onefile = async (
   return path;
 };
 
-const int32 = (value: number): Buffer => {
-  const bytes = Buffer.alloc(4);
-  bytes.writeInt32LE(value);
-  return bytes;
-};
-
 const marshalInt = (value: number): Buffer =>
   Buffer.concat([Buffer.from([0x69]), int32(value)]);
 
@@ -133,15 +130,10 @@ const namespacePathCollision = async (): Promise<string> => {
       layout: "2.1",
       pythonVersion: 309,
       members: [
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [{ name: "ns", typeCode: 3, body: Buffer.alloc(0) }],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [{ name: "ns", typeCode: 3, body: Buffer.alloc(0) }],
+        }),
         {
           name: "PYZ.pyz/ns",
           typeCode: "x",
@@ -173,7 +165,8 @@ cliTest(
       parseEvidence(JSON.parse(result.stdout)).normalized_result,
     );
     expect(inspection.subject.root_format).toBe("pyinstaller");
-    expect(inspection.next_probes).toEqual([]);
+    // The archive has no package reader; its ELF carrier keeps its readers.
+    expectCarrierProbes(inspection.next_probes, "elf");
     const inventory = inspection.substeps[0]?.evidence.normalized_result;
     expect(inventory?.manifest.root_format).toBe("pyinstaller");
     const root = inventory?.occurrences.find(
@@ -253,9 +246,14 @@ cliTest(
       scope: "container-entries",
       status: "complete",
     });
-    expect(extracted.limitations).toContainEqual(
+    // The reconstructed header belongs to the file it describes.
+    expect(
+      extracted.artifacts.find(
+        ({ relative_path }) => relative_path === "PYZ.pyz/app.pyc",
+      )?.limitations,
+    ).toContainEqual(
       expect.stringMatching(
-        /^PYZ\.pyz\/app\.pyc:.*header.*reconstructed.*archive.*magic.*digest.*derived file/iu,
+        /header.*reconstructed.*archive.*magic.*digest.*derived file/iu,
       ),
     );
     const expected = new Map([
@@ -311,18 +309,13 @@ cliTest(
         pythonVersion: 309,
         members: [
           { name: storedName, typeCode: "x", payload: stored, compress: false },
-          {
-            name: "PYZ.pyz",
-            typeCode: "z",
-            payload: pyzArchive({
-              magic: PYTHON_39_MAGIC,
-              modules: [
-                { name: dataKey, typeCode: 2, body: icon },
-                { name: "pkg.mod", typeCode: 0, body: module },
-              ],
-            }),
-            compress: false,
-          },
+          storedPyzMember({
+            magic: PYTHON_39_MAGIC,
+            modules: [
+              { name: dataKey, typeCode: 2, body: icon },
+              { name: "pkg.mod", typeCode: 0, body: module },
+            ],
+          }),
         ],
       }),
     );
@@ -705,7 +698,7 @@ cliTest(
     });
     expect(result.exitCode).toBe(1);
     expect(result.json).toMatchObject({
-      code: "truncated",
+      code: "partial",
       details: {
         reason: "limit",
         detail: expect.stringContaining(

@@ -1,3 +1,4 @@
+import { freezeOwnedJsonTreeSnapshot } from "../immutableJson.js";
 import { expect, it } from "vitest";
 import {
   changedEvidenceSubject,
@@ -185,13 +186,14 @@ it("pages matching original indices and omits dependency vectors unless selected
     dependencies: [],
     features: [],
   });
-  const source = parent(value);
-  const first = projectAnalysisView(source, {
-    kind: "rust",
-    collection: "packages",
-    offset: 0,
-    limit: 1,
-  });
+  const source = {
+    ...parent(value),
+    normalizedResult: freezeOwnedJsonTreeSnapshot(value),
+    sealedResult: true,
+  };
+  const packagePage = () =>
+    ({ kind: "rust", collection: "packages", offset: 0, limit: 1 }) as const;
+  const first = projectAnalysisView(source, packagePage());
   if (!first.ok || first.value.kind !== "rust")
     throw new Error("Rust page failed");
   expect(first.value.page.rows).toEqual([
@@ -211,10 +213,8 @@ it("pages matching original indices and omits dependency vectors unless selected
     next_offset: 1,
   });
   const next = projectAnalysisView(source, {
-    kind: "rust",
-    collection: "packages",
+    ...packagePage(),
     offset: 1,
-    limit: 1,
     fields: [],
   });
   if (!next.ok || next.value.kind !== "rust")
@@ -225,6 +225,41 @@ it("pages matching original indices and omits dependency vectors unless selected
     examined: 1,
     exhausted: true,
     next_offset: null,
+  });
+  const edges = {
+    kind: "rust",
+    collection: "edges",
+    offset: 0,
+    limit: 1,
+  } as const;
+  expect(projectAnalysisView(source, edges)).toMatchObject({
+    ok: true,
+    value: {
+      page: {
+        collection: "edges",
+        rows: [{ index: 0, from_index: 0, to_index: 0 }],
+      },
+      coverage: { total: 1, exhausted: true },
+    },
+  });
+  for (const selection of [{ from_indices: [] }, { to_indices: [1] }])
+    expect(
+      projectAnalysisView(source, { ...edges, ...selection }),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        page: { collection: "edges", rows: [] },
+        coverage: { total: 0 },
+      },
+    });
+  expect(
+    projectAnalysisView(source, { ...packagePage(), versions: [] }),
+  ).toMatchObject({
+    ok: true,
+    value: {
+      page: { collection: "packages", rows: [] },
+      coverage: { total: 0 },
+    },
   });
 });
 

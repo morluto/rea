@@ -1,7 +1,11 @@
-import { analysisViewInputError } from "./analysisViewErrors.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
+import {
+  invalidAnalysisViewSubject,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
 import { z } from "zod";
 import { uniqueSorted } from "../canonicalOrdering.js";
-import { err, ok } from "../result.js";
+import { ok } from "../result.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   wasmArtifactSchema,
@@ -16,6 +20,7 @@ import {
 import {
   completeWithinViewCoverage,
   pageViewCoverage,
+  type AnalysisViewCoverage,
 } from "./analysisViewCoverage.js";
 import {
   analysisTextPage,
@@ -83,14 +88,8 @@ export const projectWasmArtifactView = (
     SummaryAnalysisView | z.output<typeof wasmViewRequestSchema>
   >(admitted, "summary", "wasm");
   if (view === undefined)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view"],
-          reason: "invalid_value",
-          message: "WASM Evidence supports summary and wasm views.",
-        },
-      ]),
+    return invalidAnalysisView(
+      "WASM Evidence supports summary and wasm views.",
     );
   const parsed = readWasmArtifact(parent);
   if (!parsed.ok) return parsed;
@@ -101,24 +100,15 @@ export const projectWasmArtifactView = (
       evidenceSubjectTarget(parent.subject),
     )
   )
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source", "subject"],
-          reason: "invalid_value",
-          message:
-            "WASM parent Evidence subject must identify the report's file format and SHA-256.",
-        },
-      ]),
+    return invalidAnalysisViewSubject(
+      "WASM parent Evidence subject must identify the report's file format and SHA-256.",
     );
   const limitations = uniqueSorted([
     ...parent.limitations,
     ...report.limitations,
   ]);
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_wasm_artifact" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_wasm_artifact"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     limitations,
     unknowns: [
@@ -161,24 +151,15 @@ export const projectWasmArtifactView = (
         report.sections.length + report.imports.length + report.exports.length,
       ),
     });
+  const result = <Item>(item: Item, coverage: AnalysisViewCoverage) =>
+    ok({ kind: "wasm" as const, view, item, coverage, ...shared });
   if (view.facet === "tool_profile") {
     if (view.offset !== 0)
-      return err(
-        analysisViewInputError([
-          {
-            path: ["view", "offset"],
-            reason: "invalid_value",
-            message: "Singleton tool_profile requires offset 0.",
-          },
-        ]),
+      return invalidAnalysisView(
+        "Singleton tool_profile requires offset 0.",
+        "offset",
       );
-    return ok({
-      kind: "wasm" as const,
-      view,
-      item: report.tool_profile,
-      coverage: completeWithinViewCoverage(1),
-      ...shared,
-    });
+    return result(report.tool_profile, completeWithinViewCoverage(1));
   }
   if (
     view.facet === "wat" ||
@@ -187,17 +168,9 @@ export const projectWasmArtifactView = (
   ) {
     const text = view.facet === "wat" ? report.wat.text : report[view.facet];
     const page = analysisTextPage(text, view.offset, view.limit, view.facet);
-    return page.ok
-      ? ok({ kind: "wasm" as const, view, ...page.value, ...shared })
-      : page;
+    return page.ok ? result(page.value.item, page.value.coverage) : page;
   }
   const rows = report[view.facet];
   const item = rows.slice(view.offset, view.offset + view.limit);
-  return ok({
-    kind: "wasm" as const,
-    view,
-    item,
-    coverage: pageViewCoverage(view.offset, item.length, rows.length),
-    ...shared,
-  });
+  return result(item, pageViewCoverage(view.offset, item.length, rows.length));
 };

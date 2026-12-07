@@ -16,6 +16,16 @@ export const isImmutableJsonSnapshot = (value: unknown): value is JsonValue =>
   (typeof value === "number" && Number.isFinite(value)) ||
   (typeof value === "object" && immutableSnapshots.has(value));
 
+const isArrayIndex = (key: string, length: number): boolean => {
+  const index = Number(key);
+  return (
+    Number.isInteger(index) &&
+    index >= 0 &&
+    index < length &&
+    String(index) === key
+  );
+};
+
 /** Borrow one own member of a completed snapshot, carrying its sealing proof. */
 export const immutableJsonSnapshotMember = (
   snapshot: unknown,
@@ -29,6 +39,13 @@ export const immutableJsonSnapshotMember = (
     return undefined;
   const descriptor = Object.getOwnPropertyDescriptor(snapshot, key);
   if (descriptor === undefined || !Object.hasOwn(descriptor, "value"))
+    return undefined;
+  // Sealing visits only JSON members: enumerable object keys and array
+  // indices. Any other own property was never checked or frozen beneath it.
+  if (
+    !descriptor.enumerable ||
+    (Array.isArray(snapshot) && !isArrayIndex(key, snapshot.length))
+  )
     return undefined;
   // Completed sealing checked and froze every reachable member. Register only
   // the selected child; do not traverse it again or add per-node weak entries.
@@ -99,6 +116,32 @@ export const canBorrowParsedJsonSnapshot = <Parsed>(
   return true;
 };
 
+const visitSnapshotEntry = (
+  entry: SnapshotEntry,
+  pending: SnapshotEntry[],
+  ancestors: Set<object>,
+  visited: Set<object>,
+): object | undefined => {
+  const item = entry.value;
+  if (entry.exiting && typeof item === "object" && item !== null) {
+    ancestors.delete(item);
+    visited.add(item);
+    return item;
+  }
+  if (isImmutableJsonSnapshot(item)) return undefined;
+  if (typeof item !== "object" || item === null)
+    throw new TypeError("Immutable JSON snapshots require JSON values");
+  if (ancestors.has(item))
+    throw new TypeError(
+      "Immutable JSON snapshots cannot contain circular references",
+    );
+  if (visited.has(item)) return undefined;
+  ancestors.add(item);
+  pending.push({ value: item, exiting: true });
+  pushSnapshotChildren(item, pending);
+  return item;
+};
+
 /** Seal an already parsed, owned JSON snapshot for immutable zero-copy reuse. */
 export const freezeJsonSnapshot = <T extends JsonValue>(value: T): T => {
   const pending: SnapshotEntry[] = [{ value, exiting: false }];
@@ -110,24 +153,8 @@ export const freezeJsonSnapshot = <T extends JsonValue>(value: T): T => {
   while (pending.length > 0) {
     const entry = pending.pop();
     if (entry === undefined) break;
-    const item = entry.value;
-    if (entry.exiting && typeof item === "object" && item !== null) {
-      ancestors.delete(item);
-      visited.add(item);
-      objects.push(item);
-      continue;
-    }
-    if (isImmutableJsonSnapshot(item)) continue;
-    if (typeof item !== "object" || item === null)
-      throw new TypeError("Immutable JSON snapshots require JSON values");
-    if (ancestors.has(item))
-      throw new TypeError(
-        "Immutable JSON snapshots cannot contain circular references",
-      );
-    if (visited.has(item)) continue;
-    ancestors.add(item);
-    pending.push({ value: item, exiting: true });
-    pushSnapshotChildren(item, pending);
+    const item = visitSnapshotEntry(entry, pending, ancestors, visited);
+    if (item !== undefined && entry.exiting) objects.push(item);
   }
   // Register only after every value is checked and every object is frozen.
   // An arbitrary Object.freeze call cannot forge this snapshot identity.
@@ -151,7 +178,9 @@ type OwnedTreeFrame =
 /**
  * Seal a freshly parsed, exclusively owned JSON tree. Its parser has removed
  * aliases, accessors and hidden properties; existing sealed subtrees may be shared.
- * Keep only the active ancestry rather than retaining every completed object.
+ * The only strong set is the active ancestry. Completed identities are
+ * remembered weakly for this call, so a shared subtree is sealed once
+ * without retaining every finished row.
  * Unlike general graph sealing, failure can leave this provisional tree frozen.
  */
 export const freezeOwnedJsonTreeSnapshot = <T extends JsonValue>(
@@ -159,8 +188,11 @@ export const freezeOwnedJsonTreeSnapshot = <T extends JsonValue>(
 ): T => {
   const frames: OwnedTreeFrame[] = [];
   const ancestors = new Set<object>();
+  const completed = new WeakSet<object>();
   const enter = (item: unknown): void => {
     if (isImmutableJsonSnapshot(item)) return;
+    if (typeof item === "object" && item !== null && completed.has(item))
+      return;
     if (typeof item !== "object" || item === null)
       throw new TypeError("Immutable JSON snapshots require JSON values");
     if (isProxy(item))
@@ -199,6 +231,7 @@ export const freezeOwnedJsonTreeSnapshot = <T extends JsonValue>(
       } else {
         Object.freeze(frame.value);
         ancestors.delete(frame.value);
+        completed.add(frame.value);
         frames.pop();
       }
     } else if (frame.index < frame.keys.length) {
@@ -213,6 +246,7 @@ export const freezeOwnedJsonTreeSnapshot = <T extends JsonValue>(
     } else {
       Object.freeze(frame.value);
       ancestors.delete(frame.value);
+      completed.add(frame.value);
       frames.pop();
     }
   }
@@ -240,25 +274,9 @@ export function* freezeOwnedJsonSnapshotSteps<T extends JsonValue>(
       }
       const entry = pending.pop();
       if (entry === undefined) break;
-      const item = entry.value;
-      if (entry.exiting && typeof item === "object" && item !== null) {
-        ancestors.delete(item);
-        visited.add(item);
-        continue;
-      }
-      if (isImmutableJsonSnapshot(item)) continue;
-      if (typeof item !== "object" || item === null)
-        throw new TypeError("Immutable JSON snapshots require JSON values");
-      if (ancestors.has(item))
-        throw new TypeError(
-          "Immutable JSON snapshots cannot contain circular references",
-        );
-      if (visited.has(item)) continue;
-      ancestors.add(item);
-      pending.push({ value: item, exiting: true });
-      pushSnapshotChildren(item, pending);
+      const item = visitSnapshotEntry(entry, pending, ancestors, visited);
       // Lock every inspected edge before the scheduler can release control.
-      Object.freeze(item);
+      if (item !== undefined && !entry.exiting) Object.freeze(item);
     }
     if (typeof value === "object" && value !== null)
       immutableSnapshots.add(value);

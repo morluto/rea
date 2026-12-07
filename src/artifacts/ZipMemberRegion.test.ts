@@ -8,7 +8,10 @@ import { describe, expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import type { ArtifactReaderTraversal } from "../resources/ArtifactReader.js";
 import { scanReader } from "./inventory/scanReader.js";
-import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
+import {
+  accountZipMemberRegion,
+  type ZipLocalRecord,
+} from "../domain/zip/zipMemberRegion.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { ZipArtifactReader, zipListingCoverage } from "../resources/index.js";
 
@@ -127,6 +130,26 @@ const HIDDEN_ENTRY_BYTES = 30 + 10 + 16;
 /** Bytes of `localEntry(member("a.txt"))`, the offset after it. */
 const A_ENTRY_BYTES = 30 + 5 + 11;
 
+const descriptorRecord = (
+  data: Buffer,
+  options: { crc32?: number | undefined; zip64?: true } = {},
+) => ({
+  offset: 0,
+  compressedSize: data.length,
+  uncompressedSize: data.length,
+  crc32: Object.hasOwn(options, "crc32") ? options.crc32 : crc32(data),
+  zip64: options.zip64 === true,
+  dataDescriptor: true,
+});
+
+const accountFixtureRegion = (
+  records: readonly ZipLocalRecord[],
+  bytes: Uint8Array,
+) =>
+  accountZipMemberRegion(records, bytes.length, async (at, length) =>
+    bytes.subarray(at, at + length),
+  );
+
 describe("ZIP listing coverage against the member region", () => {
   it("counts a missing header's uncovered region only once", async () => {
     const valid = localEntry(member("a.txt"));
@@ -149,11 +172,7 @@ describe("ZIP listing coverage against the member region", () => {
         dataDescriptor: false,
       },
     ];
-    expect(
-      await accountZipMemberRegion(records, bytes.length, async (at, length) =>
-        bytes.subarray(at, at + length),
-      ),
-    ).toMatchObject({
+    expect(await accountFixtureRegion(records, bytes)).toMatchObject({
       unaccountedBytes: 200,
       unaccountedRanges: 1,
       firstUnaccountedOffset: 0,
@@ -171,21 +190,8 @@ describe("ZIP listing coverage against the member region", () => {
     descriptor.writeUInt32LE(first.data.length, 12);
     const hidden = localEntry(member("hidden.txt", false));
     const bytes = Buffer.concat([local, descriptor, hidden]);
-    const records = [
-      {
-        offset: 0,
-        compressedSize: first.data.length,
-        uncompressedSize: first.data.length,
-        crc32: crc32(first.data),
-        zip64: false,
-        dataDescriptor: true,
-      },
-    ];
-    expect(
-      await accountZipMemberRegion(records, bytes.length, async (at, length) =>
-        bytes.subarray(at, at + length),
-      ),
-    ).toMatchObject({
+    const records = [descriptorRecord(first.data)];
+    expect(await accountFixtureRegion(records, bytes)).toMatchObject({
       unaccountedBytes: hidden.length,
       unaccountedRanges: 1,
       firstUnaccountedOffset: local.length + descriptor.length,
@@ -201,28 +207,14 @@ describe("ZIP listing coverage against the member region", () => {
     descriptor.writeUInt32LE(first.data.length, 4);
     descriptor.writeUInt32LE(first.data.length, 8);
     const bytes = Buffer.concat([local, descriptor]);
-    const records = [
-      {
-        offset: 0,
-        compressedSize: first.data.length,
-        uncompressedSize: first.data.length,
-        crc32: 0x08074b50,
-        zip64: false,
-        dataDescriptor: true,
-      },
-    ];
-    expect(
-      await accountZipMemberRegion(records, bytes.length, async (at, length) =>
-        bytes.subarray(at, at + length),
-      ),
-    ).toMatchObject({ unaccountedBytes: 0, unaccountedRanges: 0 });
+    const records = [descriptorRecord(first.data, { crc32: 0x08074b50 })];
+    expect(await accountFixtureRegion(records, bytes)).toMatchObject({
+      unaccountedBytes: 0,
+      unaccountedRanges: 0,
+    });
     // With room for a signed layout, the unsigned layout still matches.
     const padded = Buffer.concat([bytes, Buffer.alloc(4)]);
-    expect(
-      await accountZipMemberRegion(records, padded.length, async (at, length) =>
-        padded.subarray(at, at + length),
-      ),
-    ).toMatchObject({
+    expect(await accountFixtureRegion(records, padded)).toMatchObject({
       unaccountedBytes: 4,
       unaccountedRanges: 1,
       firstUnaccountedOffset: bytes.length,
@@ -237,19 +229,11 @@ describe("ZIP listing coverage against the member region", () => {
     descriptor.writeUInt32LE(first.data.length, 8);
     descriptor.writeUInt32LE(first.data.length, 12);
     const bytes = Buffer.concat([localEntry(first, 0x8), descriptor]);
-    const record = {
-      offset: 0,
-      compressedSize: first.data.length,
-      uncompressedSize: first.data.length,
-      crc32: crc32(first.data),
-      zip64: true,
-      dataDescriptor: true,
-    };
-    expect(
-      await accountZipMemberRegion([record], bytes.length, async (at, length) =>
-        bytes.subarray(at, at + length),
-      ),
-    ).toMatchObject({ unaccountedBytes: 0, unaccountedRanges: 0 });
+    const record = descriptorRecord(first.data, { zip64: true });
+    expect(await accountFixtureRegion([record], bytes)).toMatchObject({
+      unaccountedBytes: 0,
+      unaccountedRanges: 0,
+    });
   });
 
   it("accounts for an AE-2 data descriptor whose directory reports no CRC", async () => {
@@ -260,14 +244,7 @@ describe("ZIP listing coverage against the member region", () => {
     descriptor.writeUInt32LE(first.data.length, 8);
     descriptor.writeUInt32LE(first.data.length, 12);
     const bytes = Buffer.concat([local, descriptor]);
-    const record = {
-      offset: 0,
-      compressedSize: first.data.length,
-      uncompressedSize: first.data.length,
-      crc32: undefined,
-      zip64: false,
-      dataDescriptor: true,
-    };
+    const record = descriptorRecord(first.data, { crc32: undefined });
     const read = async (at: number, length: number) =>
       bytes.subarray(at, at + length);
     expect(
@@ -310,11 +287,7 @@ describe("ZIP local member extents", () => {
       };
       const account = async () => {
         const bytes = Buffer.concat([header, extra, data]);
-        return accountZipMemberRegion(
-          [record],
-          bytes.length,
-          async (at, length) => bytes.subarray(at, at + length),
-        );
+        return accountFixtureRegion([record], bytes);
       };
       expect(await account()).toMatchObject({
         unaccountedBytes: 0,
@@ -368,19 +341,9 @@ describe("ZIP local member extents", () => {
   it("does not treat a central descriptor flag as permission to ignore a known local size", async () => {
     const first = member("a.txt");
     const bytes = localEntry(first);
-    const result = await accountZipMemberRegion(
-      [
-        {
-          offset: 0,
-          compressedSize: first.data.length,
-          uncompressedSize: first.data.length,
-          crc32: crc32(first.data),
-          zip64: false,
-          dataDescriptor: true,
-        },
-      ],
-      bytes.length,
-      async (at, length) => bytes.subarray(at, at + length),
+    const result = await accountFixtureRegion(
+      [descriptorRecord(first.data)],
+      bytes,
     );
     expect(result).toMatchObject({
       unaccountedBytes: bytes.length,
@@ -445,19 +408,9 @@ describe("ZIP deferred member extents", () => {
   it("requires a descriptor even when its claimed payload ends at the directory", async () => {
     const first = member("a.txt");
     const bytes = localEntry(first, 0x8);
-    const account = await accountZipMemberRegion(
-      [
-        {
-          offset: 0,
-          compressedSize: first.data.length,
-          uncompressedSize: first.data.length,
-          crc32: crc32(first.data),
-          zip64: false,
-          dataDescriptor: true,
-        },
-      ],
-      bytes.length,
-      async (at, length) => bytes.subarray(at, at + length),
+    const account = await accountFixtureRegion(
+      [descriptorRecord(first.data)],
+      bytes,
     );
     expect(zipListingCoverage(account).status).toBe("unknown");
   });
@@ -470,7 +423,7 @@ describe("ZIP deferred member extents", () => {
     bytes.writeUInt32LE(1, 64 + 18);
     bytes.writeUInt32LE(1, 64 + 22);
     bytes[94] = 1;
-    const account = await accountZipMemberRegion(
+    const account = await accountFixtureRegion(
       [
         {
           offset: 0,
@@ -489,8 +442,7 @@ describe("ZIP deferred member extents", () => {
           dataDescriptor: false,
         },
       ],
-      bytes.length,
-      async (at, length) => bytes.subarray(at, at + length),
+      bytes,
     );
     expect(zipListingCoverage(account).status).toBe("unknown");
   });
@@ -517,11 +469,7 @@ describe("ZIP64 local metadata work", () => {
     }));
     const fields = vi.spyOn(BinaryReader.prototype, "u16");
     try {
-      const account = await accountZipMemberRegion(
-        records,
-        bytes.length,
-        async (at, length) => bytes.subarray(at, at + length),
-      );
+      const account = await accountFixtureRegion(records, bytes);
       expect(account).toMatchObject({
         unaccountedBytes: 0,
         unaccountedRanges: 0,
@@ -562,11 +510,7 @@ describe("ZIP64 local metadata work", () => {
     });
     bytes.writeUInt16LE(1, count * step);
     bytes.writeUInt16LE(16, count * step + 2);
-    const account = await accountZipMemberRegion(
-      records,
-      bytes.length,
-      async (at, length) => bytes.subarray(at, at + length),
-    );
+    const account = await accountFixtureRegion(records, bytes);
     expect(zipListingCoverage(account).status).toBe("unknown");
   });
 });
@@ -715,5 +659,88 @@ describe("ZIP listing coverage from the central directory", () => {
     } finally {
       await reader.close();
     }
+  });
+});
+
+describe("ZIP listing coverage of APK signing block alignment padding", () => {
+  it.each([
+    ["all-zero padding to a 4 KiB boundary", 0, "complete"],
+    ["a non-zero byte in the padding", 1, "unknown"],
+  ] as const)(
+    "accounts for %s before an APK signing block only when it is zero",
+    async (_case, marker, status) => {
+      const pad = Buffer.alloc(4096 - A_ENTRY_BYTES);
+      pad[pad.length - 1] = marker;
+      const { coverage } = await list(
+        zip([member("a.txt")], {
+          gap: Buffer.concat([pad, apkSigningBlock()]),
+        }),
+      );
+      expect(coverage).toEqual([
+        status === "complete"
+          ? complete
+          : unaccounted(pad.length, 1, A_ENTRY_BYTES),
+      ]);
+    },
+  );
+
+  it.each([
+    ["a signing block off the 4 KiB boundary", 4095 - A_ENTRY_BYTES, ""],
+    ["a zero run with no signing block after it", 4096 - A_ENTRY_BYTES, "none"],
+  ] as const)(
+    "keeps zero bytes before %s unaccounted",
+    async (_case, padding, block) => {
+      const pad = Buffer.alloc(padding);
+      const { coverage } = await list(
+        zip([member("a.txt")], {
+          gap: Buffer.concat([
+            pad,
+            block === "none" ? Buffer.alloc(0) : apkSigningBlock(),
+          ]),
+        }),
+      );
+      expect(coverage).toEqual([unaccounted(pad.length, 1, A_ENTRY_BYTES)]);
+    },
+  );
+
+  it("accounts for padding after an empty member's 64-bit data descriptor", async () => {
+    // Zero sizes also match the descriptor's first 16 bytes as a 32-bit
+    // layout. The descriptor ends at 4102, so only the 24-byte layout leaves
+    // a pad shorter than 4 KiB before the block at 8192.
+    const first = { ...member("a.txt"), data: Buffer.alloc(4004, 0x61) };
+    const firstLocal = localEntry(first);
+    const empty = { ...member("empty.txt"), data: Buffer.alloc(0) };
+    const local = localEntry(empty, 0x0008);
+    local.fill(0, 14, 26);
+    const descriptor = Buffer.alloc(24);
+    descriptor.writeUInt32LE(0x08074b50, 0);
+    const record = centralRecord(empty, firstLocal.length);
+    record.writeUInt16LE(0x0008, 8);
+    const records = Buffer.concat([centralRecord(first, 0), record]);
+    const used = firstLocal.length + local.length + descriptor.length;
+    expect(used).toBe(4102);
+    const pad = Buffer.alloc(8192 - used);
+    const block = apkSigningBlock();
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0);
+    end.writeUInt16LE(2, 8);
+    end.writeUInt16LE(2, 10);
+    end.writeUInt32LE(records.length, 12);
+    end.writeUInt32LE(8192 + block.length, 16);
+    expect(
+      (
+        await list(
+          Buffer.concat([
+            firstLocal,
+            local,
+            descriptor,
+            pad,
+            block,
+            records,
+            end,
+          ]),
+        )
+      ).coverage,
+    ).toEqual([complete]);
   });
 });

@@ -182,8 +182,13 @@ posixIt.each(["linux", "darwin"] as const)(
       platform,
     );
     await expect(overflow.listProcesses()).rejects.toMatchObject({
-      code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
-      stdoutBytes: bytes - 1,
+      _tag: "ProcessTableInspectionError",
+      inspection: { system_code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" },
+      cause: {
+        code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+        stdoutBytes: bytes - 1,
+        outputTruncated: true,
+      },
     });
   },
 );

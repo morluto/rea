@@ -2,6 +2,7 @@ import {
   unknownTarget,
   type SessionTargetIdentity,
 } from "../domain/targetIdentity.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
 import {
   observeDebuggerLaunchFile,
@@ -13,7 +14,6 @@ import { ArtifactResourceScope } from "../resources/index.js";
 import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { commandMayChangeInferiorOutput } from "./GdbCommandClassification.js";
-export { gdbOneShotCommandMayInvalidateDetachProof } from "./GdbCommandClassification.js";
 import {
   gdbThreadGroupPids,
   miQuote,
@@ -29,7 +29,7 @@ import {
 } from "./GdbProviderIdentity.js";
 import { persistentDebuggerHostSupported } from "../process/PersistentDebuggerHost.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
-import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
+import { waitForCommandTurn } from "../process/AbortablePromise.js";
 import {
   describeLaunchFailure,
   launcherFailureOf,
@@ -56,6 +56,7 @@ import {
   type DebuggerCleanupIncompleteCode,
   type DebuggerSessionStop,
   type DebuggerSessionStopCode,
+  type InferiorDispositionState,
   stoppedDebuggerSessionError,
   unknownDebuggerSessionError,
 } from "../domain/debuggerSessionErrors.js";
@@ -72,7 +73,6 @@ import type {
   GdbCommandResult,
   GdbOutputLimit,
 } from "../domain/commandObservation.js";
-import { currentAnalysisOperationSnapshot } from "../domain/analysisOperationSnapshot.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { readRuntimeSetting } from "../config/runtimeAnalysisSettings.js";
 import {
@@ -84,8 +84,8 @@ import {
 import {
   debuggerConstructionLimits,
   debuggerControlReplyOutput,
-  parseDebuggerCommandDeadline,
-  parseDebuggerCommandOutput,
+  effectiveDebuggerCommandDeadline,
+  effectiveDebuggerCommandOutput,
   type DebuggerAdmissionLimit,
 } from "../config/debuggerSessionLimits.js";
 import {
@@ -99,6 +99,7 @@ import {
   stopOwnedDebuggerProcess,
   type OwnedDebuggerDetachResult,
   type OwnedInferiorIdentity,
+  type VerifiedInferiorDisposition,
   type ProcessStartTimeReader,
   verifyOwnedInferiorsEnded,
 } from "../process/ownedDebuggerSession.js";
@@ -143,8 +144,10 @@ const gdbLaunchUnavailable = (
     {
       ...details,
       userMessage: reason,
-      remediationAction:
+      remediationAction: toolSetupRemediation(
+        "gdb",
         "Set REA_GDB_COMMAND to an installed executable GDB command, or make that command available on PATH. Check execute permission on the command and search permission on its parent directories before retrying.",
+      ),
     },
   );
 };
@@ -277,18 +280,21 @@ interface GdbSession {
   readonly supervisor: ProviderProcessSupervisor;
   /** Confirms target disposition and any durable sink before process cleanup. */
   readonly detachInferior: () => Promise<OwnedDebuggerDetachResult>;
-  readonly inferiorStateUnknown: () => boolean;
+  readonly verifiedInferior: () => VerifiedInferiorDisposition | undefined;
   readonly verifyInferiorsEndedAfterExit: () => Promise<boolean>;
   readonly knownInferiorIdentities: Map<string, OwnedInferiorIdentity>;
   readonly inferiorTty: string | undefined;
   readonly stdoutSettled: Promise<void>;
   readonly settleStdout: () => void;
   inferiorTtyVerified: boolean;
-  noInferiorVerified: boolean;
+  /** Inferior state verified since the last target command, if any. */
+  inferiorDisposition: "none_observed" | "detached" | undefined;
   /** Sticky admission seal once destructive cleanup starts, including failed stops. */
   cleanupStarted: boolean;
   /** close_gdb_session started cleanup, so a successful retry releases the ID. */
   closeRequested: boolean;
+  /** One close may queue past the command bound, so release is never refused. */
+  closeQueued: boolean;
   readonly pending: Map<number, PendingCommand>;
   readonly lines: string[];
   readonly bufferChunks: Buffer[];
@@ -364,6 +370,15 @@ const gdbCloseUnavailable = (): AnalysisInputError =>
   unknownDebuggerSessionError(GDB_SESSION_TOOLS, "close_gdb_session");
 
 /** Owns persistent GDB/MI sessions independently from the active binary target. */
+/** The detach result a GDB-verified inferior state already establishes. */
+const verifiedDetachResult = {
+  none_observed: { status: "no-inferior" },
+  detached: { status: "detached", outputSink: "durable" },
+} as const satisfies Record<
+  NonNullable<GdbSession["inferiorDisposition"]>,
+  OwnedDebuggerDetachResult
+>;
+
 export class GdbSessionManager {
   readonly #startupResources = new ArtifactResourceScope();
   readonly #sessions: OwnedDebuggerSessionRegistry<GdbSession>;
@@ -383,34 +398,16 @@ export class GdbSessionManager {
   readonly #maxPendingCommands: DebuggerAdmissionLimit;
   readonly #launchCommandOutput: DebuggerAdmissionLimit;
   get #commandDeadline(): DebuggerAdmissionLimit {
-    const override =
-      currentAnalysisOperationSnapshot()?.overrides[
-        "debugger.command_deadline_ms"
-      ];
-    if (override !== undefined)
-      return {
-        ...this.#launchCommandDeadline,
-        value: override,
-        source: "runtime",
-      };
-    const parsed = parseDebuggerCommandDeadline(this.#environment);
-    if (!parsed.ok) throw parsed.error;
-    return parsed.value;
+    return effectiveDebuggerCommandDeadline(
+      this.#launchCommandDeadline,
+      this.#environment,
+    );
   }
   get #commandOutput(): DebuggerAdmissionLimit {
-    const override =
-      currentAnalysisOperationSnapshot()?.overrides[
-        "debugger.max_command_output_bytes"
-      ];
-    if (override !== undefined)
-      return {
-        ...this.#launchCommandOutput,
-        value: override,
-        source: "runtime",
-      };
-    const parsed = parseDebuggerCommandOutput(this.#environment);
-    if (!parsed.ok) throw parsed.error;
-    return parsed.value;
+    return effectiveDebuggerCommandOutput(
+      this.#launchCommandOutput,
+      this.#environment,
+    );
   }
   #closing = false;
   #closePromise: Promise<void> | undefined;
@@ -650,7 +647,7 @@ export class GdbSessionManager {
       launched,
       supervisor,
       detachInferior: () => this.#detachInferior(session),
-      inferiorStateUnknown: () => !session.noInferiorVerified,
+      verifiedInferior: () => session.inferiorDisposition,
       verifyInferiorsEndedAfterExit: async () => {
         const ended = await verifyOwnedInferiorsEnded(
           session.knownInferiorIdentities.values(),
@@ -666,9 +663,10 @@ export class GdbSessionManager {
       inferiorTtyVerified: false,
       // GDB is launched with --nx and receives no target-execution commands
       // during startup, so no inferior can exist until execute() is called.
-      noInferiorVerified: true,
+      inferiorDisposition: "none_observed",
       cleanupStarted: false,
       closeRequested: false,
+      closeQueued: false,
       pending: new Map(),
       lines: [],
       bufferChunks: [],
@@ -862,7 +860,7 @@ export class GdbSessionManager {
       session.ready = true;
       // Before publication no target command can run. Once usable, the
       // inferior state is no longer inferred from startup phase.
-      session.noInferiorVerified = false;
+      session.inferiorDisposition = undefined;
       this.#sessions.add(session);
       releaseReservation();
       return ok({ session_id: id, mi_version: miVersion });
@@ -915,10 +913,6 @@ export class GdbSessionManager {
                 command: startupEvidencePayload.command,
               },
               result: {
-                ...startupEvidencePayload,
-                records: [...startupEvidencePayload.records],
-              },
-              rawResult: {
                 ...startupEvidencePayload,
                 records: [...startupEvidencePayload.records],
               },
@@ -1091,7 +1085,7 @@ export class GdbSessionManager {
                 stoppedWhileQueued,
               ),
             );
-          session.noInferiorVerified = false;
+          session.inferiorDisposition = undefined;
           session.knownInferiorIdentities.clear();
           if (commandMayChangeInferiorOutput(command))
             session.inferiorTtyVerified = false;
@@ -1116,22 +1110,6 @@ export class GdbSessionManager {
               operation: "gdb_console",
               parameters: { session_id: sessionId, command },
               result: {
-                command,
-                mi: result.mi,
-                records: [...result.records],
-                console: result.console,
-                target: result.target,
-                log: result.log,
-                output_truncated: result.output_truncated,
-                ...(result.output_limits === undefined
-                  ? {}
-                  : { output_limits: result.output_limits }),
-                ...(result.output_invalid_utf8
-                  ? { output_invalid_utf8: true as const }
-                  : {}),
-                completion_status: result.completion_status,
-              },
-              rawResult: {
                 command,
                 mi: result.mi,
                 records: [...result.records],
@@ -1186,7 +1164,6 @@ export class GdbSessionManager {
                 operation: "gdb_console",
                 parameters: { session_id: sessionId, command },
                 result: { ...result, records: [...result.records] },
-                rawResult: { ...result, records: [...result.records] },
                 limitations: [
                   "The active GDB inferior identity is not established by the debugger session identifier.",
                   "GDB exited before returning a correlated MI result record; only records retained for the active command are returned raw.",
@@ -1314,10 +1291,7 @@ export class GdbSessionManager {
   async close(
     sessionId: string,
   ): Promise<
-    Result<
-      { readonly target_state: "none_observed" | "unknown" },
-      AnalysisError
-    >
+    Result<{ readonly target_state: InferiorDispositionState }, AnalysisError>
   > {
     if (this.#closing)
       return err(
@@ -1335,7 +1309,6 @@ export class GdbSessionManager {
             return err(gdbCloseUnavailable());
           if (session.exited || session.cleanupStarted)
             return this.#finishSessionCleanup(session);
-          let targetState: "none_observed" | "unknown" = "unknown";
           try {
             const groups = await this.#request(
               session,
@@ -1367,7 +1340,8 @@ export class GdbSessionManager {
                     ? "Multiple live GDB inferiors require an explicit disposition because automatic detach supports only one inferior."
                     : "Live GDB inferiors require an explicit disposition because no durable inferior TTY is verified.",
                   {
-                    retryable: true,
+                    // The caller must detach or kill the inferiors first.
+                    retry: "change_first",
                     // Why automatic detach is refused, as the cleanup code a
                     // forced stop would report, and how many inferiors remain.
                     diagnostics: {
@@ -1392,31 +1366,20 @@ export class GdbSessionManager {
             session.cleanupStarted = true;
             session.closeRequested = true;
             if (groupCount === 0) {
-              session.noInferiorVerified = true;
-              targetState = "none_observed";
+              session.inferiorDisposition = "none_observed";
               await this.#request(session, "-gdb-exit");
             } else {
-              session.noInferiorVerified = false;
-              const disposition = await this.#detachInferior(session);
-              targetState =
-                disposition.status === "no-inferior"
-                  ? "none_observed"
-                  : "unknown";
+              session.inferiorDisposition = undefined;
+              await this.#detachInferior(session);
             }
           } catch {
             // If MI synchronization is lost, stop only the owned debugger process.
           }
-          const stopped = await this.#stopDebuggerOnly(session);
-          if (stopped.status === "incomplete")
-            return err(
-              this.#sessions.retainCleanupFailure(
-                session,
-                "close_gdb_session",
-                stopped,
-              ),
-            );
-          this.#sessions.remove(session);
-          return ok({ target_state: targetState });
+          // Every path here stops the debugger; mark the session as closing
+          // first so an incomplete stop is retried as owned cleanup rather
+          // than kept as a live, ready session.
+          session.cleanupStarted = true;
+          return this.#finishSessionCleanup(session);
         },
         undefined,
         "close_gdb_session",
@@ -1427,9 +1390,12 @@ export class GdbSessionManager {
     }
   }
 
+  /** Stop the owned debugger and report the inferior state it established. */
   async #finishSessionCleanup(
     session: GdbSession,
-  ): Promise<Result<{ readonly target_state: "unknown" }, AnalysisError>> {
+  ): Promise<
+    Result<{ readonly target_state: InferiorDispositionState }, AnalysisError>
+  > {
     session.closeRequested = true;
     const stopped = await this.#stopDebuggerOnly(session);
     if (stopped.status === "incomplete")
@@ -1441,7 +1407,7 @@ export class GdbSessionManager {
         ),
       );
     this.#sessions.remove(session);
-    return ok({ target_state: "unknown" });
+    return ok({ target_state: stopped.inferior.state });
   }
 
   async retryCleanupFailures(): Promise<Result<null, AnalysisError>> {
@@ -1502,7 +1468,14 @@ export class GdbSessionManager {
     signal?: AbortSignal,
     operationName: "gdb_console" | "close_gdb_session" = "gdb_console",
   ): Promise<Value> {
-    if (session.pendingCommandCount >= this.#maxPendingCommands.value)
+    // Release must stay admissible behind stuck commands; one queued close is
+    // enough, so repeated closes still respect the bound.
+    const closeAdmission =
+      operationName === "close_gdb_session" && !session.closeQueued;
+    if (
+      !closeAdmission &&
+      session.pendingCommandCount >= this.#maxPendingCommands.value
+    )
       throw debuggerResourceConstraintError(
         operationName,
         "transport",
@@ -1514,6 +1487,7 @@ export class GdbSessionManager {
           active_or_queued_commands: session.pendingCommandCount,
         },
       );
+    if (closeAdmission) session.closeQueued = true;
     session.pendingCommandCount += 1;
     const previous = session.commandTail;
     let release: (() => void) | undefined;
@@ -1522,10 +1496,11 @@ export class GdbSessionManager {
       release = resolve;
     });
     try {
-      await waitForGdbCommandTurn(previous, signal);
+      await waitForCommandTurn(previous, signal, "gdb_console");
       acquired = true;
       return await operation();
     } finally {
+      if (closeAdmission) session.closeQueued = false;
       if (acquired) {
         session.pendingCommandCount -= 1;
         release?.();
@@ -1824,7 +1799,6 @@ export class GdbSessionManager {
               command: partial.command,
             },
             result: { ...partial, records: [...partial.records] },
-            rawResult: { ...partial, records: [...partial.records] },
             limitations: [
               "The active GDB inferior identity is not established by the debugger session identifier.",
               "The GDB MI protocol failed; retained records are partial and command completion is unknown.",
@@ -1863,7 +1837,10 @@ export class GdbSessionManager {
   async #detachInferior(
     session: GdbSession,
   ): Promise<OwnedDebuggerDetachResult> {
-    if (session.noInferiorVerified) return { status: "no-inferior" };
+    // A verified state stands until a target command clears it, so owned
+    // cleanup reports the detach close already performed, not a bare absence.
+    if (session.inferiorDisposition !== undefined)
+      return verifiedDetachResult[session.inferiorDisposition];
     if (session.exited)
       throw new OwnedDebuggerDetachFailure(
         "inferior-state-unknown",
@@ -1895,10 +1872,10 @@ export class GdbSessionManager {
     const inferiorPids = gdbThreadGroupPids(groups.mi);
     if (inferiorPids?.length === 0) {
       session.knownInferiorIdentities.clear();
-      session.noInferiorVerified = true;
+      session.inferiorDisposition = "none_observed";
       return { status: "no-inferior" };
     }
-    session.noInferiorVerified = false;
+    session.inferiorDisposition = undefined;
     if (inferiorPids?.length !== 1)
       throw inferiorPids === undefined
         ? new OwnedDebuggerDetachFailure(
@@ -1948,7 +1925,7 @@ export class GdbSessionManager {
     session.knownInferiorIdentities.clear();
     // The sole recursively inventoried inferior is now detached. Retain this
     // fact for owned shutdown even if the MI transport becomes unavailable.
-    session.noInferiorVerified = true;
+    session.inferiorDisposition = "detached";
     return { status: "detached", outputSink: "durable" };
   }
 
@@ -2074,7 +2051,6 @@ export class GdbSessionManager {
             command: pending.evidenceCommand,
           },
           result: { ...partial, records: [...partial.records] },
-          rawResult: { ...partial, records: [...partial.records] },
           limitations: [
             "The active GDB inferior identity is not established by the debugger session identifier.",
             `The GDB command exceeded its ${String(acceptedDeadline.value)} ms deadline (deadlineExpired). ${debuggerAdmissionRecovery(acceptedDeadline)} Retained MI and stream records are partial and command completion is unknown.`,
@@ -2166,7 +2142,6 @@ export class GdbSessionManager {
             command: pending.evidenceCommand,
           },
           result: { ...partial, records: [...partial.records] },
-          rawResult: { ...partial, records: [...partial.records] },
           limitations: [
             "The active GDB inferior identity is not established by the debugger session identifier.",
             "The GDB command was cancelled; retained MI records are partial and command completion is unknown.",
@@ -2244,15 +2219,3 @@ export class GdbSessionManager {
     }
   }
 }
-
-/** Await a serialized command turn, preserving the caller's cancellation reason. */
-const waitForGdbCommandTurn = (
-  previous: Promise<void>,
-  signal?: AbortSignal,
-): Promise<void> => {
-  if (signal === undefined) return previous;
-  return waitForAbortable(previous, signal).then((outcome) => {
-    if (outcome instanceof AbortedWait)
-      throw cancelledBy("gdb_console", outcome);
-  });
-};

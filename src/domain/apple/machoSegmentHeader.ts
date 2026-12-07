@@ -40,38 +40,56 @@ export const readMachoSegmentHeader = (
   });
 };
 
+interface MachoSegmentMemoryFields {
+  readonly address: bigint;
+  readonly memorySize: bigint;
+  readonly fileSize: bigint;
+  readonly flags: number;
+}
+
+/** VM address of a segment's first file byte after its extents are admitted. */
+const machoSegmentFileAddress = ({
+  address,
+  memorySize,
+  fileSize,
+  flags,
+}: MachoSegmentMemoryFields): bigint =>
+  fileSize > 0n && fileSize < memorySize && (flags & SG_HIGHVM) !== 0
+    ? address + (memorySize - fileSize)
+    : address;
+
+const invalidSegmentExtents = "Mach-O segment addresses or sizes are invalid";
+const segmentMessages = {
+  "file-exceeds-vm": invalidSegmentExtents,
+  "vm-overflow": invalidSegmentExtents,
+  "section-table-overflow": "Mach-O section table exceeds its segment command",
+  "file-range-overflow": "Mach-O segment range is outside the file",
+};
+
+const malformedSegment = <Code extends keyof typeof segmentMessages>(
+  code: Code,
+) => err({ kind: "malformed" as const, code, message: segmentMessages[code] });
+
 /** Admit VM extents and locate the file-backed and zero-filled spans. */
 export const admitMachoSegmentMapping = (
-  segment: {
-    readonly address: bigint;
-    readonly memorySize: bigint;
-    readonly fileSize: bigint;
-    readonly protection: number;
-    readonly flags: number;
-  },
+  segment: MachoSegmentMemoryFields & { readonly protection: number },
   bits: 32 | 64,
 ) => {
-  const { address, memorySize, fileSize, protection, flags } = segment;
+  const { address, memorySize, fileSize, protection } = segment;
   const unmapped = memorySize === 0n && protection === 0;
-  if (
-    (!unmapped && fileSize > memorySize) ||
-    address + memorySize > 1n << BigInt(bits)
-  )
-    return err({
-      kind: "malformed" as const,
-      message: "Mach-O segment addresses or sizes are invalid",
-    });
+  if (!unmapped && fileSize > memorySize)
+    return malformedSegment("file-exceeds-vm");
+  if (address + memorySize > 1n << BigInt(bits))
+    return malformedSegment("vm-overflow");
   const zeroFillSize = memorySize - fileSize;
-  // SG_HIGHVM places the file bytes above, rather than below, the zero-fill.
-  const leadingZeroFill =
-    fileSize > 0n && zeroFillSize > 0n && (flags & SG_HIGHVM) !== 0;
+  const fileAddress = machoSegmentFileAddress(segment);
   return ok({
     unmapped,
-    fileAddress: leadingZeroFill ? address + zeroFillSize : address,
+    fileAddress,
     zeroFill:
       zeroFillSize > 0n
         ? {
-            address: leadingZeroFill ? address : address + fileSize,
+            address: fileAddress === address ? address + fileSize : address,
             size: zeroFillSize,
           }
         : null,
@@ -103,19 +121,13 @@ export const admitMachoSegmentCommand = (
   const mapping = admitMachoSegmentMapping(segment, bits);
   if (!mapping.ok) return mapping;
   if (!machoSegmentSectionTableFits(segment, commandBytes, bits === 64))
-    return err({
-      kind: "malformed" as const,
-      message: "Mach-O section table exceeds its segment command",
-    });
+    return malformedSegment("section-table-overflow");
   const image = BigInt(imageBytes);
   if (
     segment.fileSize !== 0n &&
     (segment.fileOffset > image ||
       segment.fileSize > image - segment.fileOffset)
   )
-    return err({
-      kind: "malformed" as const,
-      message: "Mach-O segment range is outside the file",
-    });
+    return malformedSegment("file-range-overflow");
   return mapping;
 };

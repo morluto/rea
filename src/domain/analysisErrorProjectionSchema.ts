@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { analysisErrorRecoverySchema } from "./analysisErrorRecovery.js";
+import { signedAfterPackingExplanationSchema } from "./artifactIntegrity.js";
 import { jsonValueSchema } from "./jsonValue.js";
 import type { AnalysisErrorProjection } from "./analysisErrorProjection.js";
 
@@ -9,7 +10,7 @@ const categorySchema = z.enum([
   "unsupported_provider",
   "unsupported_target",
   "integrity_mismatch",
-  "truncated",
+  "partial",
   "cancelled",
   "timeout",
   "resource_constraint",
@@ -25,6 +26,10 @@ const common = {
   category: categorySchema,
   message: z.string().min(1),
   retryable: z.boolean(),
+  // Always produced; optional when reading errors retained by earlier releases.
+  retry_class: z
+    .enum(["same_call", "change_first", "never", "unknown_outcome"])
+    .optional(),
   remediation: remediationSchema,
   recovery: analysisErrorRecoverySchema.optional(),
 };
@@ -45,8 +50,7 @@ export const evidenceIntegrityErrorProjectionSchema = generic(
   "evidence_integrity_mismatch",
 );
 
-/** Stable discriminated schema shared by every CLI and MCP error surface. */
-export const analysisErrorProjectionSchema = z.discriminatedUnion("code", [
+const projectedErrors = z.discriminatedUnion("code", [
   analysisInputErrorProjectionSchema,
   generic("access_denied"),
   generic("artifact_changed"),
@@ -68,6 +72,8 @@ export const analysisErrorProjectionSchema = z.discriminatedUnion("code", [
             declared_sha256: z.string().nullable(),
             calculated_sha256: z.string().nullable(),
             unpacked: z.boolean(),
+            signing_explanation:
+              signedAfterPackingExplanationSchema.exactOptional(),
           })
           .catchall(jsonValueSchema),
         z
@@ -85,7 +91,7 @@ export const analysisErrorProjectionSchema = z.discriminatedUnion("code", [
         z
           .object({
             logical_path: z.string(),
-            algorithm: z.literal("dfu-crc32"),
+            algorithm: z.enum(["dfu-crc32", "crc32"]),
             declared_crc32: z.string().regex(/^[a-f0-9]{8}$/u),
             calculated_crc32: z
               .string()
@@ -99,11 +105,23 @@ export const analysisErrorProjectionSchema = z.discriminatedUnion("code", [
     .strict(),
   generic("artifact_operation_failed"),
   evidenceIntegrityErrorProjectionSchema,
-  generic("truncated"),
+  generic("partial"),
+  generic("target_integrity_mismatch"),
+  generic("input_conflict"),
+  generic("host_io_failed"),
   generic("process_capture_failed"),
   generic("cleanup_incomplete"),
   generic("revision_conflict"),
   generic("configuration_invalid"),
   generic("target_unavailable"),
   generic("execution_failure"),
-]) as unknown as z.ZodType<AnalysisErrorProjection>;
+]);
+
+export type AnalysisErrorProjectionTags = Pick<
+  z.output<typeof projectedErrors>,
+  "code" | "category"
+>;
+
+/** Stable discriminated schema shared by every CLI and MCP error surface. */
+export const analysisErrorProjectionSchema =
+  projectedErrors as unknown as z.ZodType<AnalysisErrorProjection>;

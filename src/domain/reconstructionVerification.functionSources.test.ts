@@ -21,53 +21,13 @@ import {
 import { createResidualUnknown } from "./residualUnknown.js";
 
 import { compareFunctions } from "./functionComparison.js";
-import { functionSnapshotFixture } from "./functionDossierEvidence.fixture.js";
+import {
+  functionDossierFixture,
+  functionSnapshotFixture,
+} from "./functionDossierEvidence.fixture.js";
 import { verifyReconstruction } from "./reconstructionVerification.js";
 const dossier = jsonValueSchema.parse(
-  functionDossierSchema.parse({
-    procedure: {
-      address: "0x1000",
-      name: "main",
-      symbol: {
-        primary: true,
-        dynamic: false,
-        external: false,
-        type: "function",
-        source: "imported",
-      },
-      classification: null,
-      body: {
-        available: false,
-        reason:
-          "Hopper's public Python API does not expose complete function body ranges",
-      },
-      signature: "int main(void)",
-      locals: [],
-    },
-    pseudocode: "return 0;",
-    assembly: [],
-    comments: [],
-    callers: [],
-    callees: [],
-    incoming_references: [],
-    outgoing_references: [],
-    referenced_strings: [],
-    referenced_names: [],
-    native_api: null,
-    native_value_flow: null,
-    facet_availability: {
-      pseudocode: { available: true },
-      assembly: { available: true },
-      comments: { available: true },
-      callers: { available: true },
-      callees: { available: true },
-      references: { available: true },
-      strings_names: { available: true },
-      cfg: { available: true },
-    },
-    basic_blocks: [{ start: "0x1000", end: "0x1001", successors: [] }],
-    limitations: [],
-  }),
+  functionDossierFixture("return 0;", "0x1000", []),
 );
 
 const source = (
@@ -286,11 +246,16 @@ describe("historical calls-only reconstruction changes", () => {
             : {
                 relationshipCoverage:
                   coverage === "unknown"
-                    ? { status: "unknown", reason: "Call graph unavailable." }
+                    ? {
+                        status: "unknown",
+                        reason: "Call graph unavailable.",
+                        limited_directions: ["callers", "callees"],
+                      }
                     : coverage === "partial"
                       ? {
                           status: "partial",
                           limitations: ["Additional edges omitted."],
+                          limited_directions: ["callers", "callees"],
                         }
                       : { status: "complete" },
               }),
@@ -434,6 +399,7 @@ describe("function reconstruction call coverage", () => {
       relationshipCoverage: {
         status: "unknown",
         reason: "Call graph unavailable.",
+        limited_directions: ["callers", "callees"],
         diagnostics: ["Indirect calls remain unresolved."],
       },
     });
@@ -495,6 +461,7 @@ describe("function reconstruction with independent changes", () => {
       relationshipCoverage: {
         status: "unknown",
         reason: "Call graph unavailable.",
+        limited_directions: ["callers", "callees"],
       },
     });
     const changedResult = compareFunctions(

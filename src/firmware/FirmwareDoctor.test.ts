@@ -19,7 +19,10 @@ import * as commandPath from "../process/ArtifactCommandPath.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { runDoctor } from "../application/Doctor.js";
 import type { DoctorProviderInspection } from "../ports/DoctorProviderInspection.js";
-import { createDoctorHostFixture } from "../application/Doctor.fixture.js";
+import {
+  createDoctorHostFixture,
+  scopeChecksOf,
+} from "../application/Doctor.fixture.js";
 import type { ProcessOwnershipHost } from "../process/ProcessOwnership.js";
 import { FirmwareDoctor } from "./FirmwareDoctor.js";
 import {
@@ -245,6 +248,14 @@ linuxIt(
           Object.keys(registrationEnvironment).length === 0,
       ),
     ).toBe(true);
+    for (const { checks } of inspections)
+      for (const check of checks)
+        expect(check).toMatchObject({
+          ok: true,
+          classification: "healthy",
+          code: null,
+          remediation: null,
+        });
     const report = await runDoctor(
       undefined,
       createDoctorHostFixture({
@@ -255,7 +266,7 @@ linuxIt(
     );
     expect(report.healthy).toBe(true);
     expect(
-      report.scope_checks.some(({ name }) => name.startsWith("hopper")),
+      scopeChecksOf(report).some(({ name }) => name.startsWith("hopper")),
     ).toBe(false);
     expect(report.informational_checks).toContainEqual(
       expect.objectContaining({ name: "hopper", ok: false }),

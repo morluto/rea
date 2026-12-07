@@ -3,6 +3,11 @@ import { z } from "zod";
 import { digestSchema } from "../digests.js";
 import { jsonObjectSchema } from "../jsonValue.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
+import {
+  DEFAULT_ELF_READ_FILE_BYTES,
+  MINIMUM_ELF_READ_FILE_BYTES,
+  type ElfReadBudgets,
+} from "./elfReadBudgets.js";
 
 const uint = z.number().int().min(0).max(0xffffffff);
 const range = z.strictObject({ offset: uint, bytes: uint });
@@ -18,6 +23,20 @@ export const MAX_INSPECT_ELF_NOTE_ENTRIES = 256;
  * program and section tables; the default admits that with room to spare.
  */
 export const DEFAULT_INSPECT_ELF_NOTE_ENTRIES = 128;
+
+/** The per-call budgets `inspect_elf_notes` accepts, shared by its schema and refusals. */
+export const ELF_NOTES_READ_BUDGETS: ElfReadBudgets = {
+  max_file_bytes: {
+    minimum: MINIMUM_ELF_READ_FILE_BYTES,
+    maximum: MAX_INSPECT_ELF_NOTE_FILE_BYTES,
+    default_value: DEFAULT_ELF_READ_FILE_BYTES,
+  },
+  max_entries: {
+    minimum: 1,
+    maximum: MAX_INSPECT_ELF_NOTE_ENTRIES,
+    default_value: DEFAULT_INSPECT_ELF_NOTE_ENTRIES,
+  },
+};
 
 export const ELF_NOTE_TYPE_NAMES = [
   "gnu_abi_tag",
@@ -62,38 +81,21 @@ export const elfObjectTypeName = (type: number): ElfObjectTypeName => {
 };
 
 /** Map GNU n_type when the owner is GNU; other owners stay unknown. */
-const gnuNoteTypeName = (type: number): ElfNoteTypeName => {
-  switch (type) {
-    case 1:
-      return "gnu_abi_tag";
-    case 2:
-      return "gnu_hwcap";
-    case 3:
-      return "gnu_build_id";
-    case 4:
-      return "gnu_gold_version";
-    case 5:
-      return "gnu_property";
-    default:
-      return "unknown";
-  }
-};
+const GNU_NOTE_TYPES = new Map<number, ElfNoteTypeName>([
+  [1, "gnu_abi_tag"],
+  [2, "gnu_hwcap"],
+  [3, "gnu_build_id"],
+  [4, "gnu_gold_version"],
+  [5, "gnu_property"],
+]);
 
 /** Map CORE n_type when the owner is CORE; other types stay unknown. */
-const coreNoteTypeName = (type: number): ElfNoteTypeName => {
-  switch (type) {
-    case 3:
-      return "core_prpsinfo";
-    case 6:
-      return "core_auxv";
-    case 0x46494c45:
-      return "core_file";
-    case 0x53494749:
-      return "core_siginfo";
-    default:
-      return "unknown";
-  }
-};
+const CORE_NOTE_TYPES = new Map<number, ElfNoteTypeName>([
+  [3, "core_prpsinfo"],
+  [6, "core_auxv"],
+  [0x46494c45, "core_file"],
+  [0x53494749, "core_siginfo"],
+]);
 
 /** UAPI package metadata for executable files (`.note.package`). */
 export const FDO_PACKAGING_METADATA = 0xcafe1a7e;
@@ -108,9 +110,9 @@ export const elfNoteTypeName = (
 ): ElfNoteTypeName => {
   switch (owner) {
     case "GNU":
-      return gnuNoteTypeName(type);
+      return GNU_NOTE_TYPES.get(type) ?? "unknown";
     case "CORE":
-      return linuxCore ? coreNoteTypeName(type) : "unknown";
+      return linuxCore ? (CORE_NOTE_TYPES.get(type) ?? "unknown") : "unknown";
     case "Android":
       return type === 1 ? "android_ident" : "unknown";
     case "FDO":
@@ -130,16 +132,16 @@ export const inspectElfNotesInputSchema = z.strictObject({
   max_file_bytes: z
     .number()
     .int()
-    .min(64)
-    .max(MAX_INSPECT_ELF_NOTE_FILE_BYTES)
-    .default(67108864)
+    .min(ELF_NOTES_READ_BUDGETS.max_file_bytes.minimum)
+    .max(ELF_NOTES_READ_BUDGETS.max_file_bytes.maximum)
+    .default(ELF_NOTES_READ_BUDGETS.max_file_bytes.default_value)
     .describe("Maximum stable artifact bytes to read (default 64 MiB)"),
   max_entries: z
     .number()
     .int()
-    .min(1)
-    .max(MAX_INSPECT_ELF_NOTE_ENTRIES)
-    .default(DEFAULT_INSPECT_ELF_NOTE_ENTRIES)
+    .min(ELF_NOTES_READ_BUDGETS.max_entries.minimum)
+    .max(ELF_NOTES_READ_BUDGETS.max_entries.maximum)
+    .default(ELF_NOTES_READ_BUDGETS.max_entries.default_value)
     .describe(
       "Maximum note entries to examine across every table; exceeding the budget fails without partial success",
     ),

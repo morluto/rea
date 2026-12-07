@@ -5,6 +5,12 @@ import {
 } from "../domain/analysisResourceLimits.js";
 import { isAbsolute } from "node:path";
 
+import { errorMessage } from "../kernel/errorMessage.js";
+import {
+  absoluteCallerPath,
+  isQualifiedCallerPath,
+} from "../filesystem/callerPath.js";
+
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { currentAnalysisOperationSnapshot } from "../domain/analysisOperationSnapshot.js";
 import {
@@ -15,8 +21,29 @@ import { providerStartupTimeoutSchema } from "../config/providerStartupTimeout.j
 import { err, ok, type Result } from "../domain/result.js";
 import {
   KUNA_COMMAND_REMEDIATION,
+  KUNA_NOT_CONFIGURED_REMEDIATION,
   KUNA_UNSUPPORTED_HOST_REMEDIATION,
 } from "./KunaRelease.js";
+import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
+import { AnalysisTimeoutError } from "../domain/analysisErrorCore.js";
+import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
+
+/**
+ * Variables a source-built Kuna uses to find compiled SLEIGH specifications.
+ * A release executable carries those specifications and ignores both.
+ */
+export const KUNA_SPEC_VARIABLES = ["KUNA_SPECS", "SLEIGHHOME"] as const;
+
+export type KunaSpecVariable = (typeof KUNA_SPEC_VARIABLES)[number];
+
+/**
+ * Caller-selected specification root. `path` is absolute: a relative selection
+ * is resolved from REA's working directory before it is stored.
+ */
+export interface KunaSelectedSpec {
+  readonly variable: KunaSpecVariable;
+  readonly path: string;
+}
 
 /** Kuna caps its own decode lanes and worker pool at 32. */
 export const MAXIMUM_KUNA_JOBS = 32;
@@ -54,6 +81,15 @@ export interface KunaConfiguration {
   readonly projectTimeoutLaunchValid?: boolean;
   readonly functionTimeoutLaunchValid?: boolean;
   readonly jobs: number;
+  /** Host whose path rules interpreted these settings, including spec roots. */
+  readonly platform: NodeJS.Platform;
+  /**
+   * `KUNA_SPECS` and `SLEIGHHOME` from the environment passed to
+   * {@link readKunaConfiguration}. Empty when that environment did not set
+   * them. Relative selections are absolute paths resolved from REA's working
+   * directory; they are not read from `process.env` again later.
+   */
+  readonly externalSpecs: readonly KunaSelectedSpec[];
 }
 
 /** One configured deadline and the setting that owns it. */
@@ -84,6 +120,26 @@ const kunaDeadline = (
     });
   }
   return { setting, ms, source };
+};
+
+/** `subject` did not finish within `deadline`; name its runtime setting. */
+export const kunaDeadlineTimeout = (
+  operation: string,
+  deadline: KunaDeadline,
+  subject: string,
+  details?: Pick<AnalysisErrorOptions, "cause" | "capturedOutput" | "cleanup">,
+): AnalysisTimeoutError => {
+  const { setting, ms, source } = deadline;
+  const analysisSetting =
+    setting === "REA_KUNA_TIMEOUT_MS"
+      ? "kuna.function_timeout_ms"
+      : "kuna.project_timeout_ms";
+  return new AnalysisTimeoutError(operation, ms, {
+    ...details,
+    limit: analysisSettingLimit(analysisSetting, ms, source),
+    userMessage: `${subject} did not finish within ${analysisSetting} (${String(ms)} ms).`,
+    remediationAction: `${analysisSetting} is ${String(ms)} ms. It can be changed at runtime with update_analysis_settings. The launch seed is ${setting}.`,
+  });
 };
 
 export const kunaFunctionDeadline = (
@@ -140,10 +196,51 @@ const failure = (
     remediation:
       code === "unsupported_host"
         ? KUNA_UNSUPPORTED_HOST_REMEDIATION
-        : setting === null || setting === "REA_KUNA_COMMAND"
-          ? KUNA_COMMAND_REMEDIATION
-          : `Correct ${setting} to meet the reported constraint, or unset it to use its default. Restart REA after changing the environment.`,
+        : code === "not_configured"
+          ? KUNA_NOT_CONFIGURED_REMEDIATION
+          : setting === null || setting === "REA_KUNA_COMMAND"
+            ? KUNA_COMMAND_REMEDIATION
+            : `Correct ${setting} to meet the reported constraint, or unset it to use its default. Restart REA after changing the environment.`,
   });
+
+/**
+ * Relative specification roots are resolved from REA's working directory once,
+ * here, so the identity scan and the child both see that absolute path. A
+ * path that cannot be resolved honestly is a configuration error.
+ */
+const qualifiedExternalSpecs = (
+  environment: Readonly<NodeJS.ProcessEnv>,
+  platform: NodeJS.Platform,
+): Result<readonly KunaSelectedSpec[], KunaConfigurationFailure> => {
+  const qualified: KunaSelectedSpec[] = [];
+  for (const variable of KUNA_SPEC_VARIABLES) {
+    const selected = environment[variable];
+    if (selected === undefined || selected === "") continue;
+    const spec = { variable, path: selected };
+    if (isQualifiedCallerPath(spec.path, platform)) {
+      qualified.push(spec);
+      continue;
+    }
+    let path: string;
+    try {
+      path = absoluteCallerPath(spec.path, { platform });
+    } catch (cause: unknown) {
+      return failure(
+        "open_options_invalid",
+        `${spec.variable} could not be resolved from the working directory: ${errorMessage(cause)}. Received ${spec.path}.`,
+        spec.variable,
+      );
+    }
+    if (!isQualifiedCallerPath(path, platform))
+      return failure(
+        "open_options_invalid",
+        `${spec.variable} must resolve to an absolute path; received ${spec.path}.`,
+        spec.variable,
+      );
+    qualified.push({ variable, path });
+  }
+  return ok(qualified);
+};
 
 const positiveInteger = (value: string): number | undefined =>
   /^[1-9]\d*$/u.test(value) && Number.isSafeInteger(Number(value))
@@ -192,17 +289,19 @@ export const readKunaConfiguration = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
 ): Result<KunaConfiguration, KunaConfigurationFailure> => {
+  // Host support comes first: no setting makes this host usable, so an
+  // unset command must not read as a repair the person could make.
+  if (platform !== "darwin" && platform !== "linux")
+    return failure("unsupported_host", KUNA_UNSUPPORTED_HOST_REMEDIATION);
   const command = environment.REA_KUNA_COMMAND;
   if (command === undefined || command.length === 0)
-    return failure("not_configured", KUNA_COMMAND_REMEDIATION);
+    return failure("not_configured", "REA_KUNA_COMMAND is not set.");
   if (!isAbsolute(command))
     return failure(
       "open_options_invalid",
       `REA_KUNA_COMMAND must be an absolute path; received ${command}. ${KUNA_COMMAND_REMEDIATION}`,
       "REA_KUNA_COMMAND",
     );
-  if (platform !== "darwin" && platform !== "linux")
-    return failure("unsupported_host", KUNA_UNSUPPORTED_HOST_REMEDIATION);
 
   const cacheRoot = environment.REA_KUNA_CACHE_DIR;
   if (cacheRoot !== undefined && !isAbsolute(cacheRoot))
@@ -268,6 +367,8 @@ export const readKunaConfiguration = (
       "REA_KUNA_JOBS",
     );
 
+  const externalSpecs = qualifiedExternalSpecs(environment, platform);
+  if (!externalSpecs.ok) return externalSpecs;
   return ok({
     command,
     cacheRoot: cacheRoot ?? defaultKunaCacheDirectory(environment, platform),
@@ -279,5 +380,7 @@ export const readKunaConfiguration = (
     functionTimeoutSource: functionTimeout.value.source,
     functionTimeoutLaunchValid: functionTimeout.value.launchValid,
     jobs,
+    platform,
+    externalSpecs: externalSpecs.value,
   });
 };

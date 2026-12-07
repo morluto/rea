@@ -1,7 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  access,
   mkdir,
   readFile,
   realpath,
@@ -54,7 +53,12 @@ import {
   retained,
   seedEndCapture,
   writeCaptureFolder,
+  exists,
 } from "./desktopCapture.fixture.js";
+import { SQLITE_HEADER } from "../../domain/sqliteFormat.js";
+
+const freshBundlePath = async () =>
+  join(await createTestTempDirectory("desktop-export-"), "bundle");
 
 /** Export a capture into a new directory under a fresh temporary folder. */
 const exportCapture = async (
@@ -62,10 +66,7 @@ const exportCapture = async (
   signal?: AbortSignal,
 ) => {
   const folder = await writeCaptureFolder(local);
-  const directory = join(
-    await createTestTempDirectory("desktop-export-"),
-    "bundle",
-  );
+  const directory = await freshBundlePath();
   const result = await exportDesktopApplication(
     { capture: folder, directory, name: undefined, tasks: [] },
     readers,
@@ -109,12 +110,6 @@ const exportWalked = (walk: {
 const unspied = <Name extends "write" | "commit">(name: Name) =>
   Object.getOwnPropertyDescriptor(SafeOutputTree.prototype, name)
     ?.value as SafeOutputTree[Name];
-
-const exists = (path: string) =>
-  access(path).then(
-    () => true,
-    () => false,
-  );
 
 const execute = promisify(execFile);
 
@@ -180,7 +175,7 @@ it("exports and drafts state from the same capture each cites", async () => {
           [],
           [
             retained(SETTINGS, "[ui]\nwrap=true\n"),
-            retained(DATABASE, "SQLite format 3\0v1"),
+            retained(DATABASE, `${SQLITE_HEADER}v1`),
           ],
         ),
       ],
@@ -825,10 +820,7 @@ describe("exportDesktopApplication and the desktop Trash", () => {
     const result = await exportDesktopApplication(
       {
         capture: folder,
-        directory: join(
-          await createTestTempDirectory("desktop-export-"),
-          "bundle",
-        ),
+        directory: await freshBundlePath(),
         name: undefined,
         tasks: [],
         seedCheckpoint: "edited",
@@ -900,10 +892,7 @@ describe("exportDesktopApplication of state it does not own or keeps for itself"
       undefined,
       [text],
     );
-    const directory = join(
-      await createTestTempDirectory("desktop-export-"),
-      "bundle",
-    );
+    const directory = await freshBundlePath();
 
     const result = await exportDesktopApplication(
       { capture: folder, directory, name: undefined, tasks: [] },
@@ -992,10 +981,7 @@ const exportLocked = async (
     DOCUMENT_LOCK_TEXT,
     ...content,
   ]);
-  const directory = join(
-    await createTestTempDirectory("desktop-export-"),
-    "bundle",
-  );
+  const directory = await freshBundlePath();
   const result = await exportDesktopApplication(
     {
       capture: folder,
@@ -1460,10 +1446,7 @@ describe("exportDesktopApplication of LibreOffice's recovery list", () => {
       undefined,
       [text],
     );
-    const directory = join(
-      await createTestTempDirectory("desktop-export-"),
-      "bundle",
-    );
+    const directory = await freshBundlePath();
 
     const result = await exportDesktopApplication(
       { capture: folder, directory, name: undefined, tasks: [] },
@@ -1549,10 +1532,7 @@ const vendorCapture = (
 
 const exportVendorCapture = async (local: DesktopApplicationCapture) => {
   const folder = await writeCaptureFolder(local, undefined, [TYPORA_KEY]);
-  const directory = join(
-    await createTestTempDirectory("desktop-export-"),
-    "bundle",
-  );
+  const directory = await freshBundlePath();
   const result = await exportDesktopApplication(
     { capture: folder, directory, name: undefined, tasks: [] },
     readers,
@@ -1820,10 +1800,7 @@ const packageFileCapture = (): DesktopApplicationCapture => {
 
 const exportPackageFile = async (packageUrl: string | undefined) => {
   const folder = await writeCaptureFolder(packageFileCapture());
-  const directory = join(
-    await createTestTempDirectory("desktop-export-"),
-    "bundle",
-  );
+  const directory = await freshBundlePath();
   const result = await exportDesktopApplication(
     { capture: folder, directory, name: undefined, tasks: [], packageUrl },
     readers,
@@ -1882,10 +1859,7 @@ describe("exportDesktopApplication from a package file", () => {
         }),
       },
     });
-    const directory = join(
-      await createTestTempDirectory("desktop-export-"),
-      "bundle",
-    );
+    const directory = await freshBundlePath();
     const result = await exportDesktopApplication(
       {
         capture: folder,
@@ -2185,10 +2159,7 @@ describe("exportDesktopApplication home paths", () => {
       undefined,
       [text],
     );
-    const directory = join(
-      await createTestTempDirectory("desktop-export-"),
-      "bundle",
-    );
+    const directory = await freshBundlePath();
 
     const result = await exportDesktopApplication(
       {
@@ -2234,7 +2205,7 @@ describe("exportDesktopApplication home paths", () => {
         "/data/notes",
         `${HOME}/.local/share/notes`,
       ],
-      baseline: [retained("/data/notes/notes.db", "SQLite format 3\0v1")],
+      baseline: [retained("/data/notes/notes.db", `${SQLITE_HEADER}v1`)],
     });
 
     if (result instanceof Error) throw result;
@@ -2246,7 +2217,7 @@ describe("exportDesktopApplication home paths", () => {
       stateDirectories: ["/data/notes", "/data/notes/share"],
       baseline: [
         retained("/data/notes/settings.ini", settings),
-        retained("/data/notes/share/notes.db", "SQLite format 3\0v1"),
+        retained("/data/notes/share/notes.db", `${SQLITE_HEADER}v1`),
       ],
     });
 
@@ -2325,10 +2296,7 @@ const exportSeeded = async (
     undefined,
     [EDITED_NOTE, ...content],
   );
-  const directory = join(
-    await createTestTempDirectory("desktop-export-"),
-    "bundle",
-  );
+  const directory = await freshBundlePath();
   const result = await exportDesktopApplication(
     {
       capture: folder,

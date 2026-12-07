@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { expectCarrierProbes } from "../fixtures/nativeCarrierProbes.js";
 import {
   bunModuleGraphPayload,
   bunPrefixedPayload,
@@ -46,8 +47,11 @@ cliTest(
       });
       expect(result.exitCode).toBe(1);
       expect(result.json).toMatchObject({
-        code: moduleCount < 13 ? "truncated" : "artifact_operation_failed",
-        retryable: moduleCount < 13,
+        code:
+          moduleCount < 13
+            ? "resource_constraint"
+            : "artifact_operation_failed",
+        retryable: false,
         details:
           moduleCount < 13
             ? {
@@ -89,7 +93,7 @@ cliTest(
       return result.json;
     };
     expect(await inspect()).toMatchObject({
-      retryable: true,
+      retryable: false,
       details: {
         reason: "limit",
         reader_limit: {
@@ -101,10 +105,13 @@ cliTest(
     });
     section.writeBigUInt64LE(BigInt(payload.length + 1));
     expect(await inspect()).toMatchObject({
+      code: "unsupported_target",
       retryable: false,
+      retry_class: "never",
       details: {
-        reason: "format",
-        detail: expect.stringContaining("truncated"),
+        path: source,
+        failure_kind: "truncated",
+        format: "bun-standalone",
       },
     });
   },
@@ -173,13 +180,8 @@ cliTest(
       )?.evidence.normalized_result,
     );
     expect(graph.manifest.root_format).toBe("bun-standalone");
-    expect(inspection.next_probes).toEqual([
-      {
-        operation: "extract_artifact",
-        authority: "artifact-bytes",
-        rationale: expect.any(String),
-      },
-    ]);
+    // The ELF carrier's readers follow the package reader.
+    expectCarrierProbes(inspection.next_probes, "elf", ["extract_artifact"]);
     expect(
       graph.occurrences.find((row) => row.logical_path === ".")
         ?.format_metadata,

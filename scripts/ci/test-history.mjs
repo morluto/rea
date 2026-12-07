@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { normalizeWorkflowRun } from "./workflow-run.mjs";
+import { isGitHubId, normalizeWorkflowRun } from "./workflow-run.mjs";
 
 const TIER_EVENTS = ["push", "schedule", "workflow_dispatch"];
 const TIER_PROFILES = {
@@ -11,12 +11,10 @@ const TIER_PROFILES = {
 };
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_CANDIDATES = 5;
+const SUCCESSFUL_RUN_PAGE_SIZE = 100;
+const MAX_SUCCESSFUL_RUN_PAGES = 3;
 const COMMIT_SHA = /^[0-9a-f]{40}$/u;
 const EMPTY_SELECTION = { runId: "", artifactName: "" };
-const positiveId = (value) =>
-  (typeof value === "string" || typeof value === "number") &&
-  /^[1-9]\d*$/.test(String(value)) &&
-  Number.isSafeInteger(Number(value));
 
 function findTimingRun({
   repository,
@@ -28,7 +26,7 @@ function findTimingRun({
   if (
     !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository ?? "") ||
     !branch ||
-    !positiveId(repositoryId)
+    !isGitHubId(repositoryId)
   )
     return EMPTY_SELECTION;
   const profile = Object.hasOwn(TIER_PROFILES, tier)
@@ -72,9 +70,9 @@ function findTimingRun({
           Number.isFinite(age) &&
           age >= 0 &&
           age < MAX_AGE_MS &&
-          positiveId(lineage?.id) &&
-          positiveId(lineage?.repository_id) &&
-          positiveId(lineage?.head_repository_id) &&
+          isGitHubId(lineage?.id) &&
+          isGitHubId(lineage?.repository_id) &&
+          isGitHubId(lineage?.head_repository_id) &&
           lineage.repository_id === lineage.head_repository_id &&
           lineage.repository_id === Number(repositoryId) &&
           typeof lineage.head_sha === "string" &&
@@ -118,27 +116,32 @@ function findTimingRun({
       if (accepts(run, artifact)) return String(run.id);
     }
     if (candidates.length > MAX_CANDIDATES) {
-      // Failed workflow runs can still publish portable timings. One page of
-      // successes lets older artifacts compete without a request per run.
-      const { workflow_runs: runs } = api(
-        `repos/${repository}/actions/workflows/ci.yml/runs`,
-        "-f",
-        `branch=${branch}`,
-        "-f",
-        "status=success",
-        "-F",
-        "per_page=100",
-      );
-      if (!Array.isArray(runs))
-        throw new Error("Missing successful CI run inventory");
-      const byId = new Map(
-        runs
-          .filter((run) => positiveId(run?.id))
-          .map((run) => [run.id, normalizeWorkflowRun(run)]),
-      );
-      for (const artifact of candidates) {
-        const run = byId.get(artifact.workflow_run.id);
-        if (accepts(run, artifact)) return String(run.id);
+      // Fast successes can fill the first page while older full runs still
+      // have eligible timing artifacts. Keep the lookup within the same budget.
+      for (let page = 1; page <= MAX_SUCCESSFUL_RUN_PAGES; page += 1) {
+        const { workflow_runs: runs } = api(
+          `repos/${repository}/actions/workflows/ci.yml/runs`,
+          "-f",
+          `branch=${branch}`,
+          "-f",
+          "status=success",
+          "-F",
+          `per_page=${SUCCESSFUL_RUN_PAGE_SIZE}`,
+          "-F",
+          `page=${page}`,
+        );
+        if (!Array.isArray(runs))
+          throw new Error("Missing successful CI run inventory");
+        const byId = new Map(
+          runs
+            .filter((run) => isGitHubId(run?.id))
+            .map((run) => [run.id, normalizeWorkflowRun(run)]),
+        );
+        for (const artifact of candidates) {
+          const run = byId.get(artifact.workflow_run.id);
+          if (accepts(run, artifact)) return String(run.id);
+        }
+        if (runs.length < SUCCESSFUL_RUN_PAGE_SIZE) break;
       }
     }
     return "";

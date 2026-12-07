@@ -679,13 +679,22 @@ const providerInspection = (
   checks: [
     {
       name: `${id}-readiness`,
-      ok: healthy,
-      code: healthy ? null : "controlled_probe_failure",
       detail: healthy
         ? "Observed ready provider"
         : "Observed failed provider probe",
-      remediation: healthy ? null : "Repair the provider probe",
-      classification: "runtime_failure",
+      ...(healthy
+        ? {
+            ok: true,
+            code: null,
+            remediation: null,
+            classification: "healthy",
+          }
+        : {
+            ok: false,
+            code: "controlled_probe_failure",
+            remediation: "Repair the provider probe",
+            classification: "runtime_failure",
+          }),
       details: { output: `${id} captured output` },
     },
   ],

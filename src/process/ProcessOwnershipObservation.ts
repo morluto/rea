@@ -68,6 +68,7 @@ import type {
   ProcessOwnershipBaseline,
   ProcessRunTokenObservation,
   ProcessTableEntry,
+  ProcessInspectionDiagnostic,
 } from "./ProcessOwnership.js";
 import type { ProcessOwnershipEvidenceOwner } from "./ProcessOwnershipEvidence.js";
 import { errorMessage } from "../kernel/errorMessage.js";
@@ -81,6 +82,35 @@ const rethrowInspectionFailure = (cause: unknown): void => {
     throw cause;
   rethrowProcessOwnershipInspectionFailure(cause);
 };
+
+/** The native inspector owns command identity and error classification. */
+export class ProcessTableInspectionError extends Error {
+  readonly _tag = "ProcessTableInspectionError";
+  readonly inspection: ProcessInspectionDiagnostic;
+
+  constructor(command: string, arguments_: readonly string[], cause: unknown) {
+    const reason = errorMessage(cause);
+    super(`${command} process-table inspection failed: ${reason}`, { cause });
+    this.name = "ProcessTableInspectionError";
+    const code =
+      cause instanceof Error && "code" in cause ? cause.code : undefined;
+    const syscall =
+      cause instanceof Error && "syscall" in cause ? cause.syscall : undefined;
+    this.inspection = {
+      capability: "process_table",
+      command,
+      arguments: [...arguments_],
+      system_code:
+        typeof code === "string" ||
+        (typeof code === "number" && Number.isSafeInteger(code))
+          ? code
+          : null,
+      syscall: typeof syscall === "string" ? syscall : null,
+      reason,
+      remediation_action: `Ensure ${command} is available and the host context permits it to execute and read the process table. Review the reported retained resources; cleanup remains unverified until the owning runtime confirms release.`,
+    };
+  }
+}
 
 /** Observe multiple groups from one process snapshot and one token batch. */
 export const observeOwnedProcessGroups = async (
@@ -1194,6 +1224,15 @@ export const reobserveUnavailableTokenFacts = async (
   return current;
 };
 
+/**
+ * Whether a procfs read failed because the process entry is gone. The caller
+ * corroborates exit with a signal-zero probe before reporting absence.
+ */
+const procfsEntryVanished = (cause: unknown): boolean =>
+  cause instanceof Error &&
+  "code" in cause &&
+  (cause.code === "ENOENT" || cause.code === "ESRCH");
+
 /** Create the operating-system process inspector for an explicit host context. */
 export const createSystemProcessOwnershipHost = (
   platform: NodeJS.Platform,
@@ -1412,6 +1451,8 @@ export const createSystemProcessOwnershipHost = (
               );
             } catch (cause: unknown) {
               rethrowInspectionFailure(cause);
+              // Without credentials, an exited process would look like a live one.
+              if (procfsEntryVanished(cause)) throw cause;
               return [pid, readableIdentity(parsed)] as const;
             }
             assertProcessOwnershipInspectionActive(signal);
@@ -1481,6 +1522,8 @@ export const createSystemProcessOwnershipHost = (
               );
             } catch (cause: unknown) {
               rethrowInspectionFailure(cause);
+              // The credentials cannot be bound to a generation that exited.
+              if (procfsEntryVanished(cause)) throw cause;
               return [pid, readableIdentity(parsed)] as const;
             }
             assertProcessOwnershipInspectionActive(signal);
@@ -1505,11 +1548,7 @@ export const createSystemProcessOwnershipHost = (
             ] as const;
           } catch (cause: unknown) {
             rethrowInspectionFailure(cause);
-            if (
-              cause instanceof Error &&
-              "code" in cause &&
-              (cause.code === "ENOENT" || cause.code === "ESRCH")
-            ) {
+            if (procfsEntryVanished(cause)) {
               assertProcessOwnershipInspectionActive(signal);
               let presenceProbeFailure: unknown;
               let presenceProbeSucceeded = false;
@@ -1592,10 +1631,22 @@ export const createSystemProcessOwnershipHost = (
    * Execution failures keep their identity; the message names the `ps` that
    * ran (`spawn /usr/bin/ps ENOENT`, or bare `ps` for the PATH fallback).
    */
-  const listProcesses = async (signal?: AbortSignal) =>
-    platform === "win32"
-      ? []
-      : await listProcessesWith(await selectPs(), signal);
+  const listProcesses = async (signal?: AbortSignal) => {
+    if (platform === "win32") return [];
+    // Invalid launch settings are configuration failures, not failed ps runs.
+    if (!processTableBudget.ok) throw processTableBudget.error;
+    const ps = await selectPs();
+    try {
+      return await listProcessesWith(ps, signal);
+    } catch (cause: unknown) {
+      rethrowInspectionFailure(cause);
+      throw new ProcessTableInspectionError(
+        ps.command,
+        PROCESS_INVENTORY_PS_ARGUMENTS,
+        cause,
+      );
+    }
+  };
   const safeListProcesses = async (signal?: AbortSignal) => {
     // Configuration refusal is not an unavailable process-table observation.
     if (!processTableBudget.ok) throw processTableBudget.error;

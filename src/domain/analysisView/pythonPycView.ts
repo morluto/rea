@@ -1,23 +1,26 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
-import {
-  pythonPycSchema,
-  type PythonPycCodeObject,
-} from "../python/pythonPyc.js";
-import { err, ok } from "../result.js";
+import { pythonPycSchema } from "../python/pythonPyc.js";
+import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { analysisViewInputError } from "./analysisViewErrors.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
-  boundedViewMessages,
+  boundedViewLimitations,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  selectedViewPage,
 } from "./analysisViewCoverage.js";
-import { selectIndexedViewRows, selectViewRows } from "./selectViewRows.js";
+import {
+  filterSet,
+  matchingViewFields,
+  pickSourceOrderedFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 
 const code = pythonPycSchema.shape.code_objects.element;
 
@@ -64,32 +67,20 @@ export const projectPythonPycView = (
     SummaryAnalysisView | z.output<typeof pythonPycViewRequestSchema>
   >(admitted, "summary", "python-pyc");
   if (view === undefined)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view"],
-          reason: "invalid_value",
-          message: "Python pyc Evidence supports summary and python-pyc views.",
-        },
-      ]),
+    return invalidAnalysisView(
+      "Python pyc Evidence supports summary and python-pyc views.",
     );
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const { code_objects, limitations, ...identity } = parsed.value;
   const summary = { ...identity, limitation_count: limitations.length };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_python_pyc" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_python_pyc"),
     artifact: {
       path: identity.artifact.path,
       sha256: identity.artifact.sha256,
     },
-    limitations: boundedViewMessages(
-      [...parent.limitations, ...limitations],
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent, limitations),
     unknowns: [],
   };
   if (view.kind === "summary")
@@ -100,45 +91,22 @@ export const projectPythonPycView = (
       summary,
       coverage: completeWithinViewCoverage(code_objects.length),
     });
-  const names = view.names === undefined ? undefined : new Set(view.names);
-  const indices =
-    view.indices === undefined ? undefined : new Set(view.indices);
-  const fields = new Set<string>(view.fields ?? code.keyof().options);
-  const projectRow = (row: PythonPycCodeObject, source_index: number) => ({
-    ...Object.fromEntries(
-      Object.entries(row).filter(([key]) => fields.has(key)),
-    ),
-    source_index,
-  });
-  const matches = (row: PythonPycCodeObject) =>
-    names === undefined || names.has(row.name);
-  const selected =
-    names === undefined && indices === undefined
-      ? {
-          rows: code_objects
-            .slice(view.offset, view.offset + view.limit)
-            .map((row, index) => projectRow(row, view.offset + index)),
-          total: code_objects.length,
-        }
-      : indices !== undefined
-        ? selectIndexedViewRows(
-            code_objects,
-            indices,
-            view,
-            matches,
-            projectRow,
-          )
-        : selectViewRows(code_objects, view, matches, projectRow);
+  const fields = filterSet<string>(view.fields);
+  const selected = selectViewRows(
+    code_objects,
+    view,
+    matchingViewFields([["name", view.names]]),
+    (row, source_index) => ({
+      ...(fields === undefined ? row : pickSourceOrderedFields(row, fields)),
+      source_index,
+    }),
+    filterSet(view.indices),
+  );
   return ok({
     ...shared,
     kind: "python-pyc" as const,
     view,
     pyc: summary,
-    items: selected.rows,
-    coverage: pageViewCoverage(
-      view.offset,
-      selected.rows.length,
-      selected.total,
-    ),
+    ...selectedViewPage(view.offset, selected),
   });
 };

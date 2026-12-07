@@ -1,3 +1,7 @@
+import {
+  write16,
+  writeWrapped32 as write32,
+} from "../BinaryInteger.fixture.js";
 /** Hand-assembled ELF images with .eh_frame CIE/FDE records and .eh_frame_hdr. */
 
 export const UNWIND_FN_A = 0x400100;
@@ -68,6 +72,8 @@ export interface ElfUnwindFixtureOptions {
    * a `.dynamic` DT_PLTGOT entry.
    */
   readonly datarel?: "got" | "none" | "dynamic";
+  /** With `datarel: "dynamic"`, also declare `.got.plt` at the same GOT address. */
+  readonly gotPlt?: boolean;
   /**
    * First CIE and first FDE use the 0xffffffff extended (64-bit) length
    * escape; their CIE ID / CIE pointer stays 4 bytes, as `.eh_frame` requires.
@@ -92,6 +98,11 @@ export interface ElfUnwindFixtureOptions {
    * declare the dynamic table.
    */
   readonly dynamicSection?: boolean;
+  /**
+   * `.dynamic` rows as `[d_tag, d_un]` pairs, written in order with no
+   * implied DT_NULL. Without it, `.dynamic` is DT_PLTGOT then DT_NULL.
+   */
+  readonly dynamicEntries?: readonly (readonly [tag: number, value: number])[];
   /** `.symtab` and `.dynsym` each under 65536 entries, together over it. */
   readonly symbolCap?: boolean;
   /** Second FDE stores a raw zero pcrel LSDA pointer (no LSDA). */
@@ -174,8 +185,7 @@ class Writer {
 
   u32(value: number): void {
     this.#ensure(4);
-    if (this.#little) this.#buf.writeUInt32LE(value >>> 0, this.#len);
-    else this.#buf.writeUInt32BE(value >>> 0, this.#len);
+    write32(this.#buf, this.#len, value, this.#little);
     this.#len += 4;
   }
 
@@ -206,8 +216,7 @@ class Writer {
   }
 
   patchU32(offset: number, value: number): void {
-    if (this.#little) this.#buf.writeUInt32LE(value >>> 0, offset);
-    else this.#buf.writeUInt32BE(value >>> 0, offset);
+    write32(this.#buf, offset, value, this.#little);
   }
 
   bytes(value: Buffer | string): void {
@@ -248,26 +257,6 @@ class Writer {
 
 const alignTo = (value: number, alignment: number): number =>
   Math.ceil(value / alignment) * alignment;
-
-const write16 = (
-  bytes: Buffer,
-  offset: number,
-  value: number,
-  little: boolean,
-): void => {
-  if (little) bytes.writeUInt16LE(value, offset);
-  else bytes.writeUInt16BE(value, offset);
-};
-
-const write32 = (
-  bytes: Buffer,
-  offset: number,
-  value: number,
-  little: boolean,
-): void => {
-  if (little) bytes.writeUInt32LE(value >>> 0, offset);
-  else bytes.writeUInt32BE(value >>> 0, offset);
-};
 
 const writeWord = (
   bytes: Buffer,
@@ -715,7 +704,7 @@ const addOptionalSections = (
   bits: 32 | 64,
   little: boolean,
 ): void => {
-  if (options.datarel === "got")
+  if (options.datarel === "got" || options.gotPlt === true)
     sections.push({
       name: ".got.plt",
       type: 1,
@@ -728,10 +717,15 @@ const addOptionalSections = (
     });
   if (options.datarel === "dynamic") {
     const width = bits === 64 ? 16 : 8;
-    const dynamic = Buffer.alloc(width * 2);
-    // DT_PLTGOT, then DT_NULL.
-    writeWord(dynamic, 0, 3, bits, little);
-    writeWord(dynamic, width / 2, UNWIND_GOT_VA, bits, little);
+    const entries = options.dynamicEntries ?? [
+      [3, UNWIND_GOT_VA],
+      [0, 0],
+    ];
+    const dynamic = Buffer.alloc(width * entries.length);
+    entries.forEach(([tag, value], index) => {
+      writeWord(dynamic, index * width, tag, bits, little);
+      writeWord(dynamic, index * width + width / 2, value, bits, little);
+    });
     sections.push({
       name: ".dynamic",
       type: options.dynamicSection === false ? 1 : 6,

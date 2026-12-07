@@ -1,9 +1,11 @@
 import { completeOrUnknownCoverageSchema } from "./coverage.js";
 import {
+  artifactCrc32PairSchema,
   artifactDfuCrc32PairSchema,
   artifactIntegrityClaimSchema,
   artifactSha256PairSchema,
   artifactMd5PairSchema,
+  signedAfterPackingExplanationSchema,
 } from "./artifactIntegrity.js";
 import { artifactFormatMetadataSchema } from "./artifactFormatMetadata.js";
 import { z } from "zod";
@@ -11,6 +13,7 @@ import { artifactReaderLimitsSchema } from "./artifactReaderLimits.js";
 import { prefixedDigestSchema } from "./../domain/digests.js";
 import { inesInventorySchema } from "./inesContainer.js";
 import { ZIP_APPLICATION_PACKAGE_FORMATS } from "./zipPackageFormat.js";
+import { directoryRootDigestSchema } from "./directoryTreeDigest.js";
 
 /** Entry kinds or subtrees deliberately excluded by an artifact traversal. */
 export const artifactTraversalOmissionKindSchema = z.enum([
@@ -62,6 +65,7 @@ const artifactKindSchema = z.enum([
 /** Recognized storage or application formats; unknown bytes remain explicit. */
 export const ARTIFACT_FORMAT_IDS = [
   "dotnet-bundle",
+  "dotnet-assembly",
   "bun-standalone",
   "deno-standalone",
   "dmg",
@@ -69,12 +73,37 @@ export const ARTIFACT_FORMAT_IDS = [
   "pkg",
   "asar",
   "ines",
+  "game-boy-rom",
+  "gba-rom",
+  "nds",
+  "mega-drive-rom",
+  "n64-rom",
+  "psx-exe",
   "godot-pck",
   "unityfs",
   "wxapkg",
+  "tar",
+  "ar",
+  "dotnet-resources",
+  "dds",
+  "glb",
+  "ktx",
+  "ktx2",
+  "ogg-opus",
+  "riff-xma2",
+  "bink2",
+  "vulkan-pipeline-cache",
   "uimage",
+  "nso",
+  "nro",
   "android-boot-image",
+  "android-dtbo",
   "android-ota-payload",
+  "android-vbmeta",
+  "android-sparse-image",
+  "android-super-image",
+  "ubi-image",
+  "iso9660",
   "uefi",
   "javascript-bundle",
   "source-map",
@@ -100,9 +129,28 @@ export const ARTIFACT_FORMAT_IDS = [
   "esp-image",
   "uf2",
   "dfuse",
+  "bflt",
   "esp-flash-image",
   "fit",
+  "swf",
+  "mcuboot",
+  "qualcomm-mbn",
+  "apple-img4",
+  "mql-program",
+  "esp8266-image",
   "ntfs-mft",
+  "systemd-journal",
+  "auditd-log",
+  "kubernetes-audit-log",
+  "evtx",
+  "sqlite",
+  "windows-shortcut",
+  "python-pyc",
+  "baml",
+  "devicetree",
+  "esp-nvs",
+  "deb",
+  "labview-rsrc",
   "unknown",
 ] as const;
 
@@ -113,27 +161,71 @@ const artifactFormatSchema = z.enum(ARTIFACT_FORMAT_IDS);
 /** Formats established from bytes or a virtual directory tree, independent of path roles. */
 const artifactContentFormatSchema = artifactFormatSchema.extract([
   "ines",
+  "game-boy-rom",
+  "gba-rom",
+  "nds",
+  "mega-drive-rom",
+  "n64-rom",
+  "psx-exe",
   "zip",
   "godot-pck",
   "unityfs",
   "wxapkg",
+  "tar",
+  "ar",
+  "dotnet-resources",
+  "dds",
+  "glb",
+  "ktx",
+  "ktx2",
+  "ogg-opus",
+  "riff-xma2",
+  "bink2",
+  "vulkan-pipeline-cache",
   "uimage",
+  "nso",
+  "nro",
   "android-boot-image",
+  "android-dtbo",
   "android-ota-payload",
+  "android-vbmeta",
+  "android-sparse-image",
+  "android-super-image",
+  "ubi-image",
+  "iso9660",
   "uefi",
   "intel-hex",
   "srec",
   "esp-image",
   "uf2",
   "dfuse",
+  "bflt",
   "fit",
+  "swf",
+  "mcuboot",
+  "qualcomm-mbn",
+  "apple-img4",
+  "mql-program",
+  "esp8266-image",
   "ntfs-mft",
+  "systemd-journal",
+  "auditd-log",
+  "kubernetes-audit-log",
   "mach-o-universal",
   "mach-o",
   "elf",
   "pe",
   "dos-mz",
   "plist",
+  "evtx",
+  "sqlite",
+  "windows-shortcut",
+  "python-pyc",
+  "baml",
+  "devicetree",
+  "esp-nvs",
+  "deb",
+  "labview-rsrc",
   "directory",
   "file",
   "unknown",
@@ -170,6 +262,13 @@ export const artifactNodeSchema = z.object({
   limitations: z.array(z.string()),
 });
 
+/** A symlink's stored target bytes, with their UTF-8 text when they decode strictly. */
+export const artifactLinkTargetSchema = z.strictObject({
+  text: z.string().nullable(),
+  hex: z.string().regex(/^(?:[a-f0-9]{2})*$/u),
+});
+export type ArtifactLinkTarget = z.infer<typeof artifactLinkTargetSchema>;
+
 /** One path or virtual location where an artifact occurs in its parent. */
 export const artifactOccurrenceSchema = z.object({
   occurrence_id: occurrenceIdSchema,
@@ -183,7 +282,7 @@ export const artifactOccurrenceSchema = z.object({
   artifact_format: artifactFormatSchema,
   declared_size: z.int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),
   compressed_size: z.int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),
-  executable: z.boolean(),
+  executable: z.boolean().nullable(),
   encrypted: z.boolean(),
   /** Reader-observed ASAR storage; omission leaves historical storage unknown. */
   unpacked: z.boolean().exactOptional(),
@@ -193,6 +292,8 @@ export const artifactOccurrenceSchema = z.object({
   source_path: z.string().exactOptional(),
   declared_integrity: artifactIntegrityClaimSchema.exactOptional(),
   format_metadata: artifactFormatMetadataSchema.exactOptional(),
+  /** A symlink's stored target, when the reader read it; never followed. */
+  link_target: artifactLinkTargetSchema.exactOptional(),
   limitations: z.array(z.string()),
 });
 
@@ -211,9 +312,14 @@ const integrityContradictionBaseSchema = z.object({
 });
 
 export const integrityContradictionSchema = z.union([
-  integrityContradictionBaseSchema.extend(artifactSha256PairSchema.shape),
+  integrityContradictionBaseSchema.extend({
+    ...artifactSha256PairSchema.shape,
+    /** Present when PE Authenticode stripping restores the declared SHA-256. */
+    signing_explanation: signedAfterPackingExplanationSchema.exactOptional(),
+  }),
   integrityContradictionBaseSchema.extend(artifactMd5PairSchema.shape),
   integrityContradictionBaseSchema.extend(artifactDfuCrc32PairSchema.shape),
+  integrityContradictionBaseSchema.extend(artifactCrc32PairSchema.shape),
 ]);
 
 /**
@@ -266,6 +372,11 @@ export const artifactInventoryResultSchema = z.strictObject({
       "Accepted resource policy when selected; each format group applies only if that format is encountered. Not measured process memory or confirmation every reader ran.",
     ),
   manifest: artifactGraphManifestSchema,
+  root_digest: directoryRootDigestSchema
+    .exactOptional()
+    .describe(
+      "A directory root's content-addressed tree digest. Complete only when every member was examined; partial names why and has no digest.",
+    ),
   nodes: z.array(artifactNodeSchema),
   occurrences: z.array(artifactOccurrenceSchema),
   edges: z.array(artifactEdgeSchema),
@@ -283,6 +394,13 @@ const extractedArtifactSchema = z.object({
   sha256: sha256Schema,
   bytes_written: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
   created: z.boolean(),
+  limitations: z
+    .array(z.string())
+    .min(1)
+    .exactOptional()
+    .describe(
+      "The inventory occurrence's own limitations, such as a case-folding collision or a normalized member name; absent when it has none",
+    ),
 });
 
 /** Path-independent commitment to one selected extraction operation. */

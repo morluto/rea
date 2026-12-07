@@ -25,8 +25,10 @@ export const functionMatch = (
   right: FunctionSnapshot,
   coordinateContext: FunctionSnapshotCoordinateContext,
 ): FunctionComparisonResult["function_match"] => {
-  const leftName = left.dossier.procedure.name;
-  const rightName = right.dossier.procedure.name;
+  const names = {
+    left_name: left.dossier.procedure.name,
+    right_name: right.dossier.procedure.name,
+  };
   if (coordinateContext === "common") {
     const leftEntry = nativeAddressInputSchema.safeParse(
       left.dossier.procedure.address,
@@ -40,54 +42,35 @@ export const functionMatch = (
             status: "matched",
             method: "same-entry",
             entry_address: leftEntry.data,
-            left_name: leftName,
-            right_name: rightName,
+            ...names,
           }
-        : {
-            status: "mismatched",
-            method: "explicit",
-            left_name: leftName,
-            right_name: rightName,
-          };
+        : { status: "mismatched", method: "explicit", ...names };
   }
   if (left.evidence.evidence_id === right.evidence.evidence_id)
-    return {
-      status: "matched",
-      method: "same-evidence",
-      left_name: leftName,
-      right_name: rightName,
-    };
+    return { status: "matched", method: "same-evidence", ...names };
   if (coordinateContext === "common")
-    return {
-      status: "ambiguous",
-      method: "explicit",
-      left_name: leftName,
-      right_name: rightName,
-    };
+    return { status: "ambiguous", method: "explicit", ...names };
   const stableNames =
-    hasStableNativeSymbol(leftName, left.dossier.procedure.symbol) &&
-    hasStableNativeSymbol(rightName, right.dossier.procedure.symbol);
-  if (stableNames && leftName === rightName)
-    return {
-      status: "matched",
-      method: "symbol",
-      left_name: leftName,
-      right_name: rightName,
-    };
+    hasStableNativeSymbol(names.left_name, left.dossier.procedure.symbol) &&
+    hasStableNativeSymbol(names.right_name, right.dossier.procedure.symbol);
+  if (stableNames && names.left_name === names.right_name)
+    return { status: "matched", method: "symbol", ...names };
   return {
     status:
       stableNames && coordinateContext === "cross-artifact"
         ? "mismatched"
         : "ambiguous",
     method: "explicit",
-    left_name: leftName,
-    right_name: rightName,
+    ...names,
   };
 };
 
 export const normalizeCfg = (
   blocks: FunctionSnapshot["dossier"]["basic_blocks"],
+  entryAddress: string,
 ): readonly unknown[] | null => {
+  const entry = parseAddress(entryAddress);
+  if (entry === null) return null;
   const parsed: {
     block: (typeof blocks)[number];
     start: bigint;
@@ -114,6 +97,7 @@ export const normalizeCfg = (
   if (new Set(ordered.map(({ start }) => start)).size !== ordered.length)
     return null;
   const indices = new Map(ordered.map(({ start }, index) => [start, index]));
+  if (entry.space !== space || !indices.has(entry.offset)) return null;
   const graph = [];
   for (const { block, start, end } of ordered) {
     const successors: number[] = [];
@@ -125,6 +109,7 @@ export const normalizeCfg = (
       successors.push(index);
     }
     graph.push({
+      entry: start === entry.offset,
       size: String(end - start),
       successors: successors.sort((left, right) => left - right),
     });

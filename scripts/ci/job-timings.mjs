@@ -4,6 +4,9 @@ import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
+import { validateRepository } from "./github-api.mjs";
+import { isGitHubId } from "./workflow-run.mjs";
+
 const execFileAsync = promisify(execFile);
 const MAX_BUFFER = 16 * 1024 * 1024;
 const TIMEOUT_MS = 30_000;
@@ -19,6 +22,7 @@ const STEP_COSTS = [
       "Upload complete static diagnostics",
       "Upload complete deep static diagnostics",
       "Retain available reverse tools diagnostics",
+      "Record affected-test prediction before the full suite",
       "Publish successful timing history",
       "Retain the exact qualified release package",
     ]),
@@ -27,6 +31,7 @@ const STEP_COSTS = [
     key: "artifactDownload",
     pattern: /download.*artifact/iu,
     names: new Set([
+      "Download the classifier's affected-test prediction",
       "Download previous timing report",
       "Download the original qualified package",
     ]),
@@ -46,24 +51,41 @@ export async function collectJobTimings({
 }) {
   const identity = validateIdentity({ repository, runId, runAttempt });
   const reportPath = join(outputDirectory, "report.json");
+  const rawPath = join(outputDirectory, "jobs.json");
   await rm(reportPath, { force: true });
+  await rm(rawPath, { force: true });
   const endpoint = `repos/${identity.repository}/actions/runs/${identity.runId}/attempts/${identity.runAttempt}/jobs?per_page=100`;
   const { stdout } = await execFileAsync(
     "gh",
     ["api", "--paginate", "--slurp", endpoint],
     { env, encoding: "utf8", maxBuffer: MAX_BUFFER, timeout: timeoutMs },
   );
-  const rawPath = join(outputDirectory, "jobs.json");
   await mkdir(outputDirectory, { recursive: true });
   await writeFile(rawPath, stdout, "utf8");
+  const jobs = parseAttemptJobs(stdout, identity);
+  const report = normalizeReport({ identity, jobs, observedAt });
+
+  await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+  if (summaryPath !== undefined)
+    await appendSummary(summaryPath, report, rawPath, reportPath);
+  return { rawPath, reportPath, report };
+}
+
+/** Validate the paginated jobs for one workflow attempt before using their contents. */
+export function parseAttemptJobs(
+  stdout,
+  identity,
+  { requireTotalCount = false } = {},
+) {
   const pages = parsePages(stdout);
   const jobs = pages.flatMap(({ jobs: pageJobs }, index) =>
-    validateJobs(pageJobs, index),
+    validateJobs(pageJobs, index, identity),
   );
   if (
     pages.some(
       ({ total_count }) =>
-        total_count !== undefined && total_count !== jobs.length,
+        (requireTotalCount || total_count !== undefined) &&
+        total_count !== jobs.length,
     )
   )
     throw new Error(
@@ -74,22 +96,11 @@ export async function collectJobTimings({
     .filter((id) => Number.isSafeInteger(id) && id > 0);
   if (new Set(ids).size !== ids.length)
     throw new Error("GitHub jobs API contains duplicate job IDs");
-  const report = normalizeReport({ identity, jobs, observedAt });
-
-  await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
-  if (summaryPath !== undefined)
-    await appendSummary(summaryPath, report, rawPath, reportPath);
-  return { rawPath, reportPath, report };
+  return jobs;
 }
 
 function validateIdentity({ repository, runId, runAttempt }) {
-  if (
-    typeof repository !== "string" ||
-    !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(repository)
-  )
-    throw new Error(
-      "CI_REPOSITORY must be an owner/name repository identifier",
-    );
+  validateRepository(repository);
   return {
     repository,
     runId: parsePositiveInteger(runId, "CI_TIMING_RUN_ID"),
@@ -98,10 +109,7 @@ function validateIdentity({ repository, runId, runAttempt }) {
 }
 
 function parsePositiveInteger(value, name) {
-  if (typeof value === "string" && /^[1-9]\d*$/u.test(value)) {
-    const parsed = Number(value);
-    if (Number.isSafeInteger(parsed)) return parsed;
-  }
+  if (typeof value === "string" && isGitHubId(value)) return Number(value);
   throw new Error(`${name} must be a positive safe integer`);
 }
 
@@ -125,7 +133,7 @@ function parsePages(stdout) {
   return pages;
 }
 
-function validateJobs(jobs, pageIndex) {
+function validateJobs(jobs, pageIndex, { runId, runAttempt }) {
   return jobs.map((job, jobIndex) => {
     if (
       typeof job !== "object" ||
@@ -138,6 +146,10 @@ function validateJobs(jobs, pageIndex) {
       throw new Error(
         `GitHub jobs API page ${String(pageIndex + 1)} job ${String(jobIndex + 1)} is malformed`,
       );
+    if (job.run_id !== runId || job.run_attempt !== runAttempt)
+      throw new Error(
+        `GitHub jobs API page ${String(pageIndex + 1)} job ${String(jobIndex + 1)} belongs to a different workflow run or attempt`,
+      );
     return job;
   });
 }
@@ -147,23 +159,21 @@ function normalizeReport({ identity, jobs, observedAt }) {
   const queues = normalizedJobs
     .map(({ queue }) => queue.seconds)
     .filter((value) => value !== null);
-  const completedExecutions = normalizedJobs
-    .filter(
-      ({ status, conclusion }) =>
-        status === "completed" && conclusion !== "skipped",
-    )
+  const completed = normalizedJobs.filter(
+    ({ status }) => status === "completed",
+  );
+  const completedNonSkippedJobs = completed.filter(
+    ({ conclusion }) => conclusion !== "skipped",
+  );
+  const completedExecutions = completedNonSkippedJobs
     .map(({ execution }) => execution.seconds)
     .filter((value) => value !== null);
   const completedDurationSumSeconds = completedExecutions.reduce(
     (sum, seconds) => sum + seconds,
     0,
   );
-  const completedExecutionUnknown = normalizedJobs.filter(
-    ({ status, conclusion, execution }) =>
-      status === "completed" &&
-      conclusion !== "skipped" &&
-      execution.seconds === null,
-  ).length;
+  const completedExecutionUnknown =
+    completedNonSkippedJobs.length - completedExecutions.length;
   const skipped = normalizedJobs.filter(
     ({ conclusion }) => conclusion === "skipped",
   ).length;
@@ -179,21 +189,16 @@ function normalizeReport({ identity, jobs, observedAt }) {
       ...identity,
       observedAt,
       snapshot:
-        normalizedJobs.length > 0 &&
-        normalizedJobs.every(({ status }) => status === "completed")
+        normalizedJobs.length > 0 && completed.length === normalizedJobs.length
           ? "completed job status snapshot; unknown timestamps remain unmeasured"
           : "partial; job statuses may still be queued or in progress",
     },
     counts: {
       jobs: normalizedJobs.length,
-      completed: normalizedJobs.filter(({ status }) => status === "completed")
-        .length,
+      completed: completed.length,
       skipped,
-      queueUnknown: normalizedJobs.filter(({ queue }) => queue.seconds === null)
-        .length,
-      executionUnknown: normalizedJobs.filter(
-        ({ execution }) => execution.seconds === null,
-      ).length,
+      queueUnknown: normalizedJobs.length - queues.length,
+      executionUnknown: normalizedJobs.length - completedExecutions.length,
       completedExecutionUnknown,
     },
     aggregates: {
@@ -236,6 +241,7 @@ function normalizeJob(job) {
     url: stringOrNull(job.html_url),
     name: job.name,
     workflowName: stringOrNull(job.workflow_name),
+    runnerId: Number.isSafeInteger(job.runner_id) ? job.runner_id : null,
     status: job.status,
     conclusion: stringOrNull(job.conclusion),
     createdAt: stringOrNull(job.created_at),
@@ -258,6 +264,7 @@ function normalizeStep(step) {
   if (step.conclusion === "skipped")
     return {
       name: step.name,
+      conclusion: "skipped",
       costKey: null,
       duration: unknownDuration("step was skipped"),
     };
@@ -266,6 +273,7 @@ function normalizeStep(step) {
   );
   return {
     name: step.name,
+    conclusion: stringOrNull(step.conclusion),
     costKey: cost?.key ?? null,
     duration: duration(step.started_at, step.completed_at),
   };
@@ -289,18 +297,11 @@ function unknownDuration(reason) {
 }
 
 function percentileSummary(values) {
-  return {
-    count: values.length,
-    p50: nearestRank(values, 0.5),
-    p95: nearestRank(values, 0.95),
-    unit: "seconds",
-  };
-}
-
-function nearestRank(values, percentile) {
-  if (values.length === 0) return null;
   const sorted = [...values].sort((left, right) => left - right);
-  return round(sorted[Math.ceil(percentile * sorted.length) - 1]);
+  const count = sorted.length;
+  const rank = (percentile) =>
+    count === 0 ? null : round(sorted[Math.ceil(percentile * count) - 1]);
+  return { count, p50: rank(0.5), p95: rank(0.95), unit: "seconds" };
 }
 
 function round(value) {
@@ -330,10 +331,12 @@ async function appendSummary(summaryPath, report, rawPath, reportPath) {
     .join("\n");
   const costRows = STEP_COSTS.map(({ key }) => {
     const samples = report.stepCosts[key];
-    const values = samples
-      .map(({ duration: item }) => item.seconds)
-      .filter((value) => value !== null);
-    return `| ${key} | ${String(samples.length)} | ${display(nearestRank(values, 0.5))} | ${samples.filter(({ duration: item }) => item.seconds === null).length} |`;
+    const { count, p50 } = percentileSummary(
+      samples
+        .map(({ duration }) => duration.seconds)
+        .filter((value) => value !== null),
+    );
+    return `| ${key} | ${String(samples.length)} | ${display(p50)} | ${samples.length - count} |`;
   }).join("\n");
   const text = [
     "### CI job timing snapshot",

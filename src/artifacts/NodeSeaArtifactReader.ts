@@ -6,11 +6,12 @@ import {
 import { setImmediate } from "node:timers/promises";
 
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
-import type { NodeSeaMetadata } from "../domain/artifactFormatMetadata.js";
+import type { NodeSeaMetadata } from "../domain/formatMetadata/packageAndGameMetadata.js";
 import {
   ArtifactPathRegistry,
   normalizeArtifactPath,
   ArtifactReaderFailure,
+  malformedArtifact,
   artifactReaderLimitFailure,
 } from "../resources/index.js";
 import {
@@ -58,9 +59,10 @@ export class NodeSeaArtifactReader extends PositionalArtifactReader<NodeSeaMetad
   }
 
   formatMetadata(): NodeSeaMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    if (metadata === undefined) return undefined;
-    return { ...metadata, exec_argv: [...metadata.exec_argv] };
+    return this.snapshotMetadata((metadata) => ({
+      ...metadata,
+      exec_argv: [...metadata.exec_argv],
+    }));
   }
 
   /** Also drop the admitted decode, which only a completed preparation releases. */
@@ -258,4 +260,4 @@ function* seaMembers(decoded: DecodedNodeSeaBlob): Generator<{
 }
 
 const formatFailure = (detail: string): ArtifactReaderFailure =>
-  new ArtifactReaderFailure("format", `Node SEA blob is malformed: ${detail}`);
+  malformedArtifact("node-sea", `Node SEA blob is malformed: ${detail}`);

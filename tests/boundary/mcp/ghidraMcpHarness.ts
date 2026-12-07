@@ -8,6 +8,7 @@ import { expect } from "vitest";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import type { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import type { TestDelivery } from "../../support/completeEvidenceByDefault.js";
 import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
 import type { BinarySession } from "../../../src/application/binary/BinarySession.js";
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
@@ -40,6 +41,8 @@ export const connectGhidraMcp = async (
     readonly attestDosTargetSnapshot?: ReturnType<GhidraProviderClientFactory>["attestDosTargetSnapshot"];
     readonly close?: ReturnType<GhidraProviderClientFactory>["close"];
     readonly delivery?: ToolResultDelivery;
+    /** "budgeted" leaves an omitted detail to the agent result budget. */
+    readonly testDelivery?: TestDelivery;
     readonly environment?: Readonly<NodeJS.ProcessEnv>;
     readonly schemaValidator?: ReturnType<typeof createMcpSchemaValidation>;
   } = {},
@@ -84,6 +87,9 @@ export const connectGhidraMcp = async (
     ...(fixture.schemaValidator === undefined
       ? {}
       : { schemaValidator: fixture.schemaValidator }),
+    ...(fixture.testDelivery === undefined
+      ? {}
+      : { testDelivery: fixture.testDelivery }),
     serverOptions: {
       logger: silentLogger,
       environment: {
@@ -124,13 +130,25 @@ export const sessionEvidence = (session: BinarySession, value: unknown) => {
   return evidence;
 };
 
-export const ghidraInstallationHost = (): GhidraInstallationHost => ({
-  platform: "linux",
+export const ghidraInstallationHost = (
+  platform: NodeJS.Platform = "linux",
+): GhidraInstallationHost => ({
+  platform,
   architecture: "x64",
   readText: () => verifiedGhidraApplicationProperties,
   executable: () => true,
   probeJava: () =>
-    javaProbeOk(verifiedGhidraJavaObservation("/usr/lib/jvm/jdk-25")),
+    javaProbeOk({
+      ...verifiedGhidraJavaObservation(
+        platform === "win32" ? "C:\\fixture\\jdk-25" : "/usr/lib/jvm/jdk-25",
+      ),
+      osName:
+        platform === "win32"
+          ? "Windows 11"
+          : platform === "darwin"
+            ? "Mac OS X"
+            : "Linux",
+    }),
 });
 
 const sessionInfo = (profileDigest: string, targetSha256: string) => ({

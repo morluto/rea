@@ -2,14 +2,14 @@ import {
   processInspectionCancellationError,
   processInspectionFailure,
 } from "../providers/OwnedCommandCleanup.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { capturedApktoolFailureOutput } from "./ApktoolCommandOutput.js";
-import { jsonValueSchema } from "../domain/jsonValue.js";
 import { ok, err, type Result } from "../domain/result.js";
 import { ApktoolCommandCleanup } from "./ApktoolCommandCleanup.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
-import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
+import { ownershipPreparationError } from "../providers/ownedProcessAvailability.js";
 import { launcherFailureOf } from "../process/launchFailure.js";
 import { classifyLaunchFailure } from "../process/classifyProviderOutcome.js";
 import {
@@ -56,7 +56,10 @@ const apktoolVersionProbeTimeoutGuidance = (): {
 
 const APKTOOL_VERSION_REMEDIATION = `Set ${APKTOOL_COMMAND_ENV} to an Apktool 2.7.0 or newer launcher whose --version prints its version, or put one on PATH.`;
 /** Repair when the selected apktool launcher does not exist. */
-const APKTOOL_MISSING_REMEDIATION = `Set ${APKTOOL_COMMAND_ENV} to an absolute apktool launcher (the upstream wrapper or a java -jar script).`;
+const APKTOOL_MISSING_REMEDIATION = toolSetupRemediation(
+  "apktool",
+  `Set ${APKTOOL_COMMAND_ENV} to an absolute apktool launcher (the upstream wrapper or a java -jar script).`,
+);
 /** Repair when execution of the selected apktool launcher is denied. */
 const APKTOOL_NOT_EXECUTABLE_REMEDIATION = `Check file type and execute permission for ${APKTOOL_COMMAND_ENV} or select an executable apktool launcher.`;
 
@@ -294,7 +297,7 @@ export const inspectApktoolClient = async (
     throw new ApktoolConfigurationFailure(
       "launcher_unsupported",
       `The selected apktool launcher cannot be run through cmd.exe: ${cause.message}`,
-      `Set ${APKTOOL_COMMAND_ENV} to a launcher path without cmd.exe metacharacters (" % ^ ! & | < >), or to a native apktool executable.`,
+      `Set ${APKTOOL_COMMAND_ENV} to a native apktool executable, or to a launcher path whose arguments do not contain quotes, line breaks, or percent expansions.`,
       {
         selected_command: selection.command,
         command_source: selection.commandSource,
@@ -514,24 +517,11 @@ const versionProbeFailure = (
       },
     });
   if (preparation !== undefined)
-    return new ProviderAdapterError("apktool", "inspect_apktool_client", {
+    return ownershipPreparationError(
+      "apktool",
+      "inspect_apktool_client",
       cause,
-      diagnostics: {
-        stage: "ownership_preparation",
-        ...(!(preparation instanceof DarwinProcessOwnershipInspectionError) ||
-        preparation.compilerOutcome === undefined
-          ? {}
-          : {
-              compiler_outcome: jsonValueSchema.parse(
-                preparation.compilerOutcome,
-              ),
-            }),
-      },
-      ...(!(preparation instanceof DarwinProcessOwnershipInspectionError) ||
-      preparation.capturedOutput === undefined
-        ? {}
-        : { capturedOutput: preparation.capturedOutput }),
-    });
+    );
   if (launch?.kind === "missing" || launch?.kind === "not_executable") {
     const execDenied = launch.kind === "not_executable";
     return new ApktoolConfigurationFailure(

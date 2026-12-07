@@ -16,6 +16,8 @@ import {
 } from "../../tests/fixtures/idaMcp.js";
 import { inspectIdaRegistration } from "./IdaDoctor.js";
 import { IdaProvider } from "./IdaProvider.js";
+import { IDA_NOT_CONFIGURED_REMEDIATION } from "./IdaConfiguration.js";
+import { rawLoadAtEntry } from "../domain/rawBinary.fixture.js";
 
 it.each([
   { state: "unconfigured", selected: false, content: undefined },
@@ -55,6 +57,11 @@ it.each([
       expect(snapshot.availability.diagnostics).not.toHaveProperty(
         "configuration_remediation",
       );
+      // An unset registration keeps IDA's explanation in the repair itself.
+      if (!selected && snapshot.availability.status === "unavailable")
+        expect(snapshot.availability.remediation).toBe(
+          IDA_NOT_CONFIGURED_REMEDIATION,
+        );
       // Doctor reports the runtime's repair for a selected registration.
       if (selected && snapshot.availability.status === "unavailable") {
         const doctor = await inspectIdaRegistration(path, {
@@ -232,8 +239,7 @@ describe("IDA provider target support", () => {
         format: "raw-binary",
         architecture: "arm",
         availableArchitectures: ["arm"],
-        entryPoint: "0x8000000",
-        entryPointSource: "0x8000000",
+        rawLoad: rawLoadAtEntry("0x8000000"),
       }),
     ).toMatchObject({
       status: "unsupported",
