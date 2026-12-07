@@ -418,6 +418,19 @@ export const readInt64At = (
 
 /** Reader that checks every structural range before decoding numeric fields. */
 export class BinaryReader {
+  /** Wrap exactly this byte span without copying. */
+  static fromView(
+    bytes: Uint8Array,
+    little: boolean,
+    format: string,
+  ): BinaryReader {
+    return new BinaryReader(
+      Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+      little,
+      format,
+    );
+  }
+
   constructor(
     readonly bytes: Buffer,
     readonly little: boolean,

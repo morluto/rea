@@ -153,11 +153,7 @@ export const scanZipDirectory = (
   bytes: Uint8Array,
   keep: number,
 ): ZipDirectory | undefined => {
-  const reader = new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    true,
-    "zip",
-  );
+  const reader = BinaryReader.fromView(bytes, true, "zip");
   const located = directoryEnd(reader);
   if (located === undefined) return undefined;
   const start = located.end - located.size;
