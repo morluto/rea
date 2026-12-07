@@ -159,6 +159,7 @@ import ghidra.program.util.SymbolicPropogator;
 import ghidra.program.util.VarnodeContext;
 import ghidra.util.UndefinedFunction;
 import ghidra.util.exception.CancelledException;
+import ghidra.util.task.CancelledListener;
 import ghidra.util.task.TaskMonitor;
 import ghidra.util.task.TaskMonitorAdapter;
 
@@ -317,6 +318,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
     private String checkpointDigest;
     private String hostedRunId;
     private HostedWorker hostedWorker;
+    private boolean nativeDecompilerOpened;
+    // Ghidra binds this monitor to the shared frozen view until close.
+    private final TaskMonitor hostedMonitor = new TaskMonitorAdapter(true);
     private Object hostedAnalysis;
     private String hostedAnalysisRevision;
     private Method openHostedAnalysis;
@@ -1822,9 +1826,16 @@ public final class ReaGhidraBridge extends HeadlessScript {
         decompiler.toggleCCode(true);
         decompiler.toggleSyntaxTree(true);
         decompiler.toggleJumpLoads(true);
-        if (hostedWorker == null && !decompiler.openProgram(currentProgram)) {
+        if (hostedWorker == null && !openNativeDecompiler()) {
             throw new IllegalStateException("Ghidra decompiler could not open the imported Program");
         }
+    }
+
+    private boolean openNativeDecompiler() {
+        if (!nativeDecompilerOpened) {
+            nativeDecompilerOpened = decompiler.openProgram(currentProgram);
+        }
+        return nativeDecompilerOpened;
     }
 
     private JsonElement procedurePseudocode(JsonObject params) throws Exception {
@@ -6597,21 +6608,37 @@ public final class ReaGhidraBridge extends HeadlessScript {
     }
 
     private DecompileResults decompileHosted(Function function) throws Exception {
-        long modification = currentProgram.getModificationNumber();
-        String revision = checkpointDigest != null && checkpointModification == modification
-            ? checkpointDigest
-            : hostedBinding(hostedRunId + ":" + modification);
-        Path root = hostedWorker.root.resolve("hosted-" + revision);
-        if (!revision.equals(hostedAnalysisRevision)) {
-            closeHostedAnalysis();
-            openHostedAnalysisRevision(root);
-            hostedAnalysisRevision = revision;
+        // The socket reader cancels the current RPC's monitor. Relay it for
+        // this call, including first-open work, without retaining that RPC
+        // or carrying its cancelled state into later calls on the same view.
+        TaskMonitor requestMonitor = monitor;
+        CancelledListener relay = hostedMonitor::cancel;
+        requestMonitor.addCancelledListener(relay);
+        try {
+            if (requestMonitor.isCancelled()) hostedMonitor.cancel();
+            hostedMonitor.checkCancelled();
+            long modification = currentProgram.getModificationNumber();
+            String revision = checkpointDigest != null && checkpointModification == modification
+                ? checkpointDigest
+                : hostedBinding(hostedRunId + ":" + modification);
+            Path root = hostedWorker.root.resolve("hosted-" + revision);
+            if (!revision.equals(hostedAnalysisRevision)) {
+                closeHostedAnalysis();
+                openHostedAnalysisRevision(root);
+                hostedAnalysisRevision = revision;
+            }
+            Path job = root.resolve(
+                "function-" + hostedBinding(hostedWorker.identity + ":" + function.getEntryPoint().toString(true)
+                    + ":" + decompiler.getOptions().getMaxPayloadMBytes()));
+            DecompileResults result = (DecompileResults) decompileHostedFunction.invoke(
+                hostedAnalysis, function, decompiler.getOptions(), job, HOSTED_WORK_BUDGET,
+                decompileTimeoutSeconds);
+            requestMonitor.checkCancelled();
+            return result;
+        } finally {
+            requestMonitor.removeCancelledListener(relay);
+            hostedMonitor.clearCancelled();
         }
-        Path job = root.resolve(
-            "function-" + hostedBinding(hostedWorker.identity + ":" + function.getEntryPoint().toString(true)
-                + ":" + decompiler.getOptions().getMaxPayloadMBytes()));
-        return (DecompileResults) decompileHostedFunction.invoke(hostedAnalysis, function,
-            decompiler.getOptions(), job, HOSTED_WORK_BUDGET, decompileTimeoutSeconds);
     }
 
     private void openHostedAnalysisRevision(Path root) throws Exception {
@@ -6632,7 +6659,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 throw new IOException("Another REA session is opening this analysis revision. " +
                     "Retry when that session has opened it.");
             hostedAnalysis = openHostedAnalysis.invoke(null, currentProgram, root,
-                hostedWorker.node, hostedWorker.runner, hostedWorker.module, monitor);
+                hostedWorker.node, hostedWorker.runner, hostedWorker.module, hostedMonitor);
         }
     }
 
@@ -6673,8 +6700,13 @@ public final class ReaGhidraBridge extends HeadlessScript {
         } else {
             results = takeDecompileAhead(key, decompileTimeoutSeconds);
             // A failure or timeout read ahead already consumed this request's deadline.
-            if (results == null) results = decompiler.decompileFunction(
-                function, decompileTimeoutSeconds, monitor);
+            if (results == null) {
+                if (!openNativeDecompiler()) {
+                    throw new RequestFailure("decompile_failed",
+                        "Ghidra decompiler could not open the imported Program");
+                }
+                results = decompiler.decompileFunction(function, decompileTimeoutSeconds, monitor);
+            }
         }
         if (results.isCancelled()) {
             throw new RequestFailure("decompile_cancelled", "Ghidra decompilation was cancelled");
