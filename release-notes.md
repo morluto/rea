@@ -1429,6 +1429,7 @@
 * share semantic graph bucket ordering ([#17704](https://github.com/morluto/rea/issues/17704)) ([46c1fe2](https://github.com/morluto/rea/commit/46c1fe25a2f9073b1f8eae58e42efb040a2f01fc))
 * share semantic property slot writes ([#17713](https://github.com/morluto/rea/issues/17713)) ([6f6a6a4](https://github.com/morluto/rea/commit/6f6a6a44f5d48fe189f2563954095f13610c7add))
 * share set insertion for JavaScript report indexes ([#17900](https://github.com/morluto/rea/issues/17900)) ([0dd36dc](https://github.com/morluto/rea/commit/0dd36dc59b45b29e14ca372478a4217d68dcb1f7))
+* share setup skill cleanup rethrows ([#18007](https://github.com/morluto/rea/issues/18007)) ([f47ebc5](https://github.com/morluto/rea/commit/f47ebc536122310f3d2d89c5dc3b989c68117a80))
 * share skill manifest tool-count validation ([#17840](https://github.com/morluto/rea/issues/17840)) ([6020b81](https://github.com/morluto/rea/commit/6020b81a74aa07789e5898a7818ffb4ee001bc92))
 * share snapshot validation errors ([#18003](https://github.com/morluto/rea/issues/18003)) ([099ce35](https://github.com/morluto/rea/commit/099ce358c104983d591584afadbb45db6142d8fc))
 * share source-map declaration count increments ([#17696](https://github.com/morluto/rea/issues/17696)) ([c0e4a24](https://github.com/morluto/rea/commit/c0e4a24c4953c61d7973442280773975df7f5e8b))
