@@ -124,6 +124,8 @@ export const parseInterfaceBuilderRecords = (
   const objects: InterfaceBuilderObject[] = [];
   const connections: InterfaceBuilderConnection[] = [];
   let omittedConnections = 0;
+  const classify = objectClassifier();
+  const connectionKind = memoize(classifyConnection);
   const objectEntries = Object.entries(objectsRaw);
   for (const [id, raw] of objectEntries.slice(0, 20_000)) {
     const attributes = record(raw);
@@ -148,7 +150,7 @@ export const parseInterfaceBuilderRecords = (
     const nodeAttributes = jsonSafeRecord(attributes, carried);
     const node: InterfaceBuilderObject = {
       id,
-      kind: classifyObject(className),
+      kind: classify(className).kind,
       class_name: className,
       name,
       attributes: nodeAttributes,
@@ -173,7 +175,7 @@ export const parseInterfaceBuilderRecords = (
       const label = firstString(item.label, item.selector, item.identifier);
       const conn: InterfaceBuilderConnection = {
         id: `${sourceId}:connection:${index}`,
-        kind: classifyConnection(type),
+        kind: connectionKind(type),
         source_id: sourceId,
         destination_id: destination,
         label,
@@ -215,9 +217,8 @@ const keyedArchiveTable = (objectTable: readonly unknown[]) => {
   type ClassFacts = {
     readonly name: string | null;
     readonly rawSuperclasses: unknown[];
-    readonly superclasses: readonly string[];
+    readonly superclasses: ReadonlySet<string>;
   };
-  const classFactsByUid = new Map<number, ClassFacts>();
   const parseClassFacts = (value: unknown): ClassFacts | null => {
     const descriptor = record(value);
     const rawSuperclasses = Array.isArray(descriptor.$classes)
@@ -231,25 +232,27 @@ const keyedArchiveTable = (objectTable: readonly unknown[]) => {
     return {
       name: firstString(descriptor.$classname),
       rawSuperclasses,
-      superclasses: rawSuperclasses.filter(
-        (name): name is string => typeof name === "string",
+      superclasses: new Set(
+        rawSuperclasses.filter(
+          (name): name is string => typeof name === "string",
+        ),
       ),
     };
   };
-  const classFactsForUid = (uid: number): ClassFacts | null => {
-    const cached = classFactsByUid.get(uid);
-    if (cached !== undefined) return cached;
-    if (!Number.isInteger(uid) || uid < 0 || uid >= objectTable.length)
-      return null;
-    const facts = parseClassFacts(objectTable[uid]);
-    if (facts !== null) classFactsByUid.set(uid, facts);
+  // Many objects, and every reference to an object, share one descriptor.
+  // Parse each descriptor once, whether it is addressed by UID or inline.
+  const classFactsByDescriptor = new WeakMap<object, ClassFacts | null>();
+  const classFactsOf = (descriptor: unknown): ClassFacts | null => {
+    if (typeof descriptor !== "object" || descriptor === null) return null;
+    const known = classFactsByDescriptor.get(descriptor);
+    if (known !== undefined) return known;
+    const facts = parseClassFacts(descriptor);
+    classFactsByDescriptor.set(descriptor, facts);
     return facts;
   };
   const classFactsOfReference = (reference: unknown): ClassFacts | null => {
     const uid = archiveUid(reference);
-    return uid === undefined
-      ? parseClassFacts(reference)
-      : classFactsForUid(uid);
+    return classFactsOf(uid === undefined ? reference : objectTable[uid]);
   };
   const classFactsOfObject = (value: unknown) =>
     classFactsOfReference(record(value).$class);
@@ -360,17 +363,16 @@ const keyedArchiveTable = (objectTable: readonly unknown[]) => {
     return { items: root, omittedReferences };
   };
   const archivedArrayClass = (classReference: unknown): boolean => {
-    const superclasses =
-      classFactsOfReference(classReference)?.superclasses ?? [];
+    const superclasses = classFactsOfReference(classReference)?.superclasses;
     return (
-      superclasses.includes("NSArray") ||
-      superclasses.includes("NSMutableArray")
+      superclasses !== undefined &&
+      (superclasses.has("NSArray") || superclasses.has("NSMutableArray"))
     );
   };
   const classTable = () =>
     Object.fromEntries(
-      objectTable.flatMap((_, uid) => {
-        const facts = classFactsForUid(uid);
+      objectTable.flatMap((descriptor) => {
+        const facts = classFactsOf(descriptor);
         return facts === null || facts.name === null
           ? []
           : [[facts.name, { superclasses: facts.rawSuperclasses }]];
@@ -401,6 +403,7 @@ const parseKeyedArchive = (
   } = keyedArchiveTable(objectTable);
   const objects: InterfaceBuilderObject[] = [];
   const connections: InterfaceBuilderConnection[] = [];
+  const classify = objectClassifier();
   let objectCount = 0;
   let omittedConnections = 0;
   let unresolvedConnections = 0;
@@ -427,7 +430,7 @@ const parseKeyedArchive = (
     // Authored objectID, object-id, id and archiveUID fields are data. Only
     // the original table position identifies an archived object.
     const objectId = String(index);
-    const kind = classifyObject(className, classFacts?.superclasses ?? []);
+    const role = classify(className, classFacts?.superclasses);
     let safeAttributes: Record<string, JsonValue> | undefined;
     const getSafeAttributes = (): Record<string, JsonValue> => {
       safeAttributes ??= jsonSafeRecord(fields);
@@ -436,7 +439,7 @@ const parseKeyedArchive = (
     if (objects.length < 20_000)
       objects.push({
         id: objectId,
-        kind,
+        kind: role.kind,
         class_name: className,
         name:
           firstString(
@@ -448,16 +451,13 @@ const parseKeyedArchive = (
           ) ?? `object ${String(index)}`,
         attributes: getSafeAttributes(),
       });
-    if (
-      className !== null &&
-      (isInterfaceBuilderConnectionClass(className) ||
-        (classFacts?.superclasses.includes("NSNibConnector") ?? false))
-    ) {
-      const controlAction = /ControlConnector/iu.test(className);
-      const uiKit = isUIKitRuntimeConnectionClass(className);
-      // AppKit and UIKit archive the same endpoint roles under their own
-      // class-specific field namespaces; the source is the outlet owner.
-      const connectionFields = interfaceBuilderConnectionFieldNames(className);
+    if (className !== null && role.connection !== undefined) {
+      const {
+        controlAction,
+        uiKit,
+        fields: connectionFields,
+        kind,
+      } = role.connection;
       if (isSourceLessAppKitAnnotationConnector(className, fields)) continue;
       const rawFields = record(raw);
       const source = uiKit
@@ -475,7 +475,6 @@ const parseKeyedArchive = (
         unresolvedConnections += 1;
         continue;
       }
-      const kind = controlAction ? "action" : classifyConnection(className);
       if (connections.length < 40_000) {
         const parsedConnection: InterfaceBuilderConnection = {
           id: `archive:${objectId}`,
@@ -563,23 +562,77 @@ const archivedKindBases: readonly (readonly [
   ["view", ["UIView", "NSView", "UIWindow", "NSWindow"]],
 ];
 
+const NO_SUPERCLASSES: ReadonlySet<string> = new Set();
+
+/** Derive each distinct key's value once and reuse it for every later lookup. */
+const memoize = <Key, Value>(derive: (key: Key) => Value) => {
+  const values = new Map<Key, Value>();
+  return (key: Key): Value => {
+    const known = values.get(key);
+    if (known !== undefined) return known;
+    const value = derive(key);
+    values.set(key, value);
+    return value;
+  };
+};
+
+/** What a class name alone settles about an object of that class. */
+const classNameFacts = (className: string) => {
+  const controlAction = /ControlConnector/iu.test(className);
+  return {
+    connectionClass: isInterfaceBuilderConnectionClass(className),
+    kind: classNameKind(className),
+    connection: {
+      controlAction,
+      uiKit: isUIKitRuntimeConnectionClass(className),
+      // AppKit and UIKit archive the same endpoint roles under their own
+      // class-specific field namespaces; the source is the outlet owner.
+      fields: interfaceBuilderConnectionFieldNames(className),
+      kind: controlAction ? ("action" as const) : classifyConnection(className),
+    },
+  };
+};
+
 /**
  * Classify an object by its declared superclass chain when the archive records
  * one, otherwise by its class name alone. Names are only a heuristic:
  * `UINavigationController` names no view controller and contains "control".
+ *
+ * Objects share class descriptors and class-name strings, so each distinct
+ * name is read once per document and superclasses are tested by membership.
+ * Reading them again for every object would scale with their product.
  */
-const classifyObject = (
-  className: string | null,
-  classChain: readonly string[] = [],
-): InterfaceBuilderObject["kind"] => {
-  if (
-    isInterfaceBuilderConnectionClass(className ?? "") ||
-    classChain.includes("NSNibConnector")
-  )
-    return "other";
-  for (const [kind, bases] of archivedKindBases)
-    if (bases.some((base) => classChain.includes(base))) return kind;
-  const value = className?.toLowerCase() ?? "";
+const objectClassifier = () => {
+  const nameFacts = memoize(classNameFacts);
+  return (
+    className: string | null,
+    superclasses = NO_SUPERCLASSES,
+  ): {
+    readonly kind: InterfaceBuilderObject["kind"];
+    /** How the object archives a connection, when its class is a connector. */
+    readonly connection:
+      | ReturnType<typeof classNameFacts>["connection"]
+      | undefined;
+  } => {
+    const named = className === null ? undefined : nameFacts(className);
+    const connector =
+      named?.connectionClass === true || superclasses.has("NSNibConnector");
+    return {
+      kind: connector
+        ? "other"
+        : (archivedKindBases.find(([, bases]) =>
+            bases.some((base) => superclasses.has(base)),
+          )?.[0] ??
+          named?.kind ??
+          "other"),
+      connection: connector ? named?.connection : undefined,
+    };
+  };
+};
+
+/** The kind a class name suggests when no archived superclass settles it. */
+const classNameKind = (className: string): InterfaceBuilderObject["kind"] => {
+  const value = className.toLowerCase();
   if (value.includes("constraint")) return "constraint";
   if (value.includes("layoutguide")) return "layout_guide";
   if (
