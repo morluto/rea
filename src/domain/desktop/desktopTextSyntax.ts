@@ -1,3 +1,4 @@
+import { isRecord } from "../../kernel/isRecord.js";
 import { isStrictUtf8 } from "../strictUtf8.js";
 
 /** Desktop text records use LF or CRLF. Other characters stay in the record. */
@@ -78,3 +79,8 @@ export function* strictLfRows(
     start = end + 1;
   }
 }
+
+export const textViewLines = (view: unknown): readonly string[] =>
+  isRecord(view) && Array.isArray(view.lines)
+    ? view.lines.filter((line): line is string => typeof line === "string")
+    : [];
