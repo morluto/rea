@@ -4,6 +4,7 @@ import { Generic } from "release-please/build/src/updaters/generic.js";
 import { GenericJson } from "release-please/build/src/updaters/generic-json.js";
 import { Version } from "release-please/build/src/version.js";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 
 import { SUPPORTED_NODE_VERSION_RANGE } from "../../src/domain/runtimeVersion.js";
 import { MCP_STARTUP_POLICY } from "../../src/config/mcpStartupPolicy.js";
@@ -218,6 +219,24 @@ it("advances the version exposed in metadata, installation examples, and plugin 
         new Set([`rea-agents@${pin}`]),
       );
   }
+  const actionsExample = updated.get(
+    "examples/github-actions/rea-analysis.yml",
+  );
+  expect(parse(actionsExample ?? "")).toMatchObject({
+    jobs: {
+      analyze: {
+        steps: expect.arrayContaining([
+          expect.objectContaining({
+            name: "Install pinned REA",
+            run: expect.stringContaining(
+              `--save-exact rea-agents@${nextVersion}`,
+            ),
+          }),
+        ]),
+      },
+    },
+  });
+
   expect(updated.get("src/generatedPackageMetadata.ts")).toContain(
     `version: "${nextVersion}"`,
   );
@@ -338,7 +357,7 @@ describe("plugin release pins", () => {
     expect(await readJson(pluginServerConfig)).toMatchObject({
       mcpServers: {
         rea: {
-          startup_timeout_sec: MCP_STARTUP_POLICY.codexStartupTimeoutSeconds,
+          startup_timeout_sec: MCP_STARTUP_POLICY.clientStartupTimeoutMs / 1000,
         },
       },
     });

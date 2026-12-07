@@ -1,22 +1,21 @@
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
 import {
   webExecutionObservationSchema,
   type WebExecutionObservation,
 } from "../webExecution.js";
-import { err, ok } from "../result.js";
-import { analysisViewInputError } from "./analysisViewErrors.js";
+import { webRuntimeSourceMetadataSchema } from "../webRuntime.js";
+import { ok } from "../result.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   createAnalysisViewResultReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
-  boundedViewMessages,
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
-import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -24,7 +23,7 @@ import {
   analysisTextPage,
   analysisTextPageItemSchema,
 } from "./analysisViewText.js";
-import { selectViewRows } from "./selectViewRows.js";
+import { selectViewRows, filterSet } from "./selectViewRows.js";
 
 export const WEB_EXECUTION_OPERATION = "observe_web_execution" as const;
 
@@ -41,11 +40,22 @@ const pageShape = {
 };
 const names = z.array(z.string().min(1)).max(64).optional();
 
-/** Pages of one retained observe_web_execution observation. */
-export const webExecutionViewRequestSchema = z.discriminatedUnion(
-  "collection",
-  [
-    z.strictObject({
+/** A function row with the coverage script that reported it. */
+const webExecutionFunctionRowSchema = functionSchema.extend({
+  script_id: coverageScriptSchema.shape.script_id,
+  reported_url: coverageScriptSchema.shape.reported_url,
+  function_index: z.int().nonnegative(),
+});
+
+/** Source metadata without the captured text, which pages separately. */
+const webExecutionSourceRowSchema = sourceSchema.extend({
+  source: webRuntimeSourceMetadataSchema,
+});
+
+/** The retained collection owns both its selector and its projected rows. */
+export const webExecutionCollections = {
+  functions: {
+    view: z.strictObject({
       ...pageShape,
       collection: z.literal("functions"),
       script_ids: names.describe("Exact session script IDs"),
@@ -54,20 +64,29 @@ export const webExecutionViewRequestSchema = z.discriminatedUnion(
         .default(false)
         .describe("Only functions with at least one range count above zero"),
     }),
-    z.strictObject({
+    items: z.array(webExecutionFunctionRowSchema),
+  },
+  requests: {
+    view: z.strictObject({
       ...pageShape,
       collection: z.literal("requests"),
       methods: names.describe("Exact request methods, such as GET"),
     }),
-    z.strictObject({
+    items: z.array(requestSchema),
+  },
+  sources: {
+    view: z.strictObject({
       ...pageShape,
       collection: z.literal("sources"),
       script_ids: names.describe("Exact session script IDs"),
     }),
-    z.strictObject({
+    items: z.array(webExecutionSourceRowSchema),
+  },
+  "source-text": {
+    view: z.strictObject({
       kind: z.literal("web-execution"),
       collection: z.literal("source-text"),
-      script_id: z.string().min(1),
+      script_id: sourceSchema.shape.script_id,
       offset: z
         .int()
         .nonnegative()
@@ -75,34 +94,25 @@ export const webExecutionViewRequestSchema = z.discriminatedUnion(
         .describe("UTF-16 code-unit offset into the captured source"),
       limit: z.int().positive().max(65_536).default(16_384),
     }),
+    items: z.array(
+      analysisTextPageItemSchema.extend({
+        script_id: sourceSchema.shape.script_id,
+      }),
+    ),
+  },
+};
+
+/** Pages of one retained observe_web_execution observation. */
+export const webExecutionViewRequestSchema = z.discriminatedUnion(
+  "collection",
+  [
+    webExecutionCollections.functions.view,
+    webExecutionCollections.requests.view,
+    webExecutionCollections.sources.view,
+    webExecutionCollections["source-text"].view,
   ],
 );
 type WebExecutionView = z.output<typeof webExecutionViewRequestSchema>;
-
-/** A function row with the coverage script that reported it. */
-export const webExecutionFunctionRowSchema = functionSchema.extend({
-  script_id: coverageScriptSchema.shape.script_id,
-  reported_url: coverageScriptSchema.shape.reported_url,
-  function_index: z.int().nonnegative(),
-});
-
-/** Source metadata without the captured text, which pages separately. */
-export const webExecutionSourceRowSchema = sourceSchema
-  .omit({ source: true })
-  .extend({
-    source: z.discriminatedUnion("state", [
-      z.strictObject({
-        state: z.literal("captured"),
-        sha256: z.string(),
-        utf8_bytes: z.int().nonnegative(),
-        utf16_units: z.int().nonnegative(),
-      }),
-      z.strictObject({
-        state: z.enum(["unavailable", "excluded"]),
-        reason: z.string(),
-      }),
-    ]),
-  });
 
 export const webExecutionSummarySchema = z.strictObject({
   browser: shape.browser,
@@ -125,17 +135,6 @@ export const webExecutionSummarySchema = z.strictObject({
   }),
 });
 
-export const webExecutionViewItemsSchema = z.union([
-  z.array(webExecutionFunctionRowSchema),
-  z.array(requestSchema),
-  z.array(webExecutionSourceRowSchema),
-  z.array(
-    analysisTextPageItemSchema.extend({
-      script_id: z.string(),
-    }),
-  ),
-]);
-
 const readReport = createAnalysisViewResultReader(
   webExecutionObservationSchema,
 );
@@ -146,9 +145,6 @@ type Source = WebExecutionObservation["sources"][number];
 const executed = (row: { readonly ranges: readonly { count: number }[] }) =>
   row.ranges.some((range) => range.count > 0);
 
-const selected = (ids: readonly string[] | undefined) =>
-  ids === undefined ? undefined : new Set(ids);
-
 /**
  * One page of function rows in coverage order, with the total that match.
  * Only returned rows are built, so a small page of a large capture stays small.
@@ -157,7 +153,7 @@ const selectFunctionRows = (
   report: WebExecutionObservation,
   view: Extract<WebExecutionView, { collection: "functions" }>,
 ): { rows: FunctionRow[]; total: number } => {
-  const ids = selected(view.script_ids);
+  const ids = filterSet(view.script_ids);
   const rows: FunctionRow[] = [];
   let total = 0;
   for (const script of report.coverage.scripts) {
@@ -259,17 +255,11 @@ const sourceTextPage = (
     (row) => row.script_id === view.script_id,
   )?.source;
   if (captured?.state !== "captured")
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "script_id"],
-          reason: "invalid_value",
-          message:
-            captured === undefined
-              ? "No source with this script_id was observed; list sources first."
-              : `Source text was not captured: ${captured.reason}`,
-        },
-      ]),
+    return invalidAnalysisView(
+      captured === undefined
+        ? "No source with this script_id was observed; list sources first."
+        : `Source text was not captured: ${captured.reason}`,
+      "script_id",
     );
   return analysisTextPage(captured.text, view.offset, view.limit, "Source");
 };
@@ -277,83 +267,61 @@ const sourceTextPage = (
 /** Project a retained execution observation's summary or one page. */
 export const projectWebExecutionView = (
   parent: AnalysisViewParent,
-  admitted: AdmittedView,
+  request: AdmittedView,
 ) => {
-  if (admitted.kind !== "web-execution" && admitted.kind !== "summary")
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "kind"],
-          reason: "invalid_value",
-          message: "Select a web-execution or summary view.",
-        },
-      ]),
-    );
-  assertOwnedView<SummaryAnalysisView | WebExecutionView>(
-    admitted,
+  const admitted = ownedView<SummaryAnalysisView | WebExecutionView>(
+    request,
     "summary",
     "web-execution",
   );
+  if (admitted === undefined)
+    return invalidAnalysisView(
+      "Select a web-execution or summary view.",
+      "kind",
+    );
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: WEB_EXECUTION_OPERATION,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, WEB_EXECUTION_OPERATION),
     artifact: parent.artifact ?? null,
     target_url: report.target.initial_url,
-    limitations: boundedViewMessages(
-      [...parent.limitations, ...report.limitations],
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent, report.limitations),
     unknowns: [
       "Execution outside the armed window, in workers, or caused by UI actions remains unknown.",
     ],
   };
   if (admitted.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view: admitted,
-      summary: summarize(report),
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, admitted, summarize(report));
   const view = admitted;
   const pageContext = { ...shared, ...pageContextOf(report) };
-  const page = <Row>(items: Row[], total: number, offset: number) =>
-    ok({
-      ...pageContext,
-      kind: "web-execution" as const,
-      view,
-      items,
-      coverage: pageViewCoverage(offset, items.length, total),
-    });
   switch (view.collection) {
-    case "functions": {
-      const rows = selectFunctionRows(report, view);
-      return page(rows.rows, rows.total, view.offset);
-    }
+    case "functions":
+      return selectedReportView(
+        pageContext,
+        view,
+        {},
+        selectFunctionRows(report, view),
+      );
     case "requests": {
-      const methods = selected(view.methods);
+      const methods = filterSet(view.methods);
       const rows = selectViewRows(
         report.requests,
         view,
         methods === undefined ? undefined : (row) => methods.has(row.method),
         (row) => row,
       );
-      return page(rows.rows, rows.total, view.offset);
+      return selectedReportView(pageContext, view, {}, rows);
     }
     case "sources": {
-      const ids = selected(view.script_ids);
+      const ids = filterSet(view.script_ids);
       const rows = selectViewRows(
         report.sources,
         view,
         ids === undefined ? undefined : (row) => ids.has(row.script_id),
         sourceRow,
       );
-      return page(rows.rows, rows.total, view.offset);
+      return selectedReportView(pageContext, view, {}, rows);
     }
     case "source-text": {
       const text = sourceTextPage(report, view);

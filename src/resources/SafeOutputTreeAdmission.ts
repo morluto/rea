@@ -17,8 +17,9 @@ export class SafeOutputTreeDestinationRefusal extends ArtifactReaderFailure {
 
 /**
  * Attribute a destination refusal to the caller's selected directory argument.
- * A refusal raised after tree acquisition, such as a non-empty accepted root,
- * arrives wrapped by `SafeOutputTreeCreationFailure`; every other failure,
+ * `create` rethrows a refusal of an accepted existing root directly, because
+ * the caller still owns that directory. A wrapped
+ * `SafeOutputTreeCreationFailure` is still recognized. Every other failure,
  * including acquired-tree setup failures, keeps its artifact semantics.
  */
 export const outputDirectoryAdmissionRefusal = (
@@ -38,7 +39,15 @@ export const outputDirectoryAdmissionRefusal = (
     ? cause
     : new AnalysisInputError(
         operation,
-        { cause, userMessage: refusal.message },
+        {
+          cause,
+          userMessage: refusal.message,
+          // The value is a schema-valid path; the filesystem refused it. The
+          // issue names the field in each adapter's own spelling.
+          conformsToInputContract: true,
+          remediationAction:
+            "Choose a different destination path that resolves what the issue message reports, and rerun the call. REA never overwrites caller files.",
+        },
         [{ path: [field], reason: "invalid_value", message: refusal.message }],
       );
 };

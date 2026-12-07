@@ -113,15 +113,16 @@ const replayDocumentSelected = (
   typeof parameters.document === "string";
 
 /**
- * Ghidra's private Program belongs to this one-shot target, so every read
- * without a document selector still names it; GUI defaults do not. Whether
- * the read may replay stays with the declared cache policy and effects.
+ * A headless Ghidra session holds exactly one private Program, bound to the
+ * caller's target, so a caller's own read without a document selector still
+ * names it; GUI defaults do not. Workflow-internal reads carry no context and
+ * stay out of the ledger. Whether the read may replay stays with the declared
+ * cache policy and effects.
  */
-const isOneShotTargetRead = (
+const isSoleProgramRead = (
   descriptor: CapabilityDescriptor | undefined,
   context: ExecutionOptions["snapshotContext"],
-): boolean =>
-  context === "one-shot-target" && descriptor?.provider.id === "ghidra";
+): boolean => context !== undefined && descriptor?.provider.id === "ghidra";
 
 /**
  * Caller and callee walks omit `document`. Their observations are still
@@ -152,7 +153,7 @@ export const isSourceEvidenceRetainable = (
     typeof parameters.document === "string" ||
     DOCUMENTLESS_SOURCE_EVIDENCE_OPERATIONS.has(operation) ||
     options.requiresSourceEvidence === true ||
-    isOneShotTargetRead(descriptor, options.snapshotContext)) &&
+    isSoleProgramRead(descriptor, options.snapshotContext)) &&
   (!CURSOR_DEFAULT_OPERATIONS.has(operation) ||
     typeof parameters.address === "string") &&
   descriptor?.effects.mutatesArtifact === false &&
@@ -160,6 +161,20 @@ export const isSourceEvidenceRetainable = (
     descriptor.cachePolicy === "snapshot" ||
     descriptor.effects.mayWriteFilesystem === false) &&
   descriptor.effects.changesPermissions === false;
+
+/**
+ * A session's own read without a document selector is recorded, so a saved
+ * snapshot carries it, but it replays only in a session the caller opened from
+ * a snapshot. Without one, the same call still asks the live engine, whose own
+ * caches make a repeat cheap.
+ */
+export const replaysOnlyFromImportedSnapshot = (
+  operation: AnalysisOperation,
+  parameters: Readonly<Record<string, JsonValue>>,
+  context: ExecutionOptions["snapshotContext"],
+): boolean =>
+  context === "session-target" &&
+  !replayDocumentSelected(operation, parameters);
 
 /** Explicit standalone decompiles must run even if a snapshot has a matching entry. */
 export const requestsStandaloneDecompile = (
@@ -182,7 +197,7 @@ export const isSnapshotCacheable = (
     snapshotContext: context,
   }) &&
   (replayDocumentSelected(operation, parameters) ||
-    isOneShotTargetRead(descriptor, context)) &&
+    isSoleProgramRead(descriptor, context)) &&
   descriptor.cachePolicy !== "live";
 
 /**
@@ -249,6 +264,14 @@ export const requiresNativeSourceAdmissionBeforeReplay = (
   providerId: string | undefined,
 ): boolean => HOST_PLATFORM.platform === "win32" && providerId === "ghidra";
 
+interface SnapshotRecordingInput {
+  readonly target: BinaryTarget;
+  readonly profile: AnalysisProfileCommitment;
+  readonly operation: AnalysisOperation;
+  readonly parameters: Readonly<Record<string, JsonValue>>;
+  readonly execution: AnalysisExecution;
+}
+
 /** Bounded in-memory cache for one immutable binary identity. */
 export class AnalysisSnapshotCache {
   readonly #entries = new Map<string, AnalysisSnapshotEntry>();
@@ -261,6 +284,12 @@ export class AnalysisSnapshotCache {
   readonly #workflowEntries = new Map<string, AnalysisSnapshotWorkflowEntry>();
   #target: AnalysisSnapshotTarget | undefined;
   #binding: AnalysisSnapshotBinding | undefined;
+  #imported = false;
+
+  /** Whether the caller staged a snapshot into the current entries. */
+  get holdsImportedSnapshot(): boolean {
+    return this.#imported;
+  }
 
   /** Whether staged entries belong to the supplied target and profile. */
   matches(
@@ -534,7 +563,10 @@ export class AnalysisSnapshotCache {
         );
     }
     const importedEvidence = mergeEvidence(validated.evidence_bundle);
-    return importedEvidence.ok ? ok(this.stage(validated)) : importedEvidence;
+    if (!importedEvidence.ok) return importedEvidence;
+    const staged = this.stage(validated);
+    this.#imported = true;
+    return ok(staged);
   }
 
   /** Return canonical entries for persistence. */
@@ -677,14 +709,7 @@ export class AnalysisSnapshotCache {
 
   /** Record one successful immutable call unless the cache is full. */
   record(
-    input: {
-      readonly target: BinaryTarget;
-      readonly profile: AnalysisProfileCommitment;
-      readonly operation: AnalysisOperation;
-      readonly parameters: Readonly<Record<string, JsonValue>>;
-      readonly execution: AnalysisExecution;
-      readonly evidence?: Evidence;
-    },
+    input: SnapshotRecordingInput & { readonly evidence?: Evidence },
     lookup?: (id: string) => Evidence | undefined,
   ): void {
     const { target, profile, operation, parameters, execution } = input;
@@ -741,13 +766,7 @@ export class AnalysisSnapshotCache {
    * Why recording this execution would keep no replay entry: its reference
    * facts, or a full cache that holds no entry for this query yet.
    */
-  recordingRefusal(input: {
-    readonly target: BinaryTarget;
-    readonly profile: AnalysisProfileCommitment;
-    readonly operation: AnalysisOperation;
-    readonly parameters: Readonly<Record<string, JsonValue>>;
-    readonly execution: AnalysisExecution;
-  }): string | undefined {
+  recordingRefusal(input: SnapshotRecordingInput): string | undefined {
     const refused = executionReplayRefusal(input.execution);
     if (refused !== undefined) return refused;
     if (this.#hasCapacity() || !this.matches(input.target, input.profile))
@@ -774,6 +793,7 @@ export class AnalysisSnapshotCache {
     this.#entries.clear();
     this.#replayBindings.clear();
     this.#workflowEntries.clear();
+    this.#imported = false;
   }
 
   #hasCapacity(): boolean {

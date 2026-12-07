@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import type { WebNetworkCaptureRecord } from "../webNetworkCapture.js";
 import { unsupportedTarget } from "../analysisErrorCore.js";
@@ -91,21 +92,7 @@ export const groupCaptureRecords = (
 ): Result<CaptureParent, AnalysisError> => {
   const admitted = admitCaptureParent(parent, viewKind, target.accumulator);
   if (!admitted.ok) return admitted;
-  const added = addCaptureRecords(parent, admitted.value, rules, target);
-  return added.ok ? admitted : added;
-};
-
-/** Admit the shared and view-specific limitations, then group every retained record. */
-const addCaptureRecords = (
-  parent: AnalysisViewParent,
-  capture: CaptureParent,
-  rules: readonly TemplateRule[],
-  target: {
-    readonly accumulator: EnvironmentManifestAccumulator;
-    readonly noun: "manifest" | "state";
-    readonly limitations: readonly string[];
-  },
-): Result<void, AnalysisError> => {
+  const capture = admitted.value;
   const limitations = target.accumulator.addLimitations([
     ...parent.limitations,
     ...capture.limitations,
@@ -130,7 +117,7 @@ const addCaptureRecords = (
     );
     if (!added.ok) return added;
   }
-  return ok(undefined);
+  return admitted;
 };
 
 /** Create the manifest budget with its selected query names and template rules. */
@@ -184,9 +171,7 @@ export const projectEnvironmentManifestView = (
   return ok({
     kind: "environment-manifest" as const,
     view,
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: capture.operation,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, capture.operation),
     artifact: { path: capture.artifact.path, sha256: capture.artifact.sha256 },
     ...manifest.value,
   });

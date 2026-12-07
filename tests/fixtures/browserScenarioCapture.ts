@@ -1,3 +1,4 @@
+import { emptyBrowserScenarioEvents } from "./browserScenarioEmptyEvents.mjs";
 import { jsonValueSchema } from "../../src/domain/jsonValue.js";
 import { analysisViewRequestSchema } from "../../src/domain/analysisView/analysisViewRequest.js";
 import { createHash } from "node:crypto";
@@ -5,7 +6,10 @@ import { createHash } from "node:crypto";
 import { inspectAnalysisViewValidated } from "../../src/application/analysisView/AnalysisViewService.js";
 import { createBrowserScenarioEvidence } from "../../src/application/BrowserScenarioEvidence.js";
 import { sanitizeBrowserUrl } from "../../src/domain/browserObservation.js";
-import { browserScenarioSchema } from "../../src/domain/browserScenario.js";
+import {
+  browserScenarioSchema,
+  type BrowserScenario,
+} from "../../src/domain/browserScenario.js";
 import {
   browserScenarioCaptureSchema,
   type BrowserScenarioCapture,
@@ -364,3 +368,70 @@ export const scenarioHeaderOnlyCaptureEvidence = (): Evidence =>
       header_values: true,
     }),
   );
+
+const notRequestedArtifacts = {
+  screenshot: { state: "not_requested" },
+  dom: { state: "not_requested" },
+  accessibility: { state: "not_requested" },
+  url: { state: "not_requested" },
+  history: { state: "not_requested" },
+  storage: { state: "not_requested" },
+} as const;
+
+/** A complete capture of a scenario's steps with no events, as a fake provider reports it. */
+export const scenarioCaptureFor = (
+  scenario: BrowserScenario,
+): BrowserScenarioCapture => {
+  const start = scenario.start_url.url;
+  const step = (stepIndex: number, stepId: string, action: string) => ({
+    step_index: stepIndex,
+    step_id: stepId,
+    action,
+    status: "completed",
+    elapsed_ms: 1,
+    before_url: sanitizeBrowserUrl(start),
+    after_url: sanitizeBrowserUrl(start),
+    error: null,
+    event_sequence_start: 1,
+    event_sequence_end: 0,
+    artifacts: notRequestedArtifacts,
+    completeness: {
+      status: "complete",
+      equality_eligible: true,
+      missing_sections: [],
+      truncated_sections: [],
+    },
+  });
+  return browserScenarioCaptureSchema.parse({
+    browser: {
+      mode: scenario.browser.mode,
+      process_ownership: "provider-owned",
+      cleanup: "terminated-owned-process",
+      product: "Test Browser",
+      version: "1",
+    },
+    scenario: {
+      start_origin: new URL(start).origin,
+      action_count: scenario.actions.length,
+      secret_references: scenario.secrets.map(({ secret_id: id }) => id),
+      network_content: scenario.capture.network,
+      event_families: scenario.capture.events,
+      limits: scenario.capture.limits,
+    },
+    duration_ms: 2,
+    steps: [
+      step(0, "scenario_start", "goto_start"),
+      ...scenario.actions.map((action, index) =>
+        step(index + 1, action.step_id, action.action),
+      ),
+    ],
+    events: emptyBrowserScenarioEvents(),
+    completeness: {
+      status: "complete",
+      equality_eligible: true,
+      missing_sections: [],
+      truncated_sections: [],
+    },
+    limitations: [],
+  });
+};

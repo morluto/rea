@@ -16,6 +16,10 @@ import {
 import { dotnetBundleFixture } from "../../src/artifacts/dotnet/DotnetBundle.fixture.js";
 import { tarFixture } from "../../src/artifacts/tar/tar.fixture.js";
 import { nodeSeaElf } from "../../src/artifacts/nodeSea/NodeSea.fixture.js";
+import {
+  ANDROID_VBMETA_OVERFLOW_DESCRIPTORS,
+  androidVbmetaDescriptorCountOverflow,
+} from "../../src/domain/firmware/androidVbmeta.fixture.js";
 import type { ArtifactReaderLimitsInput } from "../../src/domain/artifactReaderLimits.js";
 import {
   artifactExtractionResultSchema,
@@ -53,6 +57,25 @@ interface ReaderCase {
 }
 
 const readers: readonly ReaderCase[] = [
+  {
+    format: "ar",
+    create: () => {
+      const member = (name: string) =>
+        Buffer.from(
+          `${name.padEnd(16)}${"0".padEnd(12)}${"0".padEnd(6)}${"0".padEnd(6)}${"100644".padEnd(8)}${"0".padEnd(10)}\u0060\n`,
+        );
+      return Buffer.concat([
+        Buffer.from("!<arch>\n"),
+        member("one.o/"),
+        member("two.o/"),
+      ]);
+    },
+    lower: { ar: { header_count: 1 } },
+    raised: { ar: { header_count: 2 } },
+    parameter: "artifact_limits.ar.header_count",
+    value: 1,
+  },
+
   {
     format: "bun-standalone",
     create: () =>
@@ -223,8 +246,8 @@ for (const reader of readers)
     });
     expect(refused.exitCode).toBe(1);
     expect(refused.json).toMatchObject({
-      code: "partial",
-      retryable: true,
+      code: "resource_constraint",
+      retryable: false,
       details: {
         reader_limit: {
           parameter: reader.parameter,
@@ -274,7 +297,7 @@ test("admits the same SEA carrier above the legacy 4096-argument ceiling", async
   const refused = await cli.run({ arguments: command });
   expect(refused.exitCode).toBe(1);
   expect(refused.json).toMatchObject({
-    code: "partial",
+    code: "resource_constraint",
     details: {
       reader_limit: {
         parameter: "artifact_limits.node_sea.argument_count",
@@ -295,6 +318,46 @@ test("admits the same SEA carrier above the legacy 4096-argument ceiling", async
     root_format: "node-sea",
     root_sha256: digest(bytes),
   });
+});
+
+test("admits the same vbmeta image above the default 4096-descriptor admission", async ({
+  cli,
+  workspace,
+}) => {
+  const path = workspace.path("vbmeta.img");
+  const bytes = androidVbmetaDescriptorCountOverflow();
+  await writeFile(path, bytes);
+  const command = ["inspect-artifact", path, "--json"];
+  const refused = await cli.run({ arguments: command });
+  expect(refused.exitCode).toBe(1);
+  expect(refused.json).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    details: {
+      reader_limit: {
+        parameter: "artifact_limits.android_vbmeta.descriptor_count",
+        effective_value: 4096,
+        required_value: ANDROID_VBMETA_OVERFLOW_DESCRIPTORS,
+        can_increase: true,
+        update_mode: "parameter",
+      },
+    },
+  });
+  const selected = {
+    android_vbmeta: { descriptor_count: ANDROID_VBMETA_OVERFLOW_DESCRIPTORS },
+  };
+  const recovered = await cli.run({
+    arguments: [...command, "--artifact-limits", JSON.stringify(selected)],
+  });
+  expect(recovered.exitCode, recovered.stderr).toBe(0);
+  const { inventory } = readInspection(recovered.json);
+  expect(inventory.effective_limits).toMatchObject(selected);
+  expect(inventory.coverage.status).toBe("complete");
+  expect(inventory.manifest).toMatchObject({
+    root_format: "android-vbmeta",
+    root_sha256: digest(bytes),
+  });
+  expect(digest(await readFile(path))).toBe(digest(bytes));
 });
 
 test("applies the selected reader budget before extraction and preserves its output", async ({
@@ -318,7 +381,7 @@ test("applies the selected reader budget before extraction and preserves its out
   });
   expect(refused.exitCode).toBe(1);
   expect(refused.json).toMatchObject({
-    code: "partial",
+    code: "resource_constraint",
     details: {
       reader_limit: { parameter: "artifact_limits.dotnet_bundle.entry_count" },
     },
@@ -432,6 +495,10 @@ test("admits explicit member counts without reading an invalid artifact.member_c
         dotnet_bundle: { entry_count: 2 },
         node_sea: { asset_count: 2 },
         deno: { vfs_entries: 2 },
+        zip: { member_count: 2 },
+        ar: { header_count: 2 },
+        dotnet_resources: { resource_count: 2 },
+        dotnet_assembly: { resource_count: 2 },
       }),
     ],
     environment,

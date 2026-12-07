@@ -1,7 +1,9 @@
+import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { KernelBuildConfigPort } from "../../ports/binaryDiagnostics/KernelBuildConfigPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import type { Evidence } from "../../domain/evidence.js";
+import { observedFileEvidence } from "../observedFileEvidence.js";
 import {
   inspectKernelBuildConfigInputSchema,
   kernelBuildConfigSchema,
@@ -13,7 +15,7 @@ import {
   type KernelBuildConfigEntry,
 } from "../../domain/native/kernelBuildConfig.js";
 import type { Result } from "../../domain/result.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_kernel_build_config";
 const MARKER_BYTES = KERNEL_BUILD_CONFIG_MARKER_BYTES;
@@ -30,7 +32,7 @@ export class KernelBuildConfigService {
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectKernelBuildConfigInputSchema,
@@ -40,24 +42,16 @@ export class KernelBuildConfigService {
         invalidOutputMessage:
           "Kernel build config provider returned malformed output or changed artifact identity.",
         toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(report, parameters),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
-          createEvidence(
-            {
-              path: value.artifact.path,
-              format: value.format === "elf" ? "elf" : "file",
-              sha256: value.artifact.sha256,
-            },
+          observedFileEvidence(
+            value,
             identity,
+            OPERATION,
+            parameters,
+            fileRanges(value).map(artifactRangeLocation),
             {
-              operation: OPERATION,
-              parameters,
-              result: value,
-              confidence: "observed",
-              limitations: value.limitations,
-              locations: locationsOf(value),
+              format: value.format === "elf" ? "elf" : "file",
             },
           ),
       },
@@ -66,11 +60,6 @@ export class KernelBuildConfigService {
     );
   }
 }
-
-const fits = (
-  length: number,
-  range: { offset: number; bytes: number },
-): boolean => range.bytes <= length && range.offset <= length - range.bytes;
 
 const metadataRanges = ({ banner, config }: KernelBuildConfig) =>
   [banner.location, config.marker, config.gzip, config.end_marker].filter(
@@ -82,15 +71,6 @@ const fileRanges = (report: KernelBuildConfig) => [
     ? [{ offset: report.payload.offset, bytes: report.payload.bytes }]
     : []),
   ...metadataRanges(report).filter((range) => range.space === "file"),
-];
-
-const locationsOf = (report: KernelBuildConfig) => [
-  { kind: "artifact-path" as const, path: report.artifact.path },
-  ...fileRanges(report).map((range) => ({
-    kind: "file-offset-range" as const,
-    start: range.offset,
-    end: range.offset + range.bytes,
-  })),
 ];
 
 const valueAgrees = (entry: KernelBuildConfigEntry): boolean => {
@@ -121,13 +101,14 @@ const rangesAgree = (report: KernelBuildConfig): boolean => {
   if (
     offset !== null &&
     bytes !== null &&
-    !fits(report.artifact.bytes, { offset, bytes })
+    !insideArtifact(report.artifact.bytes)({ offset, bytes })
   )
     return false;
   const space = inflated === null ? "file" : "inflated_payload";
   const extent = inflated ?? report.artifact.bytes;
+  const inExtent = insideArtifact(extent);
   return metadataRanges(report).every(
-    (range) => range.space === space && fits(extent, range),
+    (range) => range.space === space && inExtent(range),
   );
 };
 

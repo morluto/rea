@@ -46,9 +46,6 @@ const SHT_NOBITS = 8;
 const MACHO_DWARF_SEGMENT = "__DWARF,";
 const MACHO_ZERO_FILL_TYPES = new Set([0x1, 0xc, 0x12]);
 const SPLIT_DEBUG_INFO = ".debug_info.dwo";
-export const MAX_PE_SECTION_NAME_BYTES = 65536;
-/** Limit name of the per-name COFF string-table decode allowance. */
-export const PE_SECTION_NAME_LIMIT = "pe-section-name-bytes";
 /** Limit name of the retained-section bound: at most the admitted image size. */
 export const DWARF_RETAINED_SECTIONS_LIMIT = "retained-dwarf-section-bytes";
 const DUPLICATE_SECTION =
@@ -75,12 +72,15 @@ export class DwarfSectionAllowanceFailure extends ParseFailureError<"limit"> {
   }
 }
 
-export interface LocatedDwarfSection {
+interface DwarfSectionLocation {
   readonly name: string;
   readonly role: DwarfSectionRole;
   readonly offset: number;
   readonly size: number;
   readonly compression: "none" | "zlib" | "zstd";
+}
+
+export interface LocatedDwarfSection extends DwarfSectionLocation {
   readonly uncompressed_size: number;
   readonly bytes: Buffer;
 }
@@ -101,16 +101,21 @@ export type DebugInfoAvailability =
   /** The section stores bytes that were not decoded. Its units are unknown. */
   | { readonly state: "unreadable"; readonly reason: string };
 
-/** Slice-relative debug sections. The caller adds a universal-slice file offset. */
-export interface LocatedDwarfImage {
+interface DwarfImageMetadata {
   readonly format: "elf" | "pe" | "macho";
   readonly bits: 32 | 64;
   readonly byte_order: "little" | "big";
   readonly machine: number | null;
   readonly architecture: BinaryArchitecture | null;
+  readonly gnuDebugLink: boolean;
+  /** Names of sections relocating DWARF on an ET_REL image; not applied. */
+  readonly unappliedDebugRelocations: readonly string[];
+}
+
+/** Slice-relative debug sections. The caller adds a universal-slice file offset. */
+export interface LocatedDwarfImage extends DwarfImageMetadata {
   readonly sections: readonly LocatedDwarfSection[];
   readonly omissions: readonly DwarfSectionOmission[];
-  readonly gnuDebugLink: boolean;
   readonly debugInfo: DebugInfoAvailability;
   readonly info: Buffer | null;
   readonly abbrev: Buffer | null;
@@ -120,8 +125,6 @@ export interface LocatedDwarfImage {
   /** Null when `.debug_info` is absent or compressed. */
   readonly infoFileOffset: number | null;
   readonly infoCompressed: boolean;
-  /** Names of sections relocating DWARF on an ET_REL image; not applied. */
-  readonly unappliedDebugRelocations: readonly string[];
 }
 
 interface UnreadSection {
@@ -129,14 +132,9 @@ interface UnreadSection {
   readonly reason: string;
 }
 
-interface Candidate {
-  readonly name: string;
-  readonly role: DwarfSectionRole;
-  readonly offset: number;
-  readonly size: number;
+interface Candidate extends DwarfSectionLocation {
   readonly unread: UnreadSection | null;
   readonly body: Buffer;
-  readonly compression: "none" | "zlib" | "zstd";
   readonly uncompressedSize: number;
 }
 
@@ -364,15 +362,8 @@ const asNumber = (value: bigint): number => {
   return Number(value);
 };
 
-interface ImageIdentity {
-  readonly format: "elf" | "pe" | "macho";
-  readonly bits: 32 | 64;
-  readonly byte_order: "little" | "big";
-  readonly machine: number | null;
-  readonly architecture: BinaryArchitecture | null;
+interface ImageIdentity extends DwarfImageMetadata {
   readonly candidates: readonly Candidate[];
-  readonly gnuDebugLink: boolean;
-  readonly unappliedDebugRelocations: readonly string[];
 }
 
 interface InflateBudget {
@@ -773,26 +764,14 @@ const peSectionNames = async (
     const remainingCharacters = Math.floor(
       (structureBytes - decodedNameBytes) / 2,
     );
-    const maximumCharacters = Math.min(
-      MAX_PE_SECTION_NAME_BYTES,
-      remainingCharacters,
-    );
-    const end = Math.min(strings.length, at + maximumCharacters + 1);
+    const end = Math.min(strings.length, at + remainingCharacters + 1);
     const relativeNul = strings.subarray(at, end).indexOf(0);
-    if (relativeNul < 0 && end - at > maximumCharacters)
-      throw remainingCharacters < MAX_PE_SECTION_NAME_BYTES
-        ? nativeStructureFailure(
-            "Decoded PE section names",
-            decodedNameBytes + (end - at) * 2,
-            structureBytes,
-          )
-        : new BinaryResourceFailure(
-            "structure",
-            MAX_PE_SECTION_NAME_BYTES,
-            "PE section name exceeds the 65536-byte decoding allowance",
-            PE_SECTION_NAME_LIMIT,
-            "bytes",
-          );
+    if (relativeNul < 0 && end - at > remainingCharacters)
+      throw nativeStructureFailure(
+        "Decoded PE section names",
+        decodedNameBytes + (end - at) * 2,
+        structureBytes,
+      );
     const nul = relativeNul < 0 ? -1 : at + relativeNul;
     if (nul < 0)
       throw new BinaryFormatFailure(

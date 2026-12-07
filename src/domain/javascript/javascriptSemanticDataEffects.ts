@@ -3,6 +3,8 @@ import { knownCoverage } from "../coverageAccumulator.js";
 import {
   bindingAssignmentMayPrecede,
   bindingInitializersMayPrecede,
+  prototypeMutationMayPrecede,
+  semanticOpaqueGlobalMayHaveChanged,
 } from "./javascriptSemanticEffectLog.js";
 
 import type {
@@ -16,14 +18,18 @@ import {
   javaScriptExpressionWrapperTarget,
   readExactJavaScriptLiteral,
   semanticStaticPropertyKey,
-  staticObjectProperty,
   semanticStaticPropertyName,
+  staticObjectProperty,
   unwrapJavaScriptExpression,
+  isObjectPrototypeSetter,
+  objectDataPropertyValue,
+  primitiveOwnKeys,
+  staticJavaScriptTruthiness,
 } from "./javascriptAstValues.js";
 import {
   recordSemanticValueLimit,
   resolveSemanticBindingState,
-  semanticResolutionBlocked,
+  semanticBindingLookupAt,
   semanticStableInitializer,
   type JavaScriptSemanticAnalysisState,
   type JavaScriptSemanticBindingState,
@@ -42,8 +48,12 @@ import {
   traverseDataEffects as traverseWithContext,
   type DataEffectTraversalContext as TraversalContext,
 } from "./javascriptSemanticDataEffectHelpers.js";
-import { isUnmodifiedGlobalReference } from "./javascriptSemanticGlobalReference.js";
+import {
+  isIntrinsicGlobalReference,
+  isUnmodifiedGlobalReference,
+} from "./javascriptSemanticGlobalReference.js";
 import { range } from "./javascriptStaticAnalysisHelpers.js";
+import { semanticArrayIndex } from "./javascriptSemanticPropertyPaths.js";
 import { semanticPrimitiveSet } from "./javascriptSemanticPrimitives.js";
 import type { JavaScriptSemanticValue } from "./javascriptSemanticValueTypes.js";
 import { hostRefusesJavaScriptRequest } from "./javascriptHostRequestRefusals.js";
@@ -289,64 +299,18 @@ const collectDefaults = (
  */
 const HTTP_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]*$/u;
 
-/**
- * Whether an options literal carries a `method` Node refuses at the call site.
- *
- * `http`/`https` validate `options.method` before the request exists, so a literal outside the
- * token class throws `ERR_INVALID_HTTP_TOKEN` and no request is created. Measured on Node
- * 24.22.1: `{method: "BAD METHOD"}` throws, while `{method: "GET"}` and `{method: ""}`
- * construct a request.
- *
- * Only the options-only overload is decided here. Every other shape is left to the caller's
- * default of keeping the request, because each can put something else in slot 0:
- *
- * - A callable is the callback, and slot 1 is then unread:
- *   `http.request(() => {}, {method: "BAD METHOD"})` builds a GET.
- * - A falsy `https` head keeps the default options:
- *   `https.request(null, {method: "BAD METHOD"})` builds a GET.
- * - The `(url, options)` overload validates a later object, which this reader does not select.
- *
- * A literal with a getter or a spread is skipped too, because `Object.assign` may not copy the
- * syntactic value: `{get x() { this.method = "GET"; }, method: "BAD METHOD"}` builds a request.
- */
+/** Reject only the method value Node can be shown to copy. */
 const rejectsHttpMethodLiteral = (
-  node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
-  method: JavaScriptSemanticRequestOperation["method"],
-  state: JavaScriptSemanticAnalysisState,
+  options: HttpOptionsView | undefined,
 ): boolean => {
-  // `fetch` and `WebSocket` are host globals that do not validate a token.
-  if (method !== "get" && method !== "request") return false;
-  const first = node.arguments[0];
-  if (first === undefined || t.isSpreadElement(first)) return false;
-  const firstValue = unwrapJavaScriptExpression(first).node;
-  // The `(url, options)` overload validates the second argument. A string, a template or a
-  // \`new URL\` proves that overload; anything else leaves slot 1 unselected.
-  const urlTarget =
-    t.isStringLiteral(firstValue) ||
-    t.isTemplateLiteral(firstValue) ||
-    (t.isNewExpression(firstValue) &&
-      isUnmodifiedGlobalReference(firstValue.callee, state, "URL"));
-  const second = node.arguments[1];
-  const options = t.isObjectExpression(firstValue)
-    ? firstValue
-    : urlTarget && second !== undefined && !t.isSpreadElement(second)
-      ? unwrapJavaScriptExpression(second).node
-      : undefined;
-  if (options === undefined || !t.isObjectExpression(options)) return false;
-  // A getter or a spread can replace the member before Node reads it.
-  if (
-    options.properties.some(
-      (property) =>
-        t.isSpreadElement(property) ||
-        (t.isObjectMethod(property) && property.kind !== "method"),
-    )
-  )
+  if (options === undefined || optionGetterPrecedesMember(options, "method"))
     return false;
-  const lookup = staticObjectProperty(options, "method");
-  if (lookup.status !== "explicit") return false;
-  const literal = readExactJavaScriptLiteral(lookup.value);
-  if (!literal.found || typeof literal.value !== "string") return false;
-  return !HTTP_TOKEN.test(literal.value);
+  const literal = httpOptionLiteral(options, "method");
+  return (
+    literal.known &&
+    typeof literal.value === "string" &&
+    !HTTP_TOKEN.test(literal.value)
+  );
 };
 
 const collectRequests = (
@@ -391,7 +355,11 @@ const collectRequests = (
       return;
     // `http`/`https` validate `options.method` before the request exists, so a literal
     // outside the token class throws from the call itself.
-    if (rejectsHttpMethodLiteral(node, method, context.state)) return;
+    const optionsView = httpRequestOptions(node, method, context.state);
+    if (rejectsHttpMethodLiteral(optionsView)) return;
+    // The same call validates its path, so an unescaped character throws before any
+    // request exists.
+    if (rejectsHttpPathLiteral(optionsView)) return;
     output.push({
       node,
       operation: {
@@ -602,8 +570,7 @@ const boundaryDetails = (
   if (t.isIdentifier(node.callee)) {
     const name = node.callee.name;
     const unbound =
-      resolveSemanticBindingState(state, node.callee, name) === undefined &&
-      !semanticResolutionBlocked(state, node.callee, name);
+      semanticBindingLookupAt(state, node.callee, name).kind === "ambient";
     if (
       unbound &&
       ["String", "Number", "Boolean", "parseInt", "parseFloat"].includes(
@@ -619,8 +586,7 @@ const boundaryDetails = (
   if (
     method === "parse" &&
     t.isIdentifier(member.object, { name: "JSON" }) &&
-    resolveSemanticBindingState(state, member.object, "JSON") === undefined &&
-    !semanticResolutionBlocked(state, member.object, "JSON") &&
+    semanticBindingLookupAt(state, member.object, "JSON").kind === "ambient" &&
     isUnmodifiedGlobalReference(node.callee, state, ["JSON", "parse"])
   )
     return { kind: "parse", method: "JSON.parse", resolution: "complete" };
@@ -641,8 +607,7 @@ const requestMethod = (
   if (t.isIdentifier(node.callee)) {
     const name = node.callee.name;
     const unbound =
-      resolveSemanticBindingState(state, node.callee, name) === undefined &&
-      !semanticResolutionBlocked(state, node.callee, name);
+      semanticBindingLookupAt(state, node.callee, name).kind === "ambient";
     const global = t.isNewExpression(node) ? "WebSocket" : "fetch";
     if (
       unbound &&
@@ -701,6 +666,221 @@ const requestFields = (
   });
 };
 
+/** Node's ClientRequest accepts only U+0021 through U+00FF in a path. */
+const UNESCAPED_PATH_CHARACTER = /[^\u0021-\u00ff]/u;
+
+interface HttpOptionProperty {
+  readonly position: number;
+  readonly getter: boolean;
+  /** Undefined represents a getterless setter or its copied value. */
+  readonly value: t.Node | undefined;
+}
+interface HttpOptionsView {
+  readonly properties: ReadonlyMap<string, HttpOptionProperty>;
+  readonly unknownPrototype: boolean;
+}
+
+/**
+ * Read the options object's own descriptors once. The outer object and its
+ * one-level literal spreads retain insertion order, but spread copies values
+ * into data properties. Nested or unknown spreads stay unresolved.
+ */
+const httpOptionsView = (
+  object: t.ObjectExpression,
+  inheritedReadsMayChange: boolean,
+): HttpOptionsView | undefined => {
+  const frame = (object: t.ObjectExpression) => ({
+    object,
+    next: 0,
+    position: 0,
+    unknownPrototype: inheritedReadsMayChange,
+    properties: new Map<string, HttpOptionProperty>(),
+  });
+  const pending = [frame(object)];
+  const record = (
+    target: (typeof pending)[number],
+    name: string,
+    getter: boolean,
+    value: t.Node | undefined,
+  ): void => {
+    target.properties.set(name, {
+      position: target.properties.get(name)?.position ?? target.position,
+      getter,
+      value,
+    });
+    target.position += 1;
+  };
+  while (pending.length > 0) {
+    const current = pending[pending.length - 1]!;
+    const property = current.object.properties[current.next++];
+    if (property === undefined) {
+      pending.pop();
+      const parent = pending[pending.length - 1];
+      if (parent === undefined) return current;
+      // Only an effective getter executes when the completed source is copied.
+      if ([...current.properties.values()].some((entry) => entry.getter))
+        return undefined;
+      for (const [name, entry] of current.properties)
+        record(parent, name, false, entry.value);
+      continue;
+    }
+    if (t.isSpreadElement(property)) {
+      const source = unwrapJavaScriptExpression(property.argument).node;
+      if (pending.length > 1 || !t.isObjectExpression(source)) return undefined;
+      pending.push(frame(source));
+      continue;
+    }
+    const name = semanticStaticPropertyKey(property.key, property.computed);
+    if (name === null) return undefined;
+    if (isObjectPrototypeSetter(property, name)) {
+      if (!t.isObjectProperty(property)) return undefined;
+      const value = unwrapJavaScriptExpression(property.value).node;
+      if (t.isNullLiteral(value)) current.unknownPrototype = false;
+      else if (primitiveOwnKeys(value) === null)
+        current.unknownPrototype = true;
+      continue;
+    }
+    if (t.isObjectMethod(property) && property.kind !== "method") {
+      const getter =
+        property.kind === "get" ||
+        current.properties.get(name)?.getter === true;
+      record(current, name, getter, undefined);
+    } else record(current, name, false, objectDataPropertyValue(property));
+  }
+  return undefined;
+};
+
+const httpOptionNode = (
+  options: HttpOptionsView,
+  name: string,
+): { readonly node: t.Node | undefined } | undefined => {
+  const property = options.properties.get(name);
+  if (property === undefined)
+    return options.unknownPrototype ? undefined : { node: undefined };
+  return property.getter ? undefined : { node: property.value };
+};
+
+const httpOptionLiteral = (
+  options: HttpOptionsView,
+  name: string,
+):
+  | { readonly known: false }
+  | { readonly known: true; readonly value: unknown } => {
+  const value = httpOptionNode(options, name);
+  if (value === undefined) return { known: false };
+  if (value.node === undefined) return { known: true, value: undefined };
+  const literal = readExactJavaScriptLiteral(value.node);
+  return literal.found
+    ? { known: true, value: literal.value }
+    : { known: false };
+};
+
+/** Node probes href/protocol/auth/path before copying an object argument. */
+const httpObjectIsUrl = (options: HttpOptionsView): boolean | undefined => {
+  for (const name of ["href", "protocol"]) {
+    const value = httpOptionNode(options, name);
+    if (value === undefined) return undefined;
+    if (value.node === undefined) return false;
+    const truthy = staticJavaScriptTruthiness(value.node);
+    if (truthy === undefined) return undefined;
+    if (!truthy) return false;
+  }
+  for (const name of ["auth", "path"]) {
+    const value = httpOptionLiteral(options, name);
+    if (!value.known) return undefined;
+    if (value.value !== undefined) return false;
+  }
+  return true;
+};
+
+/** Select the Node overload before either validator interprets its fields. */
+const httpRequestOptions = (
+  node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
+  method: JavaScriptSemanticRequestOperation["method"],
+  state: JavaScriptSemanticAnalysisState,
+): HttpOptionsView | undefined => {
+  if (method !== "get" && method !== "request") return undefined;
+  const first = node.arguments[0];
+  if (first === undefined || t.isSpreadElement(first)) return undefined;
+  const input = unwrapJavaScriptExpression(first).node;
+  const inheritedReadsMayChange =
+    prototypeMutationMayPrecede(state, "Object", node) ||
+    semanticOpaqueGlobalMayHaveChanged(node, state);
+  // HTTPS first copies into an ordinary object, then ClientRequest probes it.
+  if (
+    inheritedReadsMayChange &&
+    semanticDefaultHttpProtocol(node.callee, state) !== "http:"
+  )
+    return undefined;
+  if (t.isObjectExpression(input)) {
+    const view = httpOptionsView(input, inheritedReadsMayChange);
+    if (view === undefined) return undefined;
+    const url = httpObjectIsUrl(view);
+    if (url === undefined) return undefined;
+    if (!url) return view;
+    // urlToHttpOptions reads more fields and copies the URL before argument 1.
+    if (
+      view.unknownPrototype ||
+      [...view.properties.values()].some((p) => p.getter)
+    )
+      return undefined;
+  } else if (
+    !t.isStringLiteral(input) &&
+    !t.isTemplateLiteral(input) &&
+    !(
+      t.isNewExpression(input) &&
+      isIntrinsicGlobalReference(input.callee, state, "URL", input)
+    )
+  )
+    return undefined;
+  const second = node.arguments[1];
+  if (second === undefined || t.isSpreadElement(second)) return undefined;
+  const options = unwrapJavaScriptExpression(second).node;
+  return t.isObjectExpression(options)
+    ? httpOptionsView(options, inheritedReadsMayChange)
+    : undefined;
+};
+
+/** A copied key keeps its insertion position; array indices enumerate first. */
+const optionGetterPrecedesMember = (
+  options: HttpOptionsView,
+  member: string,
+): boolean => {
+  const orderOf = (
+    name: string,
+    property: HttpOptionProperty,
+  ): readonly [number, number] => {
+    const index = semanticArrayIndex(name);
+    return index === null ? [1, property.position] : [0, index];
+  };
+  const before = (
+    left: readonly [number, number],
+    right: readonly [number, number],
+  ) => (left[0] !== right[0] ? left[0] < right[0] : left[1] < right[1]);
+  const target = options.properties.get(member);
+  const targetOrder =
+    target === undefined ? undefined : orderOf(member, target);
+  return [...options.properties].some(
+    ([name, property]) =>
+      property.getter &&
+      (targetOrder === undefined ||
+        before(orderOf(name, property), targetOrder)),
+  );
+};
+
+/** A known invalid copied path is refused before Node constructs a request. */
+const rejectsHttpPathLiteral = (
+  options: HttpOptionsView | undefined,
+): boolean => {
+  if (options === undefined || optionGetterPrecedesMember(options, "path"))
+    return false;
+  const literal = httpOptionLiteral(options, "path");
+  return (
+    literal.known &&
+    typeof literal.value === "string" &&
+    UNESCAPED_PATH_CHARACTER.test(literal.value)
+  );
+};
 const requestEndpoint = (
   node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
 ): string | null =>

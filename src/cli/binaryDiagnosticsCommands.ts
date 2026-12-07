@@ -1,9 +1,15 @@
 import type { Logger } from "pino";
 import type { CliInstance } from "./types.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import { withEvidenceCallerInputPath } from "../domain/evidence.js";
+import {
+  withEvidenceCallerInputPath,
+  type Evidence,
+} from "../domain/evidence.js";
 import { BYTE_ENTROPY_PROVIDER } from "../domain/investigationProviders.js";
+import { ok } from "../domain/result.js";
 import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../contracts/native/binaryDiagnosticsToolContracts.js";
+import { deliverCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
+import { cliPublicationInvocation } from "./cliEvidencePublication.js";
 import { contractNamed } from "./contractCliDescription.js";
 import {
   callerTargetPath,
@@ -14,12 +20,18 @@ import {
   inspectWithService,
 } from "./contractCommandRunners.js";
 import { PRODUCER_LIMITS_HELP } from "./producerLimitsOption.js";
+import { UNIVERSAL_SLICE_ARCHITECTURE_FIELD } from "./universalSliceOption.js";
 
 type BinaryDiagnosticsOperation =
   (typeof BINARY_DIAGNOSTICS_TOOL_CONTRACTS)[number]["name"];
 
 const contract = <Name extends BinaryDiagnosticsOperation>(name: Name) =>
   contractNamed(BINARY_DIAGNOSTICS_TOOL_CONTRACTS, name);
+
+const singleCallerPath = {
+  positionals: ["path"],
+  callerPaths: ["path"],
+} as const;
 
 /** Inspect operator-selected files through the same shared workflow as MCP. */
 export const registerBinaryDiagnosticsCommands = (
@@ -34,8 +46,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect ELF PT_NOTE and SHT_NOTE identities without executing the image",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       fields: { path: { description: "Local ELF32/ELF64 image" } },
     },
     inspectWithService(
@@ -52,17 +63,13 @@ export const registerBinaryDiagnosticsCommands = (
     contract("inspect_dwarf_units"),
     {
       description: "Inspect DWARF compile units without executing the image",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       fields: {
         path: {
           description:
             "Local ELF, Mach-O, or PE image, or a DWARF file inside a .dSYM bundle",
         },
-        architecture: {
-          description:
-            "CPU family of the slice to read from a universal Mach-O; required for universal files",
-        },
+        architecture: UNIVERSAL_SLICE_ARCHITECTURE_FIELD,
       },
     },
     inspectWithService(
@@ -71,6 +78,29 @@ export const registerBinaryDiagnosticsCommands = (
           await import("../composition/binaryDiagnostics/dwarfUnits.js")
         ).createDwarfUnitsService(),
       "rea-dwarf-units",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("identify_native_toolchain"),
+    {
+      description:
+        "Identify a Nim, Zig, GHC, OCaml or D toolchain from markers in the image",
+      ...singleCallerPath,
+      fields: {
+        path: {
+          description: "Local ELF, Mach-O, or PE image",
+        },
+        architecture: UNIVERSAL_SLICE_ARCHITECTURE_FIELD,
+      },
+    },
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/nativeToolchain.js")
+        ).createNativeToolchainService(),
+      "rea-native-toolchain",
     ),
   );
   registerContractCommand(
@@ -104,17 +134,13 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "List ELF and Mach-O initializer and finalizer functions without executing the image",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       fields: {
         path: {
           description:
             "Local ELF32/ELF64, thin Mach-O or universal Mach-O image",
         },
-        architecture: {
-          description:
-            "Slice to read from a universal Mach-O, by CPU family; when several slices share a family, arm64 (arm64 or arm64v8), arm64e (arm64e or arm64e.x1) or x86_64 names the subtype, and a value matching several slices is refused; required for universal files",
-        },
+        architecture: UNIVERSAL_SLICE_ARCHITECTURE_FIELD,
       },
     },
     inspectWithService(
@@ -132,8 +158,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect ELF unwind function ranges without executing the image",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       fields: { path: { description: "Local ELF32/ELF64 image" } },
     },
     inspectWithService(
@@ -151,8 +176,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect x64 PE exception-directory function ranges without executing the image",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       fields: { path: { description: "Local PE32+ image" } },
     },
     inspectWithService(
@@ -161,6 +185,29 @@ export const registerBinaryDiagnosticsCommands = (
           await import("../composition/binaryDiagnostics/peUnwindRanges.js")
         ).createPeUnwindRangesService(),
       "rea-pe-unwind-ranges",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("inspect_macho_function_starts"),
+    {
+      description:
+        "List Mach-O function starts and data-in-code entries without executing the image",
+      ...singleCallerPath,
+      fields: {
+        path: {
+          description: "Local thin Mach-O or universal Mach-O image",
+        },
+        architecture: UNIVERSAL_SLICE_ARCHITECTURE_FIELD,
+      },
+    },
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/machoFunctionStarts.js")
+        ).createMachoFunctionStartsService(),
+      "rea-macho-function-starts",
     ),
   );
   registerContractCommand(
@@ -195,8 +242,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect Linux kernel module metadata without executing the module",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       fields: {
         path: {
           description:
@@ -219,8 +265,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect a Linux kernel image's version banner and embedded build config without executing it",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       fields: {
         path: {
           description:
@@ -243,8 +288,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect PE TLS callbacks and load configuration without executing the image",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       fields: { path: { description: "Local PE32/PE32+ image" } },
     },
     inspectWithService(
@@ -258,12 +302,29 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_pe_overlay"),
+    {
+      description:
+        "Report bytes appended after a PE image, including a certificate-table split",
+      ...singleCallerPath,
+      fields: { path: { description: "Local PE32/PE32+ image" } },
+    },
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/peOverlay.js")
+        ).createPeOverlayService(),
+      "rea-pe-overlay",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("inspect_binary_hardening"),
     {
       description:
         "Inspect ELF, PE, and Mach-O hardening without executing the image",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       fields: { path: { description: "Local ELF, PE, or Mach-O image" } },
     },
     inspectWithService(
@@ -281,8 +342,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect file-wide and block byte entropy without executing the file",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       evidenceDelivery: true,
       fields: {
         path: { description: "Local file" },
@@ -310,8 +370,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect PE Authenticode certificate table identities without verifying signatures",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       fields: { path: { description: "Local PE32/PE32+ image" } },
     },
     inspectWithService(
@@ -329,11 +388,11 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect PE import and delay-load table identities without executing the image",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
+      evidenceDelivery: true,
       fields: { path: { description: "Local PE32/PE32+ image" } },
     },
-    inspectWithService(
+    deliverWithService(
       async () =>
         (
           await import("../composition/binaryDiagnostics/peImports.js")
@@ -348,8 +407,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect a Windows Shell Link (.lnk) without resolving or executing the target",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       fields: {
         path: { description: "Local Windows Shell Link (.lnk) file" },
       },
@@ -365,15 +423,34 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_uniffi_library"),
+    {
+      description:
+        "Recover a UniFFI library's objects, methods, functions and checksums from its exports without loading it",
+      ...singleCallerPath,
+      evidenceDelivery: true,
+      fields: { path: { description: "Local PE or ELF library" } },
+    },
+    deliverWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/uniffiLibrary.js")
+        ).createUniffiLibraryService(),
+      "rea-uniffi-library",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("inspect_pe_resources"),
     {
       description:
         "Inspect PE resource identities, payload ranges, hashes and icon-group relationships",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
+      evidenceDelivery: true,
       fields: { path: { description: "Local PE32/PE32+ image" } },
     },
-    inspectWithService(
+    deliverWithService(
       async () =>
         (
           await import("../composition/binaryDiagnostics/peResources.js")
@@ -387,8 +464,7 @@ export const registerBinaryDiagnosticsCommands = (
     contract("inspect_devicetree"),
     {
       description: "Inspect a flattened devicetree blob without executing it",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       evidenceDelivery: true,
       fields: {
         path: { description: "Local flattened devicetree image" },
@@ -419,8 +495,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect PE or ELF image's export table without executing it",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       evidenceDelivery: true,
       fields: { path: { description: "Local PE or ELF image" } },
     },
@@ -439,8 +514,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect ELF needed libraries and required symbol versions without executing the image",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       evidenceDelivery: true,
       fields: {
         path: { description: "Local ELF32/ELF64 ET_EXEC or ET_DYN image" },
@@ -461,8 +535,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect ELF file/linked layout without executing the selected object; Linux x64 with caller-supplied pwntools only",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       jsonText: ["producer_limits"],
       fields: {
         path: { description: "Local ELF binary or relocatable object" },
@@ -493,8 +566,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect supplied core registers/signals and optional debugger mapping evidence",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       jsonText: ["producer_limits"],
       fields: {
         path: {
@@ -519,5 +591,222 @@ export const registerBinaryDiagnosticsCommands = (
         ? withEvidenceCallerInputPath(result.value, callerTargetPath(context))
         : projectAnalysisError(result.error);
     },
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("inspect_esp_nvs"),
+    {
+      description:
+        "Decode an ESP-IDF v1/v2 Non-Volatile Storage (NVS) partition or flash slice without executing it",
+      ...singleCallerPath,
+      evidenceDelivery: true,
+      fields: {
+        path: { description: "Local NVS partition image or ESP flash dump" },
+        partition_offset: {
+          description: "4096-byte aligned NVS start offset inside path",
+        },
+        partition_bytes: {
+          description: "Optional 4096-byte multiple NVS slice length",
+        },
+        max_entries: {
+          description:
+            "Optional inline cap on decoded NVS entries; complete entries remain in --evidence_output",
+        },
+        max_file_bytes: { description: "Maximum input file size in bytes" },
+        max_decoded_bytes: {
+          description:
+            "Maximum estimated decoded NVS representation size in bytes",
+        },
+      },
+    },
+    async (input, context) => {
+      const { createEspNvsService } =
+        await import("../composition/binaryDiagnostics/espNvs.js");
+      const service = createEspNvsService();
+      const retainedSources: Evidence[] = [];
+      const retention =
+        context.delivery?.evidenceOutput !== undefined ||
+        (context.delivery?.detail === undefined &&
+          cliPublicationInvocation().retention !== undefined)
+          ? {
+              recordEvidence: (evidence: Evidence) => {
+                retainedSources.push(evidence);
+                return ok("added" as const);
+              },
+              evidenceById: (id: string) =>
+                retainedSources.find((record) => record.evidence_id === id),
+            }
+          : undefined;
+      return deliverCliAnalysisEvidence({
+        callerInputPath: callerTargetPath(context),
+        run: async () => {
+          const result = await service.inspect(
+            input,
+            { signal: context.signal },
+            retention,
+          );
+          // Summary delivery returns no inline entries; project the summary and
+          // publish its bundle from the uncapped parent Evidence.
+          if (
+            result.ok &&
+            context.delivery?.detail === "summary" &&
+            retainedSources.length > 0
+          ) {
+            return ok(retainedSources.pop()!);
+          }
+          return result;
+        },
+        service,
+        providerId: "rea-esp-nvs",
+        operation: context.operation,
+        signal: context.signal,
+        detail: context.delivery?.detail,
+        evidenceOutput: context.delivery?.evidenceOutput,
+        ...(context.delivery?.view === undefined
+          ? {}
+          : { view: context.delivery.view }),
+        sourceEvidence: retainedSources,
+      });
+    },
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("inspect_firmware_architecture_candidates"),
+    {
+      description:
+        "Propose CPU architecture, endianness, and Cortex-M load-base candidates for a firmware blob without opening a disassembler",
+      positionals: ["path"],
+      callerPaths: ["path"],
+      fields: {
+        path: {
+          description:
+            "Local firmware blob, flash dump, or container image path",
+        },
+        max_file_bytes: {
+          name: "max-file-bytes",
+          description: "Whole-file admission ceiling in bytes (default 64 MiB)",
+        },
+        max_scan_bytes: {
+          name: "max-scan-bytes",
+          description:
+            "Contiguous prefix bytes examined by header and opcode detectors (default 4 MiB)",
+        },
+      },
+    },
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/firmwareArchitectureCandidates.js")
+        ).createFirmwareArchitectureCandidatesService(),
+      "rea-firmware-architecture-candidates",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("inspect_firmware_vector_table"),
+    {
+      description:
+        "Decode an ARM M-profile, ARM A/R, RISC-V mtvec, AVR, or M68000 interrupt/exception vector table without executing it",
+      ...singleCallerPath,
+      evidenceDelivery: true,
+      fields: {
+        path: { description: "Local firmware binary or flash dump" },
+        architecture: {
+          description:
+            "Target profile: an ARM M-profile variant (armv6-m..armv8.1-m.main), arm-a-r, riscv, avr, or m68k",
+        },
+        base_address: {
+          description: "32-bit load base address for file offset 0",
+        },
+        vector_table_offset: {
+          description:
+            "Byte offset of the vector table (4-byte aligned for 32-bit profiles, 2-byte aligned for avr)",
+        },
+        avr_slot_bytes: {
+          description:
+            "Explicit AVR vector slot width in bytes (2 or 4) when observed bytes do not disambiguate stride",
+        },
+        max_entries: { description: "Maximum vector or trap slots to decode" },
+        svd_xml: {
+          description: "Optional CMSIS-SVD XML text for external IRQ names",
+        },
+        max_svd_xml_nodes: {
+          description: "Maximum XML nodes admitted when parsing svd_xml",
+        },
+        max_svd_expanded_chars: {
+          description:
+            "Maximum cumulative CMSIS-SVD interrupt metadata characters",
+        },
+        max_file_bytes: { description: "Maximum input file size in bytes" },
+      },
+    },
+    deliverWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/firmwareVectorTable.js")
+        ).createFirmwareVectorTableService(),
+      "rea-firmware-vector-table",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("inspect_firmware_mmio"),
+    {
+      description:
+        "Find MMIO peripheral addresses accessed by ARM, Xtensa, RISC-V, MIPS32, PowerPC, or ARM64 firmware without executing code",
+      ...singleCallerPath,
+      evidenceDelivery: true,
+      fields: {
+        path: { description: "Local firmware binary or flash image" },
+        architecture: {
+          description:
+            "Instruction set: arm-thumb, arm-a32, xtensa, riscv32, riscv64, mips32le, mips32be, ppc32be, or arm64",
+        },
+        base_address: {
+          description: "Hex load base address for file offset 0",
+        },
+        scan_offset: {
+          description: "Instruction-aligned byte offset where scanning begins",
+        },
+        max_scan_bytes: {
+          description: "Maximum instruction stream bytes to scan",
+        },
+        max_window_instructions: {
+          description:
+            "Split-immediate tracking window after a high-immediate producer",
+        },
+        mmio_only: {
+          description:
+            "Drop RAM, flash, and unclassified addresses unless matched by svd_xml",
+        },
+        svd_xml: {
+          description:
+            "Optional CMSIS-SVD XML text for peripheral and register names",
+        },
+        max_svd_xml_nodes: {
+          description: "Maximum XML nodes admitted when parsing svd_xml",
+        },
+        max_svd_expanded_chars: {
+          description:
+            "Maximum CMSIS-SVD peripheral/register characters (split-immediate)",
+        },
+        max_representation_bytes: {
+          description:
+            "Maximum cumulative report representation bytes before Evidence",
+        },
+        max_file_bytes: { description: "Maximum input file size in bytes" },
+      },
+    },
+    deliverWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/firmwareMmio.js")
+        ).createFirmwareMmioService(),
+      "rea-firmware-mmio",
+    ),
   );
 };

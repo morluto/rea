@@ -1,4 +1,5 @@
 import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import {
   recordingProducerFailureDialect,
@@ -14,6 +15,10 @@ import {
   producerOutputBytesLimit,
   resolveProducerOutputBytes,
 } from "../config/producerOutputBytes.js";
+import {
+  sigrokHostSupported,
+  sigrokUnsupportedHostError,
+} from "./SigrokHostAdmission.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
@@ -81,8 +86,7 @@ const OPERATION = "decode_signal_recording";
 type Launcher = NonNullable<Parameters<typeof runOwnedCommand>[2]>["launcher"];
 
 /** Signal decoding runs only on Linux; discovery and execution share this check. */
-export const sigrokHostSupported = (platform: NodeJS.Platform): boolean =>
-  platform === "linux";
+export { sigrokHostSupported };
 
 /**
  * A nonzero version probe ran under the resource limiter, so the status is not
@@ -174,9 +178,7 @@ export class SigrokRecordingProvider implements SignalRecordingPort {
       await this.#resources.release();
       if (!output.ok) throw output.error;
       if (!sigrokHostSupported(this.platform))
-        throw new Error(
-          "Signal decoding requires Linux with util-linux prlimit and REA_SIGROK_COMMAND so expanded recordings are processed under an enforced address-space limit.",
-        );
+        throw sigrokUnsupportedHostError(operation);
       const configured = environment.REA_SIGROK_COMMAND ?? "";
       if (!isAbsolute(configured))
         throw new Error(
@@ -466,8 +468,10 @@ export class SigrokRecordingProvider implements SignalRecordingPort {
         },
         effectiveLimits,
         observedOutput: capturedOutput,
-        configurationHelp:
+        configurationHelp: toolSetupRemediation(
+          "sigrok",
           "On Linux, configure sigrok-cli 0.7.2 through REA_SIGROK_COMMAND and util-linux prlimit through REA_SIGROK_PRLIMIT_COMMAND (default /usr/bin/prlimit).",
+        ),
         configurationDiagnostics: (failure) =>
           failure instanceof UnattributedVersionProbeFailure
             ? { version_probe_status_owner: failure.statusOwner }

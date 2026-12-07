@@ -8,7 +8,14 @@ import {
 } from "./virtualFileMapping.js";
 import type { PeDataDirectory } from "./peOptionalHeader.js";
 import { decodeLimit, ParseFailureError } from "./parseFailure.js";
-import type { TruncatedExtent } from "./targetFailure.js";
+import type {
+  FormatTargetFailureKind,
+  TruncatedExtent,
+} from "./targetFailure.js";
+
+export const matchesMagic = (prefix: Uint8Array, magic: Uint8Array): boolean =>
+  prefix.length >= magic.length &&
+  magic.every((byte, index) => prefix[index] === byte);
 
 /** Return whether the leading bytes begin with the 4-byte ELF magic (`\x7fELF`). */
 export const hasElfMagic = (bytes: Uint8Array): boolean =>
@@ -39,11 +46,9 @@ interface BinaryFormatFailureFacts {
 }
 
 /** Distinguish corrupt recognized binaries from containers outside parser coverage. */
-export class BinaryFormatFailure extends ParseFailureError<
-  "malformed" | "truncated" | "unsupported"
-> {
+export class BinaryFormatFailure extends ParseFailureError<FormatTargetFailureKind> {
   constructor(
-    kind: "malformed" | "truncated" | "unsupported",
+    kind: FormatTargetFailureKind,
     message: string,
     facts: BinaryFormatFailureFacts = {},
   ) {
@@ -252,6 +257,24 @@ export type ImageSection = {
     }
 );
 
+/**
+ * Whether a section declares that it holds machine instructions: ELF
+ * SHF_EXECINSTR, PE IMAGE_SCN_CNT_CODE or IMAGE_SCN_MEM_EXECUTE, or a Mach-O
+ * S_ATTR_PURE_INSTRUCTIONS or S_ATTR_SOME_INSTRUCTIONS attribute.
+ */
+export const imageSectionHoldsInstructions = (
+  section: ImageSection,
+): boolean => {
+  switch (section.format) {
+    case "elf":
+      return (section.flags & 0x4n) !== 0n;
+    case "pe":
+      return (section.characteristics & 0x20000020) !== 0;
+    case "macho":
+      return (section.flags & 0x80000400) !== 0;
+  }
+};
+
 /** Declared PT_DYNAMIC location, before consumer-specific admission. */
 export interface ElfDynamicSegment {
   readonly offset: bigint;
@@ -297,8 +320,30 @@ export type BinaryContainer = BinaryContainerFacts &
         };
       }
     | { readonly format: "pe" }
-    | { readonly format: "macho"; readonly macho_cpu_type: number }
+    | {
+        readonly format: "macho";
+        readonly macho_cpu_type: number;
+        /** `mach_header.filetype`, such as MH_OBJECT (1) or MH_EXECUTE (2). */
+        readonly macho_file_type: number;
+        /**
+         * Every LC_SEGMENT/LC_SEGMENT_64 in declaration order, including
+         * segments with no file bytes. `load_regions` holds only the
+         * file-backed ones, so whether a segment was declared is read here.
+         */
+        readonly macho_segments: readonly MachoSegmentDeclaration[];
+      }
   );
+
+/** One declared Mach-O segment command, whether or not it has file bytes. */
+export interface MachoSegmentDeclaration {
+  readonly name: string;
+  readonly address: bigint;
+  readonly memory_size: bigint;
+  readonly file_offset: bigint;
+  readonly file_size: bigint;
+  /** Initial VM protection (`initprot`). */
+  readonly protection: number;
+}
 
 /** All declared file-backed image memory, including PE headers at the image base. */
 export const imageFileMappings = (
@@ -357,11 +402,7 @@ export const readInt64At = (
   bytes: Uint8Array,
   offset: number,
   little: boolean,
-): bigint => {
-  const lo = readUint32At(bytes, little ? offset : offset + 4, little);
-  const hi = readInt32At(bytes, little ? offset + 4 : offset, little);
-  return (BigInt(hi) << 32n) | BigInt(lo);
-};
+): bigint => BigInt.asIntN(64, readUint64At(bytes, offset, little));
 
 /** Reader that checks every structural range before decoding numeric fields. */
 export class BinaryReader {

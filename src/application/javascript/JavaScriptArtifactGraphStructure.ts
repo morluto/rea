@@ -364,6 +364,13 @@ export const addJavaScriptArtifactFiles = (
   addUnavailableArtifactEntries(context);
 };
 
+const containerEntryIdentity = (sha256: string, path: string) => ({
+  strategy: "canonical-path" as const,
+  stability: "artifact-version" as const,
+  artifact_sha256: sha256,
+  path,
+});
+
 const addUnavailableArtifactEntries = (
   context: JavaScriptArtifactGraphContext,
 ): void => {
@@ -376,14 +383,17 @@ const addUnavailableArtifactEntries = (
       ...(file.limitations ?? []),
       `The inventoried ${file.kind ?? "relevant"} entry has unavailable bytes; no content artifact identity can be established.`,
     ];
+    const observation = (operation: string) =>
+      artifactObservationEvidence({
+        sha256: file.container_sha256,
+        path: file.path,
+        operation,
+        coverage: partialApplicationCoverage([], null),
+        limitations,
+      });
     const entry = context.accumulator.addNode({
       kind: asar ? "asar-entry" : "artifact",
-      identity: {
-        strategy: "canonical-path",
-        stability: "artifact-version",
-        artifact_sha256: file.container_sha256,
-        path: file.path,
-      },
+      identity: containerEntryIdentity(file.container_sha256, file.path),
       observations: [
         {
           label: file.path,
@@ -404,13 +414,7 @@ const addUnavailableArtifactEntries = (
             ...(file.kind === undefined ? {} : { kind: file.kind }),
             content_available: false,
           },
-          evidence: artifactObservationEvidence({
-            sha256: file.container_sha256,
-            path: file.path,
-            operation,
-            coverage: partialApplicationCoverage([], null),
-            limitations,
-          }),
+          evidence: observation(operation),
         },
       ],
     });
@@ -427,13 +431,7 @@ const addUnavailableArtifactEntries = (
           ? {}
           : { hash_status: file.hash_status }),
       },
-      evidence: artifactObservationEvidence({
-        sha256: file.container_sha256,
-        path: file.path,
-        operation,
-        coverage: partialApplicationCoverage([], null),
-        limitations,
-      }),
+      evidence: observation(operation),
     });
     const scope =
       file.kind === undefined
@@ -456,12 +454,7 @@ const addUnavailableArtifactEntries = (
     if (file.kind === "native-addon" || file.artifact_kind === "native-addon") {
       const addon = context.accumulator.addNode({
         kind: "native-addon",
-        identity: {
-          strategy: "canonical-path",
-          stability: "artifact-version",
-          artifact_sha256: file.container_sha256,
-          path: file.path,
-        },
+        identity: containerEntryIdentity(file.container_sha256, file.path),
         observations: [
           {
             label: file.path,
@@ -479,13 +472,7 @@ const addUnavailableArtifactEntries = (
                 ? {}
                 : { inventory_occurrence_id: file.inventory_occurrence_id }),
             },
-            evidence: artifactObservationEvidence({
-              sha256: file.container_sha256,
-              path: file.path,
-              operation: "classify-unavailable-native-addon",
-              coverage: partialApplicationCoverage([], null),
-              limitations,
-            }),
+            evidence: observation("classify-unavailable-native-addon"),
           },
         ],
       });
@@ -497,13 +484,7 @@ const addUnavailableArtifactEntries = (
           classification: "native-addon",
           content_available: false,
         },
-        evidence: artifactObservationEvidence({
-          sha256: file.container_sha256,
-          path: file.path,
-          operation: "classify-unavailable-native-addon",
-          coverage: partialApplicationCoverage([], null),
-          limitations,
-        }),
+        evidence: observation("classify-unavailable-native-addon"),
       });
     }
   }
@@ -717,12 +698,7 @@ const createAsarEntry = (
   if (!isAsarContainer(context, file.container_sha256)) return undefined;
   return context.accumulator.addNode({
     kind: "asar-entry",
-    identity: {
-      strategy: "canonical-path",
-      stability: "artifact-version",
-      artifact_sha256: file.container_sha256,
-      path: file.path,
-    },
+    identity: containerEntryIdentity(file.container_sha256, file.path),
     observations: [
       {
         label: file.path,

@@ -10,12 +10,12 @@ import {
   assertArtifactReadActive,
   bindArtifactFileCleanup,
   ArtifactResourceScope,
-  DirectoryArtifactReader,
+  type DirectoryArtifactReader,
   DirectoryArtifactEntryAccessDenied,
-  translateArtifactOperationFailure,
   artifactParseFailure,
   malformedArtifact,
 } from "../../resources/index.js";
+import { withBundleReader } from "./AppleBundleReaderOperation.js";
 import {
   decodeLimit,
   isHostLimitFailure,
@@ -38,27 +38,20 @@ import {
   AnalysisTargetFailureError,
   unrecognizedTarget,
 } from "../../domain/analysisErrorCore.js";
-import {
-  binaryDatePrecisionOverlapLimitation,
-  negativeZeroRealLimitation,
-  nonFiniteRealLimitation,
-  unknownDateLimitation,
-  unknownScalarLimitation,
-} from "../../domain/apple/plistValue.js";
+import { projectedScalarLimitations } from "../../domain/apple/plistValue.js";
 import { createPlistNumberProjection } from "../../domain/apple/plistNumbers.js";
 import {
   scanBinaryPlistScalars,
   UnsupportedBinaryPlistUidError,
 } from "../../domain/apple/plistScalars.js";
 import { parseXmlPropertyList } from "../../domain/propertyListKeys.js";
+import { startsOpenStepPropertyList } from "../../domain/propertyListOpenStep.js";
 import {
   KeyedArchiveKindError,
   keyedArchiveInputSchema,
   keyedArchiveResultSchema,
   projectKeyedArchive,
 } from "../../domain/apple/keyedArchive.js";
-import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
 import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.js";
 
 import { decodeXmlPlistText } from "../../domain/propertyListXmlText.js";
@@ -66,7 +59,10 @@ import {
   hasBinaryPlistSignature,
   hasNibArchiveSignature,
 } from "../../domain/apple/appleArchiveFormat.js";
-import { estimateBinaryPlistExpansion } from "../../domain/apple/propertyListDecodeBudget.js";
+import {
+  estimateBinaryPlistExpansion,
+  preflightPropertyListDecode,
+} from "../../domain/apple/propertyListDecodeBudget.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
@@ -118,6 +114,17 @@ export const decodeKeyedArchiveBytes = (
   const binaryScalarMetadata = binary
     ? scanBinaryPlistScalars(bytes, binaryExpansion)
     : undefined;
+  // Empty XML elements charge the DOM model far above the input cap. The
+  // binary branch already preflights. Number projection matches the literals
+  // this decoder retains. UID projection does not change the XML estimate.
+  // OpenStep is selected by the same check the shared parser uses. Quoted
+  // markup in that form is string data, so it is not an XML budget.
+  if (!binary && !startsOpenStepPropertyList(xmlText ?? ""))
+    preflightPropertyListDecode(bytes, MAX_DECODE_BYTES, xmlText, {
+      numberProjection: true,
+      uidProjection: true,
+      budget: "the keyed archive decode budget",
+    });
   const parsed =
     binaryExpansion !== undefined
       ? decodeBinaryPropertyList(bytes, binaryExpansion, binaryScalarMetadata)
@@ -151,26 +158,15 @@ export const decodeKeyedArchiveBytes = (
       ...graph.limitations,
       ...numbers.limitations(),
       ...plistDuplicateKeyLimitations(parsed.duplicateKeys),
-      ...(nonFiniteRealCount === 0
-        ? []
-        : [nonFiniteRealLimitation(nonFiniteRealCount)]),
-      ...(negativeZeroRealCount === 0
-        ? []
-        : [negativeZeroRealLimitation(negativeZeroRealCount)]),
-      ...(unknownDateCount === 0
-        ? []
-        : [unknownDateLimitation(unknownDateCount)]),
-      ...(binaryExpansion === undefined ||
-      binaryExpansion.datePrecisionOverlapCount === 0
-        ? []
-        : [
-            binaryDatePrecisionOverlapLimitation(
-              binaryExpansion.datePrecisionOverlapCount,
-            ),
-          ]),
-      ...(unknownScalarCount === 0
-        ? []
-        : [unknownScalarLimitation(unknownScalarCount)]),
+      ...projectedScalarLimitations(
+        {
+          nonFiniteRealCount,
+          negativeZeroRealCount,
+          unknownDateCount,
+          unknownScalarCount,
+        },
+        binaryExpansion?.datePrecisionOverlapCount,
+      ),
     ],
   };
 };
@@ -208,42 +204,12 @@ interface BundleKeyedArchiveInput {
 export const inspectBundleKeyedArchive = (input: BundleKeyedArchiveInput) => {
   const resources = input.resources ?? new ArtifactResourceScope();
   return resources.run(async () => {
-    const reader = new DirectoryArtifactReader(input.bundlePath);
-    let outcome:
-      | {
-          kind: "completed";
-          value: Awaited<ReturnType<typeof readSelectedKeyedArchive>>;
-        }
-      | { kind: "failed"; cause: unknown };
-    try {
-      outcome = {
-        kind: "completed",
-        value: await readSelectedKeyedArchive(input, reader),
-      };
-    } catch (cause: unknown) {
-      outcome = { kind: "failed", cause };
-    }
-    const released = await resources.release({
-      kind: "reader",
-      reader,
-      resource: input.bundlePath,
-    });
-    if (released.kind === "failed") {
-      if (outcome.kind === "failed" && outcome.cause instanceof AnalysisError) {
-        const cleanup = translateArtifactOperationFailure(
-          "inspect_keyed_archive",
-          resources.cleanupFailure({ kind: "completed" }, [released]),
-        );
-        throw analysisErrorWithCleanupDependencies(
-          outcome.cause,
-          cleanup,
-          "inspect_keyed_archive",
-        );
-      }
-      throw resources.cleanupFailure(outcome, [released]);
-    }
-    if (outcome.kind === "failed") throw outcome.cause;
-    return outcome.value;
+    return withBundleReader(
+      "inspect_keyed_archive",
+      resources,
+      input.bundlePath,
+      (reader) => readSelectedKeyedArchive(input, reader),
+    );
   });
 };
 

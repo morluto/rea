@@ -1,3 +1,4 @@
+import { copyOwnRecord } from "../../kernel/isRecord.js";
 import { BinaryReader } from "../../domain/binaryContainer.js";
 import { jsonValueSchema, type JsonValue } from "../../domain/jsonValue.js";
 import {
@@ -12,7 +13,10 @@ import {
 } from "../../domain/artifactReaderLimits.js";
 import { walkDenoVirtualFs, type DenoVfsWalk } from "./DenoVirtualFs.js";
 import { parseJsonWithDuplicatePolicy } from "../../domain/jsonDuplicateMember.js";
-import { strictUtf8Decoder } from "../../domain/strictUtf8.js";
+import {
+  decodeStrictUtf8,
+  decodeUtf8PreservingBomOrNull,
+} from "../../domain/strictUtf8.js";
 
 /** Opening and closing marker of a Deno compile data section. */
 export const DENO_SECTION_MAGIC = Buffer.from("d3n0l4nd", "latin1");
@@ -25,8 +29,6 @@ const FLAG_TRANSPILED = 1 << 0;
 const FLAG_SOURCE_MAP = 1 << 1;
 const FLAG_CJS = 1 << 2;
 const FLAG_UTF8 = 1 << 3;
-const specifierDecoder = strictUtf8Decoder("preserve");
-const jsonDecoder = strictUtf8Decoder("strip-signature");
 
 const MEDIA_TYPE_NAMES = [
   "JavaScript",
@@ -220,9 +222,9 @@ export const parseDenoSection = async (
     const id = await u32();
     if (specifierText.has(id))
       throw denoFormatFailure(`duplicate specifier id ${String(id)}`);
-    const decoded = decodeStrict(bytes, specifierDecoder);
-    if (decoded === undefined) invalidUtf8 = true;
-    specifierText.set(id, decoded ?? null);
+    const decoded = decodeUtf8PreservingBomOrNull(bytes);
+    if (decoded === null) invalidUtf8 = true;
+    specifierText.set(id, decoded);
   }
   const specifiers: DenoCountedRegion = {
     count: specifierCount,
@@ -392,20 +394,13 @@ const assertTableCount = (count: number, limits: DenoReaderLimits): void => {
     );
 };
 
-const decodeStrict = (
-  bytes: Buffer,
-  decoder: TextDecoder,
-): string | undefined => {
-  try {
-    return decoder.decode(bytes);
-  } catch {
-    return undefined;
-  }
-};
-
 const decodeJson = (bytes: Buffer, scope: string): unknown => {
-  const text = decodeStrict(bytes, jsonDecoder);
-  if (text === undefined) throw denoFormatFailure(`${scope} is invalid`);
+  let text: string;
+  try {
+    text = decodeStrictUtf8(bytes, "strip-signature");
+  } catch {
+    throw denoFormatFailure(`${scope} is invalid`);
+  }
   const parsed = parseJsonWithDuplicatePolicy(text, "reject");
   if (!parsed.ok) {
     if (parsed.duplicate !== undefined)
@@ -418,7 +413,7 @@ const decodeJson = (bytes: Buffer, scope: string): unknown => {
 };
 
 const observeMetadata = (value: unknown): DenoObservedMetadata => {
-  const record = asRecord(value);
+  const record = copyOwnRecord(value);
   if (record === undefined)
     throw denoUnsupported("metadata JSON is not an object");
   if (typeof record.entrypoint_key !== "string")
@@ -476,7 +471,7 @@ const envVars = (
   value: unknown,
 ): Pick<DenoObservedMetadata, "envVarCount" | "envVars"> => {
   if (value === undefined) return { envVarCount: null, envVars: null };
-  const record = asRecord(value);
+  const record = copyOwnRecord(value);
   if (record === undefined)
     throw denoUnsupported("env_vars_from_env_file is not an object");
   const vars = Object.entries(record).map(([name, stored]) => {
@@ -514,12 +509,6 @@ const caseSensitivity = (
   if (value === "s") return "sensitive";
   if (value === "i") return "insensitive";
   throw denoUnsupported("vfs_case_sensitivity is not s or i");
-};
-
-const asRecord = (value: unknown): Record<string, unknown> | undefined => {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    return undefined;
-  return Object.fromEntries(Object.entries(value));
 };
 
 export const denoFormatFailure = (detail: string): ArtifactReaderFailure =>

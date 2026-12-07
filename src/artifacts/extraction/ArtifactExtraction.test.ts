@@ -479,3 +479,24 @@ it("refuses a classified non-container before publishing extraction output", asy
     await resourceScope.close();
   }
 });
+
+it("refuses an existing output root before reading the source", async () => {
+  const root = await createTestTempDirectory("rea-extraction-destination-");
+  const output = join(root, "existing");
+  await mkdir(output);
+  const resourceScope = new ArtifactResourceScope();
+  try {
+    // The source does not exist: only a refusal made before any source read
+    // reports the destination.
+    await expect(
+      extractArtifact(
+        zipInput(join(root, "absent.zip"), output, resourceScope),
+      ),
+    ).rejects.toMatchObject({
+      reason: "path",
+      message: "Output root already exists",
+    });
+  } finally {
+    await resourceScope.close();
+  }
+});

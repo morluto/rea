@@ -14,11 +14,10 @@ import {
   partitionTable,
 } from "../../src/domain/firmware/espFlash.fixture.js";
 import { artifactComparisonResultSchema } from "../../src/domain/artifactComparison.js";
-import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 import { parseEvidence, type Evidence } from "../../src/domain/evidence.js";
 import { occurrenceAt } from "../fixtures/artifactEvidence.js";
-import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { connectArtifactComparisonMcp } from "../fixtures/artifactComparisonMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 const BOOTLOADER = {
@@ -39,21 +38,11 @@ const labelBytes = (bytes: readonly number[]): Buffer => {
 /** Inspect files and compare their inventories through one MCP session. */
 const comparisonSession = async () => {
   const root = await createTestTempDirectory("rea-esp-flash-comparison-");
-  const { call } = await connectLocalToolsMcp();
+  const { call, inspect: inspectPath } = await connectArtifactComparisonMcp();
   const inspect = async (name: string, bytes: Buffer): Promise<Evidence> => {
     const path = join(root, name);
     await writeFile(path, bytes);
-    const opened = await call("open_binary", { path });
-    expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
-    const response = await call("inspect_artifact", {});
-    expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    const inventory = artifactInspectionResultSchema
-      .parse(parseEvidence(response.structuredContent).normalized_result)
-      .substeps.find(
-        ({ operation }) => operation === "inventory_artifact",
-      )?.evidence;
-    if (inventory === undefined) throw new Error("Missing inventory Evidence");
-    return parseEvidence(inventory);
+    return inspectPath(path);
   };
   // Inline flash-dump inventories exceed the default MCP input element
   // allowance, so compare the Evidence the session retained.
