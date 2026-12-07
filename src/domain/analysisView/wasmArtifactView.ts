@@ -1,8 +1,4 @@
-import type { JsonValue } from "../jsonValue.js";
-import {
-  PLACEHOLDER_COVERAGE,
-  selectByteBoundedViewRows,
-} from "./byteBoundedViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
   invalidAnalysisViewSubject,
@@ -24,7 +20,6 @@ import {
 } from "./analysisViewShape.js";
 import {
   completeWithinViewCoverage,
-  pageViewCoverage,
   type AnalysisViewCoverage,
 } from "./analysisViewCoverage.js";
 import {
@@ -177,27 +172,14 @@ export const projectWasmArtifactView = (
   }
   const rows = report[view.facet];
   type Row = (typeof rows)[number];
-  const selected = selectByteBoundedViewRows<Row, Row>(
+  const context = { kind: "wasm", view, ...shared };
+  const page = selectViewPageWithSingleRowFallback<Row, Row>(
     rows,
     view,
     { matches: undefined, project: (row) => row },
-    {
-      parentEvidenceId: parent.evidenceId,
-      envelope: {
-        kind: "wasm",
-        view,
-        item: [],
-        coverage: PLACEHOLDER_COVERAGE,
-        ...shared,
-      } as unknown as JsonValue,
-      facet: `WASM ${view.facet}`,
-    },
+    context,
+    `WASM ${view.facet}`,
   );
-  if (!selected.ok) return selected;
-  const { rows: item, total } = selected.value;
   // The selector returns a subset of one homogeneous facet.
-  return result(
-    item as typeof rows,
-    pageViewCoverage(view.offset, item.length, total),
-  );
+  return result(page.items as typeof rows, page.coverage);
 };
