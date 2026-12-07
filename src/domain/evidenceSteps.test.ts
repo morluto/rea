@@ -1,3 +1,4 @@
+import { completeSteps as finish } from "../../tests/support/completeSteps.js";
 import { unknownTarget } from "./targetIdentity.js";
 import { describe, expect, it } from "vitest";
 import { createAnalysisProfile } from "./analysisProfile.js";
@@ -24,13 +25,6 @@ const target = {
   sha256: "a".repeat(64),
   format: "file",
 } as const;
-
-const finish = <Value>(steps: Iterator<void, Value, void>): Value => {
-  for (;;) {
-    const step = steps.next();
-    if (step.done) return step.value;
-  }
-};
 
 describe("cooperative immutable Evidence", () => {
   it.each([false, true])(
