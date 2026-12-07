@@ -304,6 +304,7 @@
 * **ci:** narrow the Android metadata checkout ([#15794](https://github.com/morluto/rea/issues/15794)) ([38a0750](https://github.com/morluto/rea/commit/38a075041b469ea31ad3a59dffc05bc56e38bed1))
 * **ci:** narrow the Windows native build checkout ([#15854](https://github.com/morluto/rea/issues/15854)) ([f5a5e70](https://github.com/morluto/rea/commit/f5a5e7024b0eab3ed0b2afe8cdc44e27afaf1547))
 * **ci:** narrow the Windows NativeAOT fixture checkout ([#15462](https://github.com/morluto/rea/issues/15462)) ([6a06b3d](https://github.com/morluto/rea/commit/6a06b3defa2899057fe95901d33fb23b6bdcb047))
+* **ci:** scan reason markers only for matching guard expressions ([#17899](https://github.com/morluto/rea/issues/17899)) ([0e87639](https://github.com/morluto/rea/commit/0e876394b223ea152c17daada2b2e8fdf1bbc579))
 * **ci:** summarize coverage on qualification shards ([#15145](https://github.com/morluto/rea/issues/15145)) ([4446a71](https://github.com/morluto/rea/commit/4446a71d705d840c4d4cf2a1a864e200d02ff520))
 * **cli:** isolate JavaScript application command startup ([#15209](https://github.com/morluto/rea/issues/15209)) ([bb3bf13](https://github.com/morluto/rea/commit/bb3bf139ea211b074550b7fa0f37346990541102))
 * **cli:** reuse encoded Markdown table cells ([#16326](https://github.com/morluto/rea/issues/16326)) ([3132c9a](https://github.com/morluto/rea/commit/3132c9a88b648a1d3246552142ea3e94dfcfffdd))
