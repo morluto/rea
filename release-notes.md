@@ -561,6 +561,7 @@
 * **cli:** share projected flag binding lookup ([#16333](https://github.com/morluto/rea/issues/16333)) ([175fc29](https://github.com/morluto/rea/commit/175fc298af7179aa03a446fed707abc01020c598))
 * **cli:** share structured manifest construction ([#16220](https://github.com/morluto/rea/issues/16220)) ([66ab139](https://github.com/morluto/rea/commit/66ab13961ac161ef9da3719fd60686f12fcd33ad))
 * **cli:** share token window metadata ([#16533](https://github.com/morluto/rea/issues/16533)) ([1f0506e](https://github.com/morluto/rea/commit/1f0506e5bebfaa7533218703a1cf4568e6b071d6))
+* collect CI job timing facts in one pass ([#17842](https://github.com/morluto/rea/issues/17842)) ([eef0b58](https://github.com/morluto/rea/commit/eef0b5805e18c802645fe003eef6e87c8fe3597c))
 * **compare:** share call and reference dimension results ([#16925](https://github.com/morluto/rea/issues/16925)) ([aed7ebb](https://github.com/morluto/rea/commit/aed7ebb4864c675919e941f689757c83b9261eb0))
 * **compare:** share referenced string grouping ([#17519](https://github.com/morluto/rea/issues/17519)) ([cb1c091](https://github.com/morluto/rea/commit/cb1c0917b87075675d63738765a55272a1645b83))
 * **comparison:** share function-match name projection ([#17269](https://github.com/morluto/rea/issues/17269)) ([e827275](https://github.com/morluto/rea/commit/e8272757ba24ab148a57aa5feac4bae99dd207ae))
