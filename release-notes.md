@@ -2185,6 +2185,7 @@
 * share desktop note checkpoint fixtures ([#17682](https://github.com/morluto/rea/issues/17682)) ([3c0e9d8](https://github.com/morluto/rea/commit/3c0e9d8323878beb2b099b2b32e38302a5f6cc26))
 * share desktop single-file fixture writes ([#17693](https://github.com/morluto/rea/issues/17693)) ([cb56e7a](https://github.com/morluto/rea/commit/cb56e7a836a73dc7e48acea753f30e11485637f2))
 * share empty browser scenario event fixtures ([#17715](https://github.com/morluto/rea/issues/17715)) ([37635e4](https://github.com/morluto/rea/commit/37635e418d59f1a9ab827ea20a7c58835ff59e4d))
+* share environment comparison JSON fixtures ([#17835](https://github.com/morluto/rea/issues/17835)) ([387d443](https://github.com/morluto/rea/commit/387d4435b8eddbfcd5240c57a0cf9450fbc20d07))
 * share environment save and read-back rows ([#17736](https://github.com/morluto/rea/issues/17736)) ([1c6fdc1](https://github.com/morluto/rea/commit/1c6fdc12fc9b9d3f16164113640072a5824faafc))
 * share fake Hopper list and search replies ([#17831](https://github.com/morluto/rea/issues/17831)) ([09aa203](https://github.com/morluto/rea/commit/09aa20395169cded0caad6caee6e4a3a1d4a025a))
 * share file-scoped CLI runner setup ([#17710](https://github.com/morluto/rea/issues/17710)) ([ae21b3e](https://github.com/morluto/rea/commit/ae21b3eb6777f0b94090e29afc82c3c981749c70))
