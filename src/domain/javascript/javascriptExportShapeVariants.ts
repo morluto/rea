@@ -1,3 +1,4 @@
+import { addToMapSet } from "../addToMapSet.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
@@ -63,8 +64,8 @@ export const pairJavaScriptExportShapeVariants = (
     const rightIndex = rightOccurrence.index;
     const edgeKey = `${String(leftIndex)}:${String(rightIndex)}`;
     appendToMapList(edges, edgeKey, leftOccurrence.discriminant);
-    addTarget(leftTargets, leftIndex, rightIndex);
-    addTarget(rightTargets, rightIndex, leftIndex);
+    addToMapSet(leftTargets, leftIndex, rightIndex);
+    addToMapSet(rightTargets, rightIndex, leftIndex);
   }
   const pairs = reciprocalPairs(leftTargets, rightTargets, edges);
   const pairedLeft = new Set(pairs.map(({ leftIndex }) => leftIndex));
@@ -233,16 +234,6 @@ const reciprocalPairs = (
   return pairs.sort((first, second) =>
     compareDiscriminants(first.discriminant, second.discriminant),
   );
-};
-
-const addTarget = (
-  map: Map<number, Set<number>>,
-  source: number,
-  target: number,
-): void => {
-  const values = map.get(source) ?? new Set<number>();
-  values.add(target);
-  map.set(source, values);
 };
 
 const indexesNotIn = (
