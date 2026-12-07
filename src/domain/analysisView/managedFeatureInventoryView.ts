@@ -1,8 +1,6 @@
-import { artifactSummaryViewFields } from "./analysisViewBase.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { artifactSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import { managedFeatureInventorySchema } from "../managed/managedFeatureInventory.js";
-import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -11,7 +9,6 @@ import {
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import { createSummaryTextBound } from "./analysisViewText.js";
 import { boundedList, type BoundedList } from "../boundedList.js";
 
@@ -131,11 +128,6 @@ export const projectManagedFeatureInventoryView = (
     text_truncated: text.truncated,
     limitation_count: report.limitations.length,
   };
-  const { artifact, ...fields } = artifactSummaryViewFields(
-    view,
-    summary,
-    summary.enum_count,
-  );
   const omissionNotice = (
     { items, omitted }: BoundedList<unknown>,
     what: string,
@@ -155,11 +147,11 @@ export const projectManagedFeatureInventoryView = (
         ]
       : []),
   ];
-  return ok({
-    ...viewParentIdentity(parent, "inventory_managed_features"),
-    artifact,
-    limitations: boundedViewLimitations(parent, report.limitations, required),
-    unknowns: [],
-    ...fields,
+  return artifactSummaryView(parent, view, {
+    operation: "inventory_managed_features",
+    summary,
+    examined: summary.enum_count,
+    reportLimitations: report.limitations,
+    requiredLimitations: required,
   });
 };

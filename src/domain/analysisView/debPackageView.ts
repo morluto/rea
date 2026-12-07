@@ -1,14 +1,11 @@
-import { artifactSummaryViewFields } from "./analysisViewBase.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { artifactSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import { debPackageSchema } from "../deb/debPackage.js";
-import { ok } from "../result.js";
 import type { AdmittedView } from "./analysisViewShape.js";
 import {
   createSummaryReportReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import { boundedViewLimitations } from "./analysisViewCoverage.js";
 
 /** Package identity and counts; member rows and relationships stay in the complete parent. */
 export const debPackageSummarySchema = debPackageSchema
@@ -65,16 +62,10 @@ export const projectDebPackageView = (
     issue_count: report.issues.length,
     limitation_count: report.limitations.length,
   };
-  const { artifact, ...fields } = artifactSummaryViewFields(
-    view,
+  return artifactSummaryView(parent, view, {
+    operation: "inspect_deb_package",
     summary,
-    summary.data_entry_count,
-  );
-  return ok({
-    ...viewParentIdentity(parent, "inspect_deb_package"),
-    artifact,
-    limitations: boundedViewLimitations(parent, report.limitations),
-    unknowns: [],
-    ...fields,
+    examined: summary.data_entry_count,
+    reportLimitations: report.limitations,
   });
 };
