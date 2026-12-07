@@ -18,6 +18,7 @@ import {
 } from "node:fs/promises";
 import { dirname, join, parse, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { sha256File } from "./lib/verifier-file-sha256.mjs";
 import { verifyWindowsProtocolInput } from "./lib/windows-protocol-input.mjs";
 import { verifyWindowsJobMemoryLimit } from "./lib/windows-job-memory-limit.mjs";
@@ -317,8 +318,13 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
     await mkdir(inheritingDirectory);
     await mkdir(threeTrusteesDirectory);
     await mkdir(unrelatedPrincipalDirectory);
-    observeWithWindowsPowerShell(
-      String.raw`
+    const commands = await createVerifierCommands();
+    fixture.releaseAfter(() => commands.close());
+    await commands.exec(
+      "powershell.exe",
+      windowsPowerShellArguments(
+        windowsPowerShellObserverPrelude +
+          String.raw`
         $sid = [Security.Principal.SecurityIdentifier]
         $u = [Security.Principal.WindowsIdentity]::GetCurrent().User
         $sys = $sid::new('S-1-5-18')
@@ -346,10 +352,15 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
           throw 'The inheritance test directory must have an unprotected DACL'
         }
       `,
+      ),
       {
-        REA_TEST_DACL_INHERITING_PATH: inheritingDirectory,
-        REA_TEST_DACL_THREE_PATH: threeTrusteesDirectory,
-        REA_TEST_DACL_UNRELATED_PATH: unrelatedPrincipalDirectory,
+        timeout: windowsPowerShellObserverTimeoutMs,
+        env: {
+          ...windowsPowerShellEnvironment,
+          REA_TEST_DACL_INHERITING_PATH: inheritingDirectory,
+          REA_TEST_DACL_THREE_PATH: threeTrusteesDirectory,
+          REA_TEST_DACL_UNRELATED_PATH: unrelatedPrincipalDirectory,
+        },
       },
     );
     assert.throws(
