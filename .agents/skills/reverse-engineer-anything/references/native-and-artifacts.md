@@ -131,7 +131,7 @@ how they are compressed. The CLI equivalent is `inspect-unreal-pak PATH`. Select
 `detail: "summary"` on the first call for counts; page `entries` through
 `inspect_analysis_view`. An encrypted index is reported, not decrypted; no key
 is accepted. File data is never extracted or decompressed, and the pak version
-is not an engine version. See [Unreal pak indexes](https://github.com/morluto/rea/blob/main/docs/unreal-pak.md).
+is not an engine version. See [Unreal pak indexes](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/unreal-pak.md).
 
 ## Rust dependency metadata
 

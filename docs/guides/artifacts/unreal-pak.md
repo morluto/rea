@@ -60,8 +60,19 @@ original `index` in the pak index; `indices` and `paths` select exact entries,
 rea inspect-unreal-pak /absolute/path/Game-Windows.pak --json
 ```
 
-The CLI defaults to complete Evidence. `--detail summary --evidence_output FILE`
-writes the complete Evidence to a new file and returns the summary.
+Without `--detail`, the CLI returns complete Evidence when it fits the agent
+result budget (32,768 compact JSON bytes by default) and otherwise the summary,
+with `delivery.kind: "agent-budget-summary"` and the complete Evidence retained
+in a local file that `delivery.next` names. A large pak's entries are then not
+at `normalized_result.entries`. Pass `--detail complete` when every entry must
+be inline:
+
+```bash
+rea inspect-unreal-pak /absolute/path/Game-Windows.pak --json --detail complete
+```
+
+`--detail summary --evidence_output FILE` writes the complete Evidence to a new
+file and returns the summary.
 
 ## Observations
 
