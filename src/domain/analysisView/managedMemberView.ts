@@ -4,7 +4,11 @@ import {
   selectByteBoundedViewRows,
 } from "./byteBoundedViewRows.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
-import { filterSet, selectViewRows } from "./selectViewRows.js";
+import {
+  filterSet,
+  pickSourceOrderedFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
@@ -204,8 +208,14 @@ const selectRows = <
   const filtering = names !== undefined || declaringTypes !== undefined;
   if (!filtering && fields === undefined)
     return sliceMemberRows(source.collection, rows, view);
-  const project = (row: T, index: number) =>
-    projectRow(row, index, fields, source.identity);
+  // Every projected row retains its parsed identity fields.
+  if (fields !== undefined)
+    for (const key of source.identity) fields.add(String(key));
+  const project = (row: T, source_index: number) =>
+    Object.assign(
+      pickSourceOrderedFields(row, fields) as Partial<T> & Pick<T, K>,
+      { source_index },
+    );
   const page = (
     selected: { rows: ReturnType<typeof project>[]; total: number },
     unresolved: number,
@@ -254,25 +264,6 @@ const selectRows = <
       }
     : undefined;
   return page(selectViewRows(rows, view, matches, project), unresolved);
-};
-
-const projectRow = <T extends Row, K extends keyof T>(
-  row: T,
-  index: number,
-  fields: ReadonlySet<string> | undefined,
-  identity: readonly K[],
-): Partial<T> & Pick<T, K> & { source_index: number } => {
-  const projected: Partial<T> & { source_index: number } = {
-    ...row,
-    source_index: index,
-  };
-  if (fields !== undefined) {
-    for (const key of Object.keys(row) as (keyof T & string)[])
-      if (!fields.has(key) && !identity.includes(key as K))
-        delete projected[key];
-  }
-  // Keys in identity come from the parsed row and are never removed above.
-  return projected as Partial<T> & Pick<T, K> & { source_index: number };
 };
 
 const matchRow = <T extends Row>(
