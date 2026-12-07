@@ -1270,6 +1270,7 @@
 * share application comparison coverage projection ([#17683](https://github.com/morluto/rea/issues/17683)) ([10ed3fd](https://github.com/morluto/rea/commit/10ed3fde0869809cf5bc9106e24df742f05343e5))
 * share BAML summary presence counts ([#17631](https://github.com/morluto/rea/issues/17631)) ([fe37ded](https://github.com/morluto/rea/commit/fe37ded961435ceead1142a6e41bba43e6aa0a8a))
 * share GPU view field matching ([#17675](https://github.com/morluto/rea/issues/17675)) ([525e8a0](https://github.com/morluto/rea/commit/525e8a09d7334f9b4457411c279df7b409e42067))
+* share indexed view pagination ([#17732](https://github.com/morluto/rea/issues/17732)) ([eb0e98a](https://github.com/morluto/rea/commit/eb0e98a4accfdc6e64fe21456b3ce097b2ea3a02))
 * share Interface Builder summary counts ([#17635](https://github.com/morluto/rea/issues/17635)) ([781cb3a](https://github.com/morluto/rea/commit/781cb3aa1d16f762ba2f08a42f8da4486ecc8001))
 * share inventory exact-field matching ([#17689](https://github.com/morluto/rea/issues/17689)) ([8da6008](https://github.com/morluto/rea/commit/8da600899c162e31bf65ae70a009b44a741f5f98))
 * share JavaScript fact property projection ([#17649](https://github.com/morluto/rea/issues/17649)) ([fd5e907](https://github.com/morluto/rea/commit/fd5e907f5b703812954e71db786e7afa92a250d2))
