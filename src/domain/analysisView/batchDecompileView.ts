@@ -1,3 +1,5 @@
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   committedProviderSchema,
@@ -14,16 +16,13 @@ import {
   type BatchDecompileResult,
 } from "../native/batchDecompile.js";
 import { analysisErrorProjectionSchema } from "../analysisErrorProjectionSchema.js";
-import { err, ok } from "../result.js";
+import { ok } from "../result.js";
 import {
+  boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage,
-  pageViewCoverage,
 } from "./analysisViewCoverage.js";
-import {
-  analysisViewInputError,
-  invalidAnalysisView,
-} from "./analysisViewErrors.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   createAnalysisViewResultReader,
   type AnalysisViewParent,
@@ -37,7 +36,7 @@ import {
   analysisTextPage,
   analysisTextPageItemSchema,
 } from "./analysisViewText.js";
-import { selectViewRows, filterSet } from "./selectViewRows.js";
+import { filterSet } from "./selectViewRows.js";
 
 const OPERATION = "batch_decompile" as const;
 
@@ -268,49 +267,34 @@ const itemRow = (
   index: number,
   includePseudocode: boolean,
 ): z.output<typeof batchDecompileRowSchema> => {
-  const identity = {
-    index,
-    address: item.address,
-    procedure: item.procedure,
-  };
-  if (item.status === "ok")
-    return {
-      ...identity,
-      status: "ok",
-      pseudocode_code_units: item.pseudocode.length,
-      ...(includePseudocode ? { pseudocode: item.pseudocode } : {}),
-      ...(item.limitations === undefined
-        ? {}
-        : { limitations: item.limitations }),
-    };
-  if (item.status === "unavailable")
-    return {
-      ...identity,
-      status: "unavailable",
-      reason: item.reason,
-      ...(item.pseudocode_absence === undefined
-        ? {}
-        : { pseudocode_absence: item.pseudocode_absence }),
-      ...(item.limitations === undefined
-        ? {}
-        : { limitations: item.limitations }),
-    };
+  const { address, procedure, limitations } = item;
+  const result =
+    item.status === "ok"
+      ? {
+          status: "ok" as const,
+          pseudocode_code_units: item.pseudocode.length,
+          ...(includePseudocode ? { pseudocode: item.pseudocode } : {}),
+        }
+      : item.status === "unavailable"
+        ? {
+            status: "unavailable" as const,
+            reason: item.reason,
+            ...(item.pseudocode_absence === undefined
+              ? {}
+              : { pseudocode_absence: item.pseudocode_absence }),
+          }
+        : { status: "error" as const, error: item.error };
   return {
-    ...identity,
-    status: "error",
-    error: item.error,
-    ...(item.limitations === undefined
-      ? {}
-      : { limitations: item.limitations }),
+    index,
+    address,
+    procedure,
+    ...result,
+    ...(limitations === undefined ? {} : { limitations }),
   };
 };
 
 const pseudocodeRefusal = (message: string) =>
-  err(
-    analysisViewInputError([
-      { path: ["view", "index"], reason: "invalid_value", message },
-    ]),
-  );
+  invalidAnalysisView(message, "index");
 
 /** Select retained batch facts without repeating decompilation or changing its record. */
 export const projectBatchDecompileView = (
@@ -330,15 +314,9 @@ export const projectBatchDecompileView = (
   if (!parsed.ok) return parsed;
   const batch = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: OPERATION,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, OPERATION),
     artifact: parent.artifact ?? null,
-    limitations: boundedViewMessages(
-      parent.limitations,
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent),
     unknowns: boundedViewMessages(
       [],
       parent.evidenceId,
@@ -372,20 +350,21 @@ export const projectBatchDecompileView = (
           entries.has(item.procedure.address)));
     const projectItem = (item: (typeof batch.items)[number], index: number) =>
       itemRow(item, index, view.include_pseudocode);
-    const { rows, total } = selectViewRows(
-      batch.items,
-      view,
-      matches,
-      projectItem,
-      indices,
-    );
-    return ok({
+    const envelope = {
       kind: "batch-decompile" as const,
       view,
       ...shared,
       ...context,
-      items: rows,
-      coverage: pageViewCoverage(view.offset, rows.length, total),
+    };
+    return ok({
+      ...envelope,
+      ...selectViewPageWithSingleRowFallback(
+        batch.items,
+        view,
+        { matches, project: projectItem, candidateIndices: indices },
+        envelope,
+        "batch decompile item",
+      ),
     });
   }
   const item = batch.items[view.index];

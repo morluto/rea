@@ -254,6 +254,14 @@ cookie or local storage value from the page, and request steps and `goto`
 destinations can send [saved values](#saved-values). Raw URL userinfo credentials are rejected.
 Captured credential-header
 values are not retained, and declared secret values are redacted automatically.
+A literal `Authorization` header value or cookie seed is a transport credential,
+so it is redacted the same way: Evidence parameters and the scenario digest
+record `[REDACTED:literal:<step_id>.authorization]` or
+`[REDACTED:literal:storage.cookies.<index>]`, and captured content that echoes
+the value is redacted with that marker. Set `retain_literal_credentials: true`
+to keep such literals in Evidence as written, for example a disposable test
+token. Other literal values are ordinary evidence; secrecy is not inferred from
+names.
 A secret may be declared solely to
 redact matching observed content; every secret reference in an action, URL,
 storage value still needs a declaration. Ordinary query values

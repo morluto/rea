@@ -49,7 +49,7 @@ import {
   classifyProviderFailure,
   type ProviderFailureDialect,
 } from "../providers/classifyProviderFailure.js";
-import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
+import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 interface WorkspaceRoot {
@@ -236,7 +236,9 @@ export class KunaTargetCommands {
               [resource],
             );
             this.#resources.retain({ kind: "lease", resource, lease });
-            failedHashClose = { owner, lease };
+            if (owner instanceof OwnedFileHandle)
+              failedHashClose = { owner, lease };
+            return lease;
           },
         });
         if (outcome.kind === "retained") {

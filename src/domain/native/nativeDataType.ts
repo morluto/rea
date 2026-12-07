@@ -6,6 +6,11 @@ import {
   MINIMUM_GHIDRA_C_TEXT_UTF16,
 } from "../analysisResourceLimits.js";
 
+// A cross-field rule no schema keyword carries, so the refusal and the
+// tool description state the same text.
+export const NATIVE_DATA_TYPE_SELECTOR_RULE =
+  "Supply exactly one of type or address.";
+
 /** Select a database type by exact category path or a defined typed data address. */
 export const nativeDataTypeInputSchema = z
   .strictObject({
@@ -15,7 +20,7 @@ export const nativeDataTypeInputSchema = z
   })
   .refine(
     (value) => (value.type === undefined) !== (value.address === undefined),
-    "Supply exactly one of type or address",
+    NATIVE_DATA_TYPE_SELECTOR_RULE,
   );
 /** C definitions of the types a caller adds to the analysis database. */
 export const nativeDataTypeDefinitionsInputSchema = z.strictObject({
@@ -23,7 +28,7 @@ export const nativeDataTypeDefinitionsInputSchema = z.strictObject({
     .string()
     .min(1)
     .describe(
-      "C struct, union, enum and typedef definitions, e.g. `struct session { int id; char name[32]; struct session *next; };`. Members may use earlier definitions and existing database types.",
+      "C struct, union, enum and typedef definitions, e.g. `struct session { int id; char name[32]; struct session *next; };`. Members may use earlier definitions and existing database types. Function pointers are members or typedefs of the form `ret (*name)(params)`.",
     ),
   declarations_max_utf16: z
     .int()
@@ -90,6 +95,7 @@ export const nativeDataTypeSchema = z.strictObject({
     "pointer",
     "array",
     "typedef",
+    "function",
     "scalar",
     "unsupported",
     "unavailable",
@@ -107,6 +113,25 @@ export const nativeDataTypeSchema = z.strictObject({
   referenced_type: z.string().nullable(),
   array_count: z.int().nonnegative().nullable(),
   array_stride_bytes: z.int().nonnegative().nullable(),
+  function_definition: z
+    .strictObject({
+      return_type: z.string(),
+      parameters: z.array(
+        z.strictObject({ name: z.string().nullable(), type: z.string() }),
+      ),
+      total_parameters: z.int().nonnegative(),
+      parameters_truncated: z
+        .boolean()
+        .describe(
+          "At most 20000 parameters are serialized; total_parameters counts all of them",
+        ),
+      varargs: z.boolean(),
+      calling_convention: z.string(),
+    })
+    .optional()
+    .describe(
+      "The prototype of a function type, such as the target of a function-pointer member; present only when kind is function",
+    ),
   fields: z.array(
     z.strictObject({
       ordinal: z.int().nonnegative(),

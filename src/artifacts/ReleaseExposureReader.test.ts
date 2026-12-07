@@ -28,7 +28,8 @@ import {
 import { dotnetBundleFixture } from "./dotnet/DotnetBundle.fixture.js";
 import {
   cArchiveExecutable,
-  pyzArchive,
+  type CArchiveFixtureMember,
+  storedPyzMember,
   PYTHON_39_MAGIC,
 } from "./pyinstaller/CArchive.fixture.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -68,6 +69,12 @@ import { ReleaseExposureReader } from "./ReleaseExposureReader.js";
 import { RegularFileChangedError } from "../filesystem/RegularFile.js";
 import { AsarArtifactReader } from "./AsarArtifactReader.js";
 import type { AsarHeaderAdmission } from "../config/asarHeaderAdmission.js";
+
+const python310Archive = (
+  carrier: "elf" | "pe",
+  members: readonly CArchiveFixtureMember[],
+) =>
+  cArchiveExecutable({ carrier, layout: "2.1", pythonVersion: 310, members });
 
 const stableRead = vi.hoisted(() => ({
   impl: undefined as
@@ -659,11 +666,14 @@ describe("ReleaseExposureReader member reads", () => {
     const root = await createTestTempDirectory("rea-release-exposure-class-");
     await writeFile(join(root, "Main.class"), javaClassFile());
     const scanned = await inspect(root);
-    expect(
-      scanned.native_images.some(
-        (image) => image.format === "mach-o-universal",
-      ),
-    ).toBe(false);
+    // The class file is examined and classified as no native image at all;
+    // the scan has no Java class category to report it under.
+    expect(scanned).toMatchObject({
+      coverage: "complete",
+      native_images: [],
+      limitations: [],
+      omitted: [],
+    });
   });
 
   it("refuses a directory member whose bytes change after inventory", async () => {
@@ -1061,7 +1071,7 @@ describe("ReleaseExposureReader package carrier identity", () => {
   );
 });
 
-it("names audit_release_exposure in recovery for a missing artifact", async () => {
+it("names the path to correct for a missing artifact", async () => {
   const root = await createTestTempDirectory("rea-release-exposure-missing-");
   const reader = new ReleaseExposureReader();
   try {
@@ -1071,10 +1081,12 @@ it("names audit_release_exposure in recovery for a missing artifact", async () =
       ignoreText,
     );
     if (result.ok) throw new Error("Expected a missing artifact refusal.");
-    expect(projectAnalysisError(result.error).recovery).toEqual({
-      kind: "inspect_input_contract",
-      operation: "audit_release_exposure",
-    });
+    const projected = projectAnalysisError(result.error);
+    // The path is well formed, so the schema cannot correct it.
+    expect(projected.recovery).toBeUndefined();
+    expect(projected.remediation.action).toBe(
+      "Select an existing, readable regular file as path, then retry.",
+    );
   } finally {
     await reader.close();
   }
@@ -1238,19 +1250,14 @@ describe("ReleaseExposureReader replaced native images", () => {
       "rea-release-exposure-replaced-image-",
     );
     const image = join(root, "app");
-    const executable = cArchiveExecutable({
-      carrier: "elf",
-      layout: "2.1",
-      pythonVersion: 310,
-      members: [
-        {
-          name: "app.js.map",
-          typeCode: "x",
-          compress: true,
-          payload: embeddedSourceMap(),
-        },
-      ],
-    });
+    const executable = python310Archive("elf", [
+      {
+        name: "app.js.map",
+        typeCode: "x",
+        compress: true,
+        payload: embeddedSourceMap(),
+      },
+    ]);
     await writeFile(image, executable);
     const actual = await vi.importActual<
       typeof import("./inventory/ArtifactInventory.js")
@@ -1870,21 +1877,16 @@ describe("ReleaseExposureReader nested packages in a host", () => {
     const root = await createTestTempDirectory("rea-release-exposure-nest-");
     await writeFile(
       join(root, "app.exe"),
-      cArchiveExecutable({
-        carrier: "pe",
-        layout: "2.1",
-        pythonVersion: 310,
-        members: [
-          {
-            name: "resources",
-            typeCode: "x",
-            compress: true,
-            payload: asarArchive([
-              { name: "app.js.map", bytes: Buffer.from("{}") },
-            ]),
-          },
-        ],
-      }),
+      python310Archive("pe", [
+        {
+          name: "resources",
+          typeCode: "x",
+          compress: true,
+          payload: asarArchive([
+            { name: "app.js.map", bytes: Buffer.from("{}") },
+          ]),
+        },
+      ]),
     );
     const scanned = await inspect(root);
     expect(scanned.coverage).toBe("unknown");
@@ -1895,19 +1897,14 @@ describe("ReleaseExposureReader nested packages in a host", () => {
   it.each([
     [
       "PyInstaller",
-      cArchiveExecutable({
-        carrier: "elf",
-        layout: "2.1",
-        pythonVersion: 310,
-        members: [
-          {
-            name: "app.js.map",
-            typeCode: "x",
-            compress: true,
-            payload: embeddedSourceMap(),
-          },
-        ],
-      }),
+      python310Archive("elf", [
+        {
+          name: "app.js.map",
+          typeCode: "x",
+          compress: true,
+          payload: embeddedSourceMap(),
+        },
+      ]),
     ],
     [
       "Bun",
@@ -1953,14 +1950,9 @@ describe("ReleaseExposureReader nested packages in a host", () => {
     async (_, corrupt, coverage) => {
       const root = await createTestTempDirectory("rea-release-exposure-zlib-");
       const payload = Buffer.from('{"name":"app"}\n');
-      const executable = cArchiveExecutable({
-        carrier: "pe",
-        layout: "2.1",
-        pythonVersion: 310,
-        members: [
-          { name: "payload.json", typeCode: "x", compress: true, payload },
-        ],
-      });
+      const executable = python310Archive("pe", [
+        { name: "payload.json", typeCode: "x", compress: true, payload },
+      ]);
       // Past the two-byte zlib header, 0xff opens a block of reserved type 3.
       const stream = executable.indexOf(deflateSync(payload));
       if (corrupt) executable[stream + 2] = 0xff;
@@ -2166,12 +2158,9 @@ describe("ReleaseExposureReader unread packaged maps", () => {
     async (name) => {
       const root = await createTestTempDirectory("rea-release-exposure-zlib-");
       const payload = Buffer.from('{"version":3}\n');
-      const executable = cArchiveExecutable({
-        carrier: "elf",
-        layout: "2.1",
-        pythonVersion: 310,
-        members: [{ name, typeCode: "x", compress: true, payload }],
-      });
+      const executable = python310Archive("elf", [
+        { name, typeCode: "x", compress: true, payload },
+      ]);
       // Past the two-byte zlib header, 0xff opens a block of reserved type 3.
       executable[executable.indexOf(deflateSync(payload)) + 2] = 0xff;
       await writeFile(join(root, "app"), executable);
@@ -2193,19 +2182,14 @@ describe("ReleaseExposureReader undecided PE members", () => {
     image.writeUInt16LE(0, 64 + 24);
     await writeFile(
       join(root, "app.exe"),
-      cArchiveExecutable({
-        carrier: "pe",
-        layout: "2.1",
-        pythonVersion: 310,
-        members: [
-          {
-            name: "malformed.bin",
-            typeCode: "x",
-            compress: false,
-            payload: image,
-          },
-        ],
-      }),
+      python310Archive("pe", [
+        {
+          name: "malformed.bin",
+          typeCode: "x",
+          compress: false,
+          payload: image,
+        },
+      ]),
     );
     const scanned = await inspect(root);
     expect(scanned.pdb).toMatchObject({ examined: 1, failed: 1, paths: [] });
@@ -2228,12 +2212,9 @@ describe("ReleaseExposureReader undecided PE members", () => {
       image.write("PE\0\0", 8192, "latin1");
       await writeFile(
         join(root, "app.exe"),
-        cArchiveExecutable({
-          carrier: "pe",
-          layout: "2.1",
-          pythonVersion: 310,
-          members: [{ name, typeCode: "x", compress: false, payload: image }],
-        }),
+        python310Archive("pe", [
+          { name, typeCode: "x", compress: false, payload: image },
+        ]),
       );
       const scanned = await inspect(root);
       expect(scanned.coverage).toBe("unknown");
@@ -2255,14 +2236,9 @@ describe("ReleaseExposureReader undecided PE text", () => {
     const target = join(root, "app.exe");
     await writeFile(
       target,
-      cArchiveExecutable({
-        carrier: "pe",
-        layout: "2.1",
-        pythonVersion: 310,
-        members: [
-          { name: "payload.map", typeCode: "x", compress: false, payload },
-        ],
-      }),
+      python310Archive("pe", [
+        { name: "payload.map", typeCode: "x", compress: false, payload },
+      ]),
     );
     const reader = new ReleaseExposureReader();
     try {
@@ -2297,17 +2273,15 @@ describe("ReleaseExposureReader source-map count", () => {
     [
       "pyinstaller-carchive",
       (bytes: Buffer, paths: readonly string[]): Buffer =>
-        cArchiveExecutable({
-          carrier: "pe",
-          layout: "2.1",
-          pythonVersion: 310,
-          members: paths.map((name) => ({
+        python310Archive(
+          "pe",
+          paths.map((name) => ({
             name,
             typeCode: "x",
             compress: true,
             payload: bytes,
           })),
-        }),
+        ),
     ],
   ])(
     "charges an oversized %s map to the map count before opening it",
@@ -2504,16 +2478,19 @@ const binaryPlist = (key: string, value: Buffer): Buffer =>
 const plistObject = (type: number, length: number, body: Buffer): Buffer =>
   Buffer.concat([Buffer.from([(type << 4) | 0x0f, 0x10, length]), body]);
 
-const textEncodingFixture = () => {
-  const marker = "-----BEGIN PRIVATE KEY-----\n";
-  const inlineMap = `//${INLINE_MAP_PREFIX}${Buffer.from(
+const emptyModuleSourceMap = (): Buffer =>
+  Buffer.from(
     JSON.stringify({
       version: 3,
       sources: ["src/app.ts"],
       sourcesContent: ["export {};"],
       mappings: "",
     }),
-  ).toString("base64")}`;
+  );
+
+const textEncodingFixture = () => {
+  const marker = "-----BEGIN PRIVATE KEY-----\n";
+  const inlineMap = `//${INLINE_MAP_PREFIX}${emptyModuleSourceMap().toString("base64")}`;
 
   const utf16 = (text: string, order: "le" | "be"): Buffer => {
     const little = Buffer.from(`\ufeff${text}`, "utf16le");
@@ -2965,15 +2942,10 @@ describe("ReleaseExposureReader text encodings roles and identity", () => {
     ]);
     await writeFile(
       join(root, "app.exe"),
-      cArchiveExecutable({
-        carrier: "pe",
-        layout: "2.1",
-        pythonVersion: 310,
-        members: [
-          { name: "debug.map", typeCode: "x", compress: false, payload: map },
-          { name: "debug.map", typeCode: "x", compress: false, payload: map },
-        ],
-      }),
+      python310Archive("pe", [
+        { name: "debug.map", typeCode: "x", compress: false, payload: map },
+        { name: "debug.map", typeCode: "x", compress: false, payload: map },
+      ]),
     );
     const scanned = await inspect(root);
     expect(scanned.source_maps.unparsed).toBe(2);
@@ -3006,12 +2978,10 @@ describe("ReleaseExposureReader text encodings roles and identity", () => {
       };
       await writeFile(
         join(root, "app.exe"),
-        cArchiveExecutable({
-          carrier: "pe",
-          layout: "2.1",
-          pythonVersion: 310,
-          members: order === "before" ? [script, ...maps] : [...maps, script],
-        }),
+        python310Archive(
+          "pe",
+          order === "before" ? [script, ...maps] : [...maps, script],
+        ),
       );
       const scanned = await inspect(root);
       expect(scanned.source_maps.unparsed).toBe(2);
@@ -3145,19 +3115,14 @@ describe("ReleaseExposureReader text encodings existing encodings", () => {
     const wide = plistObject(6, marker.length, utf16(marker, "be").subarray(2));
     await writeFile(
       join(root, "app.exe"),
-      cArchiveExecutable({
-        carrier: "pe",
-        layout: "2.1",
-        pythonVersion: 310,
-        members: [
-          {
-            name: "Localizable.strings",
-            typeCode: "x",
-            compress: true,
-            payload: binaryPlist("key", wide),
-          },
-        ],
-      }),
+      python310Archive("pe", [
+        {
+          name: "Localizable.strings",
+          typeCode: "x",
+          compress: true,
+          payload: binaryPlist("key", wide),
+        },
+      ]),
     );
     const { texts, members } = await visited(root);
     expect(texts.join("")).toContain(marker);
@@ -3434,19 +3399,14 @@ describe("ReleaseExposureReader source spellings", () => {
     const file = join(root, "app.exe");
     await writeFile(
       file,
-      cArchiveExecutable({
-        carrier: "pe",
-        layout: "2.1",
-        pythonVersion: 310,
-        members: [
-          {
-            name: "docs\\notes.txt",
-            typeCode: "x",
-            compress: true,
-            payload: Buffer.from(key),
-          },
-        ],
-      }),
+      python310Archive("pe", [
+        {
+          name: "docs\\notes.txt",
+          typeCode: "x",
+          compress: true,
+          payload: Buffer.from(key),
+        },
+      ]),
     );
     const scanned = await inspect(file);
     expect(scanned.text_members).toEqual({ scanned: 1, skipped: 0 });
@@ -3679,19 +3639,14 @@ describe("ReleaseExposureReader native members named as maps", () => {
     const file = join(root, "release.map");
     await writeFile(
       file,
-      cArchiveExecutable({
-        carrier: "elf",
-        layout: "2.1",
-        pythonVersion: 310,
-        members: [
-          {
-            name: "notes",
-            typeCode: "x",
-            compress: false,
-            payload: Buffer.from("plain\n"),
-          },
-        ],
-      }),
+      python310Archive("elf", [
+        {
+          name: "notes",
+          typeCode: "x",
+          compress: false,
+          payload: Buffer.from("plain\n"),
+        },
+      ]),
     );
     const scanned = await inspect(file);
     expect(scanned.native_images).toMatchObject([
@@ -3709,21 +3664,16 @@ describe("ReleaseExposureReader native members named as maps", () => {
     const file = join(root, "app");
     await writeFile(
       file,
-      cArchiveExecutable({
-        carrier: "elf",
-        layout: "2.1",
-        pythonVersion: 310,
-        members: [
-          {
-            name,
-            typeCode: "x",
-            compress: true,
-            payload: pe(0x8664, 64, 0x0002, false, {
-              pdbPath: "C:\\build\\payload.pdb",
-            }),
-          },
-        ],
-      }),
+      python310Archive("elf", [
+        {
+          name,
+          typeCode: "x",
+          compress: true,
+          payload: pe(0x8664, 64, 0x0002, false, {
+            pdbPath: "C:\\build\\payload.pdb",
+          }),
+        },
+      ]),
     );
     const scanned = await inspect(root);
     expect(scanned.pdb).toMatchObject({
@@ -3948,21 +3898,16 @@ it("keeps encrypted text-named PyInstaller members unclassified", async () => {
           payload: Buffer.from("key"),
           compress: false,
         },
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [
-              {
-                name: "payload.json",
-                typeCode: 2,
-                body: Buffer.from("opaque"),
-              },
-            ],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [
+            {
+              name: "payload.json",
+              typeCode: 2,
+              body: Buffer.from("opaque"),
+            },
+          ],
+        }),
       ],
     }),
   );
@@ -4536,14 +4481,7 @@ const inspect = async (path: string, admission?: AsarHeaderAdmission) => {
 };
 
 describe("ReleaseExposureReader inline map reads", () => {
-  const map = Buffer.from(
-    JSON.stringify({
-      version: 3,
-      sources: ["src/app.ts"],
-      sourcesContent: ["export {};"],
-      mappings: "",
-    }),
-  ).toString("base64");
+  const map = emptyModuleSourceMap().toString("base64");
 
   const dataUrl = `data:application/json;base64,${map}`;
 
@@ -4689,14 +4627,7 @@ describe("ReleaseExposureReader inline map reads", () => {
 });
 
 describe("ReleaseExposureReader Bun module loaders", () => {
-  const inlineMap = Buffer.from(
-    JSON.stringify({
-      version: 3,
-      sources: ["src/app.ts"],
-      sourcesContent: ["export {};"],
-      mappings: "",
-    }),
-  ).toString("base64");
+  const inlineMap = emptyModuleSourceMap().toString("base64");
 
   it.each([
     ["js", 1, "exposed"],
@@ -4805,14 +4736,7 @@ describe("ReleaseExposureReader text-named scripts past the allowance", () => {
 });
 
 describe("ReleaseExposureReader Node shebang scripts", () => {
-  const dataUrl = `data:application/json;base64,${Buffer.from(
-    JSON.stringify({
-      version: 3,
-      sources: ["src/app.ts"],
-      sourcesContent: ["export {};"],
-      mappings: "",
-    }),
-  ).toString("base64")}`;
+  const dataUrl = `data:application/json;base64,${emptyModuleSourceMap().toString("base64")}`;
 
   const script = (shebang: string): string =>
     `${shebang}\nrun();\n//# sourceMappingURL=${dataUrl}\n`;
@@ -4965,6 +4889,39 @@ describe("ReleaseExposureReader Node shebang scripts", () => {
     expect(scanned.source_maps).toMatchObject({ embedded: 0, skipped: 0 });
   });
 });
+
+it.each([
+  ["#!/usr/bin/env -S -ia custom node", 1],
+  ["#!/usr/bin/env -S -iacustom node", 1],
+  ["#!/usr/bin/env -S -a custom node", 1],
+  ["#!/usr/bin/env -S --argv0 custom node", 1],
+  ["#!/usr/bin/env -S --argv0=custom node", 1],
+  ["#!/usr/bin/env -S -ia node deno", 0],
+  ["#!/usr/bin/env -S -iu NODE_OPTIONS node", 1],
+  ["#!/usr/bin/env -S -iuNODE_OPTIONS node", 1],
+  ["#!/usr/bin/env -S -iC /srv/app node", 1],
+  ["#!/usr/bin/env -S -iC/srv/app node", 1],
+  ["#!/usr/bin/env -S -u -v node", 1],
+  ["#!/usr/bin/env -S MODE=production -i node", 0],
+  ["#!/usr/bin/env -S MODE=production -u NODE_OPTIONS node", 0],
+  ["#!/usr/bin/env -S MODE=production -- node", 0],
+  ["#!/usr/bin/env -S -iu node deno", 0],
+] as const)(
+  "classifies env option ownership in %j",
+  async (shebang, embedded) => {
+    const root = await createTestTempDirectory("rea-release-env-operands-");
+    const map = embeddedSourceMap().toString("base64");
+    await writeFile(
+      join(root, "runner"),
+      `${shebang}\nrun();\n//# sourceMappingURL=data:application/json;base64,${map}\n`,
+    );
+    const scanned = await inspect(root);
+    expect(scanned.source_maps).toMatchObject({ embedded, skipped: 0 });
+    expect(sourceMapSourcesStatus(scanned)).toBe(
+      embedded === 1 ? "exposed" : "not_observed",
+    );
+  },
+);
 
 describe("ReleaseExposureReader env -S programs named by a variable", () => {
   const script = (shebang: string): string =>
@@ -5236,14 +5193,7 @@ describe("ReleaseExposureReader map target allowance", () => {
 describe("ReleaseExposureReader script roles over a .map name", () => {
   it("reads a .map script an HTML file loads as JavaScript", async () => {
     const root = await createTestTempDirectory("rea-release-exposure-html-");
-    const map = Buffer.from(
-      JSON.stringify({
-        version: 3,
-        sources: ["src/app.ts"],
-        sourcesContent: ["export {};"],
-        mappings: "",
-      }),
-    ).toString("base64");
+    const map = emptyModuleSourceMap().toString("base64");
     await writeFile(
       join(root, "index.html"),
       '<script src="main.map"></script>',
@@ -5311,14 +5261,7 @@ describe("ReleaseExposureReader script roles over a .map name", () => {
 });
 
 describe("ReleaseExposureReader HTML script references", () => {
-  const inlineMap = `//${INLINE_MAP_PREFIX}${Buffer.from(
-    JSON.stringify({
-      version: 3,
-      sources: ["src/app.ts"],
-      sourcesContent: ["export {};"],
-      mappings: "",
-    }),
-  ).toString("base64")}\n`;
+  const inlineMap = `//${INLINE_MAP_PREFIX}${emptyModuleSourceMap().toString("base64")}\n`;
 
   const directory = async (
     files: Readonly<Record<string, string>>,
@@ -5881,14 +5824,7 @@ it("keeps a distinct normalized sibling linker map beside a declared one", async
 
 describe("ReleaseExposureReader expanded package member identity", () => {
   // Split so the test file does not end with a map directive of its own.
-  const inlineMapScript = `//# ${"sourceMappingURL"}=data:application/json;base64,${Buffer.from(
-    JSON.stringify({
-      version: 3,
-      sources: ["src/app.ts"],
-      sourcesContent: ["export {};"],
-      mappings: "",
-    }),
-  ).toString("base64")}\n`;
+  const inlineMapScript = `//# ${"sourceMappingURL"}=data:application/json;base64,${emptyModuleSourceMap().toString("base64")}\n`;
 
   it("matches an on-disk page's script target inside an expanded ASAR", async () => {
     const root = await createTestTempDirectory("rea-expanded-script-target-");
@@ -5918,14 +5854,7 @@ describe("ReleaseExposureReader expanded package member identity", () => {
       asarArchive([
         {
           name: "app.js.data",
-          bytes: Buffer.from(
-            JSON.stringify({
-              version: 3,
-              sources: ["src/app.ts"],
-              sourcesContent: ["export {};"],
-              mappings: "",
-            }),
-          ),
+          bytes: emptyModuleSourceMap(),
         },
       ]),
     );

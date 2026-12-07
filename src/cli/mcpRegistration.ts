@@ -319,6 +319,7 @@ const executeRegistration = async (
           signal,
           resources,
           platform,
+          environment,
         ),
       };
     })

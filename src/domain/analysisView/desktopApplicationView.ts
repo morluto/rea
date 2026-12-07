@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   desktopApplicationSchema,
@@ -26,9 +27,9 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
+import { createSummaryTextBound } from "./analysisViewText.js";
 import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
 import { ok } from "../result.js";
-import { evidenceFileTarget } from "../evidence.js";
 
 // Bound diagnostic context independently of the retained report size. Previews
 // are display values; stable file IDs select the original paths and all issues.
@@ -38,13 +39,6 @@ const DIAGNOSTIC_PREVIEW_UNITS = 256;
 const hasProbeIssues = (file: {
   readonly issues: readonly string[];
 }): boolean => file.issues.length > 0;
-
-const diagnosticTextPreview = (value: string) => {
-  let end = Math.min(value.length, DIAGNOSTIC_PREVIEW_UNITS);
-  const last = value.charCodeAt(end - 1);
-  if (end < value.length && last >= 0xd800 && last <= 0xdbff) end--;
-  return { text: value.slice(0, end), truncated: end < value.length };
-};
 
 const page = {
   kind: z.literal("desktop-application"),
@@ -147,6 +141,7 @@ export const desktopSummarySchema = z.strictObject({
   deferred_probes: z.array(desktopDeferredProbeSchema),
 });
 
+type DesktopSummary = z.output<typeof desktopSummarySchema>;
 type DesktopCollection = z.infer<typeof desktopViewRequestSchema>["collection"];
 type DesktopViewRow = DesktopApplication[DesktopCollection][number];
 
@@ -168,19 +163,19 @@ export const projectDesktopApplicationView = (
   const parsed = readDesktopApplication(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
-  const subject = evidenceFileTarget(parent);
-  if (
-    subject === undefined ||
-    subject.format !== "directory" ||
-    subject.sha256 !== report.root.snapshot_sha256
-  )
+  const target = parent.subject?.identity;
+  const unobserved =
+    target?.kind === "unknown" && target.reason === "not-observed";
+  const legacySnapshot =
+    (target?.kind === "directory" ||
+      (target?.kind === "file" && target.format === "directory")) &&
+    target.sha256 === report.root.snapshot_sha256;
+  if (!unobserved && !legacySnapshot)
     return invalidAnalysisViewSubject(
       "Parent must identify the same examined directory snapshot.",
     );
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_desktop_application" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_desktop_application"),
     artifact: { path: report.root.path, sha256: report.root.snapshot_sha256 },
     limitations: [...new Set([...parent.limitations, ...report.limitations])],
     unknowns: [
@@ -194,7 +189,7 @@ export const projectDesktopApplicationView = (
   };
   if (view.kind === "summary") {
     const byId = new Map<string, string>();
-    const probeIssues: z.infer<typeof desktopSummarySchema>["probe_issues"] = {
+    const probeIssues: DesktopSummary["probe_issues"] = {
       file_count: 0,
       issue_count: 0,
       preview: [],
@@ -210,15 +205,14 @@ export const projectDesktopApplicationView = (
       if (probeIssues.preview.length === DIAGNOSTIC_PREVIEW_FILES) continue;
       const firstIssue = file.issues[0];
       if (firstIssue === undefined) continue;
-      const path = diagnosticTextPreview(file.path);
-      const issue = diagnosticTextPreview(firstIssue);
+      const text = createSummaryTextBound(DIAGNOSTIC_PREVIEW_UNITS);
       probeIssues.preview.push({
         file_id: file.file_id,
-        path_preview: path.text,
+        path_preview: text.clip(file.path),
         read_status: file.read_status,
         issue_count: file.issues.length,
-        first_issue_preview: issue.text,
-        text_truncated: path.truncated || issue.truncated,
+        first_issue_preview: text.clip(firstIssue),
+        text_truncated: text.truncated,
       });
     }
     probeIssues.preview_truncated =
@@ -233,14 +227,8 @@ export const projectDesktopApplicationView = (
           .map((id) => byId.get(id) ?? id),
       };
     };
-    const groups = new Map<
-      string,
-      {
-        operation: DesktopApplication["next_probes"][number]["operation"];
-        count: number;
-        example: DesktopApplication["next_probes"][number];
-      }
-    >();
+    type ProbeGroup = DesktopSummary["next_probe_groups"][number];
+    const groups = new Map<ProbeGroup["operation"], ProbeGroup>();
     for (const probe of report.next_probes) {
       const group = groups.get(probe.operation);
       if (group === undefined)

@@ -54,6 +54,7 @@ const parent = createEvidence(
 );
 
 it("bounds each summary sample by bytes and pages the rest", async () => {
+  const residualPaths = extraction(16).cleanup.residual_paths;
   const summary = await inspectAnalysisView({
     source: { kind: "inline", evidence: parent },
     view: { kind: "summary" },
@@ -64,7 +65,7 @@ it("bounds each summary sample by bytes and pages the rest", async () => {
     summary: {
       cleanup: {
         verified: false,
-        residual_paths: { items: expect.any(Array), omitted: 12 },
+        residual_paths: { items: residualPaths.slice(0, 4), omitted: 12 },
       },
     },
   });
@@ -78,6 +79,7 @@ it("bounds each summary sample by bytes and pages the rest", async () => {
   });
   if (!paged.ok) throw paged.error;
   expect(paged.value.normalized_result).toMatchObject({
+    items: residualPaths,
     coverage: { total: 16, exhausted: true },
   });
 });

@@ -12,6 +12,7 @@ import {
 } from "./KunaAdmission.js";
 import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
 import type { JsonValue } from "../domain/jsonValue.js";
+import { AnalysisTimeoutError } from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import type {
@@ -26,6 +27,7 @@ import {
   KUNA_VERSION_PROBE_REMEDIATION,
 } from "./KunaRelease.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { absoluteCallerSelection } from "../filesystem/callerPath.js";
 import { kunaCacheLocationSettings } from "./KunaConfiguration.js";
 
 /** Settings setup writes into a client registration. */
@@ -36,6 +38,8 @@ export const KUNA_REGISTRATION_SETTINGS = [
   "REA_KUNA_PROJECT_TIMEOUT_MS",
   "REA_KUNA_TIMEOUT_MS",
   "REA_KUNA_JOBS",
+  "KUNA_SPECS",
+  "SLEIGHHOME",
 ] as const;
 
 // These affect readiness when they select a cache root. Setup leaves them
@@ -98,7 +102,12 @@ export const inspectKunaProvider = async (
     registrationEnvironment: Object.fromEntries(
       KUNA_REGISTRATION_SETTINGS.flatMap((name) => {
         const setting = environment[name];
-        return setting === undefined ? [] : [[name, setting]];
+        if (setting === undefined) return [];
+        const value =
+          name === "KUNA_SPECS" || name === "SLEIGHHOME"
+            ? absoluteCallerSelection(setting, platform)
+            : setting;
+        return [[name, value]];
       }),
     ),
     checks: [
@@ -230,6 +239,25 @@ const probeCleanupFailure = (
   kunaResources: KunaResourceScope,
   kunaInstallationDialect: (typeof import("./KunaCommand.js"))["kunaInstallationDialect"],
 ): DoctorProviderCheck => {
+  // A selected spec tree that cannot be read within kuna.function_timeout_ms
+  // is a failed Kuna check, not a failed doctor run.
+  if (cause instanceof AnalysisTimeoutError) {
+    const check = {
+      name: "version",
+      ok: false,
+      code: "provider_timeout",
+      detail: cause.userMessage ?? cause.message,
+      remediation: cause.remediationAction ?? null,
+      classification: "runtime_failure",
+    } as const;
+    return cause.cleanupIncomplete
+      ? cleanupIncompleteCheck(
+          { ...check, code: "cleanup_incomplete" },
+          cause.diagnostics,
+          cause.cleanupResources,
+        )
+      : { ...check, details: { timeout_ms: cause.timeoutMs } };
+  }
   let recognised = true;
   const failure = classifyProviderFailure(
     cause,

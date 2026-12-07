@@ -31,13 +31,17 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Native binary investigation](guides/native/native-investigation.md)
 - [Go binary build metadata](guides/native/go-binaries.md)
 - [DWARF compile units](guides/native/dwarf-units.md)
+- [Native toolchain identification](guides/native/native-toolchain.md)
 - [Offline binary diagnostics](guides/native/binary-diagnostics.md)
+- [YARA rule matches](guides/native/yara-matches.md)
 - [ELF separate debug files](guides/native/elf-debug-link.md)
 - [ELF and Mach-O initializer functions](guides/native/native-initializers.md)
 - [ELF unwind function ranges](guides/native/elf-unwind-ranges.md)
+- [Mach-O function starts and data in code](guides/native/macho-function-starts.md)
 - [Linux kernel build config](guides/native/kernel-build-config.md)
 - [Recorded crash evidence](guides/native/recorded-crashes.md)
 - [Windows Shell Link shortcuts](guides/native/windows-shortcut.md)
+- [UniFFI libraries](guides/native/uniffi-libraries.md)
 - [Acquired NTFS metadata](guides/native/ntfs-metadata.md)
 - [Binary hardening](binary-hardening.md)
 - [ELF note tables](elf-notes.md)
@@ -50,6 +54,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [PE overlay](guides/native/pe-overlay.md)
 - [Match native functions across builds](native-function-matching.md)
 - [Rust binary dependency metadata](rust-binaries.md)
+- [LabVIEW RSRC containers](guides/native/labview-analysis.md)
 - [Static CUDA and HIP code objects](gpu-code-objects.md)
 
 ## JavaScript and Electron
@@ -87,6 +92,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [ADB device inspection and acquisition](guides/android/adb-device-analysis.md)
 - [Flutter build identification](guides/android/flutter-analysis.md)
 - [Android boot and vendor_boot images](android-boot-image.md)
+- [Android DTBO partition images](android-dtbo.md)
 - [APK signature schemes](apk-signature.md)
 
 ## Apple applications
@@ -99,21 +105,33 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Managed-code analysis](guides/managed/managed-code-analysis.md)
 - [NuGet packages](guides/managed/nuget-nupkg.md)
 - [VS Code extension packages](guides/managed/vsix-package.md)
+- [.NET resource sets](guides/managed/dotnet-resources.md)
+- [WPF BAML documents](guides/managed/baml.md)
+- [Protobuf descriptors in .NET assemblies](guides/managed/protobuf-descriptors.md)
+- [Feature inventory of .NET assemblies](guides/managed/feature-inventory.md)
 - [.NET single-file bundles](dotnet-bundles.md)
 - [IL2CPP metadata](il2cpp-metadata.md)
 
 ## Firmware
 
 - [Firmware analysis](guides/firmware/firmware-analysis.md)
+- [Firmware interrupt and trap vector tables](guides/firmware/firmware-vector-tables.md)
+- [Firmware CPU and load-base candidates](guides/firmware/firmware-architecture-candidates.md)
+- [Firmware MMIO access disassembly](guides/firmware/firmware-mmio.md)
+- [Non-MMIO hardware instruction channels](guides/firmware/hardware-instruction-channels.md)
 - [Android OTA update payloads](guides/firmware/android-ota-payload.md)
 - [Android Verified Boot vbmeta images](guides/firmware/android-vbmeta.md)
 - [Android sparse images](guides/firmware/android-sparse-image.md)
 - [UBI images](guides/firmware/ubi-images.md)
 - [Flattened devicetree inspection](devicetree.md)
 - [ESP flash images](esp-flash-image.md)
+- [ESP-IDF NVS partitions](guides/firmware/esp-nvs.md)
 - [ESP images](esp-image.md)
 - [U-Boot FIT images](fit-images.md)
+- [Flash SWF files](guides/artifacts/swf-artifacts.md)
 - [Qualcomm MBN images](guides/firmware/qualcomm-mbn-images.md)
+- [Image4 containers](guides/apple/image4-containers.md)
+- [MCUboot images](guides/firmware/mcuboot-images.md)
 - [Intel HEX and S-record images](hex-records.md)
 - [UF2 and DfuSe images](uf2-dfuse.md)
 - [U-Boot legacy uImage containers](uimage.md)
@@ -140,13 +158,21 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Godot PCK archives](godot-pck.md)
 - [UnityFS AssetBundle archives](unityfs.md)
 - [iNES containers](ines-containers.md)
+- [Game Boy ROMs](guides/firmware/game-boy-roms.md)
+- [Game Boy Advance ROMs](guides/firmware/gba-roms.md)
 - [Nintendo DS ROMs](guides/firmware/nds-roms.md)
+- [Sega Mega Drive ROMs](guides/firmware/mega-drive-roms.md)
+- [Nintendo 64 ROMs](guides/firmware/n64-roms.md)
+- [PlayStation executables](guides/firmware/psx-exe.md)
 - [WeChat mini-program wxapkg archives](wxapkg.md)
 - [macOS flat installer packages](macos-pkg.md)
 - [ISO 9660 disc images](guides/firmware/iso9660-images.md)
 - [tar and gzip-compressed tar archives](tar-archives.md)
+- [Unix ar archives](guides/artifacts/ar-archives.md)
+- [MetaTrader compiled programs (EX4 and EX5)](guides/artifacts/mql-programs.md)
 - [Nintendo Switch NSO and NRO executables](guides/firmware/switch-executables.md)
 - [GPU asset headers: DDS, GLB, KTX and KTX2](gpu-asset-headers.md)
+- [Media asset headers: Ogg Opus, RIFF/XMA2, Bink 2 and Vulkan pipeline cache](media-asset-headers.md)
 
 ## WebAssembly
 
@@ -161,6 +187,11 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [SQLite database snapshots](guides/data/sqlite-databases.md)
 - [Recorded packet capture inspection](guides/data/packet-captures.md)
 - [Packet capture summaries](guides/data/pcap-analysis.md)
+- [Offline Windows event logs](guides/data/evtx-archives.md)
+
+## Audit logs
+
+- [Kubernetes audit logs](guides/artifacts/kubernetes-audit-logs.md)
 
 ## Process capture and instrumentation
 
@@ -198,6 +229,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Settings and recovery](reference/limits-and-recovery.md)
 - [REA limit inventory](reference/rea-limit-inventory.md)
 - [MCP tool design](development/tool-design.md)
+- [Adding an artifact format](development/artifact-formats.md)
 - [Testing REA](development/testing.md)
 - [Client and agent verification](development/client-verification.md)
 - [Reconstruction readiness conformance](development/reconstruction-readiness.md)

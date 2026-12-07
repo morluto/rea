@@ -7,7 +7,10 @@ import {
 import { EnhancedTools } from "../../../src/application/EnhancedTools.js";
 import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
 import { ok } from "../../../src/domain/result.js";
-import { createFixtureProviderIdentity } from "../../fixtures/analysisExecution.js";
+import {
+  noProviderEffects,
+  createFixtureProviderIdentity,
+} from "../../fixtures/analysisExecution.js";
 import {
   createBinarySessionTargets,
   createTestBinarySession,
@@ -16,15 +19,7 @@ import { expect, it } from "vitest";
 
 const identity = createFixtureProviderIdentity();
 
-const effects = {
-  mutatesArtifact: false,
-  launchesProcess: false,
-  mayShowUi: false,
-  mayAccessNetwork: false,
-  mayWriteFilesystem: false,
-  changesPermissions: false,
-  requiresRoot: false,
-} as const;
+const effects = noProviderEffects();
 
 it("links backward caller observations into workflow Evidence without a document", async () => {
   const forward = {

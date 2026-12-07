@@ -2,7 +2,13 @@ import { expect, it } from "vitest";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { machoImage } from "../../../../src/artifacts/apple/MachoImage.fixture.js";
+import {
+  buildVersionCommand,
+  dylibCommand,
+  LC,
+  machoImage,
+  segmentCommand,
+} from "../../../../src/artifacts/apple/MachoImage.fixture.js";
 import { inspectionImage } from "../../../../src/native/NativeMachoInspection.fixture.js";
 import { NativeMacOSProvider } from "../../../../src/native/NativeMacOSProvider.js";
 import {
@@ -27,14 +33,56 @@ const unbackedTextDiagnostic =
 const dyldDiagnosticOutput = (path: string, diagnostic: string): string =>
   `${path} [arm64]:\n   ${diagnostic}\n`;
 
-const makeTarget = async (name: string, fileType = 2, uuid = false) => {
+const makeTarget = async (
+  name: string,
+  fileType = 2,
+  uuid = false,
+  commands?: readonly Uint8Array[],
+) => {
   const directory = await createTestTempDirectory("rea-macho-uuid-test-");
   const path = join(directory, name);
   await writeFile(
     path,
-    inspectionImage({ fileType, ...(uuid ? {} : { uuids: [] }) }),
+    inspectionImage({
+      fileType,
+      ...(uuid ? {} : { uuids: [] }),
+      ...(commands === undefined ? {} : { commands }),
+    }),
   );
   return nativeMachoTargetForFile(path);
+};
+
+const segCountDiagnostic =
+  "chained fixups, seg_count does not match number of segments";
+
+// seg_count does not count the __DWARF segment after __LINKEDIT.
+const trailingDwarfChainedImage = (): readonly Uint8Array[] => {
+  const text = segmentCommand({
+    name: "__TEXT",
+    vmaddr: 0x100000000n,
+    vmsize: 8192n,
+  });
+  new DataView(text.buffer).setBigUint64(48, 8192n, true);
+  const chainedFixups = new Uint8Array(16);
+  const chainedView = new DataView(chainedFixups.buffer);
+  chainedView.setUint32(0, LC.DYLD_CHAINED_FIXUPS, true);
+  chainedView.setUint32(4, chainedFixups.length, true);
+  const build = buildVersionCommand(1);
+  const buildView = new DataView(build.buffer);
+  buildView.setUint32(12, 0x000d0000, true);
+  buildView.setUint32(16, 0x000e0200, true);
+  return [
+    text,
+    segmentCommand({
+      name: "__LINKEDIT",
+      vmaddr: 0x100002000n,
+      vmsize: 4096n,
+    }),
+    segmentCommand({ name: "__DWARF", vmaddr: 0x100003000n, vmsize: 4096n }),
+    chainedFixups,
+    dylibCommand(LC.LOAD_DYLIB, "/usr/lib/libSystem.B.dylib"),
+    build,
+  ];
 };
 
 class UuidlessDyldRunner implements NativeCommandRunner {
@@ -355,10 +403,14 @@ it("delivers partial UUID-less inspection Evidence through production MCP", asyn
   });
 });
 
-it.each(["unknown platform", "old arm64e bind opcodes not supported"])(
-  "keeps nm exports and the load table when dyld_info refuses the slice with %s",
-  async (diagnostic) => {
-    const target = await makeTarget("refused-slice", 2, true);
+it.each([
+  { diagnostic: "unknown platform", commands: undefined },
+  { diagnostic: "old arm64e bind opcodes not supported", commands: undefined },
+  { diagnostic: segCountDiagnostic, commands: trailingDwarfChainedImage() },
+])(
+  "keeps nm exports and the load table when dyld_info refuses the slice with $diagnostic",
+  async ({ diagnostic, commands }) => {
+    const target = await makeTarget("refused-slice", 2, true, commands);
     const runner = new UuidlessDyldRunner(diagnostic);
     const result = await new NativeMacOSProvider({}, runner, "darwin")
       .createClient(target)
@@ -396,5 +448,22 @@ it.each(["unknown platform", "old arm64e bind opcodes not supported"])(
         args: ["-gjU", "--no-dyldinfo", "-arch", "arm64", target.path],
       },
     ]);
+    if (commands !== undefined) {
+      expect(result.value.result).toMatchObject({
+        load_commands: {
+          items: expect.arrayContaining([
+            expect.objectContaining({ kind: "LC_DYLD_CHAINED_FIXUPS" }),
+          ]),
+        },
+        segments: {
+          items: expect.arrayContaining([
+            expect.objectContaining({ name: "__DWARF" }),
+          ]),
+        },
+      });
+      expect(result.value.limitations.join("\n")).not.toContain(
+        "chained-fixup import table",
+      );
+    }
   },
 );

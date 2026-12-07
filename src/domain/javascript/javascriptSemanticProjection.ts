@@ -37,8 +37,7 @@ import {
   isErasedJavaScriptDeclaration,
   isTypeOnlyExportDeclaration,
   isTypeOnlyExportSpecifier,
-  isTypeOnlyImportDeclaration,
-  isTypeOnlyImportSpecifier,
+  isTypeOnlyImport,
   semanticImportEqualsSpecifier,
 } from "./javascriptModuleDeclaration.js";
 import {
@@ -344,6 +343,17 @@ const callableName = (node: t.Node, parent: t.Node | null): string | null => {
     t.isIdentifier(parent.id)
   )
     return parent.id.name;
+  if (
+    t.isAssignmentExpression(parent, { operator: "=" }) &&
+    parent.right === node &&
+    t.isMemberExpression(parent.left)
+  )
+    return semanticStaticPropertyKey(
+      parent.left.property,
+      parent.left.computed,
+    );
+  if (t.isObjectProperty(parent) && parent.value === node)
+    return semanticStaticPropertyKey(parent.key, parent.computed);
   return null;
 };
 
@@ -355,7 +365,7 @@ const collectImports = (
     addModuleLink(
       state,
       {
-        kind: isTypeOnlyImportDeclaration(node) ? "type-import" : "import",
+        kind: isTypeOnlyImport(node) ? "type-import" : "import",
         specifier: node.source.value,
         importedName: null,
         localName: null,
@@ -369,9 +379,8 @@ const collectImports = (
       state,
       {
         kind:
-          isTypeOnlyImportDeclaration(node) ||
-          (t.isImportSpecifier(specifier) &&
-            isTypeOnlyImportSpecifier(specifier))
+          isTypeOnlyImport(node) ||
+          (t.isImportSpecifier(specifier) && isTypeOnlyImport(specifier))
             ? "type-import"
             : "import",
         specifier: node.source.value,

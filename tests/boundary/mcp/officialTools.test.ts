@@ -1,9 +1,9 @@
-import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { fixedAnalysisMcpConnector } from "../../fixtures/fixedAnalysisMcpConnector.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { AnalysisOperationPort } from "../../../src/ports/AnalysisProvider.js";
 import { OFFICIAL_TOOL_CONTRACTS } from "../../../src/contracts/officialToolContracts.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
@@ -11,7 +11,6 @@ import { HopperRemoteError } from "../../../src/hopper/HopperErrors.js";
 import { err } from "../../../src/domain/result.js";
 import { observed as ok } from "../../fixtures/analysisExecution.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
-import { createServer } from "../../../src/server/createServer.js";
 import { HopperProvider } from "../../../src/hopper/HopperProvider.js";
 import { parseConfig } from "../../../src/config/parseConfig.js";
 import { silentLogger } from "../../../src/logger.js";
@@ -127,14 +126,7 @@ afterEach(async () => {
   );
 });
 
-const connect = async (analysis: AnalysisOperationPort) => {
-  const server = createServer({ kind: "fixed", analysis });
-  return connectFixtureClient(
-    server,
-    { name: "contract-test", version: "1.0.0" },
-    resources,
-  );
-};
+const connect = fixedAnalysisMcpConnector(resources, "contract-test");
 
 describe("official tool input contracts", () => {
   it("preserves every batch naming destination and rejects malformed own values before dispatch", async () => {
@@ -142,14 +134,11 @@ describe("official tool input contracts", () => {
     const client = await connect({
       execute: (name, arguments_) => {
         invocations.push({ name, arguments_ });
-        return Promise.resolve(ok(null));
+        return Promise.resolve(ok({}));
       },
     });
     const names = JSON.parse('{"0x1000":"entry","__proto__":"other"}');
-    await client.callTool({
-      name: "set_addresses_names",
-      arguments: { names },
-    });
+    await callOk(client, "set_addresses_names", { names });
     expect(invocations).toEqual([
       { name: "set_addresses_names", arguments_: { names } },
     ]);
@@ -176,7 +165,7 @@ describe("official tool input contracts", () => {
     const client = await connect({
       execute: (name, arguments_) => {
         invocations.push({ name, arguments_ });
-        return Promise.resolve(ok(null));
+        return Promise.resolve(ok({}));
       },
     });
     const { tools } = await client.listTools();

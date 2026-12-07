@@ -32,6 +32,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -48,11 +49,13 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
@@ -66,10 +69,6 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.stream.JsonWriter;
 
-import generic.concurrent.ConcurrentQ;
-import generic.concurrent.ConcurrentQBuilder;
-import generic.concurrent.GThreadPool;
-import generic.concurrent.QResult;
 import ghidra.app.cmd.function.ApplyFunctionSignatureCmd;
 import ghidra.app.cmd.function.FunctionRenameOption;
 import ghidra.app.util.cparser.C.CParser;
@@ -80,7 +79,6 @@ import ghidra.app.decompiler.DecompileResults;
 import ghidra.app.decompiler.DecompiledFunction;
 import ghidra.app.decompiler.ClangCaseToken;
 import ghidra.app.decompiler.ClangNode;
-import ghidra.app.decompiler.parallel.DecompilerCallback;
 import ghidra.framework.Application;
 import ghidra.app.util.bin.format.pdb.PdbParserConstants;
 import ghidra.app.util.opinion.ElfLoader;
@@ -254,32 +252,43 @@ public final class ReaGhidraBridge extends HeadlessScript {
     // observe. A miss only repeats a decompile, and soft references release
     // entries under heap pressure. Ghidra's own panel keeps 10 by default.
     private static final int DECOMPILE_RESULT_ENTRIES = 32;
-    /** Decompiler processes kept between read-ahead windows of one workflow. */
-    private DecompilerCallback<DecompileResults> decompileAheadWorkers;
-    /** REA's own threads, so read-ahead never resizes or queues on Ghidra's shared pools. */
-    private GThreadPool decompileAheadThreads;
+    /**
+     * Read-ahead: functions a workflow will request next, decompiled in the
+     * background by REA's own worker threads, each with its own decompiler
+     * process. The carrying request never waits for them; it decompiles its own
+     * function on the session decompiler. A later request takes a finished
+     * result, waits for one that is running, or decompiles a queued one itself.
+     * Guarded by decompileAheadLock.
+     */
+    private final ArrayDeque<AheadTask> decompileAheadQueue = new ArrayDeque<>();
+    private final LinkedHashMap<DecompileCacheKey, AheadTask> decompileAheadTasks = new LinkedHashMap<>();
+    /**
+     * Tasks a worker has started, including one a request has removed from
+     * the map while it waits. Disposal must still cancel that monitor.
+     */
+    private final Set<AheadTask> decompileAheadActive =
+        Collections.newSetFromMap(new IdentityHashMap<>());
+    private int decompileAheadLiveWorkers;
+    // Advanced by disposal: workers of an older generation stop, and their
+    // results are never served, so an edit or option change cannot reuse them.
+    private long decompileAheadGeneration;
     private static final int DECOMPILE_AHEAD_WORKERS = 8;
     // A hint beyond the retained results would evict the window's own first
     // results before their requests arrive, so later selectors are ignored.
     private static final int DECOMPILE_AHEAD_WINDOW = DECOMPILE_RESULT_ENTRIES;
     // Fixed: read-ahead serves consecutive requests of one workflow, which
-    // arrive milliseconds apart. After this idle time the pooled native
-    // decompiler processes are released; a later window starts them again.
+    // arrive milliseconds apart. A worker idle this long closes its native
+    // decompiler process and exits; a later window starts workers again.
     private static final long DECOMPILE_AHEAD_IDLE_MILLIS = 30_000;
+    // Disposal cancels running decompiles, which end promptly; this bounds the
+    // wait for their workers before an edit or shutdown continues.
+    private static final long DECOMPILE_AHEAD_STOP_MILLIS = 10_000;
     private final Object decompileAheadLock = new Object();
-    private final ScheduledExecutorService decompileAheadReaper =
-        Executors.newSingleThreadScheduledExecutor(task -> {
-            Thread thread = new Thread(task, "REA decompile read-ahead reaper");
-            thread.setDaemon(true);
-            return thread;
-        });
-    private ScheduledFuture<?> decompileAheadIdleRelease;
-    /**
-     * The read-ahead result for the request that carried the window: that
-     * request consumes it whatever its outcome instead of decompiling again.
-     */
-    private DecompileCacheKey decompileAheadForegroundKey;
-    private DecompileResults decompileAheadForeground;
+    private final ExecutorService decompileAheadThreads = Executors.newCachedThreadPool(task -> {
+        Thread thread = new Thread(task, "REA decompile read-ahead");
+        thread.setDaemon(true);
+        return thread;
+    });
     private boolean existingProject;
     // A refused Program may only report its admission failure to the client.
     private String identityAdmissionFailure;
@@ -367,16 +376,14 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 throw new IOException("Windows Ghidra P0 does not admit metadata recovery or database mutation.");
             analysisExtensions.analyze(descriptor.analysisExtensions, currentProgram, monitor);
             // Read-only sessions keep the discovered limitation but cannot mark blocks volatile.
-            protectLoaderInitializedRelocations(
-                !descriptor.existingProject && descriptor.transport.equals("unix-socket"));
+            protectLoaderInitializedRelocations(!descriptor.readOnly());
             initializeDecompiler();
             checkpointModification = currentProgram.getModificationNumber();
             serve(descriptor);
         }
         finally {
             disposeDecompileAhead();
-            decompileAheadReaper.shutdownNow();
-            if (decompileAheadThreads != null) decompileAheadThreads.shutdownNow();
+            decompileAheadThreads.shutdownNow();
             if (decompiler != null) {
                 decompiler.dispose();
                 decompiler = null;
@@ -421,9 +428,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
             JsonObject endpoint = new JsonObject();
             endpoint.addProperty("host", "127.0.0.1");
             endpoint.addProperty("port", address.getPort());
-            // The Windows native reader refuses a file while a writer still
-            // owns it. Closing CREATE_NEW publishes the complete record without
-            // requesting rename rights on the retained private directory guard.
+            // Windows publishes in place without requesting rename rights on
+            // the retained private directory guard. The final newline marks
+            // the complete record for a reader that can share the open writer.
             Files.writeString(
                 isWindowsHost() ? endpointPath : pendingPath,
                 GSON.toJson(endpoint) + "\n",
@@ -532,10 +539,12 @@ public final class ReaGhidraBridge extends HeadlessScript {
     }
 
     /**
-     * Read frames while the handler works. This is the bridge's only second
-     * thread: it never touches the Program or the writer. It cancels the
-     * monitor of the request a `cancel` frame names and queues every other
-     * frame in arrival order, so requests still run one at a time.
+     * Read frames while the handler works. This reader never touches the
+     * Program or the writer. It cancels the monitor of the request a
+     * `cancel` frame names, cancels read-ahead for
+     * an `abandon_decompile_read_ahead` frame without waiting for workers,
+     * and queues every other frame in arrival order, so requests still run
+     * one at a time.
      */
     private void readRequests(
             SessionDescriptor descriptor,
@@ -563,6 +572,15 @@ public final class ReaGhidraBridge extends HeadlessScript {
                         // A request that already answered has no monitor left.
                         TaskMonitor active = requestMonitors.get(requireInteger(request.params, "request_id"));
                         if (active != null) active.cancel();
+                        continue;
+                    }
+                    if (request.method.equals("abandon_decompile_read_ahead")) {
+                        requireKeys(request.params, Set.of());
+                        // Not queued behind the handler, and not waited on
+                        // here: the cancel frame for the request that is
+                        // waiting on a taken task must still be read inside
+                        // the client's cancel grace.
+                        cancelDecompileAhead();
                         continue;
                     }
                 }
@@ -648,9 +666,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
             catch (StackOverflowError exhausted) {
                 // Ghidra's data-type code can overflow while holding its database
                 // lock, which then stays held: the Program can no longer be saved
-                // or trusted. Admission bounds caller types (MAX_C_TYPE_DEPTH) so
-                // this is not reachable from caller text; if it happens anyway,
-                // say why and end the session rather than keep serving it.
+                // or trusted. Caller C is parsed on its own stack and a parser
+                // overflow is a type_depth_limit refusal (see parseCallerCText).
+                // An overflow anywhere else still ends the session.
                 writeFailure(writer, request.id, "bridge_exception",
                     "StackOverflowError: Ghidra exhausted its stack and may hold its database lock; this Ghidra session cannot continue");
                 throw exhausted;
@@ -687,8 +705,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 "Ghidra auto-analysis did not complete for this Program"
             );
         }
-        if (descriptor.existingProject && isMutatingOperation(request.method))
-            throw new RequestFailure("method_unavailable", "Existing Ghidra project sessions are read-only");
+        if (descriptor.readOnly() && isMutatingOperation(request.method))
+            throw new RequestFailure("method_unavailable", descriptor.existingProject
+                ? "Existing Ghidra project sessions are read-only"
+                : "Windows P0 does not admit database mutation");
         switch (request.method) {
             case "list_names" -> writeStreamingSuccess(writer, request.id, listNames(request.params));
             case "list_procedures" -> writeStreamingSuccess(writer, request.id, listProcedures(request.params));
@@ -722,8 +742,11 @@ public final class ReaGhidraBridge extends HeadlessScript {
                     yield procedurePseudocode(request.params);
                 }
                 finally {
-                    // An unconsumed foreground result belongs to this request only.
-                    clearDecompileAheadForeground();
+                    // Read-ahead is speculative work for this workflow; a
+                    // cancelled request abandons it rather than leaving it running.
+                    // After this reply, the client sends abandon_decompile_read_ahead
+                    // if the same workflow stops before its next request.
+                    if (monitor.isCancelled()) disposeDecompileAhead();
                 }
             }
             case "read_function_instructions" -> readFunctionInstructions(request.params);
@@ -740,22 +763,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 if (observation.decompilerFailed()) result.addProperty("cache_policy", "live");
                 yield result;
             }
-            case "set_address_name", "set_addresses_names" -> {
-                if (!descriptor.transport.equals("unix-socket"))
-                    throw new RequestFailure("method_unavailable", "Windows P0 does not admit database mutation");
-                yield request.method.equals("set_address_name")
-                    ? setAddressName(request.params) : setAddressesNames(request.params);
-            }
-            case "annotate_native_function" -> {
-                if (!descriptor.transport.equals("unix-socket"))
-                    throw new RequestFailure("method_unavailable", "Windows P0 does not admit database mutation");
-                yield annotateNativeFunction(request.params);
-            }
-            case "define_native_data_types" -> {
-                if (!descriptor.transport.equals("unix-socket"))
-                    throw new RequestFailure("method_unavailable", "Windows P0 does not admit database mutation");
-                yield defineNativeDataTypes(request.params);
-            }
+            case "set_address_name" -> setAddressName(request.params);
+            case "set_addresses_names" -> setAddressesNames(request.params);
+            case "annotate_native_function" -> annotateNativeFunction(request.params);
+            case "define_native_data_types" -> defineNativeDataTypes(request.params);
             default -> throw new RequestFailure(
                 "method_unavailable",
                 "Bridge method is unavailable"
@@ -771,7 +782,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
     /** Internal lifecycle request: the destination is inside this owned runtime. */
     private JsonObject checkpointProgram(JsonObject params, SessionDescriptor descriptor) throws Exception {
         requireKeys(params, Set.of("path", "force"));
-        if (descriptor.existingProject || !descriptor.transport.equals("unix-socket"))
+        if (descriptor.readOnly())
             throw new RequestFailure("method_unavailable", "This Program has no checkpoint authority");
         Path output = Path.of(requireString(params, "path")).toAbsolutePath().normalize();
         if (!output.getParent().equals(checkpointDirectory) ||
@@ -818,7 +829,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         result.addProperty("run_id", descriptor.runId);
         result.addProperty("profile_digest", descriptor.profileDigest);
         result.add("provider", provider);
-        boolean readOnly = descriptor.existingProject || !descriptor.transport.equals("unix-socket");
+        boolean readOnly = descriptor.readOnly();
         result.addProperty("read_only", readOnly);
         if (descriptor.existingProject) {
             result.add("analysis_complete", JsonNull.INSTANCE);
@@ -1560,13 +1571,20 @@ public final class ReaGhidraBridge extends HeadlessScript {
             throw new RequestFailure("file_offset_ambiguous", "File offset " + coordinate +
                 " has multiple loaded mappings: " + candidates.stream().map(ReaGhidraBridge::canonicalAddress).toList() +
                 "; select an explicit analysis address");
-        if (candidates.isEmpty())
+        if (candidates.isEmpty()) {
+            String unmapped = " has no loaded source mapping for the admitted target file; Ghidra image base: " +
+                canonicalAddress(currentProgram.getImageBase()) +
+                ". Inspect mappings with rea inspect-native-load-image <path> --provider ghidra --json or MCP inspect_native_load_image.";
+            // A bare number that names no analysis location was an address
+            // request first; the file-offset reading is only its fallback.
+            if (!explicitOffset && !isMappedAnalysisAddress(selector))
+                throw new RequestFailure("procedure_not_found", "No procedure exists at " + coordinate +
+                    ", which is outside every mapped analysis address. Read as a file offset, " + coordinate + unmapped);
             throw new RequestFailure("file_offset_unmapped",
-                (explicitOffset || !isMappedAnalysisAddress(selector) ? "" :
+                (explicitOffset ? "" :
                     coordinate + " is a mapped analysis address that holds no disassembled code and no procedure. Read as a file offset instead: ") +
-                "File offset " + coordinate +
-                " has no loaded source mapping for the admitted target file; Ghidra image base: " + canonicalAddress(currentProgram.getImageBase()) +
-                ". Inspect mappings with rea inspect-native-load-image <path> --provider ghidra --json or MCP inspect_native_load_image.");
+                "File offset " + coordinate + unmapped);
+        }
         Address mapped = candidates.get(0);
         // A file offset names the same location as its mapped analysis
         // address, so it resolves the way that address does, including code
@@ -1775,6 +1793,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return functionObservation(result, limitations);
     }
 
+    /** Fields, enum members or function parameters serialized per inspected type; the rest are counted. */
+    private static final int MAX_INSPECTED_TYPE_ENTRIES = 20_000;
+
     private JsonObject inspectNativeDataType(JsonObject params) throws Exception {
         requireKeys(params, Set.of("document", "type", "address"));
         requireDocument(params);
@@ -1811,7 +1832,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 result.addProperty("packing_enabled", composite.isPackingEnabled());
                 ghidra.program.model.data.DataTypeComponent[] components = composite.getComponents();
                 totalFields = components.length;
-                for (int index = 0; index < Math.min(components.length, 20_000); index++) {
+                for (int index = 0; index < Math.min(components.length, MAX_INSPECTED_TYPE_ENTRIES); index++) {
                     monitor.checkCancelled();
                     ghidra.program.model.data.DataTypeComponent component = components[index];
                     JsonObject field = new JsonObject();
@@ -1840,7 +1861,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 String[] names = enumeration.getNames();
                 totalFields = names.length;
                 java.util.Arrays.sort(names);
-                for (int index = 0; index < Math.min(names.length, 20_000); index++) {
+                for (int index = 0; index < Math.min(names.length, MAX_INSPECTED_TYPE_ENTRIES); index++) {
                     monitor.checkCancelled();
                     JsonObject member = new JsonObject();
                     member.addProperty("name", names[index]);
@@ -1855,13 +1876,34 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 result.addProperty("array_stride_bytes", array.getElementLength());
             } else if (type instanceof ghidra.program.model.data.TypeDef alias) {
                 result.addProperty("referenced_type", alias.getDataType().getPathName());
+            } else if (type instanceof ghidra.program.model.data.FunctionDefinition function) {
+                JsonObject prototype = new JsonObject();
+                prototype.addProperty("return_type", function.getReturnType().getPathName());
+                JsonArray parameters = new JsonArray();
+                // An existing project type can hold any number of parameters; bound them like fields.
+                ghidra.program.model.data.ParameterDefinition[] arguments = function.getArguments();
+                for (int index = 0; index < Math.min(arguments.length, MAX_INSPECTED_TYPE_ENTRIES); index++) {
+                    monitor.checkCancelled();
+                    ghidra.program.model.data.ParameterDefinition parameter = arguments[index];
+                    JsonObject item = new JsonObject();
+                    String name = parameter.getName();
+                    item.add("name", name == null || name.isEmpty() ? JsonNull.INSTANCE : GSON.toJsonTree(name));
+                    item.addProperty("type", parameter.getDataType().getPathName());
+                    parameters.add(item);
+                }
+                prototype.add("parameters", parameters);
+                prototype.addProperty("total_parameters", arguments.length);
+                prototype.addProperty("parameters_truncated", arguments.length > MAX_INSPECTED_TYPE_ENTRIES);
+                prototype.addProperty("varargs", function.hasVarArgs());
+                prototype.addProperty("calling_convention", function.getCallingConventionName());
+                result.add("function_definition", prototype);
             }
         }
         result.add("fields", fields);
         result.add("members", members);
         result.addProperty("total_fields", totalFields);
-        result.addProperty("truncated", totalFields > 20_000);
-        result.add("limitations", GSON.toJsonTree(List.of("Layouts are Ghidra data-type database observations; original debug/source authority and flexible-tail semantics are not inferred. Component type paths do not necessarily identify separately registered types; bit-field lookups report whether the manager resolves equivalent types.", "At most 20000 fields or enum members are serialized per type to bound provider output. total_fields and truncated report omissions. Enum values preserve Ghidra's signed long representation.")));
+        result.addProperty("truncated", totalFields > MAX_INSPECTED_TYPE_ENTRIES);
+        result.add("limitations", GSON.toJsonTree(List.of("Layouts are Ghidra data-type database observations; original debug/source authority and flexible-tail semantics are not inferred. Component type paths do not necessarily identify separately registered types; bit-field lookups report whether the manager resolves equivalent types.", "At most 20000 fields, enum members or function parameters are serialized per type to bound provider output. total_fields and truncated report omitted fields and members; function_definition.total_parameters and parameters_truncated report omitted parameters. Enum values preserve Ghidra's signed long representation.")));
         if (type != null) {
             JsonObject metadata = analysisExtensions.inspectDataType(currentProgram, type, address, monitor);
             if (metadata != null) result.add("metadata_recovery", metadata);
@@ -1870,7 +1912,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
     }
 
     private static String dataTypeKind(DataType type) {
-        return type instanceof ghidra.program.model.data.Structure ? "struct" : type instanceof ghidra.program.model.data.Union ? "union" : type instanceof ghidra.program.model.data.Enum ? "enum" : type instanceof ghidra.program.model.data.Pointer ? "pointer" : type instanceof ghidra.program.model.data.Array ? "array" : type instanceof ghidra.program.model.data.TypeDef ? "typedef" : type instanceof ghidra.program.model.data.BuiltInDataType ? "scalar" : "unsupported";
+        return type instanceof ghidra.program.model.data.Structure ? "struct" : type instanceof ghidra.program.model.data.Union ? "union" : type instanceof ghidra.program.model.data.Enum ? "enum" : type instanceof ghidra.program.model.data.Pointer ? "pointer" : type instanceof ghidra.program.model.data.Array ? "array" : type instanceof ghidra.program.model.data.TypeDef ? "typedef" : type instanceof ghidra.program.model.data.FunctionDefinition ? "function" : type instanceof ghidra.program.model.data.BuiltInDataType ? "scalar" : "unsupported";
     }
 
     private String typeLookupResult(DataType type) {
@@ -2196,7 +2238,12 @@ public final class ReaGhidraBridge extends HeadlessScript {
     private static final int DEFAULT_C_PARENTHESIS_DEPTH = 8;
     private static final int MAX_C_PARENTHESIS_DEPTH = 12;
     /** Accepted caller C and the qualifiers Ghidra's types cannot record. */
-    private record ParsedCallerC(CParser parser, JsonArray droppedQualifiers) {}
+    /**
+     * soleParameterIdentifiers: identifiers that are a whole parameter slot,
+     * such as a and b in f(a, b). Ghidra types such a name undefined when it
+     * names no type, as in a K&R identifier list, which no parsed fact records.
+     */
+    private record ParsedCallerC(CParser parser, JsonArray droppedQualifiers, Set<String> soleParameterIdentifiers) {}
     // Data types carry no SourceType; this category is the persisted mark of caller authorship.
     private static final CategoryPath CALLER_DEFINED_TYPES = new CategoryPath("/rea_caller_defined");
     /** A token Ghidra's C parser consumes without applying, and what REA does with it. */
@@ -2377,8 +2424,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
         }
     }
 
-    /** What the tokenizer observed in admitted caller C. */
-    private record AdmittedCallerC(JsonArray droppedQualifiers, boolean terminated, boolean endsInLineComment) {}
+    /** What the tokenizer observed in admitted caller C, directives excluded. */
+    private record AdmittedCallerC(JsonArray droppedQualifiers, boolean terminated, boolean endsInLineComment,
+        Set<String> soleParameterIdentifiers) {}
 
     // Ghidra reads a pack value with Integer.parseInt and, on overflow, keeps the
     // packing already in effect. A decimal literal is admitted only when that parse accepts it.
@@ -2508,11 +2556,83 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return value.longValue();
     }
 
+    private static void endParameterSlot(List<CToken> slot, Set<String> soleParameters) {
+        if (slot.size() == 1 && slot.get(0).isIdentifier()) soleParameters.add(slot.get(0).text());
+        slot.clear();
+    }
+
+    // A definition's ret (*name)(parameters) declarator, read one token at a time.
+    private static final int FN_NONE = 0, FN_POINTER = 1, FN_NAME = 2, FN_AFTER_NAME = 3,
+        FN_OPEN_PARAMETERS = 4, FN_PARAMETERS = 5;
+    // C.jj's calling-convention tokens. Ghidra applies one before the declarator's
+    // parenthesis and drops one inside it (Ghidra 12.2, probed).
+    private static final Pattern C_CALLING_CONVENTION =
+        Pattern.compile("_+(?:cdecl|stdcall|fastcall|vectorcall|rustcall|pascal)");
+
+    /**
+     * The next position in a function-pointer declarator. Ghidra 12.2 stores
+     * ret (*name)(parameters), its pointer-to-pointer and array forms, with
+     * the return type, parameters and varargs as written. It drops a calling
+     * convention inside the parenthesis, and a parameter that is itself a
+     * function declarator gets a function type named after the parameter, so
+     * both are refused; a typedef of the inner function pointer is admitted.
+     */
+    private static int nextFunctionDeclarator(int position, CToken token, CToken opening, String field, String code) {
+        String text = token.text();
+        int line = token.line(), column = token.column();
+        if ((position == FN_POINTER || position == FN_NAME) && C_CALLING_CONVENTION.matcher(text).matches())
+            throw refusedConstruct(code, field, "the calling convention " + text + " inside a function-pointer " +
+                "declarator (Ghidra drops it there; write it before the parenthesis, as in int " + text + " (*name)(int))",
+                line, column);
+        return switch (position) {
+            case FN_NONE -> FN_POINTER;
+            case FN_POINTER -> {
+                // Reported at the parenthesis itself, the construct that is not admitted.
+                if (!text.equals("*"))
+                    throw refusedConstruct(code, field, "a parenthesis that does not open a function pointer (*name) " +
+                        "(grouped declarators and function types are not admitted; a definition admits only " +
+                        "ret (*name)(parameters))", opening.line(), opening.column());
+                yield FN_NAME;
+            }
+            case FN_NAME -> {
+                // Further stars and the dropped qualifiers reported above keep the declarator open.
+                if (text.equals("*") || unappliedC(text) != null) yield FN_NAME;
+                if (!token.isIdentifier())
+                    throw refusedConstruct(code, field, "a function-pointer declarator without a member or typedef name",
+                        line, column);
+                yield FN_AFTER_NAME;
+            }
+            case FN_AFTER_NAME -> {
+                if (text.equals("[")) yield FN_AFTER_NAME;
+                if (!text.equals(")"))
+                    throw refusedConstruct(code, field, "a function-pointer declarator that is not (*name) or (*name[N])",
+                        line, column);
+                yield FN_OPEN_PARAMETERS;
+            }
+            case FN_OPEN_PARAMETERS -> {
+                if (!text.equals("("))
+                    throw refusedConstruct(code, field, "a function-pointer declarator without a parameter list",
+                        line, column);
+                yield FN_PARAMETERS;
+            }
+            default -> {
+                if (text.equals(")")) yield FN_NONE;
+                if (text.equals("("))
+                    throw refusedConstruct(code, field, "a parenthesis in a function-pointer parameter list (one function-" +
+                        "pointer level is admitted; typedef the inner function pointer and use its name)", line, column);
+                if (Set.of("{", "}", ";", "=", ":").contains(text))
+                    throw refusedConstruct(code, field, "'" + text + "' in a function-pointer parameter list", line, column);
+                yield FN_PARAMETERS;
+            }
+        };
+    }
+
     /**
      * Tokenize caller C once, before the parser sees it: bound parenthesis
      * nesting and refuse every construct Ghidra's parser accepts and drops.
      * A declarations text may hold only struct, union, enum and typedef
-     * definitions and #pragma pack; a signature holds one prototype.
+     * definitions and #pragma pack, with parentheses only in a member's or
+     * typedef's function-pointer declarator; a signature holds one prototype.
      */
     private static AdmittedCallerC admitCallerC(
             String text, String field, boolean declarations, String code, int maxParenthesisDepth) {
@@ -2541,6 +2661,13 @@ public final class ReaGhidraBridge extends HeadlessScript {
         Long explicitEnumValue = null;
         CToken enumerator = null;
         long nextEnumValue = 0;
+        // Declarations: position within a ret (*name)(parameters) declarator.
+        int declarator = FN_NONE;
+        CToken declaratorOpening = null;
+        boolean functionParameters = false;
+        // The tokens of the parameter slot being read, of a signature or a function pointer.
+        List<CToken> slot = new ArrayList<>();
+        Set<String> soleParameters = new HashSet<>();
         for (CToken next = tokens.next(false); next != null; next = tokens.next(false)) {
             String token = next.text();
             int line = next.line(), column = next.column();
@@ -2550,6 +2677,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
             }
             if (!declarations && token.equals("typedef"))
                 throw refusedConstruct(code, field, "the specifier typedef", line, column);
+            if (declarations && token.equals("_Noreturn"))
+                throw refusedConstruct(code, field, "_Noreturn (Ghidra does not store it on a function-pointer type)", line, column);
             UnappliedCToken unapplied = unappliedC(token);
             if (unapplied != null && unapplied.refused())
                 throw refusedConstruct(code, field, String.format(unapplied.construct(), token) +
@@ -2574,12 +2703,19 @@ public final class ReaGhidraBridge extends HeadlessScript {
                     beyondColumn = column;
                 }
             }
+            boolean slotOpen = !declarations && parameter >= 0 && !parametersClosed;
             if (!declarations && parentheses == 1 && !parametersClosed) {
                 if (token.equals("(") && parameter < 0) parameter = 0;
-                else if (token.equals(",")) parameter++;
-            }
+                else if (token.equals(",")) {
+                    parameter++;
+                    endParameterSlot(slot, soleParameters);
+                } else if (slotOpen && !token.equals(")")) slot.add(next);
+            } else if (slotOpen && !token.equals(")")) slot.add(next);
             if (token.equals(")")) {
-                if (!declarations && parentheses == 1 && parameter >= 0) parametersClosed = true;
+                if (!declarations && parentheses == 1 && parameter >= 0) {
+                    parametersClosed = true;
+                    endParameterSlot(slot, soleParameters);
+                }
                 parentheses = Math.max(0, parentheses - 1);
             }
             if (previous.equals("enum") && token.equals("{"))
@@ -2607,13 +2743,31 @@ public final class ReaGhidraBridge extends HeadlessScript {
                     if (enumExpression) explicitEnumValue = value;
                     expression = null;
                 }
-            } else if (token.equals("(")) {
-                // Ghidra applies no parenthesis in a definition as written: function
-                // declarators, attributes, casts, sizeof and grouped declarators are
-                // each refused or reported by its parser, so refuse the first one here.
-                throw refusedConstruct(code, field, "a parenthesis (a struct, union, enum or typedef definition " +
-                    "admits none: Ghidra does not store function declarators, attributes or grouped declarators as written)",
-                    line, column);
+            } else if (declarator != FN_NONE || token.equals("(")) {
+                boolean member = braces > 0 && Boolean.FALSE.equals(enumBodies.peek());
+                boolean alias = state == typedef && braces == 0;
+                if (declarator == FN_NONE && !(member || alias) ||
+                        declarator == FN_NONE && !(previous.equals("*") || previous.equals(",") ||
+                            isCIdentifierStart(previous.isEmpty() ? ' ' : previous.charAt(0))))
+                    throw refusedConstruct(code, field, "a parenthesis outside a function-pointer declarator (a definition " +
+                        "admits parentheses only in a member or typedef of the form ret (*name)(parameters))", line, column);
+                if (declarator == FN_PARAMETERS && !token.equals(")") && !token.equals("(")) functionParameters = true;
+                if (declarator == FN_PARAMETERS && token.equals(")") && !functionParameters)
+                    throw refusedConstruct(code, field, "an empty parameter list (Ghidra stores () as (void); write " +
+                        "(void) for a function without parameters)", line, column);
+                if (declarator == FN_OPEN_PARAMETERS) functionParameters = false;
+                if (declarator == FN_PARAMETERS) {
+                    if (token.equals(",") || token.equals(")")) endParameterSlot(slot, soleParameters);
+                    else slot.add(next);
+                }
+                if (declarator == FN_NONE) declaratorOpening = next;
+                declarator = nextFunctionDeclarator(declarator, next, declaratorOpening, field, code);
+                // Array sizes after the name and in parameters are the literal-only constants below.
+                if (token.equals("[")) {
+                    expression = new ArrayList<>();
+                    enumExpression = false;
+                    expressionEnds = Set.of("]");
+                }
             } else if (token.equals("[") || (token.equals("=") && Boolean.TRUE.equals(enumBodies.peek())) ||
                     (token.equals(":") && Boolean.FALSE.equals(enumBodies.peek()) && !enumPending)) {
                 expression = new ArrayList<>();
@@ -2684,7 +2838,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             throw new RequestFailure("parenthesis_depth_limit", field + " nests parentheses " + deepest +
                 " levels deep, first beyond " + maxParenthesisDepth + " at line " + beyondLine + ", column " + beyondColumn,
                 null, deepest);
-        return new AdmittedCallerC(dropped, ended, tokens.endsInLineComment);
+        return new AdmittedCallerC(dropped, ended, tokens.endsInLineComment, soleParameters);
     }
 
     /**
@@ -2693,7 +2847,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
      * (macOS arm64): 1024 levels resolve, 2048 exhaust the stack inside
      * addDataType while its database lock is held, which leaves that lock held
      * and the Program unusable. REA refuses a type deeper than this, a
-     * quarter of the last measured safe depth, before Ghidra walks it.
+     * quarter of the last measured safe depth, before addDataType walks it.
      */
     private static final int MAX_C_TYPE_DEPTH = 256;
 
@@ -2705,7 +2859,14 @@ public final class ReaGhidraBridge extends HeadlessScript {
      * depth, because Ghidra resolves that reference without recursing.
      */
     private static void requireBoundedTypeDepth(DataType root, String name, String field) {
-        Map<DataType, Integer> depths = new IdentityHashMap<>();
+        // The whole chain is measured, so the reported depth is the one compared with the limit.
+        int depth = measuredTypeDepth(root, new IdentityHashMap<>());
+        if (depth > MAX_C_TYPE_DEPTH)
+            throw new RequestFailure("type_depth_limit", field + " defines " + name + ", chained " + depth +
+                " levels deep through pointers, arrays, typedefs, members or existing database types");
+    }
+
+    private static int measuredTypeDepth(DataType root, Map<DataType, Integer> depths) {
         Set<DataType> open = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
         ArrayDeque<DataType> stack = new ArrayDeque<>();
         stack.push(root);
@@ -2732,11 +2893,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             open.remove(type);
             stack.pop();
         }
-        // The whole chain is measured, so the reported depth is the one compared with the limit.
-        int depth = depths.get(root);
-        if (depth > MAX_C_TYPE_DEPTH)
-            throw new RequestFailure("type_depth_limit", field + " defines " + name + ", chained " + depth +
-                " levels deep through pointers, arrays, typedefs, members or existing database types");
+        return depths.get(root);
     }
 
     private static List<DataType> cTypeChildren(DataType type) {
@@ -2758,6 +2915,70 @@ public final class ReaGhidraBridge extends HeadlessScript {
             return children;
         }
         return List.of();
+    }
+
+    /**
+     * Stack for the thread that runs Ghidra's C parser. C.jj Pointer() is
+     * right-recursive, one frame per star, and parse() holds its nested
+     * transaction across that walk. The longest admitted text is 8192 UTF-16
+     * units of one pointer chain. That chain completes on an 8 MiB main-thread
+     * stack (Ghidra 12.2, arm64 macOS) and exhausts HotSpot's 1 MiB default
+     * thread stack (Linux, including WSL2) before the iterative post-parse
+     * walk can refuse it. 16 MiB is twice the stack that completed the maximum
+     * chain, so a fatter frame still reaches that walk. Thread's stackSize is
+     * a suggestion; a JVM that ignores it can still overflow, and that
+     * overflow is the same depth refusal.
+     */
+    private static final long C_PARSE_STACK_BYTES = 16L * 1024 * 1024;
+
+    /**
+     * Parse caller C on C_PARSE_STACK_BYTES. Joined before return:
+     * this worker is the only thread in the parser and its nested transaction.
+     * The handler frame is entered before parse, so the parser's finally,
+     * which ends that nested transaction, runs on the way out of a stack
+     * overflow. The caller's transaction then rolls the edit back. The
+     * overflow is the depth ceiling: admitted text recurses through the
+     * declarator chain that ceiling exists for, and the iterative walk in
+     * requireBoundedTypeDepth remains the authority when parse returns.
+     */
+    private void parseCallerCText(CParser parser, String source, String field)
+            throws ghidra.app.util.cparser.C.ParseException, ghidra.app.util.cparser.C.TokenMgrError {
+        Throwable[] thrown = new Throwable[1];
+        Thread worker = new Thread(null, () -> {
+            try {
+                parser.parse(source);
+            }
+            catch (Throwable failure) {
+                thrown[0] = failure;
+            }
+        }, "rea-ghidra-c-parse", C_PARSE_STACK_BYTES);
+        worker.setDaemon(true);
+        worker.start();
+        // The parser cannot be cancelled. Join even if it has already exited:
+        // join is the happens-before edge for the worker's failure, and the
+        // Program stays exclusive to this worker until it leaves the nested
+        // transaction.
+        boolean interrupted = false;
+        while (true) {
+            try {
+                worker.join();
+                break;
+            }
+            catch (InterruptedException ignored) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
+        Throwable failure = thrown[0];
+        if (failure == null) return;
+        if (failure instanceof StackOverflowError)
+            throw new RequestFailure("type_depth_limit", field + " defines a caller type, chained more than " +
+                MAX_C_TYPE_DEPTH + " levels deep through pointers, arrays, typedefs, members or existing database types");
+        if (failure instanceof ghidra.app.util.cparser.C.ParseException parseException) throw parseException;
+        if (failure instanceof ghidra.app.util.cparser.C.TokenMgrError tokenError) throw tokenError;
+        if (failure instanceof RuntimeException runtime) throw runtime;
+        if (failure instanceof Error error) throw error;
+        throw new IllegalStateException("Ghidra C parser failed", failure);
     }
 
     /** The caller's per-call bound, or its default; the contract owns the range. */
@@ -2803,7 +3024,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             // the end gets a newline first, so a semicolon added for an
             // unterminated prototype is not swallowed.
             String source = admitted.endsInLineComment() ? text + "\n" : text;
-            parser.parse(declarations || admitted.terminated() ? source : source + ";");
+            parseCallerCText(parser, declarations || admitted.terminated() ? source : source + ";", field);
         }
         catch (ghidra.app.util.cparser.C.ParseException | ghidra.app.util.cparser.C.TokenMgrError rejected) {
             throw new RequestFailure(code, "Ghidra's C parser rejected " + field + ": " + cParserReason(rejected.getMessage()));
@@ -2821,7 +3042,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 parser.getComposites(), parser.getEnums(), parser.getTypes(), parser.getFunctions()))
             for (Map.Entry<String, DataType> parsedType : parsedTypes.entrySet())
                 requireBoundedTypeDepth(parsedType.getValue(), parsedType.getKey(), field);
-        return new ParsedCallerC(parser, admitted.droppedQualifiers());
+        return new ParsedCallerC(parser, admitted.droppedQualifiers(), admitted.soleParameterIdentifiers());
     }
 
     /**
@@ -2895,13 +3116,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
             !(functions.values().iterator().next() instanceof FunctionDefinitionDataType prototype))
             throw new RequestFailure(code, "signature must be one C function prototype without function-pointer parameters; found " +
                 functions.size() + " function declarators");
-        Set<String> names = new HashSet<>();
-        for (ParameterDefinition parameter : prototype.getArguments()) {
-            String name = parameter.getName();
-            if (name != null && !name.isEmpty() && !names.add(name))
-                throw new RequestFailure(code, "signature repeats parameter name " + name);
+        requireCallerParameters(prototype, parsed.soleParameterIdentifiers(), "signature", code);
+        for (ParameterDefinition parameter : prototype.getArguments())
             requireUnambiguousType(parameter.getDataType());
-        }
         requireUnambiguousType(prototype.getReturnType());
         return new SignatureEdit(prototype, parsed.droppedQualifiers());
     }
@@ -3046,20 +3263,20 @@ public final class ReaGhidraBridge extends HeadlessScript {
             // shapes so a fill is not later mistaken for an unchanged definition.
             Map<DataType, Integer> emptyComposites = emptyCompositeLengths();
             ParsedCallerC parsedDeclarations =
-                // Declarations admit no parentheses (see admitCallerC), so no nesting bound applies.
+                // Declarations admit only one-level function-pointer parentheses (see admitCallerC), so no nesting bound applies.
                 parseCallerC(declarations, "declarations", true, code, lengthBound, MAX_C_PARENTHESIS_DEPTH);
             requireUnfilledComposites(emptyComposites);
             CParser parser = parsedDeclarations.parser();
-            if (!parser.getFunctions().isEmpty())
-                throw new RequestFailure(code, "declarations must not declare functions or function-pointer members: " +
-                    String.join(", ", new TreeSet<>(parser.getFunctions().keySet())));
             Map<String, DataType> defined = mergeCallerTypeMaps(
                 parser.getTypes(), parser.getEnums(), parser.getComposites());
             if (defined.isEmpty())
                 throw new RequestFailure(code, "declarations define no struct, union, enum or typedef");
+            Map<String, FunctionDefinitionDataType> functionTypes = callerFunctionTypes(
+                defined, parser, parsedDeclarations.soleParameterIdentifiers(), code);
             DataTypeManager types = currentProgram.getDataTypeManager();
             Set<DataType> parsed = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
             parsed.addAll(defined.values());
+            parsed.addAll(functionTypes.values());
             List<String> conflicts = new ArrayList<>();
             Set<String> existing = new HashSet<>();
             for (Map.Entry<String, DataType> entry : defined.entrySet()) {
@@ -3088,9 +3305,25 @@ public final class ReaGhidraBridge extends HeadlessScript {
                     else conflicts.add(name + " (existing " + other.getPathName() + ")");
                 }
             }
+            for (Map.Entry<String, FunctionDefinitionDataType> entry : functionTypes.entrySet()) {
+                List<DataType> sameName = new ArrayList<>();
+                types.findDataTypes(entry.getKey(), sameName);
+                for (DataType other : sameName)
+                    if (!other.getPathName().equals(CALLER_DEFINED_TYPES.getPath() + "/" + entry.getKey()))
+                        conflicts.add(entry.getKey() + " (existing " + other.getPathName() + ")");
+            }
             if (!conflicts.isEmpty())
                 throw new RequestFailure("data_type_conflict", "The database already holds types with these names: " + String.join(", ", conflicts));
             for (DataType type : defined.values()) type.setCategoryPath(CALLER_DEFINED_TYPES);
+            // Function types first, so the members and typedefs that point to them resolve to the stored ones.
+            for (Map.Entry<String, FunctionDefinitionDataType> entry : functionTypes.entrySet()) {
+                monitor.checkCancelled();
+                String path = CALLER_DEFINED_TYPES.getPath() + "/" + entry.getKey();
+                DataType stored = types.addDataType(entry.getValue(), DataTypeConflictHandler.DEFAULT_HANDLER);
+                if (!stored.getPathName().equals(path))
+                    throw new RequestFailure("data_type_conflict", "The function-pointer type " + entry.getKey() +
+                        " is already defined differently as " + path + "; its member or typedef changed its prototype");
+            }
             JsonArray rows = new JsonArray();
             for (Map.Entry<String, DataType> entry : defined.entrySet()) {
                 monitor.checkCancelled();
@@ -3131,6 +3364,106 @@ public final class ReaGhidraBridge extends HeadlessScript {
         }
     }
 
+    /**
+     * The function types of the function-pointer members and typedefs the
+     * declarations define, each under a name derived from its declarator:
+     * owner.member for a member, typedef.target for a typedef. Ghidra's parser
+     * names them by a per-parse counter, which would collide across calls and
+     * break idempotency. A K&R identifier list or an unknown parameter type
+     * leaves Ghidra's undefined placeholder as the parameter type; refuse it.
+     */
+    private static Map<String, FunctionDefinitionDataType> callerFunctionTypes(
+            Map<String, DataType> defined, CParser parser, Set<String> soleParameterIdentifiers, String code) {
+        Map<String, FunctionDefinitionDataType> named = new TreeMap<>();
+        Set<DataType> reached = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Map.Entry<String, DataType> entry : defined.entrySet()) {
+            DataType type = entry.getValue();
+            if (type instanceof ghidra.program.model.data.Composite composite) {
+                for (ghidra.program.model.data.DataTypeComponent component : composite.getComponents()) {
+                    DataType member = component.getDataType();
+                    FunctionDefinitionDataType function = pointedFunction(member);
+                    if (function == null) continue;
+                    nameCallerFunction(named, reached, entry.getKey() + "." + component.getFieldName(), function,
+                        soleParameterIdentifiers, code);
+                    DataType renamed = withCurrentArrayNames(member);
+                    if (renamed != member) composite.dataTypeReplaced(member, renamed);
+                }
+            } else if (type instanceof ghidra.program.model.data.TypeDef alias) {
+                DataType target = alias.getDataType();
+                FunctionDefinitionDataType function = pointedFunction(target);
+                if (function == null) continue;
+                nameCallerFunction(named, reached, entry.getKey() + ".target", function, soleParameterIdentifiers, code);
+                DataType renamed = withCurrentArrayNames(target);
+                if (renamed != target) alias.dataTypeReplaced(target, renamed);
+            }
+        }
+        for (Map.Entry<String, DataType> entry : parser.getFunctions().entrySet())
+            if (!reached.contains(entry.getValue()))
+                throw new RequestFailure(code, "declarations declare the function " + entry.getKey() +
+                    "; define functions with annotate_native_function, and function pointers as members or typedefs");
+        return named;
+    }
+
+    /**
+     * An array keeps the element name it was built with, so after its function
+     * type is renamed it would be stored under the parser's counter name (and
+     * Ghidra 12.2 then fails resolving it). Rebuild each array level around the
+     * renamed element; a pointer derives its name from its target and needs none.
+     */
+    private static DataType withCurrentArrayNames(DataType type) {
+        if (!(type instanceof ghidra.program.model.data.Array array)) return type;
+        return new ghidra.program.model.data.ArrayDataType(withCurrentArrayNames(array.getDataType()),
+            array.getNumElements(), array.getElementLength(), array.getDataTypeManager());
+    }
+
+    /**
+     * The parameter list of a prototype the caller wrote, a signature or a
+     * function-pointer member or typedef. Ghidra's parser keeps a repeated
+     * parameter name, and leaves its undefined placeholder as the type of a
+     * K&R identifier or an unknown type name, without a diagnostic.
+     */
+    private static void requireCallerParameters(ghidra.program.model.data.FunctionDefinition prototype,
+            Set<String> soleParameterIdentifiers, String subject, String code) {
+        Set<String> names = new HashSet<>();
+        for (ghidra.program.model.data.ParameterDefinition parameter : prototype.getArguments()) {
+            String name = parameter.getName();
+            if (name != null && !name.isEmpty() && !names.add(name))
+                throw new RequestFailure(code, subject + " repeats parameter name " + name);
+            // An explicit undefined x keeps both tokens; a bare name that is not a type becomes undefined.
+            if (parameter.getDataType() == DataType.DEFAULT && name != null && soleParameterIdentifiers.contains(name))
+                throw new RequestFailure(code, subject + " names parameter " + name + " without a type (a K&R " +
+                    "identifier list or an undeclared type name), which Ghidra stores as undefined; write each parameter's type");
+        }
+    }
+
+    /** The function type a pointer, or an array of pointers, refers to; null for any other type. */
+    private static FunctionDefinitionDataType pointedFunction(DataType type) {
+        boolean pointer = false;
+        while (type instanceof ghidra.program.model.data.Pointer || type instanceof ghidra.program.model.data.Array) {
+            if (type instanceof ghidra.program.model.data.Pointer reference) {
+                pointer = true;
+                type = reference.getDataType();
+            } else type = ((ghidra.program.model.data.Array) type).getDataType();
+        }
+        return pointer && type instanceof FunctionDefinitionDataType function ? function : null;
+    }
+
+    private static void nameCallerFunction(Map<String, FunctionDefinitionDataType> named, Set<DataType> reached,
+            String name, FunctionDefinitionDataType function, Set<String> soleParameterIdentifiers, String code) {
+        if (!reached.add(function)) return;
+        if (named.containsKey(name))
+            throw new RequestFailure(code, "declarations name two function-pointer types " + name +
+                "; rename the member or typedef");
+        requireCallerParameters(function, soleParameterIdentifiers, "the function pointer " + name, code);
+        try {
+            function.setNameAndCategory(CALLER_DEFINED_TYPES, name);
+        }
+        catch (ghidra.util.InvalidNameException exception) {
+            throw new RequestFailure(code, "Ghidra refused the function-pointer type name " + name + ": " + safeMessage(exception));
+        }
+        named.put(name, function);
+    }
+
     /** Every named type a definition reaches must be defined here or already stored. */
     private void requireStoredDependencies(
             String owner, DataType root, Set<DataType> parsed, DataTypeManager types, Set<DataType> visited) {
@@ -3156,7 +3489,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 throw new RequestFailure("invalid_type_declarations", owner +
                     " embeds an unnamed or undeclared type (" + type.getName() + "); declare it by name in the same declarations");
             }
-            if (type instanceof ghidra.program.model.data.TypeDef || type instanceof ghidra.program.model.data.Composite)
+            if (type instanceof ghidra.program.model.data.TypeDef || type instanceof ghidra.program.model.data.Composite ||
+                    type instanceof ghidra.program.model.data.FunctionDefinition)
                 for (DataType child : cTypeChildren(type)) if (child != null) pending.push(child);
         }
     }
@@ -3915,11 +4249,83 @@ public final class ReaGhidraBridge extends HeadlessScript {
     }
 
     private StreamingResult listProcedures(JsonObject params) throws Exception {
-        requireKeys(params, Set.of("document"));
+        boolean enriched = params.has("export_body_metadata");
+        requireKeys(params, enriched ? Set.of("document", "export_body_metadata") : Set.of("document"));
         requireDocument(params);
         List<ProcedureEntry> entries = procedures();
+        Map<ProcedureEntry, JsonObject> metadata = enriched
+            ? exportBodyMetadata(entries, requireInteger(params, "export_body_metadata")) : Map.of();
         monitor.checkCancelled();
-        return out -> writeProcedureEntries(out, entries);
+        return out -> writeProcedureEntries(out, entries, metadata);
+    }
+
+    private Map<ProcedureEntry, JsonObject> exportBodyMetadata(List<ProcedureEntry> entries, int replyBytes)
+            throws Exception {
+        // Count the ordinary rows with the real encoder. Reserve framing for the
+        // response object, request ID and newline before admitting any extra work.
+        Utf8CountingWriter counter = new Utf8CountingWriter();
+        JsonWriter plain = GSON.newJsonWriter(new SurrogateEscapingWriter(counter));
+        plain.setSerializeNulls(true);
+        plain.beginArray();
+        for (ProcedureEntry entry : entries) {
+            monitor.checkCancelled();
+            writeProcedureEntry(plain, entry, null);
+        }
+        plain.endArray();
+        ExportMetadataBudget budget = new ExportMetadataBudget(
+            Math.min(4 * 1024 * 1024L, replyBytes - counter.bytes - 64)
+        );
+        Map<ProcedureEntry, JsonObject> metadata = new IdentityHashMap<>();
+        for (ProcedureEntry entry : entries) {
+            monitor.checkCancelled();
+            // Covers the field name, fixed JSON members, extra punctuation and
+            // the single shared inferred-no-return explanation.
+            if (!budget.claim(1024)) break;
+            Function function = entry.function();
+            JsonObject body;
+            try {
+                body = functionBody(function, budget);
+            } catch (IllegalStateException unsupportedBody) {
+                continue; // The ordinary procedure_info path projects the refusal.
+            }
+            if (body == null) break;
+            FunctionBoundaryLimitations boundary = new FunctionBoundaryLimitations(function, budget);
+            for (Instruction instruction : currentProgram.getListing().getInstructions(function.getBody(), true)) {
+                boundary.observe(instruction);
+                if (boundary.budgetExhausted) break;
+            }
+            if (boundary.budgetExhausted) break;
+            JsonObject item = new JsonObject();
+            item.add("body", body);
+            item.add("limitations", GSON.toJsonTree(boundary.values()));
+            metadata.put(entry, item);
+        }
+        return metadata;
+    }
+
+    private static final class ExportMetadataBudget {
+        private long remaining;
+        private ExportMetadataBudget(long remaining) {
+            this.remaining = remaining;
+        }
+        private boolean claim(long bytes) {
+            if (bytes > remaining) return false;
+            remaining -= bytes;
+            return true;
+        }
+    }
+
+    private static final class Utf8CountingWriter extends Writer {
+        private long bytes;
+        @Override
+        public void write(char[] chars, int offset, int length) {
+            for (int i = offset; i < offset + length; i++) {
+                char ch = chars[i];
+                bytes += ch < 0x80 ? 1 : ch < 0x800 ? 2 : 3;
+            }
+        }
+        @Override public void flush() {}
+        @Override public void close() {}
     }
 
     private JsonArray listSegments(JsonObject params) {
@@ -5866,7 +6272,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         SoftReference<DecompileResults> retained = decompileResults.get(key);
         DecompileResults reused = retained == null ? null : retained.get();
         if (reused != null) return reused;
-        DecompileResults results = takeDecompileAheadForeground(key);
+        DecompileResults results = takeDecompileAhead(key, decompileTimeoutSeconds);
         // A failure or timeout read ahead for this request already spent its
         // deadline, so it is reported rather than started again.
         if (results == null) results = decompiler.decompileFunction(
@@ -5901,178 +6307,282 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return results;
     }
 
+    /** One function read ahead: queued, running on a worker, or finished. */
+    private static final class AheadTask {
+        final Function function;
+        final DecompileCacheKey key;
+        final int timeoutSeconds;
+        final TaskMonitor monitor = new TaskMonitorAdapter(true);
+        final CompletableFuture<DecompileResults> done = new CompletableFuture<>();
+        boolean started;
+
+        AheadTask(Function function, DecompileCacheKey key, int timeoutSeconds) {
+            this.function = function;
+            this.key = key;
+            this.timeoutSeconds = timeoutSeconds;
+        }
+    }
+
     /**
-     * Decompile the functions a workflow will ask for next with several
-     * decompiler processes and keep the completed results for those requests.
-     * The first selector is the carrying request's own function. That request
-     * waits for the window only within its own decompile deadline: siblings
-     * still running when it has its result and the deadline has passed are
-     * cancelled and left for their own requests, which report any failure as
-     * before.
+     * Queue the functions after the carrying request's own one for background
+     * decompilation and return at once: the carrying request decompiles its own
+     * function on the session decompiler without waiting. Workers start only
+     * for the queued work, at most one per queued function.
      */
     private void decompileAhead(List<String> selectors) throws Exception {
-        clearDecompileAheadForeground();
         if (selectors.size() < 2) return;
         long modification = currentProgram.getModificationNumber();
-        List<Function> pending = new ArrayList<>();
+        Integer payloadMiB = decompileMaxPayloadMiB;
+        Address own;
+        try {
+            own = resolveProcedure(selectors.get(0)).getEntryPoint();
+        } catch (RequestFailure unresolved) {
+            own = null;
+        }
+        List<AheadTask> pending = new ArrayList<>();
         Set<Address> seen = new HashSet<>();
-        Address foreground = null;
-        for (int index = 0; index < selectors.size(); index++) {
+        if (own != null) seen.add(own);
+        for (int index = 1; index < selectors.size(); index++) {
             Function function;
             try {
                 function = resolveProcedure(selectors.get(index));
             } catch (RequestFailure unresolved) {
                 continue;
             }
-            if (function.isExternal() || function.getBody().isEmpty() || !seen.add(function.getEntryPoint())) continue;
-            SoftReference<DecompileResults> retained = decompileResults.get(
-                new DecompileCacheKey(function.getEntryPoint(), false, modification, decompileMaxPayloadMiB));
+            if (function instanceof UndefinedFunction || function.isExternal() ||
+                    function.getBody().isEmpty() || !seen.add(function.getEntryPoint())) continue;
+            DecompileCacheKey key = new DecompileCacheKey(function.getEntryPoint(), false, modification, payloadMiB);
+            SoftReference<DecompileResults> retained = decompileResults.get(key);
             if (retained != null && retained.get() != null) continue;
-            if (index == 0) foreground = function.getEntryPoint();
-            pending.add(function);
+            pending.add(new AheadTask(function, key, decompileTimeoutSeconds));
         }
-        if (pending.size() < 2) return;
-        Integer payloadMiB = decompileMaxPayloadMiB;
         synchronized (decompileAheadLock) {
-            if (decompileAheadIdleRelease != null) decompileAheadIdleRelease.cancel(false);
-            if (decompileAheadThreads == null) {
-                decompileAheadThreads = GThreadPool.getPrivateThreadPool("REA decompile read-ahead");
-                // Each worker is a native decompiler process with its own view
-                // of the Program, so the worker count bounds memory as well as
-                // CPU. Fixed: it shapes how the same results are produced, never
-                // what a caller observes, and the host's processor count caps it.
-                decompileAheadThreads.setMaxThreadCount(
-                    Math.max(1, Math.min(Runtime.getRuntime().availableProcessors(), DECOMPILE_AHEAD_WORKERS)));
+            for (AheadTask task : pending) {
+                if (decompileAheadTasks.containsKey(task.key)) continue;
+                decompileAheadTasks.put(task.key, task);
+                decompileAheadQueue.add(task);
             }
-            if (decompileAheadWorkers == null) {
-                decompileAheadWorkers = new DecompilerCallback<>(currentProgram, prepared -> {
-                    prepared.setOptions(decompileOptions(payloadMiB));
-                    prepared.toggleCCode(true);
-                    prepared.toggleSyntaxTree(true);
-                    prepared.toggleJumpLoads(true);
-                }) {
-                    @Override
-                    public DecompileResults process(DecompileResults results, TaskMonitor taskMonitor) {
-                        return results;
-                    }
-                };
-            }
-            decompileAheadWorkers.setTimeout(decompileTimeoutSeconds);
-            try {
-                for (DecompileResults results : decompileWindow(pending, foreground)) {
-                    Address entry = results.getFunction().getEntryPoint();
-                    DecompileCacheKey key = new DecompileCacheKey(entry, false, modification, payloadMiB);
-                    if (entry.equals(foreground)) {
-                        decompileAheadForegroundKey = key;
-                        decompileAheadForeground = results;
-                    }
-                    if (results.decompileCompleted() && !results.isCancelled() && !results.isTimedOut())
-                        decompileResults.put(key, new SoftReference<>(results));
+            // Tasks nobody took are dropped oldest first beyond two windows:
+            // finished results, and queued work no worker has started. A
+            // running decompile stays until it finishes; the worker cap
+            // bounds how many of those can be in progress.
+            trimDecompileAhead();
+            // A single queued function is cheaper to decompile when its own
+            // request arrives than to start a decompiler process for it.
+            if (decompileAheadQueue.size() < 2 && decompileAheadLiveWorkers == 0) return;
+            // Each worker is a native decompiler process with its own view of
+            // the Program, so the worker count bounds memory as well as CPU.
+            int limit = Math.max(1, Math.min(Runtime.getRuntime().availableProcessors(), DECOMPILE_AHEAD_WORKERS));
+            int wanted = Math.min(limit, decompileAheadQueue.size()) - decompileAheadLiveWorkers;
+            long generation = decompileAheadGeneration;
+            for (int started = 0; started < wanted; started++) {
+                decompileAheadLiveWorkers++;
+                try {
+                    decompileAheadThreads.execute(() -> runDecompileAheadWorker(generation, payloadMiB));
+                } catch (RuntimeException rejected) {
+                    decompileAheadLiveWorkers--;
+                    break;
                 }
             }
-            finally {
-                decompileAheadIdleRelease = decompileAheadReaper.schedule(
-                    this::releaseIdleDecompileAhead, DECOMPILE_AHEAD_IDLE_MILLIS,
-                    TimeUnit.MILLISECONDS);
-            }
+            decompileAheadLock.notifyAll();
         }
-        monitor.checkCancelled();
     }
 
     /**
-     * Run one window and return the results that finished. With a configured
-     * deadline the wait ends once the foreground function has its result
-     * (its native deadline bounds that) and the deadline has elapsed.
+     * Publish one worker outcome, then drop unrequested tasks beyond two
+     * windows. A result that completes after the last hint is trimmed here,
+     * and so is queued work no worker has started.
      */
-    private List<DecompileResults> decompileWindow(List<Function> pending, Address foreground) throws Exception {
-        ConcurrentQ<Function, DecompileResults> queue = new ConcurrentQBuilder<Function, DecompileResults>()
-            .setCollectResults(true)
-            .setThreadPool(decompileAheadThreads)
-            .setMonitor(monitor)
-            .build(decompileAheadWorkers);
-        List<DecompileResults> finished = new ArrayList<>();
-        try {
-            queue.add(pending);
-            if (decompileTimeoutSeconds == 0) {
-                collectDecompileResults(queue.waitForResults(), finished);
-                return finished;
-            }
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(decompileTimeoutSeconds);
-            boolean foregroundDone = foreground == null;
-            while (!queue.isEmpty()) {
-                long remaining = deadline - System.nanoTime();
-                if (foregroundDone && remaining <= 0) break;
-                // Past the deadline only the foreground's own native deadline
-                // is still running, so poll briefly until it reports.
-                long wait = remaining > 0 ? remaining : TimeUnit.MILLISECONDS.toNanos(50);
-                for (DecompileResults results : collectDecompileResults(
-                        queue.waitForResults(wait, TimeUnit.NANOSECONDS), finished))
-                    if (results.getFunction().getEntryPoint().equals(foreground)) foregroundDone = true;
-            }
-            // Cancellation reaches each sibling's decompiler through its task
-            // monitor. Results that finished meanwhile are kept; cancelled
-            // ones stay uncached for their own requests.
-            if (!queue.isEmpty()) queue.cancelAllTasks(false);
-            collectDecompileResults(queue.waitForResults(), finished);
-            return finished;
-        }
-        finally {
-            queue.dispose();
-        }
-    }
-
-    private static List<DecompileResults> collectDecompileResults(
-        Collection<QResult<Function, DecompileResults>> results,
-        List<DecompileResults> finished
-    ) {
-        List<DecompileResults> added = new ArrayList<>();
-        for (QResult<Function, DecompileResults> result : results) {
-            if (result.hasError() || result.isCancelled()) continue;
-            DecompileResults value;
-            try {
-                value = result.getResult();
-            } catch (Exception unavailable) {
-                continue;
-            }
-            if (value == null || value.isCancelled() || value.getFunction() == null) continue;
-            added.add(value);
-        }
-        finished.addAll(added);
-        return added;
-    }
-
-    private DecompileResults takeDecompileAheadForeground(DecompileCacheKey key) {
-        DecompileResults results = key.equals(decompileAheadForegroundKey) ? decompileAheadForeground : null;
-        clearDecompileAheadForeground();
-        return results;
-    }
-
-    private void clearDecompileAheadForeground() {
-        decompileAheadForegroundKey = null;
-        decompileAheadForeground = null;
-    }
-
-    private void releaseIdleDecompileAhead() {
+    private void completeDecompileAhead(AheadTask task, DecompileResults results) {
+        task.done.complete(results);
         synchronized (decompileAheadLock) {
-            if (decompileAheadWorkers == null) return;
-            decompileAheadWorkers.dispose();
-            decompileAheadWorkers = null;
-            decompileAheadIdleRelease = null;
+            decompileAheadActive.remove(task);
+            trimDecompileAhead();
         }
     }
 
     /**
-     * Pooled decompilers hold native state for the Program and options they
-     * opened with, so an edit, an option change or shutdown releases them.
+     * Caller holds decompileAheadLock. Drops the oldest tasks beyond two
+     * windows. A task a worker has started but not finished stays: at most
+     * one such task exists per live worker. Queued tasks are removed from
+     * the queue as well, so a later window cannot leave an unbounded backlog.
+     */
+    private void trimDecompileAhead() {
+        int excess = decompileAheadTasks.size() - 2 * DECOMPILE_AHEAD_WINDOW;
+        if (excess <= 0) return;
+        Iterator<AheadTask> retained = decompileAheadTasks.values().iterator();
+        while (excess > 0 && retained.hasNext()) {
+            AheadTask task = retained.next();
+            if (task.started && !task.done.isDone()) continue;
+            if (!task.started) {
+                decompileAheadQueue.remove(task);
+                task.monitor.cancel();
+            }
+            retained.remove();
+            excess--;
+        }
+    }
+
+    /**
+     * Open a decompiler, then take queued functions until the queue stays
+     * empty for the idle time or disposal advances the generation. Opening
+     * runs on the worker's own thread, so workers become ready independently
+     * while the session decompiler serves requests.
+     */
+    private void runDecompileAheadWorker(long generation, Integer payloadMiB) {
+        DecompInterface worker = null;
+        AheadTask task = null;
+        try {
+            worker = decompileAheadOpener.apply(payloadMiB);
+            if (worker == null) return;
+            while (true) {
+                synchronized (decompileAheadLock) {
+                    long idleUntil = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(DECOMPILE_AHEAD_IDLE_MILLIS);
+                    while (generation == decompileAheadGeneration && decompileAheadQueue.isEmpty()) {
+                        long remaining = idleUntil - System.nanoTime();
+                        if (remaining <= 0) return;
+                        decompileAheadLock.wait(Math.max(1, TimeUnit.NANOSECONDS.toMillis(remaining)));
+                    }
+                    if (generation != decompileAheadGeneration) return;
+                    task = decompileAheadQueue.poll();
+                    task.started = true;
+                    decompileAheadActive.add(task);
+                }
+                DecompileResults results;
+                try {
+                    results = worker.decompileFunction(task.function, task.timeoutSeconds, task.monitor);
+                } catch (RuntimeException failure) {
+                    results = null;
+                }
+                completeDecompileAhead(task, results);
+                task = null;
+            }
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+        } catch (RuntimeException failure) {
+            // A worker that cannot open or run leaves its functions to their requests.
+        } finally {
+            if (task != null) completeDecompileAhead(task, null);
+            if (worker != null) worker.dispose();
+            synchronized (decompileAheadLock) {
+                decompileAheadLiveWorkers--;
+                decompileAheadLock.notifyAll();
+            }
+        }
+    }
+
+    /** Opens a worker's decompiler; a field so the conformance probe can inject one. */
+    private java.util.function.Function<Integer, DecompInterface> decompileAheadOpener =
+        this::openDecompileAheadDecompiler;
+
+    /**
+     * A worker's own decompiler process, configured as the session decompiler.
+     * Each opens the Program independently, so workers open concurrently.
+     */
+    private DecompInterface openDecompileAheadDecompiler(Integer payloadMiB) {
+        DecompInterface worker = new DecompInterface();
+        worker.setOptions(decompileOptions(payloadMiB));
+        worker.toggleCCode(true);
+        worker.toggleSyntaxTree(true);
+        worker.toggleJumpLoads(true);
+        if (worker.openProgram(currentProgram)) return worker;
+        worker.dispose();
+        return null;
+    }
+
+    /**
+     * The read-ahead result for this request's function, or null when it
+     * should decompile it itself. A finished or running result is used
+     * whatever its outcome, including a timeout, so the function is never
+     * decompiled twice; a running one is waited for, and its worker's own
+     * native deadline, which started earlier, bounds that wait. A queued one
+     * that no worker has started is taken back and decompiled here at once.
+     *
+     * The deadline matters only where the cache policy says it does: a
+     * completed decompilation is reusable under any deadline, as cached ones
+     * are, but a failure, a timeout or unfinished work under a different
+     * deadline than this request's is cancelled and decompiled again, so a
+     * changed ghidra.decompile_timeout_seconds applies and the reported limit
+     * is the one used.
+     */
+    private DecompileResults takeDecompileAhead(DecompileCacheKey key, int timeoutSeconds) {
+        AheadTask task;
+        synchronized (decompileAheadLock) {
+            task = decompileAheadTasks.remove(key);
+            if (task == null) return null;
+            if (!task.started) {
+                decompileAheadQueue.remove(task);
+                return null;
+            }
+        }
+        if (task.timeoutSeconds != timeoutSeconds) {
+            DecompileResults finished = task.done.getNow(null);
+            if (finished != null && finished.decompileCompleted() && !finished.isCancelled() &&
+                    !finished.isTimedOut()) return finished;
+            task.monitor.cancel();
+            return null;
+        }
+        while (true) {
+            // Cancelling the waiting request cancels the decompile it waits
+            // for, as a cancelled foreground decompile would be.
+            if (monitor.isCancelled()) {
+                task.monitor.cancel();
+                throw new RequestFailure("decompile_cancelled", "Ghidra decompilation was cancelled");
+            }
+            try {
+                DecompileResults results = task.done.get(50, TimeUnit.MILLISECONDS);
+                // A cancelled read-ahead was abandoned, not decompiled.
+                return results == null || results.isCancelled() ? null : results;
+            } catch (TimeoutException running) {
+                continue;
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                task.monitor.cancel();
+                throw new RequestFailure("decompile_cancelled", "Ghidra decompilation was cancelled");
+            } catch (ExecutionException unavailable) {
+                return null;
+            }
+        }
+    }
+
+    /**
+     * Cancel read-ahead without waiting. The socket reader uses this so a
+     * following cancel frame is not stuck behind the worker stop bound.
+     * A task already taken by a waiting request is still cancelled.
+     */
+    private void cancelDecompileAhead() {
+        synchronized (decompileAheadLock) {
+            decompileAheadGeneration++;
+            for (AheadTask task : decompileAheadTasks.values()) task.monitor.cancel();
+            for (AheadTask task : decompileAheadActive) task.monitor.cancel();
+            decompileAheadTasks.clear();
+            decompileAheadQueue.clear();
+            decompileAheadLock.notifyAll();
+        }
+    }
+
+    /**
+     * Stop read-ahead and wait for its workers to exit: pooled decompilers
+     * hold native state for the Program and options they opened with, so an
+     * edit, an option change, a cancelled workflow or shutdown releases them.
+     * Workers still opening see the new generation and close without work.
      */
     private void disposeDecompileAhead() {
-        clearDecompileAheadForeground();
+        cancelDecompileAhead();
         synchronized (decompileAheadLock) {
-            if (decompileAheadIdleRelease != null) decompileAheadIdleRelease.cancel(false);
-            decompileAheadIdleRelease = null;
-            if (decompileAheadWorkers == null) return;
-            decompileAheadWorkers.dispose();
-            decompileAheadWorkers = null;
+            long stopUntil = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(DECOMPILE_AHEAD_STOP_MILLIS);
+            boolean interrupted = false;
+            while (decompileAheadLiveWorkers > 0) {
+                long remaining = stopUntil - System.nanoTime();
+                if (remaining <= 0) break;
+                try {
+                    decompileAheadLock.wait(Math.max(1, TimeUnit.NANOSECONDS.toMillis(remaining)));
+                } catch (InterruptedException stop) {
+                    interrupted = true;
+                    break;
+                }
+            }
+            if (interrupted) Thread.currentThread().interrupt();
         }
     }
 
@@ -6327,6 +6837,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
 
     private final class FunctionBoundaryLimitations {
         private final Function function;
+        private final ExportMetadataBudget budget;
+        private boolean budgetExhausted;
         private final boolean checkLoaderRelocations = !loaderInitializedRelocations.isEmpty();
         private final boolean checkBorlandSeh = isX86_32Program();
         private final List<String> limitations = new ArrayList<>();
@@ -6336,7 +6848,21 @@ public final class ReaGhidraBridge extends HeadlessScript {
         private Instruction previous;
 
         private FunctionBoundaryLimitations(Function function) {
+            this(function, null);
+        }
+
+        private FunctionBoundaryLimitations(Function function, ExportMetadataBudget budget) {
             this.function = function;
+            this.budget = budget;
+        }
+
+        private boolean retain(String limitation) {
+            if (budget != null && !budget.claim(4L + 6L * limitation.length())) {
+                budgetExhausted = true;
+                return false;
+            }
+            limitations.add(limitation);
+            return true;
         }
 
         private void observe(Instruction instruction) throws Exception {
@@ -6347,7 +6873,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             monitor.checkCancelled();
             TerminalCall terminal = terminalCall(instruction);
             if (terminal != null) {
-                limitations.add(terminal.limitation());
+                if (!retain(terminal.limitation())) return;
                 if (terminal.inferredNoReturn()) inferredNoReturnCall = true;
             }
             if (checkLoaderRelocations && referencesFrom != null) {
@@ -6358,14 +6884,14 @@ public final class ReaGhidraBridge extends HeadlessScript {
                     );
                     if (relocation == null || !observedLoaderRelocations.add(relocation.address()))
                         continue;
-                    limitations.add(loaderInitializedRelocationLimitation(relocation));
+                    if (!retain(loaderInitializedRelocationLimitation(relocation))) return;
                 }
             }
             if (checkBorlandSeh) {
                 if (beforePrevious != null && previous != null) {
                     String seh = borlandSehHandlerLimitation(
                         function, beforePrevious, previous, instruction);
-                    if (seh != null) limitations.add(seh);
+                    if (seh != null && !retain(seh)) return;
                 }
                 beforePrevious = previous;
                 previous = instruction;
@@ -7349,12 +7875,18 @@ public final class ReaGhidraBridge extends HeadlessScript {
         out.endArray();
     }
 
-    private static void writeProcedureEntries(JsonWriter out, List<ProcedureEntry> entries) throws IOException {
+    private static void writeProcedureEntries(JsonWriter out, List<ProcedureEntry> entries,
+            Map<ProcedureEntry, JsonObject> metadata) throws IOException {
         out.beginArray();
-        for (ProcedureEntry entry : entries) {
-            writeResultItem(out, entry.address(), entry.value(), "procedure", entry.facts(), entry.symbol(), List.of());
-        }
+        for (ProcedureEntry entry : entries)
+            writeProcedureEntry(out, entry, metadata.get(entry));
         out.endArray();
+    }
+
+    private static void writeProcedureEntry(JsonWriter out, ProcedureEntry entry, JsonObject metadata)
+            throws IOException {
+        writeResultItem(out, entry.address(), entry.value(), "procedure", entry.facts(), entry.symbol(),
+            List.of(), metadata);
     }
 
     private static void writeMatchedProcedures(JsonWriter out, List<MatchedProcedure> matches) throws IOException {
@@ -7416,7 +7948,24 @@ public final class ReaGhidraBridge extends HeadlessScript {
         SymbolFacts symbol,
         List<String> matchedAliases
     ) throws IOException {
+        writeResultItem(out, address, value, factsName, facts, symbol, matchedAliases, null);
+    }
+
+    private static void writeResultItem(
+        JsonWriter out,
+        Address address,
+        String value,
+        String factsName,
+        InventoryFacts facts,
+        SymbolFacts symbol,
+        List<String> matchedAliases,
+        JsonObject exportBodyMetadata
+    ) throws IOException {
         out.beginObject();
+        if (exportBodyMetadata != null) {
+            out.name("export_body_metadata");
+            GSON.toJson(exportBodyMetadata, out);
+        }
         out.name("address").value(canonicalAddress(address));
         out.name("value").value(value);
         if (factsName != null) {
@@ -7471,6 +8020,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
 
     /** Observe the entire AddressSet; range endpoints are inclusive, not a guessed span. */
     private static JsonObject functionBody(Function function) {
+        return functionBody(function, null);
+    }
+
+    private static JsonObject functionBody(Function function, ExportMetadataBudget budget) {
         JsonArray ranges = new JsonArray();
         BigInteger total = BigInteger.ZERO;
         Address first = null;
@@ -7485,9 +8038,13 @@ public final class ReaGhidraBridge extends HeadlessScript {
             if (start.getAddressSpace().getAddressableUnitSize() != 1) {
                 throw new IllegalStateException("Function body byte coverage requires a byte-addressed space");
             }
+            String startText = canonicalAddress(start);
+            String endText = canonicalAddress(end);
+            if (budget != null && !budget.claim(40L + 6L * (startText.length() + endText.length())))
+                return null;
             JsonObject value = new JsonObject();
-            value.addProperty("start", canonicalAddress(start));
-            value.addProperty("end", canonicalAddress(end));
+            value.addProperty("start", startText);
+            value.addProperty("end", endText);
             ranges.add(value);
             BigInteger begin = new BigInteger(Long.toUnsignedString(start.getOffset()));
             BigInteger finish = new BigInteger(Long.toUnsignedString(end.getOffset()));
@@ -8136,10 +8693,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
     // writer while escaping surrogates so large replies avoid multi-x heap copies.
     private static final class SurrogateEscapingWriter extends Writer {
         private static final char[] HEX_DIGITS = "0123456789abcdef".toCharArray();
-        private final BufferedWriter delegate;
+        private final Writer delegate;
         private final char[] surrogateEscape = { '\\', 'u', '0', '0', '0', '0' };
 
-        private SurrogateEscapingWriter(BufferedWriter delegate) {
+        private SurrogateEscapingWriter(Writer delegate) {
             this.delegate = delegate;
         }
 
@@ -8457,7 +9014,12 @@ public final class ReaGhidraBridge extends HeadlessScript {
         int decompileTimeoutSeconds,
         boolean existingProject,
         List<String> entryContextRegisters
-    ) {}
+    ) {
+        /** Existing projects and Windows (non-unix-socket) sessions have no mutation or checkpoint authority. */
+        boolean readOnly() {
+            return existingProject || !transport.equals("unix-socket");
+        }
+    }
     private static ValueFlowLimits defaultValueFlowLimits() {
         return new ValueFlowLimits(DEFAULT_HIGH_PCODE_OPS, DEFAULT_HIGH_PCODE_INPUTS_PER_OP, DEFAULT_HIGH_PCODE_DEF_USE_EDGES);
     }

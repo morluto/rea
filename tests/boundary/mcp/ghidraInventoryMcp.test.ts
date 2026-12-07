@@ -12,7 +12,7 @@ import {
   ghidraInstallationHost,
   sessionEvidence,
 } from "./ghidraMcpHarness.js";
-import { spawn } from "node:child_process";
+import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import { fileURLToPath } from "node:url";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { GhidraClient } from "../../../src/ghidra/GhidraClient.js";
@@ -24,7 +24,6 @@ import { silentLogger } from "../../../src/logger.js";
 import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
 import { createServer } from "../../../src/server/createServer.js";
-import { waitForExit } from "../../support/process/processFixture.js";
 import { GhidraSessionError } from "../../../src/ghidra/GhidraSessionError.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
@@ -230,13 +229,16 @@ it("projects cancelled byte searches as typed failures without successful partia
 });
 
 it("searches bytes through MCP and the socket bridge with pagination and skipped coverage", async () => {
-  const config = parseConfig({ GHIDRA_INSTALL_DIR: "/fixture/ghidra" });
+  const config = parseConfig({
+    GHIDRA_INSTALL_DIR:
+      process.platform === "win32" ? "C:\\fixture\\ghidra" : "/fixture/ghidra",
+  });
   if (!config.ok) throw config.error;
   const provider = new GhidraProvider(
     config.value,
     silentLogger,
     {},
-    ghidraInstallationHost(),
+    ghidraInstallationHost(process.platform),
     (options) =>
       new GhidraClient({
         ...options,
@@ -246,43 +248,32 @@ it("searches bytes through MCP and the socket bridge with pagination and skipped
           launch: async (launch) => {
             const projectRoot = join(launch.runtimeRoot, "project");
             await mkdir(projectRoot);
-            const child = spawn(
-              process.execPath,
-              [
+            const child = await spawnOwnedProviderProcess({
+              command: process.execPath,
+              arguments: [
                 fileURLToPath(
                   new URL("../../fixtures/fakeGhidra.mjs", import.meta.url),
                 ),
               ],
-              {
-                stdio: ["ignore", "pipe", "pipe"],
-                env: {
-                  ...process.env,
-                  REA_GHIDRA_FIXTURE_CONFIG: JSON.stringify({
-                    endpointPath: launch.endpointPath,
-                    token: launch.token,
-                    runId: launch.runId,
-                    providerVersion: launch.providerVersion,
-                    profileDigest: launch.profileDigest,
-                    targetSha256: launch.targetSha256,
-                    transport: launch.transport,
-                  }),
-                },
+              runId: launch.runId,
+              env: {
+                REA_GHIDRA_FIXTURE_CONFIG: JSON.stringify({
+                  endpointPath: launch.endpointPath,
+                  token: launch.token,
+                  runId: launch.runId,
+                  providerVersion: launch.providerVersion,
+                  profileDigest: launch.profileDigest,
+                  targetSha256: launch.targetSha256,
+                  transport: launch.transport,
+                }),
               },
-            );
+            });
             return ok({
-              process: child,
+              ...child,
               ownsProcessLifetime: true as const,
               projectRoot,
               ghidraLogPath: join(launch.runtimeRoot, "ghidra.log"),
               scriptLogPath: join(launch.runtimeRoot, "script.log"),
-              cleanup: async () => {
-                const signaled =
-                  child.exitCode === null && child.signalCode === null;
-                if (signaled) child.kill("SIGTERM");
-                return (await waitForExit(child, 2000))
-                  ? { cleaned: true as const, signaled }
-                  : { cleaned: false as const, reason: "Fixture did not exit" };
-              },
             });
           },
         },
@@ -839,6 +830,62 @@ it("keeps a namespaced entry name that matched by its leaf spelling", async () =
         JSON.stringify(arguments_),
       ).toEqual(expected);
     }
+  } finally {
+    await harness.close();
+  }
+});
+
+it("refuses a read_bytes length over the per-call ceiling and delivers a full read at it", async () => {
+  // (10 MiB minimum MCP response - 64 KiB envelope reserve) / 4: two hex
+  // characters per byte, in both structuredContent and the text block.
+  const ceiling = 2_605_056;
+  const reads: unknown[] = [];
+  const harness = await connectGhidraMcp(
+    "ghidra-read-bytes-ceiling",
+    (operation, parameters) => {
+      if (operation === "read_bytes") reads.push(parameters);
+      return Promise.resolve(
+        ok(
+          jsonValueSchema.parse({
+            address: "0x401000",
+            requested_bytes: ceiling,
+            returned_bytes: ceiling,
+            bytes_hex: "ab".repeat(ceiling),
+            complete: true,
+          }),
+        ),
+      );
+    },
+  );
+  try {
+    const listed = await harness.mcp.listTools();
+    const tool = listed.tools.find(({ name }) => name === "read_bytes");
+    expect(tool?.description).toContain(
+      "read a longer range as consecutive calls",
+    );
+    const refused = await harness.mcp.callTool({
+      name: "read_bytes",
+      arguments: { address: "0x401000", length: ceiling + 1 },
+    });
+    const { error } = parseMcpToolError(refused);
+    expect(error).toMatchObject({
+      code: "invalid_request",
+      details: { issues: [expect.objectContaining({ path: ["length"] })] },
+    });
+    expect(JSON.stringify(error)).toContain(
+      "read a longer range as consecutive calls",
+    );
+    expect(reads).toEqual([]);
+    // A complete read at the ceiling reaches the provider and is delivered.
+    const atCeiling = await harness.mcp.callTool({
+      name: "read_bytes",
+      arguments: { address: "0x401000", length: ceiling },
+    });
+    expect(
+      atCeiling.isError,
+      JSON.stringify(atCeiling).slice(0, 2000),
+    ).not.toBe(true);
+    expect(reads).toHaveLength(1);
   } finally {
     await harness.close();
   }

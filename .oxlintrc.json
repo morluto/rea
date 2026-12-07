@@ -35,7 +35,7 @@
     "vitest/expect-expect": "off",
     "vitest/no-disabled-tests": "off",
     "vitest/require-mock-type-parameters": "off",
-    "vitest/require-to-throw-message": "off",
+    "vitest/require-to-throw-message": "error",
     "import/no-duplicates": [
       "warn",
       {

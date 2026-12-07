@@ -41,6 +41,17 @@ no-overwrite CLI delivery. It checks the target and project files for changes.
   language's default context and checks each mnemonic, length and optional
   complete operand. The `ghidra-bridge-sources` CI job runs it for `ARM:LE:32:Cortex`,
   `ARM:LE:32:v8-m` and `Xtensa:LE:32:default`; the bytes are never executed.
+
+- `xtensa-fixture.mjs` writes a windowed-ABI Xtensa ELF from annotated
+  instruction bytes (`entry`, `l32r`, `call8`, `retw.n`), so the base lane needs
+  no Xtensa compiler. `npm run verify:ghidra:xtensa` compares REA with GNU or
+  LLVM readelf and exercises real CLI/MCP decoding, decompilation, output
+  schemas, the header-selected language, snapshots, `.xtensa.info`
+  declaration checks (call0 limitation and refusals), immutable source bytes
+  and owned cleanup. `REA_XTENSA_CC` (for example
+  `xtensa-esp32-elf-gcc`) also builds `../c/xtensa.c`; `REA_XTENSA_READELF`
+  selects the reader. It requires BYO Ghidra 12.2/JDK 25+.
+
 - `ReaComputedCallCoverageProbe.java` decodes source-owned x86-64 calls
   through a writable slot, a register and a direct target, injects only the
   slot call's recorded `COMPUTED_CALL` target, and reads callees through the
@@ -80,11 +91,15 @@ no-overwrite CLI delivery. It checks the target and project files for changes.
   that `analyze_function` still returns that function's assembly, callers,
   callees, references and basic blocks unchanged, marks pseudocode, native API
   and p-code value flow unavailable with the decompiler's reason, and that
-  cancellation still ends the request. It also injects a read-ahead window
-  whose carrying function times out beside a sibling that never finishes, and
-  checks that the request reports that timeout without decompiling again,
-  waits only within its own deadline, leaves the cancelled sibling uncached,
-  uses REA's own thread pool, and clamps a longer hint to one window. It
+  cancellation still ends the request. It also injects read-ahead workers and
+  checks that the carrying request decompiles its own function without waiting
+  for workers to start; that workers match the queued work and none start for a
+  single function; that a queued function is decompiled by its own request; that
+  a finished or running worker result, including a timeout, is reported without
+  decompiling again; that cancelling a waiting request cancels the running
+  worker; that workers still opening are closed when read-ahead is disposed; that
+  four real decompilers open the Program concurrently; that REA's own thread
+  pool is used; and that a longer hint is clamped to one window. It
   checks that a read without decompiler options keeps the configured payload
   limit and completed decompiles while an explicit `null` restores the Ghidra
   default, and that a repeated decompile of code outside every function keeps

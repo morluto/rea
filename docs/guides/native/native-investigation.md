@@ -12,8 +12,12 @@ observation complement that analysis when they answer a specific question.
 Intel slices report simulator platforms while device CPU slices keep the
 device platform. A chained-import row ending in `+0x...` is ambiguous in
 dyld's text output: it may be an addend or part of a literal symbol name. REA
-keeps the full expression in `raw_name`, sets `name` and `addend` to null, and
-marks `name_status: "ambiguous"`; it does not synthesize a symbol identity.
+settles it with the name the slice's chained-fixup import table holds at the
+row's ordinal: a row that is that name plus the suffix reports the name and
+the suffix as `addend`, and a row equal to that name keeps the suffix in
+`name`. When the table is unusable or names something else, REA keeps the full
+expression in `raw_name`, sets `name` and `addend` to null, and marks
+`name_status: "ambiguous"`; it does not synthesize a symbol identity.
 Each import and export `name` is the exact symbol-table spelling, such as
 `_main`; `runtime_name` is the derived name LLDB and `dlsym` use, such as `main`,
 and is null when `name` is null. See [native call observation](#native-call-observation) for
@@ -912,9 +916,10 @@ Only a successful mapping consumes the shared allowance; failed mappings leave
 it available to later slices. Each slice's `range` is end-exclusive in slice and input-file
 coordinates and maps to file-backed segment fragments, VM addresses and the
 overlapping nonempty sections; bytes outside every segment remain unmapped
-fragments. A segment with no VM size keeps its file bytes as fragments with
-null VM addresses, and a segment whose file size exceeds its VM size or whose
-VM range leaves the address space makes the mapping `unknown` with a reason
+fragments. An unmapped file-only segment (`vmsize` and `initprot` both zero) keeps its file
+bytes as fragments with null VM addresses. A segment whose file size exceeds its
+VM size, whose VM range leaves the address space, or whose segment or section
+file range extends past the slice makes the mapping `unknown` with a reason
 while the slice keeps its encryption status. `architecture` is the lipo name of the record at the same offset,
 size and CPU identity, and is null when no single record matches. A ciphertext
 range adds a limitation naming its input-file bytes, because disassembly,
@@ -1174,6 +1179,13 @@ complete observation.
   slots and successfully decoded slots, rather than type-section entries.
   The `objc_class_method_ivar_metadata` counters count admitted class and
   metaclass objects and successfully decoded objects.
+  A class whose `class_ro_t` sets `RO_HAS_SWIFT_INITIALIZER` gets its field
+  layout from the Swift metadata initializer at load. In such a class, an ivar
+  with a stored offset of 0 has a null `offset`. An ivar with a stored size of 0
+  has a null `size`, `alignment` and `type_encoding`. Either row is partial with
+  `ivar_layout_assigned_at_load`. A field of a zero-size type, such as `Void`,
+  has the same stored bytes as a placeholder, and the ivar list does not record
+  the field's type, so its size is reported as unknown too.
   Pointers are decoded through the image's fixups:
   - `LC_DYLD_CHAINED_FIXUPS` rebases and binds, including the authenticated
     arm64e formats;
@@ -1290,13 +1302,35 @@ not an atomic observation of a running process or whole-program class coverage.
 
 ## Native desktop observation
 
-`observe_native_ui` captures one explicitly selected existing PID/window ID.
-Screenshots use a selected-window ScreenCaptureKit
-filter on macOS 14+; accessibility reads stay within that window. Missing Screen
-Recording/Accessibility permissions produce actionable errors without broad
-capture or automatic permission prompts. Executable bytes and process launch
-time guard against a different target or PID reuse. AX selection requires one
-unique geometry match; ambiguity fails closed.
+`observe_native_ui` captures one explicitly selected existing PID/window ID on
+macOS (Mach-O targets) and Windows (PE targets).
+
+- On **macOS 14+**, screenshots use a selected-window ScreenCaptureKit filter
+  and accessibility reads use macOS Accessibility (`AXUIElement`) within that
+  window. Missing Screen Recording/Accessibility permissions produce actionable
+  errors without broad capture or automatic permission prompts. AX selection
+  requires one unique geometry match; ambiguity fails closed.
+- On **Windows x64**, each capture runs inside a Job-Object-owned worker process
+  loading the bundled native addon (`rea-windows-x64.node`). UI Automation
+  (`IUIAutomation` / `IUIAutomation2` with bounded connection and transaction
+  timeouts on a dedicated MTA thread) binds directly to the selected top-level
+  `HWND`, and selected-window screenshots use a pre-flight responsiveness check
+  (`IsHungAppWindow` and `SendMessageTimeoutW(WM_NULL)`) plus `PrintWindow` and
+  WIC PNG encoding. Because the worker runs inside an owned Job Object,
+  cancellation and `native_ui_deadline_ms` terminate even a hung capture without
+  abandoning host resources. Nodes include optional Windows metadata
+  (`automation_id`, `class_name`, Win32 `control_id`, `is_enabled`, and
+  `bounds`), and the window header includes its Win32 `class_name`. Minimized or
+  unpainted off-screen windows report a capture gap instead of returning a blank
+  image. Target identity pins the caller-selected executable read-only
+  (`FILE_SHARE_READ`), verifies the running process's live mapped image section
+  (`ProcessImageInformation` and `MemoryMappedFilenameInformation`) matches that
+  pinned file, cross-checks PE section metadata, and verifies the SHA-256
+  digest. Access denial on elevated or protected processes fails closed without
+  attempting elevation.
+
+On both platforms, executable file identity/bytes and process launch time guard
+against a different target or PID reuse.
 
 Accessibility node values preserve strings, finite numbers and booleans as their
 original JSON scalar types. Values that JSON cannot represent faithfully,
@@ -1316,9 +1350,12 @@ URL or unresolved executable path leaves identity unknown and reports
 after the initial capture remains an observation failure with collected facts.
 Permission and other helper failures retain their specific remediation text.
 
-`capture_native_ui_scenario` takes AX child-index paths for press, increment/
-decrement scrolling and text-value entry, or bounded waits. No global event
-injection is used. Unsupported AX actions fail explicitly. The result preserves
+`capture_native_ui_scenario` takes child-index paths for click, increment/
+decrement scrolling and text-value entry, or bounded waits. On macOS, actions
+use `AXPress`, `AXIncrement`/`AXDecrement`, and `AXValue`; on Windows, actions
+use UI Automation patterns (`Invoke`/`Toggle`/`SelectionItem`/`ExpandCollapse`,
+`Scroll`/`RangeValue`, and `Value.SetValue`). No global event
+injection is used on either platform. Unsupported actions fail explicitly. The result preserves
 ordered before/after captures and gaps; an action may have occurred before a
 post-action capture fails. Application state is left as-is; REA does not attempt
 to restore it. Failed or cancelled scenarios return a typed error with the
@@ -1332,10 +1369,63 @@ One wait step stays capped at 180000 ms. That cap has no runtime override.
 The operation deadline is `native_ui_deadline_ms` (omitted means 180000 ms)
 and does not raise the wait-step cap. The complete scenario result has a
 64 MiB output budget. Screenshots are scaled to
-at most 2,048 pixels and captured only for the selected window. REA compiles one
-owned helper per scenario, removes its temporary compiler cache and stops its
-helper on cancellation. It does not launch or own the selected application. UI
-actions may change application data or trigger network activity.
+at most 2,048 pixels and captured only for the selected window. On macOS, REA
+compiles one owned helper per scenario, removes its temporary compiler cache
+and stops its helper on cancellation; on Windows, REA runs each capture inside
+a Job-Object-owned worker process so cancellation and `native_ui_deadline_ms`
+terminate even a hung capture without abandoning host resources. REA does not
+launch or own the selected application. UI actions may change application data
+or trigger network activity.
+
+## Windows read-only process sampling
+
+`sample_windows_process` / `rea sample-windows-process <pe-executable> --pid <pid>`
+samples one explicitly selected already-running Windows process read-only
+against the active PE executable target. REA starts no target process, injects
+no DLL or code, and requests no elevation. Each sampling call runs its native
+probes inside a reusable Job-Object-owned worker process so caller cancellation
+terminates even a stalled backing-file read without abandoning host resources.
+
+Before sampling begins, the bundled Windows x64 native addon
+(`rea-windows-x64.node`, `processSample` capability) pins the active PE target
+with `FILE_SHARE_READ`, confirms the selected PID's live `MEM_IMAGE` backing
+section (`ProcessImageInformation`, `MemoryBasicInformation`,
+`MemoryMappedFilenameInformation`, volume/file ID, PE header metadata, and
+SHA-256), and records the process creation time (`launch_time`). Subsequent
+intervals re-verify PID liveness, creation time, and mapped backing path.
+Elevated or protected PIDs fail closed with `process-access-denied`. If only
+`PROCESS_VM_READ` is denied while `PROCESS_QUERY_INFORMATION` succeeds, module
+enumeration is reported as unavailable with an explicit gap while memory, CPU,
+thread, handle, and GUI counters remain collected.
+
+Measured counters and summaries:
+
+- **Memory** (`GetProcessMemoryInfo`): private usage, working set, OS lifetime
+  peak working set, pagefile usage, and page faults, plus interval deltas and
+  `private_receded_from_peak_bytes` / `working_set_receded_from_peak_bytes` to
+  distinguish transient buffer growth from retained allocations.
+- **CPU and threads** (`GetProcessTimes`, `CreateToolhelp32Snapshot`,
+  `GetThreadTimes`, `GetThreadDescription`): process kernel/user CPU deltas,
+  per-thread CPU deltas keyed by `(tid, creation_time)` so TID reuse is never
+  conflated, thread names when set, and `threads_receded_from_peak` to separate
+  thread-pool settle behavior from leaks.
+- **Handles and GUI objects** (`GetProcessHandleCount`, `GetGuiResources`):
+  kernel handles, GDI object counts, and USER object counts with interval
+  deltas.
+- **Loaded modules** (`EnumProcessModulesEx`, `GetModuleFileNameExW`,
+  `GetModuleInformation`): start and end module inventories classified into
+  `system` (under `%SystemRoot%`), `target-directory`, and `third-party`
+  (shell extensions, hooks, or injected DLLs), plus `loaded_during_sampling`
+  and `unloaded_during_sampling` deltas.
+
+Caller controls bound every dimension: `duration_ms` (`0` for a single
+snapshot, up to 180000 ms, default 2000), `interval_ms` (50..60000, default
+250), `max_samples` (1..1000, default 100), `max_threads` (1..4096, default
+256), `max_modules` (1..4096, default 512), `include_threads`, and
+`include_modules`, alongside the fixed 64 MiB output budget. Cancelling
+mid-window returns `AnalysisCancelledError` with all already-collected samples
+in `partial_observation`; if the target exits mid-window, collected samples are
+returned cleanly with `exited_during_sampling: true` and `coverage: "partial"`.
 
 ## Native call observation
 
@@ -1565,8 +1655,9 @@ changes nothing:
 | Preprocessor directives                                                                                                                                                        | refused            | refused except `#pragma pack` in a form Ghidra applies: decimal values from 0 through 2147483647, a `push` with a value or label, a `pop` that matches an admitted push |
 | String and character literals                                                                                                                                                  | refused            | refused                                                                                                                                                                 |
 | Function body, default argument, second declaration                                                                                                                            | refused            | not applicable                                                                                                                                                          |
-| Function pointers                                                                                                                                                              | refused            | refused                                                                                                                                                                 |
-| Any parenthesis in a definition (Ghidra stores no parenthesized form there as written)                                                                                         | not applicable     | refused                                                                                                                                                                 |
+| Function pointers `ret (*name)(parameters)`, `(**name)`, `(*name[N])` as members or typedefs                                                                                   | refused            | applied; see below                                                                                                                                                      |
+| In a function pointer: `()` (Ghidra stores `(void)`), a calling convention inside the parenthesis, `_Noreturn`, a nested function-pointer parameter, an untyped parameter      | not applicable     | refused                                                                                                                                                                 |
+| Any other parenthesis in a definition, such as a grouped declarator or a function type (Ghidra stores none of them as written)                                                 | not applicable     | refused                                                                                                                                                                 |
 | Unnamed enum; unnamed struct or union other than `typedef struct { } name`                                                                                                     | refused            | refused                                                                                                                                                                 |
 | Repeated parameter or member name; struct, union or enum without members (Ghidra invents one for an undefined tag)                                                             | refused            | refused                                                                                                                                                                 |
 | Array parameter (Ghidra stores a pointer)                                                                                                                                      | refused            | not applicable                                                                                                                                                          |
@@ -1576,6 +1667,26 @@ changes nothing:
 | `#pragma pack`, bit-fields, flexible and zero-length arrays, enum values, several typedef declarators                                                                          | not applicable     | applied; the stored layout shows them                                                                                                                                   |
 | `_Noreturn`, a calling convention the compiler specification defines                                                                                                           | applied            | not applicable                                                                                                                                                          |
 | `const`, `volatile`, `restrict`, `__unaligned`, `__w64`                                                                                                                        | accepted, reported | accepted, reported                                                                                                                                                      |
+
+A function-pointer member or typedef, including one after a comma as in
+`int (*open)(int), (*close)(int);`, is stored as a pointer to a function
+type in `/rea_caller_defined`, named `owner.member` for a member (for example
+`/rea_caller_defined/ops.open`) and `typedef.target` for a typedef. Ghidra's
+parser names these types by a counter that restarts with every call, so REA
+names them by declarator: repeating an equivalent definition reports
+`unchanged`, and a differing one is refused. `inspect_native_data_type`
+reports such a type with `kind: "function"` and its `function_definition`:
+return type, parameters with their names, `varargs` and `calling_convention`.
+A calling convention written before the parenthesis, as in
+`int __stdcall (*name)(int)`, is stored by name as written, whether or not the
+program's compiler specification defines it; inside the parenthesis Ghidra
+drops it, so REA refuses that spelling. `()` is refused because Ghidra stores
+it as `(void)`; write `(void)`. A parameter that is itself a function pointer
+gets a function type named after the parameter, so REA refuses it: define a
+typedef for the inner function pointer and use its name. In a signature or
+a function pointer, a repeated parameter name is refused, and so is a
+parameter written as a bare name that is not a type, such as a K&R identifier
+list, which Ghidra would store as `undefined`.
 
 These qualifiers have no representation in Ghidra's type system and no
 effect on layout or storage, so the stored type and the readback omit them.

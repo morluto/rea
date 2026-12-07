@@ -39,6 +39,17 @@ requested, preserving the user's scope and existing authorization.
 
 When adding or revising contracts and services:
 
+- Judge a tool by what clients receive: the served `tools/list` after compact
+  presentation, not the canonical contract. A rule the served schema drops must
+  appear in the tool's advertised guidance, and parity tests run against the
+  served listing ([implement and evaluate](../../../docs/development/tool-design.md#implement-and-evaluate)).
+- Declare any prerequisite, such as an open target or session, in the
+  contract's availability so the listing, `binary_session` and the refusal
+  agree ([descriptions](../../../docs/development/tool-design.md#write-descriptions-for-selection-and-a-valid-first-call)).
+- Have the producer supply each refusal's remediation and retry semantics;
+  shared projection formats them and never fills them in
+  ([recovery](../../../docs/development/tool-design.md#design-recovery-around-the-failure)).
+
 - Check high-cardinality discovery and graph tools for optional per-call
   pagination (`limit`/`offset`) or traversal bounds (`max_depth`/`max_nodes`)
   that stop producer work early when supplied, preserve unpaged behavior

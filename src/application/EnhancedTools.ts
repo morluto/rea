@@ -15,11 +15,12 @@ import {
 } from "./CallRelationshipTraversal.js";
 import { z } from "zod";
 
-import type {
-  AnalysisExecution,
-  AnalysisOperation,
-  AnalysisOperationPort,
-  ExecutionOptions,
+import {
+  UPCOMING_DECOMPILES_WINDOW,
+  type AnalysisExecution,
+  type AnalysisOperation,
+  type AnalysisOperationPort,
+  type ExecutionOptions,
 } from "../ports/AnalysisProvider.js";
 import {
   enhancedInputSchemas,
@@ -86,6 +87,7 @@ import {
 import { traceLiteralFeature } from "./EnhancedLiteralTracing.js";
 import type { ProgressReporter } from "../ports/ProgressReporter.js";
 import { projectNativeApiInspection } from "./native/NativeApiInspection.js";
+import { inspectProcedureHardwareInstructions } from "./firmware/HardwareInstructionChannelsService.js";
 
 type BatchResolution = {
   readonly address: string;
@@ -142,6 +144,15 @@ export class EnhancedTools {
       }
       case "inspect_native_api": {
         const parsed = enhancedInputSchemas.inspect_native_api.safeParse(input);
+        return parsed.success
+          ? this.executeValidated({ name, input: parsed.data }, signal)
+          : invalidEnhancedInput(name, parsed.error, input);
+      }
+      case "inspect_procedure_hardware_instructions": {
+        const parsed =
+          enhancedInputSchemas.inspect_procedure_hardware_instructions.safeParse(
+            input,
+          );
         return parsed.success
           ? this.executeValidated({ name, input: parsed.data }, signal)
           : invalidEnhancedInput(name, parsed.error, input);
@@ -223,6 +234,8 @@ export class EnhancedTools {
         return this.#analyzeFunction(call.input, signal);
       case "inspect_native_api":
         return this.#inspectNativeApi(call.input, signal);
+      case "inspect_procedure_hardware_instructions":
+        return this.#inspectHardwareInstructions(call.input, signal);
       case "trace_feature":
         return traceLiteralFeature(this.#observed, call.input, signal);
       case "trace_call_path":
@@ -261,6 +274,21 @@ export class EnhancedTools {
     return ok(
       ownedJsonValueSchema.parse(projectNativeApiInspection(parsed.value)),
     );
+  }
+
+  async #inspectHardwareInstructions(
+    input: z.output<
+      typeof enhancedInputSchemas.inspect_procedure_hardware_instructions
+    >,
+    signal?: AbortSignal,
+  ): EnhancedResult {
+    const inspected = await inspectProcedureHardwareInstructions(
+      this.analysis,
+      input,
+      signal === undefined ? undefined : { signal },
+    );
+    if (!inspected.ok) return inspected;
+    return ok(ownedJsonValueSchema.parse(inspected.value));
   }
 
   async #objcClasses(pattern: string, signal?: AbortSignal): EnhancedResult {
@@ -440,12 +468,30 @@ export class EnhancedTools {
     signal?: AbortSignal,
   ): EnhancedResult {
     const items: BatchDecompileItem[] = [];
-    for (const { address, procedure, providerProcedure } of ready) {
+    // Index after the last item a read-ahead window already named.
+    let namedUntil = 0;
+    for (const [
+      index,
+      { address, procedure, providerProcedure },
+    ] of ready.entries()) {
+      // Every item sends its own request, so a window planned here always
+      // starts with the function this request carries. Each item is named in
+      // one window only; later items in it are served from the provider's
+      // prepared results, or decompiled by their own request if not.
+      let upcomingDecompiles: readonly string[] | undefined;
+      if (index >= namedUntil) {
+        const window = ready
+          .slice(index, index + UPCOMING_DECOMPILES_WINDOW)
+          .map((item) => item.providerProcedure);
+        namedUntil = index + window.length;
+        if (window.length > 1) upcomingDecompiles = window;
+      }
       const observed = await this.#observe(
         "procedure_pseudo_code",
         { procedure: providerProcedure },
         signal,
         procedure.status === "resolved" ? "provider" : undefined,
+        upcomingDecompiles,
       );
       if (!observed.ok) {
         if (stopsTraversal(observed.error))
@@ -614,25 +660,13 @@ export class EnhancedTools {
               limited_directions: directionFallback,
             }
           : withRequiredLimitedDirections(reportedCoverage, directionFallback);
-      const relationshipLimitations =
+      // relationship_coverage already carries reported limitations, its
+      // reason and its diagnostics. A node keeps only the provider's own
+      // caveats that no coverage classified.
+      const nodeLimitations =
         reportedCoverage === undefined
-          ? [
-              ...execution.limitations,
-              "Provider did not report relationship coverage.",
-            ]
-          : [
-              ...(reportedCoverage.status === "partial"
-                ? reportedCoverage.limitations
-                : reportedCoverage.status === "unknown"
-                  ? [reportedCoverage.reason]
-                  : []),
-              ...("diagnostics" in reportedCoverage
-                ? reportedCoverage.diagnostics
-                : []),
-            ];
-      const nodeLimitations = [...new Set(relationshipLimitations)].sort(
-        compareUnicodeCodePoints,
-      );
+          ? [...new Set(execution.limitations)].sort(compareUnicodeCodePoints)
+          : [];
       nodes.push({
         address: current.address,
         status: "ok",
@@ -840,11 +874,13 @@ export class EnhancedTools {
     arguments_: Readonly<Record<string, JsonValue>>,
     signal?: AbortSignal,
     selectorOrigin?: ExecutionOptions["selectorOrigin"],
+    upcomingDecompiles?: ExecutionOptions["upcomingDecompiles"],
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     if (isAborted(signal)) return err(cancelledBy(name, signal));
     const execution = await this.analysis.execute(name, arguments_, {
       ...(signal === undefined ? {} : { signal }),
       ...(selectorOrigin === undefined ? {} : { selectorOrigin }),
+      ...(upcomingDecompiles === undefined ? {} : { upcomingDecompiles }),
     });
     if (!execution.ok) return execution;
     if (isAborted(signal)) return err(cancelledBy(name, signal));

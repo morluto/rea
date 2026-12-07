@@ -1,8 +1,10 @@
 import { lstat } from "node:fs/promises";
 import { realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { isPathWithinRoot } from "../domain/localPath.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { isAbsentClientConfigPath } from "./ClientConfigPath.js";
 
 /**
  * How one MSIX-packaged client reads its AppData configuration. A package
@@ -41,15 +43,6 @@ export const msixPackagesDirectory = (
   env: Readonly<NodeJS.ProcessEnv>,
 ): string => join(windowsAppDataRoots(home, env).local, "Packages");
 
-/** Whether `path` is `root` or inside it, using the host's path comparison. */
-const pathWithin = (path: string, root: string): boolean => {
-  const inner = relative(root, path);
-  return (
-    inner === "" ||
-    (inner !== ".." && !inner.startsWith(`..${sep}`) && !isAbsolute(inner))
-  );
-};
-
 /**
  * Name the package whose private `LocalCache` holds a canonical path. Its
  * processes see those files at virtual AppData locations; other processes do
@@ -59,7 +52,7 @@ const packagePrivateStorageFamily = (
   canonicalPath: string,
   packagesDirectory: string,
 ): string | undefined => {
-  if (!pathWithin(canonicalPath, packagesDirectory)) return undefined;
+  if (!isPathWithinRoot(packagesDirectory, canonicalPath)) return undefined;
   const [family, storage] = relative(packagesDirectory, canonicalPath).split(
     /[\\/]/u,
   );
@@ -121,12 +114,7 @@ const canonicalDestination = (
     try {
       return ok(join(canonicalPath(ancestor), ...missing));
     } catch (cause: unknown) {
-      if (
-        cause instanceof Error &&
-        "code" in cause &&
-        (cause.code === "ENOENT" || cause.code === "ENOTDIR") &&
-        dirname(ancestor) !== ancestor
-      ) {
+      if (isAbsentClientConfigPath(cause) && dirname(ancestor) !== ancestor) {
         missing.unshift(basename(ancestor));
         ancestor = dirname(ancestor);
         continue;
@@ -159,7 +147,7 @@ export const redirectedWriteBlocker = (
     const resolved = canonicalDestination(target, canonicalPath);
     if (!resolved.ok)
       return `Cannot establish the MSIX write location for ${resolved.error.path}: ${resolved.error.detail}. Rerun ${operation} from a terminal that this app did not start.`;
-    if (roots.some((root) => pathWithin(resolved.value, root)))
+    if (roots.some((root) => isPathWithinRoot(root, resolved.value)))
       redirected.push(target);
   }
   if (redirected.length === 0) return undefined;
@@ -187,12 +175,7 @@ export const packageReadTargetChanged = async (
     await lstat(view.privateConfigPath);
     return ok(true);
   } catch (cause: unknown) {
-    if (
-      cause instanceof Error &&
-      "code" in cause &&
-      (cause.code === "ENOENT" || cause.code === "ENOTDIR")
-    )
-      return ok(false);
+    if (isAbsentClientConfigPath(cause)) return ok(false);
     return err({
       _tag: "MsixReadTargetInspectionFailure",
       path: view.privateConfigPath,
