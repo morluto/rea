@@ -262,15 +262,28 @@ const signedHexValue = z.string().regex(/^-?0x[0-9a-f]+$/u);
 
 export const elfDynamicSymbolSchema = z.strictObject({
   name: z.string(),
+  name_cut: z
+    .literal(true)
+    .optional()
+    .describe(
+      "Present when the name is longer than 1024 characters and was cut.",
+    ),
   address: hexAddress,
   size: hexAddress,
   type: z.string(),
   binding: z.string(),
   section_index: z.number().int().min(0).max(0xffff),
   location: z
-    .enum(["in-file", "past-end", "before-start", "undefined", "absolute"])
+    .enum([
+      "in-file",
+      "past-end",
+      "before-start",
+      "undefined",
+      "absolute",
+      "tls",
+    ])
     .describe(
-      "Where the symbol address falls under this load base: inside the file, past its end (such as .bss), before its start, undefined (section index 0) or absolute.",
+      "Where the symbol address falls under this load base: inside the file, past its end (such as .bss), before its start, undefined (section index 0), absolute, or tls (a thread-local storage offset, not an address).",
     ),
   file_offset: uint.nullable(),
 });
@@ -316,7 +329,7 @@ export const elfDynamicLoadBaseCandidateSchema = z.strictObject({
     unread_tables: z
       .array(z.string())
       .describe(
-        "Relocation tables the dynamic table names that lie outside the file or declare an unexpected entry size.",
+        "Relocation tables the dynamic table names that were not read, or read only in part, each with the reason: no size entry, no usable DT_PLTREL, an unexpected entry size, outside the file, or trailing bytes that are not a whole record.",
       ),
     items: z.array(elfDynamicRelocationSchema),
   }),

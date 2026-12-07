@@ -79,9 +79,13 @@ terminated by `DT_NULL` within 512 entries, name `DT_SYMTAB`, `DT_STRTAB` and
 For each table, `load_base_candidates` lists the addresses of file offset 0
 under which symbol 0 is all zero, the string table starts and ends with NUL,
 and every symbol names a printable string in it. The symbol count comes from
-`DT_HASH` when its table is in the file, else from the gap to a following
-string table, else from the run of symbols that decode. `checks` records more
-support for each base:
+`DT_HASH` when its table is in the file. Otherwise symbols are read until the
+first entry that does not decode, at most up to a following string table (the
+gap may also hold sections such as `.gnu.version`). At most 65,536 entries are
+read; when `DT_HASH` declares more, the rest count as `omitted` and the
+`symbol-names-resolve` detail says where reading stopped. A name longer than
+1,024 characters is cut and marked `name_cut`. `checks` records more support
+for each base:
 
 - `pointers-in-file`: every address-valued `DT_*` entry falls inside the file.
 - `dynamic-address-referenced`: an aligned word holds the table's own address,
@@ -91,11 +95,17 @@ support for each base:
 
 Each candidate lists the dynamic symbols with `address`, `size`, `type`,
 `binding` and `location`: `in-file` with its `file_offset`, `past-end` (such
-as `.bss`), `before-start`, `undefined` or `absolute`. It also lists the
-`rela`, `rel` and `jmprel` relocations with their raw machine-specific `type`,
-and names any relocation table it could not read in `unread_tables`. Up to 8
-tables, 4 bases per table, and 1,024 symbols and relocations per base are
-retained, and the rest are counted.
+as `.bss`), `before-start`, `undefined`, `absolute`, or `tls` for a defined
+thread-local symbol, whose value is an offset in thread-local storage rather
+than an address. It also lists the `rela`, `rel` and `jmprel` relocations with
+their raw machine-specific `type`. `unread_tables` names each relocation table
+that was not read, or read only in part, with the reason: no size entry, no
+usable `DT_PLTREL`, an unexpected entry size, outside the file, or trailing
+bytes that are not a whole record. Up to 8 tables, 4 bases per table, and
+1,024 symbols and relocations per base are retained, and the rest are counted.
+Load bases are searched only for the 8 retained tables, and at most 64 symbol
+table placements per table are decoded; further placements are counted in
+`omitted_load_base_candidates`.
 
 The base is the address of file offset 0, which for `objcopy -O binary` is the
 lowest section address. It need not be page-aligned: a file offset is an

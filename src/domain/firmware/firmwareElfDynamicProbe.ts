@@ -1,4 +1,6 @@
 import { BinaryReader } from "../binaryContainer.js";
+import { readElfRelocationEntryAt } from "../elfRelocation.js";
+import { readElfSymbolAt } from "../elfSymbol.js";
 import { boundedList } from "../boundedList.js";
 import { firstKeyed, keyedBy } from "../keyedCollection.js";
 import type {
@@ -18,10 +20,16 @@ export const MAX_DYNAMIC_ENTRIES = 512;
 export const MAX_RETAINED_DYNAMIC_SYMBOLS = 1024;
 /** Relocations retained per load-address candidate; the rest are counted. */
 export const MAX_RETAINED_DYNAMIC_RELOCATIONS = 1024;
-/** Symbols read from one dynamic symbol table. */
-const MAX_DYNAMIC_SYMBOLS = 65_536;
-/** Characters read from one symbol name. */
-const MAX_SYMBOL_NAME = 1024;
+/** Symbols read from one dynamic symbol table; a larger table is reported as cut. */
+export const MAX_DYNAMIC_SYMBOLS = 65_536;
+/** Characters kept from one symbol name; a longer name is kept cut. */
+export const MAX_SYMBOL_NAME = 1024;
+/**
+ * Symbol-table placements decoded per dynamic table. Each one walks its
+ * symbols, so a file of many look-alike placements stays bounded; the rest
+ * are counted with the omitted candidates.
+ */
+export const MAX_DECODED_PLACEMENTS = 64;
 
 const DT_NULL = 0;
 const DT_HASH = 4;
@@ -141,17 +149,11 @@ const layoutsOf = (bytes: Buffer): readonly Layout[] => {
 };
 
 // Every caller checks its range against the buffer before reading.
-const u16 = (_bytes: Buffer, at: number, layout: Layout): number =>
-  layout.reader.u16(at);
 const u32 = (_bytes: Buffer, at: number, layout: Layout): number =>
   layout.reader.u32(at);
 /** One ELF word of the layout's class, unsigned. */
 const word = (_bytes: Buffer, at: number, layout: Layout): bigint =>
   layout.reader.word(at, layout.elfClass);
-const signedWord = (_bytes: Buffer, at: number, layout: Layout): bigint =>
-  layout.elfClass === 64
-    ? layout.reader.i64(at)
-    : BigInt(layout.reader.i32(at));
 
 const hex = (value: bigint): string => `0x${value.toString(16)}`;
 const signedHex = (value: bigint): string =>
@@ -258,53 +260,70 @@ const zeroEntry = (bytes: Buffer, at: number, size: number): boolean => {
   return true;
 };
 
+/**
+ * The NUL-terminated printable name at `start`, cut at MAX_SYMBOL_NAME
+ * characters when it runs longer, or undefined when it holds a byte outside
+ * printable ASCII or reaches `end` without a NUL.
+ */
 const printableName = (
   bytes: Buffer,
   start: number,
   end: number,
-): string | undefined => {
-  let at = start;
-  while (at < end && at - start <= MAX_SYMBOL_NAME) {
+): { readonly name: string; readonly cut: boolean } | undefined => {
+  for (let at = start; at < end; at += 1) {
     const byte = bytes[at]!;
-    if (byte === 0) return bytes.toString("latin1", start, at);
+    if (byte === 0)
+      return { name: bytes.toString("latin1", start, at), cut: false };
     if (byte < 0x20 || byte > 0x7e) return undefined;
-    at += 1;
+    if (at - start === MAX_SYMBOL_NAME)
+      return { name: bytes.toString("latin1", start, at), cut: true };
   }
   return undefined;
 };
 
 interface RawSymbol {
   readonly name: string;
+  readonly nameCut: boolean;
   readonly value: bigint;
   readonly size: bigint;
-  readonly info: number;
+  readonly type: number;
+  readonly binding: number;
   readonly shndx: number;
 }
 
-const readSymbol = (
+/** The symbol at `at` with its name, or undefined when it is not one. */
+const symbolAt = (
   bytes: Buffer,
   at: number,
+  strtab: number,
+  strsz: number,
   layout: Layout,
-): Omit<RawSymbol, "name"> & { readonly nameOffset: number } =>
-  layout.elfClass === 64
-    ? {
-        nameOffset: u32(bytes, at, layout),
-        info: bytes[at + 4]!,
-        shndx: u16(bytes, at + 6, layout),
-        value: word(bytes, at + 8, layout),
-        size: word(bytes, at + 16, layout),
-      }
-    : {
-        nameOffset: u32(bytes, at, layout),
-        value: BigInt(u32(bytes, at + 4, layout)),
-        size: BigInt(u32(bytes, at + 8, layout)),
-        info: bytes[at + 12]!,
-        shndx: u16(bytes, at + 14, layout),
-      };
+): RawSymbol | undefined => {
+  if (zeroEntry(bytes, at, layout.sym)) return undefined;
+  const raw = readElfSymbolAt(
+    bytes,
+    at,
+    layout.elfClass,
+    layout.byteOrder === "little",
+  );
+  if (raw === null || raw.name_offset >= strsz) return undefined;
+  const name = printableName(bytes, strtab + raw.name_offset, strtab + strsz);
+  if (name === undefined) return undefined;
+  return {
+    name: name.name,
+    nameCut: name.cut,
+    value: raw.value,
+    size: raw.size,
+    type: raw.type,
+    binding: raw.binding,
+    shndx: raw.section_index,
+  };
+};
 
 /**
- * Symbols 1..count-1 at `symtab`, or undefined when any of them does not name
- * a printable string inside the string table. Entry 0 must be all zero.
+ * Symbols 1..count-1 at `symtab`. With `exact`, any entry that is not a
+ * symbol rejects the placement; otherwise reading stops at the first one, so
+ * `count` is an upper bound such as the gap before the string table.
  */
 const readSymbols = (
   bytes: Buffer,
@@ -313,33 +332,41 @@ const readSymbols = (
   strtab: number,
   strsz: number,
   layout: Layout,
+  exact: boolean,
 ): RawSymbol[] | undefined => {
   if (symtab + layout.sym > bytes.length) return undefined;
   if (!zeroEntry(bytes, symtab, layout.sym)) return undefined;
   const symbols: RawSymbol[] = [];
   for (let index = 1; index < count; index += 1) {
     const at = symtab + index * layout.sym;
-    if (at + layout.sym > bytes.length || zeroEntry(bytes, at, layout.sym))
-      return undefined;
-    const raw = readSymbol(bytes, at, layout);
-    if (raw.nameOffset >= strsz) return undefined;
-    const name = printableName(bytes, strtab + raw.nameOffset, strtab + strsz);
-    if (name === undefined) return undefined;
-    symbols.push({
-      name,
-      value: raw.value,
-      size: raw.size,
-      info: raw.info,
-      shndx: raw.shndx,
-    });
+    const symbol =
+      at + layout.sym > bytes.length
+        ? undefined
+        : symbolAt(bytes, at, strtab, strsz, layout);
+    if (symbol === undefined) {
+      if (exact) return undefined;
+      break;
+    }
+    symbols.push(symbol);
   }
   return symbols;
 };
 
+interface SymbolCount {
+  /** Entries to read, including the null entry 0. */
+  readonly count: number;
+  readonly source: "dt-hash" | "strtab-gap" | "walk";
+  /** Whether `count` must be met exactly or only bounds the read. */
+  readonly exact: boolean;
+  /** Entries the table declares past MAX_DYNAMIC_SYMBOLS, when known. */
+  readonly declared?: number;
+}
+
 /**
- * Symbols in the table: the DT_HASH chain count when the hash table is in the
- * file, else the entries before a following string table, else the run of
- * entries that name strings.
+ * How many entries to read: the DT_HASH chain count when the hash table is
+ * in the file, else at most the entries before a following string table
+ * (other sections such as .gnu.version may sit in that gap), else at most
+ * MAX_DYNAMIC_SYMBOLS.
  */
 const symbolCount = (
   bytes: Buffer,
@@ -347,41 +374,38 @@ const symbolCount = (
   base: bigint,
   symtab: number,
   strtab: number,
-  strsz: number,
   layout: Layout,
-): { count: number; source: "dt-hash" | "strtab-gap" | "walk" } => {
+): SymbolCount => {
   const hash = entryValue(entries, DT_HASH);
   const hashOffset =
     hash === undefined ? undefined : fileOffsetOf(hash, base, bytes.length);
   if (hashOffset !== undefined && hashOffset + 8 <= bytes.length) {
     const nchain = u32(bytes, hashOffset + 4, layout);
-    if (nchain > 0 && nchain <= MAX_DYNAMIC_SYMBOLS)
-      return { count: nchain, source: "dt-hash" };
+    if (nchain > 0)
+      return nchain <= MAX_DYNAMIC_SYMBOLS
+        ? { count: nchain, source: "dt-hash", exact: true }
+        : {
+            count: MAX_DYNAMIC_SYMBOLS,
+            source: "dt-hash",
+            exact: true,
+            declared: nchain,
+          };
   }
   if (strtab > symtab) {
     const gap = Math.floor((strtab - symtab) / layout.sym);
-    if (gap > 0 && gap <= MAX_DYNAMIC_SYMBOLS)
-      return { count: gap, source: "strtab-gap" };
+    if (gap > 0)
+      return {
+        count: Math.min(gap, MAX_DYNAMIC_SYMBOLS),
+        source: "strtab-gap",
+        exact: false,
+      };
   }
-  let count = 1;
-  while (count < MAX_DYNAMIC_SYMBOLS) {
-    const at = symtab + count * layout.sym;
-    if (at + layout.sym > bytes.length || zeroEntry(bytes, at, layout.sym))
-      break;
-    const raw = readSymbol(bytes, at, layout);
-    if (
-      raw.nameOffset >= strsz ||
-      printableName(bytes, strtab + raw.nameOffset, strtab + strsz) ===
-        undefined
-    )
-      break;
-    count += 1;
-  }
-  return { count, source: "walk" };
+  return { count: MAX_DYNAMIC_SYMBOLS, source: "walk", exact: false };
 };
 
 const SHN_UNDEF = 0;
 const SHN_ABS = 0xfff1;
+const STT_TLS = 6;
 
 const locate = (
   address: bigint,
@@ -403,16 +427,20 @@ const projectSymbol = (
   base: bigint,
   fileBytes: number,
 ): ElfDynamicSymbol => {
-  const type = symbol.info & 0xf;
-  const binding = symbol.info >> 4;
+  const { type, binding } = symbol;
+  // A defined TLS symbol's value is an offset in thread-local storage, not
+  // an address, so it is not mapped to the file.
   const placement =
     symbol.shndx === SHN_UNDEF
       ? { location: "undefined" as const, file_offset: null }
       : symbol.shndx === SHN_ABS
         ? { location: "absolute" as const, file_offset: null }
-        : locate(symbol.value, base, fileBytes);
+        : type === STT_TLS
+          ? { location: "tls" as const, file_offset: null }
+          : locate(symbol.value, base, fileBytes);
   return {
     name: symbol.name,
+    ...(symbol.nameCut ? { name_cut: true } : {}),
     address: hex(symbol.value),
     size: hex(symbol.size),
     type: SYMBOL_TYPES[type] ?? `type_${String(type)}`,
@@ -421,6 +449,9 @@ const projectSymbol = (
     ...placement,
   };
 };
+
+const DT_PLTREL_RELA = 7n;
+const DT_PLTREL_REL = 17n;
 
 const readRelocations = (
   bytes: Buffer,
@@ -437,84 +468,114 @@ const readRelocations = (
     table: ElfDynamicRelocation["table"];
     address: bigint | undefined;
     size: bigint | undefined;
-    entrySize: number;
-    addend: boolean;
+    sizeTag: string;
+    entrySize: bigint | undefined;
+    addend: boolean | undefined;
   }[] = [
     {
       table: "rela",
       address: entryValue(entries, DT_RELA),
       size: entryValue(entries, DT_RELASZ),
-      entrySize: Number(entryValue(entries, DT_RELAENT) ?? BigInt(layout.rela)),
+      sizeTag: "RELASZ",
+      entrySize: entryValue(entries, DT_RELAENT),
       addend: true,
     },
     {
       table: "rel",
       address: entryValue(entries, DT_REL),
       size: entryValue(entries, DT_RELSZ),
-      entrySize: Number(entryValue(entries, DT_RELENT) ?? BigInt(layout.rel)),
+      sizeTag: "RELSZ",
+      entrySize: entryValue(entries, DT_RELENT),
       addend: false,
     },
     {
       table: "jmprel",
       address: entryValue(entries, DT_JMPREL),
       size: entryValue(entries, DT_PLTRELSZ),
-      entrySize: pltrel === 7n ? layout.rela : layout.rel,
-      addend: pltrel === 7n,
+      sizeTag: "PLTRELSZ",
+      entrySize: undefined,
+      addend:
+        pltrel === DT_PLTREL_RELA
+          ? true
+          : pltrel === DT_PLTREL_REL
+            ? false
+            : undefined,
     },
   ];
-  for (const { table, address, size, entrySize, addend } of tables) {
-    if (address === undefined || size === undefined) continue;
-    const start = fileOffsetOf(address, base, bytes.length);
-    const expected = addend ? layout.rela : layout.rel;
-    if (
-      start === undefined ||
-      entrySize !== expected ||
-      size > BigInt(bytes.length - start)
-    ) {
-      unread.push(table);
+  for (const { table, address, size, sizeTag, entrySize, addend } of tables) {
+    if (address === undefined) continue;
+    if (size === undefined) {
+      unread.push(`${table}: no DT_${sizeTag} entry`);
       continue;
     }
-    for (
-      let at = start;
-      at + entrySize <= start + Number(size);
-      at += entrySize
-    ) {
-      const offset = word(bytes, at, layout);
-      const info = word(bytes, at + layout.rel / 2, layout);
-      const symbolIndex =
-        layout.elfClass === 64 ? Number(info >> 32n) : Number(info >> 8n);
-      const type =
-        layout.elfClass === 64
-          ? Number(info & 0xffffffffn)
-          : Number(info & 0xffn);
+    if (addend === undefined) {
+      unread.push(
+        `${table}: DT_PLTREL is missing or names neither REL nor RELA`,
+      );
+      continue;
+    }
+    const expected = addend ? layout.rela : layout.rel;
+    if (entrySize !== undefined && entrySize !== BigInt(expected)) {
+      unread.push(
+        `${table}: entry size ${String(entrySize)}, expected ${String(expected)}`,
+      );
+      continue;
+    }
+    const start = fileOffsetOf(address, base, bytes.length);
+    if (start === undefined || size > BigInt(bytes.length - start)) {
+      unread.push(`${table}: outside the file`);
+      continue;
+    }
+    const records = Number(size / BigInt(expected));
+    const trailing = Number(size % BigInt(expected));
+    if (trailing !== 0)
+      unread.push(
+        `${table}: last ${String(trailing)} byte(s) are not a whole ${String(expected)}-byte record`,
+      );
+    for (let index = 0; index < records; index += 1) {
+      const entry = readElfRelocationEntryAt(
+        bytes,
+        start + index * expected,
+        layout.elfClass,
+        layout.byteOrder === "little",
+        addend ? "rela" : "rel",
+      );
+      if (entry === null) break;
+      const { symbolIndex } = entry;
       relocations.push({
         table,
-        address: hex(offset),
-        type,
+        address: hex(entry.offset),
+        type: entry.type,
         symbol:
           symbolIndex === 0 ? null : (symbols[symbolIndex - 1]?.name ?? null),
         symbol_index: symbolIndex,
-        addend: addend
-          ? signedHex(signedWord(bytes, at + layout.rel, layout))
-          : null,
-        location: locate(offset, base, fileBytes).location,
+        addend: "addend" in entry ? signedHex(entry.addend) : null,
+        location: locate(entry.offset, base, fileBytes).location,
       });
     }
   }
   return { relocations, unread };
 };
 
-/** Aligned words in the file that hold `address`, such as a GOT's _DYNAMIC slot. */
+/**
+ * Aligned words in the file that hold each address, such as a GOT's
+ * _DYNAMIC slot, counted in one pass for all decoded placements.
+ */
 const countWordsEqualTo = (
   bytes: Buffer,
-  address: bigint,
+  addresses: ReadonlySet<bigint>,
   layout: Layout,
-): number => {
+  checkActive?: () => void,
+): Map<bigint, number> => {
+  const counts = new Map<bigint, number>();
+  if (addresses.size === 0) return counts;
   const width = layout.elfClass / 8;
-  let count = 0;
-  for (let at = 0; at + width <= bytes.length; at += width)
-    if (word(bytes, at, layout) === address) count += 1;
-  return count;
+  for (let at = 0; at + width <= bytes.length; at += width) {
+    if ((at & 0xfffff) === 0) checkActive?.();
+    const value = word(bytes, at, layout);
+    if (addresses.has(value)) counts.set(value, (counts.get(value) ?? 0) + 1);
+  }
+  return counts;
 };
 
 /**
@@ -527,11 +588,11 @@ const loadBaseCandidates = (
   tableOffset: number,
   entries: readonly DynamicEntry[],
   layout: Layout,
+  checkActive?: () => void,
 ): { candidates: ElfDynamicLoadBaseCandidate[]; omitted: number } => {
   const symtabAddress = entryValue(entries, DT_SYMTAB)!;
   const strtabAddress = entryValue(entries, DT_STRTAB)!;
   const strsz = Number(entryValue(entries, DT_STRSZ)!);
-  const found: ElfDynamicLoadBaseCandidate[] = [];
   // The string table lies `delta` bytes from the symbol table at any base, so
   // both must fit in the file; outside that range no base can decode them.
   const deltaBig = strtabAddress - symtabAddress;
@@ -543,7 +604,14 @@ const loadBaseCandidates = (
     bytes.length - 2 * layout.sym,
     bytes.length - strsz - delta,
   );
+  const decoded: {
+    base: bigint;
+    symbols: RawSymbol[];
+    count: SymbolCount;
+  }[] = [];
+  let undecoded = 0;
   for (let symtab = first; symtab <= last; symtab += 1) {
+    if (((symtab - first) & 0xffff) === 0) checkActive?.();
     const strtab = symtab + delta;
     if (bytes[strtab] !== 0 || bytes[strtab + strsz - 1] !== 0) continue;
     if (
@@ -554,32 +622,43 @@ const loadBaseCandidates = (
       continue;
     const base = symtabAddress - BigInt(symtab);
     if (base < 0n) continue;
-    const { count, source } = symbolCount(
+    if (decoded.length === MAX_DECODED_PLACEMENTS) {
+      undecoded += 1;
+      continue;
+    }
+    const count = symbolCount(bytes, entries, base, symtab, strtab, layout);
+    const symbols = readSymbols(
       bytes,
-      entries,
-      base,
       symtab,
+      count.count,
       strtab,
       strsz,
       layout,
+      count.exact,
     );
-    if (count < 2) continue;
-    const symbols = readSymbols(bytes, symtab, count, strtab, strsz, layout);
     if (symbols === undefined || !symbols.some((symbol) => symbol.name !== ""))
       continue;
-    found.push(
-      describeCandidate(
-        bytes,
-        fileBytes,
-        tableOffset,
-        entries,
-        layout,
-        base,
-        symbols,
-        source,
-      ),
-    );
+    decoded.push({ base, symbols, count });
   }
+  const references = countWordsEqualTo(
+    bytes,
+    new Set(decoded.map(({ base }) => base + BigInt(tableOffset))),
+    layout,
+    checkActive,
+  );
+  const found = decoded.map(({ base, symbols, count }) =>
+    describeCandidate(
+      fileBytes,
+      tableOffset,
+      entries,
+      layout,
+      base,
+      symbols,
+      count,
+      references.get(base + BigInt(tableOffset)) ?? 0,
+      bytes,
+    ),
+  );
   found.sort(
     (left, right) =>
       right.checks.filter((check) => check.passed).length -
@@ -587,18 +666,22 @@ const loadBaseCandidates = (
       (BigInt(left.base_address) < BigInt(right.base_address) ? -1 : 1),
   );
   const bounded = boundedList(found, MAX_DYNAMIC_BASE_CANDIDATES);
-  return { candidates: [...bounded.items], omitted: bounded.omitted };
+  return {
+    candidates: [...bounded.items],
+    omitted: bounded.omitted + undecoded,
+  };
 };
 
 const describeCandidate = (
-  bytes: Buffer,
   fileBytes: number,
   tableOffset: number,
   entries: readonly DynamicEntry[],
   layout: Layout,
   base: bigint,
   symbols: readonly RawSymbol[],
-  countSource: "dt-hash" | "strtab-gap" | "walk",
+  count: SymbolCount,
+  references: number,
+  bytes: Buffer,
 ): ElfDynamicLoadBaseCandidate => {
   const dynamicAddress = base + BigInt(tableOffset);
   const pointers = entries.filter(
@@ -612,7 +695,6 @@ const describeCandidate = (
     "_DYNAMIC",
     "A dynamic symbol table defines _DYNAMIC once; the first definition is read.",
   );
-  const references = countWordsEqualTo(bytes, dynamicAddress, layout);
   const { relocations, unread } = readRelocations(
     bytes,
     entries,
@@ -628,7 +710,13 @@ const describeCandidate = (
     {
       check: "symbol-names-resolve",
       passed: true,
-      detail: `${String(symbols.length)} dynamic symbol(s) name NUL-terminated printable strings inside the string table; count from ${countSource}.`,
+      detail: `${String(symbols.length)} dynamic symbol(s) name NUL-terminated printable strings inside the string table; count from ${count.source}.${
+        count.declared !== undefined
+          ? ` DT_HASH declares ${String(count.declared)} entries; reading stopped at ${String(MAX_DYNAMIC_SYMBOLS)}.`
+          : !count.exact && symbols.length === count.count - 1
+            ? ` Reading stopped at ${String(count.count)} entries; more may follow.`
+            : ""
+      }`,
     },
     {
       check: "pointers-in-file",
@@ -662,7 +750,14 @@ const describeCandidate = (
   const projected = symbols.map((symbol) =>
     projectSymbol(symbol, base, fileBytes),
   );
-  const keptSymbols = boundedList(projected, MAX_RETAINED_DYNAMIC_SYMBOLS);
+  // Symbols DT_HASH declares past the read limit count as omitted.
+  const unreadSymbols =
+    count.declared === undefined ? 0 : count.declared - count.count;
+  const keptSymbols = boundedList(
+    projected,
+    MAX_RETAINED_DYNAMIC_SYMBOLS,
+    unreadSymbols,
+  );
   const keptRelocations = boundedList(
     relocations,
     MAX_RETAINED_DYNAMIC_RELOCATIONS,
@@ -672,7 +767,7 @@ const describeCandidate = (
     dynamic_address: hex(dynamicAddress),
     checks,
     symbols: {
-      total: projected.length,
+      total: projected.length + unreadSymbols,
       omitted: keptSymbols.omitted,
       items: [...keptSymbols.items],
     },
@@ -730,6 +825,7 @@ export const scanElfDynamicTables = (
   checkActive?: () => void,
 ): ElfDynamicScanResult => {
   const tables: ElfDynamicTable[] = [];
+  let total = 0;
   const layouts = layoutsOf(bytes);
   let offset = 0;
   while (offset + 8 <= bytes.length) {
@@ -752,7 +848,21 @@ export const scanElfDynamicTables = (
     }
     const { layout, entries } = matched;
     const end = offset + (entries.length + 1) * layout.dyn;
-    const bases = loadBaseCandidates(bytes, fileBytes, offset, entries, layout);
+    total += 1;
+    // Tables past the retained ones are only counted, so their load bases
+    // are not searched.
+    if (tables.length === MAX_RETAINED_DYNAMIC_TABLES) {
+      offset = end;
+      continue;
+    }
+    const bases = loadBaseCandidates(
+      bytes,
+      fileBytes,
+      offset,
+      entries,
+      layout,
+      checkActive,
+    );
     tables.push({
       file_offset: offset,
       end,
@@ -767,11 +877,10 @@ export const scanElfDynamicTables = (
     });
     offset = end;
   }
-  const bounded = boundedList(tables, MAX_RETAINED_DYNAMIC_TABLES);
   return {
     examined_bytes: bytes.length,
-    total: tables.length,
-    omitted: bounded.omitted,
-    items: [...bounded.items],
+    total,
+    omitted: total - tables.length,
+    items: tables,
   };
 };

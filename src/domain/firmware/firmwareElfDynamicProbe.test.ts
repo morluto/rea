@@ -11,6 +11,8 @@ interface ImageOptions {
   readonly base: bigint;
   /** Name the symbol count with a DT_HASH table instead of the table gap. */
   readonly hash?: boolean;
+  /** Bytes of another section, such as .gnu.version, before .dynstr. */
+  readonly gap?: number;
 }
 
 /**
@@ -18,7 +20,13 @@ interface ImageOptions {
  * symbol and string tables, relocations, code, the dynamic table and a GOT
  * slot that holds the dynamic table's address. `.bss` lies past the end.
  */
-const image = ({ elfClass, little, base, hash = false }: ImageOptions) => {
+const image = ({
+  elfClass,
+  little,
+  base,
+  hash = false,
+  gap = 0,
+}: ImageOptions) => {
   const wide = elfClass === 64;
   const word = wide ? 8 : 4;
   const symSize = wide ? 24 : 16;
@@ -36,7 +44,8 @@ const image = ({ elfClass, little, base, hash = false }: ImageOptions) => {
   };
   const symtab = 0;
   const names = ["", "_start", "table_g", "_DYNAMIC", "external"];
-  const strtab = symtab + names.length * symSize;
+  const strtab = symtab + names.length * symSize + gap;
+  bytes.fill(0x01, strtab - gap, strtab);
   let strsz = 0;
   const nameOffsets = names.map((name) => {
     const at = strsz;
@@ -115,7 +124,7 @@ const image = ({ elfClass, little, base, hash = false }: ImageOptions) => {
     putWord(dynamic + index * 2 * word + word, value);
   });
   putWord(got, base + BigInt(dynamic));
-  return { bytes, dynamic, code, got, strtab };
+  return { bytes, dynamic, code, got, strtab, symSize };
 };
 
 describe("scanElfDynamicTables", () => {
@@ -142,8 +151,11 @@ describe("scanElfDynamicTables", () => {
         byte_order: little ? "little" : "big",
         omitted_load_base_candidates: 0,
       });
-      expect(table!.load_base_candidates).toHaveLength(1);
-      const [candidate] = table!.load_base_candidates;
+      // Other placements may decode a shorter run of symbols; they fail
+      // checks the true base passes and rank after it.
+      const [candidate, ...others] = table!.load_base_candidates;
+      for (const other of others)
+        expect(other.checks.filter(({ passed }) => !passed)).not.toEqual([]);
       const hex = (value: bigint) => `0x${value.toString(16)}`;
       expect(candidate!.base_address).toBe(hex(base));
       expect(candidate!.dynamic_address).toBe(hex(base + BigInt(dynamic)));
@@ -248,6 +260,86 @@ describe("scanElfDynamicTables", () => {
       value: "0x18",
     });
   });
+
+  it("reads symbols up to a gap that holds another section", () => {
+    const base = 0x40000n;
+    const { bytes } = image({ elfClass: 64, little: true, base, gap: 48 });
+    const [candidate] = scanElfDynamicTables(bytes, bytes.length).items[0]!
+      .load_base_candidates;
+    expect(candidate!.base_address).toBe("0x40000");
+    expect(candidate!.symbols.total).toBe(4);
+  });
+
+  it("reports a defined TLS symbol without a file offset", () => {
+    const { bytes, symSize } = image({
+      elfClass: 64,
+      little: true,
+      base: 0x40000n,
+    });
+    bytes[symSize + 4] = 0x16; // _start: global, STT_TLS
+    const [candidate] = scanElfDynamicTables(bytes, bytes.length).items[0]!
+      .load_base_candidates;
+    expect(candidate!.symbols.items[0]).toMatchObject({
+      name: "_start",
+      type: "tls",
+      location: "tls",
+      file_offset: null,
+    });
+  });
+
+  it("names relocation tables it could not read in full", () => {
+    const relaSize = (bytes: Buffer, dynamic: number) => dynamic + 6 * 16;
+    const missing = image({ elfClass: 64, little: true, base: 0x40000n });
+    missing.bytes.writeBigUInt64LE(
+      0x6ffffff9n,
+      relaSize(missing.bytes, missing.dynamic),
+    );
+    expect(
+      scanElfDynamicTables(missing.bytes, missing.bytes.length).items[0]!
+        .load_base_candidates[0]!.relocations,
+    ).toMatchObject({ total: 0, unread_tables: ["rela: no DT_RELASZ entry"] });
+
+    const ragged = image({ elfClass: 64, little: true, base: 0x40000n });
+    ragged.bytes.writeBigUInt64LE(
+      2n * 24n + 5n,
+      relaSize(ragged.bytes, ragged.dynamic) + 8,
+    );
+    expect(
+      scanElfDynamicTables(ragged.bytes, ragged.bytes.length).items[0]!
+        .load_base_candidates[0]!.relocations,
+    ).toMatchObject({
+      total: 2,
+      unread_tables: ["rela: last 5 byte(s) are not a whole 24-byte record"],
+    });
+  });
+
+  it("bounds the work for many look-alike symbol table placements", () => {
+    // 64-byte cells of a null symbol, one named symbol and a 3-byte string
+    // table each decode as a placement 48 bytes from its string table.
+    const cells = 16_384;
+    const bytes = Buffer.alloc(cells * 64 + 0x100);
+    for (let cell = 0; cell < cells; cell += 1) {
+      const at = cell * 64;
+      bytes.writeUInt32LE(1, at + 24);
+      bytes[at + 28] = 0x12;
+      bytes.writeUInt16LE(1, at + 30);
+      bytes.write("\0a\0", at + 48, "latin1");
+    }
+    const dynamic = cells * 64;
+    [
+      [6n, 0x10000000n],
+      [5n, 0x10000000n + 48n],
+      [10n, 3n],
+      [11n, 24n],
+      [0n, 0n],
+    ].forEach(([tag, value], index) => {
+      bytes.writeBigUInt64LE(tag!, dynamic + index * 16);
+      bytes.writeBigUInt64LE(value!, dynamic + index * 16 + 8);
+    });
+    const [table] = scanElfDynamicTables(bytes, bytes.length).items;
+    expect(table!.load_base_candidates).toHaveLength(4);
+    expect(table!.omitted_load_base_candidates).toBeGreaterThan(cells - 100);
+  }, 5_000);
 
   it("finds nothing in zero-filled or patterned data", () => {
     expect(scanElfDynamicTables(Buffer.alloc(1 << 20), 1 << 20).total).toBe(0);
