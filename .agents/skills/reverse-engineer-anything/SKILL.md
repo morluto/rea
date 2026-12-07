@@ -254,7 +254,7 @@ explicit path or endpoint and do not need it.
   - Unity Addressables `catalog.json` or `catalog.bin`:
     `inspect_unity_addressables`, optional `hash_path`; follow a key with
     `key_indices` on location pages. No bundle is opened
-    ([Addressables guide](https://github.com/morluto/rea/blob/main/docs/unity-addressables.md)).
+    ([Addressables guide](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/unity-addressables.md)).
   - Maven `pom.xml` or Gradle `.module`: `inspect_maven_gradle_metadata`
     ([Maven and Gradle guide](https://github.com/morluto/rea/blob/main/docs/maven-gradle-metadata.md)).
   - PE tables: `inspect_pe_certificates`, `inspect_pe_imports`,

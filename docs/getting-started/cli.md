@@ -709,7 +709,7 @@ rea inspect-unity-addressables /absolute/path/catalog.bin --json
 The command reads `catalog.json` or binary `catalog.bin` (header versions 2 and 3) and reports keys, locations with internal ids and provider ids, dependencies
 and asset bundle hash, CRC, name and size. `--hash PATH` records a
 `catalog.hash` file's text. No bundle is opened. See
-[Unity Addressables](../unity-addressables.md).
+[Unity Addressables](../guides/artifacts/unity-addressables.md).
 
 Inspect an embedded cargo-auditable Rust dependency list without installing
 Rust or configuring a disassembler:

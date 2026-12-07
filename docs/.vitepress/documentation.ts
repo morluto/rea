@@ -482,7 +482,11 @@ export const documentationSections = [
       guideAtRoute("CPython pyc inspection", "/python-pyc"),
       guideAtRoute("Erlang BEAM files", "/erlang-beam"),
       guideAtRoute("Godot PCK archives", "/godot-pck"),
-      guideAtRoute("Unity Addressables catalogs", "/unity-addressables"),
+      guideAtRoute(
+        "Unity Addressables catalogs",
+        "/unity-addressables",
+        "guides/artifacts/",
+      ),
       guideAtRoute("UnityFS AssetBundle archives", "/unityfs"),
       guideAtRoute("iNES containers", "/ines-containers"),
       guideAtRoute("Game Boy ROMs", "/game-boy-roms", "guides/firmware/"),

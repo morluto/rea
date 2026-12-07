@@ -132,7 +132,7 @@ bundle paths, providers, dependencies or recorded bundle hash and CRC. Page
 `keys`, `locations` or `providers` through `inspect_analysis_view` kind
 `unity-addressables`. JSON dependencies are derived through the dependency key.
 No bundle is opened and internal id placeholders stay unresolved.
-See [Unity Addressables](https://github.com/morluto/rea/blob/main/docs/unity-addressables.md).
+See [Unity Addressables](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/unity-addressables.md).
 
 ## Rust dependency metadata
 
