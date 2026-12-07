@@ -1330,6 +1330,7 @@
 * share skill manifest tool-count validation ([#17840](https://github.com/morluto/rea/issues/17840)) ([6020b81](https://github.com/morluto/rea/commit/6020b81a74aa07789e5898a7818ffb4ee001bc92))
 * share source-map declaration count increments ([#17696](https://github.com/morluto/rea/issues/17696)) ([c0e4a24](https://github.com/morluto/rea/commit/c0e4a24c4953c61d7973442280773975df7f5e8b))
 * share source-to-bundle path matching ([#17735](https://github.com/morluto/rea/issues/17735)) ([66d6026](https://github.com/morluto/rea/commit/66d6026e70037523e7d523501d3fc85e63483873))
+* share TAR declaration projection across comparison sides ([#17852](https://github.com/morluto/rea/issues/17852)) ([bd73e45](https://github.com/morluto/rea/commit/bd73e4532cd49753fb5d59291eae76bddadd60d5))
 * share the Debian report array snapshot rule ([#17795](https://github.com/morluto/rea/issues/17795)) ([e308a9b](https://github.com/morluto/rea/commit/e308a9b319e049b9ad80a1333b0acaa45dc1a9ca))
 * share the empty desktop draft note guard ([#17794](https://github.com/morluto/rea/issues/17794)) ([9c63eec](https://github.com/morluto/rea/commit/9c63eeccdb327aac2f2dd595688afe1538234de0))
 * share the environment empty container check ([#17647](https://github.com/morluto/rea/issues/17647)) ([1de91a4](https://github.com/morluto/rea/commit/1de91a40c913f0d6e554a38ae00688b58347df8f))
