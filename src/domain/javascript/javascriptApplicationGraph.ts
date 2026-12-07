@@ -69,32 +69,17 @@ const normalizeIdentity = (
     ? { ...identity, basis: uniqueSorted(identity.basis) }
     : identity;
 
-const nodeSemantic = (node: Pick<ApplicationNode, "kind" | "identity">) => ({
-  kind: node.kind,
-  identity: node.identity,
-});
-
 const nodeId = (node: Pick<ApplicationNode, "kind" | "identity">): string =>
-  `jag_node_${digestCanonicalValue(nodeSemantic(node), "JavaScript Application Graph")}`;
-
-const observationSemantic = (
-  nodeIdentifier: string,
-  observation: Omit<
-    z.infer<typeof applicationNodeObservationSchema>,
-    "observation_id"
-  >,
-) => ({ node_id: nodeIdentifier, ...observation });
+  `jag_node_${digestCanonicalValue(
+    { kind: node.kind, identity: node.identity },
+    "JavaScript Application Graph",
+  )}`;
 
 const observationId = (
   nodeIdentifier: string,
-  observation: Omit<
-    z.infer<typeof applicationNodeObservationSchema>,
-    "observation_id"
-  >,
+  observation: Omit<ApplicationNode["observations"][number], "observation_id">,
 ): string =>
-  `jag_observation_${digestCanonicalValue(
-    observationSemantic(nodeIdentifier, observation),
-  )}`;
+  `jag_observation_${digestCanonicalValue({ node_id: nodeIdentifier, ...observation })}`;
 
 type EdgeSemantic = Omit<ApplicationEdge, "edge_id">;
 
@@ -465,6 +450,12 @@ export type JavaScriptApplicationGraph = z.infer<
   typeof javascriptApplicationGraphSchema
 >;
 
+export type ApplicationGraphComparisonSource = {
+  readonly evidenceId: string;
+  readonly rootArtifactSha256: string;
+  readonly graph: JavaScriptApplicationGraph;
+};
+
 /** Build one normalized application entity and derive all semantic IDs. */
 export const createJavaScriptApplicationNode = (
   input: unknown,
@@ -516,24 +507,16 @@ export const mergeJavaScriptApplicationNodes = (
     }
   >();
   for (const node of nodes) {
-    const group = groups.get(node.node_id);
+    let group = groups.get(node.node_id);
     if (group === undefined) {
-      groups.set(node.node_id, {
-        node,
-        observations: new Map(
-          node.observations.map((observation) => [
-            observation.observation_id,
-            observation,
-          ]),
-        ),
-      });
-      continue;
-    }
-    if (
+      group = { node, observations: new Map() };
+      groups.set(node.node_id, group);
+    } else if (
       node.kind !== group.node.kind ||
       canonicalJson(node.identity) !== canonicalJson(group.node.identity)
-    )
+    ) {
       throw new TypeError("Colliding JAG node identifiers disagree");
+    }
     for (const observation of node.observations)
       group.observations.set(observation.observation_id, observation);
   }

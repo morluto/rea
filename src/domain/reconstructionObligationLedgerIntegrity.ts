@@ -84,9 +84,9 @@ export const reconstructionObligationReports = (
     "missing-verifier",
   ),
   contradicted_obligation_ids: obligationIdsWith(obligations, "contradiction"),
-  residual_unknown_ids: [
-    ...new Set(obligations.flatMap(({ residual_unknown_ids: ids }) => ids)),
-  ].sort(compareUnicodeCodePoints),
+  residual_unknown_ids: uniqueSorted(
+    obligations.flatMap(({ residual_unknown_ids: ids }) => ids),
+  ),
 });
 
 export const reconstructionObligationOwnershipGraph = (

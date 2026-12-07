@@ -48,7 +48,12 @@ Detection reads the bytes, so the file name does not matter:
   elements, faces, mip levels and key/value byte count. Regions are the
   key/value data and one region per mip level. The level region holds the
   bytes after that level's `imageSize` field, which is six padded faces for
-  a non-array cube map.
+  a non-array cube map. The ten `GL_PALETTE*` formats from
+  `OES_compressed_paletted_texture` store their entire mip chain in one
+  `imageSize` block, as specified by [KTX 1.0](https://registry.khronos.org/KTX/specs/1.0/ktxspec.v1.html).
+  For these formats, `mip_levels` preserves the declared count,
+  `levels_read` counts the single stored block, and `levels/0.bin` holds
+  the palette and every mip's indices together.
 - **KTX2**: `vkFormat`, type size, dimensions, layer, face and level counts,
   and the supercompression scheme (`none`, `BasisLZ`, `Zstandard`, `ZLIB`).
   The root also reports the DFD, KVD and SGD extents and the level index

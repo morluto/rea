@@ -77,6 +77,14 @@ const zcodeClient = async () => {
   return { home, client };
 };
 
+const readZcodeStatus = async (home: string) =>
+  (
+    await readClientRegistrationStatuses(home, undefined, {
+      platform: process.platform,
+      environment: {},
+    })
+  ).find(({ client }) => client === "zcode");
+
 describe("ZCode JSON registration", () => {
   it("upserts rea into mcp.servers while preserving unrelated settings", async () => {
     const { home, client } = await zcodeClient();
@@ -106,14 +114,10 @@ describe("ZCode JSON registration", () => {
     expect(await configureClientConfiguration(client, {}, command)).toEqual({
       status: "unchanged",
     });
-    expect(
-      (
-        await readClientRegistrationStatuses(home, undefined, {
-          platform: process.platform,
-          environment: {},
-        })
-      ).find(({ client }) => client === "zcode"),
-    ).toMatchObject({ state: "aligned", command });
+    expect(await readZcodeStatus(home)).toMatchObject({
+      state: "aligned",
+      command,
+    });
   });
 
   it("creates the mcp.servers table in an existing config without servers", async () => {
@@ -530,25 +534,21 @@ describe("ZCode disabled registrations", () => {
         2,
       ),
     );
-    const statusFor = async () =>
-      (
-        await readClientRegistrationStatuses(home, undefined, {
-          platform: process.platform,
-          environment: {},
-        })
-      ).find(({ client }) => client === "zcode");
     // Native ZCode storage has a single reader, so setup drops the flag
     // and is the working repair; doctor must keep recommending it.
-    expect(await statusFor()).toMatchObject({
+    expect(await readZcodeStatus(home)).toMatchObject({
       state: "stale",
       remediation: expect.stringContaining("rea setup"),
     });
-    expect(await statusFor()).not.toHaveProperty("manual_conflict");
+    expect(await readZcodeStatus(home)).not.toHaveProperty("manual_conflict");
 
     expect(
       (await configureClientConfiguration(client, {}, command)).status,
     ).toBe("configured");
-    expect(await statusFor()).toMatchObject({ state: "aligned", command });
+    expect(await readZcodeStatus(home)).toMatchObject({
+      state: "aligned",
+      command,
+    });
   });
 
   it("reports the effective same-scope fallback registration and source path", async () => {
@@ -565,14 +565,7 @@ describe("ZCode disabled registrations", () => {
       }),
     );
 
-    expect(
-      (
-        await readClientRegistrationStatuses(home, undefined, {
-          platform: process.platform,
-          environment: {},
-        })
-      ).find(({ client }) => client === "zcode"),
-    ).toMatchObject({
+    expect(await readZcodeStatus(home)).toMatchObject({
       config_path: fallback,
       command,
       state: "aligned",
@@ -586,14 +579,10 @@ describe("ZCode disabled registrations", () => {
     await mkdir(join(home, ".agents"), { recursive: true });
     await writeFile(fallback, "{ malformed");
 
-    expect(
-      (
-        await readClientRegistrationStatuses(home, undefined, {
-          platform: process.platform,
-          environment: {},
-        })
-      ).find(({ client }) => client === "zcode"),
-    ).toMatchObject({ config_path: fallback, state: "invalid" });
+    expect(await readZcodeStatus(home)).toMatchObject({
+      config_path: fallback,
+      state: "invalid",
+    });
   });
 
   it("reports disabled fallback registrations as stale at the fallback path", async () => {
@@ -610,14 +599,7 @@ describe("ZCode disabled registrations", () => {
       }),
     );
 
-    expect(
-      (
-        await readClientRegistrationStatuses(home, undefined, {
-          platform: process.platform,
-          environment: {},
-        })
-      ).find(({ client }) => client === "zcode"),
-    ).toMatchObject({
+    expect(await readZcodeStatus(home)).toMatchObject({
       config_path: fallback,
       command,
       state: "stale",
@@ -649,14 +631,7 @@ describe("ZCode disabled registrations", () => {
       }),
     );
 
-    expect(
-      (
-        await readClientRegistrationStatuses(home, undefined, {
-          platform: process.platform,
-          environment: {},
-        })
-      ).find(({ client }) => client === "zcode"),
-    ).toMatchObject({
+    expect(await readZcodeStatus(home)).toMatchObject({
       config_path: client.configPath,
       command,
       state: "aligned",
@@ -681,14 +656,7 @@ describe("ZCode strict native JSON", () => {
       await expect(
         readFile(`${client.configPath}.rea.backup`),
       ).rejects.toMatchObject({ code: "ENOENT" });
-      expect(
-        (
-          await readClientRegistrationStatuses(home, undefined, {
-            platform: process.platform,
-            environment: {},
-          })
-        ).find(({ client }) => client === "zcode"),
-      ).toMatchObject({ state: "invalid" });
+      expect(await readZcodeStatus(home)).toMatchObject({ state: "invalid" });
     },
   );
 });

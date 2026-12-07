@@ -1,3 +1,4 @@
+import { hasBamlHeader } from "./managed/baml.js";
 import { LABVIEW_RSRC_MAGIC } from "./labview/labviewArtifact.js";
 import type { ArtifactFormatId } from "./artifactGraph.js";
 import { hasAndroidBootImageMagic } from "./androidBootImageFormat.js";
@@ -11,12 +12,19 @@ import {
 } from "./firmware/dfuse.js";
 import { ESP8266_REFUSAL, recognizeEspImage } from "./firmware/espImage.js";
 import { hasFitImagesNode } from "./firmware/fitImage.js";
+import {
+  MCUBOOT_V1_REFUSAL,
+  recognizeMcubootPrefix,
+} from "./firmware/mcuboot.js";
 import { detectHexRecordEncoding } from "./firmware/hexRecords.js";
 import { hasUf2Block } from "./firmware/uf2.js";
 import { hasGodotPckHeader } from "./godotPckFormat.js";
 import { nesContainerFormat, parseInesLayout } from "./inesContainer.js";
 import { type MegaDriveLayout, recognizeMegaDriveRom } from "./megaDriveRom.js";
+import { gameBoyRomRecognition } from "./gameBoyRomHeader.js";
+import { gbaRomRecognition } from "./gbaRomHeader.js";
 import { n64RomRecognition } from "./n64Rom.js";
+import { psxExeRecognition } from "./psxExe.js";
 import { hasNdsHeader } from "./ndsRom.js";
 import {
   hasIso9660Signature,
@@ -32,6 +40,7 @@ import { claimsExecutableHeader } from "./binaryTarget.js";
 import { hasQualcommMbnHeader } from "./qualcommMbnImage.js";
 import { hasUImageMagic } from "./uimageFormat.js";
 import { hasBfltMagic } from "./bfltExecutable.js";
+import { hasMqlProgramMagic } from "./mqlProgram.js";
 import { hasNroMagic, hasNsoMagic } from "./switchExecutable.js";
 import { hasUnityFsHeader } from "./unityfsFormat.js";
 import { hasMftFileRecordHeader } from "./windows/ntfsMft.js";
@@ -49,6 +58,7 @@ import {
 } from "./firmware/devicetreeHeader.js";
 import { hasEspNvsHeader } from "./firmware/espNvsParser.js";
 import { arArchiveKind } from "./arFormat.js";
+import { hasDotnetResourcesHeader } from "./managed/dotnetResources.js";
 import { hasDebPackageHeader } from "./deb/debPackage.js";
 import { observePythonBytecodePrefix } from "./python/pythonBytecodeIdentity.js";
 import { hasEvtxHeader } from "./evtxArchive/evtxArchiveFormat.js";
@@ -78,15 +88,19 @@ import { hasZipSignature } from "./zipPackageFormat.js";
 export type RecognizedArtifactFormat = Extract<
   ArtifactFormatId,
   | "ines"
+  | "game-boy-rom"
+  | "gba-rom"
   | "nds"
   | "mega-drive-rom"
   | "n64-rom"
+  | "psx-exe"
   | "zip"
   | "godot-pck"
   | "unityfs"
   | "wxapkg"
   | "tar"
   | "ar"
+  | "dotnet-resources"
   | "dds"
   | "glb"
   | "ktx"
@@ -115,8 +129,10 @@ export type RecognizedArtifactFormat = Extract<
   | "esp-image"
   | "fit"
   | "swf"
+  | "mcuboot"
   | "qualcomm-mbn"
   | "apple-img4"
+  | "mql-program"
   | "ntfs-mft"
   | "systemd-journal"
   | "auditd-log"
@@ -134,6 +150,7 @@ export const STANDALONE_ARTIFACT_FORMATS = [
   "sqlite",
   "windows-shortcut",
   "python-pyc",
+  "baml",
   "devicetree",
   "unreal-pak",
   "esp-nvs",
@@ -266,7 +283,15 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
         : { state: "refused", format: "ines", reason: layout.error.detail };
     },
     whenClaimed("n64-rom", n64RomRecognition),
+    whenClaimed("psx-exe", psxExeRecognition),
     when("zip", hasZipSignature),
+    // A valid ustar or GNU header, or a gzip member whose first block is one.
+    // Its magic and checksum outrank the printable magics below, which a tar's
+    // first member name can spell, such as `GDPC`, `UnityFS` or `EX-`.
+    ({ prefix }) =>
+      recognizeTarPrefix(prefix) === undefined
+        ? undefined
+        : { state: "recognized", format: "tar" },
     when("godot-pck", hasGodotPckHeader),
     when("unityfs", hasUnityFsHeader),
     when(
@@ -274,10 +299,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
       (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgHeader(prefix),
     ),
     when("apple-img4", hasImage4Prefix),
-    // A ustar or GNU header, or a gzip member whose first block is one.
+    when("mql-program", hasMqlProgramMagic),
+    // An invalid tar header is refused only after those magics: their own
+    // content can hold `ustar` at 257 without a valid tar checksum.
     ({ prefix }) => {
-      if (recognizeTarPrefix(prefix) !== undefined)
-        return { state: "recognized", format: "tar" };
       const reason = tarHeaderRefusal(prefix);
       return reason === undefined
         ? undefined
@@ -292,6 +317,13 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
     when("bink2", hasBink2Header),
     when("vulkan-pipeline-cache", hasVulkanPipelineCacheHeader),
     when("uimage", hasUImageMagic),
+    ({ prefix }) => {
+      const mcuboot = recognizeMcubootPrefix(prefix);
+      if (mcuboot === undefined) return undefined;
+      return mcuboot === "mcuboot"
+        ? { state: "recognized", format: "mcuboot" }
+        : { state: "refused", format: "mcuboot", reason: MCUBOOT_V1_REFUSAL };
+    },
     when("nso", hasNsoMagic),
     when("nro", hasNroMagic),
     when("android-boot-image", hasAndroidBootImageMagic),
@@ -375,12 +407,14 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
     when("windows-shortcut", hasWindowsShortcutHeader),
     when("deb", hasDebPackageHeader),
     when("ar", (prefix) => arArchiveKind(prefix) !== undefined),
+    when("dotnet-resources", hasDotnetResourcesHeader),
     ({ prefix, fileSize }) =>
       hasEspNvsHeader(prefix, fileSize)
         ? { state: "recognized", format: "esp-nvs" }
         : undefined,
     // Only a pinned CPython magic claims the format; a CR LF trailer alone
     // is too weak a signature for arbitrary bytes.
+    when("baml", hasBamlHeader),
     when("python-pyc", (prefix) => {
       const observed = observePythonBytecodePrefix(prefix);
       return observed.state === "framed" && observed.identity !== null;
@@ -417,6 +451,12 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
       !claimsExecutableHeader(prefix, fileSize)
         ? { state: "recognized", format: "android-super-image" }
         : undefined,
+    // No magic: the boot logo at 0x104 claims a Game Boy image. Its first 24
+    // bytes, the half every boot ROM compares, must match.
+    whenClaimed("game-boy-rom", gameBoyRomRecognition),
+    // No magic: an ARM branch at 0, the fixed 0x96 at 0xB2, and the boot logo
+    // or a matching complement check claim a GBA image.
+    whenClaimed("gba-rom", gbaRomRecognition),
     // No magic: the stored logo CRC and a matching checksum claim it, after
     // every format with a leading signature.
     when("nds", hasNdsHeader),

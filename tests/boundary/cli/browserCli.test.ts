@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { DEFAULT_BROWSER_SCENARIO_CAPTURE_LIMITS } from "../../../src/domain/browserScenarioCaptureLimits.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import { BROWSER_STORAGE_FINGERPRINT_VERSION } from "../../../src/domain/browserScenarioCaptureValues.js";
 import { browserScenarioDiffSchema } from "../../../src/domain/browserScenarioDiffValues.js";
 import {
@@ -1150,6 +1151,3 @@ const scenarioCaptureWithConsole = (
     },
   };
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);

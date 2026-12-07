@@ -4,6 +4,7 @@ import { digestSchema, prefixedDigestSchema } from "../digests.js";
 import { localPathStringSchema } from "../localPath.js";
 import { MAX_JSON_DEPTH, jsonValueSchema } from "../jsonValue.js";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
+import { parameterBudgetLimit } from "../parameterBudget.js";
 
 export const PLAYWRIGHT_TRACE_OPERATION = "inspect_playwright_trace" as const;
 export const PLAYWRIGHT_TRACE_PROVIDER = {
@@ -94,16 +95,12 @@ export const playwrightTraceLimits = (
 export const playwrightTraceLimit = (
   field: PlaywrightTraceLimitField,
   limits: PlaywrightTraceLimits,
-): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter: `trace_limits.${field}`,
-  effective_value: limits[field],
-  unit: PLAYWRIGHT_TRACE_LIMIT_BOUNDS[field].unit,
-  minimum: 1,
-  maximum: PLAYWRIGHT_TRACE_LIMIT_BOUNDS[field].maximum,
-  default_value: PLAYWRIGHT_TRACE_LIMIT_BOUNDS[field].default_value,
-  applies_at: "next_call",
-});
+): AnalysisParameterLimit =>
+  parameterBudgetLimit(
+    `trace_limits.${field}`,
+    { ...PLAYWRIGHT_TRACE_LIMIT_BOUNDS[field], minimum: 1 },
+    limits[field],
+  );
 
 /** The refusal options for an exhausted `trace_limits` field. */
 export const playwrightTraceLimitRecovery = (

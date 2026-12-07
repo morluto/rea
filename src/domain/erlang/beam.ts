@@ -96,11 +96,7 @@ const importSchema = z.strictObject({
   arity: uint,
 });
 
-const lambdaSchema = z.strictObject({
-  function_index: uint,
-  function: z.string().nullable(),
-  arity: uint,
-  label: uint,
+const lambdaSchema = exportSchema.extend({
   index: uint,
   free_vars: uint,
   old_unique: uint,

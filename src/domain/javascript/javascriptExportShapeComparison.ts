@@ -3,7 +3,7 @@ import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import { joinCoverageStatus } from "../coverage.js";
-import { known, knownOrNull, unknownBecause, type Known } from "../known.js";
+import { known, unknownBecause, type Known } from "../known.js";
 import { applicationCoverageKnowledge } from "./javascriptApplicationEvidenceSchemas.js";
 import {
   javaScriptExportShapeComparisonResultSchema,
@@ -142,9 +142,20 @@ const sourceCoverage = (
     ? unknownBecause(`the export selection is ${selection.selection.status}`)
     : known(selection.projection.return_shape_coverage);
 
+const sourceOmissions = (selection: SelectedJavaScriptExport) => {
+  const coverage = sourceCoverage(selection);
+  return coverage.known
+    ? coverage.value
+    : {
+        omitted_return_sites: null,
+        omitted_fields: null,
+        omitted_property_coverage: null,
+      };
+};
+
 const comparisonCoverage = (context: CoverageInput) => {
-  const leftSource = sourceCoverage(context.left);
-  const rightSource = sourceCoverage(context.right);
+  const leftSource = sourceOmissions(context.left);
+  const rightSource = sourceOmissions(context.right);
   const omittedCandidates =
     context.left.selection.omitted_candidates +
     context.right.selection.omitted_candidates;
@@ -174,30 +185,12 @@ const comparisonCoverage = (context: CoverageInput) => {
     omitted_right_variants: context.rightRetained.omitted,
     // omitted_return_sites is itself null when the projection could not
     // count them.
-    left_source_omitted_variants: knownOrNull(
-      leftSource,
-      ({ omitted_return_sites }) => omitted_return_sites,
-    ),
-    right_source_omitted_variants: knownOrNull(
-      rightSource,
-      ({ omitted_return_sites }) => omitted_return_sites,
-    ),
-    left_omitted_fields: knownOrNull(
-      leftSource,
-      ({ omitted_fields }) => omitted_fields,
-    ),
-    right_omitted_fields: knownOrNull(
-      rightSource,
-      ({ omitted_fields }) => omitted_fields,
-    ),
-    left_omitted_property_coverage: knownOrNull(
-      leftSource,
-      ({ omitted_property_coverage }) => omitted_property_coverage,
-    ),
-    right_omitted_property_coverage: knownOrNull(
-      rightSource,
-      ({ omitted_property_coverage }) => omitted_property_coverage,
-    ),
+    left_source_omitted_variants: leftSource.omitted_return_sites,
+    right_source_omitted_variants: rightSource.omitted_return_sites,
+    left_omitted_fields: leftSource.omitted_fields,
+    right_omitted_fields: rightSource.omitted_fields,
+    left_omitted_property_coverage: leftSource.omitted_property_coverage,
+    right_omitted_property_coverage: rightSource.omitted_property_coverage,
     omitted_candidates: omittedCandidates,
     omitted_changes: context.omittedChanges,
   };

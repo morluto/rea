@@ -12,10 +12,10 @@ import {
   type MachoDataInCode,
   type MachoFunctionStarts,
 } from "../../domain/native/machoFunctionStarts.js";
-import { metadataReportSubjectFormat } from "../../domain/apple/machoTargetSelection.js";
+import { metadataReportSubjectFacts } from "../../domain/apple/machoTargetSelection.js";
 import { observedFileEvidence } from "../observedFileEvidence.js";
 import type { Result } from "../../domain/result.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_macho_function_starts";
 
@@ -31,7 +31,7 @@ export class MachoFunctionStartsService {
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectMachoFunctionStartsInputSchema,
@@ -41,9 +41,7 @@ export class MachoFunctionStartsService {
         invalidOutputMessage:
           "Mach-O function-start provider returned malformed output or changed artifact identity.",
         toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(report, parameters),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedFileEvidence(
             value,
@@ -51,17 +49,7 @@ export class MachoFunctionStartsService {
             OPERATION,
             parameters,
             locations(value),
-            {
-              format: metadataReportSubjectFormat({
-                format: value.format,
-                ...(value.selected_slice === undefined
-                  ? {}
-                  : { selected_slice: value.selected_slice }),
-              }),
-              ...(value.architecture === null
-                ? {}
-                : { architecture: value.architecture }),
-            },
+            metadataReportSubjectFacts(value),
           ),
       },
       rawInput,

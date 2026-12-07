@@ -8,7 +8,7 @@ import {
 import {
   graphComparisonInput,
   artifactEvidence,
-  fixtureNode,
+  canonicalModuleNode,
   completeCoverage,
 } from "./javascriptApplicationGraph.fixture.js";
 import { compareJavaScriptApplicationVersions } from "./javascriptApplicationVersionComparison.js";
@@ -28,18 +28,9 @@ const buildGraph = (
   edges: readonly EdgeSpec[],
 ): JavaScriptApplicationGraph => {
   const nodes = NAMES.map((name) =>
-    fixtureNode(
-      "javascript-module",
-      {
-        strategy: "canonical-path",
-        stability: "artifact-version",
-        artifact_sha256: artifactSha,
-        path: `${name}.js`,
-      },
-      `${name}.js`,
-      { source_sha256: sourceDigest(name) },
-      artifactEvidence(artifactSha, `${name}.js`),
-    ),
+    canonicalModuleNode(artifactSha, `${name}.js`, {
+      source_sha256: sourceDigest(name),
+    }),
   );
   const idOf = (name: ModuleName): string => {
     const node = nodes.find(({ identity }) =>

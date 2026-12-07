@@ -322,7 +322,13 @@ cliTest(
         join(helpers, "git-credential-manager.dll"),
         "application",
       ],
+      [
+        "inspect_artifact",
+        join(helpers, "git-credential-manager.dll"),
+        "application",
+      ],
       ["inspect_managed_artifact", join(helpers, "askpass.dll"), "dependency"],
+      ["inspect_artifact", join(helpers, "askpass.dll"), "dependency"],
     ]);
   },
 );

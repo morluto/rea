@@ -35,6 +35,21 @@ const application = async (): Promise<string> => {
   return root;
 };
 
+const writeRetainedApplication = async (root: string, name: string) => {
+  await writeFile(
+    join(root, "package.json"),
+    JSON.stringify({ name, main: "m0.js" }),
+  );
+  await Promise.all(
+    Array.from({ length: 20 }, (_, index) =>
+      writeFile(
+        join(root, `m${String(index)}.js`),
+        `export const value_${String(index)} = ${String(index)};\n`,
+      ),
+    ),
+  );
+};
+
 const timeoutArguments = (root: string, ...extra: readonly string[]) => [
   "analyze-javascript-application",
   root,
@@ -376,18 +391,7 @@ cliTest(
   "retains the original failure and committed cache receipt when retained-cache staging cleanup stays incomplete",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-js-failure-cache-app-");
-    await writeFile(
-      join(root, "package.json"),
-      '{"name":"retained-seam","main":"m0.js"}',
-    );
-    await Promise.all(
-      Array.from({ length: 20 }, (_, index) =>
-        writeFile(
-          join(root, `m${String(index)}.js`),
-          `export const value_${String(index)} = ${String(index)};\n`,
-        ),
-      ),
-    );
+    await writeRetainedApplication(root, "retained-seam");
     const home = await createTestTempDirectory("rea-js-failure-cache-home-");
     const cache = await createTestTempDirectory("rea-js-failure-cache-root-");
     const work = await createTestTempDirectory("rea-js-failure-cache-work-");
@@ -477,18 +481,7 @@ cliTest(
   "reports cleanup_incomplete and keeps complete partial Evidence when retained-cache staging cleanup fails before commit",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-js-failure-precommit-app-");
-    await writeFile(
-      join(root, "package.json"),
-      '{"name":"retained-precommit","main":"m0.js"}',
-    );
-    await Promise.all(
-      Array.from({ length: 20 }, (_, index) =>
-        writeFile(
-          join(root, `m${String(index)}.js`),
-          `export const value_${String(index)} = ${String(index)};\n`,
-        ),
-      ),
-    );
+    await writeRetainedApplication(root, "retained-precommit");
     const home = await createTestTempDirectory(
       "rea-js-failure-precommit-home-",
     );
@@ -568,18 +561,7 @@ cliTest(
   "reports the surviving cache receipt and paging cursor when removing an oversized failure bundle fails",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-js-failure-remains-app-");
-    await writeFile(
-      join(root, "package.json"),
-      '{"name":"retained-remains","main":"m0.js"}',
-    );
-    await Promise.all(
-      Array.from({ length: 20 }, (_, index) =>
-        writeFile(
-          join(root, `m${String(index)}.js`),
-          `export const value_${String(index)} = ${String(index)};\n`,
-        ),
-      ),
-    );
+    await writeRetainedApplication(root, "retained-remains");
     const home = await createTestTempDirectory("rea-js-failure-remains-home-");
     const cache = await createTestTempDirectory(
       "rea-js-failure-remains-cache-",

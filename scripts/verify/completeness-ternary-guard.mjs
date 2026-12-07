@@ -308,10 +308,9 @@ export const adhocCompletenessTernaryCount = (content) => {
   const { tokens } = tokenize(content);
   /** @type {{ qIndex: number, depth: number }[]} */
   const ternaryStack = [];
-  /** @type {boolean[]} */
-  const sawExtendsAtDepth = [false];
-  /** @type {number[]} */
-  const extendsAngleDepth = [0];
+  // Undefined means there is no active constraint at this bracket depth.
+  /** @type {(number | undefined)[]} */
+  const extendsAngleDepth = [];
   let depth = 0;
   let count = 0;
 
@@ -329,51 +328,45 @@ export const adhocCompletenessTernaryCount = (content) => {
       }
       depth = Math.max(0, depth - 1);
     }
-    if (opening) {
-      depth += 1;
-      sawExtendsAtDepth[depth] = false;
-      extendsAngleDepth[depth] = 0;
-    }
+    if (opening) extendsAngleDepth[++depth] = undefined;
     if (closing || opening) continue;
+    const angleDepth = extendsAngleDepth[depth];
     if (isId(token, "extends")) {
       const previous = tokens[index - 1];
       if (
         !isPunct(previous, ".") &&
         !isPunct(previous, "?.") &&
-        sawExtendsAtDepth[depth] !== true
+        angleDepth === undefined
       ) {
-        sawExtendsAtDepth[depth] = true;
         extendsAngleDepth[depth] = 0;
       }
       continue;
     }
-    if (sawExtendsAtDepth[depth] === true) {
+    if (angleDepth !== undefined) {
       if (isPunct(token, "<")) {
-        extendsAngleDepth[depth] = (extendsAngleDepth[depth] ?? 0) + 1;
+        extendsAngleDepth[depth] = angleDepth + 1;
         continue;
       }
-      if (isPunct(token, ">") && (extendsAngleDepth[depth] ?? 0) > 0) {
-        extendsAngleDepth[depth] = (extendsAngleDepth[depth] ?? 0) - 1;
+      if (isPunct(token, ">") && angleDepth > 0) {
+        extendsAngleDepth[depth] = angleDepth - 1;
         continue;
       }
-      if (isPunct(token, ",") && (extendsAngleDepth[depth] ?? 0) === 0) {
-        sawExtendsAtDepth[depth] = false;
+      if (isPunct(token, ",") && angleDepth === 0) {
+        extendsAngleDepth[depth] = undefined;
         continue;
       }
     }
     if (isPunct(token, "?")) {
       const optional = isOptionalMarker(tokens[index + 1]);
-      const isConditionalType = sawExtendsAtDepth[depth] === true;
-      sawExtendsAtDepth[depth] = false;
-      extendsAngleDepth[depth] = 0;
+      const isConditionalType = angleDepth !== undefined;
+      extendsAngleDepth[depth] = undefined;
       if (!optional && !isConditionalType) {
         ternaryStack.push({ qIndex: index, depth });
       }
       continue;
     }
     if (isPunct(token, ":")) {
-      sawExtendsAtDepth[depth] = false;
-      extendsAngleDepth[depth] = 0;
+      extendsAngleDepth[depth] = undefined;
       const open = ternaryStack.at(-1);
       if (
         open !== undefined &&
@@ -403,8 +396,7 @@ export const adhocCompletenessTernaryCount = (content) => {
       continue;
     }
     if (token.kind === "punct" && EXTENDS_BOUNDARIES.has(token.text)) {
-      sawExtendsAtDepth[depth] = false;
-      extendsAngleDepth[depth] = 0;
+      extendsAngleDepth[depth] = undefined;
     }
   }
   return count;

@@ -11,10 +11,23 @@ import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { applicationVersionComparisonResultSchema } from "../../../src/domain/javascript/javascriptApplicationVersionComparisonSchemas.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { writeFixtureFiles } from "../workspace/writeFixtureFiles.js";
 import { INLINE_EVIDENCE_MCP_ENVIRONMENT } from "../../../scripts/lib/mcp-verification-environment.mjs";
 import type { SharedMcpCall, TestCli } from "./cliFixture.js";
 
 const execute = promisify(execFile);
+
+export const writeSessionApp = async (prefix: string): Promise<string> => {
+  const root = await createTestTempDirectory(prefix);
+  await writeFixtureFiles(root, {
+    "package.json": JSON.stringify({ main: "main.cjs" }),
+    "main.cjs":
+      'const { BrowserWindow } = require("electron"); new BrowserWindow().loadFile("index.html");',
+    "index.html": "page",
+  });
+  return root;
+};
 
 export const runNodeJsonControl = async (
   root: string,
@@ -39,6 +52,34 @@ export const resolveJavaScriptApplicationMcpCall = async (
   if (mcpCall !== undefined) return mcpCall;
   if (cli.sharedMcpCall !== undefined) return cli.sharedMcpCall();
   return (await connectLocalToolsMcp(INLINE_EVIDENCE_MCP_ENVIRONMENT)).call;
+};
+
+const analysisEnvelopeSchema = z.object({
+  normalized_result: javascriptApplicationAnalysisResultSchema,
+});
+
+export const parseApplicationResult = (document: unknown) =>
+  analysisEnvelopeSchema.parse(document).normalized_result;
+
+/** Analyze a path through the default CLI or MCP format detection. */
+export const analyzeJavaScriptPath = async (
+  surface: "CLI" | "stdio MCP",
+  cli: TestCli,
+  path: string,
+) => {
+  if (surface === "CLI") {
+    const response = await cli.run({
+      arguments: ["analyze-javascript-application", path, "--json"],
+    });
+    expect(response.exitCode, response.stderr).toBe(0);
+    return parseApplicationResult(response.json);
+  }
+  const { call } = await connectLocalToolsMcp();
+  const response = await call("analyze_javascript_application", {
+    input_path: path,
+  });
+  expect(response.isError, JSON.stringify(response)).not.toBe(true);
+  return parseApplicationResult(response.structuredContent);
 };
 
 /**
@@ -83,9 +124,7 @@ export const analyzeJavaScriptDirectory = async (
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
     document = response.structuredContent;
   }
-  return z
-    .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-    .parse(document).normalized_result;
+  return parseApplicationResult(document);
 };
 
 export const compareJavaScriptApplicationVersions = async (

@@ -12,20 +12,26 @@ import {
   prepareDelimitedOutput,
 } from "../../../src/cli/cliOutputFormatter.js";
 
+const writeCaptured = async (
+  format: "toon" | "md",
+  value: unknown,
+  ...flags: string[]
+) => {
+  const { destination, text: capturedText } = captureOutput();
+  const output = createCliResultOutput(
+    parseCliOutputArguments(["--format", format, ...flags]),
+    destination,
+  );
+  if (output === undefined) throw new Error("invalid output settings");
+  expect(
+    await output.write(value, { command: "fixture", duration: "1ms" }),
+  ).toBe(true);
+  return { output, capturedText };
+};
+
 it("refuses TOON values or keys that UTF-8 cannot preserve", async () => {
   for (const value of [{ name: "a\ud800b" }, { ["a\udc00b"]: "value" }]) {
-    const { destination, text: capturedText } = captureOutput();
-    const output = createCliResultOutput(
-      parseCliOutputArguments(["--format", "toon"]),
-      destination,
-    );
-    if (output === undefined) throw new Error("invalid output settings");
-    expect(
-      await output.write(value, {
-        command: "fixture",
-        duration: "1ms",
-      }),
-    ).toBe(true);
+    const { output, capturedText } = await writeCaptured("toon", value);
     expect(output.error).toMatchObject({ code: "invalid_request" });
     expect(decode(capturedText())).toMatchObject({
       code: "invalid_request",
@@ -81,18 +87,9 @@ it.each([false, true])(
 );
 
 it("keeps valid supplementary characters and an authored replacement character", async () => {
-  const { destination, text: capturedText } = captureOutput();
-  const output = createCliResultOutput(
-    parseCliOutputArguments(["--format", "toon"]),
-    destination,
-  );
-  if (output === undefined) throw new Error("invalid output settings");
-  expect(
-    await output.write(
-      { value: "😀�" },
-      { command: "fixture", duration: "1ms" },
-    ),
-  ).toBe(true);
+  const { output, capturedText } = await writeCaptured("toon", {
+    value: "😀�",
+  });
   expect(output.error).toBeUndefined();
   expect(decode(capturedText())).toEqual({
     value: "😀�",
@@ -100,18 +97,12 @@ it("keeps valid supplementary characters and an authored replacement character",
 });
 
 it("only refuses malformed code units in selected TOON output", async () => {
-  const { destination, text: capturedText } = captureOutput();
-  const output = createCliResultOutput(
-    parseCliOutputArguments(["--format", "toon", "--filter-output", "safe"]),
-    destination,
+  const { output, capturedText } = await writeCaptured(
+    "toon",
+    { safe: "retained", other: "\ud800" },
+    "--filter-output",
+    "safe",
   );
-  if (output === undefined) throw new Error("invalid output settings");
-  expect(
-    await output.write(
-      { safe: "retained", other: "\ud800" },
-      { command: "fixture", duration: "1ms" },
-    ),
-  ).toBe(true);
   expect(output.error).toBeUndefined();
   expect(decode(capturedText())).toBe("retained");
 });
@@ -121,15 +112,7 @@ it.each([
   { flags: ["--token-count"], selected: { ["\udc00"]: "value" } },
   { flags: ["--full-output", "--token-limit", "1000"], selected: "\ud800" },
 ])("reports a typed TOON refusal for $flags", async ({ flags, selected }) => {
-  const { destination } = captureOutput();
-  const output = createCliResultOutput(
-    parseCliOutputArguments(["--format", "toon", ...flags]),
-    destination,
-  );
-  if (output === undefined) throw new Error("invalid output settings");
-  expect(
-    await output.write(selected, { command: "fixture", duration: "1ms" }),
-  ).toBe(true);
+  const { output } = await writeCaptured("toon", selected, ...flags);
   expect(output.error).toMatchObject({ code: "invalid_request" });
 });
 
@@ -142,15 +125,7 @@ it("shows NUL visibly in Markdown", () => {
 it.each(["\ud800", "\u0000"])(
   "refuses unrepresentable Markdown code units without substituting them",
   async (value) => {
-    const { destination, text: capturedText } = captureOutput();
-    const output = createCliResultOutput(
-      parseCliOutputArguments(["--format", "md"]),
-      destination,
-    );
-    if (output === undefined) throw new Error("invalid output settings");
-    expect(
-      await output.write({ value }, { command: "fixture", duration: "1ms" }),
-    ).toBe(true);
+    const { output, capturedText } = await writeCaptured("md", { value });
     expect(output.error).toMatchObject({ code: "invalid_request" });
     expect(capturedText()).not.toContain("�");
   },
