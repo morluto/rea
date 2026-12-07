@@ -1357,6 +1357,7 @@
 * share JavaScript feature trace fact counts ([#17764](https://github.com/morluto/rea/issues/17764)) ([ef67892](https://github.com/morluto/rea/commit/ef67892c93ad039b19196ede114ba336d83126c3))
 * share JSON control escape lengths ([#17920](https://github.com/morluto/rea/issues/17920)) ([2e417a1](https://github.com/morluto/rea/commit/2e417a14d783d7a11e8dae972bc59fae3a1950aa))
 * share JSON record name selection ([#17707](https://github.com/morluto/rea/issues/17707)) ([e8f279b](https://github.com/morluto/rea/commit/e8f279b21500abcccc83cdc51731fcdc228a5733))
+* share managed reader byte range validation ([#17927](https://github.com/morluto/rea/issues/17927)) ([6473e8c](https://github.com/morluto/rea/commit/6473e8cfcd5988fd019e217316393bb01c47b339))
 * share managed unread inventory fields ([#17838](https://github.com/morluto/rea/issues/17838)) ([0bd4d99](https://github.com/morluto/rea/commit/0bd4d99de04d91d496547548dce3eb654cc4b62b))
 * share Markdown table row formatting ([#17776](https://github.com/morluto/rea/issues/17776)) ([53b9d38](https://github.com/morluto/rea/commit/53b9d383eed3c1e078927337e427c1059bd7b361))
 * share Maven and Gradle report assembly ([#17828](https://github.com/morluto/rea/issues/17828)) ([caf2fe9](https://github.com/morluto/rea/commit/caf2fe9aefb6e2cb7e50ea040cb0beec36259dfe))
