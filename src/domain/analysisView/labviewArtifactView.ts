@@ -1,3 +1,4 @@
+import { selectedReportView } from "./analysisViewBase.js";
 import { z } from "zod";
 import {
   labviewArtifactSchema,
@@ -6,16 +7,15 @@ import {
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
-  boundedViewLimitations,
+  artifactReportContext,
   completeWithinViewCoverage,
-  selectedViewPage,
 } from "./analysisViewCoverage.js";
 import { selectViewRows } from "./selectViewRows.js";
 
@@ -53,22 +53,15 @@ export const labviewArtifactViewItemsSchema = z.union([
   ),
 ]);
 
-const {
-  artifact,
-  container,
-  labview_version,
-  version_coverage,
-  block_diagram,
-  front_panel,
-} = labviewArtifactSchema.shape;
-
 const context = {
-  artifact,
-  container,
-  labview_version,
-  version_coverage,
-  block_diagram,
-  front_panel,
+  ...labviewArtifactSchema.pick({
+    artifact: true,
+    container: true,
+    labview_version: true,
+    version_coverage: true,
+    block_diagram: true,
+    front_panel: true,
+  }).shape,
   block_count: count,
   section_count: count,
 };
@@ -129,15 +122,15 @@ const sectionIndex = (report: LabviewReport): SectionIndex => {
  */
 export const projectLabviewArtifactView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "labview-artifact")
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof labviewArtifactViewRequestSchema>
+  >(admitted, "summary", "labview-artifact");
+  if (view === undefined)
     return invalidAnalysisView(
       "LabVIEW artifact Evidence supports summary and labview-artifact views.",
     );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof labviewArtifactViewRequestSchema>
-  >(view, "summary", "labview-artifact");
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const r = parsed.value;
@@ -153,11 +146,7 @@ export const projectLabviewArtifactView = (
     section_count: index.blockOf.length,
   };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_labview_artifact" as const,
-    parent_digest: parent.evidenceId.slice(3),
-    artifact: { path: r.artifact.path, sha256: r.artifact.sha256 },
-    limitations: boundedViewLimitations(parent, r.limitations),
+    ...artifactReportContext(parent, "inspect_labview_artifact", r),
     unknowns: [],
   };
   if (view.kind === "summary")
@@ -186,13 +175,7 @@ export const projectLabviewArtifactView = (
         )
       : selectSections(r, index, view);
 
-  return ok({
-    ...shared,
-    kind: "labview-artifact" as const,
-    view,
-    labview: facts,
-    ...selectedViewPage(view.offset, selected),
-  });
+  return selectedReportView(shared, view, { labview: facts }, selected);
 };
 
 /** Build section rows only for the requested page, from the shared index. */
@@ -200,24 +183,21 @@ const selectSections = (
   report: LabviewReport,
   index: SectionIndex,
   view: z.output<typeof labviewArtifactViewRequestSchema>,
-) => {
-  const positions =
+) =>
+  selectViewRows(
+    index.blockOf,
+    view,
+    undefined,
+    (block_index, source_index) => {
+      const block = report.blocks[block_index]!;
+      return {
+        ...block.sections[index.sectionOf[source_index]!]!,
+        block: block.identifier,
+        block_index,
+        source_index,
+      };
+    },
     view.block === undefined
       ? undefined
-      : (index.byBlock.get(view.block) ?? []);
-  const total = positions?.length ?? index.blockOf.length;
-  const rows = [];
-  const end = Math.min(total, view.offset + view.limit);
-  for (let at = view.offset; at < end; at += 1) {
-    const source_index = positions === undefined ? at : positions[at]!;
-    const block_index = index.blockOf[source_index]!;
-    const block = report.blocks[block_index]!;
-    rows.push({
-      ...block.sections[index.sectionOf[source_index]!]!,
-      block: block.identifier,
-      block_index,
-      source_index,
-    });
-  }
-  return { rows, total };
-};
+      : (index.byBlock.get(view.block) ?? []),
+  );

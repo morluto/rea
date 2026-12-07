@@ -118,10 +118,17 @@ const unityFsTruncatedFailure = (detail: string): ArtifactReaderFailure =>
 
 const align16 = (value: number): number => (value + 15) & ~15;
 
-const unityFsBlockNeedsDecode = (compression: number): boolean =>
-  compression === UNITYFS_COMPRESSION_LZMA ||
-  compression === UNITYFS_COMPRESSION_LZ4 ||
-  compression === UNITYFS_COMPRESSION_LZ4HC;
+export const unityFsBlockCodec = (
+  compression: number,
+): "LZMA" | "LZ4" | undefined => {
+  if (compression === UNITYFS_COMPRESSION_LZMA) return "LZMA";
+  if (
+    compression === UNITYFS_COMPRESSION_LZ4 ||
+    compression === UNITYFS_COMPRESSION_LZ4HC
+  )
+    return "LZ4";
+  return undefined;
+};
 
 /**
  * Whether a block's content can be decoded within this reader's per-decode
@@ -135,7 +142,8 @@ const blockUnavailability = (
 ): UnityFsBlock["unavailable"] => {
   if (uncompressedSize === 0 || compression === UNITYFS_COMPRESSION_NONE)
     return undefined;
-  if (!unityFsBlockNeedsDecode(compression)) return "unsupported-compression";
+  if (unityFsBlockCodec(compression) === undefined)
+    return "unsupported-compression";
   // Name the bound that refused the block, decoded first.
   if (uncompressedSize > MAX_BLOCK_UNCOMPRESSED_BYTES) return "decoded-budget";
   if (compressedSize > MAX_BLOCK_ENCODED_BYTES) return "encoded-budget";
@@ -209,7 +217,7 @@ export const readUnityFsHeader = async (
     return { ...common, layout: { status: "unsupported-layout" } };
   if (
     compression !== UNITYFS_COMPRESSION_NONE &&
-    !unityFsBlockNeedsDecode(compression)
+    unityFsBlockCodec(compression) === undefined
   )
     return { ...common, layout: { status: "unsupported-compression" } };
   const position = layout.headerAligned
@@ -251,17 +259,10 @@ const decodeBlocksInfoTable = async (
       );
     return compressed;
   }
-  if (
-    compression === UNITYFS_COMPRESSION_LZ4 ||
-    compression === UNITYFS_COMPRESSION_LZ4HC
-  )
-    return decodeUnityFsLz4(
-      compressed,
-      header.uncompressedBlocksInfoSize,
-      signal,
-    );
-  if (compression === UNITYFS_COMPRESSION_LZMA)
-    return decodeUnityFsLzma(
+  const codec = unityFsBlockCodec(compression);
+  if (codec !== undefined)
+    return decodeUnityFsCompressedBlock(
+      codec,
       compressed,
       header.uncompressedBlocksInfoSize,
       signal,
@@ -273,13 +274,15 @@ const decodeBlocksInfoTable = async (
 };
 
 /** Translate decoder failures once, without erasing cancellation or resource reasons. */
-export const decodeUnityFsLz4 = async (
+export const decodeUnityFsCompressedBlock = async (
+  codec: "LZ4" | "LZMA",
   encoded: Buffer,
   expected: number,
   signal?: AbortSignal,
 ): Promise<Buffer> => {
+  const decode = codec === "LZ4" ? decodeLz4Block : decodeUnityLzmaBlock;
   try {
-    return await decodeLz4Block(
+    return await decode(
       encoded,
       expected,
       MAX_BLOCK_UNCOMPRESSED_BYTES,
@@ -290,44 +293,13 @@ export const decodeUnityFsLz4 = async (
     if (cause instanceof BinaryResourceFailure)
       throw new ArtifactReaderFailure(
         "limit",
-        "UnityFS LZ4 exceeds the decoder memory budget",
+        `UnityFS ${codec} exceeds the decoder memory budget`,
         { cause, boundary: "memory" },
       );
     if (cause instanceof BinaryFormatFailure)
       throw malformedArtifact(
         "unityfs",
-        "UnityFS is malformed: LZ4 block does not decode to its declared size",
-        { cause, field: "block" },
-      );
-    throw cause;
-  }
-};
-
-/** Translate LZMA decoder failures once, without erasing cancellation or resource reasons. */
-export const decodeUnityFsLzma = async (
-  encoded: Buffer,
-  expected: number,
-  signal?: AbortSignal,
-): Promise<Buffer> => {
-  try {
-    return await decodeUnityLzmaBlock(
-      encoded,
-      expected,
-      MAX_BLOCK_UNCOMPRESSED_BYTES,
-      signal,
-    );
-  } catch (cause: unknown) {
-    if (cause instanceof ArtifactReaderFailure) throw cause;
-    if (cause instanceof BinaryResourceFailure)
-      throw new ArtifactReaderFailure(
-        "limit",
-        "UnityFS LZMA exceeds the decoder memory budget",
-        { cause, boundary: "memory" },
-      );
-    if (cause instanceof BinaryFormatFailure)
-      throw malformedArtifact(
-        "unityfs",
-        "UnityFS is malformed: LZMA block does not decode to its declared size",
+        `UnityFS is malformed: ${codec} block does not decode to its declared size`,
         { cause, field: "block" },
       );
     throw cause;
@@ -339,7 +311,7 @@ const parseBlocks = async (
   dataBytes: number,
   budget: Budget,
   signal?: AbortSignal,
-): Promise<UnityFsBlock[]> => {
+) => {
   if (table.bytes.length < 24)
     throw unityFsTruncatedFailure("blocks-info table is truncated");
   const blockCount = table.u32(16);
@@ -392,16 +364,16 @@ const parseBlocks = async (
     compressedStart += compressedSize;
     streamStart += uncompressedSize;
   }
-  return blocks;
+  return { blocks, nodeOffset: cursor, streamSize: streamStart };
 };
 
 const parseNodes = async (
   table: BinaryReader,
-  blocks: readonly UnityFsBlock[],
+  blockTable: { readonly nodeOffset: number; readonly streamSize: number },
   budget: Budget,
   signal?: AbortSignal,
 ): Promise<UnityFsNode[]> => {
-  let cursor = 20 + blocks.length * 10;
+  let cursor = blockTable.nodeOffset;
   if (cursor + 4 > table.bytes.length)
     throw unityFsFormatFailure("node count is missing from the table");
   const nodeCount = table.u32(cursor);
@@ -410,11 +382,7 @@ const parseNodes = async (
     throw unityFsFormatFailure("declared node count exceeds the table");
   // Covers parsed rows plus the reader's owned entries/map; paths are charged separately.
   budget.charge(nodeCount * 512, directoryLimit);
-  const streamSize =
-    blocks.length === 0
-      ? 0
-      : (blocks[blocks.length - 1]?.streamStart ?? 0) +
-        (blocks[blocks.length - 1]?.uncompressedSize ?? 0);
+  const { streamSize } = blockTable;
   const nodes: UnityFsNode[] = [];
   for (let index = 0; index < nodeCount; index++) {
     if (index % 256 === 0) await setImmediate();
@@ -506,11 +474,11 @@ export const readUnityFsBlocksInfo = async (
     false,
     "unityfs",
   );
-  const blocks = await parseBlocks(table, dataEnd - dataStart, budget, signal);
-  const nodes = await parseNodes(table, blocks, budget, signal);
+  const parsed = await parseBlocks(table, dataEnd - dataStart, budget, signal);
+  const nodes = await parseNodes(table, parsed, budget, signal);
   return {
     dataHash: table.range(0, 16, "UnityFS data hash").toString("hex"),
-    blocks,
+    blocks: parsed.blocks,
     nodes,
     dataStart,
   };

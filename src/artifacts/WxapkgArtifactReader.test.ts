@@ -1,3 +1,4 @@
+import { collectEntries as list } from "../../tests/fixtures/artifactEntries.js";
 import { buffer, text } from "node:stream/consumers";
 
 import { describe, expect, it } from "vitest";
@@ -12,23 +13,12 @@ import {
 import {
   ArtifactReaderFailure,
   type ArtifactEntry,
-  type ArtifactTraversalOptions,
 } from "../resources/ArtifactReader.js";
 import { hasWxapkgHeader } from "../domain/wxapkgFormat.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
 
 const writePackage = (bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-wxapkg-", "package.wxapkg", bytes);
-
-const list = async (
-  reader: WxapkgArtifactReader,
-  options?: ArtifactTraversalOptions,
-): Promise<ArtifactEntry[]> => {
-  const entries: ArtifactEntry[] = [];
-  for await (const entry of reader.entries(undefined, options))
-    entries.push(entry);
-  return entries;
-};
 
 const withReader = async <T>(
   bytes: Buffer,
@@ -529,12 +519,21 @@ describe("WxapkgArtifactReader damaged packages", () => {
     });
   });
 
-  it("rejects a forged foreign entry with an integrity failure", async () => {
+  it("rejects foreign keys and changed entry offsets", async () => {
     await withReader(buildWxapkg(members), async (reader) => {
       const [entry] = await list(reader);
       await expect(
         reader.open({ ...entry!, adapterKey: "wxapkg-entry:9" }),
-      ).rejects.toMatchObject({ reason: "integrity" });
+      ).rejects.toMatchObject({
+        reason: "integrity",
+        integrityCheck: "foreign-entry",
+      });
+      await expect(
+        reader.open({ ...entry!, byteOffset: 0 }),
+      ).rejects.toMatchObject({
+        reason: "integrity",
+        integrityCheck: "entry-metadata",
+      });
     });
   });
 });

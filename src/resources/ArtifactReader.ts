@@ -84,7 +84,8 @@ export interface ArtifactEntry {
   readonly kind: "file" | "directory" | "symlink" | "slice" | "metadata";
   readonly declaredSize: number | null;
   readonly compressedSize: number | null;
-  readonly executable: boolean;
+  /** null means the source did not provide readable permission bits. */
+  readonly executable: boolean | null;
   readonly encrypted: boolean;
   readonly byteOffset: number | null;
   /** Stored source extent; expanded size may differ for compressed members. */
@@ -263,13 +264,18 @@ export interface ArtifactReader {
     | ZipPackageFormat
     | "asar"
     | "ines"
+    | "game-boy-rom"
+    | "gba-rom"
     | "nds"
     | "mega-drive-rom"
     | "n64-rom"
+    | "psx-exe"
     | "godot-pck"
     | "unityfs"
     | "wxapkg"
     | "tar"
+    | "ar"
+    | "dotnet-resources"
     | "dds"
     | "glb"
     | "ktx"
@@ -292,6 +298,7 @@ export interface ArtifactReader {
     | "uefi"
     | "pyinstaller"
     | "dotnet-bundle"
+    | "dotnet-assembly"
     | "bun-standalone"
     | "deno-standalone"
     | "node-sea"
@@ -303,8 +310,12 @@ export interface ArtifactReader {
     | "bflt"
     | "esp-flash-image"
     | "fit"
+    | "swf"
+    | "mcuboot"
     | "qualcomm-mbn"
     | "apple-img4"
+    | "mql-program"
+    | "esp8266-image"
     | "ntfs-mft"
     | "systemd-journal"
     | "auditd-log"

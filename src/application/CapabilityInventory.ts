@@ -1,4 +1,5 @@
 import { PCAP_CAPTURE_UNSUPPORTED_HOST_REASON } from "../domain/pcap/pcapAnalysis.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { WABT_RELEASE_LINE } from "../domain/wasm/wasmArtifact.js";
 import { DEFAULT_CALL_RELATIONSHIP_DIRECTION } from "../contracts/enhancedInputs.js";
 import {
@@ -45,7 +46,7 @@ import type {
   ToolAvailabilityDeclaration,
 } from "../contracts/toolAvailability.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import { isMachOFormat } from "../domain/binaryTargetTypes.js";
+import { isMachOFormat, isPeFormat } from "../domain/binaryTargetTypes.js";
 import type {
   AnalysisOperation,
   ProviderAvailability,
@@ -54,13 +55,9 @@ import type { JebAnalysisAvailability } from "../ports/jeb/JebAnalysisPort.js";
 import { FRIDA_TOOL_CONTRACTS } from "../contracts/fridaToolContracts.js";
 import { TOOL_CONTRACTS } from "../contracts/toolContracts.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-import {
-  analysisCleanupRetrySchema,
-  cleanupRetryRemediation,
-  type AnalysisCleanupRetry,
-} from "../domain/analysisErrorRecovery.js";
+import { analysisCleanupRetrySchema } from "../domain/analysisErrorRecovery.js";
 import { offeredOperationAlternatives } from "./OperationAlternatives.js";
-import { isBundleResourceOperation } from "../ports/BundleResourceOperations.js";
+import { admitTool, type SessionLane } from "./binary/sessionAdmission.js";
 
 const FRIDA_OPERATION_NAMES: ReadonlySet<string> = new Set(
   FRIDA_TOOL_CONTRACTS.map(({ name }) => name),
@@ -127,14 +124,6 @@ type Availability = AvailabilityFacts &
         readonly remediation: string | null;
       }
   );
-type AvailabilityModeResult =
-  | (Extract<ToolAvailabilityMode, { available: true }> & {
-      readonly reason: "available";
-    })
-  | (Extract<ToolAvailabilityMode, { available: false }> & {
-      readonly reason: ToolUnavailabilityReason;
-    });
-
 /** Recovery when unavailable modes require different actions. */
 export const MULTI_MODE_REMEDIATION =
   "No mode is currently advertised as available. Inspect each mode's missing operations and remediation.";
@@ -143,9 +132,7 @@ type AvailabilityContext = {
   readonly kind: ToolKind;
   readonly declared: ToolAvailabilityDeclaration | undefined;
   readonly targetOpen: boolean;
-  readonly cleanupRetry: AnalysisCleanupRetry | undefined;
-  readonly resourceSession: boolean;
-  readonly requiresActiveTarget: boolean;
+  readonly lane: SessionLane;
   readonly targetKind:
     | "executable"
     | "database"
@@ -271,6 +258,7 @@ const ENHANCED_REQUIREMENTS: ReadonlyMap<string, ProviderComposition> = new Map(
     ],
     analyze_function: ["analyze_function"],
     inspect_native_api: ["analyze_function"],
+    inspect_procedure_hardware_instructions: ["read_function_instructions"],
     trace_feature: [
       "search_strings",
       "search_procedures",
@@ -286,8 +274,15 @@ const MACHO_TARGET_OPERATIONS: ReadonlySet<string> = new Set([
   "inspect_macho",
   "list_architectures",
   "observe_native_calls",
+]);
+/** Native UI contracts defined for an active Mach-O (macOS) or PE (Windows) executable. */
+const NATIVE_UI_TARGET_OPERATIONS: ReadonlySet<string> = new Set([
   "observe_native_ui",
   "capture_native_ui_scenario",
+]);
+/** Windows native runtime contracts defined only for an active PE executable. */
+const WINDOWS_PE_TARGET_OPERATIONS: ReadonlySet<string> = new Set([
+  "sample_windows_process",
 ]);
 
 const NAVIGATION_CONTEXT_MODES = [
@@ -343,11 +338,7 @@ export const buildCapabilityInventory = (
       kind: contract.kind,
       declared: "availability" in contract ? contract.availability : undefined,
       targetOpen: status.open,
-      cleanupRetry: status.cleanup_retry,
-      resourceSession: status.session_kind === "bundle_resources",
-      requiresActiveTarget:
-        "requiresActiveTarget" in contract &&
-        contract.requiresActiveTarget === true,
+      lane: sessionLane(status),
       targetKind: status.kind,
       targetFormat: status.format,
       descriptors,
@@ -499,20 +490,26 @@ export function compactToolAvailability(
     : toolAvailabilityInventory.parse(inventory);
 }
 
+/** What the reported session holds, as session admission reads it. */
+const sessionLane = (status: z.output<typeof statusSchema>): SessionLane =>
+  status.session_kind === "bundle_resources"
+    ? { kind: "bundle_resources" }
+    : status.open
+      ? { kind: "analysis", bindingId: undefined }
+      : { kind: "none", cleanupRetry: status.cleanup_retry };
+
+/** The dispatch owner's refusal for a tool that acts on the open target. */
+const sessionAdmission = ({
+  name,
+  declared,
+  lane,
+}: Pick<AvailabilityContext, "name" | "declared" | "lane">) =>
+  admitTool(name, declared, lane);
+
 const availabilityFor = (context: AvailabilityContext): Availability => {
-  const workflowAvailability = workflowAvailabilityFor(context);
-  if (
-    context.targetOpen &&
-    context.resourceSession &&
-    context.requiresActiveTarget &&
-    !isBundleResourceOperation(context.name) &&
-    (workflowAvailability === null || context.kind === "session")
-  )
-    return {
-      reason: "target_unsupported",
-      remediation:
-        "This resource-only session cannot execute this operation. Call open_binary with an executable analysis target.",
-    };
+  const admission = sessionAdmission(context);
+  if (admission?.stage === "lane")
+    return { reason: admission.reason, remediation: admission.remediation };
   // Standalone workflows take caller-selected input; they do not load an
   // optional provider, so its load failure does not apply to them.
   if (context.declared === "standalone")
@@ -544,6 +541,7 @@ const availabilityFor = (context: AvailabilityContext): Availability => {
       reason: "provider_unavailable",
       remediation: `Adapter ${failure.providerId} could not load: ${failure.reason}. Repair the adapter installation and restart REA; other capabilities remain available.`,
     };
+  const workflowAvailability = workflowAvailabilityFor(context);
   if (workflowAvailability !== null) return workflowAvailability;
   const hostDecision = hostAvailability(context);
   if (hostDecision !== null) return hostDecision;
@@ -576,7 +574,7 @@ const workflowAvailabilityFor = (
   const { name, kind, policy, declared } = context;
   if (declared === "standalone")
     return { reason: "available", remediation: null };
-  if (declared !== undefined) {
+  if (declared !== undefined && declared !== "active-target") {
     const host = hostFeatureAvailability(policy, declared.host);
     return declared.host === "evmInterface" && host.reason === "available"
       ? evmLimiterAvailability(policy)
@@ -594,12 +592,10 @@ const workflowAvailabilityFor = (
   if (name === "trace_web_module_imports")
     return webModuleImportAvailability(policy);
   if (name === "inspect_wasm_artifact")
-    return policy.wasmArtifactEnabled === true
-      ? { reason: "available", remediation: null }
-      : {
-          reason: "provider_missing",
-          remediation: `Supply ${WABT_RELEASE_LINE} via absolute REA_WABT_BIN_DIRECTORY. No active binary target is required; tools are checked at execution.`,
-        };
+    return configuredProviderAvailability(
+      policy.wasmArtifactEnabled,
+      `Supply ${WABT_RELEASE_LINE} via absolute REA_WABT_BIN_DIRECTORY. No active binary target is required; tools are checked at execution.`,
+    );
   if (kind === "android-provider")
     return policy.androidAnalysisAvailability?.status === "available"
       ? { reason: "available", remediation: null }
@@ -613,17 +609,23 @@ const workflowAvailabilityFor = (
                 : "provider_missing",
           remediation:
             policy.androidAnalysisAvailability?.remediation ??
-            "Set REA_JADX_MCP_JAR to a caller-supplied jadx-headless-mcp JAR (rea doctor --provider jadx names its download URL and SHA-256) and provide a full JDK on Linux, macOS, or Windows x64 with its matching bundled native controls.",
+            UNCONFIGURED_JADX_REMEDIATION,
         };
   if (kind === "adb-provider")
     return ownerProbeAvailability(
       policy.adbAnalysisAvailability,
-      "Set REA_ADB_PATH to a caller-supplied adb executable or make adb available on PATH. This checks the client version only; device and serial availability depend on the request.",
+      toolSetupRemediation(
+        "adb",
+        "Set REA_ADB_PATH to a caller-supplied adb executable or make adb available on PATH. This checks the client version only; device and serial availability depend on the request.",
+      ),
     );
   if (kind === "apktool-provider")
     return ownerProbeAvailability(
       policy.apktoolAnalysisAvailability,
-      "Set REA_APKTOOL_COMMAND to a caller-supplied Apktool executable or make Apktool 2.7.0 or newer available on PATH.",
+      toolSetupRemediation(
+        "apktool",
+        "Set REA_APKTOOL_COMMAND to a caller-supplied Apktool executable or make Apktool 2.7.0 or newer available on PATH.",
+      ),
     );
   if (kind === "jeb-provider") {
     const availability = policy.jebAnalysisAvailability;
@@ -638,7 +640,10 @@ const workflowAvailabilityFor = (
           };
     return ownerProbeAvailability(
       availability,
-      "Start a JEB client serving MCP (GUI client, or headless via its programmatic launcher) and point REA_JEB_MCP_URL at it (default http://127.0.0.1:8425/mcp). REA does not install or launch JEB.",
+      toolSetupRemediation(
+        "jeb",
+        "Start a JEB client serving MCP (GUI client, or headless via its programmatic launcher) and point REA_JEB_MCP_URL at it (default http://127.0.0.1:8425/mcp). REA does not install or launch JEB.",
+      ),
     );
   }
   const browser = browserProviderAvailability(name, kind, policy);
@@ -654,13 +659,10 @@ const workflowAvailabilityFor = (
   const electron = electronProviderAvailability(name, kind, policy);
   if (electron !== null) return electron;
   if (kind === "runtime-provider")
-    return policy.v8InspectorObservationEnabled === true
-      ? { reason: "available", remediation: null }
-      : {
-          reason: "provider_missing",
-          remediation:
-            "Start REA with its JavaScript runtime provider available.",
-        };
+    return configuredProviderAvailability(
+      policy.v8InspectorObservationEnabled,
+      "Start REA with its JavaScript runtime provider available.",
+    );
   if (kind === "session")
     return (
       targetAvailability(context) ?? { reason: "available", remediation: null }
@@ -668,16 +670,30 @@ const workflowAvailabilityFor = (
   return null;
 };
 
+/**
+ * Repair when no Android JADX provider is configured. It names no release so
+ * it cannot drift from the pinned engine the Android boundary reports.
+ */
+export const UNCONFIGURED_JADX_REMEDIATION = toolSetupRemediation(
+  "jadx",
+  "Set REA_JADX_MCP_JAR to a caller-supplied jadx-headless-mcp JAR (rea doctor --provider jadx names its download URL and SHA-256) and provide a full JDK on Linux, macOS, or Windows x64 with its matching bundled native controls.",
+);
+
 const firmwareRemediation = (
   operation: "inspect_firmware_regions" | "extract_firmware",
 ): string => {
   const requirement =
     FIRMWARE_TOOL_REQUIREMENTS[FIRMWARE_OPERATION_ENGINES[operation]];
-  return `On Linux, provide an absolute ${requirement.commandEnvironment} (${requirement.requirement}) path, util-linux prlimit and procps ps.${operation === "inspect_firmware_regions" ? "" : " Extraction also requires the selected format’s external extractor."}`;
+  return toolSetupRemediation(
+    FIRMWARE_OPERATION_ENGINES[operation],
+    `On Linux, provide an absolute ${requirement.commandEnvironment} (${requirement.requirement}) path, util-linux prlimit and procps ps.${operation === "inspect_firmware_regions" ? "" : " Extraction also requires the selected format’s external extractor."}`,
+  );
 };
 
-const PWNTOOLS_REMEDIATION =
-  "On Linux x64, set absolute REA_PWNTOOLS_PYTHON to caller-supplied Python with pwntools 4.15.0. No active binary target is required.";
+const PWNTOOLS_REMEDIATION = toolSetupRemediation(
+  "pwntools",
+  "On Linux x64, set absolute REA_PWNTOOLS_PYTHON to caller-supplied Python with pwntools 4.15.0. No active binary target is required.",
+);
 
 /** Each host-restricted feature's configuration flag and setup remediation. */
 const HOST_FEATURES: Readonly<
@@ -696,8 +712,10 @@ const HOST_FEATURES: Readonly<
   },
   javascriptRecovery: {
     enabled: (policy) => policy.javascriptRecoveryEnabled,
-    remediation:
+    remediation: toolSetupRemediation(
+      "wakaru",
       "On Linux x64, provide an absolute REA_WAKARU_COMMAND for Wakaru ^1.13.0 (verified with 1.14.0) and util-linux prlimit; see docs/guides/javascript/javascript-recovery.md#install-wakaru. No binary target is required.",
+    ),
   },
   binaryLayout: {
     enabled: (policy) => policy.binaryLayoutEnabled,
@@ -709,13 +727,17 @@ const HOST_FEATURES: Readonly<
   },
   packetCapture: {
     enabled: (policy) => policy.packetCaptureEnabled,
-    remediation:
+    remediation: toolSetupRemediation(
+      "tshark",
       "On Linux, supply TShark 4.x on PATH or through absolute REA_TSHARK_COMMAND, and util-linux prlimit (REA_TSHARK_PRLIMIT_COMMAND, default /usr/bin/prlimit). No active binary target or hardware is required; the tool is checked at execution.",
+    ),
   },
   signalRecording: {
     enabled: (policy) => policy.signalRecordingEnabled,
-    remediation:
+    remediation: toolSetupRemediation(
+      "sigrok",
       "On Linux, supply sigrok-cli 0.7.2 via absolute REA_SIGROK_COMMAND and util-linux prlimit (REA_SIGROK_PRLIMIT_COMMAND, default /usr/bin/prlimit). No active binary target or hardware is required; the tool is checked at execution.",
+    ),
   },
   evmInterface: {
     enabled: (policy) => policy.evmInterfaceEnabled,
@@ -780,11 +802,21 @@ const webModuleImportAvailability = (
           name: "native-literal-resolution",
           available: false,
           missing_operations: ["native-module-resolver"],
-          remediation:
+          remediation: toolSetupRemediation(
+            "chromium",
             "Provide an absolute REA_BROWSER_EXECUTABLE supporting import.meta.resolve; no binary target is required.",
+          ),
         },
   ],
 });
+
+const configuredProviderAvailability = (
+  enabled: boolean | undefined,
+  remediation: string,
+): Availability =>
+  enabled === true
+    ? { reason: "available", remediation: null }
+    : { reason: "provider_missing", remediation };
 
 /**
  * An unsupported host takes precedence over configuration: no environment
@@ -798,9 +830,7 @@ const hostRestrictedAvailability = (
 ): Availability => {
   if (policy.hostUnsupported?.[feature] === true)
     return { reason: "unsupported_host", remediation };
-  return enabled === true
-    ? { reason: "available", remediation: null }
-    : { reason: "provider_missing", remediation };
+  return configuredProviderAvailability(enabled, remediation);
 };
 
 const ownerProbeAvailability = (
@@ -828,21 +858,15 @@ const electronProviderAvailability = (
   policy: AvailabilityPolicy,
 ): Availability | null => {
   if (kind !== "electron-provider") return null;
-  if (name === "capture_electron_scenario")
-    return policy.electronAutomationEnabled === true
-      ? { reason: "available", remediation: null }
-      : {
-          reason: "provider_missing",
-          remediation:
-            "Start REA with the Electron scenario provider available.",
-        };
-  return policy.electronObservationEnabled === true
-    ? { reason: "available", remediation: null }
-    : {
-        reason: "provider_missing",
-        remediation:
-          "Start REA with its Electron observation provider available.",
-      };
+  const scenario = name === "capture_electron_scenario";
+  return configuredProviderAvailability(
+    scenario
+      ? policy.electronAutomationEnabled
+      : policy.electronObservationEnabled,
+    scenario
+      ? "Start REA with the Electron scenario provider available."
+      : "Start REA with its Electron observation provider available.",
+  );
 };
 
 const browserProviderAvailability = (
@@ -850,22 +874,14 @@ const browserProviderAvailability = (
   kind: ToolKind,
   policy: AvailabilityPolicy,
 ): Availability | null => {
-  if (name === "capture_browser_scenario")
-    return policy.browserScenarioEnabled === true
-      ? { reason: "available", remediation: null }
-      : {
-          reason: "provider_missing",
-          remediation:
-            "Start REA with its browser scenario provider available.",
-        };
-  if (kind !== "browser-provider") return null;
-  return policy.browserObservationEnabled === true
-    ? { reason: "available", remediation: null }
-    : {
-        reason: "provider_missing",
-        remediation:
-          "Start REA with its browser observation provider available.",
-      };
+  const scenario = name === "capture_browser_scenario";
+  if (!scenario && kind !== "browser-provider") return null;
+  return configuredProviderAvailability(
+    scenario ? policy.browserScenarioEnabled : policy.browserObservationEnabled,
+    scenario
+      ? "Start REA with its browser scenario provider available."
+      : "Start REA with its browser observation provider available.",
+  );
 };
 
 /**
@@ -895,18 +911,13 @@ const targetAvailability = ({
   targetKind,
   targetFormat,
   targetOpen,
-  cleanupRetry,
-  requiresActiveTarget,
+  declared,
+  lane,
   descriptors,
 }: AvailabilityContext): Availability | null => {
-  if (!targetOpen && requiresActiveTarget)
-    return {
-      reason: "target_required",
-      remediation:
-        cleanupRetry === undefined
-          ? "Call open_binary with a supported local target."
-          : `${cleanupRetryRemediation(cleanupRetry)} After cleanup succeeds, call open_binary with a supported local target.`,
-    };
+  const admission = sessionAdmission({ name, declared, lane });
+  if (admission?.stage === "target")
+    return { reason: admission.reason, remediation: admission.remediation };
   const descriptor = descriptors.get(name);
   if (
     targetOpen &&
@@ -944,6 +955,26 @@ const targetAvailability = ({
       reason: "target_unsupported",
       remediation:
         "Call open_binary with a Mach-O executable or an app bundle whose main executable is Mach-O.",
+    };
+  if (
+    targetOpen &&
+    NATIVE_UI_TARGET_OPERATIONS.has(name) &&
+    (targetKind !== "executable" ||
+      (!isMachOFormat(targetFormat) && !isPeFormat(targetFormat)))
+  )
+    return {
+      reason: "target_unsupported",
+      remediation:
+        "Call open_binary with a Mach-O executable (macOS) or a PE executable (Windows).",
+    };
+  if (
+    targetOpen &&
+    WINDOWS_PE_TARGET_OPERATIONS.has(name) &&
+    (targetKind !== "executable" || !isPeFormat(targetFormat))
+  )
+    return {
+      reason: "target_unsupported",
+      remediation: "Call open_binary with a Windows PE executable target.",
     };
   return null;
 };
@@ -1122,7 +1153,8 @@ const availabilityForModes = (
   defaultMode: string | undefined,
   descriptors: ReadonlyMap<string, ProviderDescriptor>,
 ): Availability => {
-  const modeResults: AvailabilityModeResult[] = declarations.map((mode) => {
+  const failures: Exclude<Availability, { reason: "available" }>[] = [];
+  const modes: ToolAvailabilityMode[] = declarations.map((mode) => {
     const { availability, missingOperations } = composedAvailabilityFor(
       mode.requirements,
       descriptors,
@@ -1131,37 +1163,17 @@ const availabilityForModes = (
       return {
         name: mode.name,
         available: true,
-        reason: availability.reason,
         missing_operations: [],
         remediation: null,
       };
+    failures.push(availability);
     return {
       name: mode.name,
       available: false,
-      reason: availability.reason,
       missing_operations: [...missingOperations],
       remediation: availability.remediation,
     };
   });
-  const modes: ToolAvailabilityMode[] = modeResults.map((mode) =>
-    mode.available
-      ? {
-          name: mode.name,
-          available: true,
-          missing_operations: [],
-          remediation: null,
-        }
-      : {
-          name: mode.name,
-          available: false,
-          missing_operations: [...mode.missing_operations],
-          remediation: mode.remediation,
-        },
-  );
-  const availableMode = modeResults.find((mode) => mode.available);
-  const failures = modeResults.flatMap((mode) =>
-    mode.available ? [] : [mode],
-  );
   const failure = failures.sort(
     (left, right) =>
       availabilityFailurePriority(left.reason) -
@@ -1182,7 +1194,7 @@ const availabilityForModes = (
         }),
     modes,
   };
-  if (availableMode !== undefined)
+  if (modes.some((mode) => mode.available))
     return { ...facts, reason: "available", remediation: null };
   const missingOperations = [
     ...new Set(modes.flatMap((mode) => mode.missing_operations)),

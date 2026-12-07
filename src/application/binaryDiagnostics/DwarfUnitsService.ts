@@ -1,13 +1,12 @@
 import {
   machoSelectionAnswersArchitecture,
   machoSliceFamily,
-  metadataReportSubjectFormat,
+  metadataReportSubjectFacts,
 } from "../../domain/apple/machoTargetSelection.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { DwarfUnitsPort } from "../../ports/binaryDiagnostics/DwarfUnitsPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { binaryMetadataArchitecture } from "../../domain/binaryMetadataArchitecture.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import type { Evidence } from "../../domain/evidence.js";
 import {
   dwarfUnitsSchema,
   inspectDwarfUnitsInputSchema,
@@ -16,7 +15,9 @@ import {
 } from "../../domain/native/dwarfUnits.js";
 import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
+import { observedFileEvidence } from "../observedFileEvidence.js";
+import { artifactRangeLocation } from "./artifactRange.js";
 
 const OPERATION = "inspect_dwarf_units";
 
@@ -32,7 +33,7 @@ export class DwarfUnitsService {
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectDwarfUnitsInputSchema,
@@ -41,55 +42,37 @@ export class DwarfUnitsService {
         invalidOutputMessage:
           "DWARF compile-unit provider returned malformed output or changed artifact identity.",
         toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(report, parameters),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) => {
-          const architecture =
-            value.architecture === null
-              ? undefined
-              : binaryMetadataArchitecture(value.architecture);
           const locations = [
-            { kind: "artifact-path" as const, path: value.artifact.path },
             ...value.sections.flatMap((section) =>
               section.size === 0
                 ? []
                 : [
-                    {
-                      kind: "file-offset-range" as const,
-                      start: section.offset,
-                      end: section.offset + section.size,
-                    },
+                    artifactRangeLocation({
+                      offset: section.offset,
+                      bytes: section.size,
+                    }),
                   ],
             ),
             ...value.units.flatMap((unit) =>
               unit.file_offset === null
                 ? []
                 : [
-                    {
-                      kind: "file-offset-range" as const,
-                      start: unit.file_offset,
-                      end: unit.file_offset + unit.length,
-                    },
+                    artifactRangeLocation({
+                      offset: unit.file_offset,
+                      bytes: unit.length,
+                    }),
                   ],
             ),
           ];
-          return createEvidence(
-            {
-              path: value.artifact.path,
-              format: metadataReportSubjectFormat(value),
-              sha256: value.artifact.sha256,
-              ...(architecture === undefined ? {} : { architecture }),
-            },
+          return observedFileEvidence(
+            value,
             identity,
-            {
-              operation: OPERATION,
-              parameters: callerAnalysisParameters(rawInput)(parameters),
-              result: value,
-              confidence: "observed",
-              limitations: value.limitations,
-              locations,
-            },
+            OPERATION,
+            callerAnalysisParameters(rawInput)(parameters),
+            locations,
+            metadataReportSubjectFacts(value),
           );
         },
       },

@@ -5,7 +5,11 @@ import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { SUPPORTED_NODE_VERSION_PROSE } from "../domain/runtimeVersion.js";
-import { FakeSetupHost, options } from "./Setup.fixture.js";
+import {
+  createSupportedUbuntu,
+  FakeSetupHost,
+  options,
+} from "./Setup.fixture.js";
 import { runSetup } from "./Setup.js";
 import { discoverSetupState } from "./SetupPlan.js";
 import { macHopperInstallDisclosure } from "./MacHopper.js";
@@ -362,6 +366,31 @@ describe("setup failure cleanup projection", () => {
   );
 });
 
+describe("setup next step", () => {
+  it.each([
+    { closeFails: false, status: "ready", nextStep: true },
+    { closeFails: true, status: "needs_human", nextStep: false },
+  ])(
+    "follows the final status when host cleanup fails: $closeFails",
+    async ({ closeFails, status, nextStep }) => {
+      class Host extends FakeSetupHost {
+        close = async () =>
+          closeFails
+            ? setupCleanupError(undefined, {
+                reason: "Controlled host close failure",
+                resources: ["/fixture/home/retained/handle.bin"],
+              })
+            : undefined;
+      }
+      const host = new Host();
+      host.hopper = "/Applications/Hopper";
+      const result = await runSetup(options(true), host);
+      expect(result.status).toBe(status);
+      expect(result.nextStep !== undefined).toBe(nextStep);
+    },
+  );
+});
+
 describe("setup opaque failure cleanup", () => {
   it("retains the typed host cleanup report alongside an opaque primary", async () => {
     const primary = new Error("Controlled setup workflow failure");
@@ -621,12 +650,7 @@ const unsupportedDebian = {
   packageFamily: "deb",
   hopperSetupSupported: false,
 } as const;
-const supportedUbuntu = {
-  id: "ubuntu",
-  versionId: "24.04",
-  packageFamily: "deb",
-  hopperSetupSupported: true,
-} as const;
+const supportedUbuntu = createSupportedUbuntu();
 const ubuntuArm64 = parseLinuxDistribution(
   'ID=ubuntu\nVERSION_ID="24.04"',
   "arm64",
@@ -678,7 +702,7 @@ describe("setup Hopper install eligibility", () => {
       label: "Windows",
       platform: "win32",
       refusal:
-        "REA supports Hopper on macOS and selected x86_64 Linux distributions.",
+        "Hopper does not run on Windows, so setup cannot install it. Run rea setup without --install-hopper. For native analysis, set GHIDRA_INSTALL_DIR to your Ghidra folder or set up IDA.",
     },
     {
       label: "macOS 11",
@@ -690,7 +714,8 @@ describe("setup Hopper install eligibility", () => {
       label: "macOS with an unknown version",
       platform: "darwin",
       version: undefined,
-      refusal: "Upgrade to macOS 12 or newer.",
+      refusal:
+        "The macOS version could not be determined. Check /usr/bin/sw_vers -productVersion and rerun doctor.",
     },
     {
       label: "an unsupported Linux distribution",
@@ -733,6 +758,18 @@ describe("setup Hopper install eligibility", () => {
         appliedActions: [],
       });
       expect(host.hopperInstalls).toBe(0);
+
+      // A dry run refuses before planning, so it shows no installer built
+      // for another host.
+      const previewed = await runSetup(
+        { ...manualClientSetup, installHopper: true, dryRun: true },
+        host,
+      );
+      expect(previewed).toMatchObject({
+        status: "needs_human",
+        remediation: refusal,
+        plannedActions: [],
+      });
     },
   );
 
@@ -789,7 +826,8 @@ describe("setup Hopper install eligibility", () => {
       if (!installs)
         expect(result).toMatchObject({
           status: "needs_human",
-          remediation: "Upgrade to macOS 12 or newer.",
+          remediation:
+            "The macOS version could not be determined. Check /usr/bin/sw_vers -productVersion and rerun doctor.",
         });
     },
   );
@@ -1101,10 +1139,14 @@ describe("setup cancellation during final cleanup", () => {
     expect(failure).toBeInstanceOf(AnalysisCancelledError);
     if (!(failure instanceof AnalysisCancelledError))
       throw new Error("Expected setup to report its cancellation");
+    // A cancelled setup reports its result without a next step.
+    const { nextStep, ...settled } = control;
+    expect(nextStep?.action).toBe("restart_clients");
     expect(failure).toMatchObject({
       cause: reason,
-      diagnostics: { setup_result: control },
+      diagnostics: { setup_result: settled },
     });
+    expect(failure.diagnostics?.setup_result).not.toHaveProperty("nextStep");
     expect(projectAnalysisError(failure)).toMatchObject({
       code: "cancelled",
       details: {

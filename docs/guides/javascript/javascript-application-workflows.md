@@ -254,6 +254,11 @@ registrations/removals and dispatch, Node timers and cancellation handles, async
 `node:child_process` creation and ownership, configuration sources and direct
 defaults, request construction and response consumers, parse/coercion/
 validation boundaries, and built-in resource acquisition/release.
+Calls without a listener are omitted only for a proven native Node.js
+EventEmitter receiver with an unchanged listener contract. Replaced methods,
+escaped constructors and changes through shared module exports retain a
+candidate operation instead. An unawaited dynamic import is a Promise, not a
+module namespace.
 For `fs/promises.open`, a binding receiving the Promise is distinct from one
 receiving the awaited FileHandle. Awaiting the Promise later does not replace
 the original binding, but `h = await h` can replace it with the FileHandle.

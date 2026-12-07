@@ -1,5 +1,4 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import {
   advertisedInputDialectViolations,
@@ -10,10 +9,7 @@ import {
 } from "../../../src/contracts/advertisedDialect.js";
 import { mcpOutputSchemaProfileSchema } from "../../../src/config/mcpOutputSchemaProfile.js";
 import { mcpToolCatalogProfileSchema } from "../../../src/config/mcpToolCatalogProfile.js";
-import { createServer } from "../../../src/server/createServer.js";
-import { silentLogger } from "../../../src/logger.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { listServedTools } from "../../fixtures/servedToolCatalog.js";
 
 describe("portable regex grammar", () => {
   // Each refused construct failed to compile in at least one of V8 (plain,
@@ -133,30 +129,6 @@ it("reports patternProperties keys as advertised patterns", () => {
   ]);
 });
 
-const listTools = async (environment: Readonly<NodeJS.ProcessEnv>) => {
-  const session = createTestBinarySession(() => {
-    throw new Error("No deep provider may start for a schema projection");
-  });
-  const server = createServer(
-    { kind: "session", session },
-    { environment, logger: silentLogger },
-  );
-  const client = new Client(
-    { name: "advertised-dialect", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
-  });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
-  return (await client.listTools()).tools;
-};
-
 const distinct = (
   into: Map<string, AdvertisedToolDefinition>,
   definition: AdvertisedToolDefinition,
@@ -168,7 +140,7 @@ it("advertises every profile within the portable dialect", async () => {
   const uncompilable: string[] = [];
   for (const output of mcpOutputSchemaProfileSchema.options)
     for (const catalog of mcpToolCatalogProfileSchema.options) {
-      const tools = await listTools({
+      const tools = await listServedTools({
         ...process.env,
         REA_MCP_OUTPUT_SCHEMA_PROFILE: output,
         REA_MCP_TOOL_CATALOG_PROFILE: catalog,

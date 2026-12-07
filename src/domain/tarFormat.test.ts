@@ -79,6 +79,31 @@ describe("tarHeaderChecksumMatches and tarHeaderDialect", () => {
 });
 
 describe("walkPaxRecords and parsePaxRecords", () => {
+  it("skips byte-counted SCHILY xattrs while preserving ordinary pax records", () => {
+    const extended = Buffer.concat([
+      Buffer.from("32 SCHILY.xattr.user.demo="),
+      Buffer.from([0, 0xff, 0x0a, 0x3d, 0x80, 0x0a]),
+      Buffer.from("12 path=abc\n"),
+    ]);
+    expect(parsePaxRecords(extended)).toEqual({
+      records: new Map([["path", "abc"]]),
+      latin1: [],
+      binary: false,
+    });
+    const missingTerminator = Buffer.from(extended);
+    missingTerminator[31] = 0x21;
+    expect(parsePaxRecords(missingTerminator)).toEqual({
+      reason: "pax record does not end with a newline",
+    });
+    const unnamed = Buffer.concat([
+      Buffer.from("19 SCHILY.xattr.="),
+      Buffer.from([0xff, 0x0a]),
+    ]);
+    expect(parsePaxRecords(unnamed)).toEqual({
+      reason: "pax record value is not UTF-8",
+    });
+  });
+
   it("walks raw records with byte offsets and leaves UTF-8 policy to callers", () => {
     const valid = Buffer.from("12 path=abc\n");
     const nonUtf8 = Buffer.concat([

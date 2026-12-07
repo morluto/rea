@@ -1,3 +1,5 @@
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
   invalidAnalysisViewSubject,
   invalidAnalysisView,
@@ -18,7 +20,7 @@ import {
 } from "./analysisViewShape.js";
 import {
   completeWithinViewCoverage,
-  pageViewCoverage,
+  type AnalysisViewCoverage,
 } from "./analysisViewCoverage.js";
 import {
   analysisTextPage,
@@ -106,9 +108,7 @@ export const projectWasmArtifactView = (
     ...report.limitations,
   ]);
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_wasm_artifact" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_wasm_artifact"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     limitations,
     unknowns: [
@@ -151,19 +151,15 @@ export const projectWasmArtifactView = (
         report.sections.length + report.imports.length + report.exports.length,
       ),
     });
+  const result = <Item>(item: Item, coverage: AnalysisViewCoverage) =>
+    ok({ kind: "wasm" as const, view, item, coverage, ...shared });
   if (view.facet === "tool_profile") {
     if (view.offset !== 0)
       return invalidAnalysisView(
         "Singleton tool_profile requires offset 0.",
         "offset",
       );
-    return ok({
-      kind: "wasm" as const,
-      view,
-      item: report.tool_profile,
-      coverage: completeWithinViewCoverage(1),
-      ...shared,
-    });
+    return result(report.tool_profile, completeWithinViewCoverage(1));
   }
   if (
     view.facet === "wat" ||
@@ -172,17 +168,18 @@ export const projectWasmArtifactView = (
   ) {
     const text = view.facet === "wat" ? report.wat.text : report[view.facet];
     const page = analysisTextPage(text, view.offset, view.limit, view.facet);
-    return page.ok
-      ? ok({ kind: "wasm" as const, view, ...page.value, ...shared })
-      : page;
+    return page.ok ? result(page.value.item, page.value.coverage) : page;
   }
   const rows = report[view.facet];
-  const item = rows.slice(view.offset, view.offset + view.limit);
-  return ok({
-    kind: "wasm" as const,
+  type Row = (typeof rows)[number];
+  const context = { kind: "wasm", view, ...shared };
+  const page = selectViewPageWithSingleRowFallback<Row, Row>(
+    rows,
     view,
-    item,
-    coverage: pageViewCoverage(view.offset, item.length, rows.length),
-    ...shared,
-  });
+    { matches: undefined, project: (row) => row },
+    context,
+    `WASM ${view.facet}`,
+  );
+  // The selector returns a subset of one homogeneous facet.
+  return result(page.items as typeof rows, page.coverage);
 };

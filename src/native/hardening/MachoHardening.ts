@@ -43,6 +43,7 @@ import {
 } from "../../resources/index.js";
 import {
   BinaryFormatFailure,
+  rejectMalformedBinary as malformed,
   BinaryReader,
 } from "../../domain/binaryContainer.js";
 import { readMachoEncryption } from "../../domain/apple/machoEncryptionReader.js";
@@ -70,10 +71,6 @@ const MH_PIE = 0x200000;
 const MH_NO_HEAP_EXECUTION = 0x1000000;
 const CPU_TYPE_ARM64 = 0x0100000c;
 const MAPPING_BUDGET = 4096;
-
-function malformed(message: string): never {
-  throw new BinaryFormatFailure("malformed", message);
-}
 
 const row = (
   property: BinaryHardeningRow["property"],

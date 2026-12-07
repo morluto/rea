@@ -11,6 +11,7 @@ import type {
 } from "../domain/firmware/regionDecoder.js";
 import {
   ArtifactReaderFailure,
+  artifactReaderLimitFailure,
   malformedArtifact,
   truncatedArtifact,
   unsupportedArtifact,
@@ -95,7 +96,8 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
       | "uf2"
       | "dfuse"
       | "bflt"
-      | "mega-drive-rom",
+      | "mega-drive-rom"
+      | "swf",
     decoding: RegionDecoding<Image>,
     admitted?: StableRegularFileDescriptor,
   ) {
@@ -330,6 +332,15 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
           `${label} is not supported: ${failure.message}`,
         );
       case "limit": {
+        const admission = failure.readerLimit;
+        if (admission !== undefined)
+          return artifactReaderLimitFailure(
+            admission.parameter,
+            admission.effective,
+            admission.unit,
+            admission.required,
+            failure.boundary,
+          );
         const mapped = this.#decoding.limitFailure?.(failure);
         if (mapped !== undefined) return mapped;
         return new ArtifactReaderFailure(

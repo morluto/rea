@@ -3,6 +3,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { AnalysisOutputError } from "../../../src/domain/analysisErrorCore.js";
 import type { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
+import type { InferiorDispositionState } from "../../../src/domain/debuggerSessionErrors.js";
 import { createEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { err, ok, type Result } from "../../../src/domain/result.js";
@@ -37,7 +38,7 @@ interface Operations {
   readonly start: () => Promise<Result<unknown, AnalysisError>>;
   readonly execute: () => Promise<Result<Evidence, AnalysisError>>;
   readonly close: () => Promise<
-    Result<{ readonly target_state: "unknown" }, AnalysisError>
+    Result<{ readonly target_state: InferiorDispositionState }, AnalysisError>
   >;
   readonly retryCleanup: () => Promise<Result<null, AnalysisError>>;
 }
@@ -412,13 +413,28 @@ describe.each([RIZIN, GDB, CUTTER])(
         const retryCleanup = vi.fn<Operations["retryCleanup"]>(async () =>
           err(detach.error),
         );
-        const { client } = await connect({ close, retryCleanup });
+        const execute = vi.fn<Operations["execute"]>(async () =>
+          ok(debuggerTools.evidence()),
+        );
+        const { client } = await connect({ close, retryCleanup, execute });
 
         expect((await client.callTool(closeCall)).isError).toBe(true);
         // Another command is refused while the failed close stays owned.
         const command = await client.callTool(debuggerTools.command);
-        expect(command.isError).toBe(true);
+        // The refusal is the retained close blocker, not another failure.
+        expect(parseMcpToolError(command)).toMatchObject({
+          error: {
+            code: "cleanup_incomplete",
+            details: {
+              operation: closeCall.name,
+              cleanup: "incomplete",
+              resources: [SESSION_ID],
+              cleanup_reason: "fixture detach failed",
+            },
+          },
+        });
         expect(retryCleanup).toHaveBeenCalledOnce();
+        expect(execute).not.toHaveBeenCalled();
 
         const retried = await client.callTool(closeCall);
         expect(retried.isError ?? false, JSON.stringify(retried)).toBe(false);

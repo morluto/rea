@@ -254,10 +254,21 @@ const apktoolCommandFailure = (
     },
     runtimeExhaustion: ({ area }) => ({
       limits: null,
-      recovery: {
-        retryable: false,
-        remediationAction: `${externalJvmExhaustionRecovery(area, APKTOOL_JVM)} Repeating the unchanged request is expected to fail the same way.`,
-      },
+      // Native threads are host capacity that frees when other work ends, as
+      // in the shared default; every other area is the JVM's own setting.
+      recovery:
+        area === "native-thread"
+          ? {
+              retryable: true,
+              remediationAction: externalJvmExhaustionRecovery(
+                area,
+                APKTOOL_JVM,
+              ),
+            }
+          : {
+              retryable: false,
+              remediationAction: `${externalJvmExhaustionRecovery(area, APKTOOL_JVM)} Repeating the unchanged request is expected to fail the same way.`,
+            },
     }),
     dialect: (exit, details, unclassified) => {
       // A physical launcher/capture failure does not establish target refusal.

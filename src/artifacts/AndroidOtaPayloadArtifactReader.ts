@@ -385,6 +385,22 @@ const partitionInfo = (info: AndroidOtaPartition["newPartitionInfo"]) => ({
   hash_hex: info.hashHex,
 });
 
+const partitionMetadata = (partition: AndroidOtaPartition) => ({
+  new_partition_info: partitionInfo(partition.newPartitionInfo),
+  old_partition_info:
+    partition.oldPartitionInfo === null
+      ? null
+      : partitionInfo(partition.oldPartitionInfo),
+  version: partition.version,
+  run_postinstall: partition.runPostinstall,
+  postinstall_path: partition.postinstallPath,
+  filesystem_type: partition.filesystemType,
+  operation_counts: [...partition.operationCounts],
+  total_data_length: partition.totalDataLength,
+  merge_operation_count: partition.mergeOperationCount,
+  estimate_cow_size: partition.estimateCowSize,
+});
+
 const entryFor = (partition: AndroidOtaPartition): AndroidOtaEntry => {
   const hash = partition.newPartitionInfo.hashHex;
   const sha256 =
@@ -411,19 +427,7 @@ const entryFor = (partition: AndroidOtaPartition): AndroidOtaEntry => {
       index: partition.index,
       name: partition.name,
       extractable: partition.extractable,
-      new_partition_info: partitionInfo(partition.newPartitionInfo),
-      old_partition_info:
-        partition.oldPartitionInfo === null
-          ? null
-          : partitionInfo(partition.oldPartitionInfo),
-      version: partition.version,
-      run_postinstall: partition.runPostinstall,
-      postinstall_path: partition.postinstallPath,
-      filesystem_type: partition.filesystemType,
-      operation_counts: [...partition.operationCounts],
-      total_data_length: partition.totalDataLength,
-      merge_operation_count: partition.mergeOperationCount,
-      estimate_cow_size: partition.estimateCowSize,
+      ...partitionMetadata(partition),
     },
     sourcePath: partition.path,
     partition,
@@ -459,19 +463,7 @@ const toMetadata = (payload: AndroidOtaPayload): AndroidOtaPayloadMetadata => ({
     index: partition.index,
     name: partition.name,
     path: partition.path,
-    new_partition_info: partitionInfo(partition.newPartitionInfo),
-    old_partition_info:
-      partition.oldPartitionInfo === null
-        ? null
-        : partitionInfo(partition.oldPartitionInfo),
-    version: partition.version,
-    run_postinstall: partition.runPostinstall,
-    postinstall_path: partition.postinstallPath,
-    filesystem_type: partition.filesystemType,
-    operation_counts: [...partition.operationCounts],
-    total_data_length: partition.totalDataLength,
-    merge_operation_count: partition.mergeOperationCount,
-    estimate_cow_size: partition.estimateCowSize,
+    ...partitionMetadata(partition),
     extractable: partition.extractable,
   })),
   dynamic_partition_groups: payload.dynamicPartitionGroups.map((group) => ({

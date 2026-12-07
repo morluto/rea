@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { sha256 as digestForTest } from "../../support/sha256.js";
+import { processHasStopped } from "../../support/process/observePosixProcess.js";
 import { execFile } from "node:child_process";
 import { access, lstat, readFile, symlink, writeFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
@@ -1350,7 +1351,7 @@ nativeTest(
       expect(result.error.cause).toBe(reason);
     if (pid === undefined) throw new Error("SQLite worker not acquired");
     const acquiredPid = pid;
-    expect(() => process.kill(acquiredPid, 0)).toThrow();
+    expect(await processHasStopped(acquiredPid)).toBe(true);
     await expectPrivateRootRemoved(ownedRoot);
   },
 );

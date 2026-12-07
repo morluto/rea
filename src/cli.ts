@@ -34,6 +34,9 @@ import * as modelModule from "./cli/modelCommands.js";
 import * as gpuModule from "./cli/gpuCommands.js";
 import * as rustModule from "./cli/rustCommands.js";
 import * as pythonPycModule from "./cli/pythonPycCommands.js";
+import * as bamlModule from "./cli/bamlCommands.js";
+import * as protobufDescriptorsModule from "./cli/protobufDescriptorCommands.js";
+import * as managedFeatureInventoryModule from "./cli/managedFeatureInventoryCommands.js";
 import * as debPackageModule from "./cli/debPackageCommands.js";
 import * as nugetNupkgModule from "./cli/nugetNupkgCommands.js";
 import * as vsixPackageModule from "./cli/vsixPackageCommands.js";
@@ -60,6 +63,7 @@ import * as webNetworkCaptureModule from "./cli/webNetworkCaptureCommands.js";
 import * as advancedBrowserModule from "./cli/browserAdvancedCommands.js";
 import * as browserScenarioModule from "./cli/browserScenarioCommands.js";
 import * as electronModule from "./cli/electronCommands.js";
+import * as javaScriptApplicationModule from "./cli/javascriptApplicationAnalysis.js";
 import * as javaScriptRuntimeObservationModule from "./cli/javascriptRuntimeCommands.js";
 import * as guidanceModule from "./cli/guidanceCommands.js";
 import * as guidedWorkflowModule from "./cli/guidedWorkflowCommands.js";
@@ -101,6 +105,9 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   gpu: gpuModule,
   rust: rustModule,
   pythonPyc: pythonPycModule,
+  baml: bamlModule,
+  protobufDescriptors: protobufDescriptorsModule,
+  managedFeatureInventory: managedFeatureInventoryModule,
   debPackage: debPackageModule,
   nugetNupkg: nugetNupkgModule,
   vsixPackage: vsixPackageModule,
@@ -127,6 +134,8 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   advancedBrowser: advancedBrowserModule,
   browserScenario: browserScenarioModule,
   electron: electronModule,
+  javaScriptApplication: javaScriptApplicationModule,
+  javaScriptRuntimeReconciliation: electronModule,
   javaScriptRuntimeObservation: javaScriptRuntimeObservationModule,
   guidance: guidanceModule,
   guidedWorkflow: guidedWorkflowModule,

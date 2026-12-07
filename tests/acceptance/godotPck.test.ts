@@ -453,8 +453,8 @@ cliTest(
         });
         expect(reply.exitCode, reply.stdout + reply.stderr).toBe(1);
         expect(reply.json).toMatchObject({
-          code: "partial",
-          retryable: true,
+          code: "resource_constraint",
+          retryable: false,
           details: {
             reason: "limit",
             truncated: true,

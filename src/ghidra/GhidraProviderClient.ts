@@ -111,6 +111,7 @@ import {
   ghidraRiscvLoadPreparationLimitations,
   ghidraRiscvLoadPreparationParameters,
 } from "./GhidraRiscvProfile.js";
+import { ghidraXtensaLimitations } from "./GhidraXtensaProfile.js";
 import { ghidraPePdbLimitations } from "./GhidraPeProfile.js";
 import {
   ghidraKnownProviderDefectLimitations,
@@ -660,6 +661,7 @@ export const createGhidraProviderClient = (input: {
     ...ghidraMipsRelocatableLimitations(target),
     ...ghidraMipsSharedLimitations(target),
     ...ghidraRiscvLimitations(target),
+    ...ghidraXtensaLimitations(target),
   ];
   const providerLimitations =
     installation.platform === "win32"
@@ -902,6 +904,13 @@ export const createGhidraProviderClient = (input: {
     };
   };
   let projectHistory: Evidence | undefined;
+  // A rejected handshake owns one close; waiters on that startup share it.
+  let rejectedStartupClose:
+    | {
+        readonly info: GhidraSessionInfo;
+        readonly closed: ReturnType<typeof client.close>;
+      }
+    | undefined;
   const checkSessionObservations = async (
     operation: AnalysisOperation,
     info: GhidraSessionInfo,
@@ -991,14 +1000,15 @@ export const createGhidraProviderClient = (input: {
         );
     }
     if (extensionFailure === undefined) return undefined;
-    const closed = await client.close();
+    const failure = extensionFailure;
+    const rejectionClose =
+      rejectedStartupClose?.info === info
+        ? rejectedStartupClose
+        : (rejectedStartupClose = { info, closed: client.close() });
+    const closed = await rejectionClose.closed;
     return closed.ok
-      ? extensionFailure
-      : analysisErrorWithCleanupDependencies(
-          extensionFailure,
-          closed.error,
-          operation,
-        );
+      ? failure
+      : analysisErrorWithCleanupDependencies(failure, closed.error, operation);
   };
   const startSession = async (
     operation: AnalysisOperation,

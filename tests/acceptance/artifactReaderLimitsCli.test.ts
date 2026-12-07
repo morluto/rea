@@ -58,6 +58,25 @@ interface ReaderCase {
 
 const readers: readonly ReaderCase[] = [
   {
+    format: "ar",
+    create: () => {
+      const member = (name: string) =>
+        Buffer.from(
+          `${name.padEnd(16)}${"0".padEnd(12)}${"0".padEnd(6)}${"0".padEnd(6)}${"100644".padEnd(8)}${"0".padEnd(10)}\u0060\n`,
+        );
+      return Buffer.concat([
+        Buffer.from("!<arch>\n"),
+        member("one.o/"),
+        member("two.o/"),
+      ]);
+    },
+    lower: { ar: { header_count: 1 } },
+    raised: { ar: { header_count: 2 } },
+    parameter: "artifact_limits.ar.header_count",
+    value: 1,
+  },
+
+  {
     format: "bun-standalone",
     create: () =>
       elfAppendedBunPayload(
@@ -227,8 +246,8 @@ for (const reader of readers)
     });
     expect(refused.exitCode).toBe(1);
     expect(refused.json).toMatchObject({
-      code: "partial",
-      retryable: true,
+      code: "resource_constraint",
+      retryable: false,
       details: {
         reader_limit: {
           parameter: reader.parameter,
@@ -278,7 +297,7 @@ test("admits the same SEA carrier above the legacy 4096-argument ceiling", async
   const refused = await cli.run({ arguments: command });
   expect(refused.exitCode).toBe(1);
   expect(refused.json).toMatchObject({
-    code: "partial",
+    code: "resource_constraint",
     details: {
       reader_limit: {
         parameter: "artifact_limits.node_sea.argument_count",
@@ -312,8 +331,8 @@ test("admits the same vbmeta image above the default 4096-descriptor admission",
   const refused = await cli.run({ arguments: command });
   expect(refused.exitCode).toBe(1);
   expect(refused.json).toMatchObject({
-    code: "partial",
-    retryable: true,
+    code: "resource_constraint",
+    retryable: false,
     details: {
       reader_limit: {
         parameter: "artifact_limits.android_vbmeta.descriptor_count",
@@ -362,7 +381,7 @@ test("applies the selected reader budget before extraction and preserves its out
   });
   expect(refused.exitCode).toBe(1);
   expect(refused.json).toMatchObject({
-    code: "partial",
+    code: "resource_constraint",
     details: {
       reader_limit: { parameter: "artifact_limits.dotnet_bundle.entry_count" },
     },
@@ -477,6 +496,9 @@ test("admits explicit member counts without reading an invalid artifact.member_c
         node_sea: { asset_count: 2 },
         deno: { vfs_entries: 2 },
         zip: { member_count: 2 },
+        ar: { header_count: 2 },
+        dotnet_resources: { resource_count: 2 },
+        dotnet_assembly: { resource_count: 2 },
       }),
     ],
     environment,

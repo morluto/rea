@@ -13,7 +13,10 @@ import { registerServiceTools } from "./serviceToolBindings.js";
 import type { SessionLifecycleOptions } from "./sessionLifecycle.js";
 import type { SessionStatusToolOptions } from "./sessionStatusTool.js";
 import { sessionAvailabilityPolicy } from "./sessionAvailabilityPolicy.js";
-import type { AvailabilityPolicy } from "../application/CapabilityInventory.js";
+import {
+  type AvailabilityPolicy,
+  UNCONFIGURED_JADX_REMEDIATION,
+} from "../application/CapabilityInventory.js";
 import { withAdmittedAnalysis } from "./analysisAdmission.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import type { ArtifactPathInspectionDependencies } from "../application/artifacts/ArtifactPathInspection.js";
@@ -152,9 +155,6 @@ const missingAndroidAvailability = async (): Promise<ProviderAvailability> => ({
   status: "unavailable",
   code: "not_configured",
   reason: "No Android JADX analysis provider is configured.",
-  // The Android boundary owns the versioned remediation; this composition
-  // default names no release so it cannot drift from the pinned engine.
-  remediation:
-    "Set REA_JADX_MCP_JAR to a caller-supplied jadx-headless-mcp JAR (rea doctor --provider jadx names its download URL and SHA-256) and provide a full JDK on Linux, macOS, or Windows x64 with its matching bundled native controls.",
+  remediation: UNCONFIGURED_JADX_REMEDIATION,
   diagnostics: { configured: false },
 });

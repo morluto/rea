@@ -1,14 +1,10 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { nativeValueTraceSchema } from "../native/nativeValueTrace.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import {
-  assertOwnedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
+import { createSummaryReportReader } from "./analysisViewParent.js";
+import type { AdmittedView } from "./analysisViewShape.js";
 import {
   boundedViewLimitations,
   boundedViewMessages,
@@ -33,27 +29,23 @@ export const nativeValueTraceSummarySchema = z.strictObject({
   limitation_count: z.int().nonnegative(),
 });
 
-const readTrace = createAnalysisViewResultReader(nativeValueTraceSchema);
+const readTrace = createSummaryReportReader(
+  nativeValueTraceSchema,
+  "Native value trace Evidence supports the summary view; retrieve parent Evidence for graph nodes and edges.",
+);
 
 /** Keep the bounded graph page and its completeness state in source Evidence. */
 export const projectNativeValueTraceView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary")
-    return invalidAnalysisView(
-      "Native value trace Evidence supports the summary view; retrieve parent Evidence for graph nodes and edges.",
-    );
-  assertOwnedView<SummaryAnalysisView>(view, "summary");
-  const parsed = readTrace(parent);
+  const parsed = readTrace(parent, admitted);
   if (!parsed.ok) return parsed;
-  const trace = parsed.value;
+  const { view, report: trace } = parsed.value;
   return ok({
     kind: "summary" as const,
     view,
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "trace_native_values" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "trace_native_values"),
     artifact: parent.artifact ?? null,
     summary: {
       seed: trace.seed,

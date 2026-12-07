@@ -33,6 +33,13 @@ import {
   type TarFixtureMember,
 } from "./tar.fixture.js";
 
+const gnuLongNameMember = (path: string): TarFixtureMember => ({
+  name: "././@LongLink",
+  type: "L",
+  data: `${path}\u0000`,
+  dialect: "gnu",
+});
+
 const write = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-tar-", name, bytes);
 
@@ -167,12 +174,7 @@ describe.each([
     const members: TarFixtureMember[] = [
       { name: "ignored", data: "pax", pax: { path: "pax/ünïcode.txt" } },
       { name: "short", data: "prefixed", prefix: "deep/prefix" },
-      {
-        name: "././@LongLink",
-        type: "L",
-        data: `${long}\u0000`,
-        dialect: "gnu",
-      },
+      gnuLongNameMember(long),
       { name: long.slice(0, 99), data: "gnu-long", dialect: "gnu" },
     ];
     const result = await read(build(members));
@@ -325,12 +327,7 @@ describe.each([
           pax: { size: "512" },
         },
         { name: "a.txt", data: "a" },
-        {
-          name: "././@LongLink",
-          type: "L",
-          data: `${longDir}\u0000`,
-          dialect: "gnu",
-        },
+        gnuLongNameMember(longDir),
         // A NUL typeflag is a directory only through its resolved name.
         { name: "truncated", type: "\u0000", dialect: "gnu", size: 512 },
         { name: "b.txt", data: "b" },
@@ -583,6 +580,27 @@ describe("tar header edge cases", () => {
     expect(result.entries[0]?.limitations).toEqual([
       "tar name is not UTF-8; decoded as Latin-1; raw hex: 80.",
     ]);
+  });
+
+  it("reads stored and gzip tar members following a binary extended attribute", async () => {
+    const pax = Buffer.concat([
+      Buffer.from("32 SCHILY.xattr.user.demo="),
+      Buffer.from([0, 0xff, 0x0a, 0x3d, 0x80, 0x0a]),
+      Buffer.from("12 path=abc\n"),
+    ]);
+    const archive = tarFixture([
+      { name: "PaxHeader", type: "x", data: pax },
+      { name: "header-name", data: "one" },
+      { name: "next.txt", data: "two" },
+    ]);
+    for (const bytes of [archive, gzipSync(archive)]) {
+      const result = await read(bytes);
+      expect(result.coverage[0]?.status).toBe("complete");
+      expect([...result.contents]).toEqual([
+        ["abc", "one"],
+        ["next.txt", "two"],
+      ]);
+    }
   });
 
   it("preserves GNU longlink and PAX binary linkpath target bytes", async () => {
@@ -1026,26 +1044,39 @@ describe("tar header edge cases", () => {
     expect(result.metadata?.end_state).toBe("malformed");
   });
 
-  it("reports non-zero bytes appended after zero-padded gzip as unknown coverage", async () => {
-    const gzip = gzipTarFixture([{ name: "a.txt", data: "a" }]);
-    const result = await read(
-      Buffer.concat([gzip, Buffer.alloc(16), Buffer.from("tail")]),
-    );
-    expect(result.entries.map((entry) => entry.path)).toEqual(["a.txt"]);
-    expect(result.contents.get("a.txt")).toBe("a");
-    expect(result.metadata).toMatchObject({
-      end_state: "end-marker",
-      trailing_nonzero_bytes: 4,
-    });
-    expect(result.coverage).toEqual([
-      {
-        status: "unknown",
-        limitations: [
-          `4 non-zero byte(s) follow the gzip stream at file offset ${String(gzip.length)}; they were not inventoried.`,
-        ],
-      },
-    ]);
-  });
+  it.each(["end-marker", "eof"] as const)(
+    "reports non-zero bytes appended after zero-padded gzip as unknown coverage at %s",
+    async (endState) => {
+      const members = [{ name: "a.txt", data: "a" }];
+      const gzip =
+        endState === "end-marker"
+          ? gzipTarFixture(members)
+          : gzipSync(tarMembers(members));
+      const result = await read(
+        Buffer.concat([gzip, Buffer.alloc(16), Buffer.from("tail")]),
+      );
+      expect(result.entries.map((entry) => entry.path)).toEqual(["a.txt"]);
+      expect(result.contents.get("a.txt")).toBe("a");
+      expect(result.metadata).toMatchObject({
+        end_state: endState,
+        end_offset: 1024,
+        trailing_nonzero_bytes: 4,
+      });
+      expect(result.coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: [
+            ...(endState === "eof"
+              ? [
+                  "Tar stream ended at offset 1024 without its end-of-archive marker; members after the last header may be missing.",
+                ]
+              : []),
+            `4 non-zero byte(s) follow the gzip stream at file offset ${String(gzip.length)}; they were not inventoried.`,
+          ],
+        },
+      ]);
+    },
+  );
 
   it("keeps complete coverage when only zero padding follows a gzip tar", async () => {
     const gzip = gzipTarFixture([{ name: "a.txt", data: "a" }]);
@@ -1062,19 +1093,9 @@ describe("tar header edge cases", () => {
     const longDir = `${"d/".repeat(60)}dir/`;
     const result = await read(
       tarFixture([
-        {
-          name: "././@LongLink",
-          type: "L",
-          data: `${longDir}\u0000`,
-          dialect: "gnu",
-        },
+        gnuLongNameMember(longDir),
         { name: "./", type: "5", dialect: "gnu" },
-        {
-          name: "././@LongLink",
-          type: "L",
-          data: `${longDir}historic/\u0000`,
-          dialect: "gnu",
-        },
+        gnuLongNameMember(`${longDir}historic/`),
         { name: "truncated", type: "\u0000", dialect: "gnu" },
       ]),
     );

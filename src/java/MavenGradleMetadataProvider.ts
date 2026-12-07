@@ -7,6 +7,7 @@ import {
   readStableArtifact,
   translateArtifactFailure,
   type StableArtifactSnapshot,
+  selectedFileRequirement,
 } from "../resources/index.js";
 import {
   isParseLimit,
@@ -17,7 +18,6 @@ import { xmlElementDepthConstraint } from "../domain/xmlDocument.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
 import {
-  MAVEN_GRADLE_FILE_BYTES,
   mavenGradleFileBytesLimit,
   mavenGradleReportLimit,
   mavenGradleReportLimits,
@@ -84,13 +84,6 @@ export class MavenGradleMetadataProvider {
   }
 }
 
-const inputBudgetRemediation = (
-  input: InspectMavenGradleMetadataInput,
-): string =>
-  input.max_file_bytes >= MAVEN_GRADLE_FILE_BYTES.maximum
-    ? `The file exceeds the ${String(MAVEN_GRADLE_FILE_BYTES.maximum)}-byte input ceiling this operation accepts; select a smaller artifact.`
-    : `Raise max_file_bytes above ${String(input.max_file_bytes)} bytes, up to ${String(MAVEN_GRADLE_FILE_BYTES.maximum)}, or select a smaller artifact; this is the caller-selected input read budget.`;
-
 const REPORT_LIMIT_FIELDS = Object.keys(
   MAVEN_GRADLE_REPORT_LIMIT_BOUNDS,
 ) as MavenGradleReportLimitField[];
@@ -152,8 +145,10 @@ const mavenGradleMetadataFailure = (
             ),
             {
               retryable: false,
-              limit: mavenGradleFileBytesLimit(input.max_file_bytes),
-              remediationAction: inputBudgetRemediation(input),
+              limit: {
+                ...mavenGradleFileBytesLimit(input.max_file_bytes),
+                ...selectedFileRequirement(failure),
+              },
             },
           ),
         unclassified: (failure, origin) =>

@@ -50,6 +50,9 @@ const summary = {
   inner_class_raw_names: [],
 };
 
+const unexpectedClassInventory = () =>
+  Promise.reject(new Error("unexpected class inventory call"));
+
 const engine = {
   name: "jadx",
   version: JADX_RELEASE.version,
@@ -270,8 +273,7 @@ it.each(nestedClassRequests)(
     const fullName = "fixture.Outer.Worker";
     const selected = summary.methods[1]!;
     const tools: JadxToolPort = {
-      listClasses: () =>
-        Promise.reject(new Error("unexpected class inventory call")),
+      listClasses: () => unexpectedClassInventory(),
       text: () => Promise.reject(new Error("unexpected text call")),
       json: (name, input) => {
         calls.push({ name, ...input });
@@ -332,8 +334,7 @@ it("rejects a nested class when neither producer identity matches the requested 
   await expect(
     analyzeJadxRequest(
       {
-        listClasses: () =>
-          Promise.reject(new Error("unexpected class inventory call")),
+        listClasses: () => unexpectedClassInventory(),
         text: () => Promise.reject(new Error("unexpected text call")),
         json: () =>
           Promise.resolve({
@@ -462,26 +463,63 @@ it("stops after the default page and names the next match offset", async () => {
 });
 
 it.each([
-  { name: "inventory total", query: "Target", page: { total_classes: 9 } },
-  { name: "out-of-range cursor", query: "Target", page: { next_offset: 11 } },
+  {
+    name: "inventory total",
+    query: "Target",
+    page: { total_classes: 9 },
+    reason: "JADX class pagination changed identity or counts",
+  },
+  {
+    name: "out-of-range cursor",
+    query: "Target",
+    page: { next_offset: 11 },
+    reason: "JADX class pagination changed identity or counts",
+  },
   {
     name: "impossible examined row count",
     query: "Target",
     page: { next_offset: 1, items: ["TargetA", "TargetB"] },
+    reason: "JADX class pagination changed identity or counts",
   },
-  { name: "offset identity", query: "Target", page: { offset: 1 } },
-  { name: "requested page size", query: "Target", page: { limit: 1 } },
-  { name: "nonmatching row", query: "Target", page: { items: ["Other"] } },
+  {
+    name: "offset identity",
+    query: "Target",
+    page: { offset: 1 },
+    reason: "JADX class pagination changed identity or counts",
+  },
+  {
+    name: "requested page size",
+    query: "Target",
+    page: { limit: 1 },
+    reason: "JADX class pagination changed identity or counts",
+  },
+  {
+    name: "nonmatching row",
+    query: "Target",
+    page: { items: ["Other"] },
+    reason: "JADX class pagination changed identity or counts",
+  },
   {
     name: "non-progressing page",
     query: "Target",
     page: { next_offset: 0, items: [] },
+    reason: "JADX class pagination is incomplete",
   },
-  { name: "premature page end", query: "Target", page: { next_offset: 9 } },
-  { name: "empty-query completeness", query: "", page: {} },
+  {
+    name: "premature page end",
+    query: "Target",
+    page: { next_offset: 9 },
+    reason: "JADX class pagination is incomplete",
+  },
+  {
+    name: "empty-query completeness",
+    query: "",
+    page: {},
+    reason: "JADX class pagination changed identity or counts",
+  },
 ])(
   "refuses changed $name instead of reporting complete search coverage",
-  async ({ query, page }) => {
+  async ({ query, page, reason }) => {
     const tools: JadxToolPort = {
       json: () => Promise.reject(new Error("unexpected JSON call")),
       listClasses: () =>
@@ -516,7 +554,11 @@ it.each([
           engine,
         },
       ),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({
+      _tag: "AnalysisOutputError",
+      operation: "search_android_classes",
+      reason,
+    });
   },
 );
 
@@ -606,8 +648,7 @@ it("requires explicit direct invoke coverage state in result evidence", () => {
 
 it("publishes exact DEX prototypes instead of discarding bridge metadata", async () => {
   const tools: JadxToolPort = {
-    listClasses: () =>
-      Promise.reject(new Error("unexpected class inventory call")),
+    listClasses: () => unexpectedClassInventory(),
     json: () => Promise.resolve(summary),
     text: () => Promise.reject(new Error("unexpected text call")),
   };
@@ -667,8 +708,7 @@ const constantFields = [
 const inspectClassWithFields = (fields: JsonValue[]) =>
   analyzeJadxRequest(
     {
-      listClasses: () =>
-        Promise.reject(new Error("unexpected class inventory call")),
+      listClasses: () => unexpectedClassInventory(),
       json: () =>
         Promise.resolve({ ...summary, field_count: fields.length, fields }),
       text: () => Promise.reject(new Error("unexpected text call")),
@@ -682,6 +722,18 @@ const inspectClassWithFields = (fields: JsonValue[]) =>
     },
     { loaded: {} as never, engine },
   );
+
+const inspectDexStaticValue = (dex_static_value: JsonValue) =>
+  inspectClassWithFields([
+    {
+      name: "VALUE",
+      raw_name: "VALUE",
+      type: "int",
+      dex_type: "I",
+      def_pos: 0,
+      dex_static_value,
+    },
+  ]);
 
 it("reports DEX static values of static final fields without a static initializer", async () => {
   const result = await inspectClassWithFields(constantFields);
@@ -720,24 +772,15 @@ it.each([
 ])(
   "refuses a lossy or unsupported DEX static value $type",
   async (dex_static_value) => {
-    await expect(
-      inspectClassWithFields([
-        {
-          name: "VALUE",
-          raw_name: "VALUE",
-          type: "int",
-          dex_type: "I",
-          def_pos: 0,
-          dex_static_value,
-        },
-      ]),
-    ).rejects.toMatchObject({
-      _tag: "AnalysisOutputError",
-      operation: "inspect_android_class",
-      message: expect.stringContaining(
-        "JADX class summary failed or was malformed",
-      ),
-    });
+    await expect(inspectDexStaticValue(dex_static_value)).rejects.toMatchObject(
+      {
+        _tag: "AnalysisOutputError",
+        operation: "inspect_android_class",
+        message: expect.stringContaining(
+          "JADX class summary failed or was malformed",
+        ),
+      },
+    );
   },
 );
 
@@ -764,16 +807,7 @@ it.each([
   "accepts the boundary DEX static value $type $value",
   async (dex_static_value) => {
     await expect(
-      inspectClassWithFields([
-        {
-          name: "VALUE",
-          raw_name: "VALUE",
-          type: "int",
-          dex_type: "I",
-          def_pos: 0,
-          dex_static_value,
-        },
-      ]),
+      inspectDexStaticValue(dex_static_value),
     ).resolves.toMatchObject({ fields: [{ dex_static_value }] });
   },
 );
@@ -794,18 +828,9 @@ it.each([
 ])(
   "refuses an out-of-range DEX static value $type $value",
   async (dex_static_value) => {
-    await expect(
-      inspectClassWithFields([
-        {
-          name: "VALUE",
-          raw_name: "VALUE",
-          type: "int",
-          dex_type: "I",
-          def_pos: 0,
-          dex_static_value,
-        },
-      ]),
-    ).rejects.toThrow("JADX class summary failed or was malformed");
+    await expect(inspectDexStaticValue(dex_static_value)).rejects.toThrow(
+      "JADX class summary failed or was malformed",
+    );
   },
 );
 
@@ -857,8 +882,7 @@ it.each([
     };
     await analyzeJadxRequest(
       {
-        listClasses: () =>
-          Promise.reject(new Error("unexpected class inventory call")),
+        listClasses: () => unexpectedClassInventory(),
         json: (name, args) => {
           calls.push({ name, ...args });
           return Promise.resolve(reply(name));
@@ -885,8 +909,7 @@ it.each([
 it("traces only the selected overloaded method and checks the producer identity", async () => {
   const calls: Record<string, unknown>[] = [];
   const tools: JadxToolPort = {
-    listClasses: () =>
-      Promise.reject(new Error("unexpected class inventory call")),
+    listClasses: () => unexpectedClassInventory(),
     json: (name, input) => {
       calls.push({ name, ...input });
       if (name === "get_class_summary") return Promise.resolve(summary);
@@ -973,8 +996,7 @@ it("rejects an ambiguous method and a producer response for a different overload
     items: [],
   };
   const tools: JadxToolPort = {
-    listClasses: () =>
-      Promise.reject(new Error("unexpected class inventory call")),
+    listClasses: () => unexpectedClassInventory(),
     json: (name) =>
       Promise.resolve(name === "get_class_summary" ? summary : xrefs),
     text: () => Promise.reject(new Error("unexpected text call")),
@@ -1020,8 +1042,7 @@ const invokeSite = {
 const traceWithReference = (fields: Record<string, unknown>) =>
   analyzeJadxRequest(
     {
-      listClasses: () =>
-        Promise.reject(new Error("unexpected class inventory call")),
+      listClasses: () => unexpectedClassInventory(),
       json: (name) =>
         Promise.resolve(
           name === "get_class_summary"
@@ -1082,18 +1103,30 @@ it.each([
 );
 
 it.each([
-  { ...invokeSite, dex_code_unit_offset: -1 },
-  {
-    dex_entry: "classes.dex",
-    source_raw_method_id: "fixture.Other.caller()V",
-    dex_code_unit_offset: 0,
-    dex_method_index: 1,
+  [
+    { ...invokeSite, dex_code_unit_offset: -1 },
+    {
+      code: "too_small",
+      path: ["items", 0, "direct_invokes", 0, "dex_code_unit_offset"],
+    },
+  ],
+  [
+    {
+      dex_entry: "classes.dex",
+      source_raw_method_id: "fixture.Other.caller()V",
+      dex_code_unit_offset: 0,
+      dex_method_index: 1,
+    },
+    { code: "invalid_type", path: ["items", 0, "direct_invokes", 0, "opcode"] },
+  ],
+])(
+  "rejects malformed direct invoke producer evidence: %j",
+  async (site, issue) => {
+    await expect(
+      traceWithReference({ direct_invokes: [site] }),
+    ).rejects.toMatchObject({ issues: [expect.objectContaining(issue)] });
   },
-])("rejects malformed direct invoke producer evidence: %j", async (site) => {
-  await expect(
-    traceWithReference({ direct_invokes: [site] }),
-  ).rejects.toThrow();
-});
+);
 
 it.each([true, false])(
   "rejects invoke coverage %s without the direct invoke site list",
@@ -1145,8 +1178,7 @@ it.each([
     await expect(
       analyzeJadxRequest(
         {
-          listClasses: () =>
-            Promise.reject(new Error("unexpected class inventory call")),
+          listClasses: () => unexpectedClassInventory(),
           json: () => Promise.resolve(invalidSummary),
           text: () => Promise.reject(new Error("unexpected text call")),
         },
@@ -1230,8 +1262,7 @@ const obfuscatedSummary = {
 const obfuscatedTools = (
   reply: JsonValue = obfuscatedSummary,
 ): JadxToolPort => ({
-  listClasses: () =>
-    Promise.reject(new Error("unexpected class inventory call")),
+  listClasses: () => unexpectedClassInventory(),
   text: () => Promise.reject(new Error("unexpected text call")),
   json: (name, input) =>
     Promise.resolve(

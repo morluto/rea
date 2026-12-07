@@ -255,7 +255,7 @@ it.each(["incomplete", "interrupt", "control"] as const)(
             reason: "synthetic stop remains pending",
           };
         child.kill("SIGTERM");
-        return { status: "stopped" };
+        return { status: "stopped", inferior: { state: "none_observed" } };
       },
     });
     const originalStart = manager.start.bind(manager);
