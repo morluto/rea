@@ -4,6 +4,13 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { createAnalysisProfile } from "../domain/analysisProfile.js";
+import {
+  snapshotBinding,
+  snapshotBindingMismatch,
+  snapshotTarget,
+} from "../domain/analysisSnapshot.js";
+import { ANALYSIS_SNAPSHOT_TARGET } from "../domain/analysisSnapshot.fixture.js";
+import { jsonValueSchema } from "../domain/jsonValue.js";
 import { ArtifactResourceScope } from "../resources/index.js";
 import {
   GhidraCheckpoint,
@@ -15,7 +22,7 @@ import { ghidraHeadlessArguments } from "./GhidraLauncher.js";
 const sha = (bytes: string) => createHash("sha256").update(bytes).digest("hex");
 
 it.skipIf(process.platform === "win32")(
-  "restores the latest intact database and its matching queue under the existing lease",
+  "replays snapshots after restoring an intact queue and publishing its first completed Program",
   async () => {
     const root = await createTestTempDirectory("rea-queue-checkpoint-");
     const profile = createAnalysisProfile(
@@ -24,17 +31,24 @@ it.skipIf(process.platform === "win32")(
     );
     const resources = new ArtifactResourceScope();
     const options = { queueBuild: sha("Ghidra build") };
-    const initial = await resolveGhidraCheckpoint(
-      root,
-      sha("target"),
-      profile,
-      resources,
-      undefined,
-      options,
-    );
+    const target = ANALYSIS_SNAPSHOT_TARGET;
+    const select = () =>
+      resolveGhidraCheckpoint(
+        root,
+        target.sha256,
+        profile,
+        resources,
+        undefined,
+        options,
+      );
+    const bind = (selection: Awaited<ReturnType<typeof select>>) =>
+      createAnalysisProfile(profile.provider, {
+        owned_checkpoint: jsonValueSchema.parse(selection),
+      });
+    const initial = await select();
     const legacy = await resolveGhidraCheckpoint(
       root,
-      sha("target"),
+      target.sha256,
       profile,
       resources,
     );
@@ -68,19 +82,11 @@ it.skipIf(process.platform === "win32")(
     } finally {
       await writer.close();
     }
-    const resolved = await resolveGhidraCheckpoint(
-      root,
-      sha("target"),
-      profile,
-      resources,
-      undefined,
-      options,
-    );
-    expect(resolved.state).toMatchObject({
-      kind: "interrupted",
-      sha256: sha("packed"),
-      queue_sha256: sha("original queue"),
-    });
+    const resolved = await select();
+    const snapshot = {
+      target: snapshotTarget(target),
+      binding: snapshotBinding(bind(resolved)),
+    };
     const reader = new GhidraCheckpoint(resolved, resources);
     try {
       expect(await reader.admit("retry")).toMatchObject({
@@ -90,6 +96,36 @@ it.skipIf(process.platform === "win32")(
           path: expect.stringContaining("1000000000000"),
         },
       });
+      const attempt = await reader.beginQueueAttempt("retry");
+      const completed = join(root, "completed.gzf");
+      await writeFile(completed, "completed");
+      await reader.publish(completed);
+
+      expect(
+        snapshotBindingMismatch(snapshot, target, bind(await select())),
+      ).toBeUndefined();
+      expect(resolved.state).toEqual(initial.state);
+      const restoredQueue = {
+        kind: "interrupted",
+        sha256: sha("packed"),
+        queue_sha256: sha("original queue"),
+      };
+      expect(reader.observation).toMatchObject({
+        state: initial.state,
+        restore_provenance: restoredQueue,
+        source: { kind: "initial-analysis", sha256: sha("completed") },
+      });
+      expect(
+        JSON.parse(await readFile(join(attempt!.directory, "run.json"), "utf8"))
+          .source,
+      ).toEqual(restoredQueue);
+
+      const edited = join(root, "edited.gzf");
+      await writeFile(edited, "edited");
+      await reader.publish(edited);
+      expect(
+        snapshotBindingMismatch(snapshot, target, bind(await select())),
+      ).toMatchObject({ profile_digest: expect.anything() });
     } finally {
       await reader.close();
     }
