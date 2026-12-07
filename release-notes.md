@@ -1333,6 +1333,7 @@
 * share indexed static object classification ([#17744](https://github.com/morluto/rea/issues/17744)) ([af9e86b](https://github.com/morluto/rea/commit/af9e86bf5e92f30fde771e58aa25ca507814864f))
 * share indexed view pagination ([#17732](https://github.com/morluto/rea/issues/17732)) ([eb0e98a](https://github.com/morluto/rea/commit/eb0e98a4accfdc6e64fe21456b3ce097b2ea3a02))
 * share Interface Builder summary counts ([#17635](https://github.com/morluto/rea/issues/17635)) ([781cb3a](https://github.com/morluto/rea/commit/781cb3aa1d16f762ba2f08a42f8da4486ecc8001))
+* share Interface Builder view pagination ([#17896](https://github.com/morluto/rea/issues/17896)) ([b09be97](https://github.com/morluto/rea/commit/b09be972aa904f36bc2c84e6a0b648653831e0e9))
 * share inventory exact-field matching ([#17689](https://github.com/morluto/rea/issues/17689)) ([8da6008](https://github.com/morluto/rea/commit/8da600899c162e31bf65ae70a009b44a741f5f98))
 * share JavaScript fact property projection ([#17649](https://github.com/morluto/rea/issues/17649)) ([fd5e907](https://github.com/morluto/rea/commit/fd5e907f5b703812954e71db786e7afa92a250d2))
 * share JavaScript feature trace fact counts ([#17764](https://github.com/morluto/rea/issues/17764)) ([ef67892](https://github.com/morluto/rea/commit/ef67892c93ad039b19196ede114ba336d83126c3))
