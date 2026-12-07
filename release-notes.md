@@ -2141,6 +2141,7 @@
 * **setup:** share the test-owned home runner ([#15468](https://github.com/morluto/rea/issues/15468)) ([123f357](https://github.com/morluto/rea/commit/123f35749af127b6220fc7d3216df94d497c310f))
 * **setup:** share Vibe registration status fixtures ([#16605](https://github.com/morluto/rea/issues/16605)) ([941f9d3](https://github.com/morluto/rea/commit/941f9d30740ac5145a9d7874f72411fbe8afe234))
 * **setup:** use owned launchers in uninstall fixtures ([#15296](https://github.com/morluto/rea/issues/15296)) ([fcdb137](https://github.com/morluto/rea/commit/fcdb1371205c576b1c0300066a7f44aeb20f7110))
+* share Android view availability fixtures ([#17760](https://github.com/morluto/rea/issues/17760)) ([118c725](https://github.com/morluto/rea/commit/118c725c36cd7eb4f3a824d53cdfb6e7680013ca))
 * share artifact entry and coverage collection ([#16937](https://github.com/morluto/rea/issues/16937)) ([f97e823](https://github.com/morluto/rea/commit/f97e823e7d4cc5ad008001b2447c2ac0a9568366))
 * share CDP clock reply fixture ([#17746](https://github.com/morluto/rea/issues/17746)) ([4d1d785](https://github.com/morluto/rea/commit/4d1d7857ff1f6b74bf196883aa214cd169eb2217))
 * share CDP frame-tree sequence fixtures ([#17695](https://github.com/morluto/rea/issues/17695)) ([5d33f12](https://github.com/morluto/rea/commit/5d33f12faa41202a30cad4b7a79a3000d89b3a09))
