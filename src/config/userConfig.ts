@@ -102,18 +102,6 @@ export const parseUserConfig = (
         })),
       }),
     );
-  const wabt = parsed.REA_WABT_BIN_DIRECTORY;
-  if (wabt !== undefined && (!isAbsolute(wabt) || wabt.includes("\0")))
-    return err(
-      new ConfigurationError("Invalid REA user configuration", {
-        settings: [
-          {
-            setting: "REA_WABT_BIN_DIRECTORY",
-            constraint: "must be an absolute directory path without NUL bytes",
-          },
-        ],
-      }),
-    );
   return ok(parsed);
 };
 

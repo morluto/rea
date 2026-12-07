@@ -37,6 +37,7 @@ cliTest(
     const invalid = await run(["config", "--set", `${setting}=relative/bin`]);
     expect(invalid.exitCode).toBe(1);
     expect(invalid.json).toMatchObject({
+      code: "configuration_invalid",
       details: {
         settings: [
           { setting, constraint: expect.stringContaining("absolute") },
@@ -399,55 +400,6 @@ cliTest(
     });
     expect(launch.exitCode).toBe(1);
     expect(launch.stderr).toContain(clientConfig);
-  },
-);
-
-cliTest(
-  "persists REA_WABT_BIN_DIRECTORY from the config command",
-  async ({ cli }) => {
-    const home = await createTestTempDirectory("rea-user-config-wabt-");
-    const xdg = join(home, "xdg");
-    const saved = join(home, "wabt", "bin");
-    const environment: NodeJS.ProcessEnv = {
-      HOME: home,
-      USERPROFILE: home,
-      XDG_CONFIG_HOME: xdg,
-      REA_WABT_BIN_DIRECTORY: undefined,
-    };
-    const run = (arguments_: readonly string[]) =>
-      cli.run({
-        arguments: arguments_,
-        cwd: home,
-        environment,
-        freshProcess: true,
-      });
-
-    const set = await run([
-      "config",
-      "--set",
-      `REA_WABT_BIN_DIRECTORY=${saved}`,
-      "--json",
-    ]);
-    expect(set.exitCode, [set.stdout, set.stderr].join("\n")).toBe(0);
-    expect(
-      (await run(["config", "--get", "REA_WABT_BIN_DIRECTORY", "--json"])).json,
-    ).toMatchObject({ value: saved, source: "config" });
-
-    const relative = await run([
-      "config",
-      "--set",
-      "REA_WABT_BIN_DIRECTORY=relative/wabt",
-      "--json",
-    ]);
-    expect(relative.exitCode).toBe(1);
-    expect(relative.json).toMatchObject({
-      code: "configuration_invalid",
-      details: {
-        settings: [
-          expect.objectContaining({ setting: "REA_WABT_BIN_DIRECTORY" }),
-        ],
-      },
-    });
   },
 );
 
