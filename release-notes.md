@@ -1402,6 +1402,7 @@
 * share managed unread inventory fields ([#17838](https://github.com/morluto/rea/issues/17838)) ([0bd4d99](https://github.com/morluto/rea/commit/0bd4d99de04d91d496547548dce3eb654cc4b62b))
 * share Markdown table row formatting ([#17776](https://github.com/morluto/rea/issues/17776)) ([53b9d38](https://github.com/morluto/rea/commit/53b9d383eed3c1e078927337e427c1059bd7b361))
 * share Maven and Gradle report assembly ([#17828](https://github.com/morluto/rea/issues/17828)) ([caf2fe9](https://github.com/morluto/rea/commit/caf2fe9aefb6e2cb7e50ea040cb0beec36259dfe))
+* share MCP JSON value projection ([#18009](https://github.com/morluto/rea/issues/18009)) ([d7ec90e](https://github.com/morluto/rea/commit/d7ec90eb267b0273fef5516995ee17d689e75c50))
 * share missing filesystem path classification ([#17953](https://github.com/morluto/rea/issues/17953)) ([2d90cbe](https://github.com/morluto/rea/commit/2d90cbed1727b062312d439538890961dd4792ae))
 * share native context page coverage ([#17754](https://github.com/morluto/rea/issues/17754)) ([3a1a094](https://github.com/morluto/rea/commit/3a1a09462bd95eb3f3f92299a923f6471ac99057))
 * share native export text name matching ([#17849](https://github.com/morluto/rea/issues/17849)) ([2f5d7e4](https://github.com/morluto/rea/commit/2f5d7e4af2d11e8960d22e5a39bb8a96c4e9608d))
