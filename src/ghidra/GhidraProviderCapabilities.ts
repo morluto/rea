@@ -104,6 +104,10 @@ export const ghidraHealthLimitations = (
             "Hosted function recovery can resume defined functions from a committed work unit. REA can use an automatically selected checkpoint directory; the analysis profile records the admitted path.",
           ]
         : []),
+      cancellationLimitation(
+        cancelGrace,
+        "reopening restores the last successful checkpoint.",
+      ),
       "The live project is a temporary working copy. Checkpoints persist in the directory recorded in the analysis profile; source executables and caller-selected source projects are not modified.",
     ];
   return [
@@ -340,7 +344,7 @@ export const ghidraOperationLimitations = (
         "The dossier combines Ghidra FunctionManager, Listing, ReferenceManager, BasicBlockModel, and decompiler observations; provider-specific pseudocode and assembly are not cross-provider text invariants.",
         "Resolved reference metadata identifies computed, indirect, external, call, jump, and data edges; unresolved targetless flows remain unknown, and function classifications distinguish thunks and externals.",
         "Synthetic Ghidra entry-point references without actionable memory sources are omitted.",
-        "The Java bridge serializes one function request per Program. Decompilation runs until completion or caller cancellation unless REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS sets a per-function limit. That limit stops the requested decompile without requesting session closure; caller cancellation requests session closure.",
+        "The Java bridge serializes one function request per Program. Decompilation runs until completion or caller cancellation unless REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS sets a per-function limit. That limit stops the requested decompile without closing the session. Caller cancellation uses the session's configured cancel grace.",
       ];
     default:
       return [];

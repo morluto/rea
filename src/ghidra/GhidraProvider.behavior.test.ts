@@ -454,6 +454,9 @@ it("states the fresh-session and pseudocode boundaries", () => {
   expect(functionNotes).toMatch(
     /original executable bytes (?:are unchanged|are never written|remain unmodified)/iu,
   );
+  expect(functionNotes).toContain(
+    "Caller cancellation uses the session's configured cancel grace",
+  );
   const pseudocodeNotes = limitationsFor("procedure_pseudo_code").join("\n");
   expect(pseudocodeNotes).toMatch(/not original source/iu);
   expect(pseudocodeNotes).toMatch(/not text.equivalent to Hopper/iu);
@@ -8524,7 +8527,19 @@ describe("Windows Ghidra readiness repair", () => {
       reason: "Windows native controls are unavailable: missing manifest",
     });
     const ghidra = provider(installationHost("win32"));
-    const owner = await ghidra.inspectAvailability();
+    const readiness = await ghidra.inspectReadinessSnapshot();
+    const owner = readiness.availability;
+    for (const capabilities of [
+      ghidra.capabilities(),
+      readiness.capabilities,
+    ]) {
+      expect(capabilities[0]?.limitations.join("\n")).toContain(
+        "Windows Ghidra P0",
+      );
+      expect(capabilities[0]?.limitations.join("\n")).not.toContain(
+        "even without a configured directory",
+      );
+    }
     if (owner.status !== "unavailable")
       throw new Error(
         "Windows P0 must stay unavailable without native controls",
@@ -8875,6 +8890,14 @@ it.skipIf(process.platform === "win32")(
         ],
       }),
     });
+    const queueOnlyAuto = createProvider();
+    expect(
+      (await queueOnlyAuto.inspectReadinessSnapshot()).availability.status,
+    ).toBe("available");
+    expect(await healthLimitations(queueOnlyAuto)).toContain(
+      "closing discards metadata edits",
+    );
+
     await put(
       "support/checkpoint/capabilities.json",
       '{"queue_checkpoint_protocol":1,"durable_hosted_function_protocol":1}',
@@ -8956,6 +8979,20 @@ it.skipIf(process.platform === "win32")(
     const directHealth = await healthLimitations(direct);
     expect(directHealth).toContain("closing discards metadata edits");
     expect(directHealth).not.toContain("eligible published queue checkpoint");
+
+    const directWithDirectory = createProvider({
+      REA_GHIDRA_EXECUTION_MODE: "direct",
+      REA_GHIDRA_CHECKPOINT_DIR: join(state, "direct"),
+    });
+    const directWithCheckpointHealth =
+      await healthLimitations(directWithDirectory);
+    expect(directWithCheckpointHealth).toContain(
+      "metadata changes on normal close",
+    );
+    expect(directWithCheckpointHealth).toContain(
+      "unfinished initial auto-analysis is not resumable",
+    );
+    expect(directWithCheckpointHealth).toContain("within 2000 ms");
 
     for (const checkpointMode of ["queue", "completed"] as const) {
       // Setup uses this selection when writing the client registration. Parse
