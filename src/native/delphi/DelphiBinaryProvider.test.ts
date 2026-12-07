@@ -368,6 +368,49 @@ describe("Delphi binary provider", () => {
     expect(elapsed).toBeLessThan(600);
   });
 
+  it("looks up handler names no class declares without walking the parent chain", async () => {
+    // One form whose root sits at the bottom of a long class chain names many
+    // handlers no class declares. Walking the chain for each name took about
+    // 3 s here (2,400 classes x 20,000 names); the name index answers each
+    // in one lookup (about 30 ms).
+    const depth = 2_400;
+    const chain = Array.from({ length: depth }, (_, index) => ({
+      name: `TC${index.toString()}`,
+      parent: index === 0 ? "TObject" : `TC${(index - 1).toString()}`,
+      ...(index === 0 ? { methods: ["Handled"] } : {}),
+    }));
+    const root = chain.at(-1)!.name;
+    const unmatched = Array.from(
+      { length: 20_000 },
+      (_, index) =>
+        [
+          `OnX${index.toString()}`,
+          { ident: `Missing${index.toString()}` },
+        ] as const,
+    );
+    const image = delphiPeFixture({
+      classes: [{ name: "TObject" }, ...chain],
+      resources: [
+        {
+          name: "TFORMDEEP",
+          payload: dfmStream({
+            className: root,
+            name: "Deep",
+            properties: [["OnCreate", { ident: "Handled" }], ...unmatched],
+          }),
+        },
+      ],
+    });
+    const started = performance.now();
+    const result = await inspect(image.bytes);
+    const elapsed = performance.now() - started;
+    if (!result.ok) throw new Error(JSON.stringify(result.error));
+    expect(result.value.forms.items[0]?.event_handlers).toEqual([
+      expect.objectContaining({ property: "OnCreate", method: "Handled" }),
+    ]);
+    expect(elapsed).toBeLessThan(500);
+  });
+
   it("reads no classes from a plain PE and reports no markers", async () => {
     const result = await inspect(delphiPeFixture({}).bytes);
     if (!result.ok) throw new Error(JSON.stringify(result.error));
