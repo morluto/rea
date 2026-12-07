@@ -192,24 +192,21 @@ const selectSections = (
   report: LabviewReport,
   index: SectionIndex,
   view: z.output<typeof labviewArtifactViewRequestSchema>,
-) => {
-  const positions =
+) =>
+  selectViewRows(
+    index.blockOf,
+    view,
+    undefined,
+    (block_index, source_index) => {
+      const block = report.blocks[block_index]!;
+      return {
+        ...block.sections[index.sectionOf[source_index]!]!,
+        block: block.identifier,
+        block_index,
+        source_index,
+      };
+    },
     view.block === undefined
       ? undefined
-      : (index.byBlock.get(view.block) ?? []);
-  const total = positions?.length ?? index.blockOf.length;
-  const rows = [];
-  const end = Math.min(total, view.offset + view.limit);
-  for (let at = view.offset; at < end; at += 1) {
-    const source_index = positions === undefined ? at : positions[at]!;
-    const block_index = index.blockOf[source_index]!;
-    const block = report.blocks[block_index]!;
-    rows.push({
-      ...block.sections[index.sectionOf[source_index]!]!,
-      block: block.identifier,
-      block_index,
-      source_index,
-    });
-  }
-  return { rows, total };
-};
+      : (index.byBlock.get(view.block) ?? []),
+  );
