@@ -7,7 +7,7 @@ import {
   uniffiLibrarySchema,
 } from "../../domain/native/uniffiLibrary.js";
 import type { Result } from "../../domain/result.js";
-import { observedFileEvidence } from "../observedFileEvidence.js";
+import { observedFileEvidenceFor } from "../observedFileEvidence.js";
 import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_uniffi_library";
@@ -38,8 +38,7 @@ export class UniffiLibraryService {
           report.artifact.bytes <= parameters.max_file_bytes &&
           report.coverage.exports <= parameters.max_entries &&
           report.coverage.uniffi_exports <= report.coverage.exports,
-        buildEvidence: (value, identity, parameters) =>
-          observedFileEvidence(value, identity, OPERATION, parameters),
+        buildEvidence: observedFileEvidenceFor(OPERATION),
       },
       rawInput,
       options,
