@@ -596,7 +596,10 @@ export const clineVscodeSettingsDirectory = clineSettingsDirectory("Code");
 /** Flathub's Zed (`dev.zed.Zed`) gets this XDG_CONFIG_HOME inside its sandbox. */
 const ZED_FLATPAK_CONFIG = [".var", "app", "dev.zed.Zed", "config"] as const;
 
-const directoryPresent = (path: string): Result<boolean, ClientPathFailure> => {
+const clientPathPresent = (
+  path: string,
+  client: string,
+): Result<boolean, ClientPathFailure> => {
   try {
     lstatSync(path);
     return ok(true);
@@ -604,7 +607,7 @@ const directoryPresent = (path: string): Result<boolean, ClientPathFailure> => {
     if (isEnoentError(cause)) return ok(false);
     return err({
       path,
-      message: `Cannot determine whether ${path} exists: ${errorMessage(cause)}. Repair its access before configuring Zed.`,
+      message: `Cannot determine whether ${path} exists: ${errorMessage(cause)}. Repair its access before configuring ${client}.`,
     });
   }
 };
@@ -664,10 +667,10 @@ export const zedLocation = ({
   }
   const native = join(absoluteXdgConfigHome({ home, env }), "zed");
   const sandboxed = join(home, ...ZED_FLATPAK_CONFIG, "zed");
-  const flatpak = directoryPresent(sandboxed);
+  const flatpak = clientPathPresent(sandboxed, "Zed");
   if (!flatpak.ok) return flatpak;
   if (!flatpak.value) return ok(at(native));
-  const nativePresent = directoryPresent(native);
+  const nativePresent = clientPathPresent(native, "Zed");
   if (!nativePresent.ok) return nativePresent;
   if (!nativePresent.value) return ok(at(sandboxed));
   // XDG_CONFIG_HOME or a link may make both names one folder.
@@ -679,21 +682,6 @@ export const zedLocation = ({
         path: sandboxed,
         message: `Both ${native} and the Flatpak Zed folder ${sandboxed} exist, so REA cannot tell which Zed you use. Remove the configuration of the Zed you no longer use, then configure Zed again.`,
       });
-};
-
-const regularPathPresent = (
-  path: string,
-): Result<boolean, ClientPathFailure> => {
-  try {
-    lstatSync(path);
-    return ok(true);
-  } catch (cause: unknown) {
-    if (isEnoentError(cause)) return ok(false);
-    return err({
-      path,
-      message: `Cannot determine whether ${path} exists: ${errorMessage(cause)}. Repair its access before configuring MCPorter.`,
-    });
-  }
 };
 
 /**
@@ -738,7 +726,7 @@ export const mcporterLocation = ({
     ],
   );
   for (const candidate of candidates) {
-    const present = regularPathPresent(candidate);
+    const present = clientPathPresent(candidate, "MCPorter");
     if (!present.ok) return present;
     // The loaded file's folder is the evidence, even when it is the legacy one.
     if (present.value)
@@ -792,16 +780,9 @@ export const ampLocation = ({
   const candidates = AMP_SETTINGS_FILES.map((name) => join(directory, name));
   const present: string[] = [];
   for (const candidate of candidates) {
-    try {
-      lstatSync(candidate);
-      present.push(candidate);
-    } catch (cause: unknown) {
-      if (!isEnoentError(cause))
-        return err({
-          path: candidate,
-          message: `Cannot determine whether ${candidate} exists: ${errorMessage(cause)}. Repair its access before configuring Amp.`,
-        });
-    }
+    const found = clientPathPresent(candidate, "Amp");
+    if (!found.ok) return found;
+    if (found.value) present.push(candidate);
   }
   if (present.length > 1)
     return err({
@@ -935,6 +916,34 @@ export const kiroLocation = ({
     }
   }
   return ok(at(selected));
+};
+
+/**
+ * Mistral Vibe CLI's home: `VIBE_HOME` when non-empty (with leading `~`
+ * expanded to the user's home), else `~/.vibe`. A relative or drive-less
+ * `VIBE_HOME` depends on Vibe's working directory, so REA refuses it.
+ */
+export const vibeLocation = ({
+  home,
+  platform,
+  env,
+}: ClientPathContext): Result<ClientLocation, ClientPathFailure> => {
+  const override = env.VIBE_HOME?.trim();
+  const selected =
+    override !== undefined && override.length > 0
+      ? absoluteClientRoot(
+          mcporterExpandHome(override, home),
+          "VIBE_HOME",
+          "Mistral Vibe CLI",
+          platform,
+        )
+      : ok(appendCallerPath(home, ".vibe", platform));
+  return selected.ok
+    ? ok({
+        configPath: appendCallerPath(selected.value, "config.toml", platform),
+        markerPath: selected.value,
+      })
+    : selected;
 };
 
 /**

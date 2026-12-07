@@ -704,6 +704,8 @@ function* projectFileWithEvidenceSteps(
     moduleNode,
     bindingNodes,
     callableNodes,
+    callableNodeId: (id) =>
+      id === null ? null : (callableNodes.get(id)?.node_id ?? null),
     callSiteNodes,
     returnSiteNodes,
     argumentNodes: new Map(),

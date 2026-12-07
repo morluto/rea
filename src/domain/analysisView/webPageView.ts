@@ -21,7 +21,7 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { selectViewRows } from "./selectViewRows.js";
+import { matchingViewFields, selectViewRows } from "./selectViewRows.js";
 import {
   analysisTextPage,
   analysisTextPageItemSchema,
@@ -166,14 +166,10 @@ const summarize = (report: WebPageInspection): WebPageSummary => {
   const byType: Record<string, number> = {};
   for (const event of report.console.events)
     byType[event.type] = (byType[event.type] ?? 0) + 1;
-  const { nodes: _dom, ...dom } = report.dom;
-  const { nodes: _accessibility, ...accessibility } = report.accessibility;
-  const {
-    requests: _requests,
-    websocket_connections: _sockets,
-    ...network
-  } = report.network;
-  const { events: _events, ...consoleContext } = report.console;
+  const { nodes: domNodes, ...dom } = report.dom;
+  const { nodes: accessibilityNodes, ...accessibility } = report.accessibility;
+  const { requests, websocket_connections, ...network } = report.network;
+  const { events, ...consoleContext } = report.console;
   return {
     browser: report.browser,
     target: report.target,
@@ -189,12 +185,12 @@ const summarize = (report: WebPageInspection): WebPageSummary => {
       quota_bytes: report.storage.quota_bytes,
     },
     counts: {
-      dom_nodes: report.dom.nodes.length,
-      accessibility_nodes: report.accessibility.nodes.length,
-      console_events: report.console.events.length,
+      dom_nodes: domNodes.length,
+      accessibility_nodes: accessibilityNodes.length,
+      console_events: events.length,
       console_events_by_type: byType,
-      network_requests: report.network.requests.length,
-      websocket_connections: report.network.websocket_connections.length,
+      network_requests: requests.length,
+      websocket_connections: websocket_connections.length,
       scripts: report.scripts.items.length,
       resources: report.resources.length,
       frames: report.frames.length,
@@ -210,18 +206,6 @@ const summarize = (report: WebPageInspection): WebPageSummary => {
   };
 };
 
-const matching = <Row>(
-  selected: readonly string[] | undefined,
-  value: (row: Row) => string | null,
-): ((row: Row) => boolean) | undefined => {
-  if (selected === undefined) return undefined;
-  const wanted = new Set(selected);
-  return (row) => {
-    const recorded = value(row);
-    return recorded !== null && wanted.has(recorded);
-  };
-};
-
 const identity = <Row>(row: Row): Row => row;
 
 type Script = WebPageInspection["scripts"]["items"][number];
@@ -234,81 +218,67 @@ const scriptRow = ({
   return { ...metadata, source: { included: true, artifact } };
 };
 
-const sectionOf = (
-  report: WebPageInspection,
-  collection: Exclude<WebPageView["collection"], "script-source">,
-): z.output<typeof webPageSectionSchema> => {
-  switch (collection) {
-    case "dom": {
-      const { nodes: _nodes, ...dom } = report.dom;
-      return { dom };
-    }
-    case "accessibility": {
-      const { nodes: _nodes, ...accessibility } = report.accessibility;
-      return { accessibility };
-    }
-    case "console": {
-      const { events: _events, ...context } = report.console;
-      return { console: context };
-    }
-    case "network": {
-      const {
-        requests: _requests,
-        websocket_connections: _sockets,
-        ...network
-      } = report.network;
-      return { network };
-    }
-    case "scripts": {
-      const { items: _items, ...scripts } = report.scripts;
-      return { scripts };
-    }
-    default:
-      return {};
-  }
-};
-
 const selectRows = (
   report: WebPageInspection,
   view: Exclude<WebPageView, { collection: "script-source" }>,
 ) => {
+  const page = <Row, Item>(
+    rows: readonly Row[],
+    section: z.output<typeof webPageSectionSchema>,
+    matches: ((row: Row) => boolean) | undefined,
+    project: (row: Row) => Item,
+  ) => ({ section, ...selectViewRows(rows, view, matches, project) });
   switch (view.collection) {
-    case "dom":
-      return selectViewRows(
-        report.dom.nodes,
-        view,
-        matching(view.node_names, (row) => row.node_name),
+    case "dom": {
+      const { nodes, ...dom } = report.dom;
+      return page(
+        nodes,
+        { dom },
+        matchingViewFields([["node_name", view.node_names]]),
         identity,
       );
-    case "accessibility":
-      return selectViewRows(
-        report.accessibility.nodes,
-        view,
-        matching(view.roles, (row) => row.role),
+    }
+    case "accessibility": {
+      const { nodes, ...accessibility } = report.accessibility;
+      return page(
+        nodes,
+        { accessibility },
+        matchingViewFields([["role", view.roles]]),
         identity,
       );
-    case "console":
-      return selectViewRows(
-        report.console.events,
-        view,
-        matching(view.types, (row) => row.type),
+    }
+    case "console": {
+      const { events, ...context } = report.console;
+      return page(
+        events,
+        { console: context },
+        matchingViewFields([["type", view.types]]),
         identity,
       );
-    case "network":
-      return selectViewRows(
-        report.network.requests,
-        view,
-        matching(view.methods, (row) => row.method),
+    }
+    case "network": {
+      const {
+        requests,
+        websocket_connections: _sockets,
+        ...network
+      } = report.network;
+      return page(
+        requests,
+        { network },
+        matchingViewFields([["method", view.methods]]),
         identity,
       );
-    case "scripts":
-      return selectViewRows(report.scripts.items, view, undefined, scriptRow);
+    }
+    case "scripts": {
+      const { items, ...scripts } = report.scripts;
+      return page(items, { scripts }, undefined, scriptRow);
+    }
     case "resources":
-      return selectViewRows(report.resources, view, undefined, identity);
+      return page(report.resources, {}, undefined, identity);
     case "frames":
-      return selectViewRows(report.frames, view, undefined, identity);
+      return page(report.frames, {}, undefined, identity);
     case "workers":
-      return selectViewRows(report.workers, view, undefined, identity);
+      return page(report.workers, {}, undefined, identity);
   }
 };
 
@@ -375,12 +345,12 @@ export const projectWebPageView = (
       coverage: text.value.coverage,
     });
   }
-  const rows = selectRows(report, selected);
+  const { section, ...rows } = selectRows(report, selected);
   return ok({
     ...context,
     kind: "web-page" as const,
     view: selected,
-    section: sectionOf(report, selected.collection),
+    section,
     ...selectedViewPage(selected.offset, rows),
   });
 };

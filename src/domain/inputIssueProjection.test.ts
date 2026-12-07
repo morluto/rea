@@ -21,6 +21,12 @@ const projectFlattenedIssueGroups = (
   ...args: Parameters<typeof projectInputIssueGroupsWithinBudget>
 ) => projectInputIssueGroupsWithinBudget(...args)?.flat();
 
+const projectRejectedInput = (schema: z.ZodType, input: unknown) => {
+  const parsed = schema.safeParse(input);
+  if (parsed.success) throw new Error("expected invalid input");
+  return projectInputIssues(parsed.error.issues, input);
+};
+
 const guidanceInputSchema = (operation: string): z.ZodType => {
   if (operation === "search_guidance") return searchGuidanceInputSchema;
   const family =
@@ -32,6 +38,12 @@ const guidanceInputSchema = (operation: string): z.ZodType => {
     throw new Error(`Missing test contract for ${operation}`);
   return contract.inputSchema;
 };
+
+const issueAt = (
+  path: readonly (string | number)[],
+  reason: string,
+  details: Readonly<Record<string, unknown>> = {},
+) => expect.objectContaining({ path, reason, ...details });
 
 describe("input issue projection", () => {
   it("builds application input errors with projected and semantic issues", () => {
@@ -69,9 +81,7 @@ describe("input issue projection", () => {
       atMost: z.number().max(5),
     });
     const input = { positive: 0, below: 10, atLeast: 0, atMost: 6 };
-    const parsed = schema.safeParse(input);
-    if (parsed.success) throw new Error("expected invalid input");
-    const issues = projectInputIssues(parsed.error.issues, input);
+    const issues = projectRejectedInput(schema, input);
 
     expect(issues).toEqual([
       {
@@ -95,10 +105,7 @@ describe("input issue projection", () => {
       value: z.string().regex(/^[^\0]*$/u, "Values cannot contain NUL"),
     });
     const input = { value: "private\0value" };
-    const parsed = schema.safeParse(input);
-    if (parsed.success) throw new Error("expected invalid input");
-
-    expect(projectInputIssues(parsed.error.issues, input)).toEqual([
+    expect(projectRejectedInput(schema, input)).toEqual([
       {
         path: ["value"],
         reason: "invalid_format",
@@ -113,10 +120,7 @@ describe("input issue projection", () => {
       executable: "/usr/bin/true",
       environment: { REA_PROCESS_RUN_ID: "caller-value" },
     };
-    const parsed = processScenarioSchema.safeParse(input);
-    if (parsed.success) throw new Error("expected invalid input");
-
-    expect(projectInputIssues(parsed.error.issues, input)).toEqual([
+    expect(projectRejectedInput(processScenarioSchema, input)).toEqual([
       {
         path: ["environment", "REA_PROCESS_RUN_ID"],
         reason: "invalid_format",
@@ -163,9 +167,7 @@ describe("input issue projection", () => {
     ]);
 
     const input = { seed: { value: 1 } };
-    const nested = schema.safeParse(input);
-    if (nested.success) throw new Error("expected invalid input");
-    expect(projectInputIssues(nested.error.issues, input)).toEqual(
+    expect(projectRejectedInput(schema, input)).toEqual(
       expect.arrayContaining([
         { path: ["seed", "value"], reason: "invalid_type", expected: "string" },
       ]),
@@ -431,9 +433,7 @@ describe("discriminated union input issue projection", () => {
       }),
     ]);
     const input = { kind: "node-id", match: "invalid_match" };
-    const parsed = schema.safeParse(input);
-    if (parsed.success) throw new Error("expected invalid input");
-    const projected = projectInputIssues(parsed.error.issues, input);
+    const projected = projectRejectedInput(schema, input);
     // Should narrow to node-id branch only, ignoring missing 'route' from branch 2
     expect(projected).toEqual([
       {
@@ -456,9 +456,7 @@ describe("discriminated union input issue projection", () => {
       }),
     ]);
     const input = { kind: "node", node_id: "jag_node_1" };
-    const parsed = schema.safeParse(input);
-    if (parsed.success) throw new Error("expected invalid input");
-    const projected = projectInputIssues(parsed.error.issues, input);
+    const projected = projectRejectedInput(schema, input);
     // Should NOT emit missing value, unknown node_id, or missing endpoint from non-matching branches
     expect(projected).toEqual([
       {
@@ -481,11 +479,8 @@ describe("discriminated union input issue projection", () => {
         operations: z.string().optional(),
       }),
     ]);
-    const project = (input: Record<string, unknown>) => {
-      const parsed = schema.safeParse(input);
-      if (parsed.success) throw new Error("expected invalid input");
-      return projectInputIssues(parsed.error.issues, input);
-    };
+    const project = (input: Record<string, unknown>) =>
+      projectRejectedInput(schema, input);
     expect(project({ detail: "bogus" })).toEqual([
       {
         path: ["detail"],
@@ -501,9 +496,7 @@ describe("discriminated union input issue projection", () => {
       z.strictObject({ id: z.string(), sources: z.literal(true) }),
     ]);
     const flagInput = { endpoint: "x" };
-    const flagParsed = flag.safeParse(flagInput);
-    if (flagParsed.success) throw new Error("expected invalid input");
-    expect(projectInputIssues(flagParsed.error.issues, flagInput)).toEqual([
+    expect(projectRejectedInput(flag, flagInput)).toEqual([
       { path: ["id"], reason: "missing_argument", expected: "string" },
       { path: ["endpoint"], reason: "unknown_argument" },
     ]);
@@ -533,11 +526,8 @@ describe("discriminated union input issue projection", () => {
         z.strictObject({ left: z.string(), right: z.string() }),
       ]),
     });
-    const project = (input: Record<string, unknown>) => {
-      const parsed = schema.safeParse(input);
-      if (parsed.success) throw new Error("expected invalid input");
-      return projectInputIssues(parsed.error.issues, input);
-    };
+    const project = (input: Record<string, unknown>) =>
+      projectRejectedInput(schema, input);
     expect(project({ sources: {}, pair: {} })).toEqual([
       {
         path: ["sources"],
@@ -578,9 +568,7 @@ describe("discriminated union input issue projection", () => {
       }),
     ]);
     const input = { kind: "target", value: "not-a-number" };
-    const parsed = schema.safeParse(input);
-    if (parsed.success) throw new Error("expected invalid input");
-    const projected = projectInputIssues(parsed.error.issues, input);
+    const projected = projectRejectedInput(schema, input);
     expect(projected).toEqual([
       {
         path: ["value"],
@@ -606,9 +594,7 @@ describe("union branch diagnostic merging", () => {
       fields: z.array(z.union([peFieldSchema, elfFieldSchema])),
     });
     const input = { fields: ["name", "symbol_type"] };
-    const parsed = schema.safeParse(input);
-    if (parsed.success) throw new Error("expected invalid input");
-    const projected = projectInputIssues(parsed.error.issues, input);
+    const projected = projectRejectedInput(schema, input);
     expect(projected).toEqual([
       {
         path: ["fields", 1],
@@ -630,9 +616,7 @@ describe("union branch diagnostic merging", () => {
 
   it("merges scalar literal expected values at identical path", () => {
     const schema = z.union([z.literal("alpha"), z.literal("beta")]);
-    const parsed = schema.safeParse("gamma");
-    if (parsed.success) throw new Error("expected invalid input");
-    expect(projectInputIssues(parsed.error.issues, "gamma")).toEqual([
+    expect(projectRejectedInput(schema, "gamma")).toEqual([
       {
         path: [],
         reason: "invalid_value",
@@ -643,9 +627,7 @@ describe("union branch diagnostic merging", () => {
 
   it("preserves distinct diagnostic reasons at identical path", () => {
     const schema = z.union([z.number(), z.literal("beta")]);
-    const parsed = schema.safeParse("gamma");
-    if (parsed.success) throw new Error("expected invalid input");
-    expect(projectInputIssues(parsed.error.issues, "gamma")).toEqual([
+    expect(projectRejectedInput(schema, "gamma")).toEqual([
       {
         path: [],
         reason: "invalid_type",
@@ -697,9 +679,7 @@ it("limits cross-kind view guidance to inspect_analysis_view and keeps its publi
 describe("discriminated union nested alternatives and budget", () => {
   it("preserves valid discriminator options across nested alternatives before payload narrowing", () => {
     const input = { kind: "node", value: "main", match: "exact" };
-    const parsed = applicationFeatureSeedSchema.safeParse(input);
-    if (parsed.success) throw new Error("expected invalid input");
-    const issues = projectInputIssues(parsed.error.issues, input);
+    const issues = projectRejectedInput(applicationFeatureSeedSchema, input);
     expect(issues).toEqual([
       {
         path: ["kind"],
@@ -719,34 +699,20 @@ describe("discriminated union nested alternatives and budget", () => {
 
   it("retains missing field diagnostics alongside invalid enums when narrowed to one branch", () => {
     const input = { kind: "node-id", match: "bogus" };
-    const parsed = applicationFeatureSeedSchema.safeParse(input);
-    if (parsed.success) throw new Error("expected invalid input");
-    const issues = projectInputIssues(parsed.error.issues, input);
+    const issues = projectRejectedInput(applicationFeatureSeedSchema, input);
     expect(issues).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({
-          path: ["match"],
-          reason: "invalid_value",
-        }),
-        expect.objectContaining({
-          path: ["value"],
-          reason: "missing_argument",
-        }),
+        issueAt(["match"], "invalid_value"),
+        issueAt(["value"], "missing_argument"),
       ]),
     );
   });
 
   it("does not emit spurious sibling expected values when a nested alternative accepts a field", () => {
     const input = { kind: "api", value: "foo", case_sensitive: "bad" };
-    const parsed = applicationFeatureSeedSchema.safeParse(input);
-    if (parsed.success) throw new Error("expected invalid input");
-    const issues = projectInputIssues(parsed.error.issues, input);
+    const issues = projectRejectedInput(applicationFeatureSeedSchema, input);
     expect(issues).toContainEqual(
-      expect.objectContaining({
-        path: ["case_sensitive"],
-        reason: "invalid_type",
-        expected: "boolean",
-      }),
+      issueAt(["case_sensitive"], "invalid_type", { expected: "boolean" }),
     );
     expect(issues.some((issue) => issue.path.join(".") === "value")).toBe(
       false,
@@ -774,13 +740,12 @@ describe("discriminated union nested alternatives and budget", () => {
     const input = {
       changes: [{ setting: "bogus", action: "set", value: null }],
     };
-    const parsed = updateAnalysisSettingsInputSchema.safeParse(input);
-    if (parsed.success) throw new Error("expected invalid input");
-    const issues = projectInputIssues(parsed.error.issues, input);
+    const issues = projectRejectedInput(
+      updateAnalysisSettingsInputSchema,
+      input,
+    );
     expect(issues).toContainEqual(
-      expect.objectContaining({
-        path: ["changes", 0, "setting"],
-        reason: "invalid_value",
+      issueAt(["changes", 0, "setting"], "invalid_value", {
         expected: expect.arrayContaining([
           "asar.max_header_bytes",
           "ghidra.startup_timeout_ms",
@@ -796,15 +761,8 @@ describe("discriminated union nested alternatives and budget", () => {
       z.object({ kind: z.number(), bar: z.string() }),
     ]);
     const input = { kind: true };
-    const parsed = schema.safeParse(input);
-    if (parsed.success) throw new Error("expected invalid input");
-    const issues = projectInputIssues(parsed.error.issues, input);
-    expect(issues).toContainEqual(
-      expect.objectContaining({
-        path: ["kind"],
-        reason: "invalid_type",
-      }),
-    );
+    const issues = projectRejectedInput(schema, input);
+    expect(issues).toContainEqual(issueAt(["kind"], "invalid_type"));
     expect(issues.some((issue) => issue.reason === "invalid_value")).toBe(
       false,
     );
@@ -831,15 +789,8 @@ describe("union discriminator variant selection and constraint preservation", ()
     const issues = projectInputIssues(parsed.error.issues, input);
     expect(issues).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({
-          path: ["mode"],
-          reason: "invalid_value",
-          expected: ["fast"],
-        }),
-        expect.objectContaining({
-          path: ["value"],
-          reason: "missing_argument",
-        }),
+        issueAt(["mode"], "invalid_value", { expected: ["fast"] }),
+        issueAt(["value"], "missing_argument"),
       ]),
     );
     expect(issues.some((issue) => issue.path.join(".") === "count")).toBe(
@@ -874,16 +825,8 @@ describe("union discriminator variant selection and constraint preservation", ()
       const issues = projectInputIssues(parsed.error.issues, input);
       expect(issues).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({
-            path: ["kind"],
-            reason: "invalid_value",
-            expected: ["a", "b"],
-          }),
-          expect.objectContaining({
-            path: ["kind"],
-            reason: "out_of_range",
-            minimum: 5,
-          }),
+          issueAt(["kind"], "invalid_value", { expected: ["a", "b"] }),
+          issueAt(["kind"], "out_of_range", { minimum: 5 }),
         ]),
       );
       const bounded = projectInputIssuesBounded(

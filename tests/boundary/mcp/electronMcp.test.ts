@@ -5,9 +5,8 @@ import { electronActiveObservationInputSchema } from "../../../src/domain/javasc
 import { ok as resultOk, err } from "../../../src/domain/result.js";
 import { mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { pathToFileURL } from "node:url";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { InMemoryTransport, type Client } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
@@ -28,6 +27,7 @@ import {
   type FakeCdpBrowser,
 } from "../../fixtures/fakeCdpBrowser.js";
 import { writeElectronBoundaryFixture } from "../../fixtures/electronBoundaryApplication.js";
+import { partialElectronScriptOptions } from "../../fixtures/webRuntime.js";
 import { createElectronActiveObservationFixtureResult } from "../../../src/domain/javascript/electronActiveObservation.fixture.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
@@ -36,13 +36,7 @@ import { toolAvailabilityInventory } from "../../../src/contracts/toolOutputSche
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { emptyElectronPageCoverage } from "../../../src/domain/javascript/electronPageInspection.fixture.js";
 import type { ElectronPageInspection } from "../../../src/domain/javascript/electronObservation.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
-
-const testClient = (name: string) =>
-  new Client(
-    { name, version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+import { createSchemaClient as testClient } from "../../support/mcp/mcpFixture.js";
 
 const browsers: FakeCdpBrowser[] = [];
 const resources: Array<{ close(): Promise<unknown> }> = [];
@@ -242,13 +236,7 @@ it("advertises owned JavaScript analysis effects without foreign target executio
     close: () => Promise.resolve(resultOk(null)),
   }));
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    {
-      name: "javascript-analysis-effects",
-      version: "1",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = testClient("javascript-analysis-effects");
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   resources.push(client, server, session);
@@ -292,23 +280,7 @@ it("exposes endpoint-scoped Electron discovery and inspection as Evidence", asyn
     JSON.stringify({ name: "runtime-fixture", renderer: "index.html" }),
   );
   await writeFile(join(root, "worker.js"), "self.onmessage = () => {};\n");
-  const browser = await startFakeCdpBrowser({
-    electronFileUrl: `${pathToFileURL(join(root, "index.html")).href}?next=%2Fsettings#%5Csettings`,
-    commandEvents: ({ method }) =>
-      method === "Debugger.enable"
-        ? [
-            {
-              method: "Debugger.scriptParsed",
-              sessionId: "session-1",
-              params: {
-                scriptId: "partial-script",
-                url: pathToFileURL(join(root, "app.js")).href,
-                executionContextId: 1,
-              },
-            },
-          ]
-        : undefined,
-  });
+  const browser = await startFakeCdpBrowser(partialElectronScriptOptions(root));
   browsers.push(browser);
   const session = createTestBinarySession(() => ({
     execute: () => Promise.resolve(observed(null)),
@@ -634,13 +606,7 @@ it("exposes the target-free static JavaScript application workflow", async () =>
       }),
     },
   );
-  const client = new Client(
-    {
-      name: "electron-static-mcp-test",
-      version: "1",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = testClient("electron-static-mcp-test");
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   resources.push(client, server, session);
@@ -739,13 +705,7 @@ it.skipIf(process.platform === "win32")(
       );
     });
     const server = createServer({ kind: "session", session });
-    const client = new Client(
-      {
-        name: "application-source-admission",
-        version: "1",
-      },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
+    const client = testClient("application-source-admission");
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
     resources.push(client, server, session);

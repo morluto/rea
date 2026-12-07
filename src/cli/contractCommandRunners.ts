@@ -14,6 +14,10 @@ import type { Result } from "../domain/result.js";
 import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import { finalizedResult, runOwned } from "../providers/runOwned.js";
 import {
+  ArtifactResourceScope,
+  closeArtifactResources,
+} from "../resources/index.js";
+import {
   deliverCliAnalysisEvidence,
   publishCliAnalysisEvidence,
 } from "./analysisEvidenceDelivery.js";
@@ -37,6 +41,24 @@ export interface EvidenceInspectionService {
   ): Promise<Result<Evidence, AnalysisError>>;
   close(): Promise<void>;
 }
+
+/** Own a fresh artifact scope for one CLI inspection. */
+export const createArtifactInspectionService = (
+  provider: { readonly id: string },
+  operation: string,
+  inspect: (
+    input: unknown,
+    resources: ArtifactResourceScope,
+    signal: AbortSignal,
+  ) => ReturnType<EvidenceInspectionService["inspect"]>,
+): EvidenceInspectionService => {
+  const resources = new ArtifactResourceScope();
+  return {
+    inspect: (input, { signal }) => inspect(input, resources, signal),
+    close: () =>
+      closeArtifactResources(() => resources.close(), provider, operation),
+  };
+};
 
 /**
  * The caller's spelling of the primary caller-path field (`path` unless the
