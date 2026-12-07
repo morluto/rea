@@ -1308,6 +1308,7 @@
 * share source-map declaration count increments ([#17696](https://github.com/morluto/rea/issues/17696)) ([c0e4a24](https://github.com/morluto/rea/commit/c0e4a24c4953c61d7973442280773975df7f5e8b))
 * share source-to-bundle path matching ([#17735](https://github.com/morluto/rea/issues/17735)) ([66d6026](https://github.com/morluto/rea/commit/66d6026e70037523e7d523501d3fc85e63483873))
 * share the environment empty container check ([#17647](https://github.com/morluto/rea/issues/17647)) ([1de91a4](https://github.com/morluto/rea/commit/1de91a40c913f0d6e554a38ae00688b58347df8f))
+* share the managed signature limitation predicate ([#17778](https://github.com/morluto/rea/issues/17778)) ([f458167](https://github.com/morluto/rea/commit/f458167332e4fb3b531b2a6081c2efd7f1eee7bb))
 * share the plist scalar limitation check ([#17625](https://github.com/morluto/rea/issues/17625)) ([5a54121](https://github.com/morluto/rea/commit/5a54121ff5d491d45f77c8cad86fc3e3903da520))
 * share unknown toolchain verdict construction ([#17757](https://github.com/morluto/rea/issues/17757)) ([f196a5e](https://github.com/morluto/rea/commit/f196a5e46de55d2692b5167adb049513de3c9565))
 * share web inference source locations ([#17673](https://github.com/morluto/rea/issues/17673)) ([c8cc947](https://github.com/morluto/rea/commit/c8cc94734cb7c8e15eb0d4437ce5b7bbcc0f32b9))
