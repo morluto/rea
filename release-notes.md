@@ -1407,6 +1407,7 @@
 * share nonpartial change graph coverage ([#17717](https://github.com/morluto/rea/issues/17717)) ([74e3395](https://github.com/morluto/rea/commit/74e3395e0ea63a3e493722e363c95454f1fa2a02))
 * share obligation authority reference merges ([#17691](https://github.com/morluto/rea/issues/17691)) ([af3bafd](https://github.com/morluto/rea/commit/af3bafdd089eb65b72bad48707b83a5d57b3900f))
 * share optional provider reporting calls ([#17686](https://github.com/morluto/rea/issues/17686)) ([7682e65](https://github.com/morluto/rea/commit/7682e6562072fc72e08934652f62379a59e60dd8))
+* share ProGuard member projection accounting ([#17998](https://github.com/morluto/rea/issues/17998)) ([2252913](https://github.com/morluto/rea/commit/2252913c0974065a6c79b3d63e6801d2f019f560))
 * share provider observation diagnostics copying ([#17709](https://github.com/morluto/rea/issues/17709)) ([7c35fab](https://github.com/morluto/rea/commit/7c35fab1de2d50e9a252295a9e20c9ca338fd2e0))
 * share reference source basename parsing ([#17692](https://github.com/morluto/rea/issues/17692)) ([7573f7b](https://github.com/morluto/rea/commit/7573f7b832177d7d1fa02837bdeb66ccaee0d0b5))
 * share relationship comparison bucket handling ([#17703](https://github.com/morluto/rea/issues/17703)) ([6f9b4b5](https://github.com/morluto/rea/commit/6f9b4b5f97df5289f1849a4727bd92d9f6be710f))
