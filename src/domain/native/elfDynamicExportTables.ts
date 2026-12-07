@@ -14,6 +14,7 @@ import {
 import { err, ok, type Result } from "../result.js";
 import {
   BinaryFormatFailure,
+  rejectMalformedBinary as malformed,
   BinaryReader,
   BinaryResourceFailure,
   createFileMappingIndex,
@@ -65,10 +66,6 @@ export type ElfExportTableSelection =
       readonly reason: string;
       readonly issues: NativeExportIssue[];
     };
-
-const malformed = (message: string): never => {
-  throw new BinaryFormatFailure("malformed", message);
-};
 
 const exact = (value: bigint, label: string): number => {
   if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))

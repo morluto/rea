@@ -74,6 +74,11 @@ export class BinaryFormatFailure extends ParseFailureError<FormatTargetFailureKi
   }
 }
 
+/** Reject a malformed native structure without more specific source facts. */
+export function rejectMalformedBinary(message: string): never {
+  throw new BinaryFormatFailure("malformed", message);
+}
+
 /** A missing file span is a candidate miss; conflicting owners are malformed. */
 export class BinaryMappingFailure extends BinaryFormatFailure {
   constructor(
