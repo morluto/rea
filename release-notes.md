@@ -2301,6 +2301,7 @@
 * share repeated TypeScript dialect fixture source ([#17639](https://github.com/morluto/rea/issues/17639)) ([995c56c](https://github.com/morluto/rea/commit/995c56c266b407508bf50383dbefec8033895416))
 * share resolved semantic graph fixture relations ([#17630](https://github.com/morluto/rea/issues/17630)) ([fca9b9f](https://github.com/morluto/rea/commit/fca9b9fe7b6fef3c7c2b8594893b58b68e8012af))
 * share retained Evidence diagnostic schema checks ([#17934](https://github.com/morluto/rea/issues/17934)) ([19cd487](https://github.com/morluto/rea/commit/19cd487cd2d94d82131eafbc2eafdcb2a59284aa))
+* share root gzip firmware fixture reports ([#17946](https://github.com/morluto/rea/issues/17946)) ([e12e560](https://github.com/morluto/rea/commit/e12e56084cad90c97e40cd7eef4f68574dc583e2))
 * share saved Evidence view fixtures ([#17700](https://github.com/morluto/rea/issues/17700)) ([0ec5692](https://github.com/morluto/rea/commit/0ec56920d6c55c08bb5869a9d162e03fbf5c141c))
 * share source-map limit response fixtures ([#17690](https://github.com/morluto/rea/issues/17690)) ([7d1bc46](https://github.com/morluto/rea/commit/7d1bc460fbc5e187cca705e1aac4d2a8b9c048fd))
 * share stale Claude package registration fixtures ([#17876](https://github.com/morluto/rea/issues/17876)) ([f8cf809](https://github.com/morluto/rea/commit/f8cf809fe7167936ab94420aa33c56abacb90188))
