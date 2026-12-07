@@ -9,7 +9,7 @@ import type {
   ApplicationNode,
 } from "./javascriptApplicationGraphSchemas.js";
 import type { ApplicationGraphEvidence } from "./javascriptApplicationEvidenceSchemas.js";
-import { uniqueSorted } from "../canonicalOrdering.js";
+import { uniqueSorted, uniqueSortedBy } from "../canonicalOrdering.js";
 import { joinCoverageStatus } from "../coverage.js";
 import { applicationCoverageKnowledge } from "./javascriptApplicationEvidenceSchemas.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
@@ -223,6 +223,4 @@ const combineOmittedCounts = (left: number | null, right: number | null) =>
   left === null || right === null ? null : left + right;
 
 const uniqueEdges = (edges: readonly ApplicationEdge[]): ApplicationEdge[] =>
-  [...new Map(edges.map((edge) => [edge.edge_id, edge])).values()].sort(
-    (left, right) => compareUnicodeCodePoints(left.edge_id, right.edge_id),
-  );
+  uniqueSortedBy(edges, ({ edge_id }) => edge_id);
