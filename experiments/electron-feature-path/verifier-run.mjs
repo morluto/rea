@@ -1,5 +1,7 @@
 import { parseEvidence } from "../../dist/domain/evidence.js";
 import { electronActiveObservationResultSchema } from "../../dist/domain/javascript/electronActiveObservation.js";
+import { DarwinProcessOwnershipInspectionError } from "../../dist/process/DarwinProcessRunTokenReader.js";
+import { processInspectionCleanupFailures } from "../../dist/process/ProcessInspectionCleanup.js";
 import { requireMcpToolError } from "../../scripts/lib/mcp-verifier-results.mjs";
 
 // An unresolved Promise alone does not keep Node alive when all resource
@@ -47,6 +49,21 @@ export function createVerifierRun({
   let cleanupUnsafe = false;
   let unsafeReply;
   const failures = [];
+  const inspectionCleanup = new Map();
+  const inspect = async (action) => {
+    try {
+      return await action();
+    } catch (cause) {
+      for (const failure of processInspectionCleanupFailures(cause)) {
+        const owner =
+          failure instanceof DarwinProcessOwnershipInspectionError
+            ? failure.cleanupOwner
+            : failure.owner;
+        inspectionCleanup.set(owner ?? failure, { owner, failure });
+      }
+      throw cause;
+    }
+  };
   const recordFailure = (stage, cause) => {
     failures.push({ stage, cause });
     // Reporting is observational; even a broken diagnostic sink cannot release ownership.
@@ -67,7 +84,10 @@ export function createVerifierRun({
     if (!cleanupUnsafe) unsafeReply = previousUnsafeReply;
     return facts;
   };
-  const mustRetain = () => cleanupUnsafe || !lifecycle.state().safe_to_close;
+  const mustRetain = () =>
+    cleanupUnsafe ||
+    inspectionCleanup.size > 0 ||
+    !lifecycle.state().safe_to_close;
   const attempt = async (stage, action, ownsResource = false) => {
     try {
       return { ok: true, value: await action() };
@@ -89,6 +109,17 @@ export function createVerifierRun({
       // Resolve inspector ownership before releasing the last server handle;
       // diagnostics must reflect any failure of this cleanup too.
       await attempt("close-inspector", closeHost, true);
+      for (const [key, { owner, failure }] of inspectionCleanup) {
+        await attempt(
+          "close-inspector-resource",
+          async () => {
+            if (owner === undefined) throw failure;
+            await owner.close();
+            inspectionCleanup.delete(key);
+          },
+          true,
+        );
+      }
       if (!mustRetain()) {
         await attempt("close-client", closeClient, true);
         if (!mustRetain())
@@ -105,6 +136,7 @@ export function createVerifierRun({
     }
   };
   return {
+    inspect,
     observeReply,
     recordFailure,
     diagnostic,

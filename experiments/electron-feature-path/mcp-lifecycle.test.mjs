@@ -4,6 +4,7 @@ import test from "node:test";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { createMcpSchemaValidation } from "../../tests/fixtures/mcpSchemaValidation.ts";
 import { createMcpLifecycle } from "./mcp-lifecycle.mjs";
 
 const deferred = () => {
@@ -155,24 +156,27 @@ const suppressedReplyHarness = async (context) => {
       return { content: [{ type: "text", text: "work drained" }] };
     },
   );
-  const client = new Client({
-    name: "cancel-suppression-client",
-    version: "1",
-  });
+  const client = new Client(
+    { name: "cancel-suppression-client", version: "1" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
   const [transport, serverTransport] = InMemoryTransport.createLinkedPair();
   const serverSend = serverTransport.send.bind(serverTransport);
   serverTransport.send = async (message, ...options) => {
     serverMessages.push(message);
     return serverSend(message, ...options);
   };
-  await server.connect(serverTransport);
-  await client.connect(transport);
   context.after(async () => {
     releaseWork.resolve();
     verifyOwnership.resolve();
-    await client.close();
-    await server.close();
+    try {
+      await client.close();
+    } finally {
+      await server.close();
+    }
   });
+  await server.connect(serverTransport);
+  await client.connect(transport);
   const callTool = client.callTool.bind(client);
   client.callTool = (params, options) => {
     const pending = callTool(params, options);

@@ -106,8 +106,7 @@ const client = new Client({
   name: "rea-feature-path-experiment",
   version: "1",
 });
-await prepareProcessOwnershipInspection();
-const captureBaseline = await systemProcessOwnershipHost.captureBaseline();
+let captureBaseline;
 const observeFixtureOwnership = async () => {
   const bytes = await readFile(join(output, "ownership.json"));
   const ownership = z
@@ -122,11 +121,13 @@ const observeFixtureOwnership = async () => {
     processGroupId: ownership.launcher_pid,
     evidenceOwner: new ProcessOwnershipEvidenceOwner(),
   };
-  await verifyNoTokenOwnedProcesses(
-    ownership.run_id,
-    systemProcessOwnershipHost,
-    captureBaseline,
-    relation,
+  await run.inspect(() =>
+    verifyNoTokenOwnedProcesses(
+      ownership.run_id,
+      systemProcessOwnershipHost,
+      captureBaseline,
+      relation,
+    ),
   );
   assert.ok(
     relation.evidenceOwner.candidates.some(
@@ -171,13 +172,15 @@ const lifecycle = createMcpLifecycle({
     assert.ok(readyOwnership, "Live fixture ownership was not observed");
     const { ownership, ownership_sha256, live_ownership_coverage, relation } =
       await readyOwnership;
-    await prepareProcessOwnershipInspection();
-    const check = await verifyNoTokenOwnedProcesses(
-      ownership.run_id,
-      systemProcessOwnershipHost,
-      captureBaseline,
-      relation,
-    );
+    const check = await run.inspect(async () => {
+      await prepareProcessOwnershipInspection();
+      return verifyNoTokenOwnedProcesses(
+        ownership.run_id,
+        systemProcessOwnershipHost,
+        captureBaseline,
+        relation,
+      );
+    });
     await run.diagnostic("cancellation-process-check.json", () =>
       JSON.stringify(check),
     );
@@ -215,7 +218,7 @@ const run = createVerifierRun({
   reportRetention: () => {
     process.exitCode = 1;
     console.error(
-      `Cleanup unverified; retaining the owned MCP server connection. Diagnostics: ${output}`,
+      `Cleanup unverified. The verifier is retaining ownership. Diagnostics are in ${output}`,
     );
   },
   onFailure: (stage, cause) => {
@@ -229,6 +232,10 @@ process.on("SIGINT", cancel);
 process.on("SIGTERM", cancel);
 
 try {
+  captureBaseline = await run.inspect(async () => {
+    await prepareProcessOwnershipInspection();
+    return systemProcessOwnershipHost.captureBaseline();
+  });
   lifecycle.throwIfCancelled();
   await client.connect(transport);
   lifecycle.throwIfCancelled();

@@ -4,6 +4,7 @@ import test from "node:test";
 import { promisify } from "node:util";
 import { createEvidence } from "../../dist/domain/evidence.js";
 import { unknownTarget } from "../../dist/domain/targetIdentity.js";
+import { DarwinProcessOwnershipInspectionError } from "../../dist/process/DarwinProcessRunTokenReader.js";
 import { createVerifierRun } from "./verifier-run.mjs";
 
 const errorReply = (code = "cleanup_incomplete") => ({
@@ -94,6 +95,42 @@ const harness = (overrides = {}) => {
   });
   return { run, calls };
 };
+
+for (const retryFails of [false, true]) {
+  test(`inspector preparation retains its cleanup owner when the retry ${retryFails ? "fails" : "succeeds"}`, async () => {
+    const { run, calls } = harness();
+    const retryFailure = new Error("Inspector helper directory is still held");
+    const preparation = new DarwinProcessOwnershipInspectionError(
+      "Inspector preparation failed",
+      {
+        cleanupOwner: {
+          close: async () => {
+            calls.push("retry-inspection-cleanup");
+            if (retryFails) throw retryFailure;
+          },
+        },
+      },
+    );
+    await assert.rejects(
+      run.inspect(async () => {
+        throw preparation;
+      }),
+      (cause) => cause === preparation,
+    );
+    assert.equal(run.state().must_retain, true);
+    await run.finalize(async () => {});
+    assert.equal(run.state().must_retain, retryFails);
+    assert.equal(run.state().cleanup_unverified, retryFails);
+    assert.deepEqual(calls, [
+      "inspector",
+      "retry-inspection-cleanup",
+      ...(retryFails
+        ? ["report-retention", "retain"]
+        : ["client", "transport"]),
+    ]);
+    if (retryFails) assert.equal(run.state().failures[0].cause, retryFailure);
+  });
+}
 
 test("cleanup_incomplete is owned before an ENOSPC reply artifact can fail", async () => {
   const noSpace = Object.assign(new Error("No space for the raw reply"), {
