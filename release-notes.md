@@ -1301,6 +1301,7 @@
 * share source-to-bundle path matching ([#17735](https://github.com/morluto/rea/issues/17735)) ([66d6026](https://github.com/morluto/rea/commit/66d6026e70037523e7d523501d3fc85e63483873))
 * share the environment empty container check ([#17647](https://github.com/morluto/rea/issues/17647)) ([1de91a4](https://github.com/morluto/rea/commit/1de91a40c913f0d6e554a38ae00688b58347df8f))
 * share the plist scalar limitation check ([#17625](https://github.com/morluto/rea/issues/17625)) ([5a54121](https://github.com/morluto/rea/commit/5a54121ff5d491d45f77c8cad86fc3e3903da520))
+* share unknown toolchain verdict construction ([#17757](https://github.com/morluto/rea/issues/17757)) ([f196a5e](https://github.com/morluto/rea/commit/f196a5e46de55d2692b5167adb049513de3c9565))
 * share web inference source locations ([#17673](https://github.com/morluto/rea/issues/17673)) ([c8cc947](https://github.com/morluto/rea/commit/c8cc94734cb7c8e15eb0d4437ce5b7bbcc0f32b9))
 * share ZIP truncation checks ([#17679](https://github.com/morluto/rea/issues/17679)) ([b1be162](https://github.com/morluto/rea/commit/b1be16240477730f9a31d9d22612b4d03beae7f0))
 * **shortcut:** share evidence range selection ([#15681](https://github.com/morluto/rea/issues/15681)) ([1ff9d32](https://github.com/morluto/rea/commit/1ff9d32b355891ad8da30e190d1668cf68dc76b5))
