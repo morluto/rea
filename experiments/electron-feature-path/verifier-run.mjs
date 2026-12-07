@@ -40,6 +40,7 @@ export function createVerifierRun({
   lifecycle,
   closeClient,
   closeTransport,
+  settleInspection,
   closeHost,
   writeArtifact,
   retainOwner,
@@ -87,8 +88,9 @@ export function createVerifierRun({
   };
   const cleanupUnverified = () =>
     cleanupUnsafe || inspectorCleanupPending || inspectionCleanup.size > 0;
-  const mustRetain = () =>
-    cleanupUnverified() || !lifecycle.state().safe_to_close;
+  const canReleaseTransport = () =>
+    !cleanupUnsafe && lifecycle.state().safe_to_close;
+  const mustRetain = () => cleanupUnverified() || !canReleaseTransport();
   const attempt = async (stage, action, ownsResource = false) => {
     try {
       return { ok: true, value: await action() };
@@ -105,33 +107,32 @@ export function createVerifierRun({
     attempt(`artifact:${name}`, async () =>
       writeArtifact(name, await produceBytes()),
     );
+  const closeInspector = async () => {
+    inspectorCleanupPending = !(await attempt("close-inspector", closeHost)).ok;
+    const pendingResources = inspectionCleanup.size;
+    for (const [key, { owner, failure }] of inspectionCleanup) {
+      await attempt("close-inspector-resource", async () => {
+        if (owner === undefined) throw failure;
+        await owner.close();
+        inspectionCleanup.delete(key);
+      });
+    }
+    if (inspectorCleanupPending && inspectionCleanup.size < pendingResources) {
+      // A released preparation resource can unblock the inspector's close.
+      inspectorCleanupPending = !(
+        await attempt("retry-close-inspector", closeHost)
+      ).ok;
+    }
+  };
   const finalize = async (writeDiagnostics) => {
     try {
-      // Resolve inspector ownership before releasing the last server handle;
-      // diagnostics must reflect any failure of this cleanup too.
-      inspectorCleanupPending = !(await attempt("close-inspector", closeHost))
-        .ok;
-      const pendingResources = inspectionCleanup.size;
-      for (const [key, { owner, failure }] of inspectionCleanup) {
-        await attempt("close-inspector-resource", async () => {
-          if (owner === undefined) throw failure;
-          await owner.close();
-          inspectionCleanup.delete(key);
-        });
-      }
-      if (
-        inspectorCleanupPending &&
-        inspectionCleanup.size < pendingResources
-      ) {
-        // A released preparation resource can unblock the inspector's close.
-        inspectorCleanupPending = !(
-          await attempt("retry-close-inspector", closeHost)
-        ).ok;
-      }
-      if (!mustRetain()) {
+      await attempt("settle-inspection", settleInspection, true);
+      if (canReleaseTransport()) {
         await attempt("close-client", closeClient, true);
-        if (!mustRetain())
+        if (canReleaseTransport())
           await attempt("close-transport", closeTransport, true);
+        // The transport uses this inspector to verify its own process cleanup.
+        if (canReleaseTransport()) await closeInspector();
       }
       await attempt("diagnostics", writeDiagnostics);
     } finally {

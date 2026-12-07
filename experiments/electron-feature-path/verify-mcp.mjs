@@ -166,7 +166,7 @@ const transport = await createOwnedMcpStdioTransport(
     env: { PATH: process.env.PATH ?? "", REA_LOG_LEVEL: "silent" },
     sweepTokenOwnedProcesses: true,
   },
-  { onStderr: stderr.append },
+  { built: true, onStderr: stderr.append },
 );
 const lifecycle = createMcpLifecycle({
   client,
@@ -216,14 +216,11 @@ const run = createVerifierRun({
   lifecycle,
   closeClient: () => client.close(),
   closeTransport: () => transport.close(),
-  closeHost: async () => {
+  settleInspection: async () => {
     fixtureReadiness.abort();
-    try {
-      await readinessTask;
-    } finally {
-      await systemProcessOwnershipHost.close?.();
-    }
+    await readinessTask;
   },
+  closeHost: () => systemProcessOwnershipHost.close?.(),
   writeArtifact: (name, bytes) =>
     writeFile(join(output, name), bytes, { flag: "wx" }),
   // Keep the process and connection available for manual recovery even if

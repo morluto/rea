@@ -87,6 +87,7 @@ const harness = (overrides = {}) => {
     lifecycle: { state: () => ({ safe_to_close: true }) },
     closeClient: async () => calls.push("client"),
     closeTransport: async () => calls.push("transport"),
+    settleInspection: async () => {},
     closeHost: async () => calls.push("inspector"),
     writeArtifact: async (name) => calls.push(`write:${name}`),
     retainOwner: async () => calls.push("retain"),
@@ -122,18 +123,18 @@ for (const retryFails of [false, true]) {
     assert.equal(run.state().must_retain, retryFails);
     assert.equal(run.state().cleanup_unverified, retryFails);
     assert.deepEqual(calls, [
+      "client",
+      "transport",
       "inspector",
       "retry-inspection-cleanup",
-      ...(retryFails
-        ? ["report-retention", "retain"]
-        : ["client", "transport"]),
+      ...(retryFails ? ["report-retention", "retain"] : []),
     ]);
     if (retryFails) assert.equal(run.state().failures[0].cause, retryFailure);
   });
 }
 
 for (const captureCleanupUnknown of [false, true]) {
-  test(`releasing the helper lets the inspector close without erasing ${captureCleanupUnknown ? "pending" : "verified"} capture cleanup`, async () => {
+  test(`inspector cleanup respects ${captureCleanupUnknown ? "pending" : "verified"} capture cleanup`, async () => {
     const helperCloseError = new Error("Inspector helper is temporarily held");
     let helperCloses = 0;
     const helper = {
@@ -163,17 +164,20 @@ for (const captureCleanupUnknown of [false, true]) {
     }
     await run.finalize(async () => {});
     assert.equal(run.state().cleanup_unverified, captureCleanupUnknown);
-    assert.deepEqual(calls, [
-      "inspector",
-      "close-helper",
-      "close-helper",
-      "inspector",
-      "close-helper",
-      ...(captureCleanupUnknown
-        ? ["report-retention", "retain"]
-        : ["client", "transport"]),
-    ]);
-    assert.equal(run.state().failures[0].cause, helperCloseError);
+    if (captureCleanupUnknown) {
+      assert.deepEqual(calls, ["report-retention", "retain"]);
+    } else {
+      assert.deepEqual(calls, [
+        "client",
+        "transport",
+        "inspector",
+        "close-helper",
+        "close-helper",
+        "inspector",
+        "close-helper",
+      ]);
+      assert.equal(run.state().failures[0].cause, helperCloseError);
+    }
   });
 }
 
@@ -199,7 +203,7 @@ test("cleanup_incomplete is owned before an ENOSPC reply artifact can fail", asy
   assert.equal(facts.error.code, "cleanup_incomplete");
   assert.equal(run.state().failures[0].cause, noSpace);
   await run.finalize(async () => {});
-  assert.deepEqual(calls, ["inspector", "report-retention", "retain"]);
+  assert.deepEqual(calls, ["report-retention", "retain"]);
 });
 
 for (const [label, reply] of [
@@ -222,7 +226,7 @@ for (const [label, reply] of [
     assert.equal(run.state().cleanup_unverified, true);
     assert.equal(run.unsafeReply().reply, reply);
     await run.finalize(async () => {});
-    assert.deepEqual(calls, ["inspector", "report-retention", "retain"]);
+    assert.deepEqual(calls, ["report-retention", "retain"]);
   });
 }
 
@@ -240,11 +244,10 @@ test("later normal replies cannot clear a retained incomplete cleanup", async ()
   assert.equal(run.state().must_retain, true);
   assert.equal(run.unsafeReply().reply, original);
   await run.finalize(async () => {});
-  assert.deepEqual(calls, ["inspector", "report-retention", "retain"]);
+  assert.deepEqual(calls, ["report-retention", "retain"]);
 });
 
 test("independent diagnostic, reporting and inspector failures cannot bypass retain", async () => {
-  const raw = errorReply();
   const artifactError = new Error("artifact sink failed");
   const inspectorError = new Error("inspector cleanup failed");
   const reportingError = new Error("retention reporting failed");
@@ -265,13 +268,18 @@ test("independent diagnostic, reporting and inspector failures cannot bypass ret
       throw observerError;
     },
   });
-  run.observeReply("capture_electron_scenario", raw);
+  run.observeReply("capture_electron_scenario", captureReply());
   await run.finalize(async () => {
     await run.diagnostic("stderr.txt", () => Buffer.from("stderr"));
     await run.diagnostic("lifecycle.json", () => "{}");
   });
-  assert.deepEqual(calls, ["inspector", "report-retention", "retain"]);
-  assert.equal(run.unsafeReply().reply, raw);
+  assert.deepEqual(calls, [
+    "client",
+    "transport",
+    "inspector",
+    "report-retention",
+    "retain",
+  ]);
   const failures = run.state().failures;
   assert.deepEqual(
     failures
@@ -290,7 +298,7 @@ test("independent diagnostic, reporting and inspector failures cannot bypass ret
   );
 });
 
-test("throwing diagnostics still reach inspector cleanup and final retention", async () => {
+test("throwing diagnostics preserve both owners while transport cleanup is unverified", async () => {
   const diagnosticsError = new Error("Cannot produce diagnostic bytes");
   const { run, calls } = harness({
     lifecycle: { state: () => ({ safe_to_close: false }) },
@@ -298,12 +306,20 @@ test("throwing diagnostics still reach inspector cleanup and final retention", a
   await run.finalize(async () => {
     throw diagnosticsError;
   });
-  assert.deepEqual(calls, ["inspector", "report-retention", "retain"]);
+  assert.deepEqual(calls, ["report-retention", "retain"]);
   assert.equal(run.state().failures[0].cause, diagnosticsError);
 });
 
-test("a fully parsed successful capture closes owned resources without retaining", async () => {
-  const { run, calls } = harness();
+test("a verified capture waits for transport cleanup before releasing its inspector", async () => {
+  const startedClose = Promise.withResolvers();
+  const completedClose = Promise.withResolvers();
+  const { run, calls } = harness({
+    closeTransport: async () => {
+      calls.push("transport");
+      startedClose.resolve();
+      await completedClose.promise;
+    },
+  });
   const reply = captureReply();
   const facts = run.observeReply("capture_electron_scenario", reply);
   assert.equal(
@@ -312,19 +328,23 @@ test("a fully parsed successful capture closes owned resources without retaining
   );
   assert.equal(run.state().must_retain, false);
   assert.equal(run.unsafeReply(), undefined);
-  await run.finalize(async () => {
+  const finalized = run.finalize(async () => {
     await run.diagnostic("lifecycle.json", () => "{}");
   });
+  await startedClose.promise;
+  assert.deepEqual(calls, ["client", "transport"]);
+  completedClose.resolve();
+  await finalized;
   assert.deepEqual(calls, [
-    "inspector",
     "client",
     "transport",
+    "inspector",
     "write:lifecycle.json",
   ]);
   assert.deepEqual(run.state().failures, []);
 });
 
-test("a client-close failure preserves ownership and skips forced transport close", async () => {
+test("a client-close failure retains the transport and its inspector", async () => {
   const closeError = new Error("client close failed");
   const { run, calls } = harness({
     closeClient: async () => {
@@ -333,17 +353,12 @@ test("a client-close failure preserves ownership and skips forced transport clos
     },
   });
   await run.finalize(async () => {});
-  assert.deepEqual(calls, [
-    "inspector",
-    "client",
-    "report-retention",
-    "retain",
-  ]);
+  assert.deepEqual(calls, ["client", "report-retention", "retain"]);
   assert.equal(run.state().failures[0].cause, closeError);
   assert.equal(run.state().must_retain, true);
 });
 
-test("inspector failure keeps the server open and is present in final diagnostics", async () => {
+test("inspector cleanup failure stays owned after transport close and appears in diagnostics", async () => {
   const closeError = new Error("inspector cleanup failed");
   let diagnosticState;
   const { run, calls } = harness({
@@ -361,6 +376,8 @@ test("inspector failure keeps the server open and is present in final diagnostic
     await run.diagnostic("lifecycle.json", () => JSON.stringify(run.state()));
   });
   assert.deepEqual(calls, [
+    "client",
+    "transport",
     "inspector",
     "write:lifecycle.json",
     "report-retention",
@@ -383,6 +400,7 @@ test("the real retention owner keeps Node alive without other referenced handles
       lifecycle: { state: () => ({ safe_to_close: true }) },
       closeClient: async () => { events.push("client"); },
       closeTransport: async () => { events.push("transport"); },
+      settleInspection: async () => {},
       closeHost: async () => {
         events.push("inspector");
         throw new Error("Inspector directory cleanup failed");
@@ -400,6 +418,11 @@ test("the real retention owner keeps Node alive without other referenced handles
     ["--input-type=module", "--eval", program],
     { timeout: 5000, maxBuffer: 8192 },
   );
-  assert.deepEqual(JSON.parse(stdout), ["inspector", "retain"]);
+  assert.deepEqual(JSON.parse(stdout), [
+    "client",
+    "transport",
+    "inspector",
+    "retain",
+  ]);
   assert.equal(stderr, "");
 });
