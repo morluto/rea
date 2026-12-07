@@ -46,6 +46,7 @@ import {
 import {
   decodeDfm,
   dfmEventHandlers,
+  dfmHandlerNames,
   DFM_INSPECTION_FAILED,
   DFM_SIGNATURE,
   type DfmBudget,
@@ -57,6 +58,7 @@ import {
   type DelphiVmtScan,
   type DelphiImageSegment,
 } from "../../domain/native/delphiVmt.js";
+import { DelphiClassIndex } from "./delphiClassIndex.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 const OPERATION = "inspect_delphi_binary";
@@ -250,7 +252,12 @@ const inspectSource = async (
    * inspection has not reached is reported as unfinished with
    * `inspection_failed`, so a later read failure keeps these facts.
    */
+  /** Decoded forms with a validated root class whose handlers are not bound yet. */
+  const unbound: { readonly at: number; readonly root: DelphiClass }[] = [];
+  /** Binds every form in `unbound` in one pass over the classes. */
+  let bindHandlers = () => {};
   const assemble = (): DelphiBinaryReport => {
+    bindHandlers();
     const unread = formRanges.slice(forms.length).map((range): DfmForm => ({
       ...range,
       status: "not_decoded",
@@ -346,10 +353,20 @@ const inspectSource = async (
   );
   scan = { ...classes, sections: segments.map((segment) => segment.name) };
 
-  const index = new DelphiClassIndex(
-    classes.classes,
-    input.max_handler_lookups,
-  );
+  const index = new DelphiClassIndex(classes.classes);
+  bindHandlers = () => {
+    const queries = unbound.map(({ at, root }) => ({
+      root,
+      names: dfmHandlerNames(forms[at]!),
+    }));
+    const answers = index.nearestDeclarations(queries);
+    for (const [position, { at }] of unbound.entries())
+      forms[at] = {
+        ...forms[at]!,
+        event_handlers: dfmEventHandlers(forms[at]!, answers[position]!),
+      };
+    unbound.length = 0;
+  };
   let spent: DfmForm["stop_reason"] = null;
   for (const range of formRanges) {
     signal?.throwIfAborted();
@@ -380,156 +397,17 @@ const inspectSource = async (
     )
       spent = decoded.stop_reason;
     const root = index.formClass(decoded.root_class);
-    if (root === undefined) {
-      forms.push({
-        ...range,
-        ...decoded,
-        root_class_vmt_rva: null,
-        event_handlers: [],
-      });
-      continue;
-    }
-    const methods = index.inheritedMethods(root);
-    const event_handlers = dfmEventHandlers(decoded, methods);
-    // A decoding stop came first and already marks the form partial.
-    const lookupStop = methods.stopped && decoded.stop_reason === null;
     forms.push({
       ...range,
       ...decoded,
-      ...(lookupStop
-        ? {
-            status: decoded.status === "decoded" ? "stopped" : decoded.status,
-            stop_reason: "max_handler_lookups",
-          }
-        : {}),
-      root_class_vmt_rva: root.vmt_rva,
-      event_handlers,
+      root_class_vmt_rva: root?.vmt_rva ?? null,
+      event_handlers: [],
     });
+    if (root !== undefined) unbound.push({ at: forms.length - 1, root });
   }
 
   return assemble();
 };
-
-/**
- * Validated classes indexed once per inspection. Each published method name
- * maps to the classes that declare it, so the index holds one entry per method
- * already counted by `max_published_members`. A form's handler lookup walks
- * its root's parent chain once and then inspects only the declarations of
- * each distinct handler name; a name no class declares costs one map lookup.
- * Chain steps and inspected declarations draw on one `max_handler_lookups`
- * allowance shared by every form, so many forms over a deep hierarchy whose
- * classes all declare the same names cannot multiply the work unbounded.
- */
-class DelphiClassIndex {
-  readonly #byRva: ReadonlyMap<number, DelphiClass>;
-  /** Classes by name; null marks a name more than one class carries. */
-  readonly #byName = new Map<string, DelphiClass | null>();
-  /** Lowercase method name to each declaring class and its first declaration's RVA. */
-  readonly #declarations = new Map<
-    string,
-    { readonly owner: DelphiClass; readonly rva: number }[]
-  >();
-  /** Class checks left for every form's handler lookups. */
-  #allowance: number;
-
-  constructor(classes: readonly DelphiClass[], allowance: number) {
-    this.#allowance = allowance;
-    this.#byRva = new Map(classes.map((entry) => [entry.vmt_rva, entry]));
-    for (const entry of classes) {
-      this.#byName.set(entry.name, this.#byName.has(entry.name) ? null : entry);
-      const declared = new Set<string>();
-      for (const method of entry.published_methods) {
-        const key = method.name.toLowerCase();
-        if (declared.has(key)) continue;
-        declared.add(key);
-        const list = this.#declarations.get(key);
-        if (list === undefined)
-          this.#declarations.set(key, [{ owner: entry, rva: method.rva }]);
-        else list.push({ owner: entry, rva: method.rva });
-      }
-    }
-  }
-
-  /** The one validated class a form's root object names; ambiguous names bind nothing. */
-  formClass(name: string | null): DelphiClass | undefined {
-    return name === null ? undefined : (this.#byName.get(name) ?? undefined);
-  }
-
-  /**
-   * Published methods of `root` and its resolved ancestors; the nearest
-   * declaration wins. The lookup is meant for one form: it keeps the root's
-   * chain and each distinct name's answer only while that form binds. Once
-   * the shared allowance cannot pay for a lookup, `get` answers undefined
-   * for every name it has not answered yet and `stopped` turns true.
-   */
-  inheritedMethods(root: DelphiClass): {
-    get(name: string): number | undefined;
-    readonly stopped: boolean;
-  } {
-    let chain: Map<DelphiClass, number> | null | undefined;
-    let stopped = false;
-    const answers = new Map<string, number | undefined>();
-    return {
-      get stopped() {
-        return stopped;
-      },
-      get: (name) => {
-        const key = name.toLowerCase();
-        if (answers.has(key)) return answers.get(key);
-        const declarations = this.#declarations.get(key);
-        let rva: number | undefined;
-        if (declarations !== undefined) {
-          if (stopped) return undefined;
-          chain ??= this.#chain(root);
-          if (chain === null || !this.#charge(declarations.length)) {
-            stopped = true;
-            return undefined;
-          }
-          let nearest = Number.POSITIVE_INFINITY;
-          for (const { owner, rva: candidate } of declarations) {
-            const depth = chain.get(owner);
-            if (depth !== undefined && depth < nearest) {
-              nearest = depth;
-              rva = candidate;
-            }
-          }
-        }
-        answers.set(key, rva);
-        return rva;
-      },
-    };
-  }
-
-  /** Spends `units` of the shared allowance; false when it cannot pay. */
-  #charge(units: number): boolean {
-    if (units > this.#allowance) {
-      this.#allowance = 0;
-      return false;
-    }
-    this.#allowance -= units;
-    return true;
-  }
-
-  /**
-   * `root` and its resolved ancestors by distance from `root`; a parent cycle
-   * ends the walk. Null when the allowance runs out before the chain ends.
-   */
-  #chain(root: DelphiClass): Map<DelphiClass, number> | null {
-    const chain = new Map<DelphiClass, number>();
-    for (
-      let current: DelphiClass | undefined = root;
-      current !== undefined && !chain.has(current);
-      current =
-        current.parent.status === "resolved"
-          ? this.#byRva.get(current.parent.vmt_rva)
-          : undefined
-    ) {
-      if (!this.#charge(1)) return null;
-      chain.set(current, chain.size);
-    }
-    return chain;
-  }
-}
 
 const delphiBinaryFailure = (
   cause: unknown,

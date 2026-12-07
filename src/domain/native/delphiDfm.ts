@@ -149,7 +149,6 @@ export const DFM_STOP_REASONS = [
   "max_form_objects",
   "max_form_properties",
   "nesting_depth",
-  "max_handler_lookups",
 ] as const;
 export type DfmStopReason = (typeof DFM_STOP_REASONS)[number];
 /** Forms left unread when a later read of the inspection failed. */
@@ -169,8 +168,7 @@ export const dfmFormSchema = z.strictObject({
   bytes: uint,
   /**
    * `decoded`: the whole stream; `malformed`: decoding failed at `error`;
-   * `stopped`: a budget in `stop_reason` ended decoding or, for
-   * `max_handler_lookups`, event-handler binding; `not_decoded`: a
+   * `stopped`: a budget in `stop_reason` ended decoding; `not_decoded`: a
    * budget was spent by earlier forms, or (`inspection_failed`) the
    * inspection failed before this form was read and the report is the
    * failure's partial observation. Objects read before a stop or failure are
@@ -571,6 +569,21 @@ export const decodeDfm = (
  * which the class publishes; other idents (enumerations, component
  * references) name no published method.
  */
+/** Lowercase ident property values of a form: the names its handlers may bind. */
+export const dfmHandlerNames = (
+  form: Pick<DfmForm, "objects" | "collection_items">,
+): Set<string> => {
+  const names = new Set<string>();
+  for (const list of [
+    ...form.objects.map((entry) => entry.properties),
+    ...form.collection_items.map((item) => item.properties),
+  ])
+    for (const property of list)
+      if (property.value.type === "ident")
+        names.add(property.value.value.toLowerCase());
+  return names;
+};
+
 export const dfmEventHandlers = (
   form: Pick<DfmForm, "objects" | "collection_items">,
   methods: { get(name: string): number | undefined },
