@@ -79,6 +79,13 @@ export const macosPkgMetadataSchema = z.strictObject({
     ),
     verification: z.literal("not_verified"),
   }),
+  /** A notarization ticket stapled after the XAR heap; not verified. */
+  stapled_ticket: z
+    .strictObject({
+      offset,
+      length: uint32,
+    })
+    .nullable(),
   archive_kind: z.enum(["product", "component", "unknown"]),
   distribution: z
     .strictObject({

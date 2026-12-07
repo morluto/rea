@@ -38,6 +38,16 @@ algorithm and the embedded certificate subject's and issuer's common names
 through `node:crypto` `X509Certificate`. Verification is always
 `not_verified`.
 
+Coverage is complete only when the heap ranges that the TOC declares account
+for every heap byte: each file's data, each extended attribute's data, the TOC
+checksum, and the signature and x-signature blobs. Bytes after the last range
+or in a gap between ranges leave coverage `unknown`, and a limitation gives
+their size and first file offset. The one exception is a notarization ticket
+that `xcrun stapler staple` appended after the heap: a 16-byte `t8lr`
+terminator trailer, the ticket, and a 16-byte `t8lr` ticket trailer that names
+the ticket length. That layout is accounted for and reported as
+`stapled_ticket` (ticket file offset and length); the ticket is not verified.
+
 Malformed or truncated input keeps what was safely read: a short header, a TOC
 that extends past EOF, a zlib inflate failure, an out-of-bounds heap range, a
 declared extracted-size that disagrees with the decoded member, or garbage
