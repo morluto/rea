@@ -22,16 +22,9 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  boundedViewLimitations,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import { matchingViewFields, pickFields } from "./selectViewRows.js";
-import {
-  byteBoundedItemsPageOwner,
-  selectByteBoundedViewRows,
-  type ByteBoundedPageOwner,
-} from "./byteBoundedViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 
 export const apiContractViewContextSchema = apiContractSchema.omit({
@@ -75,7 +68,7 @@ const readReport = createAnalysisViewResultReader(
 const selectRows = (
   report: ApiContract,
   view: z.output<typeof apiContractViewRequestSchema>,
-  owner: ByteBoundedPageOwner,
+  context: { readonly parent_evidence_id: string },
 ) => {
   const select = <
     Row extends Record<string, unknown>,
@@ -87,7 +80,7 @@ const selectRows = (
     required: Readonly<Record<Key, true>>,
   ) => {
     const fields = [...(view.fields ?? defaults), ...Object.keys(required)];
-    return selectByteBoundedViewRows(
+    return selectViewPageWithSingleRowFallback(
       rows,
       view,
       {
@@ -103,7 +96,8 @@ const selectRows = (
           return selected;
         },
       },
-      owner,
+      context,
+      `OpenAPI ${view.collection}`,
     );
   };
   if (view.collection === "operations") {
@@ -181,15 +175,5 @@ export const projectApiContractView = (
     kind: "api-contract" as const,
     view,
   };
-  const selected = selectRows(
-    parsed.value,
-    view,
-    byteBoundedItemsPageOwner(
-      parent.evidenceId,
-      `OpenAPI ${view.collection}`,
-      envelope,
-    ),
-  );
-  if (!selected.ok) return selected;
-  return ok({ ...envelope, ...selectedViewPage(view.offset, selected.value) });
+  return ok({ ...envelope, ...selectRows(parsed.value, view, envelope) });
 };
