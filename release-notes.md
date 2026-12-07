@@ -1389,6 +1389,7 @@
 * share Interface Builder view pagination ([#17896](https://github.com/morluto/rea/issues/17896)) ([b09be97](https://github.com/morluto/rea/commit/b09be972aa904f36bc2c84e6a0b648653831e0e9))
 * share inventory exact-field matching ([#17689](https://github.com/morluto/rea/issues/17689)) ([8da6008](https://github.com/morluto/rea/commit/8da600899c162e31bf65ae70a009b44a741f5f98))
 * share inventory parent path spelling ([#17938](https://github.com/morluto/rea/issues/17938)) ([8a93a95](https://github.com/morluto/rea/commit/8a93a95523b1c75840955167dc3054f8e2fcf20a))
+* share JavaScript branch reference projection ([#17994](https://github.com/morluto/rea/issues/17994)) ([e2c8942](https://github.com/morluto/rea/commit/e2c8942e7e7360a2a59b5ed9aa97c5872a9ae6bc))
 * share JavaScript fact property projection ([#17649](https://github.com/morluto/rea/issues/17649)) ([fd5e907](https://github.com/morluto/rea/commit/fd5e907f5b703812954e71db786e7afa92a250d2))
 * share JavaScript feature trace fact counts ([#17764](https://github.com/morluto/rea/issues/17764)) ([ef67892](https://github.com/morluto/rea/commit/ef67892c93ad039b19196ede114ba336d83126c3))
 * share JSON control escape lengths ([#17920](https://github.com/morluto/rea/issues/17920)) ([2e417a1](https://github.com/morluto/rea/commit/2e417a14d783d7a11e8dae972bc59fae3a1950aa))
