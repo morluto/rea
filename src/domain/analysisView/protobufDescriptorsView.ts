@@ -97,11 +97,7 @@ export const projectProtobufDescriptorsView = (
           `The summary lists ${String(SUMMARY_MISSING)} of ${String(report.missing_dependencies.length)} missing imports; inspect parent Evidence ${parent.evidenceId} for the rest.`,
         ]
       : []),
-    ...(text.truncated
-      ? [
-          `A name was truncated to fit the summary view; inspect parent Evidence ${parent.evidenceId} for the complete value.`,
-        ]
-      : []),
+    ...text.truncationNotice(parent.evidenceId),
   ];
   return artifactSummaryView(parent, view, {
     operation: "recover_protobuf_descriptors",

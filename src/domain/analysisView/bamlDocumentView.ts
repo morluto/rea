@@ -75,10 +75,9 @@ export const projectBamlDocumentView = (
     summary,
     examined: summary.element_count,
     reportLimitations: report.limitations,
-    requiredLimitations: text.truncated
-      ? [
-          `The class or root type name was truncated to fit the summary view; inspect parent Evidence ${parent.evidenceId} for the complete value.`,
-        ]
-      : [],
+    requiredLimitations: text.truncationNotice(
+      parent.evidenceId,
+      "The class or root type name",
+    ),
   });
 };
