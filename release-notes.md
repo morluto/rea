@@ -1318,6 +1318,8 @@
 * share desktop capture checkpoint names ([#17825](https://github.com/morluto/rea/issues/17825)) ([44d1993](https://github.com/morluto/rea/commit/44d1993978a2ea8a1c3625acbedf1b1d7caf9d34))
 * share desktop export path-list formatting ([#17788](https://github.com/morluto/rea/issues/17788)) ([9a16e7e](https://github.com/morluto/rea/commit/9a16e7ef5875158300915ad9fa73aa385a61dda6))
 * share desktop file presence verdict ([#17774](https://github.com/morluto/rea/issues/17774)) ([537d6fb](https://github.com/morluto/rea/commit/537d6fb8e71395507f90d590985d5554e3d405f5))
+* share desktop own-field lookups ([#17888](https://github.com/morluto/rea/issues/17888)) ([19c2e2a](https://github.com/morluto/rea/commit/19c2e2aba267b4d2e01febe5dcf336d8a0873d06))
+* share desktop text view line extraction ([#17892](https://github.com/morluto/rea/issues/17892)) ([872c965](https://github.com/morluto/rea/commit/872c965e603704183e16aa46c97cbddb1176286b))
 * share GPU view field matching ([#17675](https://github.com/morluto/rea/issues/17675)) ([525e8a0](https://github.com/morluto/rea/commit/525e8a09d7334f9b4457411c279df7b409e42067))
 * share indexed static object classification ([#17744](https://github.com/morluto/rea/issues/17744)) ([af9e86b](https://github.com/morluto/rea/commit/af9e86bf5e92f30fde771e58aa25ca507814864f))
 * share indexed view pagination ([#17732](https://github.com/morluto/rea/issues/17732)) ([eb0e98a](https://github.com/morluto/rea/commit/eb0e98a4accfdc6e64fe21456b3ce097b2ea3a02))
