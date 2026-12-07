@@ -392,15 +392,19 @@ const candidateConfidence = (
   return kinds.has("current-path-suffix") ? "medium" : "low";
 };
 
+const matchesPath = (
+  value: string,
+  source: string,
+  allowSuffix: boolean,
+): boolean => value === source || (allowSuffix && value.endsWith(`/${source}`));
+
 const matchingPaths = (
   sourcePath: string,
   currentPaths: readonly CurrentPath[],
 ): string[] =>
   currentPaths
-    .filter(
-      ({ value, allowSuffix }) =>
-        value === sourcePath ||
-        (allowSuffix && value.endsWith(`/${sourcePath}`)),
+    .filter(({ value, allowSuffix }) =>
+      matchesPath(value, sourcePath, allowSuffix),
     )
     .map(({ value }) => value);
 
@@ -410,18 +414,11 @@ const matchingUnicodePaths = (
 ): string[] => {
   const canonicalSource = sourcePath.normalize("NFC");
   return currentPaths
-    .filter(({ value, allowSuffix }) => {
-      if (
-        value === sourcePath ||
-        (allowSuffix && value.endsWith(`/${sourcePath}`))
-      )
-        return false;
-      const canonicalValue = value.normalize("NFC");
-      return (
-        canonicalValue === canonicalSource ||
-        (allowSuffix && canonicalValue.endsWith(`/${canonicalSource}`))
-      );
-    })
+    .filter(
+      ({ value, allowSuffix }) =>
+        !matchesPath(value, sourcePath, allowSuffix) &&
+        matchesPath(value.normalize("NFC"), canonicalSource, allowSuffix),
+    )
     .map(({ value }) => value);
 };
 
