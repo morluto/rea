@@ -222,12 +222,7 @@ const selectedRows = (
       const order = (index.bySize ??= r.files
         .map((_, i) => i)
         .sort((a, b) => r.files[b]!.size - r.files[a]!.size || a - b));
-      return selectViewRows(
-        order,
-        view,
-        matches === undefined ? undefined : (i) => matches(r.files[i]!),
-        (i) => indexedRow(r.files[i]!, i),
-      );
+      return selectViewRows(r.files, view, matches, indexedRow, order);
     }
     case "derivations":
       return selectViewRows(r.derivations, view, undefined, indexedRow);
