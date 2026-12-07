@@ -17,6 +17,7 @@
     ".": {
       "package-name": "rea-agents",
       "extra-files": [
+        { "type": "generic", "path": ".antigravity-plugin/README.md" },
         { "type": "generic", "path": "docs/getting-started/installation.md" },
         {
           "type": "generic",

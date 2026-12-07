@@ -25,6 +25,7 @@ export function antigravityPluginBundleIssues(options: {
   readonly rootFiles: readonly string[];
   readonly hasLogoFile: boolean;
   readonly hasReadmeFile: boolean;
+  readonly readmeText?: string | undefined;
   readonly hasLauncherFile: boolean;
   readonly agentFrontmatter?: Record<string, unknown> | undefined;
 }): string[];

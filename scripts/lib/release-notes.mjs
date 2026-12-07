@@ -380,6 +380,9 @@ export function verifyReleaseNotes(raw, text, body) {
 const GITHUB_ACTIONS_EXAMPLE = "examples/github-actions/rea-analysis.yml";
 const GITHUB_ACTIONS_EXAMPLE_PIN =
   /(?<=--save-exact rea-agents@)\S+(?= # x-release-please-version$)/mu;
+const ANTIGRAVITY_PLUGIN_README = ".antigravity-plugin/README.md";
+const ANTIGRAVITY_README_PIN =
+  /(?<=npx -y rea-agents@)\S+(?= doctor --json$)/mu;
 
 const VERSION_ONLY_PLUGIN_METADATA = new Set([
   ".antigravity-plugin/plugin.json",
@@ -427,13 +430,19 @@ async function changesOnlyReleaseVersions(run, path, from, to, version) {
   try {
     const before = await run("git", ["show", `${from}:${path}`]);
     const after = await run("git", ["show", `${to}:${path}`]);
-    if (path === GITHUB_ACTIONS_EXAMPLE) {
-      const pin = GITHUB_ACTIONS_EXAMPLE_PIN.exec(before)?.[0];
+    const versionPinPattern =
+      path === GITHUB_ACTIONS_EXAMPLE
+        ? GITHUB_ACTIONS_EXAMPLE_PIN
+        : path === ANTIGRAVITY_PLUGIN_README
+          ? ANTIGRAVITY_README_PIN
+          : undefined;
+    if (versionPinPattern !== undefined) {
+      const pin = versionPinPattern.exec(before)?.[0];
       return (
         pin !== undefined &&
         valid(pin) === pin &&
         pin !== version &&
-        after === before.replace(GITHUB_ACTIONS_EXAMPLE_PIN, version)
+        after === before.replace(versionPinPattern, version)
       );
     }
     return (
@@ -510,7 +519,8 @@ export async function verifyInventoryHistory(run, raw, source) {
       if (allowed.has(path)) continue;
       if (
         (VERSION_ONLY_PLUGIN_METADATA.has(path) ||
-          path === GITHUB_ACTIONS_EXAMPLE) &&
+          path === GITHUB_ACTIONS_EXAMPLE ||
+          path === ANTIGRAVITY_PLUGIN_README) &&
         (await changesOnlyReleaseVersions(
           run,
           path,

@@ -1,8 +1,17 @@
 #!/usr/bin/env node
 
 import { spawn } from "node:child_process";
-import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { basename, delimiter, dirname, join, resolve, win32 } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
@@ -40,7 +49,8 @@ async function resolvePackageEntry(packageRoot, expectedVersion) {
   const mainModulePath = join(packageRoot, "dist/mcp/main.js");
   const cliEntryPath = join(packageRoot, "scripts/rea.mjs");
   const hasBuiltRuntime =
-    (await exists(mainModulePath)) && (await exists(cliEntryPath));
+    (await isRegularFile(mainModulePath)) &&
+    (await isRegularFile(cliEntryPath));
 
   if (manifest.version !== expectedVersion) {
     return { status: "mismatch", hasBuiltRuntime };
@@ -49,59 +59,186 @@ async function resolvePackageEntry(packageRoot, expectedVersion) {
   return { status: "ready", cliEntryPath };
 }
 
-async function exists(path) {
+async function isRegularFile(path) {
   try {
-    await access(path);
-    return true;
+    return (await stat(path)).isFile();
   } catch {
     return false;
   }
 }
 
-async function findNpmCli() {
-  const execDir = dirname(process.execPath);
-  const candidates = [
-    join(execDir, "node_modules", "npm", "bin", "npm-cli.js"),
-    resolve(execDir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"),
+function pathEntries(environment = process.env) {
+  const raw = environment.PATH ?? environment.Path ?? "";
+  return raw
+    .split(delimiter)
+    .map((entry) => entry.trim().replace(/^"+|"+$/gu, ""))
+    .filter((entry) => entry.length > 0);
+}
+
+function npmCliCandidatesForDir(directory) {
+  return [
+    join(directory, "node_modules", "npm", "bin", "npm-cli.js"),
+    resolve(directory, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"),
   ];
-  for (const candidate of candidates) {
-    if (await exists(candidate)) return candidate;
+}
+
+async function findNpmCli(environment = process.env) {
+  for (const candidate of npmCliCandidatesForDir(dirname(process.execPath))) {
+    if (await isRegularFile(candidate)) return candidate;
+  }
+  for (const entry of pathEntries(environment)) {
+    for (const candidate of npmCliCandidatesForDir(entry)) {
+      if (await isRegularFile(candidate)) return candidate;
+    }
   }
   return undefined;
 }
 
-async function installPinnedRuntime(runtimeDir, version) {
-  await mkdir(runtimeDir, { recursive: true });
+function windowsNpmFileNames(environment = process.env) {
+  const rawExt =
+    environment.PATHEXT ?? environment.Pathext ?? ".COM;.EXE;.BAT;.CMD";
+  const allowed = new Set([".com", ".exe", ".bat", ".cmd"]);
+  const names = [];
+  for (const extension of rawExt.split(";")) {
+    const lower = extension.trim().toLowerCase();
+    if (allowed.has(lower)) names.push(`npm${lower}`);
+  }
+  if (!names.includes("npm.cmd")) names.push("npm.cmd");
+  return names;
+}
+
+async function findWindowsNpmCommand(environment = process.env) {
+  const fileNames = windowsNpmFileNames(environment);
+  for (const directory of pathEntries(environment)) {
+    for (const fileName of fileNames) {
+      const candidate = win32.join(directory, fileName);
+      if (await isRegularFile(candidate)) return candidate;
+    }
+  }
+  return undefined;
+}
+
+function isWindowsBatchFile(command) {
+  return /\.(?:bat|cmd)$/iu.test(command);
+}
+
+function hasPercentExpansion(value) {
+  for (let index = 0; index < value.length; index += 1) {
+    if (value[index] !== "%") continue;
+    const next = value.indexOf("%", index + 1);
+    if (next === -1) return false;
+    if (next > index + 1) return true;
+  }
+  return false;
+}
+
+function quoteWindowsBatchToken(value) {
+  if (
+    value.length === 0 ||
+    value.includes("\0") ||
+    value.includes("\r") ||
+    value.includes("\n") ||
+    value.includes('"') ||
+    hasPercentExpansion(value)
+  ) {
+    throw new Error(
+      `Unsupported character in Windows batch invocation argument: ${value}`,
+    );
+  }
+  return `"${value}"`;
+}
+
+function resolveWindowsComSpec(environment = process.env) {
+  const systemRoot = environment.SYSTEMROOT ?? environment.SystemRoot;
+  const comSpec =
+    environment.COMSPEC ??
+    environment.ComSpec ??
+    (systemRoot === undefined
+      ? "C:\\Windows\\System32\\cmd.exe"
+      : win32.join(systemRoot, "System32", "cmd.exe"));
+  if (
+    !win32.isAbsolute(comSpec) ||
+    win32.basename(comSpec).toLowerCase() !== "cmd.exe"
+  ) {
+    throw new Error("Windows ComSpec must be an absolute cmd.exe path.");
+  }
+  return comSpec;
+}
+
+function buildWindowsBatchInvocation(
+  batchPath,
+  npmArgs,
+  environment = process.env,
+) {
+  const joined = [batchPath, ...npmArgs].map(quoteWindowsBatchToken).join(" ");
+  if (hasPercentExpansion(joined)) {
+    throw new Error(
+      "Windows batch command line cannot span percent environment variables.",
+    );
+  }
+  return {
+    command: resolveWindowsComSpec(environment),
+    args: ["/d", "/e:on", "/v:off", "/s", "/c", `"${joined}"`],
+    windowsVerbatimArguments: true,
+  };
+}
+
+async function resolveNpmInvocation(npmArgs, environment = process.env) {
+  const npmCli = await findNpmCli(environment);
+  if (npmCli !== undefined) {
+    return {
+      command: process.execPath,
+      args: [npmCli, ...npmArgs],
+      windowsVerbatimArguments: false,
+    };
+  }
+  if (process.platform === "win32") {
+    const resolved = await findWindowsNpmCommand(environment);
+    if (resolved === undefined) {
+      throw new Error(
+        `Unable to locate npm on PATH (from ${basename(process.execPath)}) to install REA runtime.`,
+      );
+    }
+    if (isWindowsBatchFile(resolved)) {
+      return buildWindowsBatchInvocation(resolved, npmArgs, environment);
+    }
+    return {
+      command: resolved,
+      args: npmArgs,
+      windowsVerbatimArguments: false,
+    };
+  }
+  return {
+    command: "npm",
+    args: npmArgs,
+    windowsVerbatimArguments: false,
+  };
+}
+
+async function runNpmInstall(stagingDir, version) {
+  await writeFile(
+    join(stagingDir, "package.json"),
+    '{\n  "name": "rea-antigravity-plugin-runtime",\n  "private": true\n}\n',
+    "utf8",
+  );
   const npmArgs = [
     "install",
     "--prefix",
-    runtimeDir,
+    stagingDir,
     "--no-save",
     "--omit=dev",
     "--ignore-scripts",
     `rea-agents@${version}`,
   ];
-  const npmCli = await findNpmCli();
-  const isWindows = process.platform === "win32";
-  const command = npmCli ? process.execPath : isWindows ? "npm.cmd" : "npm";
-  const commandArgs = npmCli ? [npmCli, ...npmArgs] : npmArgs;
-  const stagingPackageJson = join(runtimeDir, "package.json");
-  if (!(await exists(stagingPackageJson))) {
-    await writeFile(
-      stagingPackageJson,
-      '{\n  "name": "rea-antigravity-plugin-runtime",\n  "private": true\n}\n',
-      "utf8",
-    );
-  }
-
+  const invocation = await resolveNpmInvocation(npmArgs);
   process.stderr.write(
-    `REA Antigravity plugin installing rea-agents@${version} into ${runtimeDir}...\n`,
+    `REA Antigravity plugin installing rea-agents@${version} into staging...\n`,
   );
 
   await new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn(command, commandArgs, {
-      cwd: runtimeDir,
-      shell: npmCli === undefined && isWindows,
+    const child = spawn(invocation.command, invocation.args, {
+      cwd: stagingDir,
+      windowsVerbatimArguments: invocation.windowsVerbatimArguments,
       // Keep stdout strictly reserved for MCP JSON-RPC framing.
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
@@ -120,10 +257,79 @@ async function installPinnedRuntime(runtimeDir, version) {
     });
   });
 
-  // Clean up transient lockfile if npm created one while staging.
-  await rm(join(runtimeDir, "package-lock.json"), { force: true }).catch(
+  await rm(join(stagingDir, "package-lock.json"), { force: true }).catch(
     () => {},
   );
+}
+
+async function promoteStagedRuntime(
+  stagingDir,
+  runtimesRoot,
+  versionRuntimeDir,
+  version,
+) {
+  try {
+    await rename(stagingDir, versionRuntimeDir);
+    return;
+  } catch {
+    // Another launcher or an incomplete prior directory may already occupy target.
+  }
+
+  const targetPackage = join(versionRuntimeDir, "node_modules", "rea-agents");
+  if ((await resolvePackageEntry(targetPackage, version)).status === "ready") {
+    return;
+  }
+
+  const displacedDir = join(
+    runtimesRoot,
+    `.incomplete-${version}-${process.pid}-${Date.now()}`,
+  );
+  try {
+    await rename(versionRuntimeDir, displacedDir);
+    await rm(displacedDir, { recursive: true, force: true }).catch(() => {});
+  } catch (cause) {
+    if (cause?.code !== "ENOENT") {
+      if (
+        (await resolvePackageEntry(targetPackage, version)).status === "ready"
+      )
+        return;
+      throw cause;
+    }
+  }
+
+  try {
+    await rename(stagingDir, versionRuntimeDir);
+  } catch (cause) {
+    if (
+      (await resolvePackageEntry(targetPackage, version)).status === "ready"
+    ) {
+      return;
+    }
+    throw cause;
+  }
+}
+
+async function installPinnedRuntime(runtimesRoot, versionRuntimeDir, version) {
+  await mkdir(runtimesRoot, { recursive: true });
+  const stagingDir = await mkdtemp(join(runtimesRoot, `.staging-${version}-`));
+  try {
+    await runNpmInstall(stagingDir, version);
+    const stagedPackage = join(stagingDir, "node_modules", "rea-agents");
+    const stagedCheck = await resolvePackageEntry(stagedPackage, version);
+    if (stagedCheck.status !== "ready") {
+      throw new Error(
+        `REA Antigravity plugin failed to prepare rea-agents@${version} in staging.`,
+      );
+    }
+    await promoteStagedRuntime(
+      stagingDir,
+      runtimesRoot,
+      versionRuntimeDir,
+      version,
+    );
+  } finally {
+    await rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 async function launch(version) {
@@ -169,23 +375,30 @@ async function launch(version) {
     );
   }
 
-  const dataRuntimeDir = join(pluginData, "runtime");
-  const dataRuntimePackage = join(dataRuntimeDir, "node_modules", "rea-agents");
+  const runtimesRoot = join(pluginData, "runtimes");
+  const versionRuntimeDir = join(runtimesRoot, version);
+  const dataRuntimePackage = join(
+    versionRuntimeDir,
+    "node_modules",
+    "rea-agents",
+  );
   let dataCheck = await resolvePackageEntry(dataRuntimePackage, version);
   if (dataCheck.status !== "ready") {
-    await installPinnedRuntime(dataRuntimeDir, version);
+    await installPinnedRuntime(runtimesRoot, versionRuntimeDir, version);
     dataCheck = await resolvePackageEntry(dataRuntimePackage, version);
   }
 
   if (dataCheck.status !== "ready") {
     throw new Error(
-      `REA Antigravity plugin failed to prepare rea-agents@${version} in ${dataRuntimeDir}.`,
+      `REA Antigravity plugin failed to prepare rea-agents@${version} in ${versionRuntimeDir}.`,
     );
   }
   return runEntry(dataCheck.cliEntryPath);
 }
 
 async function runEntry(entryPath) {
+  // Confirm executable accessibility before dynamic import so errors are uniform.
+  await access(entryPath);
   process.argv = [process.execPath, entryPath, "mcp"];
   await import(pathToFileURL(entryPath).href);
 }

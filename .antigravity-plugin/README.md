@@ -6,7 +6,8 @@ captures directly in Antigravity.
 
 ## What this plugin bundles
 
-- **MCP server (`rea`)**: Runs `rea-agents@7.0.0` over stdio via
+- **MCP server (`rea`)**: Runs the pinned `rea-agents` release (from
+  `.antigravity-plugin/plugin.json` and `mcp_config.json`) over stdio via
   `${PLUGIN_ROOT}/scripts/antigravity-mcp-launcher.mjs` with
   `timeoutSeconds: 450` to accommodate cold Ghidra and Hopper analysis startups.
 - **Skill (`reverse-engineer-anything`)**: Guides target routing, summary-first
@@ -20,8 +21,9 @@ captures directly in Antigravity.
 
 When the plugin starts, `scripts/antigravity-mcp-launcher.mjs` runs an exact
 version-matched local build when available (such as an npm installation or built
-source checkout) and otherwise installs the pinned `rea-agents` release into
-`${PLUGIN_DATA}/runtime` without modifying `${PLUGIN_ROOT}`.
+source checkout) and otherwise installs the pinned `rea-agents` release into a
+version-specific directory under `${PLUGIN_DATA}/runtimes/<version>` without
+modifying `${PLUGIN_ROOT}` or disturbing active sessions on another version.
 
 ## Bring-your-own analysis engines
 
@@ -38,11 +40,18 @@ ensure Antigravity inherits its environment variables:
 - **JADX (Android)**: Set `REA_JADX_MCP_JAR` and `JAVA_HOME`.
 
 Check server engine readiness anytime through `binary_session` (`{}`) or from
-a shell with:
+a shell using the version pinned in `.antigravity-plugin/plugin.json`:
+
+<!-- x-release-please-start-version -->
 
 ```bash
 npx -y rea-agents@7.0.0 doctor --json
 ```
+
+<!-- x-release-please-end -->
+
+If your installed plugin is older, use the `version` in its
+`.antigravity-plugin/plugin.json` instead.
 
 > This plugin manages its own `rea` MCP server and skill. Do not run
 > `rea setup --client antigravity` while the plugin is enabled, as that

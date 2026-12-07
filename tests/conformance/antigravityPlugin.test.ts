@@ -45,19 +45,23 @@ const validBundleFixture = () => ({
   rootFiles: ["mcp_config.json", "package.json"],
   hasLogoFile: true,
   hasReadmeFile: true,
+  readmeText: [
+    "<!-- x-release-please-start-version -->",
+    "",
+    "```bash",
+    "npx -y rea-agents@7.0.0 doctor --json",
+    "```",
+    "",
+    "<!-- x-release-please-end -->",
+  ].join("\n"),
   hasLauncherFile: true,
   agentFrontmatter: parseAgentFrontmatter(
     [
       "---",
-      "name: rea-analyst",
+      'name: "rea-analyst"',
       "inheritMcp: true",
       "inheritCustomizations: true",
-      "tools:",
-      "  - read_file",
-      "  - run_command",
-      "  - call_mcp_tool",
-      "  - list_resources",
-      "  - read_resource",
+      "tools: [read_file, run_command, call_mcp_tool, list_resources, read_resource]",
       "---",
       "# Analyst",
       "",
@@ -103,7 +107,7 @@ describe("Antigravity plugin bundle", () => {
     ).resolves.toBeUndefined();
   });
 
-  it("reports drifted manifest, server, root, and agent metadata", () => {
+  it("reports drifted manifest, README, server, root, and agent metadata", () => {
     const valid = validBundleFixture();
     expect(antigravityPluginBundleIssues(valid)).toEqual([]);
 
@@ -114,6 +118,7 @@ describe("Antigravity plugin bundle", () => {
         version: "6.9.0",
         extraField: true,
       },
+      readmeText: "Run `npx -y rea-agents@6.9.0 doctor --json`",
       mcpConfig: {
         variables: { bad: {} },
         mcpServers: {
@@ -152,6 +157,56 @@ describe("Antigravity plugin bundle", () => {
         ),
       ]),
     );
+
+    const readmeDriftIssues = antigravityPluginBundleIssues({
+      ...valid,
+      readmeText: "Run `npx -y rea-agents@6.9.0 doctor --json`",
+    });
+    expect(readmeDriftIssues).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("must pin rea-agents@7.0.0"),
+        expect.stringContaining("Release Please version markers"),
+      ]),
+    );
+  });
+});
+
+describe("Antigravity agent YAML frontmatter parser", () => {
+  it("parses quoted scalars, flow arrays, and block scalars, and rejects invalid YAML", () => {
+    expect(
+      parseAgentFrontmatter(
+        [
+          "---",
+          'name: "rea-analyst"',
+          "description: >-",
+          "  Multi-line",
+          "  description.",
+          "inheritMcp: true",
+          "inheritCustomizations: true",
+          "tools: [read_file, run_command, call_mcp_tool, list_resources, read_resource]",
+          "---",
+          "# Body",
+        ].join("\n"),
+      ),
+    ).toEqual({
+      name: "rea-analyst",
+      description: "Multi-line description.",
+      inheritMcp: true,
+      inheritCustomizations: true,
+      tools: [
+        "read_file",
+        "run_command",
+        "call_mcp_tool",
+        "list_resources",
+        "read_resource",
+      ],
+    });
+
+    expect(parseAgentFrontmatter("---\nbad: [unclosed\n---\n")).toBeUndefined();
+    expect(
+      parseAgentFrontmatter("---\n- not-a-mapping\n---\n"),
+    ).toBeUndefined();
+    expect(parseAgentFrontmatter("# no frontmatter\n")).toBeUndefined();
   });
 });
 

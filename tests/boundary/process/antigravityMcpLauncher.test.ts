@@ -1,6 +1,14 @@
 import { spawn } from "node:child_process";
-import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import {
+  copyFile,
+  link,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it, onTestFinished } from "vitest";
 
@@ -26,17 +34,97 @@ const pluginFixture = async (runtime: string) => {
   return { workspace, root, entry };
 };
 
+const linkOrCopyExecutable = async (source: string, destination: string) => {
+  try {
+    await link(source, destination);
+  } catch {
+    await copyFile(source, destination);
+  }
+};
+
+const writeFakeNpm = async (
+  workspace: string,
+  options: { readonly delayMs?: number; readonly fail?: boolean } = {},
+) => {
+  const binDir = join(workspace, "npm bin with spaces");
+  await mkdir(binDir, { recursive: true });
+  const fakeScript = join(workspace, "fake-npm.mjs");
+  const isolatedNodeDir = join(workspace, "isolated node bin");
+  await mkdir(isolatedNodeDir, { recursive: true });
+  const isolatedNode = join(isolatedNodeDir, basename(process.execPath));
+  await linkOrCopyExecutable(process.execPath, isolatedNode);
+
+  await writeFile(
+    fakeScript,
+    `
+    import { mkdir, writeFile } from "node:fs/promises";
+    import { join } from "node:path";
+
+    const args = process.argv.slice(2);
+    const prefixIndex = args.indexOf("--prefix");
+    if (prefixIndex === -1 || prefixIndex + 1 >= args.length) {
+      process.stderr.write("Missing --prefix argument: " + JSON.stringify(args) + "\\n");
+      process.exit(2);
+    }
+    const prefixDir = args[prefixIndex + 1];
+    const pkgSpec = args.at(-1) ?? "";
+    const version = pkgSpec.replace(/^rea-agents@/, "");
+    ${options.delayMs ? `await new Promise((r) => setTimeout(r, ${options.delayMs}));` : ""}
+    ${options.fail ? 'process.stderr.write("simulated install error\\n"); process.exit(1);' : ""}
+
+    const pkgRoot = join(prefixDir, "node_modules", "rea-agents");
+    await mkdir(join(pkgRoot, "dist/mcp"), { recursive: true });
+    await mkdir(join(pkgRoot, "scripts"), { recursive: true });
+    await writeFile(
+      join(pkgRoot, "package.json"),
+      JSON.stringify({ name: "rea-agents", version, type: "module" }),
+    );
+    await writeFile(join(pkgRoot, "dist/mcp/main.js"), "");
+    await writeFile(join(pkgRoot, "package-lock.json"), "{}");
+    await writeFile(
+      join(pkgRoot, "scripts/rea.mjs"),
+      [
+        "process.stderr.write(JSON.stringify({",
+        "  args: process.argv.slice(2),",
+        "  installedRoot: process.env.PLUGIN_DATA,",
+        "  prefixSeenByNpm: " + JSON.stringify(prefixDir) + ",",
+        "}));",
+        "process.stdin.pipe(process.stdout);",
+        "process.stdin.on('end', () => { process.exitCode = 0; });",
+      ].join("\\n"),
+    );
+    `,
+    "utf8",
+  );
+
+  if (process.platform === "win32") {
+    await writeFile(
+      join(binDir, "npm.cmd"),
+      `@echo off\r\n"${isolatedNode}" "${fakeScript}" %*\r\n`,
+      "utf8",
+    );
+  } else {
+    await writeFile(
+      join(binDir, "npm"),
+      `#!/bin/sh\nexec "${isolatedNode}" "${fakeScript}" "$@"\n`,
+      { mode: 0o755 },
+    );
+  }
+  return { binDir, isolatedNode };
+};
+
 const start = (
   entry: string,
   cwd: string,
   args = ["7.0.0"],
   env: Record<string, string | undefined> = {},
+  nodeExecutable = process.execPath,
 ) => {
   const mergedEnv = { ...process.env, ...env };
   for (const [key, value] of Object.entries(env)) {
     if (value === undefined) delete mergedEnv[key];
   }
-  const child = spawn(process.execPath, [entry, ...args], {
+  const child = spawn(nodeExecutable, [entry, ...args], {
     cwd,
     env: mergedEnv,
     stdio: "pipe",
@@ -92,13 +180,16 @@ it("runs the matching built root runtime and preserves cwd, stdio, and exit stat
   });
 });
 
-it("resolves a cached runtime inside PLUGIN_DATA when plugin root has no dist build", async () => {
+it("resolves a cached versioned runtime inside PLUGIN_DATA when plugin root has no dist build", async () => {
   const { workspace, root, entry } = await pluginFixture(
     'process.stdout.write("unexpected root");',
   );
   await rm(join(root, "dist"), { recursive: true, force: true });
   const pluginData = join(workspace, "plugin data with spaces");
-  const cachedPackage = join(pluginData, "runtime/node_modules/rea-agents");
+  const cachedPackage = join(
+    pluginData,
+    "runtimes/7.0.0/node_modules/rea-agents",
+  );
   await mkdir(join(cachedPackage, "dist/mcp"), { recursive: true });
   await mkdir(join(cachedPackage, "scripts"), { recursive: true });
   await writeFile(
@@ -127,6 +218,113 @@ it("resolves a cached runtime inside PLUGIN_DATA when plugin root has no dist bu
     args: ["mcp"],
     source: "plugin-data",
   });
+});
+
+it("installs into a versioned staged directory via PATH npm fallback with spaces and special characters", async () => {
+  const { workspace, root, entry } = await pluginFixture(
+    'process.stdout.write("unexpected root");',
+  );
+  await rm(join(root, "dist"), { recursive: true, force: true });
+  const { binDir, isolatedNode } = await writeFakeNpm(workspace);
+  const pluginData = join(
+    workspace,
+    process.platform === "win32"
+      ? "plugin data & spaces"
+      : "plugin data with spaces",
+  );
+
+  // Preserve an active 6.9.0 runtime to verify versioned directory isolation.
+  const olderMarker = join(
+    pluginData,
+    "runtimes/6.9.0/node_modules/rea-agents/sentinel.txt",
+  );
+  await mkdir(join(pluginData, "runtimes/6.9.0/node_modules/rea-agents"), {
+    recursive: true,
+  });
+  await writeFile(olderMarker, "active-6.9.0");
+
+  const { child, closed } = start(
+    entry,
+    root,
+    ["7.0.0"],
+    {
+      PLUGIN_ROOT: root,
+      PLUGIN_DATA: pluginData,
+      PATH: binDir,
+      Path: binDir,
+    },
+    isolatedNode,
+  );
+  child.stdin.end('{"jsonrpc":"2.0","id":3}\n');
+  const result = await closed;
+  expect(result.code, result.stderr).toBe(0);
+  expect(result.stdout).toBe('{"jsonrpc":"2.0","id":3}\n');
+  expect(await readFile(olderMarker, "utf8")).toBe("active-6.9.0");
+
+  const runtimesEntries = await readdir(join(pluginData, "runtimes"));
+  expect(runtimesEntries.sort()).toEqual(["6.9.0", "7.0.0"]);
+});
+
+it("handles concurrent unpopulated PLUGIN_DATA installs cleanly via staging directories", async () => {
+  const { workspace, root, entry } = await pluginFixture(
+    'process.stdout.write("unexpected root");',
+  );
+  await rm(join(root, "dist"), { recursive: true, force: true });
+  const { binDir, isolatedNode } = await writeFakeNpm(workspace, {
+    delayMs: 120,
+  });
+  const pluginData = join(workspace, "concurrent plugin data");
+  const env = {
+    PLUGIN_ROOT: root,
+    PLUGIN_DATA: pluginData,
+    PATH: binDir,
+    Path: binDir,
+  };
+
+  const first = start(entry, root, ["7.0.0"], env, isolatedNode);
+  const second = start(entry, root, ["7.0.0"], env, isolatedNode);
+  first.child.stdin.end('{"jsonrpc":"2.0","id":4}\n');
+  second.child.stdin.end('{"jsonrpc":"2.0","id":5}\n');
+
+  const [firstResult, secondResult] = await Promise.all([
+    first.closed,
+    second.closed,
+  ]);
+  expect(firstResult.code, firstResult.stderr).toBe(0);
+  expect(secondResult.code, secondResult.stderr).toBe(0);
+  expect(firstResult.stdout).toBe('{"jsonrpc":"2.0","id":4}\n');
+  expect(secondResult.stdout).toBe('{"jsonrpc":"2.0","id":5}\n');
+  expect(await readdir(join(pluginData, "runtimes"))).toEqual(["7.0.0"]);
+});
+
+it("cleans staging directories when npm install fails without exposing partial runtimes", async () => {
+  const { workspace, root, entry } = await pluginFixture(
+    'process.stdout.write("unexpected root");',
+  );
+  await rm(join(root, "dist"), { recursive: true, force: true });
+  const { binDir, isolatedNode } = await writeFakeNpm(workspace, {
+    fail: true,
+  });
+  const pluginData = join(workspace, "failed plugin data");
+
+  const { child, closed } = start(
+    entry,
+    root,
+    ["7.0.0"],
+    {
+      PLUGIN_ROOT: root,
+      PLUGIN_DATA: pluginData,
+      PATH: binDir,
+      Path: binDir,
+    },
+    isolatedNode,
+  );
+  child.stdin.end();
+  const result = await closed;
+  expect(result.code).toBe(1);
+  expect(result.stdout).toBe("");
+  expect(result.stderr).toContain("npm install for rea-agents@7.0.0 exited");
+  expect(await readdir(join(pluginData, "runtimes"))).toEqual([]);
 });
 
 it.each([["latest"], ["7.0.0&echo wrong"], ["7.0.0", "extra"], []])(

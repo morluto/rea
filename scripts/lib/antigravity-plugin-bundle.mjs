@@ -1,5 +1,6 @@
 import { access, readdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { parse as parseYaml } from "yaml";
 
 import { syncBundledPluginSkill } from "./plugin-skill-sync.mjs";
 
@@ -46,6 +47,9 @@ const EXPECTED_AGENT_TOOLS = [
   "list_resources",
   "read_resource",
 ];
+
+const RELEASE_PLEASE_VERSION_BLOCK =
+  /<!-- x-release-please-start-version -->[\s\S]*?<!-- x-release-please-end -->/gu;
 
 const fileExists = async (path) => {
   try {
@@ -149,6 +153,46 @@ const mcpConfigIssues = (mcpConfig, packageVersion) => {
   return issues;
 };
 
+const readmeIssues = (readmeText, packageVersion) => {
+  if (typeof readmeText !== "string" || readmeText.trim() === "") {
+    return [`Missing Antigravity plugin guide at ${ANTIGRAVITY_PLUGIN_README}`];
+  }
+  const issues = [];
+  if (readmeText.includes("rea-agents@latest")) {
+    issues.push(
+      `${ANTIGRAVITY_PLUGIN_README} must pin an exact version instead of rea-agents@latest`,
+    );
+  }
+  const pinnedMatches = [...readmeText.matchAll(/rea-agents@([^\s"`]+)/gu)].map(
+    (match) => match[1],
+  );
+  if (
+    pinnedMatches.length === 0 ||
+    pinnedMatches.some((pin) => pin !== packageVersion)
+  ) {
+    issues.push(
+      `${ANTIGRAVITY_PLUGIN_README} must pin rea-agents@${packageVersion} matching package.json`,
+    );
+  }
+  const blocks = [...readmeText.matchAll(RELEASE_PLEASE_VERSION_BLOCK)].map(
+    (match) => match[0],
+  );
+  if (
+    blocks.length === 0 ||
+    blocks.some(
+      (block) =>
+        ![...block.matchAll(/rea-agents@([^\s"`]+)/gu)].some(
+          (match) => match[1] === packageVersion,
+        ),
+    )
+  ) {
+    issues.push(
+      `${ANTIGRAVITY_PLUGIN_README} must wrap pinned commands with Release Please version markers`,
+    );
+  }
+  return issues;
+};
+
 const agentIssues = (agentFrontmatter) => {
   if (agentFrontmatter === undefined) {
     return [
@@ -190,37 +234,25 @@ const agentIssues = (agentFrontmatter) => {
   return issues;
 };
 
-/** Parse minimal YAML frontmatter metadata needed for agent validation. */
+/** Parse YAML frontmatter metadata from a Markdown agent definition using `yaml`. */
 export function parseAgentFrontmatter(markdown) {
   const normalized = markdown.replace(/\r\n/gu, "\n");
-  const match = /^---\n([\s\S]*?)\n---\n/u.exec(normalized);
+  const match = /^---\n([\s\S]*?\n)?---(?:\n|$)/u.exec(normalized);
   if (match === null) return undefined;
 
-  const frontmatter = {};
-  let currentListKey;
-  for (const line of match[1].split("\n")) {
-    const listItem = /^\s+-\s+(.+?)\s*$/u.exec(line);
-    if (listItem !== null && currentListKey !== undefined) {
-      frontmatter[currentListKey].push(listItem[1]);
-      continue;
-    }
-    const field = /^([A-Za-z0-9_]+):(?:\s*(.*?))?\s*$/u.exec(line);
-    if (field === null) continue;
-    const [, key, rawValue = ""] = field;
-    if (rawValue === "") {
-      frontmatter[key] = [];
-      currentListKey = key;
-      continue;
-    }
-    currentListKey = undefined;
-    if (rawValue === "true") frontmatter[key] = true;
-    else if (rawValue === "false") frontmatter[key] = false;
-    else frontmatter[key] = rawValue;
+  let parsed;
+  try {
+    parsed = parseYaml(match[1] ?? "");
+  } catch {
+    return undefined;
   }
-  return frontmatter;
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return undefined;
+  }
+  return parsed;
 }
 
-/** Validate Antigravity plugin manifest, MCP config, agent, and bundled files. */
+/** Validate Antigravity plugin manifest, MCP config, README pins, agent, and bundled files. */
 export function antigravityPluginBundleIssues({
   packageVersion,
   manifest,
@@ -228,6 +260,7 @@ export function antigravityPluginBundleIssues({
   rootFiles,
   hasLogoFile,
   hasReadmeFile,
+  readmeText,
   hasLauncherFile,
   agentFrontmatter,
 }) {
@@ -238,6 +271,8 @@ export function antigravityPluginBundleIssues({
     issues.push(
       `Missing Antigravity plugin guide at ${ANTIGRAVITY_PLUGIN_README}`,
     );
+  } else if (readmeText !== undefined) {
+    issues.push(...readmeIssues(readmeText, packageVersion));
   }
   if (!hasLauncherFile) {
     issues.push(
@@ -288,9 +323,11 @@ export async function inspectAntigravityPluginBundle(root = process.cwd()) {
   const hasLogoFile =
     typeof manifest?.logo === "string" &&
     (await fileExists(resolve(root, manifest.logo)));
-  const hasReadmeFile = await fileExists(
-    resolve(root, ANTIGRAVITY_PLUGIN_README),
-  );
+  const readmePath = resolve(root, ANTIGRAVITY_PLUGIN_README);
+  const hasReadmeFile = await fileExists(readmePath);
+  const readmeText = hasReadmeFile
+    ? await readFile(readmePath, "utf8")
+    : undefined;
   const hasLauncherFile = await fileExists(
     resolve(root, ANTIGRAVITY_PLUGIN_LAUNCHER),
   );
@@ -306,6 +343,7 @@ export async function inspectAntigravityPluginBundle(root = process.cwd()) {
     rootFiles: rootEntries,
     hasLogoFile,
     hasReadmeFile,
+    readmeText,
     hasLauncherFile,
     agentFrontmatter,
   });

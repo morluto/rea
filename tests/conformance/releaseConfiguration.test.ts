@@ -240,16 +240,28 @@ it("advances the version exposed in metadata, installation examples, and plugin 
       [...installationAfter.matchAll(example)].map((match) => match[1]),
     ).toEqual([nextVersion]);
   }
-  for (const [content, pin] of [
-    [installationBefore, packageJson.version],
-    [installationAfter, nextVersion],
-  ] as const) {
-    for (const [block] of content.matchAll(
-      /<!-- x-release-please-start-version -->[\s\S]*?<!-- x-release-please-end -->/gu,
-    ))
-      expect(new Set(block.match(/rea-agents@[^\s"`]+/gu))).toEqual(
-        new Set([`rea-agents@${pin}`]),
-      );
+  for (const docPath of [
+    "docs/getting-started/installation.md",
+    ".antigravity-plugin/README.md",
+  ]) {
+    const docBefore = await readFile(docPath, "utf8");
+    const docAfter = updated.get(docPath) ?? "";
+    for (const [content, pin] of [
+      [docBefore, packageJson.version],
+      [docAfter, nextVersion],
+    ] as const) {
+      const blocks = [
+        ...content.matchAll(
+          /<!-- x-release-please-start-version -->[\s\S]*?<!-- x-release-please-end -->/gu,
+        ),
+      ];
+      expect(blocks.length).toBeGreaterThan(0);
+      for (const [block] of blocks) {
+        expect(new Set(block.match(/rea-agents@[^\s"`]+/gu))).toEqual(
+          new Set([`rea-agents@${pin}`]),
+        );
+      }
+    }
   }
   const actionsExample = updated.get(
     "examples/github-actions/rea-analysis.yml",

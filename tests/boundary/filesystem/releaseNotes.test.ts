@@ -56,6 +56,16 @@ jobs:
         run: |
           npm install --ignore-scripts --save-exact rea-agents@${version} # x-release-please-version
 `;
+const antigravityReadmePath = ".antigravity-plugin/README.md";
+const exampleAntigravityReadme = (version: string, extra = "") =>
+  `<!-- x-release-please-start-version -->
+
+\`\`\`bash
+npx -y rea-agents@${version} doctor --json
+\`\`\`
+
+<!-- x-release-please-end -->${extra}
+`;
 
 const pluginManifests = [
   ".antigravity-plugin/plugin.json",
@@ -174,6 +184,13 @@ beforeAll(async () => {
   await writeFile(
     join(directory, githubActionsExample),
     exampleWorkflow("6.3.0"),
+  );
+  await mkdir(join(directory, dirname(antigravityReadmePath)), {
+    recursive: true,
+  });
+  await writeFile(
+    join(directory, antigravityReadmePath),
+    exampleAntigravityReadme("6.3.0"),
   );
   await git(directory, ["add", "."]);
   await git(directory, ["commit", "-m", "chore: baseline"]);
@@ -581,6 +598,24 @@ it("allows the example's release version pin and rejects a changed workflow", as
   await expect(f.check("--source", "HEAD")).rejects.toMatchObject({
     stderr: expect.stringContaining(
       `Product changed after notes target; regenerate inventory: ${githubActionsExample}`,
+    ),
+  });
+});
+
+it("allows the Antigravity README version pin and rejects prose changes", async () => {
+  const f = await fixture();
+  const path = join(f.directory, antigravityReadmePath);
+  await writeFile(path, exampleAntigravityReadme("6.4.0"));
+  await git(f.directory, ["add", "CHANGELOG.md", antigravityReadmePath]);
+  await git(f.directory, ["commit", "-m", "chore: release metadata"]);
+  await f.check("--source", "HEAD");
+
+  await writeFile(path, exampleAntigravityReadme("6.4.0", "\nExtra note."));
+  await git(f.directory, ["add", antigravityReadmePath]);
+  await git(f.directory, ["commit", "--amend", "--no-edit"]);
+  await expect(f.check("--source", "HEAD")).rejects.toMatchObject({
+    stderr: expect.stringContaining(
+      `Product changed after notes target; regenerate inventory: ${antigravityReadmePath}`,
     ),
   });
 });

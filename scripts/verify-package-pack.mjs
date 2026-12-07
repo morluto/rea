@@ -274,6 +274,9 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     /^\.\//u,
     "",
   );
+  const antigravityReadme = await readPackedText(
+    "package/.antigravity-plugin/README.md",
+  );
   const antigravitySkill =
     "package/.antigravity-plugin/skills/reverse-engineer-anything/SKILL.md";
   if (
@@ -287,7 +290,10 @@ export async function verifyPackagePack({ root, workspace, commands }) {
         packedManifest.version,
       ]) ||
     !packedFileSet.has(`package/${antigravityLogo}`) ||
-    !packedFileSet.has("package/.antigravity-plugin/README.md") ||
+    antigravityReadme.includes(`${packedManifest.name}@latest`) ||
+    !antigravityReadme.includes(
+      `${packedManifest.name}@${packedManifest.version}`,
+    ) ||
     !packedFileSet.has("package/agents/rea-analyst.md") ||
     !packedFileSet.has(antigravitySkill)
   )
