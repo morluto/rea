@@ -135,7 +135,13 @@ const indexedRows = {
   member: indexedProjection(il2cppMetadataMemberSchema),
   parameter: indexedProjection(il2cppMetadataParameterSchema),
   stringLiteral: indexedProjection(il2cppMetadataStringLiteralSchema),
-  methodAddress: indexedProjection(il2cppMethodAddressSchema),
+  // wasm32 code rows add their table slot and function index; native rows omit them.
+  methodAddress: indexedProjection(
+    il2cppMethodAddressSchema.extend({
+      table_index: indexSchema.optional(),
+      function_index: indexSchema.optional(),
+    }),
+  ),
   typeReference: indexedProjection(il2cppTypeReferenceSchema),
   codeGenModule: indexedProjection(il2cppCodeGenModuleSchema),
   genericInstance: indexedProjection(il2cppGenericMethodInstanceSchema),
