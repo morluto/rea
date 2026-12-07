@@ -1260,6 +1260,7 @@
 * reuse retained collections for web summary counts ([#17646](https://github.com/morluto/rea/issues/17646)) ([f57608d](https://github.com/morluto/rea/commit/f57608da65a10b36d54aa1e1b03e5203c6d81307))
 * reuse row selection for LabVIEW section pages ([#17836](https://github.com/morluto/rea/issues/17836)) ([0aa07ce](https://github.com/morluto/rea/commit/0aa07cebe8a9024e5c479f4593a7564a3f9e43bd))
 * reuse row selection for managed member pages ([#17829](https://github.com/morluto/rea/issues/17829)) ([d32b7f9](https://github.com/morluto/rea/commit/d32b7f9fd0a320df3716657d7634aae024dfc171))
+* reuse S-record header hex formatting ([#17947](https://github.com/morluto/rea/issues/17947)) ([fbc16f8](https://github.com/morluto/rea/commit/fbc16f81aa2868613997a26dee8b7a00742fcbee))
 * reuse selected page projection for web execution ([#17818](https://github.com/morluto/rea/issues/17818)) ([b0d0ba1](https://github.com/morluto/rea/commit/b0d0ba10024b1a40ee643231ccd900e836579078))
 * reuse selected-page construction in four web report views ([#17887](https://github.com/morluto/rea/issues/17887)) ([745a6dd](https://github.com/morluto/rea/commit/745a6dda6643c8389da3a1537bdcfd27611506ae))
 * reuse semantic label cache slot ([#17694](https://github.com/morluto/rea/issues/17694)) ([4cd5051](https://github.com/morluto/rea/commit/4cd505196005fef4fe467c37c927093610c6ca77))
