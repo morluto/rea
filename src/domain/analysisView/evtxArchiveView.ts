@@ -8,17 +8,17 @@ import {
   createSummaryReportReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import { summaryViewSchema, type AdmittedView } from "./analysisViewShape.js";
+import {
+  completeDelivery,
+  summaryDelivery,
+  summaryViewSchema,
+  type AdmittedView,
+} from "./analysisViewShape.js";
 
 /** Records are paged by the tool's own `offset`, so summary is the only retained view. */
-export const evtxArchiveCompleteDeliveryShape = {
-  detail: z.literal("complete").optional().default("complete"),
-  view: z.never().exactOptional(),
-};
-export const evtxArchiveSummaryDeliveryShape = {
-  detail: z.literal("summary"),
-  view: summaryViewSchema.exactOptional(),
-};
+export const evtxArchiveCompleteDeliveryShape = completeDelivery();
+export const evtxArchiveSummaryDeliveryShape =
+  summaryDelivery(summaryViewSchema);
 
 export const evtxArchiveSummarySchema = evtxArchiveSchema.pick({
   artifact: true,
