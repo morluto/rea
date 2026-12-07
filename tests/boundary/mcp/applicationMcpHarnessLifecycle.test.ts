@@ -2,7 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it, vi } from "vitest";
-import { phaseGate } from "../../support/lifecycleHarness.js";
+import { failureLeaves, phaseGate } from "../../support/lifecycleHarness.js";
 
 import type { AnalysisClient } from "../../../src/ports/AnalysisProvider.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
@@ -17,11 +17,6 @@ import {
 } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
-
-const failureLeaves = (reason: unknown): unknown[] =>
-  reason instanceof AggregateError
-    ? reason.errors.flatMap(failureLeaves)
-    : [reason];
 
 const acquireProvider = async (
   close: AnalysisClient["close"],

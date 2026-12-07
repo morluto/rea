@@ -109,6 +109,14 @@ export const buildCpioOdc = (members: readonly CpioFixtureMember[]): Buffer => {
 export const gzipCpio = (members: readonly CpioFixtureMember[]): Buffer =>
   gzipSync(buildCpioOdc(members));
 
+export const gzipEmptyCpioMembers = (prefix: string, count: number): Buffer =>
+  gzipCpio(
+    Array.from({ length: count }, (_, index) => ({
+      name: `${prefix}${String(index)}`,
+      mode: 0o100644,
+    })),
+  );
+
 export interface XarFixtureFile {
   readonly path: string;
   readonly type?: "file" | "directory" | "symlink";
@@ -275,15 +283,34 @@ export const buildXar = (options: {
     offset += blob.length;
   }
   const nodes = treeNodes(options.files);
-  const toc = `<?xml version="1.0" encoding="UTF-8"?><xar><toc><checksum style="sha1"><offset>0</offset><size>${String(checksumSize)}</size></checksum>${signatureXml}${renderFiles(nodes, heapFiles, "", { value: 1 }, options.preserveOrder ?? false)}</toc></xar>`;
+  return assembleXar(
+    `${signatureXml}${renderFiles(nodes, heapFiles, "", { value: 1 }, options.preserveOrder ?? false)}`,
+    Buffer.concat([
+      ...heapFiles.map((file) => file.archived),
+      ...signatureParts,
+    ]),
+    options,
+  );
+};
+
+/**
+ * Assemble a XAR from TOC records and the heap bytes after the TOC checksum.
+ * The TOC declares the 20-byte SHA-1 checksum at heap offset 0, so the first
+ * record after it starts at heap offset 20.
+ */
+export const assembleXar = (
+  tocRecords: string,
+  heapAfterChecksum: Buffer,
+  options: {
+    readonly checksumAlgorithmId?: number;
+    readonly version?: number;
+    readonly headerSize?: number;
+  } = {},
+): Buffer => {
+  const toc = `<?xml version="1.0" encoding="UTF-8"?><xar><toc><checksum style="sha1"><offset>0</offset><size>20</size></checksum>${tocRecords}</toc></xar>`;
   const uncompressedToc = Buffer.from(toc, "utf8");
   const compressedToc = deflateSync(uncompressedToc);
   const checksum = createHash("sha1").update(compressedToc).digest();
-  const heap = Buffer.concat([
-    checksum,
-    ...heapFiles.map((file) => file.archived),
-    ...signatureParts,
-  ]);
   const headerSize = options.headerSize ?? XAR_HEADER_MIN_BYTES;
   const header = Buffer.alloc(headerSize);
   header.writeUInt32BE(XAR_MAGIC, 0);
@@ -292,7 +319,7 @@ export const buildXar = (options: {
   header.writeBigUInt64BE(BigInt(compressedToc.length), 8);
   header.writeBigUInt64BE(BigInt(uncompressedToc.length), 16);
   header.writeUInt32BE(options.checksumAlgorithmId ?? 1, 24);
-  return Buffer.concat([header, compressedToc, heap]);
+  return Buffer.concat([header, compressedToc, checksum, heapAfterChecksum]);
 };
 
 const PRODUCT_DISTRIBUTION = `<?xml version="1.0" encoding="UTF-8"?>
@@ -616,14 +643,9 @@ export const buildDuplicatePathPackage = (): Buffer => {
   )
     .toString("utf8")
     .replace("<name>dup.txu</name>", "<name>dup.txt</name>");
-  const uncompressedToc = Buffer.from(toc, "utf8");
-  const compressedToc = deflateSync(uncompressedToc);
-  const checksum = createHash("sha1").update(compressedToc).digest();
-  const header = Buffer.from(full.subarray(0, headerSize));
-  header.writeBigUInt64BE(BigInt(compressedToc.length), 8);
-  header.writeBigUInt64BE(BigInt(uncompressedToc.length), 16);
-  const heapRest = full.subarray(
-    headerSize + tocCompressedLength + checksum.length,
+  const records = /<\/checksum>(.*)<\/toc>/su.exec(toc)?.[1] ?? "";
+  return assembleXar(
+    records,
+    full.subarray(headerSize + tocCompressedLength + 20),
   );
-  return Buffer.concat([header, compressedToc, checksum, heapRest]);
 };

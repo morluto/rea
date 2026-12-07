@@ -556,12 +556,8 @@ const parseVsixManifestDocument = (
               logical === null ? null : presentPaths.has(logical.toLowerCase()),
           };
         });
-  const metadataText = (name: string) => {
-    const element = metadataChild(name);
-    return element === undefined ? null : xmlTrimmedDirectText(element);
-  };
-  const displayName = metadataText("DisplayName");
-  const description = metadataText("Description");
+  const displayName = xmlTrimmedDirectText(metadataChild("DisplayName"));
+  const description = xmlTrimmedDirectText(metadataChild("Description"));
   const identityAttribute = (name: string) =>
     identityElement === undefined
       ? null
@@ -701,24 +697,17 @@ const identityDisagreements = (
     pkg.publisher !== null && pkg.name !== null
       ? `${pkg.publisher}.${pkg.name}`
       : pkg.name;
-  if (
-    vsix.id !== null &&
-    expectedId !== null &&
-    vsix.id !== expectedId &&
-    vsix.id !== pkg.name
-  )
-    disagreements.push({
-      field: "id",
-      vsixmanifest: vsix.id,
-      package_json: expectedId,
-    });
-  for (const field of ["publisher", "version"] as const) {
-    const manifestValue = vsix[field];
-    const packageValue = pkg[field];
+  const fields = [
+    ["id", vsix.id, expectedId],
+    ["publisher", vsix.publisher, pkg.publisher],
+    ["version", vsix.version, pkg.version],
+  ] as const;
+  for (const [field, manifestValue, packageValue] of fields) {
     if (
       manifestValue !== null &&
       packageValue !== null &&
-      manifestValue !== packageValue
+      manifestValue !== packageValue &&
+      (field !== "id" || manifestValue !== pkg.name)
     )
       disagreements.push({
         field,

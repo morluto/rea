@@ -197,6 +197,13 @@ member, gaps between members, and the declared range of a member that cannot
 be read leave coverage `unknown`, and a limitation gives the unaccounted bytes.
 Unpacked members are stored in the `.unpacked` companion and need no packed
 bytes.
+macOS flat installer packages are listed from the XAR TOC. Coverage is
+`complete` only when the heap ranges the TOC declares (file data, extended
+attributes, the TOC checksum and signatures) account for every heap byte. A
+notarization ticket that `stapler` appended after the last declared range is
+accounted for and reported as `stapled_ticket`. Other bytes after the heap or
+gaps between ranges leave coverage `unknown`, and a limitation gives the
+unaccounted bytes.
 PyInstaller inventory also preserves distinct table rows that share a logical
 path, including decoded children beneath a colliding file/directory path.
 Inventory coverage describes observed archive facts; extraction still refuses

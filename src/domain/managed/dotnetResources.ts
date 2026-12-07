@@ -616,6 +616,13 @@ const primitiveValue = (
   }
 };
 
+const resourcePayloadRange = (
+  base: Pick<DotnetResourceValue, "typeCode" | "typeCodeName" | "userTypeName">,
+  valueKind: Exclude<DotnetResourceValueKind, "scalar" | "serialized">,
+  payloadStart: number,
+  payloadLength: number,
+) => ok({ ...base, valueKind, payloadStart, payloadLength, value: null });
+
 /**
  * Decode one entry from the start of its data at `entry` in the reader's
  * bytes, which hold at least DOTNET_RESOURCE_VALUE_HEAD_BYTES of it, or all of
@@ -667,21 +674,8 @@ export const readDotnetResourceValue = (
   const codeName = typeCodeName(raw) ?? null;
   const base = { typeCode: raw, typeCodeName: codeName, userTypeName: null };
   if (codeName === null)
-    return ok({
-      ...base,
-      valueKind: "unknown",
-      payloadStart: start,
-      payloadLength: remaining,
-      value: null,
-    });
-  if (raw === 0x00)
-    return ok({
-      ...base,
-      valueKind: "null",
-      payloadStart: start,
-      payloadLength: 0,
-      value: null,
-    });
+    return resourcePayloadRange(base, "unknown", start, remaining);
+  if (raw === 0x00) return resourcePayloadRange(base, "null", start, 0);
   if (raw === 0x01) {
     const length = readInt7(bytes, entry + start);
     if (!length.ok || length.value.value < 0)
@@ -689,13 +683,12 @@ export const readDotnetResourceValue = (
     const payloadStart = start + length.value.size;
     if (payloadStart + length.value.value > extent)
       return err("The string overruns the entry");
-    return ok({
-      ...base,
-      valueKind: "string",
+    return resourcePayloadRange(
+      base,
+      "string",
       payloadStart,
-      payloadLength: length.value.value,
-      value: null,
-    });
+      length.value.value,
+    );
   }
   if (raw === 0x20 || raw === 0x21) {
     if (remaining < 4 || bytes.length < entry + start + 4)
@@ -703,13 +696,12 @@ export const readDotnetResourceValue = (
     const length = reader.i32(entry + start);
     if (length < 0 || length > remaining - 4)
       return err("The byte payload overruns the entry");
-    return ok({
-      ...base,
-      valueKind: raw === 0x20 ? "bytes" : "stream",
-      payloadStart: start + 4,
-      payloadLength: length,
-      value: null,
-    });
+    return resourcePayloadRange(
+      base,
+      raw === 0x20 ? "bytes" : "stream",
+      start + 4,
+      length,
+    );
   }
   const size = FIXED_SIZES[raw];
   if (

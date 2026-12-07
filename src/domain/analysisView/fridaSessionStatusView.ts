@@ -2,21 +2,16 @@ import { z } from "zod";
 import { providerSchema } from "../evidence.js";
 import { fridaSessionStatusSchema } from "../fridaSessionStatus.js";
 import { err, ok } from "../result.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
+  createSummaryReportReader,
+  type AnalysisViewParent,
+} from "./analysisViewParent.js";
+import type { AdmittedView } from "./analysisViewShape.js";
 import {
   boundedViewMessages,
   completeWithinViewCoverage,
 } from "./analysisViewCoverage.js";
-import {
-  analysisViewInputError,
-  invalidAnalysisView,
-} from "./analysisViewErrors.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import { analysisViewInputError } from "./analysisViewErrors.js";
 
 export const fridaSessionStatusSummarySchema = fridaSessionStatusSchema
   .omit({ messages: true })
@@ -27,8 +22,9 @@ export const fridaSessionStatusViewContext = {
   source_parameters: z.strictObject({ session_id: z.string().uuid() }),
 };
 
-const readFridaSessionStatus = createAnalysisViewResultReader(
+const readFridaSessionStatus = createSummaryReportReader(
   fridaSessionStatusSchema,
+  "Frida session status supports summary views.",
 );
 
 /** Summarize captured facts without interpreting caller-authored message payloads. */
@@ -36,18 +32,13 @@ export const projectFridaSessionStatusView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
 ) => {
-  const view = ownedView<SummaryAnalysisView>(admitted, "summary");
-  if (view === undefined)
-    return invalidAnalysisView("Frida session status supports summary views.");
-  const report = readFridaSessionStatus(parent);
-  if (!report.ok) return report;
+  const parsed = readFridaSessionStatus(parent, admitted);
+  if (!parsed.ok) return parsed;
+  const { view, report } = parsed.value;
   const parameters = fridaSessionStatusViewContext.source_parameters.safeParse(
     parent.parameters,
   );
-  if (
-    !parameters.success ||
-    parameters.data.session_id !== report.value.session_id
-  )
+  if (!parameters.success || parameters.data.session_id !== report.session_id)
     return err(
       analysisViewInputError([
         {
@@ -58,7 +49,7 @@ export const projectFridaSessionStatusView = (
         },
       ]),
     );
-  const { messages, ...status } = report.value;
+  const { messages, ...status } = report;
   return ok({
     kind: "summary" as const,
     view,

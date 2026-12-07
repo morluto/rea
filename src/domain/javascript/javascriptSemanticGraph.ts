@@ -474,32 +474,32 @@ export const javaScriptSemanticNodeId = (
 ): string =>
   `jsrg_node_${digestCanonicalValue({ kind: node.kind, identity: node.identity }, "JavaScript semantic graph")}`;
 
+const tryParseInternedFact = <Fields extends object>(
+  input: unknown,
+  contexts: JavaScriptSemanticEvidenceContextRegistry,
+  schema: z.ZodType<Fields>,
+): (Fields & { evidence: JavaScriptSemanticEvidenceReference }) | undefined => {
+  if (!isRecord(input) || !Object.hasOwn(input, "evidence")) return undefined;
+  const evidence = contexts[tryInternValidatedInputSymbol](input.evidence);
+  if (evidence === undefined) return undefined;
+  const { evidence: _evidence, ...rest } = input;
+  const parsed = schema.safeParse(rest);
+  return parsed.success ? { ...parsed.data, evidence } : undefined;
+};
+
 const buildSemanticGraphNode = (
   input: unknown,
   evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
 ): JavaScriptSemanticGraphNode => {
-  if (isRecord(input) && Object.hasOwn(input, "evidence")) {
-    const fastEvidence = evidenceContexts[tryInternValidatedInputSymbol](
-      input.evidence,
-    );
-    if (fastEvidence !== undefined) {
-      const { evidence: _evidence, ...rest } = input;
-      const parsedRest = nodeInputWithoutEvidenceSchema.safeParse(rest);
-      if (parsedRest.success) {
-        const semantic = {
-          ...parsedRest.data,
-          application_node_ids:
-            parsedRest.data.application_node_ids.length <= 1
-              ? parsedRest.data.application_node_ids
-              : uniqueSorted(parsedRest.data.application_node_ids),
-          evidence: fastEvidence,
-        };
-        return {
-          ...semantic,
-          node_id: javaScriptSemanticNodeId(semantic),
-        };
-      }
-    }
+  const fast = tryParseInternedFact(
+    input,
+    evidenceContexts,
+    nodeInputWithoutEvidenceSchema,
+  );
+  if (fast !== undefined) {
+    if (fast.application_node_ids.length > 1)
+      fast.application_node_ids = uniqueSorted(fast.application_node_ids);
+    return { ...fast, node_id: javaScriptSemanticNodeId(fast) };
   }
   const rawEvidence = isRecord(input)
     ? (input.evidence as ApplicationGraphEvidence | undefined)
@@ -573,24 +573,16 @@ const buildSemanticGraphRelation = (
   input: unknown,
   evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
 ): JavaScriptSemanticGraphRelation => {
-  if (isRecord(input) && Object.hasOwn(input, "evidence")) {
-    const fastEvidence = evidenceContexts[tryInternValidatedInputSymbol](
-      input.evidence,
-    );
-    if (fastEvidence !== undefined) {
-      const { evidence: _evidence, ...rest } = input;
-      const parsedRest = relationInputWithoutEvidenceSchema.safeParse(rest);
-      if (parsedRest.success) {
-        const semantic = {
-          ...parsedRest.data,
-          evidence: fastEvidence,
-        };
-        return {
-          ...semantic,
-          relation_id: `jsrg_relation_${digestCanonicalValue(semantic, "JavaScript semantic graph")}`,
-        };
-      }
-    }
+  const fast = tryParseInternedFact(
+    input,
+    evidenceContexts,
+    relationInputWithoutEvidenceSchema,
+  );
+  if (fast !== undefined) {
+    return {
+      ...fast,
+      relation_id: `jsrg_relation_${digestCanonicalValue(fast, "JavaScript semantic graph")}`,
+    };
   }
   const rawEvidence = isRecord(input)
     ? (input.evidence as ApplicationGraphEvidence | undefined)
@@ -627,26 +619,18 @@ const buildSemanticGraphUnknown = (
   input: unknown,
   evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
 ): JavaScriptSemanticGraphUnknown => {
-  if (isRecord(input) && Object.hasOwn(input, "evidence")) {
-    const fastEvidence = evidenceContexts[tryInternValidatedInputSymbol](
-      input.evidence,
-    );
-    if (fastEvidence !== undefined) {
-      const { evidence: _evidence, ...rest } = input;
-      const parsedRest = unknownInputWithoutEvidenceSchema.safeParse(rest);
-      if (parsedRest.success) {
-        const semantic = {
-          ...parsedRest.data,
-          relation_kinds: uniqueSorted(parsedRest.data.relation_kinds),
-          candidate_node_ids: uniqueSorted(parsedRest.data.candidate_node_ids),
-          evidence: fastEvidence,
-        };
-        return {
-          ...semantic,
-          unknown_id: `jsrg_unknown_${digestCanonicalValue(semantic, "JavaScript semantic graph")}`,
-        };
-      }
-    }
+  const fast = tryParseInternedFact(
+    input,
+    evidenceContexts,
+    unknownInputWithoutEvidenceSchema,
+  );
+  if (fast !== undefined) {
+    fast.relation_kinds = uniqueSorted(fast.relation_kinds);
+    fast.candidate_node_ids = uniqueSorted(fast.candidate_node_ids);
+    return {
+      ...fast,
+      unknown_id: `jsrg_unknown_${digestCanonicalValue(fast, "JavaScript semantic graph")}`,
+    };
   }
   const rawEvidence = isRecord(input)
     ? (input.evidence as ApplicationGraphEvidence | undefined)
@@ -719,32 +703,17 @@ const buildSemanticFingerprint = (
   input: unknown,
   evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
 ): JavaScriptSemanticFingerprint => {
-  if (isRecord(input) && Object.hasOwn(input, "evidence")) {
-    const fastEvidence = evidenceContexts[tryInternValidatedInputSymbol](
-      input.evidence,
-    );
-    if (fastEvidence !== undefined) {
-      const { evidence: _evidence, ...rest } = input;
-      const parsedRest = fingerprintInputWithoutEvidenceSchema.safeParse(rest);
-      if (parsedRest.success) {
-        const semantic = {
-          ...parsedRest.data,
-          components: {
-            ...parsedRest.data.components,
-            effects:
-              parsedRest.data.components.effects.length <= 1
-                ? parsedRest.data.components.effects
-                : uniqueSorted(parsedRest.data.components.effects),
-          },
-          limitations:
-            parsedRest.data.limitations.length <= 1
-              ? parsedRest.data.limitations
-              : uniqueSorted(parsedRest.data.limitations),
-          evidence: fastEvidence,
-        };
-        return commitSemanticFingerprint(semantic);
-      }
-    }
+  const fast = tryParseInternedFact(
+    input,
+    evidenceContexts,
+    fingerprintInputWithoutEvidenceSchema,
+  );
+  if (fast !== undefined) {
+    if (fast.components.effects.length > 1)
+      fast.components.effects = uniqueSorted(fast.components.effects);
+    if (fast.limitations.length > 1)
+      fast.limitations = uniqueSorted(fast.limitations);
+    return commitSemanticFingerprint(fast);
   }
   const rawEvidence = isRecord(input)
     ? (input.evidence as ApplicationGraphEvidence | undefined)

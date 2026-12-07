@@ -1,3 +1,5 @@
+import { addToMapSet } from "../addToMapSet.js";
+import { appendToMapList } from "../appendToMapList.js";
 import { canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import type {
@@ -57,21 +59,13 @@ export const pairJavaScriptExportShapeVariants = (
   const rightTargets = new Map<number, Set<number>>();
   for (const [key, leftOccurrence] of leftKeys) {
     const rightOccurrence = rightKeys.get(key);
-    if (
-      leftOccurrence.indexes.length !== 1 ||
-      rightOccurrence?.indexes.length !== 1
-    )
-      continue;
-    const leftIndex = leftOccurrence.indexes[0];
-    const rightIndex = rightOccurrence.indexes[0];
-    if (leftIndex === undefined || rightIndex === undefined) continue;
+    if (leftOccurrence === null || rightOccurrence == null) continue;
+    const leftIndex = leftOccurrence.index;
+    const rightIndex = rightOccurrence.index;
     const edgeKey = `${String(leftIndex)}:${String(rightIndex)}`;
-    edges.set(edgeKey, [
-      ...(edges.get(edgeKey) ?? []),
-      leftOccurrence.discriminant,
-    ]);
-    addTarget(leftTargets, leftIndex, rightIndex);
-    addTarget(rightTargets, rightIndex, leftIndex);
+    appendToMapList(edges, edgeKey, leftOccurrence.discriminant);
+    addToMapSet(leftTargets, leftIndex, rightIndex);
+    addToMapSet(rightTargets, rightIndex, leftIndex);
   }
   const pairs = reciprocalPairs(leftTargets, rightTargets, edges);
   const pairedLeft = new Set(pairs.map(({ leftIndex }) => leftIndex));
@@ -192,13 +186,13 @@ export const hasPartialJavaScriptExportPropertyCoverage = (
 
 interface DiscriminantOccurrence {
   readonly discriminant: Discriminant;
-  readonly indexes: number[];
+  readonly index: number;
 }
 
 const discriminantOccurrences = (
   shapes: readonly Shape[],
-): Map<string, DiscriminantOccurrence> => {
-  const output = new Map<string, DiscriminantOccurrence>();
+): Map<string, DiscriminantOccurrence | null> => {
+  const output = new Map<string, DiscriminantOccurrence | null>();
   shapes.forEach((shape, index) => {
     for (const field of shape.fields) {
       if (field.presence !== "present") continue;
@@ -208,11 +202,8 @@ const discriminantOccurrences = (
         discriminant,
         "JavaScript export shape comparison",
       );
-      const current = output.get(key);
-      output.set(key, {
-        discriminant,
-        indexes: [...(current?.indexes ?? []), index],
-      });
+      // A repeated discriminant remains ambiguous, even within one variant.
+      output.set(key, output.has(key) ? null : { discriminant, index });
     }
   });
   return output;
@@ -243,16 +234,6 @@ const reciprocalPairs = (
   return pairs.sort((first, second) =>
     compareDiscriminants(first.discriminant, second.discriminant),
   );
-};
-
-const addTarget = (
-  map: Map<number, Set<number>>,
-  source: number,
-  target: number,
-): void => {
-  const values = map.get(source) ?? new Set<number>();
-  values.add(target);
-  map.set(source, values);
 };
 
 const indexesNotIn = (

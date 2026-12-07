@@ -370,7 +370,7 @@ describe("TTY setup dry run", () => {
     ]);
 
     expect(exitCode, output).toBe(0);
-    expect(output).toContain("CREATE  Codex");
+    expect(output).toContain("Connect REA to Codex");
     expect(output).toContain(join(home, ".codex/config.toml"));
     expect(output).toContain("Dry run complete. No changes were made.");
     await expect(
@@ -395,7 +395,7 @@ describe("TTY setup dry run", () => {
       expect(output).toContain(
         "Review the setup plan, then rerun interactively or with --yes.",
       );
-      expect(output).toContain("CREATE  Codex");
+      expect(output).toContain("Connect REA to Codex");
       expect(output).toContain(join(home, ".codex/config.toml"));
       expect(output).toContain("No changes were made.");
       expect(exitCode, output).not.toBe(0);
@@ -630,7 +630,7 @@ describe("interactive setup journey", () => {
         actions[1],
       ],
     );
-    expect(result.output).toContain("CREATE  OpenCode");
+    expect(result.output).toContain("Connect REA to OpenCode");
     expect(result.decision.selectedActionIds).toEqual([
       "configure_client:opencode",
       "install_skill",
@@ -659,14 +659,56 @@ describe("interactive setup journey", () => {
       ],
     );
     const preflight = result.output.split(approvalPrompt, 1)[0];
-    expect(preflight).toContain("UPDATE  Codex");
-    expect(preflight).toMatch(/\/isolated\/\.codex\/config\.toml\r?\n/u);
-    expect(preflight).toContain("backup: /isolated/.codex/config.toml.bak");
-    expect(preflight).toContain("command: npx -y rea-agents@3.2.1 mcp");
+    expect(preflight).toContain("Connect REA to Codex");
+    expect(preflight).toContain(
+      "Changes /isolated/.codex/config.toml (a backup is kept at /isolated/.codex/config.toml.bak)",
+    );
+    expect(preflight).toContain("Runs: npx -y rea-agents@3.2.1 mcp");
+    expect(preflight).toContain("Add REA's guide for your AI agents");
+    expect(preflight).not.toContain(actions[0].detail);
+    expect(preflight).not.toContain("Install Hopper, a tool");
     expect(result.decision).toEqual({
       approved: true,
       selectedActionIds: ["configure_client:codex", "install_skill"],
     });
+  });
+
+  it("shows where external software comes from without its integrity detail", async () => {
+    const approvalPrompt = "Apply these 3 changes?";
+    const result = await runJourney(
+      [
+        step("Which agents should use REA?", " \r"),
+        step("Install Hopper for deep binary analysis?", "\u001b[D\r"),
+        step(approvalPrompt, "\r"),
+      ],
+      false,
+      [
+        actions[0],
+        actions[1],
+        {
+          ...actions[2],
+          networkOrigins: ["https://www.hopperapp.com"],
+          commands: [
+            "/usr/sbin/installer -pkg Hopper.pkg -target CurrentUserHomeDirectory",
+          ],
+          integrity: "sha256:0123456789abcdef",
+        },
+      ],
+    );
+    const preflight = result.output.split(approvalPrompt, 1)[0];
+    expect(preflight).toContain(
+      "Install Hopper, a tool for analyzing compiled programs",
+    );
+    expect(preflight).toContain(
+      "Adds or updates /isolated/Applications/Hopper Disassembler.app",
+    );
+    expect(preflight).toContain("Downloads from: https://www.hopperapp.com");
+    expect(preflight).toContain(
+      "Runs: /usr/sbin/installer -pkg Hopper.pkg -target CurrentUserHomeDirectory",
+    );
+    expect(preflight).not.toContain("sha256:0123456789abcdef");
+    expect(preflight).not.toContain(actions[2].detail);
+    expect(result.decision.selectedActionIds).toContain("install_hopper");
   });
 
   it("treats final No as cancellation", async () => {
@@ -820,11 +862,65 @@ describe("interactive setup client hints", () => {
   );
 });
 
+describe("setup review", () => {
+  it("shows a client's prerequisite and names what each action does", async () => {
+    const plan = [
+      {
+        id: "configure_client:claude_desktop",
+        kind: "configure_client",
+        label: "Claude Desktop",
+        target: "/isolated/claude_desktop_config.json",
+        detail: "Add the REA MCP registration for Claude Desktop.",
+        external: false,
+        operation: "update",
+        prerequisite:
+          "Quit Claude Desktop fully before you approve (closing its window isn't enough), then start it again after setup.",
+      },
+      { ...actions[1] },
+      {
+        id: "pack_build_runtime",
+        kind: "pack_build_runtime",
+        label: "REA build-computer runtime",
+        target: "/isolated/rea-runtime.tar.xz",
+        detail: "Pack this REA checkout.",
+        external: true,
+        operation: "create",
+        commands: ["npm run pack:build-computer-runtime"],
+      },
+    ];
+    const { stderr } = await execute(
+      process.execPath,
+      [
+        "--input-type=module",
+        "--eval",
+        'import { renderSetupPlan } from "./dist/cli/interactiveSetup.js";\n' +
+          `renderSetupPlan(${JSON.stringify(plan)}, undefined, "Dry run complete.");`,
+      ],
+      { cwd: process.cwd(), env: { ...process.env, NO_COLOR: "1" } },
+    );
+
+    const lines = stderr.split(/\r?\n/u).map((line) => line.trim());
+    const desktop = lines.indexOf("│  Connect REA to Claude Desktop");
+    expect(lines.slice(desktop + 1, desktop + 3)).toEqual([
+      "│     Before you approve: Quit Claude Desktop fully before you approve (closing its window isn't enough), then start it again after setup.",
+      "│     Changes /isolated/claude_desktop_config.json",
+    ]);
+    expect(stderr).toContain(`Adds or updates ${actions[1].target}`);
+    expect(stderr).toContain("Create REA's build-computer archive");
+    expect(stderr).toContain("Adds /isolated/rea-runtime.tar.xz");
+    expect(stderr).not.toContain("Install REA build-computer runtime");
+  });
+});
+
 describe("interactive setup completion", () => {
   const renderReady = (
     clients: Record<string, { status: string }>,
     registrations: readonly { client: string; state: string }[],
     environment: Readonly<Record<string, string>> = {},
+    host: {
+      readonly providers: readonly string[];
+      readonly platform: NodeJS.Platform;
+    } = { providers: ["hopper", "ghidra"], platform: "linux" },
   ) =>
     execute(
       process.execPath,
@@ -841,12 +937,12 @@ describe("interactive setup completion", () => {
             clients,
             doctor: {
               healthy: true,
-              availableProviders: ["hopper", "ghidra"],
+              availableProviders: host.providers,
               checks: [],
               identity: { skill: { state: "aligned" }, registrations },
             },
           })};`,
-          "renderInteractiveSetupResult({ ...result, nextStep: setupNextStep(result.clients, result.doctor) });",
+          `renderInteractiveSetupResult({ ...result, nextStep: setupNextStep(result.clients, result.doctor, ${JSON.stringify(host.platform)}) });`,
         ].join("\n"),
       ],
       {
@@ -879,6 +975,47 @@ describe("interactive setup completion", () => {
     expect(stderr).toContain(
       "Next: Restart Codex to load REA, then ask it to use REA.",
     );
+  });
+
+  it("names a native analysis tool for this operating system only when none is ready", async () => {
+    const connected = [{ client: "codex", state: "aligned" }];
+    const windows = await renderReady(
+      {},
+      connected,
+      {},
+      {
+        providers: ["jadx"],
+        platform: "win32",
+      },
+    );
+    expect(windows.stderr).toContain(
+      "To look inside programs such as .exe files, add Ghidra, a free tool that turns compiled programs into readable code: rea.tools/get-started/#ghidra. You can ask your agent to set it up.",
+    );
+    expect(windows.stderr).not.toContain("Hopper");
+
+    const mac = await renderReady(
+      {},
+      connected,
+      {},
+      {
+        providers: [],
+        platform: "darwin",
+      },
+    );
+    expect(mac.stderr).toContain(
+      "add Hopper (its free demo mode works with REA) or Ghidra: rea.tools/get-started/#native.",
+    );
+
+    const ready = await renderReady(
+      {},
+      connected,
+      {},
+      {
+        providers: ["ghidra"],
+        platform: "win32",
+      },
+    );
+    expect(ready.stderr).not.toContain("rea.tools/get-started");
   });
 
   it("tells a person to open an agent that was already connected", async () => {

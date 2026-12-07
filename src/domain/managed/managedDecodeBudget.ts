@@ -73,6 +73,21 @@ export class ManagedDecodeBudget {
     this.#transient = 0;
   }
 
+  /**
+   * Run a nested transient decode in its own refund scope so releasing it does
+   * not refund transient allocations still live in the caller.
+   */
+  withTransientScope<Value>(run: () => Value): Value {
+    const outer = this.#transient;
+    this.#transient = 0;
+    try {
+      return run();
+    } finally {
+      this.releaseTransient();
+      this.#transient = outer;
+    }
+  }
+
   /** UTF-8 cannot decode to more UTF-16 units than bytes; JSON uses at most six bytes per unit. */
   reserveString(encodedBytes: number, offset: number | null): void {
     this.reserve(encodedBytes * 6 + 2, offset);

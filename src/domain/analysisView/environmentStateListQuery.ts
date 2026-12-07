@@ -582,8 +582,6 @@ export const queryTotalCount = (
 ): number | undefined => {
   const count = recordedItemCount(value);
   return count !== undefined &&
-    Number.isSafeInteger(count) &&
-    count >= 0 &&
     (typeof value !== "string" || String(count) === value)
     ? count
     : undefined;
