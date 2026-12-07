@@ -1249,6 +1249,7 @@
 * reuse EVTX and native trace summary readers ([#17856](https://github.com/morluto/rea/issues/17856)) ([b8f0621](https://github.com/morluto/rea/commit/b8f06219ff6653dece19a23e9666e68a9cabb304))
 * reuse export shape coverage projection ([#17779](https://github.com/morluto/rea/issues/17779)) ([4fbc850](https://github.com/morluto/rea/commit/4fbc850622a399350fe177d16c08101172260da3))
 * reuse firmware SVD summary inputs ([#17830](https://github.com/morluto/rea/issues/17830)) ([06a7645](https://github.com/morluto/rea/commit/06a7645038f4f29416df16a7e9d299a084a2a528))
+* reuse graph limit canonical ordering ([#17986](https://github.com/morluto/rea/issues/17986)) ([d87b2a1](https://github.com/morluto/rea/commit/d87b2a18168ec11e93d9cc7c89f2cc506141f747))
 * reuse historical source manifest counts ([#17659](https://github.com/morluto/rea/issues/17659)) ([ef806d6](https://github.com/morluto/rea/commit/ef806d62bc2c88e6787fabb2ff98be61848249ff))
 * reuse IL2CPP metadata field selection ([#17891](https://github.com/morluto/rea/issues/17891)) ([86ed08f](https://github.com/morluto/rea/commit/86ed08fe13f5342951e0aec872ce31158679f05c))
 * reuse incomplete observation fallbacks ([#17965](https://github.com/morluto/rea/issues/17965)) ([2b29f9c](https://github.com/morluto/rea/commit/2b29f9c7c17512045d85b0eeb13daec8a630578a))
