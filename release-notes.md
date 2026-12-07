@@ -2301,6 +2301,7 @@
 * share JavaScript directory analysis arguments ([#17881](https://github.com/morluto/rea/issues/17881)) ([48507c1](https://github.com/morluto/rea/commit/48507c1b9b268f7e958772866208d3df924b2662))
 * share JavaScript fixture analysis ([#17727](https://github.com/morluto/rea/issues/17727)) ([6d09e4c](https://github.com/morluto/rea/commit/6d09e4c5fa555c30de73a339d2400cd2dfb08f84))
 * share JavaScript return observation fixtures ([#17684](https://github.com/morluto/rea/issues/17684)) ([6f69a97](https://github.com/morluto/rea/commit/6f69a97691ee7a29eb02e827d784e60a1009d18c))
+* share keyed archive fixture result construction ([#17957](https://github.com/morluto/rea/issues/17957)) ([bb9e91d](https://github.com/morluto/rea/commit/bb9e91d16bf2e8eb14483315fd91a943236f67a9))
 * share launchd plist classification fixture ([#17894](https://github.com/morluto/rea/issues/17894)) ([e555d0c](https://github.com/morluto/rea/commit/e555d0c6916b733e31d282ac938a8121bc5336c2))
 * share MCP text result byte counting ([#17719](https://github.com/morluto/rea/issues/17719)) ([bdffac4](https://github.com/morluto/rea/commit/bdffac44f9465e572f9f77f6efe494a9ce37355e))
 * share member state query fixtures ([#17796](https://github.com/morluto/rea/issues/17796)) ([2b42ce2](https://github.com/morluto/rea/commit/2b42ce284938adf3305bdf5612fe1c1f0e7c9665))
