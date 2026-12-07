@@ -76,13 +76,16 @@ afterEach(async () => {
     );
   vi.mocked(rm).mockReset().mockImplementation(actual.rm);
   vi.mocked(rename).mockReset().mockImplementation(actual.rename);
-  for (const owner of owners.splice(0)) await owner.retryCleanup();
+  for (const owner of owners.splice(0)) await owner.close();
 });
 
-it.skipIf(process.platform === "win32")(
-  "retains lease identity after release fails and releases it on retry",
-  async () => {
-    const f = await fixture();
+it.skipIf(process.platform === "win32").each(["publication", "queue"] as const)(
+  "retains %s lease identity after release fails and releases it on retry",
+  async (kind) => {
+    const f = await fixture(
+      undefined,
+      kind === "queue" ? "queue-build" : undefined,
+    );
     const actual = await vi.importActual<
       typeof import("../process/OwnedLease.js")
     >("../process/OwnedLease.js");
@@ -105,7 +108,8 @@ it.skipIf(process.platform === "win32")(
       };
     });
     await f.owner.admit("original");
-    expect(f.owner.hasResources).toBe(false);
+    const initialResources = f.owner.cleanupResources;
+    expect(initialResources).toHaveLength(kind === "queue" ? 1 : 0);
     await expect(f.owner.publish(f.packed)).rejects.toThrow(
       "controlled lease release failure",
     );
@@ -116,6 +120,7 @@ it.skipIf(process.platform === "win32")(
     );
     const retained = [...f.owner.cleanupResources];
     expect(retained).toHaveLength(1);
+    if (kind === "queue") expect(retained).toEqual(initialResources);
     expect(f.owner.hasResources).toBe(true);
     const peer = new GhidraCheckpoint(f.selection, f.resources);
     owners.push(peer);
@@ -141,6 +146,7 @@ const profile = createAnalysisProfile(
 const target = "1".repeat(64);
 async function fixture(
   contents: string | Uint8Array = "controlled packed bytes",
+  queueBuild?: string,
 ) {
   const root = await createTestTempDirectory("rea-checkpoint-test-");
   const resources = new ArtifactResourceScope();
@@ -149,6 +155,8 @@ async function fixture(
     target,
     profile,
     resources,
+    undefined,
+    queueBuild === undefined ? {} : { queueBuild },
   );
   const owner = new GhidraCheckpoint(selection, resources);
   owners.push(owner);
@@ -236,6 +244,69 @@ const peerOf = (f: Awaited<ReturnType<typeof fixture>>) => {
 };
 const programs = async (directory: string) =>
   (await readdir(directory)).filter((name) => name.endsWith(".gzf"));
+
+it.skipIf(process.platform === "win32")(
+  "hands off waiting queue openers after the first completed publication while the writer stays open",
+  async () => {
+    const f = await fixture(undefined, "queue-build");
+    const controller = new AbortController();
+    await f.owner.admit("writer");
+    const queueLease = f.owner.cleanupResources;
+    expect(queueLease).toHaveLength(1);
+    const waiters = ["first-waiter", "second-waiter"].map((runId) => ({
+      runId,
+      owner: new GhidraCheckpoint(f.selection, f.resources, {
+        waitMs: 3000,
+        source: "setting",
+      }),
+    }));
+    const admissions = waiters.map(({ owner, runId }) =>
+      owner.admit(runId, controller.signal),
+    );
+    const admitted = Promise.all(admissions);
+    void admitted.catch(() => undefined);
+    try {
+      await waitFor(() =>
+        expect(
+          waiters.every(({ runId }) =>
+            vi
+              .mocked(acquireOwnedLease)
+              .mock.calls.some(([input]) => input.runId === runId),
+          ),
+        ).toBe(true),
+      );
+      vi.mocked(rename).mockRejectedValueOnce(
+        new Error("controlled pre-commit failure"),
+      );
+      await expect(f.owner.publish(f.packed)).rejects.toMatchObject({
+        diagnostics: { reason: "controlled pre-commit failure" },
+      });
+      expect(f.owner.cleanupResources).toEqual(queueLease);
+      await expect(
+        access(join(f.selection.directory, "current.json")),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+
+      await f.owner.publish(f.packed);
+      const source = f.owner.observation.source;
+      expect(await admitted).toEqual([
+        expect.objectContaining({ sha256: source?.sha256 }),
+        expect.objectContaining({ sha256: source?.sha256 }),
+      ]);
+      const late = peerOf(f);
+      expect(await late.admit("late")).toMatchObject({
+        sha256: source?.sha256,
+      });
+      expect(f.owner.hasResources).toBe(false);
+      for (const { owner } of waiters) expect(owner.hasResources).toBe(false);
+      expect(late.hasResources).toBe(false);
+    } finally {
+      controller.abort();
+      await Promise.allSettled(admissions);
+      for (const { owner } of waiters) await owner.close();
+      await f.owner.close();
+    }
+  },
+);
 
 it.skipIf(process.platform === "win32")(
   "admits concurrent sessions without holding a lease between publications",

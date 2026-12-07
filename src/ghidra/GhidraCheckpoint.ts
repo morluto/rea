@@ -448,16 +448,16 @@ export async function resolveGhidraCheckpoint(
   };
 }
 
+type CheckpointLeaseKind = "publication" | "queue";
+
 /**
- * One session's view of a shared checkpoint. Sessions restore the packed
- * Program into private projects without a lease; the socket lease is held only
- * while one of them publishes. Publication is a compare-and-set on the source
- * this session started from, so a session never overwrites a generation it did
- * not restore. The session owns its lease and any failed staging cleanup.
+ * One session's view of a shared checkpoint. Sessions restore completed
+ * Programs into private projects without a lease. The queue lease covers
+ * initial analysis through its first completed publication. The publication
+ * lease protects a compare-and-set on the source the session started from.
  */
 export class GhidraCheckpoint {
-  #lease: OwnedLease | undefined;
-  #queueLease: OwnedLease | undefined;
+  readonly #leases: Partial<Record<CheckpointLeaseKind, OwnedLease>> = {};
   /** Physical directory and lease owner of the admitted session. */
   #admission:
     | { readonly directory: string; readonly runId: string }
@@ -481,19 +481,14 @@ export class GhidraCheckpoint {
   }
   get hasResources(): boolean {
     return (
-      this.#lease !== undefined ||
-      this.#queueLease !== undefined ||
-      this.#pendingRemoval.size > 0
+      Object.keys(this.#leases).length > 0 || this.#pendingRemoval.size > 0
     );
   }
   get cleanupResources(): readonly string[] {
     return [
-      ...(this.#lease === undefined
-        ? []
-        : [this.#lease.socketPath ?? this.selection.directory]),
-      ...(this.#queueLease === undefined
-        ? []
-        : [this.#queueLease.socketPath ?? this.selection.directory]),
+      ...Object.values(this.#leases).map(
+        (lease) => lease.socketPath ?? this.selection.directory,
+      ),
       ...this.#pendingRemoval,
     ];
   }
@@ -538,20 +533,19 @@ export class GhidraCheckpoint {
       this.selection.queue_build !== undefined &&
       (await readManifest(this.selection, this.resources, signal)) === null
     ) {
-      this.#queueLease = await this.#acquireLease(
-        { directory, runId },
-        signal,
-        "ghidra-queue-checkpoint-v1",
-      );
+      await this.#acquireLease({ directory, runId }, signal, "queue");
     }
     const source = await readSource(this.selection, this.resources, signal);
+    // A waiter may have acquired the queue lease after the completed Program
+    // was published. Let other waiters verify that Program too.
+    if (source !== null) await this.#releaseLease("queue");
     if (JSON.stringify(checkpointState(source)) !== JSON.stringify(this.#state))
       throw new GhidraCheckpointSupersededError(directory, "restore");
     // A pending queue describes how the initial analysis is reached. Select
     // its verified pair under the writer lease, without binding its partial
     // bytes into the profile that the first completed Program will reuse.
     const interrupted =
-      source === null && this.#queueLease !== undefined
+      source === null && this.#leases.queue !== undefined
         ? await readInterruptedQueue(directory, this.resources, signal)
         : undefined;
     assertArtifactReadActive(signal);
@@ -581,7 +575,7 @@ export class GhidraCheckpoint {
         this.selection.directory,
         "an admitted checkpoint lease is required",
       );
-    if (this.#source === null && this.#queueLease === undefined)
+    if (this.#source === null && this.#leases.queue === undefined)
       throw failure(
         this.selection.directory,
         "a queue writer lease is required",
@@ -634,17 +628,20 @@ export class GhidraCheckpoint {
   }
 
   async close(): Promise<void> {
-    await this.retryCleanup();
-    await this.#queueLease?.release();
-    this.#queueLease = undefined;
+    await this.retryCleanup(true);
+  }
+
+  async #releaseLease(kind: CheckpointLeaseKind): Promise<void> {
+    await this.#leases[kind]?.release();
+    delete this.#leases[kind];
   }
 
   /** Wait a bounded time for another session's publication to finish. */
   async #acquireLease(
     admission: { readonly directory: string; readonly runId: string },
     signal?: AbortSignal,
-    leaseKind = "ghidra-checkpoint-v1",
-  ): Promise<OwnedLease> {
+    kind: CheckpointLeaseKind = "publication",
+  ): Promise<void> {
     const deadline = Deadline.after(this.saveWait.waitMs);
     // An owner that releases while a probe reads its identity, or another
     // waiter recovering the released socket, ends within the wait; any other
@@ -678,7 +675,10 @@ export class GhidraCheckpoint {
       try {
         acquired = await acquireOwnedLease({
           identity: {
-            kind: leaseKind,
+            kind:
+              kind === "queue"
+                ? "ghidra-queue-checkpoint-v1"
+                : "ghidra-checkpoint-v1",
             directory: admission.directory,
           },
           runId: admission.runId,
@@ -747,24 +747,22 @@ export class GhidraCheckpoint {
         handoffFailure = cause;
       }
       if (acquired?.acquired === true) {
+        this.#leases[kind] = acquired.lease;
         // The wait bounds contention already observed: a holder, or a
         // handoff that has not settled. An uncontended acquire that
         // finishes late is this session's own overhead, so publication
         // still proceeds. A late acquire after contention keeps the lease
         // for cleanup and does not publish.
         if (deadline.expired() && heldBy !== undefined) {
-          this.#lease = acquired.lease;
           throw new GhidraCheckpointBusyError(
             admission.directory,
             heldBy,
             this.saveWait,
           );
         }
-        if (deadline.expired() && handoffFailure !== undefined) {
-          this.#lease = acquired.lease;
+        if (deadline.expired() && handoffFailure !== undefined)
           throw handoffFailure;
-        }
-        return acquired.lease;
+        return;
       }
       const sawHolder = acquired !== undefined;
       if (acquired !== undefined) {
@@ -831,7 +829,7 @@ export class GhidraCheckpoint {
     let primary: unknown;
     let failed = false;
     try {
-      this.#lease = await this.#acquireLease(admission, leaseSignal);
+      await this.#acquireLease(admission, leaseSignal);
       // Acquiring the lease is the cancellation cutoff: an abort that arrived
       // during acquisition stops before publication, and the cleanup below
       // releases the lease. Once past here the bounded publication completes.
@@ -944,12 +942,11 @@ export class GhidraCheckpoint {
   }
 
   /**
-   * Remove owned staging and superseded files and release the publication
-   * lease. The manifest names none of these files and the lease serializes
-   * only publication, so a failed removal is retained without holding the
-   * lease that other sessions' saves wait on.
+   * Remove owned staging and superseded files and release eligible leases.
+   * Keep the queue lease before the first completed publication so a failed
+   * save can retry without a second analysis writer entering the queue.
    */
-  async retryCleanup(): Promise<void> {
+  async retryCleanup(closing = false): Promise<void> {
     let removal: unknown;
     for (const path of this.#pendingRemoval) {
       try {
@@ -960,16 +957,27 @@ export class GhidraCheckpoint {
         break;
       }
     }
-    let release: { readonly cause: unknown } | undefined;
-    try {
-      await this.#lease?.release();
-      this.#lease = undefined;
-    } catch (cause: unknown) {
-      // The lease stays owned for retry; a lone release failure keeps its
-      // own error, and one alongside a removal failure is reported with it.
-      if (removal === undefined) throw cause;
-      release = { cause };
+    const releaseQueue =
+      closing || (this.#source !== null && this.#source !== undefined);
+    const releaseFailures: { readonly cause: unknown }[] = [];
+    for (const kind of ["publication", "queue"] as const) {
+      if (kind === "queue" && !releaseQueue) continue;
+      try {
+        await this.#releaseLease(kind);
+      } catch (cause: unknown) {
+        releaseFailures.push({ cause });
+      }
     }
+    const release =
+      releaseFailures.length > 1
+        ? {
+            cause: new AggregateError(
+              releaseFailures.map(({ cause }) => cause),
+              "Checkpoint lease releases failed",
+            ),
+          }
+        : releaseFailures[0];
+    if (removal === undefined && release !== undefined) throw release.cause;
     if (removal !== undefined) {
       const error = new ProviderCleanupError(
         "ghidra",
