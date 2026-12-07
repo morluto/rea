@@ -198,28 +198,34 @@ export const projectKeyedArchive = (
       ? top
       : { [selection.root]: top[selection.root] ?? null };
   const references: z.infer<typeof linkSchema>[] = [];
-  type Pending = { value: JsonValue; path: (string | number)[] };
-  const enqueueFields = (
-    fields: Record<string, JsonValue>,
-    path: Pending["path"],
-    pending: Pending[] = [],
-  ): Pending[] => {
-    for (const key of Object.keys(fields).sort().reverse()) {
-      const value = fields[key];
-      if (value !== undefined) pending.push({ value, path: [...path, key] });
-    }
-    return pending;
+  /** A value's key or index, linked to the path of the value containing it. */
+  type Path =
+    | { readonly parent: Path; readonly segment: string | number }
+    | undefined;
+  type Pending = { readonly value: JsonValue; readonly path: Path };
+  const pathSegments = (path: Path): (string | number)[] => {
+    const segments: (string | number)[] = [];
+    for (let link = path; link !== undefined; link = link.parent)
+      segments.push(link.segment);
+    return segments.reverse();
   };
   // Nesting needs no bound here: projectPlistValue above refuses the whole
   // archive past MAX_PLIST_DEPTH, and every scanned value sits at least two
   // levels below the archive root ($top or $objects, then its key or index).
-  // The queue is popped from the end, so enqueue in reverse order.
-  const scan = (source: number | null, pending: Pending[]) => {
-    let visited = 0;
-    while (pending.length > 0) {
-      const item = pending.pop();
-      if (item === undefined) break;
-      if (++visited > MAX_VALUES_PER_SCAN)
+  // Values count against the scan's budget as they are queued, so one wide
+  // container is refused before its children fill the queue. Each child links
+  // to its container's path; only an emitted reference copies its path.
+  const scan = (
+    source: number | null,
+    seed:
+      | { readonly value: JsonValue }
+      | { readonly fields: Record<string, JsonValue> },
+  ) => {
+    const pending: Pending[] = [];
+    let queued = 0;
+    const admit = (count: number) => {
+      queued += count;
+      if (queued > MAX_VALUES_PER_SCAN)
         throw decodeLimit(
           KEYED_ARCHIVE_FORMAT,
           `Archive exceeds ${String(MAX_VALUES_PER_SCAN)} values per object`,
@@ -228,7 +234,25 @@ export const projectKeyedArchive = (
             maximum: MAX_VALUES_PER_SCAN,
           },
         );
-
+    };
+    // The queue is popped from the end, so enqueue in reverse order.
+    const enqueueFields = (fields: Record<string, JsonValue>, path: Path) => {
+      const keys = Object.keys(fields);
+      admit(keys.length);
+      for (const key of keys.sort().reverse()) {
+        const value = fields[key];
+        if (value !== undefined)
+          pending.push({ value, path: { parent: path, segment: key } });
+      }
+    };
+    if ("fields" in seed) enqueueFields(seed.fields, undefined);
+    else {
+      admit(1);
+      pending.push({ value: seed.value, path: undefined });
+    }
+    while (pending.length > 0) {
+      const item = pending.pop();
+      if (item === undefined) break;
       const fields = record(item.value, wrappedScalars);
       const target = plistUidValue(fields);
       if (target !== undefined) {
@@ -236,7 +260,7 @@ export const projectKeyedArchive = (
           Number.isSafeInteger(target) && target >= 0 ? target : null;
         references.push({
           source,
-          path: item.path,
+          path: pathSegments(item.path),
           target: index,
           raw: item.value,
           status:
@@ -249,13 +273,17 @@ export const projectKeyedArchive = (
                   : "resolved",
         });
       } else if (Array.isArray(item.value)) {
+        admit(item.value.length);
         for (let index = item.value.length - 1; index >= 0; index--) {
           const child = item.value[index];
           if (child !== undefined)
-            pending.push({ value: child, path: [...item.path, index] });
+            pending.push({
+              value: child,
+              path: { parent: item.path, segment: index },
+            });
         }
       } else if (fields !== undefined) {
-        enqueueFields(fields, item.path, pending);
+        enqueueFields(fields, item.path);
       }
       if (references.length > MAX_REFERENCE_EDGES)
         throw decodeLimit(
@@ -271,10 +299,10 @@ export const projectKeyedArchive = (
   // Root names belong to the `$top` map, not to the encoded value. Scanning
   // that wrapper makes a sole scalar root named `UID` look like a UID marker.
   // Seed one scan with each value under its key to preserve paths and share
-  // the existing aggregate visit budget across every root.
-  scan(null, enqueueFields(roots, []));
+  // one value budget across every root.
+  scan(null, { fields: roots });
   const objects = table.map((value, id) => {
-    scan(id, [{ value, path: [] }]);
+    scan(id, { value });
     const fields = record(value, wrappedScalars);
     const classUid = plistUidValue(record(fields?.$class, wrappedScalars));
     const classId =
