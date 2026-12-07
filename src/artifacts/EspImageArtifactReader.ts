@@ -62,9 +62,7 @@ export class EspImageArtifactReader extends PositionalArtifactReader {
   }
 
   formatMetadata(): EspImageReaderMetadata | undefined {
-    return this.#metadata === undefined
-      ? undefined
-      : structuredClone(this.#metadata);
+    return structuredClone(this.#metadata);
   }
 
   protected override async prepareEntries(
