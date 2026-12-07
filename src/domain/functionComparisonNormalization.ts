@@ -94,9 +94,8 @@ export const normalizeCfg = (
   const ordered = parsed.sort((left, right) =>
     left.start < right.start ? -1 : left.start > right.start ? 1 : 0,
   );
-  if (new Set(ordered.map(({ start }) => start)).size !== ordered.length)
-    return null;
   const indices = new Map(ordered.map(({ start }, index) => [start, index]));
+  if (indices.size !== ordered.length) return null;
   if (entry.space !== space || !indices.has(entry.offset)) return null;
   const graph = [];
   for (const { block, start, end } of ordered) {
