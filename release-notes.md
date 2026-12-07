@@ -1217,6 +1217,7 @@
 * reuse reconciliation input coverage facts ([#17722](https://github.com/morluto/rea/issues/17722)) ([ce315f0](https://github.com/morluto/rea/commit/ce315f04843ed3d70ba7659013dfffb68fc1e144))
 * reuse recorded list count validation ([#17674](https://github.com/morluto/rea/issues/17674)) ([a859483](https://github.com/morluto/rea/commit/a85948398a3a84e1bc4f6b4d553f5844f143fa83))
 * reuse retained collections for web summary counts ([#17646](https://github.com/morluto/rea/issues/17646)) ([f57608d](https://github.com/morluto/rea/commit/f57608da65a10b36d54aa1e1b03e5203c6d81307))
+* reuse row selection for managed member pages ([#17829](https://github.com/morluto/rea/issues/17829)) ([d32b7f9](https://github.com/morluto/rea/commit/d32b7f9fd0a320df3716657d7634aae024dfc171))
 * reuse selected page projection for web execution ([#17818](https://github.com/morluto/rea/issues/17818)) ([b0d0ba1](https://github.com/morluto/rea/commit/b0d0ba10024b1a40ee643231ccd900e836579078))
 * reuse semantic label cache slot ([#17694](https://github.com/morluto/rea/issues/17694)) ([4cd5051](https://github.com/morluto/rea/commit/4cd505196005fef4fe467c37c927093610c6ca77))
 * reuse shared record guards ([#17618](https://github.com/morluto/rea/issues/17618)) ([ae7fdef](https://github.com/morluto/rea/commit/ae7fdefa85f3608c03ad0de8f8d0c7a4270f1a0f))
