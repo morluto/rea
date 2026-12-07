@@ -1,3 +1,4 @@
+import { NativeOperationQueue } from "./NativeOperationQueue.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
@@ -78,7 +79,7 @@ export class NativeWindowsProvider implements AnalysisProvider {
 
 class NativeWindowsClient implements AnalysisClient {
   readonly #pendingRuntimes = new Set<WindowsProcessSampleRuntime>();
-  #tail: Promise<void> = Promise.resolve();
+  readonly #operations = new NativeOperationQueue();
   #closed = false;
 
   constructor(
@@ -144,7 +145,7 @@ class NativeWindowsClient implements AnalysisClient {
           ),
         ),
       );
-    return this.#serialize(async () => {
+    return this.#operations.run(async () => {
       if (this.#closed)
         return err(
           new AnalysisCapabilityUnavailableError(
@@ -217,22 +218,13 @@ class NativeWindowsClient implements AnalysisClient {
   }
 
   close(): Promise<Result<null, AnalysisError>> {
-    return this.#serialize(async () => {
+    return this.#operations.run(async () => {
       const failures = await this.#retryCleanup();
       if (failures.length > 0)
         return err(this.#cleanupFailure(failures, "close_binary"));
       this.#closed = true;
       return ok(null);
     });
-  }
-
-  #serialize<Value>(operation: () => Promise<Value>): Promise<Value> {
-    const call = this.#tail.then(operation, operation);
-    this.#tail = call.then(
-      () => undefined,
-      () => undefined,
-    );
-    return call;
   }
 
   async #retryCleanup(): Promise<
