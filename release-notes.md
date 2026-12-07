@@ -1228,6 +1228,7 @@
 * reuse Apple bundle directory set insertion ([#17919](https://github.com/morluto/rea/issues/17919)) ([44f6056](https://github.com/morluto/rea/commit/44f6056e58cf79fd5ce791ba87b85efed00198cc))
 * reuse bounded items page delivery ([#17772](https://github.com/morluto/rea/issues/17772)) ([5ba37bb](https://github.com/morluto/rea/commit/5ba37bb8e10cd2cc837ac4c82616b4ef3f161bf3))
 * reuse canonical artifact comparison ordering ([#17661](https://github.com/morluto/rea/issues/17661)) ([f85685c](https://github.com/morluto/rea/commit/f85685c8de1ba0b7a00167a5e5171b1352facc26))
+* reuse canonical callable ID ordering ([#17944](https://github.com/morluto/rea/issues/17944)) ([ad549d4](https://github.com/morluto/rea/commit/ad549d45cb0a65b3283126e69d9d441e0cbede19))
 * reuse canonical change-graph edge ordering ([#17775](https://github.com/morluto/rea/issues/17775)) ([cf096c7](https://github.com/morluto/rea/commit/cf096c71b75afd28784989850ee77bd09406c5b5))
 * reuse canonical equality for function comparison ([#17752](https://github.com/morluto/rea/issues/17752)) ([3534ba8](https://github.com/morluto/rea/commit/3534ba835b3aec8edae5ab24f2ba471980b6bee4))
 * reuse canonical ordering for ledger unknowns ([#17657](https://github.com/morluto/rea/issues/17657)) ([85e419a](https://github.com/morluto/rea/commit/85e419a68eaf53570cbb22c596ce8b636570720e))
