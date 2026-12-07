@@ -5,6 +5,7 @@ import { buffer } from "node:stream/consumers";
 import { expect, it, vi } from "vitest";
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
 import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
+import { collectArtifactTraversal as collect } from "../../../tests/fixtures/artifactEntries.js";
 import * as artifactPaths from "../../resources/ArtifactPaths.js";
 import { BunStandaloneArtifactReader } from "../BunStandaloneArtifactReader.js";
 import { inventoryArtifact } from "../inventory/ArtifactInventory.js";
@@ -260,12 +261,6 @@ it.each([
     }
   },
 );
-
-async function collect<T>(values: AsyncIterable<T>): Promise<T[]> {
-  const result: T[] = [];
-  for await (const value of values) result.push(value);
-  return result;
-}
 
 it("cancels buffered member bytes after production finishes", async () => {
   const path = await writeAppendedBunGraph("rea-bun-buffered-", {

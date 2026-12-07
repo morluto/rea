@@ -4,7 +4,11 @@ import {
   selectByteBoundedViewRows,
 } from "./byteBoundedViewRows.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
-import { filterSet } from "./selectViewRows.js";
+import {
+  filterSet,
+  pickSourceOrderedFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
@@ -204,17 +208,28 @@ const selectRows = <
   const filtering = names !== undefined || declaringTypes !== undefined;
   if (!filtering && fields === undefined)
     return sliceMemberRows(source.collection, rows, view);
-  const selected: (Partial<T> & Pick<T, K> & { source_index: number })[] = [];
-  const page = (total: number, unresolved: number) => ({
+  // Every projected row retains its parsed identity fields.
+  if (fields !== undefined)
+    for (const key of source.identity) fields.add(String(key));
+  const project = (row: T, source_index: number) =>
+    Object.assign(
+      pickSourceOrderedFields(row, fields) as Partial<T> & Pick<T, K>,
+      { source_index },
+    );
+  const page = (
+    selected: { rows: ReturnType<typeof project>[]; total: number },
+    unresolved: number,
+  ) => ({
     page: {
       collection: source.collection,
-      rows: selected,
+      rows: selected.rows,
       source_count: rows.length,
       unresolved_filter_rows: unresolved,
     },
-    total,
+    total: selected.total,
   });
-  if (names?.size === 0 || declaringTypes?.size === 0) return page(0, 0);
+  if (names?.size === 0 || declaringTypes?.size === 0)
+    return page({ rows: [], total: 0 }, 0);
 
   const filterKey =
     declaringTypes === undefined
@@ -226,59 +241,29 @@ const selectRows = <
   if (filterKey !== undefined && filter?.size === 1) {
     const index = getCollectionFilterIndex(cacheOwner, rows, filterKey);
     const value = filter.values().next().value;
-    if (index !== undefined && value !== undefined) {
-      const matches = index.byValue.get(value) ?? [];
-      const end = Math.min(view.offset + view.limit, matches.length);
-      for (let ordinal = view.offset; ordinal < end; ordinal += 1) {
-        const rowIndex = matches[ordinal]!;
-        selected.push(
-          projectRow(rows[rowIndex]!, rowIndex, fields, source.identity),
-        );
-      }
-      return page(matches.length, index.unresolved);
-    }
+    if (index !== undefined && value !== undefined)
+      return page(
+        selectViewRows(
+          rows,
+          view,
+          undefined,
+          project,
+          index.byValue.get(value) ?? [],
+        ),
+        index.unresolved,
+      );
   }
-  // Combined and multi-value filters count matches in a single source-order
-  // scan, with temporary storage bounded by the requested page.
-  const start = filtering ? 0 : Math.min(view.offset, rows.length);
-  const end = filtering
-    ? rows.length
-    : Math.min(view.offset + view.limit, rows.length);
-  let total = filtering ? 0 : rows.length;
-  let unresolved = 0;
-  for (let index = start; index < end; index++) {
-    const row = rows[index];
-    if (row === undefined) continue;
-    const matched = matchRow(row, source, { names, declaringTypes });
-    if (matched === false) continue;
-    if (matched === null) {
-      unresolved++;
-      continue;
-    }
-    const ordinal = filtering ? total++ : index;
-    if (ordinal < view.offset || selected.length >= view.limit) continue;
-    selected.push(projectRow(row, index, fields, source.identity));
-  }
-  return page(total, unresolved);
-};
 
-const projectRow = <T extends Row, K extends keyof T>(
-  row: T,
-  index: number,
-  fields: ReadonlySet<string> | undefined,
-  identity: readonly K[],
-): Partial<T> & Pick<T, K> & { source_index: number } => {
-  const projected: Partial<T> & { source_index: number } = {
-    ...row,
-    source_index: index,
-  };
-  if (fields !== undefined) {
-    for (const key of Object.keys(row) as (keyof T & string)[])
-      if (!fields.has(key) && !identity.includes(key as K))
-        delete projected[key];
-  }
-  // Keys in identity come from the parsed row and are never removed above.
-  return projected as Partial<T> & Pick<T, K> & { source_index: number };
+  // Combined and multi-value filters count unresolved candidates across the source.
+  let unresolved = 0;
+  const matches = filtering
+    ? (row: T) => {
+        const matched = matchRow(row, source, { names, declaringTypes });
+        if (matched === null) unresolved++;
+        return matched === true;
+      }
+    : undefined;
+  return page(selectViewRows(rows, view, matches, project), unresolved);
 };
 
 const matchRow = <T extends Row>(

@@ -64,6 +64,9 @@ const readFrontmatter = (
   });
 };
 
+const isToolCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
 const metadataOf = (
   document: Document,
 ): Result<SkillManifestMetadata, SkillManifestMetadataError> => {
@@ -75,12 +78,7 @@ const metadataOf = (
   const toolCount = document.getIn(["metadata", "tool_count"]);
   const facts: SkillManifestMetadata = {
     version: typeof version === "string" && version.length > 0 ? version : null,
-    toolCount:
-      typeof toolCount === "number" &&
-      Number.isSafeInteger(toolCount) &&
-      toolCount >= 0
-        ? toolCount
-        : null,
+    toolCount: isToolCount(toolCount) ? toolCount : null,
     hasToolCount: metadata.has("tool_count"),
     hasCatalogDigest: metadata.has("catalog_digest"),
   };
@@ -149,7 +147,7 @@ export const addSkillManifestToolCount = (
   const manifest = readAuthoredSkillManifest(content);
   if (!manifest.ok) return manifest;
   const { document, body, metadata } = manifest.value;
-  if (!Number.isSafeInteger(toolCount) || toolCount < 0)
+  if (!isToolCount(toolCount))
     return invalidManifest(
       "Generated tool_count must be a safe nonnegative integer",
       metadata,

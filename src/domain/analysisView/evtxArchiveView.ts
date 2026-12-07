@@ -2,19 +2,13 @@ import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { evtxArchiveSchema } from "../evtxArchive/evtxArchive.js";
 import { ok } from "../result.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { artifactSummaryViewFields } from "./analysisViewBase.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
-  createAnalysisViewResultReader,
+  createSummaryReportReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import {
-  assertOwnedView,
-  summaryViewSchema,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
+import { summaryViewSchema, type AdmittedView } from "./analysisViewShape.js";
 
 /** Records are paged by the tool's own `offset`, so summary is the only retained view. */
 export const evtxArchiveCompleteDeliveryShape = {
@@ -33,21 +27,19 @@ export const evtxArchiveSummarySchema = evtxArchiveSchema.pick({
   summary: true,
   source_coverage: true,
 });
-const readReport = createAnalysisViewResultReader(evtxArchiveSchema);
+const readReport = createSummaryReportReader(
+  evtxArchiveSchema,
+  "EvtxArchive Evidence supports the summary view; retrieve the parent Evidence for the complete inventory.",
+);
 
 /** Project retained format facts; the complete collection stays in the parent. */
 export const projectEvtxArchiveView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary")
-    return invalidAnalysisView(
-      "EvtxArchive Evidence supports the summary view; retrieve the parent Evidence for the complete inventory.",
-    );
-  assertOwnedView<SummaryAnalysisView>(view, "summary");
-  const parsed = readReport(parent);
+  const parsed = readReport(parent, admitted);
   if (!parsed.ok) return parsed;
-  const report = parsed.value;
+  const { view, report } = parsed.value;
   const {
     kind,
     view: summaryView,

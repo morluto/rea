@@ -18,7 +18,10 @@ import {
   type CliCommandSession,
 } from "../../support/cli/cliCommandSession.js";
 import { definedCliEnvironment } from "../../support/cli/cliFixture.js";
-import { parseApplicationResult } from "../../support/cli/javascriptApplication.js";
+import {
+  parseApplicationResult,
+  javascriptDirectoryCliArguments,
+} from "../../support/cli/javascriptApplication.js";
 
 import {
   JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
@@ -1063,13 +1066,7 @@ describe("Webpack factory CommonJS export keys", () => {
       normalized_result: javascriptApplicationAnalysisResultSchema,
     });
     const cliEvidence = applicationEvidenceSchema.parse(
-      await runCli([
-        "analyze-javascript-application",
-        root,
-        "--artifact-format",
-        "directory",
-        "--json",
-      ]),
+      await runCli(javascriptDirectoryCliArguments(root)),
     );
     const client = await connectedMcpClient();
     const response = await client.callTool({

@@ -91,13 +91,17 @@ export const IL2CPP_METADATA_SECTION_NAMES = [
   "exportedTypeDefinitions",
 ] as const;
 
-/** Version 27 names for the four custom-attribute and indirect-call sections. */
-export const IL2CPP_METADATA_V27_SECTION_NAMES = [
-  ...IL2CPP_METADATA_SECTION_NAMES.slice(0, 24),
+const LEGACY_ATTRIBUTE_AND_CALL_SECTIONS = [
   "attributesInfo",
   "attributeTypes",
   "unresolvedVirtualCallParameterTypes",
   "unresolvedVirtualCallParameterRanges",
+] as const;
+
+/** Version 27 names for the four custom-attribute and indirect-call sections. */
+export const IL2CPP_METADATA_V27_SECTION_NAMES = [
+  ...IL2CPP_METADATA_SECTION_NAMES.slice(0, 24),
+  ...LEGACY_ATTRIBUTE_AND_CALL_SECTIONS,
   ...IL2CPP_METADATA_SECTION_NAMES.slice(28),
 ] as const;
 
@@ -108,10 +112,7 @@ export const IL2CPP_METADATA_V24_SECTION_NAMES = [
   "metadataUsagePairs",
   "fieldRefs",
   "referencedAssemblies",
-  "attributesInfo",
-  "attributeTypes",
-  "unresolvedVirtualCallParameterTypes",
-  "unresolvedVirtualCallParameterRanges",
+  ...LEGACY_ATTRIBUTE_AND_CALL_SECTIONS,
   "windowsRuntimeTypeNames",
   "exportedTypeDefinitions",
 ] as const;
@@ -200,10 +201,7 @@ export type IL2cppMetadataSectionName = z.infer<
 export const il2cppMetadataSectionSchema = z.strictObject({
   name: z.enum([
     ...IL2CPP_METADATA_SECTION_NAMES,
-    "attributesInfo",
-    "attributeTypes",
-    "unresolvedVirtualCallParameterTypes",
-    "unresolvedVirtualCallParameterRanges",
+    ...LEGACY_ATTRIBUTE_AND_CALL_SECTIONS,
     "metadataUsageLists",
     "metadataUsagePairs",
   ]),

@@ -1,5 +1,9 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
-import { filterSet, selectViewRows } from "./selectViewRows.js";
+import {
+  filterSet,
+  pickSourceOrderedFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 import { z } from "zod";
 import {
   invalidAnalysisViewSubject,
@@ -265,6 +269,7 @@ type CollectionRows = Omit<Report, "binary"> & {
 };
 type Rows = CollectionRows[Request["collection"]];
 type Row = NonNullable<Rows>[number];
+type IndexedRow = { index: number } & Record<string, JsonValue>;
 
 const rowsFor = (
   report: Report,
@@ -351,21 +356,6 @@ const parseMetadataReport = (
   };
   if (reusable) checkedReports.set(report, checked);
   return ok(checked);
-};
-
-const selectFields = (
-  row: Row,
-  index: number,
-  fields: Set<string> | undefined,
-) => {
-  const item: { index: number } & Record<string, JsonValue> = { index };
-  const values: Readonly<Record<string, JsonValue>> = row;
-  for (const key of Object.keys(values)) {
-    const value = values[key];
-    if (value !== undefined && (fields === undefined || fields.has(key)))
-      item[key] = value;
-  }
-  return item;
 };
 
 /** Compile caller selections once; large batches do not multiply per-row work. */
@@ -609,8 +599,10 @@ export const projectIl2cppMetadataView = (
     );
   const matches = selection(view, report);
   const selectedFields = filterSet<string>(view.fields);
-  const project = (row: Row, index: number) =>
-    selectFields(row, index, selectedFields);
+  const project = (row: Row, index: number): IndexedRow => {
+    if (selectedFields === undefined) return { index, ...row };
+    return { index, ...pickSourceOrderedFields(row, selectedFields) };
+  };
   const { rows: items, total } = selectViewRows(
     rows,
     view,

@@ -5,6 +5,7 @@ import {
   analysisViewCoverageSchema,
   boundedViewLimitations,
   completeWithinViewCoverage,
+  selectedViewPage,
 } from "./analysisViewCoverage.js";
 import { summaryViewSchema } from "./analysisViewShape.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
@@ -58,6 +59,43 @@ export const viewPageVariants = <
   kind: z.ZodLiteral<Kind>,
   ...pages: Pages
 ) => z.object({ kind }).passthrough().pipe(z.union(pages));
+
+/** Publish one complete report summary with its retained view context. */
+export const completeSummaryView = <Context extends object, Summary>(
+  context: Context,
+  view: z.output<typeof summaryViewSchema>,
+  summary: Summary,
+  examined = 1,
+) =>
+  ok({
+    ...context,
+    kind: "summary" as const,
+    view,
+    summary,
+    coverage: completeWithinViewCoverage(examined),
+  });
+
+/** Publish a selected report page with its retained context and matching coverage. */
+export const selectedReportView = <
+  Context extends object,
+  View extends { readonly kind: string; readonly offset: number },
+  Details extends object,
+  Page extends { readonly rows: readonly unknown[]; readonly total: number },
+>(
+  context: Context,
+  view: View,
+  details: Details,
+  page: Page,
+) => {
+  const kind: View["kind"] = view.kind;
+  return ok({
+    ...context,
+    kind,
+    view,
+    ...details,
+    ...selectedViewPage(view.offset, page),
+  });
+};
 
 /** Project artifact identity, summary context, and coverage of retained members. */
 export const artifactSummaryViewFields = <
