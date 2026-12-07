@@ -336,6 +336,8 @@ const marshalSlice = (
   Buffer.concat([Buffer.from([flagged ? 0xba : 0x3a]), start, stop, step]);
 const marshalInt = (value: number): Buffer =>
   Buffer.concat([Buffer.from([0x69]), i32(value)]);
+const setOf = (...members: Buffer[]): Buffer =>
+  Buffer.concat([Buffer.from([0x3c]), u32(members.length), ...members]);
 const marshalFrozenset = (...members: Buffer[]): Buffer =>
   Buffer.concat([Buffer.from([0x3e]), u32(members.length), ...members]);
 const MARSHAL_NONE = Buffer.from([0x4e]);
@@ -626,12 +628,7 @@ it("reads marshal one-byte string tags as Latin-1 with Unicode identity", () => 
       Buffer.from([0xe9]),
     ]);
     const sameUnicode = marshalUnicode(Buffer.from("é", "utf8"));
-    const set = Buffer.concat([
-      Buffer.from([0x3c]),
-      u32(2),
-      encoded,
-      sameUnicode,
-    ]);
+    const set = setOf(encoded, sameUnicode);
     const report = root(parse(withConsts([encoded, set])));
     expect(report.consts[0]).toMatchObject({
       kind: "str",
@@ -1010,8 +1007,6 @@ it("reports the marshal byte length of a string constant", () => {
 });
 
 it("applies Python container rules before reporting lengths", () => {
-  const setOf = (...members: Buffer[]): Buffer =>
-    Buffer.concat([Buffer.from([0x3c]), u32(members.length), ...members]);
   expect(
     root(parse(withConsts([setOf(marshalInt(1), marshalInt(1))]))).consts[0],
   ).toEqual({
@@ -1197,8 +1192,6 @@ it("lists a shared container's code objects once per owner and charges each copy
 });
 
 it("accepts code objects as set members and dictionary keys", () => {
-  const setOf = (...members: Buffer[]): Buffer =>
-    Buffer.concat([Buffer.from([0x3c]), u32(members.length), ...members]);
   const same = (filename: string): Buffer =>
     marshalCode("py311", { name: "f", filename, firstlineno: 3 });
   expect(
