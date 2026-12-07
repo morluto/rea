@@ -179,3 +179,37 @@ it.each([false, true])(
     expect(popup.listenerCount("close")).toBe(0);
   },
 );
+
+it("contains a listener failure as an event coverage gap instead of throwing from the emitter", () => {
+  const page = new EventEmitter();
+  const context = new EventEmitter();
+  const scenario = browserScenarioSchema.parse({
+    browser: { mode: "launch", executable_path: "/opt/chromium" },
+    start_url: { url: "https://app.example.test/" },
+    actions: [{ step_id: "wait", action: "wait_for_timeout", duration_ms: 1 }],
+  });
+  const events = new PlaywrightScenarioEvents({
+    page: page as unknown as Page,
+    context: context as never,
+    ownsContext: true,
+    enabled: new Set(["network", "console"]),
+    secrets: resolveScenarioSecrets(scenario, {}),
+  });
+  const broken = {
+    request: () => {
+      throw new Error("producer invariant broken");
+    },
+  };
+  const console = { type: () => "log", text: () => "after failure" };
+
+  expect(() => context.emit("response", broken)).not.toThrow();
+  expect(() => page.emit("console", console)).not.toThrow();
+
+  expect(events.result().items).toEqual([]);
+  expect(events.limitations()).toContainEqual(
+    expect.stringContaining(
+      "stopped after an internal observer failure (producer invariant broken)",
+    ),
+  );
+  expect(context.listenerCount("response")).toBe(1);
+});
