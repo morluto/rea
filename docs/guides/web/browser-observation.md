@@ -414,8 +414,11 @@ capture, so a later capture of the same page can be wider than the first.
 (`viewport: {width, height, device_scale_factor}`) emulate a viewport for the
 capture with `Emulation.setDeviceMetricsOverride` and clear it afterwards, even
 when the capture fails. Page scripts can observe the resize, and clearing also
-removes any device metrics override set before the capture. A failed clear is
-reported in the limitations. The result's `settings` records both options.
+removes any device metrics override set before the capture, so the tool
+declares that it changes the target's UI state. A failed clear is reported in
+the limitations, or kept as a secondary `cleanup_failed` error when the capture
+itself failed. Captures of one target run one at a time, so one capture's
+override never reaches another. The result's `settings` records both options.
 
 ```bash
 rea capture-web-screenshot http://127.0.0.1:9222 TARGET_ID \

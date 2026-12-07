@@ -331,7 +331,18 @@ export const BROWSER_TOOL_CONTRACTS = [
   {
     name: "capture_web_screenshot",
     cli: true,
-    ...toolContractMetadata("capture_web_screenshot", browserEvidenceEffects),
+    ...toolContractMetadata(
+      "capture_web_screenshot",
+      // A viewport override resizes the page's layout, which page scripts can
+      // observe, and clearing it drops any device metrics override set before.
+      toolEffects({
+        mutatesSession: true,
+        accessesNetwork: true,
+        mutatesTarget: true,
+        changesUiState: true,
+        mayDiscardData: true,
+      }),
+    ),
     description:
       "Capture the visible viewport, or with full_page the whole page layout, of one configured page as an inline, content-addressed PNG artifact. An optional viewport is emulated for the capture and cleared afterwards. The operation never scrolls, navigates, or evaluates page JavaScript.",
     kind: "browser-provider",
