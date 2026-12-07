@@ -12,9 +12,9 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 
-import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
+import * as analysisView from "../../../src/application/analysisView/AnalysisViewService.js";
 import { createCli } from "../../../src/cli.js";
 import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
 import {
@@ -118,7 +118,12 @@ const files = (directory: string) =>
 
 it("keeps an over-budget CLI result in the private cache, pages it, and reuses it", async () => {
   const { run, runOn, serve, directory, target } = await workspace();
+  const summarize = vi.spyOn(analysisView, "summarizeOverBudgetEvidence");
+  onTestFinished(() => {
+    summarize.mockRestore();
+  });
   const first = await run();
+  expect(summarize).toHaveBeenCalledOnce();
   expect(parseEvidence(first.summary).operation).toBe("inspect_analysis_view");
   const id = first.delivery.evidence_id;
   const sha256 = first.evidence_bundle!.record_sha256;
@@ -143,7 +148,7 @@ it("keeps an over-budget CLI result in the private cache, pages it, and reuses i
   }
 
   // The retained file pages through the existing file source.
-  const page = await inspectAnalysisView({
+  const page = await analysisView.inspectAnalysisView({
     ...first.delivery.next!.arguments,
     view: { kind: "evidence-json", offset: 0, limit: 1_048_576 },
   });
@@ -555,7 +560,7 @@ it("retains an over-budget partial observation from a failed CLI run, pages it, 
   });
 
   // Reading the retained file yields the exact complete partial observation.
-  const page = await inspectAnalysisView({
+  const page = await analysisView.inspectAnalysisView({
     ...delivery.next!.arguments,
     view: { kind: "evidence-json", offset: 0, limit: 1_048_576 },
   });
