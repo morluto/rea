@@ -323,6 +323,7 @@ it("links the complete record only when one read can fit the frame, and refuses 
               evidence_id: evidence.evidence_id,
             },
             view: { kind: "evidence-json", offset: 0 },
+            retain_page: false,
           },
         },
       }),
