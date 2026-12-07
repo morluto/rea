@@ -15,11 +15,60 @@ import * as expansionBudget from "../../domain/artifactExpansionBudget.js";
 import * as xmlDocument from "../../domain/xmlDocument.js";
 import * as webosParser from "../../tvPackage/WebosPackageParser.js";
 import { compressXz } from "../../compression/xzDecoder.js";
-import {
-  arArchive,
-  paxRecord,
-  tarArchive,
-} from "../../deb/DebPackage.fixture.js";
+
+const TAR_BLOCK = 512;
+
+const octalField = (value: number, width: number): string =>
+  `${value.toString(8).padStart(width - 1, "0")}\0`;
+
+const tarArchive = (
+  entries: readonly { name: string; content: string; type?: string }[],
+): Buffer => {
+  const parts: Buffer[] = [];
+  for (const { name, content, type = "0" } of entries) {
+    const bytes = Buffer.from(content);
+    const header = Buffer.alloc(TAR_BLOCK);
+    header.write(name, 0, 100);
+    header.write(octalField(0o644, 8), 100);
+    header.write(octalField(0, 8), 108);
+    header.write(octalField(0, 8), 116);
+    header.write(octalField(bytes.length, 12), 124);
+    header.write(octalField(0, 12), 136);
+    header.write("        ", 148);
+    header.write(type, 156, 1);
+    header.write("ustar\0", 257);
+    header.write("00", 263);
+    header.write("root", 265);
+    header.write("root", 297);
+    const checksum = header.reduce((sum, byte) => sum + byte, 0);
+    header.write(`${checksum.toString(8).padStart(6, "0")}\0 `, 148);
+    const padding = (TAR_BLOCK - (bytes.length % TAR_BLOCK)) % TAR_BLOCK;
+    parts.push(header, bytes, Buffer.alloc(padding));
+  }
+  parts.push(Buffer.alloc(TAR_BLOCK * 2));
+  return Buffer.concat(parts);
+};
+
+const arArchive = (name: string, data: Buffer): Buffer => {
+  const header = Buffer.alloc(60, 0x20);
+  header.write(`${name}/`, 0, 16);
+  header.write("0", 16);
+  header.write("0", 28);
+  header.write("0", 34);
+  header.write("100644", 40);
+  header.write(String(data.length), 48, 10);
+  header.write("`\n", 58);
+  const padding = data.length % 2 === 0 ? Buffer.alloc(0) : Buffer.from("\n");
+  return Buffer.concat([Buffer.from("!<arch>\n"), header, data, padding]);
+};
+
+const paxRecord = (key: string, value: string): string => {
+  const body = ` ${key}=${value}\n`;
+  const bodyLength = Buffer.byteLength(body);
+  let length = bodyLength + 1;
+  while (String(length).length + bodyLength !== length) length += 1;
+  return `${length}${body}`;
+};
 
 const zip = async () => {
   const writer = new ZipWriter(new Uint8ArrayWriter());
@@ -35,8 +84,7 @@ const appInfo = {
   content: '{"id":"webos.app","title":"webOS"}',
 };
 
-const ipk = () =>
-  arArchive([{ name: "data.tar.gz", data: gzipSync(tarArchive([appInfo])) }]);
+const ipk = () => arArchive("data.tar.gz", gzipSync(tarArchive([appInfo])));
 
 it.each([
   {
@@ -50,12 +98,10 @@ it.each([
         type: "x",
         content: paxRecord(`key${String(index)}`, "value"),
       }));
-      return arArchive([
-        {
-          name: "data.tar.gz",
-          data: gzipSync(tarArchive([...headers, appInfo])),
-        },
-      ]);
+      return arArchive(
+        "data.tar.gz",
+        gzipSync(tarArchive([...headers, appInfo])),
+      );
     },
   },
   {
@@ -74,7 +120,7 @@ it.each([
         crc32(data.subarray(blockStart, checksumOffset)),
         checksumOffset,
       );
-      return arArchive([{ name: "data.tar.xz", data }]);
+      return arArchive("data.tar.xz", data);
     },
   },
 ])(
