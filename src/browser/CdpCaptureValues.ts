@@ -76,6 +76,13 @@ export const sourceExcluded = (
   reason: string,
 ): { included: false; reason: string } => ({ included: false, reason });
 
+export const throwIfElectronInspectionCancelled = (
+  signal?: AbortSignal,
+): void => {
+  if (signal?.aborted === true)
+    throw cancelledBy("inspect_electron_page", signal);
+};
+
 export const delayWithCancellation = async (
   durationMs: number,
   operation: BrowserObservationOperation,
