@@ -1859,6 +1859,7 @@
 * **functions:** share Evidence comparison fixtures ([#16667](https://github.com/morluto/rea/issues/16667)) ([6c6204b](https://github.com/morluto/rea/commit/6c6204b2d83c8302fc9e43eac27fc37ba9ed366e))
 * **ghidra,process:** assert the refusal each verifier and process check expects ([23d743f](https://github.com/morluto/rea/commit/23d743f945c75823739ce92c67236de123dd25fd))
 * **ghidra:** reuse descriptor open observer ([#17605](https://github.com/morluto/rea/issues/17605)) ([2f6e055](https://github.com/morluto/rea/commit/2f6e055e529f204983a5d901d24e063e17bec554))
+* **ghidra:** share command recording in fake Java probes ([#17859](https://github.com/morluto/rea/issues/17859)) ([45a8782](https://github.com/morluto/rea/commit/45a87829940ad4e20ba0e770567d591b9d236983))
 * **ghidra:** share the installation properties fixture ([#17520](https://github.com/morluto/rea/issues/17520)) ([249664c](https://github.com/morluto/rea/commit/249664c8a1d377bb0eff96ab16168d0e382a783b))
 * **ghidra:** wait for each fixture spawn before expiring startup ([#15172](https://github.com/morluto/rea/issues/15172)) ([112aac7](https://github.com/morluto/rea/commit/112aac745bd49411922908ffbb8364769b6a2c83))
 * **glb:** share malformed image document setup ([#16221](https://github.com/morluto/rea/issues/16221)) ([b6cf28e](https://github.com/morluto/rea/commit/b6cf28ed795398674eb346ed5a5861fc5aed3c27))
