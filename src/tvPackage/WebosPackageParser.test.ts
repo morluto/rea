@@ -57,6 +57,17 @@ const pax = (key: string, value: string) => {
 };
 
 describe("webOS archive boundaries", () => {
+  it("retains fields after a blank control continuation", async () => {
+    const body =
+      "Package: example\nDescription: summary\n \n continued\nVersion: 1.2\n";
+    const result = await parseWebosPackage(
+      ar([["control.tar", tar([{ name: "control", body }])]]),
+      input,
+    );
+    expect(result.control?.description).toBe("summary\n\ncontinued");
+    expect(result.control?.version).toBe("1.2");
+  });
+
   it.each(["control", "data"])(
     "refuses duplicate %s archives even beyond the listing limit",
     async (role) => {

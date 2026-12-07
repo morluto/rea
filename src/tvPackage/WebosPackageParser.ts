@@ -7,6 +7,7 @@ import {
   DEB_AR_MAGIC,
   debArMemberRole,
 } from "../domain/deb/debPackage.js";
+import { deb822Paragraphs } from "../domain/desktop/aptRepositories.js";
 import { gunzip, isGzip } from "../domain/desktop/gzipDocument.js";
 import {
   TAR_BLOCK_BYTES,
@@ -373,27 +374,6 @@ const walkTarEntries = (
   };
 };
 
-const parseControlFields = (text: string): Map<string, string> => {
-  const fields = new Map<string, string>();
-  let currentKey: string | null = null;
-  for (const rawLine of text.split(/\r?\n/u)) {
-    if (rawLine.trim().length === 0) break;
-    if (/^[ \t]/u.test(rawLine) && currentKey !== null) {
-      fields.set(
-        currentKey,
-        `${fields.get(currentKey) ?? ""}\n${rawLine.trim()}`,
-      );
-      continue;
-    }
-    const colon = rawLine.indexOf(":");
-    if (colon > 0) {
-      currentKey = rawLine.slice(0, colon).trim().toLowerCase();
-      fields.set(currentKey, rawLine.slice(colon + 1).trim());
-    }
-  }
-  return fields;
-};
-
 const stringField = (
   record: Record<string, unknown>,
   key: string,
@@ -613,15 +593,15 @@ const readControlArchive = async (
             `Control manifest ${JSON.stringify(controlEntry.path)} is not valid UTF-8.`,
           );
         } else {
-          const fields = parseControlFields(controlText);
+          const fields = deb822Paragraphs(controlText, 1)[0];
           controlResult = {
             present: true,
             path: controlEntry.path,
-            package: fields.get("package") ?? null,
-            version: fields.get("version") ?? null,
-            architecture: fields.get("architecture") ?? null,
-            maintainer: fields.get("maintainer") ?? null,
-            description: fields.get("description") ?? null,
+            package: fields?.get("package") ?? null,
+            version: fields?.get("version") ?? null,
+            architecture: fields?.get("architecture") ?? null,
+            maintainer: fields?.get("maintainer") ?? null,
+            description: fields?.get("description") ?? null,
           };
         }
       }
