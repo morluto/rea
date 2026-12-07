@@ -224,16 +224,23 @@ export class DrainingStdioTransport implements Transport {
   }
 }
 
+/** Create a stdio server that drains admitted requests on stdin EOF. */
+export const createDrainingStdioServe =
+  (
+    onDrainTimeout: (remaining: number) => void = (remaining) => {
+      process.exitCode = 1;
+      process.stderr.write(
+        `MCP stdio drain timed out with ${remaining} unanswered request(s).\n`,
+      );
+    },
+  ): McpServe =>
+  (factory, options) =>
+    serveStdio(factory, {
+      ...options,
+      transport: new DrainingStdioTransport(process.stdin, process.stdout, {
+        onDrainTimeout,
+      }),
+    });
+
 /** Serve MCP over stdio while draining admitted requests on stdin EOF. */
-export const serveDrainingStdio: McpServe = (factory, options) =>
-  serveStdio(factory, {
-    ...options,
-    transport: new DrainingStdioTransport(process.stdin, process.stdout, {
-      onDrainTimeout: (remaining) => {
-        process.exitCode = 1;
-        process.stderr.write(
-          `MCP stdio drain timed out with ${remaining} unanswered request(s).\n`,
-        );
-      },
-    }),
-  });
+export const serveDrainingStdio: McpServe = createDrainingStdioServe();
