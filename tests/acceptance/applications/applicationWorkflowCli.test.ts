@@ -18,6 +18,7 @@ import {
   type CliCommandSession,
 } from "../../support/cli/cliCommandSession.js";
 import { definedCliEnvironment } from "../../support/cli/cliFixture.js";
+import { parseApplicationResult } from "../../support/cli/javascriptApplication.js";
 
 import {
   JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
@@ -118,6 +119,30 @@ const writeSelfImportFixture = async (root: string): Promise<void> => {
   ]);
 };
 
+const expectedSelfImport = (
+  kind: "static-import" | "require",
+  specifier: string,
+  source: string,
+  column: number,
+) =>
+  expect.objectContaining({
+    properties: expect.objectContaining({
+      kind,
+      specifier,
+    }),
+    evidence: expect.objectContaining({
+      authority: "static-relationship-inference",
+      location: expect.objectContaining({
+        available: true,
+        value: expect.objectContaining({
+          kind: "source-range",
+          source,
+          start: expect.objectContaining({ line: 1, column }),
+        }),
+      }),
+    }),
+  });
+
 const expectSelfImportEvidence = (
   graph: JavaScriptApplicationAnalysisResult["graph"],
 ): void => {
@@ -139,57 +164,9 @@ const expectSelfImportEvidence = (
   );
   expect(rawSelfImports).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({
-        properties: expect.objectContaining({
-          kind: "static-import",
-          specifier: "./esm.js",
-        }),
-        evidence: expect.objectContaining({
-          authority: "static-relationship-inference",
-          location: expect.objectContaining({
-            available: true,
-            value: expect.objectContaining({
-              kind: "source-range",
-              source: "esm.js",
-              start: expect.objectContaining({ line: 1, column: 0 }),
-            }),
-          }),
-        }),
-      }),
-      expect.objectContaining({
-        properties: expect.objectContaining({
-          kind: "require",
-          specifier: "./common.cjs",
-        }),
-        evidence: expect.objectContaining({
-          authority: "static-relationship-inference",
-          location: expect.objectContaining({
-            available: true,
-            value: expect.objectContaining({
-              kind: "source-range",
-              source: "common.cjs",
-              start: expect.objectContaining({ line: 1, column: 13 }),
-            }),
-          }),
-        }),
-      }),
-      expect.objectContaining({
-        properties: expect.objectContaining({
-          kind: "static-import",
-          specifier: "./util.ts",
-        }),
-        evidence: expect.objectContaining({
-          authority: "static-relationship-inference",
-          location: expect.objectContaining({
-            available: true,
-            value: expect.objectContaining({
-              kind: "source-range",
-              source: "util.ts",
-              start: expect.objectContaining({ line: 1, column: 0 }),
-            }),
-          }),
-        }),
-      }),
+      expectedSelfImport("static-import", "./esm.js", "esm.js", 0),
+      expectedSelfImport("require", "./common.cjs", "common.cjs", 13),
+      expectedSelfImport("static-import", "./util.ts", "util.ts", 0),
     ]),
   );
   expect(rawSelfImports).toHaveLength(3);
@@ -230,11 +207,9 @@ const expectCliAnalysisParity = async (
   root: string,
   mcp: JavaScriptApplicationAnalysisResult,
 ): Promise<void> => {
-  const cli = z
-    .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-    .parse(
-      await runCli(["analyze-javascript-application", root, "--json"]),
-    ).normalized_result;
+  const cli = parseApplicationResult(
+    await runCli(["analyze-javascript-application", root, "--json"]),
+  );
   expect(cli).toEqual(mcp);
 };
 
@@ -513,11 +488,9 @@ it("preserves source-map declarations while decoding each path once through CLI 
     join(root, "service worker.js"),
     "export const service = 2;\n",
   );
-  const { graph } = z
-    .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-    .parse(
-      await runCli(["analyze-javascript-application", root, "--json"]),
-    ).normalized_result;
+  const { graph } = parseApplicationResult(
+    await runCli(["analyze-javascript-application", root, "--json"]),
+  );
   const maps = graph.nodes.filter(({ kind }) => kind === "source-map");
   expect(
     maps.flatMap(({ observations }) =>
@@ -643,27 +616,21 @@ describe("JavaScript application path CLI", () => {
       root,
       "--json",
     ]);
-    const result = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(analyzed);
-    const graph = result.normalized_result.graph;
+    const result = parseApplicationResult(analyzed);
+    const graph = result.graph;
     expectSelfImportEvidence(graph);
     const mcpResult = await analyzeThroughStdioMcp(root);
     expect(mcpResult.graph).toEqual(graph);
-    expect(mcpResult.semantic_graph).toEqual(
-      result.normalized_result.semantic_graph,
-    );
+    expect(mcpResult.semantic_graph).toEqual(result.semantic_graph);
   });
 
   it("preserves canonical Electron API aliases through CLI and stdio MCP", async () => {
     const root = await createTestTempDirectory("rea-electron-api-alias-");
     await writeElectronApiAliasApplication(root);
 
-    const cliResult = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(
-        await runCli(["analyze-javascript-application", root, "--json"]),
-      ).normalized_result;
+    const cliResult = parseApplicationResult(
+      await runCli(["analyze-javascript-application", root, "--json"]),
+    );
     expect(cliResult.summary).toMatchObject({
       browser_windows: 1,
       explicit_web_preferences: 1,
@@ -979,9 +946,7 @@ describe("rest parameter semantic trace CLI", () => {
       root,
       "--json",
     ]);
-    const graph = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(application).normalized_result.semantic_graph;
+    const graph = parseApplicationResult(application).semantic_graph;
     for (const index of [1, 2]) {
       const argument = graph.nodes.find(
         ({ kind, label }) =>
@@ -1033,9 +998,7 @@ it("links empty-key reads and destructuring to the same property slot through CL
     root,
     "--json",
   ]);
-  const { semantic_graph: graph } = z
-    .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-    .parse(evidence).normalized_result;
+  const { semantic_graph: graph } = parseApplicationResult(evidence);
   const slots = graph.nodes.filter(
     ({ kind, properties }) =>
       kind === "property-slot" && properties.name === "",
@@ -1270,14 +1233,7 @@ describe("application workflow CLI copy boundaries", () => {
     const inputPath = join(root, "comparison.json");
     await writeFile(
       inputPath,
-      JSON.stringify({
-        left,
-        right,
-        left_module_path: "parser.mjs",
-        left_export_name: "default",
-        right_module_path: "parser.mjs",
-        right_export_name: "default",
-      }),
+      JSON.stringify(defaultParserExportComparison(left, right)),
     );
     const compared = await runCli([
       "compare-javascript-export-shapes",
@@ -1381,14 +1337,7 @@ describe("application workflow CLI and MCP capture lifetimes", () => {
         ...Object.fromEntries(fields.map((field) => [field, value])),
       });
     }
-    const input = {
-      left,
-      right,
-      left_module_path: "parser.mjs",
-      left_export_name: "default",
-      right_module_path: "parser.mjs",
-      right_export_name: "default",
-    };
+    const input = defaultParserExportComparison(left, right);
     const inputPath = join(root, "comparison.json");
     await writeFile(inputPath, JSON.stringify(input));
     const expected = {
@@ -1427,14 +1376,7 @@ describe("application workflow CLI export Evidence", () => {
         return { type: "x", a: box.a, b: box.b };
       };`,
     ]);
-    const input = {
-      left,
-      right,
-      left_module_path: "parser.mjs",
-      left_export_name: "default",
-      right_module_path: "parser.mjs",
-      right_export_name: "default",
-    };
+    const input = defaultParserExportComparison(left, right);
     const expected = {
       operation: "compare_javascript_export_shapes",
       normalized_result: {
@@ -1475,14 +1417,7 @@ describe("application workflow CLI export Evidence", () => {
     const compared = await runCliWithRequestFile(
       root,
       "compare-javascript-export-shapes",
-      {
-        left,
-        right,
-        left_module_path: "parser.mjs",
-        left_export_name: "default",
-        right_module_path: "parser.mjs",
-        right_export_name: "default",
-      },
+      defaultParserExportComparison(left, right),
     );
     expect(compared).toMatchObject({
       operation: "compare_javascript_export_shapes",
@@ -1524,14 +1459,7 @@ describe("application workflow CLI export Evidence", () => {
     const inputPath = join(root, "comparison.json");
     await writeFile(
       inputPath,
-      JSON.stringify({
-        left: left.value,
-        right: right.value,
-        left_module_path: "parser.mjs",
-        left_export_name: "default",
-        right_module_path: "parser.mjs",
-        right_export_name: "default",
-      }),
+      JSON.stringify(defaultParserExportComparison(left.value, right.value)),
     );
     const compared = await runCli([
       "compare-javascript-export-shapes",
@@ -1714,6 +1642,15 @@ const writeComparisonSources = (
 
 // Produce comparison inputs through the shared stateless stdio workflow;
 // each consumer still executes the real CLI with its own authored sources.
+const defaultParserExportComparison = (left: unknown, right: unknown) => ({
+  left,
+  right,
+  left_module_path: "parser.mjs",
+  left_export_name: "default",
+  right_module_path: "parser.mjs",
+  right_export_name: "default",
+});
+
 const analyzeComparisonSources = async (
   root: string,
   sources: readonly string[],
@@ -1835,6 +1772,13 @@ const runCliWithRequestFile = async (
   return runCli([command, requestPath, "--json"]);
 };
 
+const inspectSavedEvidenceView = (path: string, view: unknown) =>
+  runCli([
+    "inspect-analysis-view",
+    JSON.stringify({ source: { kind: "evidence-file", path }, view }),
+    "--json",
+  ]);
+
 /** The CLI keeps complete trace JSON; the shared view owner selects from the saved file. */
 const assertTraceFileView = async (root: string, traced: unknown) => {
   const parent = parseEvidence(traced);
@@ -1844,13 +1788,8 @@ const assertTraceFileView = async (root: string, traced: unknown) => {
   };
   const tracePath = join(root, "trace.json");
   await writeFile(tracePath, JSON.stringify(parent));
-  const source = { kind: "evidence-file", path: tracePath };
   expect(
-    await runCli([
-      "inspect-analysis-view",
-      JSON.stringify({ source, view: { kind: "summary" } }),
-      "--json",
-    ]),
+    await inspectSavedEvidenceView(tracePath, { kind: "summary" }),
   ).toMatchObject({
     normalized_result: {
       kind: "summary",
@@ -1861,14 +1800,11 @@ const assertTraceFileView = async (root: string, traced: unknown) => {
     },
   });
   expect(
-    await runCli([
-      "inspect-analysis-view",
-      JSON.stringify({
-        source,
-        view: { kind: "feature-trace", collection: "nodes", limit: 1 },
-      }),
-      "--json",
-    ]),
+    await inspectSavedEvidenceView(tracePath, {
+      kind: "feature-trace",
+      collection: "nodes",
+      limit: 1,
+    }),
   ).toMatchObject({
     normalized_result: {
       kind: "feature-trace",
@@ -1938,19 +1874,12 @@ const assertSourceFileView = async (sourceCompared: unknown) => {
     requested_path: requestedPath,
   });
   await writeFile(sourceComparisonPath, JSON.stringify(fileParent));
-  const selectedSource = await runCli([
-    "inspect-analysis-view",
-    JSON.stringify({
-      source: { kind: "evidence-file", path: sourceComparisonPath },
-      view: {
-        kind: "source-to-bundle",
-        collection: "mappings",
-        source_paths: ["src/main.ts"],
-        fields: ["status"],
-      },
-    }),
-    "--json",
-  ]);
+  const selectedSource = await inspectSavedEvidenceView(sourceComparisonPath, {
+    kind: "source-to-bundle",
+    collection: "mappings",
+    source_paths: ["src/main.ts"],
+    fields: ["status"],
+  });
   expect(selectedSource).toMatchObject({
     normalized_result: {
       parent_operation: "compare_source_to_bundle",

@@ -13,10 +13,14 @@ import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  selectedViewPage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
-import { filterSet, selectViewRows } from "./selectViewRows.js";
+import {
+  filterSet,
+  pickSourceOrderedFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 
 const atom = erlangBeamSchema.shape.atoms.unwrap().element;
 const exported = erlangBeamSchema.shape.exports.unwrap().element;
@@ -106,19 +110,12 @@ type BeamView = z.infer<typeof erlangBeamViewRequestSchema>;
 const selectRows = (source: readonly Row[], view: BeamView) => {
   const names = filterSet(view.names);
   const indices = filterSet(view.indices);
-  const modules =
-    view.collection === "imports" && view.modules !== undefined
-      ? new Set(view.modules)
-      : undefined;
+  const modules = filterSet(
+    view.collection === "imports" ? view.modules : undefined,
+  );
   const fields = filterSet<string>(view.fields);
-  const project = (row: Row, source_index: number) => ({
-    ...Object.fromEntries(
-      Object.entries(row).filter(
-        ([key]) => fields === undefined || fields.has(key),
-      ),
-    ),
-    source_index,
-  });
+  const project = (row: Row, source_index: number): { source_index: number } =>
+    Object.assign(pickSourceOrderedFields(row, fields), { source_index });
   const matches =
     names === undefined && modules === undefined
       ? undefined
@@ -169,10 +166,10 @@ export const projectErlangBeamView = (
       sha256: identity.artifact.sha256,
     },
     limitations: boundedViewLimitations(parent, limitations),
-    unknowns: (["atoms", "exports", "imports", "lambdas"] as const)
-      .filter((key) => summary.counts[key] === null)
+    unknowns: Object.entries(summary.counts)
+      .filter(([, count]) => count === null)
       .map(
-        (key) =>
+        ([key]) =>
           `No ${key} table was decoded; runtime absence is not established.`,
       ),
   };
@@ -182,29 +179,19 @@ export const projectErlangBeamView = (
       kind: "summary" as const,
       view,
       summary,
-      coverage: completeWithinViewCoverage(chunks.length),
+      coverage: completeWithinViewCoverage(summary.counts.chunks),
     });
   const rows = parsed.value[view.collection];
-  if (rows === null)
-    return ok({
-      ...shared,
-      kind: "beam" as const,
-      view,
-      beam: summary,
-      page: { collection: view.collection, items: [] },
-      coverage: unavailableViewCoverage(),
-    });
-  const selected = selectRows(rows, view);
+  const { items, coverage } =
+    rows === null
+      ? { items: [], coverage: unavailableViewCoverage() }
+      : selectedViewPage(view.offset, selectRows(rows, view));
   return ok({
     ...shared,
     kind: "beam" as const,
     view,
     beam: summary,
-    page: { collection: view.collection, items: selected.rows },
-    coverage: pageViewCoverage(
-      view.offset,
-      selected.rows.length,
-      selected.total,
-    ),
+    page: { collection: view.collection, items },
+    coverage,
   });
 };

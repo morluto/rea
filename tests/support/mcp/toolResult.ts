@@ -47,3 +47,10 @@ export const callOk = async (
     );
   return result;
 };
+
+/** Measure the first result block as delivered to a text-only client. */
+export const textBytes = (content: unknown): number => {
+  const [first] = Array.isArray(content) ? content : [];
+  if (first?.type !== "text") throw new Error("Missing MCP text result");
+  return Buffer.byteLength(String(first.text));
+};

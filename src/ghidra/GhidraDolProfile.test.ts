@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { parseConfig } from "../config/parseConfig.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { buildGamecubeDol } from "../domain/gamecubeDol.fixture.js";
@@ -20,6 +19,7 @@ import {
 } from "./GhidraDolProfile.js";
 import { GhidraProvider } from "./GhidraProvider.js";
 import {
+  ghidraProfileConfig as configFor,
   ghidraProfileInstallationHost as host,
   simulatedInstallDirectory,
 } from "./GhidraInstallation.fixture.js";
@@ -42,12 +42,6 @@ const LANGUAGE_DEFINITIONS = `<?xml version="1.0" encoding="UTF-8"?>
   </language>
 </language_definitions>
 `;
-
-const configFor = (environment: NodeJS.ProcessEnv) => {
-  const parsed = parseConfig({ GHIDRA_INSTALL_DIR: "/ghidra", ...environment });
-  if (!parsed.ok) throw parsed.error;
-  return parsed.value;
-};
 
 const installedConfig = async (environment: NodeJS.ProcessEnv) => {
   const installDir = await simulatedInstallDirectory("rea-ghidra-dol-");

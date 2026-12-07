@@ -57,7 +57,7 @@ export const memberDeclaringTypeRowLookup = (
         table === 4
           ? facts.entries[row - 1]?.field
           : facts.entries[row - 1]?.method;
-      const start = memberStart?.start.value ?? null;
+      const start = memberStart?.start ?? null;
       const end = memberStart?.end ?? null;
       // A malformed endpoint makes this entire interval uncertain. In
       // particular, zero must not become row one through owner-side clamping.

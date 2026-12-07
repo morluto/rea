@@ -83,11 +83,12 @@ const summaryIdentity = (identity: PeResourceIdentity): Identity =>
       };
 
 /** Count resources per identity; names are keyed by their exact UTF-16 bytes. */
-const countBy = (
+const countBy = <Key extends "type" | "language">(
   resources: PeResources["resources"],
-  key: "type" | "language",
-): readonly (readonly [Identity, number])[] => {
-  const counts = new Map<string, [Identity, number]>();
+  key: Key,
+) => {
+  type Row = Record<Key, Identity> & { resource_count: number };
+  const counts = new Map<string, Row>();
   for (const resource of resources) {
     const identity = resource[key];
     const id =
@@ -95,10 +96,14 @@ const countBy = (
         ? `id:${String(identity.id)}`
         : `name:${identity.utf16le_hex}`;
     const entry = counts.get(id);
-    if (entry === undefined) counts.set(id, [summaryIdentity(identity), 1]);
-    else entry[1] += 1;
+    if (entry === undefined)
+      counts.set(id, {
+        [key]: summaryIdentity(identity),
+        resource_count: 1,
+      } as Row);
+    else entry.resource_count += 1;
   }
-  return [...counts.values()];
+  return byteBoundedList([...counts.values()], COUNT_LIST_BYTES);
 };
 
 /** Summarize retained PE resource facts without reopening the image. */
@@ -123,19 +128,8 @@ export const projectPeResourcesView = (
     directory_count: report.directories.length,
     resource_count: report.resources.length,
     icon_group_count: report.icon_groups.length,
-    types: byteBoundedList(
-      countBy(report.resources, "type").map(([type, resource_count]) => ({
-        type,
-        resource_count,
-      })),
-      COUNT_LIST_BYTES,
-    ),
-    languages: byteBoundedList(
-      countBy(report.resources, "language").map(
-        ([language, resource_count]) => ({ language, resource_count }),
-      ),
-      COUNT_LIST_BYTES,
-    ),
+    types: countBy(report.resources, "type"),
+    languages: countBy(report.resources, "language"),
     limitation_count: report.limitations.length,
   };
   return ok({

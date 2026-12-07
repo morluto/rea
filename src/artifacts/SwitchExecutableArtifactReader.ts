@@ -112,8 +112,7 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
   }
 
   formatMetadata(): SwitchExecutableMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : structuredClone(metadata);
+    return this.snapshotMetadata(structuredClone);
   }
 
   protected override contentRefusal(

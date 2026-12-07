@@ -4,12 +4,8 @@ import {
   espBootloaderProbeOffsets,
   espImageSegmentsEnd,
   locateEspBootloader,
-  type EspBootloaderLocation,
 } from "./espFlashBootloader.js";
-import type {
-  EspFlashOrigin,
-  EspPartitionTableMethod,
-} from "./espFlashLayout.js";
+import type { EspFlashPlanInput } from "./espFlashLayout.js";
 import type { EspChip } from "./espChips.js";
 import { ESP8266_REFUSAL } from "./espImage.js";
 import { offsetText } from "./espImageStructures.js";
@@ -30,12 +26,10 @@ export interface EspFlashSelection {
 }
 
 /** Where the layout sits in the dump, found once and shared by its readers. */
-export interface EspFlashLocation {
-  readonly origin: EspFlashOrigin;
-  readonly bootloader: EspBootloaderLocation | undefined;
-  readonly tableAddress: number;
-  readonly tableMethod: EspPartitionTableMethod;
-  readonly table: EspPartitionTable;
+export interface EspFlashLocation extends Pick<
+  EspFlashPlanInput,
+  "origin" | "bootloader" | "tableAddress" | "tableMethod" | "table"
+> {
   readonly limitations: readonly string[];
 }
 
@@ -157,7 +151,7 @@ export const locateEspFlashLayout = async (
     signal,
   }: { readonly explicit: boolean; readonly signal?: AbortSignal },
 ): Promise<Result<EspFlashLocation, string>> => {
-  const origin: EspFlashOrigin =
+  const origin: EspFlashLocation["origin"] =
     selection.flashOffset === undefined
       ? { value: 0, source: "default" }
       : { value: selection.flashOffset, source: "caller" };
@@ -183,7 +177,7 @@ export const locateEspFlashLayout = async (
       : [];
   const located = (
     tableAddress: number,
-    tableMethod: EspPartitionTableMethod,
+    tableMethod: EspFlashLocation["tableMethod"],
     table: EspPartitionTable,
   ): Result<EspFlashLocation, string> =>
     ok({

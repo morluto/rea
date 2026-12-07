@@ -13,6 +13,7 @@ import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
 import { artifactInventoryResultSchema } from "../../../src/domain/artifactGraph.js";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../../../src/contracts/artifactComparisonExample.js";
 import {
+  type ArtifactComparisonResult,
   artifactComparisonResultSchema,
   compareArtifacts,
 } from "../../../src/domain/artifactComparison.js";
@@ -36,6 +37,17 @@ import {
   type Evidence,
 } from "../../../src/domain/evidence.js";
 import { jsonValueSchema } from "../../../src/domain/jsonValue.js";
+
+const expectedChange = (
+  logicalPath: string,
+  classification: ArtifactComparisonResult["changes"][number]["classification"],
+  dimensions: unknown,
+) =>
+  expect.objectContaining({
+    logical_path: logicalPath,
+    classification,
+    dimensions,
+  });
 
 const PROVIDER = {
   id: "rea-artifact-graph",
@@ -179,11 +191,7 @@ describe("leaf artifact comparison", () => {
       status: "changed",
       summary: { changed: 1, unknown: 0 },
       changes: [
-        expect.objectContaining({
-          logical_path: ".",
-          classification: "changed",
-          dimensions: expect.arrayContaining(["content"]),
-        }),
+        expectedChange(".", "changed", expect.arrayContaining(["content"])),
       ],
     });
 
@@ -195,11 +203,11 @@ describe("leaf artifact comparison", () => {
         status: "changed",
         summary: { changed: 1, unknown: 0 },
         changes: [
-          expect.objectContaining({
-            logical_path: ".",
-            classification: "changed",
-            dimensions: expect.arrayContaining(["executable"]),
-          }),
+          expectedChange(
+            ".",
+            "changed",
+            expect.arrayContaining(["executable"]),
+          ),
         ],
       });
     }
@@ -391,11 +399,7 @@ describe("artifact comparison", () => {
       status: "changed",
       summary: { changed: 1, unknown: 0 },
       changes: [
-        expect.objectContaining({
-          logical_path: ".",
-          classification: "changed",
-          dimensions: expect.arrayContaining(["content"]),
-        }),
+        expectedChange(".", "changed", expect.arrayContaining(["content"])),
       ],
     });
   });
@@ -423,11 +427,11 @@ describe("artifact comparison", () => {
           logical_path: "added.txt",
           classification: "added",
         }),
-        expect.objectContaining({
-          logical_path: "main.js",
-          classification: "changed",
-          dimensions: expect.arrayContaining(["content", "size"]),
-        }),
+        expectedChange(
+          "main.js",
+          "changed",
+          expect.arrayContaining(["content", "size"]),
+        ),
       ]),
     );
   });
@@ -589,11 +593,7 @@ it.runIf(process.platform !== "win32" && process.getuid?.() !== 0)(
     );
     expect(map).toHaveProperty("relationship_coverage", "unknown");
     expect(compareArtifacts(complete, partial).changes).toContainEqual(
-      expect.objectContaining({
-        logical_path: "main.js.map",
-        classification: "unknown",
-        dimensions: ["availability"],
-      }),
+      expectedChange("main.js.map", "unknown", ["availability"]),
     );
   },
 );
@@ -699,11 +699,7 @@ describe("artifact source-map relationship coverage", () => {
             left_artifact_id: map.artifact_id,
             right_artifact_id: map.artifact_id,
           }),
-          expect.objectContaining({
-            logical_path: "other.js.map",
-            classification: "changed",
-            dimensions: ["relations"],
-          }),
+          expectedChange("other.js.map", "changed", ["relations"]),
         ]),
       );
     }
@@ -1216,11 +1212,7 @@ describe("legacy directory root digest scheme compatibility", () => {
       status: "changed",
       summary: { changed: 1, unknown: 0 },
       changes: [
-        expect.objectContaining({
-          logical_path: "a.txt",
-          classification: "changed",
-          dimensions: expect.arrayContaining(["content"]),
-        }),
+        expectedChange("a.txt", "changed", expect.arrayContaining(["content"])),
       ],
     });
 
@@ -1247,13 +1239,7 @@ describe("legacy directory root digest scheme compatibility", () => {
     expect(compareArtifacts(legacyRootOnly, freshRootOnly)).toMatchObject({
       status: "unknown",
       summary: { unchanged: 0, changed: 0, unknown: 1 },
-      changes: [
-        expect.objectContaining({
-          logical_path: ".",
-          classification: "unknown",
-          dimensions: ["availability"],
-        }),
-      ],
+      changes: [expectedChange(".", "unknown", ["availability"])],
     });
   });
 
@@ -1295,13 +1281,7 @@ describe("legacy directory root digest scheme compatibility", () => {
       expect(compareArtifacts(left, right)).toMatchObject({
         status: "changed",
         summary: { unchanged: 1, changed: 1, unknown: 0 },
-        changes: [
-          expect.objectContaining({
-            logical_path: nfc,
-            classification: "changed",
-            dimensions: ["metadata"],
-          }),
-        ],
+        changes: [expectedChange(nfc, "changed", ["metadata"])],
       });
 
     // Identical NFD names across legacy and fresh remain unchanged.
@@ -1316,16 +1296,8 @@ describe("legacy directory root digest scheme compatibility", () => {
       status: "changed",
       summary: { unchanged: 0, changed: 2, unknown: 0 },
       changes: [
-        expect.objectContaining({
-          logical_path: ".",
-          classification: "changed",
-          dimensions: ["content"],
-        }),
-        expect.objectContaining({
-          logical_path: nfc,
-          classification: "changed",
-          dimensions: ["metadata"],
-        }),
+        expectedChange(".", "changed", ["content"]),
+        expectedChange(nfc, "changed", ["metadata"]),
       ],
     });
   });

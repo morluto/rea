@@ -127,14 +127,14 @@ export const readDotnetBundle = async (
   limits: DotnetBundleReaderLimits = DEFAULT_DOTNET_BUNDLE_READER_LIMITS,
 ): Promise<DotnetBundle> => {
   const cursor = new BundleCursor(handle, size, headerOffset, limits, signal);
-  const majorVersion = await cursor.u32();
-  const minorVersion = await cursor.u32();
+  const majorVersion = await cursor.readNumber("u32");
+  const minorVersion = await cursor.readNumber("u32");
   if (![1, 2, 6].includes(majorVersion) || minorVersion !== 0)
     throw new ArtifactReaderFailure(
       "unavailable",
       `Unsupported .NET bundle header ${majorVersion}.${minorVersion}; supported versions are 1.0, 2.0 and 6.0`,
     );
-  const count = await cursor.i32();
+  const count = await cursor.readNumber("i32");
   if (count < 0) fail(".NET bundle entry count is negative");
   // Include the bundle ID length prefix and, starting at v2, the two
   // configuration ranges and flags. Each row has a type and a path prefix.
@@ -187,7 +187,7 @@ export const readDotnetBundle = async (
       fail(
         `.NET bundle entry crosses the manifest or file boundary (entry ${index + 1}, offset ${declaredOffset}, stored size ${declaredStoredSize})`,
       );
-    const fileType = await cursor.u8();
+    const fileType = await cursor.readNumber("u8");
     const path = await cursor.string((count - index - 1) * minimumEntry);
     const offset = Number(declaredOffset);
     const storedSize = Number(declaredStoredSize);
@@ -328,19 +328,9 @@ class BundleCursor {
     return at;
   }
 
-  async u8(): Promise<number> {
-    const at = await this.#advance(1);
-    return this.#cache.u8(at);
-  }
-
-  async u32(): Promise<number> {
-    const at = await this.#advance(4);
-    return this.#cache.u32(at);
-  }
-
-  async i32(): Promise<number> {
-    const at = await this.#advance(4);
-    return this.#cache.i32(at);
+  async readNumber(kind: "u8" | "u32" | "i32"): Promise<number> {
+    const at = await this.#advance(kind === "u8" ? 1 : 4);
+    return this.#cache[kind](at);
   }
 
   async nonnegativeI64(): Promise<bigint> {
@@ -358,7 +348,7 @@ class BundleCursor {
   async string(minimumTailBytes: number): Promise<string> {
     let length = 0;
     for (let shift = 0; shift <= 28; shift += 7) {
-      const byte = await this.u8();
+      const byte = await this.readNumber("u8");
       // BinaryReader.ReadString uses a nonnegative signed Int32 length.
       if (shift === 28 && byte > 7) fail("Invalid .NET bundle string length");
       length += (byte & 127) * 2 ** shift;

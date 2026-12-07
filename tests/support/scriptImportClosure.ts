@@ -3,10 +3,7 @@ import { copyFile, mkdir, readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import {
-  readImportSpecifiers,
-  readVerifierSourceSpecifiers,
-} from "../../scripts/lib/import-specifiers.mjs";
+import { readImportClosureSpecifiers } from "../../scripts/lib/import-specifiers.mjs";
 import { packageImportTarget } from "../../scripts/lib/module-boundaries.mjs";
 import { typeScriptSourcePath } from "../../scripts/lib/verifier-source-loader.mjs";
 
@@ -74,11 +71,12 @@ export const scriptImportClosure = async (
     if (!PARSED.test(file)) continue;
     const source = await readFile(join(root, file), "utf8");
     const importer = pathToFileURL(join(root, file));
+    const { imports, verifierSources } = readImportClosureSpecifiers(source);
     const targets = [
-      ...readImportSpecifiers(source)
+      ...imports
         .filter(({ typeOnly }) => !typeOnly)
         .map(({ specifier }) => loadTarget(root, importer, specifier)),
-      ...readVerifierSourceSpecifiers(source).map(({ specifier }) =>
+      ...verifierSources.map(({ specifier }) =>
         fileURLToPath(new URL(specifier, importer)),
       ),
     ]

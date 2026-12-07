@@ -35,26 +35,15 @@ export const projectSemanticEvents = (
     if (event === null) continue;
     eventNodes.set(eventKey, event);
     const relation = eventRelation(operation);
-    if (operation.kind === "dispatch")
-      addSemanticGraphRelation(context.state, {
-        source: eventEmitterNode(context, operation),
-        target: event,
-        relation,
-        evidence: inferredSemanticEvidenceAt(context.file, operation.location),
-        resolution:
-          operation.resolution === "complete" ? "resolved" : "candidate",
-      });
-    else {
-      const listener = addListenerNode(context, operation);
-      addSemanticGraphRelation(context.state, {
-        source: event,
-        target: listener,
-        relation,
-        evidence: inferredSemanticEvidenceAt(context.file, operation.location),
-        resolution:
-          operation.resolution === "complete" ? "resolved" : "candidate",
-      });
-    }
+    const dispatch = operation.kind === "dispatch";
+    addSemanticGraphRelation(context.state, {
+      source: dispatch ? eventEmitterNode(context, operation) : event,
+      target: dispatch ? event : addListenerNode(context, operation),
+      relation,
+      evidence: inferredSemanticEvidenceAt(context.file, operation.location),
+      resolution:
+        operation.resolution === "complete" ? "resolved" : "candidate",
+    });
     if (operation.resolution !== "complete")
       addEventUnknown(context, operation, event, relation);
   }
@@ -95,11 +84,7 @@ const addListenerNode = (
         : operation.eventName.length <= "listener".length
           ? `${operation.method}:${operation.eventName}`
           : `${operation.method}:listener`,
-    functionNodeId:
-      operation.ownerCallableId === null
-        ? null
-        : (context.callableNodes.get(operation.ownerCallableId)?.node_id ??
-          null),
+    functionNodeId: context.callableNodeId(operation.ownerCallableId),
     properties: {
       emitter_key: operation.emitterKey,
       event_name: operation.eventName,
@@ -155,16 +140,12 @@ export const projectSemanticTimers = (
   const timerNodes = new Map(
     context.ir.timerOperations.flatMap((operation) => {
       if (operation.kind !== "schedule") return [];
-      const owner =
-        operation.ownerCallableId === null
-          ? undefined
-          : context.callableNodes.get(operation.ownerCallableId);
       const timer = retainSemanticGraphNode(context.state, context.file, {
         kind: "timer",
         roleKey: operation.timerId,
         location: operation.location,
         label: operation.method,
-        functionNodeId: owner?.node_id ?? null,
+        functionNodeId: context.callableNodeId(operation.ownerCallableId),
         ...builtinSemanticNode(context.file, operation, {
           delay_milliseconds: operation.delayMilliseconds,
           method: operation.method,
