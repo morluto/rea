@@ -1,4 +1,3 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
   modelArtifactViewRequestSchema,
   modelTypeRowSchema,
@@ -31,7 +30,7 @@ import {
 } from "./analysisViewShape.js";
 import {
   completeWithinViewCoverage,
-  boundedViewLimitations,
+  artifactReportContext,
   boundedViewMessages,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
@@ -242,9 +241,7 @@ export const projectModelArtifactView = (
   if (!parsed.ok) return parsed;
   const { report, summary, model, names, keys, typeIndices } = parsed.value;
   const shared = {
-    ...viewParentIdentity(parent, "inspect_model_artifact"),
-    artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
-    limitations: boundedViewLimitations(parent, report.limitations),
+    ...artifactReportContext(parent, "inspect_model_artifact", report),
     unknowns: [
       "Tensor values, runtime execution and inference quality were not inspected.",
       ...(report.artifact.sha256 === null
