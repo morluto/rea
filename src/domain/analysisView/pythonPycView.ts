@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { pythonPycSchema } from "../python/pythonPyc.js";
@@ -12,7 +13,6 @@ import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
 import {
@@ -84,13 +84,7 @@ export const projectPythonPycView = (
     unknowns: [],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      summary,
-      coverage: completeWithinViewCoverage(code_objects.length),
-    });
+    return completeSummaryView(shared, view, summary, code_objects.length);
   const fields = filterSet<string>(view.fields);
   const selected = selectViewRows(
     code_objects,

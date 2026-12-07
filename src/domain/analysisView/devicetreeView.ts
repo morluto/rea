@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { indexedRow, selectViewRows } from "./selectViewRows.js";
 import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
@@ -14,7 +15,6 @@ import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
 
@@ -100,13 +100,12 @@ export const projectDevicetreeView = (
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      summary: { ...context, summary: r.summary },
-      coverage: completeWithinViewCoverage(r.nodes.length),
-    });
+      { ...context, summary: r.summary },
+      r.nodes.length,
+    );
   if (view.collection === "properties" && view.path === undefined)
     return invalidAnalysisView(
       "A properties page requires an exact node path.",

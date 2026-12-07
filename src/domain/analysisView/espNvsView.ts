@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { espNvsReportSchema } from "../firmware/espNvs.js";
@@ -12,7 +13,6 @@ import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
 import { anomalyRow, indexedRow, selectViewRows } from "./selectViewRows.js";
@@ -106,13 +106,12 @@ export const projectEspNvsView = (
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      summary: { ...context, namespaces: r.namespaces },
-      coverage: completeWithinViewCoverage(r.entries.length),
-    });
+      { ...context, namespaces: r.namespaces },
+      r.entries.length,
+    );
 
   if (view.namespace !== undefined && view.collection !== "entries")
     return invalidAnalysisView(

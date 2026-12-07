@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import {
   firmwareMmioAccessKindSchema,
@@ -9,7 +10,6 @@ import {
 import { ok } from "../result.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
@@ -149,11 +149,10 @@ export const projectFirmwareMmioView = (
     unknowns: UNKNOWNS,
   };
   if (view.kind === "summary") {
-    return ok({
-      ...shared,
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      summary: {
+      {
         ...context,
         top_peripheral_groups: selectViewRows(
           r.peripheral_groups,
@@ -162,8 +161,8 @@ export const projectFirmwareMmioView = (
           summaryGroup,
         ).rows,
       },
-      coverage: completeWithinViewCoverage(r.accesses.length),
-    });
+      r.accesses.length,
+    );
   }
   const unsupported =
     view.collection === "anomalies"

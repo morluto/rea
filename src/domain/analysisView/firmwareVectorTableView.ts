@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
@@ -15,7 +16,6 @@ import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
 import { anomalyRow, indexedRow, selectViewRows } from "./selectViewRows.js";
@@ -160,13 +160,7 @@ export const projectFirmwareVectorTableView = (
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      summary: context,
-      coverage: completeWithinViewCoverage(primarySlotCount(r)),
-    });
+    return completeSummaryView(shared, view, context, primarySlotCount(r));
 
   const selected =
     view.collection === "arm_entries"

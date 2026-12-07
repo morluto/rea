@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { erlangBeamSchema, type ErlangBeam } from "../erlang/beam.js";
@@ -12,7 +13,6 @@ import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
   selectedViewPage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
@@ -174,13 +174,7 @@ export const projectErlangBeamView = (
       ),
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      summary,
-      coverage: completeWithinViewCoverage(summary.counts.chunks),
-    });
+    return completeSummaryView(shared, view, summary, summary.counts.chunks);
   const rows = parsed.value[view.collection];
   const { items, coverage } =
     rows === null

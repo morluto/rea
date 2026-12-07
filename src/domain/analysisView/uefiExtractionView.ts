@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { exactNames, matchesName, pageLimit } from "./uefiViewSelection.js";
 import { namedCounts } from "./analysisViewCounts.js";
@@ -14,7 +15,6 @@ import {
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
 import {
@@ -267,13 +267,12 @@ export const projectUefiExtractionView = (
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      summary: extractionSummary(r, index),
-      coverage: completeWithinViewCoverage(r.files.length),
-    });
+      extractionSummary(r, index),
+      r.files.length,
+    );
   return ok({
     ...shared,
     kind: "uefi-extraction" as const,
