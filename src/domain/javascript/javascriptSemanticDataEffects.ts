@@ -29,7 +29,7 @@ import {
 import {
   recordSemanticValueLimit,
   resolveSemanticBindingState,
-  semanticResolutionBlocked,
+  semanticBindingLookupAt,
   semanticStableInitializer,
   type JavaScriptSemanticAnalysisState,
   type JavaScriptSemanticBindingState,
@@ -570,8 +570,7 @@ const boundaryDetails = (
   if (t.isIdentifier(node.callee)) {
     const name = node.callee.name;
     const unbound =
-      resolveSemanticBindingState(state, node.callee, name) === undefined &&
-      !semanticResolutionBlocked(state, node.callee, name);
+      semanticBindingLookupAt(state, node.callee, name).kind === "ambient";
     if (
       unbound &&
       ["String", "Number", "Boolean", "parseInt", "parseFloat"].includes(
@@ -587,8 +586,7 @@ const boundaryDetails = (
   if (
     method === "parse" &&
     t.isIdentifier(member.object, { name: "JSON" }) &&
-    resolveSemanticBindingState(state, member.object, "JSON") === undefined &&
-    !semanticResolutionBlocked(state, member.object, "JSON") &&
+    semanticBindingLookupAt(state, member.object, "JSON").kind === "ambient" &&
     isUnmodifiedGlobalReference(node.callee, state, ["JSON", "parse"])
   )
     return { kind: "parse", method: "JSON.parse", resolution: "complete" };
@@ -609,8 +607,7 @@ const requestMethod = (
   if (t.isIdentifier(node.callee)) {
     const name = node.callee.name;
     const unbound =
-      resolveSemanticBindingState(state, node.callee, name) === undefined &&
-      !semanticResolutionBlocked(state, node.callee, name);
+      semanticBindingLookupAt(state, node.callee, name).kind === "ambient";
     const global = t.isNewExpression(node) ? "WebSocket" : "fetch";
     if (
       unbound &&

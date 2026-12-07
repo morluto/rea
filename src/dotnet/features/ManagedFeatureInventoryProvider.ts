@@ -10,11 +10,11 @@ import {
 } from "../../resources/index.js";
 import type { ManagedFeatureInventoryPort } from "../../ports/managed/ManagedFeatureInventoryPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
-import type { AnalysisParameterLimit } from "../../domain/analysisSettings.js";
 import {
   DEFAULT_MANAGED_REPRESENTATION_BYTES,
   DEFAULT_MANAGED_SNAPSHOT_BYTES,
   managedRepresentationLimit,
+  managedSnapshotLimit,
 } from "../../domain/managed/managedInspectionLimits.js";
 import {
   MANAGED_FEATURE_INVENTORY_FORMAT,
@@ -32,18 +32,6 @@ import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFa
 import { inventoryManagedFeatures } from "./ManagedFeatureInventory.js";
 
 const OPERATION = "inventory_managed_features";
-
-/** The selected snapshot ceiling, as the managed tools report it. */
-const snapshotLimit = (effectiveValue: number): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter: "max_snapshot_bytes",
-  effective_value: effectiveValue,
-  unit: "bytes",
-  minimum: 1,
-  maximum: Number.MAX_SAFE_INTEGER,
-  default_value: DEFAULT_MANAGED_SNAPSHOT_BYTES,
-  applies_at: "next_call",
-});
 
 const failureFor = (
   cause: unknown,
@@ -94,7 +82,7 @@ const failureFor = (
             {
               retryable: false,
               limit: {
-                ...snapshotLimit(snapshotBytes),
+                ...managedSnapshotLimit(snapshotBytes),
                 ...selectedFileRequirement(failure),
               },
             },

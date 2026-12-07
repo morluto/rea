@@ -7,34 +7,45 @@ import { listedEvidenceCaller } from "../../support/mcp/listedEvidenceCaller.js"
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
+import { consoleEvents } from "../../fixtures/fakeCdpBrowserEvents.js";
 
 const consoleMessage = (index: number, textBytes: number) =>
   `fixture-log-${index}:${"a".repeat(textBytes)}`;
 /** A page whose console emits `count` events, one error among them. */
 const consolePage = (count: number, textBytes: number) =>
   startFakeCdpBrowser({
-    commandEvents(command, origin) {
-      if (command.method !== "Runtime.enable") return undefined;
-      const session =
-        command.sessionId === undefined ? {} : { sessionId: command.sessionId };
-      return Array.from({ length: count }, (_, index) => ({
-        ...session,
-        method: "Runtime.consoleAPICalled",
-        params: {
-          type: index === count - 1 ? "error" : "log",
-          timestamp: index + 1,
-          args:
-            textBytes === 0
-              ? []
-              : [{ type: "string", value: consoleMessage(index, textBytes) }],
-          stackTrace: {
-            callFrames: [
-              { url: `${origin}/app.js`, lineNumber: 1, columnNumber: 1 },
-            ],
+    commandEvents:
+      textBytes === 0
+        ? consoleEvents(count, "error")
+        : (command, origin) => {
+            if (command.method !== "Runtime.enable") return undefined;
+            const session =
+              command.sessionId === undefined
+                ? {}
+                : { sessionId: command.sessionId };
+            return Array.from({ length: count }, (_, index) => ({
+              ...session,
+              method: "Runtime.consoleAPICalled",
+              params: {
+                type: index === count - 1 ? "error" : "log",
+                timestamp: index + 1,
+                args:
+                  textBytes === 0
+                    ? []
+                    : [
+                        {
+                          type: "string",
+                          value: consoleMessage(index, textBytes),
+                        },
+                      ],
+                stackTrace: {
+                  callFrames: [
+                    { url: `${origin}/app.js`, lineNumber: 1, columnNumber: 1 },
+                  ],
+                },
+              },
+            }));
           },
-        },
-      }));
-    },
   });
 
 const connect = async (count: number, textBytes = 0) => {

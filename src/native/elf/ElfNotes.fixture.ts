@@ -1,33 +1,14 @@
 import { write16, write32, writeWord } from "../BinaryInteger.fixture.js";
 import { deflateSync, zstdCompressSync } from "node:zlib";
+import {
+  alignTo,
+  elfNote,
+  notePadding,
+} from "../../domain/elfRecords.fixture.js";
 
 const concat = (...parts: Buffer[]): Buffer => Buffer.concat(parts);
 
-const alignTo = (value: number, alignment: number): number =>
-  Math.ceil(value / alignment) * alignment;
-
-/** Effective namesz/descsz padding: 8 stays 8; 0, 1, 4, and other values use 4. */
-const notePadding = (declared: number): number => (declared === 8 ? 8 : 4);
-
-/** Encode one ELF note, padding name/descriptor to the table alignment. */
-export const elfNote = (
-  owner: string,
-  type: number,
-  descriptor: Buffer,
-  little = true,
-  alignment = 4,
-): Buffer => {
-  const name = Buffer.from(`${owner}\0`, "latin1");
-  const pad = notePadding(alignment);
-  const descOff = alignTo(12 + name.length, pad);
-  const bytes = Buffer.alloc(alignTo(descOff + descriptor.length, pad));
-  write32(bytes, 0, name.length, little);
-  write32(bytes, 4, descriptor.length, little);
-  write32(bytes, 8, type, little);
-  name.copy(bytes, 12);
-  descriptor.copy(bytes, descOff);
-  return bytes;
-};
+export { elfNote } from "../../domain/elfRecords.fixture.js";
 
 /** GNU NT_GNU_BUILD_ID note with a 20-byte descriptor. */
 export const gnuBuildIdNote = (

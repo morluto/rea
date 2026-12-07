@@ -1,18 +1,12 @@
-import { artifactSummaryViewFields } from "./analysisViewBase.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { artifactSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import { vsixPackageSchema } from "../vsix/vsixPackage.js";
-import { ok } from "../result.js";
-import { excerptEnd } from "../excerpt.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
+import { createSummaryTextBound } from "./analysisViewText.js";
+import type { AdmittedView } from "./analysisViewShape.js";
 import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { boundedViewLimitations } from "./analysisViewCoverage.js";
+  createSummaryReportReader,
+  type AnalysisViewParent,
+} from "./analysisViewParent.js";
 
 /** UTF-16 code-unit caps for summary text fields so summaries stay within the 32 KiB agent budget. */
 const SUMMARY_TEXT_UNITS = 200;
@@ -44,44 +38,30 @@ export const vsixPackageSummarySchema = vsixPackageSchema
     limitation_count: z.int().nonnegative(),
   });
 
-const readReport = createAnalysisViewResultReader(vsixPackageSchema);
+const readReport = createSummaryReportReader(
+  vsixPackageSchema,
+  "VS Code extension package Evidence supports the summary view.",
+);
 
 /** Summarize retained VS Code extension package facts without reopening the .vsix. */
 export const projectVsixPackageView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
 ) => {
-  const view = ownedView<SummaryAnalysisView>(admitted, "summary");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "VS Code extension package Evidence supports the summary view.",
-    );
-  const parsed = readReport(parent);
+  const parsed = readReport(parent, admitted);
   if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  let textTruncated = false;
-  const boundText = (
-    value: string,
-    limit: number = SUMMARY_TEXT_UNITS,
-  ): string => {
-    if (value.length <= limit) return value;
-    textTruncated = true;
-    return value.slice(0, excerptEnd(value, limit));
-  };
-  const boundNullable = (
-    value: string | null,
-    limit: number = SUMMARY_TEXT_UNITS,
-  ): string | null => (value === null ? null : boundText(value, limit));
+  const { view, report } = parsed.value;
+  const text = createSummaryTextBound(SUMMARY_TEXT_UNITS);
   const summaryVsixIdentity =
     report.vsix_identity === null
       ? null
       : {
-          id: boundNullable(report.vsix_identity.id),
-          version: boundNullable(report.vsix_identity.version),
-          publisher: boundNullable(report.vsix_identity.publisher),
-          target_platform: boundNullable(report.vsix_identity.target_platform),
-          display_name: boundNullable(report.vsix_identity.display_name),
-          description: boundNullable(
+          id: text.clip(report.vsix_identity.id),
+          version: text.clip(report.vsix_identity.version),
+          publisher: text.clip(report.vsix_identity.publisher),
+          target_platform: text.clip(report.vsix_identity.target_platform),
+          display_name: text.clip(report.vsix_identity.display_name),
+          description: text.clip(
             report.vsix_identity.description,
             SUMMARY_DESCRIPTION_UNITS,
           ),
@@ -90,27 +70,27 @@ export const projectVsixPackageView = (
     report.package_identity === null
       ? null
       : {
-          name: boundNullable(report.package_identity.name),
-          publisher: boundNullable(report.package_identity.publisher),
-          version: boundNullable(report.package_identity.version),
+          name: text.clip(report.package_identity.name),
+          publisher: text.clip(report.package_identity.publisher),
+          version: text.clip(report.package_identity.version),
         };
   const summaryIdentityDisagreements = report.identity_disagreements.map(
     (entry) => ({
-      field: boundText(entry.field),
-      vsixmanifest: boundNullable(entry.vsixmanifest),
-      package_json: boundNullable(entry.package_json),
+      field: text.clip(entry.field),
+      vsixmanifest: text.clip(entry.vsixmanifest),
+      package_json: text.clip(entry.package_json),
     }),
   );
   const summaryEngine = {
-    vsixmanifest: boundNullable(report.engine.vsixmanifest),
-    package_json: boundNullable(report.engine.package_json),
+    vsixmanifest: text.clip(report.engine.vsixmanifest),
+    package_json: text.clip(report.engine.package_json),
     disagreement: report.engine.disagreement,
   };
-  const summaryTargetPlatform = boundNullable(report.target_platform);
+  const summaryTargetPlatform = text.clip(report.target_platform);
   const boundEntryPoint = (entry: typeof report.entry_points.main) =>
     entry === null
       ? null
-      : { path: boundText(entry.path), present: entry.present };
+      : { path: text.clip(entry.path), present: entry.present };
   const summaryEntryPoints = {
     main: boundEntryPoint(report.entry_points.main),
     browser: boundEntryPoint(report.entry_points.browser),
@@ -119,7 +99,7 @@ export const projectVsixPackageView = (
   for (const event of report.activation_events) {
     if (event.eager) eagerActivationEventCount++;
   }
-  const requiredLimitations = textTruncated
+  const requiredLimitations = text.truncated
     ? [
         `One or more summary text fields were truncated to fit the summary view; inspect parent Evidence ${parent.evidenceId} for complete values.`,
       ]
@@ -136,7 +116,7 @@ export const projectVsixPackageView = (
     vsixmanifest: report.vsixmanifest,
     package_json: report.package_json,
     coverage: report.coverage,
-    text_truncated: textTruncated,
+    text_truncated: text.truncated,
     activation_event_count: report.activation_events.length,
     eager_activation_event_count: eagerActivationEventCount,
     contribute_key_count: report.contributes.keys.length,
@@ -145,20 +125,11 @@ export const projectVsixPackageView = (
     interesting_member_count: report.interesting_members.length,
     limitation_count: report.limitations.length,
   };
-  const { artifact, ...fields } = artifactSummaryViewFields(
-    view,
+  return artifactSummaryView(parent, view, {
+    operation: "inspect_vsix_package",
     summary,
-    summary.content_count,
-  );
-  return ok({
-    ...viewParentIdentity(parent, "inspect_vsix_package"),
-    artifact,
-    limitations: boundedViewLimitations(
-      parent,
-      report.limitations,
-      requiredLimitations,
-    ),
-    unknowns: [],
-    ...fields,
+    examined: summary.content_count,
+    reportLimitations: report.limitations,
+    requiredLimitations,
   });
 };

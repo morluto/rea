@@ -32,7 +32,7 @@ import {
   type InventorySet,
 } from "../artifactInventoryEvidence.js";
 import type { ArtifactInspectionResult } from "../artifactInspection.js";
-import { filterSet, selectViewRows } from "./selectViewRows.js";
+import { matchingViewFields, selectViewRows } from "./selectViewRows.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   assertOwnedView,
@@ -552,18 +552,6 @@ export const projectArtifactInventoryView = (
   });
 };
 
-const selectInventoryRows = <Source, Row>(
-  rows: readonly Source[],
-  indices: readonly number[] | undefined,
-  view: { readonly offset: number; readonly limit: number },
-  project: (row: Source) => Row,
-) =>
-  indices === undefined
-    ? selectViewRows(rows, view, undefined, project)
-    : selectViewRows(indices, view, undefined, (index) =>
-        project(rows[index]!),
-      );
-
 const occurrencePage = (source: InventorySource, view: OccurrenceView) => {
   const rows = source.inventory.occurrences;
   const selected = occurrenceIndices(source, view);
@@ -571,8 +559,12 @@ const occurrencePage = (source: InventorySource, view: OccurrenceView) => {
     view.order_by === undefined
       ? selected
       : sizeOrder(rows, selected, view.order_by);
-  return selectInventoryRows(rows, indices, view, (row) =>
-    selectOccurrenceFields(row, view.fields),
+  return selectViewRows(
+    rows,
+    view,
+    undefined,
+    (row) => selectOccurrenceFields(row, view.fields),
+    indices,
   );
 };
 
@@ -602,10 +594,15 @@ const nodePage = (
 ) => {
   const indices = nodeIndices(source, view.artifact_ids);
   const rows = source.inventory.nodes;
-  return selectInventoryRows(rows, indices, view, (row) =>
-    view.fields === undefined
-      ? row
-      : { ...selectFields(row, view.fields), artifact_id: row.artifact_id },
+  return selectViewRows(
+    rows,
+    view,
+    undefined,
+    (row) =>
+      view.fields === undefined
+        ? row
+        : { ...selectFields(row, view.fields), artifact_id: row.artifact_id },
+    indices,
   );
 };
 
@@ -650,23 +647,22 @@ const occurrenceIndices = (
   if (selectors.every((selector) => selector === undefined)) return undefined;
   if (selectors.some((selector) => selector?.length === 0)) return [];
   const rows = source.inventory.occurrences;
-  const paths = filterSet(view.logical_paths);
-  const kinds = filterSet(view.entry_kinds);
-  const artifactKinds = filterSet(view.artifact_kinds);
+  const matchesFields = matchingViewFields<ArtifactOccurrence>([
+    ["logical_path", view.logical_paths],
+    ["entry_kind", view.entry_kinds],
+    ["artifact_kind", view.artifact_kinds],
+  ]);
   const globs = view.path_globs?.map(compileInventoryPathGlob);
-  const matches = (index: number) => {
-    const row = rows[index]!;
-    return (
-      (paths === undefined || paths.has(row.logical_path)) &&
-      (kinds === undefined || kinds.has(row.entry_kind)) &&
-      (artifactKinds === undefined || artifactKinds.has(row.artifact_kind)) &&
-      (globs === undefined ||
-        (row.logical_path !== "." &&
-          globs.some((glob) => glob(row.logical_path))))
-    );
-  };
   return exactCandidates(source, view)
-    .filter(matches)
+    .filter((index) => {
+      const row = rows[index]!;
+      return (
+        matchesFields?.(row) !== false &&
+        (globs === undefined ||
+          (row.logical_path !== "." &&
+            globs.some((glob) => glob(row.logical_path))))
+      );
+    })
     .sort((left, right) => left - right);
 };
 
@@ -720,9 +716,8 @@ const nodeIndices = (
 
 const selectFields = <Row extends object>(
   row: Row,
-  fields: (keyof Row)[] | undefined,
+  fields: readonly (keyof Row)[],
 ): Partial<Row> => {
-  if (fields === undefined) return row;
   const selected: Partial<Row> = {};
   for (const field of fields) {
     const value = row[field];

@@ -1,4 +1,4 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { nativeViewParentContext } from "./nativeViewContext.js";
 import {
   filterSet,
   pickSourceOrderedFields,
@@ -20,7 +20,6 @@ import {
   nativeDolLoadImageSchema,
 } from "../native/nativeLoadImage.js";
 import { nativeAddressObservationSchema } from "../native/nativeAddress.js";
-import { jsonValueSchema } from "../jsonValue.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -223,11 +222,7 @@ export const projectNativeLoadImageView = (
     ...identity
   } = observed;
   const shared = {
-    ...viewParentIdentity(parent, "inspect_native_load_image"),
-    artifact: parent.artifact ?? null,
-    source_provider: parent.provider ?? null,
-    source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,
-    source_parameters: jsonValueSchema.parse(parent.parameters ?? null),
+    ...nativeViewParentContext(parent, "inspect_native_load_image"),
     limitations: boundedViewLimitations(parent, limitations),
     unknowns: [
       "Counts and pages describe retained provider observations, not complete runtime mappings or relocation behavior.",

@@ -1,8 +1,6 @@
-import { artifactSummaryViewFields } from "./analysisViewBase.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { artifactSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import { managedFeatureInventorySchema } from "../managed/managedFeatureInventory.js";
-import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -11,8 +9,8 @@ import {
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { boundedViewLimitations } from "./analysisViewCoverage.js";
-import { boundedList } from "../boundedList.js";
+import { createSummaryTextBound } from "./analysisViewText.js";
+import { boundedList, type BoundedList } from "../boundedList.js";
 
 /** Enums listed in the summary, kind-named first; the rest stay in the complete parent. */
 const SUMMARY_ENUMS = 48;
@@ -75,18 +73,7 @@ export const projectManagedFeatureInventoryView = (
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
-  let textTruncated = false;
-  const bound = (value: string): string => {
-    if (value.length <= SUMMARY_TEXT_UNITS) return value;
-    textTruncated = true;
-    const last = value.charCodeAt(SUMMARY_TEXT_UNITS - 1);
-    return value.slice(
-      0,
-      last >= 0xd800 && last <= 0xdbff
-        ? SUMMARY_TEXT_UNITS - 1
-        : SUMMARY_TEXT_UNITS,
-    );
-  };
+  const text = createSummaryTextBound(SUMMARY_TEXT_UNITS);
   // Kind-named enums first, then by argument sites; the sort is stable.
   const enums = boundedList(
     [...report.enums].sort(
@@ -119,14 +106,14 @@ export const projectManagedFeatureInventoryView = (
     artifact: report.artifact,
     coverage: report.coverage,
     enums: enums.items.map((entry) => ({
-      type: bound(entry.type),
+      type: text.clip(entry.type),
       kind_name: entry.kind_name,
       member_count: entry.members.length,
       argument_sites: entry.argument_sites,
     })),
     enum_count: report.enums.length,
     enum_argument_groups: ranked.items.map(([name, group]) => ({
-      enum: bound(name),
+      enum: text.clip(name),
       defined_here: group.defined_here,
       sites: group.sites,
       distinct_values: group.values.size,
@@ -135,42 +122,36 @@ export const projectManagedFeatureInventoryView = (
     enum_argument_count: report.enum_arguments.length,
     guid_literals: guids.items.map(({ value, method }) => ({
       value,
-      method: bound(method),
+      method: text.clip(method),
     })),
     guid_literal_count: report.guid_literals.length,
-    text_truncated: textTruncated,
+    text_truncated: text.truncated,
     limitation_count: report.limitations.length,
   };
-  const { artifact, ...fields } = artifactSummaryViewFields(
-    view,
-    summary,
-    summary.enum_count,
-  );
-  const omitted = (listed: number, total: number, what: string) =>
-    listed < total
+  const omissionNotice = (
+    { items, omitted }: BoundedList<unknown>,
+    what: string,
+  ) =>
+    omitted > 0
       ? [
-          `The summary lists ${String(listed)} of ${String(total)} ${what}; inspect parent Evidence ${parent.evidenceId} for the rest.`,
+          `The summary lists ${String(items.length)} of ${String(items.length + omitted)} ${what}; inspect parent Evidence ${parent.evidenceId} for the rest.`,
         ]
       : [];
   const required = [
-    ...omitted(enums.items.length, report.enums.length, "enums"),
-    ...omitted(ranked.items.length, groups.size, "enum argument groups"),
-    ...omitted(
-      guids.items.length,
-      report.guid_literals.length,
-      "GUID literals",
-    ),
-    ...(textTruncated
+    ...omissionNotice(enums, "enums"),
+    ...omissionNotice(ranked, "enum argument groups"),
+    ...omissionNotice(guids, "GUID literals"),
+    ...(text.truncated
       ? [
           `A name was truncated to fit the summary view; inspect parent Evidence ${parent.evidenceId} for the complete value.`,
         ]
       : []),
   ];
-  return ok({
-    ...viewParentIdentity(parent, "inventory_managed_features"),
-    artifact,
-    limitations: boundedViewLimitations(parent, report.limitations, required),
-    unknowns: [],
-    ...fields,
+  return artifactSummaryView(parent, view, {
+    operation: "inventory_managed_features",
+    summary,
+    examined: summary.enum_count,
+    reportLimitations: report.limitations,
+    requiredLimitations: required,
   });
 };

@@ -6,7 +6,6 @@ import {
   unsupportedTarget,
 } from "../analysisErrorCore.js";
 import type { GoModule } from "../go/goBinary.js";
-import { goBinarySchema } from "../go/goBinary.js";
 import {
   cargoPackageUrl,
   golangPackageUrl,
@@ -14,7 +13,6 @@ import {
 } from "../packageUrl.js";
 import { err, ok, type Result } from "../result.js";
 import type { RustPackage } from "../rust/rustBinary.js";
-import { rustBinarySchema } from "../rust/rustBinary.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import {
   boundedViewMessages,
@@ -25,14 +23,15 @@ import {
   analysisViewInputError,
 } from "./analysisViewErrors.js";
 import {
-  createAnalysisViewResultReader,
   parentArtifactPath,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import { goBinaryUnknowns } from "./goBinaryView.js";
+import { goBinaryUnknowns, readGoMetadataReport } from "./goBinaryView.js";
 import type { MachoTargetSelection } from "../apple/machoTargetSelection.js";
-import { requireMetadataReportSubject } from "./metadataReportSubject.js";
-import { rustBinaryUnknowns } from "./rustBinaryView.js";
+import {
+  rustBinaryUnknowns,
+  readRustMetadataReport,
+} from "./rustBinaryView.js";
 
 /** Serialized CycloneDX JSON allowance. This view does not page. */
 export const CYCLONEDX_DOCUMENT_BYTE_LIMIT = 1_048_576;
@@ -147,9 +146,6 @@ type PublishedGoModule = {
 };
 
 const CRATES_IO_SOURCE = "crates.io";
-
-const parseGoReport = createAnalysisViewResultReader(goBinarySchema);
-const parseRustReport = createAnalysisViewResultReader(rustBinarySchema);
 
 /** UUID version 8 derived from the first 16 bytes of the parent Evidence digest. */
 const cycloneDxSerialNumber = (evidenceDigest: string): string => {
@@ -413,9 +409,7 @@ const projectSizedDocument = (
   AnalysisError
 > => {
   const unknowns = boundedViewMessages(
-    report.artifact.file_name === undefined
-      ? [...unknownValues, FILE_NAME_UNKNOWN]
-      : unknownValues,
+    unknownValues,
     parent.evidenceId,
     "unknowns",
     report.artifact.file_name === undefined
@@ -541,15 +535,9 @@ const projectGoCycloneDx = (
   parent: AnalysisViewParent,
   view: z.output<typeof cycloneDxViewRequestSchema>,
 ): ReturnType<typeof projectSizedDocument> => {
-  const parsed = parseGoReport(parent);
+  const parsed = readGoMetadataReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
-  const subject = requireMetadataReportSubject(
-    parent,
-    report,
-    "Go parent subject must identify the report's exact artifact.",
-  );
-  if (!subject.ok) return subject;
   const recorded = report.build_info?.module;
   const main = recorded?.main;
   const dependencyModules = recorded?.dependencies ?? [];
@@ -648,15 +636,9 @@ const projectRustCycloneDx = (
   parent: AnalysisViewParent,
   view: z.output<typeof cycloneDxViewRequestSchema>,
 ): ReturnType<typeof projectSizedDocument> => {
-  const parsed = parseRustReport(parent);
+  const parsed = readRustMetadataReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
-  const subject = requireMetadataReportSubject(
-    parent,
-    report,
-    "Rust parent subject must identify the report's exact artifact.",
-  );
-  if (!subject.ok) return subject;
   const packages = report.auditable_metadata?.packages ?? [];
   const minimumBytes = documentBytesAtLeast(0, packages, rustPackageBytes);
   if (minimumBytes > CYCLONEDX_DOCUMENT_BYTE_LIMIT)

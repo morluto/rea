@@ -3,13 +3,11 @@ import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import { joinCoverageStatus } from "../coverage.js";
-import { known, unknownBecause, type Known } from "../known.js";
 import { applicationCoverageKnowledge } from "./javascriptApplicationEvidenceSchemas.js";
 import {
   javaScriptExportShapeComparisonResultSchema,
   type JavaScriptExportShapeComparisonChange,
   type JavaScriptExportShapeComparisonResult,
-  type ProjectedExportReturnShapes,
 } from "./javascriptExportShapeComparisonSchemas.js";
 import {
   retainJavaScriptExportShapes,
@@ -129,33 +127,13 @@ interface CoverageInput {
   readonly omittedChanges: number;
 }
 
-type ReturnShapeCoverage = ProjectedExportReturnShapes["return_shape_coverage"];
-
-/**
- * The side's source return-shape coverage. A side without a projection did
- * not recover return shapes, so its source omissions are unknown, not zero.
- */
-const sourceCoverage = (
-  selection: SelectedJavaScriptExport,
-): Known<ReturnShapeCoverage> =>
-  selection.projection === null
-    ? unknownBecause(`the export selection is ${selection.selection.status}`)
-    : known(selection.projection.return_shape_coverage);
-
-const sourceOmissions = (selection: SelectedJavaScriptExport) => {
-  const coverage = sourceCoverage(selection);
-  return coverage.known
-    ? coverage.value
-    : {
-        omitted_return_sites: null,
-        omitted_fields: null,
-        omitted_property_coverage: null,
-      };
-};
+/** Return the recorded coverage only when an export has a return-shape projection. */
+const sourceCoverage = (selection: SelectedJavaScriptExport) =>
+  selection.projection?.return_shape_coverage;
 
 const comparisonCoverage = (context: CoverageInput) => {
-  const leftSource = sourceOmissions(context.left);
-  const rightSource = sourceOmissions(context.right);
+  const leftSource = sourceCoverage(context.left);
+  const rightSource = sourceCoverage(context.right);
   const omittedCandidates =
     context.left.selection.omitted_candidates +
     context.right.selection.omitted_candidates;
@@ -185,12 +163,14 @@ const comparisonCoverage = (context: CoverageInput) => {
     omitted_right_variants: context.rightRetained.omitted,
     // omitted_return_sites is itself null when the projection could not
     // count them.
-    left_source_omitted_variants: leftSource.omitted_return_sites,
-    right_source_omitted_variants: rightSource.omitted_return_sites,
-    left_omitted_fields: leftSource.omitted_fields,
-    right_omitted_fields: rightSource.omitted_fields,
-    left_omitted_property_coverage: leftSource.omitted_property_coverage,
-    right_omitted_property_coverage: rightSource.omitted_property_coverage,
+    left_source_omitted_variants: leftSource?.omitted_return_sites ?? null,
+    right_source_omitted_variants: rightSource?.omitted_return_sites ?? null,
+    left_omitted_fields: leftSource?.omitted_fields ?? null,
+    right_omitted_fields: rightSource?.omitted_fields ?? null,
+    left_omitted_property_coverage:
+      leftSource?.omitted_property_coverage ?? null,
+    right_omitted_property_coverage:
+      rightSource?.omitted_property_coverage ?? null,
     omitted_candidates: omittedCandidates,
     omitted_changes: context.omittedChanges,
   };
@@ -210,14 +190,13 @@ const comparisonTruncated = (
 const sourceProjectionTruncated = (
   selection: SelectedJavaScriptExport,
 ): boolean => {
-  const source = sourceCoverage(selection);
-  if (!source.known) return false;
-  const coverage = source.value;
+  const coverage = sourceCoverage(selection);
   return (
-    coverage.status === "truncated" ||
-    coverage.omitted_fields > 0 ||
-    coverage.omitted_property_coverage > 0 ||
-    coverage.projection_complete === false
+    coverage !== undefined &&
+    (coverage.status === "truncated" ||
+      coverage.omitted_fields > 0 ||
+      coverage.omitted_property_coverage > 0 ||
+      coverage.projection_complete === false)
   );
 };
 
@@ -237,9 +216,9 @@ const selectionPartial = (selection: SelectedJavaScriptExport): boolean => {
   return (
     selection.selection.status !== "selected" ||
     !selection.observationComplete ||
-    !source.known ||
-    source.value.status !== "complete" ||
-    !source.value.projection_complete
+    source === undefined ||
+    source.status !== "complete" ||
+    !source.projection_complete
   );
 };
 
@@ -250,14 +229,14 @@ const unknownSourceLimitations = (
 ): string[] =>
   (
     [
-      ["left", sourceCoverage(left)],
-      ["right", sourceCoverage(right)],
+      ["left", left],
+      ["right", right],
     ] as const
-  ).flatMap(([side, source]) =>
-    source.known
+  ).flatMap(([side, selection]) =>
+    sourceCoverage(selection) !== undefined
       ? []
       : [
-          `The ${side} export has no return-shape projection because ${source.reason}, so its source omission counts are null (unknown), not zero.`,
+          `The ${side} export has no return-shape projection because the export selection is ${selection.selection.status}, so its source omission counts are null (unknown), not zero.`,
         ],
   );
 

@@ -30,6 +30,7 @@ import {
 } from "../../domain/parseFailure.js";
 import { InternalInvariantError } from "../../domain/internalInvariant.js";
 import { err, ok, type Result } from "../../domain/result.js";
+import { asRecord } from "../../kernel/isRecord.js";
 
 import {
   incompletePlistNumberLimitation,
@@ -451,10 +452,7 @@ const mapJsonNumbers = (
 };
 
 const projectPlistBundle = (value: unknown): PlistBundleMetadata => {
-  const object =
-    value !== null && typeof value === "object" && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : undefined;
+  const object = asRecord(value);
   const field = (name: string): string | null => {
     if (object === undefined || !Object.hasOwn(object, name)) return null;
     const candidate = object[name];

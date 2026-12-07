@@ -34,6 +34,11 @@ const inspectRustCliEvidence = async (cli: TestCli, path: string) => {
 
 const connectLocalToolsMcp = lazyLocalToolsMcp();
 
+const expectedAuditablePackages = () => [
+  { name: "itoa", version: "1.0.18" },
+  { name: "sample", version: "0.1.0", root: true },
+];
+
 cliTest(
   "rejects misaligned 64-bit Mach-O through Rust CLI and stdio MCP",
   async ({ cli }) => {
@@ -78,10 +83,7 @@ cliTest(
         section_name: section,
         format_version: 1,
         root_package_index: 1,
-        packages: [
-          { name: "itoa", version: "1.0.18" },
-          { name: "sample", version: "0.1.0", root: true },
-        ],
+        packages: expectedAuditablePackages(),
         dependency_edges: [{ from_index: 1, to_index: 0 }],
       });
       if (name === "sample.wasm") {
@@ -200,10 +202,7 @@ cliTest(
       if (fixture.supported) {
         expect(report.auditable_metadata).toMatchObject({
           section_name: ".dep-v0",
-          packages: [
-            { name: "itoa", version: "1.0.18" },
-            { name: "sample", version: "0.1.0", root: true },
-          ],
+          packages: expectedAuditablePackages(),
           dependency_edges: [{ from_index: 1, to_index: 0 }],
         });
       } else if (fixture.name === "absent") {
@@ -336,10 +335,7 @@ cliTest(
       file_offset: 1024,
       section_bytes: alignedSize,
       compressed_bytes: compressedBytes,
-      packages: [
-        { name: "itoa", version: "1.0.18" },
-        { name: "sample", version: "0.1.0", root: true },
-      ],
+      packages: expectedAuditablePackages(),
     });
     // Padding separates the section size from the consumed stream that the
     // inflate guidance names.
@@ -527,10 +523,7 @@ cliTest(
       auditable_metadata: {
         file_offset: 1024,
         root_package_index: 1,
-        packages: [
-          { name: "itoa", version: "1.0.18" },
-          { name: "sample", version: "0.1.0", root: true },
-        ],
+        packages: expectedAuditablePackages(),
         dependency_edges: [{ from_index: 1, to_index: 0 }],
       },
       rustc_commit: {
