@@ -39,9 +39,9 @@ import { dfuseFile } from "./firmware/dfuse.fixture.js";
 import { DFUSE_SUFFIX_BYTES } from "./firmware/dfuse.js";
 import { ESP8266_REFUSAL } from "./firmware/espImage.js";
 import {
-  binaryCatalog,
-  sampleCatalog,
-} from "../../tests/fixtures/unity/addressables.js";
+  UNITY_ADDRESSABLES_BINARY_HEADER_BYTES,
+  UNITY_ADDRESSABLES_BINARY_MAGIC,
+} from "./unity/unityAddressables.js";
 import { espIdfCrc32 } from "./firmware/espNvsItemDecoder.js";
 import {
   MCUBOOT_LEGACY_V1_MAGIC,
@@ -503,12 +503,18 @@ it.each([8, 12, 19])(
   },
 );
 
+/** Magic and version only: recognition reads no further than the header. */
+const addressablesHeader = (version: number): Buffer => {
+  const bytes = Buffer.alloc(UNITY_ADDRESSABLES_BINARY_HEADER_BYTES);
+  bytes.writeInt32LE(UNITY_ADDRESSABLES_BINARY_MAGIC, 0);
+  bytes.writeInt32LE(version, 4);
+  return bytes;
+};
+
 it.each([2, 3])(
   "recognizes a binary Addressables catalog with header version %s",
   (version) => {
-    expect(
-      recognize(binaryCatalog(sampleCatalog(), { version })),
-    ).toMatchObject({
+    expect(recognize(addressablesHeader(version))).toMatchObject({
       state: "recognized",
       format: "unity-addressables-catalog",
     });
@@ -516,13 +522,13 @@ it.each([2, 3])(
 );
 
 it.each([
-  [
-    "an undecoded header version",
-    binaryCatalog(sampleCatalog(), { version: 1 }),
-  ],
+  ["an undecoded header version", addressablesHeader(1)],
   [
     "the magic without a complete header",
-    binaryCatalog(sampleCatalog(), { version: 3 }).subarray(0, 31),
+    addressablesHeader(3).subarray(
+      0,
+      UNITY_ADDRESSABLES_BINARY_HEADER_BYTES - 1,
+    ),
   ],
 ])("does not claim %s as an Addressables catalog", (_label, bytes) => {
   expect(recognize(bytes)?.format).not.toBe("unity-addressables-catalog");

@@ -1,7 +1,7 @@
 import { readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { UNITY_ADDRESSABLES_TOOL_CONTRACTS } from "../../src/contracts/unity/unityAddressablesToolContracts.js";
 import {
   analysisViewResultSchema,
   unityAddressablesSummaryViewResultSchema,
@@ -17,10 +17,15 @@ import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
+const addressablesContract = UNITY_ADDRESSABLES_TOOL_CONTRACTS.find(
+  (item) => item.name === "inspect_unity_addressables",
+);
+if (addressablesContract === undefined)
+  throw new Error("Missing inspect_unity_addressables contract");
+
 const parseCliCatalog = (value: unknown) =>
   unityAddressablesSchema.parse(
-    toolContract("inspect_unity_addressables").outputSchema.parse(value)
-      .normalized_result,
+    addressablesContract.outputSchema.parse(value).normalized_result,
   );
 
 cliTest(
