@@ -21,6 +21,28 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 
 const compile = promisify(execFile);
 
+const compileNib = (xib: string, nib: string) =>
+  compile("/usr/bin/xcrun", [
+    "ibtool",
+    "--errors",
+    "--warnings",
+    "--compile",
+    nib,
+    xib,
+  ]).catch((cause: unknown) => {
+    // ibtool writes its structured diagnostic plist to stdout.
+    if (
+      cause instanceof Error &&
+      "stdout" in cause &&
+      typeof cause.stdout === "string" &&
+      cause.stdout.length > 0
+    )
+      throw new Error(`${cause.message.trimEnd()}\n${cause.stdout.trimEnd()}`, {
+        cause,
+      });
+    throw cause;
+  });
+
 const compileNestedViews = async (
   depth: number,
   withWindow = false,
@@ -56,20 +78,22 @@ const compileNestedViews = async (
       .replace("</view>\n  </objects>", "</view></window>\n  </objects>");
   await writeFile(xib, xibSource);
   const nib = join(resources, "Main.nib");
-  await compile("/usr/bin/xcrun", [
-    "ibtool",
-    "--errors",
-    "--warnings",
-    "--compile",
-    nib,
-    xib,
-  ]);
+  await compileNib(xib, nib);
   return { bundle, archive: decodeNibArchive(await readFile(nib)) };
 };
 
 describe.skipIf(!xcodeIbtoolAvailable)(
   "native compiled NIB view hierarchy",
   () => {
+    it("includes ibtool stdout when compilation fails", async () => {
+      const root = await createTestTempDirectory("rea-nib-invalid-source-");
+      const xib = join(root, "Broken.xib");
+      await writeFile(xib, "<document><objects><invalid");
+      await expect(compileNib(xib, join(root, "Broken.nib"))).rejects.toThrow(
+        "com.apple.ibtool.errors",
+      );
+    });
+
     it.each([4, 40])(
       "recovers every serialized superview link for %i nested views",
       async (depth) => {
