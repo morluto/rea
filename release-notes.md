@@ -2115,6 +2115,7 @@
 * reuse the artifact entry collector ([#17721](https://github.com/morluto/rea/issues/17721)) ([7e86e46](https://github.com/morluto/rea/commit/7e86e46e9abbd38b59a4a9a97da3b82ff7804ee3))
 * reuse the conformance fixture digest helper ([#17620](https://github.com/morluto/rea/issues/17620)) ([826dcc5](https://github.com/morluto/rea/commit/826dcc549410ce5231fe7d0bc23f00ff21d753f0))
 * reuse the IDA leaf graph row fixture ([#17730](https://github.com/morluto/rea/issues/17730)) ([52654a6](https://github.com/morluto/rea/commit/52654a6cedb6a09c39ad431f1475965e52fc555c))
+* reuse the ROM fixture SHA-256 helper ([#17777](https://github.com/morluto/rea/issues/17777)) ([d06d32b](https://github.com/morluto/rea/commit/d06d32b2a4bbce9e8b810a4ab7fe1f128110b006))
 * reuse the workflow fixture executor ([#17763](https://github.com/morluto/rea/issues/17763)) ([c4eadaf](https://github.com/morluto/rea/commit/c4eadaf3bc6cec9cf3d37545ea228ef3b2ad0a08))
 * reuse UniFFI return buffer fixtures ([#17766](https://github.com/morluto/rea/issues/17766)) ([19181cd](https://github.com/morluto/rea/commit/19181cd318b18a9024a57eac9decc88aac776c6e))
 * reuse zero initialization in LabVIEW fixtures ([#17738](https://github.com/morluto/rea/issues/17738)) ([8dcf49c](https://github.com/morluto/rea/commit/8dcf49cfa11f378a4f5d369c46818e20cefe0e42))
