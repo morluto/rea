@@ -411,6 +411,93 @@ describe("Delphi binary provider", () => {
     expect(elapsed).toBeLessThan(500);
   });
 
+  it("stops binding handlers once the lookup allowance shared by every form runs out", async () => {
+    // Every form class declares the same handler names, so each name's lookup
+    // inspects every declaring class. One form costs its 3-class chain plus
+    // 16 names x 40 declarations = 643 units of `max_handler_lookups`.
+    const names = Array.from(
+      { length: 16 },
+      (_, index) => `H${index.toString()}`,
+    );
+    const classes = Array.from({ length: 40 }, (_, index) => ({
+      name: `TF${index.toString()}`,
+      parent: "TBase",
+      methods: names,
+    }));
+    const perForm = 3 + names.length * classes.length;
+    const handlerForm = (className: string) =>
+      dfmStream({
+        className,
+        name: "Form",
+        properties: names.map(
+          (name) => [`On${name}`, { ident: name }] as const,
+        ),
+      });
+    const image = delphiPeFixture({
+      classes: [
+        { name: "TObject" },
+        { name: "TBase", parent: "TObject" },
+        ...classes,
+      ],
+      resources: [
+        ...classes.slice(0, 3).map(({ name }) => ({
+          name: name.toUpperCase(),
+          payload: handlerForm(name),
+        })),
+        {
+          name: "TF3",
+          payload: dfmStream({
+            className: "TF3",
+            name: "Form",
+            properties: [["OnClick", { ident: "Undeclared" }]],
+          }),
+        },
+      ],
+    });
+    // Two whole forms, then the third form's chain and its first name.
+    const result = await inspect(image.bytes, {
+      max_handler_lookups: 2 * perForm + 3 + classes.length,
+    });
+    if (!result.ok) throw new Error(JSON.stringify(result.error));
+    const [first, second, third, undeclared] = result.value.forms.items;
+    for (const complete of [first, second]) {
+      expect(complete).toMatchObject({ status: "decoded", stop_reason: null });
+      expect(complete?.event_handlers).toHaveLength(names.length);
+    }
+    expect(third).toMatchObject({
+      status: "stopped",
+      stop_reason: "max_handler_lookups",
+      event_handlers: [
+        expect.objectContaining({ property: "OnH0", method: "H0" }),
+      ],
+    });
+    expect(third?.objects[0]?.properties).toHaveLength(names.length);
+    // A name no class declares needs no allowance, so its answer stays exact.
+    expect(undeclared).toMatchObject({
+      status: "decoded",
+      stop_reason: null,
+      event_handlers: [],
+    });
+    expect(result.value.forms.coverage).toMatchObject({
+      status: "partial",
+      decoded: 3,
+    });
+
+    const unbounded = await inspect(image.bytes);
+    if (!unbounded.ok) throw new Error(JSON.stringify(unbounded.error));
+    expect(
+      unbounded.value.forms.items.map((item) => [
+        item.stop_reason,
+        item.event_handlers.length,
+      ]),
+    ).toEqual([
+      [null, names.length],
+      [null, names.length],
+      [null, names.length],
+      [null, 0],
+    ]);
+  });
+
   it("reads no classes from a plain PE and reports no markers", async () => {
     const result = await inspect(delphiPeFixture({}).bytes);
     if (!result.ok) throw new Error(JSON.stringify(result.error));
