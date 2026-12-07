@@ -72,6 +72,37 @@ it.each([{ parentId: "allowed-page" }, { parentFrameId: "frame-main" }])(
   },
 );
 
+it("preserves missing child coverage when a remote frame disappears during capture", async () => {
+  let snapshots = 0;
+  const { completeness, inspection } = await capture(() => ({
+    targetInfos:
+      snapshots++ === 0
+        ? [
+            {
+              type: "iframe",
+              targetId: "remote-child",
+              parentFrameId: "frame-main",
+            },
+          ]
+        : [],
+  }));
+  expect(snapshots).toBe(2);
+  expect(completeness.attach_limited_sections).toEqual(
+    expect.arrayContaining([
+      "frames",
+      "dom",
+      "accessibility",
+      "scripts",
+      "resources",
+    ]),
+  );
+  const diff = compareWebCaptures({
+    before: { inspection, webmcp: null },
+    after: { inspection: structuredClone(inspection), webmcp: null },
+  });
+  expect(diff.dimensions.dom_structure.status).toBe("unknown");
+});
+
 it("follows remote-frame ancestry in any target order and ignores another page's frames", async () => {
   const own = await capture(() => ({
     targetInfos: [

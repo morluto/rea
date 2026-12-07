@@ -1,3 +1,5 @@
+import type { CdpConnection } from "./CdpConnection.js";
+import { optionalCdpCommand } from "./CdpOptionalCommand.js";
 import type { BrowserSection } from "../domain/browserCompleteness.js";
 import { appendToMapList } from "../domain/appendToMapList.js";
 import { cdpStringValue, recordValue } from "./CdpCaptureValues.js";
@@ -35,9 +37,12 @@ export const recordCdpFrameTargetCoverage = (
   limitations: string[],
   sections: readonly BrowserSection[],
 ): void => {
+  const note = (text: string) => {
+    if (!limitations.includes(text)) limitations.push(text);
+  };
   if (targets === undefined) {
     for (const section of sections) completeness.attachLimited(section);
-    limitations.push(
+    note(
       "The browser target inventory was unavailable; this page-session capture cannot establish whether separate child-frame targets were omitted.",
     );
     return;
@@ -79,11 +84,44 @@ export const recordCdpFrameTargetCoverage = (
   if (omitted.size === 0 && !unattributed) return;
   for (const section of sections) completeness.attachLimited(section);
   if (omitted.size > 0)
-    limitations.push(
+    note(
       `${String(omitted.size)} out-of-process child-frame target(s) belong to this page. This capture observes only the selected page session; those child documents and their dependent observations were not captured.`,
     );
   if (unattributed)
-    limitations.push(
+    note(
       "The browser target inventory contains an invalid target or an iframe whose page ownership could not be established; this page-session capture cannot establish whether its child-frame coverage is complete.",
     );
+};
+
+/** Observe missing child-session coverage at either end of the content reads. */
+export const observeCdpFrameTargetCoverage = async (
+  context: {
+    readonly connection: CdpConnection;
+    readonly signal?: AbortSignal | undefined;
+  },
+  targetId: string,
+  frameIds: ReadonlySet<string>,
+  completeness: CdpCaptureCompleteness,
+  limitations: string[],
+  sections: readonly BrowserSection[],
+) => {
+  const result = await optionalCdpCommand(
+    {
+      connection: context.connection,
+      sessionId: undefined,
+      ...(context.signal === undefined ? {} : { signal: context.signal }),
+    },
+    "Target.getTargets",
+    {},
+    limitations,
+  );
+  recordCdpFrameTargetCoverage(
+    result.ok ? result.value.targetInfos : undefined,
+    targetId,
+    frameIds,
+    completeness,
+    limitations,
+    sections,
+  );
+  return result;
 };

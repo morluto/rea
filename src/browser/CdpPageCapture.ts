@@ -47,7 +47,11 @@ import {
   captureScripts,
   finalizeScriptInventory,
 } from "./CdpPageCaptureScripts.js";
-import { captureWorkers } from "./CdpPageCaptureWorkers.js";
+import { observeCdpFrameTargetCoverage } from "./CdpFrameTargetCoverage.js";
+import {
+  captureWorkers,
+  webPageFrameSections,
+} from "./CdpPageCaptureWorkers.js";
 import type { WebSourceMapRequest } from "./WebSourceMapFetcher.js";
 
 export interface CaptureContext {
@@ -191,6 +195,15 @@ const captureAuthorizedPage = async (
   if (frameCapture.root === undefined || captureDocument === undefined)
     throw new BrowserObservationError("inspect_web_page", "protocol_error");
   assertObservedCaptureValid(state);
+  const frameIds = new Set(frames.map((frame) => frame.frame_id));
+  await observeCdpFrameTargetCoverage(
+    context,
+    context.target.id,
+    frameIds,
+    state.events.completeness,
+    limitations,
+    webPageFrameSections,
+  );
   const resourceCapture = await capturePageResources(state);
   const resources = stableWebResources(
     resourceCapture.items.map(publicResource),
@@ -202,11 +215,11 @@ const captureAuthorizedPage = async (
     events: state.events,
     rawResources: resourceCapture.items,
     resources,
-    frameIds: new Set(frames.map((frame) => frame.frame_id)),
+    frameIds,
   });
   const workers = await captureWorkers(
     { context, allowedOrigins, limitations, events: state.events },
-    new Set(frames.map((frame) => frame.frame_id)),
+    frameIds,
   );
   const storageCapture = await captureStorage(
     context,

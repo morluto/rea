@@ -6,7 +6,6 @@ import type {
 import type { CdpConnection } from "./CdpConnection.js";
 import { CdpCaptureCompleteness } from "./CdpCaptureCompleteness.js";
 import type { CdpEndpointTarget } from "./CdpEndpoint.js";
-import { optionalCdpCommand } from "./CdpOptionalCommand.js";
 import {
   authorizedElectronFile,
   type ElectronFileScope,
@@ -17,7 +16,15 @@ import {
   parseCdpWorkerTarget,
   workerTargetOwnership,
 } from "./CdpWorkerTarget.js";
-import { recordCdpFrameTargetCoverage } from "./CdpFrameTargetCoverage.js";
+import { observeCdpFrameTargetCoverage } from "./CdpFrameTargetCoverage.js";
+
+export const electronFrameSections = [
+  "frames",
+  "dom",
+  "scripts",
+  "script_sources",
+  "resources",
+] as const;
 
 /** Inventory local worker targets without attaching to them. */
 export const captureElectronWorkers = async (input: {
@@ -31,23 +38,13 @@ export const captureElectronWorkers = async (input: {
   readonly asarHeaderAdmission: AsarHeaderAdmission;
   readonly files?: ElectronFileScope;
 }): Promise<ElectronPageInspection["workers"]> => {
-  const result = await optionalCdpCommand(
-    {
-      connection: input.connection,
-      sessionId: undefined,
-      ...(input.signal === undefined ? {} : { signal: input.signal }),
-    },
-    "Target.getTargets",
-    {},
-    input.limitations,
-  );
-  recordCdpFrameTargetCoverage(
-    result.ok ? result.value.targetInfos : undefined,
+  const result = await observeCdpFrameTargetCoverage(
+    input,
     input.target.id,
     input.frameIds,
     input.completeness,
     input.limitations,
-    ["frames", "dom", "scripts", "script_sources", "resources"],
+    electronFrameSections,
   );
   if (!result.ok) {
     // A malformed target list is unreadable, not empty.
