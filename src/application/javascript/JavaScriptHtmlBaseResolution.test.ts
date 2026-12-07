@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
 import { resolveArtifactPathByContext } from "./JavaScriptArtifactPathResolution.js";
+import { analyzeAndAdoptJavaScriptArtifactFiles } from "./JavaScriptArtifactAnalysis.js";
+import { createJavaScriptSemanticGraphProjection } from "./JavaScriptSemanticGraphBuilder.js";
 import { JavaScriptJsonDocuments } from "./JavaScriptJsonDocuments.js";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 const paths = [
@@ -36,6 +39,49 @@ const resolve = (declaredPath: string, htmlBaseHref: string) =>
     files,
     jsonDocuments,
   });
+const htmlFile = (path: string, value: string): JavaScriptArtifactFile => ({
+  path,
+  sha256: createHash("sha256").update(value).digest("hex"),
+  container_sha256: "1".repeat(64),
+  bytes: Buffer.byteLength(value),
+  inventory_artifact_id: path,
+  kind: "html",
+  unpacked: false,
+  text: { included: true, value },
+});
+
+describe("HTML base href script order", () => {
+  it("resolves a script before the base tag against the document directory", async () => {
+    const html =
+      '<script src="before.js"></script><base href="./assets/"><script src="after.js"></script>';
+    const { analysis } = await analyzeAndAdoptJavaScriptArtifactFiles(
+      {
+        files: [htmlFile("index.html", html)],
+        unavailable_relevant_files: [],
+        containers: [],
+        text_bytes_read: html.length,
+        invalid_utf8_files: 0,
+      },
+      {
+        analyze: async () => {
+          throw new Error("worker must not run for HTML-only inventory");
+        },
+      },
+      createJavaScriptSemanticGraphProjection(),
+      async () => {},
+    );
+    expect(
+      analysis.html_scripts.map(({ script_path, base_href }) => [
+        script_path,
+        base_href,
+      ]),
+    ).toEqual([
+      ["before.js", null],
+      ["after.js", "./assets/"],
+    ]);
+  });
+});
+
 describe("HTML base href URL components", () => {
   it.each(["?base=1", "#base-fragment"])(
     "keeps the document pathname for suffix-only base href %s",
