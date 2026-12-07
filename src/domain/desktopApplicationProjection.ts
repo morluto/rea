@@ -1,3 +1,4 @@
+import { parentPath } from "./inventoryParentPath.js";
 import { IL2CPP_METADATA_VERSIONS } from "./il2cpp/il2cppMetadata.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import { desktopPathConventions } from "./nativeConvention.js";
@@ -68,10 +69,6 @@ const RUNTIME_FACADE =
 
 const baseName = (path: string): string =>
   path.slice(path.lastIndexOf("/") + 1);
-const directoryOf = (path: string): string => {
-  const slash = path.lastIndexOf("/");
-  return slash < 0 ? "" : path.slice(0, slash);
-};
 const stemOf = (name: string): string => {
   const dot = name.lastIndexOf(".");
   return dot <= 0 ? name : name.slice(0, dot);
@@ -86,7 +83,7 @@ const applicationStems = (files: readonly DesktopFile[]): Set<string> => {
   for (const file of files) {
     if (file.kind !== "file") continue;
     const name = baseName(file.path).toLowerCase();
-    const directory = directoryOf(file.path).toLowerCase();
+    const directory = parentPath(file.path).toLowerCase();
     for (const suffix of [".runtimeconfig.json", ".deps.json", ".pdb"])
       if (name.endsWith(suffix) && name.length > suffix.length)
         stems.add(`${directory}/${name.slice(0, -suffix.length)}`);
@@ -299,7 +296,7 @@ export const projectDesktopApplication = (
     );
   }
   for (const manifest of classified.electronManifests) {
-    const folder = classified.directories.get(directoryOf(manifest.path));
+    const folder = classified.directories.get(parentPath(manifest.path));
     if (folder !== undefined)
       probe(
         "analyze_javascript_application",
@@ -340,7 +337,7 @@ export const projectDesktopApplication = (
   const ownStems = applicationStems(files);
   const isOwn = (file: DesktopFile): boolean =>
     ownStems.has(
-      `${directoryOf(file.path).toLowerCase()}/${stemOf(baseName(file.path)).toLowerCase()}`,
+      `${parentPath(file.path).toLowerCase()}/${stemOf(baseName(file.path)).toLowerCase()}`,
     );
   const defer = (
     operation: DesktopApplication["deferred_probes"][number]["operation"],
