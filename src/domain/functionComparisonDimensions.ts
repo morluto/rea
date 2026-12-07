@@ -278,28 +278,18 @@ const compareStringsAndNames = (
         "Reference source locations could not be normalized to function offsets.",
       ],
     });
-  const compared = compareValues(
-    "strings_names",
-    leftNamesAndLiterals,
-    rightNamesAndLiterals,
-    context,
-  );
-  if (compared.status === "changed")
+  if (!sameComparisonValues(leftNamesAndLiterals, rightNamesAndLiterals))
     return result("changed", stringFacts.limitations);
   // A retained literal differs only when the opposite dossier establishes its absence.
   if (swiftLiteralSitesConflict(left, right)) {
     const leftAll = nameAndSwiftProjection(left);
     const rightAll = nameAndSwiftProjection(right);
-    if (leftAll !== null && rightAll !== null) {
-      const literalComparison = compareValues(
-        "strings_names",
-        leftAll,
-        rightAll,
-        context,
-      );
-      if (literalComparison.status === "changed")
-        return result("changed", stringFacts.limitations, leftAll, rightAll);
-    }
+    if (
+      leftAll !== null &&
+      rightAll !== null &&
+      !sameComparisonValues(leftAll, rightAll)
+    )
+      return result("changed", stringFacts.limitations, leftAll, rightAll);
   }
   const limitations = [
     ...stringFacts.limitations,
@@ -588,6 +578,10 @@ const compareCfg = (
   return compareValues("cfg", leftGraph, rightGraph, context);
 };
 
+const sameComparisonValues = (left: unknown, right: unknown): boolean =>
+  canonicalJson(left, "Function comparison") ===
+  canonicalJson(right, "Function comparison");
+
 const compareValues = (
   dimension: DimensionName,
   left: unknown,
@@ -595,11 +589,9 @@ const compareValues = (
   context: ComparisonContext,
   limitations: readonly string[] = [],
 ): FunctionDimension => {
-  const leftJson = canonicalJson(left, "Function comparison");
-  const rightJson = canonicalJson(right, "Function comparison");
   return dimensionResult({
     dimension,
-    status: leftJson === rightJson ? "unchanged" : "changed",
+    status: sameComparisonValues(left, right) ? "unchanged" : "changed",
     left,
     right,
     ...context,
