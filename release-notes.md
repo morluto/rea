@@ -917,6 +917,7 @@
 * **javascript:** share graph finding source projection ([#16243](https://github.com/morluto/rea/issues/16243)) ([103fbab](https://github.com/morluto/rea/commit/103fbabb6c2eb53307ccd0e4843f79a83fa855bd))
 * **javascript:** share literal definition graph edges ([#16619](https://github.com/morluto/rea/issues/16619)) ([e1241ad](https://github.com/morluto/rea/commit/e1241ad89a96e27f44376dabc2c012784475341e))
 * **javascript:** share Next package directory indexing ([#16592](https://github.com/morluto/rea/issues/16592)) ([7f944d3](https://github.com/morluto/rea/commit/7f944d35dc417a8f15428d90d711a9cc777946f8))
+* **javascript:** share own-name lexical binding ID lookup ([#17870](https://github.com/morluto/rea/issues/17870)) ([1756744](https://github.com/morluto/rea/commit/1756744fb21cda8d34e4398e82e5ffb09b8368c9))
 * **javascript:** share partial reconciliation coverage ([#16624](https://github.com/morluto/rea/issues/16624)) ([b26f745](https://github.com/morluto/rea/commit/b26f745f5a6899fdc35931353571a016cfd5b091))
 * **javascript:** share pending call types ([#16978](https://github.com/morluto/rea/issues/16978)) ([0662e39](https://github.com/morluto/rea/commit/0662e39beb850bca4c40bbf733357d66451ab7d4))
 * **javascript:** share Promise graph edge construction ([#16617](https://github.com/morluto/rea/issues/16617)) ([d44c398](https://github.com/morluto/rea/commit/d44c3983bffc50ee83e37c056d332a05c15ee5d0))
