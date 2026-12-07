@@ -1362,6 +1362,7 @@
 * share analysis delivery schema factories ([#17926](https://github.com/morluto/rea/issues/17926)) ([3793254](https://github.com/morluto/rea/commit/379325454adfbc6fe00c8d4ebb2181443017dea9))
 * share API contract format failures ([#17995](https://github.com/morluto/rea/issues/17995)) ([6560f4e](https://github.com/morluto/rea/commit/6560f4e7848fa9980dbe847fe3dc882df25e9a38))
 * share application comparison coverage projection ([#17683](https://github.com/morluto/rea/issues/17683)) ([10ed3fd](https://github.com/morluto/rea/commit/10ed3fde0869809cf5bc9106e24df742f05343e5))
+* share artifact reader coverage projection ([#18014](https://github.com/morluto/rea/issues/18014)) ([cbe4631](https://github.com/morluto/rea/commit/cbe4631e03e0ab159af3d2bf6ddea27116006ef0))
 * share BAML summary presence counts ([#17631](https://github.com/morluto/rea/issues/17631)) ([fe37ded](https://github.com/morluto/rea/commit/fe37ded961435ceead1142a6e41bba43e6aa0a8a))
 * share binary reader byte view construction ([#17959](https://github.com/morluto/rea/issues/17959)) ([469ad32](https://github.com/morluto/rea/commit/469ad3233f1a6c7710ffaabdfdd4b5028d6a2703))
 * share browser observation admission checks ([#17958](https://github.com/morluto/rea/issues/17958)) ([95c6907](https://github.com/morluto/rea/commit/95c69076ec6482e4ca7cba8d3fefce72fd580e1a))
