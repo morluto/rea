@@ -2307,9 +2307,9 @@ agy plugin install https://github.com/morluto/rea
 Antigravity starts the plugin's `rea` MCP server through
 `scripts/antigravity-mcp-launcher.mjs` (`timeoutSeconds: 450`), which runs an
 exact version-matched local build when present or installs the pinned
-`rea-agents` release into `${PLUGIN_DATA}/runtime` on first launch. Do not run
-`rea setup --client antigravity` while the plugin is enabled, as both register
-a `rea` server.
+`rea-agents` release under `${PLUGIN_DATA}/runtimes/<version>` on first
+launch. Do not run `rea setup --client antigravity` while the plugin is enabled,
+as both register a `rea` server.
 
 ## MCP Registry
 

@@ -133,8 +133,8 @@ setup plan for missing tools. Instead:
   bundled runtime; a missing build or version mismatch requires a reinstall,
   or a fresh build when developing from source. An Antigravity plugin runs
   `${PLUGIN_ROOT}/scripts/antigravity-mcp-launcher.mjs`, which uses the bundled
-  runtime when present or installs the pinned version into
-  `${PLUGIN_DATA}/runtime`. A Cursor Marketplace install starts `npx` at the
+  runtime when present or installs the pinned version under
+  `${PLUGIN_DATA}/runtimes/<version>`. A Cursor Marketplace install starts `npx` at the
   version pinned in the plugin's `mcp.json`. A failed download needs network
   access to that published version.
 - Check analysis engines through the connected server's
