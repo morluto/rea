@@ -1351,6 +1351,7 @@
 * share desktop library diagnostic formatting ([#17895](https://github.com/morluto/rea/issues/17895)) ([5ecb0ab](https://github.com/morluto/rea/commit/5ecb0ab1de3b066faafdbce7e4cd270ab1d533a6))
 * share desktop own-field lookups ([#17888](https://github.com/morluto/rea/issues/17888)) ([19c2e2a](https://github.com/morluto/rea/commit/19c2e2aba267b4d2e01febe5dcf336d8a0873d06))
 * share desktop text view line extraction ([#17892](https://github.com/morluto/rea/issues/17892)) ([872c965](https://github.com/morluto/rea/commit/872c965e603704183e16aa46c97cbddb1176286b))
+* share ELF debug-link report validation ([#17949](https://github.com/morluto/rea/issues/17949)) ([a7741eb](https://github.com/morluto/rea/commit/a7741ebffaab7664b6308fbf7f9b7a669a406238))
 * share Go metadata page construction ([#17922](https://github.com/morluto/rea/issues/17922)) ([80c8739](https://github.com/morluto/rea/commit/80c873971fda03b484615b14ff15e52b084293ef))
 * share GPU view field matching ([#17675](https://github.com/morluto/rea/issues/17675)) ([525e8a0](https://github.com/morluto/rea/commit/525e8a09d7334f9b4457411c279df7b409e42067))
 * share indexed native field projections ([#17918](https://github.com/morluto/rea/issues/17918)) ([c09d98b](https://github.com/morluto/rea/commit/c09d98be425d457d43991dd072dc177e6b66ec8b))
