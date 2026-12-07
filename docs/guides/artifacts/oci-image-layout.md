@@ -26,9 +26,9 @@ requires an absolute filesystem path and preserves that exact selection:
 }
 ```
 
-Directory form only. Tar carriers produced by `docker save` or
-`skopeo copy ... oci-archive:` are out of scope; unpack them first and inspect
-the resulting directory.
+Directory and tar archive forms. A tar carrier produced by `docker save` or
+`skopeo copy ... oci-archive:` is inspected in place, gzip-compressed or not;
+members outside `oci-layout`, `index.json` and `blobs/` are not inspected.
 
 ## Observations
 
@@ -97,8 +97,9 @@ A missing, malformed, or oversize `oci-layout` refuses the inspect. A missing,
 malformed, or oversize `index.json` refuses with the `oci-layout` file-snapshot
 hash preserved as a partial observation.
 
-This workflow does not decompress or list layer contents. Tar image layouts are
-not inspected.
+This workflow does not decompress or list layer contents. A tar image layout
+is inspected through its member metadata; layer bytes are hashed, not
+decoded.
 
 Evidence parameters retain only caller-selected controls; execution resolves
 omitted budgets from the documented defaults.

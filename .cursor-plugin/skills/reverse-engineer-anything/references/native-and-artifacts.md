@@ -496,8 +496,8 @@ target execution is required. The CLI equivalent is
 and Env names and values; set `include_env_values` to false to omit the values.
 Missing blobs, digest mismatches, size mismatches, unreferenced blobs, unknown
 media types, unsupported digest algorithms, and symlink blobs are findings.
-Child symbolic links are not followed. Directory form only; tar image layouts
-are not inspected. See
+Child symbolic links are not followed. Directory and tar archive forms; an
+oci-layout tar (gzip-compressed or not) is inspected in place. See
 [OCI image layouts](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/oci-image-layout.md).
 
 ## YARA rule matches

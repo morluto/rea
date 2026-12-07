@@ -50,7 +50,7 @@ const report: OciImageLayout = {
     json_bytes_read: 64,
   },
   limitations: [
-    "This workflow reads an OCI image-layout directory without decompressing layers, executing the image, or contacting a registry. Tar image layouts are not inspected.",
+    "This workflow reads an OCI image-layout directory without decompressing layers, executing the image, or contacting a registry.",
   ],
 };
 

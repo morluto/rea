@@ -962,8 +962,8 @@ summary, hashed native/wasm/executable members, and a ZIP contents inventory.
 Missing or malformed manifests still return the inventory with limitations.
 See [VS Code extension packages](../guides/managed/vsix-package.md).
 
-Inspect an OCI image-layout directory without unpacking a tar, decompressing
-layers, or contacting a registry:
+Inspect an OCI image layout, as a directory or a tar archive, without
+decompressing layers or contacting a registry:
 
 ```bash
 rea inspect-oci-image-layout /absolute/path/to/busybox.oci --json
@@ -972,7 +972,7 @@ rea inspect-oci-image-layout /absolute/path/to/busybox.oci --json
 The workflow reports layout version, index entries, image config facts, layers,
 and streamed digest verification of present referenced blobs. Missing blobs,
 digest mismatches, and similar defects are findings. Env values are kept
-unless `--no-include-env-values` is selected. Directory form only. See
+unless `--no-include-env-values` is selected. Directory and tar archive forms. See
 [OCI image layouts](../guides/artifacts/oci-image-layout.md).
 
 Scan a local file with YARA rule files you supply, using the installed `yara`

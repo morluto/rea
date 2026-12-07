@@ -129,5 +129,7 @@ const validReport = (
     return false;
   if (report.indexes.some((index) => index.depth > input.max_index_depth))
     return false;
-  return report.artifact.format === "directory";
+  return (
+    report.artifact.format === "directory" || report.artifact.format === "tar"
+  );
 };

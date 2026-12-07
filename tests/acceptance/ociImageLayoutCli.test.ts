@@ -6,7 +6,10 @@ import { OCI_IMAGE_LAYOUT_TOOL_CONTRACTS } from "../../src/contracts/oci/ociImag
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import { parseEvidenceBundle } from "../../src/domain/evidenceBundle.js";
 import { contractNamed } from "../../src/cli/contractCliDescription.js";
-import { writeOciImageLayoutFixture } from "../../src/oci/OciImageLayout.fixture.js";
+import {
+  writeOciImageLayoutFixture,
+  writeOciImageLayoutTarFixture,
+} from "../../src/oci/OciImageLayout.fixture.js";
 import { OCI_IMAGE_LAYOUT_LIMITATIONS } from "../../src/oci/OciImageLayoutParser.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -171,5 +174,33 @@ cliTest(
         (record) => record.evidence_id === evidence.evidence_id,
       ),
     ).toEqual(evidence);
+  },
+);
+
+cliTest(
+  "inspects an OCI image-layout tar archive through the public CLI",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-oci-cli-tar-");
+    const path = join(root, "layout.tar");
+    const { layerDigest } = await writeOciImageLayoutTarFixture(
+      join(root, "layout"),
+      path,
+    );
+    const result = await cli.run({
+      arguments: ["inspect-oci-image-layout", path, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const evidence = completeLayoutEvidenceSchema.parse(result.json);
+    expect(evidence.normalized_result.artifact.format).toBe("tar");
+    expect(evidence.normalized_result.artifact.layout_version).toBe("1.0.0");
+    expect(evidence.normalized_result.findings).toEqual([]);
+    expect(evidence.normalized_result.coverage.status).toBe("complete");
+    expect(evidence.normalized_result.images[0]?.layers[0]).toMatchObject({
+      digest: layerDigest,
+      present: true,
+    });
+    expect(evidence.normalized_result.limitations).toContain(
+      OCI_IMAGE_LAYOUT_LIMITATIONS.tarLayout,
+    );
   },
 );

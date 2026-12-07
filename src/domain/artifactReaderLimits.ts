@@ -291,10 +291,12 @@ export type DotnetResourcesReaderLimits = z.output<
 export const DEFAULT_TAR_READER_LIMITS = {
   extended_header_bytes: 1024 * 1024,
   metadata_bytes: 64 * 1024 * 1024,
+  member_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
 };
 export const tarReaderLimitsSchema = z.strictObject({
   extended_header_bytes: representedBytes,
   metadata_bytes: bytes,
+  member_count: count,
 });
 export type TarReaderLimits = z.output<typeof tarReaderLimitsSchema>;
 
@@ -556,10 +558,11 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
         tarReaderLimitsSchema.shape.extended_header_bytes.exactOptional(),
       metadata_bytes:
         tarReaderLimitsSchema.shape.metadata_bytes.exactOptional(),
+      member_count: tarReaderLimitsSchema.shape.member_count.exactOptional(),
     })
     .exactOptional()
     .describe(
-      `tar admission; omitted fields use ${JSON.stringify(DEFAULT_TAR_READER_LIMITS)}. Extended-header bytes bound one pax or GNU long-name record; metadata bytes bound retained member metadata.`,
+      `tar admission; omitted fields use ${JSON.stringify(DEFAULT_TAR_READER_LIMITS)}. Extended-header bytes bound one pax or GNU long-name record; metadata bytes bound retained member metadata; member count admits every examined member, retained or omitted.`,
     ),
   kubernetes_audit_log: z
     .strictObject({
@@ -623,6 +626,11 @@ export const artifactReaderLimitsSchema =
     dotnet_resources: dotnetResourcesReaderLimitsSchema.exactOptional(),
     zip: zipReaderLimitsSchema.exactOptional(),
     kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema.exactOptional(),
+    // Recorded before member_count joined tar admission; the group itself is
+    // as old as tar support, so only the new field is optional.
+    tar: tarReaderLimitsSchema.extend({
+      member_count: tarReaderLimitsSchema.shape.member_count.exactOptional(),
+    }),
   });
 
 /**
@@ -638,6 +646,7 @@ export const ARTIFACT_MEMBER_COUNT_PARAMETERS = [
   "artifact_limits.ar.header_count",
   "artifact_limits.dotnet_resources.resource_count",
   "artifact_limits.dotnet_assembly.resource_count",
+  "artifact_limits.tar.member_count",
 ] as const satisfies readonly ArtifactReaderLimitParameter[];
 
 export const resolveArtifactReaderLimits = (
@@ -708,7 +717,11 @@ export const resolveArtifactReaderLimits = (
     resource_count: memberCount,
     ...selected?.dotnet_resources,
   },
-  tar: { ...DEFAULT_TAR_READER_LIMITS, ...selected?.tar },
+  tar: {
+    ...DEFAULT_TAR_READER_LIMITS,
+    member_count: memberCount,
+    ...selected?.tar,
+  },
   kubernetes_audit_log: {
     ...DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS,
     ...selected?.kubernetes_audit_log,
@@ -743,6 +756,8 @@ export const artifactMemberCountSelected = (
       return selected?.dotnet_assembly?.resource_count !== undefined;
     case "artifact_limits.zip.member_count":
       return selected?.zip?.member_count !== undefined;
+    case "artifact_limits.tar.member_count":
+      return selected?.tar?.member_count !== undefined;
   }
 };
 

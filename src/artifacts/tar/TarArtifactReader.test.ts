@@ -728,6 +728,37 @@ describe("tar header edge cases", () => {
     }
   });
 
+  it("counts retained and omitted members toward the member_count admission", async () => {
+    const reader = new TarArtifactReader(
+      await write(
+        "member-count.tar",
+        tarFixture([
+          { name: "a.txt", data: "a" },
+          { name: "dev/null", type: "3" },
+          { name: "b.txt", data: "b" },
+        ]),
+      ),
+      undefined,
+      undefined,
+      { ...DEFAULT_TAR_READER_LIMITS, member_count: 2 },
+    );
+    try {
+      await expect(async () => {
+        for await (const entry of reader.entries()) void entry;
+      }).rejects.toMatchObject({
+        reason: "limit",
+        readerLimit: {
+          parameter: "artifact_limits.tar.member_count",
+          effective_value: 2,
+          unit: "count",
+          can_increase: true,
+        },
+      });
+    } finally {
+      await reader.close();
+    }
+  });
+
   it("charges retained pax owner names across members", async () => {
     const owner = "a".repeat(8_000);
     const group = "b".repeat(8_000);
