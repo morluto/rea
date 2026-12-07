@@ -1413,6 +1413,7 @@
 * share retained batch row fields ([#17824](https://github.com/morluto/rea/issues/17824)) ([8f6ef1c](https://github.com/morluto/rea/commit/8f6ef1c964ecf86154d85ff0c5fe3409e4146740))
 * share retained source-map grouping keys ([#17741](https://github.com/morluto/rea/issues/17741)) ([70581c4](https://github.com/morluto/rea/commit/70581c41e6e0f0a9e00f293b302b8e75a237f244))
 * share retained UTF-16 text copying ([#17939](https://github.com/morluto/rea/issues/17939)) ([be94147](https://github.com/morluto/rea/commit/be94147d447693ddc3d8d3d65bb397057609efe1))
+* share runtime mapping path classification ([#17991](https://github.com/morluto/rea/issues/17991)) ([e34ec50](https://github.com/morluto/rea/commit/e34ec50ec5c86f681cf6f86c1c12494c82a6c8d3))
 * share runtime reconciliation counts ([#17680](https://github.com/morluto/rea/issues/17680)) ([82552dd](https://github.com/morluto/rea/commit/82552ddbed8bdfd740f3982d7e7e4997a09aad15))
 * share Rust dependency section note guard ([#17823](https://github.com/morluto/rea/issues/17823)) ([3fbfb02](https://github.com/morluto/rea/commit/3fbfb02077021264085f0afad0799c59fa92ed65))
 * share selected report page construction ([#17878](https://github.com/morluto/rea/issues/17878)) ([1053783](https://github.com/morluto/rea/commit/10537833f3e9f900e746bc5e8564d79d72b0a6bf))
