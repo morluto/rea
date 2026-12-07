@@ -220,12 +220,11 @@ const getSemanticLabelCaseCache = (
   index: SemanticLabelIndex,
   caseSensitive: boolean,
 ): SemanticLabelCaseCache => {
-  const existing = caseSensitive ? index.sensitive : index.insensitive;
+  const slot = caseSensitive ? "sensitive" : "insensitive";
+  const existing = index[slot];
   if (existing !== undefined) return existing;
-  const normalizedEntries: {
-    readonly match: SemanticDiscoveryMatch;
-    readonly texts: readonly string[];
-  }[] = [];
+  const normalizedEntries: SemanticLabelCaseCache["normalizedEntries"][number][] =
+    [];
   const byExact = new Map<string, SemanticDiscoveryMatch[]>();
   for (const entry of index.entries) {
     const texts: string[] = [];
@@ -241,8 +240,7 @@ const getSemanticLabelCaseCache = (
     normalizedEntries.push({ match: entry.match, texts });
   }
   const built: SemanticLabelCaseCache = { normalizedEntries, byExact };
-  if (caseSensitive) index.sensitive = built;
-  else index.insensitive = built;
+  index[slot] = built;
   return built;
 };
 
