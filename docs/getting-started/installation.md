@@ -1873,7 +1873,9 @@ interactive decompilation operates on the completed Program and uses its
 existing per-call settings.
 
 Choose `REA_GHIDRA_CHECKPOINT_MODE=completed` for the completed-Program workflow
-above. Each mode has its own checkpoint namespace. Queue recovery can use
+above. When run with an explicit checkpoint mode, `rea setup` records that choice
+in the client registration alongside the checkpoint directory. Each mode has its
+own checkpoint namespace. Queue recovery can use
 storage proportional to the packed program and range journals. The per-attempt
 logs and published recovery generations are retained for inspection.
 
