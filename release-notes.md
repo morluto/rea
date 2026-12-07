@@ -1357,6 +1357,7 @@
 * share accessibility comparison fingerprint construction ([#17669](https://github.com/morluto/rea/issues/17669)) ([0fa722b](https://github.com/morluto/rea/commit/0fa722b4f3b96339e03b6a735d9d4b968d6ffa2e))
 * share ADB package directory cleanup ownership ([#17980](https://github.com/morluto/rea/issues/17980)) ([3a3cc85](https://github.com/morluto/rea/commit/3a3cc852641b89936c5d7e04074659e91c149904))
 * share analysis delivery schema factories ([#17926](https://github.com/morluto/rea/issues/17926)) ([3793254](https://github.com/morluto/rea/commit/379325454adfbc6fe00c8d4ebb2181443017dea9))
+* share API contract format failures ([#17995](https://github.com/morluto/rea/issues/17995)) ([6560f4e](https://github.com/morluto/rea/commit/6560f4e7848fa9980dbe847fe3dc882df25e9a38))
 * share application comparison coverage projection ([#17683](https://github.com/morluto/rea/issues/17683)) ([10ed3fd](https://github.com/morluto/rea/commit/10ed3fde0869809cf5bc9106e24df742f05343e5))
 * share BAML summary presence counts ([#17631](https://github.com/morluto/rea/issues/17631)) ([fe37ded](https://github.com/morluto/rea/commit/fe37ded961435ceead1142a6e41bba43e6aa0a8a))
 * share binary reader byte view construction ([#17959](https://github.com/morluto/rea/issues/17959)) ([469ad32](https://github.com/morluto/rea/commit/469ad3233f1a6c7710ffaabdfdd4b5028d6a2703))
