@@ -109,6 +109,14 @@ export const buildCpioOdc = (members: readonly CpioFixtureMember[]): Buffer => {
 export const gzipCpio = (members: readonly CpioFixtureMember[]): Buffer =>
   gzipSync(buildCpioOdc(members));
 
+export const gzipEmptyCpioMembers = (prefix: string, count: number): Buffer =>
+  gzipCpio(
+    Array.from({ length: count }, (_, index) => ({
+      name: `${prefix}${String(index)}`,
+      mode: 0o100644,
+    })),
+  );
+
 export interface XarFixtureFile {
   readonly path: string;
   readonly type?: "file" | "directory" | "symlink";
