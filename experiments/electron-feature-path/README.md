@@ -75,9 +75,9 @@ leaves the complete parent available after server shutdown.
 Complete canonical Evidence is exported alongside the raw MCP replies; the
 experimental trace has a separate digest and authority. Cancellation requests
 are relayed to the observed JSON-RPC request ID. The MCP server suppresses the
-cancelled request's final reply, so cancellation uses an independent
-`close_binary` admission-drain acknowledgement followed by REA's process ownership
-check against the fixture's explicit run-token receipt and a prelaunch identity
+cancelled request's final reply. The verifier retains token-linked process
+identities while the fixture is live, obtains a `close_binary` admission-drain
+acknowledgement, and checks those identities and the run token against a prelaunch
 baseline. Neither a missing reply nor a drain acknowledgement alone proves
 cleanup. Unrelated unreadable processes remain explicit in the ownership result.
 Only that dedicated ownership token is recorded, not the ambient environment.

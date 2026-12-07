@@ -51,7 +51,7 @@ const execute = ({
     // Preserve the original Promise and exception identity. Attaching an
     // observer changes unhandled-rejection reporting; see the experiment README.
     try {
-      Promise.prototype.then.call(
+      void Promise.prototype.then.call(
         result,
         () => finish("fulfilled"),
         () => finish("rejected"),

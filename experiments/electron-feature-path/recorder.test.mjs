@@ -180,7 +180,7 @@ for (const boundary of ["handler", "file-writer"]) {
     const capture = recorder();
     const gate = deferred();
     let constructorReads = 0;
-    Object.defineProperty(gate.promise, "constructor", {
+    void Object.defineProperty(gate.promise, "constructor", {
       configurable: true,
       get() {
         constructorReads += 1;

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
@@ -16,6 +17,7 @@ import { createMcpLifecycle } from "./mcp-lifecycle.mjs";
 import { createVerifierRun, retainVerifierOwner } from "./verifier-run.mjs";
 import { traceSchema } from "./trace-contract.mjs";
 import { verifyNoTokenOwnedProcesses } from "../../dist/process/ProcessOwnership.js";
+import { ProcessOwnershipEvidenceOwner } from "../../dist/process/ProcessOwnershipEvidence.js";
 import {
   prepareProcessOwnershipInspection,
   systemProcessOwnershipHost,
@@ -106,6 +108,44 @@ const client = new Client({
 });
 await prepareProcessOwnershipInspection();
 const captureBaseline = await systemProcessOwnershipHost.captureBaseline();
+const observeFixtureOwnership = async () => {
+  const bytes = await readFile(join(output, "ownership.json"));
+  const ownership = z
+    .strictObject({
+      run_id: z.string().uuid(),
+      launcher_pid: z.number().int().positive(),
+      electron_version: z.string().min(1),
+    })
+    .parse(JSON.parse(bytes.toString("utf8")));
+  const relation = {
+    leaderPid: ownership.launcher_pid,
+    processGroupId: ownership.launcher_pid,
+    evidenceOwner: new ProcessOwnershipEvidenceOwner(),
+  };
+  await verifyNoTokenOwnedProcesses(
+    ownership.run_id,
+    systemProcessOwnershipHost,
+    captureBaseline,
+    relation,
+  );
+  assert.ok(
+    relation.evidenceOwner.candidates.some(
+      (candidate) =>
+        candidate.pid === ownership.launcher_pid &&
+        candidate.applicability === "token-verified",
+    ),
+    "The live fixture launcher did not establish token ownership",
+  );
+  return {
+    ownership,
+    ownership_sha256: hash(bytes),
+    live_ownership_coverage: relation.evidenceOwner.coverage,
+    relation,
+  };
+};
+const fixtureReadiness = new AbortController();
+let readyOwnership;
+let readinessTask;
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: [join(root, "scripts/rea.mjs"), "mcp"],
@@ -128,23 +168,15 @@ const lifecycle = createMcpLifecycle({
       JSON.stringify(drain),
     );
     assert.notEqual(drain.isError, true, "Session drain failed");
-    const ownershipBytes = await readFile(join(output, "ownership.json"));
-    const ownership = z
-      .strictObject({
-        run_id: z.string().uuid(),
-        launcher_pid: z.number().int().positive(),
-        electron_version: z.string().min(1),
-      })
-      .parse(JSON.parse(ownershipBytes.toString("utf8")));
+    assert.ok(readyOwnership, "Live fixture ownership was not observed");
+    const { ownership, ownership_sha256, live_ownership_coverage, relation } =
+      await readyOwnership;
     await prepareProcessOwnershipInspection();
     const check = await verifyNoTokenOwnedProcesses(
       ownership.run_id,
       systemProcessOwnershipHost,
       captureBaseline,
-      {
-        leaderPid: ownership.launcher_pid,
-        processGroupId: ownership.launcher_pid,
-      },
+      relation,
     );
     await run.diagnostic("cancellation-process-check.json", () =>
       JSON.stringify(check),
@@ -157,7 +189,8 @@ const lifecycle = createMcpLifecycle({
     return {
       status: "verified-token-absence",
       ownership,
-      ownership_sha256: hash(ownershipBytes),
+      ownership_sha256,
+      live_ownership_coverage,
       process_check: check,
     };
   },
@@ -166,7 +199,14 @@ const run = createVerifierRun({
   lifecycle,
   closeClient: () => client.close(),
   closeTransport: () => transport.close(),
-  closeHost: () => systemProcessOwnershipHost.close?.(),
+  closeHost: async () => {
+    fixtureReadiness.abort();
+    try {
+      await readinessTask;
+    } finally {
+      await systemProcessOwnershipHost.close?.();
+    }
+  },
   writeArtifact: (name, bytes) =>
     writeFile(join(output, name), bytes, { flag: "wx" }),
   // Keep the process and connection available for manual recovery even if
@@ -271,6 +311,7 @@ try {
     "Checkpoint omitted the complete static parent",
   );
   if (values["cancel-after-ready"]) {
+    const { signal } = fixtureReadiness;
     const waitForReady = async () => {
       const deadline = performance.now() + 15000;
       while (performance.now() < deadline) {
@@ -279,15 +320,29 @@ try {
           return;
         } catch (cause) {
           if (cause?.code !== "ENOENT") throw cause;
-          await new Promise((resolve) => setTimeout(resolve, 20));
+          await delay(20, undefined, { signal });
         }
       }
       throw new Error("Fixture readiness was not observed");
     };
-    void waitForReady().then(
-      () => lifecycle.cancel("Cancellation probe after fixture readiness"),
-      () => lifecycle.cancel("Fixture readiness deadline elapsed"),
-    );
+    readinessTask = waitForReady()
+      .then(() => {
+        signal.throwIfAborted();
+        lifecycle.throwIfCancelled();
+        readyOwnership = observeFixtureOwnership();
+        return readyOwnership;
+      })
+      .then(
+        () => {
+          if (!signal.aborted)
+            lifecycle.cancel("Cancellation probe after fixture readiness");
+        },
+        (cause) => {
+          if (signal.aborted || lifecycle.state().cancelled) return;
+          run.recordFailure("cancellation-readiness", cause);
+          lifecycle.cancel("Fixture readiness or token ownership unverified");
+        },
+      );
   }
   const capture = await call("capture_electron_scenario", {
     executable_path: executable,
