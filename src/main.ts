@@ -36,12 +36,15 @@ const runtimeDependencies = (
 ): RuntimeDependencies => ({
   env: process.env,
   stdin: process.stdin,
-  serve: createDrainingStdioServe((remaining) => {
-    exit.signal(1);
-    process.stderr.write(
-      `MCP stdio drain timed out with ${remaining} unanswered request(s).\n`,
-    );
-  }),
+  serve: createDrainingStdioServe(
+    (remaining) => {
+      exit.signal(1);
+      process.stderr.write(
+        `MCP stdio drain timed out with ${remaining} unanswered request(s).\n`,
+      );
+    },
+    () => exit.signal(1),
+  ),
   writeStderr: (text) => process.stderr.write(text),
   setExitCode: exit.set,
   registerShutdown: (handler) => registerSignalShutdown(() => handler()),

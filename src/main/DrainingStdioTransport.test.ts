@@ -1,7 +1,13 @@
 import { PassThrough, Writable } from "node:stream";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { JSONRPCMessage } from "@modelcontextprotocol/server";
 import { DrainingStdioTransport } from "./DrainingStdioTransport.js";
+import { z } from "zod";
+import { EvidenceMcpServer } from "../server/EvidenceMcpServer.js";
+import { currentMcpToolRequest } from "../server/McpToolRequest.js";
+import { createToolResultDelivery } from "../server/toolResult.js";
+import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
+import { ok } from "../domain/result.js";
 
 const collectStdout = (stream: PassThrough): JSONRPCMessage[] => {
   const messages: JSONRPCMessage[] = [];
@@ -281,4 +287,223 @@ describe("DrainingStdioTransport", () => {
     expect(closed).toBe(true);
     expect(written.join("")).toContain('"id":11');
   });
+});
+
+it.each(["response", "notification"] as const)(
+  "settles a blocked %s write when EOF drain times out",
+  async (kind) => {
+    const stdin = new PassThrough();
+    let finishWrite: ((error?: Error | null) => void) | undefined;
+    const stdout = new Writable({
+      highWaterMark: 1,
+      write(_chunk, _encoding, callback) {
+        finishWrite = callback;
+      },
+    });
+    const timedOut = vi.fn();
+    const transport = new DrainingStdioTransport(stdin, stdout, {
+      drainTimeoutMs: 20,
+      onDrainTimeout: timedOut,
+    });
+    const closed = new Promise<void>((resolve) => {
+      transport.onclose = resolve;
+    });
+    await transport.start();
+    if (kind === "response") {
+      stdin.write('{"jsonrpc":"2.0","id":1,"method":"tools/call"}\n');
+    }
+    const sending = transport.send(
+      kind === "response"
+        ? { jsonrpc: "2.0", id: 1, result: {} }
+        : { jsonrpc: "2.0", method: "notifications/message" },
+    );
+    let outcome: unknown = "pending";
+    void sending.then(
+      () => {
+        outcome = "sent";
+      },
+      (error: unknown) => {
+        outcome = error;
+      },
+    );
+    stdin.end();
+    try {
+      await closed;
+      await Promise.resolve();
+      expect(outcome).toBeInstanceOf(Error);
+      expect(timedOut).toHaveBeenCalledOnce();
+      expect(stdout.destroyed).toBe(false);
+    } finally {
+      finishWrite?.();
+      await sending.catch(() => undefined);
+      await transport.close();
+    }
+  },
+);
+
+it("rejects a held write on explicit close and absorbs its late error", async () => {
+  const stdin = new PassThrough();
+  let finishWrite: ((error?: Error | null) => void) | undefined;
+  const stdout = new Writable({
+    highWaterMark: 1,
+    write(_chunk, _encoding, callback) {
+      finishWrite = callback;
+    },
+  });
+  const transport = new DrainingStdioTransport(stdin, stdout);
+  await transport.start();
+  let outcome: unknown = "pending";
+  const sending = transport
+    .send({ jsonrpc: "2.0", method: "notifications/message" })
+    .then(
+      () => {
+        outcome = "sent";
+      },
+      (error: unknown) => {
+        outcome = error;
+      },
+    );
+  await transport.close();
+  await Promise.resolve();
+  try {
+    expect(outcome).toBeInstanceOf(Error);
+    expect(stdout.destroyed).toBe(false);
+  } finally {
+    finishWrite?.(new Error("late write failure"));
+    await sending;
+  }
+});
+
+it.each(["throw", "callback"] as const)(
+  "reports a %s write failure before closing",
+  async (mode) => {
+    const failure = new Error("output failed");
+    const stdout = new Writable({
+      write(_chunk, _encoding, callback) {
+        callback(failure);
+      },
+    });
+    if (mode === "throw")
+      vi.spyOn(stdout, "write").mockImplementation(() => {
+        throw failure;
+      });
+    const failed = vi.fn();
+    const transport = new DrainingStdioTransport(new PassThrough(), stdout, {
+      onDeliveryError: failed,
+    });
+    await transport.start();
+    await expect(
+      transport.send({ jsonrpc: "2.0", id: 1, result: {} }),
+    ).rejects.toThrow("output failed");
+    expect(failed).toHaveBeenCalledExactlyOnceWith(failure);
+    await transport.close();
+  },
+);
+
+it("waits for a successful write callback even below the high-water mark", async () => {
+  let finishWrite: (() => void) | undefined;
+  const stdout = new Writable({
+    write(_chunk, _encoding, callback) {
+      finishWrite = callback;
+    },
+  });
+  const transport = new DrainingStdioTransport(new PassThrough(), stdout);
+  await transport.start();
+  let sent = false;
+  const sending = transport
+    .send({ jsonrpc: "2.0", id: 1, result: {} })
+    .then(() => {
+      sent = true;
+    });
+  try {
+    await Promise.resolve();
+    expect(sent).toBe(false);
+  } finally {
+    finishWrite?.();
+    await sending;
+    await transport.close();
+  }
+});
+
+it("releases publication admission after a response write exceeds the EOF deadline", async () => {
+  const stdin = new PassThrough();
+  let initialized = false;
+  let finishWrite: (() => void) | undefined;
+  const stdout = new Writable({
+    highWaterMark: 1,
+    write(chunk: Buffer, _encoding, callback) {
+      const message = JSON.parse(chunk.toString("utf8")) as { id?: number };
+      if (message.id === 42) finishWrite = callback;
+      else {
+        if (message.id === 0) initialized = true;
+        callback();
+      }
+    },
+  });
+  const transport = new DrainingStdioTransport(stdin, stdout, {
+    drainTimeoutMs: 20,
+  });
+  const server = new EvidenceMcpServer(
+    { name: "stdio-publication-test", version: "1" },
+    { capabilities: {} },
+    undefined,
+    createToolResultDelivery(4096),
+  );
+  const admissions = new Set<Promise<unknown>>();
+  const session = {
+    withAdmittedAnalysis: (
+      _operation: string,
+      _signal: AbortSignal | undefined,
+      run: (analysis: never) => Promise<unknown>,
+    ) => {
+      const work = run({} as never).then((value) => ok(value));
+      admissions.add(work);
+      void work.finally(() => admissions.delete(work));
+      return work;
+    },
+  } as unknown as BinarySessionPort;
+  server.registerTool(
+    "admitted_tool",
+    { inputSchema: z.strictObject({}) },
+    async () => {
+      const request = currentMcpToolRequest();
+      if (request === undefined) throw new Error("Missing request owner");
+      await request.admit(
+        session,
+        "admitted_tool",
+        undefined,
+        async () => "done",
+      );
+      return { content: [{ type: "text", text: "ok" }] };
+    },
+  );
+  await server.connect(transport);
+  try {
+    stdin.write(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 0,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-11-25",
+          capabilities: {},
+          clientInfo: { name: "stdio-test", version: "1" },
+        },
+      }) + "\n",
+    );
+    await expect.poll(() => initialized).toBe(true);
+    stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+    stdin.write(
+      '{"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"admitted_tool","arguments":{}}}\n',
+    );
+    await expect.poll(() => finishWrite !== undefined).toBe(true);
+    expect(admissions.size).toBe(1);
+    stdin.end();
+    await expect.poll(() => admissions.size).toBe(0);
+    expect(stdout.destroyed).toBe(false);
+  } finally {
+    finishWrite?.();
+    await Promise.allSettled(admissions);
+    await server.close();
+  }
 });
