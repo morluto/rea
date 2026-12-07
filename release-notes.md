@@ -1195,6 +1195,7 @@
 * retain computed definition key types ([#17748](https://github.com/morluto/rea/issues/17748)) ([e7ca021](https://github.com/morluto/rea/commit/e7ca021b718f266eafd84f00f0f49cb978fc309d))
 * retain reconciliation input coverage facts ([#17699](https://github.com/morluto/rea/issues/17699)) ([661d81a](https://github.com/morluto/rea/commit/661d81a4dcdefaf2dcc1206f6f7d0ebee50fd2a2))
 * reuse canonical artifact comparison ordering ([#17661](https://github.com/morluto/rea/issues/17661)) ([f85685c](https://github.com/morluto/rea/commit/f85685c8de1ba0b7a00167a5e5171b1352facc26))
+* reuse canonical equality for function comparison ([#17752](https://github.com/morluto/rea/issues/17752)) ([3534ba8](https://github.com/morluto/rea/commit/3534ba835b3aec8edae5ab24f2ba471980b6bee4))
 * reuse canonical ordering for ledger unknowns ([#17657](https://github.com/morluto/rea/issues/17657)) ([85e419a](https://github.com/morluto/rea/commit/85e419a68eaf53570cbb22c596ce8b636570720e))
 * reuse description sample byte bound ([#17698](https://github.com/morluto/rea/issues/17698)) ([fe675dd](https://github.com/morluto/rea/commit/fe675dd3a2931a9e32334b4b11fbcb363e08d755))
 * reuse historical source manifest counts ([#17659](https://github.com/morluto/rea/issues/17659)) ([ef806d6](https://github.com/morluto/rea/commit/ef806d62bc2c88e6787fabb2ff98be61848249ff))
