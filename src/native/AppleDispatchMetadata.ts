@@ -12,6 +12,7 @@ import {
   readFailureError,
 } from "../resources/index.js";
 import {
+  decodeLimit,
   malformedInput,
   parseFailureFromCause,
 } from "../domain/parseFailure.js";
@@ -19,6 +20,7 @@ import { setImmediate as immediate } from "node:timers/promises";
 import { isSelectedRegularFileError } from "../filesystem/RegularFile.js";
 import {
   DEFAULT_DISPATCH_METADATA_INPUT_BYTES,
+  MAX_DISPATCH_METADATA_RECORDS,
   MAXIMUM_DISPATCH_METADATA_INPUT_BYTES,
   objcSwiftMetadataSchema,
   nativeDispatchMetadataResultSchema,
@@ -75,6 +77,9 @@ import { inspectObjcClassImportBindings } from "./AppleObjcClassImportBindings.j
 import { invariantViolation } from "../domain/internalInvariant.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
+
+/** Metadata string characters one decode may represent per requested record. */
+const METADATA_STRING_CHARACTERS_PER_RECORD = 4096;
 
 /** Decode validated little-endian 64-bit Apple Objective-C metadata without loading target code. */
 export function* decodeAppleDispatchMetadataSteps(
@@ -165,9 +170,36 @@ export function* decodeAppleDispatchMetadataSteps(
       artifact_sha256: provenance.sha256,
     },
   ];
-  // A metadata C string owns every code point, including an initial U+FEFF.
-  const string = (address: bigint) =>
-    decodeStrictUtf8(layout.readCString(address), "preserve");
+  // Records that reference one string share its decoded value, but each
+  // reference is serialized again. 4,096 characters per requested record is
+  // the most text an average record could carry under the earlier 4 KiB
+  // per-string cap, so repeated references cannot multiply a long string
+  // without bound.
+  const stringAllowance = maxRecords * METADATA_STRING_CHARACTERS_PER_RECORD;
+  const strings = new Map<bigint, string>();
+  let stringCharacters = 0;
+  const stringAllowanceExceeded = () =>
+    decodeLimit(
+      "macho",
+      `Metadata strings exceed ${String(stringAllowance)} characters (${String(METADATA_STRING_CHARACTERS_PER_RECORD)} per max_records)${
+        maxRecords < MAX_DISPATCH_METADATA_RECORDS
+          ? `; retry with a larger max_records, at most ${String(MAX_DISPATCH_METADATA_RECORDS)}`
+          : ""
+      }`,
+      { name: "metadata_string_characters", maximum: stringAllowance },
+    );
+  const string = (address: bigint) => {
+    if (stringCharacters > stringAllowance) throw stringAllowanceExceeded();
+    let value = strings.get(address);
+    if (value === undefined) {
+      // A metadata C string owns every code point, including an initial U+FEFF.
+      value = decodeStrictUtf8(layout.readCString(address), "preserve");
+      strings.set(address, value);
+    }
+    stringCharacters += value.length;
+    if (stringCharacters > stringAllowance) throw stringAllowanceExceeded();
+    return value;
+  };
   const result = objcSwiftMetadataSchema.parse({
     db_save_result: null,
     target_selection: {

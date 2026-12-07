@@ -1587,6 +1587,78 @@ describe("Objective-C metadata strings longer than a page", () => {
   });
 });
 
+/** 163,847 characters: two copies fit 100 records × 4,096, three do not. */
+const sharedTypeEncoding = `{Wide=${'"m"i'.repeat(40_960)}}`;
+
+/** Fixture's three ivars, `state`, `tail` and `registrar`, share one type string. */
+const sharedStringFixture = (maxRecords: number) => {
+  const page = fixture();
+  const bytes = Buffer.alloc(page.length + sharedTypeEncoding.length + 1);
+  page.copy(bytes);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  bytes.writeUInt32LE(2, 0x300);
+  bytes.writeUInt32LE(3, 0x380);
+  bytes.writeUInt32LE(3, 0x504);
+  const shared = base + BigInt(page.length);
+  for (const [entry, offset, name] of [
+    [0x508, 0x580, 0x5a0],
+    [0x528, 0x6a0, 0x6c0],
+    [0x548, 0x6a8, 0x6d0],
+  ] as const) {
+    bytes.writeBigUInt64LE(base + BigInt(offset), entry);
+    bytes.writeBigUInt64LE(base + BigInt(name), entry + 8);
+    bytes.writeBigUInt64LE(shared, entry + 16);
+    bytes.writeUInt32LE(3, entry + 24);
+    bytes.writeUInt32LE(8, entry + 28);
+  }
+  bytes.write("tail\0", 0x6c0);
+  bytes.write("registrar\0", 0x6d0);
+  bytes.write(`${sharedTypeEncoding}\0`, page.length);
+  return decodeAppleDispatchMetadata(bytes, maxRecords, provenance);
+};
+
+describe("Metadata string text that records repeat", () => {
+  it("stops representing text past 4,096 characters per requested record", () => {
+    const result = sharedStringFixture(100);
+    // The class record fails at the third reference; rows it already
+    // emitted stay, as for any record that fails partway.
+    expect(result.objc_classes).toEqual([]);
+    expect(result.objc_ivars.map(({ name }) => name)).toEqual([
+      "state",
+      "tail",
+    ]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({
+      status: "partial",
+      reason:
+        "0x100000180: Metadata strings exceed 409600 characters (4096 per max_records); retry with a larger max_records, at most 20000",
+    });
+  });
+
+  it("represents every repeat when max_records allows the text", () => {
+    const result = sharedStringFixture(200);
+    expect(
+      result.objc_ivars.map(({ name, type_encoding }) => ({
+        name,
+        shared: type_encoding === sharedTypeEncoding,
+      })),
+    ).toEqual([
+      { name: "state", shared: true },
+      { name: "tail", shared: true },
+      { name: "registrar", shared: true },
+    ]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({ status: "complete", reason: null });
+  });
+});
+
 describe("Apple dispatch coverage ownership", () => {
   it("keeps unsupported pointers and record truncation explicit", () => {
     const bytes = fixture();
