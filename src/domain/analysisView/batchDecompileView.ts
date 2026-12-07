@@ -267,40 +267,29 @@ const itemRow = (
   index: number,
   includePseudocode: boolean,
 ): z.output<typeof batchDecompileRowSchema> => {
-  const identity = {
-    index,
-    address: item.address,
-    procedure: item.procedure,
-  };
-  if (item.status === "ok")
-    return {
-      ...identity,
-      status: "ok",
-      pseudocode_code_units: item.pseudocode.length,
-      ...(includePseudocode ? { pseudocode: item.pseudocode } : {}),
-      ...(item.limitations === undefined
-        ? {}
-        : { limitations: item.limitations }),
-    };
-  if (item.status === "unavailable")
-    return {
-      ...identity,
-      status: "unavailable",
-      reason: item.reason,
-      ...(item.pseudocode_absence === undefined
-        ? {}
-        : { pseudocode_absence: item.pseudocode_absence }),
-      ...(item.limitations === undefined
-        ? {}
-        : { limitations: item.limitations }),
-    };
+  const { address, procedure, limitations } = item;
+  const result =
+    item.status === "ok"
+      ? {
+          status: "ok" as const,
+          pseudocode_code_units: item.pseudocode.length,
+          ...(includePseudocode ? { pseudocode: item.pseudocode } : {}),
+        }
+      : item.status === "unavailable"
+        ? {
+            status: "unavailable" as const,
+            reason: item.reason,
+            ...(item.pseudocode_absence === undefined
+              ? {}
+              : { pseudocode_absence: item.pseudocode_absence }),
+          }
+        : { status: "error" as const, error: item.error };
   return {
-    ...identity,
-    status: "error",
-    error: item.error,
-    ...(item.limitations === undefined
-      ? {}
-      : { limitations: item.limitations }),
+    index,
+    address,
+    procedure,
+    ...result,
+    ...(limitations === undefined ? {} : { limitations }),
   };
 };
 

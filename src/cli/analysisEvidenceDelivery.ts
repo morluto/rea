@@ -48,10 +48,8 @@ import {
 import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjectionSchema.js";
 import { splitCliErrorEnvelope } from "../contracts/errorSchemas.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
-import {
-  isObject,
-  projectCliAnalysisResult,
-} from "./projectCliAnalysisResult.js";
+import { isRecord } from "../kernel/isRecord.js";
+import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
 import { bindCliEvidenceCallerPath } from "./cliEvidenceCallerPath.js";
 import type { AnalysisResultWithSources } from "../application/investigation/recordEvidenceSources.js";
 
@@ -153,9 +151,9 @@ const withUndeliveredSourceClosure = async (
   failure: JsonValue,
   input: CliEvidencePublication,
 ): Promise<JsonValue> => {
-  if (input.evidenceOutput === undefined || !isObject(failure)) return failure;
+  if (input.evidenceOutput === undefined || !isRecord(failure)) return failure;
   const { details } = failure;
-  if (!isObject(details) || details.partial_observation === undefined)
+  if (!isRecord(details) || details.partial_observation === undefined)
     return failure;
   const { undeliveredSourceClosure } =
     await import("../application/AnalysisEvidenceSources.js");
@@ -568,8 +566,8 @@ const failurePartialEvidence = (
   failure: JsonValue,
 ): { readonly failure: JsonObject; readonly partial: Evidence } | undefined => {
   if (
-    !isObject(failure) ||
-    !isObject(failure.details) ||
+    !isRecord(failure) ||
+    !isRecord(failure.details) ||
     failure.details.partial_observation === undefined
   )
     return undefined;
@@ -644,7 +642,7 @@ const budgetFailurePartialEvidence = async (
     );
   }
   if (retained?.ok === true) {
-    const diagnostics = isObject(details.diagnostics)
+    const diagnostics = isRecord(details.diagnostics)
       ? details.diagnostics
       : {};
     return {
@@ -710,7 +708,7 @@ const retainOverBudgetFailure = async (
   if (!projection.success || projection.data.code === "cancelled")
     return failure;
   const enveloped = (delivered: JsonValue): JsonValue =>
-    split === undefined || !isObject(delivered)
+    split === undefined || !isRecord(delivered)
       ? delivered
       : { ...split.envelope, ...delivered };
   const budget = currentAgentResultBudget(invocation.agentBudgetSeed);
@@ -722,13 +720,13 @@ const retainOverBudgetFailure = async (
   // Every fact delivery added (cleanup resources, receipts, delivery facts)
   // stays, with the complete partial observation restored.
   const completePartial =
-    isObject(complete) && isObject(complete.details)
+    isRecord(complete) && isRecord(complete.details)
       ? complete.details.partial_observation
       : undefined;
   const retainedFailure: JsonValue =
     completePartial === undefined ||
-    !isObject(failure) ||
-    !isObject(failure.details)
+    !isRecord(failure) ||
+    !isRecord(failure.details)
       ? failure
       : {
           ...failure,
@@ -997,14 +995,14 @@ const publishFailurePartialEvidence = async (
 ): Promise<JsonValue> => {
   if (
     input.signal.aborted ||
-    !isObject(failure) ||
+    !isRecord(failure) ||
     failure.code === "cancelled" ||
-    !isObject(failure.details) ||
+    !isRecord(failure.details) ||
     failure.details.partial_observation === undefined
   )
     return withUndeliveredSourceClosure(failure, input);
   const details = failure.details;
-  const diagnostics = isObject(details.diagnostics) ? details.diagnostics : {};
+  const diagnostics = isRecord(details.diagnostics) ? details.diagnostics : {};
   let partial: Evidence;
   try {
     partial = parseEvidence(details.partial_observation);
@@ -1096,11 +1094,11 @@ const refusedPartialPublication = (
     readonly recordSha256?: string | undefined;
   } = {},
 ): JsonValue => {
-  const diagnostics = isObject(details.diagnostics) ? details.diagnostics : {};
+  const diagnostics = isRecord(details.diagnostics) ? details.diagnostics : {};
   const refusal = projectAnalysisError(
     redactExplicitFailure(refused.error, input.sensitiveValues ?? []),
   );
-  const refusalDetails: JsonObject = isObject(refusal.details)
+  const refusalDetails: JsonObject = isRecord(refusal.details)
     ? refusal.details
     : {};
   const receipt = committedReceipt(refusalDetails, input, options.recordSha256);
@@ -1182,10 +1180,10 @@ const committedReceipt = (
         input,
       ),
     );
-  const later = isObject(refusalDetails.diagnostics)
+  const later = isRecord(refusalDetails.diagnostics)
     ? refusalDetails.diagnostics.evidence_bundle
     : undefined;
-  return isObject(later)
+  return isRecord(later)
     ? withDigest(
         bundleReceipt(
           typeof later.path === "string" ? later.path : undefined,
