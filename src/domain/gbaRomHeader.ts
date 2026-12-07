@@ -57,11 +57,7 @@ export const GBA_PROGRAM_ENTRY = "program.bin";
 
 /** A little-endian {@link BinaryReader} over caller-validated header bytes. */
 const headerReader = (bytes: Uint8Array): BinaryReader =>
-  new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    true,
-    GBA_FORMAT,
-  );
+  BinaryReader.fromView(bytes, true, GBA_FORMAT);
 
 /** Whether `word` is ARM `B` with condition AL (top byte 0xEA). */
 const isArmBranch = (word: number): boolean => word >>> 24 === 0xea;
