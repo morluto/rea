@@ -1335,6 +1335,7 @@
 * **setup:** share registration inspection preflight ([#15477](https://github.com/morluto/rea/issues/15477)) ([0f37268](https://github.com/morluto/rea/commit/0f372680a304436f0ff601dcdb3a7e3660e5fdca))
 * **setup:** share registration path containment ([#15597](https://github.com/morluto/rea/issues/15597)) ([67a348e](https://github.com/morluto/rea/commit/67a348e60e326b776070e0ed7e064aaed14d37fb))
 * share accessibility comparison fingerprint construction ([#17669](https://github.com/morluto/rea/issues/17669)) ([0fa722b](https://github.com/morluto/rea/commit/0fa722b4f3b96339e03b6a735d9d4b968d6ffa2e))
+* share analysis delivery schema factories ([#17926](https://github.com/morluto/rea/issues/17926)) ([3793254](https://github.com/morluto/rea/commit/379325454adfbc6fe00c8d4ebb2181443017dea9))
 * share application comparison coverage projection ([#17683](https://github.com/morluto/rea/issues/17683)) ([10ed3fd](https://github.com/morluto/rea/commit/10ed3fde0869809cf5bc9106e24df742f05343e5))
 * share BAML summary presence counts ([#17631](https://github.com/morluto/rea/issues/17631)) ([fe37ded](https://github.com/morluto/rea/commit/fe37ded961435ceead1142a6e41bba43e6aa0a8a))
 * share browser scenario completeness fields ([#17854](https://github.com/morluto/rea/issues/17854)) ([211d42e](https://github.com/morluto/rea/commit/211d42ee9c4678385cc32f8bdd68d59898914323))
