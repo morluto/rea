@@ -193,20 +193,12 @@ const changeGraphCoverage = (
     applicationCoverageKnowledge(input.left.coverage.status),
     applicationCoverageKnowledge(input.right.coverage.status),
   ]);
-  if (joined === "complete")
-    return {
-      status: "complete",
-      truncated: false,
-      omitted_count: 0,
-      limits: sourceCoverageLimits(input),
-    };
-  if (joined === "unknown")
-    return {
-      status: "unknown",
-      truncated: false,
-      omitted_count: null,
-      limits: sourceCoverageLimits(input),
-    };
+  if (joined !== "partial") {
+    const limits = sourceCoverageLimits(input);
+    return joined === "complete"
+      ? { status: joined, truncated: false, omitted_count: 0, limits }
+      : { status: joined, truncated: false, omitted_count: null, limits };
+  }
   return {
     status: "partial",
     truncated: input.left.coverage.truncated || input.right.coverage.truncated,
