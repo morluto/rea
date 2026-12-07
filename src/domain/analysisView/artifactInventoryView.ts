@@ -32,7 +32,7 @@ import {
   type InventorySet,
 } from "../artifactInventoryEvidence.js";
 import type { ArtifactInspectionResult } from "../artifactInspection.js";
-import { filterSet, selectViewRows } from "./selectViewRows.js";
+import { matchingViewFields, selectViewRows } from "./selectViewRows.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   assertOwnedView,
@@ -650,23 +650,22 @@ const occurrenceIndices = (
   if (selectors.every((selector) => selector === undefined)) return undefined;
   if (selectors.some((selector) => selector?.length === 0)) return [];
   const rows = source.inventory.occurrences;
-  const paths = filterSet(view.logical_paths);
-  const kinds = filterSet(view.entry_kinds);
-  const artifactKinds = filterSet(view.artifact_kinds);
+  const matchesFields = matchingViewFields<ArtifactOccurrence>([
+    ["logical_path", view.logical_paths],
+    ["entry_kind", view.entry_kinds],
+    ["artifact_kind", view.artifact_kinds],
+  ]);
   const globs = view.path_globs?.map(compileInventoryPathGlob);
-  const matches = (index: number) => {
-    const row = rows[index]!;
-    return (
-      (paths === undefined || paths.has(row.logical_path)) &&
-      (kinds === undefined || kinds.has(row.entry_kind)) &&
-      (artifactKinds === undefined || artifactKinds.has(row.artifact_kind)) &&
-      (globs === undefined ||
-        (row.logical_path !== "." &&
-          globs.some((glob) => glob(row.logical_path))))
-    );
-  };
   return exactCandidates(source, view)
-    .filter(matches)
+    .filter((index) => {
+      const row = rows[index]!;
+      return (
+        matchesFields?.(row) !== false &&
+        (globs === undefined ||
+          (row.logical_path !== "." &&
+            globs.some((glob) => glob(row.logical_path))))
+      );
+    })
     .sort((left, right) => left - right);
 };
 
