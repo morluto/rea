@@ -396,16 +396,18 @@ const checkRegion = (
   end: number,
   held: RegionBudget = { used: 0 },
 ) => {
+  // A range the file cannot hold is damage, whatever its size; only a range
+  // that exists is charged to the region allowance.
+  if (region.offset + region.size > end)
+    throw unrealPakFailure(
+      "region-out-of-bounds",
+      `${label} at ${region.offset} (+${region.size}) ends past byte ${end}`,
+    );
   if (held.used + region.size > limits.regionBytes)
     throw unrealPakFailure(
       "region-too-large",
       `${label} is ${region.size} bytes; with ${held.used} index region bytes already read that exceeds the ${limits.regionBytes}-byte limit`,
       limits.regionBytes,
-    );
-  if (region.offset + region.size > end)
-    throw unrealPakFailure(
-      "region-out-of-bounds",
-      `${label} at ${region.offset} (+${region.size}) ends past byte ${end}`,
     );
 };
 

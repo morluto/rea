@@ -220,6 +220,16 @@ describe("rejected Unreal pak files", () => {
     });
   });
 
+  it("reports an index region past the file as out of bounds even above the limit", async () => {
+    const { bytes } = valid();
+    const magic = bytes.lastIndexOf(Buffer.from([0xe1, 0x12, 0x6f, 0x5a]));
+    bytes.writeBigUInt64LE(BigInt(bytes.length), magic + 16);
+    // The declared size fails both checks; the range check owns the reason.
+    expect(
+      await failure(bytes, { ...LIMITS, regionBytes: bytes.length - 1 }),
+    ).toEqual({ reason: "region-out-of-bounds", kind: "corrupt" });
+  });
+
   it("rejects an index cut short", async () => {
     const { bytes, indexSize } = valid();
     const magic = bytes.lastIndexOf(Buffer.from([0xe1, 0x12, 0x6f, 0x5a]));
