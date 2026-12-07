@@ -30,7 +30,8 @@ const parseBsConst = (value: string): BsConst =>
 
 /**
  * Read the root `manifest` as `key=value` lines. `#` lines are comments.
- * Every entry is kept verbatim in file order; identity fields use the first
+ * Every entry keeps its original line text in `raw`, in file order; `key`
+ * and `value` are trimmed. Identity fields use the first
  * occurrence of each key.
  */
 export const parseRokuManifest = (text: string): ParsedRokuManifest => {
@@ -50,7 +51,7 @@ export const parseRokuManifest = (text: string): ParsedRokuManifest => {
       continue;
     }
     const value = line.slice(at + 1).trim();
-    entries.push({ key, value, line: index + 1 });
+    entries.push({ key, value, raw, line: index + 1 });
     if (first.has(key))
       limitations.push(
         `Manifest key ${JSON.stringify(key)} appears more than once; identity uses the first value, line ${String(entries.find((entry) => entry.key === key)!.line)}.`,

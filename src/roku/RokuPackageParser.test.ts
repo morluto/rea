@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
+import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
@@ -57,6 +57,7 @@ it("reads the manifest identity and keeps every key verbatim", async () => {
   expect(report.manifest_entries).toContainEqual({
     key: "splash_color",
     value: "#000000",
+    raw: "splash_color=#000000",
     line: 8,
   });
   expect(report.manifest?.bytes).toBeGreaterThan(0);
@@ -329,4 +330,77 @@ it("fails without partial success when the manifest exceeds its budget", async (
   } finally {
     await provider.close();
   }
+});
+
+it("keeps each manifest line's original text", () => {
+  const parsed = parseRokuManifest("  title =  Demo  \n");
+  expect(parsed.entries).toEqual([
+    { key: "title", value: "Demo", raw: "  title =  Demo  ", line: 1 },
+  ]);
+});
+
+it("treats rem after a statement separator as a comment", () => {
+  const file = indexBrightScript(
+    "source/a.brs",
+    [
+      "sub A()",
+      '  x = 1 : rem CreateObject("roUrlTransfer") end sub',
+      "  B()",
+      "end sub",
+    ].join("\n"),
+    10,
+  );
+  expect(file.network_uses).toEqual([]);
+  expect(file.functions).toMatchObject([
+    { name: "A", end_line: 4, calls: ["B"] },
+  ]);
+});
+
+it("indexes a line of many unclosed calls in linear time", () => {
+  const line = `sub A()\n  ${'CreateObject("roUrlTransfer"'.repeat(40_000)}\nend sub\n`;
+  const file = indexBrightScript("source/a.brs", line, line.length);
+  expect(file.functions).toHaveLength(1);
+  expect(file.network_uses).toEqual([]);
+}, 5_000);
+
+it("finds a cycle at the end of a long extends chain in linear time", () => {
+  const length = 50_000;
+  const components = Array.from({ length }, (_, at) => ({
+    name: `C${String(at)}`,
+    extends: `C${String(at === length - 1 ? length - 3 : at + 1)}`,
+  }));
+  expect(rokuExtendsCycles(components)).toEqual([
+    [
+      `C${String(length - 3)}`,
+      `C${String(length - 2)}`,
+      `C${String(length - 1)}`,
+    ],
+  ]);
+}, 5_000);
+
+it("locates the component tag past comments that mention it", async () => {
+  const report = await parse(
+    await rokuPackageFixture({
+      "components/HomeScene.xml": null,
+      "components/BaseScene.xml":
+        '<?xml version="1.0"?>\n<!-- <component name="Old"> -->\n\n<component name="BaseScene" extends="Scene" />\n',
+    }),
+  );
+  expect(report.components).toMatchObject([{ name: "BaseScene", line: 4 }]);
+});
+
+it("reports traversing inventory-only members and a non-UTF-8 manifest", async () => {
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  await writer.add(
+    "manifest",
+    new Uint8ArrayReader(new Uint8Array([0xff, 0xfe, 0x41])),
+    { level: 0 },
+  );
+  await addText(writer, "../images/icon.png", "png");
+  const report = await parse(await writer.close());
+  expect(report.manifest?.bytes).toBe(3);
+  expect(report.unparsed_members).toEqual([
+    { path: "manifest", kind: "manifest", reason: "not_utf8" },
+    { path: "../images/icon.png", kind: "image", reason: "traverses" },
+  ]);
 });

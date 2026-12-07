@@ -30,7 +30,7 @@ the package has none. `identity` holds `title`, `major_version`,
 are digits), `ui_resolutions`, and `bs_const` constants with their boolean
 value (`null` when the text is not `true` or `false`). Identity uses the first
 value of each key. `manifest_entries` keeps every `key=value` line in order
-with its line number, including keys this workflow does not interpret. Lines
+with its line number and original text (`raw`), including keys this workflow does not interpret. Lines
 that are not `key=value` pairs and repeated keys are reported as limitations.
 
 `components` lists each `components/**/*.xml` whose root is `<component>`:
@@ -59,14 +59,15 @@ followed. `entry_points` lists `Main`, `RunUserInterface`, and
 `nested_archive`, `unknown`); `member_kind_counts` totals them.
 `unparsed_members` lists members that were not read and why: encrypted, path
 traversal, duplicate path, above `max_source_bytes`, the package-wide decode
-budget spent, not UTF-8, malformed XML, too many XML nodes, or a nested
-archive. Each also adds a limitation.
+budget spent, not UTF-8, malformed XML, XML nested past the depth allowance,
+or a nested archive. Encrypted and traversing members are reported whatever
+their kind. Each also adds a limitation.
 
 ## Budgets
 
-| Parameter            | Default | Effect                                                        |
-| -------------------- | ------- | ------------------------------------------------------------- |
-| `max_file_bytes`     | 64 MiB  | Package bytes read; larger files fail.                        |
-| `max_entries`        | 4096    | ZIP entries inventoried; more fail without partial success.   |
-| `max_manifest_bytes` | 64 KiB  | Decoded manifest bytes; a larger manifest fails.              |
-| `max_source_bytes`   | 1 MiB   | Decoded bytes per `.brs` or component XML; larger are listed. |
+| Parameter            | Default | Effect                                                                               |
+| -------------------- | ------- | ------------------------------------------------------------------------------------ |
+| `max_file_bytes`     | 64 MiB  | Package bytes read; larger files fail.                                               |
+| `max_entries`        | 4096    | ZIP entries inventoried; more fail without partial success.                          |
+| `max_manifest_bytes` | 64 KiB  | Decoded manifest bytes; a larger manifest fails.                                     |
+| `max_source_bytes`   | 1 MiB   | Decoded bytes per `.brs` or component XML; larger are listed; also bounds XML nodes. |

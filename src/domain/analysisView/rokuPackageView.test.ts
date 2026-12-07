@@ -85,10 +85,12 @@ it("caps long titles and lists and says where the rest is", () => {
     identity: {
       ...report.identity!,
       title: "T".repeat(1000),
+      version: `${"9".repeat(40_000)}.0.1`,
       ui_resolutions: Array.from({ length: 40 }, (_, at) => `r${at}`),
     },
   });
   expect(view.summary.identity?.title?.length).toBe(200);
+  expect(view.summary.identity?.version?.length).toBe(200);
   expect(view.summary.identity?.ui_resolutions).toHaveLength(16);
   expect(view.summary).toMatchObject({
     text_truncated: true,

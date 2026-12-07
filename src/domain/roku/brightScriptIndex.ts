@@ -40,6 +40,8 @@ const ANONYMOUS_START = /(?<![\w.])(?:function|sub)\s*\(/giu;
 const END = /(?<![\w.])end\s*(?:function|sub)(?![\w])/giu;
 const CALL = /(?<![\w.@$%!#&])([A-Za-z_][A-Za-z0-9_]*)\s*\(/gu;
 const OBSERVE = /\.observeField(?:Scoped)?\s*\(/giu;
+const REM = /^\s*rem(?:\s|$)/iu;
+const REM_AT = /\s*rem(?:\s|$)/iuy;
 const CREATE_OBJECT = /(?<![\w.])CreateObject\s*\(/giu;
 
 /**
@@ -47,8 +49,13 @@ const CREATE_OBJECT = /(?<![\w.])CreateObject\s*\(/giu;
  * contents are blanked so code patterns never match inside literals. Both
  * keep the original column positions.
  */
+const remAt = (line: string, at: number): boolean => {
+  REM_AT.lastIndex = at;
+  return REM_AT.test(line);
+};
+
 const splitCode = (line: string): { code: string; masked: string } => {
-  if (/^\s*rem(?:\s|$)/iu.test(line)) return { code: "", masked: "" };
+  if (REM.test(line)) return { code: "", masked: "" };
   let masked = "";
   let inString = false;
   for (let at = 0; at < line.length; at++) {
@@ -58,10 +65,19 @@ const splitCode = (line: string): { code: string; masked: string } => {
       masked += char;
     } else if (!inString && char === "'") {
       return { code: line.slice(0, at), masked };
+    } else if (!inString && char === ":" && remAt(line, at + 1)) {
+      // `rem` after a statement separator starts a comment too.
+      return { code: line.slice(0, at), masked };
     } else masked += inString ? " " : char;
   }
   return { code: line, masked };
 };
+
+/**
+ * Characters read for one call's arguments. Only short string literals are
+ * used from them, and the window keeps a line of many unclosed calls linear.
+ */
+const ARGUMENT_WINDOW = 512;
 
 /** Top-level comma-separated arguments of the call whose `(` is at `open`. */
 const callArguments = (code: string, open: number): string[] => {
@@ -69,7 +85,8 @@ const callArguments = (code: string, open: number): string[] => {
   let depth = 0;
   let inString = false;
   let start = open + 1;
-  for (let at = open + 1; at < code.length; at++) {
+  const end = Math.min(code.length, open + 1 + ARGUMENT_WINDOW);
+  for (let at = open + 1; at < end; at++) {
     const char = code[at]!;
     if (char === '"') inString = !inString;
     if (inString) continue;
@@ -85,8 +102,9 @@ const callArguments = (code: string, open: number): string[] => {
       start = at + 1;
     }
   }
-  args.push(code.slice(start).trim());
-  return args;
+  // An argument list that does not close on its line, within the window,
+  // is unknown.
+  return [];
 };
 
 /** The text of a plain string literal argument, or null for any expression. */

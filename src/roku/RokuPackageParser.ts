@@ -38,7 +38,6 @@ import { hasZipSignature } from "../domain/zipPackageFormat.js";
 import { Budget } from "../domain/budget.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import {
-  MAX_ROKU_COMPONENT_XML_NODES,
   ROKU_ENTRY_POINT_NAMES,
   ROKU_PACKAGE_FORMAT,
   rokuPackageLogicalPath,
@@ -80,8 +79,8 @@ export const ROKU_LIMITATIONS = {
     `Member ${JSON.stringify(path)} is not valid UTF-8 text and was not parsed.`,
   malformedXml: (path: string): string =>
     `SceneGraph member ${JSON.stringify(path)} is not well-formed XML and was not parsed.`,
-  xmlNodeLimit: (path: string, maximum: number): string =>
-    `SceneGraph member ${JSON.stringify(path)} holds more than ${String(maximum)} XML nodes, or nests deeper than the XML depth allowance, and was not parsed.`,
+  xmlDepthLimit: (path: string): string =>
+    `SceneGraph member ${JSON.stringify(path)} nests deeper than the XML element depth allowance and was not parsed.`,
   notComponent: (path: string, root: string): string =>
     `SceneGraph member ${JSON.stringify(path)} has root element <${root}>, not <component>, and is not listed as a component.`,
   unnamedComponent: (path: string): string =>
@@ -178,6 +177,14 @@ export const resolveRokuScriptUri = (
   return normalized;
 };
 
+// Blank comments, CDATA and processing instructions (keeping newlines), so a
+// `<component` written inside them is not taken for the root tag.
+const markupOnly = (text: string): string =>
+  text.replace(
+    /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>/gu,
+    (match) => match.replace(/[^\n]/gu, " "),
+  );
+
 const lineOf = (text: string, index: number): number => {
   let line = 1;
   for (let at = 0; at < index; at++) if (text.charCodeAt(at) === 10) line++;
@@ -193,18 +200,19 @@ const parseComponent = (
   path: string,
   text: string,
   presentPaths: ReadonlySet<string>,
+  maximumNodes: number,
 ): ComponentParse => {
   const normalized = text.replace(/\r\n?/gu, "\n");
+  // Every XML node takes at least one source byte, so the caller's source
+  // budget also bounds the node count; there is no separate node ceiling.
   const parsed = parseXmlDocumentWithinNodeLimit(normalized, {
-    maximumNodes: MAX_ROKU_COMPONENT_XML_NODES,
+    maximumNodes,
     lineEndings: "normalize",
   });
   if (!parsed.ok)
     return {
       reason:
-        parsed.error.kind === "node-limit" || parsed.error.kind === "limit"
-          ? "xml_node_limit"
-          : "malformed_xml",
+        parsed.error.kind === "limit" ? "xml_depth_limit" : "malformed_xml",
     };
   const root = parsed.value.documentElement;
   if (!isXmlElement(root)) return { reason: "malformed_xml" };
@@ -229,7 +237,7 @@ const parseComponent = (
       present: resolved !== null && presentPaths.has(resolved),
     });
   }
-  const start = /<component\b/u.exec(normalized);
+  const start = /<component\b/u.exec(markupOnly(normalized));
   return {
     component: {
       name,
@@ -275,24 +283,35 @@ export const rokuExtendsCycles = (
   for (const component of components)
     if (!parent.has(component.name))
       parent.set(component.name, component.extends);
-  const cycles = new Map<string, string[]>();
+  // Each name is walked once: a walk stops at a name an earlier walk finished.
+  const finished = new Set<string>();
+  const cycles: string[][] = [];
   for (const name of parent.keys()) {
     const chain: string[] = [];
+    const position = new Map<string, number>();
     let at: string | null | undefined = name;
-    while (at !== null && at !== undefined && parent.has(at)) {
-      const seen = chain.indexOf(at);
-      if (seen !== -1) {
+    while (
+      at !== null &&
+      at !== undefined &&
+      parent.has(at) &&
+      !finished.has(at)
+    ) {
+      const seen = position.get(at);
+      if (seen !== undefined) {
         const cycle = chain.slice(seen);
-        const least = cycle.indexOf([...cycle].sort()[0]!);
-        const rotated = [...cycle.slice(least), ...cycle.slice(0, least)];
-        cycles.set(rotated.join("\u0000"), rotated);
+        let least = 0;
+        for (let index = 1; index < cycle.length; index++)
+          if (cycle[index]! < cycle[least]!) least = index;
+        cycles.push([...cycle.slice(least), ...cycle.slice(0, least)]);
         break;
       }
+      position.set(at, chain.length);
       chain.push(at);
       at = parent.get(at);
     }
+    for (const visited of chain) finished.add(visited);
   }
-  return [...cycles.values()];
+  return cycles;
 };
 
 interface InventoriedMember {
@@ -439,7 +458,7 @@ export const parseRokuPackage = async (
       manifest = { path: "manifest", bytes: decoded.length };
       const text = decodeText(decoded);
       if (text === undefined)
-        limitations.push(ROKU_LIMITATIONS.manifestNotUtf8);
+        refuse(manifestFile, "not_utf8", ROKU_LIMITATIONS.manifestNotUtf8);
       else {
         const parsed = parseRokuManifest(text);
         identity = parsed.identity;
@@ -528,19 +547,26 @@ export const parseRokuPackage = async (
           );
         continue;
       }
-      if (file.kind !== "scenegraph_xml") continue;
+      if (file.kind !== "scenegraph_xml") {
+        // Members that are only inventoried are still reported when they
+        // are encrypted or leave the package root.
+        if (file.kind !== "manifest") readable(file);
+        continue;
+      }
       const text = await readSource(file);
       if (text === undefined) continue;
-      const parsed = parseComponent(file.path, text, presentPaths);
+      const parsed = parseComponent(
+        file.path,
+        text,
+        presentPaths,
+        input.max_source_bytes,
+      );
       if ("reason" in parsed)
         refuse(
           file,
           parsed.reason,
-          parsed.reason === "xml_node_limit"
-            ? ROKU_LIMITATIONS.xmlNodeLimit(
-                file.path,
-                MAX_ROKU_COMPONENT_XML_NODES,
-              )
+          parsed.reason === "xml_depth_limit"
+            ? ROKU_LIMITATIONS.xmlDepthLimit(file.path)
             : ROKU_LIMITATIONS.malformedXml(file.path),
         );
       else if ("limitation" in parsed) limitations.push(parsed.limitation);
@@ -552,11 +578,11 @@ export const parseRokuPackage = async (
     }
 
     const byName = new Map<string, string[]>();
-    for (const component of components)
-      byName.set(component.name, [
-        ...(byName.get(component.name) ?? []),
-        component.path,
-      ]);
+    for (const component of components) {
+      const paths = byName.get(component.name);
+      if (paths === undefined) byName.set(component.name, [component.path]);
+      else paths.push(component.path);
+    }
     const duplicateNames = [...byName.entries()]
       .filter(([, paths]) => paths.length > 1)
       .map(([name, paths]) => {

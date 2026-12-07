@@ -91,7 +91,10 @@ export const projectRokuPackageView = (
             report.identity.title === null
               ? null
               : boundText(report.identity.title),
-          version: report.identity.version,
+          version:
+            report.identity.version === null
+              ? null
+              : boundText(report.identity.version),
           ui_resolutions: cap(report.identity.ui_resolutions).map(boundText),
         };
   const entryPoints = cap(report.entry_points).map((entry) => ({

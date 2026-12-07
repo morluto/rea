@@ -18,7 +18,9 @@ export const rokuInspectionReport = (
     ui_resolutions: ["fhd"],
     bs_const: [],
   },
-  manifest_entries: [{ key: "title", value: "Demo Channel", line: 1 }],
+  manifest_entries: [
+    { key: "title", value: "Demo Channel", raw: "title=Demo Channel", line: 1 },
+  ],
   components: [],
   duplicate_component_names: [],
   extends_cycles: [],
