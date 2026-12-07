@@ -78,6 +78,13 @@ export const xmlFirstChildNamed = (
 ): Element | undefined =>
   iterateXmlChildElements(element, local, namespace).next().value;
 
+/** Trim the first matching child's subtree text, treating blank text as absent. */
+export const xmlFirstChildTrimmedText = (
+  element: Element,
+  local: string,
+): string | null =>
+  xmlFirstChildNamed(element, local)?.textContent?.trim() || null;
+
 /** Read a qualified attribute, trimming its value and treating blank text as absent. */
 export const xmlTrimmedAttribute = (
   element: Element,
@@ -85,7 +92,10 @@ export const xmlTrimmedAttribute = (
 ): string | null => element.getAttribute(name)?.trim() || null;
 
 /** Join direct text and CDATA in order, excluding descendants, then trim once. */
-export const xmlTrimmedDirectText = (element: Element): string | null => {
+export const xmlTrimmedDirectText = (
+  element: Element | undefined,
+): string | null => {
+  if (element === undefined) return null;
   const parts: string[] = [];
   for (
     let child = element.firstChild;

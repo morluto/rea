@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   binaryPlistAscii,
   binaryPlistFromObjects,
+  binaryPlistInt64 as integer64,
   binaryPlistObjectTable,
 } from "./binaryPlistObjectTable.js";
 import { createTestTempDirectory } from "./temporaryDirectory.js";
@@ -18,12 +19,18 @@ const integer128 = (value: bigint): Buffer => {
   return bytes;
 };
 
-const integer64 = (value: bigint): Buffer => {
-  const bytes = Buffer.alloc(9);
-  bytes[0] = 0x13;
-  bytes.writeBigInt64BE(value, 1);
-  return bytes;
-};
+const keyedIntegerArchivePrefix = (objectReferences: Buffer): Buffer[] => [
+  Buffer.from([0xd3, 1, 3, 4, 2, 8, 5]), // root dict: three key/value pairs
+  binaryPlistAscii("$archiver"),
+  binaryPlistAscii("NSKeyedArchiver"),
+  binaryPlistAscii("$objects"),
+  binaryPlistAscii("$top"),
+  Buffer.from([0xd1, 6, 7]), // $top.root -> UID 1
+  binaryPlistAscii("root"),
+  Buffer.from([0x80, 1]), // UID 1
+  objectReferences, // $objects refs
+  binaryPlistAscii("$null"),
+];
 
 /**
  * Minimal valid NSKeyedArchiver whose object-table entries 10 and 11 both
@@ -32,16 +39,7 @@ const integer64 = (value: bigint): Buffer => {
  */
 const sharedEntryArchiveBytes = (): Buffer => {
   const objects = [
-    Buffer.from([0xd3, 1, 3, 4, 2, 8, 5]), // root dict: three key/value pairs
-    binaryPlistAscii("$archiver"),
-    binaryPlistAscii("NSKeyedArchiver"),
-    binaryPlistAscii("$objects"),
-    binaryPlistAscii("$top"),
-    Buffer.from([0xd1, 6, 7]), // $top.root -> UID 1
-    binaryPlistAscii("root"),
-    Buffer.from([0x80, 1]), // UID 1
-    Buffer.from([0xa4, 9, 10, 11, 12]), // $objects refs
-    binaryPlistAscii("$null"),
+    ...keyedIntegerArchivePrefix(Buffer.from([0xa4, 9, 10, 11, 12])),
     integer64(9_007_199_254_740_993n),
     integer64(1_152_921_504_606_846_979n),
   ];
@@ -78,16 +76,7 @@ export const keyedArchiveSharedEntryFixture = async () => {
 /** Minimal valid NSKeyedArchiver with a 16-byte integer and an Int64 control. */
 const archiveBytes = (): Buffer =>
   binaryPlistFromObjects([
-    Buffer.from([0xd3, 1, 3, 4, 2, 8, 5]), // root dict: three key/value pairs
-    binaryPlistAscii("$archiver"),
-    binaryPlistAscii("NSKeyedArchiver"),
-    binaryPlistAscii("$objects"),
-    binaryPlistAscii("$top"),
-    Buffer.from([0xd1, 6, 7]), // $top.root -> UID 1
-    binaryPlistAscii("root"),
-    Buffer.from([0x80, 1]), // UID 1
-    Buffer.from([0xa3, 9, 10, 11]), // $objects refs
-    binaryPlistAscii("$null"),
+    ...keyedIntegerArchivePrefix(Buffer.from([0xa3, 9, 10, 11])),
     integer128(18_446_744_073_709_551_615n),
     integer64(9_223_372_036_854_775_807n),
   ]);

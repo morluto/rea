@@ -8,7 +8,7 @@ import {
 } from "../../domain/labview/labviewArtifact.js";
 import type { Result } from "../../domain/result.js";
 import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
-import { observedFileEvidence } from "../observedFileEvidence.js";
+import { observedFileEvidenceFor } from "../observedFileEvidence.js";
 
 const OPERATION = "inspect_labview_artifact";
 
@@ -36,8 +36,7 @@ export class LabviewArtifactService {
         toParameters: (input) => input,
         validateReport: (report, parameters) =>
           report.artifact.path === parameters.path,
-        buildEvidence: (report, identity, parameters) =>
-          observedFileEvidence(report, identity, OPERATION, parameters),
+        buildEvidence: observedFileEvidenceFor(OPERATION),
       },
       rawInput,
       options,

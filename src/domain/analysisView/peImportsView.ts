@@ -1,19 +1,14 @@
 import { z } from "zod";
 import { byteBoundedList } from "../boundedList.js";
-import { peImportsSchema, type PeImports } from "../native/peImports.js";
+import { peImportsSchema } from "../native/peImports.js";
 import { ok } from "../result.js";
 import { artifactSummaryViewFields } from "./analysisViewBase.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
-  createAnalysisViewResultReader,
+  createSummaryReportReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
+import type { AdmittedView } from "./analysisViewShape.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 
 /**
@@ -52,33 +47,26 @@ export const peImportsSummarySchema = peImportsSchema
     limitation_count: count,
   });
 
-const readReport = createAnalysisViewResultReader(peImportsSchema);
-
-const dllRows = (report: PeImports) => [
-  ...report.imports.map(({ name, functions }) => ({
-    name,
-    delay_load: false,
-    function_count: functions.length,
-  })),
-  ...report.delay_imports.map(({ name, functions }) => ({
-    name,
-    delay_load: true,
-    function_count: functions.length,
-  })),
-];
+const readReport = createSummaryReportReader(
+  peImportsSchema,
+  "PE import Evidence supports the summary view.",
+);
 
 /** Summarize retained PE import facts without reopening the image. */
 export const projectPeImportsView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
 ) => {
-  const view = ownedView<SummaryAnalysisView>(admitted, "summary");
-  if (view === undefined)
-    return invalidAnalysisView("PE import Evidence supports the summary view.");
-  const parsed = readReport(parent);
+  const parsed = readReport(parent, admitted);
   if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  const rows = dllRows(report);
+  const { view, report } = parsed.value;
+  const rows = (["imports", "delay_imports"] as const).flatMap((table) =>
+    report[table].map(({ name, functions }) => ({
+      name,
+      delay_load: table === "delay_imports",
+      function_count: functions.length,
+    })),
+  );
   const summary: z.output<typeof peImportsSummarySchema> = {
     artifact: report.artifact,
     format: report.format,

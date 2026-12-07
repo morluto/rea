@@ -327,6 +327,22 @@ const mcp = async (cliDossier) => {
     assert.equal(dossier.pseudocode, cliDossier.pseudocode);
     assert.deepEqual(dossier.assembly, cliDossier.assembly);
     assert.equal(analyzed.operation, "analyze_function");
+    // Decompiling can update the live database: IDA 9.5 applies the inferred
+    // prototype and merges adjacent stack slots. Assembly read after the first
+    // pseudocode can therefore differ from the dossier above, so compare later
+    // assembly reads with a dossier taken in that same post-decompilation
+    // state. Later pseudocode reads are still compared with the first dossier.
+    const settled = functionDossierSchema.parse(
+      observe(
+        await call("analyze_function", {
+          procedure: values.procedure,
+          detail: "complete",
+        }),
+      ),
+    );
+    assert.equal(settled.procedure.address, dossier.procedure.address);
+    assert.equal(settled.procedure.name, dossier.procedure.name);
+    assert.equal(settled.pseudocode, dossier.pseudocode);
     for (const [name, args] of [
       ["list_procedures", {}],
       ["list_strings", {}],
@@ -364,7 +380,7 @@ const mcp = async (cliDossier) => {
           assert.equal(value, dossier.procedure.address);
           break;
         case "procedure_assembly":
-          assert.equal(value, dossier.assembly.join("\n"));
+          assert.equal(value, settled.assembly.join("\n"));
           break;
         case "procedure_pseudo_code":
           assert.equal(value, dossier.pseudocode);
@@ -377,7 +393,7 @@ const mcp = async (cliDossier) => {
           break;
         case "read_function_instructions":
           assert.deepEqual(value.procedure.address, dossier.procedure.address);
-          assert.deepEqual(value.instructions, dossier.assembly);
+          assert.deepEqual(value.instructions, settled.assembly);
           break;
         case "list_strings":
         case "search_strings":

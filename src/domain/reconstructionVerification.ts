@@ -21,7 +21,7 @@ import {
   targetFailureOfKind,
   AnalysisTargetFailureError,
 } from "./analysisErrorCore.js";
-import { EvidenceIntegrityError } from "./evidenceErrors.js";
+import { EvidenceIntegrityError, integrityError } from "./evidenceErrors.js";
 import { analysisInputErrorFromIssues } from "./inputIssueProjection.js";
 import {
   readEvidencePayload,
@@ -41,11 +41,11 @@ import {
 import type { ProcessObservationSource } from "./process/processObservation.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import {
-  countReconstructionClaimKinds,
   reconstructionClaimResultSchema,
   reconstructionClaimSelector,
   reconstructionSpecificationSchema,
   reconstructionVerificationResultSchema,
+  summarizeReconstructionClaims,
   type ReconstructionClaim as Claim,
   type ReconstructionClaimResult as ClaimResult,
   type ReconstructionObservedStatus as ObservedStatus,
@@ -147,14 +147,14 @@ export const verifyReconstruction = (
     .sort((left, right) =>
       compareUnicodeCodePoints(left.claim_id, right.claim_id),
     );
-  const failed = count(results, "fail");
-  const unresolved = count(results, "unknown");
+  const summary = summarizeReconstructionClaims(results);
   const probes = reconstructionProbes(results, heads);
   const evidenceLinks = uniqueSorted(
     results.flatMap(({ evidence_links: links }) => links),
   );
   const output = {
-    status: failed > 0 ? "fail" : unresolved > 0 ? "unknown" : "pass",
+    status:
+      summary.failed > 0 ? "fail" : summary.unknown > 0 ? "unknown" : "pass",
     specification_sha256: digestCanonicalValue(
       {
         ...specification,
@@ -164,13 +164,7 @@ export const verifyReconstruction = (
       },
       "Reconstruction specification",
     ),
-    summary: {
-      total: results.length,
-      passed: count(results, "pass"),
-      failed,
-      unknown: unresolved,
-      ...countReconstructionClaimKinds(results),
-    },
+    summary,
     claims: {
       items: results,
     },
@@ -359,11 +353,11 @@ const assessScreenshotComparison = (
       const selected = matches?.find((item) => item.evidenceId === evidenceId);
       if (selected !== undefined) return selected;
       const message = `Screenshot comparison ${side} capture Evidence does not match its artifact digest or is missing from the bundle (${evidenceId}).`;
-      throw new EvidenceIntegrityError(message, { userMessage: message });
+      throw integrityError(message);
     }
     if (matches?.length !== 1) {
       const message = `Screenshot comparison ${side} artifact does not identify exactly one captured Evidence record. Supply both capture IDs in source_evidence when the digest is ambiguous.`;
-      throw new EvidenceIntegrityError(message, { userMessage: message });
+      throw integrityError(message);
     }
     return matches[0]!;
   };
@@ -600,7 +594,7 @@ const validateComparisonIdentity = (
     );
   if (!hasComparisonEvidenceIdentity(evidence)) {
     const message = "Comparison Evidence identity or authority disagrees";
-    throw new EvidenceIntegrityError(message, { userMessage: message });
+    throw integrityError(message);
   }
 };
 
@@ -665,7 +659,7 @@ const comparisonObservation = (
     );
     if (dimension === undefined) {
       const message = "Function comparison dimension missing";
-      throw new EvidenceIntegrityError(message, { userMessage: message });
+      throw integrityError(message);
     }
     return { status: dimension.status, limitations: dimension.limitations };
   }
@@ -817,10 +811,6 @@ const classify = (
   return "pass";
 };
 
-const count = (
-  items: readonly ClaimResult[],
-  status: ClaimResult["status"],
-): number => items.filter((item) => item.status === status).length;
 const sameSet = (left: readonly string[], right: readonly string[]): boolean =>
   uniqueSorted(left).length === uniqueSorted(right).length &&
   uniqueSorted(left).every((id, index) => id === uniqueSorted(right)[index]);

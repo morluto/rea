@@ -18,6 +18,9 @@ export const write32 = (
   else bytes.writeUInt32BE(value, offset);
 };
 
+export const writeWrapped32: typeof write32 = (bytes, offset, value, little) =>
+  write32(bytes, offset, value >>> 0, little);
+
 export const write64 = (
   bytes: Buffer,
   offset: number,
@@ -37,6 +40,18 @@ export const writeWord = (
 ): void => {
   if (bits === 64) write64(bytes, offset, value, little);
   else write32(bytes, offset, Number(value), little);
+};
+
+export const uint16LE = (value: number): Buffer => {
+  const bytes = Buffer.alloc(2);
+  bytes.writeUInt16LE(value);
+  return bytes;
+};
+
+export const int16LE = (value: number): Buffer => {
+  const bytes = Buffer.alloc(2);
+  bytes.writeInt16LE(value);
+  return bytes;
 };
 
 export const uint32LE = (value: number): Buffer => {

@@ -9,24 +9,19 @@ const unmappedLibraries = (
   ...(installed.library_packages_reason === undefined
     ? []
     : [installed.library_packages_reason]),
-  ...(installed.missing_libraries?.length
-    ? [
-        `not found on the capture host: ${installed.missing_libraries.join(", ")}`,
-      ]
-    : []),
-  ...(installed.unpackaged_libraries?.length
-    ? [`owned by no package: ${installed.unpackaged_libraries.join(", ")}`]
-    : []),
-  ...(installed.uninstallable_library_packages?.length
-    ? [
-        `in packages neither the Ubuntu 24.04 archive nor a declared repository offers: ${installed.uninstallable_library_packages.join(", ")}`,
-      ]
-    : []),
-  ...(stranded.length > 0
-    ? [
-        `in packages only the apt repositories left out offer: ${stranded.join(", ")}`,
-      ]
-    : []),
+  ...(
+    [
+      [installed.missing_libraries, "not found on the capture host"],
+      [installed.unpackaged_libraries, "owned by no package"],
+      [
+        installed.uninstallable_library_packages,
+        "in packages neither the Ubuntu 24.04 archive nor a declared repository offers",
+      ],
+      [stranded, "in packages only the apt repositories left out offer"],
+    ] as const
+  ).flatMap(([libraries, detail]) =>
+    libraries?.length ? [`${detail}: ${libraries.join(", ")}`] : [],
+  ),
 ];
 
 /** What the export says about a package file the computer downloads and installs. */

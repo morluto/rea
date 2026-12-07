@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { coverageStatusSchema } from "../coverage.js";
+import { knownCoverage } from "../coverageAccumulator.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
 import {
   anatomyNameIs,
@@ -360,7 +361,7 @@ const ruleCoverage =
     return {
       rule,
       apple_rule: APPLE_RULES[rule],
-      status: limitations.length === 0 ? "complete" : "partial",
+      status: knownCoverage(limitations.length === 0),
       evaluated_bundles: evaluatedBundles,
       limitations,
     };
@@ -433,10 +434,7 @@ const unplacedLimitation = (paths: readonly string[]): string[] => {
 };
 
 /** Resource locations of observed macOS layouts; shallow layouts mix code and resources. */
-const resourceDirectories = (
-  bundle: Bundle,
-  tree: AppleBundleTree,
-): string[] =>
+const resourceDirectories = (bundle: Bundle, tree: AppleBundleTree): string[] =>
   bundle.layout === "shallow"
     ? []
     : contentDirectories(bundle.path, tree).flatMap((directory) => {

@@ -162,67 +162,20 @@ export const decodeArmArVectorSlots = (options: {
       const litWord = readUint32At(tableBytes, poolRel, true);
       const poolHex = hex32(Number(poolAddressBig));
       const litHex = hex32(litWord);
-      if (litWord === 0xffff_ffff) {
-        slots.push({
-          slot_index: i,
-          file_offset: vectorTableOffset + rel,
-          slot_address: hex32(slotAddress),
-          name,
-          name_basis: "architecture_manual",
-          encoding: "ldr_pc_literal",
-          raw_word: hex32(word),
-          decoded_mnemonic: mnemonic,
-          literal_pool_address: poolHex,
-          literal_word: litHex,
-          thumb_interworking: null,
-          self_loop: false,
-          target_code_address: null,
-        });
-        continue;
-      }
-      if ((litWord & 1) === 1) {
-        anomalies.push(
-          `Slot ${String(i)} (${name ?? "Reserved"}) loads odd destination ${litHex} from ${poolHex} via '${mnemonic}'; ARMv5T-v7 LoadWritePC interworks to Thumb at ${hex32((litWord & ~1) >>> 0)} while ARMv4/v4T LDR pc does not switch state, so thumb_interworking and target_code_address remain null.`,
-        );
-        slots.push({
-          slot_index: i,
-          file_offset: vectorTableOffset + rel,
-          slot_address: hex32(slotAddress),
-          name,
-          name_basis: "architecture_manual",
-          encoding: "ldr_pc_literal",
-          raw_word: hex32(word),
-          decoded_mnemonic: mnemonic,
-          literal_pool_address: poolHex,
-          literal_word: litHex,
-          thumb_interworking: null,
-          self_loop: false,
-          target_code_address: null,
-        });
-        continue;
-      }
-      if ((litWord & 3) !== 0) {
+      const aligned = (litWord & 3) === 0;
+      const odd = (litWord & 1) === 1;
+      if (aligned) {
+        activeTargets.push({ slotIndex: i, address: litHex });
+      } else if (odd) {
+        if (litWord !== 0xffff_ffff)
+          anomalies.push(
+            `Slot ${String(i)} (${name ?? "Reserved"}) loads odd destination ${litHex} from ${poolHex} via '${mnemonic}'; ARMv5T-v7 LoadWritePC interworks to Thumb at ${hex32((litWord & ~1) >>> 0)} while ARMv4/v4T LDR pc does not switch state, so thumb_interworking and target_code_address remain null.`,
+          );
+      } else {
         anomalies.push(
           `Slot ${String(i)} (${name ?? "Reserved"}) loads unaligned ARM destination ${litHex} from ${poolHex} via '${mnemonic}'; 32-bit A32 instruction fetches require 4-byte alignment, so target_code_address remains null.`,
         );
-        slots.push({
-          slot_index: i,
-          file_offset: vectorTableOffset + rel,
-          slot_address: hex32(slotAddress),
-          name,
-          name_basis: "architecture_manual",
-          encoding: "ldr_pc_literal",
-          raw_word: hex32(word),
-          decoded_mnemonic: mnemonic,
-          literal_pool_address: poolHex,
-          literal_word: litHex,
-          thumb_interworking: false,
-          self_loop: false,
-          target_code_address: null,
-        });
-        continue;
       }
-      activeTargets.push({ slotIndex: i, address: litHex });
       slots.push({
         slot_index: i,
         file_offset: vectorTableOffset + rel,
@@ -234,9 +187,9 @@ export const decodeArmArVectorSlots = (options: {
         decoded_mnemonic: mnemonic,
         literal_pool_address: poolHex,
         literal_word: litHex,
-        thumb_interworking: false,
-        self_loop: litWord === slotAddress,
-        target_code_address: litHex,
+        thumb_interworking: odd ? null : false,
+        self_loop: aligned && litWord === slotAddress,
+        target_code_address: aligned ? litHex : null,
       });
       continue;
     }

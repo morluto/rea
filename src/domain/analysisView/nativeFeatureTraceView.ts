@@ -1,4 +1,4 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { nativeViewParentContext } from "./nativeViewContext.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import { literalFeatureMatchSchema } from "../native/literalFeatureMatch.js";
@@ -6,7 +6,6 @@ import {
   literalFeatureReferenceSchema,
   literalFeatureTraceSchema,
 } from "../native/literalFeatureTrace.js";
-import { jsonValueSchema } from "../jsonValue.js";
 import { ok } from "../result.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { selectViewRows } from "./selectViewRows.js";
@@ -104,11 +103,7 @@ export const projectNativeFeatureTraceView = (
   if (!parsed.ok) return parsed;
   const trace = parsed.value;
   const shared = {
-    ...viewParentIdentity(parent, "trace_feature"),
-    artifact: parent.artifact ?? null,
-    source_provider: parent.provider ?? null,
-    source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,
-    source_parameters: jsonValueSchema.parse(parent.parameters ?? null),
+    ...nativeViewParentContext(parent, "trace_feature"),
     limitations: boundedViewLimitations(parent),
     unknowns: [
       "Page coverage describes retained trace rows, not completeness of provider discovery. See the retained unknowns and source Evidence for limitations.",

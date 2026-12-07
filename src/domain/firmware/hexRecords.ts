@@ -5,7 +5,11 @@ import {
   type ArenaRun,
   type RunConflict,
 } from "./addressRuns.js";
-import type { RegionDecodeFailure, RegionDecoder } from "./regionDecoder.js";
+import {
+  regionFileSizeLimit,
+  type RegionDecodeFailure,
+  type RegionDecoder,
+} from "./regionDecoder.js";
 import {
   COLON,
   CR,
@@ -82,15 +86,8 @@ export const createHexRecordDecoder = (
   encoding: HexRecordEncoding,
   fileBytes: number,
 ): Result<RegionDecoder<HexRecordImage>, RegionDecodeFailure> =>
-  Number.isSafeInteger(fileBytes) &&
-  fileBytes >= 0 &&
-  fileBytes <= HEX_RECORD_MAX_FILE_BYTES
-    ? ok(new StreamingHexRecordDecoder(encoding, fileBytes))
-    : err({
-        kind: "limit",
-        boundary: "file-size",
-        message: `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(HEX_RECORD_MAX_FILE_BYTES)}-byte (128 MiB) ceiling`,
-      });
+  regionFileSizeLimit(fileBytes, HEX_RECORD_MAX_FILE_BYTES) ??
+  ok(new StreamingHexRecordDecoder(encoding, fileBytes));
 
 const formatFailure = (line: number, detail: string): RegionDecodeFailure => ({
   kind: "malformed",
@@ -184,12 +181,10 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
       this.#line.subarray(0, length),
       this.#scratch,
     );
-    if (!parsed.ok) return err(this.#failure(parsed.error));
+    if (!parsed.ok) return this.#invalidRecord(parsed.error);
     if (this.#termination !== undefined)
-      return err(
-        this.#failure(
-          `record follows the termination record at line ${String(this.#termination.line)}`,
-        ),
+      return this.#invalidRecord(
+        `record follows the termination record at line ${String(this.#termination.line)}`,
       );
     this.#recordCount += 1;
     return this.#encoding === "intel-hex"
@@ -197,8 +192,8 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
       : this.#applySrec(parsed.value);
   }
 
-  #failure(detail: string): RegionDecodeFailure {
-    return formatFailure(this.#lineNumber, detail);
+  #invalidRecord(detail: string): Result<never, RegionDecodeFailure> {
+    return err(formatFailure(this.#lineNumber, detail));
   }
 
   #applyIntel(record: HexRecord): Result<void, RegionDecodeFailure> {
@@ -244,16 +239,12 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
     // Without an extended linear base, keep rejecting records whose
     // interpretation differs between segmented and linear consumers.
     if (address + data.length > 0x1_0000)
-      return err(
-        this.#failure(
-          `data at offset 0x${hex(address, 4)} with ${String(data.length)} bytes wraps past 0xffff; producers disagree on the wrapped address`,
-        ),
+      return this.#invalidRecord(
+        `data at offset 0x${hex(address, 4)} with ${String(data.length)} bytes wraps past 0xffff; producers disagree on the wrapped address`,
       );
     if (this.#baseRecord === "02" && start + data.length - 1 > 0xf_ffff)
-      return err(
-        this.#failure(
-          `I16HEX data at 0x${hex(start, 8)} with ${String(data.length)} bytes exceeds the 20-bit address 0xfffff`,
-        ),
+      return this.#invalidRecord(
+        `I16HEX data at 0x${hex(start, 8)} with ${String(data.length)} bytes exceeds the 20-bit address 0xfffff`,
       );
     return this.#addData(start, data);
   }
@@ -262,10 +253,8 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
     switch (record.type) {
       case "S0":
         if (this.#header !== undefined)
-          return err(
-            this.#failure(
-              `second S0 header record; the first is at line ${String(this.#header.line)}`,
-            ),
+          return this.#invalidRecord(
+            `second S0 header record; the first is at line ${String(this.#header.line)}`,
           );
         this.#header = { value: record.data.slice(), line: this.#lineNumber };
         return ok(undefined);
@@ -276,10 +265,8 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
       case "S5":
       case "S6":
         if (record.address !== this.#dataRecordCount)
-          return err(
-            this.#failure(
-              `record type ${record.type} declares ${String(record.address)} data records, but ${String(this.#dataRecordCount)} precede it`,
-            ),
+          return this.#invalidRecord(
+            `record type ${record.type} declares ${String(record.address)} data records, but ${String(this.#dataRecordCount)} precede it`,
           );
         this.#declaredCount = { value: record.address, line: this.#lineNumber };
         return ok(undefined);
@@ -298,10 +285,8 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
     this.#dataTypes.add(type);
     const limit = SREC_DATA_LIMITS[type] ?? 0;
     if (address + data.length - 1 > limit)
-      return err(
-        this.#failure(
-          `record type ${type} data at 0x${hex(address, 8)} with ${String(data.length)} bytes crosses 0x${hex(limit, 2)}`,
-        ),
+      return this.#invalidRecord(
+        `record type ${type} data at 0x${hex(address, 8)} with ${String(data.length)} bytes crosses 0x${hex(limit, 2)}`,
       );
     return this.#addData(address, data);
   }
@@ -312,10 +297,8 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
   ): Result<void, RegionDecodeFailure> {
     const existing = this.#start;
     if (existing !== undefined && existing.value !== value)
-      return err(
-        this.#failure(
-          `start address 0x${hex(value, 8)} conflicts with 0x${hex(existing.value, 8)} declared at line ${String(existing.line)}`,
-        ),
+      return this.#invalidRecord(
+        `start address 0x${hex(value, 8)} conflicts with 0x${hex(existing.value, 8)} declared at line ${String(existing.line)}`,
       );
     this.#start ??= { value, line: this.#lineNumber, record };
     return ok(undefined);
@@ -330,10 +313,8 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
       existing !== undefined &&
       (existing.value[0] !== value[0] || existing.value[1] !== value[1])
     )
-      return err(
-        this.#failure(
-          `start segment 0x${hex(value[0], 4)}:0x${hex(value[1], 4)} conflicts with 0x${hex(existing.value[0], 4)}:0x${hex(existing.value[1], 4)} declared at line ${String(existing.line)}`,
-        ),
+      return this.#invalidRecord(
+        `start segment 0x${hex(value[0], 4)}:0x${hex(value[1], 4)} conflicts with 0x${hex(existing.value[0], 4)}:0x${hex(existing.value[1], 4)} declared at line ${String(existing.line)}`,
       );
     this.#startSegment ??= { value, line: this.#lineNumber };
     return ok(undefined);

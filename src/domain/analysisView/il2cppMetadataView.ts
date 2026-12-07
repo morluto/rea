@@ -1,5 +1,9 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
-import { filterSet, selectViewRows } from "./selectViewRows.js";
+import {
+  filterSet,
+  pickSourceOrderedFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 import { z } from "zod";
 import {
   invalidAnalysisViewSubject,
@@ -77,24 +81,26 @@ const countsSchema = z.strictObject({
   generic_method_issues: z.number().int().nonnegative().nullable(),
 });
 
+const summaryRowFields = {
+  sections: true,
+  images: true,
+  types: true,
+  methods: true,
+  fields: true,
+  properties: true,
+  events: true,
+  parameters: true,
+  string_literals: true,
+  method_addresses: true,
+  return_types: true,
+  field_types: true,
+  parameter_types: true,
+  generic_method_instances: true,
+} as const;
+const summaryRowFieldNames = Object.keys(summaryRowFields);
+
 export const il2cppMetadataSummarySchema = il2cppMetadataObjectSchema
-  .omit({
-    sections: true,
-    images: true,
-    types: true,
-    methods: true,
-    fields: true,
-    properties: true,
-    events: true,
-    parameters: true,
-    string_literals: true,
-    method_addresses: true,
-    return_types: true,
-    field_types: true,
-    parameter_types: true,
-    generic_method_instances: true,
-    binary: true,
-  })
+  .omit({ ...summaryRowFields, binary: true })
   .extend({
     // Links retained before generic instances existed omit generic_methods.
     // Issues page through generic_method_issues; the summary keeps a count.
@@ -112,38 +118,29 @@ export const il2cppMetadataSummarySchema = il2cppMetadataObjectSchema
   });
 
 const indexSchema = z.number().int().nonnegative();
-const sectionRowSchema = il2cppMetadataSectionSchema.extend({
-  index: indexSchema,
-});
-const imageRowSchema = il2cppMetadataImageSchema.extend({ index: indexSchema });
-const typeRowSchema = il2cppMetadataTypeSchema.extend({ index: indexSchema });
-const methodRowSchema = il2cppMetadataMethodSchema.extend({
-  index: indexSchema,
-});
-const memberRowSchema = il2cppMetadataMemberSchema.extend({
-  index: indexSchema,
-});
-const parameterRowSchema = il2cppMetadataParameterSchema.extend({
-  index: indexSchema,
-});
-const stringLiteralRowSchema = il2cppMetadataStringLiteralSchema.extend({
-  index: indexSchema,
-});
-const methodAddressRowSchema = il2cppMethodAddressSchema.extend({
-  index: indexSchema,
-});
-const typeReferenceRowSchema = il2cppTypeReferenceSchema.extend({
-  index: indexSchema,
-});
-const genericInstanceRowSchema = il2cppGenericMethodInstanceSchema.extend({
-  index: indexSchema,
-});
-const codeGenModuleRowSchema = il2cppCodeGenModuleSchema.extend({
-  index: indexSchema,
-});
-const genericIssueRowSchema = il2cppGenericMethodIssueSchema.extend({
-  index: indexSchema,
-});
+const indexedProjection = <Shape extends z.ZodRawShape>(
+  source: z.ZodObject<Shape, z.core.$strict>,
+) => {
+  const row = source.extend({ index: indexSchema });
+  return {
+    fields: () => z.array(row.keyof()).optional(),
+    items: z.array(row.partial().required({ index: true })),
+  };
+};
+const indexedRows = {
+  section: indexedProjection(il2cppMetadataSectionSchema),
+  image: indexedProjection(il2cppMetadataImageSchema),
+  type: indexedProjection(il2cppMetadataTypeSchema),
+  method: indexedProjection(il2cppMetadataMethodSchema),
+  member: indexedProjection(il2cppMetadataMemberSchema),
+  parameter: indexedProjection(il2cppMetadataParameterSchema),
+  stringLiteral: indexedProjection(il2cppMetadataStringLiteralSchema),
+  methodAddress: indexedProjection(il2cppMethodAddressSchema),
+  typeReference: indexedProjection(il2cppTypeReferenceSchema),
+  codeGenModule: indexedProjection(il2cppCodeGenModuleSchema),
+  genericInstance: indexedProjection(il2cppGenericMethodInstanceSchema),
+  genericIssue: indexedProjection(il2cppGenericMethodIssueSchema),
+};
 const indexPage = {
   kind: z.literal("il2cpp-metadata"),
   indices: z.array(indexSchema).optional(),
@@ -160,12 +157,12 @@ export const il2cppMetadataViewRequestSchema = z.discriminatedUnion(
     z.strictObject({
       ...page,
       collection: z.literal("sections"),
-      fields: z.array(sectionRowSchema.keyof()).optional(),
+      fields: indexedRows.section.fields(),
     }),
     z.strictObject({
       ...page,
       collection: z.literal("images"),
-      fields: z.array(imageRowSchema.keyof()).optional(),
+      fields: indexedRows.image.fields(),
     }),
     z.strictObject({
       ...page,
@@ -173,39 +170,39 @@ export const il2cppMetadataViewRequestSchema = z.discriminatedUnion(
       image_indices: z.array(indexSchema).optional(),
       namespaces: z.array(z.string()).optional(),
       declaring_types: declaringTypes,
-      fields: z.array(typeRowSchema.keyof()).optional(),
+      fields: indexedRows.type.fields(),
     }),
     z.strictObject({
       ...page,
       collection: z.literal("methods"),
       declaring_types: declaringTypes,
-      fields: z.array(methodRowSchema.keyof()).optional(),
+      fields: indexedRows.method.fields(),
     }),
     ...(["fields", "properties", "events"] as const).map((collection) =>
       z.strictObject({
         ...page,
         collection: z.literal(collection),
         declaring_types: declaringTypes,
-        fields: z.array(memberRowSchema.keyof()).optional(),
+        fields: indexedRows.member.fields(),
       }),
     ),
     z.strictObject({
       ...page,
       collection: z.literal("parameters"),
       method_indices: z.array(indexSchema).optional(),
-      fields: z.array(parameterRowSchema.keyof()).optional(),
+      fields: indexedRows.parameter.fields(),
     }),
     z.strictObject({
       ...indexPage,
       collection: z.literal("string_literals"),
-      fields: z.array(stringLiteralRowSchema.keyof()).optional(),
+      fields: indexedRows.stringLiteral.fields(),
     }),
     z.strictObject({
       ...indexPage,
       collection: z.literal("method_addresses"),
       addresses: z.array(z.string().regex(/^0x[0-9a-fA-F]{1,16}$/u)).optional(),
       states: z.array(il2cppMethodAddressSchema.shape.state).optional(),
-      fields: z.array(methodAddressRowSchema.keyof()).optional(),
+      fields: indexedRows.methodAddress.fields(),
     }),
     z.strictObject({
       ...page,
@@ -214,26 +211,26 @@ export const il2cppMetadataViewRequestSchema = z.discriminatedUnion(
       method_indices: z.array(indexSchema).optional(),
       addresses: z.array(z.string().regex(/^0x[0-9a-fA-F]{1,16}$/u)).optional(),
       states: z.array(il2cppGenericMethodInstanceSchema.shape.state).optional(),
-      fields: z.array(genericInstanceRowSchema.keyof()).optional(),
+      fields: indexedRows.genericInstance.fields(),
     }),
     z.strictObject({
       ...indexPage,
       collection: z.literal("generic_method_issues"),
       /** genericMethodTable rows the issues leave unknown. */
       rows: z.array(indexSchema).optional(),
-      fields: z.array(genericIssueRowSchema.keyof()).optional(),
+      fields: indexedRows.genericIssue.fields(),
     }),
     z.strictObject({
       ...indexPage,
       collection: z.literal("code_gen_modules"),
       image_indices: z.array(indexSchema).optional(),
-      fields: z.array(codeGenModuleRowSchema.keyof()).optional(),
+      fields: indexedRows.codeGenModule.fields(),
     }),
     ...(["return_types", "field_types"] as const).map((collection) =>
       z.strictObject({
         ...page,
         collection: z.literal(collection),
-        fields: z.array(typeReferenceRowSchema.keyof()).optional(),
+        fields: indexedRows.typeReference.fields(),
       }),
     ),
     z.strictObject({
@@ -241,25 +238,14 @@ export const il2cppMetadataViewRequestSchema = z.discriminatedUnion(
       collection: z.literal("parameter_types"),
       // Owners come from the retained parameters collection.
       method_indices: z.array(indexSchema).optional(),
-      fields: z.array(typeReferenceRowSchema.keyof()).optional(),
+      fields: indexedRows.typeReference.fields(),
     }),
   ],
 );
 
-export const il2cppMetadataViewItemsSchema = z.union([
-  z.array(sectionRowSchema.partial().required({ index: true })),
-  z.array(imageRowSchema.partial().required({ index: true })),
-  z.array(typeRowSchema.partial().required({ index: true })),
-  z.array(methodRowSchema.partial().required({ index: true })),
-  z.array(memberRowSchema.partial().required({ index: true })),
-  z.array(parameterRowSchema.partial().required({ index: true })),
-  z.array(stringLiteralRowSchema.partial().required({ index: true })),
-  z.array(methodAddressRowSchema.partial().required({ index: true })),
-  z.array(typeReferenceRowSchema.partial().required({ index: true })),
-  z.array(codeGenModuleRowSchema.partial().required({ index: true })),
-  z.array(genericInstanceRowSchema.partial().required({ index: true })),
-  z.array(genericIssueRowSchema.partial().required({ index: true })),
-]);
+export const il2cppMetadataViewItemsSchema = z.union(
+  Object.values(indexedRows).map((row) => row.items),
+);
 
 export const il2cppMetadataViewContextSchema = z.strictObject({
   metadata_version: il2cppMetadataObjectSchema.shape.metadata_version,
@@ -283,6 +269,7 @@ type CollectionRows = Omit<Report, "binary"> & {
 };
 type Rows = CollectionRows[Request["collection"]];
 type Row = NonNullable<Rows>[number];
+type IndexedRow = { index: number } & Record<string, JsonValue>;
 
 const rowsFor = (
   report: Report,
@@ -334,6 +321,8 @@ const parseMetadataReport = (
   const reusable = isImmutableJsonSnapshot(report);
   const cached = reusable ? checkedReports.get(report) : undefined;
   if (cached !== undefined) return ok(cached);
+  const rowCount = (collection: Request["collection"]) =>
+    rowsFor(report, collection)?.length ?? null;
   const methodAddresses =
     report.binary == null ? undefined : report.method_addresses;
   const checked = {
@@ -352,71 +341,45 @@ const parseMetadataReport = (
       events: report.events?.length ?? null,
       parameters: report.parameters?.length ?? null,
       string_literals: report.string_literals?.length ?? null,
-      code_gen_modules: report.binary?.code_gen_modules.length ?? null,
+      code_gen_modules: rowCount("code_gen_modules"),
       method_addresses: methodAddresses?.length ?? null,
       method_address_states: countStates(methodAddresses),
-      return_types:
-        report.binary == null ? null : (report.return_types?.length ?? null),
-      field_types:
-        report.binary == null ? null : (report.field_types?.length ?? null),
-      parameter_types:
-        report.binary == null ? null : (report.parameter_types?.length ?? null),
+      return_types: rowCount("return_types"),
+      field_types: rowCount("field_types"),
+      parameter_types: rowCount("parameter_types"),
       generic_method_instances: report.generic_method_instances?.length ?? null,
       generic_method_instance_states: countStates(
         report.generic_method_instances,
       ),
-      generic_method_issues:
-        report.binary?.generic_methods?.issues.length ?? null,
+      generic_method_issues: rowCount("generic_method_issues"),
     },
   };
   if (reusable) checkedReports.set(report, checked);
   return ok(checked);
 };
 
-const selectFields = (
-  row: Row,
-  index: number,
-  fields: Set<string> | undefined,
-) => {
-  const item: { index: number } & Record<string, JsonValue> = { index };
-  const values: Readonly<Record<string, JsonValue>> = row;
-  for (const key of Object.keys(values)) {
-    const value = values[key];
-    if (value !== undefined && (fields === undefined || fields.has(key)))
-      item[key] = value;
-  }
-  return item;
-};
-
 /** Compile caller selections once; large batches do not multiply per-row work. */
 const selection = (view: Request, report: Report) => {
-  const names =
-    !("names" in view) || view.names === undefined
-      ? undefined
-      : new Set(view.names);
-  const owners =
-    !("declaring_types" in view) || view.declaring_types === undefined
-      ? undefined
-      : new Set(view.declaring_types);
-  const addresses =
-    (view.collection === "method_addresses" ||
-      view.collection === "generic_method_instances") &&
-    view.addresses !== undefined
-      ? new Set(view.addresses.map((value) => BigInt(value).toString(16)))
-      : undefined;
-  const states =
-    (view.collection === "method_addresses" ||
-      view.collection === "generic_method_instances") &&
-    view.states !== undefined
-      ? new Set<string>(view.states)
-      : undefined;
-  const methods =
-    (view.collection === "parameters" ||
+  const names = filterSet("names" in view ? view.names : undefined);
+  const owners = filterSet(
+    "declaring_types" in view ? view.declaring_types : undefined,
+  );
+  const hasAddressFilters =
+    view.collection === "method_addresses" ||
+    view.collection === "generic_method_instances";
+  const addresses = filterSet(
+    hasAddressFilters
+      ? view.addresses?.map((value) => BigInt(value).toString(16))
+      : undefined,
+  );
+  const states = filterSet<string>(hasAddressFilters ? view.states : undefined);
+  const methods = filterSet(
+    view.collection === "parameters" ||
       view.collection === "parameter_types" ||
-      view.collection === "generic_method_instances") &&
-    view.method_indices !== undefined
-      ? new Set(view.method_indices)
-      : undefined;
+      view.collection === "generic_method_instances"
+      ? view.method_indices
+      : undefined,
+  );
   // A parameter type row is owned by the method of the parameter at its
   // index; parameter and generic instance rows name their method.
   const parameterOwner = (row: Row, index: number) =>
@@ -425,10 +388,9 @@ const selection = (view: Request, report: Report) => {
       : view.collection === "parameter_types"
         ? report.parameters?.[index]?.method
         : undefined;
-  const namespaces =
-    view.collection !== "types" || view.namespaces === undefined
-      ? undefined
-      : new Set(view.namespaces);
+  const namespaces = filterSet(
+    view.collection === "types" ? view.namespaces : undefined,
+  );
   const imageIndices =
     view.collection === "types" ? view.image_indices : undefined;
   const ranges: { start: number; end: number }[] = [];
@@ -453,14 +415,12 @@ const selection = (view: Request, report: Report) => {
       else ranges.push(range);
     }
   }
-  const issueRows =
-    view.collection === "generic_method_issues" && view.rows !== undefined
-      ? new Set(view.rows)
-      : undefined;
-  const moduleImages =
-    view.collection === "code_gen_modules" && view.image_indices !== undefined
-      ? new Set(view.image_indices)
-      : undefined;
+  const issueRows = filterSet(
+    view.collection === "generic_method_issues" ? view.rows : undefined,
+  );
+  const moduleImages = filterSet(
+    view.collection === "code_gen_modules" ? view.image_indices : undefined,
+  );
   if (
     [
       moduleImages,
@@ -594,23 +554,11 @@ export const projectIl2cppMetadataView = (
     ],
   };
   if (view.kind === "summary") {
-    const {
-      sections: _sections,
-      images: _images,
-      types: _types,
-      methods: _methods,
-      fields: _fields,
-      properties: _properties,
-      events: _events,
-      parameters: _parameters,
-      string_literals: _stringLiterals,
-      method_addresses: _methodAddresses,
-      return_types: _returnTypes,
-      field_types: _fieldTypes,
-      parameter_types: _parameterTypes,
-      generic_method_instances: _genericMethods,
-      ...identity
-    } = report;
+    const identity: Omit<typeof report, keyof typeof summaryRowFields> = {
+      ...report,
+    };
+    for (const key of summaryRowFieldNames)
+      Reflect.deleteProperty(identity, key);
     const binary =
       report.binary == null
         ? report.binary
@@ -651,8 +599,10 @@ export const projectIl2cppMetadataView = (
     );
   const matches = selection(view, report);
   const selectedFields = filterSet<string>(view.fields);
-  const project = (row: Row, index: number) =>
-    selectFields(row, index, selectedFields);
+  const project = (row: Row, index: number): IndexedRow => {
+    if (selectedFields === undefined) return { index, ...row };
+    return { index, ...pickSourceOrderedFields(row, selectedFields) };
+  };
   const { rows: items, total } = selectViewRows(
     rows,
     view,

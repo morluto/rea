@@ -206,10 +206,7 @@ export const readManagedMetadataInventory = (
   layout: ManagedMetadataLayout,
   resourceDirectory: ManagedResourceDirectory | null,
   memberLists: TypeMemberListFacts,
-  identity: Pick<
-    ManagedMetadataInventory,
-    "module" | "unresolvedModuleName" | "issues"
-  > = readManagedModuleIdentity(bytes, layout),
+  identity = readManagedModuleIdentity(bytes, layout),
   typeNames?: ManagedMetadataTypeNameLookup,
 ): ManagedMetadataInventory => {
   const issues: ManagedParseIssue[] = [...memberLists.issues];

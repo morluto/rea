@@ -1,8 +1,8 @@
 // Authored guide ownership: physical sources and stable public routes.
 const markdownPathForRoute = (route: string) => `${route.slice(1)}.md`;
-const guideAtRoute = (text: string, route: string) => ({
+const guideAtRoute = (text: string, route: string, sourcePrefix = "") => ({
   text,
-  source: markdownPathForRoute(route),
+  source: sourcePrefix + markdownPathForRoute(route),
   route,
 });
 
@@ -10,31 +10,27 @@ export const documentationSections = [
   {
     text: "Getting started",
     items: [
-      {
-        text: "Installation and setup",
-        source: "getting-started/installation.md",
-        route: "/installation",
-      },
-      {
-        text: "Supported targets and requirements",
-        source: "reference/supported-targets.md",
-        route: "/supported-targets",
-      },
-      {
-        text: "Client configuration and troubleshooting",
-        source: "getting-started/client-configuration.md",
-        route: "/client-configuration",
-      },
-      {
-        text: "CLI and Evidence",
-        source: "getting-started/cli.md",
-        route: "/cli",
-      },
-      {
-        text: "Guided MCP prompts and completion",
-        source: "getting-started/mcp-prompts.md",
-        route: "/mcp-prompts",
-      },
+      guideAtRoute(
+        "Installation and setup",
+        "/installation",
+        "getting-started/",
+      ),
+      guideAtRoute(
+        "Supported targets and requirements",
+        "/supported-targets",
+        "reference/",
+      ),
+      guideAtRoute(
+        "Client configuration and troubleshooting",
+        "/client-configuration",
+        "getting-started/",
+      ),
+      guideAtRoute("CLI and Evidence", "/cli", "getting-started/"),
+      guideAtRoute(
+        "Guided MCP prompts and completion",
+        "/mcp-prompts",
+        "getting-started/",
+      ),
     ],
   },
   {
@@ -84,6 +80,11 @@ export const documentationSections = [
         route: "/dwarf-units",
       },
       {
+        text: "Native toolchain identification",
+        source: "guides/native/native-toolchain.md",
+        route: "/native-toolchain",
+      },
+      {
         text: "Offline binary diagnostics",
         source: "guides/native/binary-diagnostics.md",
         route: "/binary-diagnostics",
@@ -117,6 +118,11 @@ export const documentationSections = [
         text: "Linux kernel build config",
         source: "guides/native/kernel-build-config.md",
         route: "/kernel-build-config",
+      },
+      {
+        text: "UniFFI libraries",
+        source: "guides/native/uniffi-libraries.md",
+        route: "/uniffi-libraries",
       },
       {
         text: "Recorded crash evidence",
@@ -322,6 +328,26 @@ export const documentationSections = [
         route: "/vsix-package",
       },
       guideAtRoute(".NET single-file bundles", "/dotnet-bundles"),
+      {
+        text: ".NET resource sets",
+        source: "guides/managed/dotnet-resources.md",
+        route: "/dotnet-resources",
+      },
+      {
+        text: "WPF BAML documents",
+        source: "guides/managed/baml.md",
+        route: "/baml",
+      },
+      {
+        text: "Protobuf descriptors in .NET assemblies",
+        source: "guides/managed/protobuf-descriptors.md",
+        route: "/protobuf-descriptors",
+      },
+      {
+        text: "Feature inventory of .NET assemblies",
+        source: "guides/managed/feature-inventory.md",
+        route: "/managed-feature-inventory",
+      },
       guideAtRoute("IL2CPP metadata", "/il2cpp-metadata"),
     ],
   },
@@ -437,11 +463,11 @@ export const documentationSections = [
     text: "Packages and metadata",
     items: [
       guideAtRoute("Offline API contract inventory", "/api-contracts"),
-      {
-        text: "CycloneDX dependencies",
-        source: "guides/native/cyclonedx-view.md",
-        route: "/cyclonedx-view",
-      },
+      guideAtRoute(
+        "CycloneDX dependencies",
+        "/cyclonedx-view",
+        "guides/native/",
+      ),
       guideAtRoute(
         "Maven POM and Gradle module metadata",
         "/maven-gradle-metadata",
@@ -458,44 +484,36 @@ export const documentationSections = [
       guideAtRoute("Godot PCK archives", "/godot-pck"),
       guideAtRoute("UnityFS AssetBundle archives", "/unityfs"),
       guideAtRoute("iNES containers", "/ines-containers"),
-      {
-        text: "Nintendo DS ROMs",
-        source: "guides/firmware/nds-roms.md",
-        route: "/nds-roms",
-      },
-      {
-        text: "Sega Mega Drive ROMs",
-        source: "guides/firmware/mega-drive-roms.md",
-        route: "/mega-drive-roms",
-      },
-      {
-        text: "Nintendo 64 ROMs",
-        source: "guides/firmware/n64-roms.md",
-        route: "/n64-roms",
-      },
-      {
-        text: "Flash SWF files",
-        source: "guides/artifacts/swf-artifacts.md",
-        route: "/swf-artifacts",
-      },
-      {
-        text: "Unix ar archives",
-        source: "guides/artifacts/ar-archives.md",
-        route: "/ar-archives",
-      },
+      guideAtRoute("Game Boy ROMs", "/game-boy-roms", "guides/firmware/"),
+      guideAtRoute("Game Boy Advance ROMs", "/gba-roms", "guides/firmware/"),
+      guideAtRoute("Nintendo DS ROMs", "/nds-roms", "guides/firmware/"),
+      guideAtRoute(
+        "Sega Mega Drive ROMs",
+        "/mega-drive-roms",
+        "guides/firmware/",
+      ),
+      guideAtRoute("Nintendo 64 ROMs", "/n64-roms", "guides/firmware/"),
+      guideAtRoute("PlayStation executables", "/psx-exe", "guides/firmware/"),
+      guideAtRoute("Flash SWF files", "/swf-artifacts", "guides/artifacts/"),
+      guideAtRoute("Unix ar archives", "/ar-archives", "guides/artifacts/"),
+      guideAtRoute(
+        "MetaTrader compiled programs (EX4 and EX5)",
+        "/mql-programs",
+        "guides/artifacts/",
+      ),
       guideAtRoute("WeChat mini-program wxapkg archives", "/wxapkg"),
       guideAtRoute("macOS flat installer packages", "/macos-pkg"),
-      {
-        text: "ISO 9660 disc images",
-        source: "guides/firmware/iso9660-images.md",
-        route: "/iso9660-images",
-      },
+      guideAtRoute(
+        "ISO 9660 disc images",
+        "/iso9660-images",
+        "guides/firmware/",
+      ),
       guideAtRoute("tar and gzip-compressed tar archives", "/tar-archives"),
-      {
-        text: "Nintendo Switch NSO and NRO executables",
-        source: "guides/firmware/switch-executables.md",
-        route: "/switch-executables",
-      },
+      guideAtRoute(
+        "Nintendo Switch NSO and NRO executables",
+        "/switch-executables",
+        "guides/firmware/",
+      ),
       guideAtRoute(
         "GPU asset headers: DDS, GLB, KTX and KTX2",
         "/gpu-asset-headers",
@@ -631,26 +649,14 @@ export const documentationSections = [
   {
     text: "Contracts and evidence",
     items: [
-      {
-        text: "MCP runtime contracts",
-        source: "reference/mcp-contracts.md",
-        route: "/mcp-contracts",
-      },
-      {
-        text: "Target failures",
-        source: "reference/target-failures.md",
-        route: "/target-failures",
-      },
-      {
-        text: "Directory identity",
-        source: "reference/directory-identity.md",
-        route: "/directory-identity",
-      },
-      {
-        text: "Reconstruction obligation ledgers",
-        source: "reference/reconstruction-obligation-ledgers.md",
-        route: "/reconstruction-obligation-ledgers",
-      },
+      guideAtRoute("MCP runtime contracts", "/mcp-contracts", "reference/"),
+      guideAtRoute("Target failures", "/target-failures", "reference/"),
+      guideAtRoute("Directory identity", "/directory-identity", "reference/"),
+      guideAtRoute(
+        "Reconstruction obligation ledgers",
+        "/reconstruction-obligation-ledgers",
+        "reference/",
+      ),
       guideAtRoute("Reconstruction coverage", "/reconstruction-coverage"),
     ],
   },
@@ -675,6 +681,11 @@ export const documentationSections = [
         text: "MCP tool design",
         source: "development/tool-design.md",
         route: "/tool-design",
+      },
+      {
+        text: "Adding an artifact format",
+        source: "development/artifact-formats.md",
+        route: "/artifact-formats",
       },
       {
         text: "Testing REA",

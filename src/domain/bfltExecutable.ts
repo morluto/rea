@@ -8,6 +8,7 @@ import { gunzip } from "./desktop/gzipDocument.js";
 import { err, ok, type Result } from "./result.js";
 import {
   createBufferedRegionDecoder,
+  regionFileSizeLimit,
   type RegionDecodeFailure,
   type RegionDecoder,
 } from "./firmware/regionDecoder.js";
@@ -68,7 +69,7 @@ export interface BfltExecutable {
   readonly metadata: BfltMetadata;
   readonly segments: readonly BfltSegment[];
   readonly limitations: readonly string[];
-  /** False when a header range or the compressed body could not be served. */
+  /** True when served segments cover the entire loader image. */
   readonly complete: boolean;
 }
 
@@ -87,18 +88,8 @@ export const createBfltDecoder = (
   fileBytes: number,
   expandedBytes?: number,
 ): Result<RegionDecoder<BfltExecutable>, RegionDecodeFailure> => {
-  if (
-    !(
-      Number.isSafeInteger(fileBytes) &&
-      fileBytes >= 0 &&
-      fileBytes <= BFLT_MAX_FILE_BYTES
-    )
-  )
-    return err({
-      kind: "limit",
-      boundary: "file-size",
-      message: `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(BFLT_MAX_FILE_BYTES)}-byte (128 MiB) ceiling`,
-    });
+  const refusal = regionFileSizeLimit(fileBytes, BFLT_MAX_FILE_BYTES);
+  if (refusal !== undefined) return refusal;
   const expansionBudget =
     expandedBytes ?? artifactExpansionBudgetBytes(fileBytes);
   return ok(
@@ -401,6 +392,18 @@ export const parseBflt = (
     }
   } else if (relocCount === 0 && !oldFormat) {
     outOfRange = 0;
+  }
+  if (complete && image !== null) {
+    const source = compressedFrom === undefined ? "file" : "inflated image";
+    const reportUnmapped = (from: number, to: number): void => {
+      if (to <= from) return;
+      limitations.push(
+        `${String(to - from)} unmapped byte(s) at offset ${hex(from)} in the ${source} are not exposed as entries.`,
+      );
+      complete = false;
+    };
+    if (tableRead) reportUnmapped(dataEnd, relocStart);
+    reportUnmapped(tableRead ? relocEnd : dataEnd, image.length);
   }
   const truncated = relocations.length < relocCount && tableRead;
   if (truncated)

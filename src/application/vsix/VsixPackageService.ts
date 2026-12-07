@@ -9,8 +9,8 @@ import {
 } from "../../domain/vsix/vsixPackage.js";
 import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
-import { observedFileEvidence } from "../observedFileEvidence.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import { observedFileEvidenceFor } from "../observedFileEvidence.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_vsix_package";
 
@@ -27,7 +27,7 @@ export class VsixPackageService {
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
     const selectedParameters = callerAnalysisParameters(rawInput);
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectVsixPackageInputSchema,
@@ -36,16 +36,8 @@ export class VsixPackageService {
         invalidOutputMessage:
           "VS Code vsix provider returned malformed output or changed artifact identity.",
         toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(report, parameters),
-        buildEvidence: (value, identity, parameters) =>
-          observedFileEvidence(
-            value,
-            identity,
-            OPERATION,
-            selectedParameters(parameters),
-          ),
+        validateReport: inspection.reportAtPath(validReport),
+        buildEvidence: observedFileEvidenceFor(OPERATION, selectedParameters),
       },
       rawInput,
       options,

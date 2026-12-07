@@ -15,7 +15,7 @@ import type {
   CliEvidenceDeliveryChoice,
   CliOnlyOption,
   CliOptionShape,
-  CliSessionTarget,
+  CliContractProjection,
   CliViewDelivery,
   ContractCliSessionTarget,
   ContractField,
@@ -35,14 +35,23 @@ import {
 /**
  * The CLI spelling of a contract whose whole input is one JSON document:
  * inline JSON, a JSON file path, or `-` for standard input.
+ * If a session target is configured, its path precedes the document.
+ * Omitted fields stay out of `--schema`. Delivery fields taken as CLI
+ * options (`detail` and `view`) are refused inside the document.
  */
 export interface CliDocumentProjection<
   Field extends string,
   CliOptions extends CliOptionShape = CliOptionShape,
+> extends Pick<
+  CliContractProjection<Field, CliOptions>,
+  | "command"
+  | "description"
+  | "omit"
+  | "cliOptions"
+  | "sessionTarget"
+  | "evidenceDelivery"
+  | "viewDelivery"
 > {
-  /** Omitted for the contract's own command; see `CliContractProjection`. */
-  readonly command?: string;
-  readonly description: string;
   /** Help for the document argument. */
   readonly document: string;
   /**
@@ -50,31 +59,6 @@ export interface CliDocumentProjection<
    * there that is not a URL is resolved against the working directory.
    */
   readonly callerPaths?: readonly (readonly string[])[];
-  /**
-   * Optional top-level fields this one-shot command does not admit, each with
-   * the reason; `--schema` leaves them out of the document.
-   */
-  readonly omit?: { readonly [Key in Field]?: string };
-  /** Options no contract field owns, keyed by their CLI key. */
-  readonly cliOptions?: CliOptions;
-  /**
-   * The operation runs on the target an MCP session holds open. The CLI takes
-   * it as the `path` positional before the document.
-   */
-  readonly sessionTarget?: CliSessionTarget;
-  /**
-   * The contract's optional `detail` field is taken as `--detail` beside the
-   * document, with `--evidence_output`: the command delivers complete
-   * Evidence or a summary saved beside a bundle. The document refuses
-   * `detail`.
-   */
-  readonly evidenceDelivery?: true;
-  /**
-   * With `evidenceDelivery`, the contract's optional `view` field is taken as
-   * `--view` JSON text beside the document and admitted by the contract
-   * field's schema before the handler runs. The document refuses `view`.
-   */
-  readonly viewDelivery?: CliViewDelivery;
 }
 
 /** A complete, framework-neutral CLI command whose input is one JSON document. */

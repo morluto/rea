@@ -34,7 +34,6 @@ import {
   updateResidualUnknown,
   type RecordUnknownInput,
   type ResidualUnknown,
-  type UnknownStatus,
   type UpdateUnknownInput,
 } from "../../domain/residualUnknown.js";
 import { err, ok, type Result } from "../../domain/result.js";
@@ -43,6 +42,7 @@ import type {
   InvestigationStatistics,
   UnknownPage,
   UnknownQuery,
+  UnknownRegistryPort,
 } from "./InvestigationRecordPort.js";
 import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -392,10 +392,12 @@ export class EvidenceLedger {
         }),
       );
     }
-    if (this.#unknownHeads.has(unknown.unknown_id))
+    const existing = this.#unknownHeads.get(unknown.unknown_id);
+    if (existing !== undefined)
       return err(
         new UnknownRegistryError("already-exists", {
           existingUnknownId: unknown.unknown_id,
+          currentRevision: existing.revision,
         }),
       );
     return this.#appendUnknown(unknown, parsedMutation);
@@ -445,6 +447,8 @@ export class EvidenceLedger {
         return err(
           new UnknownRegistryError("already-exists", {
             existingUnknownId: unknown.unknown_id,
+            currentRevision: this.#unknownHeads.get(unknown.unknown_id)!
+              .revision,
           }),
         );
       const checked = this.#appendIncremental([evidence]);
@@ -526,11 +530,7 @@ export class EvidenceLedger {
 
   /** Query current heads in stable ID order. */
   listUnknowns(
-    filters: {
-      readonly status?: UnknownStatus;
-      readonly severity?: ResidualUnknown["severity"];
-      readonly domain?: string;
-    } = {},
+    filters: Parameters<UnknownRegistryPort["listUnknowns"]>[0] = {},
   ): ResidualUnknown[] {
     return this.listUnknownsPage(filters).items;
   }
@@ -575,14 +575,9 @@ export class EvidenceLedger {
   }
 
   /** Return current resolution validity; imported invalid states are rejected. */
-  verifyUnknownResolution(unknownId: string): Result<
-    {
-      readonly valid: boolean;
-      readonly truthVerified: boolean;
-      readonly unknown: ResidualUnknown;
-    },
-    UnknownRegistryError
-  > {
+  verifyUnknownResolution(
+    unknownId: string,
+  ): ReturnType<UnknownRegistryPort["verifyUnknownResolution"]> {
     const unknown = this.#unknownHeads.get(unknownId);
     if (unknown === undefined)
       return err(new UnknownRegistryError("not-found"));

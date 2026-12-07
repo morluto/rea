@@ -181,12 +181,7 @@ export const unavailableSemanticRootEvidence = (
     reason: "not-observed",
     detail: "No admitted JavaScript source produced semantic IR.",
   },
-  extractor: {
-    name: "rea-javascript-semantic-analysis",
-    version: "1",
-    operation: "analyze_javascript_application",
-    executable_sha256: null,
-  },
+  extractor: { ...SEMANTIC_EXTRACTOR },
   coverage: {
     status: "unavailable",
     truncated: false,

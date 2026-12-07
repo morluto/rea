@@ -64,7 +64,7 @@ export const compareDimensions = (
     ),
     compareComments(left, right, context),
     compareCalls(left, right, relationships.calls, context),
-    compareReferences(relationships.references, context),
+    relationshipDimension("references", relationships.references, context),
     compareStringsAndNames(left, right, context),
     compareCfg(left, right, context),
   ].map((result) => {
@@ -152,32 +152,26 @@ const compareText = (
         ]
       : []),
   ];
-  if (context.providersDiffer)
-    return unresolvedDimension({
+  const unresolvedText = (reason: string) =>
+    unresolvedDimension({
       dimension,
       links: context.links,
       leftCount: [...left].length,
       rightCount: [...right].length,
-      limitations: [
-        ...limitations,
-        "Exact text comparison requires one provider identity.",
-      ],
+      limitations: [...limitations, reason],
     });
+  if (context.providersDiffer)
+    return unresolvedText(
+      "Exact text comparison requires one provider identity.",
+    );
   const identical = left === right;
   const changes = identical
     ? []
     : diffLines(left, right, { timeout: 100, maxEditLength: 10_000 });
   if (changes === undefined)
-    return unresolvedDimension({
-      dimension,
-      links: context.links,
-      leftCount: [...left].length,
-      rightCount: [...right].length,
-      limitations: [
-        ...limitations,
-        "Bounded line diff exceeded its time or edit-distance limit.",
-      ],
-    });
+    return unresolvedText(
+      "Bounded line diff exceeded its time or edit-distance limit.",
+    );
   const delta = changes.reduce(
     (summary, change) => ({
       added_lines: summary.added_lines + (change.added ? change.count : 0),
@@ -284,28 +278,18 @@ const compareStringsAndNames = (
         "Reference source locations could not be normalized to function offsets.",
       ],
     });
-  const compared = compareValues(
-    "strings_names",
-    leftNamesAndLiterals,
-    rightNamesAndLiterals,
-    context,
-  );
-  if (compared.status === "changed")
+  if (!sameComparisonValues(leftNamesAndLiterals, rightNamesAndLiterals))
     return result("changed", stringFacts.limitations);
   // A retained literal differs only when the opposite dossier establishes its absence.
   if (swiftLiteralSitesConflict(left, right)) {
     const leftAll = nameAndSwiftProjection(left);
     const rightAll = nameAndSwiftProjection(right);
-    if (leftAll !== null && rightAll !== null) {
-      const literalComparison = compareValues(
-        "strings_names",
-        leftAll,
-        rightAll,
-        context,
-      );
-      if (literalComparison.status === "changed")
-        return result("changed", stringFacts.limitations, leftAll, rightAll);
-    }
+    if (
+      leftAll !== null &&
+      rightAll !== null &&
+      !sameComparisonValues(leftAll, rightAll)
+    )
+      return result("changed", stringFacts.limitations, leftAll, rightAll);
   }
   const limitations = [
     ...stringFacts.limitations,
@@ -329,12 +313,24 @@ type ReferencedStringFact = ReturnType<
   typeof referencedStringProjection
 >[number];
 
+const groupStringsBy = <
+  Row extends ReferencedStringFact,
+  Field extends "content" | "source_offset",
+>(
+  strings: readonly Row[],
+  field: Field,
+): Map<Row[Field], Row[]> => {
+  const groups = new Map<Row[Field], Row[]>();
+  for (const string of strings) appendToMapList(groups, string[field], string);
+  return groups;
+};
+
 const compareReferencedStrings = (
   left: readonly ReferencedStringFact[],
   right: readonly ReferencedStringFact[],
 ): { readonly changed: boolean; readonly limitations: readonly string[] } => {
-  const leftGroups = groupStringsByOffset(left);
-  const rightGroups = groupStringsByOffset(right);
+  const leftGroups = groupStringsBy(left, "source_offset");
+  const rightGroups = groupStringsBy(right, "source_offset");
   const leftUnlocated = leftGroups.get(null) !== undefined;
   const rightUnlocated = rightGroups.get(null) !== undefined;
   const limitations = new Set(
@@ -409,6 +405,11 @@ const compareReferencedStrings = (
   return { changed, limitations: [...limitations] };
 };
 
+const hasDecodedContent = (
+  row: ReferencedStringFact,
+): row is ReferencedStringFact & { readonly content: string } =>
+  row.content !== null;
+
 const compareRepeatedStringRows = (
   left: readonly ReferencedStringFact[],
   right: readonly ReferencedStringFact[],
@@ -416,25 +417,17 @@ const compareRepeatedStringRows = (
   readonly changed: boolean;
   readonly limitations: readonly string[];
 } | null => {
-  if (
-    left.some(({ content }) => content === null) ||
-    right.some(({ content }) => content === null)
-  )
+  if (!left.every(hasDecodedContent) || !right.every(hasDecodedContent))
     return null;
-  const leftByContent = groupStringsByContent(left);
-  const rightByContent = groupStringsByContent(right);
-  let changed = !sameMultiset(
-    left.flatMap(({ content }) => (content === null ? [] : [content])),
-    right.flatMap(({ content }) => (content === null ? [] : [content])),
-  );
+  const leftByContent = groupStringsBy(left, "content");
+  const rightByContent = groupStringsBy(right, "content");
+  let changed = left.length !== right.length;
+  for (const [content, rows] of leftByContent)
+    changed ||= rows.length !== rightByContent.get(content)?.length;
   const limitations = new Set<string>();
-  for (const content of new Set([
-    ...leftByContent.keys(),
-    ...rightByContent.keys(),
-  ])) {
-    const leftRows = leftByContent.get(content) ?? [];
-    const rightRows = rightByContent.get(content) ?? [];
-    if (leftRows.length !== rightRows.length) continue;
+  for (const [content, leftRows] of leftByContent) {
+    const rightRows = rightByContent.get(content);
+    if (rightRows?.length !== leftRows.length) continue;
     const leftMetadata = leftRows.map(({ metadata }) => metadata);
     const rightMetadata = rightRows.map(({ metadata }) => metadata);
     if (
@@ -459,17 +452,6 @@ const compareRepeatedStringRows = (
   return { changed, limitations: [...limitations] };
 };
 
-const groupStringsByContent = (
-  strings: readonly ReferencedStringFact[],
-): Map<string, ReferencedStringFact[]> => {
-  const groups = new Map<string, ReferencedStringFact[]>();
-  for (const string of strings) {
-    if (string.content === null) continue;
-    appendToMapList(groups, string.content, string);
-  }
-  return groups;
-};
-
 const sameMultiset = (
   left: Iterable<string>,
   right: Iterable<string>,
@@ -482,34 +464,24 @@ const sameMultiset = (
   );
 };
 
-const groupStringsByOffset = (
-  strings: readonly ReferencedStringFact[],
-): Map<string | null, ReferencedStringFact[]> => {
-  const groups = new Map<string | null, ReferencedStringFact[]>();
-  for (const string of strings) {
-    appendToMapList(groups, string.source_offset, string);
-  }
-  return groups;
-};
-
-const compareReferences = (
+const relationshipDimension = (
+  dimension: "calls" | "references",
   compared: FunctionRelationshipComparison,
   context: ComparisonContext,
+  limitations?: readonly string[],
+  limited = false,
 ): FunctionDimension => {
-  if (compared.status === "unknown")
+  if (limited || compared.status === "unknown")
     return unresolvedDimension({
-      dimension: "references",
+      dimension,
       links: context.links,
       leftCount: compared.leftCount,
       rightCount: compared.rightCount,
-      limitations: compared.limitations,
+      limitations: limitations ?? compared.limitations,
     });
-  return dimensionResult({
-    dimension: "references",
-    ...compared,
-    ...context,
-    textDelta: null,
-  });
+  const input = { dimension, ...compared, ...context, textDelta: null };
+  if (limitations !== undefined) input.limitations = limitations;
+  return dimensionResult(input);
 };
 
 const compareIdentity = (
@@ -569,38 +541,19 @@ const compareCalls = (
           right.callDiscoveryStatus === "complete"
         ? "complete"
         : "unknown";
-  if (coverageLimitations.length > 0)
-    return {
-      ...unresolvedDimension({
-        dimension: "calls",
-        links: context.links,
-        leftCount: comparison.leftCount,
-        rightCount: comparison.rightCount,
-        limitations: [...coverageLimitations, ...coverageDiagnostics],
-      }),
-      discovery_status,
-    };
-  if (comparison.status === "unknown")
-    return {
-      ...unresolvedDimension({
-        dimension: "calls",
-        links: context.links,
-        leftCount: comparison.leftCount,
-        rightCount: comparison.rightCount,
-        limitations: [...comparison.limitations, ...coverageDiagnostics],
-      }),
-      discovery_status,
-    };
-  return {
-    ...dimensionResult({
-      dimension: "calls",
-      ...comparison,
-      ...context,
-      textDelta: null,
-      limitations: [...comparison.limitations, ...coverageDiagnostics],
-    }),
-    discovery_status,
-  };
+  const limited = coverageLimitations.length > 0;
+  const limitations = [
+    ...(limited ? coverageLimitations : comparison.limitations),
+    ...coverageDiagnostics,
+  ];
+  const result = relationshipDimension(
+    "calls",
+    comparison,
+    context,
+    limitations,
+    limited,
+  );
+  return { ...result, discovery_status };
 };
 
 const compareCfg = (
@@ -625,6 +578,10 @@ const compareCfg = (
   return compareValues("cfg", leftGraph, rightGraph, context);
 };
 
+const sameComparisonValues = (left: unknown, right: unknown): boolean =>
+  canonicalJson(left, "Function comparison") ===
+  canonicalJson(right, "Function comparison");
+
 const compareValues = (
   dimension: DimensionName,
   left: unknown,
@@ -632,11 +589,9 @@ const compareValues = (
   context: ComparisonContext,
   limitations: readonly string[] = [],
 ): FunctionDimension => {
-  const leftJson = canonicalJson(left, "Function comparison");
-  const rightJson = canonicalJson(right, "Function comparison");
   return dimensionResult({
     dimension,
-    status: leftJson === rightJson ? "unchanged" : "changed",
+    status: sameComparisonValues(left, right) ? "unchanged" : "changed",
     left,
     right,
     ...context,
