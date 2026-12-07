@@ -85,13 +85,17 @@ export const opusHeadPacket = (
     Buffer.from([mappingFamily, ...mappingBytes]),
   ]);
 
-/** An OpusTags packet with the given vendor bytes and no comments. */
-export const opusTagsPacket = (vendor: Buffer): Buffer =>
+/** An OpusTags packet with the given vendor and comment bytes. */
+export const opusTagsPacket = (
+  vendor: Buffer,
+  comments: readonly Buffer[] = [],
+): Buffer =>
   Buffer.concat([
     Buffer.from("OpusTags", "latin1"),
     u32(vendor.length),
     vendor,
-    u32(0),
+    u32(comments.length),
+    ...comments.flatMap((comment) => [u32(comment.length), comment]),
   ]);
 
 /** Ogg Opus: OpusHead, OpusTags and one audio page (issue #14155 fixture). */
@@ -113,10 +117,9 @@ export const oggOpusFixture = (version = 1): Buffer => {
 export const oggOpusSpannedTagsFixture = ({
   flags = 1,
   sequence = 2,
+  tags = opusTagsPacket(Buffer.alloc(280, 0x41)),
 } = {}): Buffer => {
   const head = opusHeadPacket();
-  const vendor = Buffer.alloc(280, 0x41);
-  const tags = opusTagsPacket(vendor);
   const firstTags = tags.subarray(0, 255);
   const restTags = tags.subarray(255);
   const audioMarker = Buffer.from([0xab, 0xcd, 0xef]);

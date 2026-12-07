@@ -380,7 +380,7 @@ export const oggOpusLayout = async (
   const mappingFamily = head.u8(18);
 
   let vendor: string | null = null;
-  if (lastCommentPage !== undefined) {
+  if (tagsComplete) {
     // Only the packet prefix that holds the vendor is assembled; comment
     // payloads, which may be large pictures, stay in their page regions.
     const tagsPrefix = Buffer.concat(tagsPrefixChunks, tagsPrefixBytes);

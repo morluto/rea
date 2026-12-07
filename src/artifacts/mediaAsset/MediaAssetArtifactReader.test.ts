@@ -269,7 +269,13 @@ describe("Ogg Opus headers", () => {
       diagnostic: "expected Ogg page sequence 2",
     },
   ])("keeps OpusTags incomplete after $boundary", async (test) => {
-    const result = await read("ogg-opus", oggOpusSpannedTagsFixture(test));
+    const tags = opusTagsPacket(Buffer.from("short"), [
+      Buffer.from(`TITLE=${"x".repeat(300)}`),
+    ]);
+    const result = await read(
+      "ogg-opus",
+      oggOpusSpannedTagsFixture({ ...test, tags }),
+    );
     expect(result.metadata).toMatchObject({
       kind: "ogg-opus",
       vendor: null,
