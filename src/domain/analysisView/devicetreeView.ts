@@ -1,5 +1,5 @@
 import { completeSummaryView } from "./analysisViewBase.js";
-import { indexedRow, selectViewRows } from "./selectViewRows.js";
+import { indexedRow } from "./selectViewRows.js";
 import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { z } from "zod";
 import { devicetreeSchema } from "../firmware/devicetree.js";
@@ -12,10 +12,7 @@ import {
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import {
-  artifactReportContext,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { artifactReportContext } from "./analysisViewCoverage.js";
 
 export const devicetreeViewRequestSchema = z.strictObject({
   kind: z.literal("devicetree"),
@@ -128,31 +125,32 @@ export const projectDevicetreeView = (
     view,
     devicetree: { ...context, alias_count: r.summary.aliases.length },
   };
-  if (view.collection === "properties" && node !== undefined)
-    return ok({
+  const page = <Source, Row>(
+    rows: readonly Source[],
+    facet: string,
+    project: (row: Source, index: number) => Row,
+  ) =>
+    ok({
       ...base,
       ...selectViewPageWithSingleRowFallback(
-        node.properties,
+        rows,
         view,
-        { matches: undefined, project: indexedRow },
+        { matches: undefined, project },
         base,
-        "devicetree property",
+        facet,
       ),
     });
-  const selected =
-    view.collection === "nodes"
-      ? selectViewRows(
-          r.nodes,
-          view,
-          undefined,
-          ({ properties, ...node }, index) => ({
-            ...indexedRow(node, index),
-            property_count: properties.length,
-          }),
-          view.path === undefined ? undefined : new Set([nodeIndex]),
-        )
-      : view.collection === "reservations"
-        ? selectViewRows(r.reservations, view, undefined, indexedRow)
-        : selectViewRows(r.references, view, undefined, indexedRow);
-  return ok({ ...base, ...selectedViewPage(view.offset, selected) });
+  if (view.collection === "properties" && node !== undefined)
+    return page(node.properties, "devicetree property", indexedRow);
+  if (view.collection === "nodes") {
+    const rows =
+      view.path === undefined ? r.nodes : node === undefined ? [] : [node];
+    return page(rows, "devicetree node", ({ properties, ...entry }, index) => ({
+      ...indexedRow(entry, view.path === undefined ? index : nodeIndex),
+      property_count: properties.length,
+    }));
+  }
+  if (view.collection === "reservations")
+    return page(r.reservations, "devicetree reservation", indexedRow);
+  return page(r.references, "devicetree reference", indexedRow);
 };
