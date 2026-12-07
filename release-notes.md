@@ -2135,6 +2135,7 @@
 * **setup:** share Vibe registration status fixtures ([#16605](https://github.com/morluto/rea/issues/16605)) ([941f9d3](https://github.com/morluto/rea/commit/941f9d30740ac5145a9d7874f72411fbe8afe234))
 * **setup:** use owned launchers in uninstall fixtures ([#15296](https://github.com/morluto/rea/issues/15296)) ([fcdb137](https://github.com/morluto/rea/commit/fcdb1371205c576b1c0300066a7f44aeb20f7110))
 * share artifact entry and coverage collection ([#16937](https://github.com/morluto/rea/issues/16937)) ([f97e823](https://github.com/morluto/rea/commit/f97e823e7d4cc5ad008001b2447c2ac0a9568366))
+* share CDP clock reply fixture ([#17746](https://github.com/morluto/rea/issues/17746)) ([4d1d785](https://github.com/morluto/rea/commit/4d1d7857ff1f6b74bf196883aa214cd169eb2217))
 * share CDP frame-tree sequence fixtures ([#17695](https://github.com/morluto/rea/issues/17695)) ([5d33f12](https://github.com/morluto/rea/commit/5d33f12faa41202a30cad4b7a79a3000d89b3a09))
 * share CLI normalized result reading ([#17724](https://github.com/morluto/rea/issues/17724)) ([2e58537](https://github.com/morluto/rea/commit/2e58537969ebbc4c82eff27c66bdf011e6c36df1))
 * share completed task fixture rows ([#17624](https://github.com/morluto/rea/issues/17624)) ([80bc9fb](https://github.com/morluto/rea/commit/80bc9fbd59326e7927e878b10bcc6e6203a85434))
