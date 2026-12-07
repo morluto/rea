@@ -221,6 +221,10 @@ distribution channels, and platforms; each copy retains its applicable licenses.
 REA is for lawful research, education, interoperability, software preservation,
 and analysis of software you own or are authorized to examine.
 
+## Related MCP tools
+
+- [CISA KEV and NVD CVE MCP](https://mcpstamp.com/free-servers/cisa-kev-nvd-cve-vulnerability-mcp/) gives AI agents zero-key access to CISA Known Exploited Vulnerabilities and NVD CVE records during binary triage.
+
 ## License
 
 [MIT](LICENSE)
