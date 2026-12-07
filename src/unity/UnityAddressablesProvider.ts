@@ -17,6 +17,7 @@ import {
   bindArtifactFileCleanup,
   completedStableArtifact,
   readStableArtifact,
+  selectedFileRequirement,
   type StableArtifactSnapshot,
 } from "../resources/index.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
@@ -25,7 +26,6 @@ import {
   AnalysisError,
   type AnalysisErrorOptions,
 } from "../domain/analysisErrorBase.js";
-import { selectedFileRequirement } from "../resources/StableArtifactFailure.js";
 import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import {
   cancelledBy,
