@@ -1,5 +1,4 @@
 import { completeSummaryView } from "./analysisViewBase.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
 import { indexedRow, selectViewRows } from "./selectViewRows.js";
 import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { z } from "zod";
@@ -14,7 +13,7 @@ import {
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
-  boundedViewLimitations,
+  artifactReportContext,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
 
@@ -92,9 +91,7 @@ export const projectDevicetreeView = (
     ).length,
   };
   const shared = {
-    ...viewParentIdentity(parent, "inspect_devicetree"),
-    artifact: { path: r.artifact.path, sha256: r.artifact.sha256 },
-    limitations: boundedViewLimitations(parent, r.limitations),
+    ...artifactReportContext(parent, "inspect_devicetree", r),
     unknowns: [
       "Binding-specific references, address translation and runtime hardware state are not established.",
     ],

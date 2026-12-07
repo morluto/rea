@@ -1,5 +1,4 @@
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { espNvsReportSchema } from "../firmware/espNvs.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
@@ -10,7 +9,7 @@ import {
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { boundedViewLimitations } from "./analysisViewCoverage.js";
+import { artifactReportContext } from "./analysisViewCoverage.js";
 import { anomalyRow, indexedRow, selectViewRows } from "./selectViewRows.js";
 
 export const espNvsViewRequestSchema = z.strictObject({
@@ -94,9 +93,7 @@ export const projectEspNvsView = (
     anomaly_count: r.anomalies.length,
   };
   const shared = {
-    ...viewParentIdentity(parent, "inspect_esp_nvs"),
-    artifact: { path: r.artifact.path, sha256: r.artifact.sha256 },
-    limitations: boundedViewLimitations(parent, r.limitations),
+    ...artifactReportContext(parent, "inspect_esp_nvs", r),
     unknowns: [
       "Encrypted NVS entries (XTS-AES with nvs_keys) cannot be decrypted without key material; their pages decode with every item header unreadable.",
     ],

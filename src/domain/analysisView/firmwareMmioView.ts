@@ -7,7 +7,7 @@ import {
   type FirmwareMmioAccess,
   type FirmwareMmioPeripheralGroup,
 } from "../firmware/firmwareMmio.js";
-import { boundedViewLimitations } from "./analysisViewCoverage.js";
+import { artifactReportContext } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   createAnalysisViewResultReader,
@@ -19,7 +19,6 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { anomalyRow, indexedRow, selectViewRows } from "./selectViewRows.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
 
 const SUMMARY_TOP_GROUP_LIMIT = 16;
 
@@ -139,9 +138,7 @@ export const projectFirmwareMmioView = (
     anomaly_count: r.anomalies.length,
   };
   const shared = {
-    ...viewParentIdentity(parent, "inspect_firmware_mmio"),
-    artifact: { path: r.artifact.path, sha256: r.artifact.sha256 },
-    limitations: boundedViewLimitations(parent, r.limitations),
+    ...artifactReportContext(parent, "inspect_firmware_mmio", r),
     unknowns: UNKNOWNS,
   };
   if (view.kind === "summary") {

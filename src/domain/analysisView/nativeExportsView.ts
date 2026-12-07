@@ -1,5 +1,4 @@
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import { hasUnpairedSurrogate } from "../../kernel/hasUnpairedSurrogate.js";
@@ -18,7 +17,7 @@ import {
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { nameFilter, namePrefixesSchema } from "./namePrefixFilter.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { boundedViewLimitations } from "./analysisViewCoverage.js";
+import { artifactReportContext } from "./analysisViewCoverage.js";
 import {
   indexedRow,
   filterSet,
@@ -148,9 +147,7 @@ export const projectNativeExportsView = (
     limitation_count: limitations.length,
   };
   const shared = {
-    ...viewParentIdentity(parent, "inspect_native_exports"),
-    artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
-    limitations: boundedViewLimitations(parent, limitations),
+    ...artifactReportContext(parent, "inspect_native_exports", report),
     unknowns:
       report.coverage.status === "complete"
         ? []

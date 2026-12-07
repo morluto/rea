@@ -1,5 +1,4 @@
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { pythonPycSchema } from "../python/pythonPyc.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
@@ -10,7 +9,7 @@ import {
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { boundedViewLimitations } from "./analysisViewCoverage.js";
+import { artifactReportContext } from "./analysisViewCoverage.js";
 import {
   filterSet,
   matchingViewFields,
@@ -71,12 +70,7 @@ export const projectPythonPycView = (
   const { code_objects, limitations, ...identity } = parsed.value;
   const summary = { ...identity, limitation_count: limitations.length };
   const shared = {
-    ...viewParentIdentity(parent, "inspect_python_pyc"),
-    artifact: {
-      path: identity.artifact.path,
-      sha256: identity.artifact.sha256,
-    },
-    limitations: boundedViewLimitations(parent, limitations),
+    ...artifactReportContext(parent, "inspect_python_pyc", parsed.value),
     unknowns: [],
   };
   if (view.kind === "summary")
