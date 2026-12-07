@@ -189,11 +189,8 @@ export const projectNativeExportsView = (
   const rows: readonly NativeExports["exports"][number][] = exports;
   const projectRow = (
     row: NativeExports["exports"][number],
-    source_index: number,
-  ) => ({
-    ...pickFields(row, columns),
-    source_index,
-  });
+    sourceIndex: number,
+  ) => indexedRow(pickFields(row, columns), sourceIndex);
   const matchesName = exportNameMatcher(view.names, view.name_prefixes);
   const selected = selectViewRows(rows, view, matchesName, projectRow, indices);
   return deliverPage(selected);
