@@ -583,6 +583,7 @@
 * **contracts:** share Evidence example construction ([#15526](https://github.com/morluto/rea/issues/15526)) ([a7039c7](https://github.com/morluto/rea/commit/a7039c73e59b1b8daa3e7984806b2ad3ec18946a))
 * **contracts:** share indexed schema traversal ([#15540](https://github.com/morluto/rea/issues/15540)) ([6efdece](https://github.com/morluto/rea/commit/6efdece1bf8c523909346ce5027be0251ee004c0))
 * **contracts:** share verified API document identity ([#15616](https://github.com/morluto/rea/issues/15616)) ([9decdc0](https://github.com/morluto/rea/commit/9decdc0e2f716418ba6e2d8abd85aadde6727c73))
+* count PyInstaller metadata roles in one pass ([#17847](https://github.com/morluto/rea/issues/17847)) ([b8a2275](https://github.com/morluto/rea/commit/b8a2275a2dbe50966f407bfde802c25d19a66d41))
 * count selector pairs directly ([#17678](https://github.com/morluto/rea/issues/17678)) ([205b0b6](https://github.com/morluto/rea/commit/205b0b6220598492051bb861fc3bf9c15c3815b5))
 * **cursor:** share plugin string field validation ([#16126](https://github.com/morluto/rea/issues/16126)) ([f6cd4c8](https://github.com/morluto/rea/commit/f6cd4c842bcaeddc5bf8b8ec47f6d83fc2f9616e))
 * **dates:** share Gregorian calendar day validation ([#15463](https://github.com/morluto/rea/issues/15463)) ([9630249](https://github.com/morluto/rea/commit/963024935e46743f08d273e31fc4811cf3327ddc))
