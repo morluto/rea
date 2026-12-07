@@ -554,6 +554,14 @@
     }
   },
   "src/tvPackage/TvPackageProvider.ts": {
+    "\"The XZ LZMA2 dictionary allowance\"": {
+      "class": "forwarding",
+      "reason": "Reports the XZ decoder's fixed LZMA2 dictionary ceiling using the maximum returned by the webOS parser."
+    },
+    "\"The tar extension header allowance\"": {
+      "class": "forwarding",
+      "reason": "Reports the tar reader's fixed extension-header count using the maximum returned by the webOS parser."
+    },
     "`The ${String(cause.failure.limit.maximum)}-byte derived package expansion allowance`": {
       "class": "derived",
       "reason": "Package expansion work is bounded by an allowance derived from the admitted package's size."

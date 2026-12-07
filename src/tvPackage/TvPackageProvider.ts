@@ -105,6 +105,32 @@ const tvFailureDialect = (
           ),
         });
       }
+      if (cause.failure.limit.name === "tar_extension_headers") {
+        return parseLimitConstraint(operation, "capacity", cause, {
+          path: input.path,
+          ...fixedAllowanceOptions(
+            "The tar extension header allowance",
+            "parser",
+            {
+              limit: cause.failure.limit.maximum,
+              unit: "headers",
+            },
+          ),
+        });
+      }
+      if (cause.failure.limit.name === "xz_dictionary_bytes") {
+        return parseLimitConstraint(operation, "memory", cause, {
+          path: input.path,
+          ...fixedAllowanceOptions(
+            "The XZ LZMA2 dictionary allowance",
+            "parser",
+            {
+              limit: cause.failure.limit.maximum,
+              unit: "bytes",
+            },
+          ),
+        });
+      }
       const parameter = (
         Object.keys(TV_PACKAGE_BUDGETS) as TvPackageBudget[]
       ).find((name) => name === cause.failure.limit.name);

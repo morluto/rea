@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { join } from "node:path";
-import { gzipSync } from "node:zlib";
+import { crc32, gzipSync } from "node:zlib";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect, it, vi } from "vitest";
 import { TvPackageService } from "./TvPackageService.js";
@@ -14,6 +14,12 @@ import {
 import * as expansionBudget from "../../domain/artifactExpansionBudget.js";
 import * as xmlDocument from "../../domain/xmlDocument.js";
 import * as webosParser from "../../tvPackage/WebosPackageParser.js";
+import { compressXz } from "../../compression/xzDecoder.js";
+import {
+  arArchive,
+  paxRecord,
+  tarArchive,
+} from "../../deb/DebPackage.fixture.js";
 
 const zip = async () => {
   const writer = new ZipWriter(new Uint8ArrayWriter());
@@ -24,41 +30,81 @@ const zip = async () => {
   return writer.close();
 };
 
-const ipk = () => {
-  const data = Buffer.from('{"id":"webos.app","title":"webOS"}');
-  const header = Buffer.alloc(512);
-  header.write("appinfo.json", 0);
-  header.write("0000644\0", 100);
-  header.write("0000000\0", 108);
-  header.write("0000000\0", 116);
-  header.write(data.length.toString(8).padStart(11, "0") + "\0", 124);
-  header.write("00000000000\0", 136);
-  header.fill(32, 148, 156);
-  header[156] = 48;
-  header.write("ustar\0", 257);
-  header.write(
-    header
-      .reduce((sum, byte) => sum + byte, 0)
-      .toString(8)
-      .padStart(6, "0") + "\0 ",
-    148,
-  );
-  const tar = gzipSync(
-    Buffer.concat([
-      header,
-      data,
-      Buffer.alloc((512 - (data.length % 512)) % 512),
-      Buffer.alloc(1024),
-    ]),
-  );
-  const arHeader = `${"data.tar.gz/".padEnd(16)}${"0".padEnd(12)}${"0".padEnd(6)}${"0".padEnd(6)}${"100644".padEnd(8)}${String(tar.length).padEnd(10)}\x60\n`;
-  return Buffer.concat([
-    Buffer.from("!<arch>\n"),
-    Buffer.from(arHeader),
-    tar,
-    ...(tar.length % 2 ? [Buffer.from("\n")] : []),
-  ]);
+const appInfo = {
+  name: "appinfo.json",
+  content: '{"id":"webos.app","title":"webOS"}',
 };
+
+const ipk = () =>
+  arArchive([{ name: "data.tar.gz", data: gzipSync(tarArchive([appInfo])) }]);
+
+it.each([
+  {
+    boundary: "tar_extension_headers",
+    maximum: 8,
+    unit: "headers",
+    name: "The tar extension header allowance",
+    artifact: () => {
+      const headers = Array.from({ length: 9 }, (_, index) => ({
+        name: `PaxHeaders/${String(index)}`,
+        type: "x",
+        content: paxRecord(`key${String(index)}`, "value"),
+      }));
+      return arArchive([
+        {
+          name: "data.tar.gz",
+          data: gzipSync(tarArchive([...headers, appInfo])),
+        },
+      ]);
+    },
+  },
+  {
+    boundary: "xz_dictionary_bytes",
+    maximum: 128 * 1024 * 1024,
+    required: 256 * 1024 * 1024,
+    unit: "bytes",
+    name: "The XZ LZMA2 dictionary allowance",
+    artifact: () => {
+      const data = Buffer.from(compressXz(tarArchive([appInfo])));
+      const blockStart = 12;
+      const checksumOffset = blockStart + (data[blockStart]! + 1) * 4 - 4;
+      // LZMA2 property 32 declares a 256 MiB dictionary.
+      data[blockStart + 4] = 32;
+      data.writeUInt32LE(
+        crc32(data.subarray(blockStart, checksumOffset)),
+        checksumOffset,
+      );
+      return arArchive([{ name: "data.tar.xz", data }]);
+    },
+  },
+])(
+  "reports the fixed webOS allowance for $boundary",
+  async ({ boundary, maximum, required, unit, name, artifact }) => {
+    const dir = await createTestTempDirectory("rea-tv-service-test-");
+    const service = new TvPackageService(new TvPackageProvider());
+    try {
+      const path = join(dir, "app.ipk");
+      await writeFile(path, artifact());
+      expect(await service.inspectWebos({ path })).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisResourceConstraintError",
+          reportedLimits: {
+            boundary,
+            maximum,
+            ...(required === undefined ? {} : { required }),
+          },
+          recovery: {
+            retryable: false,
+            fixedAllowance: { kind: "parser", name, limit: maximum, unit },
+          },
+        },
+      });
+    } finally {
+      await service.close();
+    }
+  },
+);
 
 it.each(["tizen", "webos"] as const)(
   "inspects %s and validates its summary projection",
