@@ -16,6 +16,7 @@ import {
   BinaryFormatFailure,
   rejectMalformedBinary as malformed,
   BinaryReader,
+  exactBinaryNumber as exact,
   BinaryResourceFailure,
   createFileMappingIndex,
   DEFAULT_NATIVE_STRUCTURE_BYTES,
@@ -66,12 +67,6 @@ export type ElfExportTableSelection =
       readonly reason: string;
       readonly issues: NativeExportIssue[];
     };
-
-const exact = (value: bigint, label: string): number => {
-  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
-    malformed(`${label} exceeds exact host precision`);
-  return Number(value);
-};
 
 /** The caller's export inventory and structural table budgets. */
 export interface ElfExportTableLimits {
