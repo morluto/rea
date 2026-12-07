@@ -149,6 +149,7 @@ export const DFM_STOP_REASONS = [
   "max_form_objects",
   "max_form_properties",
   "nesting_depth",
+  "max_handler_lookups",
 ] as const;
 export type DfmStopReason = (typeof DFM_STOP_REASONS)[number];
 /** Forms left unread when a later read of the inspection failed. */
@@ -168,7 +169,8 @@ export const dfmFormSchema = z.strictObject({
   bytes: uint,
   /**
    * `decoded`: the whole stream; `malformed`: decoding failed at `error`;
-   * `stopped`: a budget in `stop_reason` ended decoding; `not_decoded`: a
+   * `stopped`: a budget in `stop_reason` ended decoding or, for
+   * `max_handler_lookups`, event-handler binding; `not_decoded`: a
    * budget was spent by earlier forms, or (`inspection_failed`) the
    * inspection failed before this form was read and the report is the
    * failure's partial observation. Objects read before a stop or failure are

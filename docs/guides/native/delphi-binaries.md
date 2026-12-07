@@ -98,12 +98,21 @@ form reports its resource, file range and `status`:
 - `decoded`: the whole stream;
 - `malformed`: decoding failed at `error.offset`; the objects read before
   are kept;
-- `stopped`: `max_form_objects` or `max_form_properties` ran out
-  (`stop_reason`), or values nested deeper than 32 levels;
+- `stopped`: `max_form_objects`, `max_form_properties` or
+  `max_handler_lookups` ran out (`stop_reason`), or values nested deeper
+  than 32 levels;
 - `not_decoded`: an earlier form spent the budget.
 
 `max_form_properties` counts each property and each list element, set
 element and collection item, so a long list cannot outgrow it.
+
+`max_handler_lookups` (default 4194304) bounds the work of binding event
+handlers across all forms. Each step up a form class's parent chain and each
+class that declares a looked-up handler name counts once; a name no class
+declares, or one the form already looked up, costs nothing. When it runs out
+the form keeps its decoded objects and the handlers bound before the stop,
+and reports `stopped` with `stop_reason` `max_handler_lookups`. Later forms
+are still decoded, but bind only names no class declares.
 
 When a later read fails, for example because `max_file_bytes` runs out on a
 large form, the failure keeps the stages already read as its partial

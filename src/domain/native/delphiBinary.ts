@@ -56,6 +56,19 @@ export const DELPHI_FORM_PROPERTY_BUDGET = {
 } as const satisfies ParameterBudget;
 
 /**
+ * `max_handler_lookups`: class checks spent binding form event handlers
+ * across all forms. Each parent-chain step and each declaring class a handler
+ * name's lookup inspects costs one unit; a name no class declares, or one the
+ * form already looked up, costs nothing.
+ */
+export const DELPHI_HANDLER_LOOKUP_BUDGET = {
+  minimum: 1,
+  maximum: 67_108_864,
+  default_value: 4_194_304,
+  unit: "count",
+} as const satisfies ParameterBudget;
+
+/**
  * `max_package_entries`: PACKAGEINFO required-package and unit rows decoded.
  * The counts are signed 32-bit, so the resource alone does not bound them.
  */
@@ -114,6 +127,11 @@ export const inspectDelphiBinaryInputSchema = z.strictObject({
     DELPHI_FORM_PROPERTY_BUDGET,
   ).describe(
     "Maximum DFM properties to decode across all forms, each list element, set element and collection item included; decoding stops at the budget and reports the form as stopped",
+  ),
+  max_handler_lookups: parameterBudgetSchema(
+    DELPHI_HANDLER_LOOKUP_BUDGET,
+  ).describe(
+    "Maximum class checks to spend binding event handlers across all forms: each parent-chain step and each class that declares a looked-up handler name counts once. Binding stops at the budget, keeps the handlers bound before it and reports the form as stopped",
   ),
 });
 export type InspectDelphiBinaryInput = z.infer<
