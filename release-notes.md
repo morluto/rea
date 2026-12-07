@@ -1236,6 +1236,7 @@
 * reuse semantic label cache slot ([#17694](https://github.com/morluto/rea/issues/17694)) ([4cd5051](https://github.com/morluto/rea/commit/4cd505196005fef4fe467c37c927093610c6ca77))
 * reuse shared record guards ([#17618](https://github.com/morluto/rea/issues/17618)) ([ae7fdef](https://github.com/morluto/rea/commit/ae7fdefa85f3608c03ad0de8f8d0c7a4270f1a0f))
 * reuse source-map budget units ([#17731](https://github.com/morluto/rea/issues/17731)) ([96740c0](https://github.com/morluto/rea/commit/96740c04246ee0f2fbf20439db27c67b6f8634a3))
+* reuse summary construction for report-specific coverage counts ([#17873](https://github.com/morluto/rea/issues/17873)) ([17dd5a7](https://github.com/morluto/rea/commit/17dd5a7e2f0a496adee4c6f1670f980243afc505))
 * reuse task difficulty solve counts ([#17723](https://github.com/morluto/rea/issues/17723)) ([d10d294](https://github.com/morluto/rea/commit/d10d294b5ae83ba71f545b92c1d505f36fafc581))
 * reuse the CFG block index for duplicate detection ([#17834](https://github.com/morluto/rea/issues/17834)) ([909d44f](https://github.com/morluto/rea/commit/909d44fc8719e40999e1bc6cbb8cd70dbdf28ed0))
 * reuse the desktop diagnostic text bound ([#17654](https://github.com/morluto/rea/issues/17654)) ([0d07ab0](https://github.com/morluto/rea/commit/0d07ab06a896d68d6a66cfb53b338d7d3b03b423))
