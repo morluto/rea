@@ -25,6 +25,7 @@ import {
   AnalysisError,
   type AnalysisErrorOptions,
 } from "../domain/analysisErrorBase.js";
+import { selectedFileRequirement } from "../resources/StableArtifactFailure.js";
 import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import {
   cancelledBy,
@@ -125,6 +126,17 @@ const readLimit = (
   details,
 });
 
+/** The raisable input budget, with the catalog size the read already measured. */
+const measuredInputLimit = (
+  maximum: number,
+  cause: ArtifactReaderFailure,
+): { readonly limit?: AnalysisControlLimit } => {
+  const { limit } = budgetLimit("max_input_bytes", maximum);
+  return limit === undefined
+    ? {}
+    : { limit: { ...limit, ...selectedFileRequirement(cause) } };
+};
+
 /** The catalog read stopped at the caller's max_input_bytes. */
 const inputLimit =
   (maximum: number): FileSizeRefusal =>
@@ -139,7 +151,7 @@ const inputLimit =
       ...details,
       retryable: false,
       remediationAction: `The Unity Addressables catalog input allowance is ${String(maximum)} bytes. ${budgetRecovery("max_input_bytes", maximum)} max_report_bytes remains independent. Preserve the complete catalog; do not truncate required bytes.`,
-      ...budgetLimit("max_input_bytes", maximum),
+      ...measuredInputLimit(maximum, cause),
     });
   };
 

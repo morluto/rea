@@ -248,6 +248,10 @@ it.each([
       maximum: UNITY_ADDRESSABLES_BUDGET_MAXIMA[parameter],
       default_value: UNITY_ADDRESSABLES_BUDGET_DEFAULTS[parameter],
       applies_at: "next_call",
+      // The read measured the whole catalog, so its size is the known need.
+      ...(parameter === "max_input_bytes"
+        ? { required_value: bytes.length }
+        : {}),
     });
     const raised = await inspect({ path, [parameter]: 64 * 1024 * 1024 });
     if (!raised.ok) throw raised.error;
