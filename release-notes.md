@@ -1304,6 +1304,7 @@
 * share reference source basename parsing ([#17692](https://github.com/morluto/rea/issues/17692)) ([7573f7b](https://github.com/morluto/rea/commit/7573f7b832177d7d1fa02837bdeb66ccaee0d0b5))
 * share relationship comparison bucket handling ([#17703](https://github.com/morluto/rea/issues/17703)) ([6f9b4b5](https://github.com/morluto/rea/commit/6f9b4b5f97df5289f1849a4727bd92d9f6be710f))
 * share required open obligation predicate ([#17697](https://github.com/morluto/rea/issues/17697)) ([f03e945](https://github.com/morluto/rea/commit/f03e945a087a95e70b6fb28b2f589e1f994e43f3))
+* share retained artifact summary envelopes ([#17787](https://github.com/morluto/rea/issues/17787)) ([d1e396f](https://github.com/morluto/rea/commit/d1e396f0e01ebcfa9e9333341006d8da17ad2efc))
 * share retained source-map grouping keys ([#17741](https://github.com/morluto/rea/issues/17741)) ([70581c4](https://github.com/morluto/rea/commit/70581c41e6e0f0a9e00f293b302b8e75a237f244))
 * share runtime reconciliation counts ([#17680](https://github.com/morluto/rea/issues/17680)) ([82552dd](https://github.com/morluto/rea/commit/82552ddbed8bdfd740f3982d7e7e4997a09aad15))
 * share semantic graph bucket ordering ([#17704](https://github.com/morluto/rea/issues/17704)) ([46c1fe2](https://github.com/morluto/rea/commit/46c1fe25a2f9073b1f8eae58e42efb040a2f01fc))
