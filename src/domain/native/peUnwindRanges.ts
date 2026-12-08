@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { knownCoverageStatusSchema } from "../coverage.js";
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import {
@@ -153,11 +153,7 @@ export type PeUnwindEntry = z.infer<typeof peUnwindEntrySchema>;
 
 /** Static x64 exception-directory function ranges of one PE image. */
 export const peUnwindRangesSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   format: z.enum(["pe32", "pe32-plus"]),
   machine: uint,
   image_base: hexVa,
