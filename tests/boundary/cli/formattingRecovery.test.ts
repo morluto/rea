@@ -3,6 +3,7 @@ import { createCommandCli } from "../../support/cli/commandCli.js";
 import {
   captureOutput,
   captureResultOutput,
+  failingDestination,
 } from "../../support/cli/capturedOutput.js";
 import { Writable } from "node:stream";
 
@@ -223,11 +224,7 @@ describe("CLI formatting recovery outcomes", () => {
     const cause = new RangeError("Invalid string length");
     const output = createCliResultOutput(
       parseCliOutputArguments([]),
-      new Writable({
-        write(_chunk, _encoding, callback) {
-          callback(cause);
-        },
-      }),
+      failingDestination(cause),
     );
     await expect(
       output?.write(formattingFailureValue(cause), metadata),
@@ -241,11 +238,7 @@ describe("CLI formatting recovery outcomes", () => {
     const cause = new RangeError("Invalid string length");
     const output = createCliResultOutput(
       parseCliOutputArguments(["--json"]),
-      new Writable({
-        write(_chunk, _encoding, callback) {
-          callback(cause);
-        },
-      }),
+      failingDestination(cause),
     );
     await expect(
       output?.write({ result: "completed" }, { ...metadata }),
