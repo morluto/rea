@@ -2165,6 +2165,7 @@
 * **mcp:** share session inventory reads ([#17545](https://github.com/morluto/rea/issues/17545)) ([5d09201](https://github.com/morluto/rea/commit/5d092018161d5642339eea24471b4c586128b1b4))
 * **mcp:** share source publication recovery setup ([#16203](https://github.com/morluto/rea/issues/16203)) ([b911b39](https://github.com/morluto/rea/commit/b911b391e8b4ec975ca3c8a545baaf0d831cb560))
 * **mcp:** share source publication router fixtures ([#16526](https://github.com/morluto/rea/issues/16526)) ([e8ca68f](https://github.com/morluto/rea/commit/e8ca68f6371e36677ed950488dd5c8274ae115d5))
+* **mcp:** share structured replies in native view tests ([#18050](https://github.com/morluto/rea/issues/18050)) ([8bd2768](https://github.com/morluto/rea/commit/8bd276869dd7b570ac200dbca34bd6b3a216b531))
 * **mcp:** share summary Evidence envelope fixtures ([#16982](https://github.com/morluto/rea/issues/16982)) ([d2ab2d3](https://github.com/morluto/rea/commit/d2ab2d3de48b0e15681ffebed29bb9ef34deba67))
 * **mcp:** share Swift unclassified name expectations ([#17664](https://github.com/morluto/rea/issues/17664)) ([9f39fcb](https://github.com/morluto/rea/commit/9f39fcbd966fd28f3f9605a2f5b745a4abc0ec0e))
 * **mcp:** share synthetic browser console events ([#17643](https://github.com/morluto/rea/issues/17643)) ([aace543](https://github.com/morluto/rea/commit/aace5437f23ce2950f33a2815722192e62f0c4f6))
