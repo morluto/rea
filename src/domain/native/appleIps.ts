@@ -2,6 +2,7 @@ import type { FileSnapshotPartialObservation } from "../fileSnapshotObservation.
 import { z } from "zod";
 import { knownCoverageStatusSchema } from "../coverage.js";
 
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import {
@@ -368,11 +369,7 @@ const osVersionSchema = z
 
 /** Static Apple .ips crash-report inventory, read without execution. */
 export const appleIpsSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   metadata: metadataSchema,
   process: z.strictObject({
     name: z.string().nullable(),

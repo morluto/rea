@@ -5,6 +5,7 @@ import {
 import { z } from "zod";
 
 import { BinaryReader } from "../binaryContainer.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { coverageStatusSchema } from "../coverage.js";
@@ -311,11 +312,7 @@ const manifestSourceSchema = () =>
 
 /** Observed .vsix identity, manifests, and ZIP inventory; unknowns stay null. */
 export const vsixPackageSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   vsix_identity: z
     .strictObject({
       id: nullableText,
