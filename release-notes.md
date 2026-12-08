@@ -2375,6 +2375,7 @@
 * share CDP clock reply fixture ([#17746](https://github.com/morluto/rea/issues/17746)) ([4d1d785](https://github.com/morluto/rea/commit/4d1d7857ff1f6b74bf196883aa214cd169eb2217))
 * share CDP frame-tree sequence fixtures ([#17695](https://github.com/morluto/rea/issues/17695)) ([5d33f12](https://github.com/morluto/rea/commit/5d33f12faa41202a30cad4b7a79a3000d89b3a09))
 * share CLI normalized result reading ([#17724](https://github.com/morluto/rea/issues/17724)) ([2e58537](https://github.com/morluto/rea/commit/2e58537969ebbc4c82eff27c66bdf011e6c36df1))
+* share CLI result output capture ([#18088](https://github.com/morluto/rea/issues/18088)) ([3c4b5ed](https://github.com/morluto/rea/commit/3c4b5ed093ad5382d567286f89867877a3d06f4a))
 * share CLI selector run options ([#17993](https://github.com/morluto/rea/issues/17993)) ([1dcaf7d](https://github.com/morluto/rea/commit/1dcaf7d3d3e2070396e309cbc5e7a2be99beed02))
 * share CLI session status fixture setup ([#17982](https://github.com/morluto/rea/issues/17982)) ([079ae27](https://github.com/morluto/rea/commit/079ae27a336298135be3a304359dfcb3e41f3653))
 * share compact schema byte-count fixture ([#17844](https://github.com/morluto/rea/issues/17844)) ([86ce7a2](https://github.com/morluto/rea/commit/86ce7a2d2650c9197ff5c2f5f592d06ddbb3df59))
