@@ -2436,6 +2436,7 @@
 * reuse the ELF note fixture for AMDGPU metadata ([#18085](https://github.com/morluto/rea/issues/18085)) ([c02fd2c](https://github.com/morluto/rea/commit/c02fd2c47adf01d3c4198b68bda2cff7b7756d89))
 * reuse the IDA leaf graph row fixture ([#17730](https://github.com/morluto/rea/issues/17730)) ([52654a6](https://github.com/morluto/rea/commit/52654a6cedb6a09c39ad431f1475965e52fc555c))
 * reuse the MCP session availability reader ([#17969](https://github.com/morluto/rea/issues/17969)) ([cd5c870](https://github.com/morluto/rea/commit/cd5c870069d37f3846b74ff67bd546416aaf91f5))
+* reuse the OCI fixture index reader ([#18223](https://github.com/morluto/rea/issues/18223)) ([42d4db0](https://github.com/morluto/rea/commit/42d4db0ae7c4bec20ff3c60d5f5c11b0c54e6078))
 * reuse the ROM fixture SHA-256 helper ([#17777](https://github.com/morluto/rea/issues/17777)) ([d06d32b](https://github.com/morluto/rea/commit/d06d32b2a4bbce9e8b810a4ab7fe1f128110b006))
 * reuse the shared model digest fixture helper ([#18103](https://github.com/morluto/rea/issues/18103)) ([8d90b69](https://github.com/morluto/rea/commit/8d90b690de25a656beb54c54f6a719ebb9ea4927))
 * reuse the temporary ELF fixture writer ([#18220](https://github.com/morluto/rea/issues/18220)) ([e4dac4e](https://github.com/morluto/rea/commit/e4dac4ef068056f7f7847b1669572c9ebfe41cdd))
