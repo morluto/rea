@@ -1464,6 +1464,7 @@
 * share binary reader byte view construction ([#17959](https://github.com/morluto/rea/issues/17959)) ([469ad32](https://github.com/morluto/rea/commit/469ad3233f1a6c7710ffaabdfdd4b5028d6a2703))
 * share binary report failure messages ([#18167](https://github.com/morluto/rea/issues/18167)) ([d052711](https://github.com/morluto/rea/commit/d052711c3646c771525bca4b62b579b9542b275c))
 * share browser observation admission checks ([#17958](https://github.com/morluto/rea/issues/17958)) ([95c6907](https://github.com/morluto/rea/commit/95c69076ec6482e4ca7cba8d3fefce72fd580e1a))
+* share browser observation completion ([#18245](https://github.com/morluto/rea/issues/18245)) ([dbe9455](https://github.com/morluto/rea/commit/dbe9455af2af14631cb57dd4a61bc1583608e877))
 * share browser scenario completeness fields ([#17854](https://github.com/morluto/rea/issues/17854)) ([211d42e](https://github.com/morluto/rea/commit/211d42ee9c4678385cc32f8bdd68d59898914323))
 * share buffered artifact inspections ([#18019](https://github.com/morluto/rea/issues/18019)) ([7f02d0f](https://github.com/morluto/rea/commit/7f02d0fb16622be16cb0625217fe8e78bf85ac7a))
 * share byte entropy Evidence envelope assembly ([#18114](https://github.com/morluto/rea/issues/18114)) ([26d1e46](https://github.com/morluto/rea/commit/26d1e46532238379e51a5dbee4bff7c7359d66bd))
