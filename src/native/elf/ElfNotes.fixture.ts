@@ -1,33 +1,14 @@
 import { write16, write32, writeWord } from "../BinaryInteger.fixture.js";
 import { deflateSync, zstdCompressSync } from "node:zlib";
+import {
+  alignTo,
+  elfNote,
+  notePadding,
+} from "../../domain/elfRecords.fixture.js";
 
 const concat = (...parts: Buffer[]): Buffer => Buffer.concat(parts);
 
-const alignTo = (value: number, alignment: number): number =>
-  Math.ceil(value / alignment) * alignment;
-
-/** Effective namesz/descsz padding: 8 stays 8; 0, 1, 4, and other values use 4. */
-const notePadding = (declared: number): number => (declared === 8 ? 8 : 4);
-
-/** Encode one ELF note, padding name/descriptor to the table alignment. */
-export const elfNote = (
-  owner: string,
-  type: number,
-  descriptor: Buffer,
-  little = true,
-  alignment = 4,
-): Buffer => {
-  const name = Buffer.from(`${owner}\0`, "latin1");
-  const pad = notePadding(alignment);
-  const descOff = alignTo(12 + name.length, pad);
-  const bytes = Buffer.alloc(alignTo(descOff + descriptor.length, pad));
-  write32(bytes, 0, name.length, little);
-  write32(bytes, 4, descriptor.length, little);
-  write32(bytes, 8, type, little);
-  name.copy(bytes, 12);
-  descriptor.copy(bytes, descOff);
-  return bytes;
-};
+export { elfNote } from "../../domain/elfRecords.fixture.js";
 
 /** GNU NT_GNU_BUILD_ID note with a 20-byte descriptor. */
 export const gnuBuildIdNote = (
@@ -328,45 +309,25 @@ export const compressedElfNoteFixture = (
     (compressionType === 2 ? zstdCompressSync(names) : deflateSync(names));
   const compressionHeaderBytes = wide ? 24 : 12;
   const replacement = Buffer.alloc(compressionHeaderBytes);
-  if (little) replacement.writeUInt32LE(compressionType, 0);
-  else replacement.writeUInt32BE(compressionType, 0);
-  if (wide) {
-    if (little) {
-      replacement.writeBigUInt64LE(BigInt(names.length), 8);
-      replacement.writeBigUInt64LE(1n, 16);
-    } else {
-      replacement.writeBigUInt64BE(BigInt(names.length), 8);
-      replacement.writeBigUInt64BE(1n, 16);
-    }
-  } else {
-    if (little) {
-      replacement.writeUInt32LE(names.length, 4);
-      replacement.writeUInt32LE(1, 8);
-    } else {
-      replacement.writeUInt32BE(names.length, 4);
-      replacement.writeUInt32BE(1, 8);
-    }
-  }
+  write32(replacement, 0, compressionType, little);
+  writeWord(replacement, wide ? 8 : 4, names.length, bits, little);
+  writeWord(replacement, wide ? 16 : 8, 1, bits, little);
   const result = concat(
     image.subarray(0, namesOffset),
     replacement,
     compressed,
     image.subarray(namesOffset + namesSize),
   );
-  const writeWord = (offset: number, value: number) => {
-    if (wide) {
-      if (little) result.writeBigUInt64LE(BigInt(value), offset);
-      else result.writeBigUInt64BE(BigInt(value), offset);
-    } else if (little) result.writeUInt32LE(value, offset);
-    else result.writeUInt32BE(value, offset);
-  };
   const flagsAt = namesHeader + 8;
-  writeWord(flagsAt, word(flagsAt) | 0x800);
+  writeWord(result, flagsAt, word(flagsAt) | 0x800, bits, little);
   writeWord(
+    result,
     namesHeader + (wide ? 32 : 20),
     compressionHeaderBytes + compressed.length,
+    bits,
+    little,
   );
-  writeWord(namesHeader + (wide ? 48 : 32), 1);
+  writeWord(result, namesHeader + (wide ? 48 : 32), 1, bits, little);
   return result;
 };
 

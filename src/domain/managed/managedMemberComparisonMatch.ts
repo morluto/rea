@@ -1,3 +1,4 @@
+import { groupByNonNullKey } from "../appendToMapList.js";
 import type { ManagedComparisonScope } from "./managedMemberComparisonCoverage.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import {
@@ -238,13 +239,13 @@ const matchByKeys = <Item extends Declared>({
       round.remap === true
         ? ownerlessContested([openLeft, openRight], competitionKey)
         : new Set<string>();
-    const leftGroups = groupBy(
+    const leftGroups = groupByNonNullKey(
       round.remap === true
         ? remappable(openLeft, unpairedRight, competitionKey, remapContested)
         : openLeft.filter(declarable),
       round.key,
     );
-    const rightGroups = groupBy(
+    const rightGroups = groupByNonNullKey(
       round.remap === true
         ? remappable(openRight, unpairedLeft, competitionKey, remapContested)
         : openRight.filter(declarable),
@@ -322,8 +323,8 @@ const unresolvedSignatureAmbiguities = <Item extends Declared>(
 ): Ambiguous<Item>[] => {
   const key = (member: Keyed<Item>): string =>
     competitionIdentityKey(member, member.signatureId) ?? "";
-  const leftGroups = groupBy(left, key);
-  const rightGroups = groupBy(right, key);
+  const leftGroups = groupByNonNullKey(left, key);
+  const rightGroups = groupByNonNullKey(right, key);
   const groups: Ambiguous<Item>[] = [];
   for (const [signature, leftItems] of leftGroups) {
     const rightItems = rightGroups.get(signature);
@@ -417,21 +418,6 @@ const declaredCandidates = <Item extends Declared>(
     const key = competitionIdentityKey(member, keyOf(member));
     return key === null || !contested.has(key);
   };
-};
-
-const groupBy = <Item>(
-  items: readonly Item[],
-  keyOf: (item: Item) => string | null,
-): Map<string, readonly Item[]> => {
-  const grouped = new Map<string, Item[]>();
-  for (const item of items) {
-    const key = keyOf(item);
-    if (key === null) continue;
-    const bucket = grouped.get(key) ?? [];
-    bucket.push(item);
-    grouped.set(key, bucket);
-  }
-  return grouped;
 };
 
 /**

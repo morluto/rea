@@ -1,3 +1,4 @@
+import { strictLfRows } from "./desktopTextSyntax.js";
 import { hexDigitValue } from "../../kernel/hexDigitValue.js";
 import type { AptRepository } from "./desktopCapture.js";
 import { byteToHex } from "../../kernel/byteToHex.js";
@@ -346,28 +347,6 @@ const stanza = (
   };
 };
 
-/** Keep the position of undecodable lines without inserting replacement text. */
-function* sourceLines(text: string | Buffer): Generator<string | undefined> {
-  if (typeof text === "string") {
-    for (let start = 0; ;) {
-      const end = text.indexOf("\n", start);
-      yield text.slice(start, end === -1 ? text.length : end);
-      if (end === -1) return;
-      start = end + 1;
-    }
-  }
-  for (let start = 0; start <= text.length;) {
-    const end = text.indexOf(0x0a, start);
-    const line = text.subarray(start, end === -1 ? text.length : end);
-    // APT ignores the whole comment after its ASCII marker, even if its
-    // bytes do not decode. Keep it distinct from a blank line or an entry.
-    if (line[0] === 0x23) yield "#";
-    else yield isStrictUtf8(line) ? line.toString("utf8") : undefined;
-    if (end === -1) break;
-    start = end + 1;
-  }
-}
-
 const ONE_LINE_PREFIX = /^[ \t\r]*deb[ \t\v][ \t\v\f\r]*/u;
 
 /** APT cuts a one-line comment only outside unmatched square brackets. */
@@ -480,7 +459,7 @@ export const parseOneLineSources = (
   text: string | Buffer,
   file: string,
 ): readonly AptSourceStanza[] =>
-  [...sourceLines(text)].flatMap((line, index) => {
+  [...strictLfRows(text, true)].flatMap((line, index) => {
     if (line === undefined) return [];
     const source = withoutOneLineComment(line);
     const prefix = ONE_LINE_PREFIX.exec(source)?.[0];
@@ -556,7 +535,7 @@ export const deb822Paragraphs = (
     last = undefined;
     readable = true;
   };
-  for (const line of sourceLines(text)) {
+  for (const line of strictLfRows(text, true)) {
     if (line === undefined) {
       readable = false;
       continue;

@@ -1,3 +1,7 @@
+import {
+  readElfArtifact,
+  type ElfArtifactObservation,
+} from "./elfArtifactInspection.js";
 import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
 import { decodeLimit } from "../../domain/parseFailure.js";
 import {
@@ -5,7 +9,6 @@ import {
   projectStableArtifactFailure,
   ArtifactReaderFailure,
   completedStableArtifactStream,
-  withStableArtifactHandle,
   streamStableArtifact,
   type StableArtifactStream,
   artifactFilePrimaryFacts,
@@ -42,7 +45,6 @@ import { elfNoteLimitConstraint } from "./elfNoteLimitConstraint.js";
 import { elfReadBudgetLimit } from "../../domain/native/elfReadBudgets.js";
 
 const OPERATION = "inspect_elf_debug_link";
-const HEADER_PREFIX_BYTES = 4096;
 
 type SelectedField = "path" | "candidate_path";
 
@@ -64,35 +66,19 @@ export class ElfDebugLinkProvider implements ElfDebugLinkPort {
     let candidatePhase: CandidatePhase | undefined;
     let candidate: StableArtifactStream | undefined;
     let crc32 = 0;
-    let completedImage: ElfDebugLink | undefined;
-    let observedImage:
-      | { readonly sha256: string; readonly bytes: number }
-      | undefined;
+    const observedImage: ElfArtifactObservation<ElfDebugLink> = {};
     try {
       return await this.#resources.run(async () => {
         field = "path";
-        const image = await withStableArtifactHandle<ElfDebugLink>(
-          input.path,
-          input.max_file_bytes,
-          {
-            signal: options?.signal,
-            resourceScope: this.#resources,
-            retainBytes: (size) => Math.min(size, HEADER_PREFIX_BYTES),
-            onIdentity: (identity) => {
-              observedImage = identity;
-            },
-            onVerifiedResult: (value) => {
-              completedImage = value;
-            },
-          },
-          (handle) =>
+        const image = await readElfArtifact(
+          this.#resources,
+          input,
+          options,
+          observedImage,
+          (handle, artifact) =>
             parseElfDebugLinkFromHandle(
               handle,
-              {
-                path: input.path,
-                sha256: handle.sha256,
-                bytes: handle.size,
-              },
+              artifact,
               input,
               options?.signal,
             ),
@@ -141,17 +127,17 @@ export class ElfDebugLinkProvider implements ElfDebugLinkPort {
           input,
           candidate,
         );
-      else if (completedImage !== undefined) {
+      else if (observedImage.completed !== undefined) {
         retained =
           input.candidate_path === undefined
-            ? completedImage
-            : incompleteCandidateObservation(completedImage);
+            ? observedImage.completed
+            : incompleteCandidateObservation(observedImage.completed);
       }
       return err(
         elfDebugLinkFailure(cause, input, field, {
           retained,
           imageSnapshot:
-            candidatePhase === undefined ? observedImage : undefined,
+            candidatePhase === undefined ? observedImage.identity : undefined,
         }),
       );
     }

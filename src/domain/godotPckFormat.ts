@@ -1,4 +1,4 @@
-import { BinaryReader } from "./binaryContainer.js";
+import { BinaryReader, bufferView } from "./binaryContainer.js";
 
 /** Whether bytes start with a standalone Godot PCK header. */
 export const hasGodotPckHeader = (bytes: Uint8Array): boolean =>
@@ -17,13 +17,7 @@ export interface GodotPckHeaderFacts {
 }
 
 const pckReader = (bytes: Uint8Array): BinaryReader =>
-  new BinaryReader(
-    Buffer.isBuffer(bytes)
-      ? bytes
-      : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    true,
-    "godot-pck",
-  );
+  new BinaryReader(bufferView(bytes), true, "godot-pck");
 
 /** Decode declared fields after the caller admits a complete 20-byte header. */
 export const readGodotPckHeaderFacts = (

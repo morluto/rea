@@ -1,3 +1,4 @@
+import { jsonControlEscapeLength } from "./jsonStringByteLength.js";
 import { isImmutableJsonSnapshot } from "./immutableJson.js";
 
 /** Exact UTF-16 code units of a JSON string, including escaping and quotes. */
@@ -6,11 +7,7 @@ export const jsonStringCodeUnits = (value: string): number => {
   for (let index = 0; index < value.length; index += 1) {
     const code = value.charCodeAt(index);
     if (code === 34 || code === 92) length += 1;
-    else if (code < 32)
-      length +=
-        code === 8 || code === 9 || code === 10 || code === 12 || code === 13
-          ? 1
-          : 5;
+    else if (code < 32) length += jsonControlEscapeLength(code) - 1;
     else if (code >= 0xd800 && code <= 0xdfff) {
       const next = value.charCodeAt(index + 1);
       if (code <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) index += 1;

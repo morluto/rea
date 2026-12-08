@@ -13,9 +13,9 @@ import {
   type ApplicationFeatureTraceResult,
 } from "../javascript/javascriptFeatureTraceSchemas.js";
 import { ok } from "../result.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import {
   boundedViewMessages,
-  completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
@@ -305,18 +305,12 @@ export const projectFeatureTraceView = (
   };
   const context = traceContext(result);
   if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: {
-        ...context,
-        ...(result.semantic_discovery === undefined
-          ? {}
-          : { semantic_discovery: result.semantic_discovery }),
-        limitation_count: new Set(limitations).size,
-      },
-      coverage: completeWithinViewCoverage(1),
+    return completeSummaryView(shared, view, {
+      ...context,
+      ...(result.semantic_discovery === undefined
+        ? {}
+        : { semantic_discovery: result.semantic_discovery }),
+      limitation_count: new Set(limitations).size,
     });
   return ok(tracePage(result, view, { ...shared, ...context }));
 };

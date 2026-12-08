@@ -61,6 +61,14 @@ const analysisEnvelopeSchema = z.object({
 export const parseApplicationResult = (document: unknown) =>
   analysisEnvelopeSchema.parse(document).normalized_result;
 
+export const javascriptDirectoryCliArguments = (root: string): string[] => [
+  "analyze-javascript-application",
+  root,
+  "--artifact-format",
+  "directory",
+  "--json",
+];
+
 /** Analyze a path through the default CLI or MCP format detection. */
 export const analyzeJavaScriptPath = async (
   surface: "CLI" | "stdio MCP",
@@ -150,13 +158,7 @@ export const analyzeJavaScriptDirectoryWithMcpEvidence = async (
 ) => {
   const output = toolContract("analyze_javascript_application").outputSchema;
   const cliResponse = await cli.run({
-    arguments: [
-      "analyze-javascript-application",
-      root,
-      "--artifact-format",
-      "directory",
-      "--json",
-    ],
+    arguments: javascriptDirectoryCliArguments(root),
   });
   expect(cliResponse.exitCode).toBe(0);
   const cliEvidence = output.parse(cliResponse.json);

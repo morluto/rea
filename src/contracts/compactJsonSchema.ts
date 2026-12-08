@@ -18,6 +18,7 @@ import {
 const annotationKeys = new Set(["description", "examples", "default", "title"]);
 
 const definitionKeys = new Set(["$defs", "definitions"]);
+const resourceMetadataKeys = new Set(["$id", "$anchor", "$schema"]);
 // An empty schema accepts every JSON value. Kimi otherwise infers string.
 const jsonValueTypes = [
   "null",
@@ -100,7 +101,6 @@ const childSchemaPosition = (
 
 class BudgetedSchemaSerializer {
   readonly chunks: string[] = [];
-  resolved = true;
   private readonly active = new Map<JsonSchemaScope, Set<string>>();
 
   constructor(
@@ -137,13 +137,7 @@ class BudgetedSchemaSerializer {
     if (position !== "schema") return false;
     if ((mode === "siblings" || mode === "root-siblings") && key === "$ref")
       return true;
-    if (
-      definitionKeys.has(key) ||
-      key === "$id" ||
-      key === "$anchor" ||
-      key === "$schema"
-    )
-      return true;
+    if (definitionKeys.has(key) || resourceMetadataKeys.has(key)) return true;
     const isRoot = mode === "root" || mode === "root-siblings";
     return this.isStrippedAnnotation(key, isRoot);
   }
@@ -157,10 +151,7 @@ class BudgetedSchemaSerializer {
       if (!Object.hasOwn(value, key) || value[key] === undefined) continue;
       if (
         mode === "siblings" &&
-        (key === "$ref" ||
-          key === "$id" ||
-          key === "$anchor" ||
-          key === "$schema")
+        (key === "$ref" || resourceMetadataKeys.has(key))
       )
         continue;
       if (!this.isStrippedAnnotation(key, isRoot)) return true;
@@ -222,7 +213,6 @@ class BudgetedSchemaSerializer {
       Object.hasOwn(value, "$dynamicAnchor") ||
       Object.hasOwn(value, "$recursiveAnchor")
     ) {
-      this.resolved = false;
       return false;
     }
     if (!this.hasSchemaField(value, isRoot, "all"))
@@ -244,25 +234,18 @@ class BudgetedSchemaSerializer {
     isRoot: boolean,
   ): boolean {
     let scopeRefs = this.active.get(currentScope);
-    if (scopeRefs?.has(ref)) {
-      this.resolved = false;
-      return false;
-    }
+    if (scopeRefs?.has(ref)) return false;
     const target = this.references.resolve(currentScope, ref);
     if (
       target.kind !== "target" ||
       (this.strip && this.isStrippedTarget(currentScope, target.path))
     ) {
-      this.resolved = false;
       return false;
     }
     const siblings = this.hasSchemaField(value, isRoot, "siblings");
     // Draft 7 ignores siblings, while clients such as Ajv also apply them.
     // Do not label either interpretation an equivalent inline advertisement.
-    if (currentScope.dialect === "draft-07" && siblings) {
-      this.resolved = false;
-      return false;
-    }
+    if (currentScope.dialect === "draft-07" && siblings) return false;
     if (scopeRefs === undefined) {
       scopeRefs = new Set();
       this.active.set(currentScope, scopeRefs);
@@ -419,7 +402,7 @@ export const inlineWithinBudget = (
   const references = options?.references ?? new JsonSchemaReferences(root);
   const identity: Record<string, unknown> = {};
   let hasIdentity = false;
-  for (const key of ["$id", "$anchor", "$schema"] as const) {
+  for (const key of resourceMetadataKeys) {
     if (Object.hasOwn(root, key) && root[key] !== undefined) {
       identity[key] = root[key];
       hasIdentity = true;
@@ -433,10 +416,7 @@ export const inlineWithinBudget = (
     references,
     options?.stripAnnotations === true,
   );
-  if (
-    !serializer.visit(root, "schema", references.rootScope, true) ||
-    !serializer.resolved
-  )
+  if (!serializer.visit(root, "schema", references.rootScope, true))
     return undefined;
   const expanded: unknown = JSON.parse(serializer.chunks.join(""));
   if (!isSchemaObject(expanded)) return undefined;
