@@ -1,8 +1,7 @@
-import { completeSummaryView } from "./analysisViewBase.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { sourceToBundleComparisonResultSchema } from "../javascript/sourceToBundleComparisonSchemas.js";
-import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -11,10 +10,7 @@ import {
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
   matchingViewFields,
   pickFields,
@@ -206,11 +202,5 @@ export const projectSourceToBundleView = (
       total += row.candidates.length;
     }
   }
-  return ok({
-    kind: "source-to-bundle" as const,
-    view,
-    ...shared,
-    ...context,
-    ...selectedViewPage(view.offset, { rows: items, total }),
-  });
+  return selectedReportView(shared, view, context, { rows: items, total });
 };
