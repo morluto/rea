@@ -32,7 +32,7 @@ import {
   type PositionalArtifactEntries,
   type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
-import { strictUtf8Decoder } from "../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 
 const PACK_DIR_ENCRYPTED = 1;
 const PACK_REL_FILEBASE = 2;
@@ -40,8 +40,6 @@ const PACK_SPARSE_BUNDLE = 4;
 const PACK_FILE_ENCRYPTED = 1;
 const PACK_FILE_REMOVAL = 2;
 const DIRECTORY_CHUNK_BYTES = 64 * 1024;
-const UTF8 = strictUtf8Decoder("preserve");
-
 /** One descriptor, one validated directory, and bounded positional member reads. */
 export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMetadata> {
   override readonly format = "godot-pck" as const;
@@ -336,7 +334,7 @@ const pckMemberPath = (raw: Buffer): { sourcePath: string; path: string } => {
   while (end > 0 && raw[end - 1] === 0) end--;
   let sourcePath: string;
   try {
-    sourcePath = UTF8.decode(raw.subarray(0, end));
+    sourcePath = decodeStrictUtf8(raw.subarray(0, end), "preserve");
   } catch (cause: unknown) {
     throw malformedArtifact("godot-pck", "Godot PCK path is not valid UTF-8", {
       cause,

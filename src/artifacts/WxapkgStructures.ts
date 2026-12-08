@@ -20,7 +20,7 @@ import {
   type WxapkgIndexLayout,
   type WxapkgIndexLayoutFailure,
 } from "../domain/wxapkgFormat.js";
-import { strictUtf8Decoder } from "../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 
 /*
  * The member table is a flat name/offset/size row list read under
@@ -32,8 +32,6 @@ import { strictUtf8Decoder } from "../domain/strictUtf8.js";
 const MAX_MEMBER_NAME_BYTES = 64 * 1024;
 /** Detecting prefix covers the fixed header, table head and encrypted magic. */
 const HEADER_PREFIX_BYTES = 64;
-
-const UTF8 = strictUtf8Decoder("preserve");
 
 export const wxapkgFormatFailure = (detail: string): ArtifactReaderFailure =>
   malformedArtifact("wxapkg", `wxapkg is malformed: ${detail}`);
@@ -180,7 +178,10 @@ export const readWxapkgFileTable = async (
     budget.charge(512 + nameLength * 24, exhausted);
     let declaredPath: string;
     try {
-      declaredPath = UTF8.decode(table.subarray(cursor, cursor + nameLength));
+      declaredPath = decodeStrictUtf8(
+        table.subarray(cursor, cursor + nameLength),
+        "preserve",
+      );
     } catch (cause: unknown) {
       throw malformedArtifact(
         "wxapkg",
