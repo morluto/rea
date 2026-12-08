@@ -591,7 +591,10 @@ export class RawInventoryService {
     );
     const gapRanges = coverageGaps(examined, [...explained, ...padding]);
     let coverageTruncated = zeroRuns.truncated;
-    const retainedGapList = boundedList(gapRanges, MAX_RAW_INVENTORY_COVERAGE_RANGES);
+    const retainedGapList = boundedList(
+      gapRanges,
+      MAX_RAW_INVENTORY_COVERAGE_RANGES,
+    );
     const retainedGaps = retainedGapList.items;
     if (retainedGapList.omitted > 0) coverageTruncated = true;
     const gaps: RawInventory["coverage"]["gaps"] = [];
