@@ -150,38 +150,32 @@ export const goBinaryUnknowns = (
 } => {
   const info = report.build_info;
   const stringLiterals = report.string_literals;
-  return {
-    required: [GO_BINARY_RUNTIME_UNKNOWN],
-    values: [
-      GO_BINARY_RUNTIME_UNKNOWN,
-      ...(info === null
-        ? [
-            "Build information is unavailable; language and dependencies remain unknown.",
-          ]
-        : [
-            ...(info.module.complete
-              ? []
-              : [
-                  "Some module records were not parsed; consult the complete parent Evidence for original lines and bytes.",
-                ]),
-            ...(info.module.main === null
-              ? [
-                  "No main module was decoded; embedded dependency coverage remains unknown.",
-                ]
-              : []),
-          ]),
-      ...(stringLiterals === undefined
-        ? []
-        : [
-            "Recovered string_literals reflect static (ptr, len) pairs into read-only data; stack/immediate strings and runtime reachability remain unknown.",
-            ...(stringLiterals.truncated
-              ? [
-                  "Static (ptr, len) string_literals were truncated by item, aggregate-byte or scan budgets; additional candidates remain uninspected.",
-                ]
-              : []),
-          ]),
-    ],
-  };
+  const required = [GO_BINARY_RUNTIME_UNKNOWN];
+  const values = [...required];
+  if (info === null) {
+    values.push(
+      "Build information is unavailable; language and dependencies remain unknown.",
+    );
+  } else {
+    if (!info.module.complete)
+      values.push(
+        "Some module records were not parsed; consult the complete parent Evidence for original lines and bytes.",
+      );
+    if (info.module.main === null)
+      values.push(
+        "No main module was decoded; embedded dependency coverage remains unknown.",
+      );
+  }
+  if (stringLiterals !== undefined) {
+    values.push(
+      "Recovered string_literals reflect static (ptr, len) pairs into read-only data; stack/immediate strings and runtime reachability remain unknown.",
+    );
+    if (stringLiterals.truncated)
+      values.push(
+        "Static (ptr, len) string_literals were truncated by item, aggregate-byte or scan budgets; additional candidates remain uninspected.",
+      );
+  }
+  return { required, values };
 };
 
 /** Query the existing metadata owner's facts; never reopen or reinterpret a file. */
@@ -283,7 +277,7 @@ export const projectGoBinaryView = (
     Source extends Record<string, unknown>,
   >(
     request: Request,
-    rows: readonly Source[],
+    rows: readonly Source[] | null,
     matches: ((row: Source, index: number) => boolean) | undefined,
     fieldKeys: readonly (keyof Source & string)[],
   ) => {
@@ -291,14 +285,19 @@ export const projectGoBinaryView = (
       fields === undefined
         ? fieldKeys
         : fieldKeys.filter((key) => fields.has(key));
-    const selected = selectViewRows(
-      rows,
-      request,
-      matches,
-      (row, index) => ({ index, ...pickFields(row, selectedFields) }),
-      indices,
-    );
-    const { items, coverage } = selectedViewPage(request.offset, selected);
+    const { items, coverage } =
+      rows === null
+        ? { items: [], coverage: unavailableViewCoverage() }
+        : selectedViewPage(
+            request.offset,
+            selectViewRows(
+              rows,
+              request,
+              matches,
+              (row, index) => ({ index, ...pickFields(row, selectedFields) }),
+              indices,
+            ),
+          );
     const collection: Request["collection"] = request.collection;
     return ok({
       kind: "go" as const,
@@ -329,14 +328,7 @@ export const projectGoBinaryView = (
       literalFields.options,
     );
   }
-  if (info === null)
-    return ok({
-      kind: "go" as const,
-      view,
-      ...shared,
-      page: { collection: view.collection, rows: [] },
-      coverage: unavailableViewCoverage(),
-    });
+  if (info === null) return projectPage(view, null, undefined, []);
   if (view.collection === "dependencies")
     return projectPage(
       view,

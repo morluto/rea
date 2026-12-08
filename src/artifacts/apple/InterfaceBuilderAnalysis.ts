@@ -526,6 +526,10 @@ const finalizeHierarchyCoverage = (
     )
       ? "serialized_archive_content_unexamined"
       : null);
+  const perPath = (
+    counts: ReadonlyMap<string, number>,
+    describe: (count: number) => string,
+  ) => Array.from(counts, ([path, count]) => `${path}: ${describe(count)}`);
   const decodeCoverage = (facet: string, reason: string | null) => ({
     facet,
     status: reason === null ? ("complete" as const) : ("partial" as const),
@@ -610,26 +614,16 @@ const finalizeHierarchyCoverage = (
         : [
             `${unreportedInvalidArchives} additional archive decode failure diagnostic(s) were not retained; reporting is bounded to ${MAX_REPORTED_INVALID_ARCHIVES} paths.`,
           ]),
-      ...[...unknownDates].map(
-        ([path, count]) => `${path}: ${unknownDateLimitation(count)}`,
-      ),
-      ...[...datePrecisionOverlaps].map(([path, count]) => {
-        return `${path}: ${binaryDatePrecisionOverlapLimitation(count)}`;
-      }),
-      ...[...unknownScalars].map(
-        ([path, count]) => `${path}: ${unknownScalarLimitation(count)}`,
-      ),
+      ...perPath(unknownDates, unknownDateLimitation),
+      ...perPath(datePrecisionOverlaps, binaryDatePrecisionOverlapLimitation),
+      ...perPath(unknownScalars, unknownScalarLimitation),
       ...[...duplicateKeys].flatMap(([path, repeated]) =>
         plistDuplicateKeyLimitations(repeated).map(
           (limitation) => `${path}: ${limitation}`,
         ),
       ),
-      ...[...nonFiniteReals].map(
-        ([path, count]) => `${path}: ${nonFiniteRealLimitation(count)}`,
-      ),
-      ...[...negativeZeroReals].map(
-        ([path, count]) => `${path}: ${negativeZeroRealLimitation(count)}`,
-      ),
+      ...perPath(nonFiniteReals, nonFiniteRealLimitation),
+      ...perPath(negativeZeroReals, negativeZeroRealLimitation),
       ...[...counts.omissionCounts]
         .sort(([left], [right]) => left.localeCompare(right))
         .map(

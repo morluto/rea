@@ -87,7 +87,10 @@ field in `parameter`, its effective value, range and default, and
 effective value 1 if the blob contains more than one node.
 
 The reservation count also uses `max_properties`. CLI flags use kebab case,
-for example `--max-nodes 16384`. View pages contain at most 256 rows.
+for example `--max-nodes 16384`. View pages contain at most 256 rows and may
+return fewer to fit the analysis-view byte budget. Follow `coverage.next_offset`
+to continue with the same limit. A row that exceeds the view budget by itself is
+returned alone if it fits the adapter's response limit.
 
 ## Verification
 

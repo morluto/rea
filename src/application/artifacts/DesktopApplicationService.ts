@@ -36,7 +36,6 @@ export class DesktopApplicationService {
         },
         invalidOutputMessage:
           "Directory inspection changed the selected root or returned malformed facts.",
-        toParameters: (input) => input,
         validateReport: (report, parameters) =>
           report.root.path === parameters.path,
         buildEvidence: (report, identity, parameters) =>

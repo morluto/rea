@@ -13,7 +13,7 @@ import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  selectedViewPage,
 } from "./analysisViewCoverage.js";
 import {
   matchingViewFields,
@@ -217,7 +217,6 @@ export const projectSourceToBundleView = (
     view,
     ...shared,
     ...context,
-    items,
-    coverage: pageViewCoverage(view.offset, items.length, total),
+    ...selectedViewPage(view.offset, { rows: items, total }),
   });
 };

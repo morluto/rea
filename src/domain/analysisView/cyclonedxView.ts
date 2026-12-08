@@ -409,9 +409,7 @@ const projectSizedDocument = (
   AnalysisError
 > => {
   const unknowns = boundedViewMessages(
-    report.artifact.file_name === undefined
-      ? [...unknownValues, FILE_NAME_UNKNOWN]
-      : unknownValues,
+    unknownValues,
     parent.evidenceId,
     "unknowns",
     report.artifact.file_name === undefined

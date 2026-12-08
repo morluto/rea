@@ -596,19 +596,16 @@ export const inventoryCompressedArchive = (
       }),
     );
   const archiveLimit = Math.max(0, Math.floor(maximum));
+  let decoded = bytes;
   if (compression === "gzip-cpio-odc") {
     const inflated = gunzipBounded(bytes, archiveLimit);
     if (!inflated.ok) return inflated;
-    return inventoryParsedArchive(
-      compression,
-      parseCpioOdcPrefix(inflated.value, remainingMembers, packageMaxMembers),
-      inflated.value.length,
-    );
-  }
-  if (bytes.length > archiveLimit) return err(cpioArchiveLimit(archiveLimit));
+    decoded = inflated.value;
+  } else if (bytes.length > archiveLimit)
+    return err(cpioArchiveLimit(archiveLimit));
   return inventoryParsedArchive(
     compression,
-    parseCpioOdcPrefix(bytes, remainingMembers, packageMaxMembers),
-    bytes.length,
+    parseCpioOdcPrefix(decoded, remainingMembers, packageMaxMembers),
+    decoded.length,
   );
 };

@@ -1,12 +1,8 @@
 import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
-import { isAbsolute } from "node:path";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { ElfDependenciesPort } from "../../ports/binaryDiagnostics/ElfDependenciesPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import {
-  AnalysisInputError,
-  AnalysisOutputError,
-} from "../../domain/analysisErrorCore.js";
+import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 import type { Evidence } from "../../domain/evidence.js";
 import { observedFileEvidence } from "../observedFileEvidence.js";
 import {
@@ -48,16 +44,6 @@ export class ElfDependenciesService {
       options?.signal,
     );
     if (!input.ok) return input;
-    if (!isAbsolute(input.value.path))
-      return err(
-        new AnalysisInputError(OPERATION, undefined, [
-          {
-            path: ["path"],
-            reason: "invalid_format",
-            message: "Expected an absolute filesystem path on this host.",
-          },
-        ]),
-      );
     const parameters = callerAnalysisParameters(rawInput)(input.value);
     const result = await this.provider.inspect(input.value, options);
     const source = result.ok ? result.value : result.error.partialObservation;

@@ -1,12 +1,14 @@
-import { Budget } from "../budget.js";
-import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
+import type { ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
   xmlChildrenNamed,
   xmlFirstChildNamed,
   xmlFirstChildTrimmedText,
 } from "../xmlDocument.js";
-import { readSvdDeviceElement } from "./firmwareSvdXml.js";
+import {
+  createSvdExpansionCharge,
+  readSvdDeviceElement,
+} from "./firmwareSvdXml.js";
 import {
   DEFAULT_SVD_EXPANDED_CHARS,
   DEFAULT_SVD_XML_NODES,
@@ -87,25 +89,11 @@ export const parseSvdInterruptMap = (
   // long name repeated by many duplicate declarations costs work linear in
   // the document rather than name length times declaration count.
   const boundByPeripheral = new Map<string, Map<number, Set<string>>>();
-  const expandedBudget = new Budget(maxExpandedChars);
-
-  const chargeExpandedChars = (
-    chars: number,
-  ): SvdInterruptParseError | null => {
-    const required = expandedBudget.used + chars;
-    if (!expandedBudget.tryCharge(chars)) {
-      return decodeLimit(
-        "cmsis-svd",
-        `CMSIS-SVD interrupt metadata expands beyond ${String(maxExpandedChars)} characters`,
-        {
-          name: "max_svd_expanded_chars",
-          maximum: maxExpandedChars,
-          required,
-        },
-      );
-    }
-    return null;
-  };
+  const chargeExpandedChars = createSvdExpansionCharge(
+    maxExpandedChars,
+    () =>
+      `CMSIS-SVD interrupt metadata expands beyond ${String(maxExpandedChars)} characters`,
+  );
 
   const appendSkipped = (
     parts: readonly string[],

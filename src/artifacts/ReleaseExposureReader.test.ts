@@ -1,4 +1,5 @@
 import { WEB_SOURCE_MAP_LIMITS } from "../domain/sourceMapLimits.js";
+import { sourceMapFixture } from "../../scripts/fixtures/releaseExposure.mjs";
 import { writeMinimalElfHeader } from "../../tests/fixtures/nativeHeaders.js";
 import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
@@ -563,16 +564,7 @@ describe("ReleaseExposureReader member reads", () => {
 
   it("inflates a compressed source map instead of scanning compressed bytes", async () => {
     const root = await createTestTempDirectory("rea-release-exposure-deflate-");
-    const map = Buffer.from(
-      JSON.stringify({
-        version: 3,
-        file: "app.js",
-        sources: ["app.js"],
-        names: [],
-        mappings: "",
-        sourcesContent: [`export const secret = "${PLANTED_SOURCE}";\n`],
-      }),
-    );
+    const map = embeddedSourceMap();
     const bundle = dotnetBundleFixture([
       { path: "app.js.map", bytes: map, compressed: true },
     ]);
@@ -4190,17 +4182,7 @@ describe("ReleaseExposureReader cleanup-bearing read failures", () => {
   });
 });
 
-const embeddedSourceMap = (): Buffer =>
-  Buffer.from(
-    JSON.stringify({
-      version: 3,
-      file: "app.js",
-      sources: ["app.js"],
-      names: [],
-      mappings: "",
-      sourcesContent: [`export const secret = "${PLANTED_SOURCE}";\n`],
-    }),
-  );
+const embeddedSourceMap = (): Buffer => sourceMapFixture(PLANTED_SOURCE);
 
 const asarArchive = (
   files: readonly { readonly name: string; readonly bytes: Buffer }[],

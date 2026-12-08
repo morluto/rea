@@ -169,28 +169,6 @@ export const buildInterfaceBuilderAnalysis = (input: {
     let hierarchyTruncated = false;
     const objectNodeId = (objectId: string): string =>
       graphId("object", [objectId]);
-    const addEdge = (
-      edge: (typeof edges)[number],
-      isHierarchy: boolean,
-    ): void => {
-      if (
-        isHierarchy
-          ? hierarchyEdgeCount >= input.limits.max_objects
-          : connectionEdgeCount >= input.limits.max_connections * 3
-      ) {
-        truncated = true;
-        if (isHierarchy) {
-          hierarchyTruncated = true;
-          documentOmittedHierarchyEdges += 1;
-        } else {
-          documentOmittedConnections += 1;
-        }
-        return;
-      }
-      edges.push(edge);
-      if (isHierarchy) hierarchyEdgeCount += 1;
-      else connectionEdgeCount += 1;
-    };
     const connect = (
       category: "hierarchy" | "connection",
       id: string,
@@ -201,23 +179,24 @@ export const buildInterfaceBuilderAnalysis = (input: {
       reason?: string,
     ) => {
       const isHierarchy = category === "hierarchy";
-      if (!nodes.has(from)) {
-        truncated = true;
-        if (isHierarchy) {
-          hierarchyTruncated = true;
-          documentOmittedHierarchyEdges += 1;
-        } else {
-          documentOmittedConnections += 1;
-          connectionObjectLimit = true;
-        }
-        return;
-      }
-      const evidence = evidenceFor(description);
-      const unresolvedEndpoint = to !== null && !nodes.has(to);
-      if (unresolvedEndpoint) {
+      const missingSource = !nodes.has(from);
+      const unresolvedEndpoint =
+        !missingSource && to !== null && !nodes.has(to);
+      const omit =
+        missingSource ||
+        (isHierarchy
+          ? hierarchyEdgeCount >= input.limits.max_objects
+          : connectionEdgeCount >= input.limits.max_connections * 3);
+      if (omit || unresolvedEndpoint) {
         truncated = true;
         if (isHierarchy) hierarchyTruncated = true;
-        else connectionObjectLimit = true;
+        else if (missingSource || unresolvedEndpoint)
+          connectionObjectLimit = true;
+      }
+      if (omit) {
+        if (isHierarchy) documentOmittedHierarchyEdges += 1;
+        else documentOmittedConnections += 1;
+        return;
       }
       const endpoint =
         unresolvedEndpoint || to === null
@@ -230,10 +209,15 @@ export const buildInterfaceBuilderAnalysis = (input: {
                 : (reason ?? "destination_unresolved"),
             }
           : { to, relation, resolution: "observed" as const };
-      addEdge(
-        { id, from, ...endpoint, evidence, limitations: [] },
-        isHierarchy,
-      );
+      edges.push({
+        id,
+        from,
+        ...endpoint,
+        evidence: evidenceFor(description),
+        limitations: [],
+      });
+      if (isHierarchy) hierarchyEdgeCount += 1;
+      else connectionEdgeCount += 1;
     };
     let hierarchyCount = 0;
     let documentOmittedHierarchyNodes = 0;

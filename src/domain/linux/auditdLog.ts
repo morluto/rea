@@ -1,6 +1,6 @@
 import type { auditdLogMetadataSchema } from "../formatMetadata/androidAndSystemMetadata.js";
 import type { ReadonlySchemaOutput } from "../formatMetadata/primitives.js";
-import { AuditLogLines } from "./auditLogLines.js";
+import { AuditLogLines, auditLogFileSizeLimit } from "./auditLogLines.js";
 import { createHash } from "node:crypto";
 
 import { boundedList } from "../boundedList.js";
@@ -647,12 +647,5 @@ export const hasAuditdLogRecord = (prefix: Uint8Array): boolean => {
 export const createAuditdLogDecoder = (
   fileBytes: number,
 ): Result<RegionDecoder<AuditdLogInventory>, RegionDecodeFailure> =>
-  Number.isSafeInteger(fileBytes) &&
-  fileBytes >= 0 &&
-  fileBytes <= AUDITD_LOG_MAX_FILE_BYTES
-    ? ok(new AuditdLogScanner())
-    : err({
-        kind: "limit",
-        message: `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(AUDITD_LOG_MAX_FILE_BYTES)}-byte (4 GiB) ceiling`,
-        boundary: "file-size",
-      });
+  auditLogFileSizeLimit(fileBytes, AUDITD_LOG_MAX_FILE_BYTES) ??
+  ok(new AuditdLogScanner());

@@ -182,12 +182,11 @@ const collectSharedHandlers = (
   return groups;
 };
 
-const summarizeSvdBindings = (options: {
-  readonly supplied: boolean;
-  readonly activeIrqNumbers: readonly number[];
-  readonly svdMap: ReadonlyMap<number, SvdIrqLookupEntry>;
-}) => {
-  const { supplied, activeIrqNumbers, svdMap } = options;
+const summarizeSvdBindings = (
+  options: Pick<ParseFirmwareVectorTableOptions, "svdSupplied" | "svdMap">,
+  activeIrqNumbers: readonly number[],
+) => {
+  const { svdSupplied: supplied, svdMap } = options;
   if (!supplied) {
     return {
       supplied: false,
@@ -444,11 +443,7 @@ const buildRiscvVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
     // Every slot with a jump target is an active target.
     recognized_riscv_slot_count: recognizedSlots,
     shared_handler_groups: collectSharedHandlers(activeTargets),
-    svd_interrupts: summarizeSvdBindings({
-      supplied: options.svdSupplied,
-      activeIrqNumbers: activeIrqs,
-      svdMap: options.svdMap,
-    }),
+    svd_interrupts: summarizeSvdBindings(options, activeIrqs),
     anomalies: ctx.anomalies,
     limitations,
   };
@@ -506,12 +501,7 @@ const buildArmArVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
     arm_ar_slots: slots,
     recognized_arm_ar_slot_count: activeTargets.length,
     shared_handler_groups: collectSharedHandlers(activeTargets),
-    svd_interrupts: {
-      supplied: options.svdSupplied,
-      mapped_irq_count: 0,
-      ambiguous_irq_count: 0,
-      unmapped_active_irq_count: 0,
-    },
+    svd_interrupts: summarizeSvdBindings(options, []),
     anomalies,
     limitations,
   };
@@ -597,11 +587,7 @@ const buildAvrVectorReport = (
     avr_slots: decoded.slots,
     recognized_avr_slot_count: decoded.activeTargets.length,
     shared_handler_groups: collectSharedHandlers(decoded.activeTargets),
-    svd_interrupts: summarizeSvdBindings({
-      supplied: options.svdSupplied,
-      activeIrqNumbers: decoded.activeIrqs,
-      svdMap: options.svdMap,
-    }),
+    svd_interrupts: summarizeSvdBindings(options, decoded.activeIrqs),
     anomalies,
     limitations,
   };
@@ -662,11 +648,7 @@ const buildM68kVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
     m68k_entries: decoded.entries,
     active_m68k_entry_count: decoded.activeTargets.length,
     shared_handler_groups: collectSharedHandlers(decoded.activeTargets),
-    svd_interrupts: summarizeSvdBindings({
-      supplied: options.svdSupplied,
-      activeIrqNumbers: decoded.activeIrqs,
-      svdMap: options.svdMap,
-    }),
+    svd_interrupts: summarizeSvdBindings(options, decoded.activeIrqs),
     anomalies,
     limitations,
   };
@@ -734,11 +716,7 @@ const buildArmVectorReport = (
     arm_entries: entries,
     active_arm_entry_count: activeTargets.length,
     shared_handler_groups: collectSharedHandlers(activeTargets),
-    svd_interrupts: summarizeSvdBindings({
-      supplied: options.svdSupplied,
-      activeIrqNumbers: activeIrqs,
-      svdMap: options.svdMap,
-    }),
+    svd_interrupts: summarizeSvdBindings(options, activeIrqs),
     anomalies,
     limitations: ctx.limitations,
   };

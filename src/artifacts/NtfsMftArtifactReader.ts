@@ -1,3 +1,4 @@
+import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
 import type { Readable } from "node:stream";
 
 import type { ArtifactFormatMetadata } from "../domain/artifactFormatMetadata.js";
@@ -11,7 +12,6 @@ import {
   ArtifactReaderFailure,
   malformedArtifact,
   type ArtifactEntry,
-  type ArtifactReaderTraversal,
 } from "../resources/index.js";
 import {
   PositionalArtifactReader,
@@ -33,10 +33,6 @@ export class NtfsMftArtifactReader extends PositionalArtifactReader<ArtifactForm
     super(path, "$MFT stream", admitted);
   }
 
-  formatMetadata(): ArtifactFormatMetadata | undefined {
-    return this.snapshotMetadata(structuredClone);
-  }
-
   override async open(
     entry: ArtifactEntry,
     _signal?: AbortSignal,
@@ -53,7 +49,7 @@ export class NtfsMftArtifactReader extends PositionalArtifactReader<ArtifactForm
     const image = await this.#decode(signal);
     return {
       entries: [],
-      coverage: coverageOf(image.limitations),
+      coverage: readerCoverageFromLimitations(image.limitations),
       formatMetadata: ntfsMftMetadataSchema.parse(image.metadata),
     };
   }
@@ -109,8 +105,3 @@ export class NtfsMftArtifactReader extends PositionalArtifactReader<ArtifactForm
         );
   }
 }
-
-const coverageOf = (limitations: readonly string[]): ArtifactReaderTraversal =>
-  limitations.length === 0
-    ? { status: "complete", limitations: [] }
-    : { status: "unknown", limitations };

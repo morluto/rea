@@ -14,7 +14,7 @@ import {
 import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
 import type { AnalysisViewRetention } from "../analysisView/AnalysisViewRetention.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import { executeMappedArtifactInspection } from "../ArtifactInspectionExecution.js";
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
 
 const OPERATION = "inspect_esp_nvs";
@@ -89,7 +89,7 @@ export class EspNvsService {
     let resolvedProviderInput: EspNvsProviderInput | undefined;
     let completeReport: EspNvsReport | undefined;
 
-    const inspected = await executeArtifactInspection(
+    const inspected = await executeMappedArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectEspNvsRequestSchema,

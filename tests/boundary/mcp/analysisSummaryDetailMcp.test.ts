@@ -1,3 +1,4 @@
+import { textBytes } from "../../support/mcp/toolResult.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { byteEntropySchema } from "../../../src/domain/native/byteEntropy.js";
@@ -82,12 +83,6 @@ const readRetainedView = (
       view,
     },
   });
-
-const textBytes = (content: unknown): number => {
-  const [first] = Array.isArray(content) ? content : [];
-  if (first?.type !== "text") throw new Error("Missing MCP text result");
-  return Buffer.byteLength(String(first.text));
-};
 
 it("returns the summary of complete Evidence retained for later views", async () => {
   const client = await connect(true);
