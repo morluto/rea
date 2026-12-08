@@ -2443,6 +2443,7 @@
 * reuse the OCI fixture index reader ([#18223](https://github.com/morluto/rea/issues/18223)) ([42d4db0](https://github.com/morluto/rea/commit/42d4db0ae7c4bec20ff3c60d5f5c11b0c54e6078))
 * reuse the ROM fixture SHA-256 helper ([#17777](https://github.com/morluto/rea/issues/17777)) ([d06d32b](https://github.com/morluto/rea/commit/d06d32b2a4bbce9e8b810a4ab7fe1f128110b006))
 * reuse the shared model digest fixture helper ([#18103](https://github.com/morluto/rea/issues/18103)) ([8d90b69](https://github.com/morluto/rea/commit/8d90b690de25a656beb54c54f6a719ebb9ea4927))
+* reuse the shared SHA-256 helper ([#18229](https://github.com/morluto/rea/issues/18229)) ([6e51c2e](https://github.com/morluto/rea/commit/6e51c2ebbbf390b57d9b22de812b069eaee333ee))
 * reuse the temporary ELF fixture writer ([#18220](https://github.com/morluto/rea/issues/18220)) ([e4dac4e](https://github.com/morluto/rea/commit/e4dac4ef068056f7f7847b1669572c9ebfe41cdd))
 * reuse the workflow fixture executor ([#17763](https://github.com/morluto/rea/issues/17763)) ([c4eadaf](https://github.com/morluto/rea/commit/c4eadaf3bc6cec9cf3d37545ea228ef3b2ad0a08))
 * reuse UniFFI return buffer fixtures ([#17766](https://github.com/morluto/rea/issues/17766)) ([19181cd](https://github.com/morluto/rea/commit/19181cd318b18a9024a57eac9decc88aac776c6e))
