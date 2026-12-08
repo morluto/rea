@@ -1,5 +1,6 @@
 import { BinaryReader } from "../binaryContainer.js";
 import type { TargetFailureOf, TruncatedExtent } from "../targetFailure.js";
+import type { UnaccountedBytes } from "../unaccountedBytes.js";
 import {
   hasJvmClassHeader,
   isJvmClassFile,
@@ -556,14 +557,6 @@ export const fatSliceOverlapReason = (
 ): string =>
   `Mach-O slices ${overlap[0].index} and ${overlap[1].index} overlap.`;
 
-/** Bytes of a universal container that neither its FAT table nor any slice explains. */
-export interface FatUnaccountedBytes {
-  readonly bytes: number;
-  readonly ranges: number;
-  /** Start of the first unaccounted range; null when every byte is accounted. */
-  readonly firstOffset: number | null;
-}
-
 /**
  * Measure the bytes of a universal container outside its FAT table and every
  * slice. lipo places each slice at the first offset its declared alignment
@@ -579,7 +572,7 @@ export const fatUnaccountedBytes = (
     readonly size: number;
     readonly alignmentExponent: number | null;
   }[],
-): FatUnaccountedBytes => {
+): UnaccountedBytes => {
   const ordered = [...slices].sort((a, b) => a.offset - b.offset);
   // Without the table extent only gaps between or after slices are measurable.
   let reach = tableEnd ?? ordered[0]?.offset ?? fileSize;
