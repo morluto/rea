@@ -1,8 +1,9 @@
-import { insideArtifact } from "./artifactRange.js";
+import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { ElfUnwindRangesPort } from "../../ports/binaryDiagnostics/ElfUnwindRangesPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import type { Evidence } from "../../domain/evidence.js";
+import { observedFileEvidence } from "../observedFileEvidence.js";
 import { elfObjectTypeName } from "../../domain/native/elfNotes.js";
 import {
   elfEhPointerEncodingName,
@@ -42,7 +43,6 @@ export class ElfUnwindRangesService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "ELF unwind provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: (report, parameters) =>
           report.artifact.path === parameters.path &&
           validReport(
@@ -54,29 +54,15 @@ export class ElfUnwindRangesService {
           ),
         buildEvidence: (value, identity, parameters) => {
           const architecture = elfArchitecture(value.machine);
-          const locations = [
-            { kind: "artifact-path" as const, path: value.artifact.path },
-            ...rangesOf(value).map((range) => ({
-              kind: "file-offset-range" as const,
-              start: range.offset,
-              end: range.offset + range.bytes,
-            })),
-          ];
-          return createEvidence(
-            {
-              path: value.artifact.path,
-              format: "elf",
-              sha256: value.artifact.sha256,
-              ...(architecture === undefined ? {} : { architecture }),
-            },
+          return observedFileEvidence(
+            value,
             identity,
+            OPERATION,
+            parameters,
+            rangesOf(value).map(artifactRangeLocation),
             {
-              operation: OPERATION,
-              parameters,
-              result: value,
-              confidence: "observed",
-              limitations: value.limitations,
-              locations,
+              format: "elf",
+              ...(architecture === undefined ? {} : { architecture }),
             },
           );
         },

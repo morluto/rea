@@ -10,6 +10,7 @@ import {
   type ArtifactReaderLimitsInput,
 } from "../domain/artifactReaderLimits.js";
 import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
+import { callerSelectedRootFormat } from "../domain/targetFormats.js";
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
 import { runtimeAsarHeaderAdmission } from "../config/runtimeAnalysisSettings.js";
@@ -21,6 +22,7 @@ import {
   ArtifactResourceScope,
   withArtifactTargetIdentity,
   translateArtifactFailure,
+  outputDirectoryAdmissionRefusal,
 } from "../resources/index.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
@@ -65,14 +67,12 @@ import { interfaceBuilderLimitsSchema } from "../domain/apple/interfaceBuilderGr
 import { err, ok, type Result } from "../domain/result.js";
 import { artifactCapabilities } from "./ArtifactProviderMetadata.js";
 import { ARTIFACT_GRAPH_PROVIDER } from "../domain/investigationProviders.js";
-import {
-  createEvidence,
-  type EvidenceSubjectTarget,
-} from "../domain/evidence.js";
+import type { EvidenceSubjectTarget } from "../domain/evidence.js";
 import { binaryTargetSelection } from "../domain/targetIdentity.js";
 import type { ArtifactInventoryResult } from "../domain/artifactGraph.js";
 import {
   artifactInventorySubject,
+  createArtifactInventoryEvidence,
   type ArtifactInventorySubject as InventorySubject,
 } from "../domain/artifactInventoryEvidence.js";
 import { freezeJsonSnapshot } from "../domain/immutableJson.js";
@@ -481,7 +481,14 @@ class ArtifactClient implements AnalysisClient {
             resourceScope: this.#resourceScope,
           },
           options?.signal,
-        );
+        ).catch((cause: unknown) => {
+          // A refused destination is the caller's output_root, not the archive.
+          throw outputDirectoryAdmissionRefusal(
+            "extract_artifact",
+            "output_root",
+            cause,
+          );
+        });
         return ok(
           createAnalysisExecution(result, ARTIFACT_GRAPH_PROVIDER, {
             rawResult: null,
@@ -637,6 +644,7 @@ class ArtifactClient implements AnalysisClient {
       selectedPath: this.target.artifactSelectedPath,
       resourceScope: this.#resourceScope,
       espFlashSelection: espFlashSelection(this.target),
+      selectedRootFormat: callerSelectedRootFormat(this.target.format),
       ...inventoryRuntimeOptions(
         this.environment,
         this.settings,
@@ -666,6 +674,7 @@ const inventoryRuntimeOptions = (
   asarHeaderAdmission: runtimeAsarHeaderAdmission(environment, settings),
   ...(options?.signal === undefined ? {} : { signal: options.signal }),
   integrity: parsed.integrity_policy,
+  requestedReaderLimits: parsed.artifact_limits,
   ...policy.readerLimits(parsed.artifact_limits),
 });
 
@@ -778,25 +787,14 @@ const inspectInventory = async (
   });
   // The freshly parsed inventory is exclusively owned here. Sealing it lets
   // the nested Evidence share it instead of cloning and re-digesting it.
-  const inventoryResult = freezeJsonSnapshot(
-    await inventory(inventoryParameters),
-  );
+  const inventoryResult = await inventory(inventoryParameters);
   const { subject, rootImage: image } = describe(inventoryResult);
   // Sealed at creation, the nested Evidence is borrowed when the session
   // records it as a source, rather than parsed and digested again.
-  const inventoryEvidence = createEvidence(
+  const inventoryEvidence = createArtifactInventoryEvidence(
     subject,
-    ARTIFACT_GRAPH_PROVIDER,
-    {
-      operation: "inventory_artifact",
-      parameters: inventoryParameters,
-      result: inventoryResult,
-      rawResult: null,
-      limitations: inventoryResult.limitations,
-      // The nested inventory already names every occurrence's logical path.
-      locations: [],
-    },
-    { immutable: true },
+    inventoryParameters,
+    inventoryResult,
   );
   // The returned execution and its Evidence then reuse this owned report.
   const result = freezeJsonSnapshot(

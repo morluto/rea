@@ -16,11 +16,13 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import {
+  boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage,
 } from "./analysisViewCoverage.js";
 import {
   analysisViewInputError,
+  invalidAnalysisViewOperation,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
@@ -87,14 +89,8 @@ export const projectCommandObservationView = (
     parent.operation !== "gdb_console" &&
     parent.operation !== "inspect_with_objdump"
   )
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source", "operation"],
-          reason: "invalid_value",
-          message: "Unsupported command-observation operation.",
-        },
-      ]),
+    return invalidAnalysisViewOperation(
+      "Unsupported command-observation operation.",
     );
   const parameters = jsonValueSchema.safeParse(parent.parameters ?? null);
   if (!parameters.success)
@@ -129,11 +125,7 @@ export const projectCommandObservationView = (
     source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,
     source_parameters: parameters.data,
     coverage: completeWithinViewCoverage(1),
-    limitations: boundedViewMessages(
-      parent.limitations,
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent),
     unknowns: boundedViewMessages(
       [
         "This retained command observation does not establish current target state or global analysis coverage.",

@@ -10,7 +10,7 @@ const connect = async () => {
   const { client } = await createApplicationMcpHarness({
     serverOptions: { browserObservation: new CdpBrowserProvider() },
   });
-  const call = listedEvidenceCaller(client, (await client.listTools()).tools);
+  const { call } = await listedEvidenceCaller(client);
   const page = {
     cdp_endpoint: browser.endpoint,
     allowed_origins: [browser.allowedOrigin],

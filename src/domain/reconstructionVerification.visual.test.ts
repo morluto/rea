@@ -1,3 +1,4 @@
+import { completeCapture } from "./browserCompleteness.fixture.js";
 import { describe, expect, it } from "vitest";
 
 import { createEvidence, type Evidence } from "./evidence.js";
@@ -57,23 +58,10 @@ const screenshot = (
       viewport: { width, height: 1 },
       artifact: createWebScreenshotArtifact(Buffer.from(bytes, "base64")),
       completeness: {
+        ...completeCapture(),
         status: limited ? "attach_limited" : "complete_within_window",
         conditions: [limited ? "attach_limited" : "complete_within_window"],
-        policy_filtered_sections: [],
         attach_limited_sections: limited ? ["screenshot"] : [],
-        truncated_sections: [],
-        unavailable_sections: [],
-        excluded: [],
-        dropped_events: {
-          scripts: 0,
-          network_requests: 0,
-          console_events: 0,
-          websocket_connections: 0,
-          websocket_frames: 0,
-          webmcp_tools: 0,
-          timeline_events: 0,
-          total: 0,
-        },
       },
       limitations: limited ? [unverifiedDocument] : [],
     },

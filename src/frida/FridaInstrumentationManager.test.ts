@@ -84,7 +84,10 @@ class FakeScript implements Script {
 }
 
 class FakeSession implements Session {
-  readonly detached = signal<() => void>();
+  readonly detached =
+    signal<
+      (reason: unknown, crash: { readonly summary?: unknown } | null) => void
+    >();
   readonly scripts: FakeScript[] = [];
   nextPayload: unknown = { event: "loaded" };
   nextDescription = "script loaded";
@@ -130,12 +133,16 @@ class FakeSession implements Session {
       throw new Error("session detach failed");
     }
     for (const script of this.scripts) script.isDestroyed = true;
-    this.markDetached();
+    this.markDetached("application-requested");
   }
 
-  markDetached(): void {
+  /** Emit Frida's detach signal with the arguments Frida passes. */
+  markDetached(
+    reason: unknown = "process-terminated",
+    crash: { readonly summary?: unknown } | null = null,
+  ): void {
     this.detachedState = true;
-    this.detached.emit();
+    this.detached.emit(reason, crash);
   }
 
   markDetachedWithoutSignal(): void {
@@ -368,6 +375,8 @@ describe("FridaInstrumentationManager", () => {
     expect(started.value.pid).toBe(512);
     expect(bindings.device.attachedTargets).toEqual([512]);
     expect(started.value.state).toBe("detached");
+    // The signal fired before REA subscribed, so no reason reached REA.
+    expect(started.value.detachment).toEqual({ reason: "unobserved" });
     expect(manager.status(started.value.sessionId)?.state).toBe("detached");
     await manager.closeSession(started.value.sessionId);
   });
@@ -1028,6 +1037,47 @@ describe("FridaInstrumentationManager", () => {
 
     expect(retry.ok).toBe(true);
     expect(script.isDestroyed).toBe(true);
+    expect(bindings.removedRemote).toEqual(["127.0.0.1:27042"]);
+  });
+
+  it("keeps a remote device while a script stays retained after the session detached", async () => {
+    const bindings = new FakeDeviceManager();
+    const manager = new FridaInstrumentationManager({
+      deviceManager: bindings,
+    });
+    const started = await manager.startSession({
+      mode: "attach",
+      remote: { address: "127.0.0.1:27042" },
+      pid: 512,
+    });
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    const loaded = await manager.loadScript(started.value.sessionId, {
+      sourceKind: "inline",
+      source: "send('ready');",
+    });
+    expect(loaded.ok).toBe(true);
+    const script = bindings.device.session.scripts[0];
+    if (script === undefined) throw new Error("missing fixture script");
+    // Both release passes of the first close fail, so the script stays
+    // retained although the parent session detached.
+    const disconnect = script.message.disconnect;
+    let disconnectFailures = 2;
+    script.message.disconnect = (handler) => {
+      if (disconnectFailures-- > 0) throw new Error("disconnect failed");
+      disconnect(handler);
+    };
+
+    const firstClose = await manager.closeSession(started.value.sessionId);
+
+    expect(firstClose.ok).toBe(false);
+    expect(bindings.device.session.isDetached()).toBe(true);
+    expect(manager.status(started.value.sessionId)?.scripts).toHaveLength(1);
+    expect(bindings.removedRemote).toEqual([]);
+
+    const retry = await manager.closeSession(started.value.sessionId);
+
+    expect(retry.ok).toBe(true);
     expect(bindings.removedRemote).toEqual(["127.0.0.1:27042"]);
   });
 });
@@ -1877,6 +1927,61 @@ it("drains startup when the provider loader initiates shutdown", async () => {
   expect(manager.status(started.value.sessionId)).toBeUndefined();
 });
 
+it("refuses work on a detached session with status-then-close recovery, not a new session", async () => {
+  const { bindings, manager, started } = await startLocalAttachedSession();
+  if (!started.ok) throw started.error;
+  const { sessionId } = started.value;
+  const loaded = await manager.loadScript(sessionId, {
+    sourceKind: "inline",
+    source: 'send("before detach")',
+  });
+  if (!loaded.ok) throw loaded.error;
+  bindings.device.session.scripts[0]?.message.emit(
+    { type: "send", payload: "before detach" },
+    null,
+  );
+  bindings.device.session.markDetached("process-terminated", {
+    summary: "Process crashed: Bad access due to invalid address",
+  });
+  const recovery = `Call frida_session_status with session_id ${sessionId} to read its remaining messages, then close_frida_session to release it. Call start_frida_session to instrument the target again.`;
+  for (const result of [
+    await manager.resumeSession(sessionId),
+    await manager.loadScript(sessionId, { sourceKind: "inline", source: "" }),
+  ])
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisCapabilityUnavailableError",
+        remediationAction: recovery,
+        message: expect.stringContaining("(process-terminated)"),
+      },
+    });
+  // The detached session is still held, so status returns the messages
+  // captured before the detach and close keeps working.
+  expect(manager.status(sessionId)).toMatchObject({
+    state: "detached",
+    detachment: {
+      reason: "process-terminated",
+      crashSummary: "Process crashed: Bad access due to invalid address",
+    },
+    messages: expect.arrayContaining([
+      expect.objectContaining({ payload: "before detach" }),
+    ]),
+  });
+  expect(await manager.closeSession(sessionId)).toMatchObject({ ok: true });
+});
+
+it("keeps Frida's crash summary complete", async () => {
+  const { bindings, manager, started } = await startLocalAttachedSession();
+  if (!started.ok) throw started.error;
+  const summary = `Process crashed: ${"x".repeat(10_000)}`;
+  bindings.device.session.markDetached("process-terminated", { summary });
+  expect(
+    manager.status(started.value.sessionId)?.detachment?.crashSummary,
+  ).toBe(summary);
+  await manager.closeAll();
+});
+
 it("names the unknown session or script ID it rejects", async () => {
   const { manager, started } = await startLocalAttachedSession();
   if (!started.ok) throw started.error;
@@ -1894,7 +1999,14 @@ it("names the unknown session or script ID it rejects", async () => {
   ])
     expect(result).toMatchObject({
       ok: false,
-      error: { _tag: "AnalysisInputError", issues: [sessionIssue] },
+      error: {
+        _tag: "AnalysisInputError",
+        issues: [sessionIssue],
+        // A well-formed ID is not a schema problem; recovery names the lifecycle.
+        conformsToInputContract: true,
+        remediationAction:
+          "Use a session_id that start_frida_session returned in this server process; close_frida_session releases a session's ID. Call start_frida_session to begin a new session.",
+      },
     });
   expect(
     await manager.unloadScript(started.value.sessionId, missing),

@@ -14,6 +14,7 @@ import { userInfo } from "node:os";
 import { parse } from "yaml";
 import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 
+import { PRODUCT_IDENTITY } from "../../../src/identity.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import {
@@ -21,6 +22,14 @@ import {
   removeTestWorkspace,
 } from "../../support/workspace/workspaceFixture.js";
 
+const ownedPackageArgsLine = `    args: [-y, ${PRODUCT_IDENTITY.packageName}, mcp]`;
+const hermesSetupArgs = (mode: "--dry-run" | "--yes") => [
+  "setup",
+  "--client",
+  "hermes",
+  mode,
+  "--json",
+];
 let sharedHome = "";
 
 beforeAll(async () => {
@@ -68,7 +77,7 @@ for (const [version, keyStyle] of [
         "timestamp: 2026-10-14T00:00:00.123456+08:00\n";
       const original =
         settings +
-        "mcp_servers:\n  rea:\n    command: rea\n    args: [mcp]\n    env:\n" +
+        `mcp_servers:\n  rea:\n    command: npx\n${ownedPackageArgsLine}\n    env:\n` +
         Object.entries(environment)
           .map(
             ([key, value]) =>
@@ -141,8 +150,8 @@ cliTest(
       "# Caller configuration",
       "mcp_servers:",
       "  rea: # Registration explanation",
-      "    command: rea # Launcher explanation",
-      "    args: [mcp]",
+      "    command: npx # Launcher explanation",
+      ownedPackageArgsLine,
       "    env:",
       "      CALLER_SETTING: keep exactly",
       "    # Curated for this client.",
@@ -243,13 +252,7 @@ cliTest(
           HERMES_HOME: " ${REA_CLIENT_PROFILE_HOME}/profile ",
         },
       });
-    const planned = await run([
-      "setup",
-      "--client",
-      "hermes",
-      "--dry-run",
-      "--json",
-    ]);
+    const planned = await run(hermesSetupArgs("--dry-run"));
     expect(planned.exitCode, planned.stdout).toBe(0);
     expect(planned.json).toMatchObject({
       status: "planned",
@@ -262,13 +265,7 @@ cliTest(
     });
     expect(await readFile(config, "utf8")).toBe(original);
     await expect(access(skill)).rejects.toMatchObject({ code: "ENOENT" });
-    const applied = await run([
-      "setup",
-      "--client",
-      "hermes",
-      "--yes",
-      "--json",
-    ]);
+    const applied = await run(hermesSetupArgs("--yes"));
     expect(applied.exitCode, applied.stdout).toBe(0);
     expect(applied.json).toMatchObject({ status: "ready" });
     expect(parse(await readFile(config, "utf8"))).toMatchObject({
@@ -297,13 +294,7 @@ cliTest(
       healthy: true,
       identity: { skill: { state: "aligned" } },
     });
-    const repeat = await run([
-      "setup",
-      "--client",
-      "hermes",
-      "--yes",
-      "--json",
-    ]);
+    const repeat = await run(hermesSetupArgs("--yes"));
     expect(repeat.json).toMatchObject({ status: "ready", appliedActions: [] });
     const uninstall = await run(["uninstall", "--json"]);
     expect(uninstall.exitCode, uninstall.stdout).toBe(0);
@@ -352,13 +343,7 @@ for (const selection of ["default", "custom", "suffix", "explicit"] as const) {
                   : undefined,
           },
         });
-      const plan = await run([
-        "setup",
-        "--client",
-        "hermes",
-        "--dry-run",
-        "--json",
-      ]);
+      const plan = await run(hermesSetupArgs("--dry-run"));
       expect(plan.exitCode, plan.stdout).toBe(0);
       expect(plan.json).toMatchObject({
         status: "planned",
@@ -369,13 +354,7 @@ for (const selection of ["default", "custom", "suffix", "explicit"] as const) {
           }),
         ]),
       });
-      const applied = await run([
-        "setup",
-        "--client",
-        "hermes",
-        "--yes",
-        "--json",
-      ]);
+      const applied = await run(hermesSetupArgs("--yes"));
       expect(applied.exitCode, applied.stdout).toBe(0);
       expect(parse(await readFile(config, "utf8"))).toMatchObject({
         mcp_servers: {
@@ -415,9 +394,9 @@ for (const selection of ["default", "custom", "suffix", "explicit"] as const) {
             ]),
           },
         });
-        expect(
-          (await run(["setup", "--client", "hermes", "--yes", "--json"])).json,
-        ).toMatchObject({ appliedActions: [] });
+        expect((await run(hermesSetupArgs("--yes"))).json).toMatchObject({
+          appliedActions: [],
+        });
         expect((await run(["uninstall", "--json"])).exitCode).toBe(0);
         expect(parse(await readFile(config, "utf8"))).toEqual(parse(original));
         await expect(access(skill)).rejects.toMatchObject({ code: "ENOENT" });
@@ -486,7 +465,7 @@ for (const selection of [
         await writeFile(join(profile, "config.yaml"), "model: native-coder\n");
       }
       const plan = await cli.run({
-        arguments: ["setup", "--client", "hermes", "--dry-run", "--json"],
+        arguments: hermesSetupArgs("--dry-run"),
         cwd: home,
         environment: {
           USERPROFILE: home,
@@ -595,7 +574,7 @@ for (const layout of ["symlinked-default", "escaping-prefix"] as const) {
         // default home no longer redirects the plan to the native profile.
         const selected = root;
         const plan = await cli.run({
-          arguments: ["setup", "--client", "hermes", "--dry-run", "--json"],
+          arguments: hermesSetupArgs("--dry-run"),
           cwd: home,
           environment: {
             USERPROFILE: home,
@@ -676,7 +655,7 @@ for (const name of ["missing", "deleted", "ghost", "../escape", "root"]) {
           cwd: home,
           environment: { USERPROFILE: home, HERMES_HOME: root },
         });
-      const setup = ["setup", "--client", "hermes", "--yes", "--json"];
+      const setup = hermesSetupArgs("--yes");
       const rejected = await run(setup);
       expect(rejected.exitCode).not.toBe(0);
       expect(rejected.json).toMatchObject({
@@ -796,13 +775,7 @@ cliTest.skipIf(process.platform === "win32")(
           REA_HERMES_PROFILE: override,
         },
       });
-    const planned = await run([
-      "setup",
-      "--client",
-      "hermes",
-      "--dry-run",
-      "--json",
-    ]);
+    const planned = await run(hermesSetupArgs("--dry-run"));
     expect(planned.exitCode, planned.stdout).toBe(0);
     expect(planned.json).toMatchObject({
       status: "planned",
@@ -815,9 +788,9 @@ cliTest.skipIf(process.platform === "win32")(
     });
     expect(await readFile(config, "utf8")).toBe(original);
     await expect(access(skill)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(
-      (await run(["setup", "--client", "hermes", "--yes", "--json"])).json,
-    ).toMatchObject({ status: "ready" });
+    expect((await run(hermesSetupArgs("--yes"))).json).toMatchObject({
+      status: "ready",
+    });
     expect(parse(await readFile(config, "utf8"))).toMatchObject({
       model: "custom",
       mcp_servers: {
@@ -835,9 +808,10 @@ cliTest.skipIf(process.platform === "win32")(
       healthy: true,
       identity: { skill: { state: "aligned" } },
     });
-    expect(
-      (await run(["setup", "--client", "hermes", "--yes", "--json"])).json,
-    ).toMatchObject({ status: "ready", appliedActions: [] });
+    expect((await run(hermesSetupArgs("--yes"))).json).toMatchObject({
+      status: "ready",
+      appliedActions: [],
+    });
     expect((await run(["uninstall", "--json"])).exitCode).toBe(0);
     expect(parse(await readFile(config, "utf8"))).toEqual(parse(original));
     await expect(access(skill)).rejects.toMatchObject({ code: "ENOENT" });
@@ -858,7 +832,7 @@ cliTest(
         cwd: home,
         environment: { USERPROFILE: home, HERMES_HOME: override },
       });
-    const setup = await run(["setup", "--client", "hermes", "--yes", "--json"]);
+    const setup = await run(hermesSetupArgs("--yes"));
     expect(setup.exitCode).not.toBe(0);
     expect(setup.json).toMatchObject({
       status: "needs_human",

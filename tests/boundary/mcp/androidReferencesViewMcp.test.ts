@@ -2,10 +2,10 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import type { AndroidAnalysisPort } from "../../../src/ports/android/AndroidAnalysisPort.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
 import { ok } from "../../../src/domain/result.js";
+import { availableFixtureProvider } from "../../fixtures/analysisExecution.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
-import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
+import { listedEvidenceCaller } from "../../support/mcp/listedEvidenceCaller.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 
@@ -60,9 +60,7 @@ const connect = async (count: number) => {
   const path = join(root, "probe.apk");
   await writeOrderedZip(path, ["AndroidManifest.xml", "classes.dex"]);
   const provider: AndroidAnalysisPort = {
-    async inspectAvailability() {
-      return { status: "available", code: null, reason: null, diagnostics: {} };
-    },
+    inspectAvailability: async () => availableFixtureProvider(),
     async close() {},
     async execute(_target, request) {
       if (request.operation !== "trace_android_references")
@@ -75,20 +73,7 @@ const connect = async (count: number) => {
     // These cases cover the budget's choice for an omitted detail.
     testDelivery: "budgeted",
   });
-  const definitions = (await client.listTools()).tools;
-  const reply = async (name: string, args: Record<string, unknown>) => {
-    const definition = definitions.find((tool) => tool.name === name);
-    if (definition === undefined) throw new Error(`Missing tool ${name}`);
-    return client.callTool(
-      { name, arguments: args },
-      { toolDefinition: withCanonicalOutputSchema(definition) },
-    );
-  };
-  const call = async (name: string, args: Record<string, unknown>) => {
-    const result = await reply(name, args);
-    expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
-    return parseEvidence(result.structuredContent);
-  };
+  const { call, reply } = await listedEvidenceCaller(client);
   return { call, reply, target: { path, class_name: "com.example.Player" } };
 };
 

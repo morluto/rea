@@ -40,6 +40,13 @@ export const PE_IMPORTS_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+/** Provider identity for execution-free UniFFI interface recovery from library exports. */
+export const UNIFFI_LIBRARY_PROVIDER = Object.freeze({
+  id: "rea-uniffi-library",
+  name: "REA UniFFI library reader",
+  version: "1",
+} as const);
+
 /** Provider identity for portable, execution-free Shell Link decoding. */
 export const WINDOWS_SHORTCUT_PROVIDER = Object.freeze({
   id: "rea-windows-shortcut",
@@ -64,6 +71,13 @@ export const ELF_NOTES_PROVIDER = Object.freeze({
 export const DWARF_UNITS_PROVIDER = Object.freeze({
   id: "rea-dwarf-units",
   name: "REA DWARF compile-unit parser",
+  version: "1",
+} as const);
+
+/** Provider identity for portable, execution-free native toolchain marker search. */
+export const NATIVE_TOOLCHAIN_PROVIDER = Object.freeze({
+  id: "rea-native-toolchain",
+  name: "REA native toolchain marker search",
   version: "1",
 } as const);
 
@@ -233,6 +247,12 @@ export const PE_UNWIND_RANGES_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+export const MACHO_FUNCTION_STARTS_PROVIDER = Object.freeze({
+  id: "rea-macho-function-starts",
+  name: "REA Mach-O function-start parser",
+  version: "1",
+} as const);
+
 export const PE_LOAD_CONFIG_PROVIDER = Object.freeze({
   id: "rea-pe-load-config",
   name: "REA PE TLS/load-config parser",
@@ -257,5 +277,31 @@ export const RELEASE_EXPOSURE_PROVIDER = Object.freeze({
 export const BINARY_HARDENING_PROVIDER = Object.freeze({
   id: "rea-binary-hardening",
   name: "REA binary hardening parser",
+  version: "1",
+} as const);
+
+export const ESP_NVS_PROVIDER = Object.freeze({
+  id: "rea-esp-nvs",
+  name: "REA ESP-IDF NVS partition decoder",
+  version: "1",
+} as const);
+
+/** Provider identity for portable firmware CPU, endianness, and load-base candidate inspection. */
+export const FIRMWARE_ARCHITECTURE_CANDIDATES_PROVIDER = Object.freeze({
+  id: "rea-firmware-architecture-candidates",
+  name: "REA firmware architecture candidate scanner",
+  version: "1",
+} as const);
+
+/** Provider identity for portable literal-pool and split-immediate firmware MMIO disassembly. */
+export const FIRMWARE_MMIO_PROVIDER = Object.freeze({
+  id: "rea-firmware-mmio",
+  name: "REA firmware MMIO access disassembler",
+  version: "1",
+} as const);
+
+export const FIRMWARE_VECTOR_TABLE_PROVIDER = Object.freeze({
+  id: "rea-firmware-vector-table",
+  name: "REA firmware vector table decoder",
   version: "1",
 } as const);

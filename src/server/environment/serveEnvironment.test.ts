@@ -480,8 +480,10 @@ describe("serveEnvironment", () => {
     expect(reply).toContain('"id":null');
     expect(reply).toContain('"code":-32000');
     await entry.close();
-    await expect(
-      fetch(new URL(ENVIRONMENT_CARD_PATH, entry.url)),
-    ).rejects.toThrow();
+    // A new connection, not fetch's pooled one, shows nothing listens on the
+    // port any more.
+    const refused = connect(Number(listener.port), listener.hostname);
+    const [refusal] = (await once(refused, "error")) as [unknown];
+    expect(refusal).toMatchObject({ code: "ECONNREFUSED" });
   });
 });

@@ -1,36 +1,35 @@
-import {
-  metadataReportSubjectFormat,
-  type MachoTargetSelection,
-} from "../apple/machoTargetSelection.js";
-import { binaryMetadataArchitecture } from "../binaryMetadataArchitecture.js";
+import { metadataReportSubjectFacts } from "../apple/machoTargetSelection.js";
 import { evidenceFileTarget } from "../evidence.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
-import { ok, type Result } from "../result.js";
+import type { Result } from "../result.js";
 import { invalidAnalysisViewSubject } from "./analysisViewErrors.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
+import {
+  createAnalysisViewResultReader,
+  type AnalysisViewParent,
+} from "./analysisViewParent.js";
 
-/**
- * One owner for the metadata-report subject check. The parent subject must
- * name the report artifact's digest, container format and CPU family.
- */
-export const requireMetadataReportSubject = (
-  parent: AnalysisViewParent,
-  report: {
-    readonly format: "elf" | "pe" | "macho" | "wasm";
-    readonly architecture: string;
+/** Reuse parsed report facts while validating each parent's own subject. */
+export const createMetadataReportReader = <
+  Report extends Parameters<typeof metadataReportSubjectFacts>[0] & {
     readonly artifact: { readonly sha256: string };
-    readonly selected_slice?: MachoTargetSelection;
   },
+>(
+  schema: Parameters<typeof createAnalysisViewResultReader<Report>>[0],
   message: string,
-): Result<void, AnalysisError> => {
-  const subject = evidenceFileTarget(parent);
-  if (
-    subject == null ||
-    subject.sha256 !== report.artifact.sha256 ||
-    subject.format !== metadataReportSubjectFormat(report) ||
-    subject.architecture !==
-      (binaryMetadataArchitecture(report.architecture) ?? null)
-  )
-    return invalidAnalysisViewSubject(message);
-  return ok(undefined);
+) => {
+  const parse = createAnalysisViewResultReader(schema);
+  return (parent: AnalysisViewParent): Result<Report, AnalysisError> => {
+    const parsed = parse(parent);
+    if (!parsed.ok) return parsed;
+    const subject = evidenceFileTarget(parent);
+    const { format, architecture } = metadataReportSubjectFacts(parsed.value);
+    if (
+      subject == null ||
+      subject.sha256 !== parsed.value.artifact.sha256 ||
+      subject.format !== format ||
+      subject.architecture !== (architecture ?? null)
+    )
+      return invalidAnalysisViewSubject(message);
+    return parsed;
+  };
 };

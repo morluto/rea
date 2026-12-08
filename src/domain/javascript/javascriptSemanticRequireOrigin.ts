@@ -10,6 +10,7 @@ import {
 import * as t from "@babel/types";
 import {
   createGlobalPathReader,
+  createAmbientPathResolver,
   type GlobalReferenceRead,
 } from "./javascriptSemanticAmbientWrites.js";
 import {
@@ -27,6 +28,7 @@ import type { JavaScriptModuleOrigin } from "./javascriptSemanticIr.js";
 import {
   resolveSemanticBindingState,
   semanticResolutionBlocked,
+  semanticBindingLookupAt,
   semanticPrototypeOwners,
   semanticStableInitializer,
   type JavaScriptSemanticAnalysisState,
@@ -89,6 +91,7 @@ import {
   isUnmodifiedImportMetaUrl,
 } from "./javascriptSemanticGlobalReference.js";
 import { semanticConsumerMemo } from "./javascriptSemanticConsumer.js";
+import { evaluateSemanticExpressionProvenance } from "./javascriptSemanticValues.js";
 
 const possibleCommonJsDelegateWriteStates =
   new WeakSet<JavaScriptSemanticAnalysisState>();
@@ -1322,13 +1325,7 @@ const hasCommonJsModuleSource = (
 ): ModuleSourceMatch => {
   if (!programMayNameCommonJsLoader(state.program)) return "no-match";
   if (!state.memberMutationFactsComplete)
-    return walkCommonJsModuleSource(
-      node,
-      state,
-      includeUnknown,
-      target,
-      readAt,
-    );
+    return walkModuleSources(node, state, includeUnknown, target, readAt);
   const queries = semanticModuleSourceQueries<ModuleSourceMatch>(state, node);
   let byOptions = queries.get(readAt);
   if (byOptions === undefined) {
@@ -1343,13 +1340,7 @@ const hasCommonJsModuleSource = (
     return cached.match;
   }
   const before = new Set(state.observations.valueResourceLimits);
-  const match = walkCommonJsModuleSource(
-    node,
-    state,
-    includeUnknown,
-    target,
-    readAt,
-  );
+  const match = walkModuleSources(node, state, includeUnknown, target, readAt);
   // The walk can clear this state's queries; retain the answer only if the
   // same generation still owns them.
   if (semanticModuleSourceQueries<ModuleSourceMatch>(state, node) === queries)
@@ -1362,7 +1353,7 @@ const hasCommonJsModuleSource = (
   return match;
 };
 
-const walkCommonJsModuleSource = (
+const walkModuleSources = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
   includeUnknown: boolean,
@@ -1453,20 +1444,17 @@ const walkCommonJsModuleSource = (
       depths: readonly number[],
       ...sources: ModuleObjectSource[]
     ) => {
-      pending.push(
-        ...inheritLoaderSourceContext(next, sources)
-          // These leaves cannot contribute a module source and the walker
-          // would discard them without expanding their selected paths.
-          .filter((source) => {
-            const value = unwrapJavaScriptExpression(source.node).node;
-            return (
-              !t.isNumericLiteral(value) &&
-              !t.isBooleanLiteral(value) &&
-              !t.isNullLiteral(value)
-            );
-          })
-          .map((source) => ({ ...source, awaitDepths: depths })),
-      );
+      for (const source of inheritLoaderSourceContext(next, sources)) {
+        // These leaves cannot contribute a module source.
+        const value = unwrapJavaScriptExpression(source.node).node;
+        if (
+          t.isNumericLiteral(value) ||
+          t.isBooleanLiteral(value) ||
+          t.isNullLiteral(value)
+        )
+          continue;
+        pending.push({ ...source, awaitDepths: depths });
+      }
     };
     const enqueue = (...sources: ModuleObjectSource[]) => {
       enqueueAt(awaitDepths, ...sources);
@@ -1688,6 +1676,72 @@ const walkCommonJsModuleSource = (
     );
   }
   return "no-match";
+};
+
+const moduleAcquisitionSyntax = new WeakMap<t.Program, boolean>();
+
+/** Skip additional acquisition edges in programs that cannot contain them. */
+export const hasModuleAcquisitionSyntax = (
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  const cached = moduleAcquisitionSyntax.get(state.program);
+  if (cached !== undefined) return cached;
+  let found = false;
+  traverseJavaScriptValueAst(state.program, state.erasedSyntaxNodes, {
+    enter: (node) => {
+      if (
+        t.isImportExpression(node) ||
+        semanticStaticPropertyKey(node, false) === "getBuiltinModule"
+      )
+        found = true;
+    },
+  });
+  moduleAcquisitionSyntax.set(state.program, found);
+  return found;
+};
+
+/** Recognize one already-reached module acquisition without walking aliases. */
+export const semanticAcquiredModuleOrigin = (
+  value: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+  awaited: boolean,
+): JavaScriptModuleOrigin | undefined => {
+  let specifier: string | undefined;
+  let resolutionMode: "import" | "require" = "require";
+  if (t.isImportExpression(value)) {
+    if (!awaited) return undefined;
+    specifier = stringValue(value.source);
+    resolutionMode = "import";
+  } else if (t.isCallExpression(value) || t.isOptionalCallExpression(value)) {
+    const ambient = createAmbientPathResolver(state, true);
+    const interop = semanticModuleInteropWithAmbientWrites(state);
+    const invocation = interop.intrinsicInvocation(value, (callee) => {
+      const paths = ambient(callee, value).paths;
+      const globalGetter = paths.some(
+        (selected) =>
+          selected.length === 3 &&
+          selected[0] === "global" &&
+          selected[1] === "process" &&
+          selected[2] === "getBuiltinModule",
+      );
+      const importedGetter =
+        !globalGetter &&
+        evaluateSemanticExpressionProvenance(callee, state).origins.some(
+          (origin) =>
+            origin.specifier.replace(/^node:/u, "") === "process" &&
+            origin.importedPath.length === 1 &&
+            origin.importedPath[0] === "getBuiltinModule",
+        );
+      return globalGetter || importedGetter
+        ? ["builtin-module-loader"]
+        : interop.intrinsicPath(callee);
+    });
+    if (invocation?.path[0] !== "builtin-module-loader") return undefined;
+    specifier = stringValue(invocation.arguments?.[0]);
+  }
+  return specifier === undefined
+    ? undefined
+    : { specifier, resolutionMode, importedPath: [] };
 };
 
 /** Select an unchecked member-loader receiver before its identity is examined. */
@@ -1971,8 +2025,7 @@ export const semanticGlobalProcessOrigin = (
   use: SemanticGlobalProcessUse = "read",
 ): JavaScriptModuleOrigin | undefined =>
   t.isIdentifier(node, { name: "process" }) &&
-  resolveSemanticBindingState(state, node, "process") === undefined &&
-  !semanticResolutionBlocked(state, node, "process") &&
+  semanticBindingLookupAt(state, node, "process").kind === "ambient" &&
   globalProcessAt(node, state, use)
     ? { specifier: "node:process", importedPath: [], resolutionMode: "require" }
     : undefined;
@@ -1989,8 +2042,7 @@ export const semanticGlobalProcessPathOrigin = (
   if (
     !t.isIdentifier(current) ||
     !["globalThis", "global", "window", "self"].includes(current.name) ||
-    resolveSemanticBindingState(state, current, current.name) !== undefined ||
-    semanticResolutionBlocked(state, current, current.name) ||
+    semanticBindingLookupAt(state, current, current.name).kind !== "ambient" ||
     members[0] !== "process" ||
     !globalProcessAt(node, state, use)
   )
@@ -2166,6 +2218,9 @@ export const semanticMutableBuiltinOrigin = <Key = never>(
     return { specifier: origin.specifier, path };
   const specifier = origin.specifier.replace(/^node:/u, "");
   if (!MUTABLE_BUILTIN_DEFAULTS.has(specifier)) return undefined;
+  // Escaping the namespace exposes its exported objects, even though the
+  // namespace's own slots cannot be reassigned.
+  if (escaped && path.length === 0) return { specifier, path };
   if (path[0] === "default") return { specifier, path: path.slice(1) };
   // Named imports cannot replace their namespace slots, but their exported
   // constructor objects still share identity with the CommonJS built-in.
@@ -2177,6 +2232,7 @@ export const semanticMutableBuiltinOrigin = <Key = never>(
         path[0] === "FileReadStream" ||
         path[0] === "FileWriteStream")) ||
       (specifier === "buffer" && path[0] === "Buffer") ||
+      (specifier === "child_process" && path[0] === "ChildProcess") ||
       // `Stream` is the ancestor both fs stream classes extend, so a member installed
       // through a named `Stream` import reaches them. Measured on Node 24.22.1, the
       // named-import form constructs a handle from `{start:-1}` exactly like the

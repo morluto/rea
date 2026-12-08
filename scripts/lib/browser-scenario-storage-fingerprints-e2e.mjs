@@ -32,6 +32,9 @@ const scenarioFor = (executable, origin, value) => {
   return {
     browser: { mode: "launch", executable_path: executable },
     start_url: { url: `${origin}/scenario-environment` },
+    // The literal cookie seeds are fingerprint fixtures, not credentials; a
+    // literal cookie seed is otherwise redacted like a declared secret.
+    retain_literal_credentials: true,
     actions: [
       { step_id: "settle", action: "wait_for_timeout", duration_ms: 1 },
     ],

@@ -4,7 +4,6 @@ import {
   type BinaryTarget,
 } from "../../domain/binaryTargetTypes.js";
 import { AnalysisCapabilityUnavailableError } from "../../domain/analysisErrorCore.js";
-import { NoBinaryOpenError } from "../../domain/configurationErrors.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
@@ -42,7 +41,8 @@ export interface PreparedSessionExecution {
 }
 
 interface PrepareSessionExecutionInput {
-  readonly active: ActiveExecutionBinding | undefined;
+  /** Session admission has already refused a call with no target open. */
+  readonly active: ActiveExecutionBinding;
   readonly operation: AnalysisOperation;
   readonly parameters: Readonly<Record<string, JsonValue>>;
   readonly snapshotContext?: ExecutionOptions["snapshotContext"];
@@ -91,7 +91,6 @@ export const prepareSessionExecution = (
     unboundOperationError,
     lookupSnapshot,
   } = input;
-  if (active === undefined) return err(new NoBinaryOpenError());
   const capability = active.route.capabilities.get(operation);
   if (capability?.available !== true) {
     const selectionError = unboundOperationError(operation, active.route);
@@ -117,7 +116,9 @@ export const prepareSessionExecution = (
         : undefined;
     return err(
       new AnalysisCapabilityUnavailableError(
-        active.route.binding?.identity.id ?? active.route.identity.id,
+        capability?.provider.id ??
+          active.route.binding?.identity.id ??
+          active.route.identity.id,
         operation,
         capability?.reason ?? "operation is not declared by this provider",
         undeclaredGuidance === undefined

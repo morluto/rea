@@ -1,3 +1,4 @@
+import { insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { ElfDebugLinkPort } from "../../ports/binaryDiagnostics/ElfDebugLinkPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -16,7 +17,6 @@ import {
 import {
   createElfDebugLinkEvidence,
   elfDebugLinkRanges,
-  type ElfDebugLinkRange,
 } from "../../domain/native/elfDebugLinkEvidence.js";
 import { err, type Result } from "../../domain/result.js";
 import {
@@ -51,50 +51,34 @@ export class ElfDebugLinkService {
     if (!input.ok) return input;
     const parameters = callerAnalysisParameters(rawInput)(input.value);
     const result = await this.provider.inspect(input.value, options);
-    if (!result.ok) {
-      const source = result.error.partialObservation;
-      const partial = elfDebugLinkSchema.safeParse(source);
-      if (
-        partial.success &&
-        partial.data.artifact.path === input.value.path &&
-        validReport(partial.data, input.value, "partial")
-      ) {
-        const evidence = createElfDebugLinkEvidence(
-          partial.data,
-          this.provider.identity,
-          parameters,
-        );
-        retainCompletedArtifactEvidence(result.error, evidence);
-      }
-      return result;
-    }
-    const report = elfDebugLinkSchema.safeParse(result.value);
+    const report = elfDebugLinkSchema.safeParse(
+      result.ok ? result.value : result.error.partialObservation,
+    );
     if (
       !report.success ||
       report.data.artifact.path !== input.value.path ||
-      !validReport(report.data, input.value, "complete")
-    )
+      !validReport(report.data, input.value, result.ok ? "complete" : "partial")
+    ) {
+      if (!result.ok) return result;
       return err(
         new AnalysisOutputError(
           OPERATION,
           "ELF debug-link provider returned malformed output or changed artifact identity.",
         ),
       );
-    return completeProviderEvidence(
-      createElfDebugLinkEvidence(
-        report.data,
-        this.provider.identity,
-        parameters,
-      ),
-      options?.signal,
+    }
+    const evidence = createElfDebugLinkEvidence(
+      report.data,
+      this.provider.identity,
+      parameters,
     );
+    if (!result.ok) {
+      retainCompletedArtifactEvidence(result.error, evidence);
+      return result;
+    }
+    return completeProviderEvidence(evidence, options?.signal);
   }
 }
-
-const inside =
-  (fileBytes: number) =>
-  (range: ElfDebugLinkRange): boolean =>
-    range.bytes <= fileBytes && range.offset <= fileBytes - range.bytes;
 
 const nameLiterals = (name: ElfDebugLink["debuglink"]["filename"]): boolean =>
   name === null ||
@@ -509,7 +493,7 @@ const validReport = (
   if (
     report.artifact.bytes > input.max_file_bytes ||
     report.type_name !== elfObjectTypeName(report.type) ||
-    !elfDebugLinkRanges(report).every(inside(report.artifact.bytes)) ||
+    !elfDebugLinkRanges(report).every(insideArtifact(report.artifact.bytes)) ||
     report.build_id.ids.length > input.max_entries
   )
     return false;

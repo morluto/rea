@@ -24,6 +24,7 @@ import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
 import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
 import {
+  noProviderEffects,
   createFixtureProviderIdentity,
   observed as ok,
 } from "../../fixtures/analysisExecution.js";
@@ -1417,15 +1418,7 @@ describe("typed unavailability without dispatching", () => {
           operation: "address_name",
           available: false,
           reason: "fixture intentionally omits symbol lookup",
-          effects: {
-            mutatesArtifact: false,
-            launchesProcess: false,
-            mayShowUi: false,
-            mayAccessNetwork: false,
-            mayWriteFilesystem: false,
-            changesPermissions: false,
-            requiresRoot: false,
-          },
+          effects: noProviderEffects(),
           limitations: ["No symbol lookup implementation."],
         },
       ],
@@ -1944,13 +1937,11 @@ it("requires explicit close before an external mutation of an active Ghidra sess
     mutate,
     (_value, error) => error,
   );
-  expect(result).toMatchObject({
-    ok: false,
-    error: {
-      message: expect.stringContaining(
-        "Close the active Ghidra session explicitly",
-      ),
-    },
+  if (result.ok) throw new Error("external mutation was admitted");
+  // A session precondition, not unreadable provider output.
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "capability_unavailable",
+    remediation: { action: expect.stringContaining("call close_binary") },
   });
   expect(mutate).not.toHaveBeenCalled();
   expect(session.activeTarget()?.path).toBe(target);
@@ -1977,15 +1968,7 @@ describe("reference truncation forwarding", () => {
           operation: "xrefs",
           available: true,
           reason: null,
-          effects: {
-            mutatesArtifact: false,
-            launchesProcess: false,
-            mayShowUi: false,
-            mayAccessNetwork: false,
-            mayWriteFilesystem: false,
-            changesPermissions: false,
-            requiresRoot: false,
-          },
+          effects: noProviderEffects(),
           limitations: [],
         },
       ],

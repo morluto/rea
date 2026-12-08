@@ -59,6 +59,15 @@ export interface FridaSessionObservation {
   readonly pid: number;
   readonly mode: "attach" | "spawn";
   readonly state: "paused" | "running" | "detached";
+  /** Present once Frida detached the session. */
+  readonly detachment?: FridaDetachment;
+}
+
+/** Why Frida detached a session; `unobserved` when no reason was delivered. */
+export interface FridaDetachment {
+  readonly reason: string;
+  /** Frida's one-line crash summary, complete apart from credential redaction. */
+  readonly crashSummary?: string;
 }
 
 export interface FridaScriptObservation {

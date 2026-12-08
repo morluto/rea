@@ -11,7 +11,10 @@ import type {
 } from "../domain/firmware/regionDecoder.js";
 import {
   ArtifactReaderFailure,
+  artifactReaderLimitFailure,
   malformedArtifact,
+  truncatedArtifact,
+  unsupportedArtifact,
   copyArtifactEntry,
   assertProducedEntry,
   type ArtifactEntry,
@@ -51,6 +54,13 @@ export interface RegionDecoding<Image> {
     fileBytes: number,
   ): Result<RegionDecoder<Image>, RegionDecodeFailure>;
   describe(image: Image): DecodedRegions;
+  /**
+   * Map a limit refusal onto a typed fixed allowance. When this is absent,
+   * or returns undefined, the reader reports a generic fixed-limit failure.
+   */
+  limitFailure?(
+    failure: RegionDecodeFailure,
+  ): ArtifactReaderFailure | undefined;
 }
 
 const addressText = (address: number): string =>
@@ -80,7 +90,14 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
 
   constructor(
     path: string,
-    readonly format: "intel-hex" | "srec" | "uf2" | "dfuse" | "bflt",
+    readonly format:
+      | "intel-hex"
+      | "srec"
+      | "uf2"
+      | "dfuse"
+      | "bflt"
+      | "mega-drive-rom"
+      | "swf",
     decoding: RegionDecoding<Image>,
     admitted?: StableRegularFileDescriptor,
   ) {
@@ -202,6 +219,10 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
       this.#assertOpen(signal);
       yield Buffer.from(bytes.subarray(offset, offset + 64 * 1024));
     }
+    // A decoded snapshot was admitted before opening, but successful stream
+    // completion still attests to the same carrier after asynchronous delivery.
+    await this.#source.read(signal);
+    this.#assertOpen(signal);
   }
 
   async close(): Promise<void> {
@@ -290,16 +311,44 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
     return image.value;
   }
 
+  /** Each decoder failure kind keeps its own typed reader failure. */
   #failure(failure: RegionDecodeFailure): ArtifactReaderFailure {
-    return failure.kind === "malformed"
-      ? malformedArtifact(
+    const label = this.#decoding.label;
+    switch (failure.kind) {
+      case "malformed":
+        return malformedArtifact(
           this.format,
-          `${this.#decoding.label} is malformed: ${failure.message}`,
-        )
-      : new ArtifactReaderFailure(
+          `${label} is malformed: ${failure.message}`,
+        );
+      case "truncated":
+        return truncatedArtifact(
+          this.format,
+          `${label} is truncated: ${failure.message}`,
+          failure.extent ?? {},
+        );
+      case "unsupported":
+        return unsupportedArtifact(
+          this.format,
+          `${label} is not supported: ${failure.message}`,
+        );
+      case "limit": {
+        const admission = failure.readerLimit;
+        if (admission !== undefined)
+          return artifactReaderLimitFailure(
+            admission.parameter,
+            admission.effective,
+            admission.unit,
+            admission.required,
+            failure.boundary,
+          );
+        const mapped = this.#decoding.limitFailure?.(failure);
+        if (mapped !== undefined) return mapped;
+        return new ArtifactReaderFailure(
           "limit",
-          `${this.#decoding.label} exceeds a fixed limit: ${failure.message}`,
+          `${label} exceeds a fixed limit: ${failure.message}`,
           failure.boundary === undefined ? {} : { boundary: failure.boundary },
         );
+      }
+    }
   }
 }

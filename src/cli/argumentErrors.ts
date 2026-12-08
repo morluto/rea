@@ -11,7 +11,11 @@ import type { CliArgvFailure, CliFieldError } from "./argvParser.js";
 import type { CliCommandEntry } from "./commandRegistry.js";
 import { formatCommandHelp } from "./help.js";
 import { optionFlagName } from "./optionFields.js";
-import { renderFailure, type CallToAction } from "./outputEnvelope.js";
+import {
+  cliFailurePresentation,
+  renderFailure,
+  type CallToAction,
+} from "./outputEnvelope.js";
 
 const ARGUMENT_GUIDANCE =
   "REA could not read the command arguments. Check the named argument and its expected type, then try again.";
@@ -49,16 +53,17 @@ export const cliArgumentFailure = (
   command: string,
   failure: CliArgvFailure,
 ): CliCommandFailure => {
-  if (failure.kind === "dry_run" || failure.kind === "flag_spelling")
-    return { code: "PARSE_ERROR", message: failure.message, retryable: false };
+  // Unknown flags, missing values and surplus positionals are argv parse
+  // failures like a misspelled flag; UNKNOWN stays reserved for unexpected errors.
   if (failure.kind !== "validation")
     return {
-      code: "UNKNOWN",
+      code: "PARSE_ERROR",
       message:
         failure.message +
         (failure.kind === "surplus"
           ? ` Use '${cli} ${command} --help' for the declared argument shape.`
           : ""),
+      retryable: false,
     };
   return {
     code: "VALIDATION_ERROR",
@@ -151,10 +156,8 @@ export const renderCliCommandFailure = (
     failure.fieldErrors !== undefined
   )
     return `${validationUsage(input.cli, input.entry, failure.fieldErrors)}\n`;
-  const format =
-    controls.format === "csv" || controls.format === "tsv"
-      ? "json"
-      : controls.format;
+  const presentation = cliFailurePresentation(controls, human);
+  const { format } = presentation;
   // Preserve the ordinary command's established count policy. JSONL errors
   // remain diagnostic records; the common renderer owns their framing.
   if (controls.tokenCount && format !== "jsonl")
@@ -163,13 +166,6 @@ export const renderCliCommandFailure = (
     failure,
     { command: input.entry.name, duration: input.duration },
     cta,
-    {
-      format,
-      human,
-      fullOutput: controls.fullOutput,
-      tokenCount: false,
-      tokenLimit: controls.tokenLimit,
-      tokenOffset: controls.tokenOffset,
-    },
+    { ...presentation, tokenCount: false },
   );
 };
