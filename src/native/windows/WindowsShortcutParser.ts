@@ -274,9 +274,14 @@ const driveType = (
  * keep their text.
  */
 const fileNameSegment = (path: string): string => {
-  if (DEVICE_PATH.test(path) || hasUnexpandedVariable(path)) return path;
+  // A device prefix fixes the normalization mode whatever the rest expands to, and a
+  // fixed drive prefix keeps Win32 as the only reader; only text that may itself turn
+  // into a `\\?\` path through expansion keeps its bytes.
+  if (DEVICE_PATH.test(path) || SLASH_DEVICE_PATH.test(path)) return path;
+  if (hasUnexpandedVariable(path) && !DRIVE_PREFIXED_PATH.test(path))
+    return path;
   const at = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/")) + 1;
-  const name = path.slice(at).replace(/[. ]+$/u, "");
+  const name = trimTrailingNamePadding(path.slice(at));
   return name === "" ? path : `${path.slice(0, at)}${name}`;
 };
 
@@ -367,6 +372,23 @@ const isFullPath = (path: string): boolean =>
 /** An unexpanded `%VAR%` reference: the host is never consulted, so the path stays unresolved. */
 const hasUnexpandedVariable = (path: string): boolean =>
   /%[^%\\/]+%/u.test(path);
+
+/** A drive designator with a backslash fixes Win32 as the reader of the name. */
+const DRIVE_PREFIXED_PATH = /^[A-Za-z]:\\/u;
+
+/** The device form spelled with forward slashes reaches Windows verbatim as well. */
+const SLASH_DEVICE_PATH = /^[\\/]{2}[?.][\\/]/u;
+
+/**
+ * Namen padding Win32 strips from the end. Scanned from the end rather than matched
+ * with `/[. ]+$/u`, whose search retries at every position and turns a long run of
+ * periods followed by other text into quadratic work on caller-supplied bytes.
+ */
+const trimTrailingNamePadding = (name: string): string => {
+  let end = name.length;
+  while (end > 0 && (name[end - 1] === "." || name[end - 1] === " ")) end--;
+  return end === name.length ? name : name.slice(0, end);
+};
 
 /**
  * A recorded path and where its text came from. All-ASCII strings agree across

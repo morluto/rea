@@ -1876,3 +1876,29 @@ it("keeps a URL's variable name as written", async () => {
     ".exe ",
   );
 });
+
+/**
+ * The name pass must stay linear: a crafted target whose name is a long run of
+ * periods followed by other text made the previous end-anchored character class
+ * retry at every position, so inspection of a long name took seconds instead of microseconds.
+ */
+it("keeps the name pass linear on a long run of padding characters", async () => {
+  const padding = `${".".repeat(30_000)}x`;
+  const started = Date.now();
+  const report = await parse(
+    windowsShortcutBytes({
+      linkInfo: null,
+      relativePath: `C:\\Tools\\${padding}`,
+      idList: null,
+      iconLocation: "",
+    }),
+  );
+  const elapsed = Date.now() - started;
+  const found = report.observations.find(
+    ({ kind }) => kind === "target_extension",
+  );
+  expect(found?.kind === "target_extension" ? found.extension : undefined).toBe(
+    ".x",
+  );
+  expect(elapsed).toBeLessThan(100);
+});
