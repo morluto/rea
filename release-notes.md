@@ -1289,6 +1289,7 @@
 * reuse optional chain unwrapping in the cancellation lint rule ([#18092](https://github.com/morluto/rea/issues/18092)) ([3579fa9](https://github.com/morluto/rea/commit/3579fa96f94bebe8aee9a45b65a9914d751aad4b))
 * reuse ordered appends in JavaScript analysis ([#18149](https://github.com/morluto/rea/issues/18149)) ([c48107a](https://github.com/morluto/rea/commit/c48107a697417c0d1500039c8bb4f633fa0d87e3))
 * reuse ordered appends in JavaScript graph projection ([#18151](https://github.com/morluto/rea/issues/18151)) ([aded0b1](https://github.com/morluto/rea/commit/aded0b158095dfe0cf7047e2d27edfaa69759ebb))
+* reuse ordered appends in offline artifact indexes ([#18150](https://github.com/morluto/rea/issues/18150)) ([f5148c3](https://github.com/morluto/rea/commit/f5148c3f87d73d8bf0142b26a96e059f10734d2e))
 * reuse ordered map appends in artifact reports ([#18148](https://github.com/morluto/rea/issues/18148)) ([4978cd5](https://github.com/morluto/rea/commit/4978cd5beeb21527ae6de6698f32581fb51ac679))
 * reuse ordered UEFI extraction pagination ([#17743](https://github.com/morluto/rea/issues/17743)) ([f9ece4e](https://github.com/morluto/rea/commit/f9ece4e5777b625ccd3c9c49bc67a8b860598d3a))
 * reuse package manifest own-field reads ([#17961](https://github.com/morluto/rea/issues/17961)) ([a2d870e](https://github.com/morluto/rea/commit/a2d870ee8cf99795acd8e198c3d58c55b4bafa5f))
