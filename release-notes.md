@@ -1364,6 +1364,7 @@
 * share analysis delivery schema factories ([#17926](https://github.com/morluto/rea/issues/17926)) ([3793254](https://github.com/morluto/rea/commit/379325454adfbc6fe00c8d4ebb2181443017dea9))
 * share API contract format failures ([#17995](https://github.com/morluto/rea/issues/17995)) ([6560f4e](https://github.com/morluto/rea/commit/6560f4e7848fa9980dbe847fe3dc882df25e9a38))
 * share application comparison coverage projection ([#17683](https://github.com/morluto/rea/issues/17683)) ([10ed3fd](https://github.com/morluto/rea/commit/10ed3fde0869809cf5bc9106e24df742f05343e5))
+* share artifact directory path syntax ([#18040](https://github.com/morluto/rea/issues/18040)) ([947f418](https://github.com/morluto/rea/commit/947f418e4059bb6d0e89644c7610d4a91dfc1195))
 * share artifact file-size constraints ([#18018](https://github.com/morluto/rea/issues/18018)) ([0740b0b](https://github.com/morluto/rea/commit/0740b0b982250dc2aa51866cbfcd6a89bc7871c6))
 * share artifact producer finalization ([#18024](https://github.com/morluto/rea/issues/18024)) ([0dee199](https://github.com/morluto/rea/commit/0dee1991793b5ea8543f630610b5da687507da30))
 * share artifact reader coverage projection ([#18014](https://github.com/morluto/rea/issues/18014)) ([cbe4631](https://github.com/morluto/rea/commit/cbe4631e03e0ab159af3d2bf6ddea27116006ef0))
