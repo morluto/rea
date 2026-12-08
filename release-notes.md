@@ -1280,6 +1280,7 @@
 * reuse environment comparison item counts ([#18172](https://github.com/morluto/rea/issues/18172)) ([a158965](https://github.com/morluto/rea/commit/a158965fe30a60f47a1e57b4a4690b456fe66b14))
 * reuse environment recorded-read counts ([#17784](https://github.com/morluto/rea/issues/17784)) ([b17a560](https://github.com/morluto/rea/commit/b17a5604ec815fb7db9d20019385774d5fe8ee94))
 * reuse EVTX and native trace summary readers ([#17856](https://github.com/morluto/rea/issues/17856)) ([b8f0621](https://github.com/morluto/rea/commit/b8f06219ff6653dece19a23e9666e68a9cabb304))
+* reuse EVTX and PE resource summary builders ([#18210](https://github.com/morluto/rea/issues/18210)) ([e3fde7f](https://github.com/morluto/rea/commit/e3fde7f8944991e753c2d8a9ab2ca35948fabb3b))
 * reuse export shape coverage projection ([#17779](https://github.com/morluto/rea/issues/17779)) ([4fbc850](https://github.com/morluto/rea/commit/4fbc850622a399350fe177d16c08101172260da3))
 * reuse file evidence for native export reports ([#18054](https://github.com/morluto/rea/issues/18054)) ([cb997b1](https://github.com/morluto/rea/commit/cb997b11dff20b09fe4b57df6dab414434b3cc42))
 * reuse file evidence for native initializer reports ([#18058](https://github.com/morluto/rea/issues/18058)) ([ee68771](https://github.com/morluto/rea/commit/ee68771d21c3992a8347782a20a3b589aeac30b0))
