@@ -1278,6 +1278,7 @@
 * reuse Mach-O name UTF-8 fallback ([#17706](https://github.com/morluto/rea/issues/17706)) ([381157b](https://github.com/morluto/rea/commit/381157b099beb7da18bc7eb626058475a8be6c2f))
 * reuse managed module path normalization ([#17755](https://github.com/morluto/rea/issues/17755)) ([94059cb](https://github.com/morluto/rea/commit/94059cbf230d9749176cf7bcd5c8a8c348042c10))
 * reuse MCP launch budget parsers ([#18020](https://github.com/morluto/rea/issues/18020)) ([fdf5a88](https://github.com/morluto/rea/commit/fdf5a88816eb0ac0334ae3fc049a86464a4359d3))
+* reuse MCP verifier lifecycle result projection ([#18136](https://github.com/morluto/rea/issues/18136)) ([333a74d](https://github.com/morluto/rea/commit/333a74def601bcac8dce31bac50ea0da069967b6))
 * reuse native dossier row selection for summary counts ([#17770](https://github.com/morluto/rea/issues/17770)) ([d771495](https://github.com/morluto/rea/commit/d77149500e2177de5d40ed482888edaee0516fe0))
 * reuse native matching page selection ([#17843](https://github.com/morluto/rea/issues/17843)) ([5c017e2](https://github.com/morluto/rea/commit/5c017e22dc3e0cf1c262111fe1c3c6e03aba7e2e))
 * reuse Node close promises in browser fixtures ([#18129](https://github.com/morluto/rea/issues/18129)) ([8be7534](https://github.com/morluto/rea/commit/8be7534ca4c60f8fae3f26fa74cf2d7d14b6cdb7))
