@@ -17,20 +17,15 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import {
   boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage,
-  selectedViewPage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import {
-  filterSet,
-  matchingViewFields,
-  pickFields,
-  selectViewRows,
-} from "./selectViewRows.js";
+import { filterSet, matchingViewFields, pickFields } from "./selectViewRows.js";
 
 const indexSchema = z.number().int().nonnegative();
 const count = z.number().int().nonnegative();
@@ -285,25 +280,36 @@ export const projectGoBinaryView = (
       fields === undefined
         ? fieldKeys
         : fieldKeys.filter((key) => fields.has(key));
-    const { items, coverage } =
-      rows === null
-        ? { items: [], coverage: unavailableViewCoverage() }
-        : selectedViewPage(
-            request.offset,
-            selectViewRows(
-              rows,
-              request,
-              matches,
-              (row, index) => ({ index, ...pickFields(row, selectedFields) }),
-              indices,
-            ),
-          );
     const collection: Request["collection"] = request.collection;
-    return ok({
+    const envelope = {
       kind: "go" as const,
       view: request,
       ...shared,
-      page: { collection, rows: items },
+    };
+    const pageEnvelope = { ...envelope, page: { collection, rows: [] } };
+    const { items, coverage } =
+      rows === null
+        ? { items: [], coverage: unavailableViewCoverage() }
+        : selectViewPageWithSingleRowFallback(
+            rows,
+            request,
+            {
+              matches,
+              project: (row, index) => ({
+                index,
+                ...pickFields(row, selectedFields),
+              }),
+              candidateIndices: indices,
+            },
+            pageEnvelope,
+            `Go ${collection}`,
+          );
+    return ok({
+      ...envelope,
+      page: {
+        collection,
+        rows: items as unknown as (Partial<Source> & { index: number })[],
+      },
       coverage,
     });
   };
