@@ -87,6 +87,11 @@ const jsonStringLength = (text: string): number => {
   return len;
 };
 
+const isOmittedJsonValue = (value: unknown): boolean =>
+  value === undefined ||
+  typeof value === "function" ||
+  typeof value === "symbol";
+
 const exceedsJsonArrayLength = (
   items: readonly unknown[],
   limit: number,
@@ -100,11 +105,7 @@ const exceedsJsonArrayLength = (
       if (used.total > limit) return true;
     }
     const item = items[i];
-    if (
-      item === undefined ||
-      typeof item === "function" ||
-      typeof item === "symbol"
-    ) {
+    if (isOmittedJsonValue(item)) {
       used.total += 4;
       if (used.total > limit) return true;
       continue;
@@ -130,12 +131,7 @@ const exceedsJsonObjectLength = (
   for (const key in object) {
     if (!Object.hasOwn(object, key)) continue;
     const child = object[key];
-    if (
-      child === undefined ||
-      typeof child === "function" ||
-      typeof child === "symbol"
-    )
-      continue;
+    if (isOmittedJsonValue(child)) continue;
     if (!first) {
       used.total += 1;
       if (used.total > limit) return true;
@@ -315,23 +311,14 @@ const redirectWithAliases = (
   node: unknown,
   aliases: ReadonlyMap<string, string>,
   prefix: string,
-  options?: {
-    readonly ownKeyword?: DefinitionKeyword;
-    readonly onTarget?: (target: string) => void;
-  },
+  onTarget?: (target: string) => void,
+  ownKeyword?: DefinitionKeyword,
 ): unknown => {
   if (!isRecord(node)) return node;
-  const onTarget = options?.onTarget;
   const rebuilt = mapSchemaChildren(
     node,
-    (child) =>
-      redirectWithAliases(
-        child,
-        aliases,
-        prefix,
-        onTarget === undefined ? undefined : { onTarget },
-      ),
-    options?.ownKeyword,
+    (child) => redirectWithAliases(child, aliases, prefix, onTarget),
+    ownKeyword,
   );
   if (!Object.hasOwn(rebuilt, "$ref")) return rebuilt;
   const reference = rebuilt.$ref;
@@ -407,7 +394,7 @@ const runMergeRound = (
       state.live.get(name),
       roundMerged,
       prefix,
-      { onTarget: (target) => addReferrer(state.referrers, target, name) },
+      (target) => addReferrer(state.referrers, target, name),
     );
     state.live.set(name, nextBody);
   }
@@ -417,19 +404,19 @@ const runMergeRound = (
     if (existing === undefined) {
       state.firstByBody.set(text, name);
       state.bodyText.set(name, text);
-    } else if (state.order.get(name)! < state.order.get(existing)!) {
-      state.firstByBody.set(text, name);
-      state.bodyText.set(name, text);
-      state.bodyText.delete(existing);
-      state.live.delete(existing);
-      nextMerged.set(existing, name);
-      state.finalAlias.set(existing, name);
-    } else {
-      state.bodyText.delete(name);
-      state.live.delete(name);
-      nextMerged.set(name, existing);
-      state.finalAlias.set(name, existing);
+      continue;
     }
+    const nameWins = state.order.get(name)! < state.order.get(existing)!;
+    const winner = nameWins ? name : existing;
+    const loser = nameWins ? existing : name;
+    if (nameWins) {
+      state.firstByBody.set(text, winner);
+      state.bodyText.set(winner, text);
+    }
+    state.bodyText.delete(loser);
+    state.live.delete(loser);
+    nextMerged.set(loser, winner);
+    state.finalAlias.set(loser, winner);
   }
   return nextMerged;
 };
@@ -446,21 +433,25 @@ const mergeIdenticalDefinitions = (
 ): Schema => {
   const definitions = root[keyword] as Schema;
   const state = seedMergeState(definitions, prefix);
-  let roundMerged: Map<string, string> = new Map(state.finalAlias);
+  // Each round finishes reading its incoming aliases before recording new ones.
+  let roundMerged = state.finalAlias;
   while (roundMerged.size > 0)
     roundMerged = runMergeRound(state, roundMerged, prefix);
   if (state.finalAlias.size === 0) return root;
-  const resolvedAlias = new Map<string, string>();
   for (const [loser, initial] of state.finalAlias) {
     let target = initial;
     while (state.finalAlias.has(target)) target = state.finalAlias.get(target)!;
-    resolvedAlias.set(loser, target);
+    state.finalAlias.set(loser, target);
   }
   const mergedDefinitions: Schema = {};
   for (const [name, body] of state.live)
     setOwnSchemaProperty(mergedDefinitions, name, body);
-  const redirectedRoot = redirectWithAliases(root, resolvedAlias, prefix, {
-    ownKeyword: keyword,
-  }) as Schema;
+  const redirectedRoot = redirectWithAliases(
+    root,
+    state.finalAlias,
+    prefix,
+    undefined,
+    keyword,
+  ) as Schema;
   return { ...redirectedRoot, [keyword]: mergedDefinitions };
 };

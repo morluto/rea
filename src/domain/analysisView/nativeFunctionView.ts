@@ -4,6 +4,7 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { analysisTextPage } from "./analysisViewText.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import type { FunctionDossier } from "../native/functionDossier.js";
 import { jsonValueSchema } from "../jsonValue.js";
@@ -122,12 +123,14 @@ const unrecordedFacetUnknowns = (dossier: FunctionDossier): string[] =>
 const summarizeDossier = (dossier: FunctionDossier) => {
   const sourceFlow = dossier.native_value_flow;
   const flow = sourceFlow?.available ? sourceFlow : undefined;
-  // A count is unknown, not zero, when the provider declared its facet unavailable.
-  const count = (facet: string, rows: readonly unknown[]): number | null =>
-    facetAvailability(dossier, facet)?.available === false ? null : rows.length;
   // An omitted optional record is unknown, not zero.
   const recorded = (rows: readonly unknown[] | undefined): number | null =>
     rows === undefined ? null : rows.length;
+  // A count is unknown, not zero, when the provider declared its facet unavailable.
+  const count = (facet: Parameters<typeof nativeRows>[1]): number | null =>
+    facetAvailability(dossier, facet)?.available === false
+      ? null
+      : recorded(nativeRows(dossier, facet));
   return {
     procedure: {
       name: dossier.procedure.name,
@@ -147,25 +150,16 @@ const summarizeDossier = (dossier: FunctionDossier) => {
     },
     facet_availability: dossier.facet_availability ?? null,
     counts: {
-      assembly: count("assembly", dossier.assembly),
-      basic_blocks: count("basic_blocks", dossier.basic_blocks),
-      comments: count("comments", dossier.comments),
-      callers: count("callers", dossier.callers),
-      callees: count("callees", dossier.callees),
-      incoming_references: count(
-        "incoming_references",
-        dossier.incoming_references,
-      ),
-      outgoing_references: count(
-        "outgoing_references",
-        dossier.outgoing_references,
-      ),
+      assembly: count("assembly"),
+      basic_blocks: count("basic_blocks"),
+      comments: count("comments"),
+      callers: count("callers"),
+      callees: count("callees"),
+      incoming_references: count("incoming_references"),
+      outgoing_references: count("outgoing_references"),
       unresolved_calls: recorded(dossier.unresolved_calls),
-      referenced_strings: count(
-        "referenced_strings",
-        dossier.referenced_strings,
-      ),
-      referenced_names: count("referenced_names", dossier.referenced_names),
+      referenced_strings: count("referenced_strings"),
+      referenced_names: count("referenced_names"),
       swift_string_literals: recorded(dossier.swift_string_literals),
       swift_string_literal_omissions: recorded(
         dossier.swift_string_literal_omissions,
@@ -186,23 +180,6 @@ const summarizeDossier = (dossier: FunctionDossier) => {
     limitation_count: dossier.limitations.length,
   };
 };
-
-const summaryView = (
-  view: SummaryAnalysisView,
-  dossier: FunctionDossier,
-  common: ReturnType<typeof parentFields>,
-) => ({
-  kind: "summary" as const,
-  view,
-  summary: summarizeDossier(dossier),
-  coverage: completeWithinViewCoverage(1),
-  ...common,
-  unknowns: uniqueSorted([
-    ...common.unknowns,
-    ...unavailableFacetUnknowns(dossier),
-    ...unrecordedFacetUnknowns(dossier),
-  ]),
-});
 
 /** Project bounded native function facets from complete retained Evidence without reanalysis. */
 export const projectNativeFunctionView = (
@@ -225,7 +202,15 @@ export const projectNativeFunctionView = (
       "Native function Evidence requires an artifact-bound subject.",
     );
   const common = parentFields(parent, dossier, artifact);
-  if (view.kind === "summary") return ok(summaryView(view, dossier, common));
+  if (view.kind === "summary") {
+    const summary = summarizeDossier(dossier);
+    const unknowns = uniqueSorted([
+      ...common.unknowns,
+      ...unavailableFacetUnknowns(dossier),
+      ...unrecordedFacetUnknowns(dossier),
+    ]);
+    return completeSummaryView({ ...common, unknowns }, view, summary);
+  }
   const availability = facetAvailability(dossier, view.facet);
   if (availability?.available === false)
     common.unknowns = uniqueSorted([...common.unknowns, availability.reason]);

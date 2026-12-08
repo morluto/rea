@@ -523,10 +523,10 @@ checkCounted(
   "slice to a named maximum (use boundedList or BoundedListCollector from src/domain/boundedList so the omitted count travels with the items, or mark a generation or sample cap with its reason)",
   "constant-maximum-slice",
   files,
-  (_content, file) =>
+  (content, file) =>
     unmarkedMatchCount(
       file.source,
-      /\.slice\(\s*0\s*,\s*[A-Z][A-Z0-9_]*\s*\)/gu,
+      content.matchAll(/\.slice\(\s*0\s*,\s*[A-Z][A-Z0-9_]*\s*\)/gu),
       ["generation-cap", "sample-cap"],
     ),
   ["src/domain/boundedList.ts"],

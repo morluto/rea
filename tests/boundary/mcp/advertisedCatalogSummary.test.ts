@@ -4,6 +4,7 @@ import { advertisedSchemaPatterns } from "../../../src/contracts/advertisedDiale
 import {
   describeSummaryChanges,
   summarizeAdvertisedCatalogs,
+  type AdvertisedCatalog,
 } from "../../../scripts/lib/advertised-catalog-summary.mjs";
 
 const inputSchema = {
@@ -11,37 +12,30 @@ const inputSchema = {
   properties: { path: { type: "string", pattern: "^/" } },
 };
 
-const summarizeTools = (tools: readonly string[]) =>
+const inputTool = (name: string) => ({ name, inputSchema });
+
+const summarizeTools = (tools: AdvertisedCatalog["tools"]) =>
   summarizeAdvertisedCatalogs(
     [
       {
         profile: { input: "compact", output: "compact" },
-        tools: tools.map((name) => ({ name, inputSchema })),
+        tools,
       },
     ],
     advertisedSchemaPatterns,
   );
 
 it("records each tool's digests and patterns in its own summary", () => {
-  const summary = summarizeAdvertisedCatalogs(
-    [
-      {
-        profile: { input: "compact", output: "compact" },
-        tools: [
-          { name: "inspect_b", inputSchema },
-          {
-            name: "inspect_a",
-            inputSchema,
-            outputSchema: {
-              type: "object",
-              properties: { id: { type: "string", pattern: "^[0-9]+$" } },
-            },
-          },
-        ],
+  const summary = summarizeTools([
+    inputTool("inspect_b"),
+    {
+      ...inputTool("inspect_a"),
+      outputSchema: {
+        type: "object",
+        properties: { id: { type: "string", pattern: "^[0-9]+$" } },
       },
-    ],
-    advertisedSchemaPatterns,
-  );
+    },
+  ]);
   expect(summary).toEqual({
     inspect_a: {
       schemas: {
@@ -58,8 +52,11 @@ it("records each tool's digests and patterns in its own summary", () => {
 });
 
 it("leaves existing tool summaries unchanged when a tool is added", () => {
-  const before = summarizeTools(["inspect_a"]);
-  const after = summarizeTools(["inspect_a", "inspect_new"]);
+  const before = summarizeTools([inputTool("inspect_a")]);
+  const after = summarizeTools([
+    inputTool("inspect_a"),
+    inputTool("inspect_new"),
+  ]);
   // The added tool touches only its own record, so two such PRs cannot
   // conflict in another tool's file.
   expect(after.inspect_a).toEqual(before.inspect_a);
@@ -72,7 +69,7 @@ it("leaves existing tool summaries unchanged when a tool is added", () => {
 it("aggregates a pattern reaching many tools into one review line", () => {
   const tools = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
   const before = summarizeTools([]);
-  const after = summarizeTools(tools);
+  const after = summarizeTools(tools.map(inputTool));
   expect(
     describeSummaryChanges(before, after).filter((line) =>
       line.includes("gained pattern"),

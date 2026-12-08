@@ -343,6 +343,11 @@ export const documentationSections = [
         source: "guides/managed/protobuf-descriptors.md",
         route: "/protobuf-descriptors",
       },
+      {
+        text: "Feature inventory of .NET assemblies",
+        source: "guides/managed/feature-inventory.md",
+        route: "/managed-feature-inventory",
+      },
       guideAtRoute("IL2CPP metadata", "/il2cpp-metadata"),
     ],
   },

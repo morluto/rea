@@ -1,3 +1,4 @@
+import { fileOffsetRangeLocation } from "./artifactRange.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { FirmwareVectorTablePort } from "../../ports/binaryDiagnostics/FirmwareVectorTablePort.js";
@@ -64,7 +65,6 @@ export class FirmwareVectorTableService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "Firmware vector table provider returned malformed output or mismatched artifact identity.",
-        toParameters: (input) => input,
         validateReport: validVectorReport,
         buildEvidence: (value, identity, parameters) => {
           const selected = callerAnalysisParameters(rawInput)(parameters);
@@ -98,11 +98,10 @@ export class FirmwareVectorTableService {
               limitations,
               locations: [
                 { kind: "artifact-path", path: value.artifact.path },
-                {
-                  kind: "file-offset-range",
-                  start: value.table_file_range.start,
-                  end: value.table_file_range.end,
-                },
+                fileOffsetRangeLocation(
+                  value.table_file_range.start,
+                  value.table_file_range.end,
+                ),
               ],
             },
           );

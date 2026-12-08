@@ -71,6 +71,7 @@ import {
   parsePackageInfoXml,
 } from "./macosPkg/InstallerXml.js";
 import { parseXarHeader } from "./macosPkg/XarHeader.js";
+import { xarHeapCoverage } from "./macosPkg/XarHeapCoverage.js";
 import {
   heapRangeRefusal,
   parseXarTocXml,
@@ -136,6 +137,7 @@ const emptyMetadata = (): MacosPkgMetadata => ({
     certificates: [],
     verification: "not_verified",
   },
+  stapled_ticket: null,
   archive_kind: "unknown",
   distribution: null,
   packages: [],
@@ -629,6 +631,15 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       }
       chargedXarBytes += charge;
     }
+    const heap = await xarHeapCoverage({
+      handle,
+      fileSize: initial.size,
+      heapOffset: header.heapOffset,
+      toc: toc.value,
+      signal,
+    });
+    metadata.stapled_ticket = heap.stapledTicket;
+    limitations.push(...heap.limitations);
     const skipped = await this.#decodeInstallerDocuments(
       handle,
       metadata,
@@ -636,10 +647,12 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       signal,
     );
     this.#metadata = metadata;
-    // Completeness comes from examined coverage: a budget skip or any refusal
-    // that left content unread (heap range, encoding, decode, cpio, pbzx)
-    // keeps coverage unknown. A version notice still reads every field.
+    // Completeness comes from examined coverage: a budget skip, heap bytes no
+    // TOC range declares, or any refusal that left content unread (heap range,
+    // encoding, decode, cpio, pbzx) keeps coverage unknown. A version notice
+    // still reads every field.
     const unexamined =
+      heap.limitations.length > 0 ||
       this.#refusedContent.size > 0 ||
       skipped.length > 0 ||
       metadata.refusals.some((item) => item.code !== "header-version");
@@ -784,6 +797,10 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       remainingBytes: metadataPolicy.totalBytes,
       remainingRecords: metadataPolicy.maxRecords,
     };
+    const refuseOversizeXml = (path: string, message: string): undefined => {
+      metadata.refusals.push({ code: "oversize", message, path });
+      return undefined;
+    };
     const readMetadataXml = async (
       entry: StoredEntry,
     ): Promise<Buffer | undefined> => {
@@ -805,35 +822,26 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         limitedByShared || metadataPolicy.callerControlled
           ? "artifact_limits.expanded_bytes"
           : "default package installer metadata XML";
-      if (effectiveRemaining <= 0) {
-        metadata.refusals.push({
-          code: "oversize",
-          message: `${entry.path} exceeds the ${String(effectiveAllowance)}-byte ${allowanceLabel} allowance; raise artifact_limits.expanded_bytes to admit more installer metadata`,
-          path: entry.path,
-        });
-        return undefined;
-      }
+      if (effectiveRemaining <= 0)
+        return refuseOversizeXml(
+          entry.path,
+          `${entry.path} exceeds the ${String(effectiveAllowance)}-byte ${allowanceLabel} allowance; raise artifact_limits.expanded_bytes to admit more installer metadata`,
+        );
       const declared = entry.declaredSize;
-      if (declared !== null && declared > effectiveRemaining) {
-        metadata.refusals.push({
-          code: "oversize",
-          message: `${entry.path} declares ${String(declared)} bytes, exceeding the ${String(effectiveRemaining)} bytes remaining in the ${String(effectiveAllowance)}-byte ${allowanceLabel} allowance; raise artifact_limits.expanded_bytes to admit more installer metadata`,
-          path: entry.path,
-        });
-        return undefined;
-      }
+      if (declared !== null && declared > effectiveRemaining)
+        return refuseOversizeXml(
+          entry.path,
+          `${entry.path} declares ${String(declared)} bytes, exceeding the ${String(effectiveRemaining)} bytes remaining in the ${String(effectiveAllowance)}-byte ${allowanceLabel} allowance; raise artifact_limits.expanded_bytes to admit more installer metadata`,
+        );
       const maxBytes = Math.min(
         metadataPolicy.perDocumentBytes,
         effectiveRemaining,
       );
-      if (declared !== null && declared > maxBytes) {
-        metadata.refusals.push({
-          code: "oversize",
-          message: `${entry.path} declares ${String(declared)} bytes, exceeding the ${String(maxBytes)}-byte default per-document installer metadata XML allowance; raise artifact_limits.expanded_bytes to admit larger installer metadata`,
-          path: entry.path,
-        });
-        return undefined;
-      }
+      if (declared !== null && declared > maxBytes)
+        return refuseOversizeXml(
+          entry.path,
+          `${entry.path} declares ${String(declared)} bytes, exceeding the ${String(maxBytes)}-byte default per-document installer metadata XML allowance; raise artifact_limits.expanded_bytes to admit larger installer metadata`,
+        );
       const bytes = await this.#readXarEntry(
         handle,
         entry,

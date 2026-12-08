@@ -1,4 +1,4 @@
-import { BinaryReader } from "../binaryContainer.js";
+import { BinaryReader, bufferView } from "../binaryContainer.js";
 import { LC } from "./machoLoadCommandCodes.js";
 import { err, ok, type Result } from "../result.js";
 import {
@@ -18,14 +18,7 @@ const MACHO_LOAD_COMMAND_HEADER_BYTES = 8;
 export const machoWordReader = (
   bytes: Uint8Array,
   littleEndian: boolean,
-): BinaryReader =>
-  new BinaryReader(
-    Buffer.isBuffer(bytes)
-      ? bytes
-      : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    littleEndian,
-    "macho",
-  );
+): BinaryReader => new BinaryReader(bufferView(bytes), littleEndian, "macho");
 
 /** Header commitments needed to walk commands without retaining their payloads. */
 export interface MachoLoadCommandTableHeader {
@@ -45,6 +38,9 @@ export interface MachoHeaderDeclarations extends MachoLoadCommandTableHeader {
   readonly identity: { readonly cpuType: number; readonly cpuSubtype: number };
 }
 
+const truncatedHeader = (wide: boolean, headerSize: number, fileSize: number) =>
+  `truncated Mach-O header: a ${wide ? 64 : 32}-bit header needs ${headerSize} bytes; the file has ${fileSize}`;
+
 /** Decode the common 28-byte header without requiring the 64-bit reserved word. */
 export const readMachoHeaderDeclarations = (
   bytes: Uint8Array,
@@ -54,9 +50,7 @@ export const readMachoHeaderDeclarations = (
   if (prefix.format === null) return ok(null);
   const { wide, headerSize, littleEndian } = prefix.format;
   if (bytes.byteLength < MACHO_COMMON_HEADER_BYTES || prefix.identity === null)
-    return err(
-      `truncated Mach-O header: a ${wide ? 64 : 32}-bit header needs ${headerSize} bytes; the file has ${fileSize}`,
-    );
+    return err(truncatedHeader(wide, headerSize, fileSize));
   const reader = machoWordReader(bytes, littleEndian);
   const commandBytes = reader.u32(20);
   return ok({
@@ -80,9 +74,7 @@ export const readMachoLoadCommandDeclarations = (
   if (!parsed.ok || parsed.value === null) return parsed;
   const { wide, headerSize } = parsed.value;
   if (bytes.byteLength < headerSize)
-    return err(
-      `truncated Mach-O header: a ${wide ? 64 : 32}-bit header needs ${headerSize} bytes; the file has ${fileSize}`,
-    );
+    return err(truncatedHeader(wide, headerSize, fileSize));
   return parsed;
 };
 

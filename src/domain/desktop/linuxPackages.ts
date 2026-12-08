@@ -1,4 +1,4 @@
-import { isStrictUtf8 } from "../strictUtf8.js";
+import { strictLfRows } from "./desktopTextSyntax.js";
 import { withoutCredentialsIn } from "./aptRepositories.js";
 import { DEBIAN_PACKAGE_NAME } from "./debianPackageFile.js";
 
@@ -17,23 +17,6 @@ export const DPKG_STATUS_FORMAT =
 /** `-S` otherwise interprets patterns, and cannot frame a path containing a line break. */
 export const literalDpkgOwnershipPath = (path: string): boolean =>
   path.startsWith("/") && !/[\0\n*?[\\]/u.test(path);
-
-/** Decode each ownership row separately so malformed bytes cannot hide valid siblings. */
-function* dpkgOwnershipRows(
-  output: string | Buffer,
-): Generator<string | undefined> {
-  if (typeof output === "string") {
-    yield* output.split("\n");
-    return;
-  }
-  for (let start = 0; start < output.length;) {
-    const end = output.indexOf(0x0a, start);
-    const row = output.subarray(start, end < 0 ? output.length : end);
-    yield isStrictUtf8(row) ? row.toString("utf8") : undefined;
-    if (end < 0) break;
-    start = end + 1;
-  }
-}
 
 const dpkgOwnerName = (owner: string): boolean => {
   const colon = owner.indexOf(":");
@@ -54,7 +37,7 @@ export const parseDpkgOwners = (
   const requested = new Set(paths);
   const matched = new Map<string, Set<string>>();
   let complete = true;
-  for (const row of dpkgOwnershipRows(output)) {
+  for (const row of strictLfRows(output)) {
     if (row === undefined) {
       complete = false;
       continue;
