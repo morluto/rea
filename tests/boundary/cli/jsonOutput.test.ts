@@ -1,6 +1,7 @@
 import {
   captureOutput,
   captureResultOutput,
+  failingDestination,
 } from "../../support/cli/capturedOutput.js";
 import {
   cliCommandForOperation,
@@ -609,11 +610,7 @@ describe("full-output token counts", () => {
 describe("CLI result output surface", () => {
   it("keeps ownership after a failed write so no second document is emitted", async () => {
     const cause = new Error("Fixture destination failed");
-    const destination = new Writable({
-      write(_chunk, _encoding, callback) {
-        callback(cause);
-      },
-    });
+    const destination = failingDestination(cause);
     const output = createCliResultOutput(
       parseCliOutputArguments(["--json"]),
       destination,
