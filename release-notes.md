@@ -1299,6 +1299,7 @@
 * reuse Swift literal bucket insertion ([#17967](https://github.com/morluto/rea/issues/17967)) ([f72b5d6](https://github.com/morluto/rea/commit/f72b5d6660a4217ac4abe9f803f188465adb8553))
 * reuse task difficulty solve counts ([#17723](https://github.com/morluto/rea/issues/17723)) ([d10d294](https://github.com/morluto/rea/commit/d10d294b5ae83ba71f545b92c1d505f36fafc581))
 * reuse the CFG block index for duplicate detection ([#17834](https://github.com/morluto/rea/issues/17834)) ([909d44f](https://github.com/morluto/rea/commit/909d44fc8719e40999e1bc6cbb8cd70dbdf28ed0))
+* reuse the complete LabVIEW summary builder ([#18080](https://github.com/morluto/rea/issues/18080)) ([798c132](https://github.com/morluto/rea/commit/798c132e9d47096b2344eecf9b5448c8cb23cf64))
 * reuse the desktop diagnostic text bound ([#17654](https://github.com/morluto/rea/issues/17654)) ([0d07ab0](https://github.com/morluto/rea/commit/0d07ab06a896d68d6a66cfb53b338d7d3b03b423))
 * reuse the environment state view projection ([#17767](https://github.com/morluto/rea/issues/17767)) ([c270f9c](https://github.com/morluto/rea/commit/c270f9c326c0cabd2cb0bac8878050f03c38fb13))
 * reuse the FIT declaration projection helper ([#17651](https://github.com/morluto/rea/issues/17651)) ([1a0dda8](https://github.com/morluto/rea/commit/1a0dda84e51cfb75181cb4c52e36074dfd5f3214))
