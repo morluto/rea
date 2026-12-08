@@ -1,4 +1,4 @@
-import { appendToMapList } from "../../domain/appendToMapList.js";
+import { groupByNonNullKey } from "../../domain/appendToMapList.js";
 import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
 import {
@@ -622,11 +622,7 @@ export const readFitStructure = (
 ): FitStructure => {
   const { report: tree, structureLimitations } = parseFit(fdt, path);
   const byPath = new Map(tree.nodes.map((node) => [node.path, node]));
-  const children = new Map<string, FitNode[]>();
-  for (const node of tree.nodes) {
-    if (node.parent === null) continue;
-    appendToMapList(children, node.parent, node);
-  }
+  const children = groupByNonNullKey(tree.nodes, ({ parent }) => parent);
   const root = byPath.get("/");
   if (root === undefined || !byPath.has("/images"))
     throw formatFailure("/images node is missing");
