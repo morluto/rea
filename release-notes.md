@@ -2356,6 +2356,7 @@
 * share IL2CPP metadata fixture assembly ([#17705](https://github.com/morluto/rea/issues/17705)) ([66ef545](https://github.com/morluto/rea/commit/66ef545338b07983cd060c0061d636af51a1dffa))
 * share ISO multi-extent image fixture ([#17964](https://github.com/morluto/rea/issues/17964)) ([5f4aba6](https://github.com/morluto/rea/commit/5f4aba6360afc0b4160baf746fb21ae2342034dc))
 * share JADX unexpected inventory controls ([#17827](https://github.com/morluto/rea/issues/17827)) ([0b0014a](https://github.com/morluto/rea/commit/0b0014af8e0a07547c85eee69333123b9712eac7))
+* share Java probe preparation launchers ([#18032](https://github.com/morluto/rea/issues/18032)) ([defd155](https://github.com/morluto/rea/commit/defd15543c98b65b9e50ad446a61575031b7c0fc))
 * share JavaScript artifact fixture directory setup ([#17729](https://github.com/morluto/rea/issues/17729)) ([f34a8e1](https://github.com/morluto/rea/commit/f34a8e1c979e159754fc5ee264a0cceb345cee2c))
 * share JavaScript AST option fixtures ([#17837](https://github.com/morluto/rea/issues/17837)) ([3f774b8](https://github.com/morluto/rea/commit/3f774b8bb153551fe9fb1e75317f5bfbe1054c8e))
 * share JavaScript directory analysis arguments ([#17881](https://github.com/morluto/rea/issues/17881)) ([48507c1](https://github.com/morluto/rea/commit/48507c1b9b268f7e958772866208d3df924b2662))
