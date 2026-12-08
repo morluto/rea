@@ -1393,6 +1393,7 @@
 * share CLI provider inspection binding ([#18011](https://github.com/morluto/rea/issues/18011)) ([a8ef0a7](https://github.com/morluto/rea/commit/a8ef0a74dca8a2fdf036aae7eec9b5a9e5b0adfe))
 * share client configuration error rows ([#18069](https://github.com/morluto/rea/issues/18069)) ([bf5a7f9](https://github.com/morluto/rea/commit/bf5a7f968e9bf05f3e1c1b644420766f7d0044f3))
 * share compact schema resource keys ([#18042](https://github.com/morluto/rea/issues/18042)) ([02571cb](https://github.com/morluto/rea/commit/02571cb1af5c8b381ef19c0ab321cd2db8af4e5d))
+* share CPIO inventory assembly ([#18079](https://github.com/morluto/rea/issues/18079)) ([390295a](https://github.com/morluto/rea/commit/390295ad00eda10bb4b2ad3473f234a3659632d0))
 * share desktop capture checkpoint names ([#17825](https://github.com/morluto/rea/issues/17825)) ([44d1993](https://github.com/morluto/rea/commit/44d1993978a2ea8a1c3625acbedf1b1d7caf9d34))
 * share desktop export path-list formatting ([#17788](https://github.com/morluto/rea/issues/17788)) ([9a16e7e](https://github.com/morluto/rea/commit/9a16e7ef5875158300915ad9fa73aa385a61dda6))
 * share desktop file marker grouping ([#17936](https://github.com/morluto/rea/issues/17936)) ([1805b3a](https://github.com/morluto/rea/commit/1805b3af0c127a656a13b5b189bda607117633a7))
