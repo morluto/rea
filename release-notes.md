@@ -2368,6 +2368,7 @@
 * **setup:** share Vibe registration status fixtures ([#16605](https://github.com/morluto/rea/issues/16605)) ([941f9d3](https://github.com/morluto/rea/commit/941f9d30740ac5145a9d7874f72411fbe8afe234))
 * **setup:** use owned launchers in uninstall fixtures ([#15296](https://github.com/morluto/rea/issues/15296)) ([fcdb137](https://github.com/morluto/rea/commit/fcdb1371205c576b1c0300066a7f44aeb20f7110))
 * share Android view availability fixtures ([#17760](https://github.com/morluto/rea/issues/17760)) ([118c725](https://github.com/morluto/rea/commit/118c725c36cd7eb4f3a824d53cdfb6e7680013ca))
+* share artifact cancellation promise barriers ([#18082](https://github.com/morluto/rea/issues/18082)) ([6a112ee](https://github.com/morluto/rea/commit/6a112eed45f3960199f9311f366a6b5737f6ae06))
 * share artifact entry and coverage collection ([#16937](https://github.com/morluto/rea/issues/16937)) ([f97e823](https://github.com/morluto/rea/commit/f97e823e7d4cc5ad008001b2447c2ac0a9568366))
 * share artifact producer fault fixtures ([#18036](https://github.com/morluto/rea/issues/18036)) ([d43c463](https://github.com/morluto/rea/commit/d43c463bb41f90c325274dd18725ef90afe7c595))
 * share browser scenario completeness fixtures ([#17951](https://github.com/morluto/rea/issues/17951)) ([e65864f](https://github.com/morluto/rea/commit/e65864f22c3a9a6e3a727a659b69c51ecb4e552f))
