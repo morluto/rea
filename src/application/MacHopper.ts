@@ -1,4 +1,4 @@
-import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
+import { pathExists } from "../filesystem/pathExists.js";
 import { execFile } from "node:child_process";
 import {
   access,
@@ -662,12 +662,3 @@ const failureMessage = (cause: unknown): string =>
         .filter((value) => value !== "")
         .join(": ")
     : String(cause);
-const pathExists = async (path: string): Promise<boolean> => {
-  try {
-    await access(path);
-    return true;
-  } catch (cause: unknown) {
-    if (reportedSystemCode(cause) === "ENOENT") return false;
-    throw cause;
-  }
-};
