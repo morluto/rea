@@ -47,36 +47,28 @@ const readResolution = createAnalysisViewResultReader(
 const readGraph = createAnalysisViewResultReader(
   nativeObservationSourceSchemas.get_call_graph,
 );
+const observationResult = <
+  Operation extends NativeObservation["operation"],
+  Value,
+>(
+  operation: Operation,
+  read: Result<Value, AnalysisError>,
+) => (read.ok ? ok({ operation, result: read.value }) : read);
+
 const readSource = (
   parent: AnalysisViewParent,
 ): Result<NativeObservation, AnalysisError> => {
   switch (parent.operation) {
     case "procedure_callees":
     case "procedure_callers":
-    case "xrefs": {
-      const read = readAddresses(parent);
-      return read.ok
-        ? ok({ operation: parent.operation, result: read.value })
-        : read;
-    }
-    case "procedure_address": {
-      const read = readAddress(parent);
-      return read.ok
-        ? ok({ operation: parent.operation, result: read.value })
-        : read;
-    }
-    case "resolve_containing_procedure": {
-      const read = readResolution(parent);
-      return read.ok
-        ? ok({ operation: parent.operation, result: read.value })
-        : read;
-    }
-    case "get_call_graph": {
-      const read = readGraph(parent);
-      return read.ok
-        ? ok({ operation: parent.operation, result: read.value })
-        : read;
-    }
+    case "xrefs":
+      return observationResult(parent.operation, readAddresses(parent));
+    case "procedure_address":
+      return observationResult(parent.operation, readAddress(parent));
+    case "resolve_containing_procedure":
+      return observationResult(parent.operation, readResolution(parent));
+    case "get_call_graph":
+      return observationResult(parent.operation, readGraph(parent));
     default:
       return err(
         analysisViewInputError([
