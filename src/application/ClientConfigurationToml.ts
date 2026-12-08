@@ -1002,22 +1002,23 @@ export const serializeCodexConfiguration = (
     tomlServerEntry(document, PRODUCT_IDENTITY.mcpServerKey),
     "toml",
   );
-  return tomlTextHolds(edited, document) ? edited : stringifyToml(document);
+  return tomlTextHolds(edited, document, withoutEmptyServerTable)
+    ? edited
+    : stringifyToml(document);
 };
 
-const tomlTextHolds = (
+/** Check what the proposed edit preserves after applying the caller's normalization. */
+export const tomlTextHolds = (
   text: string,
   document: Record<string, unknown>,
+  normalize: (document: Record<string, unknown>) => Record<string, unknown>,
 ): boolean => {
   try {
     return clientConfigurationValuesEqual(
-      withoutEmptyServerTable(
-        clientConfigurationRecordSchema.parse(parseClientToml(text)),
-      ),
-      withoutEmptyServerTable(document),
+      normalize(clientConfigurationRecordSchema.parse(parseClientToml(text))),
+      normalize(document),
     );
   } catch (cause: unknown) {
-    // An unparsable edit is rejected in favor of the full rewrite.
     void cause;
     return false;
   }

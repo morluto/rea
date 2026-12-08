@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
+import { promisify } from "node:util";
 
 /** Source-owned module graph with actual native loading and an uncalled lazy edge. */
 export async function startBrowserModuleSite() {
@@ -57,9 +58,6 @@ function computed(name){return import(name)}
     requests,
     importMap,
     main,
-    close: () =>
-      new Promise((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      ),
+    close: () => promisify(server.close).call(server),
   };
 }

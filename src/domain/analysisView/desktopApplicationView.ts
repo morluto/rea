@@ -19,7 +19,7 @@ import {
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   completeWithinViewCoverage,
-  pageViewCoverage,
+  selectedViewPage,
 } from "./analysisViewCoverage.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -308,11 +308,9 @@ export const projectDesktopApplicationView = (
     view,
     ...shared,
     source_coverage: report.coverage,
-    items: desktopViewItemsSchema.parse(selected.rows),
-    coverage: pageViewCoverage(
-      view.offset,
-      selected.rows.length,
-      selected.total,
-    ),
+    ...selectedViewPage(view.offset, {
+      rows: desktopViewItemsSchema.parse(selected.rows),
+      total: selected.total,
+    }),
   });
 };

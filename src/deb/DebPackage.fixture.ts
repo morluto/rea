@@ -1,5 +1,6 @@
 import { gzipSync, zstdCompressSync } from "node:zlib";
 
+import { writeTarChecksum } from "../artifacts/tar/tar.fixture.js";
 import { compressXz } from "./xzDecoder.js";
 
 const TAR_BLOCK = 512;
@@ -45,7 +46,6 @@ export const tarMember = (entry: DebTarEntrySpec): Buffer => {
   header.write(octalField(entry.gid ?? 0, 8), 116);
   header.write(octalField(content.length, 12), 124);
   header.write(octalField(0, 12), 136);
-  header.write("        ", 148);
   header[156] = type.charCodeAt(0);
   if (entry.linkname !== undefined)
     header.write(entry.linkname.slice(0, 100), 157);
@@ -53,9 +53,7 @@ export const tarMember = (entry: DebTarEntrySpec): Buffer => {
   header.write("00", 263);
   header.write((entry.uname ?? "root").slice(0, 32), 265);
   header.write((entry.gname ?? "root").slice(0, 32), 297);
-  let sum = 0;
-  for (const byte of header) sum += byte;
-  header.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148);
+  writeTarChecksum(header);
   const padded = Math.ceil(content.length / TAR_BLOCK) * TAR_BLOCK;
   const payload = Buffer.alloc(padded);
   payload.set(content);

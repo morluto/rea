@@ -1,4 +1,4 @@
-import { BinaryReader } from "../binaryContainer.js";
+import { BinaryReader, bufferView } from "../binaryContainer.js";
 import { LC } from "./machoLoadCommandCodes.js";
 import { err, ok, type Result } from "../result.js";
 import {
@@ -18,14 +18,7 @@ const MACHO_LOAD_COMMAND_HEADER_BYTES = 8;
 export const machoWordReader = (
   bytes: Uint8Array,
   littleEndian: boolean,
-): BinaryReader =>
-  new BinaryReader(
-    Buffer.isBuffer(bytes)
-      ? bytes
-      : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    littleEndian,
-    "macho",
-  );
+): BinaryReader => new BinaryReader(bufferView(bytes), littleEndian, "macho");
 
 /** Header commitments needed to walk commands without retaining their payloads. */
 export interface MachoLoadCommandTableHeader {

@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import {
   modelArtifactViewRequestSchema,
   modelTypeRowSchema,
@@ -29,7 +30,6 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import {
-  completeWithinViewCoverage,
   artifactReportContext,
   boundedViewMessages,
   pageViewCoverage,
@@ -252,19 +252,13 @@ export const projectModelArtifactView = (
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: {
-        ...summary,
-        limitations: boundedViewMessages(
-          summary.limitations,
-          parent.evidenceId,
-          "limitations",
-        ),
-      },
-      coverage: completeWithinViewCoverage(1),
+    return completeSummaryView(shared, view, {
+      ...summary,
+      limitations: boundedViewMessages(
+        summary.limitations,
+        parent.evidenceId,
+        "limitations",
+      ),
     });
   const [rows, selectedNames, lookup] =
     view.collection === "tensors"

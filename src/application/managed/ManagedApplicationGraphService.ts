@@ -39,7 +39,10 @@ export const projectManagedApplicationGraphExecution = (
   if (!request.ok) return request;
   const { artifact, members, boundaries } = request.value.sources;
   return ok({
-    evidence: projectManagedGraphEvidence(request.value),
+    evidence: createManagedApplicationGraphEvidence(
+      request.value.sources,
+      projectManagedGraph(request.value),
+    ),
     sources: [artifact, members, boundaries].flatMap((source) =>
       source === undefined || source === null ? [] : [source.evidence],
     ),
@@ -76,15 +79,6 @@ const resolveManagedGraphEvidenceInput = (
   );
   return request.ok ? readManagedGraphProjection(request.value.input) : request;
 };
-
-/** Project the workflow owner's authenticated, identity-checked source facts. */
-const projectManagedGraphEvidence = (
-  request: ManagedGraphProjection,
-): Evidence =>
-  createManagedApplicationGraphEvidence(
-    request.sources,
-    projectManagedGraph(request),
-  );
 
 const createManagedApplicationGraphEvidence = (
   input: ParsedManagedGraphInput,
