@@ -1,0 +1,103 @@
+# Classic Mac OS PEF containers
+
+`inspect-artifact` and `extract-artifact` recognize a Classic Mac OS Preferred
+Executable Format (PEF) container under any filename when the leading 8 bytes
+match the ASCII signature `Joy!peff` (`0x4a 0x6f 0x79 0x21 0x70 0x65 0x66
+0x66`).
+
+REA reads the container offline per Mac OS Runtime Architectures Chapter 8. All
+multi-byte header, section, and loader fields are big-endian. REA reports the
+40-byte container header, 28-byte section headers, section names, and Code
+Fragment Manager (CFM) loader tables, and serves stored sections as positional
+byte ranges. Pattern-initialized data (`pidata`) is not expanded, relocations
+are not applied, and code is not executed.
+
+```sh
+rea inspect-artifact ./ClassicApp.pef --json
+rea extract-artifact ./ClassicApp.pef --json
+```
+
+## Container header
+
+Root `format_metadata` has kind `apple-pef` and records:
+
+| Field                                                   | Meaning                                                                                                |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `tag1`, `tag2`                                          | Container magic fields (`Joy!`, `peff`)                                                                |
+| `architecture`                                          | 4-character printable ASCII code (`pwpc`, `m68k`, or raw printable code), or null when non-printable   |
+| `architecture_hex`                                      | 8-character lowercase hex when `architecture` is not `pwpc` or `m68k`; null for standard architectures |
+| `format_version`                                        | Declared PEF format version (standard `1`; other values record a limitation)                           |
+| `date_time_stamp`                                       | Seconds since `1904-01-01T00:00:00Z` (Mac HFS epoch)                                                   |
+| `date_time_stamp_iso`                                   | Converted UTC ISO-8601 timestamp, or null when `date_time_stamp` is `0`                                |
+| `old_def_version`, `old_imp_version`, `current_version` | Fragment compatibility and implementation versions                                                     |
+| `section_count`, `inst_section_count`                   | Total section headers and instantiated section count                                                   |
+| `reserved_a`                                            | Reserved header word (non-zero values record a limitation)                                             |
+
+## Section table
+
+Each entry in `sections` describes one 28-byte `PEFSectionHeader`:
+
+| Field                                        | Meaning                                                                                                                                                                  |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `index`                                      | Zero-based section index                                                                                                                                                 |
+| `name`, `name_offset`                        | Section name from the section name table, or null when `name_offset` is `-1` or undecodable                                                                              |
+| `default_address`                            | Preferred load address                                                                                                                                                   |
+| `total_size`, `unpacked_size`, `packed_size` | Declared virtual, initialized, and stored byte lengths                                                                                                                   |
+| `container_offset`                           | Byte offset of stored section data inside the container                                                                                                                  |
+| `section_kind`, `section_kind_code`          | Mapped kind (`code`, `unpacked-data`, `pattern-initialized-data`, `constant`, `loader`, `debug`, `executable-data`, `exception`, `traceback`, or `unknown`) and raw code |
+| `share_kind`, `share_kind_code`              | Sharing scope (`process`, `global`, `protected`, or `unknown`) and raw code                                                                                              |
+| `alignment_power`, `alignment_bytes`         | Power-of-two alignment exponent and computed byte alignment (null above 2^52)                                                                                            |
+| `in_bounds`                                  | True when `packed_size === 0` or `container_offset + packed_size <= fileSize`                                                                                            |
+
+Out-of-range sections remain listed in metadata and entries with a truncation
+limitation and are refused on `open()`.
+
+## CFM loader tables
+
+When a `loader` section (`section_kind === 4`) is present and in bounds,
+`loader` decodes the 56-byte `PEFLoaderInfoHeader` and its tables:
+
+- Entry points: `main_section`/`main_offset`, `init_section`/`init_offset`,
+  `term_section`/`term_offset` (`-1` when absent).
+- `imported_libraries`: 24-byte records naming each shared library, version
+  words, symbol range (`imported_symbol_count`, `first_imported_symbol`), raw
+  `options`, decoded `option_names` (`weak`, `init-before`), and
+  `unknown_options`.
+- `imported_symbols`: 4-byte records with symbol name, `symbol_class`
+  (`code`, `data`, `tvector`, `toc`, `glue`, or `unknown`), raw
+  `symbol_class_code`, and `weak` flag (bit 7 of the class byte).
+- `exported_symbols`: export key table lengths combined with 10-byte export
+  records giving symbol name, `symbol_class`, `symbol_value`, and signed
+  `section_index` (`-2` absolute, `-3` re-exported import, or container section
+  index).
+- `omitted_imported_libraries`, `omitted_imported_symbols`, and
+  `omitted_exported_symbols` record counts past the inline retention ceilings
+  or truncated past the end of the loader section.
+
+## Entries
+
+| Path                                                                  | Bytes                                                                       |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `header.bin`                                                          | Container header, section header table, and section name table when present |
+| `sections/<index>-<kind>.bin` or `sections/<index>-<kind>-<name>.bin` | Stored bytes of each section with `packed_size > 0`                         |
+
+Code (`code`) and executable data (`executable-data`) sections are marked
+`executable: true`. Pattern-initialized data (`pattern-initialized-data`)
+sections are served as stored opcode bytes and record a limitation. Containers
+with relocation sections (`reloc_section_count > 0`) record a limitation and do
+not apply relocations.
+
+## Limits
+
+Two representation ceilings refuse a container; this release has no runtime
+override for them:
+
+| Allowance                             | Limit           | Unit     |
+| ------------------------------------- | --------------- | -------- |
+| The PEF section count allowance       | 256             | sections |
+| The PEF loader section read allowance | 8388608 (8 MiB) | bytes    |
+
+Inline loader arrays retain at most 256 imported libraries, 1024 imported
+symbols, and 1024 exported symbols. Additional entries are counted in
+`omitted_imported_libraries`, `omitted_imported_symbols`, and
+`omitted_exported_symbols` and noted in coverage limitations.

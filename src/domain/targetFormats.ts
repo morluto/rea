@@ -52,6 +52,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   iso9660: "archive",
   "qualcomm-mbn": "archive",
   "apple-img4": "archive",
+  "apple-pef": "archive",
   "mql-program": "archive",
   dmg: "archive",
   pkg: "archive",
