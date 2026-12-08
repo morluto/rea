@@ -582,6 +582,7 @@
 * **cli:** share token window metadata ([#16533](https://github.com/morluto/rea/issues/16533)) ([1f0506e](https://github.com/morluto/rea/commit/1f0506e5bebfaa7533218703a1cf4568e6b071d6))
 * clone optional artifact metadata directly ([#17963](https://github.com/morluto/rea/issues/17963)) ([e9458fa](https://github.com/morluto/rea/commit/e9458fa94441738f6cec650803ba45f97d0dd448))
 * collect CI job timing facts in one pass ([#17842](https://github.com/morluto/rea/issues/17842)) ([eef0b58](https://github.com/morluto/rea/commit/eef0b5805e18c802645fe003eef6e87c8fe3597c))
+* compare canonical ELF version components directly ([#18110](https://github.com/morluto/rea/issues/18110)) ([ed1bc5d](https://github.com/morluto/rea/commit/ed1bc5d1f060f686a43a5f6da0041820658c7e99))
 * **compare:** share call and reference dimension results ([#16925](https://github.com/morluto/rea/issues/16925)) ([aed7ebb](https://github.com/morluto/rea/commit/aed7ebb4864c675919e941f689757c83b9261eb0))
 * **compare:** share referenced string grouping ([#17519](https://github.com/morluto/rea/issues/17519)) ([cb1c091](https://github.com/morluto/rea/commit/cb1c0917b87075675d63738765a55272a1645b83))
 * **comparison:** share function-match name projection ([#17269](https://github.com/morluto/rea/issues/17269)) ([e827275](https://github.com/morluto/rea/commit/e8272757ba24ab148a57aa5feac4bae99dd207ae))
