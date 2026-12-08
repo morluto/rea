@@ -898,16 +898,16 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
     report.controls.cleanupDoesNotTraverseJunctions = true;
     report.controls.readonlyRootAndChildrenRemoved = true;
     report.controls.readonlyFileWithoutArchiveAttributeRemoved = true;
-    const fixture = join(workspace, "tree.mjs");
+    const treeFixturePath = join(workspace, "tree.mjs");
     await writeFile(
-      fixture,
+      treeFixturePath,
       `import {spawn} from 'node:child_process'; import {writeFileSync} from 'node:fs';
 const depth=Number(process.argv[2]); writeFileSync(process.argv[3]+depth,String(process.pid));
 if(depth>0)spawn(process.execPath,[import.meta.filename,String(depth-1),process.argv[3]],{detached:true,stdio:'ignore'});
 setInterval(()=>{},1000);\n`,
     );
     const pidPrefix = join(workspace, "pid-");
-    const child = launch(["--max-old-space-size=128", fixture, "2", pidPrefix]);
+    const child = launch(["--max-old-space-size=128", treeFixturePath, "2", pidPrefix]);
     const unrelated = spawn(
       process.execPath,
       ["--max-old-space-size=128", "-e", "setInterval(()=>{},1000)"],
@@ -948,7 +948,7 @@ setInterval(()=>{},1000);\n`,
     }
     const ownerClose = launch([
       "--max-old-space-size=128",
-      fixture,
+      treeFixturePath,
       "0",
       join(workspace, "owner-close-"),
     ]);
@@ -1092,7 +1092,7 @@ setInterval(()=>{},1000);\n`,
 import {requireWindowsNativeAuthority} from ${JSON.stringify(moduleUrl)};
 const native=requireWindowsNativeAuthority();
 const env=Object.entries(process.env).map(([k,v])=>k+'='+v);
-const child=native.call('process_spawn',[process.execPath,${JSON.stringify([process.execPath, "--max-old-space-size=128", fixture, "0", join(workspace, "crash-descendant-")].map(quote).join(" "))},${JSON.stringify(workspace)},env]);
+const child=native.call('process_spawn',[process.execPath,${JSON.stringify([process.execPath, "--max-old-space-size=128", treeFixturePath, "0", join(workspace, "crash-descendant-")].map(quote).join(" "))},${JSON.stringify(workspace)},env]);
 writeFileSync(${JSON.stringify(ownerPidFile)},String(child.pid));setInterval(()=>{},1000);\n`,
     );
     const owner = spawn(
