@@ -15,6 +15,7 @@ import {
 } from "./lib/mcp-verifier-results.mjs";
 import {
   createVerifierRun,
+  createVerifierPhaseRecorder,
   completeVerifierRun,
   assertVerifierCleanupComplete,
 } from "./lib/verifier-run.mjs";
@@ -65,25 +66,7 @@ const report = {
   target: null,
 };
 
-async function phase(name, operation) {
-  const start = performance.now();
-  try {
-    const facts = await operation();
-    report.phases.push({
-      name,
-      status: "verified",
-      elapsed_ms: Math.round(performance.now() - start),
-      ...facts,
-    });
-  } catch (cause) {
-    report.phases.push({
-      name,
-      status: "failed",
-      elapsed_ms: Math.round(performance.now() - start),
-    });
-    throw cause;
-  }
-}
+const phase = createVerifierPhaseRecorder(report.phases);
 async function connect(environment = {}) {
   const owner = createVerifierMcpOwner();
   const client = completeEvidenceClient(
