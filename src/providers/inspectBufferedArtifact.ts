@@ -7,6 +7,22 @@ import {
   type StableArtifactSnapshot,
 } from "../resources/index.js";
 
+const snapshotIdentity = (
+  input: { readonly path: string },
+  snapshot: StableArtifactSnapshot,
+) => ({
+  path: input.path,
+  sha256: snapshot.sha256,
+  bytes: snapshot.bytes.length,
+});
+
+type SnapshotIdentity = ReturnType<typeof snapshotIdentity>;
+type SnapshotFailure<Input> = (
+  cause: unknown,
+  input: Input,
+  snapshot: StableArtifactSnapshot | undefined,
+) => AnalysisError;
+
 /** Admit a selected file once, then decode its verified bytes after descriptor close. */
 export const inspectBufferedArtifact = async <
   Input extends { readonly path: string },
@@ -16,20 +32,8 @@ export const inspectBufferedArtifact = async <
   input: Input,
   options: ExecutionOptions | undefined,
   allowance: (input: Input) => number,
-  decode: (
-    bytes: Buffer,
-    identity: {
-      readonly path: string;
-      readonly sha256: string;
-      readonly bytes: number;
-    },
-    input: Input,
-  ) => Report,
-  failure: (
-    cause: unknown,
-    input: Input,
-    snapshot: StableArtifactSnapshot | undefined,
-  ) => AnalysisError,
+  decode: (bytes: Buffer, identity: SnapshotIdentity, input: Input) => Report,
+  failure: SnapshotFailure<Input>,
 ): Promise<Result<Report, AnalysisError>> => {
   let snapshot: StableArtifactSnapshot | undefined;
   try {
@@ -42,17 +46,40 @@ export const inspectBufferedArtifact = async <
         resources,
       ),
     );
-    return ok(
-      decode(
-        snapshot.bytes,
-        {
-          path: input.path,
-          sha256: snapshot.sha256,
-          bytes: snapshot.bytes.length,
-        },
-        input,
-      ),
-    );
+    return ok(decode(snapshot.bytes, snapshotIdentity(input, snapshot), input));
+  } catch (cause: unknown) {
+    return err(failure(cause, input, snapshot));
+  }
+};
+
+/** Keep the artifact scope active through decoding and retain a completed read on failure. */
+export const inspectScopedBufferedArtifact = async <
+  Input extends { readonly path: string; readonly max_file_bytes: number },
+  Report,
+>(
+  resources: ArtifactResourceScope,
+  input: Input,
+  options: ExecutionOptions | undefined,
+  decode: (
+    bytes: Buffer,
+    identity: SnapshotIdentity,
+    input: Input,
+  ) => Report | Promise<Report>,
+  failure: SnapshotFailure<Input>,
+): Promise<Result<Report, AnalysisError>> => {
+  let snapshot: StableArtifactSnapshot | undefined;
+  try {
+    const report = await resources.run(async () => {
+      snapshot = await readStableArtifact(
+        input.path,
+        input.max_file_bytes,
+        options?.signal,
+        undefined,
+        resources,
+      );
+      return decode(snapshot.bytes, snapshotIdentity(input, snapshot), input);
+    });
+    return ok(report);
   } catch (cause: unknown) {
     return err(failure(cause, input, snapshot));
   }

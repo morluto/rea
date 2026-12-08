@@ -1,3 +1,4 @@
+import { inspectScopedBufferedArtifact } from "../providers/inspectBufferedArtifact.js";
 import { VSIX_PACKAGE_PROVIDER_IDENTITY } from "./VsixPackageProviderIdentity.js";
 import {
   ArtifactReaderFailure,
@@ -7,7 +8,6 @@ import {
   completedStableArtifactObservation,
   closeArtifactResources,
   projectOwnedArtifactInputFailure,
-  readStableArtifact,
   translateArtifactFailure,
   type StableArtifactSnapshot,
 } from "../resources/index.js";
@@ -34,7 +34,6 @@ import {
   type InspectVsixPackageInput,
   type VsixPackageBudget,
 } from "../domain/vsix/vsixPackage.js";
-import { err, ok } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { parseVsixPackage } from "./VsixPackageParser.js";
 
@@ -218,35 +217,17 @@ export class VsixPackageProvider {
     );
   }
 
-  async inspect(
+  inspect(
     input: InspectVsixPackageInput,
     options?: { readonly signal?: AbortSignal },
   ) {
-    let snapshot: StableArtifactSnapshot | undefined;
-    try {
-      return await this.#resources.run(async () => {
-        snapshot = await readStableArtifact(
-          input.path,
-          input.max_file_bytes,
-          options?.signal,
-          undefined,
-          this.#resources,
-        );
-        return ok(
-          await parseVsixPackage(
-            snapshot.bytes,
-            {
-              path: input.path,
-              sha256: snapshot.sha256,
-              bytes: snapshot.bytes.length,
-            },
-            input,
-            options?.signal,
-          ),
-        );
-      });
-    } catch (cause) {
-      return err(vsixFailure(cause, input, snapshot));
-    }
+    return inspectScopedBufferedArtifact(
+      this.#resources,
+      input,
+      options,
+      (bytes, artifact) =>
+        parseVsixPackage(bytes, artifact, input, options?.signal),
+      vsixFailure,
+    );
   }
 }
