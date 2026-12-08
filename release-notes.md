@@ -1302,6 +1302,7 @@
 * reuse selected-page construction in four web report views ([#17887](https://github.com/morluto/rea/issues/17887)) ([745a6dd](https://github.com/morluto/rea/commit/745a6dda6643c8389da3a1537bdcfd27611506ae))
 * reuse semantic label cache slot ([#17694](https://github.com/morluto/rea/issues/17694)) ([4cd5051](https://github.com/morluto/rea/commit/4cd505196005fef4fe467c37c927093610c6ca77))
 * reuse set insertion in domain indexes ([#17906](https://github.com/morluto/rea/issues/17906)) ([1230d12](https://github.com/morluto/rea/commit/1230d1202d678f1ced0df44f0cc95104a4d433c4))
+* reuse shared ELF interval boundary search ([#18138](https://github.com/morluto/rea/issues/18138)) ([53457fa](https://github.com/morluto/rea/commit/53457fafac61e4ffc2a943dd2816091122b5be16))
 * reuse shared ELF unwind fixture helpers ([#18116](https://github.com/morluto/rea/issues/18116)) ([b66172e](https://github.com/morluto/rea/commit/b66172e7fb640dc06b741f9954abac26443955cb))
 * reuse shared integer writers in ELF fixtures ([#18119](https://github.com/morluto/rea/issues/18119)) ([689746a](https://github.com/morluto/rea/commit/689746a2f947775976a71809bd53d2ddf6c5ebb5))
 * reuse shared record guards ([#17618](https://github.com/morluto/rea/issues/17618)) ([ae7fdef](https://github.com/morluto/rea/commit/ae7fdefa85f3608c03ad0de8f8d0c7a4270f1a0f))
