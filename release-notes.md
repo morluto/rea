@@ -1512,6 +1512,7 @@
 * share JavaScript branch reference projection ([#17994](https://github.com/morluto/rea/issues/17994)) ([e2c8942](https://github.com/morluto/rea/commit/e2c8942e7e7360a2a59b5ed9aa97c5872a9ae6bc))
 * share JavaScript fact property projection ([#17649](https://github.com/morluto/rea/issues/17649)) ([fd5e907](https://github.com/morluto/rea/commit/fd5e907f5b703812954e71db786e7afa92a250d2))
 * share JavaScript feature trace fact counts ([#17764](https://github.com/morluto/rea/issues/17764)) ([ef67892](https://github.com/morluto/rea/commit/ef67892c93ad039b19196ede114ba336d83126c3))
+* share JSON character byte sizing ([#18221](https://github.com/morluto/rea/issues/18221)) ([6119600](https://github.com/morluto/rea/commit/61196001f24e0cbc01ab108a35694ca2b331f59a))
 * share JSON control escape lengths ([#17920](https://github.com/morluto/rea/issues/17920)) ([2e417a1](https://github.com/morluto/rea/commit/2e417a14d783d7a11e8dae972bc59fae3a1950aa))
 * share JSON record name selection ([#17707](https://github.com/morluto/rea/issues/17707)) ([e8f279b](https://github.com/morluto/rea/commit/e8f279b21500abcccc83cdc51731fcdc228a5733))
 * share ledger obligation grouping ([#18174](https://github.com/morluto/rea/issues/18174)) ([c6cd0dd](https://github.com/morluto/rea/commit/c6cd0dd231f5a29c98a0916168fb3a5a87fd1c0c))
