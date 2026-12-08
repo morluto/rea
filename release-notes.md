@@ -1463,6 +1463,7 @@
 * share native runtime cleanup retries ([#18013](https://github.com/morluto/rea/issues/18013)) ([a1c626f](https://github.com/morluto/rea/commit/a1c626f0ebd4fb69a823c68de644ef014e52dc2c))
 * share NativeAOT hydration budget classification ([#17952](https://github.com/morluto/rea/issues/17952)) ([739308a](https://github.com/morluto/rea/commit/739308a96be330a0d01833ade8624aabc7b09050))
 * share nonpartial change graph coverage ([#17717](https://github.com/morluto/rea/issues/17717)) ([74e3395](https://github.com/morluto/rea/commit/74e3395e0ea63a3e493722e363c95454f1fa2a02))
+* share numeric parameter budget requirements ([#18120](https://github.com/morluto/rea/issues/18120)) ([7b66261](https://github.com/morluto/rea/commit/7b662618c294be775ae1ac949d49d53b4b2922ee))
 * share obligation authority reference merges ([#17691](https://github.com/morluto/rea/issues/17691)) ([af3bafd](https://github.com/morluto/rea/commit/af3bafdd089eb65b72bad48707b83a5d57b3900f))
 * share one-sided managed comparison rows ([#18111](https://github.com/morluto/rea/issues/18111)) ([bd5fbec](https://github.com/morluto/rea/commit/bd5fbec08bfbbfda9fb9dca140c7a501d4ea91cd))
 * share optional provider reporting calls ([#17686](https://github.com/morluto/rea/issues/17686)) ([7682e65](https://github.com/morluto/rea/commit/7682e6562072fc72e08934652f62379a59e60dd8))
