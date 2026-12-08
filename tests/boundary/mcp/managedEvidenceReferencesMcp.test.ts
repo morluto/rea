@@ -6,7 +6,7 @@ import {
   MANAGED_NATIVE_VERIFICATION_EXAMPLE,
   MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE,
 } from "../../../src/contracts/managed/managedWorkflowExamples.js";
-import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
+import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import {
   createTestBinarySession,
@@ -16,50 +16,22 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { BinarySession } from "../../../src/application/binary/BinarySession.js";
 import { InvestigationRecords } from "../../../src/application/investigation/InvestigationRecords.js";
 
-const reference = (evidence: Evidence) => ({
-  kind: "retained-evidence" as const,
-  evidence_id: evidence.evidence_id,
-});
-
+import {
+  managedEvidenceReferenceCases,
+  retainedReference,
+} from "../../fixtures/managedEvidenceReferences.js";
 const cases = [
   {
     name: "compare_managed_members",
     inline: MANAGED_MEMBER_COMPARISON_EXAMPLE,
     retained: {
-      left: reference(MANAGED_MEMBER_COMPARISON_EXAMPLE.left),
-      right: reference(MANAGED_MEMBER_COMPARISON_EXAMPLE.right),
+      left: retainedReference(MANAGED_MEMBER_COMPARISON_EXAMPLE.left),
+      right: retainedReference(MANAGED_MEMBER_COMPARISON_EXAMPLE.right),
     },
   },
-  {
-    name: "verify_managed_native_boundaries",
-    inline: MANAGED_NATIVE_VERIFICATION_EXAMPLE,
-    retained: {
-      managed_boundaries: reference(
-        MANAGED_NATIVE_VERIFICATION_EXAMPLE.managed_boundaries,
-      ),
-      native_observations:
-        MANAGED_NATIVE_VERIFICATION_EXAMPLE.native_observations.map(reference),
-    },
-  },
-  {
-    name: "import_managed_reconstruction",
-    inline: MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE,
-    retained: {
-      ...MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE,
-      static_members: reference(
-        MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE.static_members,
-      ),
-    },
-  },
-  {
-    name: "project_managed_application_graph",
-    inline: MANAGED_APPLICATION_GRAPH_EXAMPLE,
-    retained: {
-      managed_members: reference(
-        MANAGED_APPLICATION_GRAPH_EXAMPLE.managed_members,
-      ),
-    },
-  },
+  managedEvidenceReferenceCases.verification,
+  managedEvidenceReferenceCases.reconstruction,
+  managedEvidenceReferenceCases.graph,
 ] as const;
 
 it.each([
@@ -155,7 +127,7 @@ it("composes managed workflows from retained sources without opening an engine",
   const wrongRole = await client.callTool({
     name: "project_managed_application_graph",
     arguments: {
-      managed_members: reference(
+      managed_members: retainedReference(
         MANAGED_NATIVE_VERIFICATION_EXAMPLE.managed_boundaries,
       ),
     },
