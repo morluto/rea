@@ -38,7 +38,6 @@ export class NativeInitializersService {
         provider: this.provider,
         invalidOutputMessage:
           "Native initializer provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           createEvidence(

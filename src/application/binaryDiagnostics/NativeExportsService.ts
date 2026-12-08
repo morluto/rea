@@ -32,7 +32,6 @@ export class NativeExportsService {
         provider: this.provider,
         invalidOutputMessage:
           "Native export reader returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: (report, parameters) =>
           report.artifact.path === parameters.path,
         buildEvidence: (value, identity, parameters) =>

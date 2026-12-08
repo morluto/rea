@@ -52,7 +52,6 @@ export class OciImageLayoutService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "OCI image layout provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (report, identity, parameters) =>
           createOciImageLayoutEvidence(
