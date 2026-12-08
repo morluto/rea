@@ -79,6 +79,7 @@ BrowserObservationError,reason=cleanup_failed,execution_failure,execution_failur
 BrowserObservationError,reason=cancelled,cancelled,cancelled,same_call,true
 BrowserObservationError,reason=timeout,provider_timeout,timeout,same_call,true
 BrowserObservationError,caused by cancellation,cancelled,cancelled,same_call,true
+EvidenceFileError,reason=hard-link-refused,execution_failure,execution_failure,change_first,false
 EvidenceFileError,reason=not-file,invalid_request,invalid_input,change_first,false
 EvidenceFileError,reason=exists,invalid_request,invalid_input,change_first,false
 EvidenceFileError,reason=wrong-kind,invalid_request,invalid_input,change_first,false
