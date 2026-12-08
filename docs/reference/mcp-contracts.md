@@ -1931,10 +1931,10 @@ These operations inspect static evidence and do not execute the target.
 
 Two different coordinate systems address bytes, and each has its own tools.
 
-| Coordinate             | Meaning                                                                                                                                     | Tools                                                                          |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Coordinate             | Meaning                                                                                                                                       | Tools                                                                          |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | Program memory address | A loader-adjusted address in an analyzed program: segments are mapped, relocations and fixups applied, and uninitialized memory is unreadable | `read_bytes`, `search_bytes`, `goto_address` and the other address-based tools |
-| Raw file offset        | A position counted from the first byte of the file as stored on disk                                                                        | `read_file_bytes`, `inspect_raw_inventory`, `address_to_file_offset` results   |
+| Raw file offset        | A position counted from the first byte of the file as stored on disk                                                                          | `read_file_bytes`, `inspect_raw_inventory`, `address_to_file_offset` results   |
 
 The same byte generally has different values in the two systems: a section loaded
 at `0x140001000` can come from file offset `0x400`, and loader fixups can change
