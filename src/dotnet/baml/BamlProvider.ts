@@ -1,6 +1,5 @@
 import { BAML_PROVIDER_IDENTITY } from "./BamlProviderIdentity.js";
 import {
-  selectedFileRequirement,
   artifactFilePrimaryFacts,
   closeArtifactResources,
   projectStableArtifactFailure,
@@ -17,14 +16,16 @@ import {
   type InspectBamlInput,
 } from "../../domain/managed/baml.js";
 import { decodeBaml } from "../../domain/managed/bamlDecoder.js";
-import { decodeLimit } from "../../domain/parseFailure.js";
 import { err, ok } from "../../domain/result.js";
 import {
   isParseLimit,
   parseLimitConstraint,
 } from "../../domain/parseFailureAnalysisError.js";
 import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import {
+  artifactFileSizeConstraint,
+  offlineArtifactFailureDialect,
+} from "../../providers/offlineArtifactFailure.js";
 
 const OPERATION = "inspect_baml";
 
@@ -73,22 +74,11 @@ const failureFor = (
           );
         },
         fileSize: (failure) =>
-          parseLimitConstraint(
+          artifactFileSizeConstraint(
             OPERATION,
-            "file-size",
-            decodeLimit(
-              BAML_FORMAT,
-              failure.message,
-              { name: "max_file_bytes", maximum: input.max_file_bytes },
-              { cause: failure },
-            ),
-            {
-              retryable: false,
-              limit: {
-                ...bamlBudgetLimit("max_file_bytes", input.max_file_bytes),
-                ...selectedFileRequirement(failure),
-              },
-            },
+            BAML_FORMAT,
+            failure,
+            bamlBudgetLimit("max_file_bytes", input.max_file_bytes),
           ),
       }),
     ),

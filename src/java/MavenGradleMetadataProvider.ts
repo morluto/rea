@@ -7,13 +7,11 @@ import {
   readStableArtifact,
   translateArtifactFailure,
   type StableArtifactSnapshot,
-  selectedFileRequirement,
 } from "../resources/index.js";
 import {
   isParseLimit,
   parseLimitConstraint,
 } from "../domain/parseFailureAnalysisError.js";
-import { decodeLimit } from "../domain/parseFailure.js";
 import { xmlElementDepthConstraint } from "../domain/xmlDocument.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
@@ -30,7 +28,10 @@ import { MAVEN_GRADLE_METADATA_FORMAT } from "./MavenGradleMetadata.errors.js";
 import { MAVEN_GRADLE_METADATA_PROVIDER_IDENTITY } from "./MavenGradleMetadataProviderIdentity.js";
 import { parseMavenGradleMetadata } from "./MavenGradleMetadataParser.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailure.js";
+import {
+  artifactFileSizeConstraint,
+  offlineArtifactFailureDialect,
+} from "../providers/offlineArtifactFailure.js";
 
 const OPERATION = "inspect_maven_gradle_metadata";
 
@@ -134,22 +135,11 @@ const mavenGradleMetadataFailure = (
           });
         },
         fileSize: (failure) =>
-          parseLimitConstraint(
+          artifactFileSizeConstraint(
             OPERATION,
-            "file-size",
-            decodeLimit(
-              MAVEN_GRADLE_METADATA_FORMAT,
-              failure.message,
-              { name: "max_file_bytes", maximum: input.max_file_bytes },
-              { cause: failure },
-            ),
-            {
-              retryable: false,
-              limit: {
-                ...mavenGradleFileBytesLimit(input.max_file_bytes),
-                ...selectedFileRequirement(failure),
-              },
-            },
+            MAVEN_GRADLE_METADATA_FORMAT,
+            failure,
+            mavenGradleFileBytesLimit(input.max_file_bytes),
           ),
         unclassified: (failure, origin) =>
           origin === "owned-or-classified" &&

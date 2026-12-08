@@ -1,5 +1,4 @@
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
-import { decodeLimit } from "../../domain/parseFailure.js";
 import {
   isParseLimit,
   parseLimitConstraint,
@@ -12,7 +11,6 @@ import {
   projectStableArtifactFailure,
   readStableArtifact,
   type StableArtifactSnapshot,
-  selectedFileRequirement,
 } from "../../resources/index.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { EspNvsPort } from "../../ports/binaryDiagnostics/EspNvsPort.js";
@@ -25,7 +23,10 @@ import { parseEspNvsPartition } from "../../domain/firmware/espNvsParser.js";
 import { ESP_NVS_PROVIDER } from "../../domain/investigationProviders.js";
 import { err, ok } from "../../domain/result.js";
 import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import {
+  artifactFileSizeConstraint,
+  offlineArtifactFailureDialect,
+} from "../../providers/offlineArtifactFailure.js";
 
 const OPERATION = "inspect_esp_nvs";
 
@@ -144,22 +145,11 @@ const espNvsFailure = (
             })
           : undefined,
       fileSize: (failure) =>
-        parseLimitConstraint(
+        artifactFileSizeConstraint(
           OPERATION,
-          "file-size",
-          decodeLimit(
-            "esp-nvs",
-            failure.message,
-            { name: "max_file_bytes", maximum: input.max_file_bytes },
-            { cause: failure },
-          ),
-          {
-            retryable: false,
-            limit: {
-              ...espNvsBudgetLimit("max_file_bytes", input.max_file_bytes),
-              ...selectedFileRequirement(failure),
-            },
-          },
+          "esp-nvs",
+          failure,
+          espNvsBudgetLimit("max_file_bytes", input.max_file_bytes),
         ),
     }),
   );

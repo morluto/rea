@@ -3,7 +3,6 @@ import {
   artifactFilePrimaryFacts,
   closeArtifactResources,
   projectStableArtifactFailure,
-  selectedFileRequirement,
   type StableArtifactSnapshot,
   readStableArtifact,
   ArtifactResourceScope,
@@ -22,14 +21,16 @@ import {
   protobufDescriptorDepthLimit,
   type RecoverProtobufDescriptorsInput,
 } from "../../domain/managed/protobufDescriptors.js";
-import { decodeLimit } from "../../domain/parseFailure.js";
 import { err, ok } from "../../domain/result.js";
 import {
   isParseLimit,
   parseLimitConstraint,
 } from "../../domain/parseFailureAnalysisError.js";
 import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import {
+  artifactFileSizeConstraint,
+  offlineArtifactFailureDialect,
+} from "../../providers/offlineArtifactFailure.js";
 import { recoverProtobufDescriptors } from "./ManagedProtobufDescriptors.js";
 
 const OPERATION = "recover_protobuf_descriptors";
@@ -73,22 +74,11 @@ const failureFor = (
           });
         },
         fileSize: (failure) =>
-          parseLimitConstraint(
+          artifactFileSizeConstraint(
             OPERATION,
-            "file-size",
-            decodeLimit(
-              PROTOBUF_DESCRIPTORS_FORMAT,
-              failure.message,
-              { name: "max_snapshot_bytes", maximum: snapshotBytes },
-              { cause: failure },
-            ),
-            {
-              retryable: false,
-              limit: {
-                ...managedSnapshotLimit(snapshotBytes),
-                ...selectedFileRequirement(failure),
-              },
-            },
+            PROTOBUF_DESCRIPTORS_FORMAT,
+            failure,
+            managedSnapshotLimit(snapshotBytes),
           ),
       }),
     ),

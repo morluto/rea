@@ -3,7 +3,6 @@ import {
   artifactFilePrimaryFacts,
   closeArtifactResources,
   projectStableArtifactFailure,
-  selectedFileRequirement,
   type StableArtifactSnapshot,
   readStableArtifact,
   ArtifactResourceScope,
@@ -21,14 +20,16 @@ import {
   managedFeatureInventoryBudgetLimit,
   type InventoryManagedFeaturesInput,
 } from "../../domain/managed/managedFeatureInventory.js";
-import { decodeLimit } from "../../domain/parseFailure.js";
 import { err, ok } from "../../domain/result.js";
 import {
   isParseLimit,
   parseLimitConstraint,
 } from "../../domain/parseFailureAnalysisError.js";
 import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import {
+  artifactFileSizeConstraint,
+  offlineArtifactFailureDialect,
+} from "../../providers/offlineArtifactFailure.js";
 import { inventoryManagedFeatures } from "./ManagedFeatureInventory.js";
 
 const OPERATION = "inventory_managed_features";
@@ -70,22 +71,11 @@ const failureFor = (
           });
         },
         fileSize: (failure) =>
-          parseLimitConstraint(
+          artifactFileSizeConstraint(
             OPERATION,
-            "file-size",
-            decodeLimit(
-              MANAGED_FEATURE_INVENTORY_FORMAT,
-              failure.message,
-              { name: "max_snapshot_bytes", maximum: snapshotBytes },
-              { cause: failure },
-            ),
-            {
-              retryable: false,
-              limit: {
-                ...managedSnapshotLimit(snapshotBytes),
-                ...selectedFileRequirement(failure),
-              },
-            },
+            MANAGED_FEATURE_INVENTORY_FORMAT,
+            failure,
+            managedSnapshotLimit(snapshotBytes),
           ),
       }),
     ),
