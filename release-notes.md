@@ -2435,6 +2435,7 @@
 * reuse the artifact comparison fixture for FIT ([#16926](https://github.com/morluto/rea/issues/16926)) ([fc99468](https://github.com/morluto/rea/commit/fc9946838e71af3a3c9534d53369bfa35674e685))
 * reuse the artifact entry collector ([#17721](https://github.com/morluto/rea/issues/17721)) ([7e86e46](https://github.com/morluto/rea/commit/7e86e46e9abbd38b59a4a9a97da3b82ff7804ee3))
 * reuse the artifact scope fixture in five boundary suites ([#17860](https://github.com/morluto/rea/issues/17860)) ([1a76b29](https://github.com/morluto/rea/commit/1a76b29daab38750d376b21980f5cb61900b8ce4))
+* reuse the artifact traversal collector ([#18227](https://github.com/morluto/rea/issues/18227)) ([15eb0b4](https://github.com/morluto/rea/commit/15eb0b46ff14458425a683423a4e8d6a3acd081f))
 * reuse the conformance fixture digest helper ([#17620](https://github.com/morluto/rea/issues/17620)) ([826dcc5](https://github.com/morluto/rea/commit/826dcc549410ce5231fe7d0bc23f00ff21d753f0))
 * reuse the ELF note fixture for AMDGPU metadata ([#18085](https://github.com/morluto/rea/issues/18085)) ([c02fd2c](https://github.com/morluto/rea/commit/c02fd2c47adf01d3c4198b68bda2cff7b7756d89))
 * reuse the IDA leaf graph row fixture ([#17730](https://github.com/morluto/rea/issues/17730)) ([52654a6](https://github.com/morluto/rea/commit/52654a6cedb6a09c39ad431f1475965e52fc555c))
