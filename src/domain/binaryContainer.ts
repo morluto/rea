@@ -416,6 +416,12 @@ export const readInt64At = (
   little: boolean,
 ): bigint => BigInt.asIntN(64, readUint64At(bytes, offset, little));
 
+/** Keep an existing Buffer or share exactly the selected byte span without copying. */
+export const bufferView = (bytes: Uint8Array): Buffer =>
+  Buffer.isBuffer(bytes)
+    ? bytes
+    : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
 /** Reader that checks every structural range before decoding numeric fields. */
 export class BinaryReader {
   /** Wrap exactly this byte span without copying. */
@@ -581,10 +587,7 @@ export const createBinaryReaderCache = (little: boolean, format: string) => {
   return (bytes: Uint8Array): BinaryReader => {
     let reader = readers.get(bytes);
     if (reader === undefined) {
-      const buffer = Buffer.isBuffer(bytes)
-        ? bytes
-        : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-      reader = new BinaryReader(buffer, little, format);
+      reader = new BinaryReader(bufferView(bytes), little, format);
       readers.set(bytes, reader);
     }
     return reader;
