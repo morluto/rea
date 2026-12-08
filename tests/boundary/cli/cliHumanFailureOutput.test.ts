@@ -1,4 +1,7 @@
-import { captureOutput } from "../../support/cli/capturedOutput.js";
+import {
+  captureOutput,
+  captureResultOutput,
+} from "../../support/cli/capturedOutput.js";
 import { Writable } from "node:stream";
 
 import { describe, expect, it } from "vitest";
@@ -79,11 +82,7 @@ const ordinaryInputProjection = (): AnalysisErrorProjection =>
   );
 
 const captureFailureOutput = (argv: readonly string[], terminal: boolean) => {
-  const { destination, text } = captureOutput(terminal);
-  const output = createCliResultOutput(
-    parseCliOutputArguments(argv),
-    destination,
-  );
+  const { output, text } = captureResultOutput(argv, terminal);
   if (output === undefined) throw new Error("Missing CLI result output");
   return { output, text };
 };

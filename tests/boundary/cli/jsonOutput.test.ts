@@ -1,4 +1,7 @@
-import { captureOutput } from "../../support/cli/capturedOutput.js";
+import {
+  captureOutput,
+  captureResultOutput,
+} from "../../support/cli/capturedOutput.js";
 import {
   cliCommandForOperation,
   cliCommands,
@@ -27,11 +30,7 @@ const unusedManagedEvidence = (): never => {
 };
 
 const capturedResultOutput = (argv: readonly string[], missing: string) => {
-  const { destination, text: readText } = captureOutput();
-  const output = createCliResultOutput(
-    parseCliOutputArguments(argv),
-    destination,
-  );
+  const { output, text: readText } = captureResultOutput(argv);
   if (output === undefined) throw new Error(missing);
   return { output, readText };
 };
