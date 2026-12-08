@@ -1335,6 +1335,7 @@
 * reuse strict UTF-8 decoding for structured records ([#18126](https://github.com/morluto/rea/issues/18126)) ([bd5fe29](https://github.com/morluto/rea/commit/bd5fe299c03487d07d11e361f4985efe2dcb6c4d))
 * reuse strict UTF-8 decoding in binary reports ([#18124](https://github.com/morluto/rea/issues/18124)) ([ced4e99](https://github.com/morluto/rea/commit/ced4e99264b12cb3ae1278f75dafd01e30f7a106))
 * reuse summary construction for report-specific coverage counts ([#17873](https://github.com/morluto/rea/issues/17873)) ([17dd5a7](https://github.com/morluto/rea/commit/17dd5a7e2f0a496adee4c6f1670f980243afc505))
+* reuse SVD profile names in AVR and RISC-V reports ([#18171](https://github.com/morluto/rea/issues/18171)) ([379935a](https://github.com/morluto/rea/commit/379935a34e60366ccf8e853fd60b4ed9d9e8b714))
 * reuse Swift literal bucket insertion ([#17967](https://github.com/morluto/rea/issues/17967)) ([f72b5d6](https://github.com/morluto/rea/commit/f72b5d6660a4217ac4abe9f803f188465adb8553))
 * reuse system code reader for atomic output ([#18121](https://github.com/morluto/rea/issues/18121)) ([bf95421](https://github.com/morluto/rea/commit/bf9542118f22cbc9ff6c013605bffffd7d4b780c))
 * reuse task difficulty solve counts ([#17723](https://github.com/morluto/rea/issues/17723)) ([d10d294](https://github.com/morluto/rea/commit/d10d294b5ae83ba71f545b92c1d505f36fafc581))
