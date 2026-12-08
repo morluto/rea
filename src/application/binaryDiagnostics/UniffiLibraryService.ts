@@ -32,7 +32,6 @@ export class UniffiLibraryService {
         provider: this.provider,
         invalidOutputMessage:
           "UniFFI library provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: (report, parameters) =>
           report.artifact.path === parameters.path &&
           report.artifact.bytes <= parameters.max_file_bytes &&

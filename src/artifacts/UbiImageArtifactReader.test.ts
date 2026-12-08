@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 as digest } from "../../tests/support/sha256.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
@@ -145,11 +145,8 @@ it("inventories the volume table and reassembled volumes", async () => {
   expect(
     members.map((row) => [row.logical_path, sha256(row.artifact_id)]),
   ).toEqual([
-    [
-      "volumes/kernel",
-      createHash("sha256").update(UBI_FIXTURE_KERNEL).digest("hex"),
-    ],
-    ["volumes/rootfs", createHash("sha256").update(ROOTFS).digest("hex")],
+    ["volumes/kernel", digest(UBI_FIXTURE_KERNEL)],
+    ["volumes/rootfs", digest(ROOTFS)],
   ]);
   expect(members[0]?.format_metadata).toMatchObject({
     kind: "ubi-volume",

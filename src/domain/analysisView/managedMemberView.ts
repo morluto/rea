@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import type { JsonValue } from "../jsonValue.js";
 import {
   PLACEHOLDER_COVERAGE,
@@ -24,10 +25,7 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
+import { pageViewCoverage } from "./analysisViewCoverage.js";
 import { z } from "zod";
 import { managedMembersViewRequestSchema } from "./managedMemberViewSchemas.js";
 import { managedViewIdentityUnknowns } from "./managedArtifactView.js";
@@ -400,13 +398,7 @@ export const projectManagedMemberView = (
       (sum, count) => sum + (count ?? 0),
       0,
     );
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary,
-      coverage: completeWithinViewCoverage(total),
-    });
+    return completeSummaryView(shared, view, summary, total);
   }
   const selected = collectionPage(report, view);
   if (selected === null)

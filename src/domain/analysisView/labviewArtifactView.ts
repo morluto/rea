@@ -1,10 +1,9 @@
-import { selectedReportView } from "./analysisViewBase.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { z } from "zod";
 import {
   labviewArtifactSchema,
   labviewSectionSchema,
 } from "../labview/labviewArtifact.js";
-import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -13,10 +12,7 @@ import {
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import {
-  artifactReportContext,
-  completeWithinViewCoverage,
-} from "./analysisViewCoverage.js";
+import { artifactReportContext } from "./analysisViewCoverage.js";
 import { selectViewRows } from "./selectViewRows.js";
 
 export const labviewArtifactViewRequestSchema = z.strictObject({
@@ -150,13 +146,7 @@ export const projectLabviewArtifactView = (
     unknowns: [],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      summary: facts,
-      coverage: completeWithinViewCoverage(r.blocks.length),
-    });
+    return completeSummaryView(shared, view, facts, r.blocks.length);
 
   if (view.block !== undefined && view.collection !== "sections")
     return invalidAnalysisView("block filters only the sections collection.");

@@ -127,6 +127,10 @@ export abstract class PositionalArtifactReader<
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<Metadata, Entry>>;
 
+  formatMetadata(): Metadata | undefined {
+    return this.snapshotMetadata(structuredClone);
+  }
+
   /** Metadata from the same validated preparation that established entries and coverage. */
   protected snapshotMetadata(
     copy: (metadata: Metadata) => Metadata,

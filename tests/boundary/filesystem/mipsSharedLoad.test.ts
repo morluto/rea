@@ -138,8 +138,7 @@ for (const little of [true, false]) {
   });
   it(`retains and refuses symbol-bearing REL32 without repairing the mode tag (${little ? "LE" : "BE"})`, async () => {
     const bytes = fixture(little);
-    if (little) bytes.writeUInt32LE(0x103, relOffset + 12);
-    else bytes.writeUInt32BE(0x103, relOffset + 12);
+    mipsElfWriters(bytes, little).u32(0x103, relOffset + 12);
     const target = await resolve(bytes);
     assert.equal(target.mips.sharedLoad?.status, "complete");
     assert.match(
@@ -149,8 +148,7 @@ for (const little of [true, false]) {
   });
   it(`records a prelink trailer Ghidra would prefer over PT_LOAD (${little ? "LE" : "BE"})`, async () => {
     const base = Buffer.alloc(4);
-    if (little) base.writeUInt32LE(0x40000000);
-    else base.writeUInt32BE(0x40000000);
+    mipsElfWriters(base, little).u32(0x40000000, 0);
     const target = await resolve(
       Buffer.concat([fixture(little), base, Buffer.from("PRE\0", "latin1")]),
     );
@@ -163,10 +161,7 @@ for (const little of [true, false]) {
     `leaves RELR dynamic declarations unverified with existing REL=%s (${little ? "LE" : "BE"})`,
     async (withRel) => {
       const bytes = fixture(little);
-      const write = (value: number, offset: number) =>
-        little
-          ? bytes.writeUInt32LE(value, offset)
-          : bytes.writeUInt32BE(value, offset);
+      const { u32: write } = mipsElfWriters(bytes, little);
       const start = withRel ? 280 : 256;
       write(35, start); // DT_RELRSZ
       write(4, start + 4);
@@ -185,15 +180,10 @@ for (const little of [true, false]) {
 
   it(`does not ignore an isolated zero-valued RELR declaration (${little ? "LE" : "BE"})`, async () => {
     const bytes = fixture(little);
-    if (little) bytes.writeUInt32LE(37, 280);
-    else bytes.writeUInt32BE(37, 280);
-    if (little) {
-      bytes.writeUInt32LE(40, 100);
-      bytes.writeUInt32LE(40, 104);
-    } else {
-      bytes.writeUInt32BE(40, 100);
-      bytes.writeUInt32BE(40, 104);
-    }
+    const { u32 } = mipsElfWriters(bytes, little);
+    u32(37, 280);
+    u32(40, 100);
+    u32(40, 104);
     const target = await resolve(bytes);
     assert.equal(target.mips.sharedLoad?.status, "unavailable");
     assert.match(ghidraMipsUnsupportedReason(target) ?? "", /RELR/u);
@@ -203,19 +193,11 @@ for (const little of [true, false]) {
     `includes SHT_RELR in source coverage with existing REL=%s (${little ? "LE" : "BE"})`,
     async (withRel) => {
       const bytes = fixture(little);
-      const write = (value: number, offset: number) =>
-        little
-          ? bytes.writeUInt32LE(value, offset)
-          : bytes.writeUInt32BE(value, offset);
+      const { u16, u32: write } = mipsElfWriters(bytes, little);
       if (!withRel) write(0, 256);
       write(1024, 32);
-      if (little) {
-        bytes.writeUInt16LE(40, 46);
-        bytes.writeUInt16LE(2, 48);
-      } else {
-        bytes.writeUInt16BE(40, 46);
-        bytes.writeUInt16BE(2, 48);
-      }
+      u16(40, 46);
+      u16(2, 48);
       write(19, 1068); // SHT_RELR
       write(2048, 1080);
       write(4, 1084);

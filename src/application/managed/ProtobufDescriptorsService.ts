@@ -32,7 +32,6 @@ export class ProtobufDescriptorsService {
         provider: this.provider,
         invalidOutputMessage:
           "Protobuf descriptor provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: (report, parameters) =>
           report.artifact.path === parameters.path &&
           report.descriptors
