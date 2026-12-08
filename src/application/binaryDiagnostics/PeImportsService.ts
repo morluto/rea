@@ -36,7 +36,6 @@ export class PeImportsService {
         provider: this.provider,
         invalidOutputMessage:
           "PE import provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedPeEvidence(

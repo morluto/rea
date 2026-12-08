@@ -113,7 +113,6 @@ export class FirmwareMmioService {
               )
             : ok(undefined);
         },
-        toParameters: (input) => input,
         validateReport: validMmioReport,
         buildEvidence: {
           partialObservation: (report) => report,
