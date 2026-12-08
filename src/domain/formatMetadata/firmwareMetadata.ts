@@ -26,6 +26,24 @@ import {
  * UF2 facts derived from every 512-byte block. Regions hold only valid
  * main-flash payloads; block numbering is grouped by familyID and block count.
  */
+export const uf2ExtensionTagMetadataSchema = z.strictObject({
+  /** The 24-bit tag type, as the three type bytes read little-endian. */
+  tag: uint32,
+  /** The specification's name for `tag`, or null for a custom tag. */
+  name: z.string().nullable(),
+  /** Tag data bytes, without the 4-byte size and type header or padding. */
+  size: offset,
+  /** Strict UTF-8 for the specification's two text tags; null otherwise. */
+  text: z.string().nullable(),
+  /** The data bytes in file order as hex, for every tag without `text`. */
+  hex: z.string().nullable(),
+  /** Blocks that carry this exact tag and value. */
+  block_count: offset,
+});
+export type Uf2ExtensionTagMetadata = z.infer<
+  typeof uf2ExtensionTagMetadataSchema
+>;
+
 export const uf2MetadataSchema = z.strictObject({
   kind: z.literal("uf2"),
   block_count: offset,
@@ -36,6 +54,12 @@ export const uf2MetadataSchema = z.strictObject({
   file_container_block_count: offset,
   md5_block_count: offset,
   extension_tag_block_count: offset,
+  /** Distinct tag and value pairs, in first-seen order, up to a fixed bound. */
+  extension_tags: z.array(uf2ExtensionTagMetadataSchema),
+  /** Distinct tag and value pairs seen after `extension_tags` was full. */
+  extension_tags_omitted: offset,
+  /** Blocks with extension tags whose chain could not be read to its end. */
+  extension_tag_malformed_block_count: offset,
   family_count: offset,
   /** The registry revision REA's region `family_name` values come from. */
   family_name_registry: z.string(),

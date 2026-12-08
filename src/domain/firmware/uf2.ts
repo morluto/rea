@@ -1,7 +1,10 @@
 import { hexWord as hex32 } from "../../kernel/hexWord.js";
 import { readUint32At } from "../binaryContainer.js";
 import { boundedList, describeBoundedList } from "../boundedList.js";
-import type { Uf2Metadata } from "../formatMetadata/firmwareMetadata.js";
+import type {
+  Uf2ExtensionTagMetadata,
+  Uf2Metadata,
+} from "../formatMetadata/firmwareMetadata.js";
 import { err, ok, type Result } from "../result.js";
 import {
   mergeArenaRuns,
@@ -30,6 +33,17 @@ const UF2_FLAG_FAMILY_ID = 0x0000_2000;
 const UF2_FLAG_MD5 = 0x0000_4000;
 const UF2_FLAG_EXTENSION_TAGS = 0x0000_8000;
 const ADDRESS_SPACE = 0x1_0000_0000;
+/** Distinct extension tag and value pairs kept in metadata. */
+export const UF2_MAX_EXTENSION_TAGS = 32;
+/** Standard tag types from the UF2 specification; only the first two are text. */
+const UF2_TAG_NAMES = new Map<number, { name: string; text: boolean }>([
+  [0x9f_c7bc, { name: "firmware version", text: true }],
+  [0x65_0d9d, { name: "device description", text: true }],
+  [0x0b_e9f7, { name: "page size", text: false }],
+  [0xb4_6db0, { name: "SHA-2 checksum", text: false }],
+  [0xc8_a729, { name: "device type identifier", text: false }],
+]);
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
 /** Numbering groups named in one limitation before the rest are counted. */
 const NAMED_GROUPS = 4;
 
@@ -164,14 +178,16 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
   #blockCount = 0;
   #invalid = 0;
   #firstInvalid:
-    | { readonly block: number; readonly reason: string }
-    | undefined;
+    { readonly block: number; readonly reason: string } | undefined;
   #flash = 0;
   #notMainFlash = 0;
   #notMainFlashBytes = 0;
   #fileContainer = 0;
   #md5 = 0;
   #extensionTags = 0;
+  #extensionTagMalformed = 0;
+  readonly #tagEntries = new Map<string, Uf2ExtensionTagMetadata>();
+  #tagsOmitted = 0;
   #repeated = 0;
   #outOfOrder = 0;
   #outOfRange = 0;
@@ -248,7 +264,10 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
     const familyId =
       (flags & UF2_FLAG_FAMILY_ID) !== 0 ? readUint32At(block, 28, true) : null;
     if ((flags & UF2_FLAG_MD5) !== 0) this.#md5 += 1;
-    if ((flags & UF2_FLAG_EXTENSION_TAGS) !== 0) this.#extensionTags += 1;
+    if ((flags & UF2_FLAG_EXTENSION_TAGS) !== 0) {
+      this.#extensionTags += 1;
+      this.#readExtensionTags(block, size, (flags & UF2_FLAG_MD5) !== 0);
+    }
     this.#number(
       familyId,
       readUint32At(block, 24, true),
@@ -273,6 +292,69 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       address,
       block.subarray(UF2_DATA_OFFSET, UF2_DATA_OFFSET + size),
     );
+  }
+
+  /**
+   * Tags start at 32 + payload size, each with a size byte (header included)
+   * and three type bytes, and end at a zero size byte. A chain that is
+   * misaligned, short, or runs past the data area is counted, not guessed at.
+   */
+  #readExtensionTags(block: Uint8Array, size: number, md5: boolean): void {
+    const limit = UF2_DATA_OFFSET + UF2_DATA_BYTES - (md5 ? UF2_MD5_BYTES : 0);
+    let at = UF2_DATA_OFFSET + size;
+    if (at % 4 !== 0) {
+      this.#extensionTagMalformed += 1;
+      return;
+    }
+    const seen: Uf2ExtensionTagMetadata[] = [];
+    while (true) {
+      const total = block[at];
+      if (total === undefined || at + 4 > limit) break;
+      if (total === 0) {
+        for (const entry of seen) this.#recordTag(entry);
+        return;
+      }
+      if (total < 4 || at + total > limit) break;
+      const tag =
+        (block[at + 1] ?? 0) |
+        ((block[at + 2] ?? 0) << 8) |
+        ((block[at + 3] ?? 0) << 16);
+      const data = block.subarray(at + 4, at + total);
+      const known = UF2_TAG_NAMES.get(tag);
+      let text: string | null = null;
+      if (known?.text === true) {
+        try {
+          text = strictUtf8.decode(data);
+        } catch {
+          text = null;
+        }
+      }
+      seen.push({
+        tag,
+        name: known?.name ?? null,
+        size: data.length,
+        text,
+        hex: text === null ? Buffer.from(data).toString("hex") : null,
+        block_count: 1,
+      });
+      at += Math.ceil(total / 4) * 4;
+    }
+    // Tags read before the fault are still real; the fault itself is counted.
+    for (const entry of seen) this.#recordTag(entry);
+    this.#extensionTagMalformed += 1;
+  }
+
+  #recordTag(entry: Uf2ExtensionTagMetadata): void {
+    const key = `${String(entry.tag)}:${entry.text ?? `hex:${entry.hex ?? ""}`}`;
+    const existing = this.#tagEntries.get(key);
+    if (existing !== undefined) {
+      this.#tagEntries.set(key, {
+        ...existing,
+        block_count: existing.block_count + 1,
+      });
+    } else if (this.#tagEntries.size < UF2_MAX_EXTENSION_TAGS) {
+      this.#tagEntries.set(key, entry);
+    } else this.#tagsOmitted += 1;
   }
 
   /** Numbering is per familyID and block count, as bootloaders ignore other families. */
@@ -388,9 +470,17 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       known.push(
         `${String(this.#notMainFlash)} UF2 block(s) are flagged not main flash (flag 0x1); their ${String(this.#notMainFlashBytes)} payload bytes are in no region.`,
       );
-    if (this.#md5 > 0 || this.#extensionTags > 0)
+    if (this.#md5 > 0)
       known.push(
-        `${String(this.#md5)} UF2 block(s) declare an MD5 flash region (flag 0x4000) and ${String(this.#extensionTags)} declare extension tags (flag 0x8000); both are counted, not decoded or verified.`,
+        `${String(this.#md5)} UF2 block(s) declare an MD5 flash region (flag 0x4000); it is counted, not decoded or verified.`,
+      );
+    if (this.#extensionTagMalformed > 0)
+      known.push(
+        `${String(this.#extensionTagMalformed)} of ${String(this.#extensionTags)} UF2 block(s) with extension tags (flag 0x8000) have a tag chain that is misaligned, shorter than its header, or runs past the data area; tags after the fault were not decoded.`,
+      );
+    if (this.#tagsOmitted > 0)
+      known.push(
+        `${String(this.#tagsOmitted)} further distinct extension tag value(s) were counted but not listed after ${String(UF2_MAX_EXTENSION_TAGS)}.`,
       );
     return { unknown, known };
   }
@@ -410,6 +500,9 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       file_container_block_count: this.#fileContainer,
       md5_block_count: this.#md5,
       extension_tag_block_count: this.#extensionTags,
+      extension_tags: [...this.#tagEntries.values()],
+      extension_tags_omitted: this.#tagsOmitted,
+      extension_tag_malformed_block_count: this.#extensionTagMalformed,
       family_count: this.#families.size,
       family_name_registry: UF2_FAMILY_REGISTRY,
       numbering_group_count: this.#groups.size,

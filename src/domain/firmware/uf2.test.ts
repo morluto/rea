@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import {
   createUf2Decoder,
   hasUf2Block,
+  UF2_MAX_EXTENSION_TAGS,
   UF2_MAX_FILE_BYTES,
   type Uf2Image,
 } from "./uf2.js";
@@ -96,6 +97,9 @@ it("joins one family's numbered blocks into a region across chunk boundaries", (
     file_container_block_count: 0,
     md5_block_count: 0,
     extension_tag_block_count: 0,
+    extension_tags: [],
+    extension_tags_omitted: 0,
+    extension_tag_malformed_block_count: 0,
     family_count: 1,
     family_name_registry: "microsoft/uf2 cf3bd7f9 utils/uf2families.json",
     numbering_group_count: 1,
@@ -485,35 +489,224 @@ it("reports block numbers outside their declared count", () => {
   expect(decoded.complete).toBe(false);
 });
 
-it("counts MD5 and extension-tag flags as declared, unverified facts", () => {
+it("counts the MD5 flag as a declared, unverified fact", () => {
   const decoded = image(
     uf2File([
       uf2Block({
         address: 0,
         payload: [1],
         blockNo: 0,
-        numBlocks: 2,
+        numBlocks: 1,
         flags: UF2_FLAGS.md5,
-      }),
-      uf2Block({
-        address: 1,
-        payload: [2],
-        blockNo: 1,
-        numBlocks: 2,
-        flags: UF2_FLAGS.extensionTags,
       }),
     ]),
   );
   expect(decoded.metadata).toMatchObject({
     md5_block_count: 1,
-    extension_tag_block_count: 1,
+    extension_tag_block_count: 0,
+    extension_tags: [],
     region_count: 1,
   });
   expect(decoded.complete).toBe(true);
   expect(decoded.limitations).toEqual([
-    expect.stringMatching(
-      /1.*MD5.*0x4000.*1.*extension.*0x8000.*not decoded or verified/iu,
+    expect.stringMatching(/1.*MD5.*0x4000.*not decoded or verified/iu),
+  ]);
+});
+
+/** One extension tag: size byte (header included), 24-bit type, data, padding. */
+const tag = (type: number, data: Uint8Array | readonly number[]): number[] => {
+  const bytes = Array.from(data);
+  const total = 4 + bytes.length;
+  const padding = (4 - (total % 4)) % 4;
+  return [
+    total,
+    type & 0xff,
+    (type >> 8) & 0xff,
+    (type >> 16) & 0xff,
+    ...bytes,
+    ...Array<number>(padding).fill(0),
+  ];
+};
+const text = (value: string): number[] => [...Buffer.from(value, "utf8")];
+const END_OF_TAGS = [0, 0, 0, 0];
+
+/** A 4-byte-aligned payload whose extension tags follow it, as the spec lays them out. */
+const taggedBlock = (
+  payload: readonly number[],
+  tags: readonly number[],
+  blockNo = 0,
+  numBlocks = 1,
+) =>
+  uf2Block({
+    address: 0x1000_0000 + blockNo * payload.length,
+    payload: [...payload, ...tags],
+    declaredSize: payload.length,
+    blockNo,
+    numBlocks,
+    flags: UF2_FLAGS.extensionTags,
+  });
+
+it("decodes the specification's extension tags and keeps repeats as one entry", () => {
+  // The bytes are the example in the UF2 specification's extension tag section.
+  const tags = [
+    ...tag(0x9f_c7bc, text("0.1.2")),
+    ...tag(0x65_0d9d, text("ACME Toaster mk3")),
+    ...END_OF_TAGS,
+  ];
+  expect(tags.slice(0, 12)).toEqual([
+    0x09, 0xbc, 0xc7, 0x9f, 0x30, 0x2e, 0x31, 0x2e, 0x32, 0, 0, 0,
+  ]);
+  const payload = [1, 2, 3, 4];
+  const decoded = image(
+    uf2File([
+      taggedBlock(payload, tags, 0, 2),
+      taggedBlock(payload, tags, 1, 2),
+    ]),
+  );
+  expect(decoded.metadata).toMatchObject({
+    extension_tag_block_count: 2,
+    extension_tag_malformed_block_count: 0,
+    extension_tags_omitted: 0,
+    extension_tags: [
+      {
+        tag: 0x9f_c7bc,
+        name: "firmware version",
+        size: 5,
+        text: "0.1.2",
+        hex: null,
+        block_count: 2,
+      },
+      {
+        tag: 0x65_0d9d,
+        name: "device description",
+        size: 16,
+        text: "ACME Toaster mk3",
+        hex: null,
+        block_count: 2,
+      },
+    ],
+  });
+  expect(decoded.limitations).toEqual([]);
+});
+
+it("keeps non-text and custom tags as their bytes in file order", () => {
+  const decoded = image(
+    uf2File([
+      taggedBlock(
+        [9, 9, 9, 9],
+        [
+          ...tag(0x0b_e9f7, [0x00, 0x10, 0x00, 0x00]),
+          ...tag(0xb4_6db0, [0xde, 0xad, 0xbe, 0xef]),
+          ...tag(0x12_3456, [0xff]),
+          // Invalid UTF-8 in a text tag falls back to bytes.
+          ...tag(0x9f_c7bc, [0xc3, 0x28]),
+          ...END_OF_TAGS,
+        ],
+      ),
+    ]),
+  );
+  expect(decoded.metadata.extension_tags).toEqual([
+    {
+      tag: 0x0b_e9f7,
+      name: "page size",
+      size: 4,
+      text: null,
+      hex: "00100000",
+      block_count: 1,
+    },
+    {
+      tag: 0xb4_6db0,
+      name: "SHA-2 checksum",
+      size: 4,
+      text: null,
+      hex: "deadbeef",
+      block_count: 1,
+    },
+    {
+      tag: 0x12_3456,
+      name: null,
+      size: 1,
+      text: null,
+      hex: "ff",
+      block_count: 1,
+    },
+    {
+      tag: 0x9f_c7bc,
+      name: "firmware version",
+      size: 2,
+      text: null,
+      hex: "c328",
+      block_count: 1,
+    },
+  ]);
+});
+
+it("counts a damaged tag chain without guessing, and keeps the tags before the fault", () => {
+  const good = tag(0x9f_c7bc, text("1.0.0"));
+  const decoded = image(
+    uf2File([
+      // The second tag declares a size past the data area.
+      uf2Block({
+        address: 0x1000_2000,
+        payload: [
+          ...Array<number>(256).fill(0xaa),
+          ...good,
+          0xff,
+          0x9d,
+          0x0d,
+          0x65,
+        ],
+        declaredSize: 256,
+        blockNo: 0,
+        numBlocks: 4,
+        flags: UF2_FLAGS.extensionTags,
+      }),
+      // A tag size under its own 4-byte header.
+      taggedBlock([1, 2, 3, 4], [...good, 0x03, 0x9d, 0x0d, 0x65], 1, 4),
+      // A payload size that leaves the tags off a 4-byte boundary.
+      uf2Block({
+        address: 0x1000_0000 + 256,
+        payload: [1, 2, 3, ...good],
+        declaredSize: 3,
+        blockNo: 2,
+        numBlocks: 4,
+        flags: UF2_FLAGS.extensionTags,
+      }),
+      // A chain that ends with the data area, without a terminating zero.
+      uf2Block({
+        address: 0x1000_0000 + 259,
+        payload: [...Array<number>(476 - good.length).fill(0xaa), ...good],
+        declaredSize: 476 - good.length,
+        blockNo: 3,
+        numBlocks: 4,
+        flags: UF2_FLAGS.extensionTags,
+      }),
+    ]),
+  );
+  expect(decoded.metadata).toMatchObject({
+    extension_tag_block_count: 4,
+    extension_tag_malformed_block_count: 4,
+    extension_tags: [{ tag: 0x9f_c7bc, text: "1.0.0", block_count: 3 }],
+  });
+  expect(decoded.limitations).toEqual([
+    expect.stringMatching(/4 of 4.*extension tags.*misaligned.*not decoded/iu),
+  ]);
+});
+
+it("lists a bounded number of distinct tags and counts the rest", () => {
+  const blocks = Array.from({ length: 34 }, (_, blockNo) =>
+    taggedBlock(
+      [1, 2, 3, 4],
+      [...tag(0x12_3456, [blockNo]), ...END_OF_TAGS],
+      blockNo,
+      34,
     ),
+  );
+  const decoded = image(uf2File(blocks));
+  expect(decoded.metadata.extension_tags).toHaveLength(UF2_MAX_EXTENSION_TAGS);
+  expect(decoded.metadata.extension_tags_omitted).toBe(2);
+  expect(decoded.limitations).toEqual([
+    expect.stringMatching(/2 further distinct extension tag value/iu),
   ]);
 });
 
