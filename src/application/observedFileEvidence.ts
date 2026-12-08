@@ -45,6 +45,6 @@ export const observedFileEvidence = (
 
 /** Build observed file Evidence with the caller's selected parameters. */
 export const observedFileEvidenceFor =
-  (operation: string, selectParameters: (input: object) => object) =>
+  (operation: string, selectParameters = (input: object) => input) =>
   (report: FileInspectionReport, provider: EvidenceProvider, input: object) =>
     observedFileEvidence(report, provider, operation, selectParameters(input));

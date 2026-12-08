@@ -208,10 +208,8 @@ export const projectElfDependenciesView = (
         `Selected ${label} fields do not belong to those rows; available fields: ${allowed.join(", ")}.`,
       );
     const columns = new Set<string>(fields);
-    const projectRow = (row: Row, source_index: number) => ({
-      ...pickFields(row, columns),
-      source_index,
-    });
+    const projectRow = (row: Row, sourceIndex: number) =>
+      indexedRow(pickFields(row, columns), sourceIndex);
     const matchesName =
       name === undefined ? undefined : (row: Row) => name(nameOf(row));
     return finishPage(

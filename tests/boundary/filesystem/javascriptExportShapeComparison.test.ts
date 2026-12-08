@@ -1,3 +1,4 @@
+import { defaultParserExportComparison } from "../../fixtures/javascriptExportComparison.js";
 import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
@@ -34,14 +35,9 @@ const registerImplicitInvocationComparisonTests = (): void => {
         return { type: "event", value: 2, stable: "kept" };
       }`,
     });
-    const execution = compareJavaScriptExportShapesEvidence({
-      left: left.evidence,
-      right: right.evidence,
-      left_module_path: "parser.mjs",
-      left_export_name: "default",
-      right_module_path: "parser.mjs",
-      right_export_name: "default",
-    });
+    const execution = compareJavaScriptExportShapesEvidence(
+      defaultParserExportComparison(left.evidence, right.evidence),
+    );
     if (!execution.ok) throw execution.error;
     expect(execution.value.result.changes).toEqual([
       expect.objectContaining({
@@ -99,14 +95,9 @@ describe("JavaScript export return-shape comparison", () => {
       right:
         'export default () => ({kind: "result", value: other(), options: {}, stable: 1});',
     });
-    const execution = compareJavaScriptExportShapesEvidence({
-      left: left.evidence,
-      right: right.evidence,
-      left_module_path: "parser.mjs",
-      left_export_name: "default",
-      right_module_path: "parser.mjs",
-      right_export_name: "default",
-    });
+    const execution = compareJavaScriptExportShapesEvidence(
+      defaultParserExportComparison(left.evidence, right.evidence),
+    );
     if (!execution.ok) throw execution.error;
     const result = execution.value.result;
     expect(execution.value.sources[0]).toBe(left.evidence);
@@ -173,14 +164,9 @@ describe("JavaScript export source-owned parser comparison", () => {
 
     const first = compare(left, right);
     const second = compare(left, right);
-    const execution = compareJavaScriptExportShapesEvidence({
-      left: left.evidence,
-      right: right.evidence,
-      left_module_path: "parser.mjs",
-      left_export_name: "default",
-      right_module_path: "parser.mjs",
-      right_export_name: "default",
-    });
+    const execution = compareJavaScriptExportShapesEvidence(
+      defaultParserExportComparison(left.evidence, right.evidence),
+    );
     if (!execution.ok) throw execution.error;
     expect(execution.value.result).toEqual(first);
     expect(execution.value.sources[0]).toBe(left.evidence);

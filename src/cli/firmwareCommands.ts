@@ -7,7 +7,10 @@ import { FIRMWARE_OPERATION_ENGINES } from "../contracts/firmware/firmwareToolRe
 import type { FirmwareOperation } from "../domain/firmware/firmwareAnalysis.js";
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
-import { inspectWithService } from "./contractCommandRunners.js";
+import {
+  bindProviderInspection,
+  inspectWithService,
+} from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
 const FIRMWARE_PATH_HELP = "Local firmware path; never executed";
@@ -21,14 +24,9 @@ export const registerFirmwareCommands = (
   const service = new FirmwareAnalysisService(
     createFirmwareAnalysisProvider(environment),
   );
+  const bind = bindProviderInspection(service, service);
   const run = (operation: FirmwareOperation) =>
-    inspectWithService(
-      () => ({
-        inspect: (input, options) => service.execute(operation, input, options),
-        close: () => service.close(),
-      }),
-      FIRMWARE_OPERATION_ENGINES[operation],
-    );
+    inspectWithService(bind(operation), FIRMWARE_OPERATION_ENGINES[operation]);
   registerContractCommand(
     cli,
     logger,

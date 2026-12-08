@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { incrementCount } from "../valueCounts.js";
 import { analysisTextPage } from "./analysisViewText.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
@@ -33,7 +34,6 @@ import {
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   artifactReportContext,
-  completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { err, ok, type Result } from "../result.js";
@@ -239,13 +239,12 @@ export const projectGpuCodeObjectsView = (
     ],
   };
   if (view.kind === "summary") {
-    return ok({
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      ...shared,
-      summary: { ...summary, limitations: shared.limitations },
-      coverage: completeWithinViewCoverage(report.objects.length),
-    });
+      { ...summary, limitations: shared.limitations },
+      report.objects.length,
+    );
   }
   if (view.collection === "ptx") {
     const artifact = report.ptx_artifacts.find(

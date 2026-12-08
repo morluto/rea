@@ -23,7 +23,11 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { indexedRow, selectViewRows } from "./selectViewRows.js";
+import {
+  indexedRow,
+  matchingViewFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 
 const extraction = uefiResultSchemas.extract_uefi_firmware;
 const fileRecord = extraction.shape.files.element;
@@ -83,7 +87,6 @@ export const uefiExtractionViewRequestSchema = z.discriminatedUnion(
 );
 type UefiExtractionView = z.output<typeof uefiExtractionViewRequestSchema>;
 type FilesView = Extract<UefiExtractionView, { collection: "files" }>;
-type GapsView = Extract<UefiExtractionView, { collection: "gaps" }>;
 
 const fileRow = fileRecord.extend(sourceIndex);
 export const uefiExtractionViewItemsSchema = z.union([
@@ -196,14 +199,6 @@ const fileFilter = (view: FilesView) =>
         );
       };
 
-const gapFilter = (view: GapsView) => {
-  const kinds = view.gap_kinds;
-  return kinds === undefined
-    ? undefined
-    : (gap: UefiExtractResult["extraction_gaps"][number]) =>
-        kinds.includes(gap.kind);
-};
-
 const selectedRows = (
   view: UefiExtractionView,
   r: UefiExtractResult,
@@ -226,7 +221,7 @@ const selectedRows = (
       return selectViewRows(
         r.extraction_gaps,
         view,
-        gapFilter(view),
+        matchingViewFields([["kind", view.gap_kinds]]),
         indexedRow,
       );
   }

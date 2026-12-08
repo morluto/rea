@@ -124,14 +124,8 @@ export const elfSearchPathTokens = (
 
 const VERSION_NAME = /^(.*)_([0-9]+(?:\.[0-9]+)*)$/u;
 
-/** Compare two unsigned decimal strings by integer value. */
-const compareDecimal = (left: string, right: string): number => {
-  let l = 0;
-  while (l < left.length - 1 && left[l] === "0") l += 1;
-  let r = 0;
-  while (r < right.length - 1 && right[r] === "0") r += 1;
-  const a = left.slice(l);
-  const b = right.slice(r);
+/** Compare canonical unsigned decimal components by integer value. */
+const compareDecimal = (a: string, b: string): number => {
   if (a.length !== b.length) return a.length < b.length ? -1 : 1;
   return a === b ? 0 : a < b ? -1 : 1;
 };
