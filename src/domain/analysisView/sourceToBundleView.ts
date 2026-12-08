@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { sourceToBundleComparisonResultSchema } from "../javascript/sourceToBundleComparisonSchemas.js";
@@ -12,7 +13,6 @@ import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
 import {
@@ -133,13 +133,7 @@ export const projectSourceToBundleView = (
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: context,
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, view, context);
   const matches = matchingViewFields<z.output<typeof mapping>>([
     ["source_path", view.source_paths],
     ["mapping_id", view.mapping_ids],

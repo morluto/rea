@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields, facetPage } from "./analysisViewPageFields.js";
 import { appendToMapList } from "../appendToMapList.js";
@@ -17,7 +18,6 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { completeWithinViewCoverage } from "./analysisViewCoverage.js";
 import { createByteBoundedFacetSelector } from "./byteBoundedViewRows.js";
 import { analysisTextPage } from "./analysisViewText.js";
 import { evidenceFileTarget } from "../evidence.js";
@@ -268,13 +268,7 @@ export const projectPcapCaptureView = (
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: summarize(capture),
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, view, summarize(capture));
   if (view.facet === "diagnostics") {
     const value =
       view.stream === "tshark"
