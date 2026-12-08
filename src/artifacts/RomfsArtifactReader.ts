@@ -72,13 +72,6 @@ export class RomfsArtifactReader extends PositionalArtifactReader<
     this.#limitOverrides = limitOverrides;
   }
 
-  formatMetadata(): RomfsMetadata | undefined {
-    return this.snapshotMetadata((metadata) => ({
-      ...metadata,
-      superblock_checksum: { ...metadata.superblock_checksum },
-    }));
-  }
-
   protected override contentRefusal(
     entry: RomfsReaderEntry,
   ): ArtifactReaderFailure | undefined {
