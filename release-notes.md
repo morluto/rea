@@ -125,6 +125,7 @@
 * **artifacts:** read NUL-terminated long names in Microsoft ar archives ([#15453](https://github.com/morluto/rea/issues/15453)) ([6ebe220](https://github.com/morluto/rea/commit/6ebe220e8be0d755716407123c1dbc56a8146db7)), refs [#15452](https://github.com/morluto/rea/issues/15452)
 * **artifacts:** read Ogg Opus channel mapping tables ([#14975](https://github.com/morluto/rea/issues/14975)) ([0fd18df](https://github.com/morluto/rea/commit/0fd18dfc951d34f753f285b5a9361237b8b2efb7))
 * **artifacts:** read paletted KTX mip chains as one block ([#16000](https://github.com/morluto/rea/issues/16000)) ([c80acb9](https://github.com/morluto/rea/commit/c80acb9c1df97ce22aad7b9eabfe0a81fbfeb55f))
+* **artifacts:** refuse a bare NUL path segment on Windows ([#16216](https://github.com/morluto/rea/issues/16216)) ([2a23b2c](https://github.com/morluto/rea/commit/2a23b2c0619fca536c546c6ad0a007ed3da8f76e))
 * **artifacts:** refuse an unrepresentable Windows name as such ([#15246](https://github.com/morluto/rea/issues/15246)) ([7741d92](https://github.com/morluto/rea/commit/7741d92531a17d67782291f144df4b1bec89cb28))
 * **artifacts:** refuse an unusable extract_artifact output_root first, as caller input ([#15387](https://github.com/morluto/rea/issues/15387)) ([080635e](https://github.com/morluto/rea/commit/080635e7eba3245c8541eccd53391e0462c38319))
 * **artifacts:** report a DDS with no payload bytes as truncated ([3474dd6](https://github.com/morluto/rea/commit/3474dd6716fb91ff3c5f6f9a0f90474379852479)), refs [#15674](https://github.com/morluto/rea/issues/15674)
