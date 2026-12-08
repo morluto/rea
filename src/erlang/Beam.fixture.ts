@@ -1,10 +1,6 @@
-const concat = (...parts: Buffer[]): Buffer => Buffer.concat(parts);
+import { uint32BE } from "../native/BinaryInteger.fixture.js";
 
-const u32 = (value: number): Buffer => {
-  const bytes = Buffer.alloc(4);
-  bytes.writeUInt32BE(value);
-  return bytes;
-};
+const concat = (...parts: Buffer[]): Buffer => Buffer.concat(parts);
 
 const pad4 = (bytes: Buffer): Buffer => {
   const pad = (4 - (bytes.length % 4)) % 4;
@@ -12,11 +8,11 @@ const pad4 = (bytes: Buffer): Buffer => {
 };
 
 const chunk = (name: string, payload: Buffer): Buffer =>
-  concat(Buffer.from(name, "latin1"), u32(payload.length), pad4(payload));
+  concat(Buffer.from(name, "latin1"), uint32BE(payload.length), pad4(payload));
 
 const encodeAtoms = (names: readonly string[], utf8 = true): Buffer =>
   concat(
-    u32(names.length),
+    uint32BE(names.length),
     ...names.map((name) => {
       const encoded = Buffer.from(name, utf8 ? "utf8" : "latin1");
       return concat(Buffer.from([encoded.length]), encoded);
@@ -24,7 +20,7 @@ const encodeAtoms = (names: readonly string[], utf8 = true): Buffer =>
   );
 
 const encodeRows = (rows: readonly (readonly number[])[]): Buffer =>
-  concat(u32(rows.length), ...rows.flatMap((row) => row.map(u32)));
+  concat(uint32BE(rows.length), ...rows.flatMap((row) => row.map(uint32BE)));
 
 /** Inert structural container with exact chunk payloads, not executable code. */
 export const erlangBeamChunksFixture = (
@@ -34,7 +30,7 @@ export const erlangBeamChunksFixture = (
     Buffer.from("BEAM", "latin1"),
     ...chunks.map(([name, payload]) => chunk(name, payload)),
   );
-  return concat(Buffer.from("FOR1", "latin1"), u32(form.length), form);
+  return concat(Buffer.from("FOR1", "latin1"), uint32BE(form.length), form);
 };
 
 /** Legacy atom/export container, with an optional exact AtU8 alternate payload. */
@@ -56,11 +52,11 @@ export const erlangBeamFixture = (module = "beam_fixture"): Buffer => {
     "get_module_info",
   ];
   const codeHeader = concat(
-    u32(16),
-    u32(0),
-    u32(169),
-    u32(4),
-    u32(2),
+    uint32BE(16),
+    uint32BE(0),
+    uint32BE(169),
+    uint32BE(4),
+    uint32BE(2),
     Buffer.from("code"),
   );
   return erlangBeamChunksFixture([
@@ -83,7 +79,9 @@ export const erlangBeamFixture = (module = "beam_fixture"): Buffer => {
 export const erlangBeamDeclaredRowsFixture = (
   counts: readonly (readonly [string, number])[],
 ): Buffer =>
-  erlangBeamChunksFixture(counts.map(([name, count]) => [name, u32(count)]));
+  erlangBeamChunksFixture(
+    counts.map(([name, count]) => [name, uint32BE(count)]),
+  );
 
 /** BEAM table frames with all declared fixed-width row bytes present. */
 export const erlangBeamRowsFixture = (

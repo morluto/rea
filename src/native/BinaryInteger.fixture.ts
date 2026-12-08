@@ -74,6 +74,12 @@ export const uint32LE = (value: number): Buffer => {
   return bytes;
 };
 
+export const uint32BE = (value: number): Buffer => {
+  const bytes = Buffer.alloc(4);
+  bytes.writeUInt32BE(value);
+  return bytes;
+};
+
 export const int32LE = (value: number): Buffer => {
   const bytes = Buffer.alloc(4);
   bytes.writeInt32LE(value);
