@@ -6,6 +6,7 @@ import {
   BinaryResourceFailure,
   createFileMappingIndex,
   hasElfMagic,
+  binaryReadFailureMessage as failureMessage,
   isBinaryFormatOrStringLimitFailure,
   type BinaryStringReadLimit,
 } from "../binaryContainer.js";
@@ -173,11 +174,6 @@ const coverage = (
         examined_entries: examined,
         exports,
       };
-
-const failureMessage = (cause: unknown): string => {
-  if (isBinaryFormatOrStringLimitFailure(cause)) return cause.message;
-  throw cause;
-};
 
 /**
  * `.dynsym` entry 0 is the reserved undefined symbol. The gABI requires every

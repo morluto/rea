@@ -206,6 +206,12 @@ export const isBinaryFormatOrStringLimitFailure = (
 ): cause is BinaryFormatFailure | BinaryStringReadLimit =>
   cause instanceof BinaryFormatFailure || isBinaryStringReadLimit(cause);
 
+/** Report recognized format and string-read failures, rethrowing all other causes. */
+export const binaryReadFailureMessage = (cause: unknown): string => {
+  if (isBinaryFormatOrStringLimitFailure(cause)) return cause.message;
+  throw cause;
+};
+
 /** Native loader region facts; language-specific fallback selection belongs to consumers. */
 export interface LoadRegion {
   readonly mapping: FileMapping;
