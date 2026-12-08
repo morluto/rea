@@ -138,7 +138,7 @@ const parseSubdomainsAttr = (value: string | null): boolean | null => {
 
 const parseConfigXmlFields = (
   root: XmlElement,
-  memberPaths: ReadonlySet<string>,
+  entryByLogicalPath: ReadonlyMap<string, FileEntry>,
   truncated: boolean,
 ) => {
   const widgetId = xmlTrimmedAttribute(root, "id");
@@ -167,7 +167,7 @@ const parseConfigXmlFields = (
   const contentSrcPresent =
     normalizedContentSrc === null
       ? null
-      : memberPaths.has(normalizedContentSrc)
+      : entryByLogicalPath.has(normalizedContentSrc)
         ? true
         : truncated
           ? null
@@ -259,7 +259,6 @@ type TizenArchiveState = {
   selectedEntries: FileEntry[];
   limitations: Set<string>;
   duplicatePaths: Set<string>;
-  memberPaths: Set<string>;
   contents: TizenPackage["contents"];
   entryByLogicalPath: Map<string, FileEntry>;
   encryptedEntries: number;
@@ -290,7 +289,6 @@ const collectEntries = (state: TizenArchiveState) => {
     if (!state.entryByLogicalPath.has(logicalPath)) {
       state.entryByLogicalPath.set(logicalPath, entry);
     }
-    state.memberPaths.add(logicalPath);
     if (entry.encrypted) state.encryptedEntries += 1;
     const kind = tvPackagePathKind(logicalPath);
     const size = zipMemberSize(entry.uncompressedSize);
@@ -401,7 +399,7 @@ const readConfig = async (state: TizenArchiveState) => {
             well_formed: true,
             ...parseConfigXmlFields(
               widgetRoot,
-              state.memberPaths,
+              state.entryByLogicalPath,
               state.truncated,
             ),
           };
@@ -427,14 +425,12 @@ const readConfig = async (state: TizenArchiveState) => {
   }
 };
 
+const isSignaturePath = (path: string): boolean =>
+  path === "author-signature.xml" || /^signature\d+\.xml$/iu.test(path);
+
 const readSignatures = async (state: TizenArchiveState) => {
   for (const [logicalPath, entry] of state.entryByLogicalPath) {
-    if (
-      logicalPath !== "author-signature.xml" &&
-      !/^signature\d+\.xml$/iu.test(logicalPath)
-    ) {
-      continue;
-    }
+    if (!isSignaturePath(logicalPath)) continue;
     if (logicalPath !== "author-signature.xml") {
       state.distributorSignatures.push(logicalPath);
     }
@@ -664,16 +660,15 @@ const finishArchive = async (
 };
 
 const createArchiveState = (
-  fileEntries: FileEntry[],
+  selectedEntries: FileEntry[],
   totalEntries: number,
-  seenPaths: Set<string>,
+  configXmlExists: boolean,
   duplicatePaths: Set<string>,
   bytes: Uint8Array,
   input: InspectTizenPackageInput,
   signal?: AbortSignal,
 ): { state: TizenArchiveState; totalEntries: number } => {
   const truncated = totalEntries > input.max_entries;
-  const selectedEntries = fileEntries.slice(0, input.max_entries);
 
   const limitations = new Set<string>([
     TIZEN_LIMITATIONS.noExecution,
@@ -688,7 +683,6 @@ const createArchiveState = (
   const readMember = createMemberReader(bytes, signal);
   for (const path of duplicatePaths)
     limitations.add(TIZEN_LIMITATIONS.duplicatePath(path));
-  const memberPaths = new Set<string>();
   const contents: TizenPackage["contents"] = [];
   const entryByLogicalPath = new Map<string, FileEntry>();
   let encryptedEntries = 0;
@@ -707,7 +701,6 @@ const createArchiveState = (
     selectedEntries,
     limitations,
     duplicatePaths,
-    memberPaths,
     contents,
     entryByLogicalPath,
     encryptedEntries,
@@ -716,7 +709,7 @@ const createArchiveState = (
     configXml,
     input,
     truncated,
-    configXmlExists: seenPaths.has("config.xml"),
+    configXmlExists,
     readMember,
     distributorSignatures,
     referencedUris,
@@ -743,7 +736,7 @@ export const parseTizenPackage = async (
   const reader = new ZipReader(new Uint8ArrayReader(bytes), ZIP_READER_OPTIONS);
   try {
     const records: ReturnType<typeof zipLocalRecord>[] = [];
-    const fileEntries: FileEntry[] = [];
+    const selectedEntries: FileEntry[] = [];
     const seenPaths = new Set<string>();
     const duplicatePaths = new Set<string>();
     let totalEntries = 0;
@@ -753,8 +746,11 @@ export const parseTizenPackage = async (
         records.push(zipLocalRecord(entry));
         if (!isZipFileEntry(entry)) continue;
         totalEntries += 1;
-        if (fileEntries.length < input.max_entries) fileEntries.push(entry);
+        const selected = totalEntries <= input.max_entries;
+        if (selected) selectedEntries.push(entry);
         const path = tvPackageLogicalPath(zipEntryPath(entry));
+        if (!selected && path !== "config.xml" && !isSignaturePath(path))
+          continue;
         if (seenPaths.has(path)) duplicatePaths.add(path);
         seenPaths.add(path);
       }
@@ -767,9 +763,9 @@ export const parseTizenPackage = async (
       );
     }
     const { state } = createArchiveState(
-      fileEntries,
+      selectedEntries,
       totalEntries,
-      seenPaths,
+      seenPaths.has("config.xml"),
       duplicatePaths,
       bytes,
       input,

@@ -95,6 +95,16 @@ const tvFailureDialect = (
     const depth = xmlElementDepthConstraint(operation, input.path, cause);
     if (depth !== undefined) return depth;
     if (isParseLimit(cause, format)) {
+      if (cause.failure.limit.name === "decoded_tar_bytes") {
+        return parseLimitConstraint(operation, "memory", cause, {
+          path: input.path,
+          ...fixedAllowanceOptions(
+            "The webOS decoded tar byte ceiling",
+            "parser",
+            { limit: cause.failure.limit.maximum, unit: "bytes" },
+          ),
+        });
+      }
       if (cause.failure.limit.name === "max_expansion_bytes") {
         return parseLimitConstraint(operation, "memory", cause, {
           path: input.path,

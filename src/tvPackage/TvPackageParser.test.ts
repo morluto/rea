@@ -18,6 +18,7 @@ import { writeFile } from "node:fs/promises";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { join } from "node:path";
 import * as expansionBudget from "../domain/artifactExpansionBudget.js";
+import * as gzipDocument from "../domain/desktop/gzipDocument.js";
 
 describe("TV package container admission", () => {
   it("rejects invalid ZIP magic", async () => {
@@ -173,6 +174,81 @@ describe("TV package archive fixtures", () => {
       else expect(result.signatures.referenced_uris).toEqual([]);
     },
   );
+
+  it("counts out-of-limit ZIP paths without tracking ordinary duplicates", async () => {
+    const bytes = await zipFixture([
+      ["config.xml", "<widget/>"],
+      ["first.html", "first"],
+      ["./first.html", "duplicate"],
+      ["tail.html", "tail"],
+      ["./tail.html", "duplicate"],
+    ]);
+    const limited = await parseTizenPackage(bytes, {
+      ...tizenInput,
+      max_entries: 2,
+    });
+    expect(limited.contents.map(({ path }) => path)).toEqual([
+      "config.xml",
+      "first.html",
+    ]);
+    expect(limited.coverage).toMatchObject({
+      entries: 2,
+      total_entries: 5,
+      truncated: true,
+    });
+    expect(limited.coverage.limitations.join("\n")).not.toContain(
+      "Duplicate ZIP member",
+    );
+
+    const complete = await parseTizenPackage(bytes, tizenInput);
+    expect(complete.coverage.limitations).toEqual(
+      expect.arrayContaining([
+        TIZEN_LIMITATIONS.duplicatePath("first.html"),
+        TIZEN_LIMITATIONS.duplicatePath("tail.html"),
+      ]),
+    );
+  });
+
+  it("reports fixed webOS tar output recovery through the provider", async () => {
+    const maximum = 256 * 1024 * 1024;
+    const budget = vi
+      .spyOn(expansionBudget, "artifactExpansionBudgetBytes")
+      .mockReturnValue(maximum * 2);
+    const gunzip = vi
+      .spyOn(gzipDocument, "gunzip")
+      .mockReturnValue({ ok: false, error: "too_large" });
+    const provider = new TvPackageProvider();
+    try {
+      const dir = await createTestTempDirectory("rea-webos-tar-limit-");
+      const path = join(dir, "app.ipk");
+      await writeFile(
+        path,
+        arFixture([["data.tar.gz", gzipSync(tarFixture([]))]]),
+      );
+      const result = await provider.inspectWebos({ ...webosInput, path });
+      expect(gunzip).toHaveBeenCalledWith(expect.any(Buffer), maximum);
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisResourceConstraintError",
+          reportedLimits: { boundary: "decoded_tar_bytes", maximum },
+          recovery: {
+            retryable: false,
+            fixedAllowance: {
+              name: "The webOS decoded tar byte ceiling",
+              kind: "parser",
+              limit: maximum,
+              unit: "bytes",
+            },
+          },
+        },
+      });
+    } finally {
+      gunzip.mockRestore();
+      budget.mockRestore();
+      await provider.close();
+    }
+  });
 
   it.each([
     ["pages/my%20page.html?mode=1#top", true],

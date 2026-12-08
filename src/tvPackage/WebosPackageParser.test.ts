@@ -1,4 +1,4 @@
-import { zstdCompressSync } from "node:zlib";
+import { gzipSync, zstdCompressSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import {
   compressXz,
@@ -303,31 +303,35 @@ describe("webOS archive boundaries", () => {
       expect(result.coverage.limitations.join(" ")).toMatch(message);
     },
   );
-  it("reports zstd output budget exhaustion", async () => {
-    const budget = vi
-      .spyOn(expansionBudget, "artifactExpansionBudgetBytes")
-      .mockReturnValue(32);
-    try {
-      await expect(
-        parseWebosPackage(
-          ar([
-            [
-              "data.tar.zst",
-              zstdCompressSync(tar([{ name: "file", body: "x" }])),
-            ],
-          ]),
-          input,
-        ),
-      ).rejects.toMatchObject({
-        failure: {
-          kind: "limit",
-          limit: { name: "max_expansion_bytes", maximum: 32 },
-        },
-      });
-    } finally {
-      budget.mockRestore();
-    }
-  });
+  it.each([
+    ["gz", gzipSync],
+    ["xz", compressXz],
+    ["zst", zstdCompressSync],
+  ] as const)(
+    "reports %s output budget exhaustion",
+    async (suffix, compress) => {
+      const control = tar([]);
+      const bytes = ar([
+        ["control.tar", control],
+        [`data.tar.${suffix}`, compress(tar([{ name: "file", body: "x" }]))],
+      ]);
+      const budget = vi.spyOn(expansionBudget, "artifactExpansionBudgetBytes");
+      try {
+        for (const remaining of [0, 32]) {
+          const maximum = control.byteLength + remaining;
+          budget.mockReturnValue(maximum);
+          await expect(parseWebosPackage(bytes, input)).rejects.toMatchObject({
+            failure: {
+              kind: "limit",
+              limit: { name: "max_expansion_bytes", maximum },
+            },
+          });
+        }
+      } finally {
+        budget.mockRestore();
+      }
+    },
+  );
   it("reports malformed zstd streams", async () => {
     await expect(
       parseWebosPackage(ar([["data.tar.zst", Buffer.from("invalid")]]), input),
@@ -380,20 +384,30 @@ describe("webOS archive boundaries", () => {
     expect(result.coverage.truncated).toBe(true);
     expect(result.coverage.limitations.join(" ")).toMatch(/ar.*truncat/i);
   });
-  it("reports unknown main presence when the listing is truncated", async () => {
+  it("counts omitted tar entries and leaves omitted main presence unknown", async () => {
     const result = await parseWebosPackage(
       ar([
         [
           "data.tar",
           tar([
             { name: "appinfo.json", body: '{"main":"index.html"}' },
+            { name: "directory/", type: "5" },
             { name: "index.html", body: "ok" },
+            { name: "../omitted.wasm", body: "omitted" },
           ]),
         ],
       ]),
       { ...input, max_entries: 1 },
     );
     expect(result.appinfo?.main_present).toBeNull();
+    expect(result.contents.map(({ path }) => path)).toEqual(["appinfo.json"]);
+    expect(result.interesting_members).toEqual([]);
+    expect(result.coverage).toMatchObject({
+      entries: 1,
+      total_entries: 3,
+      truncated: true,
+    });
+    expect(result.coverage.limitations.join(" ")).not.toContain("omitted.wasm");
   });
   it("honors cancellation", async () => {
     const controller = new AbortController();

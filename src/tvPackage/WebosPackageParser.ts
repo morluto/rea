@@ -44,6 +44,7 @@ import {
 const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
 const XZ_MAGIC = Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
 const MAX_AR_MEMBER_NAME_BYTES = 4096;
+const MAX_TV_PACKAGE_TAR_BYTES = 256 * 1024 * 1024;
 
 export const WEBOS_LIMITATIONS = {
   noExecution:
@@ -91,20 +92,31 @@ const decompressTarMember = async (
     );
     return raw;
   }
+
+  const maximum = Math.min(budget.remaining, MAX_TV_PACKAGE_TAR_BYTES);
+  // Synchronous zlib decoders require a positive cap. The budget charge
+  // below still rejects output when the remaining budget is zero.
+  const maxOutputLength = Math.max(1, maximum);
+  const fixedCeiling = maximum === MAX_TV_PACKAGE_TAR_BYTES;
+  const oversize = (cause?: unknown) =>
+    decodeLimit(
+      WEBOS_PACKAGE_FORMAT,
+      `Expanded ${name} exceeds the ${String(maximum)}-byte ${fixedCeiling ? "decoded tar ceiling" : "remaining archive budget"}.`,
+      fixedCeiling
+        ? { name: "decoded_tar_bytes", maximum }
+        : { name: "max_expansion_bytes", maximum: budget.maximum },
+      { cause },
+    );
+  let out: Buffer;
   if (lower.endsWith(".tar.xz") || raw.subarray(0, 6).equals(XZ_MAGIC)) {
     const result = await decodeXz(
       raw,
-      budget.remaining,
+      maximum,
       signal,
       "inspect_webos_package",
     );
     if (!result.ok) {
-      if (result.error.kind === "too_large")
-        throw decodeLimit(
-          WEBOS_PACKAGE_FORMAT,
-          "Expanded tar.xz exceeds archive budget.",
-          { name: "max_expansion_bytes", maximum: budget.maximum },
-        );
+      if (result.error.kind === "too_large") throw oversize();
       if (result.error.kind === "dictionary_too_large")
         throw decodeLimit(
           WEBOS_PACKAGE_FORMAT,
@@ -124,48 +136,24 @@ const decompressTarMember = async (
         throw truncatedInput(WEBOS_PACKAGE_FORMAT, "Truncated tar.xz archive.");
       throw malformedInput(WEBOS_PACKAGE_FORMAT, "Unreadable tar.xz archive.");
     }
-    budget.charge(result.value.byteLength, () =>
-      decodeLimit(
-        WEBOS_PACKAGE_FORMAT,
-        "Expanded tar.xz exceeds archive budget.",
-        { name: "max_expansion_bytes", maximum: budget.maximum },
-      ),
+    out = Buffer.from(
+      result.value.buffer,
+      result.value.byteOffset,
+      result.value.byteLength,
     );
-    return Buffer.from(result.value);
-  }
-  if (lower.endsWith(".tar.gz") || isGzip(raw)) {
-    const result = gunzip(raw, budget.remaining);
+  } else if (lower.endsWith(".tar.gz") || isGzip(raw)) {
+    const result = gunzip(raw, maxOutputLength);
     if (!result.ok) {
-      if (result.error === "too_large")
-        throw decodeLimit(
-          WEBOS_PACKAGE_FORMAT,
-          "Expanded tar.gz exceeds archive budget.",
-          { name: "max_expansion_bytes", maximum: budget.maximum },
-        );
+      if (result.error === "too_large") throw oversize();
       throw malformedInput(WEBOS_PACKAGE_FORMAT, "Unreadable tar.gz archive.");
     }
-    const out = result.value;
-    budget.charge(out.byteLength, () =>
-      decodeLimit(
-        WEBOS_PACKAGE_FORMAT,
-        "Expanded tar.gz exceeds archive budget.",
-        {
-          name: "max_expansion_bytes",
-          maximum: budget.maximum,
-        },
-      ),
-    );
-    return out;
-  }
-  if (
+    out = result.value;
+  } else if (
     lower.endsWith(".tar.zst") ||
     (raw.byteLength >= 4 && raw.subarray(0, 4).equals(ZSTD_MAGIC))
   ) {
-    let out: Buffer;
     try {
-      out = zstdDecompressSync(raw, {
-        maxOutputLength: budget.remaining,
-      });
+      out = zstdDecompressSync(raw, { maxOutputLength });
     } catch (cause: unknown) {
       if (
         typeof cause === "object" &&
@@ -173,34 +161,18 @@ const decompressTarMember = async (
         "code" in cause &&
         cause.code === "ERR_BUFFER_TOO_LARGE"
       )
-        throw decodeLimit(
-          WEBOS_PACKAGE_FORMAT,
-          "Expanded tar.zst exceeds archive budget.",
-          {
-            name: "max_expansion_bytes",
-            maximum: budget.maximum,
-          },
-          { cause },
-        );
+        throw oversize(cause);
       throw malformedInput(
         WEBOS_PACKAGE_FORMAT,
         "Unreadable tar.zst archive.",
         { cause },
       );
     }
-    budget.charge(out.byteLength, () =>
-      decodeLimit(
-        WEBOS_PACKAGE_FORMAT,
-        "Expanded tar.zst exceeds archive budget.",
-        {
-          name: "max_expansion_bytes",
-          maximum: budget.maximum,
-        },
-      ),
-    );
-    return out;
+  } else {
+    return null;
   }
-  return null;
+  budget.charge(out.byteLength, oversize);
+  return out;
 };
 
 const walkTarEntries = (
@@ -211,7 +183,7 @@ const walkTarEntries = (
   signal?: AbortSignal,
 ) => {
   const entries: TarEntryRecord[] = [];
-  const manifests: TarEntryRecord[] = [];
+  let manifest: TarEntryRecord | undefined;
   let totalEntries = 0;
   let manifestCount = 0;
   const result = parseTar<
@@ -250,32 +222,31 @@ const walkTarEntries = (
             "Invalid UTF-8 tar entry name or link.",
           );
         if (item.type === "directory") return;
+        totalEntries += 1;
+        const path = tvPackageLogicalPath(item.path);
+        const isManifest =
+          path === manifestName || path.endsWith(`/${manifestName}`);
+        if (isManifest) manifestCount += 1;
+        if (totalEntries > maxEntries) return;
+
         const entry: TarEntryRecord = {
-          path: tvPackageLogicalPath(item.path),
+          path,
           bytes: size,
           typeflag,
           linkTarget: item.link_target,
           data: Buffer.from(data.buffer, data.byteOffset, data.byteLength),
         };
-        totalEntries += 1;
-        if (
-          entry.path === manifestName ||
-          entry.path.endsWith(`/${manifestName}`)
-        ) {
-          manifestCount += 1;
-          if (totalEntries <= maxEntries && manifests.length === 0)
-            manifests.push(entry);
-        }
-        if (entries.length < maxEntries) entries.push(entry);
+        if (isManifest && manifest === undefined) manifest = entry;
+        entries.push(entry);
       },
     },
   );
   if (result.error !== undefined) throw result.error;
   return {
     entries,
-    manifests,
+    manifest,
     duplicateManifests: manifestCount > 1,
-    manifestBeyondLimit: manifestCount > 0 && manifests.length === 0,
+    manifestBeyondLimit: manifestCount > 0 && manifest === undefined,
     totalEntries,
     truncated: totalEntries > maxEntries,
   };
@@ -469,7 +440,7 @@ const readControlArchive = async (
         limitations.add(
           "Control archive listing was truncated by max_entries.",
         );
-      const controlEntry = walked.manifests[0];
+      const controlEntry = walked.manifest;
       if (walked.duplicateManifests) {
         limitations.add(
           "Duplicate control manifest candidates were not parsed.",
@@ -563,7 +534,7 @@ const readAppInfo = (
   let appinfoResult: WebosPackage["appinfo"] = null;
   let examinedManifestBytes = 0;
   let unreadableEntries = 0;
-  const appInfoEntry = walked.manifests[0];
+  const appInfoEntry = walked.manifest;
   if (walked.duplicateManifests) {
     limitations.add(
       "Duplicate appinfo.json manifest candidates were not parsed.",
