@@ -62,3 +62,17 @@ export const parameterBudgetLimitFor =
       effectiveValue,
       requiredValue,
     );
+
+/** Bind budget defaults, preserving every explicit selection. */
+export const parameterBudgetDefaultsFor =
+  <Key extends string>(
+    budgets: Readonly<Record<Key, Pick<ParameterBudget, "default_value">>>,
+  ) =>
+  (
+    selected?: Readonly<Partial<Record<Key, number | undefined>>>,
+  ): Readonly<Record<Key, number>> => {
+    const resolved: Record<string, number> = {};
+    for (const key of Object.keys(budgets) as Key[])
+      resolved[key] = selected?.[key] ?? budgets[key].default_value;
+    return resolved as Record<Key, number>;
+  };
