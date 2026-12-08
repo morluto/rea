@@ -62,6 +62,7 @@ import {
   gzipMemberHeaderFault,
 } from "../../domain/tarFormat.js";
 import { readUint32At } from "../../domain/binaryContainer.js";
+import { boundedList } from "../../domain/boundedList.js";
 import { createXmlPlistSignatureProbe } from "../../domain/apple/appleArchiveFormat.js";
 import { err, type Result } from "../../domain/result.js";
 import {
@@ -590,8 +591,9 @@ export class RawInventoryService {
     );
     const gapRanges = coverageGaps(examined, [...explained, ...padding]);
     let coverageTruncated = zeroRuns.truncated;
-    const retainedGaps = gapRanges.slice(0, MAX_RAW_INVENTORY_COVERAGE_RANGES);
-    if (gapRanges.length > retainedGaps.length) coverageTruncated = true;
+    const retainedGapList = boundedList(gapRanges, MAX_RAW_INVENTORY_COVERAGE_RANGES);
+    const retainedGaps = retainedGapList.items;
+    if (retainedGapList.omitted > 0) coverageTruncated = true;
     const gaps: RawInventory["coverage"]["gaps"] = [];
     let entropyBudget = MAX_RAW_INVENTORY_GAP_ENTROPY_BYTES;
     for (const gap of retainedGaps) {
