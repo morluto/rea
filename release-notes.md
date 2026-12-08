@@ -1147,6 +1147,7 @@
 * **packages:** share package inspection budget contracts ([#15158](https://github.com/morluto/rea/issues/15158)) ([18f1086](https://github.com/morluto/rea/commit/18f108675693ffe0f0be609de8041a803a1f5602))
 * **parsers:** share ascii hex digit decoding ([#15669](https://github.com/morluto/rea/issues/15669)) ([c99dd57](https://github.com/morluto/rea/commit/c99dd5703935bc1cab8d5ae622e3a1fbe29fc44a))
 * pass FAT slice identity directly ([#18049](https://github.com/morluto/rea/issues/18049)) ([a9ba4cd](https://github.com/morluto/rea/commit/a9ba4cdfd9dd72fbe13faff4f9879e1d8cfaec4e))
+* pass web bundle finding facts directly ([#18066](https://github.com/morluto/rea/issues/18066)) ([518b3e7](https://github.com/morluto/rea/commit/518b3e7aaa78144ab8fdfb46527e8b98871aca9b))
 * **pcap:** reuse joined DNS frame membership ([#16127](https://github.com/morluto/rea/issues/16127)) ([06f5729](https://github.com/morluto/rea/commit/06f57297c4b8a5e2179dac9142ea5eccd6ac327e))
 * **pcap:** share DNS wire diagnostic text ([#17320](https://github.com/morluto/rea/issues/17320)) ([b209285](https://github.com/morluto/rea/commit/b20928542c38afa3691057336b3a20b82cecd2e7))
 * **pcap:** share passive metadata counter updates ([#16881](https://github.com/morluto/rea/issues/16881)) ([7ecdf9e](https://github.com/morluto/rea/commit/7ecdf9e138c59ffbe1ebe1e2a00772dc6be5e084))
