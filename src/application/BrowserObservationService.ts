@@ -80,10 +80,8 @@ export const listBrowserTargets = async (
   input: ListBrowserTargetsInput,
   options: ExecutionOptions = {},
 ): Promise<Result<Evidence, AnalysisError>> => {
-  const ready = requireBrowser(browser, "list_browser_targets");
+  const ready = requireBrowser(browser, "list_browser_targets", options);
   if (!ready.ok) return ready;
-  if (options.signal?.aborted)
-    return err(cancelledBy("list_browser_targets", options.signal));
   const result = await ready.value.listTargets(input, options);
   return result.ok
     ? browserEvidence(
@@ -102,10 +100,8 @@ export const inspectWebPage = async (
   input: InspectWebPageInput,
   options: ExecutionOptions = {},
 ): Promise<Result<Evidence, AnalysisError>> => {
-  const ready = requireBrowser(browser, "inspect_web_page");
+  const ready = requireBrowser(browser, "inspect_web_page", options);
   if (!ready.ok) return ready;
-  if (options.signal?.aborted)
-    return err(cancelledBy("inspect_web_page", options.signal));
   const result = await ready.value.inspectPage(input, options);
   if (!result.ok)
     return retainBrowserObservation(
@@ -131,10 +127,8 @@ export const analyzeWebBundle = async (
   input: AnalyzeWebBundleInput,
   options: ExecutionOptions = {},
 ): Promise<Result<Evidence, AnalysisError>> => {
-  const ready = requireBrowser(browser, "analyze_web_bundle");
+  const ready = requireBrowser(browser, "analyze_web_bundle", options);
   if (!ready.ok) return ready;
-  if (options.signal?.aborted)
-    return err(cancelledBy("analyze_web_bundle", options.signal));
   const analyzed = await ready.value.analyzeBundle(input, options);
   if (!analyzed.ok)
     return retainBrowserObservation(
@@ -158,10 +152,8 @@ export const observeWebSession = async (
   input: ObserveWebSessionInput,
   options: ExecutionOptions = {},
 ): Promise<Result<Evidence, AnalysisError>> => {
-  const ready = requireBrowser(browser, "observe_web_session");
+  const ready = requireBrowser(browser, "observe_web_session", options);
   if (!ready.ok) return ready;
-  if (options.signal?.aborted)
-    return err(cancelledBy("observe_web_session", options.signal));
   const observed = await ready.value.observeSession(input, options);
   return observed.ok
     ? browserEvidence(
@@ -180,10 +172,8 @@ export const discoverWebMcpTools = async (
   input: DiscoverWebMcpToolsInput,
   options: ExecutionOptions = {},
 ): Promise<Result<Evidence, AnalysisError>> => {
-  const ready = requireBrowser(browser, "discover_webmcp_tools");
+  const ready = requireBrowser(browser, "discover_webmcp_tools", options);
   if (!ready.ok) return ready;
-  if (options.signal?.aborted)
-    return err(cancelledBy("discover_webmcp_tools", options.signal));
   const discovered = await ready.value.discoverWebMcpTools(input, options);
   return discovered.ok
     ? browserEvidence(
@@ -249,10 +239,8 @@ export const captureWebScreenshot = async (
   input: CaptureWebScreenshotInput,
   options: ExecutionOptions = {},
 ): Promise<Result<Evidence, AnalysisError>> => {
-  const ready = requireBrowser(browser, "capture_web_screenshot");
+  const ready = requireBrowser(browser, "capture_web_screenshot", options);
   if (!ready.ok) return ready;
-  if (options.signal?.aborted)
-    return err(cancelledBy("capture_web_screenshot", options.signal));
   const captured = await ready.value.captureScreenshot(input, options);
   return captured.ok
     ? browserEvidence(
@@ -312,16 +300,20 @@ const comparisonFailureDialect = (
 const requireBrowser = (
   browser: BrowserObservationPort | undefined,
   operation: string,
-): Result<BrowserObservationPort, AnalysisError> =>
-  browser === undefined
-    ? err(
-        new AnalysisCapabilityUnavailableError(
-          "rea-cdp-browser",
-          operation,
-          "browser observation provider is not configured",
-        ),
-      )
-    : ok(browser);
+  options: ExecutionOptions,
+): Result<BrowserObservationPort, AnalysisError> => {
+  if (browser === undefined)
+    return err(
+      new AnalysisCapabilityUnavailableError(
+        "rea-cdp-browser",
+        operation,
+        "browser observation provider is not configured",
+      ),
+    );
+  if (options.signal?.aborted)
+    return err(cancelledBy(operation, options.signal));
+  return ok(browser);
+};
 
 const browserEvidence = (
   operation: Parameters<typeof createBrowserEvidence>[0],

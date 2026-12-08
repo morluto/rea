@@ -49,10 +49,6 @@ export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgra
     this.#expandedBytes = expandedBytes;
   }
 
-  formatMetadata(): MqlProgramMetadata | undefined {
-    return this.snapshotMetadata(structuredClone);
-  }
-
   protected override entryEndedEarly(
     entry: PositionalArtifactEntry,
   ): ArtifactReaderFailure {

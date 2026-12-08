@@ -41,7 +41,6 @@ export class DwarfUnitsService {
         provider: this.provider,
         invalidOutputMessage:
           "DWARF compile-unit provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) => {
           const locations = [

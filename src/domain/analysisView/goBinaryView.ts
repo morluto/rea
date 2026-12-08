@@ -277,7 +277,7 @@ export const projectGoBinaryView = (
     Source extends Record<string, unknown>,
   >(
     request: Request,
-    rows: readonly Source[],
+    rows: readonly Source[] | null,
     matches: ((row: Source, index: number) => boolean) | undefined,
     fieldKeys: readonly (keyof Source & string)[],
   ) => {
@@ -285,14 +285,19 @@ export const projectGoBinaryView = (
       fields === undefined
         ? fieldKeys
         : fieldKeys.filter((key) => fields.has(key));
-    const selected = selectViewRows(
-      rows,
-      request,
-      matches,
-      (row, index) => ({ index, ...pickFields(row, selectedFields) }),
-      indices,
-    );
-    const { items, coverage } = selectedViewPage(request.offset, selected);
+    const { items, coverage } =
+      rows === null
+        ? { items: [], coverage: unavailableViewCoverage() }
+        : selectedViewPage(
+            request.offset,
+            selectViewRows(
+              rows,
+              request,
+              matches,
+              (row, index) => ({ index, ...pickFields(row, selectedFields) }),
+              indices,
+            ),
+          );
     const collection: Request["collection"] = request.collection;
     return ok({
       kind: "go" as const,
@@ -323,14 +328,7 @@ export const projectGoBinaryView = (
       literalFields.options,
     );
   }
-  if (info === null)
-    return ok({
-      kind: "go" as const,
-      view,
-      ...shared,
-      page: { collection: view.collection, rows: [] },
-      coverage: unavailableViewCoverage(),
-    });
+  if (info === null) return projectPage(view, null, undefined, []);
   if (view.collection === "dependencies")
     return projectPage(
       view,

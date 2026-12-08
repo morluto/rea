@@ -196,41 +196,33 @@ export const projectInterfaceBuilderView = (
       ...shared,
       ...summarizeInterfaceBuilder(report, limitations.length),
     });
-  let selected;
+  const document =
+    view.collection === "nodes" || view.collection === "edges"
+      ? view.document
+      : undefined;
   if (
-    (view.collection === "nodes" || view.collection === "edges") &&
-    view.document !== undefined
-  ) {
-    const document = view.document;
-    if (!report.documents.some((row) => row.relative_path === document))
-      return invalidAnalysisView(
-        "Select an exact documents[].relative_path from this decoded report.",
-        "document",
-      );
-    const select = <
-      Row extends { readonly evidence: readonly { artifact_path: unknown }[] },
-    >(
-      rows: readonly Row[],
-    ) =>
-      selectViewRows(
-        rows,
-        view,
-        (row) =>
-          row.evidence.some((evidence) => evidence.artifact_path === document),
-        (row) => row,
-      );
-    selected =
-      view.collection === "nodes" ? select(graph.nodes) : select(graph.edges);
-  } else {
-    const rows =
-      view.collection === "documents"
-        ? report.documents
-        : graph[view.collection];
-    selected = {
-      rows: rows.slice(view.offset, view.offset + view.limit),
-      total: rows.length,
-    };
-  }
+    document !== undefined &&
+    !report.documents.some((row) => row.relative_path === document)
+  )
+    return invalidAnalysisView(
+      "Select an exact documents[].relative_path from this decoded report.",
+      "document",
+    );
+  const matches =
+    document === undefined
+      ? undefined
+      : (row: InterfaceBuilderReport["graph"]["nodes" | "edges"][number]) =>
+          row.evidence.some((evidence) => evidence.artifact_path === document);
+  const select = <Row>(rows: readonly Row[], match?: (row: Row) => boolean) =>
+    selectViewRows(rows, view, match, (row) => row);
+  const selected =
+    view.collection === "nodes"
+      ? select(graph.nodes, matches)
+      : view.collection === "edges"
+        ? select(graph.edges, matches)
+        : view.collection === "documents"
+          ? select(report.documents)
+          : select(graph.coverage);
   const { items, coverage } = selectedViewPage(view.offset, selected);
   return ok({
     kind: "interface-builder" as const,

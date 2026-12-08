@@ -1,6 +1,5 @@
 import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
-import { ConfigurationError } from "../domain/configurationErrors.js";
-import { err, ok, type Result } from "../domain/result.js";
+import { defaultedNumberSettingParser } from "./optionalSetting.js";
 
 /** Per-call MCP admission policy, not a byte or heap-size guarantee.
  * Missing fields amplify too: 1,024 empty Evidence objects create
@@ -27,16 +26,10 @@ export const mcpInputBudgetSchema = positiveDecimalIntegerSchema(
 );
 
 /** Invalid resource settings fail explicitly rather than disabling admission. */
-export const parseMcpInputBudget = (
-  value: string | undefined,
-): Result<number, ConfigurationError> => {
-  if (value === undefined) return ok(DEFAULT_MCP_MAX_INPUT_ELEMENTS);
-  const parsed = mcpInputBudgetSchema.safeParse(value);
-  return parsed.success
-    ? ok(parsed.data)
-    : err(
-        new ConfigurationError(constraint, {
-          settings: [{ setting, constraint }],
-        }),
-      );
-};
+export const parseMcpInputBudget = defaultedNumberSettingParser(
+  setting,
+  mcpInputBudgetSchema,
+  constraint,
+  DEFAULT_MCP_MAX_INPUT_ELEMENTS,
+  (value) => value,
+);

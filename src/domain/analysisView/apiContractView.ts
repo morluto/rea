@@ -22,15 +22,9 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  boundedViewLimitations,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
-import {
-  matchingViewFields,
-  pickFields,
-  selectViewRows,
-} from "./selectViewRows.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
+import { matchingViewFields, pickFields } from "./selectViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 
 export const apiContractViewContextSchema = apiContractSchema.omit({
@@ -74,6 +68,7 @@ const readReport = createAnalysisViewResultReader(
 const selectRows = (
   report: ApiContract,
   view: z.output<typeof apiContractViewRequestSchema>,
+  context: { readonly parent_evidence_id: string },
 ) => {
   const select = <
     Row extends Record<string, unknown>,
@@ -85,15 +80,25 @@ const selectRows = (
     required: Readonly<Record<Key, true>>,
   ) => {
     const fields = [...(view.fields ?? defaults), ...Object.keys(required)];
-    return selectViewRows(rows, view, matchingViewFields(filters), (row) => {
-      const selected = pickFields(row, fields) as Partial<Row> & Pick<Row, Key>;
-      if (
-        view.collection === "path-item-references" &&
-        row.reason !== undefined
-      )
-        Object.assign(selected, { reason: row.reason });
-      return selected;
-    });
+    return selectViewPageWithSingleRowFallback(
+      rows,
+      view,
+      {
+        matches: matchingViewFields(filters),
+        project: (row) => {
+          const selected = pickFields(row, fields) as Partial<Row> &
+            Pick<Row, Key>;
+          if (
+            view.collection === "path-item-references" &&
+            row.reason !== undefined
+          )
+            Object.assign(selected, { reason: row.reason });
+          return selected;
+        },
+      },
+      context,
+      `OpenAPI ${view.collection}`,
+    );
   };
   if (view.collection === "operations") {
     return select(
@@ -164,12 +169,11 @@ export const projectApiContractView = (
   };
   if (view.kind === "summary")
     return ok({ ...shared, ...artifactSummaryViewFields(view, context) });
-  const selected = selectRows(parsed.value, view);
-  return ok({
+  const envelope = {
     ...shared,
     ...context,
     kind: "api-contract" as const,
     view,
-    ...selectedViewPage(view.offset, selected),
-  });
+  };
+  return ok({ ...envelope, ...selectRows(parsed.value, view, envelope) });
 };

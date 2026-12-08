@@ -34,7 +34,6 @@ export class V8CodeCacheService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "V8 code cache provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedFileEvidence(value, identity, OPERATION, parameters, [

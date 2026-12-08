@@ -1,4 +1,4 @@
-import { completeSummaryView } from "./analysisViewBase.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
@@ -13,10 +13,7 @@ import {
   createAnalysisViewResultReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
   ownedView,
   type AdmittedView,
@@ -298,19 +295,14 @@ export const projectWebExecutionView = (
     return completeSummaryView(shared, admitted, summarize(report));
   const view = admitted;
   const pageContext = { ...shared, ...pageContextOf(report) };
-  const page = <View extends WebExecutionView, Row>(
-    selection: View,
-    selected: { rows: Row[]; total: number },
-  ) =>
-    ok({
-      ...pageContext,
-      kind: "web-execution" as const,
-      view: selection,
-      ...selectedViewPage(selection.offset, selected),
-    });
   switch (view.collection) {
     case "functions":
-      return page(view, selectFunctionRows(report, view));
+      return selectedReportView(
+        pageContext,
+        view,
+        {},
+        selectFunctionRows(report, view),
+      );
     case "requests": {
       const methods = filterSet(view.methods);
       const rows = selectViewRows(
@@ -319,7 +311,7 @@ export const projectWebExecutionView = (
         methods === undefined ? undefined : (row) => methods.has(row.method),
         (row) => row,
       );
-      return page(view, rows);
+      return selectedReportView(pageContext, view, {}, rows);
     }
     case "sources": {
       const ids = filterSet(view.script_ids);
@@ -329,7 +321,7 @@ export const projectWebExecutionView = (
         ids === undefined ? undefined : (row) => ids.has(row.script_id),
         sourceRow,
       );
-      return page(view, rows);
+      return selectedReportView(pageContext, view, {}, rows);
     }
     case "source-text": {
       const text = sourceTextPage(report, view);

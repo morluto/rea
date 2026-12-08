@@ -63,7 +63,6 @@ export class FirmwareHardwareFootprintService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "Firmware hardware footprint provider returned malformed output or mismatched artifact identity.",
-        toParameters: (input) => input,
         validateReport: validFootprintReport,
         buildEvidence: (value, identity, parameters) => {
           const selected = callerAnalysisParameters(rawInput)(parameters);

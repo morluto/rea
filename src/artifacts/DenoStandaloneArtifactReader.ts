@@ -80,7 +80,7 @@ export class DenoStandaloneArtifactReader extends PositionalArtifactReader<
     }
   }
 
-  formatMetadata(): DenoStandaloneMetadata | undefined {
+  override formatMetadata(): DenoStandaloneMetadata | undefined {
     return this.snapshotMetadata((header) => ({ ...header }));
   }
 

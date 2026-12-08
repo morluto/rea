@@ -8,7 +8,7 @@ import {
   type AndroidManifestComponent,
 } from "../android/androidManifestComponents.js";
 import type { JsonValue } from "../jsonValue.js";
-import { err, ok, type Result } from "../result.js";
+import { ok, type Result } from "../result.js";
 import { selectByteBoundedViewRows } from "./byteBoundedViewRows.js";
 import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
@@ -28,7 +28,7 @@ import {
 import {
   ANALYSIS_VIEW_PAGE_BYTES as PAGE_BYTES,
   analysisViewPageTooLarge,
-  analysisViewInputError,
+  invalidAnalysisViewOperation,
   invalidAnalysisViewSubject,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
@@ -143,15 +143,8 @@ export const projectAndroidPackageView = (
       "Android package Evidence supports summary, manifest and component views.",
     );
   if (parent.operation !== "inspect_android_package")
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source", "operation"],
-          reason: "invalid_value",
-          message:
-            "Android package views require inspect_android_package Evidence.",
-        },
-      ]),
+    return invalidAnalysisViewOperation(
+      "Android package views require inspect_android_package Evidence.",
     );
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;

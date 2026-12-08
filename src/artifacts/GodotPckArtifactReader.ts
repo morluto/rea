@@ -43,7 +43,7 @@ const DIRECTORY_CHUNK_BYTES = 64 * 1024;
 const UTF8 = strictUtf8Decoder("preserve");
 
 /** One descriptor, one validated directory, and bounded positional member reads. */
-export class GodotPckArtifactReader extends PositionalArtifactReader {
+export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMetadata> {
   override readonly format = "godot-pck" as const;
   readonly #location: GodotPckLocation | undefined;
   #header: GodotPckMetadata | undefined;
@@ -64,7 +64,7 @@ export class GodotPckArtifactReader extends PositionalArtifactReader {
     this.#location = admission?.location;
   }
 
-  formatMetadata(): GodotPckMetadata | undefined {
+  override formatMetadata(): GodotPckMetadata | undefined {
     return this.#header === undefined ? undefined : { ...this.#header };
   }
 

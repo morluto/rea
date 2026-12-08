@@ -1,4 +1,12 @@
-import { uint32LE as u32 } from "../native/BinaryInteger.fixture.js";
+import {
+  StringHeap,
+  guidHeap,
+  metadataStreamHeader,
+} from "../../scripts/fixtures/managed/pe.mjs";
+import {
+  uint16LE as u16,
+  uint32LE as u32,
+} from "../native/BinaryInteger.fixture.js";
 import { createHash } from "node:crypto";
 
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
@@ -102,30 +110,6 @@ const textEncoder = new TextEncoder();
 
 const align4 = (value: number): number => (value + 3) & ~3;
 
-const cString = (value: string): Buffer => Buffer.from(`${value}\0`, "utf8");
-
-class StringHeap {
-  readonly #chunks: Buffer[] = [Buffer.from([0])];
-  #size = 1;
-
-  get size(): number {
-    return this.#size;
-  }
-
-  add(value: string): number {
-    if (value.length === 0) return 0;
-    const index = this.#size;
-    const chunk = cString(value);
-    this.#chunks.push(chunk);
-    this.#size += chunk.length;
-    return index;
-  }
-
-  toBuffer(): Buffer {
-    return Buffer.concat(this.#chunks);
-  }
-}
-
 const compressedUnsigned = (value: number): Buffer =>
   value <= 0x7f
     ? Buffer.from([value])
@@ -160,11 +144,6 @@ class BlobHeap {
   }
 }
 
-const DEFAULT_MVID = Buffer.from([
-  0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x66, 0x88, 0x99, 0xaa, 0xbb, 0xcc,
-  0xdd, 0xee, 0xff,
-]);
-
 /** Describe fixture bytes as the managed PE target consumed by static inspectors. */
 export const managedPeFixtureTarget = (
   bytes: Buffer,
@@ -179,18 +158,6 @@ export const managedPeFixtureTarget = (
   executableRole: "application",
   managed: true,
 });
-
-const guidHeap = (mvid: Buffer = DEFAULT_MVID): Buffer => {
-  if (mvid.length !== 16)
-    throw new RangeError("Managed PE fixture MVID must be 16 bytes");
-  return Buffer.from(mvid);
-};
-
-const u16 = (value: number): Buffer => {
-  const bytes = Buffer.alloc(2);
-  bytes.writeUInt16LE(value, 0);
-  return bytes;
-};
 
 type MetadataIndexSize = 2 | 4;
 
@@ -514,17 +481,6 @@ export const fixtureUserStringHeap = (
     size += item.length;
   }
   return { heap: Buffer.concat(items), tokens };
-};
-
-const metadataStreamHeader = (
-  relativeOffset: number,
-  size: number,
-  name: string,
-): Buffer => {
-  const named = cString(name);
-  const paddedName = Buffer.alloc(align4(named.length));
-  named.copy(paddedName);
-  return Buffer.concat([u32(relativeOffset), u32(size), paddedName]);
 };
 
 const metadataRoot = (

@@ -37,17 +37,19 @@ const readGpuCliEvidence = (response: CliResult) =>
     toolContract("inspect_gpu_code_objects").outputSchema.parse(response.json),
   );
 
+const kernelReportArgs = (path: string) => [
+  "inspect-gpu-code-objects",
+  path,
+  "--analysis",
+  "kernels",
+  "--detail",
+  "complete",
+  "--json",
+];
+
 const readKernelReport = async (cli: TestCli, path: string) => {
   const response = await cli.run({
-    arguments: [
-      "inspect-gpu-code-objects",
-      path,
-      "--analysis",
-      "kernels",
-      "--detail",
-      "complete",
-      "--json",
-    ],
+    arguments: kernelReportArgs(path),
   });
   expect(response.exitCode, response.stderr).toBe(0);
   const evidence = readGpuCliEvidence(response);
@@ -93,15 +95,7 @@ cliTest(
       amdFixture(false, amdDescriptorNoteFixture(metadata)),
     );
     const response = await cli.run({
-      arguments: [
-        "inspect-gpu-code-objects",
-        path,
-        "--analysis",
-        "kernels",
-        "--detail",
-        "complete",
-        "--json",
-      ],
+      arguments: kernelReportArgs(path),
     });
     expect(response.exitCode, response.stderr).toBe(0);
     const report = gpuCodeObjectsSchema.parse(
@@ -1066,15 +1060,7 @@ cliTest(
     await writeFile(path, bytes);
 
     const response = await cli.run({
-      arguments: [
-        "inspect-gpu-code-objects",
-        path,
-        "--analysis",
-        "kernels",
-        "--detail",
-        "complete",
-        "--json",
-      ],
+      arguments: kernelReportArgs(path),
     });
     expect(response.exitCode, response.stderr).toBe(0);
     const evidence = parseEvidence(response.json);

@@ -70,7 +70,7 @@ export class BunStandaloneArtifactReader extends PositionalArtifactReader<
     }
   }
 
-  formatMetadata(): BunStandaloneMetadata | undefined {
+  override formatMetadata(): BunStandaloneMetadata | undefined {
     return this.snapshotMetadata((header) => ({ ...header }));
   }
 

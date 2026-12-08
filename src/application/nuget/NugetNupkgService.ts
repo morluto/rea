@@ -35,7 +35,6 @@ export class NugetNupkgService {
         provider: this.provider,
         invalidOutputMessage:
           "NuGet nupkg provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: observedFileEvidenceFor(OPERATION, selectedParameters),
       },

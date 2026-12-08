@@ -1,5 +1,4 @@
 import { incrementCount } from "../valueCounts.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisTextPage } from "./analysisViewText.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import { digestSchema } from "../digests.js";
@@ -33,7 +32,7 @@ import {
 } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
-  boundedViewLimitations,
+  artifactReportContext,
   completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
@@ -229,9 +228,7 @@ export const projectGpuCodeObjectsView = (
   if (!parsed.ok) return parsed;
   const { report, byId, summary, targets: targetRows } = parsed.value;
   const shared = {
-    ...viewParentIdentity(parent, "inspect_gpu_code_objects"),
-    artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
-    limitations: boundedViewLimitations(parent, report.limitations),
+    ...artifactReportContext(parent, "inspect_gpu_code_objects", report),
     unknowns: [
       "GPU execution, runtime compatibility and host launch sites were not inspected.",
       ...(report.coverage.payloads !== "complete"

@@ -46,13 +46,12 @@ interface CooperativeArtifactEvidenceSpec<TParameters, TReport> {
 }
 
 /** Shared single-operation artifact inspection runner for CLI, MCP, and SDK services. */
-export interface ArtifactInspectionSpec<TInput, TParameters, TReport> {
+interface ArtifactInspectionSpec<TInput, TParameters, TReport> {
   readonly operation: string;
   readonly inputSchema: z.ZodType<TInput>;
   readonly outputSchema: z.ZodType<TReport>;
   readonly provider: ArtifactInspectionPort<TParameters, TReport>;
   readonly invalidOutputMessage: string;
-  readonly toParameters: (input: TInput) => TParameters;
   readonly checkInput?: (input: TInput) => Result<void, AnalysisError>;
   readonly validateReport: (
     report: TReport,
@@ -117,14 +116,38 @@ const drainCooperativeEvidenceSteps = async (
   }
 };
 
-/**
- * Parse caller input, enforce optional retained-view session ownership, run
- * the provider, validate its report shape and invariants, wrap in Evidence,
- * and apply late-abort and optional retained-view projection once.
- */
-export const executeArtifactInspection = async <TInput, TParameters, TReport>(
+/** Execute a provider with the parsed caller input. */
+export const executeArtifactInspection = <TInput, TReport>(
+  spec: ArtifactInspectionSpec<TInput, TInput, TReport> & {
+    readonly toParameters?: never;
+  },
+  rawInput: unknown,
+  options?: ExecutionOptions,
+  retention?: AnalysisViewRetention,
+): Promise<Result<Evidence, AnalysisError>> =>
+  runArtifactInspection(spec, rawInput, (input) => input, options, retention);
+
+/** Execute through an explicit projection when provider parameters differ. */
+export const executeMappedArtifactInspection = <TInput, TParameters, TReport>(
+  spec: ArtifactInspectionSpec<TInput, TParameters, TReport> & {
+    readonly toParameters: (input: TInput) => TParameters;
+  },
+  rawInput: unknown,
+  options?: ExecutionOptions,
+  retention?: AnalysisViewRetention,
+): Promise<Result<Evidence, AnalysisError>> =>
+  runArtifactInspection(
+    spec,
+    rawInput,
+    (input) => spec.toParameters(input),
+    options,
+    retention,
+  );
+
+const runArtifactInspection = async <TInput, TParameters, TReport>(
   spec: ArtifactInspectionSpec<TInput, TParameters, TReport>,
   rawInput: unknown,
+  toParameters: (input: TInput) => TParameters,
   options?: ExecutionOptions,
   retention: AnalysisViewRetention = NO_RETENTION,
 ): Promise<Result<Evidence, AnalysisError>> => {
@@ -144,7 +167,7 @@ export const executeArtifactInspection = async <TInput, TParameters, TReport>(
     const ready = requireAnalysisViewRetention(spec.operation, retention);
     if (!ready.ok) return ready;
   }
-  const parameters = spec.toParameters(input.value);
+  const parameters = toParameters(input.value);
   const inspected = await spec.provider.inspect(parameters, options);
   const report = inspected.ok
     ? inspected.value
