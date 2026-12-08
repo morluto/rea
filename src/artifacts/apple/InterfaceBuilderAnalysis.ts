@@ -76,7 +76,7 @@ import {
   hasBinaryPlistSignature,
   hasNibArchiveSignature,
 } from "../../domain/apple/appleArchiveFormat.js";
-import { strictUtf8Decoder } from "../../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 const MAX_AGGREGATE_INPUT_BYTES = 32 * 1024 * 1024;
@@ -711,9 +711,7 @@ const projectNibArchive = (
     try {
       // NSString's NS.bytes representation is UTF-8. A failed conversion
       // does not establish a replacement-character class, title or selector.
-      value = strictUtf8Decoder("preserve").decode(
-        Buffer.from(encoded, "base64"),
-      );
+      value = decodeStrictUtf8(Buffer.from(encoded, "base64"), "preserve");
     } catch {
       unavailableStringIds.add(objectId);
       decodedStrings.set(objectId, null);
