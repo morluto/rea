@@ -1413,6 +1413,7 @@
 * share desktop text view line extraction ([#17892](https://github.com/morluto/rea/issues/17892)) ([872c965](https://github.com/morluto/rea/commit/872c965e603704183e16aa46c97cbddb1176286b))
 * share Electron inspection cancellation checks ([#17984](https://github.com/morluto/rea/issues/17984)) ([22b30bf](https://github.com/morluto/rea/commit/22b30bfd6d02e4ad76e2ddeda845d528d2e5911a))
 * share ELF debug-link report validation ([#17949](https://github.com/morluto/rea/issues/17949)) ([a7741eb](https://github.com/morluto/rea/commit/a7741ebffaab7664b6308fbf7f9b7a669a406238))
+* share ENOENT-only path probe ([#18117](https://github.com/morluto/rea/issues/18117)) ([1b3b370](https://github.com/morluto/rea/commit/1b3b37044af59b05e4d463019d40ad873dbcd45f))
 * share exact native integer conversion ([#17950](https://github.com/morluto/rea/issues/17950)) ([adb4f16](https://github.com/morluto/rea/commit/adb4f16ee02c71b456250d08cebac9c580c6e8ad))
 * share export shape field observations ([#18039](https://github.com/morluto/rea/issues/18039)) ([4942132](https://github.com/morluto/rea/commit/49421320facc4c746df109da44ac110585e74870))
 * share feature seed array search frames ([#17978](https://github.com/morluto/rea/issues/17978)) ([683d255](https://github.com/morluto/rea/commit/683d255e8e600a75e3da5b1595f4bf41f71f2e95))
