@@ -1469,6 +1469,7 @@
 * share runtime reconciliation counts ([#17680](https://github.com/morluto/rea/issues/17680)) ([82552dd](https://github.com/morluto/rea/commit/82552ddbed8bdfd740f3982d7e7e4997a09aad15))
 * share Rust dependency section note guard ([#17823](https://github.com/morluto/rea/issues/17823)) ([3fbfb02](https://github.com/morluto/rea/commit/3fbfb02077021264085f0afad0799c59fa92ed65))
 * share scoped buffered artifact inspections ([#18021](https://github.com/morluto/rea/issues/18021)) ([16ea1be](https://github.com/morluto/rea/commit/16ea1bea30948edb016db28c02a7cbeffdff851e))
+* share selected page assembly for offline reports ([#18089](https://github.com/morluto/rea/issues/18089)) ([d643c4c](https://github.com/morluto/rea/commit/d643c4c3caba55d41a7d6897a68ca58b172fb080))
 * share selected report page construction ([#17878](https://github.com/morluto/rea/issues/17878)) ([1053783](https://github.com/morluto/rea/commit/10537833f3e9f900e746bc5e8564d79d72b0a6bf))
 * share semantic graph bucket ordering ([#17704](https://github.com/morluto/rea/issues/17704)) ([46c1fe2](https://github.com/morluto/rea/commit/46c1fe25a2f9073b1f8eae58e42efb040a2f01fc))
 * share semantic property slot writes ([#17713](https://github.com/morluto/rea/issues/17713)) ([6f6a6a4](https://github.com/morluto/rea/commit/6f6a6a44f5d48fe189f2563954095f13610c7add))
