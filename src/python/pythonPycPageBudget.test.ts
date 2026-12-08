@@ -1,13 +1,10 @@
 import { expect, it } from "vitest";
-import { projectAnalysisView } from "./analysisView.js";
-import { analysisViewRequestSchema } from "./analysisViewRequest.js";
-import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
-import { pythonPycLimitsSchema } from "../python/pythonPyc.js";
-import {
-  marshalCode,
-  pythonPycWithCode,
-} from "../../python/PythonPyc.fixture.js";
-import { parsePythonPyc } from "../../python/PythonPycParser.js";
+import { projectAnalysisView } from "../domain/analysisView/analysisView.js";
+import { analysisViewRequestSchema } from "../domain/analysisView/analysisViewRequest.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../domain/analysisView/analysisViewErrors.js";
+import { pythonPycLimitsSchema } from "../domain/python/pythonPyc.js";
+import { marshalCode, pythonPycWithCode } from "./PythonPyc.fixture.js";
+import { parsePythonPyc } from "./PythonPycParser.js";
 it("continues filtered pythonPyc rows within the retained view byte budget", () => {
   const count = 40;
   const name = "long" + "x".repeat(32 * 1024);
