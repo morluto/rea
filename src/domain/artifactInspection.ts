@@ -465,6 +465,16 @@ const formatProbes = (
   if (format === "esp-image") return espFlashDumpProbes(inventory);
   if (format === "esp-flash-image") return espFlashImageProbes(inventory);
   if (format === "zip") return zipPackageProbes(inventory);
+  if (format === "ar" || format === "deb")
+    return [
+      ...probesForFormat(format),
+      {
+        operation: "inspect_webos_package",
+        rationale:
+          "Inspect the ar package for webOS application metadata and contents without installing it.",
+        authority: "artifact-bytes",
+      },
+    ];
   if (format === "fit") return fitProbes(inventory);
   if (
     format === "swf" &&
@@ -564,20 +574,35 @@ const bfltProbes = (
 // package; the VSIX reader decodes its manifests without installing it.
 const zipPackageProbes = (
   inventory: ArtifactInventoryResult,
-): ArtifactInspectionResult["next_probes"] =>
-  inventory.occurrences.some(
-    ({ logical_path, entry_kind }) =>
-      logical_path === "extension.vsixmanifest" && entry_kind === "file",
-  )
-    ? [
-        {
-          operation: "inspect_vsix_package",
-          rationale:
-            "Decode the VS Code extension manifests, activation events and native members without installing or running the extension.",
-          authority: "artifact-bytes",
-        },
-      ]
-    : [];
+): ArtifactInspectionResult["next_probes"] => {
+  const hasRootFile = (path: string) =>
+    inventory.occurrences.some(
+      ({ logical_path, entry_kind }) =>
+        logical_path === path && entry_kind === "file",
+    );
+  return [
+    ...(hasRootFile("extension.vsixmanifest")
+      ? [
+          {
+            operation: "inspect_vsix_package",
+            rationale:
+              "Decode the VS Code extension manifests, activation events and native members without installing or running the extension.",
+            authority: "artifact-bytes" as const,
+          },
+        ]
+      : []),
+    ...(hasRootFile("config.xml")
+      ? [
+          {
+            operation: "inspect_tizen_package",
+            rationale:
+              "Inspect the Tizen widget manifest and package contents without installing it.",
+            authority: "artifact-bytes" as const,
+          },
+        ]
+      : []),
+  ];
+};
 
 // An ESP image that its reader found at the start of a flash dump read from
 // a later address is better read as that dump.

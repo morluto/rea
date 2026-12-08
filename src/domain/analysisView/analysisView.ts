@@ -31,6 +31,10 @@ import { projectPythonPycView } from "./pythonPycView.js";
 import { projectDebPackageView } from "./debPackageView.js";
 import { projectNugetNupkgView } from "./nugetNupkgView.js";
 import { projectVsixPackageView } from "./vsixPackageView.js";
+import {
+  projectTizenPackageView,
+  projectWebosPackageView,
+} from "./tvPackageView.js";
 import { projectBamlDocumentView } from "./bamlDocumentView.js";
 import { projectUniffiLibraryView } from "./uniffiLibraryView.js";
 import { projectProtobufDescriptorsView } from "./protobufDescriptorsView.js";
@@ -228,6 +232,8 @@ const retainedViewProjectors = new Map<string, RetainedViewProjector>([
   retain("inspect_deb_package", projectDebPackageView),
   retain("inspect_nuget_nupkg", projectNugetNupkgView),
   retain("inspect_vsix_package", projectVsixPackageView),
+  retain("inspect_tizen_package", projectTizenPackageView),
+  retain("inspect_webos_package", projectWebosPackageView),
   retain("inspect_baml", projectBamlDocumentView),
   retain("inspect_uniffi_library", projectUniffiLibraryView),
   retain("recover_protobuf_descriptors", projectProtobufDescriptorsView),

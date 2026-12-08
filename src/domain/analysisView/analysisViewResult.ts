@@ -328,6 +328,10 @@ import {
   sourceToBundleSummaryViewResultSchema,
 } from "./summarySchemas/sourceToBundleSummarySchemas.js";
 import { vsixPackageSummaryViewResultSchema } from "./summarySchemas/vsixPackageSummarySchema.js";
+import {
+  tizenPackageSummaryViewResultSchema,
+  webosPackageSummaryViewResultSchema,
+} from "./summarySchemas/tvPackageSummarySchema.js";
 import { bamlDocumentSummaryViewResultSchema } from "./summarySchemas/bamlDocumentSummarySchema.js";
 import { uniffiLibrarySummaryViewResultSchema } from "./summarySchemas/uniffiLibrarySummarySchema.js";
 import { protobufDescriptorsSummaryViewResultSchema } from "./summarySchemas/protobufDescriptorsSummarySchema.js";
@@ -444,6 +448,8 @@ export {
   uefiFirmwarePageViewResultSchema,
   uefiFirmwareSummaryViewResultSchema,
   vsixPackageSummaryViewResultSchema,
+  tizenPackageSummaryViewResultSchema,
+  webosPackageSummaryViewResultSchema,
   bamlDocumentSummaryViewResultSchema,
   uniffiLibrarySummaryViewResultSchema,
   protobufDescriptorsSummaryViewResultSchema,
@@ -473,6 +479,8 @@ const viewResultBase = {
     "inspect_deb_package",
     "inspect_nuget_nupkg",
     "inspect_vsix_package",
+    "inspect_tizen_package",
+    "inspect_webos_package",
     "inspect_baml",
     "inspect_uniffi_library",
     "recover_protobuf_descriptors",
@@ -908,6 +916,8 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     artifactExtractionSummaryViewResultSchema,
     nugetNupkgSummaryViewResultSchema,
     vsixPackageSummaryViewResultSchema,
+    tizenPackageSummaryViewResultSchema,
+    webosPackageSummaryViewResultSchema,
     bamlDocumentSummaryViewResultSchema,
     uniffiLibrarySummaryViewResultSchema,
     protobufDescriptorsSummaryViewResultSchema,

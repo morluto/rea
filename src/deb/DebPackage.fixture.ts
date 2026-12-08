@@ -1,7 +1,7 @@
 import { gzipSync, zstdCompressSync } from "node:zlib";
 
 import { writeTarChecksum } from "../artifacts/tar/tar.fixture.js";
-import { compressXz } from "./xzDecoder.js";
+import { compressXz } from "../compression/xzDecoder.js";
 
 const TAR_BLOCK = 512;
 const AR_MAGIC = Buffer.from("!<arch>\n", "ascii");

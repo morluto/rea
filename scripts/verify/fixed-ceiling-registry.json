@@ -559,6 +559,25 @@
       "reason": "SQLite's own result-column limit (SQLITE_LIMIT_COLUMN) for the private connection, reported by the engine with the reply; REA does not set it."
     }
   },
+  "src/tvPackage/TvPackageProvider.ts": {
+    "\"The XZ LZMA2 dictionary allowance\"": {
+      "class": "forwarding",
+      "reason": "Reports the XZ decoder's fixed LZMA2 dictionary ceiling using the maximum returned by the webOS parser."
+    },
+    "\"The tar extension header allowance\"": {
+      "class": "forwarding",
+      "reason": "Reports the tar reader's fixed extension-header count using the maximum returned by the webOS parser."
+    },
+    "\"The webOS decoded tar byte ceiling\"": {
+      "class": "pending",
+      "issue": 14236,
+      "reason": "Caps each compressed webOS tar member before the decoder allocates its in-memory output, independent of the package-size-derived expansion budget."
+    },
+    "`The ${String(cause.failure.limit.maximum)}-byte derived package expansion allowance`": {
+      "class": "derived",
+      "reason": "Package expansion work is bounded by an allowance derived from the admitted package's size."
+    }
+  },
   "src/vsix/VsixPackageProvider.ts": {
     "`The ${String(cause.failure.limit.maximum)}-node allowance for an extension.vsixmanifest document tree`": {
       "class": "pending",

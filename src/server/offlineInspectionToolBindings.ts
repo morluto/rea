@@ -50,6 +50,7 @@ import type { RustBinaryService } from "../application/rust/RustBinaryService.js
 import type { SqliteDatabaseService } from "../application/sqlite/SqliteDatabaseService.js";
 import type { V8CodeCacheService } from "../application/v8CodeCache/V8CodeCacheService.js";
 import type { VsixPackageService } from "../application/vsix/VsixPackageService.js";
+import type { TvPackageService } from "../application/tvPackage/TvPackageService.js";
 import type { WasmArtifactService } from "../application/wasm/WasmArtifactService.js";
 import type { YaraMatchesService } from "../application/yara/YaraMatchesService.js";
 import { compareWasmInterfaces } from "../application/wasm/WasmInterfaceComparisonService.js";
@@ -253,6 +254,16 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
   vsixPackage: ((service) => ({
     inspect_vsix_package: applicationSummary(service),
   })) satisfies Bind<VsixPackageService>,
+  tvPackage: ((service) => ({
+    inspect_tizen_package: {
+      admission: "application",
+      summary: (input, options) => service.inspectTizen(input, options),
+    },
+    inspect_webos_package: {
+      admission: "application",
+      summary: (input, options) => service.inspectWebos(input, options),
+    },
+  })) satisfies Bind<TvPackageService>,
   ociImageLayout: ((service) => ({
     inspect_oci_image_layout: applicationSummary(service),
   })) satisfies Bind<OciImageLayoutService>,
