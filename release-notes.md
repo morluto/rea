@@ -1337,6 +1337,7 @@
 * reuse shared record guards ([#17618](https://github.com/morluto/rea/issues/17618)) ([ae7fdef](https://github.com/morluto/rea/commit/ae7fdefa85f3608c03ad0de8f8d0c7a4270f1a0f))
 * reuse source and Interface Builder view envelopes ([#18162](https://github.com/morluto/rea/issues/18162)) ([dd4b4d8](https://github.com/morluto/rea/commit/dd4b4d84f071184cafc5af579bdfac6e768de7fa))
 * reuse source-map budget units ([#17731](https://github.com/morluto/rea/issues/17731)) ([96740c0](https://github.com/morluto/rea/commit/96740c04246ee0f2fbf20439db27c67b6f8634a3))
+* reuse static Electron finding Evidence ([#18207](https://github.com/morluto/rea/issues/18207)) ([965eb78](https://github.com/morluto/rea/commit/965eb783a231fb464b72a12c08673b4663aef91e))
 * reuse strict UTF-8 decoding for artifact text ([#18125](https://github.com/morluto/rea/issues/18125)) ([76490c4](https://github.com/morluto/rea/commit/76490c46793b8f18fc9ab392359e5827f67681de))
 * reuse strict UTF-8 decoding for retained text ([#18128](https://github.com/morluto/rea/issues/18128)) ([386d6cd](https://github.com/morluto/rea/commit/386d6cd3404385748649b3278db23241d12b2311))
 * reuse strict UTF-8 decoding for structured records ([#18126](https://github.com/morluto/rea/issues/18126)) ([bd5fe29](https://github.com/morluto/rea/commit/bd5fe299c03487d07d11e361f4985efe2dcb6c4d))
