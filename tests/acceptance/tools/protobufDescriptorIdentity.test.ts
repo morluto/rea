@@ -8,7 +8,6 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { z } from "zod";
 
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
@@ -18,7 +17,10 @@ import {
   protobufHarRecordCliArguments,
   protobufHarRecordMcpArguments,
 } from "../../fixtures/protobufCapture.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import {
+  parseMcpToolError,
+  retainedEvidenceDetailsSchema,
+} from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
@@ -66,13 +68,6 @@ const invalidFieldNumbers: Readonly<Record<string, number>> = {
   "reserved-last": 19999,
   "excessive-number": 536870912,
 };
-
-const retainedDetailsSchema = z.object({
-  partial_observation: z.strictObject({
-    kind: z.literal("retained-evidence"),
-    evidence_id: z.string(),
-  }),
-});
 
 cliTest.for([
   {
@@ -177,7 +172,7 @@ cliTest.for([
       );
       const error = parseMcpToolError(response).error;
       expect(error, variant).toMatchObject(expected);
-      const source = retainedDetailsSchema.parse(
+      const source = retainedEvidenceDetailsSchema.parse(
         error.details,
       ).partial_observation;
       const retained = await call("inspect_analysis_view", {

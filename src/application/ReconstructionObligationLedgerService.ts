@@ -1,7 +1,6 @@
 import { unknownTarget } from "../domain/targetIdentity.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { createEvidence, type Evidence } from "../domain/evidence.js";
-import type { ReconstructionObligationLedger } from "../domain/reconstructionObligationLedgerSchemas.js";
 import { ok, type Result } from "../domain/result.js";
 import { JAVASCRIPT_APPLICATION_WORKFLOW_PROVIDER } from "../domain/investigationProviders.js";
 import { deriveReconstructionObligationCandidates } from "./ReconstructionObligationCandidates.js";
@@ -33,13 +32,7 @@ export const buildResolvedReconstructionObligationLedgerEvidence = (
     manifest: request.manifest,
     generationLimitations: generated.limitations,
   });
-  return createLedgerEvidence(ledger);
-};
-
-const createLedgerEvidence = (
-  ledger: ReconstructionObligationLedger,
-): Evidence =>
-  createEvidence(
+  return createEvidence(
     unknownTarget("derived-from-linked-evidence"),
     JAVASCRIPT_APPLICATION_WORKFLOW_PROVIDER,
     {
@@ -58,3 +51,4 @@ const createLedgerEvidence = (
       evidenceLinks: ledger.evidence_links,
     },
   );
+};

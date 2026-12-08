@@ -164,11 +164,7 @@ export const readUnityFsHeaderFacts = (
   )
     return undefined;
   const fixed = cursor;
-  const reader = new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    false,
-    "unityfs",
-  );
+  const reader = BinaryReader.fromView(bytes, false, "unityfs");
   return {
     formatVersion: reader.u32(8),
     playerVersion,

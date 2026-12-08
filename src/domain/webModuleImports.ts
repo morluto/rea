@@ -1,3 +1,4 @@
+import { lowerBoundNumber } from "../kernel/lowerBoundNumber.js";
 import { appendToMapList } from "./appendToMapList.js";
 import type { Node } from "@babel/types";
 import { stringValue } from "./javascript/javascriptAstValues.js";
@@ -53,14 +54,8 @@ const rangeContainsKeyword = (
   start: number,
   end: number,
 ): boolean => {
-  let lo = 0;
-  let hi = offsets.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (offsets[mid]! < start) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo < offsets.length && offsets[lo]! < end;
+  const index = lowerBoundNumber(offsets, start);
+  return index < offsets.length && offsets[index]! < end;
 };
 
 const addImportedReference = (

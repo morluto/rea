@@ -1,3 +1,4 @@
+import { admittedTarget } from "../../fixtures/binaryTargetAdmission.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -182,9 +183,7 @@ describe("Xtensa lane oracle and assertions", () => {
     ) => {
       const path = join(directory, `${name}.elf`);
       await writeFile(path, mutateXtensaFixture(fixture.bytes, change));
-      const mutated = await parseBinaryTarget(path);
-      if (!mutated.ok) throw mutated.error;
-      return mutated.value;
+      return admittedTarget(path);
     };
     const call0 = await parseMutated("call0", { abi: "1" });
     expect(ghidraXtensaUnsupportedReason(call0)).toBeNull();

@@ -116,7 +116,9 @@ export const prepareSessionExecution = (
         : undefined;
     return err(
       new AnalysisCapabilityUnavailableError(
-        active.route.binding?.identity.id ?? active.route.identity.id,
+        capability?.provider.id ??
+          active.route.binding?.identity.id ??
+          active.route.identity.id,
         operation,
         capability?.reason ?? "operation is not declared by this provider",
         undeclaredGuidance === undefined

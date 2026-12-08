@@ -1,8 +1,7 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { nativeViewParentContext } from "./nativeViewContext.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import { canonicalJson } from "../comparisonSemantics.js";
-import { jsonValueSchema } from "../jsonValue.js";
 import { procedureIdentitySchema } from "../native/procedureInfo.js";
 import {
   referenceEdgeSchema,
@@ -127,11 +126,7 @@ export const projectNativeProcedureReferencesView = (
     unresolved_call_count: source.unresolved_calls.length,
   };
   const shared = {
-    ...viewParentIdentity(parent, "procedure_references"),
-    artifact: parent.artifact ?? null,
-    source_provider: parent.provider ?? null,
-    source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,
-    source_parameters: jsonValueSchema.parse(parent.parameters ?? null),
+    ...nativeViewParentContext(parent, "procedure_references"),
     limitations: boundedViewLimitations(parent),
     unknowns: [
       "Page coverage describes retained references, not provider discovery completeness or runtime execution.",

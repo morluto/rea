@@ -108,13 +108,15 @@ export const zipView = (
   truncated: count > entries.length,
 });
 
+const viewIsCut = (view: JsonValue | undefined): boolean =>
+  isRecord(view) && view.truncated === true;
+
 /** Whether an entry's view is missing or holds only part of it. */
 const entryLeavesOut = (entry: JsonValue): boolean =>
   isRecord(entry) &&
   (typeof entry.view_error === "string" ||
     ((entry.format === "text" || entry.format === "xml") &&
-      isRecord(entry.view) &&
-      entry.view.truncated === true));
+      viewIsCut(entry.view)));
 
 /** Whether a zip view leaves anything out: entries past its listing, or what an entry's view lacks. */
 export const zipLeavesOut = (view: JsonValue | null): boolean =>
@@ -179,9 +181,7 @@ export const zipLeavesOutAt = (
 ): boolean => {
   const entry = zipEntryAt(view, pointer);
   if (entry === undefined) return zipLeavesOut(view);
-  return entry === "none"
-    ? isRecord(view) && view.truncated === true
-    : entryLeavesOut(entry);
+  return entry === "none" ? viewIsCut(view) : entryLeavesOut(entry);
 };
 
 /** Whether an array in a zip view may lack members: the listing when it is cut, or an array in an entry whose view is. */
@@ -189,6 +189,4 @@ export const zipArrayLeavesOut = (
   view: JsonValue | null,
   array: string,
 ): boolean =>
-  array === "/entries"
-    ? isRecord(view) && view.truncated === true
-    : zipLeavesOutAt(view, array);
+  array === "/entries" ? viewIsCut(view) : zipLeavesOutAt(view, array);

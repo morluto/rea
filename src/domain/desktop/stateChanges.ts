@@ -4,8 +4,8 @@ import type { DesktopStateFormat } from "./stateFormats.js";
 import { holdsTagOnly, pairMembers } from "./memberPairing.js";
 import { memberLookup } from "./viewPointer.js";
 import { zipEntryAt, zipLeavesOut } from "./zipView.js";
+import { textViewLines } from "./desktopTextSyntax.js";
 import { isRecord } from "../../kernel/isRecord.js";
-import { boundedList } from "../boundedList.js";
 
 const MAX_LISTED = 100;
 
@@ -38,6 +38,11 @@ interface PointerPath {
 }
 
 const found = (): Found => ({ listed: [], count: 0 });
+
+const countListed = (into: Found, value: string): void => {
+  into.count += 1;
+  if (into.listed.length < MAX_LISTED) into.listed.push(value);
+};
 
 const pointerOf = (path: PointerPath): string =>
   path.segments.map((segment) => `/${segment}`).join("");
@@ -185,32 +190,23 @@ const compareTrees = (
   const start = () => ({ segments: [], length: 0 });
   walk(after, before, start(), { ...options, missing: added, changed });
   walk(before, after, start(), { ...options, missing: removed, older: true });
-  return {
-    kind: "values",
-    added: added.listed,
-    removed: removed.listed,
-    changed: changed.listed,
-    added_count: added.count,
-    removed_count: removed.count,
-    changed_count: changed.count,
-    complete: true,
-  };
+  return listedDifference("values", added, removed, changed);
 };
 
 /** Each list bounded to `MAX_LISTED`, with how many it held in all. */
 const listedDifference = (
   kind: DesktopStateDifference["kind"],
-  added: readonly string[],
-  removed: readonly string[],
-  changed: readonly string[],
+  added: Found,
+  removed: Found,
+  changed: Found,
 ): DesktopStateDifference => ({
   kind,
-  added: boundedList(added, MAX_LISTED).items,
-  removed: boundedList(removed, MAX_LISTED).items,
-  changed: boundedList(changed, MAX_LISTED).items,
-  added_count: added.length,
-  removed_count: removed.length,
-  changed_count: changed.length,
+  added: added.listed,
+  removed: removed.listed,
+  changed: changed.listed,
+  added_count: added.count,
+  removed_count: removed.count,
+  changed_count: changed.count,
   complete: true,
 });
 
@@ -219,15 +215,14 @@ const compareMaps = (
   before: ReadonlyMap<string, string>,
   after: ReadonlyMap<string, string>,
 ): DesktopStateDifference => {
-  const added: string[] = [];
-  const removed: string[] = [];
-  const changed: string[] = [];
+  const [added, removed, changed] = [found(), found(), found()];
   for (const [key, value] of after) {
     const previous = before.get(key);
-    if (previous === undefined) added.push(key);
-    else if (previous !== value) changed.push(key);
+    if (previous === undefined) countListed(added, key);
+    else if (previous !== value) countListed(changed, key);
   }
-  for (const key of before.keys()) if (!after.has(key)) removed.push(key);
+  for (const key of before.keys())
+    if (!after.has(key)) countListed(removed, key);
   return listedDifference(kind, added, removed, changed);
 };
 
@@ -236,22 +231,17 @@ const lineDifference = (
   before: JsonValue,
   after: JsonValue,
 ): DesktopStateDifference => {
-  const lines = (view: JsonValue) =>
-    isRecord(view) && Array.isArray(view.lines)
-      ? view.lines.filter((line): line is string => typeof line === "string")
-      : [];
   const counts = new Map<string, number>();
-  for (const line of lines(before))
+  for (const line of textViewLines(before))
     counts.set(line, (counts.get(line) ?? 0) - 1);
-  for (const line of lines(after))
+  for (const line of textViewLines(after))
     counts.set(line, (counts.get(line) ?? 0) + 1);
-  const added: string[] = [];
-  const removed: string[] = [];
+  const [added, removed] = [found(), found()];
   for (const [line, count] of counts) {
-    for (let index = 0; index < count; index += 1) added.push(line);
-    for (let index = 0; index > count; index -= 1) removed.push(line);
+    for (let index = 0; index < count; index += 1) countListed(added, line);
+    for (let index = 0; index > count; index -= 1) countListed(removed, line);
   }
-  return listedDifference("lines", added, removed, []);
+  return listedDifference("lines", added, removed, found());
 };
 
 /**
