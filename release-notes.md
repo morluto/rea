@@ -1503,6 +1503,7 @@
 * share indexed native field projections ([#17918](https://github.com/morluto/rea/issues/17918)) ([c09d98b](https://github.com/morluto/rea/commit/c09d98be425d457d43991dd072dc177e6b66ec8b))
 * share indexed static object classification ([#17744](https://github.com/morluto/rea/issues/17744)) ([af9e86b](https://github.com/morluto/rea/commit/af9e86bf5e92f30fde771e58aa25ca507814864f))
 * share indexed view pagination ([#17732](https://github.com/morluto/rea/issues/17732)) ([eb0e98a](https://github.com/morluto/rea/commit/eb0e98a4accfdc6e64fe21456b3ce097b2ea3a02))
+* share inferred workflow Evidence projection ([#18222](https://github.com/morluto/rea/issues/18222)) ([0efcefb](https://github.com/morluto/rea/commit/0efcefbc3ea594739cf7e8813fa354e61afeade4))
 * share Interface Builder count limitation formatting ([#18102](https://github.com/morluto/rea/issues/18102)) ([89b2ad3](https://github.com/morluto/rea/commit/89b2ad3f334528c6b663428be71c54440c705b05))
 * share Interface Builder summary counts ([#17635](https://github.com/morluto/rea/issues/17635)) ([781cb3a](https://github.com/morluto/rea/commit/781cb3aa1d16f762ba2f08a42f8da4486ecc8001))
 * share Interface Builder view pagination ([#17896](https://github.com/morluto/rea/issues/17896)) ([b09be97](https://github.com/morluto/rea/commit/b09be972aa904f36bc2c84e6a0b648653831e0e9))
