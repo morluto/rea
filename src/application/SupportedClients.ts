@@ -1407,6 +1407,10 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     registrationConnection: {
       kind: "flat",
       fields: ["type", "command"],
+      // A row this writer creates always carries `type`, and REA's stdio proof for a
+      // flat connection is the transport enum, so an unproven row is reported for
+      // repair rather than admitted. Muse's guide infers the transport from the row
+      // instead; accepting an omitted `type` would need that proof reworked.
       stdio: [{ kind: "required-enum", field: "type", values: ["stdio"] }],
     },
     displayName: "Muse Code",

@@ -560,9 +560,13 @@ Windows remain unverified.
 For Muse Code, setup writes `mcpServers.rea` into
 `$XDG_CONFIG_HOME/muse/settings.json`, defaulting to
 `~/.config/muse/settings.json`. Muse Code documents only that location, so setup
-does not look for a second one. The entry is `{"type":"stdio","command":"rea",
-"args":["mcp"]}`: Muse Code requires `type: "stdio"` on a registration row, so a
-fresh row carries it rather than relying on a previous one.
+does not look for a second one. The entry setup writes is
+`{"type":"stdio","command":"rea","args":["mcp"]}`, and REA requires `type` on a row
+it inspects: its stdio proof for this client is that selector, so a hand-written
+row without `type` is reported for repair instead of being treated as aligned.
+Muse Code's own settings guide infers the transport from the row — `command` is
+stdio, `url` is streamable HTTP — which is the looser reading; no native build was
+available to check either form against the client.
 
 Muse Code reads `settings.json` with a required numeric `schema_version`, so
 setup writes the version this reader admits when the file does not carry one and
