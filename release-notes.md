@@ -1307,6 +1307,7 @@
 * reuse the reader for five retained summaries ([#17855](https://github.com/morluto/rea/issues/17855)) ([c36c3a5](https://github.com/morluto/rea/commit/c36c3a58cd472741f2a6636bf5fc44eaeedcf6fa))
 * reuse the retained session summary reader ([#17917](https://github.com/morluto/rea/issues/17917)) ([8fa9d6d](https://github.com/morluto/rea/commit/8fa9d6d5cd898ed71b5ace86c40eb0c01f6aad6e))
 * reuse the UEFI extraction gap filter ([#17924](https://github.com/morluto/rea/issues/17924)) ([2868df6](https://github.com/morluto/rea/commit/2868df6a438987e27d0d1449ae521967fc9863fc))
+* reuse the unaccounted byte report type for Mach-O ([#18076](https://github.com/morluto/rea/issues/18076)) ([5134828](https://github.com/morluto/rea/commit/5134828142473c88ee30adf8da6669bf42c497c1))
 * reuse unmatched version node identities ([#17751](https://github.com/morluto/rea/issues/17751)) ([5a9a834](https://github.com/morluto/rea/commit/5a9a834a6d2adae171e783888901e7ccba9dd36b))
 * reuse workflow Evidence record checks ([#17983](https://github.com/morluto/rea/issues/17983)) ([2a70fc1](https://github.com/morluto/rea/commit/2a70fc164bc7a4b93e37a87316dbc857d34b45c8))
 * reuse XML child traversal for macOS packages ([#17886](https://github.com/morluto/rea/issues/17886)) ([0978cd1](https://github.com/morluto/rea/commit/0978cd1580a961d32636b65a6d40d84eaa346ea3))
