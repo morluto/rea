@@ -83,10 +83,6 @@ export class PspPbpArtifactReader extends PositionalArtifactReader<PspPbpMetadat
     super(path, "Sony PSP PBP", admitted);
   }
 
-  formatMetadata(): PspPbpMetadata | undefined {
-    return this.snapshotMetadata(structuredClone);
-  }
-
   protected override async prepareEntries(
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<PspPbpMetadata>> {
