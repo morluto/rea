@@ -152,6 +152,7 @@
 * **ci:** use the Ubuntu Azure archive on Noble and Resolute ([#17341](https://github.com/morluto/rea/issues/17341)) ([cff9edb](https://github.com/morluto/rea/commit/cff9edbfbcf4bc859a0e17e847ef05b960271c61))
 * **cli:** base the array repeat hint on the field description ([9071a41](https://github.com/morluto/rea/commit/9071a418b75934b0290ddfab146061997771441c))
 * **cli:** honor index and open-ended output selectors ([#15417](https://github.com/morluto/rea/issues/15417)) ([dfc9875](https://github.com/morluto/rea/commit/dfc987577ed243c3e8e9f9ef6787077065f6cbd8))
+* **cli:** name the decimal rule when a decimal option is malformed ([#17385](https://github.com/morluto/rea/issues/17385)) ([54159e0](https://github.com/morluto/rea/commit/54159e0ed654ad6416f64deb312351302a1daa20))
 * **cli:** reject non-integer output filter indices ([#15491](https://github.com/morluto/rea/issues/15491)) ([2c78ff1](https://github.com/morluto/rea/commit/2c78ff1f755e6c13a0fe436de88aa3b1e9c96e00))
 * **cli:** say array options repeat per value in help ([77b43be](https://github.com/morluto/rea/commit/77b43be692c55b6c5cc2b93c34f57fc13dbb7776))
 * **cli:** suggest npx rea-agents@latest setup in the update notice under npx ([#15251](https://github.com/morluto/rea/issues/15251)) ([02c6d3c](https://github.com/morluto/rea/commit/02c6d3c8bc637be49a4abb8bb130f8c25f491106))
