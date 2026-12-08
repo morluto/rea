@@ -1,7 +1,7 @@
 import { completeSummaryView } from "./analysisViewBase.js";
 import { incrementCount } from "../valueCounts.js";
 import { analysisTextPage } from "./analysisViewText.js";
-import { isImmutableJsonSnapshot } from "../immutableJson.js";
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import { digestSchema } from "../digests.js";
 import { z } from "zod";
 import {
@@ -171,8 +171,30 @@ type CheckedGpu = {
   summary: z.infer<typeof gpuCodeObjectsSummarySchema>;
   targets: GpuTarget[];
 };
-// Evidence owns this immutable snapshot. Collection eviction releases the indexes as well.
-const checkedGpu = new WeakMap<object, CheckedGpu>();
+const buildGpuFacts = (report: CheckedGpu["report"]): CheckedGpu => {
+  const { objects, kernels, ptx_artifacts, ...context } = report;
+  const targets = new Set(
+    objects.flatMap((row) => (row.target === null ? [] : [row.target])),
+  );
+  return {
+    report,
+    targets: summarizeGpuTargets(report),
+    byId: new Map(objects.map((row) => [row.id, row])),
+    summary: {
+      ...context,
+      counts: {
+        objects: objects.length,
+        kernels: kernels.length,
+        ptx_artifacts: ptx_artifacts.length,
+        targets: targets.size,
+      },
+      target_preview: [...targets]
+        .slice(0, 8)
+        .map((target) => target.slice(0, 256)),
+    },
+  };
+};
+const cachedGpuFacts = cachedImmutableJsonIndex(buildGpuFacts);
 const readReport = createAnalysisViewResultReader(gpuCodeObjectsSchema);
 const readGpuFacts = (
   parent: AnalysisViewParent,
@@ -180,32 +202,7 @@ const readGpuFacts = (
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
-  const reusable = isImmutableJsonSnapshot(report);
-  let checked = reusable ? checkedGpu.get(report) : undefined;
-  if (checked === undefined) {
-    const { objects, kernels, ptx_artifacts, ...context } = report;
-    const targets = new Set(
-      objects.flatMap((row) => (row.target === null ? [] : [row.target])),
-    );
-    checked = {
-      report,
-      targets: summarizeGpuTargets(report),
-      byId: new Map(objects.map((row) => [row.id, row])),
-      summary: {
-        ...context,
-        counts: {
-          objects: objects.length,
-          kernels: kernels.length,
-          ptx_artifacts: ptx_artifacts.length,
-          targets: targets.size,
-        },
-        target_preview: [...targets]
-          .slice(0, 8)
-          .map((target) => target.slice(0, 256)),
-      },
-    };
-    if (reusable) checkedGpu.set(report, checked);
-  }
+  const checked = cachedGpuFacts(report) ?? buildGpuFacts(report);
   const subject = evidenceFileTarget(parent);
   if (subject != null && subject.sha256 !== checked.report.artifact.sha256)
     return invalidAnalysisViewSubject(
