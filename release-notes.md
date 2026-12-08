@@ -2381,6 +2381,7 @@
 * share parser fixture artifact metadata ([#17785](https://github.com/morluto/rea/issues/17785)) ([bc9ca0a](https://github.com/morluto/rea/commit/bc9ca0a22c9b9407699f6465429a2213b1829c6f))
 * share pcap stub environment fixtures ([#17685](https://github.com/morluto/rea/issues/17685)) ([60a1e46](https://github.com/morluto/rea/commit/60a1e4615324a82d1b06835680ca2d476a685f15))
 * share PE import fixture parser setup ([#17712](https://github.com/morluto/rea/issues/17712)) ([dd57180](https://github.com/morluto/rea/commit/dd57180af4afc371f6b422d854686017ff7fc177))
+* share process identity read fault fixtures ([#18041](https://github.com/morluto/rea/issues/18041)) ([fa1cb60](https://github.com/morluto/rea/commit/fa1cb6099c446c01ac87ce69dd79ae67fd9bc3f4))
 * share provider fixture readiness handling ([#18022](https://github.com/morluto/rea/issues/18022)) ([61ffdad](https://github.com/morluto/rea/commit/61ffdadbfa9823e8c9a6c70edb0ce0c60a845fd2))
 * share Python marshal set fixtures ([#17973](https://github.com/morluto/rea/issues/17973)) ([8bbe10b](https://github.com/morluto/rea/commit/8bbe10baf194e17e862ebf73373afadaa86e081d))
 * share release-note manifest fixtures ([#17687](https://github.com/morluto/rea/issues/17687)) ([9f02bea](https://github.com/morluto/rea/commit/9f02bea5a072a87007951e5e9740f234fd1ca092))
