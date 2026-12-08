@@ -1465,6 +1465,7 @@
 * share malformed binary rejection ([#17948](https://github.com/morluto/rea/issues/17948)) ([153866f](https://github.com/morluto/rea/commit/153866f369f9b7ffebb4cb404904b7bd08b8fe0f))
 * share malformed compression error construction ([#18090](https://github.com/morluto/rea/issues/18090)) ([94009ea](https://github.com/morluto/rea/commit/94009eacf7990cbdba3c52c1a0c23cdc43c538a5))
 * share managed inference Evidence fields ([#18037](https://github.com/morluto/rea/issues/18037)) ([63d177e](https://github.com/morluto/rea/commit/63d177e15f9d61cfff85567d4de773d895c4fc92))
+* share managed parser failure translation ([#18137](https://github.com/morluto/rea/issues/18137)) ([1c143f6](https://github.com/morluto/rea/commit/1c143f670859d95cf6add0836aa674f6049ccd52))
 * share managed reader byte range validation ([#17927](https://github.com/morluto/rea/issues/17927)) ([6473e8c](https://github.com/morluto/rea/commit/6473e8cfcd5988fd019e217316393bb01c47b339))
 * share managed unread inventory fields ([#17838](https://github.com/morluto/rea/issues/17838)) ([0bd4d99](https://github.com/morluto/rea/commit/0bd4d99de04d91d496547548dce3eb654cc4b62b))
 * share Markdown table row formatting ([#17776](https://github.com/morluto/rea/issues/17776)) ([53b9d38](https://github.com/morluto/rea/commit/53b9d383eed3c1e078927337e427c1059bd7b361))
