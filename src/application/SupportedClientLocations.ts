@@ -1,5 +1,6 @@
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
-import { isAbsentClientConfigPath, isEnoentError } from "./ClientConfigPath.js";
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
+import { isEnoentError } from "./ClientConfigPath.js";
 import type {
   ClientRegistrationConnectionProfile,
   NativeStdioIncompatibility,
@@ -281,7 +282,7 @@ const mayHaveAmpSettings = (path: string): boolean => {
     lstatSync(path);
     return true;
   } catch (cause: unknown) {
-    return !isAbsentClientConfigPath(cause);
+    return !isMissingPathError(cause);
   }
 };
 
@@ -304,7 +305,7 @@ const ampWorkspaceSettingsPath = (
       lstatSync(marker);
       return ok([nearest ?? fallback]);
     } catch (cause: unknown) {
-      if (!isAbsentClientConfigPath(cause))
+      if (!isMissingPathError(cause))
         return err({
           kind: "unknown_project_root",
           scope: "project",
@@ -340,7 +341,7 @@ const devinProjectConfigurationPaths = (
         lstatSync(path);
         return ok(directories.reverse().flatMap(filesIn));
       } catch (cause: unknown) {
-        if (!isAbsentClientConfigPath(cause))
+        if (!isMissingPathError(cause))
           return err({
             kind: "unknown_project_root",
             scope: "project",
