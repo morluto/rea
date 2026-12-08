@@ -4,6 +4,7 @@ import type { FileHandle } from "node:fs/promises";
 import {
   ArtifactReaderFailure,
   malformedArtifact,
+  malformedArtifactFor,
   truncatedArtifact,
   artifactReaderLimitFailure,
   assertArtifactReadActive,
@@ -33,8 +34,7 @@ const MAX_MEMBER_NAME_BYTES = 64 * 1024;
 /** Detecting prefix covers the fixed header, table head and encrypted magic. */
 const HEADER_PREFIX_BYTES = 64;
 
-export const wxapkgFormatFailure = (detail: string): ArtifactReaderFailure =>
-  malformedArtifact("wxapkg", `wxapkg is malformed: ${detail}`);
+export const wxapkgFormatFailure = malformedArtifactFor("wxapkg", "wxapkg");
 
 const wxapkgTruncatedFailure = (detail: string): ArtifactReaderFailure =>
   truncatedArtifact("wxapkg", `wxapkg is malformed: ${detail}`);

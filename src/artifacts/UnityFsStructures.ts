@@ -3,6 +3,7 @@ import type { FileHandle } from "node:fs/promises";
 import {
   ArtifactReaderFailure,
   malformedArtifact,
+  malformedArtifactFor,
   truncatedArtifact,
   assertArtifactReadActive,
 } from "../resources/index.js";
@@ -108,8 +109,7 @@ export interface UnityFsBlocksInfo {
   readonly dataStart: number;
 }
 
-export const unityFsFormatFailure = (detail: string): ArtifactReaderFailure =>
-  malformedArtifact("unityfs", `UnityFS is malformed: ${detail}`);
+export const unityFsFormatFailure = malformedArtifactFor("unityfs", "UnityFS");
 
 const unityFsTruncatedFailure = (detail: string): ArtifactReaderFailure =>
   truncatedArtifact("unityfs", `UnityFS is malformed: ${detail}`);

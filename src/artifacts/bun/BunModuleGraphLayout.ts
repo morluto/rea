@@ -50,7 +50,7 @@ import {
 } from "../../domain/artifactReaderLimits.js";
 import {
   ArtifactReaderFailure,
-  malformedArtifact,
+  malformedArtifactFor,
   truncatedArtifact,
   abortIfNeeded,
   artifactReaderLimitFailure,
@@ -351,11 +351,10 @@ export const bunModuleCountLimit = (
     count,
   );
 
-export const bunFormatFailure = (detail: string): ArtifactReaderFailure =>
-  malformedArtifact(
-    "bun-standalone",
-    `Bun standalone module graph is malformed: ${detail}`,
-  );
+export const bunFormatFailure = malformedArtifactFor(
+  "bun-standalone",
+  "Bun standalone module graph",
+);
 
 const bunTruncatedFailure = (detail: string): ArtifactReaderFailure =>
   truncatedArtifact(

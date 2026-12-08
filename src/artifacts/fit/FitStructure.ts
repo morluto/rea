@@ -27,7 +27,7 @@ import {
 import { isParseLimit } from "../../domain/parseFailureAnalysisError.js";
 import {
   ArtifactReaderFailure,
-  malformedArtifact,
+  malformedArtifactFor,
 } from "../../resources/index.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 
@@ -97,8 +97,7 @@ const CONFIGURATION_REFERENCES = [
 ] as const;
 
 const align4 = (value: number): number => Math.ceil(value / 4) * 4;
-const formatFailure = (detail: string): ArtifactReaderFailure =>
-  malformedArtifact("fit", `FIT is malformed: ${detail}`);
+const formatFailure = malformedArtifactFor("fit", "FIT");
 const capacityFailure = (message: string): ArtifactReaderFailure =>
   new ArtifactReaderFailure("limit", message, { boundary: "capacity" });
 const nodeName = (node: FitNode): string =>

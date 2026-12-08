@@ -13,7 +13,7 @@ import {
   ArtifactEntryContentUnavailable,
   ArtifactReaderFailure,
   copyArtifactEntry,
-  malformedArtifact,
+  malformedArtifactFor,
   truncatedArtifact,
   assertProducedEntry,
   type ArtifactEntry,
@@ -307,11 +307,7 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
 
 const FORMAT = "android-ota-payload";
 
-const formatFailure = (
-  detail: string,
-  options?: ErrorOptions,
-): ArtifactReaderFailure =>
-  malformedArtifact(FORMAT, `${LABEL} is malformed: ${detail}`, options);
+const formatFailure = malformedArtifactFor(FORMAT, LABEL);
 
 const parseFailure = (
   failure: AndroidOtaPayloadParseError,
