@@ -1339,6 +1339,7 @@
 * reuse the model view index selection ([#17668](https://github.com/morluto/rea/issues/17668)) ([0829aa6](https://github.com/morluto/rea/commit/0829aa61353e1921ae1690dee98c29fbc8ed6b5a))
 * reuse the PE resource grouping field ([#17765](https://github.com/morluto/rea/issues/17765)) ([cc43f45](https://github.com/morluto/rea/commit/cc43f45703b516570cd25e19bb2819594c810f34))
 * reuse the reader for five retained summaries ([#17855](https://github.com/morluto/rea/issues/17855)) ([c36c3a5](https://github.com/morluto/rea/commit/c36c3a58cd472741f2a6636bf5fc44eaeedcf6fa))
+* reuse the retained report summary builder ([#18160](https://github.com/morluto/rea/issues/18160)) ([d44fd8b](https://github.com/morluto/rea/commit/d44fd8b834f8a41aa895c15d6a54b53ce0edc216))
 * reuse the retained session summary reader ([#17917](https://github.com/morluto/rea/issues/17917)) ([8fa9d6d](https://github.com/morluto/rea/commit/8fa9d6d5cd898ed71b5ace86c40eb0c01f6aad6e))
 * reuse the UEFI extraction gap filter ([#17924](https://github.com/morluto/rea/issues/17924)) ([2868df6](https://github.com/morluto/rea/commit/2868df6a438987e27d0d1449ae521967fc9863fc))
 * reuse the unaccounted byte report type for Mach-O ([#18076](https://github.com/morluto/rea/issues/18076)) ([5134828](https://github.com/morluto/rea/commit/5134828142473c88ee30adf8da6669bf42c497c1))
