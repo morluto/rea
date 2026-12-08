@@ -1,11 +1,13 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { createDesktopApplicationService } from "../../../src/composition/desktop.js";
 import { desktopApplicationSchema } from "../../../src/domain/desktopApplication.js";
-import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js";
+import {
+  buildManagedPeFixture,
+  buildNativePeFixture,
+} from "../../../src/dotnet/ManagedPe.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { writeFixtureFile as put } from "../../support/workspace/writeFixtureFiles.js";
 
 const inspect = async (path: string) => {
   const service = createDesktopApplicationService();
@@ -17,22 +19,8 @@ const inspect = async (path: string) => {
     await service.close();
   }
 };
-const put = async (root: string, path: string, bytes: Buffer | string) => {
-  const destination = join(root, path);
-  await mkdir(join(destination, ".."), { recursive: true });
-  await writeFile(destination, bytes);
-};
 
-/** A complete PE image whose CLI directory is cleared: a native Windows image. */
-const nativePe = (): Buffer => {
-  const bytes = buildManagedPeFixture({ references: [] });
-  const pe = bytes.readUInt32LE(0x3c);
-  const optional = pe + 24;
-  const directories =
-    optional + (bytes.readUInt16LE(optional) === 0x20b ? 112 : 96);
-  bytes.fill(0, directories + 14 * 8, directories + 15 * 8);
-  return bytes;
-};
+const nativePe = (): Buffer => buildNativePeFixture({ references: [] });
 
 const pathsOf = (
   report: ReturnType<typeof desktopApplicationSchema.parse>,

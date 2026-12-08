@@ -145,6 +145,8 @@ import and lambda rows combined; default 65,536, at most 1,048,576).
 
 `recover_protobuf_descriptors` reports `details.limit` for `max_descriptor_bytes`, `max_descriptor_depth`, `max_snapshot_bytes` and `max_metadata_representation_bytes`.
 
+`inventory_managed_features` reports `details.limit` for `max_entries`, `max_text_bytes`, `max_snapshot_bytes` and `max_metadata_representation_bytes`.
+
 `inspect_uniffi_library` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_entries`, `max_text_bytes` and `max_structure_bytes`).
 
 `inspect_baml` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_records`, `max_elements` and `max_text_bytes`).
@@ -456,8 +458,8 @@ and settings inspection reports it. The stdio frame limit,
 `REA_MCP_MAX_RESPONSE_BYTES`, stays a separate transport safety net.
 
 When complete Evidence fits, it is delivered inline as before. When it does
-not, the work is never truncated, and it is refused only when even its summary
-does not fit:
+not, the complete result remains intact. Delivery can be withheld when its
+summary exceeds the budget or cannot be retained:
 
 - MCP retains the complete Evidence in the session and returns
   `{"summary": …, "delivery": …}`, the shape the CLI prints. `summary` is the
@@ -470,8 +472,9 @@ does not fit:
   is its serialization, so the facts reach the model whether its client
   forwards only `structuredContent` (Codex, VS Code) or only text (Gemini
   CLI, LangChain). Each budgeted tool's output schema admits this result.
-- When the summary itself is over the budget, MCP returns a
-  `resource_constraint` error instead. The complete Evidence is still retained,
+- When the summary exceeds the budget or cannot be retained, MCP returns a
+  `resource_constraint` error instead. For a retention failure, the
+  delivery note says the summary could not be retained. The complete Evidence is still retained,
   and `details.reported_limits.agent_budget` carries the same delivery facts,
   including `next`, so the next call pages the record within the budget.
   The CLI prints the delivery facts without the summary, and `--evidence_output`
@@ -481,7 +484,11 @@ does not fit:
   `{kind: "evidence-json", offset, limit}` pages the exact JSON text of the
   retained record in UTF-16 code units. It is the recovery every client can
   follow. Joining every page in offset order
-  reproduces it exactly, and no page splits a surrogate pair. With `limit`
+  reproduces it exactly, and no page splits a surrogate pair. With a retained
+  source, add top-level `retain_page: false` to every paging request to avoid
+  using investigation storage for page records. The response still carries the
+  same page Evidence, parent ID, and next offset. Omit the option when you want
+  to reference the page itself as a retained record. With `limit`
   omitted, each page is the largest whose view Evidence (the page text with
   its identity, subject, source and coverage, measured as delivered) fits
   the effective agent result budget, up to 1,048,576 code units, so `next`

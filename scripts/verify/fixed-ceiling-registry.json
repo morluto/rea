@@ -416,6 +416,13 @@
       "reason": "A file size above Number.MAX_SAFE_INTEGER cannot be represented exactly."
     }
   },
+  "src/native/WindowsProcessSampling.ts": {
+    "\"The Windows process sampling output allowance\"": {
+      "class": "pending",
+      "issue": 14237,
+      "reason": "Windows process sampling output capture shares the fixed 64 MiB native capture budget without a per-call byte override; callers reduce max_samples, max_threads, or max_modules."
+    }
+  },
   "src/native/apple/AppleIpsProvider.ts": {
     "`The IPS ${name.replaceAll(\"_\", \" \")} allowance`": {
       "class": "pending",

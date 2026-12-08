@@ -1,11 +1,19 @@
 import { createHash } from "node:crypto";
 import { Budget } from "../budget.js";
 import { invariantViolation } from "../internalInvariant.js";
+import {
+  decodeLimit,
+  malformedInput,
+  unsupportedInput,
+} from "../parseFailure.js";
 
 import { jsonStringByteLength } from "../jsonStringByteLength.js";
 
 import type { ManagedMetadataLayout } from "./managedMetadataLayout.js";
-import { ManagedReaderFailure } from "./managedReaderFailure.js";
+import {
+  ManagedReaderFailure,
+  managedIssueTargetFailure,
+} from "./managedReaderFailure.js";
 import {
   DEFAULT_MANAGED_REPRESENTATION_BYTES,
   managedRepresentationLimit,
@@ -23,6 +31,39 @@ export class ManagedRepresentationFailure extends ManagedReaderFailure {
     });
   }
 }
+
+/** Project managed decoding refusals under the caller's format and selected budget. */
+export const throwManagedReaderParseFailure = (
+  format: string,
+  cause: unknown,
+  input: { readonly max_metadata_representation_bytes?: number | undefined },
+): never => {
+  if (cause instanceof ManagedRepresentationFailure)
+    throw decodeLimit(
+      format,
+      cause.message,
+      {
+        name: "max_metadata_representation_bytes",
+        maximum:
+          input.max_metadata_representation_bytes ??
+          DEFAULT_MANAGED_REPRESENTATION_BYTES,
+      },
+      { cause },
+    );
+  if (!(cause instanceof ManagedReaderFailure)) throw cause;
+  const failure = managedIssueTargetFailure(cause.issue);
+  const site = {
+    cause,
+    field: cause.issue.scope,
+    ...(cause.issue.offset === null ? {} : { offset: cause.issue.offset }),
+  };
+  if (failure?.kind === "unsupported")
+    throw unsupportedInput(format, cause.message, {
+      ...site,
+      undecodedContent: true,
+    });
+  throw malformedInput(format, cause.message, site);
+};
 
 /** The layout owns decoding capacity and heap identity for all of its consumers. */
 export class ManagedDecodeBudget {
@@ -71,6 +112,21 @@ export class ManagedDecodeBudget {
   releaseTransient(): void {
     this.#bytes.refund(this.#transient);
     this.#transient = 0;
+  }
+
+  /**
+   * Run a nested transient decode in its own refund scope so releasing it does
+   * not refund transient allocations still live in the caller.
+   */
+  withTransientScope<Value>(run: () => Value): Value {
+    const outer = this.#transient;
+    this.#transient = 0;
+    try {
+      return run();
+    } finally {
+      this.releaseTransient();
+      this.#transient = outer;
+    }
   }
 
   /** UTF-8 cannot decode to more UTF-16 units than bytes; JSON uses at most six bytes per unit. */

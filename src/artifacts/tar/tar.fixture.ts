@@ -21,6 +21,15 @@ export interface TarFixtureMember {
 const octal = (value: number, width: number): string =>
   `${value.toString(8).padStart(width - 1, "0")}\u0000`;
 
+/** Write the unsigned tar checksum into a fixture header in place. */
+export const writeTarChecksum = (block: Buffer): Buffer => {
+  block.fill(0x20, 148, 156);
+  let sum = 0;
+  for (const byte of block) sum += byte;
+  block.write(`${sum.toString(8).padStart(6, "0")}\u0000 `, 148, "latin1");
+  return block;
+};
+
 /** One 512-byte ustar header with a correct checksum. */
 export const tarHeader = (member: TarFixtureMember, size: number): Buffer => {
   const block = Buffer.alloc(512);
@@ -38,11 +47,7 @@ export const tarHeader = (member: TarFixtureMember, size: number): Buffer => {
   block.write("builder", 265, "latin1");
   block.write("staff", 297, "latin1");
   if (member.prefix !== undefined) block.write(member.prefix, 345, 155, "utf8");
-  block.fill(0x20, 148, 156);
-  let sum = 0;
-  for (const byte of block) sum += byte;
-  block.write(`${sum.toString(8).padStart(6, "0")}\u0000 `, 148, "latin1");
-  return block;
+  return writeTarChecksum(block);
 };
 
 const padded = (data: Buffer): Buffer =>

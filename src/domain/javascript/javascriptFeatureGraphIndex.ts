@@ -1,5 +1,5 @@
 import { appendToMapList } from "../appendToMapList.js";
-import { isImmutableJsonSnapshot } from "../immutableJson.js";
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import type { JavaScriptApplicationGraph } from "./javascriptApplicationGraph.js";
 import type {
@@ -29,23 +29,11 @@ export interface FeatureGraphIndex {
   ): ReadonlyMap<string, readonly FeatureAdjacencyEntry[]>;
 }
 
-const featureGraphIndexes = new WeakMap<
-  JavaScriptApplicationGraph,
-  FeatureGraphIndex
->();
-
 /** Return a cached structural index when `graph` is an authenticated immutable snapshot. */
-export const getFeatureGraphIndex = (
-  graph: JavaScriptApplicationGraph,
-): FeatureGraphIndex | undefined => {
-  if (!isImmutableJsonSnapshot(graph)) return undefined;
-  let index = featureGraphIndexes.get(graph);
-  if (index === undefined) {
-    index = buildFeatureGraphIndex(graph);
-    featureGraphIndexes.set(graph, index);
-  }
-  return index;
-};
+export const getFeatureGraphIndex = cachedImmutableJsonIndex(
+  (graph: JavaScriptApplicationGraph): FeatureGraphIndex =>
+    buildFeatureGraphIndex(graph),
+);
 
 const buildFeatureGraphIndex = (
   graph: JavaScriptApplicationGraph,

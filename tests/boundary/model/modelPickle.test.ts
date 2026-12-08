@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 } from "../../support/sha256.js";
 import { writeFile, open } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -82,6 +82,7 @@ const SAMPLE_ROWS = [
 
 it("reads a PyTorch ZIP checkpoint's records, storages and state-dict tensors without unpickling", async () => {
   const bytes = pytorchZipFixture();
+  const header = stateDictPickle(SAMPLE_TENSORS);
   const report = await inspected(bytes);
   expect(report).toMatchObject({
     format: "pytorch-zip",
@@ -89,10 +90,8 @@ it("reads a PyTorch ZIP checkpoint's records, storages and state-dict tensors wi
     byte_order: "little",
     tensor_data_offset: null,
     artifact: {
-      header_length: stateDictPickle(SAMPLE_TENSORS).length,
-      header_sha256: createHash("sha256")
-        .update(stateDictPickle(SAMPLE_TENSORS))
-        .digest("hex"),
+      header_length: header.length,
+      header_sha256: sha256(header),
       sha256: null,
     },
     totals: { parameter_count: "9", tensor_bytes: 30 },
@@ -171,7 +170,7 @@ it("reads a PyTorch ZIP checkpoint's records, storages and state-dict tensors wi
 
   const full = await inspected(bytes, { hash: "full" });
   expect(full.artifact).toMatchObject({
-    sha256: createHash("sha256").update(bytes).digest("hex"),
+    sha256: sha256(bytes),
     bytes_read: bytes.length,
     read_scope: "full-file",
   });
