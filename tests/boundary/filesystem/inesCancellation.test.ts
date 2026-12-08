@@ -6,6 +6,7 @@ import { finished } from "node:stream/promises";
 import type { Readable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
+import { createDeferred } from "../../fixtures/binarySession.js";
 import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { InesArtifactReader } from "../../../src/artifacts/InesArtifactReader.js";
@@ -656,14 +657,8 @@ it.each([
     });
     const controller = new AbortController();
     const callerReason = new Error("caller stopped during region shutdown");
-    let acknowledge = () => {};
-    let release = () => {};
-    const reached = new Promise<void>((resolve) => {
-      acknowledge = resolve;
-    });
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const reached = createDeferred<void>();
+    const gate = createDeferred<void>();
     let closing: Promise<void> | undefined;
     let completion: Promise<unknown> | undefined;
     let stream: Readable | undefined;
@@ -681,8 +676,8 @@ it.each([
           const result = await original(...args);
           regionRead = true;
           if (phase === "read") {
-            acknowledge();
-            await gate;
+            reached.resolve();
+            await gate.promise;
             if (failed) throw physical;
           }
           return result;
@@ -693,8 +688,8 @@ it.each([
           const result = await originalStat(...args);
           if (phase === "validation" && regionRead && !heldValidation) {
             heldValidation = true;
-            acknowledge();
-            await gate;
+            reached.resolve();
+            await gate.promise;
             if (failed) throw physical;
           }
           return result;
@@ -710,7 +705,11 @@ it.each([
       );
       if (phase === "validation") stream.resume();
       else stream.read(0);
-      await awaitAcknowledgement(reached, completion, `iNES ${phase} boundary`);
+      await awaitAcknowledgement(
+        reached.promise,
+        completion,
+        `iNES ${phase} boundary`,
+      );
       if (consumerEnds) stream.destroy();
       let closed = false;
       if (order === "caller first") controller.abort(callerReason);
@@ -721,7 +720,7 @@ it.each([
       await setImmediate();
       expect(closed).toBe(false);
       await expect(handle.stat()).resolves.toBeDefined();
-      release();
+      gate.resolve();
       const outcome = await completion;
       await closing;
       if (!consumerEnds)
@@ -737,7 +736,7 @@ it.each([
         await expect(handle.stat()).rejects.toMatchObject({ code: "EBADF" });
       else await expect(handle.stat()).resolves.toBeDefined();
     } finally {
-      release();
+      gate.resolve();
       stream?.destroy();
       await completion;
       await closing;
