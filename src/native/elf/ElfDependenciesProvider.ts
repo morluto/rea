@@ -89,8 +89,7 @@ const dependencyLimitControl = (
   name: string,
 ): ElfDependencyBudget | undefined => {
   for (const parameter of COUNT_BUDGETS)
-    if (name === parameter || name === `${parameter}_ceiling`)
-      return parameter;
+    if (name === parameter || name === `${parameter}_ceiling`) return parameter;
   if (name === "gnu_hash_entries" || name === "dynamic_symbols")
     return "max_imports";
   return undefined;

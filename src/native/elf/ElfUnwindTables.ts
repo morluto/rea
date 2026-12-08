@@ -2109,9 +2109,7 @@ function* scanSymbols(
  */
 const symbolNameDecoder = (
   limit: number,
-): ((
-  name: SymbolName,
-) => Generator<ReadStep, string, Buffer>) => {
+): ((name: SymbolName) => Generator<ReadStep, string, Buffer>) => {
   const decoded = new Map<SymbolName, string>();
   let charged = 0;
   return function* (name) {
