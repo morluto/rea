@@ -1280,6 +1280,7 @@
 * reuse ordered UEFI extraction pagination ([#17743](https://github.com/morluto/rea/issues/17743)) ([f9ece4e](https://github.com/morluto/rea/commit/f9ece4e5777b625ccd3c9c49bc67a8b860598d3a))
 * reuse package manifest own-field reads ([#17961](https://github.com/morluto/rea/issues/17961)) ([a2d870e](https://github.com/morluto/rea/commit/a2d870ee8cf99795acd8e198c3d58c55b4bafa5f))
 * reuse PE import Evidence range projection ([#17943](https://github.com/morluto/rea/issues/17943)) ([f789279](https://github.com/morluto/rea/commit/f78927979161151c69979ad66fe010c5c08d1c7c))
+* reuse positional reader metadata snapshots ([#18078](https://github.com/morluto/rea/issues/18078)) ([6e3e8ee](https://github.com/morluto/rea/commit/6e3e8eef7fe52ea509628e38b3ae419567fcb93b))
 * reuse producer summary schemas ([#17621](https://github.com/morluto/rea/issues/17621)) ([b054392](https://github.com/morluto/rea/commit/b0543929fda8c5ea677ff35e72a62aea19c274c1))
 * reuse reconciliation input coverage facts ([#17722](https://github.com/morluto/rea/issues/17722)) ([ce315f0](https://github.com/morluto/rea/commit/ce315f04843ed3d70ba7659013dfffb68fc1e144))
 * reuse recorded list count validation ([#17674](https://github.com/morluto/rea/issues/17674)) ([a859483](https://github.com/morluto/rea/commit/a85948398a3a84e1bc4f6b4d553f5844f143fa83))
