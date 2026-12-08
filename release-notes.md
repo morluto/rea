@@ -1537,6 +1537,7 @@
 * share retained artifact report context ([#17883](https://github.com/morluto/rea/issues/17883)) ([d20e2b6](https://github.com/morluto/rea/commit/d20e2b652c46b486d125d19559445e3638583c60))
 * share retained artifact summary envelopes ([#17787](https://github.com/morluto/rea/issues/17787)) ([d1e396f](https://github.com/morluto/rea/commit/d1e396f0e01ebcfa9e9333341006d8da17ad2efc))
 * share retained batch row fields ([#17824](https://github.com/morluto/rea/issues/17824)) ([8f6ef1c](https://github.com/morluto/rea/commit/8f6ef1c964ecf86154d85ff0c5fe3409e4146740))
+* share retained native summary projection ([#18198](https://github.com/morluto/rea/issues/18198)) ([e4e0914](https://github.com/morluto/rea/commit/e4e0914802d8ecd013af43a2d3fb0f8eec91865c))
 * share retained source-map grouping keys ([#17741](https://github.com/morluto/rea/issues/17741)) ([70581c4](https://github.com/morluto/rea/commit/70581c41e6e0f0a9e00f293b302b8e75a237f244))
 * share retained summary view admission and parsing ([#18056](https://github.com/morluto/rea/issues/18056)) ([dfb49c0](https://github.com/morluto/rea/commit/dfb49c0897719bc8cd555151a13fb1271ab6fd2a))
 * share retained UTF-16 text copying ([#17939](https://github.com/morluto/rea/issues/17939)) ([be94147](https://github.com/morluto/rea/commit/be94147d447693ddc3d8d3d65bb397057609efe1))
