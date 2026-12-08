@@ -92,6 +92,45 @@ export const isAllowListedCallable = (name: string | null): boolean =>
 
 const NAMED_LIMIT = 8;
 
+type CallableGroup = PickleFacts["callables"][number];
+
+/** The first groups with their first site, and how many more pickle.callables lists. */
+const listedGroups = (
+  groups: readonly CallableGroup[],
+  label: (group: CallableGroup) => string,
+): string => {
+  const shown = boundedList(groups, NAMED_LIMIT);
+  const listed = shown.items
+    .map(
+      (group) =>
+        `${label(group)} (stream ${String(group.first_stream)}, offset ${String(group.first_offset)})`,
+    )
+    .join(", ");
+  return shown.omitted > 0
+    ? `${listed}, and ${String(shown.omitted)} more listed in pickle.callables`
+    : listed;
+};
+
+/** What loading would import or call, by how the stream states each callable. */
+const callableLimitations = (groups: readonly CallableGroup[]): string[] => {
+  const limitations: string[] = [];
+  const foreign = groups.filter(
+    (group) => group.name !== null && !group.allow_listed,
+  );
+  if (foreign.length > 0)
+    limitations.push(
+      `Loading this file with an unrestricted unpickler would import or call ${String(foreign.length)} callable(s) outside the tensor-rebuild allow-list: ${listedGroups(foreign, (group) => String(group.name))}. REA recorded these references without importing or calling them.`,
+    );
+  const extensions = groups.filter(
+    (group) => group.extension_code !== undefined,
+  );
+  if (extensions.length > 0)
+    limitations.push(
+      `The pickle states ${String(extensions.length)} callable(s) by copyreg extension code instead of by name: ${listedGroups(extensions, (group) => `code ${String(group.extension_code)}`)}. An unpickler looks each code up in its own process's copyreg extension registry, then imports and calls the callable registered there, or refuses the file when the code is unregistered; the file does not say which callable that is.`,
+    );
+  return limitations;
+};
+
 /** Aggregate walked streams into reported pickle facts. */
 export const pickleFacts = (
   streams: readonly WalkedStream[],
@@ -99,26 +138,43 @@ export const pickleFacts = (
 ): { facts: PickleFacts; limitations: string[] } => {
   const opcodes = new Map<number, number>();
   const references: PickleFacts["references"] = [];
-  const callables = new Map<string | null, PickleFacts["callables"][number]>();
+  // Group by how the stream states the callable: a name, an extension code, or neither.
+  const callables = new Map<string, PickleFacts["callables"][number]>();
   streams.forEach(({ walker }, stream) => {
     for (const [code, count] of walker.opcodes)
       opcodes.set(code, (opcodes.get(code) ?? 0) + count);
     for (const reference of walker.references) {
-      budget.charge(96 + 2 * (reference.name?.length ?? 0));
+      const charge =
+        96 +
+        2 * (reference.name?.length ?? 0) +
+        (reference.extensionCode === null ? 0 : 32);
+      budget.charge(charge);
       const allow_listed = isAllowListedCallable(reference.name);
+      const extension =
+        reference.extensionCode === null
+          ? {}
+          : { extension_code: reference.extensionCode };
       references.push({
         index: references.length,
         stream,
         offset: reference.offset,
         opcode: reference.opcode,
         name: reference.name,
+        ...extension,
         allow_listed,
       });
-      const group = callables.get(reference.name);
+      const key =
+        reference.name !== null
+          ? `name:${reference.name}`
+          : reference.extensionCode !== null
+            ? `extension:${String(reference.extensionCode)}`
+            : "unstated";
+      const group = callables.get(key);
       if (group === undefined) {
-        budget.charge(96 + 2 * (reference.name?.length ?? 0));
-        callables.set(reference.name, {
+        budget.charge(charge);
+        callables.set(key, {
           name: reference.name,
+          ...extension,
           allow_listed,
           references: 1,
           first_stream: stream,
@@ -127,24 +183,10 @@ export const pickleFacts = (
       } else group.references++;
     }
   });
-  const foreign = [...callables.values()].filter(
-    (group) => group.name !== null && !group.allow_listed,
-  );
   const limitations = [
     "Pickle values were modeled statically: no module was imported, no callable was run and no object was constructed. The allow-list marks callables PyTorch writes to rebuild tensors and state dicts; it is not a safety verdict.",
+    ...callableLimitations([...callables.values()]),
   ];
-  if (foreign.length > 0) {
-    const shown = boundedList(foreign, NAMED_LIMIT);
-    const named = shown.items
-      .map(
-        (group) =>
-          `${group.name ?? "an unnamed callable"} (stream ${String(group.first_stream)}, offset ${String(group.first_offset)})`,
-      )
-      .join(", ");
-    limitations.push(
-      `Loading this file with an unrestricted unpickler would import or call ${String(foreign.length)} callable(s) outside the tensor-rebuild allow-list: ${named}${shown.omitted > 0 ? `, and ${String(shown.omitted)} more listed in pickle.callables` : ""}. REA recorded these references without importing or calling them.`,
-    );
-  }
   for (const [index, { walker }] of streams.entries())
     if (walker.trailingValues > 0)
       limitations.push(
