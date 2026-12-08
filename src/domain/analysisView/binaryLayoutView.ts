@@ -1,4 +1,5 @@
 import { appendToMapList } from "../appendToMapList.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import {
   analysisViewInputError,
   invalidAnalysisView,
@@ -23,7 +24,6 @@ import {
   artifactReportContext,
   boundedViewMessages,
   completeWithinViewCoverage as completeCoverage,
-  pageViewCoverage as pageCoverage,
 } from "./analysisViewCoverage.js";
 
 type LayoutName = BinaryLayout["sections"][number]["name"];
@@ -175,18 +175,12 @@ export const projectBinaryLayoutView = (
     );
   if (view.kind === "summary") {
     assertOwnedView<SummaryAnalysisView>(view, "summary");
-    return ok({
-      kind: "summary" as const,
-      view,
-      summary: layoutSummary(layout),
-      coverage: completeCoverage(
-        layout.sections.length +
-          layout.segments.length +
-          layout.symbols.length +
-          layout.relocations.length,
-      ),
-      ...shared,
-    });
+    const examined =
+      layout.sections.length +
+      layout.segments.length +
+      layout.symbols.length +
+      layout.relocations.length;
+    return completeSummaryView(shared, view, layoutSummary(layout), examined);
   }
   if (view.kind === "facet") {
     assertOwnedView<FacetAnalysisView>(view, "facet");
@@ -223,14 +217,11 @@ export const projectBinaryLayoutView = (
       ...shared,
     });
   }
-  const items = rows.slice(view.offset, view.offset + view.limit);
-  return ok({
-    kind: "page" as const,
-    view,
-    items,
-    coverage: pageCoverage(view.offset, items.length, rows.length),
-    ...shared,
-  });
+  const page = {
+    rows: rows.slice(view.offset, view.offset + view.limit),
+    total: rows.length,
+  };
+  return selectedReportView(shared, view, {}, page);
 };
 
 const selectLayoutItem = (
