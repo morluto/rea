@@ -1451,6 +1451,7 @@
 * share JSON control escape lengths ([#17920](https://github.com/morluto/rea/issues/17920)) ([2e417a1](https://github.com/morluto/rea/commit/2e417a14d783d7a11e8dae972bc59fae3a1950aa))
 * share JSON record name selection ([#17707](https://github.com/morluto/rea/issues/17707)) ([e8f279b](https://github.com/morluto/rea/commit/e8f279b21500abcccc83cdc51731fcdc228a5733))
 * share macOS package XML size refusal assembly ([#18113](https://github.com/morluto/rea/issues/18113)) ([c05bb7b](https://github.com/morluto/rea/commit/c05bb7bd25bcfcb8f19d78a2cdcda6516a5409d6))
+* share malformed artifact error builders ([#18127](https://github.com/morluto/rea/issues/18127)) ([03e2c02](https://github.com/morluto/rea/commit/03e2c026caf496849aee2c79162b49ed42cf0be8))
 * share malformed binary rejection ([#17948](https://github.com/morluto/rea/issues/17948)) ([153866f](https://github.com/morluto/rea/commit/153866f369f9b7ffebb4cb404904b7bd08b8fe0f))
 * share malformed compression error construction ([#18090](https://github.com/morluto/rea/issues/18090)) ([94009ea](https://github.com/morluto/rea/commit/94009eacf7990cbdba3c52c1a0c23cdc43c538a5))
 * share managed inference Evidence fields ([#18037](https://github.com/morluto/rea/issues/18037)) ([63d177e](https://github.com/morluto/rea/commit/63d177e15f9d61cfff85567d4de773d895c4fc92))
