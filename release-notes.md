@@ -2,7 +2,7 @@
 ---
 
 
-## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-07)
+## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-08)
 
 
 ### ⚠ BREAKING CHANGES
@@ -1383,6 +1383,7 @@
 * share exact native integer conversion ([#17950](https://github.com/morluto/rea/issues/17950)) ([adb4f16](https://github.com/morluto/rea/commit/adb4f16ee02c71b456250d08cebac9c580c6e8ad))
 * share feature seed array search frames ([#17978](https://github.com/morluto/rea/issues/17978)) ([683d255](https://github.com/morluto/rea/commit/683d255e8e600a75e3da5b1595f4bf41f71f2e95))
 * share fixed-width binary word formatting ([#17956](https://github.com/morluto/rea/issues/17956)) ([cb39274](https://github.com/morluto/rea/commit/cb39274aada7b048de669dd2582811f587b373e8))
+* share Ghidra launch duration parsing ([#18016](https://github.com/morluto/rea/issues/18016)) ([4288ac2](https://github.com/morluto/rea/commit/4288ac294d53512b0356d823aca775ff428f03e0))
 * share Go metadata page construction ([#17922](https://github.com/morluto/rea/issues/17922)) ([80c8739](https://github.com/morluto/rea/commit/80c873971fda03b484615b14ff15e52b084293ef))
 * share GPU view field matching ([#17675](https://github.com/morluto/rea/issues/17675)) ([525e8a0](https://github.com/morluto/rea/commit/525e8a09d7334f9b4457411c279df7b409e42067))
 * share handheld ROM hex formatting ([#17935](https://github.com/morluto/rea/issues/17935)) ([8e7ba25](https://github.com/morluto/rea/commit/8e7ba2599e16d7d635f4aa60cac03b2ee83538e8))
