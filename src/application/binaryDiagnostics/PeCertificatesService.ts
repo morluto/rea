@@ -1,4 +1,4 @@
-import { insideArtifact } from "./artifactRange.js";
+import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { PeCertificatesPort } from "../../ports/binaryDiagnostics/PeCertificatesPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -45,14 +45,7 @@ export class PeCertificatesService {
             parameters,
             value.table === null
               ? []
-              : [
-                  {
-                    kind: "file-offset-range",
-                    start: value.table.location.offset,
-                    end:
-                      value.table.location.offset + value.table.location.bytes,
-                  },
-                ],
+              : [artifactRangeLocation(value.table.location)],
           ),
       },
       rawInput,
