@@ -40,10 +40,6 @@ export class ChromiumPakArtifactReader extends PositionalArtifactReader<Chromium
     super(path, "Chromium resource pack", admitted);
   }
 
-  formatMetadata(): ChromiumPakMetadata | undefined {
-    return this.snapshotMetadata(structuredClone);
-  }
-
   protected override async prepareEntries(
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<ChromiumPakMetadata>> {
