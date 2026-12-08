@@ -124,7 +124,9 @@ describe("parseNsisInstaller", () => {
 
   it("frames a stored 1,841-byte block whose size word looks like bzip2", () => {
     const stream = nsisStoredBlock(Buffer.alloc(1841, 3));
-    expect(stream.subarray(0, 4)).toEqual(Buffer.from([0x31, 0x07, 0, 0]));
+    expect(stream.subarray(0, 4).equals(Buffer.from([0x31, 0x07, 0, 0]))).toBe(
+      true,
+    );
     const report = parse(nsisInstallerImage({ stream, headerLength: 1841 }));
     expect(report.header_block).toEqual({
       layout: "non_solid",
@@ -141,7 +143,9 @@ describe("parseNsisInstaller", () => {
         Buffer.alloc(1841 - DEFLATE_STREAM.length),
       ]),
     );
-    expect(stream.subarray(0, 4)).toEqual(Buffer.from([0x31, 0x07, 0, 0x80]));
+    expect(
+      stream.subarray(0, 4).equals(Buffer.from([0x31, 0x07, 0, 0x80])),
+    ).toBe(true);
     expect(parse(nsisInstallerImage({ stream })).header_block).toEqual({
       layout: "non_solid",
       compressed: true,
