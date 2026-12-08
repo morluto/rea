@@ -2382,6 +2382,7 @@
 * share HTTP request analysis fixtures ([#17677](https://github.com/morluto/rea/issues/17677)) ([6111036](https://github.com/morluto/rea/commit/61110360534681cc62712f7e7d674341f22cf507))
 * share IL2CPP fixture metadata registration ([#17622](https://github.com/morluto/rea/issues/17622)) ([0c9bc23](https://github.com/morluto/rea/commit/0c9bc231e7f920c9d6478eea1715113ca0df6217))
 * share IL2CPP metadata fixture assembly ([#17705](https://github.com/morluto/rea/issues/17705)) ([66ef545](https://github.com/morluto/rea/commit/66ef545338b07983cd060c0061d636af51a1dffa))
+* share integer bindings across ELF fixtures ([#18065](https://github.com/morluto/rea/issues/18065)) ([3034c74](https://github.com/morluto/rea/commit/3034c74101fd6efa2ad064fcffa5f23a6519d5df))
 * share ISO multi-extent image fixture ([#17964](https://github.com/morluto/rea/issues/17964)) ([5f4aba6](https://github.com/morluto/rea/commit/5f4aba6360afc0b4160baf746fb21ae2342034dc))
 * share JADX unexpected inventory controls ([#17827](https://github.com/morluto/rea/issues/17827)) ([0b0014a](https://github.com/morluto/rea/commit/0b0014af8e0a07547c85eee69333123b9712eac7))
 * share Java probe preparation launchers ([#18032](https://github.com/morluto/rea/issues/18032)) ([defd155](https://github.com/morluto/rea/commit/defd15543c98b65b9e50ad446a61575031b7c0fc))
