@@ -118,30 +118,72 @@ const unresolvedSocPlatformLimitation = (
   return `SoC platform is unresolved because ${names} share the highest peripheral match count`;
 };
 
-const findMemoryWindow = (
+interface IndexedMemoryWindow {
+  readonly start: bigint;
+  readonly end: bigint;
+  prefixMaxEnd: bigint;
+  readonly order: number;
+  readonly window: BoardMemoryWindow;
+}
+
+const buildMemoryWindowIndex = (
   windows: readonly BoardMemoryWindow[],
-  address: bigint,
-): BoardMemoryWindow | null => {
-  for (const item of windows) {
-    const end = item.baseAddressValue + BigInt(item.sizeBytes);
-    if (address >= item.baseAddressValue && address < end) return item;
+): readonly IndexedMemoryWindow[] => {
+  const indexed: IndexedMemoryWindow[] = windows.map((window, order) => ({
+    start: window.baseAddressValue,
+    end: window.baseAddressValue + BigInt(window.sizeBytes),
+    prefixMaxEnd: 0n,
+    order,
+    window,
+  }));
+  indexed.sort((a, b) =>
+    a.start !== b.start ? (a.start < b.start ? -1 : 1) : a.order - b.order,
+  );
+  let maxEnd = 0n;
+  for (const entry of indexed) {
+    if (entry.end > maxEnd) maxEnd = entry.end;
+    entry.prefixMaxEnd = maxEnd;
   }
-  return null;
+  return indexed;
 };
 
-const applyMemoryWindows = (
-  attribution: HardwareAccessAttribution,
-  windows: readonly BoardMemoryWindow[],
-): HardwareAccessAttribution => {
-  const matched = findMemoryWindow(windows, attribution.addressValue);
-  if (matched === null) return attribution;
-  return {
-    ...attribution,
-    regionKind: matched.kind,
-    regionName: matched.name,
-    isMmio: false,
-  };
+const findIndexedMemoryWindow = (
+  indexed: readonly IndexedMemoryWindow[],
+  address: bigint,
+): BoardMemoryWindow | null => {
+  if (indexed.length === 0) return null;
+  let lo = 0;
+  let hi = indexed.length - 1;
+  let candidateIdx = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (indexed[mid]!.start <= address) {
+      candidateIdx = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  let best: IndexedMemoryWindow | undefined;
+  for (let i = candidateIdx; i >= 0; i -= 1) {
+    const entry = indexed[i]!;
+    if (entry.prefixMaxEnd <= address) break;
+    if (address < entry.end) {
+      if (best === undefined || entry.order < best.order) best = entry;
+    }
+  }
+  return best?.window ?? null;
 };
+
+const applyMatchedMemoryWindow = (
+  attribution: HardwareAccessAttribution,
+  matched: BoardMemoryWindow,
+): HardwareAccessAttribution => ({
+  ...attribution,
+  regionKind: matched.kind,
+  regionName: matched.name,
+  isMmio: false,
+});
 
 const promoteTiedCatalogMmio = (
   attribution: HardwareAccessAttribution,
@@ -465,6 +507,15 @@ export const reconstructHardwareFromReferences = (
       : [];
 
   const attributions: HardwareAccessAttribution[] = [];
+  const indexedMemoryWindows = buildMemoryWindowIndex(memoryWindows);
+  const accessCountByWindowId = new Map<string, number>();
+  const recordMemoryWindowAccess = (windowId: string): void => {
+    accessCountByWindowId.set(
+      windowId,
+      (accessCountByWindowId.get(windowId) ?? 0) + 1,
+    );
+  };
+
   for (const ref of references) {
     const attributed = attributeHardwareAccess(
       ref,
@@ -478,15 +529,23 @@ export const reconstructHardwareFromReferences = (
       );
       continue;
     }
-    const windowed =
-      memoryWindows.length > 0
-        ? applyMemoryWindows(attributed.value, memoryWindows)
+    const matchedWindow = findIndexedMemoryWindow(
+      indexedMemoryWindows,
+      attributed.value.addressValue,
+    );
+    const boardWindowId =
+      boardProfile !== null
+        ? (lookupBoardMemoryWindow(boardProfile, attributed.value.addressValue)
+            ?.id ?? null)
         : null;
-    if (
-      windowed !== null &&
-      findMemoryWindow(memoryWindows, attributed.value.addressValue) !== null
-    ) {
-      attributions.push(windowed);
+    if (boardWindowId !== null) recordMemoryWindowAccess(boardWindowId);
+    if (matchedWindow !== null && matchedWindow.id !== boardWindowId) {
+      recordMemoryWindowAccess(matchedWindow.id);
+    }
+    if (matchedWindow !== null) {
+      attributions.push(
+        applyMatchedMemoryWindow(attributed.value, matchedWindow),
+      );
       continue;
     }
     attributions.push(promoteTiedCatalogMmio(attributed.value, tiedLeaders));
@@ -529,12 +588,7 @@ export const reconstructHardwareFromReferences = (
     kind: item.kind,
     baseAddress: item.baseAddress,
     sizeBytes: item.sizeBytes,
-    accessCount: attributions.filter((attr) =>
-      boardProfile !== null &&
-      lookupBoardMemoryWindow(boardProfile, attr.addressValue)?.id === item.id
-        ? true
-        : findMemoryWindow(memoryWindows, attr.addressValue)?.id === item.id,
-    ).length,
+    accessCount: accessCountByWindowId.get(item.id) ?? 0,
     evidence: item.evidence,
   }));
 

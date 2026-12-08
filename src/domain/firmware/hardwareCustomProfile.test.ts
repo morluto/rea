@@ -304,12 +304,14 @@ describe("CMSIS-SVD parser", () => {
       mnemonic: "TIMC_CR1",
       name: "TIMC Control register 1",
       offset: 0n,
+      sizeBytes: 4,
     });
     const ccr2Hit = lookupCustomPeripheral(0x40000838n, parsed.value);
     expect(ccr2Hit?.kind === "matched" ? ccr2Hit.register : null).toEqual({
       mnemonic: "TIMC_CCR2",
       name: "TIMC Capture/compare register",
       offset: 0x38n,
+      sizeBytes: 4,
     });
     // Cluster at 0x100 + register at 0x00 => offset 0x100 (does NOT overwrite CR1 at 0x00)
     const chCfgHit = lookupCustomPeripheral(0x40000900n, parsed.value);
@@ -317,6 +319,7 @@ describe("CMSIS-SVD parser", () => {
       mnemonic: "TIMC_CH_CFG",
       name: "TIMC Channel config",
       offset: 0x100n,
+      sizeBytes: 4,
     });
   });
 
@@ -569,11 +572,13 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
       offset: 0n,
       mnemonic: `A[_${longSuffix}`,
       name: `A[ ${longSuffix}`,
+      sizeBytes: 4,
     });
     expect(parsed.value.peripherals[2]?.registers[0]).toEqual({
       offset: 0n,
       mnemonic: `B$_${longSuffix}`,
       name: `B$ ${longSuffix}`,
+      sizeBytes: 4,
     });
   });
 
@@ -983,6 +988,7 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
         offset: BigInt(19_999 * 4),
         mnemonic: "P0_R19999",
         name: "P0 Shared halfword",
+        sizeBytes: 2,
       });
     }
 
@@ -1223,11 +1229,13 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
       offset: 0n,
       mnemonic: "CHILD_R0",
       name: "CHILD Child R0",
+      sizeBytes: 4,
     });
     expect(hitR1?.kind === "matched" ? hitR1.register : null).toEqual({
       offset: 0x10n,
       mnemonic: "CHILD_R1",
       name: "CHILD Base R1",
+      sizeBytes: 4,
     });
   });
 
@@ -1366,5 +1374,224 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
     expect(
       aliasHit?.kind === "matched" ? aliasHit.register?.mnemonic : null,
     ).toBe("P0_ALIAS");
+  });
+
+  it("caches padded derivedFrom attributes across nested dim cluster expansions without quadratic trimming", () => {
+    const paddedRef = `${" ".repeat(256 * 1024)}R0`;
+    const start = performance.now();
+    const parsed = parseCmsisSvd(`
+      <device><name>PaddedDerivedSvd</name><peripherals>
+        <peripheral>
+          <name>P0</name>
+          <baseAddress>0x40000000</baseAddress>
+          <registers>
+            <cluster>
+              <dim>8</dim>
+              <dimIncrement>0x10000</dimIncrement>
+              <name>OUTER%s</name>
+              <addressOffset>0x0</addressOffset>
+              <cluster>
+                <dim>512</dim>
+                <dimIncrement>0x10</dimIncrement>
+                <name>INNER%s</name>
+                <addressOffset>0x0</addressOffset>
+                <register><name>R0</name><description>Base reg</description><addressOffset>0x0</addressOffset></register>
+                <register derivedFrom="${paddedRef}"><name>R1</name><addressOffset>0x4</addressOffset></register>
+              </cluster>
+            </cluster>
+          </registers>
+        </peripheral>
+      </peripherals></device>
+    `);
+    expect(performance.now() - start).toBeLessThan(2_000);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.peripherals[0]?.registers).toHaveLength(8_192);
+    const hit = lookupCustomPeripheral(0x4000_0004n, parsed.value);
+    expect(hit?.kind === "matched" ? hit.register?.name : null).toBe(
+      "P0 Base reg",
+    );
+  });
+
+  it("resolves dotted derivedFrom references to registers inherited or overridden by derived peripherals", () => {
+    const parsed = parseCmsisSvd(`
+      <device><name>InheritedDottedRefSvd</name><peripherals>
+        <peripheral>
+          <name>P0</name>
+          <baseAddress>0x40000000</baseAddress>
+          <registers>
+            <register><name>R0</name><description>From P0</description><addressOffset>0x0</addressOffset><size>16</size></register>
+            <register><name>R1</name><description>Original R1</description><addressOffset>0x4</addressOffset></register>
+          </registers>
+        </peripheral>
+        <peripheral derivedFrom="P0">
+          <name>P1</name>
+          <baseAddress>0x40001000</baseAddress>
+        </peripheral>
+        <peripheral derivedFrom="P0">
+          <name>P1_OVR</name>
+          <baseAddress>0x40002000</baseAddress>
+          <registers>
+            <register><name>R1</name><description>Overridden R1</description><addressOffset>0x4</addressOffset><size>8</size></register>
+          </registers>
+        </peripheral>
+        <peripheral>
+          <name>P2</name>
+          <baseAddress>0x40003000</baseAddress>
+          <registers>
+            <register derivedFrom="P1.R0"><name>COPY_INH</name><addressOffset>0x0</addressOffset></register>
+            <register derivedFrom="P1_OVR.R1"><name>COPY_OVR</name><addressOffset>0x4</addressOffset></register>
+          </registers>
+        </peripheral>
+      </peripherals></device>
+    `);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const inhHit = lookupCustomPeripheral(0x4000_3000n, parsed.value);
+    expect(inhHit?.kind === "matched" ? inhHit.register : null).toMatchObject({
+      mnemonic: "P2_COPY_INH",
+      name: "P2 From P0",
+      sizeBytes: 2,
+    });
+    const ovrHit = lookupCustomPeripheral(0x4000_3004n, parsed.value);
+    expect(ovrHit?.kind === "matched" ? ovrHit.register : null).toMatchObject({
+      mnemonic: "P2_COPY_OVR",
+      name: "P2 Overridden R1",
+      sizeBytes: 1,
+    });
+  });
+
+  it("indexes Devicetree ranges, caches repeated leaf translations, and bounds combined translation steps", () => {
+    const baseDt = sampleDevicetree();
+    const mkProp = (
+      name: string,
+      opts: {
+        cells?: number[];
+        strings?: string[];
+        reg?: { address: string; size: string }[];
+        bytes?: number;
+      },
+    ) =>
+      buildProp(name, {
+        bytes: opts.bytes ?? (opts.cells ? opts.cells.length * 4 : 0),
+        ...(opts.cells === undefined ? {} : { cells: opts.cells }),
+        ...(opts.strings === undefined ? {} : { strings: opts.strings }),
+        ...(opts.reg === undefined ? {} : { reg: opts.reg }),
+      });
+
+    // 1. Deep bus chain (64 ancestors x 1024 disjoint tuples each) + 1024 repeated leaf reg entries
+    const disjointCells: number[] = [];
+    for (let i = 0; i < 1024; i += 1) {
+      disjointCells.push(i * 0x1000, i * 0x1000, 0x1000);
+    }
+    const chainNodes: {
+      path: string;
+      parent: string | null;
+      offset: number;
+      properties: ReturnType<typeof mkProp>[];
+    }[] = [
+      {
+        path: "/",
+        parent: null,
+        offset: 0,
+        properties: [
+          mkProp("#address-cells", { cells: [1] }),
+          mkProp("#size-cells", { cells: [1] }),
+        ],
+      },
+    ];
+    let parentPath = "/";
+    for (let depth = 0; depth < 64; depth += 1) {
+      const p = parentPath === "/" ? `/b${depth}` : `${parentPath}/b${depth}`;
+      chainNodes.push({
+        path: p,
+        parent: parentPath,
+        offset: (depth + 1) * 64,
+        properties: [
+          mkProp("#address-cells", { cells: [1] }),
+          mkProp("#size-cells", { cells: [1] }),
+          mkProp("ranges", { cells: disjointCells }),
+        ],
+      });
+      parentPath = p;
+    }
+    const repeatedRegs = Array.from({ length: 1024 }, () => ({
+      address: `0x${(1023 * 0x1000).toString(16)}`,
+      size: "0x100",
+    }));
+    chainNodes.push({
+      path: `${parentPath}/leaf@3ff000`,
+      parent: parentPath,
+      offset: 9000,
+      properties: [
+        mkProp("compatible", { strings: ["vendor,leaf"] }),
+        mkProp("reg", { reg: repeatedRegs }),
+      ],
+    });
+
+    const mkDt = (nodes: typeof chainNodes) => ({
+      ...baseDt,
+      nodes,
+      coverage: {
+        ...baseDt.coverage,
+        examined_nodes: nodes.length,
+      },
+    });
+
+    const t0 = performance.now();
+    const fastRes = hardwareProfileFromDevicetree(mkDt(chainNodes));
+    expect(performance.now() - t0).toBeLessThan(1_000);
+    expect(fastRes.ok).toBe(true);
+    if (fastRes.ok) {
+      expect(fastRes.value.peripherals).toHaveLength(1024);
+      expect(fastRes.value.peripherals[0]?.baseAddress).toBe("0x3ff000");
+    }
+
+    // 2. Overlapping pathological ranges with distinct reg addresses fail closed under the step budget.
+    const overlapCells: number[] = [];
+    for (let i = 0; i < 1000; i += 1) {
+      overlapCells.push(0x0, 0x1000_0000, 0x1000_0000);
+    }
+    const distinctRegs = Array.from({ length: 100 }, (_, i) => ({
+      address: `0x${(i * 0x100).toString(16)}`,
+      size: "0x100",
+    }));
+    const overlapNodes = [
+      {
+        path: "/",
+        parent: null,
+        offset: 0,
+        properties: [
+          mkProp("#address-cells", { cells: [1] }),
+          mkProp("#size-cells", { cells: [1] }),
+        ],
+      },
+      {
+        path: "/soc",
+        parent: "/",
+        offset: 64,
+        properties: [
+          mkProp("#address-cells", { cells: [1] }),
+          mkProp("#size-cells", { cells: [1] }),
+          mkProp("ranges", { cells: overlapCells }),
+        ],
+      },
+      {
+        path: "/soc/dev@0",
+        parent: "/soc",
+        offset: 128,
+        properties: [
+          mkProp("compatible", { strings: ["vendor,dev"] }),
+          mkProp("reg", { reg: distinctRegs }),
+        ],
+      },
+    ];
+    const t1 = performance.now();
+    const boundedRes = hardwareProfileFromDevicetree(mkDt(overlapNodes));
+    expect(performance.now() - t1).toBeLessThan(1_000);
+    expect(boundedRes.ok).toBe(false);
+    if (!boundedRes.ok) {
+      expect(boundedRes.error).toContain("step allowance");
+    }
   });
 });

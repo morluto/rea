@@ -140,22 +140,55 @@ export const attributeHardwareAccess = (
     (directCustomMatch === null && customProfile != null && platform != null
       ? resolveSocRegisterAliasTarget(addressValue, platform)
       : null);
+  const bitbandTargetByte =
+    rawAliasTarget?.kind === "bitband"
+      ? (rawAliasTarget.targetByteAddressValue ??
+        rawAliasTarget.canonicalAddressValue)
+      : null;
   const canonicalCustomMatch =
     directCustomMatch === null &&
     customProfile != null &&
     rawAliasTarget !== null
       ? lookupCustomPeripheral(
-          rawAliasTarget.canonicalAddressValue,
+          bitbandTargetByte ?? rawAliasTarget.canonicalAddressValue,
           customProfile,
+          bitbandTargetByte !== null
+            ? { matchContainingRegister: true }
+            : undefined,
         )
       : null;
   const customMatch = directCustomMatch ?? canonicalCustomMatch;
-  const effectiveLookupAddress =
+  let customAliasCanonicalValue: bigint | null = null;
+  let customAliasBit: number | null = rawAliasTarget?.bit ?? null;
+  if (
     directCustomMatch === null &&
     canonicalCustomMatch !== null &&
     rawAliasTarget !== null
-      ? rawAliasTarget.canonicalAddressValue
-      : addressValue;
+  ) {
+    if (
+      bitbandTargetByte !== null &&
+      canonicalCustomMatch.kind === "matched" &&
+      canonicalCustomMatch.register !== null
+    ) {
+      customAliasCanonicalValue =
+        canonicalCustomMatch.peripheral.baseAddressValue +
+        canonicalCustomMatch.register.offset;
+      customAliasBit =
+        Number((bitbandTargetByte - customAliasCanonicalValue) * 8n) +
+        (rawAliasTarget.bitInByte ?? 0);
+    } else if (
+      bitbandTargetByte !== null &&
+      canonicalCustomMatch.kind === "matched" &&
+      canonicalCustomMatch.peripheral.registers.length > 0
+    ) {
+      customAliasCanonicalValue = bitbandTargetByte;
+      customAliasBit = rawAliasTarget.bitInByte ?? 0;
+    } else {
+      customAliasCanonicalValue = rawAliasTarget.canonicalAddressValue;
+      customAliasBit = rawAliasTarget.bit;
+    }
+  }
+  const effectiveLookupAddress = customAliasCanonicalValue ?? addressValue;
   const directSocPeripheral =
     customMatch === null && platform != null
       ? lookupSocPeripheral(canonicalAddress, platform)
@@ -244,12 +277,14 @@ export const attributeHardwareAccess = (
           : registerNameBasis(false);
 
   const registerAlias: HardwareRegisterAlias | null =
-    canonicalCustomMatch !== null && rawAliasTarget !== null
+    canonicalCustomMatch !== null &&
+    rawAliasTarget !== null &&
+    customAliasCanonicalValue !== null
       ? {
           kind: rawAliasTarget.kind,
-          canonicalAddress: rawAliasTarget.canonicalAddress,
+          canonicalAddress: `0x${customAliasCanonicalValue.toString(16)}`,
           registerOffset: `0x${blockOffsetValue.toString(16)}`,
-          bit: rawAliasTarget.bit,
+          bit: customAliasBit,
         }
       : aliasMatch === null
         ? null

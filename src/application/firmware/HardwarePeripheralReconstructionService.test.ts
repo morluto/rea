@@ -1990,4 +1990,47 @@ describe("overlapping custom profile MMIO windows", () => {
       "0x42000000",
     ]);
   });
+
+  it("counts memory window accesses in a single indexed pass across 4,096 Devicetree memory windows", () => {
+    const memoryWindows = Array.from({ length: 4_096 }, (_, idx) => {
+      const base = 0x2000_0000n + BigInt(idx) * 0x1000n;
+      return {
+        id: `/memory#${idx}`,
+        name: `/memory#${idx}`,
+        kind: "sram" as const,
+        baseAddress: `0x${base.toString(16)}`,
+        baseAddressValue: base,
+        sizeBytes: 0x1000,
+        evidence: "test",
+      };
+    });
+    const lastWindowBase = 0x2000_0000n + 4_095n * 0x1000n;
+    const refs = Array.from({ length: 64 }, (_, idx) => ({
+      target_address: `0x${(lastWindowBase + BigInt(idx * 4)).toString(16)}`,
+      read: true,
+    }));
+    const customProfile = {
+      id: "many-memory-windows",
+      sourceKind: "devicetree" as const,
+      sourceSha256: null,
+      model: "many-memory-windows",
+      memory: memoryWindows,
+      peripherals: [],
+      devices: [],
+      limitations: [],
+    };
+    const start = performance.now();
+    const out = reconstructHardwareFromReferences(
+      refs,
+      "cortex-m",
+      "sram_probe",
+      null,
+      null,
+      { customProfile },
+    );
+    expect(performance.now() - start).toBeLessThan(500);
+    expect(out.boardMemory).toHaveLength(4_096);
+    expect(out.boardMemory[4_095]?.accessCount).toBe(64);
+    expect(out.boardMemory[0]?.accessCount).toBe(0);
+  });
 });

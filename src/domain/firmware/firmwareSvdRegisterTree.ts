@@ -1,9 +1,10 @@
 import type { Element } from "@xmldom/xmldom";
 import { malformedInput } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
-import { isXmlElement, xmlTrimmedAttribute } from "../xmlDocument.js";
+import { isXmlElement } from "../xmlDocument.js";
 import {
   lookupSvdDerivedTarget,
+  resolvePeripheralMergedChildren,
   type DerivedLookupContext,
 } from "./firmwareSvdDerivedLookup.js";
 import {
@@ -18,6 +19,7 @@ import {
   normalizedSvdDescription,
   projectedSvdDimNameLength,
   readCachedSvdBitWidth,
+  readCachedSvdDerivedFrom,
   readCachedSvdDimSpec,
   readCachedSvdItemIdentity,
   resolveSvdDimTokens,
@@ -68,6 +70,8 @@ const walkDerivedChain = (spec: {
   while (nextRef !== null) {
     const stepErr = ctx.budgets.chargeSteps(1);
     if (stepErr !== null) return err(stepErr);
+    const refCharErr = ctx.budgets.chargeChars(nextRef.length);
+    if (refCharErr !== null) return err(refCharErr);
     if (chain.length > SVD_CLUSTER_DEPTH_LIMIT) {
       return err(
         malformedInput(
@@ -105,7 +109,7 @@ const walkDerivedChain = (spec: {
       element: hit.element,
       crossedInstanceBefore: crossedInstance,
     });
-    nextRef = xmlTrimmedAttribute(hit.element, "derivedFrom");
+    nextRef = readCachedSvdDerivedFrom(hit.element, ctx.caches);
     if (nextRef === null) break;
 
     if (
@@ -124,11 +128,16 @@ const walkDerivedChain = (spec: {
     }
     const nextRoot = getOwningRegistersRoot(hit.element, ctx.caches);
     if (nextRoot !== null) {
-      const nextRootRes = getPrunedSvdTreeChildren(
-        nextRoot,
-        ctx.caches,
-        ctx.budgets.chargeSteps,
-      );
+      const nextRootRes =
+        nextRoot.parentNode !== null &&
+        isXmlElement(nextRoot.parentNode) &&
+        nextRoot.parentNode.localName === "peripheral"
+          ? resolvePeripheralMergedChildren(nextRoot.parentNode, ctx)
+          : getPrunedSvdTreeChildren(
+              nextRoot,
+              ctx.caches,
+              ctx.budgets.chargeSteps,
+            );
       if (!nextRootRes.ok) return nextRootRes;
       scopeRootChildren = nextRootRes.value;
     }
@@ -149,7 +158,7 @@ const resolveTreeTemplate = (
   rawName: string,
   ctx: DerivedLookupContext,
 ): Result<ResolvedTreeTemplate, SvdTreeParseError> => {
-  const firstDerived = xmlTrimmedAttribute(itemEl, "derivedFrom");
+  const firstDerived = readCachedSvdDerivedFrom(itemEl, ctx.caches);
   if (firstDerived === null) {
     const childrenRes =
       tag === "cluster"

@@ -91,6 +91,8 @@ export interface SocRegisterAliasTarget {
   readonly canonicalAddress: string;
   readonly canonicalAddressValue: bigint;
   readonly bit: number | null;
+  readonly targetByteAddressValue?: bigint;
+  readonly bitInByte?: number;
 }
 
 export interface SocRegisterAliasResolution extends SocRegisterAliasTarget {
@@ -239,6 +241,8 @@ export const resolveSocRegisterAliasTarget = (
       canonicalAddress: `0x${canonicalValue.toString(16)}`,
       canonicalAddressValue: canonicalValue,
       bit,
+      targetByteAddressValue: byteAddress,
+      bitInByte,
     };
   }
 

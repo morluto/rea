@@ -1,9 +1,11 @@
 import type { Element } from "@xmldom/xmldom";
-import { ok, type Result } from "../result.js";
+import { err, ok, type Result } from "../result.js";
 import {
   findIndexedSvdElementByName,
   getPeripheralRegistersEl,
   getPrunedSvdTreeChildren,
+  mergeSvdTreeChildren,
+  readCachedSvdDerivedFrom,
   type SvdLookupHit,
   type SvdTreeBudgets,
   type SvdTreeCaches,
@@ -18,13 +20,99 @@ export interface DerivedLookupContext {
   readonly caches: SvdTreeCaches;
 }
 
+/**
+ * Resolve a `<peripheral>` element's effective register/cluster declaration
+ * list by merging its inherited `derivedFrom` ancestor declarations with its
+ * own child overrides once and memoizing the result per peripheral element.
+ */
+export const resolvePeripheralMergedChildren = (
+  startPeripheral: Element,
+  ctx: Pick<DerivedLookupContext, "peripheralElements" | "budgets" | "caches">,
+): Result<readonly Element[], SvdTreeParseError> => {
+  const cached = ctx.caches.peripheralMergedChildrenCache.get(startPeripheral);
+  if (cached !== undefined) return ok(cached);
+
+  const chain: Element[] = [];
+  const inChain = new Set<Element>();
+  let cursor: Element | undefined = startPeripheral;
+  while (
+    cursor !== undefined &&
+    !ctx.caches.peripheralMergedChildrenCache.has(cursor)
+  ) {
+    if (inChain.has(cursor)) break;
+    inChain.add(cursor);
+    chain.push(cursor);
+    const parentRef = readCachedSvdDerivedFrom(cursor, ctx.caches);
+    if (parentRef === null) break;
+    const stepErr = ctx.budgets.chargeSteps(1);
+    if (stepErr !== null) return err(stepErr);
+    const parentHit = findIndexedSvdElementByName(
+      ctx.peripheralElements,
+      parentRef,
+      ctx.budgets,
+      ctx.caches,
+    );
+    if (!parentHit.ok) return parentHit;
+    cursor = parentHit.value?.element;
+  }
+
+  for (let idx = chain.length - 1; idx >= 0; idx -= 1) {
+    const pEl = chain[idx]!;
+    const parentRef = readCachedSvdDerivedFrom(pEl, ctx.caches);
+    let inherited: readonly Element[] = [];
+    if (parentRef !== null) {
+      const parentHit = findIndexedSvdElementByName(
+        ctx.peripheralElements,
+        parentRef,
+        ctx.budgets,
+        ctx.caches,
+      );
+      if (!parentHit.ok) return parentHit;
+      if (parentHit.value !== undefined) {
+        inherited =
+          ctx.caches.peripheralMergedChildrenCache.get(
+            parentHit.value.element,
+          ) ?? [];
+      }
+    }
+    const regsEl = getPeripheralRegistersEl(pEl, ctx.caches);
+    let ownChildren: readonly Element[] = [];
+    if (regsEl !== undefined) {
+      const ownRes = getPrunedSvdTreeChildren(
+        regsEl,
+        ctx.caches,
+        ctx.budgets.chargeSteps,
+      );
+      if (!ownRes.ok) return ownRes;
+      ownChildren = ownRes.value;
+    }
+    const mergedRes =
+      ownChildren.length === 0
+        ? ok(inherited)
+        : inherited.length === 0
+          ? ok(ownChildren)
+          : mergeSvdTreeChildren(
+              inherited,
+              ownChildren,
+              ctx.budgets.chargeSteps,
+              ctx.caches,
+            );
+    if (!mergedRes.ok) return mergedRes;
+    ctx.caches.peripheralMergedChildrenCache.set(pEl, mergedRes.value);
+  }
+
+  return ok(
+    ctx.caches.peripheralMergedChildrenCache.get(startPeripheral) ?? [],
+  );
+};
+
 const resolveScopedRootElement = (
   firstPart: string,
   hasMoreParts: boolean,
   ctx: DerivedLookupContext,
 ): Result<
   | { readonly kind: "hit"; readonly hit: SvdLookupHit }
-  | { readonly kind: "container"; readonly container: Element }
+  | { readonly kind: "children"; readonly children: readonly Element[] }
   | { readonly kind: "none" },
   SvdTreeParseError
 > => {
@@ -36,11 +124,13 @@ const resolveScopedRootElement = (
   );
   if (!sibHit.ok) return sibHit;
   if (sibHit.value?.element.localName === "cluster") {
-    return ok(
-      hasMoreParts
-        ? { kind: "container", container: sibHit.value.element }
-        : { kind: "hit", hit: sibHit.value },
+    if (!hasMoreParts) return ok({ kind: "hit", hit: sibHit.value });
+    const chRes = getPrunedSvdTreeChildren(
+      sibHit.value.element,
+      ctx.caches,
+      ctx.budgets.chargeSteps,
     );
+    return chRes.ok ? ok({ kind: "children", children: chRes.value }) : chRes;
   }
   if (ctx.rootChildren !== ctx.currentChildren) {
     const rootFirst = findIndexedSvdElementByName(
@@ -51,11 +141,13 @@ const resolveScopedRootElement = (
     );
     if (!rootFirst.ok) return rootFirst;
     if (rootFirst.value?.element.localName === "cluster") {
-      return ok(
-        hasMoreParts
-          ? { kind: "container", container: rootFirst.value.element }
-          : { kind: "hit", hit: rootFirst.value },
+      if (!hasMoreParts) return ok({ kind: "hit", hit: rootFirst.value });
+      const chRes = getPrunedSvdTreeChildren(
+        rootFirst.value.element,
+        ctx.caches,
+        ctx.budgets.chargeSteps,
       );
+      return chRes.ok ? ok({ kind: "children", children: chRes.value }) : chRes;
     }
   }
   const periphHit = findIndexedSvdElementByName(
@@ -65,14 +157,16 @@ const resolveScopedRootElement = (
     ctx.caches,
   );
   if (!periphHit.ok) return periphHit;
-  const regsEl =
-    periphHit.value === undefined
-      ? undefined
-      : getPeripheralRegistersEl(periphHit.value.element, ctx.caches);
+  if (periphHit.value === undefined) return ok({ kind: "none" });
+  const mergedRes = resolvePeripheralMergedChildren(
+    periphHit.value.element,
+    ctx,
+  );
+  if (!mergedRes.ok) return mergedRes;
   return ok(
-    regsEl === undefined
+    mergedRes.value.length === 0
       ? { kind: "none" }
-      : { kind: "container", container: regsEl },
+      : { kind: "children", children: mergedRes.value },
   );
 };
 
@@ -106,16 +200,10 @@ export const lookupSvdDerivedTarget = (
   if (startRes.value.kind === "none") return ok(null);
   if (startRes.value.kind === "hit") return ok(startRes.value.hit);
 
-  let cursorEl = startRes.value.container;
+  let currentChildren = startRes.value.children;
   for (let idx = 1; idx < parts.length; idx += 1) {
-    const childrenRes = getPrunedSvdTreeChildren(
-      cursorEl,
-      ctx.caches,
-      ctx.budgets.chargeSteps,
-    );
-    if (!childrenRes.ok) return childrenRes;
     const hit = findIndexedSvdElementByName(
-      childrenRes.value,
+      currentChildren,
       parts[idx]!,
       ctx.budgets,
       ctx.caches,
@@ -124,7 +212,13 @@ export const lookupSvdDerivedTarget = (
     if (hit.value === undefined) return ok(null);
     if (idx < parts.length - 1) {
       if (hit.value.element.localName !== "cluster") return ok(null);
-      cursorEl = hit.value.element;
+      const childrenRes = getPrunedSvdTreeChildren(
+        hit.value.element,
+        ctx.caches,
+        ctx.budgets.chargeSteps,
+      );
+      if (!childrenRes.ok) return childrenRes;
+      currentChildren = childrenRes.value;
     } else {
       return ok(hit.value);
     }

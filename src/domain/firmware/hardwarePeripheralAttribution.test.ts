@@ -407,4 +407,80 @@ describe("Canonical alias resolution against custom SVD profiles", () => {
       "0x42000000",
     ]);
   });
+
+  it("preserves exact byte address and register width for Cortex-M bit-band aliases on sub-word SVD registers", () => {
+    const subwordSvd = parseCmsisSvd(`
+      <device>
+        <name>SubwordMcu</name>
+        <peripherals>
+          <peripheral>
+            <name>BYTE_PERIPH</name>
+            <groupName>APB1</groupName>
+            <baseAddress>0x40000000</baseAddress>
+            <addressBlock><offset>0</offset><size>0x100</size><usage>registers</usage></addressBlock>
+            <registers>
+              <register><name>R0</name><description>Byte register 0</description><addressOffset>0x0</addressOffset><size>8</size></register>
+              <register><name>R1</name><description>Byte register 1</description><addressOffset>0x1</addressOffset><size>8</size></register>
+              <register><name>CR</name><description>Word control register</description><addressOffset>0x4</addressOffset><size>32</size></register>
+            </registers>
+          </peripheral>
+        </peripherals>
+      </device>
+    `);
+    expect(subwordSvd.ok).toBe(true);
+    if (!subwordSvd.ok) return;
+
+    // 0x42000020 targets byte 0x40000001 bit 0 -> must resolve to R1 bit 0, NOT R0 bit 8.
+    const r1Bit0 = attributeHardwareAccess(
+      { target_address: "0x42000020", write: true },
+      "cortex-m",
+      "stm32f4",
+      subwordSvd.value,
+    );
+    expect(r1Bit0.ok).toBe(true);
+    if (!r1Bit0.ok) return;
+    expect(r1Bit0.value.registerMnemonic).toBe("BYTE_PERIPH_R1");
+    expect(r1Bit0.value.registerBasis).toBe("explicit_profile");
+    expect(r1Bit0.value.peripheralBlockOffset).toBe("0x1");
+    expect(r1Bit0.value.registerAlias).toEqual({
+      kind: "bitband",
+      canonicalAddress: "0x40000001",
+      registerOffset: "0x1",
+      bit: 0,
+    });
+
+    // Control: 32-bit CR at 0x40000004 still captures byte 0x40000005 bit 0 as CR bit 8 (alias 0x420000a0).
+    const crBit8 = attributeHardwareAccess(
+      { target_address: "0x420000a0", write: true },
+      "cortex-m",
+      "stm32f4",
+      subwordSvd.value,
+    );
+    expect(crBit8.ok).toBe(true);
+    if (!crBit8.ok) return;
+    expect(crBit8.value.registerMnemonic).toBe("BYTE_PERIPH_CR");
+    expect(crBit8.value.registerAlias).toEqual({
+      kind: "bitband",
+      canonicalAddress: "0x40000004",
+      registerOffset: "0x4",
+      bit: 8,
+    });
+
+    // Gap byte 0x40000002 (alias 0x42000040) after 8-bit R1 must not be misnamed as R0 or R1.
+    const gapByte = attributeHardwareAccess(
+      { target_address: "0x42000040", write: true },
+      "cortex-m",
+      "stm32f4",
+      subwordSvd.value,
+    );
+    expect(gapByte.ok).toBe(true);
+    if (!gapByte.ok) return;
+    expect(gapByte.value.registerMnemonic).toBeNull();
+    expect(gapByte.value.registerAlias).toEqual({
+      kind: "bitband",
+      canonicalAddress: "0x40000002",
+      registerOffset: "0x2",
+      bit: 0,
+    });
+  });
 });

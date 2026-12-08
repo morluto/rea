@@ -5,6 +5,7 @@ import {
   isXmlElement,
   xmlFirstChildNamed,
   xmlFirstChildTrimmedText,
+  xmlTrimmedAttribute,
 } from "../xmlDocument.js";
 import { stripSvdLeadingZeros } from "./firmwareMmio.js";
 
@@ -208,11 +209,13 @@ export interface SvdTreeCaches {
   readonly registersRootCache: WeakMap<Element, Element | null>;
   readonly peripheralNameCache: WeakMap<Element, string | null>;
   readonly peripheralRegistersCache: WeakMap<Element, Element | null>;
+  readonly peripheralMergedChildrenCache: WeakMap<Element, readonly Element[]>;
   readonly elementIndexCache: WeakMap<readonly Element[], SvdElementNameIndex>;
   readonly itemIdentityCache: WeakMap<Element, SvdTreeItemIdentity>;
   readonly dimSpecCache: WeakMap<Element, SvdDimParseOutcome>;
   readonly bitWidthCache: WeakMap<Element, number | null>;
   readonly hasOwnDimIndexCache: WeakMap<Element, boolean>;
+  readonly derivedFromCache: WeakMap<Element, string | null>;
 }
 
 export const createSvdTreeCaches = (): SvdTreeCaches => ({
@@ -222,12 +225,27 @@ export const createSvdTreeCaches = (): SvdTreeCaches => ({
   registersRootCache: new WeakMap(),
   peripheralNameCache: new WeakMap(),
   peripheralRegistersCache: new WeakMap(),
+  peripheralMergedChildrenCache: new WeakMap(),
   elementIndexCache: new WeakMap(),
   itemIdentityCache: new WeakMap(),
   dimSpecCache: new WeakMap(),
   bitWidthCache: new WeakMap(),
   hasOwnDimIndexCache: new WeakMap(),
+  derivedFromCache: new WeakMap(),
 });
+
+/** Read and cache the trimmed `derivedFrom` attribute once per XML element. */
+export const readCachedSvdDerivedFrom = (
+  element: Element,
+  caches: SvdTreeCaches,
+): string | null => {
+  if (caches.derivedFromCache.has(element)) {
+    return caches.derivedFromCache.get(element) ?? null;
+  }
+  const value = xmlTrimmedAttribute(element, "derivedFrom");
+  caches.derivedFromCache.set(element, value);
+  return value;
+};
 
 /** Read and cache `<name>` and `<addressOffset>` once per `<register>`/`<cluster>` element. */
 export const readCachedSvdItemIdentity = (

@@ -10,7 +10,6 @@ import {
   xmlChildrenNamed,
   xmlFirstChildNamed,
   xmlFirstChildTrimmedText,
-  xmlTrimmedAttribute,
 } from "../xmlDocument.js";
 import {
   DEFAULT_SVD_EXPANDED_CHARS,
@@ -27,6 +26,7 @@ import {
   parseSvdBitWidth,
   projectedSvdDimNameLength,
   readCachedSvdBitWidth,
+  readCachedSvdDerivedFrom,
   readCachedSvdDimSpec,
   resolveSvdDimTokens,
   type SvdExpandedRegister,
@@ -58,6 +58,7 @@ export interface SvdPeripheralBlock {
   readonly hasDeclaredAddressBlocks?: boolean;
   readonly rawAddressBlocks?: readonly SvdAddressBlockRange[];
   readonly expandedRegisters?: readonly SvdExpandedRegister[];
+  readonly defaultSizeBits?: number;
   readonly inferredByteSpan?: bigint;
 }
 
@@ -517,7 +518,7 @@ export const parseSvdPeripheralMap = (
       ownRegChildren = prunedRes.value;
     }
 
-    const derivedFrom = xmlTrimmedAttribute(pEl, "derivedFrom");
+    const derivedFrom = readCachedSvdDerivedFrom(pEl, caches);
     const ownSizeBits = readCachedSvdBitWidth(pEl, caches);
     const step = dimSpec?.dimIncrement ?? 0n;
 
@@ -745,6 +746,7 @@ export const parseSvdPeripheralMap = (
             hasDeclaredAddressBlocks: layout.hasDeclaredAddressBlocks,
             rawAddressBlocks: layout.rawAddressBlocks ?? [],
             expandedRegisters: layout.expandedRegisters,
+            defaultSizeBits: layout.defaultBits,
             inferredByteSpan: layout.inferredByteSpan,
           }
         : {}),

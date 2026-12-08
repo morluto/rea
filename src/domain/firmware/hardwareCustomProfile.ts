@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { Budget } from "../budget.js";
+import { compositeKey } from "../unicodeCodePointOrder.js";
 import type {
   BoardDeviceAttachment,
   BoardMemoryWindow,
@@ -22,6 +24,7 @@ export interface CustomPeripheralRegister {
   readonly offset: bigint;
   readonly mnemonic: string;
   readonly name: string;
+  readonly sizeBytes?: number;
 }
 
 export interface CustomPeripheralAddressBlock {
@@ -63,6 +66,7 @@ const customPeripheralRegisterSchema = z.strictObject({
   offset: z.bigint().nonnegative(),
   mnemonic: z.string().min(1),
   name: z.string().min(1),
+  sizeBytes: z.number().int().positive().optional(),
 });
 
 const customPeripheralAddressBlockSchema = z.strictObject({
@@ -179,24 +183,95 @@ export const formatAmbiguousPeripheralCandidates = (
   return formatted;
 };
 
+interface IndexedRegisterSpan {
+  readonly start: bigint;
+  readonly end: bigint;
+  prefixMaxEnd: bigint;
+  readonly order: number;
+  readonly register: CustomPeripheralRegister;
+}
+
+interface CachedPeripheralRegisterIndex {
+  readonly exact: ReadonlyMap<string, CustomPeripheralRegister>;
+  readonly spans: readonly IndexedRegisterSpan[];
+}
+
 const peripheralRegisterIndexCache = new WeakMap<
   CustomPeripheralWindow,
-  ReadonlyMap<string, CustomPeripheralRegister>
+  CachedPeripheralRegisterIndex
 >();
 
 const indexedPeripheralRegisters = (
   peripheral: CustomPeripheralWindow,
-): ReadonlyMap<string, CustomPeripheralRegister> => {
+): CachedPeripheralRegisterIndex => {
   const cached = peripheralRegisterIndexCache.get(peripheral);
   if (cached !== undefined) return cached;
-  const built = new Map<string, CustomPeripheralRegister>();
-  for (const entry of peripheral.registers) {
+  const exact = new Map<string, CustomPeripheralRegister>();
+  const spans: IndexedRegisterSpan[] = [];
+  for (let order = 0; order < peripheral.registers.length; order += 1) {
+    const entry = peripheral.registers[order]!;
     const key = entry.offset.toString(16);
     // CMSIS-SVD alternate registers may share an addressOffset; primary declaration wins.
-    if (!built.has(key)) built.set(key, entry);
+    if (!exact.has(key)) {
+      exact.set(key, entry);
+      const width = BigInt(entry.sizeBytes ?? 4);
+      spans.push({
+        start: entry.offset,
+        end: entry.offset + width,
+        prefixMaxEnd: 0n,
+        order,
+        register: entry,
+      });
+    }
   }
+  spans.sort((a, b) =>
+    a.start !== b.start ? (a.start < b.start ? -1 : 1) : a.order - b.order,
+  );
+  let maxEnd = 0n;
+  for (const span of spans) {
+    if (span.end > maxEnd) maxEnd = span.end;
+    span.prefixMaxEnd = maxEnd;
+  }
+  const built: CachedPeripheralRegisterIndex = { exact, spans };
   peripheralRegisterIndexCache.set(peripheral, built);
   return built;
+};
+
+/**
+ * Look up the custom peripheral register covering `byteOffset`, checking an
+ * exact offset hit first and falling back to the primary register whose
+ * declared byte width `[offset, offset + sizeBytes)` contains `byteOffset`.
+ */
+export const lookupCustomPeripheralRegisterAtByte = (
+  peripheral: CustomPeripheralWindow,
+  byteOffset: bigint,
+): CustomPeripheralRegister | null => {
+  const index = indexedPeripheralRegisters(peripheral);
+  const exactHit = index.exact.get(byteOffset.toString(16));
+  if (exactHit !== undefined) return exactHit;
+  const { spans } = index;
+  if (spans.length === 0) return null;
+  let lo = 0;
+  let hi = spans.length - 1;
+  let candidateIdx = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (spans[mid]!.start <= byteOffset) {
+      candidateIdx = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  let best: IndexedRegisterSpan | undefined;
+  for (let i = candidateIdx; i >= 0; i -= 1) {
+    const span = spans[i]!;
+    if (span.prefixMaxEnd <= byteOffset) break;
+    if (byteOffset < span.end) {
+      if (best === undefined || span.order < best.order) best = span;
+    }
+  }
+  return best?.register ?? null;
 };
 
 interface IndexedCustomInterval {
@@ -312,13 +387,16 @@ const buildCustomProfileIndex = (
 const materializeWindowMatch = (
   address: bigint,
   match: ResolvedWindowSpanMatch,
+  matchContainingRegister: boolean,
 ): CustomPeripheralLookupResult | null => {
   if (match.kind === "none") return null;
   if (match.kind === "ambiguous") return match.result;
   const offset = address - match.peripheral.baseAddressValue;
-  const register =
-    indexedPeripheralRegisters(match.peripheral).get(offset.toString(16)) ??
-    null;
+  const register = matchContainingRegister
+    ? lookupCustomPeripheralRegisterAtByte(match.peripheral, offset)
+    : (indexedPeripheralRegisters(match.peripheral).exact.get(
+        offset.toString(16),
+      ) ?? null);
   return {
     kind: "matched",
     peripheral: match.peripheral,
@@ -465,28 +543,35 @@ const scanCustomIntervalsForAddress = (
 export const lookupCustomPeripheral = (
   address: bigint,
   profile: CustomHardwareProfile,
+  options?: { readonly matchContainingRegister?: boolean },
 ): CustomPeripheralLookupResult | null => {
   if (profile.peripherals.length === 0) return null;
+  const matchContaining = options?.matchContainingRegister === true;
   const index = buildCustomProfileIndex(profile);
   const { intervals } = index;
   if (intervals.length === 0) return null;
 
-  if (index.addressCache.has(address)) {
+  if (!matchContaining && index.addressCache.has(address)) {
     return index.addressCache.get(address) ?? null;
   }
   for (let i = index.spanCache.length - 1; i >= 0; i -= 1) {
     const span = index.spanCache[i]!;
     if (address >= span.start && address < span.end) {
-      return rememberCustomMatch(
-        index,
+      const materialized = materializeWindowMatch(
         address,
-        materializeWindowMatch(address, span.match),
+        span.match,
+        matchContaining,
       );
+      return matchContaining
+        ? materialized
+        : rememberCustomMatch(index, address, materialized);
     }
   }
 
   const candidateIdx = findRightmostCandidateIndex(intervals, address);
-  if (candidateIdx < 0) return rememberCustomMatch(index, address, null);
+  if (candidateIdx < 0) {
+    return matchContaining ? null : rememberCustomMatch(index, address, null);
+  }
 
   const scanned = scanCustomIntervalsForAddress(
     intervals,
@@ -503,17 +588,23 @@ export const lookupCustomPeripheral = (
       match: scanned.match,
     });
   }
-  return rememberCustomMatch(
-    index,
+  const materialized = materializeWindowMatch(
     address,
-    materializeWindowMatch(address, scanned.match),
+    scanned.match,
+    matchContaining,
   );
+  return matchContaining
+    ? materialized
+    : rememberCustomMatch(index, address, materialized);
 };
 
 interface RangeTuple {
   readonly childStart: bigint;
+  readonly childEnd: bigint;
+  prefixMaxEnd: bigint;
   readonly parentStart: bigint;
   readonly length: bigint;
+  readonly order: number;
 }
 
 type BusMapping =
@@ -527,6 +618,10 @@ const MAX_NUMERIC_LITERAL_CHARS = 128;
 const MAX_FDT_CELL_WIDTH = 4;
 const MAX_FDT_RANGE_CELLS = 4096;
 const MAX_FDT_DEPTH = 256;
+// Bounds combined ancestor-hop and range-tuple checks across all reg entries in one Devicetree.
+const MAX_FDT_TRANSLATION_STEPS = 65_536;
+// not-an-allowance: bounded memoization table for repeated Devicetree (parent, addr, size) translations
+const FDT_TRANSLATION_CACHE_CAPACITY = 8_192;
 
 const parseUnsignedBigInt = (raw: string | null): bigint | null => {
   if (raw === null) return null;
@@ -764,17 +859,81 @@ const parseBusMapping = (
     cells !== null
       ? readUintCells(cells, offset, count)
       : readHexCells(ranges.hex, offset, count);
-  for (let cell = 0; cell < totalCells; cell += tupleCells) {
+  for (
+    let cell = 0, order = 0;
+    cell < totalCells;
+    cell += tupleCells, order += 1
+  ) {
+    const childStart = readRangeCells(cell, childAddrCells);
+    const parentStart = readRangeCells(cell + childAddrCells, parentAddrCells);
+    const length = readRangeCells(
+      cell + childAddrCells + parentAddrCells,
+      childSizeCells,
+    );
     tuples.push({
-      childStart: readRangeCells(cell, childAddrCells),
-      parentStart: readRangeCells(cell + childAddrCells, parentAddrCells),
-      length: readRangeCells(
-        cell + childAddrCells + parentAddrCells,
-        childSizeCells,
-      ),
+      childStart,
+      childEnd: childStart + length,
+      prefixMaxEnd: 0n,
+      parentStart,
+      length,
+      order,
     });
   }
+  tuples.sort((a, b) =>
+    a.childStart !== b.childStart
+      ? a.childStart < b.childStart
+        ? -1
+        : 1
+      : a.order - b.order,
+  );
+  let maxEnd = 0n;
+  for (const tuple of tuples) {
+    if (tuple.childEnd > maxEnd) maxEnd = tuple.childEnd;
+    tuple.prefixMaxEnd = maxEnd;
+  }
   return { kind: "translated", tuples };
+};
+
+type BusTranslationOutcome =
+  | { readonly kind: "ok"; readonly address: bigint }
+  | { readonly kind: "device_bus" }
+  | { readonly kind: "untranslated"; readonly reason: string }
+  | { readonly kind: "budget_exceeded" };
+
+const findMatchingRangeTuple = (
+  tuples: readonly RangeTuple[],
+  currentAddr: bigint,
+  targetEnd: bigint,
+  stepBudget: Budget,
+):
+  | { readonly kind: "matched"; readonly tuple: RangeTuple }
+  | { readonly kind: "none" }
+  | { readonly kind: "budget_exceeded" } => {
+  let lo = 0;
+  let hi = tuples.length - 1;
+  let candidateIdx = -1;
+  while (lo <= hi) {
+    if (!stepBudget.tryCharge(1)) return { kind: "budget_exceeded" };
+    const mid = (lo + hi) >>> 1;
+    if (tuples[mid]!.childStart <= currentAddr) {
+      candidateIdx = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  let best: RangeTuple | undefined;
+  for (let i = candidateIdx; i >= 0; i -= 1) {
+    if (!stepBudget.tryCharge(1)) return { kind: "budget_exceeded" };
+    const tuple = tuples[i]!;
+    if (tuple.prefixMaxEnd < targetEnd) break;
+    if (targetEnd <= tuple.childEnd) {
+      if (best === undefined || tuple.order < best.order) best = tuple;
+    }
+  }
+  return best === undefined
+    ? { kind: "none" }
+    : { kind: "matched", tuple: best };
 };
 
 const translateToCpuAddress = (
@@ -784,40 +943,64 @@ const translateToCpuAddress = (
   ctx: {
     readonly byPath: ReadonlyMap<string, Devicetree["nodes"][number]>;
     readonly mappings: ReadonlyMap<string, BusMapping>;
+    readonly stepBudget: Budget;
+    readonly cache: Map<string, BusTranslationOutcome>;
   },
-): Result<bigint, "device_bus" | string> => {
+): BusTranslationOutcome => {
+  const cacheKey = compositeKey([
+    startParentPath ?? "",
+    rawAddress.toString(16),
+    rawSize.toString(16),
+  ]);
+  const cached = ctx.cache.get(cacheKey);
+  if (cached !== undefined) return cached;
+
+  const remember = (outcome: BusTranslationOutcome): BusTranslationOutcome => {
+    if (outcome.kind !== "budget_exceeded") {
+      if (ctx.cache.size >= FDT_TRANSLATION_CACHE_CAPACITY) {
+        ctx.cache.clear();
+      }
+      ctx.cache.set(cacheKey, outcome);
+    }
+    return outcome;
+  };
+
   let currentPath = startParentPath;
   let currentAddr = rawAddress;
   while (currentPath !== null) {
+    if (!ctx.stepBudget.tryCharge(1)) return { kind: "budget_exceeded" };
     const mapping = ctx.mappings.get(currentPath);
     const busNode = ctx.byPath.get(currentPath);
     if (mapping === undefined || busNode === undefined) {
-      return err(`Missing parent node ${currentPath}`);
+      return remember({
+        kind: "untranslated",
+        reason: `Missing parent node ${currentPath}`,
+      });
     }
-    if (mapping.kind === "device_bus") return err("device_bus");
-    if (mapping.kind === "untranslated") return err(mapping.reason);
+    if (mapping.kind === "device_bus") return remember({ kind: "device_bus" });
+    if (mapping.kind === "untranslated") {
+      return remember({ kind: "untranslated", reason: mapping.reason });
+    }
     if (mapping.kind === "translated") {
-      let matchedTuple: RangeTuple | undefined;
-      for (const tuple of mapping.tuples) {
-        if (
-          currentAddr >= tuple.childStart &&
-          currentAddr + rawSize <= tuple.childStart + tuple.length
-        ) {
-          matchedTuple = tuple;
-          break;
-        }
-      }
-      if (matchedTuple === undefined) {
-        return err(
-          `Address 0x${currentAddr.toString(16)} is outside ranges of ${currentPath}.`,
-        );
+      const matched = findMatchingRangeTuple(
+        mapping.tuples,
+        currentAddr,
+        currentAddr + rawSize,
+        ctx.stepBudget,
+      );
+      if (matched.kind === "budget_exceeded") return matched;
+      if (matched.kind === "none") {
+        return remember({
+          kind: "untranslated",
+          reason: `Address 0x${currentAddr.toString(16)} is outside ranges of ${currentPath}.`,
+        });
       }
       currentAddr =
-        matchedTuple.parentStart + (currentAddr - matchedTuple.childStart);
+        matched.tuple.parentStart + (currentAddr - matched.tuple.childStart);
     }
     currentPath = busNode.parent;
   }
-  return ok(currentAddr);
+  return remember({ kind: "ok", address: currentAddr });
 };
 
 const NON_MMIO_PREFIXES = [
@@ -843,6 +1026,8 @@ export const hardwareProfileFromDevicetree = (
   const mappings = new Map(
     dt.nodes.map((node) => [node.path, parseBusMapping(node, byPath)]),
   );
+  const translationStepBudget = new Budget(MAX_FDT_TRANSLATION_STEPS);
+  const translationCache = new Map<string, BusTranslationOutcome>();
   const memory: BoardMemoryWindow[] = [];
   const peripherals: CustomPeripheralWindow[] = [];
   const devices: BoardDeviceAttachment[] = [];
@@ -913,15 +1098,22 @@ export const hardwareProfileFromDevicetree = (
       const translated = translateToCpuAddress(node.parent, rawAddr, rawSize, {
         byPath,
         mappings,
+        stepBudget: translationStepBudget,
+        cache: translationCache,
       });
-      if (!translated.ok) {
-        if (translated.error !== "device_bus") {
-          limitations.push(translated.error);
+      if (translated.kind === "budget_exceeded") {
+        return err(
+          `Devicetree bus range translation exceeded the ${String(MAX_FDT_TRANSLATION_STEPS)}-step allowance.`,
+        );
+      }
+      if (translated.kind !== "ok") {
+        if (translated.kind === "untranslated") {
+          limitations.push(translated.reason);
         }
         continue;
       }
 
-      const cpuAddr = translated.value;
+      const cpuAddr = translated.address;
       const sizeBytes = Number(rawSize);
       if (isMemory) {
         memory.push({
@@ -1012,7 +1204,11 @@ const projectSvdPeripheralWindow = (
     const name = rawDesc.startsWith(`${block.name} `)
       ? rawDesc
       : `${block.name} ${stripLiteralPrefix(rawDesc, srcNamePrefix)}`;
-    return { offset: reg.offset, mnemonic, name };
+    const sizeBytes = Math.max(
+      1,
+      Math.ceil((reg.sizeBits ?? block.defaultSizeBits ?? 32) / 8),
+    );
+    return { offset: reg.offset, mnemonic, name, sizeBytes };
   });
 
   const inferredByteSpan = block.inferredByteSpan ?? 0n;
