@@ -412,13 +412,14 @@ mcpTest(
       const summary = goBinarySummaryViewResultSchema.parse(
         parseEvidence(reply.structuredContent).normalized_result,
       );
+      const expectedSourceCoverage = {
+        build_info_available: false,
+        module_parse_complete: null,
+        runtime_dependencies: "unknown",
+      };
       expect(summary).toMatchObject({
         summary: { build_info: null },
-        source_coverage: {
-          build_info_available: false,
-          module_parse_complete: null,
-          runtime_dependencies: "unknown",
-        },
+        source_coverage: expectedSourceCoverage,
       });
       const source = {
         kind: "retained-evidence",
@@ -442,11 +443,7 @@ mcpTest(
           next_offset: null,
           exhausted: false,
         },
-        source_coverage: {
-          build_info_available: false,
-          module_parse_complete: null,
-          runtime_dependencies: "unknown",
-        },
+        source_coverage: expectedSourceCoverage,
       });
       expect(page.unknowns.join(" ")).toContain("remain unknown");
       const incompatible = await client.callTool({

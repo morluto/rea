@@ -30,13 +30,17 @@ export const firstDuplicateIndex = (
   return index < 0 ? undefined : index;
 };
 
-/** Retain the last value for each exact key, deriving keys once per input. */
+/** Retain the selected occurrence for each exact key, deriving keys once per input. */
 export const uniqueSortedBy = <Value>(
   values: readonly Value[],
   key: (value: Value) => string,
+  retain: "first" | "last" = "last",
 ): Value[] => {
   const byKey = new Map<string, Value>();
-  for (const value of values) byKey.set(key(value), value);
+  for (const value of values) {
+    const identity = key(value);
+    if (retain === "last" || !byKey.has(identity)) byKey.set(identity, value);
+  }
   return [...byKey]
     .sort(([left], [right]) => compareUnicodeCodePoints(left, right))
     .map(([, value]) => value);

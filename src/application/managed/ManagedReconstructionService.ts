@@ -10,6 +10,7 @@ import {
 } from "../../domain/managed/managedReconstruction.js";
 import { ok, type Result } from "../../domain/result.js";
 import { MANAGED_WORKFLOW_PROVIDER } from "../../domain/investigationProviders.js";
+import { managedInferenceObservation } from "./ManagedWorkflowEvidence.js";
 import {
   resolveEvidenceRequest,
   type EvidenceLookup,
@@ -102,18 +103,12 @@ const createManagedReconstructionEvidence = (
         ),
         notes: input.notes,
       },
-      result,
-      rawResult: null,
-      confidence: "inferred",
-      authority: "analyst-inference",
-      environment: null,
-      limitations: result.limitations,
+      ...managedInferenceObservation(result),
       locations: [
         {
           kind: "artifact-path",
           path: result.static_observation.artifact_path,
         },
       ],
-      evidenceLinks: result.evidence_links,
     },
   );

@@ -834,3 +834,59 @@ it("keeps a namespaced entry name that matched by its leaf spelling", async () =
     await harness.close();
   }
 });
+
+it("refuses a read_bytes length over the per-call ceiling and delivers a full read at it", async () => {
+  // (10 MiB minimum MCP response - 64 KiB envelope reserve) / 4: two hex
+  // characters per byte, in both structuredContent and the text block.
+  const ceiling = 2_605_056;
+  const reads: unknown[] = [];
+  const harness = await connectGhidraMcp(
+    "ghidra-read-bytes-ceiling",
+    (operation, parameters) => {
+      if (operation === "read_bytes") reads.push(parameters);
+      return Promise.resolve(
+        ok(
+          jsonValueSchema.parse({
+            address: "0x401000",
+            requested_bytes: ceiling,
+            returned_bytes: ceiling,
+            bytes_hex: "ab".repeat(ceiling),
+            complete: true,
+          }),
+        ),
+      );
+    },
+  );
+  try {
+    const listed = await harness.mcp.listTools();
+    const tool = listed.tools.find(({ name }) => name === "read_bytes");
+    expect(tool?.description).toContain(
+      "read a longer range as consecutive calls",
+    );
+    const refused = await harness.mcp.callTool({
+      name: "read_bytes",
+      arguments: { address: "0x401000", length: ceiling + 1 },
+    });
+    const { error } = parseMcpToolError(refused);
+    expect(error).toMatchObject({
+      code: "invalid_request",
+      details: { issues: [expect.objectContaining({ path: ["length"] })] },
+    });
+    expect(JSON.stringify(error)).toContain(
+      "read a longer range as consecutive calls",
+    );
+    expect(reads).toEqual([]);
+    // A complete read at the ceiling reaches the provider and is delivered.
+    const atCeiling = await harness.mcp.callTool({
+      name: "read_bytes",
+      arguments: { address: "0x401000", length: ceiling },
+    });
+    expect(
+      atCeiling.isError,
+      JSON.stringify(atCeiling).slice(0, 2000),
+    ).not.toBe(true);
+    expect(reads).toHaveLength(1);
+  } finally {
+    await harness.close();
+  }
+});

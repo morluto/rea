@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { z } from "zod";
@@ -80,6 +81,22 @@ export const selectedViewPage = <
   coverage: pageViewCoverage(offset, rows.length, total),
 });
 
+/** Project a byte-limited items page while retaining its request context. */
+export const byteBoundedItemsPage = <
+  Context extends { readonly view: { readonly offset: number } },
+  Page extends {
+    readonly rows: readonly unknown[];
+    readonly total: number;
+    readonly byte_limited: boolean;
+  },
+>(
+  context: Context,
+  page: Page,
+) => {
+  const { items, coverage } = selectedViewPage(context.view.offset, page);
+  return { ...context, items, byte_limited: page.byte_limited, coverage };
+};
+
 /** Per-field repeated MCP message budget, independent of the selected page. */
 export const ANALYSIS_VIEW_MESSAGE_BYTE_LIMIT = 256 * 1024;
 
@@ -136,3 +153,20 @@ export const boundedViewLimitations = (
     "limitations",
     required,
   );
+
+/** Retain parent Evidence identity, artifact coordinates, and bounded report limitations. */
+export const artifactReportContext = <
+  Operation extends string,
+  Digest extends string | null,
+>(
+  parent: AnalysisViewParent,
+  operation: Operation,
+  report: {
+    readonly artifact: { readonly path: string; readonly sha256: Digest };
+    readonly limitations: readonly string[];
+  },
+) => ({
+  ...viewParentIdentity(parent, operation),
+  artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
+  limitations: boundedViewLimitations(parent, report.limitations),
+});

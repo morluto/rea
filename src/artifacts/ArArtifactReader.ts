@@ -16,6 +16,7 @@ import {
 import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
+  absoluteArtifactPathBasename,
   ArtifactReaderFailure,
   artifactReaderLimitFailure,
   malformedArtifact,
@@ -32,9 +33,17 @@ import {
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
 
+/**
+ * Logical path for a recorded member name. An absolute name, such as the
+ * `C:\build\decode.obj` that lib.exe records for an absolute object path,
+ * names a build-host location rather than archive structure, so it keeps only
+ * its last component, as `llvm-ar x` does; source_path keeps the full name.
+ */
 const logicalMemberPath = (name: string): string | null => {
   try {
-    return normalizeArtifactPath(withoutCurrentDirectoryPrefix(name));
+    return normalizeArtifactPath(
+      absoluteArtifactPathBasename(name) ?? withoutCurrentDirectoryPrefix(name),
+    );
   } catch (cause: unknown) {
     if (!(cause instanceof ArtifactReaderFailure) || cause.reason !== "path")
       throw cause;
@@ -56,9 +65,8 @@ export class ArArtifactReader extends PositionalArtifactReader<
     super(path, "Unix ar archive", admitted);
   }
 
-  formatMetadata(): ArMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : { ...metadata };
+  override formatMetadata(): ArMetadata | undefined {
+    return this.snapshotMetadata((metadata) => ({ ...metadata }));
   }
 
   protected override async prepareEntries(
@@ -94,6 +102,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
       limitations.push(terminalFailure.message);
     };
     let unsafeNames = 0;
+    let absoluteNames = 0;
     let nameTable: ArNameTable | undefined;
     if (archiveKind === "thin")
       limitations.push(
@@ -195,6 +204,11 @@ export class ArArtifactReader extends PositionalArtifactReader<
         if (sourcePath === null || path === null) {
           unsafeNames += 1;
         } else {
+          if (
+            !external &&
+            absoluteArtifactPathBasename(sourcePath) !== undefined
+          )
+            absoluteNames += 1;
           const nameBytes =
             Buffer.byteLength(sourcePath) + Buffer.byteLength(path);
           if (!retainedNames.tryCharge(nameBytes)) {
@@ -234,6 +248,10 @@ export class ArArtifactReader extends PositionalArtifactReader<
       }
       offset = next;
     }
+    if (absoluteNames > 0)
+      limitations.push(
+        `${String(absoluteNames)} ar member name(s) are absolute paths; each logical path keeps the last path component and each occurrence's source_path keeps the recorded name.`,
+      );
     if (unsafeNames > 0)
       limitations.push(
         `${String(unsafeNames)} ar member name(s) could not be decoded or represented as safe paths.`,

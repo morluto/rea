@@ -104,6 +104,15 @@ export interface ClientConfigurationFileError {
   readonly scope?: ClientRegistrationScope;
 }
 
+/** Without a scope, the original failure carries its retained descriptor out. */
+export const throwCleanupFailure = (
+  error: ClientConfigurationFileError,
+  resources?: ArtifactResourceScope,
+): void => {
+  if (resources === undefined && error.cleanupFailure !== undefined)
+    throw error.cleanupFailure;
+};
+
 type ClientConfigurationLocation = Pick<
   SetupClient,
   | "name"

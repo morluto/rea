@@ -21,16 +21,14 @@ import { readArtifactFileBytes } from "./ArtifactFileRange.js";
 import type { ArtifactFormatMetadata } from "../domain/artifactFormatMetadata.js";
 import type { UnityFsMetadata } from "../domain/formatMetadata/packageAndGameMetadata.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
-import {
-  UNITYFS_COMPRESSION_LZMA,
-  UNITYFS_COMPRESSION_NONE,
-} from "../domain/unityfsFormat.js";
+import { UNITYFS_COMPRESSION_NONE } from "../domain/unityfsFormat.js";
 import {
   decodeUnityFsCompressedBlock,
   readUnityFsBlocksInfo,
   readUnityFsHeader,
   UNITYFS_BLOCK_DECODED_BUDGET_BYTES,
   UNITYFS_BLOCK_ENCODED_BUDGET_BYTES,
+  unityFsBlockCodec,
   unityFsFormatFailure,
   type UnityFsBlock,
   type UnityFsNode,
@@ -95,16 +93,26 @@ export class UnityFsArtifactReader implements ArtifactReader {
     signal?: AbortSignal,
     options?: ArtifactTraversalOptions,
   ): AsyncIterable<ArtifactEntry> {
-    await this.#scope.run(async () => {
+    const { initial } = await this.#scope.run(async () => {
       this.#assertOpen(signal);
       await this.#preparation.run(
         signal,
         () => this.#prepare(signal),
         () => this.#assertOpen(signal),
       );
-      await this.#source.read(signal);
+      return this.#source.read(signal);
     });
     this.#assertOpen(signal);
+    // Members come from the declared bundle extent, so bytes past it belong to none.
+    const bundleEnd = this.#header?.declared_size;
+    const trailingBytes =
+      bundleEnd === undefined ? 0 : initial.size - bundleEnd;
+    const trailing =
+      trailingBytes > 0
+        ? [
+            `${String(trailingBytes)} byte(s) after the declared UnityFS bundle, starting at offset ${String(bundleEnd)}, were not exposed as entries.`,
+          ]
+        : [];
     if (this.#header?.directory_status !== "available") {
       options?.onCoverage?.({
         status: "unknown",
@@ -114,6 +122,7 @@ export class UnityFsArtifactReader implements ArtifactReader {
             : this.#header?.directory_status === "unsupported-layout"
               ? "UnityFS producer revision does not establish alignment or flag semantics; member identities remain unknown."
               : "UnityFS blocks-and-directory table uses an unsupported compression; member identities remain unknown.",
+          ...trailing,
         ],
       });
       this.#assertOpen(signal);
@@ -127,7 +136,10 @@ export class UnityFsArtifactReader implements ArtifactReader {
     }
     // A close while paused at yield must not turn a cleared map into completion.
     this.#assertOpen(signal);
-    options?.onCoverage?.({ status: "complete", limitations: [] });
+    options?.onCoverage?.({
+      status: trailing.length === 0 ? "complete" : "unknown",
+      limitations: trailing,
+    });
   }
 
   async open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable> {
@@ -395,8 +407,9 @@ export class UnityFsArtifactReader implements ArtifactReader {
       this.#dataStart + block.compressedStart + block.compressedSize,
       signal,
     );
+    // Member admission excluded unsupported blocks, and plain blocks stream directly.
     const bytes = await decodeUnityFsCompressedBlock(
-      block.compression === UNITYFS_COMPRESSION_LZMA ? "LZMA" : "LZ4",
+      unityFsBlockCodec(block.compression)!,
       encoded,
       block.uncompressedSize,
       signal,

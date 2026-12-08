@@ -30,7 +30,7 @@ import {
 } from "../webNetworkCapture.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -489,23 +489,18 @@ const parseCaptureParent = (
 /** Page immutable retained facts; no capture file, provider or network is consulted. */
 export const projectWebNetworkCaptureView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (
-    view.kind !== "summary" &&
-    view.kind !== "capture" &&
-    view.kind !== "protobuf" &&
-    view.kind !== "qlog"
-  )
-    return invalidAnalysisView(
-      "Historical captures support summary, capture record pages, qlog fact pages and admitted api-surface, environment-manifest, environment-state or environment-coverage views.",
-    );
-  assertOwnedView<
+  const view = ownedView<
     | SummaryAnalysisView
     | z.output<typeof captureViewRequestSchema>
     | z.output<typeof protobufViewRequestSchema>
     | z.output<typeof qlogViewRequestSchema>
-  >(view, "summary", "capture", "protobuf", "qlog");
+  >(admitted, "summary", "capture", "protobuf", "qlog");
+  if (view === undefined)
+    return invalidAnalysisView(
+      "Historical captures support summary, capture record pages, qlog fact pages and admitted api-surface, environment-manifest, environment-state or environment-coverage views.",
+    );
   const parsed = parseCaptureParent(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;

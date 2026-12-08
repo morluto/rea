@@ -1,3 +1,4 @@
+import { readUint16At, readUint32At } from "./binaryContainer.js";
 import type {
   MegaDriveRomEntryMetadata,
   MegaDriveRomMetadata,
@@ -208,16 +209,6 @@ export interface MegaDriveRom {
   /** False when any header fact could not be taken as declared. */
   readonly complete: boolean;
 }
-
-const u32 = (bytes: Uint8Array, offset: number): number =>
-  (((bytes[offset] ?? 0) << 24) |
-    ((bytes[offset + 1] ?? 0) << 16) |
-    ((bytes[offset + 2] ?? 0) << 8) |
-    (bytes[offset + 3] ?? 0)) >>>
-  0;
-
-const u16 = (bytes: Uint8Array, offset: number): number =>
-  ((bytes[offset] ?? 0) << 8) | (bytes[offset + 1] ?? 0);
 
 const HEX = "0123456789abcdef";
 
@@ -602,10 +593,10 @@ const parseMegaDriveImage = (
 
   const modem = readText("modem");
   const memo = readText("memo");
-  const romStart = u32(image, ROM_START_OFFSET);
-  const romEnd = u32(image, ROM_END_OFFSET);
-  const ramStart = u32(image, RAM_START_OFFSET);
-  const ramEnd = u32(image, RAM_END_OFFSET);
+  const romStart = readUint32At(image, ROM_START_OFFSET, false);
+  const romEnd = readUint32At(image, ROM_END_OFFSET, false);
+  const ramStart = readUint32At(image, RAM_START_OFFSET, false);
+  const ramEnd = readUint32At(image, RAM_END_OFFSET, false);
   // The 68000 drives 24 address lines, so ordering, extent and the checksum
   // window use the bus addresses; metadata keeps the declared values.
   const romBusStart = busAddress(romStart);
@@ -649,8 +640,12 @@ const parseMegaDriveImage = (
     externalRaw[1] === EXTERNAL_RAM.marker[1];
   const externalType = externalRaw[EXTERNAL_RAM.typeOffset] ?? 0;
   const knownExternal = EXTERNAL_RAM_TYPES[externalType];
-  const externalStart = u32(externalRaw, EXTERNAL_RAM.startOffset);
-  const externalEnd = u32(externalRaw, EXTERNAL_RAM.endOffset);
+  const externalStart = readUint32At(
+    externalRaw,
+    EXTERNAL_RAM.startOffset,
+    false,
+  );
+  const externalEnd = readUint32At(externalRaw, EXTERNAL_RAM.endOffset, false);
   if (externalPresent && knownExternal === undefined)
     note(
       `External RAM type byte 0x${externalType.toString(16)} is not a known access and battery value.`,
@@ -669,7 +664,7 @@ const parseMegaDriveImage = (
     note(
       `Declared ROM end 0x${romEnd.toString(16)} is past the image; the checksum sums the ${String(summed.summedBytes)} bytes present from 0x200.`,
     );
-  const declaredChecksum = u16(image, CHECKSUM_OFFSET);
+  const declaredChecksum = readUint16At(image, CHECKSUM_OFFSET, false);
   if (declaredChecksum !== summed.computed)
     note(
       `Declared checksum 0x${declaredChecksum.toString(16)} does not match the computed word sum 0x${summed.computed.toString(16)}.`,
@@ -678,7 +673,7 @@ const parseMegaDriveImage = (
   const vectors = Array.from({ length: 64 }, (_, index) => ({
     index,
     name: vectorName(index),
-    value: u32(image, index * 4),
+    value: readUint32At(image, index * 4, false),
   }));
   const initialSsp = vectors[0]?.value ?? 0;
   const resetPc = vectors[1]?.value ?? 0;
@@ -726,38 +721,28 @@ const parseMegaDriveImage = (
     },
     rom: busRange(romStart, romEnd),
     ram: busRange(ramStart, ramEnd),
-    external_ram: externalPresent
-      ? {
-          present: true,
-          raw_hex: hexBytes(externalRaw),
-          type: externalType,
-          battery_backed: knownExternal?.battery ?? null,
-          access: knownExternal?.access ?? null,
-          start: externalStart,
-          end: externalEnd,
-        }
-      : {
-          present: false,
-          raw_hex: hexBytes(externalRaw),
-          type: null,
-          battery_backed: null,
-          access: null,
-          start: null,
-          end: null,
-        },
+    external_ram: {
+      present: externalPresent,
+      raw_hex: hexBytes(externalRaw),
+      type: externalPresent ? externalType : null,
+      battery_backed: externalPresent ? (knownExternal?.battery ?? null) : null,
+      access: externalPresent ? (knownExternal?.access ?? null) : null,
+      start: externalPresent ? externalStart : null,
+      end: externalPresent ? externalEnd : null,
+    },
     image_bytes: image.length,
     smd_blocks: smd?.blocks ?? null,
   } satisfies MegaDriveRomMetadata;
 
-  const stored = (imageOffset: number): number | null =>
-    layout === "plain" ? imageOffset : null;
-  const entry = (
+  const buildRegion = (
     role: MegaDriveRomEntryMetadata["role"],
     imageOffset: number,
-  ): MegaDriveRomEntryMetadata => ({
-    kind: "mega-drive-rom-entry",
-    role,
-    image_offset: imageOffset,
+    bytes: Uint8Array,
+  ): MegaDriveRegion => ({
+    path: `${role}.bin`,
+    fileOffset: layout === "plain" ? imageOffset : null,
+    metadata: { kind: "mega-drive-rom-entry", role, image_offset: imageOffset },
+    bytes,
   });
 
   return ok({
@@ -765,24 +750,13 @@ const parseMegaDriveImage = (
     limitations,
     complete: limitations.length === 0,
     regions: [
-      {
-        path: "vectors.bin",
-        fileOffset: stored(0),
-        metadata: entry("vectors", 0),
-        bytes: image.subarray(0, VECTOR_BYTES),
-      },
-      {
-        path: "header.bin",
-        fileOffset: stored(SYSTEM_OFFSET),
-        metadata: entry("header", SYSTEM_OFFSET),
-        bytes: image.subarray(SYSTEM_OFFSET, MIN_IMAGE_BYTES),
-      },
-      {
-        path: "program.bin",
-        fileOffset: stored(0),
-        metadata: entry("program", 0),
-        bytes: image,
-      },
+      buildRegion("vectors", 0, image.subarray(0, VECTOR_BYTES)),
+      buildRegion(
+        "header",
+        SYSTEM_OFFSET,
+        image.subarray(SYSTEM_OFFSET, MIN_IMAGE_BYTES),
+      ),
+      buildRegion("program", 0, image),
     ],
   });
 };

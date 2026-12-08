@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { z } from "zod";
+import * as jsonSerialization from "../domain/jsonSerialization.js";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { EvidenceLedger } from "../application/investigation/EvidenceLedger.js";
@@ -12,7 +13,11 @@ import {
   AGENT_RESULT_BUDGET_ENVIRONMENT,
   PARTIAL_OBSERVATION_DELIVERY,
 } from "../domain/agentResultBudget.js";
-import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import {
+  AnalysisResourceConstraintError,
+  cancelledBy,
+  OwnerCancellation,
+} from "../domain/analysisErrorCore.js";
 import {
   DEFAULT_AGENT_RESULT_BUDGET_BYTES,
   MAXIMUM_AGENT_RESULT_BUDGET_BYTES,
@@ -20,8 +25,9 @@ import {
 
 /** In range, and far below the complete entropy Evidence. */
 const VALID_SEED_BYTES = 8192;
-import type { Evidence } from "../domain/evidence.js";
+import { createEvidence, type Evidence } from "../domain/evidence.js";
 import { err } from "../domain/result.js";
+import { unknownTarget } from "../domain/targetIdentity.js";
 import { McpToolRequest, runMcpToolRequest } from "./McpToolRequest.js";
 import { ToolResultDelivery } from "./ToolResultDelivery.js";
 import { measureMcpResultWithinBudget } from "./toolResultEncoding.js";
@@ -259,15 +265,21 @@ it("links the complete record only when one read can fit the frame, and refuses 
     size: completeBytes,
   });
   const lookup = (id: string) => ledger.forAnalysis(id);
-  const read = readRetainedEvidenceResource(
-    uri,
-    evidence.evidence_id,
-    lookup,
-    64 * 1024 * 1024,
-  );
-  expect((read.contents[0] as { text: string }).text).toBe(
-    JSON.stringify(evidence),
-  );
+  const serialize = vi.spyOn(jsonSerialization, "jsonParts");
+  try {
+    const read = readRetainedEvidenceResource(
+      uri,
+      evidence.evidence_id,
+      lookup,
+      64 * 1024 * 1024,
+    );
+    expect((read.contents[0] as { text: string }).text).toBe(
+      JSON.stringify(evidence),
+    );
+    expect(serialize).toHaveBeenCalledExactlyOnceWith(evidence);
+  } finally {
+    serialize.mockRestore();
+  }
 
   // The record's JSON fits the frame but its escaped read does not: no link
   // is offered, since the read would refuse it.
@@ -311,6 +323,7 @@ it("links the complete record only when one read can fit the frame, and refuses 
               evidence_id: evidence.evidence_id,
             },
             view: { kind: "evidence-json", offset: 0 },
+            retain_page: false,
           },
         },
       }),
@@ -368,7 +381,51 @@ it("summarizes a failure with an oversized observation and still links its parti
   ).toBe(true);
 });
 
-it("keeps complete delivery when the summary cannot be retained or its contract rejects it", async () => {
+it("bounds delivery when the complete record fits the ledger but its summary does not", async () => {
+  const evidence = await largeEntropyEvidence();
+  const measuring = new EvidenceLedger();
+  expect(measuring.record(evidence).ok).toBe(true);
+  const ledger = new EvidenceLedger({
+    maximumRepresentationBytes:
+      measuring.statistics().retainedRepresentationBytes,
+  });
+  const result = deliver(
+    new ToolResultDelivery(64 * 1024 * 1024),
+    evidence,
+    ledger,
+  );
+  expect(result.isError).toBe(true);
+  expect(frameBytes(result)).toBeLessThanOrEqual(
+    DEFAULT_AGENT_RESULT_BUDGET_BYTES,
+  );
+  expect(result.structuredContent).toMatchObject({
+    error: {
+      code: "resource_constraint",
+      details: {
+        reported_limits: {
+          agent_budget: {
+            retained: "session",
+            note: expect.stringContaining("its summary could not be retained"),
+            evidence_id: evidence.evidence_id,
+            next: {
+              operation: "inspect_analysis_view",
+              arguments: {
+                source: {
+                  kind: "retained-evidence",
+                  evidence_id: evidence.evidence_id,
+                },
+                view: { kind: "evidence-json", offset: 0 },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+  expect(ledger.statistics().evidenceRecords).toBe(1);
+});
+
+it("keeps complete delivery when the contract rejects the summary", async () => {
   const evidence = await largeEntropyEvidence();
   const deliverWith = (
     budgeted: typeof contract,
@@ -397,19 +454,6 @@ it("keeps complete delivery when the summary cannot be retained or its contract 
       evidence_id: evidence.evidence_id,
     });
   };
-  // A summary that cannot be retained would name an ID nothing resolves.
-  expectComplete(
-    deliverWith(contract, () =>
-      err(
-        new AnalysisResourceConstraintError(
-          contract.name,
-          "capacity",
-          "full",
-          null,
-        ),
-      ),
-    ),
-  );
   // Only the complete record satisfies this output schema.
   const completeOnly = {
     ...contract,
@@ -452,4 +496,123 @@ it("tells the caller not to repeat a retained call that had effects", async () =
   expect(remediation(contract)).not.toContain(
     "Do not repeat the completed call",
   );
+});
+
+it("does not try to retain a refused-evidence capacity failure that is over the budget", () => {
+  const evidence = createEvidence(
+    unknownTarget("not-observed"),
+    { id: "fixture", name: "Fixture", version: "1" },
+    {
+      operation: contract.name,
+      parameters: {},
+      result: { filler: "x".repeat(256 * 1024) },
+    },
+  );
+  // An allowance too small for the analysis Evidence: the ledger refuses it
+  // and the refusal carries that Evidence unretained.
+  const ledger = new EvidenceLedger({ maximumRepresentationBytes: 64 * 1024 });
+  const refused = ledger.record(evidence);
+  expect(refused.ok).toBe(false);
+  const attempts: Evidence[] = [];
+  const request = new McpToolRequest(1, contract.name);
+  request.deliverySelection = {
+    detail: undefined,
+    pageable: true,
+    record: (value) => {
+      attempts.push(value);
+      return ledger.record(value);
+    },
+  };
+  const result = runMcpToolRequest(request, () =>
+    new ToolResultDelivery(64 * 1024 * 1024).toEvidenceToolResult(
+      evidence,
+      contract,
+      refused,
+      undefined,
+      (summary) => ledger.record(summary),
+    ),
+  );
+  // The failure embeds the refused Evidence, so it could never fit where that
+  // Evidence did not: it is not hashed or offered to the ledger.
+  expect(attempts).toEqual([]);
+  expect(result.isError).toBe(true);
+  expect(result.content.map(({ type }) => type)).toEqual(["text"]);
+  const { error } = JSON.parse(
+    (result.content[0] as { text: string }).text,
+  ) as {
+    readonly error: {
+      readonly code: string;
+      readonly details: Record<string, unknown>;
+    };
+  };
+  expect(error.code).toBe("resource_constraint");
+  expect(error.details).toMatchObject({
+    operation: "record_evidence",
+    resource: "capacity",
+    reason:
+      "The investigation's retained representation allowance is exhausted.",
+    reported_limits: { maximum_representation_bytes: 64 * 1024 },
+  });
+  // Delivered as before: the refused Evidence stays on the failure, unretained.
+  expect(error.details.partial_observation).toMatchObject({
+    kind: "unretained-evidence",
+    evidence: { evidence_id: evidence.evidence_id },
+  });
+  expect(ledger.statistics().evidenceRecords).toBe(0);
+});
+
+it("does not try to retain a cancelled call's failure whose over-budget partial the ledger refused", () => {
+  const partial = createEvidence(
+    unknownTarget("not-observed"),
+    { id: "fixture", name: "Fixture", version: "1" },
+    {
+      operation: contract.name,
+      parameters: {},
+      result: { filler: "x".repeat(256 * 1024) },
+    },
+  );
+  const ledger = new EvidenceLedger({ maximumRepresentationBytes: 64 * 1024 });
+  const attempts: Evidence[] = [];
+  const request = new McpToolRequest(1, contract.name);
+  request.deliverySelection = {
+    detail: undefined,
+    pageable: true,
+    record: (value) => {
+      attempts.push(value);
+      return ledger.record(value);
+    },
+  };
+  const result = runMcpToolRequest(request, () =>
+    new ToolResultDelivery(64 * 1024 * 1024).toPartialErrorToolResult(
+      cancelledBy(
+        contract.name,
+        OwnerCancellation.ownerClosed,
+      ).retainPartialObservation(partial),
+      false,
+      (value) => ledger.record(value),
+    ),
+  );
+  // The failure embeds the refused partial, so it could never fit where the
+  // partial did not: only the partial itself was offered to the ledger.
+  expect(attempts).toEqual([]);
+  expect(result.isError).toBe(true);
+  expect(result.content.map(({ type }) => type)).toEqual(["text"]);
+  const { error } = JSON.parse(
+    (result.content[0] as { text: string }).text,
+  ) as {
+    readonly error: {
+      readonly code: string;
+      readonly details: Record<string, unknown>;
+    };
+  };
+  expect(error.code).toBe("cancelled");
+  expect(error.details.partial_observation).toMatchObject({
+    kind: "unretained-evidence",
+    evidence: { evidence_id: partial.evidence_id },
+  });
+  expect(error.details.retention_error).toMatchObject({
+    code: "resource_constraint",
+    details: { operation: "record_evidence", resource: "capacity" },
+  });
+  expect(ledger.statistics().evidenceRecords).toBe(0);
 });

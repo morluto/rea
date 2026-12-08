@@ -28,6 +28,14 @@ const validVectorReport = (
   if (report.table_file_range.end > report.artifact.bytes) return false;
   if ((input.architecture === "riscv") !== (report.riscv_table_shape !== null))
     return false;
+  if (input.architecture !== "avr" && report.avr_slot_bytes !== null)
+    return false;
+  if (
+    input.architecture === "avr" &&
+    input.avr_slot_bytes !== undefined &&
+    report.avr_slot_bytes !== input.avr_slot_bytes
+  )
+    return false;
   if (input.architecture === "riscv" && report.reset_code_address !== null)
     return false;
   if (input.architecture !== "riscv" && report.trap_entry_address !== null)
@@ -56,7 +64,6 @@ export class FirmwareVectorTableService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "Firmware vector table provider returned malformed output or mismatched artifact identity.",
-        toParameters: (input) => input,
         validateReport: validVectorReport,
         buildEvidence: (value, identity, parameters) => {
           const selected = callerAnalysisParameters(rawInput)(parameters);

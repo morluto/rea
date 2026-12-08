@@ -1,4 +1,3 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
 import { appendToMapList } from "../appendToMapList.js";
 import {
   analysisViewInputError,
@@ -21,7 +20,7 @@ import type {
 } from "./analysisViewShape.js";
 import { assertOwnedView } from "./analysisViewShape.js";
 import {
-  boundedViewLimitations,
+  artifactReportContext,
   boundedViewMessages,
   completeWithinViewCoverage as completeCoverage,
   pageViewCoverage as pageCoverage,
@@ -68,25 +67,21 @@ const layoutNameIndex = <Row extends { readonly name: LayoutName }>(
   return index;
 };
 
-const namedMatches = <Row extends { readonly name: LayoutName }>(
-  rows: readonly Row[],
+const namedRowIndices = (
+  rows: readonly { readonly name: LayoutName }[],
   name: string,
-): readonly { readonly index: number; readonly row: Row }[] => {
+): readonly number[] => {
   const bytes = Buffer.from(name, "utf8");
   // Display text may replace malformed source bytes or use provider formatting.
   if (bytes.toString("utf8") !== name) return [];
   const encoded = bytes.toString("base64");
   const indexed = layoutNameIndex(rows);
-  if (indexed !== undefined) {
-    const positions = indexed.get(encoded);
-    if (positions === undefined) return [];
-    return positions.map((index) => ({ index, row: rows[index]! }));
-  }
-  const matches: { readonly index: number; readonly row: Row }[] = [];
+  if (indexed !== undefined) return indexed.get(encoded) ?? [];
+  const matches: number[] = [];
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index]!;
     if (row.name.unknown_reason === null && row.name.bytes_base64 === encoded)
-      matches.push({ index, row });
+      matches.push(index);
   }
   return matches;
 };
@@ -96,11 +91,8 @@ const selectNamed = <Row extends { readonly name: LayoutName }>(
   rows: readonly Row[],
   name: string,
 ): Result<Row, AnalysisError> => {
-  const matches = namedMatches(rows, name);
-  if (matches.length === 1) {
-    const selected = matches[0];
-    if (selected !== undefined) return ok(selected.row);
-  }
+  const matches = namedRowIndices(rows, name);
+  if (matches.length === 1) return ok(rows[matches[0]!]!);
   if (matches.length === 0)
     return invalidAnalysisView(
       `No ${collection} named ${JSON.stringify(name)}. Collection has ${String(rows.length)} entries; page it to inspect exact indexes and names.`,
@@ -113,7 +105,7 @@ const selectNamed = <Row extends { readonly name: LayoutName }>(
         path: ["view", "selector", "name"],
         reason: "invalid_value",
         message: `Multiple ${collection} named ${JSON.stringify(name)}; select one by index.`,
-        expected: matches.map(({ index }) => ({ index })),
+        expected: matches.map((index) => ({ index })),
       },
     ]),
   );
@@ -145,19 +137,8 @@ const selectIndexed = <Row>(
   );
 };
 
-const pageRows = <Row>(
-  rows: readonly Row[],
-  offset: number,
-  limit: number,
-): readonly Row[] => rows.slice(offset, offset + limit);
-
 const parentFields = (parent: AnalysisViewParent, layout: BinaryLayout) => ({
-  ...viewParentIdentity(parent, "inspect_binary_layout"),
-  artifact: {
-    path: layout.artifact.path,
-    sha256: layout.artifact.sha256,
-  },
-  limitations: boundedViewLimitations(parent, layout.limitations),
+  ...artifactReportContext(parent, "inspect_binary_layout", layout),
   unknowns: boundedViewMessages(
     layoutUnknowns(layout),
     parent.evidenceId,
@@ -226,20 +207,22 @@ export const projectBinaryLayoutView = (
       ...shared,
     });
   }
+  if (view.kind !== "item" && view.kind !== "page")
+    return invalidAnalysisView(
+      "Layout views require summary, facet, item or page selections.",
+    );
+  assertOwnedView<ItemAnalysisView | PageAnalysisView>(view, "item", "page");
+  if (view.collection === "modules")
+    return invalidAnalysisView(
+      "modules collection applies to analyze_javascript_application Evidence.",
+    );
+  // The validated layout root carries the sealing proof for its collections.
+  // Register only the collection used by an exact-name lookup.
+  if (view.kind === "item" && "name" in view.selector)
+    immutableJsonSnapshotMember(layout, view.collection);
+  const rows = layout[view.collection];
   if (view.kind === "item") {
-    assertOwnedView<ItemAnalysisView>(view, "item");
-    if (view.collection === "modules")
-      return invalidAnalysisView(
-        "modules collection applies to analyze_javascript_application Evidence.",
-      );
-    // The validated layout root carries the sealing proof for its collections.
-    // Register only the collection used by an exact-name lookup.
-    if ("name" in view.selector)
-      immutableJsonSnapshotMember(layout, view.collection);
-    const selected =
-      view.collection === "sections"
-        ? selectLayoutItem(view.collection, layout.sections, view.selector)
-        : selectLayoutItem(view.collection, layout.symbols, view.selector);
+    const selected = selectLayoutItem(view.collection, rows, view.selector);
     if (!selected.ok) return selected;
     return ok({
       kind: "item" as const,
@@ -249,35 +232,21 @@ export const projectBinaryLayoutView = (
       ...shared,
     });
   }
-  if (view.kind !== "page")
-    return invalidAnalysisView(
-      "Layout views require summary, facet, item or page selections.",
-    );
-  assertOwnedView<PageAnalysisView>(view, "page");
-  if (view.collection === "modules")
-    return invalidAnalysisView(
-      "modules collection applies to analyze_javascript_application Evidence.",
-    );
-  const rows =
-    view.collection === "sections" ? layout.sections : layout.symbols;
-  const items =
-    view.collection === "sections"
-      ? pageRows(layout.sections, view.offset, view.limit)
-      : pageRows(layout.symbols, view.offset, view.limit);
+  const items = rows.slice(view.offset, view.offset + view.limit);
   return ok({
     kind: "page" as const,
     view,
-    items: [...items],
+    items,
     coverage: pageCoverage(view.offset, items.length, rows.length),
     ...shared,
   });
 };
 
-const selectLayoutItem = <Row extends { readonly name: LayoutName }>(
+const selectLayoutItem = (
   collection: "sections" | "symbols",
-  rows: readonly Row[],
+  rows: ReadonlyArray<BinaryLayout["sections" | "symbols"][number]>,
   selector: ItemAnalysisView["selector"],
-): Result<Row, AnalysisError> => {
+) => {
   if ("index" in selector)
     return selectIndexed(collection, rows, selector.index);
   if ("name" in selector) return selectNamed(collection, rows, selector.name);

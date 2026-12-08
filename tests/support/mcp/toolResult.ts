@@ -26,17 +26,31 @@ export const structured = (result: CallToolResult): Record<string, unknown> => {
  * later assertions that expect an error, an empty list or a null result.
  */
 export const callOk = async (
-  client: Pick<Client, "callTool">,
+  client:
+    | Pick<Client, "callTool">
+    | ((
+        name: string,
+        args: Record<string, unknown>,
+      ) => Promise<CallToolResult>),
   name: string,
   args: Record<string, unknown> = {},
 ): Promise<CallToolResult> => {
-  const result = (await client.callTool({
-    name,
-    arguments: args,
-  })) as CallToolResult;
+  // A fixture's own call function keeps the checks it applies to replies,
+  // such as output-schema validation.
+  const result =
+    typeof client === "function"
+      ? await client(name, args)
+      : ((await client.callTool({ name, arguments: args })) as CallToolResult);
   if (result.isError === true)
     throw new Error(
       `Setup step ${name} failed: ${JSON.stringify(result.content)}`,
     );
   return result;
+};
+
+/** Measure the first result block as delivered to a text-only client. */
+export const textBytes = (content: unknown): number => {
+  const [first] = Array.isArray(content) ? content : [];
+  if (first?.type !== "text") throw new Error("Missing MCP text result");
+  return Buffer.byteLength(String(first.text));
 };

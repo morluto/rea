@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
@@ -6,14 +7,12 @@ import {
   integrityContradictionSchema,
   type ArtifactExtractionResult,
 } from "../artifactGraph.js";
-import { boundedList } from "../boundedList.js";
+import { boundedList, byteBoundedList } from "../boundedList.js";
 import { prefixedDigestSchema } from "../digests.js";
 import { evidenceSubjectTarget } from "../evidence.js";
-import type { JsonValue } from "../jsonValue.js";
-import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import { ok } from "../result.js";
 import {
-  PLACEHOLDER_COVERAGE,
+  byteBoundedItemsPageOwner,
   selectByteBoundedViewRows,
   type ByteBoundedPageOwner,
 } from "./byteBoundedViewRows.js";
@@ -27,11 +26,10 @@ import {
 } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
-  pageViewCoverage,
+  byteBoundedItemsPage,
 } from "./analysisViewCoverage.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -39,6 +37,7 @@ import {
   compileInventoryPathGlob,
   inventoryPathGlobSchema,
 } from "./inventoryPathGlob.js";
+import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { filterSet, pickFields } from "./selectViewRows.js";
 
 export const EXTRACT_ARTIFACT_OPERATION = "extract_artifact" as const;
@@ -55,11 +54,7 @@ const SUMMARY_SAMPLE_BYTES = 4096;
 
 const count = z.int().nonnegative();
 
-const page = {
-  kind: z.literal("artifact-extraction"),
-  offset: z.int().nonnegative().default(0),
-  limit: z.int().positive().default(64),
-};
+const page = analysisViewPageFields("artifact-extraction");
 
 /** Fields of one written file that a page may select. */
 export const extractedArtifactFieldSchema =
@@ -150,16 +145,7 @@ const readExtraction = createAnalysisViewResultReader(
 /** A leading sample bounded by count and bytes; an oversized row ends it. */
 const sample = <Item>(items: readonly Item[]) => {
   const listed = boundedList(items, SUMMARY_SAMPLE);
-  const kept: Item[] = [];
-  let bytes = 0;
-  for (const item of listed.items) {
-    bytes += jsonValueByteLength(
-      item as unknown as JsonValue,
-      SUMMARY_SAMPLE_BYTES - bytes,
-    );
-    if (bytes > SUMMARY_SAMPLE_BYTES) break;
-    kept.push(item);
-  }
+  const kept = byteBoundedList(listed.items, SUMMARY_SAMPLE_BYTES).items;
   return { items: kept, omitted: items.length - kept.length };
 };
 
@@ -235,17 +221,14 @@ const collectionPage = (
       owner,
     );
   }
-  const rows: readonly (
-    | string
-    | ArtifactExtractionResult["integrity_contradictions"][number]
-  )[] =
+  const rows =
     view.collection === "residual_paths"
       ? extraction.cleanup.residual_paths
       : extraction.integrity_contradictions;
   return selectByteBoundedViewRows(
     rows,
     view,
-    { matches: undefined, project: (row) => row },
+    { matches: undefined, project: (row: (typeof rows)[number]) => row },
     owner,
   );
 };
@@ -253,18 +236,18 @@ const collectionPage = (
 /** Project a retained extraction's summary or one page of its lists. */
 export const projectArtifactExtractionView = (
   parent: AnalysisViewParent,
-  admitted: AdmittedView,
+  request: AdmittedView,
 ) => {
-  if (admitted.kind !== "artifact-extraction" && admitted.kind !== "summary")
+  const admitted = ownedView<SummaryAnalysisView | ExtractionView>(
+    request,
+    "summary",
+    "artifact-extraction",
+  );
+  if (admitted === undefined)
     return invalidAnalysisView(
       "Select an artifact-extraction or summary view.",
       "kind",
     );
-  assertOwnedView<SummaryAnalysisView | ExtractionView>(
-    admitted,
-    "summary",
-    "artifact-extraction",
-  );
   const parsed = readExtraction(parent);
   if (!parsed.ok) return parsed;
   const subject = evidenceSubjectTarget(parent.subject);
@@ -282,13 +265,7 @@ export const projectArtifactExtractionView = (
     ],
   };
   if (admitted.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view: admitted,
-      summary: summarize(extraction),
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, admitted, summarize(extraction));
   const view = admitted;
   const context = {
     ...shared,
@@ -296,26 +273,12 @@ export const projectArtifactExtractionView = (
     view,
     output_root: extraction.output_root,
   };
-  const owner = {
-    parentEvidenceId: parent.evidenceId,
-    envelope: {
-      ...context,
-      items: [],
-      byte_limited: false,
-      coverage: PLACEHOLDER_COVERAGE,
-    } as unknown as JsonValue,
-    facet: view.collection,
-  };
+  const owner = byteBoundedItemsPageOwner(
+    parent.evidenceId,
+    view.collection,
+    context,
+  );
   const page = collectionPage(extraction, view, owner);
   if (!page.ok) return page;
-  return ok({
-    ...context,
-    items: page.value.rows,
-    byte_limited: page.value.byte_limited,
-    coverage: pageViewCoverage(
-      view.offset,
-      page.value.rows.length,
-      page.value.total,
-    ),
-  });
+  return ok(byteBoundedItemsPage(context, page.value));
 };

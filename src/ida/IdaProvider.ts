@@ -29,7 +29,7 @@ import type {
   ProviderTargetSupport,
 } from "../ports/AnalysisProvider.js";
 import type { AppConfig } from "../config/types.js";
-import type { ConfigurationError } from "../domain/configurationErrors.js";
+import { ConfigurationError } from "../domain/configurationErrors.js";
 import { idaRegistrationDigest } from "./IdaRegistrationIdentity.js";
 import { isDeepStrictEqual } from "node:util";
 import type { Result } from "../domain/result.js";
@@ -39,6 +39,7 @@ import {
   IDA_COMPATIBILITY_PROFILES,
   type IdaConfiguration,
   idaConfigurationError,
+  IDA_NOT_CONFIGURED_REMEDIATION,
 } from "./IdaConfiguration.js";
 import {
   createIdaMcpConnection,
@@ -481,9 +482,15 @@ export class IdaProvider implements AnalysisProviderCandidate {
 
 const readIdaConfigurationNotConfigured = () =>
   err(
-    idaConfigurationError(
-      "Set REA_IDA_MCP_CONFIG to an upstream IDA MCP JSON registration; see docs/providers/ida-provider.md.",
-    ),
+    new ConfigurationError("REA_IDA_MCP_CONFIG is not set.", {
+      settings: [
+        {
+          setting: "REA_IDA_MCP_CONFIG",
+          constraint: "must name an upstream IDA MCP registration JSON file",
+        },
+      ],
+      remediationAction: IDA_NOT_CONFIGURED_REMEDIATION,
+    }),
   );
 
 /** Project IDA's admission refusal into provider availability. */

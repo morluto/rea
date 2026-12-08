@@ -1,3 +1,5 @@
+import { addToMapSet } from "./addToMapSet.js";
+import { appendToMapList } from "./appendToMapList.js";
 import { InvalidResidualUnknownGraphError } from "./residualUnknownGraphError.js";
 import { withEvidenceSubjectDeclaration } from "./evidenceSubject.js";
 import { digestSchema } from "./digests.js";
@@ -186,6 +188,14 @@ export const createEvidenceBundle = (
   };
 };
 
+/** Group every unknown revision by ID in encounter order. */
+export const groupUnknownHistories = (unknowns: readonly ResidualUnknown[]) => {
+  const groups = new Map<string, ResidualUnknown[]>();
+  for (const unknown of unknowns)
+    appendToMapList(groups, unknown.unknown_id, unknown);
+  return groups;
+};
+
 /** Retain target records, their linked sources, and eligible complete unknown histories. */
 export const evidenceBundleForTarget = (
   bundle: EvidenceBundle,
@@ -194,12 +204,7 @@ export const evidenceBundleForTarget = (
   const recordsById = new Map(
     bundle.records.map((record) => [record.evidence_id, record]),
   );
-  const histories = new Map<string, ResidualUnknown[]>();
-  for (const unknown of bundle.unknowns) {
-    const history = histories.get(unknown.unknown_id) ?? [];
-    history.push(unknown);
-    histories.set(unknown.unknown_id, history);
-  }
+  const histories = groupUnknownHistories(bundle.unknowns);
   const retained = new Set<string>();
   const dependents = new Map<string, Set<string>>();
   const relationships = new Map<string, Set<string>>();
@@ -227,11 +232,7 @@ export const evidenceBundleForTarget = (
       ),
     );
     relationships.set(id, relatedIds);
-    for (const relatedId of relatedIds) {
-      const references = dependents.get(relatedId) ?? new Set<string>();
-      references.add(id);
-      dependents.set(relatedId, references);
-    }
+    for (const relatedId of relatedIds) addToMapSet(dependents, relatedId, id);
   }
   const pending: string[] = [];
   for (const [id, relatedIds] of relationships)
@@ -489,12 +490,7 @@ const validateUnknownGraph = (
   const evidenceById = new Map(
     records.map((record) => [record.evidence_id, record]),
   );
-  const histories = new Map<string, ResidualUnknown[]>();
-  for (const unknown of unknowns) {
-    const history = histories.get(unknown.unknown_id) ?? [];
-    history.push(unknown);
-    histories.set(unknown.unknown_id, history);
-  }
+  const histories = groupUnknownHistories(unknowns);
   const unknownById = new Map<string, ResidualUnknown>();
   for (const [id, unordered] of histories) {
     const history = [...unordered].sort(

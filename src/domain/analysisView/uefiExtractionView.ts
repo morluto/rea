@@ -1,10 +1,10 @@
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
-import { exactNames, indexedRow, pageLimit } from "./uefiViewSelection.js";
+import { exactNames, matchesName, pageLimit } from "./uefiViewSelection.js";
 import { namedCounts } from "./analysisViewCounts.js";
 import { z } from "zod";
 import { boundedList } from "../boundedList.js";
 import { evidenceSubjectTarget } from "../evidence.js";
-import { ok } from "../result.js";
 import {
   ffsTypeNameSchema,
   guidSchema,
@@ -12,22 +12,22 @@ import {
   type UefiExtractResult,
 } from "../uefi/uefiFirmwareAnalysis.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import {
-  boundedViewLimitations,
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 import {
   createAnalysisViewResultReader,
   parentArtifactPath,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { selectViewRows } from "./selectViewRows.js";
+import {
+  indexedRow,
+  matchingViewFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 
 const extraction = uefiResultSchemas.extract_uefi_firmware;
 const fileRecord = extraction.shape.files.element;
@@ -87,7 +87,6 @@ export const uefiExtractionViewRequestSchema = z.discriminatedUnion(
 );
 type UefiExtractionView = z.output<typeof uefiExtractionViewRequestSchema>;
 type FilesView = Extract<UefiExtractionView, { collection: "files" }>;
-type GapsView = Extract<UefiExtractionView, { collection: "gaps" }>;
 
 const fileRow = fileRecord.extend(sourceIndex);
 export const uefiExtractionViewItemsSchema = z.union([
@@ -192,47 +191,13 @@ const fileFilter = (view: FilesView) =>
         // Older Evidence omits the owner; an unrecorded owner matches no owner filter.
         const owner = file.ffs_file ?? null;
         return (
-          (view.media_types === undefined ||
-            (file.media_type !== null &&
-              view.media_types.includes(file.media_type))) &&
-          (view.sources === undefined || view.sources.includes(file.source)) &&
-          (view.ffs_guids === undefined ||
-            (owner !== null && view.ffs_guids.includes(owner.guid))) &&
-          (view.ffs_ui_names === undefined ||
-            (owner?.ui_string != null &&
-              view.ffs_ui_names.includes(owner.ui_string))) &&
-          (view.ffs_type_names === undefined ||
-            (owner !== null && view.ffs_type_names.includes(owner.type_name)))
+          matchesName(view.media_types, file.media_type) &&
+          matchesName(view.sources, file.source) &&
+          matchesName(view.ffs_guids, owner?.guid) &&
+          matchesName(view.ffs_ui_names, owner?.ui_string) &&
+          matchesName(view.ffs_type_names, owner?.type_name)
         );
       };
-
-/** File indices from largest to smallest; equal sizes keep publication order. */
-const sizeOrder = (r: UefiExtractResult, index: ExtractionIndex) =>
-  (index.bySize ??= r.files
-    .map((_, i) => i)
-    .sort((a, b) => r.files[b]!.size - r.files[a]!.size || a - b));
-
-/** Walk the size order, count every match and project only the selected page. */
-const pageBySize = (
-  r: UefiExtractResult,
-  index: ExtractionIndex,
-  view: FilesView,
-  matches: ((file: ExtractedFile) => boolean) | undefined,
-) =>
-  selectViewRows(
-    sizeOrder(r, index),
-    view,
-    matches === undefined ? undefined : (i) => matches(r.files[i]!),
-    (i) => indexedRow(r.files[i]!, i),
-  );
-
-const gapFilter = (view: GapsView) => {
-  const kinds = view.gap_kinds;
-  return kinds === undefined
-    ? undefined
-    : (gap: UefiExtractResult["extraction_gaps"][number]) =>
-        kinds.includes(gap.kind);
-};
 
 const selectedRows = (
   view: UefiExtractionView,
@@ -240,17 +205,23 @@ const selectedRows = (
   index: ExtractionIndex,
 ) => {
   switch (view.collection) {
-    case "files":
-      return view.order === "size-desc"
-        ? pageBySize(r, index, view, fileFilter(view))
-        : selectViewRows(r.files, view, fileFilter(view), indexedRow);
+    case "files": {
+      const matches = fileFilter(view);
+      if (view.order !== "size-desc")
+        return selectViewRows(r.files, view, matches, indexedRow);
+      // Equal sizes keep publication order.
+      const order = (index.bySize ??= r.files
+        .map((_, i) => i)
+        .sort((a, b) => r.files[b]!.size - r.files[a]!.size || a - b));
+      return selectViewRows(r.files, view, matches, indexedRow, order);
+    }
     case "derivations":
       return selectViewRows(r.derivations, view, undefined, indexedRow);
     case "gaps":
       return selectViewRows(
         r.extraction_gaps,
         view,
-        gapFilter(view),
+        matchingViewFields([["kind", view.gap_kinds]]),
         indexedRow,
       );
   }
@@ -259,17 +230,17 @@ const selectedRows = (
 /** Page a retained extraction manifest without repeating the extraction. */
 export const projectUefiExtractionView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "uefi-extraction")
-    return invalidAnalysisView(
-      "UEFI extraction Evidence supports summary and uefi-extraction views.",
-    );
-  assertOwnedView<SummaryAnalysisView | UefiExtractionView>(
-    view,
+  const view = ownedView<SummaryAnalysisView | UefiExtractionView>(
+    admitted,
     "summary",
     "uefi-extraction",
   );
+  if (view === undefined)
+    return invalidAnalysisView(
+      "UEFI extraction Evidence supports summary and uefi-extraction views.",
+    );
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const r = parsed.value;
@@ -287,20 +258,16 @@ export const projectUefiExtractionView = (
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      summary: extractionSummary(r, index),
-      coverage: completeWithinViewCoverage(r.files.length),
-    });
-  const { rows, total } = selectedRows(view, r, index);
-  return ok({
-    ...shared,
-    kind: "uefi-extraction" as const,
+      extractionSummary(r, index),
+      r.files.length,
+    );
+  return selectedReportView(
+    shared,
     view,
-    uefi_extraction: index.context,
-    items: rows,
-    coverage: pageViewCoverage(view.offset, rows.length, total),
-  });
+    { uefi_extraction: index.context },
+    selectedRows(view, r, index),
+  );
 };

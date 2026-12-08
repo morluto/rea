@@ -378,5 +378,5 @@ it("warns that retained evidence does not survive the scoped restart", async () 
   const missing = parseMcpToolError(
     await after.callTool({ name: "inspect_analysis_view", arguments: view }),
   );
-  expect(missing.error.code).toBe("evidence_integrity_mismatch");
+  expect(missing.error.code).toBe("invalid_request");
 });

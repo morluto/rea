@@ -35,6 +35,19 @@ const macosPkgCpioMemberSchema = z.strictObject({
   symlink_target: z.string().nullable(),
 });
 
+export const CPIO_COMPRESSIONS = [
+  "gzip-cpio-odc",
+  "cpio-odc",
+  "pbzx",
+  "unsupported",
+] as const;
+
+const reportedCpioCompressions = [
+  ...CPIO_COMPRESSIONS,
+  "unread",
+  "absent",
+] as const;
+
 /**
  * XAR header, installer documents, and bounded Scripts/Payload inventory for a
  * macOS flat installer package. Signature certificates are named, not verified.
@@ -66,6 +79,17 @@ export const macosPkgMetadataSchema = z.strictObject({
     ),
     verification: z.literal("not_verified"),
   }),
+  /**
+   * A notarization ticket stapled after the XAR heap; not verified. Evidence
+   * written before tickets were recognized omits the field.
+   */
+  stapled_ticket: z
+    .strictObject({
+      offset,
+      length: uint32,
+    })
+    .nullable()
+    .exactOptional(),
   archive_kind: z.enum(["product", "component", "unknown"]),
   distribution: z
     .strictObject({
@@ -111,28 +135,14 @@ export const macosPkgMetadataSchema = z.strictObject({
   ),
   scripts: z.strictObject({
     present: z.boolean(),
-    compression: z.enum([
-      "gzip-cpio-odc",
-      "cpio-odc",
-      "pbzx",
-      "unsupported",
-      "unread",
-      "absent",
-    ]),
+    compression: z.enum(reportedCpioCompressions),
     preinstall: z.boolean(),
     postinstall: z.boolean(),
     members: z.array(macosPkgCpioMemberSchema),
   }),
   payload: z.strictObject({
     present: z.boolean(),
-    compression: z.enum([
-      "gzip-cpio-odc",
-      "cpio-odc",
-      "pbzx",
-      "unsupported",
-      "unread",
-      "absent",
-    ]),
+    compression: z.enum(reportedCpioCompressions),
     members: z.array(macosPkgCpioMemberSchema),
   }),
   bom: z.strictObject({

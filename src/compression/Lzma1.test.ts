@@ -50,3 +50,33 @@ describe("LZMA1 verdicts versus host faults", () => {
     },
   );
 });
+
+describe("LZMA1 output limit", () => {
+  it("reports no requirement when the stream declares no output size", () => {
+    // The codec emits 40 bytes; an unknown-size stream stops at the 17th,
+    // so its full output size is never measured.
+    const emitting: Lzma1Codec = {
+      decompressFile(_input, output) {
+        for (let index = 0; index < 40; index += 1) output.writeByte(index);
+      },
+    };
+    const unknownSize = 0xffff_ffff_ffff_ffffn;
+    const bytes = alone();
+    bytes.writeBigUInt64LE(unknownSize, 5);
+    expect(
+      decodeLzma1Alone(
+        emitting,
+        bytes,
+        lzma1AloneHeader(1 << 16, unknownSize),
+        {
+          outputLimit: 16,
+        },
+      ),
+    ).toEqual({
+      ok: false,
+      kind: "output-limit",
+      message: "Decompressed output exceeds the 16 byte budget.",
+      limit: { maximum: 16 },
+    });
+  });
+});

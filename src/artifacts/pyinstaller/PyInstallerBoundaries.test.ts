@@ -28,6 +28,7 @@ import {
 import {
   cArchiveExecutable,
   pyzArchive,
+  storedPyzMember,
   PYTHON_39_MAGIC,
 } from "./CArchive.fixture.js";
 
@@ -297,12 +298,7 @@ it.each(["success", "io", "caller cancellation", "reader close"] as const)(
         pythonVersion: 309,
         members: [
           { name: "module", typeCode: "m", payload, compress: true },
-          {
-            name: "PYZ.pyz",
-            typeCode: "z",
-            payload: pyzArchive({ magic: PYTHON_39_MAGIC, modules: [] }),
-            compress: false,
-          },
+          storedPyzMember({ magic: PYTHON_39_MAGIC, modules: [] }),
         ],
       }),
       async (reader, handle) => {
@@ -686,46 +682,48 @@ it.each([false, true])(
   },
 );
 
-it("preserves BOM characters in length-delimited UTF-8 fields", async () => {
-  const bytes = cArchiveExecutable({
-    layout: "2.1",
-    pythonVersion: 309,
-    pythonLibrary: "\ufefflibpython.so",
-    members: [
-      {
-        name: "\ufeffasset",
-        typeCode: "x",
-        payload: Buffer.from("data"),
-        compress: false,
-      },
-      {
-        name: "PYZ.pyz",
-        typeCode: "z",
-        compress: false,
-        payload: pyzArchive({
+it.each([
+  ["padded", "\ufefflibpython.so"],
+  ["full", "\ufeff" + "a".repeat(61)],
+  ["empty", undefined],
+] as const)(
+  "preserves BOM characters in UTF-8 names with a %s library field",
+  async (_kind, pythonLibrary) => {
+    const bytes = cArchiveExecutable({
+      layout: "2.1",
+      pythonVersion: 309,
+      ...(pythonLibrary === undefined ? {} : { pythonLibrary }),
+      members: [
+        {
+          name: "\ufeffasset",
+          typeCode: "x",
+          payload: Buffer.from("data"),
+          compress: false,
+        },
+        storedPyzMember({
           magic: PYTHON_39_MAGIC,
           modules: [
             { name: "\ufeffmodule", typeCode: 0, body: Buffer.from("module") },
           ],
         }),
-      },
-    ],
-  });
-  await withPyInstallerReader(bytes, async (reader) => {
-    const entries = await members(reader);
-    expect(reader.formatMetadata()).toMatchObject({
-      python_library: "\ufefflibpython.so",
+      ],
     });
-    expect(entries.map((entry) => entry.path)).toContain("\ufeffasset");
-    expect(
-      entries.find((entry) => entry.path === "\ufeffasset")?.formatMetadata,
-    ).toMatchObject({ source_name: "\ufeffasset" });
-    expect(
-      entries.find((entry) => entry.path === "PYZ.pyz/\ufeffmodule.pyc")
-        ?.formatMetadata,
-    ).toMatchObject({ source_name: "\ufeffmodule" });
-  });
-});
+    await withPyInstallerReader(bytes, async (reader) => {
+      const entries = await members(reader);
+      expect(reader.formatMetadata()).toMatchObject({
+        python_library: pythonLibrary ?? null,
+      });
+      expect(entries.map((entry) => entry.path)).toContain("\ufeffasset");
+      expect(
+        entries.find((entry) => entry.path === "\ufeffasset")?.formatMetadata,
+      ).toMatchObject({ source_name: "\ufeffasset" });
+      expect(
+        entries.find((entry) => entry.path === "PYZ.pyz/\ufeffmodule.pyc")
+          ?.formatMetadata,
+      ).toMatchObject({ source_name: "\ufeffmodule" });
+    });
+  },
+);
 
 it("keeps runtime options as declarations with literal names and distinct source indices", async () => {
   const option = "pyi-runtime-tmpdir /tmp/../chosen";
