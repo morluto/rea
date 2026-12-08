@@ -15,7 +15,6 @@ import { RAW_INVENTORY_PROVIDER } from "../../domain/investigationProviders.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisOutputError,
-  AnalysisAccessDeniedError,
   AnalysisArtifactChangedError,
   cancelledBy,
   carriedReason,
@@ -851,39 +850,19 @@ export class RawInventoryService {
       classifyProviderFailure(rawCause, {
         providerId: RAW_INVENTORY_PROVIDER.id,
         operation,
+        // Unreadable paths and permissions before admission are the caller's
+        // selection; the shared selected-file projection names the recovery.
+        file: { path, description: "file" },
         recognise: (cause, details) => {
           if (cause instanceof Error && "code" in cause) {
-            if (cause.code === "EACCES" || cause.code === "EPERM")
-              return new AnalysisAccessDeniedError(
+            const pathErrno = artifactSelectedPathErrno(cause);
+            if (pathErrno !== undefined && admitted)
+              return new AnalysisArtifactChangedError(
                 operation,
                 path,
-                cause.code,
-                {
-                  ...details,
-                  cause,
-                },
+                "Selected file path changed during raw inventory inspection.",
+                { ...details, cause },
               );
-            const pathErrno = artifactSelectedPathErrno(cause);
-            if (pathErrno !== undefined)
-              return admitted
-                ? new AnalysisArtifactChangedError(
-                    operation,
-                    path,
-                    "Selected file path changed during raw inventory inspection.",
-                    { ...details, cause },
-                  )
-                : new AnalysisInputError(operation, { ...details, cause }, [
-                    {
-                      path: ["path"],
-                      reason: "invalid_value",
-                      message:
-                        pathErrno === "ENOENT" || pathErrno === "ENOTDIR"
-                          ? "Selected file could not be found."
-                          : pathErrno === "ELOOP"
-                            ? `Selected file path could not be resolved because symbolic-link traversal looped or exceeded the host limit (ELOOP): ${path}`
-                            : `Selected file path exceeds the host path or component length limit (ENAMETOOLONG): ${path}`,
-                    },
-                  ]);
           }
           return undefined;
         },
