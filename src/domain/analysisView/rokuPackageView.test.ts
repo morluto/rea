@@ -58,7 +58,6 @@ it("summarizes Roku package Evidence with identity and counts", () => {
               line: 1,
               end_line: 3,
               calls: ["CreateObject"],
-              calls_omitted: 0,
             },
           ],
           observe_field: [],

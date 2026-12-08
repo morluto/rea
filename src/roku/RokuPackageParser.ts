@@ -463,7 +463,8 @@ export const parseRokuPackage = async (
         const parsed = parseRokuManifest(text);
         identity = parsed.identity;
         manifestEntries = parsed.entries;
-        limitations.push(...parsed.limitations);
+        for (const limitation of parsed.limitations)
+          limitations.push(limitation);
       }
     }
 

@@ -37,7 +37,7 @@ const parseBsConst = (value: string): BsConst =>
 export const parseRokuManifest = (text: string): ParsedRokuManifest => {
   const entries: RokuPackage["manifest_entries"] = [];
   const limitations: string[] = [];
-  const first = new Map<string, string>();
+  const first = new Map<string, { value: string; line: number }>();
   const lines = text.replace(/^﻿/u, "").split(/\r\n|\r|\n/u);
   for (const [index, raw] of lines.entries()) {
     const line = raw.trim();
@@ -54,17 +54,17 @@ export const parseRokuManifest = (text: string): ParsedRokuManifest => {
     entries.push({ key, value, raw, line: index + 1 });
     if (first.has(key))
       limitations.push(
-        `Manifest key ${JSON.stringify(key)} appears more than once; identity uses the first value, line ${String(entries.find((entry) => entry.key === key)!.line)}.`,
+        `Manifest key ${JSON.stringify(key)} appears more than once; identity uses the first value, line ${String(first.get(key)!.line)}.`,
       );
-    else first.set(key, value);
+    else first.set(key, { value, line: index + 1 });
   }
-  const major = nonempty(first.get("major_version"));
-  const minor = nonempty(first.get("minor_version"));
-  const build = nonempty(first.get("build_version"));
+  const major = nonempty(first.get("major_version")?.value);
+  const minor = nonempty(first.get("minor_version")?.value);
+  const build = nonempty(first.get("build_version")?.value);
   const numeric = (part: string | null) => part !== null && /^\d+$/u.test(part);
   return {
     identity: {
-      title: nonempty(first.get("title")),
+      title: nonempty(first.get("title")?.value),
       major_version: major,
       minor_version: minor,
       build_version: build,
@@ -72,11 +72,11 @@ export const parseRokuManifest = (text: string): ParsedRokuManifest => {
         numeric(major) && numeric(minor) && numeric(build)
           ? `${major!}.${minor!}.${build!}`
           : null,
-      ui_resolutions: (first.get("ui_resolutions") ?? "")
+      ui_resolutions: (first.get("ui_resolutions")?.value ?? "")
         .split(",")
         .map((part) => part.trim())
         .filter((part) => part !== ""),
-      bs_const: parseBsConst(first.get("bs_const") ?? ""),
+      bs_const: parseBsConst(first.get("bs_const")?.value ?? ""),
     },
     entries,
     limitations,

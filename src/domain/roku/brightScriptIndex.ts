@@ -1,8 +1,4 @@
-import {
-  ROKU_CALLS_PER_FUNCTION_CAP,
-  ROKU_NETWORK_OBJECTS,
-  type RokuPackage,
-} from "./rokuPackage.js";
+import { ROKU_NETWORK_OBJECTS, type RokuPackage } from "./rokuPackage.js";
 
 type SourceFile = RokuPackage["source_files"][number];
 type IndexedFunction = SourceFile["functions"][number];
@@ -74,44 +70,79 @@ const splitCode = (line: string): { code: string; masked: string } => {
 };
 
 /**
- * Characters read for one call's arguments. Only short string literals are
- * used from them, and the window keeps a line of many unclosed calls linear.
+ * Where each `(` on a line closes and where its first two top-level commas
+ * are, found in one pass over the string-blanked line so a line of many
+ * nested or unclosed calls stays linear.
  */
-const ARGUMENT_WINDOW = 512;
+type CallShape = { close: number; commas: number[] };
 
-/** Top-level comma-separated arguments of the call whose `(` is at `open`. */
-const callArguments = (code: string, open: number): string[] => {
-  const args: string[] = [];
-  let depth = 0;
+const callShapes = (masked: string): Map<number, CallShape> => {
+  const shapes = new Map<number, CallShape>();
+  const open: { at: number; paren: boolean; commas: number[] }[] = [];
   let inString = false;
-  let start = open + 1;
-  const end = Math.min(code.length, open + 1 + ARGUMENT_WINDOW);
-  for (let at = open + 1; at < end; at++) {
-    const char = code[at]!;
+  for (let at = 0; at < masked.length; at++) {
+    const char = masked[at]!;
     if (char === '"') inString = !inString;
     if (inString) continue;
-    if (char === "(" || char === "[" || char === "{") depth++;
+    if (char === "(" || char === "[" || char === "{")
+      open.push({ at, paren: char === "(", commas: [] });
     else if (char === ")" || char === "]" || char === "}") {
-      if (depth === 0) {
-        args.push(code.slice(start, at).trim());
-        return args;
-      }
-      depth--;
-    } else if (char === "," && depth === 0) {
-      args.push(code.slice(start, at).trim());
-      start = at + 1;
+      const top = open.pop();
+      if (top?.paren === true && char === ")")
+        shapes.set(top.at, { close: at, commas: top.commas });
+    } else if (char === ",") {
+      const top = open.at(-1);
+      if (top !== undefined && top.commas.length < 2) top.commas.push(at);
     }
   }
-  // An argument list that does not close on its line, within the window,
-  // is unknown.
-  return [];
+  return shapes;
 };
 
-/** The text of a plain string literal argument, or null for any expression. */
-const literal = (argument: string | undefined): string | null => {
-  const match = /^"((?:[^"]|"")*)"$/u.exec(argument ?? "");
-  const value = match?.[1]?.replaceAll('""', '"');
-  return value === undefined || value === "" ? null : value;
+/**
+ * A plain string literal that is the whole argument in `code[from, to)`, or
+ * null for any other expression. It reads only the literal and the blanks
+ * around it, so nested calls are never scanned twice.
+ */
+const literalArgument = (
+  code: string,
+  from: number,
+  to: number,
+): string | null => {
+  let at = from;
+  while (at < to && /\s/u.test(code[at]!)) at++;
+  if (code[at] !== '"') return null;
+  let value = "";
+  for (at++; at < to; at++) {
+    if (code[at] !== '"') value += code[at];
+    else if (code[at + 1] === '"' && at + 1 < to) {
+      value += '"';
+      at++;
+    } else break;
+  }
+  if (at >= to) return null;
+  for (at++; at < to; at++) if (!/\s/u.test(code[at]!)) return null;
+  return value === "" ? null : value;
+};
+
+/**
+ * The first two arguments of the call whose `(` is at `open`, as literals.
+ * An argument list that does not close on its line is unknown.
+ */
+const callLiterals = (
+  code: string,
+  shapes: Map<number, CallShape>,
+  open: number,
+): [string | null, string | null] => {
+  const shape = shapes.get(open);
+  if (shape === undefined) return [null, null];
+  const [first, second] = shape.commas;
+  const firstEnd = first ?? shape.close;
+  return [
+    literalArgument(code, open + 1, firstEnd),
+    first === undefined
+      ? null
+      : literalArgument(code, first + 1, second ?? shape.close),
+  ];
 };
 
 const NETWORK_BY_NAME = new Map<string, (typeof ROKU_NETWORK_OBJECTS)[number]>(
@@ -150,7 +181,6 @@ export const indexBrightScript = (
           line: lineNumber,
           end_line: null,
           calls: [],
-          calls_omitted: 0,
         },
         depth: 1,
         seen: new Set(),
@@ -166,22 +196,25 @@ export const indexBrightScript = (
         const folded = name.toLowerCase();
         if (KEYWORDS.has(folded) || current.seen.has(folded)) continue;
         current.seen.add(folded);
-        if (current.fn.calls.length < ROKU_CALLS_PER_FUNCTION_CAP)
-          current.fn.calls.push(name);
-        else current.fn.calls_omitted++;
+        current.fn.calls.push(name);
       }
     }
+    const shapes = callShapes(masked);
     for (const match of masked.matchAll(OBSERVE)) {
-      const args = callArguments(code, match.index + match[0].length - 1);
-      observeField.push({
-        line: lineNumber,
-        field: literal(args[0]),
-        handler: literal(args[1]),
-      });
+      const [field, handler] = callLiterals(
+        code,
+        shapes,
+        match.index + match[0].length - 1,
+      );
+      observeField.push({ line: lineNumber, field, handler });
     }
     for (const match of masked.matchAll(CREATE_OBJECT)) {
-      const args = callArguments(code, match.index + match[0].length - 1);
-      const object = NETWORK_BY_NAME.get(literal(args[0])?.toLowerCase() ?? "");
+      const [name] = callLiterals(
+        code,
+        shapes,
+        match.index + match[0].length - 1,
+      );
+      const object = NETWORK_BY_NAME.get(name?.toLowerCase() ?? "");
       if (object !== undefined) networkUses.push({ line: lineNumber, object });
     }
     if (current !== undefined) {

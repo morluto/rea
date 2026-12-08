@@ -139,7 +139,6 @@ it("indexes BrightScript functions, calls, observers and network objects", async
       line: 2,
       end_line: 12,
       calls: ["CreateObject", "LogStart", "wait"],
-      calls_omitted: 0,
     },
     {
       name: "LogStart",
@@ -147,7 +146,6 @@ it("indexes BrightScript functions, calls, observers and network objects", async
       line: 14,
       end_line: 18,
       calls: [],
-      calls_omitted: 0,
     },
   ]);
   const scene = report.source_files.find(
@@ -404,3 +402,59 @@ it("reports traversing inventory-only members and a non-UTF-8 manifest", async (
     { path: "../images/icon.png", kind: "image", reason: "traverses" },
   ]);
 });
+
+it("returns every warning of a manifest with hundreds of thousands of malformed lines", async () => {
+  const manifest = "x\n".repeat(300_000);
+  const report = await parse(await rokuPackageFixture({ manifest }), {
+    max_manifest_bytes: 1024 * 1024,
+  });
+  expect(report.manifest?.bytes).toBe(manifest.length);
+  expect(
+    report.limitations.filter((line) => line.startsWith("Manifest line ")),
+  ).toHaveLength(300_000);
+});
+
+it("names the first line of a repeated manifest key", () => {
+  const parsed = parseRokuManifest("title=A\nother=1\ntitle=B\ntitle=C\n");
+  expect(parsed.identity.title).toBe("A");
+  expect(parsed.limitations).toEqual([
+    'Manifest key "title" appears more than once; identity uses the first value, line 1.',
+    'Manifest key "title" appears more than once; identity uses the first value, line 1.',
+  ]);
+});
+
+it("keeps every distinct call of a function", () => {
+  const calls = Array.from({ length: 300 }, (_, index) => `F${String(index)}`);
+  const text = `sub A()\n${calls.map((name) => `  ${name}()`).join("\n")}\nend sub\n`;
+  const file = indexBrightScript("source/a.brs", text, text.length);
+  expect(file.functions[0]?.calls).toEqual(calls);
+});
+
+it("reads call arguments that close far along the line", () => {
+  const blanks = " ".repeat(1_000);
+  const text = [
+    "sub A()",
+    `  t = CreateObject(${blanks}"roUrlTransfer"${blanks})`,
+    `  m.top.observeField(${blanks}"state",${blanks}"onState"${blanks})`,
+    '  m.top.observeField("a" + b, "onB")',
+    '  u = CreateObject(CreateObject("roUrlTransfer"))',
+    '  v = CreateObject("roUrl""Transfer")',
+    "end sub",
+  ].join("\n");
+  const file = indexBrightScript("source/a.brs", text, text.length);
+  expect(file.network_uses).toEqual([
+    { line: 2, object: "roUrlTransfer" },
+    { line: 5, object: "roUrlTransfer" },
+  ]);
+  expect(file.observe_field).toEqual([
+    { line: 3, field: "state", handler: "onState" },
+    { line: 4, field: null, handler: "onB" },
+  ]);
+});
+
+it("indexes a line of deeply nested calls in linear time", () => {
+  const depth = 40_000;
+  const line = `sub A()\n  x = ${"CreateObject(".repeat(depth)}"roUrlTransfer"${")".repeat(depth)}\nend sub\n`;
+  const file = indexBrightScript("source/a.brs", line, line.length);
+  expect(file.network_uses).toEqual([{ line: 2, object: "roUrlTransfer" }]);
+}, 5_000);

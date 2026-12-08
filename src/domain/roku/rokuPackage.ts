@@ -21,8 +21,6 @@ export const MAX_INSPECT_ROKU_PACKAGE_ENTRIES = 65536;
 export const MAX_INSPECT_ROKU_PACKAGE_MANIFEST_BYTES = 1024 * 1024;
 /** Hard ceiling on decoded bytes of one BrightScript or SceneGraph XML member. */
 export const MAX_INSPECT_ROKU_PACKAGE_SOURCE_BYTES = 16 * 1024 * 1024;
-/** Distinct call names kept for one function; the rest are counted. */
-export const ROKU_CALLS_PER_FUNCTION_CAP = 256;
 
 /** Each per-call budget's schema bounds and omitted value. */
 export const ROKU_PACKAGE_BUDGETS = {
@@ -181,7 +179,6 @@ const functionSchema = z.strictObject({
   line,
   end_line: line.nullable(),
   calls: z.array(z.string().min(1)),
-  calls_omitted: uint,
 });
 
 const observeFieldSchema = z.strictObject({
