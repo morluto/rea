@@ -41,7 +41,7 @@ import {
 } from "./analysisViewShape.js";
 import {
   completeWithinViewCoverage,
-  pageViewCoverage,
+  selectedViewPage,
 } from "./analysisViewCoverage.js";
 import { analysisViewResultInputError } from "./analysisViewParent.js";
 import { ARTIFACT_INVENTORY_VIEW_CAVEATS } from "./artifactInventoryViewCaveats.js";
@@ -508,10 +508,7 @@ export const projectArtifactInventoryView = (
       ...shared,
     });
   }
-  const inventoryPage = <Items extends readonly unknown[]>({
-    rows: items,
-    total,
-  }: {
+  const inventoryPage = <Items extends readonly unknown[]>(page: {
     rows: Items;
     total: number;
   }) =>
@@ -522,8 +519,7 @@ export const projectArtifactInventoryView = (
       inventory_evidence_ids: [...evidenceIds],
       source_complete: inventory.complete,
       ...sourceCoverage,
-      items,
-      coverage: pageViewCoverage(view.offset, items.length, total),
+      ...selectedViewPage(view.offset, page),
       ...shared,
     });
   if (view.collection === "format_record_headers") {
