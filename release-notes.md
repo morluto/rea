@@ -1263,6 +1263,7 @@
 * reuse file evidence for native initializer reports ([#18058](https://github.com/morluto/rea/issues/18058)) ([ee68771](https://github.com/morluto/rea/commit/ee68771d21c3992a8347782a20a3b589aeac30b0))
 * reuse firmware SVD summary inputs ([#17830](https://github.com/morluto/rea/issues/17830)) ([06a7645](https://github.com/morluto/rea/commit/06a7645038f4f29416df16a7e9d299a084a2a528))
 * reuse graph limit canonical ordering ([#17986](https://github.com/morluto/rea/issues/17986)) ([d87b2a1](https://github.com/morluto/rea/commit/d87b2a18168ec11e93d9cc7c89f2cc506141f747))
+* reuse GUID formatting for PE CodeView records ([#18101](https://github.com/morluto/rea/issues/18101)) ([1421069](https://github.com/morluto/rea/commit/142106911e6fd1529a93054ce4f185c801c78a1e))
 * reuse historical source manifest counts ([#17659](https://github.com/morluto/rea/issues/17659)) ([ef806d6](https://github.com/morluto/rea/commit/ef806d62bc2c88e6787fabb2ff98be61848249ff))
 * reuse IL2CPP metadata field selection ([#17891](https://github.com/morluto/rea/issues/17891)) ([86ed08f](https://github.com/morluto/rea/commit/86ed08fe13f5342951e0aec872ce31158679f05c))
 * reuse incomplete observation fallbacks ([#17965](https://github.com/morluto/rea/issues/17965)) ([2b29f9c](https://github.com/morluto/rea/commit/2b29f9c7c17512045d85b0eeb13daec8a630578a))
