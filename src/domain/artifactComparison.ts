@@ -1,4 +1,4 @@
-import { appendToMapList } from "./appendToMapList.js";
+import { appendToMapList, groupByNonNullKey } from "./appendToMapList.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import { uniqueSorted } from "./canonicalOrdering.js";
 import { z } from "zod";
@@ -340,8 +340,8 @@ const retainedComparisonInventory = (input: unknown): InventorySet => {
 const compareOccurrences = (
   left: InventorySet,
   right: InventorySet,
-  leftByPath: ReadonlyMap<string, ArtifactOccurrence[]>,
-  rightByPath: ReadonlyMap<string, ArtifactOccurrence[]>,
+  leftByPath: ReadonlyMap<string, readonly ArtifactOccurrence[]>,
+  rightByPath: ReadonlyMap<string, readonly ArtifactOccurrence[]>,
   evidenceLinks: readonly string[],
   coverage: { readonly root: boolean; readonly entries: boolean },
 ): {
@@ -443,15 +443,8 @@ const compareOccurrences = (
   };
 };
 
-const occurrencesByPath = (
-  occurrences: readonly ArtifactOccurrence[],
-): ReadonlyMap<string, ArtifactOccurrence[]> => {
-  const output = new Map<string, ArtifactOccurrence[]>();
-  for (const occurrence of occurrences) {
-    appendToMapList(output, occurrence.logical_path, occurrence);
-  }
-  return output;
-};
+const occurrencesByPath = (occurrences: readonly ArtifactOccurrence[]) =>
+  groupByNonNullKey(occurrences, ({ logical_path }) => logical_path);
 
 interface ClassifyPathInput {
   readonly metadata: OccurrenceMetadata;
