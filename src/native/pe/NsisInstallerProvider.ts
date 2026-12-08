@@ -1,6 +1,6 @@
 import { projectPeBinaryFailure } from "./PeBinaryFailure.js";
 import {
-  projectArtifactCloseFailure,
+  closeArtifactResources,
   type StableArtifactSnapshot,
   readStableArtifact,
   assertArtifactReadActive,
@@ -21,16 +21,12 @@ export class NsisInstallerProvider implements NsisInstallerPort {
   readonly identity = NSIS_INSTALLER_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
 
-  async close(): Promise<void> {
-    try {
-      await this.#resources.close();
-    } catch (cause: unknown) {
-      throw projectArtifactCloseFailure(
-        cause,
-        NSIS_INSTALLER_PROVIDER.id,
-        OPERATION,
-      );
-    }
+  close(): Promise<void> {
+    return closeArtifactResources(
+      () => this.#resources.close(),
+      NSIS_INSTALLER_PROVIDER,
+      OPERATION,
+    );
   }
 
   async inspect(input: InspectNsisInstallerInput, options?: ExecutionOptions) {
