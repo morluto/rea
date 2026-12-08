@@ -25,7 +25,7 @@ import { err, ok } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import {
-  artifactFileSizeConstraint,
+  artifactFileSizeConstraintFor,
   offlineArtifactFailureDialect,
 } from "../providers/offlineArtifactFailure.js";
 import { xmlElementDepthConstraint } from "../domain/xmlDocument.js";
@@ -100,13 +100,11 @@ const nupkgFailure = (
         }
         return undefined;
       },
-      fileSize: (failure) =>
-        artifactFileSizeConstraint(
-          OPERATION,
-          NUGET_NUPKG_FORMAT,
-          failure,
-          nugetNupkgBudgetLimit("max_file_bytes", input.max_file_bytes),
-        ),
+      fileSize: artifactFileSizeConstraintFor(
+        OPERATION,
+        NUGET_NUPKG_FORMAT,
+        () => nugetNupkgBudgetLimit("max_file_bytes", input.max_file_bytes),
+      ),
       unclassified: (failure) =>
         new ArtifactOperationError(
           OPERATION,
