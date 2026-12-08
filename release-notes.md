@@ -1317,6 +1317,7 @@
 * reuse producer summary schemas ([#17621](https://github.com/morluto/rea/issues/17621)) ([b054392](https://github.com/morluto/rea/commit/b0543929fda8c5ea677ff35e72a62aea19c274c1))
 * reuse read-only row grouping ([#18176](https://github.com/morluto/rea/issues/18176)) ([14b6f41](https://github.com/morluto/rea/commit/14b6f4175f2010c72dc801925ba89c36138016d0))
 * reuse reconciliation input coverage facts ([#17722](https://github.com/morluto/rea/issues/17722)) ([ce315f0](https://github.com/morluto/rea/commit/ce315f04843ed3d70ba7659013dfffb68fc1e144))
+* reuse recorded capture comparison grouping ([#18203](https://github.com/morluto/rea/issues/18203)) ([479ab81](https://github.com/morluto/rea/commit/479ab8197d7ad22002c9b3445f4f33818079873c))
 * reuse recorded list count validation ([#17674](https://github.com/morluto/rea/issues/17674)) ([a859483](https://github.com/morluto/rea/commit/a85948398a3a84e1bc4f6b4d553f5844f143fa83))
 * reuse reported filesystem error codes ([#17979](https://github.com/morluto/rea/issues/17979)) ([0185bee](https://github.com/morluto/rea/commit/0185bee70801afdfd5ba7ac000657d0e0ade5903))
 * reuse retained collections for web summary counts ([#17646](https://github.com/morluto/rea/issues/17646)) ([f57608d](https://github.com/morluto/rea/commit/f57608da65a10b36d54aa1e1b03e5203c6d81307))
