@@ -2033,4 +2033,44 @@ describe("overlapping custom profile MMIO windows", () => {
     expect(out.boardMemory[4_095]?.accessCount).toBe(64);
     expect(out.boardMemory[0]?.accessCount).toBe(0);
   });
+
+  it("validates wide (>32-bit) SVD register bit-band aliases through the public reconstruction contract", () => {
+    const wideSvd = parseCmsisSvd(`
+      <device>
+        <name>WideBitbandMcu</name>
+        <peripherals>
+          <peripheral>
+            <name>WIDE</name>
+            <baseAddress>0x40000000</baseAddress>
+            <addressBlock><offset>0</offset><size>0x100</size><usage>registers</usage></addressBlock>
+            <registers>
+              <register><name>QWORD</name><description>64-bit control</description><addressOffset>0x0</addressOffset><size>64</size></register>
+            </registers>
+          </peripheral>
+        </peripherals>
+      </device>
+    `);
+    expect(wideSvd.ok).toBe(true);
+    if (!wideSvd.ok) return;
+
+    // 0x42000080 targets byte 0x40000004 bit 0 -> bit 32 of 64-bit WIDE_QWORD at 0x40000000.
+    const report = reconstructHardwareFromReferences(
+      [{ target_address: "0x42000080", write: true }],
+      "cortex-m",
+      "wide_bitband",
+      "stm32f4",
+      null,
+      { customProfile: wideSvd.value },
+    );
+    expect(report.attributions[0]?.registerMnemonic).toBe("WIDE_QWORD");
+    expect(report.attributions[0]?.registerAlias).toEqual({
+      kind: "bitband",
+      canonicalAddress: "0x40000000",
+      registerOffset: "0x0",
+      bit: 32,
+    });
+    expect(
+      hardwarePeripheralReconstructionSchema.safeParse(report).success,
+    ).toBe(true);
+  });
 });

@@ -183,7 +183,7 @@ const hardwareAttributionJsonFields = {
       kind: z.enum(SOC_REGISTER_ALIAS_KINDS),
       canonicalAddress: z.string(),
       registerOffset: z.string(),
-      bit: z.number().int().min(0).max(31).nullable(),
+      bit: z.number().int().min(0).nullable(),
     })
     .nullable()
     .optional(),
