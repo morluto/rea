@@ -178,7 +178,8 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
   #blockCount = 0;
   #invalid = 0;
   #firstInvalid:
-    { readonly block: number; readonly reason: string } | undefined;
+    | { readonly block: number; readonly reason: string }
+    | undefined;
   #flash = 0;
   #notMainFlash = 0;
   #notMainFlashBytes = 0;
