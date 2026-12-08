@@ -501,12 +501,7 @@ const buildArmArVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
     arm_ar_slots: slots,
     recognized_arm_ar_slot_count: activeTargets.length,
     shared_handler_groups: collectSharedHandlers(activeTargets),
-    svd_interrupts: {
-      supplied: options.svdSupplied,
-      mapped_irq_count: 0,
-      ambiguous_irq_count: 0,
-      unmapped_active_irq_count: 0,
-    },
+    svd_interrupts: summarizeSvdBindings(options, []),
     anomalies,
     limitations,
   };
