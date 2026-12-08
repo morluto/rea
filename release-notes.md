@@ -902,6 +902,7 @@
 * **ines:** share region offset construction ([#16104](https://github.com/morluto/rea/issues/16104)) ([33790f4](https://github.com/morluto/rea/commit/33790f479f8aa45f189e295f748b9aa8f2b39478))
 * inherit positional artifact metadata snapshots ([#17988](https://github.com/morluto/rea/issues/17988)) ([fd4979d](https://github.com/morluto/rea/commit/fd4979d7f2618df31866ac97cfe5574cebc960c2))
 * inline ELF extended section-index projection ([#17747](https://github.com/morluto/rea/issues/17747)) ([347c516](https://github.com/morluto/rea/commit/347c516d4f86973925762a54372d094eac40928f))
+* inline managed Evidence resolution ([#18204](https://github.com/morluto/rea/issues/18204)) ([b9a3f74](https://github.com/morluto/rea/commit/b9a3f74c20dd7515de5eaccddf23990bd79a5063))
 * inline reconstruction ledger Evidence assembly ([#17726](https://github.com/morluto/rea/issues/17726)) ([18b7283](https://github.com/morluto/rea/commit/18b7283f5b6b555a44e29937be870d905891bc4d))
 * **inventory:** forward reader-owned snapshot facts ([#15846](https://github.com/morluto/rea/issues/15846)) ([d70e3c0](https://github.com/morluto/rea/commit/d70e3c0afe11a9d3f6428d217d5429bded978c5e))
 * **inventory:** infer extraction wrapper result types ([#16993](https://github.com/morluto/rea/issues/16993)) ([9af9305](https://github.com/morluto/rea/commit/9af9305a1764e8d203455b008ca8ce1d62cb7c91))
