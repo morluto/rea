@@ -472,14 +472,12 @@ it("does not cache failed or wrong-version rea_jvm_status and preserves engine_v
         reason: `Expected engine ${JADX_RELEASE.version}; JAR reported 0.7.0.`,
         remediationAction: JADX_JAR_CONFIGURATION_REMEDIATION,
         retry: "change_first",
-        diagnostics: {
-          expected_engine_version: JADX_RELEASE.version,
-          reported_engine_version: "0.7.0",
-          jar_sha256: baseContext.jarHash,
-        },
       });
       expect(wrongVersion.partialObservation()).toMatchObject({
-        provider_facts: { engine_version: "0.7.0" },
+        provider_facts: {
+          engine_version: "0.7.0",
+          jar_sha256: baseContext.jarHash,
+        },
         calls: [expect.objectContaining({ operation: "rea_jvm_status" })],
       });
     }
