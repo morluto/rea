@@ -142,6 +142,12 @@ export const cancelDuringCleanup =
     return cleanup?.();
   };
 
+/** Return AggregateError leaves in assertion order, preserving their identity. */
+export const failureLeaves = (reason: unknown): unknown[] =>
+  reason instanceof AggregateError
+    ? reason.errors.flatMap(failureLeaves)
+    : [reason];
+
 /** The rejection of `operation`, or `undefined` once it fulfils. */
 export const settledCause = (operation: Promise<unknown>): Promise<unknown> =>
   operation.then(

@@ -1,6 +1,7 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { completeSummaryView } from "./analysisViewBase.js";
+import { incrementCount } from "../valueCounts.js";
 import { analysisTextPage } from "./analysisViewText.js";
-import { isImmutableJsonSnapshot } from "../immutableJson.js";
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import { digestSchema } from "../digests.js";
 import { z } from "zod";
 import {
@@ -14,7 +15,11 @@ import {
   type GpuCodeObjects,
 } from "../gpu/gpuCodeObjects.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
-import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
+import {
+  filterSet,
+  matchingViewFields,
+  pickSourceOrderedFields,
+} from "./selectViewRows.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -28,8 +33,7 @@ import {
 } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
-  boundedViewLimitations,
-  completeWithinViewCoverage,
+  artifactReportContext,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { err, ok, type Result } from "../result.js";
@@ -115,10 +119,7 @@ const summarizeGpuTargets = (report: GpuCodeObjects): GpuTarget[] => {
   >();
   const kernelCounts = new Map<string, number>();
   for (const kernel of report.kernels)
-    kernelCounts.set(
-      kernel.object_id,
-      (kernelCounts.get(kernel.object_id) ?? 0) + 1,
-    );
+    incrementCount(kernelCounts, kernel.object_id);
   for (const object of report.objects) {
     if (
       object.kind === "cuda-fatbin" ||
@@ -170,8 +171,30 @@ type CheckedGpu = {
   summary: z.infer<typeof gpuCodeObjectsSummarySchema>;
   targets: GpuTarget[];
 };
-// Evidence owns this immutable snapshot. Collection eviction releases the indexes as well.
-const checkedGpu = new WeakMap<object, CheckedGpu>();
+const buildGpuFacts = (report: CheckedGpu["report"]): CheckedGpu => {
+  const { objects, kernels, ptx_artifacts, ...context } = report;
+  const targets = new Set(
+    objects.flatMap((row) => (row.target === null ? [] : [row.target])),
+  );
+  return {
+    report,
+    targets: summarizeGpuTargets(report),
+    byId: new Map(objects.map((row) => [row.id, row])),
+    summary: {
+      ...context,
+      counts: {
+        objects: objects.length,
+        kernels: kernels.length,
+        ptx_artifacts: ptx_artifacts.length,
+        targets: targets.size,
+      },
+      target_preview: [...targets]
+        .slice(0, 8)
+        .map((target) => target.slice(0, 256)),
+    },
+  };
+};
+const cachedGpuFacts = cachedImmutableJsonIndex(buildGpuFacts);
 const readReport = createAnalysisViewResultReader(gpuCodeObjectsSchema);
 const readGpuFacts = (
   parent: AnalysisViewParent,
@@ -179,32 +202,7 @@ const readGpuFacts = (
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
-  const reusable = isImmutableJsonSnapshot(report);
-  let checked = reusable ? checkedGpu.get(report) : undefined;
-  if (checked === undefined) {
-    const { objects, kernels, ptx_artifacts, ...context } = report;
-    const targets = new Set(
-      objects.flatMap((row) => (row.target === null ? [] : [row.target])),
-    );
-    checked = {
-      report,
-      targets: summarizeGpuTargets(report),
-      byId: new Map(objects.map((row) => [row.id, row])),
-      summary: {
-        ...context,
-        counts: {
-          objects: objects.length,
-          kernels: kernels.length,
-          ptx_artifacts: ptx_artifacts.length,
-          targets: targets.size,
-        },
-        target_preview: [...targets]
-          .slice(0, 8)
-          .map((target) => target.slice(0, 256)),
-      },
-    };
-    if (reusable) checkedGpu.set(report, checked);
-  }
+  const checked = cachedGpuFacts(report) ?? buildGpuFacts(report);
   const subject = evidenceFileTarget(parent);
   if (subject != null && subject.sha256 !== checked.report.artifact.sha256)
     return invalidAnalysisViewSubject(
@@ -227,9 +225,7 @@ export const projectGpuCodeObjectsView = (
   if (!parsed.ok) return parsed;
   const { report, byId, summary, targets: targetRows } = parsed.value;
   const shared = {
-    ...viewParentIdentity(parent, "inspect_gpu_code_objects"),
-    artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
-    limitations: boundedViewLimitations(parent, report.limitations),
+    ...artifactReportContext(parent, "inspect_gpu_code_objects", report),
     unknowns: [
       "GPU execution, runtime compatibility and host launch sites were not inspected.",
       ...(report.coverage.payloads !== "complete"
@@ -240,13 +236,12 @@ export const projectGpuCodeObjectsView = (
     ],
   };
   if (view.kind === "summary") {
-    return ok({
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      ...shared,
-      summary: { ...summary, limitations: shared.limitations },
-      coverage: completeWithinViewCoverage(report.objects.length),
-    });
+      { ...summary, limitations: shared.limitations },
+      report.objects.length,
+    );
   }
   if (view.collection === "ptx") {
     const artifact = report.ptx_artifacts.find(
@@ -294,31 +289,31 @@ export const projectGpuCodeObjectsView = (
     });
   }
   const targets = filterSet(view.targets);
-  const ids = filterSet(view.ids);
-  const objectIds = filterSet(
-    view.collection === "kernels" ? view.object_ids : undefined,
-  );
-  const names = filterSet(
-    view.collection === "kernels" ? view.names : undefined,
-  );
+  const kernels = view.collection === "kernels" ? view : undefined;
+  const matchesFields = matchingViewFields<{
+    id: string;
+    object_id?: string;
+    name?: string;
+  }>([
+    ["id", view.ids],
+    ["object_id", kernels?.object_ids],
+    ["name", kernels?.names],
+  ]);
   const rows =
     view.collection === "objects"
       ? report.objects
       : view.collection === "targets"
         ? targetRows
         : report.kernels;
-  const matchesTarget = (row: (typeof rows)[number]): boolean => {
-    if (targets === undefined) return true;
-    const target =
-      "target" in row ? row.target : byId.get(row.object_id)?.target;
-    return target !== null && target !== undefined && targets.has(target);
-  };
-  const matches = (row: (typeof rows)[number]): boolean =>
-    (ids === undefined || ids.has(row.id)) &&
-    (objectIds === undefined ||
-      ("object_id" in row && objectIds.has(row.object_id))) &&
-    (names === undefined || ("name" in row && names.has(row.name))) &&
-    matchesTarget(row);
+  const matches: ((row: (typeof rows)[number]) => boolean) | undefined =
+    targets === undefined
+      ? matchesFields
+      : (row) => {
+          if (matchesFields?.(row) === false) return false;
+          const target =
+            "target" in row ? row.target : byId.get(row.object_id)?.target;
+          return target !== null && target !== undefined && targets.has(target);
+        };
   const defaults =
     view.collection === "kernels"
       ? [
@@ -354,13 +349,7 @@ export const projectGpuCodeObjectsView = (
     rows,
     view,
     {
-      matches:
-        ids === undefined &&
-        objectIds === undefined &&
-        names === undefined &&
-        targets === undefined
-          ? undefined
-          : matches,
+      matches,
       project,
     },
     {

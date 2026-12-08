@@ -15,7 +15,6 @@ import {
   carriedReason,
 } from "../../domain/analysisErrorCore.js";
 import {
-  createEvidence,
   withEvidenceCallerInputPath,
   type Evidence,
 } from "../../domain/evidence.js";
@@ -48,6 +47,7 @@ import { analysisErrorWithCleanupDependencies } from "../../domain/analysisError
 import { sameRegularFileState } from "../../filesystem/RegularFile.js";
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
 import { parseAnalysisInput } from "../AnalysisInput.js";
+import { observedFileEvidence } from "../observedFileEvidence.js";
 
 /** Generated files such as Linux /proc entries report size 0 but still hold bytes. */
 const ZERO_SIZE_LIMITATION =
@@ -118,24 +118,12 @@ export class ByteEntropyService {
     input = { ...input, path: absoluteCallerPath(input.path) };
     const evidenceFromReport = (report: ByteEntropy): Evidence =>
       withEvidenceCallerInputPath(
-        createEvidence(
-          { path: input.path, format: "file", sha256: report.artifact.sha256 },
-          BYTE_ENTROPY_PROVIDER,
-          {
-            operation: OPERATION,
-            parameters: {
-              path: input.path,
-              block_size: input.block_size,
-              offset: input.offset,
-              ...(input.length === undefined ? {} : { length: input.length }),
-            },
-            result: report,
-            rawResult: null,
-            confidence: "observed",
-            limitations: report.limitations,
-            locations: [{ kind: "artifact-path", path: input.path }],
-          },
-        ),
+        observedFileEvidence(report, BYTE_ENTROPY_PROVIDER, OPERATION, {
+          path: input.path,
+          block_size: input.block_size,
+          offset: input.offset,
+          ...(input.length === undefined ? {} : { length: input.length }),
+        }),
         callerInputPath,
       );
     // Cleanup errors erase the callback's generic type. Validate their completed

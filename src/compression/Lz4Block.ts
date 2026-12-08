@@ -1,7 +1,7 @@
 import { assertArtifactReadActive } from "../resources/index.js";
 import {
-  BinaryFormatFailure,
   BinaryResourceFailure,
+  rejectMalformedBinary as rejectLz4,
 } from "../domain/binaryContainer.js";
 import { decodeLz4BlockWithin } from "../domain/compression/lz4Block.js";
 /**
@@ -28,9 +28,6 @@ export const decodeLz4Block = async (
     assertArtifactReadActive(signal),
   );
   if (output.length !== expected)
-    throw new BinaryFormatFailure(
-      "malformed",
-      "LZ4 decoded length disagrees with its declaration",
-    );
+    rejectLz4("LZ4 decoded length disagrees with its declaration");
   return output;
 };

@@ -20,6 +20,7 @@ import {
   type ManagedNativeVerificationResult,
 } from "../../domain/managed/managedNativeVerificationSchemas.js";
 import { MANAGED_WORKFLOW_PROVIDER } from "../../domain/investigationProviders.js";
+import { inferredWorkflowObservation } from "../InferredWorkflowObservation.js";
 import type { InvestigationWorkflowExecution } from "../investigation/InvestigationWorkflows.js";
 import { workflowUnknownInput } from "../investigation/WorkflowUnknown.js";
 
@@ -122,12 +123,6 @@ const createManagedNativeVerificationEvidence = (
           ({ evidence }) => evidence.evidence_id,
         ),
       },
-      result,
-      rawResult: null,
-      confidence: "inferred",
-      authority: "analyst-inference",
-      environment: null,
-      limitations: result.limitations,
-      evidenceLinks: result.evidence_links,
+      ...inferredWorkflowObservation(result),
     },
   );

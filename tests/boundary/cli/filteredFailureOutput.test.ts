@@ -1,4 +1,7 @@
-import { captureOutput } from "../../support/cli/capturedOutput.js";
+import {
+  captureOutput,
+  captureResultOutput,
+} from "../../support/cli/capturedOutput.js";
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { randomUUID } from "node:crypto";
@@ -14,11 +17,7 @@ import { logCliCommand } from "../../../src/cliLogging.js";
 import { silentLogger } from "../../../src/logger.js";
 
 const runCli = async (arguments_: readonly string[]) => {
-  const { destination, text: readText } = captureOutput();
-  const output = createCliResultOutput(
-    parseCliOutputArguments(arguments_),
-    destination,
-  );
+  const { output, text: readText } = captureResultOutput(arguments_);
   if (output === undefined) throw new Error("Missing CLI result output owner");
   const cli = createCommandCli(output);
   registerCliCommand(cli, "trace-application-feature", {

@@ -1,3 +1,4 @@
+import { crc32 } from "node:zlib";
 import { hasEvtxHeader } from "./evtxArchiveFormat.js";
 import { BinaryReader } from "../binaryContainer.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
@@ -14,6 +15,7 @@ import {
 const CHUNK_MAGIC = "ElfChnk\u0000";
 
 const EMPTY_CHUNK_SLOT = Buffer.alloc(EVTX_ARCHIVE_CHUNK_BYTES);
+const RECORD_ENDPOINTS = ["first", "last"] as const;
 const FILE_HEADER_BYTES = 128;
 const CHUNK_HEADER_BYTES = 512;
 const RECORD_HEADER_BYTES = 24;
@@ -66,17 +68,6 @@ const timestamp = (bytes: Buffer, offset: number) => {
   };
 };
 
-/** CRC32 (IEEE 802.3), the checksum EVTX uses for chunk headers. */
-const crc32 = (bytes: Buffer): number => {
-  let crc = 0xffffffff;
-  for (const byte of bytes) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit += 1)
-      crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-};
-
 /**
  * EVTX stores the checksum as CRC32 over the 512-byte chunk header, skipping
  * bytes `0x78..0x7f`, including the stored checksum at `0x7c`.
@@ -89,7 +80,7 @@ const chunkChecksumMatches = (
     chunk.subarray(0, 0x78),
     chunk.subarray(0x80, CHUNK_HEADER_BYTES),
   ]);
-  return crc32(signed) >>> 0 === reading.u32(0x7c);
+  return crc32(signed) === reading.u32(0x7c);
 };
 
 const diagnose = (
@@ -122,7 +113,7 @@ const readChunk = (
   let last: string | null = null;
   let firstTs: number | null = null;
   let events = 0;
-  let damaged = false;
+  let truncation: string | null = null;
   const startOrdinal = state.records;
   let lastCursor = 0;
   // 0x30 is the chunk's free-space offset: bytes from there to the end are
@@ -162,14 +153,7 @@ const readChunk = (
       cursor + RECORD_HEADER_BYTES > recordLimit ||
       reading.u32(cursor) !== RECORD_MAGIC
     ) {
-      diagnose(
-        state,
-        chunkNumber,
-        startOrdinal + events,
-        "truncated-record",
-        `Unexpected bytes at byte ${cursor} before the chunk's free space.`,
-      );
-      damaged = true;
+      truncation = `Unexpected bytes at byte ${cursor} before the chunk's free space.`;
       break;
     }
     const size = reading.u32(cursor + 4);
@@ -178,25 +162,11 @@ const readChunk = (
       cursor + size > recordLimit ||
       (cursor < lastRecordOffset && cursor + size > lastRecordOffset)
     ) {
-      diagnose(
-        state,
-        chunkNumber,
-        startOrdinal + events,
-        "truncated-record",
-        `Record at byte ${cursor} declares ${size} bytes, inconsistent with the declared last-record or free-space offset.`,
-      );
-      damaged = true;
+      truncation = `Record at byte ${cursor} declares ${size} bytes, inconsistent with the declared last-record or free-space offset.`;
       break;
     }
     if (reading.u32(cursor + size - 4) !== size) {
-      diagnose(
-        state,
-        chunkNumber,
-        startOrdinal + events,
-        "truncated-record",
-        `Record at byte ${cursor} has a trailing size that disagrees with its ${size}-byte header extent.`,
-      );
-      damaged = true;
+      truncation = `Record at byte ${cursor} has a trailing size that disagrees with its ${size}-byte header extent.`;
       break;
     }
     const recordOrdinal = startOrdinal + events;
@@ -237,10 +207,18 @@ const readChunk = (
     events += 1;
     cursor += size;
   }
+  if (truncation !== null)
+    diagnose(
+      state,
+      chunkNumber,
+      startOrdinal + events,
+      "truncated-record",
+      truncation,
+    );
   state.records += events;
   // A damaged tail leaves the chunk's true final record unobserved.
   const lastTs =
-    !damaged && events > 0
+    truncation === null && events > 0
       ? timestamp(chunk, lastCursor + 16).milliseconds
       : null;
   return {
@@ -248,7 +226,7 @@ const readChunk = (
     ordinal,
     bytes: chunk.length,
     first_event_record_id: first,
-    last_event_record_id: damaged ? null : last,
+    last_event_record_id: truncation === null ? last : null,
     first_timestamp_ms: firstTs,
     last_timestamp_ms: lastTs,
     events,
@@ -423,28 +401,19 @@ export const parseEvtxArchive = (
     const statedFirstRecordId = readRecordId(reader(chunk), 0x18);
     const statedLastRecordId = readRecordId(reader(chunk), 0x20);
     const inventory = readChunk(chunk, index, index, state);
-    if (
-      inventory.first_event_record_id !== null &&
-      statedFirstRecordId !== inventory.first_event_record_id
-    )
-      diagnose(
-        state,
-        index,
-        null,
-        "first-record-id-mismatch",
-        `Chunk at position ${index} states its first record identifier is ${statedFirstRecordId}, but the first record reads ${inventory.first_event_record_id}.`,
-      );
-    if (
-      inventory.last_event_record_id !== null &&
-      statedLastRecordId !== inventory.last_event_record_id
-    )
-      diagnose(
-        state,
-        index,
-        null,
-        "last-record-id-mismatch",
-        `Chunk at position ${index} states its last record identifier is ${statedLastRecordId}, but the last record reads ${inventory.last_event_record_id}.`,
-      );
+    for (const endpoint of RECORD_ENDPOINTS) {
+      const observed = inventory[`${endpoint}_event_record_id`];
+      const stated =
+        endpoint === "first" ? statedFirstRecordId : statedLastRecordId;
+      if (observed !== null && stated !== observed)
+        diagnose(
+          state,
+          index,
+          null,
+          `${endpoint}-record-id-mismatch`,
+          `Chunk at position ${index} states its ${endpoint} record identifier is ${stated}, but the ${endpoint} record reads ${observed}.`,
+        );
+    }
     // A mismatched header checksum stays visible in `chunks[].checksum`, but
     // the summary view omits `chunks`, so an analyst reading only the summary
     // would see zero diagnostics and complete coverage over a chunk whose

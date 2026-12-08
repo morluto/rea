@@ -1,11 +1,12 @@
 import { artifactComparisonResultSchema } from "../../src/domain/artifactComparison.js";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import { expect, onTestFinished } from "vitest";
+import { expect } from "vitest";
 
 import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   gzipTarFixture,
@@ -16,7 +17,6 @@ import {
   tarMembers,
 } from "../../src/artifacts/tar/tar.fixture.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
-import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.js";
 
 cliTest(
   "compares the stored TAR symlink destination and permissions",
@@ -128,13 +128,7 @@ cliTest.for([
       arguments: ["extract-artifact", source, "--json"],
       environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
     });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
-    onTestFinished(() =>
-      rm(result.output_root, { recursive: true, force: true }),
-    );
+    const result = readTemporaryArtifactExtraction(extracted);
     expect(result.containment_verified).toBe(true);
     expect(
       await readFile(join(result.output_root, "app/data.pck"), "utf8"),

@@ -1,12 +1,8 @@
 import { scheduler } from "node:timers/promises";
 
-import { BinaryFormatFailure } from "../binaryContainer.js";
+import { rejectMalformedBinary as rejectLz4 } from "../binaryContainer.js";
 
 const YIELD_EVERY_DECODED_BYTES = 4 * 1024 * 1024;
-
-const rejectLz4 = (message: string): never => {
-  throw new BinaryFormatFailure("malformed", message);
-};
 
 /**
  * Decode a raw LZ4 block (not an LZ4 frame) into at most `capacity` bytes and

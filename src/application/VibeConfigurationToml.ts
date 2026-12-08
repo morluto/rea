@@ -5,12 +5,12 @@ import { PRODUCT_IDENTITY } from "../identity.js";
 export class VibeConfigurationEditError extends ConfigurationError {}
 import {
   clientConfigurationRecordSchema,
-  clientConfigurationValuesEqual,
   isEmptyClientConfigurationText,
 } from "./ClientConfigurationValues.js";
 import {
   endOfContainer,
   endOfTomlValue,
+  finishTomlEdit,
   isBlankOrComment,
   parseAssignment,
   parseClientToml,
@@ -18,10 +18,13 @@ import {
   readTrivia,
   rebuildDelimitedEntries,
   skipWsAndComments,
+  tomlAssignmentSpan,
   tomlCommentLines,
   tomlInlineKey,
   tomlInlineValue,
+  tomlLineStarts,
   tomlStringModeAfter,
+  tomlTextHolds,
   withoutTrailingLineFeeds,
   type InlinePair,
   type TomlStringMode,
@@ -239,44 +242,6 @@ const formatVibeEntryLines = (
   return fragment.split("\n").map((line) => (crlf ? `${line}\r` : line));
 };
 
-const computeLineStarts = (lines: readonly string[]): readonly number[] => {
-  const starts: number[] = [];
-  let cursor = 0;
-  for (const line of lines) {
-    starts.push(cursor);
-    cursor += line.length + 1;
-  }
-  return starts;
-};
-
-const assignmentEndLine = (
-  text: string,
-  lineStarts: readonly number[],
-  lineIndex: number,
-  equals: number,
-): {
-  readonly lineStart: number;
-  readonly valueOffset: number;
-  readonly valueEnd: number;
-  readonly statementEnd: number;
-  readonly endLine: number;
-} => {
-  const lineStart = lineStarts[lineIndex] ?? 0;
-  const valueOffset = lineStart + equals + 1;
-  const valueEnd = endOfTomlValue(text, valueOffset);
-  let statementEnd = valueEnd;
-  while (statementEnd < text.length && text[statementEnd] !== "\n")
-    statementEnd += 1;
-  const lastOffset = Math.max(statementEnd - 1, lineStart);
-  let endLine = lineIndex;
-  while (
-    endLine + 1 < lineStarts.length &&
-    (lineStarts[endLine + 1] ?? 0) <= lastOffset
-  )
-    endLine += 1;
-  return { lineStart, valueOffset, valueEnd, statementEnd, endLine };
-};
-
 interface VibeEditState {
   readonly kept: string[];
   readonly pending: string[];
@@ -300,7 +265,7 @@ const appendVibeLines = (
     kept.push(crlf && !line.endsWith("\r") ? `${line}\r` : line);
 };
 
-interface VibeBlockContext {
+interface VibeEditContext {
   readonly lines: readonly string[];
   readonly serverKey: string;
   readonly entry: Record<string, unknown> | undefined;
@@ -310,7 +275,7 @@ interface VibeBlockContext {
 
 const handleVibeServerBlock = (
   lineIndex: number,
-  context: VibeBlockContext,
+  context: VibeEditContext,
 ): number => {
   const { lines, serverKey, entry, crlf, state } = context;
   const endIndex = vibeSectionRange(lines, lineIndex);
@@ -340,11 +305,7 @@ const handleVibeServerBlock = (
 
 const handleVibeServerSubtable = (
   lineIndex: number,
-  context: {
-    readonly lines: readonly string[];
-    readonly crlf: boolean;
-    readonly state: VibeEditState;
-  },
+  context: Pick<VibeEditContext, "lines" | "crlf" | "state">,
 ): number => {
   const { lines, crlf, state } = context;
   const endIndex = vibeSectionRange(lines, lineIndex);
@@ -365,15 +326,10 @@ const handleVibeServerSubtable = (
   return endIndex;
 };
 
-interface VibeAssignmentContext {
+interface VibeAssignmentContext extends VibeEditContext {
   readonly source: string;
-  readonly lines: readonly string[];
   readonly lineStarts: readonly number[];
   readonly tablePath: readonly string[];
-  readonly serverKey: string;
-  readonly entry: Record<string, unknown> | undefined;
-  readonly crlf: boolean;
-  readonly state: VibeEditState;
 }
 
 const handleVibeAssignment = (
@@ -391,7 +347,7 @@ const handleVibeAssignment = (
     crlf,
     state,
   } = context;
-  const span = assignmentEndLine(
+  const span = tomlAssignmentSpan(
     source,
     lineStarts,
     lineIndex,
@@ -426,34 +382,6 @@ const handleVibeAssignment = (
   return span.endLine + 1;
 };
 
-const finalizeVibeBody = (
-  kept: readonly string[],
-  originalText: string,
-  entry: Record<string, unknown> | undefined,
-  options: { readonly crlf: boolean; readonly inserted: boolean },
-): string => {
-  let body = kept.join("\n");
-  if (body.endsWith("\r")) body += "\n";
-  if (entry !== undefined && !options.inserted) {
-    let fragment = withoutTrailingLineFeeds(
-      stringifyVibeTableArray([entry], "mcp_servers"),
-    );
-    if (options.crlf) fragment = fragment.replaceAll("\n", "\r\n");
-    const nl = options.crlf ? "\r\n" : "\n";
-    const endedWithNewline = body.endsWith("\n");
-    const base = withoutTrailingLineFeeds(body);
-    const trimmed =
-      endedWithNewline && base.endsWith("\r") ? base.slice(0, -1) : base;
-    body =
-      trimmed.length === 0
-        ? `${fragment}${nl}`
-        : `${trimmed}${nl}${nl}${fragment}${nl}`;
-  }
-  if (originalText.endsWith("\n") && !body.endsWith("\n"))
-    body += originalText.endsWith("\r\n") ? "\r\n" : "\n";
-  return body;
-};
-
 const upsertVibeServerSection = (
   originalText: string,
   serverKey: string,
@@ -464,7 +392,7 @@ const upsertVibeServerSection = (
   const crlf =
     source.includes("\r\n") && !source.replaceAll("\r\n", "").includes("\n");
   const lines = source.split("\n");
-  const lineStarts = computeLineStarts(lines);
+  const lineStarts = tomlLineStarts(lines);
   const state: VibeEditState = {
     kept: [],
     pending: [],
@@ -539,11 +467,14 @@ const upsertVibeServerSection = (
     lineIndex += 1;
   }
   flushPending(state);
-  const body = finalizeVibeBody(state.kept, originalText, entry, {
+  return finishTomlEdit(
+    state.kept,
+    originalText,
     crlf,
-    inserted: state.replaced || state.inlineArray,
-  });
-  return bom ? `\uFEFF${body}` : body;
+    entry !== undefined && !state.replaced && !state.inlineArray
+      ? stringifyVibeTableArray([entry], "mcp_servers")
+      : undefined,
+  );
 };
 
 const withoutEmptyVibeServerArray = (
@@ -554,23 +485,6 @@ const withoutEmptyVibeServerArray = (
   const { mcp_servers: empty, ...rest } = document;
   void empty;
   return rest;
-};
-
-const vibeTomlTextHolds = (
-  text: string,
-  document: Record<string, unknown>,
-): boolean => {
-  try {
-    return clientConfigurationValuesEqual(
-      withoutEmptyVibeServerArray(
-        clientConfigurationRecordSchema.parse(parseClientToml(text)),
-      ),
-      withoutEmptyVibeServerArray(document),
-    );
-  } catch (cause: unknown) {
-    void cause;
-    return false;
-  }
 };
 
 /**
@@ -592,7 +506,7 @@ export const serializeVibeConfiguration = (
     PRODUCT_IDENTITY.mcpServerKey,
     vibeServerEntries(document, PRODUCT_IDENTITY.mcpServerKey).at(-1),
   );
-  if (!vibeTomlTextHolds(edited, document))
+  if (!tomlTextHolds(edited, document, withoutEmptyVibeServerArray))
     throw new VibeConfigurationEditError(
       "Mistral Vibe CLI config.toml could not be edited in place without altering unrelated settings or comments; update the file manually instead.",
     );

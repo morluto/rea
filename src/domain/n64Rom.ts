@@ -1,6 +1,6 @@
 import { crc32 } from "node:zlib";
 
-import { byteToHex } from "../kernel/byteToHex.js";
+import { hexBytes } from "../kernel/byteToHex.js";
 import type {
   N64RomEntryMetadata,
   N64RomMetadata,
@@ -466,9 +466,6 @@ const renderBytes = (bytes: Uint8Array, blank: string): string => {
     text += byte >= 0x20 && byte <= 0x7e ? String.fromCharCode(byte) : blank;
   return text;
 };
-
-const hexBytes = (bytes: Uint8Array): string =>
-  Array.from(bytes, (byte) => byteToHex(byte)).join("");
 
 const fieldBytes = (
   header: Uint8Array,

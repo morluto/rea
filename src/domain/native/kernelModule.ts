@@ -3,6 +3,7 @@ import { knownCoverageStatusSchema } from "../coverage.js";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { analysisParameterLimitSchema } from "../analysisSettingDefinitions.js";
 
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { fixedTupleSchema } from "../fixedTupleSchema.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
@@ -289,11 +290,7 @@ export const inspectKernelModuleInputSchema = z.strictObject({
  * types are not applicable. gzip, xz, and zstd containers are unsupported.
  */
 export const kernelModuleSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   format: z.enum(["elf32", "elf64"]).nullable(),
   byte_order: z.enum(["little", "big"]).nullable(),
   machine: uint.nullable(),
