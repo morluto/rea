@@ -2,7 +2,8 @@ import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlEleme
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { XML_ELEMENT_DEPTH_LIMIT } from "../domain/xmlDocument.js";
 import { expect, it, vi } from "vitest";
-import { createHash } from "node:crypto";
+import { sha256 as digestOf } from "../../tests/support/sha256.js";
+import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -53,11 +54,7 @@ const defaults = inspectVsixPackageInputSchema.parse({
   path: "/artifacts/demo.hello-1.2.3.vsix",
 });
 
-const artifactOf = (bytes: Uint8Array) => ({
-  path: defaults.path,
-  sha256: createHash("sha256").update(bytes).digest("hex"),
-  bytes: bytes.length,
-});
+const artifactOf = (bytes: Uint8Array) => fixtureArtifact(defaults.path, bytes);
 
 const basePackageJsonFields = () => ({
   name: "hello",
@@ -70,9 +67,6 @@ const parseFixtureReport = async (bytes: Uint8Array) =>
   vsixPackageSchema.parse(
     await parseVsixPackage(bytes, artifactOf(bytes), defaults),
   );
-
-const digestOf = (bytes: Uint8Array): string =>
-  createHash("sha256").update(bytes).digest("hex");
 
 const ELF = Uint8Array.from([
   0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -1002,7 +996,7 @@ it("keeps a read mode-executable member with no known magic in the executable in
     path: "extension/bin/server",
     kind: "executable",
     bytes: helper.length,
-    sha256: createHash("sha256").update(helper).digest("hex"),
+    sha256: digestOf(helper),
     classification: "inferred",
   });
   expect(

@@ -1,3 +1,4 @@
+import { fileOffsetRangeLocation } from "../binaryDiagnostics/artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { DebPackagePort } from "../../ports/deb/DebPackagePort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -33,7 +34,6 @@ export class DebPackageService {
         provider: this.provider,
         invalidOutputMessage:
           "Debian package provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: (report, input) =>
           report.artifact.path === input.path &&
           report.artifact.bytes <= input.max_file_bytes &&
@@ -46,13 +46,7 @@ export class DebPackageService {
             identity,
             OPERATION,
             callerAnalysisParameters(rawInput)(parameters),
-            [
-              {
-                kind: "file-offset-range",
-                start: 0,
-                end: value.artifact.bytes,
-              },
-            ],
+            [fileOffsetRangeLocation(0, value.artifact.bytes)],
           ),
       },
       rawInput,

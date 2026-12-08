@@ -8,6 +8,7 @@ import { gunzip } from "./desktop/gzipDocument.js";
 import { err, ok, type Result } from "./result.js";
 import {
   createBufferedRegionDecoder,
+  regionFileSizeLimit,
   type RegionDecodeFailure,
   type RegionDecoder,
 } from "./firmware/regionDecoder.js";
@@ -87,18 +88,8 @@ export const createBfltDecoder = (
   fileBytes: number,
   expandedBytes?: number,
 ): Result<RegionDecoder<BfltExecutable>, RegionDecodeFailure> => {
-  if (
-    !(
-      Number.isSafeInteger(fileBytes) &&
-      fileBytes >= 0 &&
-      fileBytes <= BFLT_MAX_FILE_BYTES
-    )
-  )
-    return err({
-      kind: "limit",
-      boundary: "file-size",
-      message: `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(BFLT_MAX_FILE_BYTES)}-byte (128 MiB) ceiling`,
-    });
+  const refusal = regionFileSizeLimit(fileBytes, BFLT_MAX_FILE_BYTES);
+  if (refusal !== undefined) return refusal;
   const expansionBudget =
     expandedBytes ?? artifactExpansionBudgetBytes(fileBytes);
   return ok(

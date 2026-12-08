@@ -1,3 +1,4 @@
+import { hexBytes } from "../../kernel/byteToHex.js";
 import type { HexRecordsMetadata } from "../formatMetadata/firmwareMetadata.js";
 import { err, ok, type Result } from "../result.js";
 import {
@@ -5,7 +6,11 @@ import {
   type ArenaRun,
   type RunConflict,
 } from "./addressRuns.js";
-import type { RegionDecodeFailure, RegionDecoder } from "./regionDecoder.js";
+import {
+  regionFileSizeLimit,
+  type RegionDecodeFailure,
+  type RegionDecoder,
+} from "./regionDecoder.js";
 import {
   COLON,
   CR,
@@ -82,15 +87,8 @@ export const createHexRecordDecoder = (
   encoding: HexRecordEncoding,
   fileBytes: number,
 ): Result<RegionDecoder<HexRecordImage>, RegionDecodeFailure> =>
-  Number.isSafeInteger(fileBytes) &&
-  fileBytes >= 0 &&
-  fileBytes <= HEX_RECORD_MAX_FILE_BYTES
-    ? ok(new StreamingHexRecordDecoder(encoding, fileBytes))
-    : err({
-        kind: "limit",
-        boundary: "file-size",
-        message: `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(HEX_RECORD_MAX_FILE_BYTES)}-byte (128 MiB) ceiling`,
-      });
+  regionFileSizeLimit(fileBytes, HEX_RECORD_MAX_FILE_BYTES) ??
+  ok(new StreamingHexRecordDecoder(encoding, fileBytes));
 
 const formatFailure = (line: number, detail: string): RegionDecodeFailure => ({
   kind: "malformed",
@@ -426,10 +424,7 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
       start_address_record: startRecord(declaredStart?.record),
       start_segment_cs: this.#startSegment?.value[0] ?? null,
       start_segment_ip: this.#startSegment?.value[1] ?? null,
-      header_hex:
-        header === undefined
-          ? null
-          : [...header].map((byte) => hex(byte, 2)).join(""),
+      header_hex: header === undefined ? null : hexBytes(header),
       header_text:
         header?.every((byte) => byte >= 0x20 && byte <= 0x7e) === true
           ? String.fromCharCode(...header)

@@ -31,11 +31,9 @@ interface ReconciledGraphInput {
 }
 
 interface GraphCoverageFacts {
-  readonly projectionOmissions: number;
   /** Projection plus source omissions; unknown when any source cannot count. */
   readonly omissions: Known<number>;
-  readonly inputStatus: ReconciliationInputStatus;
-  readonly inputTruncated: boolean;
+  readonly inputCoverage: ReturnType<typeof reconciliationInputCoverage>;
   readonly outputTruncated: boolean;
 }
 
@@ -113,12 +111,12 @@ export const buildReconciledApplicationGraph = (
       "Runtime presence is bounded to passive capture windows and does not prove feature execution.",
       "Cross-layer observed_as edges are inferences; digest equality proves byte identity only.",
       "Source-map relationships retain their original static authority and are not promoted into runtime matches.",
-      ...(facts.inputTruncated
+      ...(facts.inputCoverage.truncated
         ? [
             "One or more source graphs or passive captures were incomplete or truncated.",
           ]
         : []),
-      ...(facts.inputStatus === "unknown"
+      ...(facts.inputCoverage.status === "unknown"
         ? [
             "One or more source graphs could not establish their coverage, so the reconciled graph's coverage is unknown.",
           ]
@@ -214,13 +212,7 @@ const graphCoverageFacts = (
           ),
         ]);
   const inputCoverage = reconciliationInputCoverage(input);
-  return {
-    projectionOmissions,
-    omissions,
-    inputStatus: inputCoverage.status,
-    inputTruncated: inputCoverage.truncated,
-    outputTruncated,
-  };
+  return { omissions, inputCoverage, outputTruncated };
 };
 
 const graphCoverage = (
@@ -228,7 +220,10 @@ const graphCoverage = (
   facts: GraphCoverageFacts,
   nodeCount: number,
 ): JavaScriptApplicationGraph["coverage"] => {
-  const { inputStatus, outputTruncated } = facts;
+  const {
+    inputCoverage: { status: inputStatus },
+    outputTruncated,
+  } = facts;
   if (inputStatus === "unknown")
     return {
       status: "unknown",

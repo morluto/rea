@@ -58,30 +58,24 @@ const QUERY_OPERATIONS: ReadonlySet<string> = new Set([
   "trace_feature",
 ]);
 
-const PROCEDURE_INSTEAD_OF_ADDRESS: ArgumentMistakeGuidance = {
-  expected: "procedure",
-  message: "Unrecognized argument 'address'; did you mean 'procedure'?",
-  remediation:
-    "Use 'procedure' (a procedure name or address) instead of 'address'.",
-};
+const argumentCorrection = (
+  given: string,
+  expected: string,
+  detail = "",
+): ArgumentMistakeGuidance => ({
+  expected,
+  message: `Unrecognized argument '${given}'; did you mean '${expected}'?`,
+  remediation: `Use '${expected}'${detail} instead of '${given}'.`,
+});
 
-const ADDRESS_INSTEAD_OF_PROCEDURE: ArgumentMistakeGuidance = {
-  expected: "address",
-  message: "Unrecognized argument 'procedure'; did you mean 'address'?",
-  remediation: "Use 'address' instead of 'procedure'.",
-};
-
-const PATTERN_INSTEAD_OF_QUERY: ArgumentMistakeGuidance = {
-  expected: "pattern",
-  message: "Unrecognized argument 'query'; did you mean 'pattern'?",
-  remediation: "Use 'pattern' instead of 'query'.",
-};
-
-const QUERY_INSTEAD_OF_PATTERN: ArgumentMistakeGuidance = {
-  expected: "query",
-  message: "Unrecognized argument 'pattern'; did you mean 'query'?",
-  remediation: "Use 'query' instead of 'pattern'.",
-};
+const PROCEDURE_INSTEAD_OF_ADDRESS = argumentCorrection(
+  "address",
+  "procedure",
+  " (a procedure name or address)",
+);
+const ADDRESS_INSTEAD_OF_PROCEDURE = argumentCorrection("procedure", "address");
+const PATTERN_INSTEAD_OF_QUERY = argumentCorrection("query", "pattern");
+const QUERY_INSTEAD_OF_PATTERN = argumentCorrection("pattern", "query");
 
 /** Lookup known neighboring-tool argument-name confusion for one top-level key. */
 export const knownArgumentMistakeGuidance = (

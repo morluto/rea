@@ -5,6 +5,7 @@ import { buffer } from "node:stream/consumers";
 import { expect, it, vi } from "vitest";
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
 import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
+import { collectArtifactTraversal as collect } from "../../../tests/fixtures/artifactEntries.js";
 import * as artifactPaths from "../../resources/ArtifactPaths.js";
 import { BunStandaloneArtifactReader } from "../BunStandaloneArtifactReader.js";
 import { inventoryArtifact } from "../inventory/ArtifactInventory.js";
@@ -99,6 +100,118 @@ it("admits a unique nine-module layout at its exact budget", async () => {
     await reader.close();
   }
 });
+
+const LINKED_BYTECODE_PAYLOAD = 1 << 13;
+
+/**
+ * Bun's linked bytecode payload: every module's bytecode runs from its cache
+ * entry to the end of one payload, which `payload.bin` stores. `data.json` has
+ * no bytecode. `separateLast` gives `c.js` bytecode outside the payload.
+ */
+const linkedBytecodeGraph = (
+  flags: number,
+  separateLast = false,
+): Parameters<typeof bunModuleGraphPayload>[0] => ({
+  flags,
+  modules: [
+    {
+      name: "a.js",
+      contents: Buffer.from("a"),
+      bytecodeWithin: { module: 3, skip: 1 },
+    },
+    {
+      name: "b.js",
+      contents: Buffer.from("b"),
+      bytecodeWithin: { module: 3, skip: 1 + "first".length },
+    },
+    {
+      name: "c.js",
+      contents: Buffer.from("c"),
+      ...(separateLast
+        ? { bytecode: Buffer.from("last") }
+        : { bytecodeWithin: { module: 3, skip: 12 } }),
+    },
+    {
+      name: "payload.bin",
+      contents: Buffer.from("p"),
+      bytecode: Buffer.from("_firstmiddlelast"),
+    },
+    { name: "data.json", contents: Buffer.from("d") },
+  ],
+});
+
+it("charges and extracts a linked Bun bytecode payload once", async () => {
+  const path = await writeAppendedBunGraph(
+    "rea-bun-linked-bytecode-",
+    linkedBytecodeGraph(LINKED_BYTECODE_PAYLOAD),
+  );
+  // Five contents bytes plus one copy of the 16-byte payload.
+  const reader = new BunStandaloneArtifactReader(
+    path,
+    undefined,
+    undefined,
+    21,
+  );
+  try {
+    const entries = await collect(reader.entries());
+    const bytecode = entries.filter((entry) =>
+      entry.path.endsWith(".bytecode"),
+    );
+    const read = async (index: number) =>
+      (await buffer(await reader.open(bytecode[index]!))).toString();
+    expect(bytecode.map((entry) => entry.path)).toEqual([
+      "a.js.bytecode",
+      "b.js.bytecode",
+      "c.js.bytecode",
+      "payload.bin.bytecode",
+    ]);
+    expect([
+      await read(0),
+      await read(1),
+      await read(2),
+      await read(3),
+    ]).toEqual(["first", "middle", "last", "_"]);
+    expect(
+      bytecode.map((entry) =>
+        entry.formatMetadata?.kind === "bun-standalone-entry"
+          ? entry.formatMetadata.bytecode_bytes
+          : null,
+      ),
+    ).toEqual([15, 10, 4, 16]);
+    for (const entry of bytecode)
+      expect(entry.limitations).toEqual([
+        expect.stringContaining("linked bytecode payload"),
+      ]);
+  } finally {
+    await reader.close();
+  }
+});
+
+it.each([
+  ["without the linked payload flag", 0, false],
+  ["whose pointers end at different offsets", LINKED_BYTECODE_PAYLOAD, true],
+] as const)(
+  "charges nested Bun bytecode pointers %s as declared",
+  async (_label, flags, separateLast) => {
+    const path = await writeAppendedBunGraph(
+      "rea-bun-nested-bytecode-",
+      linkedBytecodeGraph(flags, separateLast),
+    );
+    const reader = new BunStandaloneArtifactReader(
+      path,
+      undefined,
+      undefined,
+      21,
+    );
+    try {
+      await expect(collect(reader.entries())).rejects.toMatchObject({
+        reason: "limit",
+      });
+    } finally {
+      await reader.close();
+    }
+  },
+);
 
 it("keeps duplicate and unsafe names distinct while extracting exact bytes", async () => {
   const path = await writeAppendedBunGraph("rea-bun-reader-", {
@@ -260,12 +373,6 @@ it.each([
     }
   },
 );
-
-async function collect<T>(values: AsyncIterable<T>): Promise<T[]> {
-  const result: T[] = [];
-  for await (const value of values) result.push(value);
-  return result;
-}
 
 it("cancels buffered member bytes after production finishes", async () => {
   const path = await writeAppendedBunGraph("rea-bun-buffered-", {

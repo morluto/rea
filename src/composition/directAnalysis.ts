@@ -17,6 +17,11 @@ type BoundOperation<Operation> = Operation extends (
     ) => Result
   : never;
 
+const createManagedBinarySession = async () => {
+  const binary = await import("./binary.js");
+  return binary.createManagedBinarySession();
+};
+
 /** Bind one-shot analysis and status commands to one caller-selected environment. */
 export const createDirectAnalysis = (
   selectedEnvironment: Readonly<Record<string, string | undefined>>,
@@ -31,10 +36,7 @@ export const createDirectAnalysis = (
       const { createBinarySession } = await import("./binary.js");
       return createBinarySession(config, logger, environment);
     },
-    createManagedBinarySession: async () => {
-      const { createManagedBinarySession } = await import("./binary.js");
-      return createManagedBinarySession();
-    },
+    createManagedBinarySession,
     createNativeDispatchBinarySession: async (config, logger) => {
       const { createNativeDispatchBinarySession } = await import("./binary.js");
       return createNativeDispatchBinarySession(config, logger, environment);
@@ -111,13 +113,5 @@ export const runManagedProviderExecution: BoundOperation<
 > = async (...args) => {
   const { runManagedProviderExecution } =
     await import("../application/DirectAnalysis.js");
-  return runManagedProviderExecution(
-    {
-      createManagedBinarySession: async () => {
-        const { createManagedBinarySession } = await import("./binary.js");
-        return createManagedBinarySession();
-      },
-    },
-    ...args,
-  );
+  return runManagedProviderExecution({ createManagedBinarySession }, ...args);
 };

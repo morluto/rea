@@ -14,8 +14,11 @@ import {
 
 import { CoverageAccumulator } from "../../domain/coverageAccumulator.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
-import { managedDecodeBudget } from "../../domain/managed/managedDecodeBudget.js";
-import { DEFAULT_MANAGED_REPRESENTATION_BYTES } from "../../domain/managed/managedInspectionLimits.js";
+import {
+  managedDecodeBudget,
+  ManagedRepresentationFailure,
+  throwManagedReaderParseFailure,
+} from "../../domain/managed/managedDecodeBudget.js";
 import {
   metadataRowCursor,
   readMetadataString,
@@ -24,11 +27,7 @@ import {
 import { readManagedMetadataLayout } from "../../domain/managed/managedMetadataLayout.js";
 import { readMemberReferenceRowFacts } from "../../domain/managed/managedMemberReferenceRows.js";
 import { readManagedPeLayout } from "../../domain/managed/managedPeReader.js";
-import { ManagedRepresentationFailure } from "../../domain/managed/managedDecodeBudget.js";
-import {
-  ManagedReaderFailure,
-  managedIssueTargetFailure,
-} from "../../domain/managed/managedReaderFailure.js";
+import { ManagedReaderFailure } from "../../domain/managed/managedReaderFailure.js";
 import { readTypeMemberListFacts } from "../../domain/managed/managedTypeMemberLists.js";
 import { memberDeclaringTypeRowLookup } from "../../domain/managed/managedMemberOwnership.js";
 import {
@@ -39,7 +38,6 @@ import {
 } from "../../domain/managed/protobufDescriptors.js";
 import {
   decodeLimit,
-  malformedInput,
   ParseFailureError,
   unsupportedInput,
 } from "../../domain/parseFailure.js";
@@ -495,30 +493,10 @@ export const recoverProtobufDescriptors = (
   try {
     return recover(...args);
   } catch (cause: unknown) {
-    if (cause instanceof ManagedRepresentationFailure)
-      throw decodeLimit(
-        PROTOBUF_DESCRIPTORS_FORMAT,
-        cause.message,
-        {
-          name: "max_metadata_representation_bytes",
-          maximum:
-            args[2].max_metadata_representation_bytes ??
-            DEFAULT_MANAGED_REPRESENTATION_BYTES,
-        },
-        { cause },
-      );
-    if (!(cause instanceof ManagedReaderFailure)) throw cause;
-    const failure = managedIssueTargetFailure(cause.issue);
-    const site = {
+    return throwManagedReaderParseFailure(
+      PROTOBUF_DESCRIPTORS_FORMAT,
       cause,
-      field: cause.issue.scope,
-      ...(cause.issue.offset === null ? {} : { offset: cause.issue.offset }),
-    };
-    if (failure?.kind === "unsupported")
-      throw unsupportedInput(PROTOBUF_DESCRIPTORS_FORMAT, cause.message, {
-        ...site,
-        undecodedContent: true,
-      });
-    throw malformedInput(PROTOBUF_DESCRIPTORS_FORMAT, cause.message, site);
+      args[2],
+    );
   }
 };

@@ -97,6 +97,30 @@ const registerNativeUiCommands = (
     },
     run,
   );
+  registerContractCommand(
+    cli,
+    logger,
+    contractNamed(NATIVE_TOOL_CONTRACTS, "sample_windows_process"),
+    {
+      description:
+        "Sample one already-running Windows PE process read-only by PID (memory, CPU, threads, handles, GDI/USER, modules)",
+      sessionTarget: { description: "Local Windows PE executable path" },
+      fields: {
+        pid: { description: "Existing Windows application PID" },
+        duration_ms: {
+          description:
+            "Total sampling window in milliseconds (0 for single snapshot)",
+        },
+        interval_ms: {
+          description: "Sampling interval in milliseconds (50..60000)",
+        },
+        max_samples: { description: "Maximum interval samples retained" },
+        max_threads: { description: "Maximum threads retained" },
+        max_modules: { description: "Maximum loaded modules retained" },
+      },
+    },
+    run,
+  );
 };
 
 const registerCapabilityCommands = (

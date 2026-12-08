@@ -15,7 +15,10 @@ import {
 } from "../domain/rawBinary.fixture.js";
 import { GHIDRA_VARIANT_LANGUAGES } from "./GhidraRawBinaryLanguage.js";
 import { silentLogger } from "../logger.js";
-import { ghidraProfileInstallationHost as host } from "./GhidraInstallation.fixture.js";
+import {
+  ghidraProfileConfig as configFor,
+  ghidraProfileInstallationHost as host,
+} from "./GhidraInstallation.fixture.js";
 import { GhidraProvider } from "./GhidraProvider.js";
 import { ghidraProducerIdentity } from "./GhidraProducerIdentity.js";
 import { createAnalysisProfile } from "../domain/analysisProfile.js";
@@ -51,12 +54,6 @@ const LEGACY_RAW_LOADS = [
 
 /** Keys only a load with a separate base or a variant commits. */
 const RAW_LOAD_KEYS = ["raw_load", "entry_context", "processor_labels"];
-
-const configFor = (environment: NodeJS.ProcessEnv) => {
-  const parsed = parseConfig({ GHIDRA_INSTALL_DIR: "/ghidra", ...environment });
-  if (!parsed.ok) throw parsed.error;
-  return parsed.value;
-};
 
 const raw = (
   architecture: Extract<BinaryTarget, { format: "raw-binary" }>["architecture"],
