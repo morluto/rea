@@ -1313,6 +1313,7 @@
 * reuse positional metadata snapshots for scalar reports ([#18132](https://github.com/morluto/rea/issues/18132)) ([ba66a59](https://github.com/morluto/rea/commit/ba66a59760860339a6a533108efb96cffa7b67e1))
 * reuse positional reader metadata snapshots ([#18078](https://github.com/morluto/rea/issues/18078)) ([6e3e8ee](https://github.com/morluto/rea/commit/6e3e8eef7fe52ea509628e38b3ae419567fcb93b))
 * reuse producer summary schemas ([#17621](https://github.com/morluto/rea/issues/17621)) ([b054392](https://github.com/morluto/rea/commit/b0543929fda8c5ea677ff35e72a62aea19c274c1))
+* reuse read-only row grouping ([#18176](https://github.com/morluto/rea/issues/18176)) ([14b6f41](https://github.com/morluto/rea/commit/14b6f4175f2010c72dc801925ba89c36138016d0))
 * reuse reconciliation input coverage facts ([#17722](https://github.com/morluto/rea/issues/17722)) ([ce315f0](https://github.com/morluto/rea/commit/ce315f04843ed3d70ba7659013dfffb68fc1e144))
 * reuse recorded list count validation ([#17674](https://github.com/morluto/rea/issues/17674)) ([a859483](https://github.com/morluto/rea/commit/a85948398a3a84e1bc4f6b4d553f5844f143fa83))
 * reuse reported filesystem error codes ([#17979](https://github.com/morluto/rea/issues/17979)) ([0185bee](https://github.com/morluto/rea/commit/0185bee70801afdfd5ba7ac000657d0e0ade5903))
