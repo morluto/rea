@@ -1301,6 +1301,7 @@
 * reuse shared integer writers in ELF fixtures ([#18119](https://github.com/morluto/rea/issues/18119)) ([689746a](https://github.com/morluto/rea/commit/689746a2f947775976a71809bd53d2ddf6c5ebb5))
 * reuse shared record guards ([#17618](https://github.com/morluto/rea/issues/17618)) ([ae7fdef](https://github.com/morluto/rea/commit/ae7fdefa85f3608c03ad0de8f8d0c7a4270f1a0f))
 * reuse source-map budget units ([#17731](https://github.com/morluto/rea/issues/17731)) ([96740c0](https://github.com/morluto/rea/commit/96740c04246ee0f2fbf20439db27c67b6f8634a3))
+* reuse strict UTF-8 decoding in binary reports ([#18124](https://github.com/morluto/rea/issues/18124)) ([ced4e99](https://github.com/morluto/rea/commit/ced4e99264b12cb3ae1278f75dafd01e30f7a106))
 * reuse summary construction for report-specific coverage counts ([#17873](https://github.com/morluto/rea/issues/17873)) ([17dd5a7](https://github.com/morluto/rea/commit/17dd5a7e2f0a496adee4c6f1670f980243afc505))
 * reuse Swift literal bucket insertion ([#17967](https://github.com/morluto/rea/issues/17967)) ([f72b5d6](https://github.com/morluto/rea/commit/f72b5d6660a4217ac4abe9f803f188465adb8553))
 * reuse system code reader for atomic output ([#18121](https://github.com/morluto/rea/issues/18121)) ([bf95421](https://github.com/morluto/rea/commit/bf9542118f22cbc9ff6c013605bffffd7d4b780c))
