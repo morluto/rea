@@ -2323,6 +2323,7 @@
 * reuse little-endian integer encoders in three fixtures ([#17868](https://github.com/morluto/rea/issues/17868)) ([05b0f16](https://github.com/morluto/rea/commit/05b0f1633d2c1eae0558c9fff97e11748865ea0e))
 * reuse native matching inventory Evidence ([#17739](https://github.com/morluto/rea/issues/17739)) ([e547f2a](https://github.com/morluto/rea/commit/e547f2ae60bf0a1ae9752f1a1c4cb30c2e324576))
 * reuse native toolchain buffer byte source ([#17997](https://github.com/morluto/rea/issues/17997)) ([4e40f3f](https://github.com/morluto/rea/commit/4e40f3fcdedd494ddd51be5067faac68e375e219))
+* reuse package fixture digest expectations ([#18106](https://github.com/morluto/rea/issues/18106)) ([837dadd](https://github.com/morluto/rea/commit/837dadd4b7ed12d3de2ad6a162a9e26f690c541e))
 * reuse Python marshal fixture encoders ([#17790](https://github.com/morluto/rea/issues/17790)) ([9dbc136](https://github.com/morluto/rea/commit/9dbc13680a4d077e397b1843a9ac8eee6741883d))
 * reuse reference source file fixtures ([#17676](https://github.com/morluto/rea/issues/17676)) ([0f0abcb](https://github.com/morluto/rea/commit/0f0abcb15b89cf22ca67a493e1d72e89e4bddaf2))
 * reuse the artifact comparison fixture for FIT ([#16926](https://github.com/morluto/rea/issues/16926)) ([fc99468](https://github.com/morluto/rea/commit/fc9946838e71af3a3c9534d53369bfa35674e685))
