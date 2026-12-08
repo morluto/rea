@@ -1,10 +1,10 @@
+import { inspectBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import { MANAGED_FEATURE_INVENTORY_PROVIDER_IDENTITY } from "./ManagedFeatureInventoryProviderIdentity.js";
 import {
   artifactFilePrimaryFacts,
   closeArtifactResources,
   projectStableArtifactFailure,
   type StableArtifactSnapshot,
-  readStableArtifact,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import type { ManagedFeatureInventoryPort } from "../../ports/managed/ManagedFeatureInventoryPort.js";
@@ -20,7 +20,6 @@ import {
   managedFeatureInventoryBudgetLimit,
   type InventoryManagedFeaturesInput,
 } from "../../domain/managed/managedFeatureInventory.js";
-import { err, ok } from "../../domain/result.js";
 import {
   isParseLimit,
   parseLimitConstraint,
@@ -99,34 +98,15 @@ export class ManagedFeatureInventoryProvider implements ManagedFeatureInventoryP
     );
   }
 
-  async inspect(
-    input: InventoryManagedFeaturesInput,
-    options?: ExecutionOptions,
-  ) {
-    let snapshot: StableArtifactSnapshot | undefined;
-    try {
-      snapshot = await this.#resources.run(() =>
-        readStableArtifact(
-          input.path,
-          input.max_snapshot_bytes ?? DEFAULT_MANAGED_SNAPSHOT_BYTES,
-          options?.signal,
-          undefined,
-          this.#resources,
-        ),
-      );
-      return ok(
-        inventoryManagedFeatures(
-          snapshot.bytes,
-          {
-            path: input.path,
-            sha256: snapshot.sha256,
-            bytes: snapshot.bytes.length,
-          },
-          input,
-        ),
-      );
-    } catch (cause) {
-      return err(failureFor(cause, input, snapshot));
-    }
+  inspect(input: InventoryManagedFeaturesInput, options?: ExecutionOptions) {
+    return inspectBufferedArtifact(
+      this.#resources,
+      input,
+      options,
+      (selected) =>
+        selected.max_snapshot_bytes ?? DEFAULT_MANAGED_SNAPSHOT_BYTES,
+      inventoryManagedFeatures,
+      failureFor,
+    );
   }
 }

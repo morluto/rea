@@ -1,9 +1,9 @@
+import { inspectBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import {
   artifactFilePrimaryFacts,
   closeArtifactResources,
   projectStableArtifactFailure,
   type StableArtifactSnapshot,
-  readStableArtifact,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import type { UniffiLibraryPort } from "../../ports/binaryDiagnostics/UniffiLibraryPort.js";
@@ -18,7 +18,6 @@ import {
   type UniffiLibraryBudget,
 } from "../../domain/native/uniffiLibrary.js";
 import { readUniffiLibrary } from "../../domain/native/uniffiLibraryDecoder.js";
-import { err, ok } from "../../domain/result.js";
 import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
 import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
@@ -111,31 +110,14 @@ export class UniffiLibraryProvider implements UniffiLibraryPort {
     );
   }
 
-  async inspect(input: InspectUniffiLibraryInput, options?: ExecutionOptions) {
-    let snapshot: StableArtifactSnapshot | undefined;
-    try {
-      snapshot = await this.#resources.run(() =>
-        readStableArtifact(
-          input.path,
-          input.max_file_bytes,
-          options?.signal,
-          undefined,
-          this.#resources,
-        ),
-      );
-      return ok(
-        readUniffiLibrary(
-          snapshot.bytes,
-          {
-            path: input.path,
-            sha256: snapshot.sha256,
-            bytes: snapshot.bytes.length,
-          },
-          input,
-        ),
-      );
-    } catch (cause) {
-      return err(failureFor(cause, input, snapshot));
-    }
+  inspect(input: InspectUniffiLibraryInput, options?: ExecutionOptions) {
+    return inspectBufferedArtifact(
+      this.#resources,
+      input,
+      options,
+      (selected) => selected.max_file_bytes,
+      readUniffiLibrary,
+      failureFor,
+    );
   }
 }

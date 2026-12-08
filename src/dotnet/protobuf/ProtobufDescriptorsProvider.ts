@@ -1,10 +1,10 @@
+import { inspectBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import { PROTOBUF_DESCRIPTORS_PROVIDER_IDENTITY } from "./ProtobufDescriptorsProviderIdentity.js";
 import {
   artifactFilePrimaryFacts,
   closeArtifactResources,
   projectStableArtifactFailure,
   type StableArtifactSnapshot,
-  readStableArtifact,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import type { ProtobufDescriptorsPort } from "../../ports/managed/ProtobufDescriptorsPort.js";
@@ -21,7 +21,6 @@ import {
   protobufDescriptorDepthLimit,
   type RecoverProtobufDescriptorsInput,
 } from "../../domain/managed/protobufDescriptors.js";
-import { err, ok } from "../../domain/result.js";
 import {
   isParseLimit,
   parseLimitConstraint,
@@ -102,34 +101,15 @@ export class ProtobufDescriptorsProvider implements ProtobufDescriptorsPort {
     );
   }
 
-  async inspect(
-    input: RecoverProtobufDescriptorsInput,
-    options?: ExecutionOptions,
-  ) {
-    let snapshot: StableArtifactSnapshot | undefined;
-    try {
-      snapshot = await this.#resources.run(() =>
-        readStableArtifact(
-          input.path,
-          input.max_snapshot_bytes ?? DEFAULT_MANAGED_SNAPSHOT_BYTES,
-          options?.signal,
-          undefined,
-          this.#resources,
-        ),
-      );
-      return ok(
-        recoverProtobufDescriptors(
-          snapshot.bytes,
-          {
-            path: input.path,
-            sha256: snapshot.sha256,
-            bytes: snapshot.bytes.length,
-          },
-          input,
-        ),
-      );
-    } catch (cause) {
-      return err(failureFor(cause, input, snapshot));
-    }
+  inspect(input: RecoverProtobufDescriptorsInput, options?: ExecutionOptions) {
+    return inspectBufferedArtifact(
+      this.#resources,
+      input,
+      options,
+      (selected) =>
+        selected.max_snapshot_bytes ?? DEFAULT_MANAGED_SNAPSHOT_BYTES,
+      recoverProtobufDescriptors,
+      failureFor,
+    );
   }
 }
