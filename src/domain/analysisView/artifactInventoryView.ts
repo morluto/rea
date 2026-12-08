@@ -1,3 +1,4 @@
+import { selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { appendToMapList } from "../appendToMapList.js";
 import {
@@ -39,10 +40,7 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  completeWithinViewCoverage,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { completeWithinViewCoverage } from "./analysisViewCoverage.js";
 import { analysisViewResultInputError } from "./analysisViewParent.js";
 import { ARTIFACT_INVENTORY_VIEW_CAVEATS } from "./artifactInventoryViewCaveats.js";
 import {
@@ -512,16 +510,17 @@ export const projectArtifactInventoryView = (
     rows: Items;
     total: number;
   }) =>
-    ok({
-      kind: "inventory" as const,
+    selectedReportView(
+      shared,
       view,
-      manifest: inventory.manifest,
-      inventory_evidence_ids: [...evidenceIds],
-      source_complete: inventory.complete,
-      ...sourceCoverage,
-      ...selectedViewPage(view.offset, page),
-      ...shared,
-    });
+      {
+        manifest: inventory.manifest,
+        inventory_evidence_ids: [...evidenceIds],
+        source_complete: inventory.complete,
+        ...sourceCoverage,
+      },
+      page,
+    );
   if (view.collection === "format_record_headers") {
     // The application read this page from the unchanged root file; the domain
     // only refuses a request that arrived without one.

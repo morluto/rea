@@ -1,4 +1,4 @@
-import { completeSummaryView } from "./analysisViewBase.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
@@ -23,7 +23,6 @@ import { VIEW_PROJECTION_BYTES } from "./analysisViewPageBudget.js";
 import {
   boundedViewLimitations,
   pageViewCoverage,
-  selectedViewPage,
 } from "./analysisViewCoverage.js";
 import { err, ok, type Result } from "../result.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
@@ -412,11 +411,5 @@ export const projectNativeFunctionMatchingView = (
     view,
     isUnfilteredMatchRequest(view) ? undefined : filterRows(entry, view),
   );
-  return ok({
-    kind: "function-matches" as const,
-    view,
-    ...shared,
-    ...context,
-    ...selectedViewPage(view.offset, selected),
-  });
+  return selectedReportView(shared, view, context, selected);
 };
