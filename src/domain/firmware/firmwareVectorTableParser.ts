@@ -24,6 +24,7 @@ import { decodeRiscvVectorSlots } from "./firmwareRiscvTrapVector.js";
 import type { SvdIrqLookupEntry } from "./firmwareSvdInterrupts.js";
 import {
   hex32,
+  svdInterruptNameFacts,
   type ArmVectorEntry,
   type FirmwareVectorArchitecture,
   type FirmwareVectorTable,
@@ -89,26 +90,11 @@ const decodeArmSlotIdentity = (
     };
   }
   const irqNumber = slotIndex - ARM_EXTERNAL_IRQ_BASE;
-  const svd = svdMap.get(irqNumber);
-  if (svd !== undefined && svd.primaryName !== null) {
-    return {
-      kind: "external_irq",
-      exception_number: slotIndex,
-      irq_number: irqNumber,
-      name: svd.primaryName,
-      name_basis: "explicit_profile",
-      peripheral_name: svd.primaryPeripheral,
-      ambiguous_profile_names: [],
-    };
-  }
   return {
     kind: "external_irq",
     exception_number: slotIndex,
     irq_number: irqNumber,
-    name: null,
-    name_basis: "observed_slot",
-    peripheral_name: null,
-    ambiguous_profile_names: svd ? [...svd.ambiguousNames] : [],
+    ...svdInterruptNameFacts(svdMap.get(irqNumber)),
   };
 };
 
