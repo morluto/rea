@@ -32,7 +32,7 @@ export const HOPPER_MEMORY_TOOL_DEFINITIONS = [
   {
     name: "read_bytes",
     effects: evidenceEffects,
-    description: `Read analyzed bytes from one provider-normalized virtual address. Ghidra reads initialized memory, which can include loader fixups; these bytes can differ from the original file. The hexadecimal payload reports the exact returned length; incomplete reads remain explicit and unsupported provider APIs return typed capability unavailability. ${READ_BYTES_CONTINUATION}`,
+    description: `Read analyzed bytes from one provider-normalized virtual address. Ghidra reads initialized memory, which can include loader fixups; these bytes can differ from the original file. The hexadecimal payload reports the exact returned length; incomplete reads remain explicit and unsupported provider APIs return typed capability unavailability. ${READ_BYTES_CONTINUATION} Reads are delivered one page of at most 8,192 bytes; when next_cursor is set, call again with address set to next_cursor and length set to the bytes still wanted.`,
     inputSchema: z.object({
       address,
       length: z
