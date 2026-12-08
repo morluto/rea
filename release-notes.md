@@ -2351,6 +2351,7 @@
 * share fake Hopper list and search replies ([#17831](https://github.com/morluto/rea/issues/17831)) ([09aa203](https://github.com/morluto/rea/commit/09aa20395169cded0caad6caee6e4a3a1d4a025a))
 * share file-scoped CLI runner setup ([#17710](https://github.com/morluto/rea/issues/17710)) ([ae21b3e](https://github.com/morluto/rea/commit/ae21b3eb6777f0b94090e29afc82c3c981749c70))
 * share fixture path accessibility checks ([#17786](https://github.com/morluto/rea/issues/17786)) ([85d2c79](https://github.com/morluto/rea/commit/85d2c798e79fcff57ab2aaef3aab1f34a0466d39))
+* share Ghidra checkpoint lease release fault ([#18034](https://github.com/morluto/rea/issues/18034)) ([19682fc](https://github.com/morluto/rea/commit/19682fc2cdcec8112608e71afd8328d1f659ea23))
 * share Ghidra profile configuration setup ([#17733](https://github.com/morluto/rea/issues/17733)) ([9498a7d](https://github.com/morluto/rea/commit/9498a7d2b322b998f0a20ef5dd9ad6d12e5e4c4c))
 * share GPU kernel report arguments ([#17901](https://github.com/morluto/rea/issues/17901)) ([63a1984](https://github.com/morluto/rea/commit/63a198431bc25648bf45f0c1d654b4f6535bb828))
 * share HTTP request analysis fixtures ([#17677](https://github.com/morluto/rea/issues/17677)) ([6111036](https://github.com/morluto/rea/commit/61110360534681cc62712f7e7d674341f22cf507))
