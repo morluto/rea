@@ -6,7 +6,7 @@ import {
 import type { AnalysisError } from "../analysisErrorBase.js";
 import {
   immutableJsonSnapshotMember,
-  isImmutableJsonSnapshot,
+  cachedImmutableJsonIndex,
 } from "../immutableJson.js";
 import type { BinaryLayout } from "../native/binaryLayout.js";
 import { err, ok, type Result } from "../result.js";
@@ -43,17 +43,10 @@ const layoutUnknowns = (layout: BinaryLayout): readonly string[] => {
   return unknowns;
 };
 
-const layoutNameIndexes = new WeakMap<
-  readonly object[],
-  ReadonlyMap<string, readonly number[]>
->();
-
-const layoutNameIndex = <Row extends { readonly name: LayoutName }>(
-  rows: readonly Row[],
-): ReadonlyMap<string, readonly number[]> | undefined => {
-  if (!isImmutableJsonSnapshot(rows)) return undefined;
-  let index = layoutNameIndexes.get(rows);
-  if (index === undefined) {
+const layoutNameIndex = cachedImmutableJsonIndex(
+  (
+    rows: readonly { readonly name: LayoutName }[],
+  ): ReadonlyMap<string, readonly number[]> => {
     const built = new Map<string, number[]>();
     for (let i = 0; i < rows.length; i += 1) {
       const row = rows[i]!;
@@ -61,11 +54,9 @@ const layoutNameIndex = <Row extends { readonly name: LayoutName }>(
         continue;
       appendToMapList(built, row.name.bytes_base64, i);
     }
-    index = built;
-    layoutNameIndexes.set(rows, index);
-  }
-  return index;
-};
+    return built;
+  },
+);
 
 const namedRowIndices = (
   rows: readonly { readonly name: LayoutName }[],
