@@ -1564,6 +1564,7 @@
 * share three-step CDP capture progress ([#17971](https://github.com/morluto/rea/issues/17971)) ([2366d82](https://github.com/morluto/rea/commit/2366d8236aca1fe3584309e6f51df72b53a56e69))
 * share TOML assignment spans ([#17968](https://github.com/morluto/rea/issues/17968)) ([30a9545](https://github.com/morluto/rea/commit/30a9545f7a8480f00ab9ff223ba58b03f54de210))
 * share TOML edit validation across clients ([#18139](https://github.com/morluto/rea/issues/18139)) ([59f4654](https://github.com/morluto/rea/commit/59f4654e303e9f1aaa8965c18d3988b9a0515db7))
+* share UEFI offset formatting ([#18168](https://github.com/morluto/rea/issues/18168)) ([40b995b](https://github.com/morluto/rea/commit/40b995bc7fb1fef110865a7eb4cd258c5105e4ba))
 * share unknown toolchain verdict construction ([#17757](https://github.com/morluto/rea/issues/17757)) ([f196a5e](https://github.com/morluto/rea/commit/f196a5e46de55d2692b5167adb049513de3c9565))
 * share unpaired export shape projection ([#17981](https://github.com/morluto/rea/issues/17981)) ([f61e631](https://github.com/morluto/rea/commit/f61e631e7ac12640052ee923fd4863f80c4df1e8))
 * share unresolved file candidate results ([#18067](https://github.com/morluto/rea/issues/18067)) ([1fe0af5](https://github.com/morluto/rea/commit/1fe0af59e250d6681f78cf9facec83ecc104fa70))
