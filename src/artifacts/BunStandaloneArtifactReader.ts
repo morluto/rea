@@ -70,10 +70,6 @@ export class BunStandaloneArtifactReader extends PositionalArtifactReader<
     }
   }
 
-  override formatMetadata(): BunStandaloneMetadata | undefined {
-    return this.snapshotMetadata((header) => ({ ...header }));
-  }
-
   override async close(): Promise<void> {
     this.#admission = undefined;
     await super.close();
