@@ -1,7 +1,6 @@
-import { strictUtf8Decoder } from "../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import type { GoModule, GoModuleMetadata } from "../domain/go/goBinary.js";
 
-const utf8 = strictUtf8Decoder("preserve");
 const escapes = new Map([
   ["a", 7],
   ["b", 8],
@@ -41,7 +40,7 @@ const quoted = (input: string): { value: string; end: number } | null => {
     if (character === '"') {
       try {
         return {
-          value: utf8.decode(output.subarray(0, length)),
+          value: decodeStrictUtf8(output.subarray(0, length), "preserve"),
           end: index + 1,
         };
       } catch {
@@ -146,7 +145,7 @@ function* moduleSourceLines(source: Buffer): Generator<ModuleSourceLine> {
     let line: string | Buffer;
     const bytes = source.subarray(start, end);
     try {
-      line = utf8.decode(bytes);
+      line = decodeStrictUtf8(bytes, "preserve");
     } catch {
       line = bytes;
     }

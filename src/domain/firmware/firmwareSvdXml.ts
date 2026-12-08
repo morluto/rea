@@ -1,10 +1,16 @@
 import type { Element } from "@xmldom/xmldom";
+import { Budget } from "../budget.js";
 import { decodeLimit, malformedInput } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
   parseXmlDocumentWithinNodeLimit,
   type XmlParseFailure,
 } from "../xmlDocument.js";
+
+export interface SvdParseOptions {
+  readonly maxXmlNodes?: number;
+  readonly maxExpandedChars?: number;
+}
 
 /** Read the CMSIS-SVD device element under the caller's XML node limit. */
 export const readSvdDeviceElement = (
@@ -34,4 +40,20 @@ export const readSvdDeviceElement = (
         malformedInput("cmsis-svd", "CMSIS-SVD root element must be <device>."),
       )
     : ok(root);
+};
+
+/** Charge materialized CMSIS-SVD metadata against the expansion allowance. */
+export const createSvdExpansionCharge = (
+  maximum: number,
+  detail: () => string,
+) => {
+  const budget = new Budget(maximum);
+  return (chars: number) =>
+    budget.tryCharge(chars)
+      ? null
+      : decodeLimit("cmsis-svd", detail(), {
+          name: "max_svd_expanded_chars",
+          maximum,
+          required: budget.used + chars,
+        });
 };

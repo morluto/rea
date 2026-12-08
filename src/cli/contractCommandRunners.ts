@@ -42,6 +42,23 @@ export interface EvidenceInspectionService {
   close(): Promise<void>;
 }
 
+/** Bind a provider operation to the CLI runner that closes its owner. */
+export const bindProviderInspection =
+  <Operation>(
+    service: {
+      execute(
+        operation: Operation,
+        ...args: Parameters<EvidenceInspectionService["inspect"]>
+      ): ReturnType<EvidenceInspectionService["inspect"]>;
+    },
+    provider: Pick<EvidenceInspectionService, "close">,
+  ) =>
+  (operation: Operation) =>
+  (): EvidenceInspectionService => ({
+    inspect: (input, options) => service.execute(operation, input, options),
+    close: () => provider.close(),
+  });
+
 /** Own a fresh artifact scope for one CLI inspection. */
 export const createArtifactInspectionService = (
   provider: { readonly id: string },

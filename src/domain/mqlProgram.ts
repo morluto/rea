@@ -100,11 +100,7 @@ export interface MqlProgramHeader {
 
 /** Little-endian, range-checked reads over caller-sized bytes. */
 const reader = (bytes: Uint8Array): BinaryReader =>
-  new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    true,
-    MQL_PROGRAM_FORMAT,
-  );
+  BinaryReader.fromView(bytes, true, MQL_PROGRAM_FORMAT);
 
 /** Refuses lone surrogates instead of substituting U+FFFD. */
 // Slot text is declared content, so a leading U+FEFF is kept, not stripped.

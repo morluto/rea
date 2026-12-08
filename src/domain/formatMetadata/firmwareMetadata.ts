@@ -896,6 +896,11 @@ export const image4EntryMetadataSchema = z.strictObject({
 });
 export type Image4EntryMetadata = z.infer<typeof image4EntryMetadataSchema>;
 
+/** Lowercase hex of an MCUboot SHA-256, SHA-384 or SHA-512 digest. */
+const mcubootDigestHex = z
+  .string()
+  .regex(/^(?:[0-9a-f]{64}|[0-9a-f]{96}|[0-9a-f]{128})$/u);
+
 /**
  * MCUboot v1/v2 (`0x96f3b83d`) header and TLV facts. Digests are checked against
  * `header + payload + protected_tlv` when unencrypted; signatures are located
@@ -930,13 +935,8 @@ export const mcubootMetadataSchema = z.strictObject({
     z.strictObject({
       area: z.enum(["protected", "unprotected"]),
       algorithm: z.enum(["sha256", "sha384", "sha512"]),
-      declared: z
-        .string()
-        .regex(/^(?:[0-9a-f]{64}|[0-9a-f]{96}|[0-9a-f]{128})$/u),
-      computed: z
-        .string()
-        .regex(/^(?:[0-9a-f]{64}|[0-9a-f]{96}|[0-9a-f]{128})$/u)
-        .nullable(),
+      declared: mcubootDigestHex,
+      computed: mcubootDigestHex.nullable(),
       status: z.enum(["valid", "invalid", "encrypted-unverified"]),
     }),
   ),
@@ -946,7 +946,7 @@ export const mcubootMetadataSchema = z.strictObject({
       type: uint16,
       algorithm: z.string(),
       length: uint16,
-      keyhash_sha256: sha256Hex.nullable(),
+      keyhash: mcubootDigestHex.nullable(),
       status: z.literal("unverified"),
     }),
   ),

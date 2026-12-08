@@ -1,3 +1,4 @@
+import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
 import type { Readable } from "node:stream";
 
 import type { ArtifactFormatMetadata } from "../domain/artifactFormatMetadata.js";
@@ -12,7 +13,6 @@ import {
   ArtifactReaderFailure,
   type ArtifactEntry,
   type ArtifactReader,
-  type ArtifactReaderTraversal,
   type ArtifactTraversalOptions,
   ArtifactResourceScope,
   assertArtifactReadActive,
@@ -67,9 +67,7 @@ export class SystemdJournalArtifactReader implements ArtifactReader {
   }
 
   formatMetadata(): ArtifactFormatMetadata | undefined {
-    return this.#metadata === undefined
-      ? undefined
-      : structuredClone(this.#metadata);
+    return structuredClone(this.#metadata);
   }
 
   async prepareContainer(
@@ -98,7 +96,7 @@ export class SystemdJournalArtifactReader implements ArtifactReader {
     });
     // A journal declares no members, so the root occurrence is the whole
     // inventory; the coverage callback reports what its parse did not establish.
-    options?.onCoverage?.(coverageOf(this.#limitations));
+    options?.onCoverage?.(readerCoverageFromLimitations(this.#limitations));
   }
 
   async open(entry: ArtifactEntry, _signal?: AbortSignal): Promise<Readable> {
@@ -209,8 +207,3 @@ export class SystemdJournalArtifactReader implements ArtifactReader {
     throw mapped;
   }
 }
-
-const coverageOf = (limitations: readonly string[]): ArtifactReaderTraversal =>
-  limitations.length === 0
-    ? { status: "complete", limitations: [] }
-    : { status: "unknown", limitations };

@@ -1,15 +1,24 @@
 import {
   ArtifactReaderFailure,
+  selectedFileRequirement,
   projectOwnedArtifactInputFailure,
   type ArtifactFilePrimaryFacts,
   type RequestField,
   artifactOperationReason,
 } from "../resources/index.js";
-import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import type {
+  AnalysisError,
+  AnalysisErrorOptions,
+} from "../domain/analysisErrorBase.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
-import { parseFailureAnalysisError } from "../domain/parseFailureAnalysisError.js";
+import {
+  parseFailureAnalysisError,
+  parseLimitConstraint,
+} from "../domain/parseFailureAnalysisError.js";
+import { decodeLimit } from "../domain/parseFailure.js";
+import type { AnalysisParameterLimit } from "../domain/analysisSettings.js";
 import type { ProviderFailureDialect } from "./classifyProviderFailure.js";
 
 type ArtifactOperation = ConstructorParameters<
@@ -94,3 +103,37 @@ export const offlineArtifactFailureDialect = (
     },
   };
 };
+
+/** Report a selected file exceeding its caller-configured size allowance. */
+export const artifactFileSizeConstraint = (
+  operation: string,
+  format: string,
+  cause: ArtifactReaderFailure,
+  limit: AnalysisParameterLimit,
+  details: AnalysisErrorOptions = {},
+) =>
+  parseLimitConstraint(
+    operation,
+    "file-size",
+    decodeLimit(
+      format,
+      cause.message,
+      { name: limit.parameter, maximum: limit.effective_value },
+      { cause },
+    ),
+    {
+      ...details,
+      retryable: false,
+      limit: { ...limit, ...selectedFileRequirement(cause) },
+    },
+  );
+
+/** Bind an offline file-size refusal to a limit calculated only on failure. */
+export const artifactFileSizeConstraintFor =
+  (
+    operation: string,
+    format: string,
+    readLimit: () => AnalysisParameterLimit,
+  ) =>
+  (cause: ArtifactReaderFailure) =>
+    artifactFileSizeConstraint(operation, format, cause, readLimit());
