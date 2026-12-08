@@ -214,11 +214,8 @@ const createVerifierIndexes = (
   const { coverage } = context;
   const contractsByClaim = new Map<string, ReconstructionVerifierContract[]>();
   for (const contract of coverage.verifier_contracts)
-    for (const claimId of new Set(contract.claim_ids)) {
-      const contracts = contractsByClaim.get(claimId) ?? [];
-      contracts.push(contract);
-      contractsByClaim.set(claimId, contracts);
-    }
+    for (const claimId of new Set(contract.claim_ids))
+      appendToMapList(contractsByClaim, claimId, contract);
 
   return {
     context,

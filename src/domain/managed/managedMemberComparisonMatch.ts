@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import type { ManagedComparisonScope } from "./managedMemberComparisonCoverage.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import {
@@ -427,9 +428,7 @@ const groupBy = <Item>(
   for (const item of items) {
     const key = keyOf(item);
     if (key === null) continue;
-    const bucket = grouped.get(key) ?? [];
-    bucket.push(item);
-    grouped.set(key, bucket);
+    appendToMapList(grouped, key, item);
   }
   return grouped;
 };

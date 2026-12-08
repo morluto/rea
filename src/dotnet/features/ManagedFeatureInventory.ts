@@ -1,3 +1,4 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
 import { BinaryReader } from "../../domain/binaryContainer.js";
 import { CoverageAccumulator } from "../../domain/coverageAccumulator.js";
 import { jsonStringByteLength } from "../../domain/jsonStringByteLength.js";
@@ -283,9 +284,10 @@ const recover = (
     if (field.constant?.state !== "decoded") continue;
     const { value } = field.constant;
     if (typeof value !== "number" && typeof value !== "string") continue;
-    const list = membersByType.get(owner) ?? [];
-    list.push({ name: field.name, value: String(value) });
-    membersByType.set(owner, list);
+    appendToMapList(membersByType, owner, {
+      name: field.name,
+      value: String(value),
+    });
   }
   const memberNames = new Map<number, Map<string, string>>();
   for (const { row, type } of parsedTypes.types) {
