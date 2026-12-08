@@ -1256,6 +1256,7 @@
 * reuse ELF dependency path validation ([#17954](https://github.com/morluto/rea/issues/17954)) ([1deedbf](https://github.com/morluto/rea/commit/1deedbf4dddaf87be0d262f83610e3719f3940cc))
 * reuse ELF dynamic table walker for initializers ([#18035](https://github.com/morluto/rea/issues/18035)) ([4747ed5](https://github.com/morluto/rea/commit/4747ed5eb7ec271cf6e33b0782f9df7c7dc1adce))
 * reuse ELF symbol value decoding ([#17976](https://github.com/morluto/rea/issues/17976)) ([95dc87f](https://github.com/morluto/rea/commit/95dc87f2b7e2a5b57b5a6e8bef760fa9b281afed))
+* reuse ELF unwind report path guard ([#18122](https://github.com/morluto/rea/issues/18122)) ([712fddd](https://github.com/morluto/rea/commit/712fddd744adddab33677b9a2bb70d82435cd411))
 * reuse ellipsis excerpt formatting ([#17970](https://github.com/morluto/rea/issues/17970)) ([0e65d16](https://github.com/morluto/rea/commit/0e65d16f440b4fa3b0226972f1e5e19169f6760b))
 * reuse environment recorded-read counts ([#17784](https://github.com/morluto/rea/issues/17784)) ([b17a560](https://github.com/morluto/rea/commit/b17a5604ec815fb7db9d20019385774d5fe8ee94))
 * reuse EVTX and native trace summary readers ([#17856](https://github.com/morluto/rea/issues/17856)) ([b8f0621](https://github.com/morluto/rea/commit/b8f06219ff6653dece19a23e9666e68a9cabb304))
