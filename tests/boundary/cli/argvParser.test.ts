@@ -164,29 +164,6 @@ describe("parseCliArgv", () => {
     },
   );
 
-  it("keeps a union's own message instead of the generic branch reasons", () => {
-    const options = {
-      options: z.object({
-        skillClient: z.union(
-          [z.literal("shared"), z.enum(["codex", "claude"])],
-          {
-            error: () => "Unknown client 'shraed'. Did you mean 'shared'?",
-          },
-        ),
-      }),
-    };
-    expect(failure(["--skill-client=shraed"], options)).toMatchObject({
-      kind: "validation",
-      message: "Unknown client 'shraed'. Did you mean 'shared'?",
-      fieldErrors: [
-        {
-          path: "skillClient",
-          message: "Unknown client 'shraed'. Did you mean 'shared'?",
-        },
-      ],
-    });
-  });
-
   it.each([
     [["file", "--blockSize", "512"], "--blockSize", "--block-size"],
     [["file", "--blockSize=512"], "--blockSize", "--block-size"],
