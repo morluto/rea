@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import type { AnalysisError } from "../analysisErrorBase.js";
@@ -171,23 +172,17 @@ export const projectAndroidPackageView = (
   if (view.kind === "summary") {
     const { text, ...manifest } = report.manifest;
     const { items, ...components } = report.components;
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: {
-        ...report,
-        manifest: {
-          ...manifest,
-          text_code_units: text.length,
-          text_included: false as const,
-        },
-        components: {
-          ...components,
-          ...countComponents(items, () => true),
-        },
+    return completeSummaryView(shared, view, {
+      ...report,
+      manifest: {
+        ...manifest,
+        text_code_units: text.length,
+        text_included: false as const,
       },
-      coverage: completeWithinViewCoverage(1),
+      components: {
+        ...components,
+        ...countComponents(items, () => true),
+      },
     });
   }
   if (view.facet === "manifest") {

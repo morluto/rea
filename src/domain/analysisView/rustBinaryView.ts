@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { completeOrUnknownCoverageSchema } from "../coverage.js";
 import { z } from "zod";
@@ -20,7 +21,6 @@ import { rustBinaryViewRequestSchema } from "../rust/rustBinaryQuery.js";
 import {
   boundedViewLimitations,
   boundedViewMessages,
-  completeWithinViewCoverage,
   selectedViewPage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
@@ -177,13 +177,7 @@ export const projectRustBinaryView = (
   };
   const summary = summarize(report);
   if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary,
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, view, summary);
   const rustPage = <Collection extends "packages" | "edges", Row, Coverage>(
     collection: Collection,
     { items, coverage }: { items: Row[]; coverage: Coverage },
