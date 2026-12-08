@@ -1293,6 +1293,7 @@
 * reuse incomplete observation fallbacks ([#17965](https://github.com/morluto/rea/issues/17965)) ([2b29f9c](https://github.com/morluto/rea/commit/2b29f9c7c17512045d85b0eeb13daec8a630578a))
 * reuse ISO 9660 calendar date validation ([#17734](https://github.com/morluto/rea/issues/17734)) ([c9bc373](https://github.com/morluto/rea/commit/c9bc37315b38a2a4bd08ac9327e88a0121792c8c))
 * reuse JavaScript route view parent identity ([#17758](https://github.com/morluto/rea/issues/17758)) ([13645f0](https://github.com/morluto/rea/commit/13645f0e405d1fe508659a193a03024305522acf))
+* reuse lint catalog source projections ([#18215](https://github.com/morluto/rea/issues/18215)) ([b3aa03d](https://github.com/morluto/rea/commit/b3aa03d0a7e1ece900b62ffb721fb96e91945c95))
 * reuse Mach-O function-start subject projection ([#17681](https://github.com/morluto/rea/issues/17681)) ([ee469ca](https://github.com/morluto/rea/commit/ee469cac2da2c04d14d9f72339fd2850a171c499))
 * reuse Mach-O host subtype ranking ([#17893](https://github.com/morluto/rea/issues/17893)) ([ec19474](https://github.com/morluto/rea/commit/ec1947463ebb0e740af05a8c411cc1ce511f709e))
 * reuse Mach-O name UTF-8 fallback ([#17706](https://github.com/morluto/rea/issues/17706)) ([381157b](https://github.com/morluto/rea/commit/381157b099beb7da18bc7eb626058475a8be6c2f))
