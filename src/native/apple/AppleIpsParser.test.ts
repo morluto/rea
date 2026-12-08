@@ -959,9 +959,9 @@ it("raises the termination reason and unlisted key budgets per call", () => {
   expect(() => parseAppleIps(bytes, artifact(bytes), narrow)).toThrow(
     parserLimit("termination_reasons", 2),
   );
-  expect(
-    parseAppleIps(bytes, artifact(bytes), input).coverage.status,
-  ).toBe("complete");
+  expect(parseAppleIps(bytes, artifact(bytes), input).coverage.status).toBe(
+    "complete",
+  );
 
   const keys = Buffer.from(
     `{"bug_type":"309","k1":0,"k2":0,"k3":0}\n{"threads":[],"usedImages":[]}`,
