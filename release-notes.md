@@ -240,6 +240,7 @@
 * **mcuboot:** read SHA-384 and SHA-512 key hashes ([fffe51f](https://github.com/morluto/rea/commit/fffe51f5bbc17bdeac4d1278be863aa40e620341))
 * **mcuboot:** stop listing the sig-pure flag as a signature ([b28280b](https://github.com/morluto/rea/commit/b28280b81698ee112315794eb67909c1f1ce3931))
 * **media:** validate Ogg Opus comment page continuity ([#17725](https://github.com/morluto/rea/issues/17725)) ([96a6103](https://github.com/morluto/rea/commit/96a61035030f068866dd2ca4cfe0882ff69c0459))
+* **model:** keep pickle extension codes and report their callables as unknown ([#18095](https://github.com/morluto/rea/issues/18095)) ([8ec7dac](https://github.com/morluto/rea/commit/8ec7dacde8c772b5135d77c6e137d6b6e214c946)), refs [#18093](https://github.com/morluto/rea/issues/18093)
 * **model:** report a file that is not a model as unrecognized ([#15444](https://github.com/morluto/rea/issues/15444)) ([6dae75e](https://github.com/morluto/rea/commit/6dae75eae040ef819c16a326a00a94c3e5662d69))
 * **native:** bound read_bytes to what a minimum MCP response delivers ([#15583](https://github.com/morluto/rea/issues/15583)) ([21a5122](https://github.com/morluto/rea/commit/21a5122a9aea69809380d0920582f2173fbdd901))
 * **native:** honor cancellation during PE alias expansion ([#9063](https://github.com/morluto/rea/issues/9063)) ([7dc0356](https://github.com/morluto/rea/commit/7dc03565311e11401e19e9730ff2c7dd3a907ee3))
@@ -345,6 +346,8 @@
 * **png:** reuse inflated scanline storage in screenshot comparisons ([6af7a04](https://github.com/morluto/rea/commit/6af7a04dd9661c65ca64648e17c9e117dc00cc77))
 * **png:** reuse scanline storage in screenshot comparisons ([#15215](https://github.com/morluto/rea/issues/15215)) ([6af7a04](https://github.com/morluto/rea/commit/6af7a04dd9661c65ca64648e17c9e117dc00cc77))
 * **source-maps:** reuse the codec across MCP calls ([#15748](https://github.com/morluto/rea/issues/15748)) ([700bd09](https://github.com/morluto/rea/commit/700bd0952f2200b9a094350760589817f760fad8))
+* **tar:** avoid copying global PAX metadata for each member ([#18055](https://github.com/morluto/rea/issues/18055)) ([7813e3d](https://github.com/morluto/rea/commit/7813e3db5fb3de0c090cd22333559a71c8f2b2d3))
+* **tar:** resolve local PAX values without copying global metadata ([7813e3d](https://github.com/morluto/rea/commit/7813e3db5fb3de0c090cd22333559a71c8f2b2d3))
 * **zip:** use the bundled decoder for small deflated members ([#15753](https://github.com/morluto/rea/issues/15753)) ([b67c7b0](https://github.com/morluto/rea/commit/b67c7b0eca9c28bafad5bd57c77773c1b8eedc43))
 
 
