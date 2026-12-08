@@ -1,5 +1,5 @@
 import { appendToMapList } from "./appendToMapList.js";
-import { countValues, incrementCount } from "./valueCounts.js";
+import { consumeCount, countValues, incrementCount } from "./valueCounts.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import {
   compareUnicodeCodePoints,
@@ -678,11 +678,7 @@ const samplesContained = (
   complete: readonly string[],
 ): boolean => {
   const counts = countValues(complete);
-  for (const sample of samples) {
-    const count = counts.get(sample) ?? 0;
-    if (count === 0) return false;
-    counts.set(sample, count - 1);
-  }
+  for (const sample of samples) if (!consumeCount(counts, sample)) return false;
   return true;
 };
 
