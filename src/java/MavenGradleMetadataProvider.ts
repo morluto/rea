@@ -1,10 +1,10 @@
+import { inspectScopedBufferedArtifact } from "../providers/inspectBufferedArtifact.js";
 import {
   ArtifactReaderFailure,
   ArtifactResourceScope,
   artifactFilePrimaryFacts,
   closeArtifactResources,
   projectStableArtifactFailure,
-  readStableArtifact,
   translateArtifactFailure,
   type StableArtifactSnapshot,
 } from "../resources/index.js";
@@ -23,7 +23,6 @@ import {
   type MavenGradleReportLimitField,
   type InspectMavenGradleMetadataInput,
 } from "../domain/java/mavenGradleMetadata.js";
-import { err, ok } from "../domain/result.js";
 import { MAVEN_GRADLE_METADATA_FORMAT } from "./MavenGradleMetadata.errors.js";
 import { MAVEN_GRADLE_METADATA_PROVIDER_IDENTITY } from "./MavenGradleMetadataProviderIdentity.js";
 import { parseMavenGradleMetadata } from "./MavenGradleMetadataParser.js";
@@ -53,35 +52,22 @@ export class MavenGradleMetadataProvider {
     );
   }
 
-  async inspect(
+  inspect(
     input: InspectMavenGradleMetadataInput,
     options?: { readonly signal?: AbortSignal },
   ) {
-    let snapshot: StableArtifactSnapshot | undefined;
-    try {
-      return await this.#resources.run(async () => {
-        snapshot = await readStableArtifact(
-          input.path,
-          input.max_file_bytes,
-          options?.signal,
-          undefined,
-          this.#resources,
-        );
-        return ok(
-          parseMavenGradleMetadata(
-            snapshot.bytes,
-            {
-              path: input.path,
-              sha256: snapshot.sha256,
-              bytes: snapshot.bytes.length,
-            },
-            mavenGradleReportLimits(input.report_limits),
-          ),
-        );
-      });
-    } catch (cause) {
-      return err(mavenGradleMetadataFailure(cause, input, snapshot));
-    }
+    return inspectScopedBufferedArtifact(
+      this.#resources,
+      input,
+      options,
+      (bytes, artifact) =>
+        parseMavenGradleMetadata(
+          bytes,
+          artifact,
+          mavenGradleReportLimits(input.report_limits),
+        ),
+      mavenGradleMetadataFailure,
+    );
   }
 }
 
