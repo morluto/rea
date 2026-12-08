@@ -1,5 +1,6 @@
 import { hexWord as hex32 } from "../../kernel/hexWord.js";
 import { readUint32At } from "../binaryContainer.js";
+import { decodeStrictUtf8 } from "../strictUtf8.js";
 import { boundedList, describeBoundedList } from "../boundedList.js";
 import type {
   Uf2ExtensionTagMetadata,
@@ -43,7 +44,6 @@ const UF2_TAG_NAMES = new Map<number, { name: string; text: boolean }>([
   [0xb4_6db0, { name: "SHA-2 checksum", text: false }],
   [0xc8_a729, { name: "device type identifier", text: false }],
 ]);
-const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
 /** Numbering groups named in one limitation before the rest are counted. */
 const NAMED_GROUPS = 4;
 
@@ -324,7 +324,7 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       let text: string | null = null;
       if (known?.text === true) {
         try {
-          text = strictUtf8.decode(data);
+          text = decodeStrictUtf8(data, "strip-signature");
         } catch {
           text = null;
         }
