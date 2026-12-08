@@ -27,7 +27,8 @@ const fault = vi.hoisted(() => ({
   onClose: undefined as (() => void) | undefined,
   readFailure: undefined as { cause: unknown } | undefined,
   laterReadFailure: undefined as
-    { position: number; cause: unknown } | undefined,
+    | { position: number; cause: unknown }
+    | undefined,
 }));
 
 vi.mock("node:fs/promises", async (importOriginal) => {

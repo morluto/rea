@@ -85,7 +85,8 @@ export interface CreateServerOptions extends CapabilityServiceOptions {
   readonly logger?: Logger;
   readonly availabilityPolicy?: () => AvailabilityPolicy;
   readonly createManagedBinarySession?: () =>
-    ManagedBinarySessionPort | Promise<ManagedBinarySessionPort>;
+    | ManagedBinarySessionPort
+    | Promise<ManagedBinarySessionPort>;
   /**
    * The host the server's integrations run on: it decides environment-name
    * rules, host-restricted availability and execution checks. Defaults to the
