@@ -1297,6 +1297,7 @@
 * reuse ordered map appends in artifact reports ([#18148](https://github.com/morluto/rea/issues/18148)) ([4978cd5](https://github.com/morluto/rea/commit/4978cd5beeb21527ae6de6698f32581fb51ac679))
 * reuse ordered UEFI extraction pagination ([#17743](https://github.com/morluto/rea/issues/17743)) ([f9ece4e](https://github.com/morluto/rea/commit/f9ece4e5777b625ccd3c9c49bc67a8b860598d3a))
 * reuse package manifest own-field reads ([#17961](https://github.com/morluto/rea/issues/17961)) ([a2d870e](https://github.com/morluto/rea/commit/a2d870ee8cf99795acd8e198c3d58c55b4bafa5f))
+* reuse paging in retained native observations ([#18158](https://github.com/morluto/rea/issues/18158)) ([6347eb2](https://github.com/morluto/rea/commit/6347eb24982b2c4f3a758b991620e87f2a6a4329))
 * reuse PE and V8 Evidence range construction ([#18146](https://github.com/morluto/rea/issues/18146)) ([9a80320](https://github.com/morluto/rea/commit/9a80320b5cfefd1299f30961811d0630d804009d))
 * reuse PE import Evidence range projection ([#17943](https://github.com/morluto/rea/issues/17943)) ([f789279](https://github.com/morluto/rea/commit/f78927979161151c69979ad66fe010c5c08d1c7c))
 * reuse positional metadata snapshots for scalar reports ([#18132](https://github.com/morluto/rea/issues/18132)) ([ba66a59](https://github.com/morluto/rea/commit/ba66a59760860339a6a533108efb96cffa7b67e1))
