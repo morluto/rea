@@ -2451,6 +2451,7 @@
 * share universal Mach-O fixture construction ([#18010](https://github.com/morluto/rea/issues/18010)) ([09e5df3](https://github.com/morluto/rea/commit/09e5df3a62809ffaf21ff10dafcd04f6750159f5))
 * share unnamed reference comparison fixtures ([#17708](https://github.com/morluto/rea/issues/17708)) ([f2c4dbd](https://github.com/morluto/rea/commit/f2c4dbd4549a662a9860e1cfba05cab2a5db196d))
 * share unrelated TOML value assertions ([#16928](https://github.com/morluto/rea/issues/16928)) ([2ee94d4](https://github.com/morluto/rea/commit/2ee94d4a18ec77d0ef8271cc26390ff83d549429))
+* share unsigned TAR fixture checksums ([#18083](https://github.com/morluto/rea/issues/18083)) ([5dcc374](https://github.com/morluto/rea/commit/5dcc3741c7c3a8d640de49e808898f51a7a02c1d))
 * share unused reverse engineering command stubs ([#17714](https://github.com/morluto/rea/issues/17714)) ([a37959c](https://github.com/morluto/rea/commit/a37959c5037a864d6912a2e97e7cbc1cac1d06fb))
 * share VSIX relation fixture defaults ([#17960](https://github.com/morluto/rea/issues/17960)) ([9167dad](https://github.com/morluto/rea/commit/9167dada2eca84069182a38832bff6111f04c718))
 * share Windows shortcut fixture encoders ([#18077](https://github.com/morluto/rea/issues/18077)) ([caeda0f](https://github.com/morluto/rea/commit/caeda0f316669ca85d04553aac9d8447c405ab97))
