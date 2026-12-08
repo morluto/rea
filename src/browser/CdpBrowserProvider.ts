@@ -80,6 +80,7 @@ import { CdpCommandRejection } from "./CdpCommandRejection.js";
 import { observeCdpSession } from "./CdpObservationSession.js";
 import { discoverWebMcp } from "./CdpWebMcpDiscovery.js";
 import { captureCdpScreenshot } from "./CdpScreenshot.js";
+import { ArtifactResourceScope } from "../resources/index.js";
 
 import { CDP_BROWSER_PROVIDER_IDENTITY } from "../domain/comparisonEvidenceIdentity.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
@@ -100,6 +101,8 @@ const CLEANUP_DOMAINS = [
 /** Passive browser observation through a selected user-owned CDP endpoint. */
 export class CdpBrowserProvider implements BrowserObservationPort {
   readonly #owner = new CdpTargetSessionOwner();
+  /** Page files whose close failed after a screenshot hashed them. */
+  readonly #unclosedFiles = new ArtifactResourceScope();
   readonly #bundleAnalyzer: IsolatedWebBundleAnalyzer;
   #activeOperations = 0;
   #closing = false;
@@ -139,6 +142,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     const outcomes = await Promise.allSettled([
       this.#closeTransports(),
       this.#bundleAnalyzer.close(),
+      this.#unclosedFiles.retryCleanup(),
     ]);
     const failures = outcomes.flatMap((outcome) =>
       outcome.status === "rejected" ? [outcome.reason as unknown] : [],
@@ -449,7 +453,14 @@ export class CdpBrowserProvider implements BrowserObservationPort {
             input,
             "capture_web_screenshot",
             options,
-            captureCdpScreenshot,
+            (context) =>
+              captureCdpScreenshot(context, (handle, resource) => {
+                this.#unclosedFiles.retain({
+                  kind: "file-handle",
+                  resource,
+                  handle,
+                });
+              }),
             this.#owner,
             // A cancelled capture keeps the screenshot it already finished.
             (screenshot) => screenshot,

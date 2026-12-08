@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { appendFile, open, rm, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
+import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import {
   fileScopeKey,
   fileUrlScopeKey,
@@ -17,10 +17,10 @@ import {
   startFakeCdpBrowser,
   type FakeOptions,
 } from "../../fixtures/fakeCdpBrowser.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const pageFile = async (contents = "<h1>local</h1>") => {
-  const directory = await mkdtemp(join(tmpdir(), "rea-file-page-"));
-  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const directory = await createTestTempDirectory("rea-file-page-");
   const path = join(directory, "page.html");
   await writeFile(path, contents);
   return { path, url: pathToFileURL(path).href, directory };
@@ -39,8 +39,9 @@ const capture = async (
   endpoint: string,
   allowedFilePaths: readonly string[],
   options: Parameters<CdpBrowserProvider["captureScreenshot"]>[1] = {},
+  provider = new CdpBrowserProvider(),
 ) =>
-  await new CdpBrowserProvider().captureScreenshot(
+  await provider.captureScreenshot(
     captureWebScreenshotInputSchema.parse({
       cdp_endpoint: endpoint,
       target_id: "electron-page",
@@ -215,6 +216,64 @@ describe("file: page screenshots", () => {
         "Hashing the page's file stopped at cancellation after the capture finished, so the page's file has no digest.",
       ]),
     });
+  });
+
+  it("leaves the digest out when the file grows while it is hashed", async () => {
+    const page = await pageFile("<h1>before</h1>");
+    const browser = await fakeWithFilePage(page.url);
+    const probe = await open(page.path);
+    const FileHandle = Object.getPrototypeOf(probe) as {
+      read: (...args: unknown[]) => Promise<unknown>;
+    };
+    await probe.close();
+    const read = FileHandle.read;
+    const readSpy = vi
+      .spyOn(FileHandle, "read")
+      .mockImplementationOnce(async function (this: unknown, ...args) {
+        await appendFile(page.path, "<p>after</p>");
+        return await read.apply(this, args);
+      });
+    onTestFinished(() => readSpy.mockRestore());
+    const result = await capture(browser.endpoint, [page.path]);
+    if (!result.ok) throw result.error;
+    expect(result.value.document_file).toEqual({
+      path: page.path,
+      sha256: null,
+      bytes: null,
+    });
+    expect(result.value.limitations).toContain(
+      `${page.path} changed or was replaced while REA hashed it, so the page's file has no digest.`,
+    );
+  });
+
+  it("keeps the digest and closes the file again at shutdown when its close fails", async () => {
+    const contents = "<h1>local page</h1>";
+    const page = await pageFile(contents);
+    const browser = await fakeWithFilePage(page.url);
+    const close = OwnedFileHandle.prototype.close;
+    let calls = 0;
+    const closeSpy = vi
+      .spyOn(OwnedFileHandle.prototype, "close")
+      .mockImplementation(async function (this: OwnedFileHandle) {
+        calls += 1;
+        if (calls === 1) throw new Error("close failed");
+        await close.call(this);
+      });
+    onTestFinished(() => closeSpy.mockRestore());
+    const provider = new CdpBrowserProvider();
+    const result = await capture(browser.endpoint, [page.path], {}, provider);
+    if (!result.ok) throw result.error;
+    expect(result.value.document_file).toEqual({
+      path: page.path,
+      sha256: createHash("sha256").update(contents).digest("hex"),
+      bytes: Buffer.byteLength(contents),
+    });
+    expect(result.value.limitations).toContain(
+      `Closing ${page.path} failed after hashing; the browser provider keeps it and closes it again at shutdown.`,
+    );
+    expect(calls).toBe(1);
+    await provider.close();
+    expect(calls).toBe(2);
   });
 
   it("rejects navigation to a file that was not allowed", async () => {

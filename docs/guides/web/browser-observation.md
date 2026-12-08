@@ -186,7 +186,10 @@ A capture of a file page records `document_file` with the path, SHA-256 and
 size of the file, read after the capture. A change to the file between page
 load and hashing is not detected. A file REA cannot read, or a path that is
 not a regular file such as a named pipe, leaves the digest `null` with a
-limitation; REA does not wait on a pipe. Cancelling while the file is hashed
+limitation; REA does not wait on a pipe. A file that grows, shrinks or is
+replaced while it is hashed also leaves the digest `null`. If closing the file
+fails after hashing, the digest is kept, a limitation says so, and the browser
+provider closes the file again when it shuts down. Cancelling while the file is hashed
 returns the cancellation with the finished screenshot as its
 `partial_observation`. Navigating to a file that was not allowed during
 capture is refused like leaving the origin scope. Other browser operations

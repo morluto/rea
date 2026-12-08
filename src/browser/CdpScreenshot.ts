@@ -26,9 +26,17 @@ import { classifyCdpFrameUrl } from "./CdpCaptureDocuments.js";
 
 import { CdpCaptureCompleteness } from "./CdpCaptureCompleteness.js";
 import { readPngHeaderDimensions } from "../domain/pngHeader.js";
-import { createHash } from "node:crypto";
-import { withOwnedRegularFile } from "../filesystem/OwnedRegularFile.js";
-import { NonRegularFileReadError } from "../filesystem/RegularFile.js";
+import {
+  RegularFileCleanupFailure,
+  regularFileCancellation,
+  withOwnedRegularFile,
+} from "../filesystem/OwnedRegularFile.js";
+import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
+import {
+  NonRegularFileReadError,
+  RegularFileChangedError,
+} from "../filesystem/RegularFile.js";
+import { hashStableRegularFileDescriptor } from "../filesystem/StableFileHash.js";
 import { fileUrlPath } from "./CdpFileScope.js";
 import { FILE_PAGE_ORIGIN } from "../domain/browserObservation.js";
 
@@ -47,6 +55,8 @@ const screenshotOperation = "capture_web_screenshot";
 /** Capture the current viewport without navigation, evaluation, or page mutation. */
 export const captureCdpScreenshot = async (
   context: ScreenshotContext,
+  /** Receives the owner of a page file whose close failed after hashing. */
+  retainFailedClose?: (owner: OwnedFileHandle, path: string) => void,
 ): Promise<WebScreenshot> => {
   const origins = new Set(context.input.allowed_origins);
   await context.progress?.report({
@@ -185,7 +195,7 @@ export const captureCdpScreenshot = async (
   });
   const documentFile =
     beforeFacts.origin === FILE_PAGE_ORIGIN
-      ? await hashDocumentFile(beforeUrl, context.signal)
+      ? await hashDocumentFile(beforeUrl, context.signal, retainFailedClose)
       : undefined;
   return {
     browser: context.discovery.version,
@@ -214,6 +224,11 @@ export const captureCdpScreenshot = async (
       ...(documentFile === undefined
         ? []
         : [documentFileLimitation(documentFile)]),
+      ...(documentFile?.closeFailed === true
+        ? [
+            `Closing ${documentFile.path} failed after hashing; the browser provider keeps it and closes it again at shutdown.`,
+          ]
+        : []),
     ],
   };
 };
@@ -223,7 +238,13 @@ interface DocumentFile {
   readonly sha256: string | null;
   readonly bytes: number | null;
   /** Why the digest is null; never part of the result. */
-  readonly missing?: "unreadable" | "not_regular_file" | "cancelled";
+  readonly missing?:
+    | "unreadable"
+    | "not_regular_file"
+    | "changed"
+    | "cancelled";
+  /** The file's close failed and its owner was handed to the caller. */
+  readonly closeFailed?: boolean;
 }
 
 const documentFileLimitation = (file: DocumentFile): string => {
@@ -232,6 +253,8 @@ const documentFileLimitation = (file: DocumentFile): string => {
       return "The page's file is hashed after capture; a change to the file between page load and hashing is not detected.";
     case "not_regular_file":
       return `${file.path} is not a regular file, so REA did not read it and the page's file has no digest.`;
+    case "changed":
+      return `${file.path} changed or was replaced while REA hashed it, so the page's file has no digest.`;
     case "cancelled":
       return "Hashing the page's file stopped at cancellation after the capture finished, so the page's file has no digest.";
     case "unreadable":
@@ -240,52 +263,76 @@ const documentFileLimitation = (file: DocumentFile): string => {
   }
 };
 
-const HASH_CHUNK_BYTES = 64 * 1024;
-
 /**
  * Hash the local file a `file:` page loaded. The capture has already
  * succeeded, so a file REA cannot read, or cancellation while hashing, leaves
  * the digest null instead of discarding the screenshot. The file is opened
  * without blocking and read only if it is a regular file: a named pipe or
- * device would otherwise wait for a writer forever.
+ * device would otherwise wait for a writer forever. A file that changes or
+ * is replaced while it is read has no digest. A failed close keeps the
+ * digest and hands the open owner to `retainFailedClose`.
  */
 const hashDocumentFile = async (
   url: string,
   signal: AbortSignal | undefined,
+  retainFailedClose:
+    | ((owner: OwnedFileHandle, path: string) => void)
+    | undefined,
 ): Promise<DocumentFile> => {
   const path = fileUrlPath(url);
   if (path === undefined)
     throw new BrowserObservationError(screenshotOperation, "protocol_error");
-  const missing = (reason: NonNullable<DocumentFile["missing"]>) => ({
+  const missing = (
+    reason: NonNullable<DocumentFile["missing"]>,
+    closeFailed = false,
+  ): DocumentFile => ({
     path,
     sha256: null,
     bytes: null,
     missing: reason,
+    ...(closeFailed ? { closeFailed } : {}),
   });
   // A call, so each check reads the signal again.
   const cancelled = () => signal?.aborted === true;
   if (cancelled()) return missing("cancelled");
+  const hash = (
+    source: Parameters<typeof hashStableRegularFileDescriptor>[0],
+  ) =>
+    // Reads to the admitted size, then checks that the descriptor and the
+    // path still match what was opened.
+    hashStableRegularFileDescriptor(source, path, {
+      symlinks: "follow",
+      ...(signal === undefined ? {} : { signal }),
+    });
   try {
     // Admission opens without blocking and accepts only a regular file.
-    return await withOwnedRegularFile(path, {}, async ({ handle }) => {
-      const hash = createHash("sha256");
-      const buffer = Buffer.alloc(HASH_CHUNK_BYTES);
-      let bytes = 0;
-      for (;;) {
-        if (cancelled()) return missing("cancelled");
-        const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
-        if (bytesRead === 0) break;
-        hash.update(buffer.subarray(0, bytesRead));
-        bytes += bytesRead;
-      }
-      return { path, sha256: hash.digest("hex"), bytes };
-    });
-  } catch (cause: unknown) {
-    return missing(
-      hasCause(cause, NonRegularFileReadError)
-        ? "not_regular_file"
-        : "unreadable",
+    const { sha256, bytes } = await withOwnedRegularFile(
+      path,
+      {
+        ...(signal === undefined ? {} : { signal }),
+        ...(retainFailedClose === undefined
+          ? {}
+          : { retainFailedClose: (owner) => retainFailedClose(owner, path) }),
+      },
+      hash,
     );
+    return { path, sha256, bytes };
+  } catch (cause: unknown) {
+    const closeFailed = cause instanceof RegularFileCleanupFailure;
+    if (closeFailed && cause.outcome.kind === "completed") {
+      const { sha256, bytes } = cause.outcome.value as {
+        sha256: string;
+        bytes: number;
+      };
+      return { path, sha256, bytes, closeFailed };
+    }
+    if (regularFileCancellation(cause) !== undefined || cancelled())
+      return missing("cancelled", closeFailed);
+    if (hasCause(cause, NonRegularFileReadError))
+      return missing("not_regular_file", closeFailed);
+    if (hasCause(cause, RegularFileChangedError))
+      return missing("changed", closeFailed);
+    return missing("unreadable", closeFailed);
   }
 };
 
