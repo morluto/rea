@@ -29,11 +29,7 @@ export class TvPackageService {
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
     const selectedParameters = callerAnalysisParameters(rawInput);
-    return executeArtifactInspection<
-      InspectTizenPackageInput,
-      InspectTizenPackageInput,
-      TizenPackage
-    >(
+    return executeArtifactInspection<InspectTizenPackageInput, TizenPackage>(
       {
         operation: "inspect_tizen_package",
         inputSchema: inspectTizenPackageInputSchema,
@@ -45,7 +41,6 @@ export class TvPackageService {
         },
         invalidOutputMessage:
           "Tizen package provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: (report, parameters) =>
           report.artifact.path === parameters.path &&
           report.artifact.bytes <= parameters.max_file_bytes &&
@@ -79,11 +74,7 @@ export class TvPackageService {
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
     const selectedParameters = callerAnalysisParameters(rawInput);
-    return executeArtifactInspection<
-      InspectWebosPackageInput,
-      InspectWebosPackageInput,
-      WebosPackage
-    >(
+    return executeArtifactInspection<InspectWebosPackageInput, WebosPackage>(
       {
         operation: "inspect_webos_package",
         inputSchema: inspectWebosPackageInputSchema,
@@ -95,7 +86,6 @@ export class TvPackageService {
         },
         invalidOutputMessage:
           "webOS package provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: (report, parameters) =>
           report.artifact.path === parameters.path &&
           report.artifact.bytes <= parameters.max_file_bytes &&

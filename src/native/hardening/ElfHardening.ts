@@ -63,11 +63,12 @@ import {
   readGnuPropertyWordsSteps,
 } from "../elf/ElfNoteParser.js";
 import {
-  BinaryFormatFailure,
+  rejectMalformedBinary as malformed,
   BinaryResourceFailure,
   DEFAULT_NATIVE_STRUCTURE_BYTES,
   nativeStructureFailure,
   BinaryReader,
+  exactBinaryNumber as exact,
 } from "../../domain/binaryContainer.js";
 import {
   ELF_PT_GNU_PROPERTY,
@@ -129,16 +130,6 @@ const NON_EXECUTABLE_STACK_DEFAULT = new Set([
   EM_AARCH64,
   EM_RISCV,
 ]);
-
-function malformed(message: string): never {
-  throw new BinaryFormatFailure("malformed", message);
-}
-
-const exact = (value: bigint, label: string): number => {
-  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
-    malformed(`${label} exceeds exact host precision`);
-  return Number(value);
-};
 
 const budgetFailure = (count: number, label: string): BinaryResourceFailure =>
   new BinaryResourceFailure(

@@ -15,6 +15,7 @@ import * as expansionBudget from "../../domain/artifactExpansionBudget.js";
 import * as xmlDocument from "../../domain/xmlDocument.js";
 import * as webosParser from "../../tvPackage/WebosPackageParser.js";
 import { compressXz } from "../../compression/xzDecoder.js";
+import { writeTarChecksum } from "../../artifacts/tar/tar.fixture.js";
 
 const TAR_BLOCK = 512;
 
@@ -34,14 +35,12 @@ const tarArchive = (
     header.write(octalField(0, 8), 116);
     header.write(octalField(bytes.length, 12), 124);
     header.write(octalField(0, 12), 136);
-    header.write("        ", 148);
     header.write(type, 156, 1);
     header.write("ustar\0", 257);
     header.write("00", 263);
     header.write("root", 265);
     header.write("root", 297);
-    const checksum = header.reduce((sum, byte) => sum + byte, 0);
-    header.write(`${checksum.toString(8).padStart(6, "0")}\0 `, 148);
+    writeTarChecksum(header);
     const padding = (TAR_BLOCK - (bytes.length % TAR_BLOCK)) % TAR_BLOCK;
     parts.push(header, bytes, Buffer.alloc(padding));
   }

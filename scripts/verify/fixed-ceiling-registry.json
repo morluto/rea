@@ -101,6 +101,12 @@
       "reason": "Forwards each Android boot or sparse parser's own named ceiling and reported maximum."
     }
   },
+  "src/artifacts/AuditLogArtifactReader.ts": {
+    "{ ...this.#decoding.fixedAllowance }": {
+      "class": "forwarding",
+      "reason": "Forwards the audit reader's independently registered file-size allowance."
+    }
+  },
   "src/artifacts/AuditdLogArtifactReader.ts": {
     "\"The auditd log file-size ceiling\"": {
       "class": "pending",

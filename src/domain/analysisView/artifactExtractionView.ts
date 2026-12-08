@@ -1,4 +1,4 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { completeSummaryView, subjectContext } from "./analysisViewBase.js";
 import { z } from "zod";
 
 import {
@@ -8,26 +8,18 @@ import {
 } from "../artifactGraph.js";
 import { boundedList, byteBoundedList } from "../boundedList.js";
 import { prefixedDigestSchema } from "../digests.js";
-import { evidenceSubjectTarget } from "../evidence.js";
 import { ok } from "../result.js";
 import {
   byteBoundedItemsPageOwner,
   selectByteBoundedViewRows,
   type ByteBoundedPageOwner,
 } from "./byteBoundedViewRows.js";
-import {
-  invalidAnalysisViewSubject,
-  invalidAnalysisView,
-} from "./analysisViewErrors.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   createAnalysisViewResultReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  completeWithinViewCoverage,
-  byteBoundedItemsPage,
-} from "./analysisViewCoverage.js";
+import { byteBoundedItemsPage } from "./analysisViewCoverage.js";
 import {
   ownedView,
   type AdmittedView,
@@ -250,28 +242,21 @@ export const projectArtifactExtractionView = (
     );
   const parsed = readExtraction(parent);
   if (!parsed.ok) return parsed;
-  const subject = evidenceSubjectTarget(parent.subject);
-  if (subject === undefined)
-    return invalidAnalysisViewSubject(
-      "Artifact extraction views require the recorded artifact subject identity.",
-    );
+  const artifactContext = subjectContext(
+    parent,
+    EXTRACT_ARTIFACT_OPERATION,
+    "Artifact extraction views require the recorded artifact subject identity.",
+  );
+  if (!artifactContext.ok) return artifactContext;
   const extraction = parsed.value;
   const shared = {
-    ...viewParentIdentity(parent, EXTRACT_ARTIFACT_OPERATION),
-    artifact: { path: subject.path, sha256: subject.sha256 },
-    limitations: boundedViewLimitations(parent),
+    ...artifactContext.value,
     unknowns: [
       "Written files reflect the extraction when it ran; later changes under output_root are not observed.",
     ],
   };
   if (admitted.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view: admitted,
-      summary: summarize(extraction),
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, admitted, summarize(extraction));
   const view = admitted;
   const context = {
     ...shared,

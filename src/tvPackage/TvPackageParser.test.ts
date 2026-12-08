@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { writeTarChecksum } from "../artifacts/tar/tar.fixture.js";
 import * as xmlDocument from "../domain/xmlDocument.js";
 import {
   inspectTizenPackageInputSchema,
@@ -57,11 +58,9 @@ const tarFixture = (entries: [string, string][]) => {
     header.write("0000000\0", 116);
     header.write(data.length.toString(8).padStart(11, "0") + "\0", 124);
     header.write("00000000000\0", 136);
-    header.fill(32, 148, 156);
     header[156] = 48;
     header.write("ustar\0", 257);
-    const sum = header.reduce((total, byte) => total + byte, 0);
-    header.write(sum.toString(8).padStart(6, "0") + "\0 ", 148);
+    writeTarChecksum(header);
     chunks.push(header, data, Buffer.alloc((512 - (data.length % 512)) % 512));
   }
   return Buffer.concat([...chunks, Buffer.alloc(1024)]);

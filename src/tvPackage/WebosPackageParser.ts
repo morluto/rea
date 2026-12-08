@@ -1,8 +1,9 @@
 import { posix } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
-import { decodeXz } from "../compression/xzDecoder.js";
+import { decodeXz, hasXzMagic } from "../compression/xzDecoder.js";
 
 import { ArNameTable, arInlineName, readArHeader } from "../domain/arFormat.js";
+import { bufferView, matchesMagic } from "../domain/binaryContainer.js";
 import {
   DEB_AR_HEADER_BYTES,
   DEB_AR_MAGIC,
@@ -42,7 +43,6 @@ import {
 } from "../domain/tvPackage/tvPackage.js";
 
 const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
-const XZ_MAGIC = Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
 const MAX_AR_MEMBER_NAME_BYTES = 4096;
 const MAX_TV_PACKAGE_TAR_BYTES = 256 * 1024 * 1024;
 
@@ -108,7 +108,7 @@ const decompressTarMember = async (
       { cause },
     );
   let out: Buffer;
-  if (lower.endsWith(".tar.xz") || raw.subarray(0, 6).equals(XZ_MAGIC)) {
+  if (lower.endsWith(".tar.xz") || hasXzMagic(raw)) {
     const result = await decodeXz(
       raw,
       maximum,
@@ -136,11 +136,7 @@ const decompressTarMember = async (
         throw truncatedInput(WEBOS_PACKAGE_FORMAT, "Truncated tar.xz archive.");
       throw malformedInput(WEBOS_PACKAGE_FORMAT, "Unreadable tar.xz archive.");
     }
-    out = Buffer.from(
-      result.value.buffer,
-      result.value.byteOffset,
-      result.value.byteLength,
-    );
+    out = bufferView(result.value);
   } else if (lower.endsWith(".tar.gz") || isGzip(raw)) {
     const result = gunzip(raw, maxOutputLength);
     if (!result.ok) {
@@ -148,10 +144,7 @@ const decompressTarMember = async (
       throw malformedInput(WEBOS_PACKAGE_FORMAT, "Unreadable tar.gz archive.");
     }
     out = result.value;
-  } else if (
-    lower.endsWith(".tar.zst") ||
-    (raw.byteLength >= 4 && raw.subarray(0, 4).equals(ZSTD_MAGIC))
-  ) {
+  } else if (lower.endsWith(".tar.zst") || matchesMagic(raw, ZSTD_MAGIC)) {
     try {
       out = zstdDecompressSync(raw, { maxOutputLength });
     } catch (cause: unknown) {
@@ -179,7 +172,7 @@ const walkTarEntries = (
   tarBytes: Buffer,
   maxEntries: number,
   manifestName: string,
-  maxExpansionBytes: number,
+  expansionBudget: Budget,
   signal?: AbortSignal,
 ) => {
   const entries: TarEntryRecord[] = [];
@@ -194,7 +187,7 @@ const walkTarEntries = (
     tarBytes,
     Number.MAX_SAFE_INTEGER,
     manifestName,
-    { resource: "max_expansion_bytes", maximum: maxExpansionBytes },
+    { resource: "max_expansion_bytes", budget: expansionBudget },
     {
       requireEndMarkers: true,
       retainEntries: false,
@@ -234,7 +227,7 @@ const walkTarEntries = (
           bytes: size,
           typeflag,
           linkTarget: item.link_target,
-          data: Buffer.from(data.buffer, data.byteOffset, data.byteLength),
+          data: bufferView(data),
         };
         if (isManifest && manifest === undefined) manifest = entry;
         entries.push(entry);
@@ -285,6 +278,17 @@ type ArMemberName = Exclude<
   Extract<ReturnType<typeof readArHeader>, { ok: true }>["value"]["name"],
   { kind: "gnu-table" | "symbol-table" }
 >;
+const arMemberNameTooLong = (length: number) =>
+  decodeLimit(
+    WEBOS_PACKAGE_FORMAT,
+    `ar member name of ${String(length)} bytes exceeds the ${String(MAX_AR_MEMBER_NAME_BYTES)}-byte name limit.`,
+    {
+      name: "ar_member_name_bytes",
+      maximum: MAX_AR_MEMBER_NAME_BYTES,
+      required: length,
+    },
+  );
+
 const resolveArMember = (
   name: ArMemberName,
   memberData: Buffer,
@@ -303,20 +307,38 @@ const resolveArMember = (
     }
     const lookup = nameTable.resolve(name.offset, MAX_AR_MEMBER_NAME_BYTES);
     if (!lookup.ok) {
+      if (lookup.error.kind === "limit")
+        throw arMemberNameTooLong(lookup.error.required);
       throw malformedInput(
         WEBOS_PACKAGE_FORMAT,
         `Invalid ar long-name reference at offset ${String(name.offset)}.`,
       );
     }
-    resolvedName = decodeUtf8PreservingBomOrNull(lookup.value) ?? "";
+    const decoded = decodeUtf8PreservingBomOrNull(lookup.value);
+    if (decoded === null || decoded.includes("\0"))
+      throw malformedInput(
+        WEBOS_PACKAGE_FORMAT,
+        "GNU ar name is not valid UTF-8 or contains a NUL.",
+      );
+    resolvedName = decoded;
   } else {
-    const inlineLen = Math.min(name.length, memberData.byteLength);
-    const inlineBytes = arInlineName(memberData.subarray(0, inlineLen));
-    resolvedName =
-      inlineBytes === null
-        ? ""
-        : (decodeUtf8PreservingBomOrNull(inlineBytes) ?? "");
-    payload = memberData.subarray(inlineLen);
+    if (name.length > MAX_AR_MEMBER_NAME_BYTES)
+      throw arMemberNameTooLong(name.length);
+    if (name.length > memberData.byteLength)
+      throw malformedInput(
+        WEBOS_PACKAGE_FORMAT,
+        "BSD ar long name extends past the end of the file.",
+      );
+    const inlineBytes = arInlineName(memberData.subarray(0, name.length));
+    const decoded =
+      inlineBytes === null ? null : decodeUtf8PreservingBomOrNull(inlineBytes);
+    if (decoded === null)
+      throw malformedInput(
+        WEBOS_PACKAGE_FORMAT,
+        "BSD ar name is not valid UTF-8 or contains an interior NUL.",
+      );
+    resolvedName = decoded;
+    payload = memberData.subarray(name.length);
   }
 
   return { resolvedName, payload };
@@ -432,7 +454,7 @@ const readControlArchive = async (
         controlTar,
         input.max_entries,
         "control",
-        expansionBudget.maximum,
+        expansionBudget,
         signal,
       );
       controlTruncated = walked.truncated;
@@ -651,7 +673,7 @@ const readDataArchive = async (
         dataTar,
         input.max_entries,
         "appinfo.json",
-        expansionBudget.maximum,
+        expansionBudget,
         signal,
       );
       totalEntries = walked.totalEntries;
@@ -717,11 +739,8 @@ export const parseWebosPackage = async (
   signal?: AbortSignal,
 ): Promise<ParsedWebosArchive> => {
   if (signal?.aborted) throw cancelledBy("inspect_webos_package", signal);
-  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (
-    buf.byteLength < DEB_AR_MAGIC.byteLength ||
-    !buf.subarray(0, DEB_AR_MAGIC.byteLength).equals(DEB_AR_MAGIC)
-  ) {
+  const buf = bufferView(bytes);
+  if (!matchesMagic(buf, DEB_AR_MAGIC)) {
     throw unrecognizedInput(
       WEBOS_PACKAGE_FORMAT,
       "Input does not start with the ar archive magic (!<arch>\\n).",

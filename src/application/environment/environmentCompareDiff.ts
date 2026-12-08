@@ -1,3 +1,4 @@
+import { consumeCount, countValues } from "../../domain/valueCounts.js";
 import { ellipsisExcerpt } from "../../domain/excerpt.js";
 import { escapeJsonPointerToken } from "../../domain/jsonPointer.js";
 import type { JsonObject } from "../../domain/analysisView/environmentStateRules.js";
@@ -409,17 +410,8 @@ class Differ {
       if (a !== b) sameOrder = false;
     }
     if (sameOrder) return true;
-    const counts = new Map<JsonValue, number>();
-    for (let i = 0; i < live.length; i += 1) {
-      const item = live[i]!;
-      counts.set(item, (counts.get(item) ?? 0) + 1);
-    }
-    for (let i = 0; i < env.length; i += 1) {
-      const item = env[i]!;
-      const remaining = counts.get(item);
-      if (remaining === undefined || remaining === 0) return false;
-      counts.set(item, remaining - 1);
-    }
+    const counts = countValues(live);
+    for (const item of env) if (!consumeCount(counts, item)) return false;
     this.add({ category: "order", pointer });
     return true;
   }

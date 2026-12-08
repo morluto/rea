@@ -1,3 +1,4 @@
+import { parentPath } from "./inventoryParentPath.js";
 import { IL2CPP_METADATA_VERSIONS } from "./il2cpp/il2cppMetadata.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import { desktopPathConventions } from "./nativeConvention.js";
@@ -68,10 +69,6 @@ const RUNTIME_FACADE =
 
 const baseName = (path: string): string =>
   path.slice(path.lastIndexOf("/") + 1);
-const directoryOf = (path: string): string => {
-  const slash = path.lastIndexOf("/");
-  return slash < 0 ? "" : path.slice(0, slash);
-};
 const stemOf = (name: string): string => {
   const dot = name.lastIndexOf(".");
   return dot <= 0 ? name : name.slice(0, dot);
@@ -86,7 +83,7 @@ const applicationStems = (files: readonly DesktopFile[]): Set<string> => {
   for (const file of files) {
     if (file.kind !== "file") continue;
     const name = baseName(file.path).toLowerCase();
-    const directory = directoryOf(file.path).toLowerCase();
+    const directory = parentPath(file.path).toLowerCase();
     for (const suffix of [".runtimeconfig.json", ".deps.json", ".pdb"])
       if (name.endsWith(suffix) && name.length > suffix.length)
         stems.add(`${directory}/${name.slice(0, -suffix.length)}`);
@@ -133,6 +130,7 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
     markerBasis: COMPONENT_MARKERS.map((): DesktopFile[] => []),
   };
 
+  const matchedGroups = new Set<DesktopFile[]>();
   for (const file of files) {
     let hasCli = false;
     let hasUnityRef = false;
@@ -141,12 +139,6 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
     let hasSupportedMetadata = false;
     let hasIl2cppLib = false;
     let hasNativeImage = false;
-    let hasGodot = false;
-    let hasUnityfs = false;
-    let hasGamemaker = false;
-    let hasUnreal = false;
-    let hasElectron = false;
-    let hasElectronManifest = false;
     if (file.kind === "directory") classified.directories.set(file.path, file);
 
     for (const fact of file.facts) {
@@ -181,22 +173,22 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
           hasNativeImage = true;
           break;
         case "godot-pck-header":
-          hasGodot = true;
+          matchedGroups.add(classified.godot);
           break;
         case "unityfs-header":
-          hasUnityfs = true;
+          matchedGroups.add(classified.unityfs);
           break;
         case "gamemaker-form-header":
-          hasGamemaker = true;
+          matchedGroups.add(classified.gamemaker);
           break;
         case "unreal-container-convention":
-          hasUnreal = true;
+          matchedGroups.add(classified.unreal);
           break;
         case "electron-asar-convention":
-          hasElectron = true;
+          matchedGroups.add(classified.electron);
           break;
         case "electron-app-directory-convention":
-          hasElectronManifest = true;
+          matchedGroups.add(classified.electronManifests);
           break;
       }
     }
@@ -216,12 +208,10 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
       if (hasSupportedMetadata) classified.supportedMetadata.push(file);
     }
     if (hasIl2cppLib && hasNativeImage) classified.il2cpp.push(file);
-    if (hasGodot) classified.godot.push(file);
-    if (hasUnityfs) classified.unityfs.push(file);
-    if (hasGamemaker) classified.gamemaker.push(file);
-    if (hasUnreal) classified.unreal.push(file);
-    if (hasElectron) classified.electron.push(file);
-    if (hasElectronManifest) classified.electronManifests.push(file);
+    if (matchedGroups.size > 0) {
+      for (const group of matchedGroups) group.push(file);
+      matchedGroups.clear();
+    }
     for (let i = 0; i < COMPONENT_MARKERS.length; i++)
       if (COMPONENT_MARKERS[i]!.expression.test(file.path))
         classified.markerBasis[i]!.push(file);
@@ -306,7 +296,7 @@ export const projectDesktopApplication = (
     );
   }
   for (const manifest of classified.electronManifests) {
-    const folder = classified.directories.get(directoryOf(manifest.path));
+    const folder = classified.directories.get(parentPath(manifest.path));
     if (folder !== undefined)
       probe(
         "analyze_javascript_application",
@@ -347,7 +337,7 @@ export const projectDesktopApplication = (
   const ownStems = applicationStems(files);
   const isOwn = (file: DesktopFile): boolean =>
     ownStems.has(
-      `${directoryOf(file.path).toLowerCase()}/${stemOf(baseName(file.path)).toLowerCase()}`,
+      `${parentPath(file.path).toLowerCase()}/${stemOf(baseName(file.path)).toLowerCase()}`,
     );
   const defer = (
     operation: DesktopApplication["deferred_probes"][number]["operation"],

@@ -10,6 +10,7 @@ import { peSubjectArchitecture } from "../../domain/peMachine.js";
 import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
 import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import { artifactRangeLocation } from "./artifactRange.js";
 
 const OPERATION = "inspect_pe_overlay";
 
@@ -34,7 +35,6 @@ export class PeOverlayService {
         provider: this.provider,
         invalidOutputMessage:
           "PE overlay provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: (report, parameters) =>
           report.artifact.path === parameters.path &&
           report.artifact.bytes <= parameters.max_file_bytes,
@@ -45,11 +45,9 @@ export class PeOverlayService {
           );
           const locations = [
             { kind: "artifact-path" as const, path: value.artifact.path },
-            ...value.ranges.map((range) => ({
-              kind: "file-offset-range" as const,
-              start: range.offset,
-              end: range.offset + range.size,
-            })),
+            ...value.ranges.map(({ offset, size }) =>
+              artifactRangeLocation({ offset, bytes: size }),
+            ),
           ];
           return createEvidence(
             {

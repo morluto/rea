@@ -1,5 +1,5 @@
-import { appendToMapList } from "./appendToMapList.js";
-import { countValues } from "./valueCounts.js";
+import { appendToMapList, groupByNonNullKey } from "./appendToMapList.js";
+import { consumeCount, countValues, incrementCount } from "./valueCounts.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import {
   compareUnicodeCodePoints,
@@ -131,26 +131,8 @@ const accessibilityDimension = (
     "Accessibility tree, role, or text capture was incomplete in at least one observation.";
   if (!nodesComparable) return finishDimension([], reason);
   return compareDimension(
-    singleton(
-      "accessibility_tree",
-      digestCanonicalValue(
-        accessibilityProjection(
-          before.accessibility,
-          after.accessibility,
-          textComparable,
-        ),
-      ),
-    ),
-    singleton(
-      "accessibility_tree",
-      digestCanonicalValue(
-        accessibilityProjection(
-          after.accessibility,
-          before.accessibility,
-          textComparable,
-        ),
-      ),
-    ),
+    accessibilityMap(before.accessibility, after.accessibility, textComparable),
+    accessibilityMap(after.accessibility, before.accessibility, textComparable),
     beforeAccess.complete && afterAccess.complete && rolesComplete,
     reason,
   );
@@ -696,11 +678,7 @@ const samplesContained = (
   complete: readonly string[],
 ): boolean => {
   const counts = countValues(complete);
-  for (const sample of samples) {
-    const count = counts.get(sample) ?? 0;
-    if (count === 0) return false;
-    counts.set(sample, count - 1);
-  }
+  for (const sample of samples) if (!consumeCount(counts, sample)) return false;
   return true;
 };
 
@@ -827,19 +805,13 @@ const webMcpDimension = (
   before: WebMcpDiscovery | null,
   after: WebMcpDiscovery | null,
 ): Dimension => {
-  const groups = (discovery: WebMcpDiscovery | null) => {
-    const result = new Map<string, Tool[]>();
-    // optional-fact-default: null discovery fails webMcpComplete, so its values are unknown.
-    for (const tool of discovery?.tools.items ?? []) {
-      const identity = `webmcp_${digestCanonicalValue({
-        name: tool.name,
-        frame_url: tool.frame_url,
-        owner_origin: tool.owner_origin,
-      })}`;
-      appendToMapList(result, identity, tool);
-    }
-    return result;
-  };
+  const groups = (discovery: WebMcpDiscovery | null) =>
+    groupByNonNullKey(
+      // optional-fact-default: null discovery fails webMcpComplete, so its values are unknown.
+      discovery?.tools.items ?? [],
+      ({ name, frame_url, owner_origin }) =>
+        `webmcp_${digestCanonicalValue({ name, frame_url, owner_origin })}`,
+    );
   const previous = groups(before);
   const next = groups(after);
   const beforeComplete = webMcpComplete(before);
@@ -1131,16 +1103,11 @@ const declarationCountsExceed = <Metadata>(
   if (needed.length > slots.length) return true;
   let unknown = 0;
   const exact = new Map<string | null, number>();
-  for (const slot of slots) {
-    if (slot.unknown) {
-      unknown += 1;
-      continue;
-    }
-    exact.set(slot.declaration, (exact.get(slot.declaration) ?? 0) + 1);
-  }
+  for (const slot of slots)
+    if (slot.unknown) unknown += 1;
+    else incrementCount(exact, slot.declaration);
   const required = new Map<string | null, number>();
-  for (const item of needed)
-    required.set(item.declaration, (required.get(item.declaration) ?? 0) + 1);
+  for (const { declaration } of needed) incrementCount(required, declaration);
   let surplus = 0;
   for (const [declaration, count] of required) {
     const available = exact.get(declaration) ?? 0;
@@ -1172,11 +1139,13 @@ const groupScriptMapFacts = <
   Item extends ScriptMapCandidate<Metadata>,
 >(
   items: readonly Item[],
-  keyFor: (item: Item) => string,
+  slotUnknown?: (item: Item) => boolean,
 ): Array<Item & { count: number }> => {
   const groups = new Map<string, Item & { count: number }>();
   for (const item of items) {
-    const key = keyFor(item);
+    const facts: unknown[] = [metadataEntries(item.metadata), item.declaration];
+    if (slotUnknown !== undefined) facts.push(slotUnknown(item));
+    const key = compositeKey(facts);
     const existing = groups.get(key);
     if (existing === undefined) groups.set(key, { ...item, count: 1 });
     else existing.count += 1;
@@ -1270,16 +1239,8 @@ const scriptMapFactsExceed = <Metadata>(
 ): boolean => {
   if (needed.length === 0) return false;
   if (declarationCountsExceed(needed, slots)) return true;
-  const needGroups = groupScriptMapFacts(needed, (item) =>
-    compositeKey([metadataEntries(item.metadata), item.declaration]),
-  );
-  const slotGroups = groupScriptMapFacts(slots, (slot) =>
-    compositeKey([
-      metadataEntries(slot.metadata),
-      slot.declaration,
-      slot.unknown,
-    ]),
-  );
+  const needGroups = groupScriptMapFacts(needed);
+  const slotGroups = groupScriptMapFacts(slots, ({ unknown }) => unknown);
   if (scriptMapMetadataFitsAll(needGroups, slotGroups, metadataCompatible))
     return false;
   return scriptMapGroupAssignmentExceeds(
@@ -1294,16 +1255,13 @@ const scriptsDimension = (
   after: WebPageInspection,
 ): Dimension => {
   type Script = WebPageInspection["scripts"]["items"][number];
-  const groups = (inspection: WebPageInspection) => {
-    const result = new Map<string, Script[]>();
-    for (const script of inspection.scripts.items) {
-      // Inventory keys include optional metadata. Their spelling cannot prove
-      // semantic identity when that metadata is missing in another capture.
-      const identity = `scrg_${digestCanonicalValue(script.url)}`;
-      appendToMapList(result, identity, script);
-    }
-    return result;
-  };
+  // Inventory keys include optional metadata. Their spelling cannot prove
+  // semantic identity when that metadata is missing in another capture.
+  const groups = (inspection: WebPageInspection) =>
+    groupByNonNullKey(
+      inspection.scripts.items,
+      ({ url }) => `scrg_${digestCanonicalValue(url)}`,
+    );
   const previous = groups(before);
   const next = groups(after);
   const beforeComplete =
@@ -1529,15 +1487,15 @@ const accessibilityComparable = (
   return { text, nodes, complete };
 };
 
-const accessibilityProjection = (
+const accessibilityMap = (
   accessibility: WebPageInspection["accessibility"],
   other: WebPageInspection["accessibility"],
   includeText: boolean,
-): unknown => {
+): ReadonlyMap<string, string> => {
   const nodeIndexes = new Map(
     accessibility.nodes.map((node, index) => [node.node_id, index]),
   );
-  return {
+  const projection = {
     total_nodes: accessibility.total_nodes,
     nodes: accessibility.nodes.map((node, index) => ({
       parent_index:
@@ -1555,6 +1513,7 @@ const accessibilityProjection = (
         : {}),
     })),
   };
+  return singleton("accessibility_tree", digestCanonicalValue(projection));
 };
 
 const storageKeysComparable = (inspection: WebPageInspection): boolean =>

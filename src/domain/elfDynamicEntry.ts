@@ -1,5 +1,6 @@
 import {
   BinaryReader,
+  bufferView,
   DEFAULT_NATIVE_STRUCTURE_BYTES,
 } from "./binaryContainer.js";
 import { err, ok, type Result } from "./result.js";
@@ -68,14 +69,7 @@ export const admitElfDynamicDirectory = (
 const dynamicReader = (
   bytes: Uint8Array,
   littleEndian: boolean,
-): BinaryReader =>
-  new BinaryReader(
-    Buffer.isBuffer(bytes)
-      ? bytes
-      : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    littleEndian,
-    "elf",
-  );
+): BinaryReader => new BinaryReader(bufferView(bytes), littleEndian, "elf");
 
 const readDynamicWords = (
   reader: BinaryReader,

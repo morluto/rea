@@ -28,10 +28,7 @@ import {
 import { pairRecordsById } from "./jsonRecordPairing.js";
 import { resolvePointer } from "./viewPointer.js";
 import { selectorOf } from "./viewSelector.js";
-import { isRecord } from "../../kernel/isRecord.js";
-
-const own = (record: Record<string, JsonValue>, key: string) =>
-  Object.hasOwn(record, key) ? record[key] : undefined;
+import { isRecord, ownField as own } from "../../kernel/isRecord.js";
 
 /** A value a selector can carry and that stays the same between saves. */
 const selectable = (value: string) =>

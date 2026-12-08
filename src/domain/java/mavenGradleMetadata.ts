@@ -3,7 +3,10 @@ import type { AnalysisParameterLimit } from "../analysisSettings.js";
 
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
-import { parameterBudgetLimit } from "../parameterBudget.js";
+import {
+  parameterBudgetDefaultsFor,
+  parameterBudgetLimit,
+} from "../parameterBudget.js";
 
 const uint = z.number().int().min(0).max(0xffffffff);
 
@@ -66,19 +69,9 @@ export const mavenGradleReportLimitsSchema = z.strictObject({
   repeated_variant_name_chars: reportLimitField("repeated_variant_name_chars"),
 });
 
-/** Omitted fields resolve to their defaults; explicit values are kept. */
-export const mavenGradleReportLimits = (
-  selected?: z.infer<typeof mavenGradleReportLimitsSchema>,
-): MavenGradleReportLimits => {
-  const resolved: Record<string, number> = {};
-  for (const field of Object.keys(
-    MAVEN_GRADLE_REPORT_LIMIT_BOUNDS,
-  ) as MavenGradleReportLimitField[])
-    resolved[field] =
-      selected?.[field] ??
-      MAVEN_GRADLE_REPORT_LIMIT_BOUNDS[field].default_value;
-  return resolved as MavenGradleReportLimits;
-};
+export const mavenGradleReportLimits = parameterBudgetDefaultsFor(
+  MAVEN_GRADLE_REPORT_LIMIT_BOUNDS,
+);
 
 /** The per-call control that stopped a report, from the schema's bounds. */
 export const mavenGradleReportLimit = (
@@ -200,17 +193,18 @@ export const inspectMavenGradleMetadataInputSchema = z.strictObject({
     ),
 });
 
-const coordinateSchema = z.strictObject({
+const coordinateIdentityFields = {
   group_id: nullableText,
   artifact_id: nullableText,
-  version: nullableText,
+};
+const coordinateFields = { ...coordinateIdentityFields, version: nullableText };
+
+const coordinateSchema = z.strictObject({
+  ...coordinateFields,
   packaging: nullableText,
 });
 
-const exclusionSchema = z.strictObject({
-  group_id: nullableText,
-  artifact_id: nullableText,
-});
+const exclusionSchema = z.strictObject(coordinateIdentityFields);
 
 const gradleVersionSchema = z.strictObject({
   requires: nullableText,
@@ -220,9 +214,7 @@ const gradleVersionSchema = z.strictObject({
 });
 
 const dependencySchema = z.strictObject({
-  group_id: nullableText,
-  artifact_id: nullableText,
-  version: nullableText,
+  ...coordinateFields,
   version_kind: z.enum(REQUESTED_VERSION_KINDS),
   gradle_version: gradleVersionSchema.nullable(),
   scope: nullableText,
@@ -274,9 +266,7 @@ const gradleVariantSchema = z.strictObject({
   usage: nullableText,
   available_at: z
     .strictObject({
-      group_id: nullableText,
-      artifact_id: nullableText,
-      version: nullableText,
+      ...coordinateFields,
       url: nullableText,
       url_credentials_redacted: z.boolean(),
     })

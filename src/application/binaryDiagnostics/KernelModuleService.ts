@@ -45,7 +45,6 @@ export class KernelModuleService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "Kernel module provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) => {
           const architecture =

@@ -1,9 +1,11 @@
 import { gzipSync, zstdCompressSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
+import { writeTarChecksum } from "../artifacts/tar/tar.fixture.js";
 import {
   compressXz,
   replaceXzBindingForTests,
 } from "../compression/xzDecoder.js";
+import { abortXzDecodeOnPull } from "../deb/xzDecoder.fixture.js";
 import * as expansionBudget from "../domain/artifactExpansionBudget.js";
 import { inspectWebosPackageInputSchema } from "../domain/tvPackage/tvPackage.js";
 import { parseWebosPackage } from "./WebosPackageParser.js";
@@ -25,17 +27,10 @@ const tar = (entries: Entry[]) =>
       header.write("0000000\0", 116);
       header.write(data.length.toString(8).padStart(11, "0") + "\0", 124);
       header.write("00000000000\0", 136);
-      header.fill(32, 148, 156);
       header.write(type, 156);
       header.write(link, 157, 100);
       header.write("ustar\0", 257);
-      header.write(
-        header
-          .reduce((a, b) => a + b, 0)
-          .toString(8)
-          .padStart(6, "0") + "\0 ",
-        148,
-      );
+      writeTarChecksum(header);
       return [header, data, Buffer.alloc((512 - (data.length % 512)) % 512)];
     }),
     Buffer.alloc(1024),
@@ -43,13 +38,17 @@ const tar = (entries: Entry[]) =>
 const ar = (entries: [string, Buffer][]) =>
   Buffer.concat([
     Buffer.from("!<arch>\n"),
-    ...entries.flatMap(([name, data]) => [
-      Buffer.from(
-        `${(name + "/").padEnd(16)}${"0".padEnd(12)}${"0".padEnd(6)}${"0".padEnd(6)}${"100644".padEnd(8)}${String(data.length).padEnd(10)}\x60\n`,
-      ),
-      data,
-      ...(data.length % 2 ? [Buffer.from("\n")] : []),
-    ]),
+    ...entries.flatMap(([name, data]) => {
+      const headerName =
+        name.startsWith("#1/") || name.startsWith("/") ? name : `${name}/`;
+      return [
+        Buffer.from(
+          `${headerName.padEnd(16)}${"0".padEnd(12)}${"0".padEnd(6)}${"0".padEnd(6)}${"100644".padEnd(8)}${String(data.length).padEnd(10)}\x60\n`,
+        ),
+        data,
+        ...(data.length % 2 ? [Buffer.from("\n")] : []),
+      ];
+    }),
   ]);
 const input = inspectWebosPackageInputSchema.parse({ path: "/app.ipk" });
 const pax = (key: string, value: string) => {
@@ -77,19 +76,7 @@ describe("webOS archive boundaries", () => {
     const controller = new AbortController();
     const reason = new Error("stop XZ decoding");
     const bytes = ar([["data.tar.xz", compressXz(tar([]))]]);
-    replaceXzBindingForTests({
-      status: "ready",
-      api: {
-        compressSync: vi.fn(),
-        decompressStream: () =>
-          new ReadableStream<Buffer>({
-            pull() {
-              controller.abort(reason);
-              throw reason;
-            },
-          }),
-      },
-    });
+    abortXzDecodeOnPull(controller, reason);
     try {
       await expect(
         parseWebosPackage(bytes, input, controller.signal),
@@ -175,7 +162,7 @@ describe("webOS archive boundaries", () => {
       })),
     ]);
   });
-  it("applies local and global PAX path and linkpath overrides", async () => {
+  it("applies local and global PAX text and suppresses inheritance for one entry", async () => {
     const long = `apps/${"a".repeat(120)}/index.html`;
     const result = await parseWebosPackage(
       ar([
@@ -185,6 +172,8 @@ describe("webOS archive boundaries", () => {
             { name: "global", type: "g", body: pax("linkpath", long) },
             { name: "local", type: "x", body: pax("path", long) },
             { name: "short", type: "2", link: "old" },
+            { name: "local", type: "x", body: pax("linkpath", "") },
+            { name: "reset", type: "2", link: "fixed" },
             { name: "second", type: "2", link: "old" },
           ]),
         ],
@@ -193,6 +182,7 @@ describe("webOS archive boundaries", () => {
     );
     expect(result.contents.map((x) => [x.path, x.link_target])).toEqual([
       [long, long],
+      ["reset", "fixed"],
       ["second", long],
     ]);
   });
@@ -206,20 +196,45 @@ describe("webOS archive boundaries", () => {
     // The header's size differs from the PAX override; update its checksum.
     const header = archive.subarray(1024, 1536);
     header.write("00000000000\0", 124);
-    header.fill(32, 148, 156);
-    header.write(
-      header
-        .reduce((a, b) => a + b, 0)
-        .toString(8)
-        .padStart(6, "0") + "\0 ",
-      148,
-    );
+    writeTarChecksum(header);
     const result = await parseWebosPackage(ar([["data.tar", archive]]), input);
     expect(result.contents.map((entry) => entry.path)).toEqual([
       "first",
       "appinfo.json",
     ]);
     expect(result.appinfo?.id).toBe("example");
+  });
+  it("charges global PAX text from both archives to the shared expansion budget", async () => {
+    const link = "a".repeat(600);
+    const archive = tar([
+      { name: "global", type: "g", body: pax("linkpath", link) },
+      { name: "first", type: "2" },
+      { name: "second", type: "2" },
+    ]);
+    const bytes = ar([
+      ["control.tar", archive],
+      ["data.tar", archive],
+    ]);
+    const exact = 2 * archive.byteLength + 4 * link.length;
+    const budget = vi.spyOn(expansionBudget, "artifactExpansionBudgetBytes");
+    try {
+      budget.mockReturnValue(exact - 1);
+      await expect(parseWebosPackage(bytes, input)).rejects.toMatchObject({
+        failure: {
+          kind: "limit",
+          limit: { name: "max_expansion_bytes", maximum: exact - 1 },
+        },
+        message: expect.stringContaining("global PAX text"),
+      });
+      budget.mockReturnValue(exact);
+      const result = await parseWebosPackage(bytes, input);
+      expect(result.contents.map((entry) => entry.link_target)).toEqual([
+        link,
+        link,
+      ]);
+    } finally {
+      budget.mockRestore();
+    }
   });
   it.each(["control", "appinfo.json"])(
     "rejects duplicate and non-regular %s manifests",
@@ -371,6 +386,65 @@ describe("webOS archive boundaries", () => {
     await expect(
       parseWebosPackage(Buffer.concat([ar([]), Buffer.from("x")]), input),
     ).rejects.toThrow(/ar/i);
+  });
+  it("reads a padded BSD inline ar name at the byte limit", async () => {
+    const name = Buffer.alloc(4096);
+    name.write("data.tar");
+    const data = tar([{ name: "appinfo.json", body: '{"id":"example"}' }]);
+    const result = await parseWebosPackage(
+      ar([["#1/4096", Buffer.concat([name, data])]]),
+      input,
+    );
+    expect(result.appinfo?.id).toBe("example");
+  });
+  it.each([
+    ["BSD inline", ar([["#1/4097", Buffer.alloc(4097, "a")]])],
+    [
+      "GNU",
+      ar([
+        ["//", Buffer.from(`${"a".repeat(4097)}/\n`)],
+        ["/0", Buffer.alloc(0)],
+      ]),
+    ],
+  ])("rejects an oversized %s ar name", async (_, bytes) => {
+    await expect(parseWebosPackage(bytes, input)).rejects.toMatchObject({
+      failure: {
+        kind: "limit",
+        limit: { name: "ar_member_name_bytes", maximum: 4096, required: 4097 },
+      },
+    });
+  });
+  it.each([
+    ["truncated", "#1/8", Buffer.from("short"), /extends past the end/],
+    ["interior NUL", "#1/3", Buffer.from("a\0b"), /BSD ar name/],
+    ["invalid UTF-8", "#1/1", Buffer.of(0xff), /BSD ar name/],
+  ])(
+    "rejects a BSD inline ar name with %s",
+    async (_, name, bytes, message) => {
+      await expect(
+        parseWebosPackage(ar([[name, bytes]]), input),
+      ).rejects.toMatchObject({
+        failure: { kind: "malformed" },
+        message: expect.stringMatching(message),
+      });
+    },
+  );
+  it.each([
+    ["interior NUL", Buffer.from("a\0b/\n")],
+    ["invalid UTF-8", Buffer.of(0xff, 0x2f, 0x0a)],
+  ])("rejects a GNU ar name with %s", async (_, names) => {
+    await expect(
+      parseWebosPackage(
+        ar([
+          ["//", names],
+          ["/0", Buffer.alloc(0)],
+        ]),
+        input,
+      ),
+    ).rejects.toMatchObject({
+      failure: { kind: "malformed" },
+      message: expect.stringContaining("GNU ar name"),
+    });
   });
   it("bounds ar members and reports truncation", async () => {
     const result = await parseWebosPackage(

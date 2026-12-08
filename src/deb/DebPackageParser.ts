@@ -1,4 +1,6 @@
 import { isZeroBlock } from "../domain/tarFormat.js";
+import { matchesMagic } from "../domain/binaryContainer.js";
+import { Budget } from "../domain/budget.js";
 import { readArHeader, arInlineName, ArNameTable } from "../domain/arFormat.js";
 import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
 import {
@@ -41,7 +43,7 @@ import {
   DebPackageCapacityFailure,
   DebPackageFormatFailure,
 } from "./DebPackage.errors.js";
-import { decodeXz } from "../compression/xzDecoder.js";
+import { decodeXz, hasXzMagic } from "../compression/xzDecoder.js";
 
 /** A refusal a member walk returns with the facts it read before stopping. */
 type DebPackageReadFailure =
@@ -64,7 +66,6 @@ const memberNameTooLong = (length: number): DebPackageAllowanceFailure =>
     `ar member name of ${String(length)} bytes exceeds the ${String(MAX_AR_MEMBER_NAME_BYTES)}-byte name limit.`,
   );
 
-const XZ_MAGIC = Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
 const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
 const BZ2_MAGIC = Buffer.from("BZh", "ascii");
 /** Fixed Zstandard decoder window: 2^27 bytes, matching the ZIP/ELF decoders. */
@@ -101,13 +102,6 @@ const nonempty = (value: string | undefined): string | null => {
   return trimmed.length === 0 ? null : trimmed;
 };
 
-const looksLike = (bytes: Uint8Array, magic: Uint8Array): boolean => {
-  if (bytes.length < magic.length) return false;
-  for (let i = 0; i < magic.length; i++)
-    if (bytes[i] !== magic[i]) return false;
-  return true;
-};
-
 /** Decimal text such as a control field value; NUL is not a terminator. */
 const parseDecimal = (text: string): number | null => {
   const trimmed = text.trim();
@@ -136,10 +130,7 @@ type ArParse = {
 };
 
 const parseArMembers = (bytes: Uint8Array, maxMembers: number): ArParse => {
-  if (
-    bytes.length < AR_MAGIC.length ||
-    !bytes.subarray(0, AR_MAGIC.length).every((byte, i) => byte === AR_MAGIC[i])
-  )
+  if (!matchesMagic(bytes, AR_MAGIC))
     throw new DebPackageFormatFailure(
       "malformed",
       "File does not begin with Debian ar magic !<arch>\\n.",
@@ -292,12 +283,23 @@ const parseTar = (
     readonly resource: "max_control_bytes" | "max_data_bytes";
     readonly maximum: number;
   },
-): TarParse =>
-  parseSharedTar<DebPackageReadFailure>(
+): TarParse => {
+  const { resource, maximum } = byteBudget;
+  const budget = new Budget(maximum);
+  budget.charge(
+    bytes.length,
+    () =>
+      new DebPackageCapacityFailure(
+        resource,
+        maximum,
+        `${memberName} exceeds the selected ${resource} budget of ${String(maximum)}.`,
+      ),
+  );
+  return parseSharedTar<DebPackageReadFailure>(
     bytes,
     maxEntries,
     memberName,
-    byteBudget,
+    { resource, budget },
     {
       formatFailure: (kind, message) =>
         new DebPackageFormatFailure(kind, message),
@@ -319,6 +321,7 @@ const parseTar = (
         ),
     },
   );
+};
 
 const detectCompression = (
   name: string,
@@ -327,9 +330,9 @@ const detectCompression = (
   const fromName = debArchiveCompressionFromName(name);
   if (fromName !== "unknown" && fromName !== "none") return fromName;
   if (isGzip(bytes)) return "gzip";
-  if (looksLike(bytes, ZSTD_MAGIC)) return "zstd";
-  if (looksLike(bytes, XZ_MAGIC)) return "xz";
-  if (looksLike(bytes, BZ2_MAGIC)) return "bzip2";
+  if (matchesMagic(bytes, ZSTD_MAGIC)) return "zstd";
+  if (hasXzMagic(bytes)) return "xz";
+  if (matchesMagic(bytes, BZ2_MAGIC)) return "bzip2";
   return fromName === "none" ? "none" : "unknown";
 };
 
@@ -775,21 +778,20 @@ export const parseDebPackage = async (
   ): DebPackage => {
     const dataEntries = dataTar?.entries ?? [];
     const controlEntries = controlTar?.entries.length ?? 0;
-    const snapshot = finalStatus === undefined;
+    const snapshot = <Row>(rows: Row[]): Row[] =>
+      finalStatus === undefined ? [...rows] : rows;
     return {
       artifact,
       ar: {
         magic: "!<arch>\n",
         format_version,
-        members: snapshot ? [...members] : members,
-        extra_member_names: snapshot
-          ? [...extra_member_names]
-          : extra_member_names,
+        members: snapshot(members),
+        extra_member_names: snapshot(extra_member_names),
       },
       control,
-      data_entries: snapshot ? [...dataEntries] : dataEntries,
+      data_entries: snapshot(dataEntries),
       md5sums_cross_check: md5sumsCrossCheck,
-      issues: snapshot ? [...issues] : issues,
+      issues: snapshot(issues),
       coverage: {
         status: finalStatus ?? "partial",
         ar_members: members.length,
@@ -798,7 +800,7 @@ export const parseDebPackage = async (
         examined_control_bytes,
         examined_data_bytes,
       },
-      limitations: snapshot ? [...limitations] : limitations,
+      limitations: snapshot(limitations),
     };
   };
   if (parsedAr.error !== undefined) attachPartial(parsedAr.error, report());

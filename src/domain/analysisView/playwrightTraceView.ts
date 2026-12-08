@@ -222,14 +222,13 @@ const selectIndexedRows = <
       return value !== null && allowed.has(value);
     });
   const candidates = candidateIndices(report, rows, key, filter);
-  if (candidates === undefined)
-    return selectViewRows(rows, view, matches, project);
   // Exact index hits already supply the total unless another filter applies.
   return selectViewRows(
-    candidates,
+    rows,
     view,
-    filters.length > 1 ? (index) => matches(rows[index]!) : undefined,
-    (index) => project(rows[index]!),
+    candidates === undefined || filters.length > 1 ? matches : undefined,
+    project,
+    candidates,
   );
 };
 

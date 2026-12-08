@@ -1,3 +1,4 @@
+import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import { StagedOutputError } from "./StagedOutputError.js";
 import { lstat, readdir, rmdir, unlink } from "node:fs/promises";
 import type { Stats } from "node:fs";
@@ -140,11 +141,11 @@ export class OwnedStagedOutput {
         stagedFile = await lstat(content);
       } catch (cause: unknown) {
         if (
-          errorCode(cause) === "ENOENT" &&
+          reportedSystemCode(cause) === "ENOENT" &&
           (this.#fileRemovedByOwner || this.#publishedRename)
         ) {
           stagedFile = undefined;
-        } else if (errorCode(cause) === "ENOENT") {
+        } else if (reportedSystemCode(cause) === "ENOENT") {
           throw new StagedOutputError(
             "file_disappeared",
             { path: content },
@@ -195,8 +196,3 @@ export class OwnedStagedOutput {
       });
   }
 }
-
-const errorCode = (cause: unknown): unknown =>
-  typeof cause === "object" && cause !== null && "code" in cause
-    ? cause.code
-    : undefined;
