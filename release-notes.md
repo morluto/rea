@@ -1316,6 +1316,7 @@
 * reuse unmatched version node identities ([#17751](https://github.com/morluto/rea/issues/17751)) ([5a9a834](https://github.com/morluto/rea/commit/5a9a834a6d2adae171e783888901e7ccba9dd36b))
 * reuse workflow Evidence record checks ([#17983](https://github.com/morluto/rea/issues/17983)) ([2a70fc1](https://github.com/morluto/rea/commit/2a70fc164bc7a4b93e37a87316dbc857d34b45c8))
 * reuse XML child traversal for macOS packages ([#17886](https://github.com/morluto/rea/issues/17886)) ([0978cd1](https://github.com/morluto/rea/commit/0978cd1580a961d32636b65a6d40d84eaa346ea3))
+* reuse zlib CRC32 for EVTX chunk checksums ([#18104](https://github.com/morluto/rea/issues/18104)) ([f661370](https://github.com/morluto/rea/commit/f6613706c034484c7ff8fae739908175221628ab))
 * **rom:** reuse handheld parser image types ([#17124](https://github.com/morluto/rea/issues/17124)) ([ec9f142](https://github.com/morluto/rea/commit/ec9f14206085f20a427c9d79f1b00ac4fa506219))
 * **rom:** share byte-to-hex projection ([#17014](https://github.com/morluto/rea/issues/17014)) ([57a3316](https://github.com/morluto/rea/commit/57a33161a36411c796049312045bd5a3dea0d265))
 * **rom:** share Mega Drive external RAM descriptor fields ([#16984](https://github.com/morluto/rea/issues/16984)) ([2b0f0fa](https://github.com/morluto/rea/commit/2b0f0fa154ddb747db2ccd71ac57171766c6191f))
