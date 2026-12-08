@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { BinaryReader } from "../binaryContainer.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { parameterBudgetSchema } from "../parameterBudget.js";
@@ -83,12 +84,11 @@ export interface NsisFirstHeader {
 }
 
 /** An LZMA stream starts with the properties byte, a dictionary size, and a zero. */
-const isLzmaStart = (head: Buffer): boolean =>
-  head.length >= 6 &&
-  head[0] === 0x5d &&
-  head.readUInt32LE(1) >= 4096 &&
-  head.readUInt32LE(1) <= 0x60000000 &&
-  head[5] === 0;
+const isLzmaStart = (head: Buffer): boolean => {
+  if (head.length < 6 || head[0] !== 0x5d || head[5] !== 0) return false;
+  const dictionarySize = new BinaryReader(head, true, NSIS_FORMAT).u32(1);
+  return dictionarySize >= 4096 && dictionarySize <= 0x60000000;
+};
 
 const isBzip2Start = (head: Buffer): boolean =>
   head.length >= 2 && head[0] === 0x31 && (head[1] ?? 0xff) < 14;
@@ -98,7 +98,7 @@ const streamCompression = (head: Buffer): Exclude<NsisCompression, "none"> =>
 
 const matchesAt = (bytes: Buffer, offset: number): boolean =>
   bytes.length - offset >= NSIS_FIRST_HEADER_BYTES &&
-  bytes.readUInt32LE(offset + 4) === NSIS_SIGINFO &&
+  new BinaryReader(bytes, true, NSIS_FORMAT).u32(offset + 4) === NSIS_SIGINFO &&
   bytes.toString("latin1", offset + 8, offset + 20) === NSIS_MAGIC;
 
 /**
@@ -132,9 +132,10 @@ export const readNsisFirstHeader = (
         offset,
       },
     );
-  const flags = bytes.readUInt32LE(offset);
-  const headerLength = bytes.readUInt32LE(offset + 20);
-  const dataLength = bytes.readUInt32LE(offset + 24);
+  const reader = new BinaryReader(bytes, true, NSIS_FORMAT);
+  const flags = reader.u32(offset);
+  const headerLength = reader.u32(offset + 20);
+  const dataLength = reader.u32(offset + 24);
   const noCrc = (flags & NSIS_FLAG_NO_CRC) !== 0;
   // The data length counts the first header, the blocks, and the CRC.
   const minimum = NSIS_FIRST_HEADER_BYTES + 4 + (noCrc ? 0 : 4);
@@ -208,7 +209,7 @@ const classifyHeaderBlock = (
   available: number,
   headerLength: number,
 ): NsisHeaderBlock => {
-  const word = head.readUInt32LE(0);
+  const word = new BinaryReader(head, true, NSIS_FORMAT).u32(0);
   const compressed = (word & COMPRESSED_BIT) !== 0;
   const size = (word & ~COMPRESSED_BIT) >>> 0;
   const fits = size + 4 <= available;
