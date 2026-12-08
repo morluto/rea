@@ -2554,6 +2554,7 @@
 * share member state query fixtures ([#17796](https://github.com/morluto/rea/issues/17796)) ([2b42ce2](https://github.com/morluto/rea/commit/2b42ce284938adf3305bdf5612fe1c1f0e7c9665))
 * share native DAG depth fixture ([#17989](https://github.com/morluto/rea/issues/17989)) ([03030c7](https://github.com/morluto/rea/commit/03030c70004a136f1a3db108b7556c2bfd04bff1))
 * share native matching Evidence references ([#17822](https://github.com/morluto/rea/issues/17822)) ([6dd477f](https://github.com/morluto/rea/commit/6dd477f018714bb6b770e932e8843a1a55da8f3b))
+* share native search CLI admission fixtures ([#18243](https://github.com/morluto/rea/issues/18243)) ([b51d690](https://github.com/morluto/rea/commit/b51d690f2be8c9fa2ffbf313f5de65a4c4710aa4))
 * share offline analysis-view bundle arguments ([#17885](https://github.com/morluto/rea/issues/17885)) ([a5e604f](https://github.com/morluto/rea/commit/a5e604f2641037bc84271247a55ada95639c96e1))
 * share parser fixture artifact metadata ([#17785](https://github.com/morluto/rea/issues/17785)) ([bc9ca0a](https://github.com/morluto/rea/commit/bc9ca0a22c9b9407699f6465429a2213b1829c6f))
 * share pcap stub environment fixtures ([#17685](https://github.com/morluto/rea/issues/17685)) ([60a1e46](https://github.com/morluto/rea/commit/60a1e4615324a82d1b06835680ca2d476a685f15))
