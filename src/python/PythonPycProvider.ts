@@ -1,10 +1,10 @@
+import { inspectBufferedArtifact } from "../providers/inspectBufferedArtifact.js";
 import { PYTHON_PYC_PROVIDER_IDENTITY } from "./PythonPycProviderIdentity.js";
 import {
   artifactFilePrimaryFacts,
   closeArtifactResources,
   projectStableArtifactFailure,
   type StableArtifactSnapshot,
-  readStableArtifact,
   ArtifactResourceScope,
 } from "../resources/index.js";
 import type { PythonPycPort } from "../ports/python/PythonPycPort.js";
@@ -16,7 +16,6 @@ import {
   type InspectPythonPycInput,
   type PythonPycLimits,
 } from "../domain/python/pythonPyc.js";
-import { err, ok } from "../domain/result.js";
 import {
   PYTHON_PYC_FORMAT,
   pythonPycLimitControls,
@@ -128,31 +127,14 @@ export class PythonPycProvider implements PythonPycPort {
     );
   }
 
-  async inspect(input: InspectPythonPycInput, options?: ExecutionOptions) {
-    let snapshot: StableArtifactSnapshot | undefined;
-    try {
-      snapshot = await this.#resources.run(() =>
-        readStableArtifact(
-          input.path,
-          input.max_file_bytes,
-          options?.signal,
-          undefined,
-          this.#resources,
-        ),
-      );
-      return ok(
-        parsePythonPyc(
-          snapshot.bytes,
-          {
-            path: input.path,
-            sha256: snapshot.sha256,
-            bytes: snapshot.bytes.length,
-          },
-          input,
-        ),
-      );
-    } catch (cause) {
-      return err(failureFor(cause, input, snapshot));
-    }
+  inspect(input: InspectPythonPycInput, options?: ExecutionOptions) {
+    return inspectBufferedArtifact(
+      this.#resources,
+      input,
+      options,
+      (selected) => selected.max_file_bytes,
+      parsePythonPyc,
+      failureFor,
+    );
   }
 }
