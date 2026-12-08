@@ -131,7 +131,8 @@ type CanonicalOperationName = (typeof TOOL_CONTRACTS)[number]["name"];
 
 /** Whole source groups grow with their canonical contracts; provider subsets stay explicit. */
 export type CapabilityOperationSelection =
-  readonly CanonicalOperationName[] | { readonly group: ToolContractGroupId };
+  | readonly CanonicalOperationName[]
+  | { readonly group: ToolContractGroupId };
 
 /** Static provenance bindings; host availability belongs to runtime inspection. */
 export interface CapabilityDeclaration {
