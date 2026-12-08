@@ -5,7 +5,6 @@ import { PRODUCT_IDENTITY } from "../identity.js";
 export class VibeConfigurationEditError extends ConfigurationError {}
 import {
   clientConfigurationRecordSchema,
-  clientConfigurationValuesEqual,
   isEmptyClientConfigurationText,
 } from "./ClientConfigurationValues.js";
 import {
@@ -24,6 +23,7 @@ import {
   tomlInlineValue,
   tomlLineStarts,
   tomlStringModeAfter,
+  tomlTextHolds,
   withoutTrailingLineFeeds,
   type InlinePair,
   type TomlStringMode,
@@ -511,23 +511,6 @@ const withoutEmptyVibeServerArray = (
   return rest;
 };
 
-const vibeTomlTextHolds = (
-  text: string,
-  document: Record<string, unknown>,
-): boolean => {
-  try {
-    return clientConfigurationValuesEqual(
-      withoutEmptyVibeServerArray(
-        clientConfigurationRecordSchema.parse(parseClientToml(text)),
-      ),
-      withoutEmptyVibeServerArray(document),
-    );
-  } catch (cause: unknown) {
-    void cause;
-    return false;
-  }
-};
-
 /**
  * Keep an existing Mistral Vibe `config.toml` intact aside from REA's
  * `[[mcp_servers]]` entry. Refuses the edit instead of silently rewriting
@@ -547,7 +530,7 @@ export const serializeVibeConfiguration = (
     PRODUCT_IDENTITY.mcpServerKey,
     vibeServerEntries(document, PRODUCT_IDENTITY.mcpServerKey).at(-1),
   );
-  if (!vibeTomlTextHolds(edited, document))
+  if (!tomlTextHolds(edited, document, withoutEmptyVibeServerArray))
     throw new VibeConfigurationEditError(
       "Mistral Vibe CLI config.toml could not be edited in place without altering unrelated settings or comments; update the file manually instead.",
     );

@@ -11,7 +11,7 @@ import {
   BinaryMappingFailure,
   BinaryReader,
   BinaryResourceFailure,
-  isBinaryFormatOrStringLimitFailure,
+  binaryReadFailureMessage as failureMessage,
   createFileMappingIndex,
   imageFileMappings,
 } from "../../domain/binaryContainer.js";
@@ -100,11 +100,6 @@ const createRetention = (maximum: number) => {
         `Import names exceed max_text_bytes (${String(maximum)})`,
       );
   };
-};
-
-const failureMessage = (cause: unknown): string => {
-  if (isBinaryFormatOrStringLimitFailure(cause)) return cause.message;
-  throw cause;
 };
 
 const coverage = (

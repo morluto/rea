@@ -1,3 +1,4 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
 import {
   compareJavaScriptSourcePoints,
   javascriptSourceRangeContains,
@@ -74,9 +75,7 @@ const operatorLiteralIndex = (
     const entry = { node, range, order: order++ };
     const valueKey = literalValueKey(value);
     const id = compositeKey([valueKey, javascriptSourceRangeKey(range)]);
-    const group = byValue.get(valueKey) ?? [];
-    group.push(entry);
-    byValue.set(valueKey, group);
+    appendToMapList(byValue, valueKey, entry);
     if (!exact.has(id)) exact.set(id, entry);
     return node;
   };

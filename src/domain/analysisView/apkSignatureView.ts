@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { digestSchema } from "../digests.js";
 import { z } from "zod";
@@ -31,7 +32,6 @@ import {
 import {
   boundedViewLimitations,
   boundedViewMessages,
-  completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { evidenceSubjectTarget } from "../evidence.js";
@@ -281,13 +281,7 @@ export const projectApkSignatureView = (
     ),
   };
   if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary,
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, view, summary);
   const ids = filterSet(view.ids);
   const signers = filterSet(view.signer_ids);
   const fields = filterSet<string>(view.fields);
