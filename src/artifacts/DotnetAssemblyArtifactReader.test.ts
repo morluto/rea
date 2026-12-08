@@ -1,6 +1,6 @@
-import { buffer } from "node:stream/consumers";
 import { expect, it } from "vitest";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
+import { readArtifactEntriesWithFailure } from "../../tests/fixtures/artifactEntries.js";
 import {
   DEFAULT_DOTNET_ASSEMBLY_READER_LIMITS,
   type DotnetAssemblyReaderLimits,
@@ -10,10 +10,7 @@ import {
   buildNativePeFixture,
 } from "../dotnet/ManagedPe.fixture.js";
 import { openRegularFile } from "../filesystem/RegularFile.js";
-import type {
-  ArtifactEntry,
-  ArtifactReaderTraversal,
-} from "../resources/index.js";
+import type { ArtifactEntry } from "../resources/index.js";
 import { DotnetAssemblyArtifactReader } from "./DotnetAssemblyArtifactReader.js";
 
 const inspect = async (
@@ -29,31 +26,7 @@ const inspect = async (
     ...DEFAULT_DOTNET_ASSEMBLY_READER_LIMITS,
     ...limits,
   });
-  const entries: ArtifactEntry[] = [];
-  const coverage: ArtifactReaderTraversal[] = [];
-  try {
-    let failure: unknown;
-    try {
-      for await (const entry of reader.entries(undefined, {
-        onCoverage: (value) => coverage.push(value),
-      }))
-        entries.push(entry);
-    } catch (cause) {
-      failure = cause;
-    }
-    const contents = new Map<string, Buffer>();
-    for (const entry of entries)
-      contents.set(entry.path, await buffer(await reader.open(entry)));
-    return {
-      entries,
-      failure,
-      coverage,
-      contents,
-      metadata: reader.formatMetadata(),
-    };
-  } finally {
-    await reader.close();
-  }
+  return readArtifactEntriesWithFailure(reader);
 };
 
 /** The fixture's CLI header: size 72, runtime 2.5, metadata at RVA 0x2100. */

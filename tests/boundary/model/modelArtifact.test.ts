@@ -267,11 +267,7 @@ it.each([8, 24, 40])(
 it("aligns the GGUF data section after an empty tensor directory", async () => {
   const base = ggufFixture({ tensors: [], metadata: [] });
   const dataOffset = Math.ceil(base.header.length / 32) * 32;
-  const bytes = Buffer.concat([
-    base.header,
-    Buffer.alloc(dataOffset - base.header.length),
-  ]);
-  const report = await readFixtureHeader(bytes);
+  const report = await readFixtureHeader(base.bytes);
   expect(report.tensors).toEqual([]);
   expect(report.tensor_data_offset).toBe(dataOffset);
   expect(report.artifact.header_length).toBe(base.header.length);

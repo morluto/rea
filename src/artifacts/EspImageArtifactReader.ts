@@ -48,7 +48,7 @@ const espImageLabel = (format: EspImageReaderFormat): string =>
  * file once; each entry is a positional read of the carrier, rechecked
  * against its identity.
  */
-export class EspImageArtifactReader extends PositionalArtifactReader {
+export class EspImageArtifactReader extends PositionalArtifactReader<EspImageReaderMetadata> {
   override readonly format: EspImageReaderFormat;
   #metadata: EspImageReaderMetadata | undefined;
 
@@ -61,10 +61,8 @@ export class EspImageArtifactReader extends PositionalArtifactReader {
     this.format = format;
   }
 
-  formatMetadata(): EspImageReaderMetadata | undefined {
-    return this.#metadata === undefined
-      ? undefined
-      : structuredClone(this.#metadata);
+  override formatMetadata(): EspImageReaderMetadata | undefined {
+    return structuredClone(this.#metadata);
   }
 
   protected override async prepareEntries(

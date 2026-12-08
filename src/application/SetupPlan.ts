@@ -9,15 +9,17 @@ import {
 } from "./LinuxHopper.js";
 import { macHopperInstallDisclosure } from "./MacHopper.js";
 import { macHopperUserApplicationPath } from "../hopperPaths/MacHopperPaths.js";
-import type {
-  ClientConfigurationInspection,
-  SetupAction,
-  SetupClientState,
-  SetupHost,
-  SetupProviderEnvironment,
+import {
+  SYSTEM_PACKAGE_MANAGER_TARGET,
+  type ClientConfigurationInspection,
+  type SetupAction,
+  type SetupClientState,
+  type SetupHost,
+  type SetupProviderEnvironment,
 } from "./SetupTypes.js";
 import {
   appDataRedirection,
+  quitBeforeSetupPrerequisite,
   registrationPersistenceDetail,
   type SetupClient,
 } from "./SupportedClients.js";
@@ -45,6 +47,8 @@ export interface SetupDiscovery {
   readonly clients: readonly SetupClient[];
   readonly detectedClientIds: readonly string[];
   readonly defaultClientIds: readonly string[];
+  /** The interactive picker's starting choice. */
+  readonly pickerClientIds: readonly string[];
   readonly clientStates: readonly SetupClientState[];
   readonly linuxPackageFamily?: LinuxPackageFamily;
 }
@@ -107,13 +111,15 @@ export const discoverSetupState = async (input: {
               registration?.state === "stale") &&
               commandIdentity === "unknown")
           ? "unknown"
-          : ownedRegistration && registration.state === "aligned"
-            ? "configured"
-            : ownedRegistration && registration.state === "stale"
-              ? "needs_configuration"
-              : detectedIds.has(client.name)
+          : commandIdentity === "foreign"
+            ? "foreign"
+            : ownedRegistration && registration.state === "aligned"
+              ? "configured"
+              : ownedRegistration && registration.state === "stale"
                 ? "needs_configuration"
-                : "missing";
+                : detectedIds.has(client.name)
+                  ? "needs_configuration"
+                  : "missing";
     return {
       client,
       detected: detectedIds.has(client.name),
@@ -137,6 +143,7 @@ export const discoverSetupState = async (input: {
       .filter(({ format }) => format !== "unsupported")
       .map(({ name }) => name),
     defaultClientIds,
+    pickerClientIds: pickerClientIds(defaultClientIds, clientStates),
     clientStates,
     ...(linuxDistribution?.packageFamily === undefined
       ? {}
@@ -367,7 +374,7 @@ const setupPlan = (input: {
           target:
             input.platform === "darwin"
               ? macHopperUserApplicationPath(input.homeDirectory)
-              : "system package manager",
+              : SYSTEM_PACKAGE_MANAGER_TARGET,
           detail:
             input.platform === "linux"
               ? `Download the current official Hopper demo, verify its PGP publisher and launcher bytes, and retain archive, public-key.asc and release.json under ${input.hopperCacheDirectory ?? `${input.homeDirectory}/.cache/rea/hopper-releases`}/<launcher-sha256> for offline verification. Preserve replaced damaged evidence beside it as <launcher-sha256>.backup-<id>. Install Hopper plus its Xvfb demo-session dependencies${input.linuxPackageFamily === "deb" ? ", including the shared library matching the distribution Python interpreter" : ""}. REA uses a private display and selects Hopper's offered demo mode for each analysis session.`
@@ -387,21 +394,25 @@ const setupPlan = (input: {
     : []),
   ...input.clients
     .filter(({ client }) => client.format !== "unsupported")
-    .map(({ client, operation, backupPath }): SetupAction => ({
-      id: `configure_client:${client.name}`,
-      kind: "configure_client",
-      label: client.displayName ?? client.name,
-      target: client.configPath,
-      detail: clientConfigurationDetail(
-        client,
-        input.command,
-        clientEnvironment(input, client.name),
-        input.installHopper,
-      ),
-      external: false,
-      operation,
-      ...(backupPath === undefined ? {} : { backupPath }),
-    })),
+    .map(({ client, operation, backupPath }): SetupAction => {
+      const prerequisite = quitBeforeSetupPrerequisite(client);
+      return {
+        id: `configure_client:${client.name}`,
+        kind: "configure_client",
+        label: client.displayName ?? client.name,
+        target: client.configPath,
+        detail: clientConfigurationDetail(
+          client,
+          input.command,
+          clientEnvironment(input, client.name),
+          input.installHopper,
+        ),
+        external: false,
+        operation,
+        ...(backupPath === undefined ? {} : { backupPath }),
+        ...(prerequisite === undefined ? {} : { prerequisite }),
+      };
+    }),
   ...(input.installSkill
     ? input.skillDestinations.map(({ client, path }): SetupAction => ({
         id: client === "shared" ? "install_skill" : `install_skill:${client}`,
@@ -490,3 +501,25 @@ const clientConfigurationDetail = (
       : ` The profile is private: REA sets its folder ${dirname(client.configPath)} to mode 0700 and the file to 0600.`;
   return `Add the REA MCP registration for ${client.displayName ?? client.name}; preserve unrelated configuration. The backup path reflects the configuration inspected for this plan; if that file changes before execution, setup will select a recovery path for its current contents. Command: ${command.map((part) => JSON.stringify(part)).join(" ")}.${environmentDetail}${locatorDetail}${hopperDetail}${privateProfile}${persistence === undefined ? "" : ` ${persistence}`}`;
 };
+
+/**
+ * The interactive picker starts from prior REA registrations plus agents
+ * detected here that REA can connect; the reviewed plan still needs approval.
+ */
+const pickerClientIds = (
+  defaultClientIds: readonly string[],
+  clientStates: readonly SetupClientState[],
+): readonly string[] => [
+  ...new Set([
+    ...defaultClientIds,
+    ...clientStates
+      .filter(
+        ({ client, detected, status }) =>
+          detected &&
+          status === "needs_configuration" &&
+          client.format !== "unsupported" &&
+          client.configPathError === undefined,
+      )
+      .map(({ client }) => client.name),
+  ]),
+];

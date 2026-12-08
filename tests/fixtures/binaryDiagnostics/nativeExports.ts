@@ -1,3 +1,5 @@
+import * as integer from "../../../src/native/BinaryInteger.fixture.js";
+
 /** One PE export-address-table slot: code RVA, forwarder text, or unused. */
 type PeFixtureFunction =
   | { readonly rva: number }
@@ -331,19 +333,7 @@ export const elfExportImage = (options: {
   const sectionAt = place(7 * sectionWidth);
   const bytes = Buffer.alloc(cursor);
 
-  const u16 = (offset: number, value: number) =>
-    little
-      ? bytes.writeUInt16LE(value, offset)
-      : bytes.writeUInt16BE(value, offset);
-  const u32 = (offset: number, value: number) =>
-    little
-      ? bytes.writeUInt32LE(value, offset)
-      : bytes.writeUInt32BE(value, offset);
-  const word = (offset: number, value: bigint) => {
-    if (!wide) u32(offset, Number(value));
-    else if (little) bytes.writeBigUInt64LE(value, offset);
-    else bytes.writeBigUInt64BE(value, offset);
-  };
+  const { u16, u32, ptr: word } = integer.integerWriter(bytes, bits, little);
   bytes.set([0x7f, 0x45, 0x4c, 0x46, wide ? 2 : 1, little ? 1 : 2, 1]);
   u16(16, 3);
   u16(18, options.machine ?? (wide ? 62 : 40));

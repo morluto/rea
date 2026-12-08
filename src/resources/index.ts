@@ -102,7 +102,6 @@ export {
   selectedFileRequirement,
   closeArtifactResources,
   artifactFileCleanupError,
-  projectArtifactCloseFailure,
   withArtifactCleanupFailure,
   artifactFileCancellationError,
   projectOwnedArtifactIdentityFailure,

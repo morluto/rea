@@ -994,13 +994,9 @@ cliTest(
     );
     const emptyGgufHeader = ggufFixture({ tensors: [], metadata: [] });
     const alignedOffset = Math.ceil(emptyGgufHeader.header.length / 32) * 32;
-    const emptyGguf = Buffer.concat([
-      emptyGgufHeader.header,
-      Buffer.alloc(alignedOffset - emptyGgufHeader.header.length),
-    ]);
     for (const [name, bytes] of [
       ["optional.safetensors", safetensors.bytes],
-      ["empty.gguf", emptyGguf],
+      ["empty.gguf", emptyGgufHeader.bytes],
     ] as const) {
       const path = join(root, name);
       await writeFile(path, bytes);

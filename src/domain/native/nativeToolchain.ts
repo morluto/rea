@@ -138,29 +138,13 @@ export interface ToolchainMarkerDefinition {
   readonly description: string;
 }
 
-const symbol = (
+const toolchainMarker = (
   id: string,
   language: NativeToolchainLanguage,
   strength: ToolchainMarkerStrength,
   match: MarkerMatch,
   description: string,
   kind: ToolchainMarkerKind = "runtime_symbol",
-): ToolchainMarkerDefinition => ({
-  id,
-  language,
-  kind,
-  strength,
-  match,
-  description,
-});
-
-const text = (
-  id: string,
-  language: NativeToolchainLanguage,
-  kind: Exclude<ToolchainMarkerKind, "runtime_symbol" | "mangled_symbol">,
-  strength: ToolchainMarkerStrength,
-  match: MarkerMatch,
-  description: string,
 ): ToolchainMarkerDefinition => ({
   id,
   language,
@@ -189,127 +173,127 @@ const pattern = (value: RegExp): MarkerMatch => ({
  * with or without one leading underscore (Mach-O and 32-bit Windows C names).
  */
 export const TOOLCHAIN_MARKERS: readonly ToolchainMarkerDefinition[] = [
-  symbol(
+  toolchainMarker(
     "nim.NimMain",
     "nim",
     "strong",
     exact("NimMain"),
     "Nim generated entry point NimMain",
   ),
-  symbol(
+  toolchainMarker(
     "nim.NimMainModule",
     "nim",
     "strong",
     exact("NimMainModule"),
     "Nim generated main-module initializer NimMainModule",
   ),
-  symbol(
+  toolchainMarker(
     "nim.nimGC",
     "nim",
     "strong",
     prefix("nimGC_"),
     "Nim runtime GC entry point (nimGC_*)",
   ),
-  text(
+  toolchainMarker(
     "nim.nil_access",
     "nim",
-    "runtime_string",
     "strong",
     contains("Illegal storage access. (Attempt to read from nil?)"),
     "Nim runtime segmentation-fault message",
+    "runtime_string",
   ),
-  text(
+  toolchainMarker(
     "nim.unhandled_exception",
     "nim",
-    "runtime_string",
     "weak",
     contains("Error: unhandled exception: "),
     "Nim runtime unhandled-exception message prefix",
+    "runtime_string",
   ),
-  text(
+  toolchainMarker(
     "nim.stdlib_path",
     "nim",
-    "source_path",
     "weak",
     pattern(/(?:^|[\\/])(?:system|fatal|excpt|chcks)\.nim$/),
     "Nim system library source file name",
+    "source_path",
   ),
-  symbol(
+  toolchainMarker(
     "zig.std_builtin",
     "zig",
     "strong",
     prefix("std.builtin."),
     "Zig std.builtin symbol",
   ),
-  symbol(
+  toolchainMarker(
     "zig.start",
     "zig",
     "strong",
     pattern(/^start\.(?:posixCallMainAndExit|callMain\w*|main)$/),
     "Zig start.zig entry symbol",
   ),
-  symbol(
+  toolchainMarker(
     "zig.std_symbol",
     "zig",
     "weak",
     pattern(/^std\.[a-z_]+\.[A-Za-z_][\w.]*$/),
     "Zig std library qualified symbol name",
   ),
-  text(
+  toolchainMarker(
     "zig.unwrap_error",
     "zig",
-    "runtime_string",
     "strong",
     exact("attempt to unwrap error"),
     "Zig safety-check panic message",
+    "runtime_string",
   ),
-  text(
+  toolchainMarker(
     "zig.cast_truncated",
     "zig",
-    "runtime_string",
     "strong",
     exact("integer cast truncated bits"),
     "Zig safety-check panic message",
+    "runtime_string",
   ),
-  text(
+  toolchainMarker(
     "zig.unreachable",
     "zig",
-    "runtime_string",
     "weak",
     exact("reached unreachable code"),
     "Zig safety-check panic message",
+    "runtime_string",
   ),
-  text(
+  toolchainMarker(
     "zig.null_value",
     "zig",
-    "runtime_string",
     "weak",
     exact("attempt to use null value"),
     "Zig safety-check panic message",
+    "runtime_string",
   ),
-  text(
+  toolchainMarker(
     "zig.producer",
     "zig",
-    "version_string",
     "strong",
     pattern(/^zig (\d+\.\d+\.\d+(?:-[0-9A-Za-z.+]+)?)$/),
     "Zig compiler producer string stating its version",
+    "version_string",
   ),
-  symbol(
+  toolchainMarker(
     "haskell.hs_init",
     "haskell",
     "strong",
     exact("hs_init"),
     "GHC runtime system entry point hs_init",
   ),
-  symbol(
+  toolchainMarker(
     "haskell.hs_main",
     "haskell",
     "strong",
     exact("hs_main"),
     "GHC runtime system entry point hs_main",
   ),
-  symbol(
+  toolchainMarker(
     "haskell.z_encoded",
     "haskell",
     "strong",
@@ -317,61 +301,61 @@ export const TOOLCHAIN_MARKERS: readonly ToolchainMarkerDefinition[] = [
     "GHC z-encoded symbol from ghc-prim, ghc-internal or base",
     "mangled_symbol",
   ),
-  symbol(
+  toolchainMarker(
     "haskell.stg",
     "haskell",
     "weak",
     pattern(/^stg_\w+$/),
     "GHC STG machine symbol (stg_*)",
   ),
-  text(
+  toolchainMarker(
     "haskell.GHCRTS",
     "haskell",
-    "runtime_string",
     "strong",
     exact("GHCRTS"),
     "GHC runtime options environment variable name",
+    "runtime_string",
   ),
-  text(
+  toolchainMarker(
     "haskell.rts_options",
     "haskell",
-    "runtime_string",
     "weak",
     contains("+RTS"),
     "GHC runtime option delimiter text",
+    "runtime_string",
   ),
-  text(
+  toolchainMarker(
     "haskell.producer",
     "haskell",
-    "version_string",
     "strong",
     pattern(
       /^The Glorious Glasgow Haskell Compilation System,? (?:version )?(\d+(?:\.\d+)+)/,
     ),
     "GHC producer string stating its version",
+    "version_string",
   ),
-  symbol(
+  toolchainMarker(
     "ocaml.caml_main",
     "ocaml",
     "strong",
     exact("caml_main"),
     "OCaml runtime entry point caml_main",
   ),
-  symbol(
+  toolchainMarker(
     "ocaml.caml_startup",
     "ocaml",
     "strong",
     exact("caml_startup"),
     "OCaml runtime entry point caml_startup",
   ),
-  symbol(
+  toolchainMarker(
     "ocaml.caml_start_program",
     "ocaml",
     "strong",
     exact("caml_start_program"),
     "OCaml native runtime caml_start_program",
   ),
-  symbol(
+  toolchainMarker(
     "ocaml.stdlib",
     "ocaml",
     "strong",
@@ -379,54 +363,54 @@ export const TOOLCHAIN_MARKERS: readonly ToolchainMarkerDefinition[] = [
     "OCaml standard library module symbol (camlStdlib*)",
     "mangled_symbol",
   ),
-  symbol(
+  toolchainMarker(
     "ocaml.caml_symbol",
     "ocaml",
     "weak",
     pattern(/^caml_[a-z]\w+$/),
     "OCaml runtime symbol (caml_*)",
   ),
-  text(
+  toolchainMarker(
     "ocaml.OCAMLRUNPARAM",
     "ocaml",
-    "runtime_string",
     "strong",
     exact("OCAMLRUNPARAM"),
     "OCaml runtime parameters environment variable name",
+    "runtime_string",
   ),
-  text(
+  toolchainMarker(
     "ocaml.fatal_exception",
     "ocaml",
-    "runtime_string",
     "weak",
     contains("Fatal error: exception "),
     "OCaml runtime uncaught-exception message prefix",
+    "runtime_string",
   ),
-  text(
+  toolchainMarker(
     "ocaml.runtime_version",
     "ocaml",
-    "version_string",
     "strong",
     pattern(
       /The OCaml runtime, version (\d+\.\d+(?:\.\d+)?(?:[~+][\w.+~-]*)?)/,
     ),
     "OCaml runtime banner stating its version",
+    "version_string",
   ),
-  symbol(
+  toolchainMarker(
     "d._d_run_main",
     "d",
     "strong",
     exact("_d_run_main"),
     "D runtime entry point _d_run_main",
   ),
-  symbol(
+  toolchainMarker(
     "d._Dmain",
     "d",
     "strong",
     exact("_Dmain"),
     "D program main symbol _Dmain",
   ),
-  symbol(
+  toolchainMarker(
     "d.druntime_symbol",
     "d",
     "strong",
@@ -434,7 +418,7 @@ export const TOOLCHAIN_MARKERS: readonly ToolchainMarkerDefinition[] = [
     "D-mangled druntime (core.*) symbol",
     "mangled_symbol",
   ),
-  symbol(
+  toolchainMarker(
     "d.phobos_symbol",
     "d",
     "strong",
@@ -442,7 +426,7 @@ export const TOOLCHAIN_MARKERS: readonly ToolchainMarkerDefinition[] = [
     "D-mangled Phobos (std.*) symbol",
     "mangled_symbol",
   ),
-  symbol(
+  toolchainMarker(
     "d.mangled",
     "d",
     "weak",
@@ -450,39 +434,39 @@ export const TOOLCHAIN_MARKERS: readonly ToolchainMarkerDefinition[] = [
     "D-mangled symbol (_D<length><name>)",
     "mangled_symbol",
   ),
-  text(
+  toolchainMarker(
     "d.drt_option",
     "d",
-    "runtime_string",
     "strong",
     contains("--DRT-"),
     "druntime command-line option prefix",
+    "runtime_string",
   ),
-  text(
+  toolchainMarker(
     "d.core_exception",
     "d",
-    "runtime_string",
     "strong",
     pattern(/^core\.exception\.[A-Z]\w*Error$/),
     "druntime core.exception class name",
+    "runtime_string",
   ),
-  text(
+  toolchainMarker(
     "d.runtime_path",
     "d",
-    "source_path",
     "weak",
     pattern(/(?:^|[\\/])(?:core|std)[\\/][\w\\/]+\.d$/),
     "druntime or Phobos source path",
+    "source_path",
   ),
-  text(
+  toolchainMarker(
     "d.producer",
     "d",
-    "version_string",
     "strong",
     pattern(
       /^(?:LDC (\d+\.\d+\.\d+\S*)|Digital Mars D v(\d+\.\d+\.\d+\S*)|GNU D (\d+\.\d+\.\d+))/,
     ),
     "LDC, DMD or GDC producer string stating its version",
+    "version_string",
   ),
 ];
 
@@ -851,29 +835,23 @@ export const classifyToolchainMarkers = (
       },
     };
   }
-  if (supported.length > 1)
-    return {
-      candidates,
-      verdict: {
-        status: "unknown",
-        language: null,
-        confidence: null,
-        unknown_reason: "conflicting_markers",
-        version: null,
-        basis: `Markers support more than one toolchain: ${supported.map((candidate) => LANGUAGE_LABELS[candidate.language]).join(", ")}.`,
-      },
-    };
+  const conflicting = supported.length > 1;
+  const noMarkers = candidates.length === 0;
   return {
     candidates,
     verdict: {
       status: "unknown",
       language: null,
       confidence: null,
-      unknown_reason:
-        candidates.length === 0 ? "no_markers" : "insufficient_markers",
+      unknown_reason: conflicting
+        ? "conflicting_markers"
+        : noMarkers
+          ? "no_markers"
+          : "insufficient_markers",
       version: null,
-      basis:
-        candidates.length === 0
+      basis: conflicting
+        ? `Markers support more than one toolchain: ${supported.map((candidate) => LANGUAGE_LABELS[candidate.language]).join(", ")}.`
+        : noMarkers
           ? "No listed Nim, Zig, GHC, OCaml or D marker was observed in the examined bytes."
           : "Observed markers are too few or too weak: a toolchain needs two distinct markers, one of them strong.",
     },

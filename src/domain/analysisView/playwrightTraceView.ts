@@ -31,7 +31,7 @@ import {
 import {
   analysisViewCoverageSchema,
   boundedViewLimitations,
-  pageViewCoverage,
+  selectedViewPage,
 } from "./analysisViewCoverage.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import { pickFields, selectViewRows, filterSet } from "./selectViewRows.js";
@@ -222,14 +222,13 @@ const selectIndexedRows = <
       return value !== null && allowed.has(value);
     });
   const candidates = candidateIndices(report, rows, key, filter);
-  if (candidates === undefined)
-    return selectViewRows(rows, view, matches, project);
   // Exact index hits already supply the total unless another filter applies.
   return selectViewRows(
-    candidates,
+    rows,
     view,
-    filters.length > 1 ? (index) => matches(rows[index]!) : undefined,
-    (index) => project(rows[index]!),
+    candidates === undefined || filters.length > 1 ? matches : undefined,
+    project,
+    candidates,
   );
 };
 
@@ -408,13 +407,6 @@ export const projectPlaywrightTraceView = (
     },
   );
   if (!fitted.ok) return fitted;
-  return ok({
-    ...page,
-    items: selected.rows.slice(0, fitted.value.rows.length),
-    coverage: pageViewCoverage(
-      view.offset,
-      fitted.value.rows.length,
-      selected.total,
-    ),
-  });
+  selected.rows.length = fitted.value.rows.length;
+  return ok({ ...page, ...selectedViewPage(view.offset, selected) });
 };

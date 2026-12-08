@@ -58,7 +58,7 @@ export class NodeSeaArtifactReader extends PositionalArtifactReader<NodeSeaMetad
     this.#admission = admission;
   }
 
-  formatMetadata(): NodeSeaMetadata | undefined {
+  override formatMetadata(): NodeSeaMetadata | undefined {
     return this.snapshotMetadata((metadata) => ({
       ...metadata,
       exec_argv: [...metadata.exec_argv],

@@ -1,4 +1,12 @@
-import { uint32LE as u32 } from "../native/BinaryInteger.fixture.js";
+import {
+  StringHeap,
+  guidHeap,
+  metadataStreamHeader,
+} from "../../scripts/fixtures/managed/pe.mjs";
+import {
+  uint16LE as u16,
+  uint32LE as u32,
+} from "../native/BinaryInteger.fixture.js";
 import { createHash } from "node:crypto";
 
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
@@ -50,6 +58,8 @@ interface ManagedPeFixtureOptions {
   readonly memberRefParentRaw?: number;
   readonly memberRefRowCount?: number;
   readonly memberRefName?: string;
+  /** One name per MemberRef row; overrides memberRefName and the row count. */
+  readonly memberRefNames?: readonly string[];
   readonly memberRefSignature?: Buffer;
   /** Raw MethodDefOrRef coded values, one MethodSpec row each. */
   readonly methodSpecMethods?: readonly number[];
@@ -100,30 +110,6 @@ const textEncoder = new TextEncoder();
 
 const align4 = (value: number): number => (value + 3) & ~3;
 
-const cString = (value: string): Buffer => Buffer.from(`${value}\0`, "utf8");
-
-class StringHeap {
-  readonly #chunks: Buffer[] = [Buffer.from([0])];
-  #size = 1;
-
-  get size(): number {
-    return this.#size;
-  }
-
-  add(value: string): number {
-    if (value.length === 0) return 0;
-    const index = this.#size;
-    const chunk = cString(value);
-    this.#chunks.push(chunk);
-    this.#size += chunk.length;
-    return index;
-  }
-
-  toBuffer(): Buffer {
-    return Buffer.concat(this.#chunks);
-  }
-}
-
 const compressedUnsigned = (value: number): Buffer =>
   value <= 0x7f
     ? Buffer.from([value])
@@ -158,11 +144,6 @@ class BlobHeap {
   }
 }
 
-const DEFAULT_MVID = Buffer.from([
-  0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x66, 0x88, 0x99, 0xaa, 0xbb, 0xcc,
-  0xdd, 0xee, 0xff,
-]);
-
 /** Describe fixture bytes as the managed PE target consumed by static inspectors. */
 export const managedPeFixtureTarget = (
   bytes: Buffer,
@@ -177,18 +158,6 @@ export const managedPeFixtureTarget = (
   executableRole: "application",
   managed: true,
 });
-
-const guidHeap = (mvid: Buffer = DEFAULT_MVID): Buffer => {
-  if (mvid.length !== 16)
-    throw new RangeError("Managed PE fixture MVID must be 16 bytes");
-  return Buffer.from(mvid);
-};
-
-const u16 = (value: number): Buffer => {
-  const bytes = Buffer.alloc(2);
-  bytes.writeUInt16LE(value, 0);
-  return bytes;
-};
 
 type MetadataIndexSize = 2 | 4;
 
@@ -352,10 +321,7 @@ const assemblyRow = (
 ): Buffer =>
   Buffer.concat([
     u32(0x0000_8004),
-    u16(1),
-    u16(2),
-    u16(3),
-    u16(4),
+    ...[1, 2, 3, 4].map(u16),
     u32(flags),
     metadataIndex(0, blobSize),
     metadataIndex(name, stringSize),
@@ -370,10 +336,7 @@ const assemblyRefRow = (
   blobSize: MetadataIndexSize,
 ): Buffer =>
   Buffer.concat([
-    u16(8),
-    u16(0),
-    u16(0),
-    u16(0),
+    ...[8, 0, 0, 0].map(u16),
     u32(0),
     metadataIndex(keyOrToken, blobSize),
     metadataIndex(
@@ -518,17 +481,6 @@ export const fixtureUserStringHeap = (
     size += item.length;
   }
   return { heap: Buffer.concat(items), tokens };
-};
-
-const metadataStreamHeader = (
-  relativeOffset: number,
-  size: number,
-  name: string,
-): Buffer => {
-  const named = cString(name);
-  const paddedName = Buffer.alloc(align4(named.length));
-  named.copy(paddedName);
-  return Buffer.concat([u32(relativeOffset), u32(size), paddedName]);
 };
 
 const metadataRoot = (
@@ -844,7 +796,7 @@ const fixtureIndexWidths = ({
     [4, options.fieldRowCount ?? 1],
     [6, options.methodRowCount ?? 1],
     [8, 0],
-    [10, options.memberRefRowCount ?? 1],
+    [10, options.memberRefNames?.length ?? options.memberRefRowCount ?? 1],
     [
       12,
       options.targetFramework === null
@@ -967,17 +919,22 @@ const fixtureMetadataRows = ({
     ],
     [
       10,
-      Array.from({ length: options.memberRefRowCount ?? 1 }, (_, index) =>
-        memberRefRow({
-          name: cycleName(indexes.memberRefNames, index),
-          signature: indexes.constructorSignature,
-          stringSize: heapSizes.strings,
-          blobSize: heapSizes.blobs,
-          parentSize: widths.memberRefParent,
-          ...(options.memberRefParentRaw === undefined
-            ? {}
-            : { parentRaw: options.memberRefParentRaw }),
-        }),
+      Array.from(
+        {
+          length:
+            options.memberRefNames?.length ?? options.memberRefRowCount ?? 1,
+        },
+        (_, index) =>
+          memberRefRow({
+            name: cycleName(indexes.memberRefNames, index),
+            signature: indexes.constructorSignature,
+            stringSize: heapSizes.strings,
+            blobSize: heapSizes.blobs,
+            parentSize: widths.memberRefParent,
+            ...(options.memberRefParentRaw === undefined
+              ? {}
+              : { parentRaw: options.memberRefParentRaw }),
+          }),
       ),
     ],
     [12, customAttributeRows({ options, indexes, heapSizes }, widths)],
@@ -1114,11 +1071,11 @@ const buildManagedFixtureMetadata = (
     methodName,
     (index) => strings.add(`Method${String(index)}`),
   );
-  const memberRefNames = distinctNames(
-    options.memberRefRowCount ?? 1,
-    constructorName,
-    (index) => strings.add(`Member${String(index)}`),
-  );
+  const memberRefNames =
+    options.memberRefNames?.map((name) => strings.add(name)) ??
+    distinctNames(options.memberRefRowCount ?? 1, constructorName, (index) =>
+      strings.add(`Member${String(index)}`),
+    );
   const pinvokeModuleName =
     options.pinvoke === undefined
       ? null
@@ -1597,8 +1554,10 @@ export const buildManagedNestedTypeFixture = ({
 };
 
 /** Build a syntactically valid PE32 fixture with no CLI directory. */
-export const buildNativePeFixture = (): Buffer => {
-  const image = buildManagedPeFixture();
+export const buildNativePeFixture = (
+  options: Pick<ManagedPeFixtureOptions, "references"> = {},
+): Buffer => {
+  const image = buildManagedPeFixture(options);
   const cliDirectory = 0x84 + 20 + 96 + 14 * 8;
   image.writeUInt32LE(0, cliDirectory);
   image.writeUInt32LE(0, cliDirectory + 4);

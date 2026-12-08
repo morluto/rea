@@ -5,6 +5,7 @@ import { open } from "node:fs/promises";
 
 import { expect, it, vi } from "vitest";
 import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
+import { collectArtifactTraversal as collect } from "../../../tests/fixtures/artifactEntries.js";
 
 import {
   elfNote,
@@ -709,6 +710,11 @@ it("leaves an x64 Mach-O with a libsui sentinel and no d3n0l4nd marker absent", 
   expect(probe).toEqual({ status: "absent" });
 });
 
+const presentLocation = (location: Record<string, unknown>) => ({
+  status: "present",
+  location,
+});
+
 it("accepts an Intel trailer that opens with d3n0l4nd before trailing bytes", async () => {
   const section = buildDenoSection();
   const bytes = Buffer.concat([
@@ -716,14 +722,13 @@ it("accepts an Intel trailer that opens with d3n0l4nd before trailing bytes", as
     Buffer.alloc(128, 0xab),
   ]);
   const probe = await locateDenoStandalone(bytesHandle(bytes), bytes.length);
-  expect(probe).toMatchObject({
-    status: "present",
-    location: {
+  expect(probe).toMatchObject(
+    presentLocation({
       carrier: "mach-o",
       embedding: "mach-o-intel-trailer",
       length: section.length,
-    },
-  });
+    }),
+  );
 });
 
 it("fails closed on an Intel trailer truncated by its last byte", async () => {
@@ -920,10 +925,9 @@ it("claims a SUI note only after its full Deno section name is present", async (
     );
   };
   await expect(probeElf(noteFor("d3"))).resolves.toEqual({ status: "absent" });
-  await expect(probeElf(noteFor("d3n0l4nd"))).resolves.toMatchObject({
-    status: "present",
-    location: { carrier: "elf", embedding: "elf-note", length: 0 },
-  });
+  await expect(probeElf(noteFor("d3n0l4nd"))).resolves.toMatchObject(
+    presentLocation({ carrier: "elf", embedding: "elf-note", length: 0 }),
+  );
 });
 
 it("locates a Deno ELF note in a file larger than 512 MiB without a full-file read", async () => {
@@ -935,10 +939,9 @@ it("locates a Deno ELF note in a file larger than 512 MiB without a full-file re
     }),
     MAX_INSPECT_ELF_NOTE_FILE_BYTES + 4096,
   );
-  expect(probe).toMatchObject({
-    status: "present",
-    location: { carrier: "elf", embedding: "elf-note" },
-  });
+  expect(probe).toMatchObject(
+    presentLocation({ carrier: "elf", embedding: "elf-note" }),
+  );
 });
 
 it("classifies repeated ELF note headers within the note ceiling's read budget", async () => {
@@ -1027,13 +1030,12 @@ it("keeps searching the same window after a rejected Intel sentinel", async () =
     rejectedIntelSentinels(3),
   ]);
   const probe = await locateDenoStandalone(bytesHandle(bytes), bytes.length);
-  expect(probe).toMatchObject({
-    status: "present",
-    location: {
+  expect(probe).toMatchObject(
+    presentLocation({
       embedding: "mach-o-intel-trailer",
       length: section.length,
-    },
-  });
+    }),
+  );
 });
 
 const intelApp = (entrypoint: string, contents: Buffer): Buffer =>
@@ -1147,10 +1149,9 @@ it("ignores embedded Intel sentinels in out-of-order overlapping segments and ac
   const application = Buffer.concat([native, trailer]);
   await expect(
     locateDenoStandalone(bytesHandle(application), application.length),
-  ).resolves.toMatchObject({
-    status: "present",
-    location: { offset: end + 24, length: section.length },
-  });
+  ).resolves.toMatchObject(
+    presentLocation({ offset: end + 24, length: section.length }),
+  );
 });
 
 it("reads an Intel trailer that __LINKEDIT extends over", async () => {
@@ -1162,14 +1163,13 @@ it("reads an Intel trailer that __LINKEDIT extends over", async () => {
   );
   await expect(
     locateDenoStandalone(bytesHandle(bytes), bytes.length),
-  ).resolves.toMatchObject({
-    status: "present",
-    location: {
+  ).resolves.toMatchObject(
+    presentLocation({
       embedding: "mach-o-intel-trailer",
       offset: bytes.length - section.length,
       length: section.length,
-    },
-  });
+    }),
+  );
 });
 
 it("treats a nested Intel sentinel as asset data when its length overruns the app", async () => {
@@ -1186,10 +1186,7 @@ it("treats a nested Intel sentinel as asset data when its length overruns the ap
   const bytes = Buffer.concat([denoIntelTrailer(outer), Buffer.alloc(128)]);
   await expect(
     locateDenoStandalone(bytesHandle(bytes), bytes.length),
-  ).resolves.toMatchObject({
-    status: "present",
-    location: { length: outer.length },
-  });
+  ).resolves.toMatchObject(presentLocation({ length: outer.length }));
 });
 
 it("reads a valid app whose earlier Intel asset overruns past a later one", async () => {
@@ -1216,14 +1213,13 @@ it("reads a valid app whose earlier Intel asset overruns past a later one", asyn
   const bytes = denoIntelTrailer(outer);
   await expect(
     locateDenoStandalone(bytesHandle(bytes), bytes.length),
-  ).resolves.toMatchObject({
-    status: "present",
-    location: {
+  ).resolves.toMatchObject(
+    presentLocation({
       embedding: "mach-o-intel-trailer",
       offset: bytes.length - outer.length,
       length: outer.length,
-    },
-  });
+    }),
+  );
 });
 
 it("fails closed when the enclosing Intel trailer is truncated around a nested app", async () => {
@@ -1264,15 +1260,14 @@ it.each([
 
   await expect(
     locateDenoStandalone(bytesHandle(bytes), bytes.length),
-  ).resolves.toEqual({
-    status: "present",
-    location: {
+  ).resolves.toEqual(
+    presentLocation({
       carrier: "mach-o",
       embedding: "mach-o-intel-trailer",
       offset: sentinelOffset + 24,
       length: section.length,
-    },
-  });
+    }),
+  );
 });
 
 it("counts the seam trailer before older candidates in the same chunk", async () => {
@@ -1315,13 +1310,12 @@ it("accepts side-by-side Intel trailers with identical bytes", async () => {
   const bytes = sideBySideIntelTrailers(second);
   await expect(
     locateDenoStandalone(bytesHandle(bytes), bytes.length),
-  ).resolves.toMatchObject({
-    status: "present",
-    location: {
+  ).resolves.toMatchObject(
+    presentLocation({
       embedding: "mach-o-intel-trailer",
       length: second.length,
-    },
-  });
+    }),
+  );
 });
 
 it("refuses a confirmed Intel trailer when the allowance ends the outer search", async () => {
@@ -1355,14 +1349,13 @@ it("locates a PE resource past a distant DOS stub using positional reads", async
   });
   await expect(
     locateDenoStandalone(handle, image.length),
-  ).resolves.toMatchObject({
-    status: "present",
-    location: {
+  ).resolves.toMatchObject(
+    presentLocation({
       carrier: "pe",
       embedding: "pe-resource",
       length: section.length,
-    },
-  });
+    }),
+  );
 });
 
 it("locates a small D3N0L4ND resource in a PE larger than 512 MiB", async () => {
@@ -1376,14 +1369,13 @@ it("locates a small D3N0L4ND resource in a PE larger than 512 MiB", async () => 
     }),
     fileSize,
   );
-  expect(probe).toMatchObject({
-    status: "present",
-    location: {
+  expect(probe).toMatchObject(
+    presentLocation({
       carrier: "pe",
       embedding: "pe-resource",
       length: section.length,
-    },
-  });
+    }),
+  );
 });
 
 it("keeps a PE resource read failure when the caller aborts with that same error", async () => {
@@ -1414,7 +1406,7 @@ it("fails closed when a readable D3N0L4ND resource sits beside an unreadable RT_
   );
   await expect(
     locateDenoStandalone(bytesHandle(fixture.bytes), fixture.bytes.length),
-  ).resolves.toMatchObject({ status: "present", location: { carrier: "pe" } });
+  ).resolves.toMatchObject(presentLocation({ carrier: "pe" }));
   // Turn the second root type entry into a duplicate RT_RCDATA branch whose
   // names directory lies outside the resource tree.
   const duplicate = 0x400 + 16 + 8;
@@ -1683,10 +1675,9 @@ it("fails closed on nonzero bytes after the last note in a SUI note table", asyn
     },
   });
   const padded = withTail(sui, Buffer.alloc(11));
-  await expect(probeElf(padded)).resolves.toMatchObject({
-    status: "present",
-    location: { embedding: "elf-note" },
-  });
+  await expect(probeElf(padded)).resolves.toMatchObject(
+    presentLocation({ embedding: "elf-note" }),
+  );
   // Without a SUI note the same tail leaves the ELF to native inventory.
   const native = withTail(
     elfNote("GNU", 1, Buffer.from("build-id")),
@@ -1800,12 +1791,6 @@ it("rejects a confirmed Deno section when header and segment widths disagree", a
     failure: { reason: "malformed" },
   });
 });
-
-async function collect<T>(values: AsyncIterable<T>): Promise<T[]> {
-  const result: T[] = [];
-  for await (const value of values) result.push(value);
-  return result;
-}
 
 it.each(["retry", "independent caller", "physical failure"] as const)(
   "keeps Deno inventory available after failed preparation: %s",

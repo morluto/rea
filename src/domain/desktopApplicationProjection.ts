@@ -1,3 +1,4 @@
+import { parentPath } from "./inventoryParentPath.js";
 import { IL2CPP_METADATA_VERSIONS } from "./il2cpp/il2cppMetadata.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import { desktopPathConventions } from "./nativeConvention.js";
@@ -6,6 +7,7 @@ import type { DesktopApplication, DesktopFile } from "./desktopApplication.js";
 /** The most next probes this projection derives from any one fact. */
 export const DESKTOP_PROBES_PER_FACT = 2;
 
+const SATELLITE_ASSEMBLY = /\.resources\.dll$/iu;
 const IL2CPP_METADATA_VERSION_SET = new Set<number>(IL2CPP_METADATA_VERSIONS);
 
 const COMPONENT_MARKERS = [
@@ -67,10 +69,6 @@ const RUNTIME_FACADE =
 
 const baseName = (path: string): string =>
   path.slice(path.lastIndexOf("/") + 1);
-const directoryOf = (path: string): string => {
-  const slash = path.lastIndexOf("/");
-  return slash < 0 ? "" : path.slice(0, slash);
-};
 const stemOf = (name: string): string => {
   const dot = name.lastIndexOf(".");
   return dot <= 0 ? name : name.slice(0, dot);
@@ -85,7 +83,7 @@ const applicationStems = (files: readonly DesktopFile[]): Set<string> => {
   for (const file of files) {
     if (file.kind !== "file") continue;
     const name = baseName(file.path).toLowerCase();
-    const directory = directoryOf(file.path).toLowerCase();
+    const directory = parentPath(file.path).toLowerCase();
     for (const suffix of [".runtimeconfig.json", ".deps.json", ".pdb"])
       if (name.endsWith(suffix) && name.length > suffix.length)
         stems.add(`${directory}/${name.slice(0, -suffix.length)}`);
@@ -112,6 +110,10 @@ const mainExecutables = (files: readonly DesktopFile[]): DesktopFile[] => {
 const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
   const classified = {
     managed: [] as DesktopFile[],
+    /** Managed assemblies whose CLI header declares manifest resources. */
+    managedResources: new Set<DesktopFile>(),
+    /** Libraries exporting UniFFI scaffolding, with the namespace named. */
+    uniffi: [] as { file: DesktopFile; namespace: string | null }[],
     mono: [] as DesktopFile[],
     monoDirectories: new Set<string>(),
     managedIl2cppBackup: [] as DesktopFile[],
@@ -128,6 +130,7 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
     markerBasis: COMPONENT_MARKERS.map((): DesktopFile[] => []),
   };
 
+  const matchedGroups = new Set<DesktopFile[]>();
   for (const file of files) {
     let hasCli = false;
     let hasUnityRef = false;
@@ -136,18 +139,18 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
     let hasSupportedMetadata = false;
     let hasIl2cppLib = false;
     let hasNativeImage = false;
-    let hasGodot = false;
-    let hasUnityfs = false;
-    let hasGamemaker = false;
-    let hasUnreal = false;
-    let hasElectron = false;
-    let hasElectronManifest = false;
     if (file.kind === "directory") classified.directories.set(file.path, file);
 
     for (const fact of file.facts) {
       switch (fact.kind) {
         case "pe-cli-directory":
           hasCli = true;
+          break;
+        case "pe-cli-resources":
+          classified.managedResources.add(file);
+          break;
+        case "uniffi-export-convention":
+          classified.uniffi.push({ file, namespace: fact.value.namespace });
           break;
         case "unity-assembly-reference":
           hasUnityRef = true;
@@ -170,22 +173,22 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
           hasNativeImage = true;
           break;
         case "godot-pck-header":
-          hasGodot = true;
+          matchedGroups.add(classified.godot);
           break;
         case "unityfs-header":
-          hasUnityfs = true;
+          matchedGroups.add(classified.unityfs);
           break;
         case "gamemaker-form-header":
-          hasGamemaker = true;
+          matchedGroups.add(classified.gamemaker);
           break;
         case "unreal-container-convention":
-          hasUnreal = true;
+          matchedGroups.add(classified.unreal);
           break;
         case "electron-asar-convention":
-          hasElectron = true;
+          matchedGroups.add(classified.electron);
           break;
         case "electron-app-directory-convention":
-          hasElectronManifest = true;
+          matchedGroups.add(classified.electronManifests);
           break;
       }
     }
@@ -205,12 +208,10 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
       if (hasSupportedMetadata) classified.supportedMetadata.push(file);
     }
     if (hasIl2cppLib && hasNativeImage) classified.il2cpp.push(file);
-    if (hasGodot) classified.godot.push(file);
-    if (hasUnityfs) classified.unityfs.push(file);
-    if (hasGamemaker) classified.gamemaker.push(file);
-    if (hasUnreal) classified.unreal.push(file);
-    if (hasElectron) classified.electron.push(file);
-    if (hasElectronManifest) classified.electronManifests.push(file);
+    if (matchedGroups.size > 0) {
+      for (const group of matchedGroups) group.push(file);
+      matchedGroups.clear();
+    }
     for (let i = 0; i < COMPONENT_MARKERS.length; i++)
       if (COMPONENT_MARKERS[i]!.expression.test(file.path))
         classified.markerBasis[i]!.push(file);
@@ -295,7 +296,7 @@ export const projectDesktopApplication = (
     );
   }
   for (const manifest of classified.electronManifests) {
-    const folder = classified.directories.get(directoryOf(manifest.path));
+    const folder = classified.directories.get(parentPath(manifest.path));
     if (folder !== undefined)
       probe(
         "analyze_javascript_application",
@@ -336,44 +337,87 @@ export const projectDesktopApplication = (
   const ownStems = applicationStems(files);
   const isOwn = (file: DesktopFile): boolean =>
     ownStems.has(
-      `${directoryOf(file.path).toLowerCase()}/${stemOf(baseName(file.path)).toLowerCase()}`,
+      `${parentPath(file.path).toLowerCase()}/${stemOf(baseName(file.path)).toLowerCase()}`,
     );
+  const defer = (
+    operation: DesktopApplication["deferred_probes"][number]["operation"],
+    reason: DesktopApplication["deferred_probes"][number]["reason"],
+    file: DesktopFile,
+    rationale: string,
+  ) => {
+    const key = `${operation}:${reason}`;
+    const group = deferred.get(key);
+    deferred.set(
+      key,
+      group === undefined
+        ? {
+            operation,
+            reason,
+            count: 1,
+            example_file_id: file.file_id,
+            rationale,
+          }
+        : { ...group, count: group.count + 1 },
+    );
+  };
+  const protobufRuntime = files.some(
+    (file) => baseName(file.path).toLowerCase() === "google.protobuf.dll",
+  );
   for (const file of [...classified.managed].sort(
     (left, right) => Number(isOwn(right)) - Number(isOwn(left)),
   )) {
-    if (isOwn(file)) {
-      probe(
+    const own = isOwn(file);
+    // Ownership wins over the name patterns below, as for every probe.
+    if (!own && RUNTIME_FACADE.test(baseName(file.path))) {
+      defer(
         "inspect_managed_artifact",
+        "runtime-facade",
         file,
-        "Inspect the declared managed metadata and references of an assembly this release names as its own (a matching .runtimeconfig.json, .deps.json or .pdb).",
-        "application",
+        "Runtime and framework assemblies (System.*, Microsoft.*, mscorlib, netstandard, UnityEngine and similar) shipped beside the application; inspect one only when the question concerns the runtime itself.",
       );
       continue;
     }
-    if (RUNTIME_FACADE.test(baseName(file.path))) {
-      const group = deferred.get("inspect_managed_artifact");
-      if (group === undefined)
-        deferred.set("inspect_managed_artifact", {
-          operation: "inspect_managed_artifact",
-          reason: "runtime-facade",
-          count: 1,
-          example_file_id: file.file_id,
-          rationale:
-            "Runtime and framework assemblies (System.*, Microsoft.*, mscorlib, netstandard, UnityEngine and similar) shipped beside the application; inspect one only when the question concerns the runtime itself.",
-        });
-      else
-        deferred.set("inspect_managed_artifact", {
-          ...group,
-          count: group.count + 1,
-        });
+    // Localized satellite assemblies hold only translated resources.
+    if (!own && SATELLITE_ASSEMBLY.test(baseName(file.path))) {
+      defer(
+        "inspect_artifact",
+        "satellite-resources",
+        file,
+        "Localized satellite assemblies (*.resources.dll) hold only translated resources; inventory one with inspect_artifact when the question concerns a language's strings.",
+      );
       continue;
     }
     probe(
       "inspect_managed_artifact",
       file,
-      "Inspect the declared managed metadata and references.",
+      own
+        ? "Inspect the declared managed metadata and references of an assembly this release names as its own (a matching .runtimeconfig.json, .deps.json or .pdb)."
+        : "Inspect the declared managed metadata and references.",
+      own ? "application" : "dependency",
     );
+    if (classified.managedResources.has(file))
+      probe(
+        "inspect_artifact",
+        file,
+        "This assembly embeds manifest resources, such as a WPF <Assembly>.g.resources; inventory and extract them, then decode .baml views with inspect_baml.",
+        own ? "application" : "dependency",
+      );
+    if (protobufRuntime && own)
+      probe(
+        "recover_protobuf_descriptors",
+        file,
+        "Google.Protobuf ships with this release; recover the .proto descriptors this assembly's generated Reflection classes embed, as a FileDescriptorSet for decoding captured gRPC or protobuf traffic.",
+        "application",
+      );
   }
+  for (const { file, namespace } of classified.uniffi)
+    probe(
+      "inspect_uniffi_library",
+      file,
+      `This library exports UniFFI scaffolding${namespace === null ? "" : ` for namespace ${namespace}`}; recover its objects, methods, functions and checksums without loading it.`,
+      "application",
+    );
+
   candidate(
     "unity-mono",
     classified.mono,
