@@ -2430,6 +2430,7 @@
 * share Kuna concurrency promise barriers ([#18081](https://github.com/morluto/rea/issues/18081)) ([727c7ce](https://github.com/morluto/rea/commit/727c7ce7312813fd784eb53e4eea9cedc85fdf28))
 * share launchd plist classification fixture ([#17894](https://github.com/morluto/rea/issues/17894)) ([e555d0c](https://github.com/morluto/rea/commit/e555d0c6916b733e31d282ac938a8121bc5336c2))
 * share macOS component package fixture assembly ([#18100](https://github.com/morluto/rea/issues/18100)) ([9db531b](https://github.com/morluto/rea/commit/9db531b353cc54522c8a6bd3543c36d0e62f90da))
+* share managed Evidence reference scenarios across transports ([#18112](https://github.com/morluto/rea/issues/18112)) ([c6a1768](https://github.com/morluto/rea/commit/c6a1768aa6863d18cce782ce3d8a2fa12a87ff1f))
 * share managed PE fixture encoding ([#18025](https://github.com/morluto/rea/issues/18025)) ([1ccccb7](https://github.com/morluto/rea/commit/1ccccb7ef8d509d295adb7abe957dbc3d0726ce5))
 * share MCP text result byte counting ([#17719](https://github.com/morluto/rea/issues/17719)) ([bdffac4](https://github.com/morluto/rea/commit/bdffac44f9465e572f9f77f6efe494a9ce37355e))
 * share member state query fixtures ([#17796](https://github.com/morluto/rea/issues/17796)) ([2b42ce2](https://github.com/morluto/rea/commit/2b42ce284938adf3305bdf5612fe1c1f0e7c9665))
