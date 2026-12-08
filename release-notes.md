@@ -1392,6 +1392,7 @@
 * share feature seed array search frames ([#17978](https://github.com/morluto/rea/issues/17978)) ([683d255](https://github.com/morluto/rea/commit/683d255e8e600a75e3da5b1595f4bf41f71f2e95))
 * share fixed-width binary word formatting ([#17956](https://github.com/morluto/rea/issues/17956)) ([cb39274](https://github.com/morluto/rea/commit/cb39274aada7b048de669dd2582811f587b373e8))
 * share Ghidra checkpoint verifier environment ([#18033](https://github.com/morluto/rea/issues/18033)) ([3f45b1a](https://github.com/morluto/rea/commit/3f45b1a6e293ec954eb7ae7283dd31e026e4e6c6))
+* share Ghidra FileBytes attestation checks ([#18043](https://github.com/morluto/rea/issues/18043)) ([47dbde9](https://github.com/morluto/rea/commit/47dbde9b08a85f3e39acbbf0351809c4bb37db17))
 * share Ghidra launch duration parsing ([#18016](https://github.com/morluto/rea/issues/18016)) ([4288ac2](https://github.com/morluto/rea/commit/4288ac294d53512b0356d823aca775ff428f03e0))
 * share Ghidra MIPS verifier calls ([#18031](https://github.com/morluto/rea/issues/18031)) ([02a975d](https://github.com/morluto/rea/commit/02a975de8c1b65ae334844fc9fe64c0695568f56))
 * share Ghidra verifier phase reports ([#18023](https://github.com/morluto/rea/issues/18023)) ([1339243](https://github.com/morluto/rea/commit/133924356ffa2f57b978e6981ae4e759eb80bccb))
