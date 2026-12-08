@@ -135,20 +135,14 @@ export const sourceMapLimitRecovery = (
   field: keyof SourceMapLimitSelection,
   value: number,
 ): string => {
-  const { minimum, maximum } = SOURCE_MAP_BUDGETS[field];
-  const unit =
-    field === "codec_heap_mib"
-      ? "MiB"
-      : field.endsWith("bytes")
-        ? "bytes"
-        : field === "section_depth"
-          ? "levels"
-          : "records";
+  const { minimum, maximum, unit } = SOURCE_MAP_BUDGETS[field];
+  const unitLabel =
+    field === "section_depth" ? "levels" : unit === "count" ? "records" : unit;
   const action =
     value < maximum
       ? `Increase that per-call field (range ${String(minimum)}..${String(maximum)}) and retry the same complete map after cleanup`
       : "This is the maximum supported value; use a smaller complete map or an independent source-map reader for this workload";
-  return `source_map_limits.${field} is ${String(value)} ${unit}. ${action}; no REA restart is required. Other byte, record, heap and client limits remain independent.`;
+  return `source_map_limits.${field} is ${String(value)} ${unitLabel}. ${action}; no REA restart is required. Other byte, record, heap and client limits remain independent.`;
 };
 
 /** Carry the effective policy to the codec before it reads the private request. */

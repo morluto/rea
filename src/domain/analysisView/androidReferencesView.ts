@@ -1,9 +1,8 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { completeSummaryView, subjectContext } from "./analysisViewBase.js";
 import { z } from "zod";
 
 import { androidResultSchemas } from "../android/androidAnalysis.js";
 import { androidReferencesViewSchema } from "../android/androidReferencesQuery.js";
-import { evidenceSubjectTarget } from "../evidence.js";
 import { boundedList } from "../boundedList.js";
 import { ok, type Result } from "../result.js";
 import type { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
@@ -14,19 +13,12 @@ import {
   type ByteBoundedRows,
 } from "./byteBoundedViewRows.js";
 import { filterSet, pickFields } from "./selectViewRows.js";
-import {
-  invalidAnalysisViewSubject,
-  invalidAnalysisView,
-} from "./analysisViewErrors.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   createAnalysisViewResultReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  byteBoundedItemsPage,
-  completeWithinViewCoverage,
-} from "./analysisViewCoverage.js";
+import { byteBoundedItemsPage } from "./analysisViewCoverage.js";
 import {
   ownedView,
   type AdmittedView,
@@ -260,28 +252,21 @@ export const projectAndroidReferencesView = (
   const parsed = readTrace(parent);
   if (!parsed.ok) return parsed;
   // The engine digest identifies the JAR, never the APK subject.
-  const subject = evidenceSubjectTarget(parent.subject);
-  if (subject === undefined)
-    return invalidAnalysisViewSubject(
-      "Android reference views require the recorded APK subject identity.",
-    );
+  const artifactContext = subjectContext(
+    parent,
+    TRACE_ANDROID_REFERENCES_OPERATION,
+    "Android reference views require the recorded APK subject identity.",
+  );
+  if (!artifactContext.ok) return artifactContext;
   const trace = parsed.value;
   const shared = {
-    ...viewParentIdentity(parent, TRACE_ANDROID_REFERENCES_OPERATION),
-    artifact: { path: subject.path, sha256: subject.sha256 },
-    limitations: boundedViewLimitations(parent),
+    ...artifactContext.value,
     unknowns: [
       "Static using nodes do not establish runtime calls, reflection or dynamic dispatch.",
     ],
   };
   if (admitted.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view: admitted,
-      summary: summarize(trace),
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, admitted, summarize(trace));
   const view = admitted;
   const { references, engine: _engine, ...target } = trace;
   const context = {

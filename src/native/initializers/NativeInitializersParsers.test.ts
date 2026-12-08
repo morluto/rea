@@ -242,6 +242,39 @@ describe("ELF", () => {
     ).toBe(false);
   });
 
+  it.each([
+    {
+      tag: 12n,
+      length: 21 * 16,
+      limitation: "Duplicate dynamic tag 12 was ignored after the first value.",
+    },
+    {
+      tag: 1n,
+      length: 20 * 16,
+      limitation:
+        "PT_DYNAMIC has no DT_NULL terminator. Tags seen before the end were used.",
+    },
+  ])(
+    "keeps the first DT_INIT when a dynamic table records $limitation",
+    async ({ tag, length, limitation }) => {
+      const bytes = elf64PieInitializers();
+      // Replace the final DT_NULL. The longer directory admits the zeroed next row.
+      bytes.writeBigUInt64LE(tag, 0x300 + 19 * 16);
+      bytes.writeBigUInt64LE(0x110n, 0x300 + 19 * 16 + 8);
+      bytes.writeBigUInt64LE(BigInt(length), 120 + 32);
+      bytes.writeBigUInt64LE(BigInt(length), 120 + 40);
+      const report = await read(bytes);
+      expect(report.coverage.status).toBe("unknown");
+      expect(report.limitations).toContain(limitation);
+      expect(report.entries.filter(({ kind }) => kind === "init")).toEqual([
+        expect.objectContaining({
+          slot_file_offset: 0x308,
+          value_va: "0x100",
+        }),
+      ]);
+    },
+  );
+
   it("lists PIE slots in declaration order through RELA, RELR and imports", async () => {
     const report = await read(elf64PieInitializers());
     expect(report).toMatchObject({

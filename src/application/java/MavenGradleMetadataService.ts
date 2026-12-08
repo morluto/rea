@@ -1,3 +1,4 @@
+import { fileOffsetRangeLocation } from "../binaryDiagnostics/artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { MavenGradleMetadataPort } from "../../ports/java/MavenGradleMetadataPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -10,7 +11,7 @@ import {
 import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
 import { observedFileEvidence } from "../observedFileEvidence.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_maven_gradle_metadata";
 
@@ -27,7 +28,7 @@ export class MavenGradleMetadataService {
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
     const selectedParameters = callerAnalysisParameters(rawInput);
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectMavenGradleMetadataInputSchema,
@@ -35,23 +36,14 @@ export class MavenGradleMetadataService {
         provider: this.provider,
         invalidOutputMessage:
           "Maven/Gradle metadata provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(report, parameters),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedFileEvidence(
             value,
             identity,
             OPERATION,
             selectedParameters(parameters),
-            [
-              {
-                kind: "file-offset-range",
-                start: 0,
-                end: value.artifact.bytes,
-              },
-            ],
+            [fileOffsetRangeLocation(0, value.artifact.bytes)],
           ),
       },
       rawInput,

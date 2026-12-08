@@ -1,7 +1,7 @@
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import { z } from "zod";
 
-import { EvidenceIntegrityError } from "./evidenceErrors.js";
+import { integrityError } from "./evidenceErrors.js";
 import {
   analysisInputErrorFromIssues,
   invalidAnalysisInputValue,
@@ -349,7 +349,7 @@ const selectStatic = (
       ({ dimension }) => dimension === selector.dimension,
     );
     if (match === undefined)
-      throw evidenceIntegrityError("Function comparison dimension missing");
+      throw integrityError("Function comparison dimension missing");
     return {
       status: match.status,
       conclusion_kind: match.conclusion_kind,
@@ -501,7 +501,7 @@ const parseRuntime = (raw: unknown, index: number): RuntimeComparison => {
 
 const assertComparisonIdentity = (evidence: Evidence): void => {
   if (!hasComparisonEvidenceIdentity(evidence))
-    throw evidenceIntegrityError(
+    throw integrityError(
       "Comparison Evidence operation, predicate, provider, or citations disagree",
     );
   const expectedLinks = comparisonSourceEvidenceIds(evidence);
@@ -510,7 +510,7 @@ const assertComparisonIdentity = (evidence: Evidence): void => {
     expectedLinks.length !== actualLinks.length ||
     expectedLinks.some((id, index) => id !== actualLinks[index])
   )
-    throw evidenceIntegrityError(
+    throw integrityError(
       "Comparison Evidence closure disagrees with its source parameters",
     );
 };
@@ -573,6 +573,3 @@ const assertUnique = (
 };
 
 const OPERATION = "correlate_static_and_runtime";
-
-const evidenceIntegrityError = (message: string): EvidenceIntegrityError =>
-  new EvidenceIntegrityError(message, { userMessage: message });

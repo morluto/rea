@@ -17,6 +17,7 @@ import { createEvidence, type Evidence } from "../../domain/evidence.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { MANAGED_WORKFLOW_PROVIDER } from "../../domain/investigationProviders.js";
+import { managedInferenceObservation } from "./ManagedWorkflowEvidence.js";
 import type { InvestigationWorkflowExecution } from "../investigation/InvestigationWorkflows.js";
 import { workflowUnknownInput } from "../investigation/WorkflowUnknown.js";
 
@@ -149,12 +150,7 @@ const createManagedMemberComparisonEvidence = (
               ...selection.inspection,
             }),
       },
-      result,
-      rawResult: null,
-      confidence: "inferred",
-      authority: "analyst-inference",
-      environment: null,
-      limitations: result.limitations,
+      ...managedInferenceObservation(result),
       locations:
         selection === undefined
           ? []
@@ -162,6 +158,5 @@ const createManagedMemberComparisonEvidence = (
               { kind: "artifact-path", path: selection.leftPath },
               { kind: "artifact-path", path: selection.rightPath },
             ],
-      evidenceLinks: result.evidence_links,
     },
   );
