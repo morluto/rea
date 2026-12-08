@@ -1364,6 +1364,7 @@
 * share ADB package directory cleanup ownership ([#17980](https://github.com/morluto/rea/issues/17980)) ([3a3cc85](https://github.com/morluto/rea/commit/3a3cc852641b89936c5d7e04074659e91c149904))
 * share advertised schema string list checks ([#17992](https://github.com/morluto/rea/issues/17992)) ([d7d760f](https://github.com/morluto/rea/commit/d7d760f84ce2dc22ad905ff7835ea643eca27524))
 * share analysis delivery schema factories ([#17926](https://github.com/morluto/rea/issues/17926)) ([3793254](https://github.com/morluto/rea/commit/379325454adfbc6fe00c8d4ebb2181443017dea9))
+* share analysis view digest byte accounting ([#18053](https://github.com/morluto/rea/issues/18053)) ([48544d5](https://github.com/morluto/rea/commit/48544d5d5322ab0541e88823dacbb2485414ee68))
 * share API contract format failures ([#17995](https://github.com/morluto/rea/issues/17995)) ([6560f4e](https://github.com/morluto/rea/commit/6560f4e7848fa9980dbe847fe3dc882df25e9a38))
 * share APK content digest Node adapter ([#18045](https://github.com/morluto/rea/issues/18045)) ([2953351](https://github.com/morluto/rea/commit/29533510aea7b8e42347a1027c307a183ccb80ca))
 * share application comparison coverage projection ([#17683](https://github.com/morluto/rea/issues/17683)) ([10ed3fd](https://github.com/morluto/rea/commit/10ed3fde0869809cf5bc9106e24df742f05343e5))
