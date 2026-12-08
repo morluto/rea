@@ -349,12 +349,15 @@ const ghidraInstruction = nativeInstructionSchema
     }
   })
   .transform((instruction) => {
+    // Attribution is derived here only. A raw provider `mmio` is dropped
+    // first so it can never pass through on an unattributed reference.
     const attribute = (reference: (typeof instruction.references)[number]) => {
+      const { mmio: _providerMmio, ...provider } = reference;
       const mmio = attributeNativeReferenceTarget(
         isCortexMLanguageId(instruction.architecture),
         reference.target_address,
       );
-      return mmio === undefined ? reference : { ...reference, mmio };
+      return mmio === undefined ? provider : { ...provider, mmio };
     };
     return {
       ...instruction,

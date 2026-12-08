@@ -1450,6 +1450,50 @@ describe("Ghidra instruction reference MMIO attribution", () => {
     expect(parsed.references[0]).not.toHaveProperty("mmio");
   });
 
+  it("never passes a provider-supplied mmio through", () => {
+    const forged = {
+      region_kind: "other",
+      attribution_basis: "address_map_convention",
+      architectural_block: null,
+    };
+    const withRaw = (architecture: string, target: string) => ({
+      ...compactInstruction([
+        { ...peripheral, target_address: target, mmio: forged },
+      ]),
+      architecture,
+      incoming_references: [
+        { ...peripheral, target_address: target, mmio: forged },
+      ],
+    });
+    // Unattributed cases: the raw field must be gone, not echoed.
+    for (const [arch, target] of [
+      ["x86:LE:32:default", "0x40021000"],
+      ["ARM:LE:32:Cortex", "register:0x40021000"],
+    ] as const) {
+      const parsed = parse(withRaw(arch, target) as JsonValue);
+      expect(parsed.references[0]).not.toHaveProperty("mmio");
+      expect(parsed.incoming_references[0]).not.toHaveProperty("mmio");
+    }
+    // Attributed case: the derived value wins over the raw one.
+    const parsed = parse(
+      withRaw("ARM:LE:32:Cortex", "0x40021000") as JsonValue,
+    );
+    expect(parsed.references[0]?.mmio).toEqual(expected);
+  });
+
+  it("rejects mmio on call-target references", () => {
+    const withMmio = compactCallTargets([{ ...peripheral, mmio: expected }]);
+    expect(
+      parseFunctionValueFixture("resolve_native_call_targets", withMmio),
+    ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
+    expect(
+      parseFunctionValueFixture(
+        "resolve_native_call_targets",
+        compactCallTargets([peripheral]),
+      ),
+    ).toMatchObject({ ok: true });
+  });
+
   it("keeps unavailable incoming references unavailable", () => {
     for (const incoming of [null, undefined]) {
       const value = {

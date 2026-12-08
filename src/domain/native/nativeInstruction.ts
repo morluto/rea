@@ -6,7 +6,7 @@ export const nativeInstructionInputSchema = z.strictObject({
   address: z.string().min(1),
   document: z.string().optional(),
 });
-const reference = z.strictObject({
+const baseReference = z.strictObject({
   target_address: z.string(),
   type: z.string(),
   call: z.boolean(),
@@ -41,6 +41,9 @@ const reference = z.strictObject({
     .describe(
       "Provider reference origin, such as analysis, default, imported or user_defined; null or omission means unavailable.",
     ),
+});
+/** Instruction references add architecture attribution; call-target references do not carry it. */
+const instructionReference = baseReference.extend({
   mmio: nativeReferenceMmioSchema.optional(),
 });
 /** Provider-decoded facts for one instruction; operand tokens preserve their native ordering. */
@@ -148,9 +151,9 @@ export const nativeInstructionSchema = z.strictObject({
         "Observed provider facts used to classify flow; a provider that does not expose them omits the field.",
       ),
   }),
-  references: z.array(reference),
+  references: z.array(instructionReference),
   incoming_references: z
-    .array(reference)
+    .array(instructionReference)
     .nullable()
     .optional()
     .describe(
@@ -178,7 +181,7 @@ export const nativeCallTargetsSchema = z.strictObject({
       procedure: z.string().nullable(),
       status: z.enum(["direct", "resolved-indirect", "candidate"]),
       basis: z.literal("provider-reference"),
-      references: z.array(reference),
+      references: z.array(baseReference),
     }),
   ),
   limitations: z.array(z.string()),
