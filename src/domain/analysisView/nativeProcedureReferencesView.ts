@@ -1,8 +1,7 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { nativeViewParentContext } from "./nativeViewContext.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import { canonicalJson } from "../comparisonSemantics.js";
-import { jsonValueSchema } from "../jsonValue.js";
 import { procedureIdentitySchema } from "../native/procedureInfo.js";
 import {
   referenceEdgeSchema,
@@ -127,11 +126,7 @@ export const projectNativeProcedureReferencesView = (
     unresolved_call_count: source.unresolved_calls.length,
   };
   const shared = {
-    ...viewParentIdentity(parent, "procedure_references"),
-    artifact: parent.artifact ?? null,
-    source_provider: parent.provider ?? null,
-    source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,
-    source_parameters: jsonValueSchema.parse(parent.parameters ?? null),
+    ...nativeViewParentContext(parent, "procedure_references"),
     limitations: boundedViewLimitations(parent),
     unknowns: [
       "Page coverage describes retained references, not provider discovery completeness or runtime execution.",
@@ -288,17 +283,15 @@ export const projectNativeProcedureReferencesView = (
   const filtered =
     view.source_address !== undefined || view.target_address !== undefined;
   const references = source.references;
-  const visit = function* () {
-    if (!filtered) {
-      const end = Math.min(references.length, view.offset + view.limit);
-      for (let index = view.offset; index < end; index += 1) {
-        const reference = references[index];
-        if (reference !== undefined) yield [index, reference] as const;
-      }
-      return;
-    }
-    let seen = 0;
-    for (const [index, reference] of references.entries()) {
+  const pageEnd = view.offset + view.limit;
+  const end = filtered
+    ? references.length
+    : Math.min(references.length, pageEnd);
+  let total = filtered ? 0 : references.length;
+  for (let index = filtered ? 0 : view.offset; index < end; index += 1) {
+    if (byteLimited && !filtered) break;
+    const reference = references[index]!;
+    if (filtered) {
       if (
         (view.source_address !== undefined &&
           reference.source_address !== view.source_address) ||
@@ -306,31 +299,17 @@ export const projectNativeProcedureReferencesView = (
           reference.target_address !== view.target_address)
       )
         continue;
-      if (seen >= view.offset && seen < view.offset + view.limit)
-        yield [index, reference] as const;
-      seen += 1;
+      const position = total++;
+      if (byteLimited || position < view.offset || position >= pageEnd)
+        continue;
     }
-  };
-  let filteredTotal = 0;
-  if (filtered) {
-    for (const reference of references) {
-      if (
-        (view.source_address === undefined ||
-          reference.source_address === view.source_address) &&
-        (view.target_address === undefined ||
-          reference.target_address === view.target_address)
-      )
-        filteredTotal += 1;
-    }
-  }
-  for (const [index, reference] of visit()) {
     const planned = planEndpoints(
       reference.source_procedure,
       reference.target_procedure,
     );
     if (planned.overflow) {
       byteLimited = true;
-      break;
+      continue;
     }
     const row = {
       ...reference,
@@ -338,7 +317,7 @@ export const projectNativeProcedureReferencesView = (
       source_procedure: planned.resolvedSource,
       target_procedure: planned.resolvedTarget,
     };
-    if (!offer(row as JsonValue, referenceRows.length, planned.extra)) break;
+    if (!offer(row as JsonValue, referenceRows.length, planned.extra)) continue;
     for (const [offset, value] of planned.pending.entries()) {
       endpointIndexes.set(planned.pendingKeys[offset]!, endpoints.length);
       endpoints.push(value);
@@ -355,10 +334,6 @@ export const projectNativeProcedureReferencesView = (
       rows: referenceRows,
     },
     byte_limited: byteLimited,
-    coverage: pageViewCoverage(
-      view.offset,
-      referenceRows.length,
-      filtered ? filteredTotal : references.length,
-    ),
+    coverage: pageViewCoverage(view.offset, referenceRows.length, total),
   });
 };

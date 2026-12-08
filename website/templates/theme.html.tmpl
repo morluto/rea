@@ -1,17 +1,15 @@
-<meta name="theme-color" content="#ffffff" />
+<meta name="theme-color" content="#0b0e11" />
 <script>
   (() => {
     let theme;
     try {
       theme = localStorage.getItem("rea-theme");
     } catch {}
-    if (theme !== "light" && theme !== "dark")
-      theme = matchMedia("(prefers-color-scheme: dark)").matches
-        ? "dark"
-        : "light";
+    // Dark unless the visitor picked light with the switch.
+    if (theme !== "light") theme = "dark";
     document.documentElement.dataset.theme = theme;
     document.querySelector('meta[name="theme-color"]').content =
-      theme === "dark" ? "#1e1e2e" : "#ffffff";
+      theme === "dark" ? "#0b0e11" : "#ffffff";
   })();
 </script>
 <script defer src="${base}assets/theme.js"></script>

@@ -1,12 +1,10 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import {
   elfDependenciesReportSchema,
   elfDependenciesSchema,
-  type ElfDependencies,
 } from "../native/elfDependencies.js";
-import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
@@ -14,13 +12,9 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { namePrefixesSchema, startsWithAny } from "./namePrefixFilter.js";
+import { nameFilter, namePrefixesSchema } from "./namePrefixFilter.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  completeWithinViewCoverage,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { artifactReportContext } from "./analysisViewCoverage.js";
 import {
   indexedRow,
   filterSet,
@@ -140,17 +134,6 @@ export const elfDependenciesSummarySchema = elfDependenciesReportSchema
 
 const readReport = createAnalysisViewResultReader(elfDependenciesSchema);
 
-const flattenVersions = (report: ElfDependencies) =>
-  report.version_requirements.files.flatMap((file) =>
-    file.versions.map((version) => ({
-      file: file.file,
-      name: version.name,
-      hash: version.hash,
-      flags: version.flags,
-      index: version.index,
-    })),
-  );
-
 /** Read selected dynamic-dependency facts without reopening the artifact. */
 export const projectElfDependenciesView = (
   parent: AnalysisViewParent,
@@ -193,9 +176,7 @@ export const projectElfDependenciesView = (
     limitation_count: report.limitations.length,
   };
   const shared = {
-    ...viewParentIdentity(parent, "inspect_elf_dependencies"),
-    artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
-    limitations: boundedViewLimitations(parent, report.limitations),
+    ...artifactReportContext(parent, "inspect_elf_dependencies", report),
     unknowns:
       report.coverage.status === "complete"
         ? []
@@ -205,29 +186,16 @@ export const projectElfDependenciesView = (
           ],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      summary,
-      coverage: completeWithinViewCoverage(report.needed.length),
-    });
+    return completeSummaryView(shared, view, summary, report.needed.length);
   const indices = filterSet(view.indices);
   const finishPage = <Row>(selected: { rows: Row[]; total: number }) =>
-    ok({
-      ...shared,
-      kind: "elf-dependencies" as const,
-      view,
-      dependencies: summary,
-      ...selectedViewPage(view.offset, selected),
-    });
+    selectedReportView(shared, view, { dependencies: summary }, selected);
   if (view.collection === "issues")
     return finishPage(
       selectViewRows(report.issues, view, undefined, indexedRow, indices),
     );
   const fieldsOf = view.fields;
-  const names = filterSet(view.names);
-  const prefixes = view.name_prefixes;
+  const name = nameFilter(view.names, view.name_prefixes);
   const pageRows = <Row extends Record<string, unknown>>(
     rows: readonly Row[],
     allowed: readonly string[],
@@ -240,21 +208,10 @@ export const projectElfDependenciesView = (
         `Selected ${label} fields do not belong to those rows; available fields: ${allowed.join(", ")}.`,
       );
     const columns = new Set<string>(fields);
-    const projectRow = (row: Row, source_index: number) => ({
-      ...pickFields(row, columns),
-      source_index,
-    });
+    const projectRow = (row: Row, sourceIndex: number) =>
+      indexedRow(pickFields(row, columns), sourceIndex);
     const matchesName =
-      names === undefined && prefixes === undefined
-        ? undefined
-        : (row: Row) => {
-            const name = nameOf(row);
-            return (
-              name !== null &&
-              (names === undefined || names.has(name)) &&
-              (prefixes === undefined || startsWithAny(name, prefixes))
-            );
-          };
+      name === undefined ? undefined : (row: Row) => name(nameOf(row));
     return finishPage(
       selectViewRows(rows, view, matchesName, projectRow, indices),
     );
@@ -269,7 +226,9 @@ export const projectElfDependenciesView = (
       );
     case "versions":
       return pageRows(
-        flattenVersions(report),
+        report.version_requirements.files.flatMap(({ file, versions }) =>
+          versions.map((version) => ({ file, ...version })),
+        ),
         versionRowSchema.keyof().options,
         "version",
         (row) => row.name,

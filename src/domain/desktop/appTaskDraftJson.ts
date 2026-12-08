@@ -34,14 +34,13 @@ import { isRecord } from "../../kernel/isRecord.js";
 
 type Suggestion = DesktopTaskCheckInput;
 
+type Ends = {
+  readonly baseline: JsonValue | null;
+  readonly final: JsonValue | null;
+};
+
 /** Identify only fields the record pairing actually selected as generated ids. */
-export const generatedRecordId = (
-  ends: {
-    readonly baseline: JsonValue | null;
-    readonly final: JsonValue | null;
-  },
-  format: "json" | "zip",
-) => {
+export const generatedRecordId = (ends: Ends, format: "json" | "zip") => {
   const lists = new Map<
     string,
     | { readonly field: string; readonly selectors: ReadonlySet<string> }
@@ -71,10 +70,7 @@ export const generatedRecordId = (
 
 /** Find the generated record IDs inside added JSON subtrees named by a diff. */
 export const generatedIdsInAdditions = (
-  ends: {
-    readonly baseline: JsonValue | null;
-    readonly final: JsonValue | null;
-  },
+  ends: Ends,
   format: "json" | "zip",
   pointers: readonly string[],
   isJson: (pointer: string) => boolean,
@@ -296,11 +292,6 @@ export const jsonCounts = (
   return { checks, guards };
 };
 
-type Ends = {
-  readonly baseline: JsonValue | null;
-  readonly final: JsonValue | null;
-};
-
 /** A record added whole that a pointer goes through: the innermost array holding a record on its way, the record's segment and place there, the path into it, and its like records, those of its kind (`kindOf`), at each end. */
 interface AddedRecord {
   readonly list: string;
@@ -497,10 +488,7 @@ export const outermost = (pointers: readonly string[]): readonly string[] =>
 /** The checks that tell a file's ends apart: none the seed already passes, nor an absence the end fills, as a place by position another record took. */
 export const decisive = (
   suggestions: readonly Suggestion[],
-  ends: {
-    readonly baseline: JsonValue | null;
-    readonly final: JsonValue | null;
-  },
+  ends: Ends,
 ): Suggestion[] =>
   suggestions.filter((check) =>
     check.kind === "value_equals"

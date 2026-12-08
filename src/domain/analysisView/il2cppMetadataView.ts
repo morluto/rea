@@ -1,5 +1,9 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
-import { filterSet, selectViewRows } from "./selectViewRows.js";
+import {
+  filterSet,
+  pickSourceOrderedFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 import { z } from "zod";
 import {
   invalidAnalysisViewSubject,
@@ -77,24 +81,26 @@ const countsSchema = z.strictObject({
   generic_method_issues: z.number().int().nonnegative().nullable(),
 });
 
+const summaryRowFields = {
+  sections: true,
+  images: true,
+  types: true,
+  methods: true,
+  fields: true,
+  properties: true,
+  events: true,
+  parameters: true,
+  string_literals: true,
+  method_addresses: true,
+  return_types: true,
+  field_types: true,
+  parameter_types: true,
+  generic_method_instances: true,
+} as const;
+const summaryRowFieldNames = Object.keys(summaryRowFields);
+
 export const il2cppMetadataSummarySchema = il2cppMetadataObjectSchema
-  .omit({
-    sections: true,
-    images: true,
-    types: true,
-    methods: true,
-    fields: true,
-    properties: true,
-    events: true,
-    parameters: true,
-    string_literals: true,
-    method_addresses: true,
-    return_types: true,
-    field_types: true,
-    parameter_types: true,
-    generic_method_instances: true,
-    binary: true,
-  })
+  .omit({ ...summaryRowFields, binary: true })
   .extend({
     // Links retained before generic instances existed omit generic_methods.
     // Issues page through generic_method_issues; the summary keeps a count.
@@ -263,6 +269,7 @@ type CollectionRows = Omit<Report, "binary"> & {
 };
 type Rows = CollectionRows[Request["collection"]];
 type Row = NonNullable<Rows>[number];
+type IndexedRow = { index: number } & Record<string, JsonValue>;
 
 const rowsFor = (
   report: Report,
@@ -314,6 +321,8 @@ const parseMetadataReport = (
   const reusable = isImmutableJsonSnapshot(report);
   const cached = reusable ? checkedReports.get(report) : undefined;
   if (cached !== undefined) return ok(cached);
+  const rowCount = (collection: Request["collection"]) =>
+    rowsFor(report, collection)?.length ?? null;
   const methodAddresses =
     report.binary == null ? undefined : report.method_addresses;
   const checked = {
@@ -332,40 +341,21 @@ const parseMetadataReport = (
       events: report.events?.length ?? null,
       parameters: report.parameters?.length ?? null,
       string_literals: report.string_literals?.length ?? null,
-      code_gen_modules: report.binary?.code_gen_modules.length ?? null,
+      code_gen_modules: rowCount("code_gen_modules"),
       method_addresses: methodAddresses?.length ?? null,
       method_address_states: countStates(methodAddresses),
-      return_types:
-        report.binary == null ? null : (report.return_types?.length ?? null),
-      field_types:
-        report.binary == null ? null : (report.field_types?.length ?? null),
-      parameter_types:
-        report.binary == null ? null : (report.parameter_types?.length ?? null),
+      return_types: rowCount("return_types"),
+      field_types: rowCount("field_types"),
+      parameter_types: rowCount("parameter_types"),
       generic_method_instances: report.generic_method_instances?.length ?? null,
       generic_method_instance_states: countStates(
         report.generic_method_instances,
       ),
-      generic_method_issues:
-        report.binary?.generic_methods?.issues.length ?? null,
+      generic_method_issues: rowCount("generic_method_issues"),
     },
   };
   if (reusable) checkedReports.set(report, checked);
   return ok(checked);
-};
-
-const selectFields = (
-  row: Row,
-  index: number,
-  fields: Set<string> | undefined,
-) => {
-  const item: { index: number } & Record<string, JsonValue> = { index };
-  const values: Readonly<Record<string, JsonValue>> = row;
-  for (const key of Object.keys(values)) {
-    const value = values[key];
-    if (value !== undefined && (fields === undefined || fields.has(key)))
-      item[key] = value;
-  }
-  return item;
 };
 
 /** Compile caller selections once; large batches do not multiply per-row work. */
@@ -564,23 +554,11 @@ export const projectIl2cppMetadataView = (
     ],
   };
   if (view.kind === "summary") {
-    const {
-      sections: _sections,
-      images: _images,
-      types: _types,
-      methods: _methods,
-      fields: _fields,
-      properties: _properties,
-      events: _events,
-      parameters: _parameters,
-      string_literals: _stringLiterals,
-      method_addresses: _methodAddresses,
-      return_types: _returnTypes,
-      field_types: _fieldTypes,
-      parameter_types: _parameterTypes,
-      generic_method_instances: _genericMethods,
-      ...identity
-    } = report;
+    const identity: Omit<typeof report, keyof typeof summaryRowFields> = {
+      ...report,
+    };
+    for (const key of summaryRowFieldNames)
+      Reflect.deleteProperty(identity, key);
     const binary =
       report.binary == null
         ? report.binary
@@ -621,8 +599,10 @@ export const projectIl2cppMetadataView = (
     );
   const matches = selection(view, report);
   const selectedFields = filterSet<string>(view.fields);
-  const project = (row: Row, index: number) =>
-    selectFields(row, index, selectedFields);
+  const project = (row: Row, index: number): IndexedRow => {
+    if (selectedFields === undefined) return { index, ...row };
+    return { index, ...pickSourceOrderedFields(row, selectedFields) };
+  };
   const { rows: items, total } = selectViewRows(
     rows,
     view,

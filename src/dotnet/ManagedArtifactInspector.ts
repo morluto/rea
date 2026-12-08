@@ -31,6 +31,7 @@ import {
   ManagedReaderFailure,
   isManagedCoverageGap,
   managedMetadataFailureStatus,
+  type ManagedMetadataHeaderFacts,
 } from "../domain/managed/managedReaderFailure.js";
 
 const flagNames = (flags: number): string[] => {
@@ -105,6 +106,24 @@ const base = (
   pe: peProjection(layout),
 });
 
+const unreadInventory = (
+  status: "absent" | "malformed" | "partial",
+  header: ManagedMetadataHeaderFacts | null = null,
+) => ({
+  metadata: {
+    status,
+    version: header?.version ?? null,
+    stream_names: header === null ? [] : [...header.streamNames],
+    table_row_counts: {},
+  },
+  module: null,
+  assembly: null,
+  target_frameworks: [],
+  references: [],
+  resources: [],
+  attributes: [],
+});
+
 const unavailableResult = (
   target: BinaryTarget,
   bytes: Buffer,
@@ -137,18 +156,7 @@ const unavailableResult = (
           },
         ],
       },
-      metadata: {
-        status: malformed ? "malformed" : "absent",
-        version: null,
-        stream_names: [],
-        table_row_counts: {},
-      },
-      module: null,
-      assembly: null,
-      target_frameworks: [],
-      references: [],
-      resources: [],
-      attributes: [],
+      ...unreadInventory(malformed ? "malformed" : "absent"),
       coverage: {
         state: malformed ? "partial" : "unavailable",
         issues,
@@ -338,18 +346,7 @@ const partialMetadataResult = (
         },
       ],
     },
-    metadata: {
-      status,
-      version: metadataHeader?.version ?? null,
-      stream_names: [...(metadataHeader?.streamNames ?? [])],
-      table_row_counts: {},
-    },
-    module: null,
-    assembly: null,
-    target_frameworks: [],
-    references: [],
-    resources: [],
-    attributes: [],
+    ...unreadInventory(status, metadataHeader),
     coverage: { state: "partial", issues: [issue] },
     limitations: [
       isManagedCoverageGap(issue.code)

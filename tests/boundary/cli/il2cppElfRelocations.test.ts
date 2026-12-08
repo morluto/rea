@@ -1,3 +1,4 @@
+import { parseMetadata } from "../../fixtures/il2cpp/report.js";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -6,7 +7,6 @@ import { z } from "zod";
 
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { il2cppMetadataSchema } from "../../../src/domain/il2cpp/il2cppMetadata.js";
 import {
   createElfFixture,
   createIl2cppBinaryFixture,
@@ -18,12 +18,6 @@ import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-
-const report = (value: unknown) =>
-  il2cppMetadataSchema.parse(
-    toolContract("inspect_il2cpp_metadata").outputSchema.parse(value)
-      .normalized_result,
-  );
 
 cliTest(
   "links ELF metadata past ABS64 and GLOB_DAT records through CLI and MCP",
@@ -59,7 +53,7 @@ cliTest(
         ],
       });
       expect(result.exitCode, result.stderr).toBe(0);
-      const linked = report(result.json);
+      const linked = parseMetadata(result.json);
       expect(linked.method_addresses.map(({ address }) => address)).toEqual(
         FIXTURE_METHOD_ADDRESSES.map((value) =>
           typeof value === "bigint" ? `0x${value.toString(16)}` : null,
@@ -78,7 +72,7 @@ cliTest(
         detail: "complete",
       });
       expect(mcp.isError, JSON.stringify(mcp)).not.toBe(true);
-      expect(report(mcp.structuredContent)).toEqual(linked);
+      expect(parseMetadata(mcp.structuredContent)).toEqual(linked);
       expect((await readFile(binaryPath)).equals(bytes)).toBe(true);
     }
 
@@ -149,6 +143,6 @@ cliTest(
       detail: "complete",
     });
     expect(metadataOnly.isError).not.toBe(true);
-    expect(report(metadataOnly.structuredContent).binary).toBeNull();
+    expect(parseMetadata(metadataOnly.structuredContent).binary).toBeNull();
   },
 );

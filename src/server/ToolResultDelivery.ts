@@ -51,6 +51,7 @@ import {
   failureEvidence,
 } from "../domain/agentBudgetFailure.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
+import { isRecord } from "../kernel/isRecord.js";
 
 /** Project a response-budget refusal without labeling REA's reserved string limit as Node's ceiling. */
 export const mcpResponseOverflowProjection = (input: {
@@ -348,9 +349,9 @@ export class ToolResultDelivery {
             agentBudgetSeed: this.agentBudgetSeed,
             resultBudgetBytes: this.resultBudgetBytes,
           });
-    if (budgeted?.kind === "summary-over-budget")
+    if (budgeted?.kind === "summary-withheld")
       return this.toErrorToolResult(
-        summaryOverBudget(contract, budgeted.delivery),
+        withheldSummaryRefusal(contract, budgeted.delivery, budgeted.reason),
         contract.returnsTargetContent,
       );
     if (budgeted !== undefined) {
@@ -743,7 +744,8 @@ const overBudgetSummary = (
       readonly link: ResourceLink | undefined;
     }
   | {
-      readonly kind: "summary-over-budget";
+      readonly kind: "summary-withheld";
+      readonly reason: "byte-budget" | "retention";
       readonly delivery: AgentBudgetDelivery;
     }
   | undefined => {
@@ -752,13 +754,13 @@ const overBudgetSummary = (
   // request complete delivery with detail complete.
   if (!isAgentBudgetOperation(contract.name)) return undefined;
   const selection = currentMcpToolRequest()?.deliverySelection;
-  if (selection === undefined) return undefined;
+  if (selection === undefined || recordSummary === undefined) return undefined;
   const budget = currentAgentResultBudget(limits.agentBudgetSeed);
   const completeBytes = budgetedSummaryBytes({
     detail: selection.detail,
     evidence,
     budget,
-    retained: recordSummary !== undefined,
+    retained: true,
     pageable: selection.pageable,
   });
   if (completeBytes === undefined || budget === undefined) return undefined;
@@ -780,15 +782,21 @@ const overBudgetSummary = (
     { summary: summary.value, delivery } as unknown as JsonValue,
     budget.bytes + 1,
   );
-  if (answerBytes > budget.bytes)
+  const reason =
+    answerBytes > budget.bytes
+      ? "byte-budget"
+      : recordSummary(summary.value).ok
+        ? undefined
+        : "retention";
+  if (reason !== undefined)
     return {
-      kind: "summary-over-budget",
-      delivery: agentBudgetDelivery({ ...facts, withheld: true }),
+      kind: "summary-withheld",
+      reason,
+      delivery: agentBudgetDelivery({
+        ...facts,
+        withheld: reason === "retention" ? reason : true,
+      }),
     };
-  // The summary is retained like an explicit one, so its own ID resolves;
-  // a summary that cannot be retained leaves complete delivery in place.
-  if (recordSummary === undefined || !recordSummary(summary.value).ok)
-    return undefined;
   return {
     kind: "summary",
     summary: summary.value,
@@ -801,11 +809,6 @@ const overBudgetSummary = (
   };
 };
 
-/**
- * The refusal for complete Evidence whose summary is also over the agent
- * result budget. The complete Evidence is retained; its delivery facts name
- * the inspect_analysis_view call that pages it within the budget.
- */
 /** A delivery refusal: a response over a boundary this delivery enforces. */
 const responseRefusal = (
   operation: string,
@@ -817,13 +820,17 @@ const responseRefusal = (
     remediationAction,
   });
 
-const summaryOverBudget = (
+/** Keep paging available when an over-budget result cannot use its summary. */
+const withheldSummaryRefusal = (
   contract: ToolContract,
   delivery: AgentBudgetDelivery,
+  reason: "byte-budget" | "retention",
 ): AnalysisResourceConstraintError =>
   responseRefusal(
     contract.name,
-    `The complete result and its summary are both over the agent result budget of ${String(delivery.budget_bytes)} bytes; complete Evidence ${delivery.evidence_id} is retained.`,
+    reason === "byte-budget"
+      ? `The complete result and its summary are both over the agent result budget of ${String(delivery.budget_bytes)} bytes; complete Evidence ${delivery.evidence_id} is retained.`
+      : `The complete result is over the agent result budget of ${String(delivery.budget_bytes)} bytes and its summary could not be retained; complete Evidence ${delivery.evidence_id} is retained.`,
     { agent_budget: delivery as unknown as JsonValue },
     // Only an idempotent call is safe to repeat; one with effects already
     // ran, so the retained record is its result.
@@ -909,6 +916,33 @@ const budgetedPartialObservation = (
 /** Bytes `{"error":}` adds around a projected failure on the wire. */
 const ERROR_WRAPPER_BYTES = Buffer.byteLength('{"error":}');
 
+/** A projected ledger refusal for want of retained representation allowance. */
+const isRecordCapacityRefusal = (failure: unknown): boolean =>
+  isRecord(failure) &&
+  failure.code === "resource_constraint" &&
+  isRecord(failure.details) &&
+  failure.details.operation === "record_evidence" &&
+  failure.details.resource === "capacity";
+
+/**
+ * A failure that carries completed Evidence the ledger refused for want of
+ * retained representation allowance and reports as unretained: the failure
+ * itself is that refusal, or the refusal is its `retention_error`. The failure
+ * embeds that Evidence, so the failure Evidence is larger than the record just
+ * refused and the same allowance refuses it.
+ */
+const isRefusedEvidenceCapacityFailure = (
+  projected: AnalysisErrorProjection,
+): boolean => {
+  const partial = projected.details?.partial_observation;
+  return (
+    isRecord(partial) &&
+    partial.kind === "unretained-evidence" &&
+    (isRecordCapacityRefusal(projected) ||
+      isRecordCapacityRefusal(projected.details?.retention_error))
+  );
+};
+
 /**
  * A failure whose wire text exceeds the agent result budget, retained whole
  * as `mcp_tool_error` Evidence and replaced by its bounded summary, which
@@ -939,6 +973,7 @@ const budgetedFailure = (
   const wire = { error: projected } as unknown as JsonValue;
   if (jsonValueByteLength(wire, budget.bytes + 1) <= budget.bytes)
     return undefined;
+  if (isRefusedEvidenceCapacityFailure(projected)) return undefined;
   const evidence = failureEvidence("mcp", request.tool, wire);
   if (!selection.record(evidence).ok) return undefined;
   return {

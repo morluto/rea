@@ -1,10 +1,9 @@
 import type { ApplicationNode } from "../../domain/javascript/javascriptApplicationGraphSchemas.js";
-import type { JavaScriptSourceRange } from "../../domain/javascript/javascriptStaticAnalysisTypes.js";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 import {
   sourceNodeFor,
   type JavaScriptArtifactGraphContext,
-  type JavaScriptArtifactGraphCoverage,
+  type AstEdgeInput,
 } from "./JavaScriptArtifactGraphContext.js";
 import {
   astObservationEvidence,
@@ -13,12 +12,7 @@ import {
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 /** Values for one Electron syntax relationship retained in the graph. */
-export interface ElectronGraphEdgeInput {
-  readonly source: ApplicationNode;
-  readonly target: ApplicationNode;
-  readonly file: JavaScriptArtifactFile;
-  readonly range: JavaScriptSourceRange;
-  readonly coverage: JavaScriptArtifactGraphCoverage;
+export interface ElectronGraphEdgeInput extends AstEdgeInput {
   readonly relation:
     | "contains"
     | "loads"
@@ -30,7 +24,6 @@ export interface ElectronGraphEdgeInput {
     | "calls"
     | "handles";
   readonly operation: string;
-  readonly properties: Readonly<Record<string, unknown>>;
   readonly confidence?: "high" | "medium" | "low";
   readonly limitations?: readonly string[];
   readonly loaderAuthority?: "candidate" | undefined;
@@ -73,12 +66,17 @@ export const electronFindingEvidence = (
 export const electronFindingSourceNode = (
   context: JavaScriptArtifactGraphContext,
   file: JavaScriptArtifactFile,
-  moduleKey: string | null,
-  runtime?: string,
+  {
+    module_key: moduleKey,
+    module_runtime: runtime,
+  }: {
+    readonly module_key: string | null;
+    readonly module_runtime?: string | null | undefined;
+  },
 ): ApplicationNode | undefined =>
   moduleKey === null
     ? (context.assetNodes.get(file.path) ?? context.fileNodes.get(file.path))
-    : sourceNodeFor(context, file.path, moduleKey, runtime);
+    : sourceNodeFor(context, file.path, moduleKey, runtime ?? undefined);
 
 /** Observation-scoped identity shared safely across different artifact files. */
 export const electronObservationIdentity = (

@@ -215,12 +215,7 @@ export const debArchiveCompressionFromName = (
 /** Epoch, upstream, and Debian revision as Debian Policy splits them; missing parts stay null. */
 export const parseDebianVersion = (
   raw: string,
-): {
-  readonly raw: string;
-  readonly epoch: number | null;
-  readonly upstream: string;
-  readonly revision: string | null;
-} => {
+): Readonly<NonNullable<z.output<typeof versionSchema>>> => {
   const trimmed = raw.trim();
   const colon = trimmed.indexOf(":");
   const epochText = colon === -1 ? null : trimmed.slice(0, colon);
@@ -232,13 +227,11 @@ export const parseDebianVersion = (
       : /^\d+$/u.test(epochText)
         ? Number(epochText)
         : null;
-  if (dash === -1)
-    return { raw: trimmed, epoch, upstream: rest, revision: null };
   return {
     raw: trimmed,
     epoch,
-    upstream: rest.slice(0, dash),
-    revision: rest.slice(dash + 1),
+    upstream: dash === -1 ? rest : rest.slice(0, dash),
+    revision: dash === -1 ? null : rest.slice(dash + 1),
   };
 };
 
@@ -318,11 +311,7 @@ export const countDebianRelationshipItems = (
   return items;
 };
 
-/** One relationship alternative: package name, optional arch qualifier, operator, and arch restriction. */
-export const parseDebianDependency = (
-  spec: string,
-  maxArchitectureItems: number = MAX_DEB_RELATIONSHIP_ALTERNATIVES,
-): {
+type ParsedDebianDependency = {
   readonly name: string;
   readonly arch_qualifier: string | null;
   readonly operator: DebVersionOperator | null;
@@ -331,7 +320,13 @@ export const parseDebianDependency = (
     readonly negated: boolean;
     readonly architectures: readonly string[];
   } | null;
-} | null => {
+};
+
+/** One relationship alternative: package name, optional arch qualifier, operator, and arch restriction. */
+export const parseDebianDependency = (
+  spec: string,
+  maxArchitectureItems: number = MAX_DEB_RELATIONSHIP_ALTERNATIVES,
+): ParsedDebianDependency | null => {
   let rest = spec.trim();
   // Architecture qualifiers may be hyphenated, as in `kfreebsd-amd64`.
   const nameMatch = /^([a-z0-9][a-z0-9+.\-]*)(?::([a-z0-9][a-z0-9-]*))?/iu.exec(
@@ -354,10 +349,7 @@ export const parseDebianDependency = (
     if (version.length === 0) return null;
     rest = rest.slice(close + 1).trim();
   }
-  let arch_restriction: {
-    readonly negated: boolean;
-    readonly architectures: readonly string[];
-  } | null = null;
+  let arch_restriction: ParsedDebianDependency["arch_restriction"] = null;
   if (rest.startsWith("[")) {
     const close = rest.indexOf("]");
     if (close === -1) return null;
@@ -366,19 +358,14 @@ export const parseDebianDependency = (
       countWhitespaceTokens(inner, maxArchitectureItems) > maxArchitectureItems
     )
       return null;
-    const tokens = inner
-      .trim()
-      .split(/\s+/u)
-      .filter((token) => token.length > 0);
-    if (tokens.length === 0) return null;
-    const negated = tokens.every((token) => token.startsWith("!"));
-    const mixed = tokens.some((token) => token.startsWith("!")) !== negated;
-    if (mixed) return null;
+    const text = inner.trim();
+    if (text === "") return null;
+    const tokens = text.split(/\s+/u);
+    const negated = text.startsWith("!");
+    if (tokens.some((token) => token.startsWith("!") !== negated)) return null;
     arch_restriction = {
       negated,
-      architectures: tokens.map((token) =>
-        token.startsWith("!") ? token.slice(1) : token,
-      ),
+      architectures: negated ? tokens.map((token) => token.slice(1)) : tokens,
     };
     rest = rest.slice(close + 1).trim();
   }
@@ -390,15 +377,13 @@ export const parseDebianDependency = (
 export const parseDebianRelationshipField = (
   value: string,
 ): {
-  readonly groups: readonly (readonly NonNullable<
-    ReturnType<typeof parseDebianDependency>
-  >[])[];
+  readonly groups: readonly (readonly ParsedDebianDependency[])[];
   /** How many alternatives the parser could not read. */
   readonly unreadCount: number;
   /** The first unreadable alternative, as written, or null. */
   readonly firstUnread: string | null;
 } => {
-  const groups: NonNullable<ReturnType<typeof parseDebianDependency>>[][] = [];
+  const groups: ParsedDebianDependency[][] = [];
   // Count unreadable alternatives rather than collecting them, so a field of
   // many `|` separators cannot grow the report with its input.
   let unreadCount = 0;
@@ -406,9 +391,7 @@ export const parseDebianRelationshipField = (
   for (const group of value.split(",")) {
     const trimmed = group.trim();
     if (trimmed.length === 0) continue;
-    const alternatives: NonNullable<
-      ReturnType<typeof parseDebianDependency>
-    >[] = [];
+    const alternatives: ParsedDebianDependency[] = [];
     for (const spec of trimmed.split("|")) {
       const parsed = parseDebianDependency(spec);
       if (parsed === null) {

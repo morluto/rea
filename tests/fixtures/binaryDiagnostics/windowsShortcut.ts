@@ -1,3 +1,5 @@
+import { uint16LE } from "../../../src/native/BinaryInteger.fixture.js";
+
 /** Synthesize Shell Link bytes for parser, CLI, and MCP tests. */
 
 export const SHELL_LINK_CLSID = Buffer.from([
@@ -139,11 +141,9 @@ export type WindowsShortcutFixtureOptions = {
   readonly omitStringBytes?: number;
 };
 
-const ansiZ = (value: string): Buffer =>
-  Buffer.concat([Buffer.from(value, "latin1"), Buffer.from([0])]);
+const ansiZ = (value: string): Buffer => Buffer.from(`${value}\0`, "latin1");
 
-const utf16z = (value: string): Buffer =>
-  Buffer.concat([Buffer.from(value, "utf16le"), Buffer.alloc(2)]);
+const utf16z = (value: string): Buffer => Buffer.from(`${value}\0`, "utf16le");
 
 const padField = (
   value: string,
@@ -182,29 +182,24 @@ export const uuidV1Bytes = (
 const defaultTrackerGuid = (clockSeq: number): Buffer =>
   uuidV1Bytes(TRACKER_UUID_TIMESTAMP, clockSeq, TRACKER_MAC);
 
+const sizedIdListItem = (data: Buffer): Buffer =>
+  Buffer.concat([uint16LE(data.length + 2), data]);
+
 const itemBytes = (item: FixtureIdListItem): Buffer => {
-  if (item.kind === "raw") {
-    const size = Buffer.alloc(2);
-    size.writeUInt16LE(item.data.length + 2, 0);
-    return Buffer.concat([size, item.data]);
-  }
+  if (item.kind === "raw") return sizedIdListItem(item.data);
   if (item.kind === "root") {
     const data = Buffer.alloc(18);
     data[0] = 0x1f;
     data[1] = item.sortIndex ?? 0x50;
     (item.folderId ?? MY_COMPUTER_CLSID).copy(data, 2);
-    const size = Buffer.alloc(2);
-    size.writeUInt16LE(20, 0);
-    return Buffer.concat([size, data]);
+    return sizedIdListItem(data);
   }
   if (item.kind === "volume") {
-    const name = Buffer.from(`${item.name}\0`, "latin1");
-    const data = Buffer.concat([Buffer.from([0x2f]), name]);
-    const size = Buffer.alloc(2);
-    size.writeUInt16LE(data.length + 2, 0);
-    return Buffer.concat([size, data]);
+    return sizedIdListItem(
+      Buffer.concat([Buffer.from([0x2f]), ansiZ(item.name)]),
+    );
   }
-  const shortName = Buffer.from(`${item.shortName}\0`, "latin1");
+  const shortName = ansiZ(item.shortName);
   const padded =
     shortName.length % 2 === 0
       ? shortName
@@ -213,16 +208,12 @@ const itemBytes = (item: FixtureIdListItem): Buffer => {
   data[0] = item.classType ?? 0x32;
   data.writeUInt32LE(item.fileSize ?? 0, 2);
   padded.copy(data, 12);
-  const size = Buffer.alloc(2);
-  size.writeUInt16LE(data.length + 2, 0);
-  return Buffer.concat([size, data]);
+  return sizedIdListItem(data);
 };
 
 const idListBytes = (items: readonly FixtureIdListItem[]): Buffer => {
   const body = Buffer.concat([...items.map(itemBytes), Buffer.alloc(2)]);
-  const size = Buffer.alloc(2);
-  size.writeUInt16LE(body.length, 0);
-  return Buffer.concat([size, body]);
+  return Buffer.concat([uint16LE(body.length), body]);
 };
 
 const volumeIdBytes = (info: FixtureLinkInfo, unicode: boolean): Buffer => {
@@ -333,9 +324,7 @@ const linkInfoBytes = (info: FixtureLinkInfo, unicode: boolean): Buffer => {
 /** StringData is counted, not NUL-terminated (MS-SHLLINK 2.4). */
 const stringDataField = (value: string, unicode: boolean): Buffer => {
   const text = Buffer.from(value, unicode ? "utf16le" : "latin1");
-  const count = Buffer.alloc(2);
-  count.writeUInt16LE(value.length, 0);
-  return Buffer.concat([count, text]);
+  return Buffer.concat([uint16LE(value.length), text]);
 };
 
 const environmentBlock = (

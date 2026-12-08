@@ -14,6 +14,7 @@ const repository = "example/rea";
 const repositoryId = 1;
 const now = Date.now();
 const headSha = "a".repeat(40);
+const noHistorySelection = { run_id: "", artifact_name: "" } as const;
 
 function artifact(id: number, overrides: Record<string, unknown> = {}) {
   return {
@@ -170,10 +171,7 @@ it("rejects expired, old, and pull-request candidates", async () => {
     { tier: "full" },
   );
 
-  expect(JSON.parse(result.stdout)).toEqual({
-    run_id: "",
-    artifact_name: "",
-  });
+  expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
   expect(output).toBe("run-id=\nartifact-name=\n");
 });
 
@@ -186,10 +184,7 @@ it("writes an empty run id when GitHub history is unavailable", async () => {
       tier: "full",
     },
   );
-  expect(JSON.parse(result.stdout)).toEqual({
-    run_id: "",
-    artifact_name: "",
-  });
+  expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
   expect(output).toBe("run-id=\nartifact-name=\n");
 });
 
@@ -206,10 +201,7 @@ it("bounds run lookups to five artifacts even when inventory has more", async ()
     { tier: "full" },
   );
 
-  expect(JSON.parse(result.stdout)).toEqual({
-    run_id: "",
-    artifact_name: "",
-  });
+  expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
   expect(calls.match(/actions\/runs\//gu)).toHaveLength(5);
 });
 
@@ -224,10 +216,7 @@ it.each([
       {},
       { ...identity, tier: "full" },
     );
-    expect(JSON.parse(result.stdout)).toEqual({
-      run_id: "",
-      artifact_name: "",
-    });
+    expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
     expect(output).toBe("run-id=\nartifact-name=\n");
     expect(calls).toBe("");
   },
@@ -278,10 +267,7 @@ it("ignores pull-request fast history instead of borrowing another artifact", as
     { tier: "fast" },
   );
 
-  expect(JSON.parse(result.stdout)).toEqual({
-    run_id: "",
-    artifact_name: "",
-  });
+  expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
   expect(calls).toContain("name=test-timings-fast");
   expect(calls).not.toContain("name=test-timings-full");
   expect(calls.match(/actions\/runs\//gu)).toHaveLength(1);
@@ -294,10 +280,7 @@ it("leaves fast history empty when only full-tier history was published", async 
     { tier: "fast" },
   );
 
-  expect(JSON.parse(result.stdout)).toEqual({
-    run_id: "",
-    artifact_name: "",
-  });
+  expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
   expect(output).toBe("run-id=\nartifact-name=\n");
   expect(calls).toContain("name=test-timings-fast");
   expect(calls).not.toContain("name=test-timings-full");
@@ -309,10 +292,7 @@ it("does not query when the tier has no timing artifact", async () => {
     71: run(71, { event: "schedule" }),
   });
 
-  expect(JSON.parse(result.stdout)).toEqual({
-    run_id: "",
-    artifact_name: "",
-  });
+  expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
   expect(output).toBe("run-id=\nartifact-name=\n");
   expect(calls).toBe("");
 });
@@ -436,10 +416,7 @@ it.each([
         ),
       },
     );
-    expect(JSON.parse(result.stdout)).toEqual({
-      run_id: "",
-      artifact_name: "",
-    });
+    expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
     expect(calls).toContain(`page=${nextPage - 1}`);
     expect(calls).not.toContain(`page=${nextPage}`);
   },
@@ -471,9 +448,6 @@ it.each([
     artifact_name: "test-timings-full",
   });
   expect(fallback.output).toBe("run-id=50\nartifact-name=test-timings-full\n");
-  expect(JSON.parse(empty.result.stdout)).toEqual({
-    run_id: "",
-    artifact_name: "",
-  });
+  expect(JSON.parse(empty.result.stdout)).toEqual(noHistorySelection);
   expect(empty.output).toBe("run-id=\nartifact-name=\n");
 });

@@ -29,6 +29,14 @@ export const looksExternal = (value: string): boolean =>
 export const stripQueryAndFragment = (value: string): string =>
   value.split("#", 1)[0]?.split("?", 1)[0] ?? "";
 
+/** A POSIX path spelling that explicitly names a directory. */
+export const isDirectoryPathForm = (path: string): boolean =>
+  path.endsWith("/") ||
+  path.endsWith("/.") ||
+  path.endsWith("/..") ||
+  path === "." ||
+  path === "..";
+
 /** Path syntax admitted for a canonical artifact path. */
 export const admitsCanonicalPathSyntax = (value: string): boolean =>
   !value.includes("\0") &&

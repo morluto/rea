@@ -1,3 +1,4 @@
+import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -18,16 +19,6 @@ import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInv
 
 const writeMcuboot = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-mcuboot-", name, bytes);
-
-const readAll = async (reader: McubootArtifactReader) => {
-  const coverage: unknown[] = [];
-  const entries = [];
-  for await (const entry of reader.entries(undefined, {
-    onCoverage: (value) => coverage.push(value),
-  }))
-    entries.push(entry);
-  return { entries, coverage };
-};
 
 it("inventories and extracts a signed MCUboot image with protected and unprotected TLVs", async () => {
   const payload = Buffer.from([
@@ -155,7 +146,9 @@ it("enforces SHA-256 integrity under fail and records mismatch under record-and-
 
   const strictReader = new McubootArtifactReader(path, undefined, "fail");
   try {
-    await expect(readAll(strictReader)).rejects.toMatchObject({
+    await expect(
+      collectEntriesWithCoverage(strictReader),
+    ).rejects.toMatchObject({
       reason: "integrity",
       integrityCheck: "declared-digest",
     });
@@ -169,7 +162,8 @@ it("enforces SHA-256 integrity under fail and records mismatch under record-and-
     "record-and-continue",
   );
   try {
-    const { entries, coverage } = await readAll(lenientReader);
+    const { entries, coverage } =
+      await collectEntriesWithCoverage(lenientReader);
     expect(entries.map((entry) => entry.path)).toEqual([
       "payload.bin",
       "tlv.bin",
@@ -222,7 +216,7 @@ it("marks encrypted MCUboot payloads unavailable without leaking wrapped key byt
 
   const reader = new McubootArtifactReader(path);
   try {
-    const { entries } = await readAll(reader);
+    const { entries } = await collectEntriesWithCoverage(reader);
     expect(reader.formatMetadata()).toMatchObject({
       encrypted: true,
       encryption_tlvs: ["enc-kw"],
@@ -266,7 +260,7 @@ it("distinguishes 0xff flash padding from non-erased swap-trailer bytes and boun
     await writeMcuboot("padded.bin", padded),
   );
   try {
-    const { coverage } = await readAll(paddedReader);
+    const { coverage } = await collectEntriesWithCoverage(paddedReader);
     expect(coverage).toEqual([
       {
         status: "complete",
@@ -305,7 +299,7 @@ it("distinguishes 0xff flash padding from non-erased swap-trailer bytes and boun
     await writeMcuboot("swap.bin", swapImage),
   );
   try {
-    const { coverage } = await readAll(swapReader);
+    const { coverage } = await collectEntriesWithCoverage(swapReader);
     expect(coverage).toMatchObject([{ status: "unknown" }]);
     expect(swapReader.formatMetadata()).toMatchObject({
       trailing_bytes: swapTrailer.length,
@@ -329,7 +323,9 @@ it("fails truncated payloads, truncated TLV areas, and inconsistent protected TL
     await writeMcuboot("short-payload.bin", truncatedPayload),
   );
   try {
-    await expect(readAll(r1)).rejects.toMatchObject({ reason: "truncated" });
+    await expect(collectEntriesWithCoverage(r1)).rejects.toMatchObject({
+      reason: "truncated",
+    });
   } finally {
     await r1.close();
   }
@@ -339,7 +335,9 @@ it("fails truncated payloads, truncated TLV areas, and inconsistent protected TL
     await writeMcuboot("short-tlv.bin", full.subarray(0, full.length - 6)),
   );
   try {
-    await expect(readAll(r2)).rejects.toMatchObject({ reason: "truncated" });
+    await expect(collectEntriesWithCoverage(r2)).rejects.toMatchObject({
+      reason: "truncated",
+    });
   } finally {
     await r2.close();
   }
@@ -353,7 +351,9 @@ it("fails truncated payloads, truncated TLV areas, and inconsistent protected TL
     await writeMcuboot("bad-prot.bin", badProtectedTot),
   );
   try {
-    await expect(readAll(r3)).rejects.toMatchObject({ reason: "malformed" });
+    await expect(collectEntriesWithCoverage(r3)).rejects.toMatchObject({
+      reason: "malformed",
+    });
   } finally {
     await r3.close();
   }
@@ -365,7 +365,7 @@ it("fails truncated payloads, truncated TLV areas, and inconsistent protected TL
     await writeMcuboot("bad-hdr.bin", badHdrSize),
   );
   try {
-    await expect(readAll(r4)).rejects.toMatchObject({
+    await expect(collectEntriesWithCoverage(r4)).rejects.toMatchObject({
       reason: "malformed",
       parseFailure: {
         kind: "malformed",
@@ -395,7 +395,7 @@ it("fails truncated payloads, truncated TLV areas, and inconsistent protected TL
     "fail",
   );
   try {
-    await expect(readAll(r5Strict)).rejects.toMatchObject({
+    await expect(collectEntriesWithCoverage(r5Strict)).rejects.toMatchObject({
       reason: "integrity",
       integrityCheck: "declared-digest",
     });
@@ -409,7 +409,7 @@ it("fails truncated payloads, truncated TLV areas, and inconsistent protected TL
     "record-and-continue",
   );
   try {
-    await readAll(r5Lenient);
+    await collectEntriesWithCoverage(r5Lenient);
     const { summaryRootMetadata } =
       await import("../domain/analysisView/espFlashImageSummary.js");
     const meta = r5Lenient.formatMetadata()!;
