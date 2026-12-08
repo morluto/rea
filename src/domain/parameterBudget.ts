@@ -26,12 +26,14 @@ export const parameterBudgetSchema = (budget: ParameterBudget) =>
 
 /**
  * The per-call control that stopped an operation, named by its contract
- * field; each adapter names the option that sets it.
+ * field; each adapter names the option that sets it. The structured
+ * control can carry a numeric requirement when the parser reports one.
  */
 export const parameterBudgetLimit = (
   parameter: string,
   budget: ParameterBudget,
   effectiveValue: number,
+  requiredValue?: number | bigint,
 ): AnalysisParameterLimit => ({
   control_kind: "parameter",
   parameter,
@@ -41,10 +43,22 @@ export const parameterBudgetLimit = (
   maximum: budget.maximum,
   default_value: budget.default_value,
   applies_at: "next_call",
+  ...(typeof requiredValue === "number"
+    ? { required_value: requiredValue }
+    : {}),
 });
 
 /** Bind a reader's parameter names to the bounds its input schema uses. */
 export const parameterBudgetLimitFor =
   <Key extends string>(budgets: Readonly<Record<Key, ParameterBudget>>) =>
-  (parameter: Key, effectiveValue: number): AnalysisParameterLimit =>
-    parameterBudgetLimit(parameter, budgets[parameter], effectiveValue);
+  (
+    parameter: Key,
+    effectiveValue: number,
+    requiredValue?: number | bigint,
+  ): AnalysisParameterLimit =>
+    parameterBudgetLimit(
+      parameter,
+      budgets[parameter],
+      effectiveValue,
+      requiredValue,
+    );
