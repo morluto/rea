@@ -1462,6 +1462,7 @@
 * share caller-visible Evidence integrity errors ([#17933](https://github.com/morluto/rea/issues/17933)) ([72961fc](https://github.com/morluto/rea/commit/72961fcabe19f07d98eb77cb641384ac070decdb))
 * share canonical JSON equality for process captures ([#18130](https://github.com/morluto/rea/issues/18130)) ([81b6db4](https://github.com/morluto/rea/commit/81b6db4a057b64ca890c42c20acc3ca75c9aedbc))
 * share capability mode projection ([#18006](https://github.com/morluto/rea/issues/18006)) ([90f98af](https://github.com/morluto/rea/commit/90f98affd23bcbbe00f211847931294d98ecafcd))
+* share CLI owned-operation filtering ([#18218](https://github.com/morluto/rea/issues/18218)) ([616a930](https://github.com/morluto/rea/commit/616a930be4db40a97ae67ae0f84dbd20b0a5bed4))
 * share CLI provider inspection binding ([#18011](https://github.com/morluto/rea/issues/18011)) ([a8ef0a7](https://github.com/morluto/rea/commit/a8ef0a74dca8a2fdf036aae7eec9b5a9e5b0adfe))
 * share client configuration error rows ([#18069](https://github.com/morluto/rea/issues/18069)) ([bf5a7f9](https://github.com/morluto/rea/commit/bf5a7f968e9bf05f3e1c1b644420766f7d0044f3))
 * share compact schema resource keys ([#18042](https://github.com/morluto/rea/issues/18042)) ([02571cb](https://github.com/morluto/rea/commit/02571cb1af5c8b381ef19c0ab321cd2db8af4e5d))
