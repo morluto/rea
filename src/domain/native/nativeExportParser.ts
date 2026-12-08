@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { invariantViolation } from "../internalInvariant.js";
 import {
   BinaryFormatFailure,
@@ -830,9 +831,7 @@ function* parsePeExportSteps(
       if (functionsReader.u32(functionIndex * 4) === 0) continue;
       const name = nameBytes.toString("latin1");
       retain.text(name);
-      const list = namesByFunction.get(functionIndex) ?? [];
-      list.push(name);
-      namesByFunction.set(functionIndex, list);
+      appendToMapList(namesByFunction, functionIndex, name);
     } catch (cause) {
       issues.push({
         code: "name_unreadable",
