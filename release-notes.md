@@ -1322,6 +1322,7 @@
 * reuse unsigned little-endian binary reader ([#18118](https://github.com/morluto/rea/issues/18118)) ([8c7a4d7](https://github.com/morluto/rea/commit/8c7a4d7d4948a37161ee81ac203ca9782d6cc3c6))
 * reuse workflow Evidence record checks ([#17983](https://github.com/morluto/rea/issues/17983)) ([2a70fc1](https://github.com/morluto/rea/commit/2a70fc164bc7a4b93e37a87316dbc857d34b45c8))
 * reuse XML child traversal for macOS packages ([#17886](https://github.com/morluto/rea/issues/17886)) ([0978cd1](https://github.com/morluto/rea/commit/0978cd1580a961d32636b65a6d40d84eaa346ea3))
+* reuse zero-copy Buffer views in binary readers ([#18123](https://github.com/morluto/rea/issues/18123)) ([85ed354](https://github.com/morluto/rea/commit/85ed3549f0b9933e07e50db5f03b3b5f548f683c))
 * reuse zlib CRC32 for EVTX chunk checksums ([#18104](https://github.com/morluto/rea/issues/18104)) ([f661370](https://github.com/morluto/rea/commit/f6613706c034484c7ff8fae739908175221628ab))
 * **rom:** reuse handheld parser image types ([#17124](https://github.com/morluto/rea/issues/17124)) ([ec9f142](https://github.com/morluto/rea/commit/ec9f14206085f20a427c9d79f1b00ac4fa506219))
 * **rom:** share byte-to-hex projection ([#17014](https://github.com/morluto/rea/issues/17014)) ([57a3316](https://github.com/morluto/rea/commit/57a33161a36411c796049312045bd5a3dea0d265))
