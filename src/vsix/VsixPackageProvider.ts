@@ -10,13 +10,12 @@ import {
   readStableArtifact,
   translateArtifactFailure,
   type StableArtifactSnapshot,
-  selectedFileRequirement,
 } from "../resources/index.js";
 import {
   classifyProviderFailure,
   type ProviderFailureDialect,
 } from "../providers/classifyProviderFailure.js";
-import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
+import { artifactFileSizeConstraint } from "../providers/offlineArtifactFailure.js";
 import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
@@ -24,7 +23,6 @@ import {
   parseFailureAnalysisError,
   parseLimitConstraint,
 } from "../domain/parseFailureAnalysisError.js";
-import { decodeLimit } from "../domain/parseFailure.js";
 import { xmlElementDepthConstraint } from "../domain/xmlDocument.js";
 import { fixedCeilingConstraint } from "../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
@@ -57,30 +55,6 @@ const budgetRecovery = (
     ...(typeof required === "number" ? { required_value: required } : {}),
   },
 });
-
-const vsixFileSizeFailure = (
-  cause: ArtifactReaderFailure,
-  details: AnalysisErrorOptions,
-  input: InspectVsixPackageInput,
-) =>
-  parseLimitConstraint(
-    OPERATION,
-    "file-size",
-    decodeLimit(
-      VSIX_PACKAGE_FORMAT,
-      cause.message,
-      { name: "max_file_bytes", maximum: input.max_file_bytes },
-      { cause },
-    ),
-    {
-      ...details,
-      retryable: false,
-      limit: {
-        ...vsixPackageBudgetLimit("max_file_bytes", input.max_file_bytes),
-        ...selectedFileRequirement(cause),
-      },
-    },
-  );
 
 /** The VSIX parse ceilings, with recovery for each caller-selected budget. */
 const vsixParseLimit = (
@@ -143,7 +117,14 @@ const vsixFailureDialect = (
     path: input.path,
     description: "VS Code extension package",
     retainCompletedIdentity: true,
-    fileSize: (cause, details) => vsixFileSizeFailure(cause, details, input),
+    fileSize: (cause, details) =>
+      artifactFileSizeConstraint(
+        OPERATION,
+        VSIX_PACKAGE_FORMAT,
+        cause,
+        vsixPackageBudgetLimit("max_file_bytes", input.max_file_bytes),
+        details,
+      ),
   },
   recognise: (raw, details) => {
     const facts = artifactFilePrimaryFacts(raw);
