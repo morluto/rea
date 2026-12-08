@@ -1,13 +1,11 @@
+import { clientCatalogFixture } from "./verify/clients/catalog.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
-import {
-  TOOL_CONTRACTS,
-  toolContract,
-} from "../dist/contracts/toolContracts.js";
+import { toolContract } from "../dist/contracts/toolContracts.js";
 import { isPathWithinRoot } from "../dist/domain/localPath.js";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { saveVerifierCommandOutput } from "./lib/verifier-command-output.mjs";
@@ -49,9 +47,10 @@ const launch = (args) =>
     ? [command, args]
     : [process.execPath, [entryPoint, ...args]];
 assert(
-  ["chat", "call"].includes(mode),
-  "Usage: verify-gemini-client.mjs [chat|call]",
+  ["chat", "scoped-chat", "call"].includes(mode),
+  "Usage: verify-gemini-client.mjs [chat|scoped-chat|call]",
 );
+const catalogFixture = clientCatalogFixture(mode);
 const verifier = createVerifierRun();
 const { path: lab } = await VerifierFixture.keepArtifacts({
   prefix: "rea-gemini-client-",
@@ -136,8 +135,20 @@ await withVerifierCleanup(async () => {
     );
     await writeFile(configPath, original);
     for (const args of [
-      ["setup", "--client", "gemini_cli", "--dry-run"],
-      ["setup", "--client", "gemini_cli", "--yes"],
+      [
+        "setup",
+        "--client",
+        "gemini_cli",
+        ...catalogFixture.setupArguments,
+        "--dry-run",
+      ],
+      [
+        "setup",
+        "--client",
+        "gemini_cli",
+        ...catalogFixture.setupArguments,
+        "--yes",
+      ],
       ["doctor", "--client", "gemini_cli", "--skill"],
     ]) {
       const result = await commands.exec(
@@ -194,6 +205,7 @@ await withVerifierCleanup(async () => {
         "setup",
         "--client",
         "gemini_cli",
+        ...catalogFixture.setupArguments,
         "--yes",
         "--json",
       ],
@@ -242,14 +254,8 @@ await withVerifierCleanup(async () => {
           0,
           -"analyze_javascript_application".length,
         );
-        const expected = TOOL_CONTRACTS.map((t) => prefix + t.name).sort();
-        const reaTools = tools.filter((t) => expected.includes(t.name));
+        const reaTools = catalogFixture.check(tools, prefix);
         catalogSize = reaTools.length;
-        assert.deepEqual(
-          reaTools.map((t) => t.name).sort(),
-          expected,
-          "Gemini must forward the complete REA tool catalog",
-        );
         if (schemasChecked === 0) {
           for (const tool of reaTools) {
             assert(
@@ -303,7 +309,7 @@ await withVerifierCleanup(async () => {
           await writeFile(join(lab, "gemini-evidence.json"), bytes);
           evidenceSeen = true;
         }
-        if (mode === "chat" || evidenceSeen) {
+        if (mode !== "call" || evidenceSeen) {
           finalSeen = true;
           return [{ text: "REA_CLIENT_COMPATIBILITY_OK" }];
         }
@@ -341,13 +347,13 @@ await withVerifierCleanup(async () => {
             "--model",
             "gemini-2.5-flash",
             "--approval-mode",
-            mode === "chat" ? "default" : "yolo",
+            mode !== "call" ? "default" : "yolo",
             "--allowed-mcp-server-names",
             "rea",
             "--output-format",
             "stream-json",
             "-p",
-            mode === "chat"
+            mode !== "call"
               ? "Say hello briefly."
               : `Use REA to analyze the JavaScript directory ${target}. Report the result.`,
           ]),

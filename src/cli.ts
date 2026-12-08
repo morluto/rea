@@ -9,6 +9,7 @@ import {
   type CliCommandModules,
 } from "./cli/cliCommandRegistrations.js";
 import type { CliResultOutput } from "./cli/cliResultOutput.js";
+import type { CliJavaScriptAnalysisHost } from "./cli/javascriptApplicationAnalysis.js";
 import { createCliShell } from "./cli/cliShell.js";
 import type { CliInstance } from "./cli/types.js";
 import { createDirectAnalysis } from "./composition/directAnalysis.js";
@@ -28,11 +29,19 @@ import * as desktopApplicationModule from "./cli/desktopApplicationCommands.js";
 import * as releaseExposureModule from "./cli/releaseExposureCommands.js";
 import * as goModule from "./cli/goCommands.js";
 import * as il2cppModule from "./cli/il2cppCommands.js";
+import * as labviewModule from "./cli/labviewCommands.js";
 import * as modelModule from "./cli/modelCommands.js";
 import * as gpuModule from "./cli/gpuCommands.js";
 import * as rustModule from "./cli/rustCommands.js";
 import * as pythonPycModule from "./cli/pythonPycCommands.js";
+import * as bamlModule from "./cli/bamlCommands.js";
+import * as protobufDescriptorsModule from "./cli/protobufDescriptorCommands.js";
+import * as managedFeatureInventoryModule from "./cli/managedFeatureInventoryCommands.js";
+import * as debPackageModule from "./cli/debPackageCommands.js";
 import * as nugetNupkgModule from "./cli/nugetNupkgCommands.js";
+import * as vsixPackageModule from "./cli/vsixPackageCommands.js";
+import * as ociImageLayoutModule from "./cli/ociImageLayoutCommands.js";
+import * as yaraModule from "./cli/yaraCommands.js";
 import * as erlangModule from "./cli/erlangCommands.js";
 import * as v8CodeCacheModule from "./cli/v8CodeCacheCommands.js";
 import * as mavenGradleMetadataModule from "./cli/mavenGradleMetadataCommands.js";
@@ -54,6 +63,7 @@ import * as webNetworkCaptureModule from "./cli/webNetworkCaptureCommands.js";
 import * as advancedBrowserModule from "./cli/browserAdvancedCommands.js";
 import * as browserScenarioModule from "./cli/browserScenarioCommands.js";
 import * as electronModule from "./cli/electronCommands.js";
+import * as javaScriptApplicationModule from "./cli/javascriptApplicationAnalysis.js";
 import * as javaScriptRuntimeObservationModule from "./cli/javascriptRuntimeCommands.js";
 import * as guidanceModule from "./cli/guidanceCommands.js";
 import * as guidedWorkflowModule from "./cli/guidedWorkflowCommands.js";
@@ -90,11 +100,19 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   releaseExposure: releaseExposureModule,
   go: goModule,
   il2cpp: il2cppModule,
+  labview: labviewModule,
   model: modelModule,
   gpu: gpuModule,
   rust: rustModule,
   pythonPyc: pythonPycModule,
+  baml: bamlModule,
+  protobufDescriptors: protobufDescriptorsModule,
+  managedFeatureInventory: managedFeatureInventoryModule,
+  debPackage: debPackageModule,
   nugetNupkg: nugetNupkgModule,
+  vsixPackage: vsixPackageModule,
+  ociImageLayout: ociImageLayoutModule,
+  yara: yaraModule,
   erlang: erlangModule,
   v8CodeCache: v8CodeCacheModule,
   mavenGradleMetadata: mavenGradleMetadataModule,
@@ -116,6 +134,8 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   advancedBrowser: advancedBrowserModule,
   browserScenario: browserScenarioModule,
   electron: electronModule,
+  javaScriptApplication: javaScriptApplicationModule,
+  javaScriptRuntimeReconciliation: electronModule,
   javaScriptRuntimeObservation: javaScriptRuntimeObservationModule,
   guidance: guidanceModule,
   guidedWorkflow: guidedWorkflowModule,
@@ -147,12 +167,14 @@ export const createCli = (
   resultOutput?: CliResultOutput,
   fridaInstrumentation?: FridaInstrumentationPort,
   savedDefaults?: ReadonlySet<string>,
+  javascriptAnalysis?: CliJavaScriptAnalysisHost,
 ): CliInstance =>
   createCliShell({
     selectedEnvironment,
     resultOutput,
     fridaInstrumentation,
     savedDefaults,
+    javascriptAnalysis,
     createAnalysis: createDirectAnalysis,
     registrations: CLI_REGISTRATION_ORDER.map((id) => ({
       registration: CLI_COMMAND_REGISTRATIONS[id],

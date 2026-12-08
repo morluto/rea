@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, onTestFinished } from "vitest";
+import { expect } from "vitest";
+import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   FIT_DEVICETREE,
@@ -19,10 +21,7 @@ import {
 } from "../../src/domain/firmware/devicetree.fixture.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import {
-  artifactExtractionResultSchema,
-  artifactInventoryResultSchema,
-} from "../../src/domain/artifactGraph.js";
+import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 
 const cases = [
   { mode: "embedded", bytes: FIT_EMBEDDED },
@@ -38,13 +37,7 @@ cliTest.for(cases)(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { inspection, graph } = readArtifactInspection(inspected);
     expect(graph.manifest.root_format).toBe("fit");
     expect(
       graph.occurrences.find((row) => row.logical_path === ".")
@@ -68,13 +61,7 @@ cliTest.for(cases)(
       arguments: ["extract-artifact", source, "--json"],
       environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
     });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
-    onTestFinished(() =>
-      rm(result.output_root, { recursive: true, force: true }),
-    );
+    const result = readTemporaryArtifactExtraction(extracted);
     expect(result.containment_verified).toBe(true);
     for (const [path, data] of [
       ["images/kernel.bin", FIT_KERNEL],
@@ -111,13 +98,7 @@ cliTest("reports the fixed FIT devicetree depth limit", async ({ cli }) => {
     });
   };
   const admitted = await inspect(64);
-  expect(admitted.exitCode, admitted.stdout + admitted.stderr).toBe(0);
-  const inspection = artifactInspectionResultSchema.parse(
-    parseEvidence(admitted.json).normalized_result,
-  );
-  const graph = artifactInventoryResultSchema.parse(
-    inspection.substeps[0]?.evidence.normalized_result,
-  );
+  const { graph } = readArtifactInspection(admitted);
   expect(graph.manifest.root_format).toBe("fit");
 
   const refused = await inspect(65);
@@ -185,13 +166,7 @@ cliTest.for([
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { inspection, graph } = readArtifactInspection(inspected);
     expect(
       graph.occurrences.find((row) => row.logical_path === "images/kernel.bin")
         ?.format_metadata,
@@ -236,13 +211,7 @@ cliTest.for([true, false])(
       );
       return;
     }
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { graph } = readArtifactInspection(inspected);
     const target = graph.occurrences.find(
       (row) => row.logical_path === "images/target.bin",
     );
@@ -288,13 +257,7 @@ cliTest(
     const response = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(response.exitCode, response.stdout + response.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(response.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { graph } = readArtifactInspection(response);
     expect(
       graph.occurrences.find((row) => row.logical_path === "images/plain.bin")
         ?.format_metadata,
@@ -498,13 +461,7 @@ cliTest.for([
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { graph } = readArtifactInspection(inspected);
     expect(
       graph.occurrences.find((row) => row.logical_path === "images/kernel.bin")
         ?.format_metadata,

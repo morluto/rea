@@ -13,6 +13,13 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
 
+const parseRustReport = (content: unknown) => {
+  const evidence = toolContract("inspect_rust_binary").outputSchema.parse(
+    content,
+  );
+  return rustBinarySchema.parse(evidence.normalized_result);
+};
+
 fileInspectionTest(
   "advertises inspect_rust_binary and reads an embedded dependency list",
   async ({ client }) => {
@@ -31,12 +38,8 @@ fileInspectionTest(
       arguments: { path },
     });
     expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
-    const evidence = toolContract("inspect_rust_binary").outputSchema.parse(
-      response.structuredContent,
-    );
     expect(
-      rustBinarySchema.parse(evidence.normalized_result).auditable_metadata
-        ?.packages,
+      parseRustReport(response.structuredContent).auditable_metadata?.packages,
     ).toEqual([
       expect.objectContaining({ name: "itoa", version: "1.0.18" }),
       expect.objectContaining({
@@ -55,12 +58,8 @@ fileInspectionTest(
       arguments: { path: missing },
     });
     expect(absent.isError).not.toBe(true);
-    const absentEvidence = toolContract(
-      "inspect_rust_binary",
-    ).outputSchema.parse(absent.structuredContent);
     expect(
-      rustBinarySchema.parse(absentEvidence.normalized_result)
-        .auditable_metadata,
+      parseRustReport(absent.structuredContent).auditable_metadata,
     ).toBeNull();
     // The listed tools let the client check WebAssembly's null word size
     // against the advertised output schema, not only the source contract.
@@ -71,13 +70,7 @@ fileInspectionTest(
       arguments: { path: module },
     });
     expect(wasm.isError, JSON.stringify(wasm.content)).not.toBe(true);
-    expect(
-      rustBinarySchema.parse(
-        toolContract("inspect_rust_binary").outputSchema.parse(
-          wasm.structuredContent,
-        ).normalized_result,
-      ),
-    ).toMatchObject({
+    expect(parseRustReport(wasm.structuredContent)).toMatchObject({
       format: "wasm",
       bits: null,
       auditable_metadata: { section_name: ".dep-v0", root_package_index: 1 },
@@ -96,10 +89,7 @@ fileInspectionTest(
       arguments: { path },
     });
     expect(response.isError).not.toBe(true);
-    const evidence = toolContract("inspect_rust_binary").outputSchema.parse(
-      response.structuredContent,
-    );
-    const report = rustBinarySchema.parse(evidence.normalized_result);
+    const report = parseRustReport(response.structuredContent);
     expect(report.auditable_metadata?.packages).toHaveLength(2);
     expect(report.rustc_commit?.coverage).toEqual({
       status: "partial",
@@ -114,7 +104,7 @@ fileInspectionTest(
 );
 
 fileInspectionTest(
-  "refuses a WebAssembly section walk past its fixed work allowance",
+  "refuses a WebAssembly section walk past max_wasm_sections",
   async ({ client }) => {
     const root = await createTestTempDirectory("rea-rust-mcp-");
     const path = join(root, "many-sections.wasm");
@@ -131,11 +121,22 @@ fileInspectionTest(
         operation: "inspect_rust_binary",
         resource: "cpu",
         reported_limits: { boundary: "max_wasm_sections", maximum: 65_536 },
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_wasm_sections",
+          effective_value: 65_536,
+          unit: "count",
+          minimum: 1,
+          maximum: 16_777_216,
+          default_value: 65_536,
+        },
         refusal: {
-          kind: "fixed_ceiling",
-          allowance_kind: "work",
-          limit: 65_536,
-          unit: "sections",
+          kind: "adjustable_budget",
+          operation: "inspect_rust_binary",
+          control: "max_wasm_sections",
+          effective_value: 65_536,
+          unit: "count",
+          default_value: 65_536,
         },
       },
     });

@@ -23,10 +23,10 @@ import {
 import {
   buildComputerFakes,
   bundleFolder,
-  callOk,
   connectBuildServer,
   startBuildComputer,
 } from "../../fixtures/buildComputerMcp.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 

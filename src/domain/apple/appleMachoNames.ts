@@ -1,15 +1,12 @@
-import { decodeStrictUtf8 } from "../strictUtf8.js";
+import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 /** A dyld byte name projected losslessly as UTF-8, or retained exactly. */
 export type MachoName = string | { readonly bytes_base64: string };
 
 /** NUL terminators and source bounds are validated by the owning format reader. */
-export const decodeMachoName = (bytes: Buffer): MachoName => {
-  try {
-    return decodeStrictUtf8(bytes, "preserve");
-  } catch {
-    return { bytes_base64: bytes.toString("base64") };
-  }
-};
+export const decodeMachoName = (bytes: Buffer): MachoName =>
+  decodeUtf8PreservingBomOrNull(bytes) ?? {
+    bytes_base64: bytes.toString("base64"),
+  };
 
 /** Fixed-width Mach-O names end at the first NUL; retain every preceding byte. */
 export const decodeMachoFixedName = (bytes: Buffer): string => {

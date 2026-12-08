@@ -53,23 +53,49 @@ export class DestinationPathUnrepresentableFailure extends ArtifactReaderFailure
   constructor(
     readonly requestedPath: string,
     options: ErrorOptions,
+    /** Why the name is refused and what to do next, when REA knows. */
+    explanation?: string,
   ) {
     super(
       "path",
-      `Destination filesystem cannot represent ${pathDiagnostic(requestedPath)}.`,
+      `Destination filesystem cannot represent ${pathDiagnostic(requestedPath)}.${explanation === undefined ? "" : ` ${explanation}`}`,
       options,
     );
     this.name = "DestinationPathUnrepresentableFailure";
   }
 }
 
+/** A member name without its leading `./` segments, which name no directory. */
+export const withoutCurrentDirectoryPrefix = (name: string): string =>
+  name.replace(/^(?:\.\/)+/u, "");
+
+/**
+ * Reader-level note for members whose leading `./` was omitted. Each such
+ * occurrence keeps its recorded name in source_path, so one note per reader
+ * replaces one per member.
+ */
+export const currentDirectoryPrefixLimitation = (
+  format: "ZIP" | "tar",
+  members: number,
+): string =>
+  `${String(members)} ${format} member name(s) have a leading current-directory prefix (./) omitted from their logical paths; each occurrence's source_path keeps the recorded name.`;
+
+/**
+ * The last component of a POSIX-rooted (`/…`) or drive-absolute (`C:\…`,
+ * `C:/…`) name, or undefined when the name is not absolute. Backslashes
+ * separate components only after a drive root; elsewhere they stay literal.
+ */
+export const absoluteArtifactPathBasename = (
+  input: string,
+): string | undefined => {
+  if (ABSOLUTE_DRIVE_PATH.test(input)) return input.split(/[\\/]/u).at(-1);
+  if (input.startsWith("/")) return input.slice(input.lastIndexOf("/") + 1);
+  return undefined;
+};
+
 /** Normalize slash-separated logical names; backslashes are literal components. */
 export const normalizeArtifactPath = (input: string): string => {
-  if (
-    input.includes("\0") ||
-    input.startsWith("/") ||
-    ABSOLUTE_DRIVE_PATH.test(input)
-  )
+  if (input.includes("\0") || absoluteArtifactPathBasename(input) !== undefined)
     throw new ArtifactReaderFailure(
       "path",
       `Artifact path is absolute or unsafe: ${pathDiagnostic(input)}`,
@@ -143,7 +169,7 @@ export class ArtifactPathRegistry {
         `artifact_limits.${budget.group}.path_parts`,
         budget.maxParts,
         "count",
-        parts.length,
+        // A later, deeper path may need more; this path is a lower bound.
       );
     if (budget !== undefined) {
       let observed = this.#root;
@@ -155,7 +181,7 @@ export class ArtifactPathRegistry {
               `artifact_limits.${budget.group}.path_nodes`,
               budget.maxNodes,
               "count",
-              this.#nodeCount + parts.length - index,
+              // Paths not yet visited add nodes; the count is a lower bound.
             );
           break;
         }

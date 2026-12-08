@@ -69,6 +69,30 @@ const isCompleteLiteral = (source, token) => {
   );
 };
 
+/** @param {import("./source-tokens.d.mts").SourceToken} token */
+const opensGroup = (token) =>
+  token.opensSubstitution === true ||
+  (token.kind === "punct" && OPENERS.has(token.text));
+
+/** @param {import("./source-tokens.d.mts").SourceToken} token */
+const closesGroup = (token) =>
+  token.kind === "substitution-end" ||
+  (token.kind === "punct" && CLOSERS.has(token.text));
+
+/**
+ * A close at depth zero returns -1. Non-grouping tokens return undefined.
+ * A template substitution can close one group and open the next on the same token.
+ * @param {import("./source-tokens.d.mts").SourceToken} token
+ * @param {number} depth
+ */
+const groupDepthAfter = (token, depth) => {
+  if (closesGroup(token)) {
+    if (depth === 0) return -1;
+    return opensGroup(token) ? depth : depth - 1;
+  }
+  return opensGroup(token) ? depth + 1 : undefined;
+};
+
 const TYPE_CONTINUATIONS = new Set(["|", "&", ".", "[", "<", "=>"]);
 const TYPE_PREFIX_OPERATORS = new Set([
   "keyof",
@@ -113,26 +137,10 @@ const skipTypeAnnotation = (source, tokens, start, end, allowAsi) => {
         break;
       }
     }
-    if (token.kind === "substitution-end") {
-      if (bracketDepth === 0) break;
-      bracketDepth -= 1;
-      if (token.opensSubstitution === true) bracketDepth += 1;
-      index += 1;
-      continue;
-    }
-    if (token.opensSubstitution === true) {
-      bracketDepth += 1;
-      index += 1;
-      continue;
-    }
-    if (token.kind === "punct" && OPENERS.has(token.text)) {
-      bracketDepth += 1;
-      index += 1;
-      continue;
-    }
-    if (token.kind === "punct" && CLOSERS.has(token.text)) {
-      if (bracketDepth === 0) break;
-      bracketDepth -= 1;
+    const nextDepth = groupDepthAfter(token, bracketDepth);
+    if (nextDepth !== undefined) {
+      if (nextDepth < 0) break;
+      bracketDepth = nextDepth;
       index += 1;
       continue;
     }
@@ -217,6 +225,13 @@ const isWrappedCompleteLiteral = (source, tokens, start, end, bounded) => {
   return next === undefined || !EXPRESSION_CONTINUATIONS.has(next.text);
 };
 
+/** @param {import("./source-tokens.d.mts").SourceToken | undefined} next */
+const isOptionalMarker = (next) =>
+  isPunct(next, ":") ||
+  isPunct(next, ",") ||
+  isPunct(next, ")") ||
+  isPunct(next, "=");
+
 /**
  * Distinguishes an arrow-function return-type colon (`(): string => body : alt`)
  * from a ternary `:` (`(expr) : alt` or `(expr) : () => body`).
@@ -234,31 +249,19 @@ const isArrowReturnTypeColon = (tokens, colonIndex) => {
   if (!isPunct(tokens[colonIndex - 1], ")")) return false;
   let bracketDepth = 0;
   let angleDepth = 0;
-  let arrowIndex = -1;
-
+  let sawArrow = false;
+  let nestedTernaries = 0;
   for (let index = colonIndex + 1; index < tokens.length; index += 1) {
     const token = tokens[index];
     if (token === undefined) continue;
-    if (token.kind === "substitution-end") {
-      if (bracketDepth === 0) return false;
-      bracketDepth -= 1;
-      if (token.opensSubstitution === true) bracketDepth += 1;
+    const nextDepth = groupDepthAfter(token, bracketDepth);
+    if (nextDepth !== undefined) {
+      if (nextDepth < 0) return false;
+      bracketDepth = nextDepth;
       continue;
     }
-    if (token.opensSubstitution === true) {
-      bracketDepth += 1;
-      continue;
-    }
-    if (token.kind === "punct" && OPENERS.has(token.text)) {
-      bracketDepth += 1;
-      continue;
-    }
-    if (token.kind === "punct" && CLOSERS.has(token.text)) {
-      if (bracketDepth === 0) return false;
-      bracketDepth -= 1;
-      continue;
-    }
-    if (bracketDepth === 0) {
+    if (bracketDepth > 0) continue;
+    if (!sawArrow) {
       if (isPunct(token, "<")) {
         angleDepth += 1;
         continue;
@@ -267,68 +270,21 @@ const isArrowReturnTypeColon = (tokens, colonIndex) => {
         angleDepth -= 1;
         continue;
       }
-      if (angleDepth === 0) {
-        if (isPunct(token, "=>")) {
-          arrowIndex = index;
-          break;
-        }
-        if (
-          isPunct(token, ";") ||
-          isPunct(token, ",") ||
-          isPunct(token, "?") ||
-          isPunct(token, ":")
-        ) {
-          return false;
-        }
+      if (angleDepth > 0) continue;
+      if (isPunct(token, "=>")) {
+        sawArrow = true;
+        continue;
       }
-    }
-  }
-
-  if (arrowIndex === -1) return false;
-
-  let exprDepth = 0;
-  let nestedTernaries = 0;
-  for (let index = arrowIndex + 1; index < tokens.length; index += 1) {
-    const token = tokens[index];
-    if (token === undefined) continue;
-    if (token.kind === "substitution-end") {
-      if (exprDepth === 0) return false;
-      exprDepth -= 1;
-      if (token.opensSubstitution === true) exprDepth += 1;
-      continue;
-    }
-    if (token.opensSubstitution === true) {
-      exprDepth += 1;
-      continue;
-    }
-    if (token.kind === "punct" && OPENERS.has(token.text)) {
-      exprDepth += 1;
-      continue;
-    }
-    if (token.kind === "punct" && CLOSERS.has(token.text)) {
-      if (exprDepth === 0) return false;
-      exprDepth -= 1;
-      continue;
-    }
-    if (exprDepth > 0) continue;
-    if (isPunct(token, "?")) {
-      const next = tokens[index + 1];
-      if (
-        !isPunct(next, ":") &&
-        !isPunct(next, ",") &&
-        !isPunct(next, ")") &&
-        !isPunct(next, "=")
-      ) {
-        nestedTernaries += 1;
-      }
-      continue;
-    }
-    if (isPunct(token, ":")) {
-      if (nestedTernaries === 0) return true;
-      nestedTernaries -= 1;
-      continue;
     }
     if (isPunct(token, ";") || isPunct(token, ",")) return false;
+    if (isPunct(token, "?")) {
+      if (!sawArrow) return false;
+      if (!isOptionalMarker(tokens[index + 1])) nestedTernaries += 1;
+    } else if (isPunct(token, ":")) {
+      if (!sawArrow) return false;
+      if (nestedTernaries === 0) return true;
+      nestedTernaries -= 1;
+    }
   }
   return false;
 };
@@ -352,17 +308,18 @@ export const adhocCompletenessTernaryCount = (content) => {
   const { tokens } = tokenize(content);
   /** @type {{ qIndex: number, depth: number }[]} */
   const ternaryStack = [];
-  /** @type {boolean[]} */
-  const sawExtendsAtDepth = [false];
-  /** @type {number[]} */
-  const extendsAngleDepth = [0];
+  // Undefined means there is no active constraint at this bracket depth.
+  /** @type {(number | undefined)[]} */
+  const extendsAngleDepth = [];
   let depth = 0;
   let count = 0;
 
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
     if (token === undefined) continue;
-    if (token.kind === "substitution-end") {
+    const closing = closesGroup(token);
+    const opening = opensGroup(token);
+    if (closing) {
       while (
         ternaryStack.length > 0 &&
         /** @type {{ depth: number }} */ (ternaryStack.at(-1)).depth >= depth
@@ -370,79 +327,46 @@ export const adhocCompletenessTernaryCount = (content) => {
         ternaryStack.pop();
       }
       depth = Math.max(0, depth - 1);
-      if (token.opensSubstitution === true) {
-        depth += 1;
-        sawExtendsAtDepth[depth] = false;
-        extendsAngleDepth[depth] = 0;
-      }
-      continue;
     }
-    if (token.opensSubstitution === true) {
-      depth += 1;
-      sawExtendsAtDepth[depth] = false;
-      extendsAngleDepth[depth] = 0;
-      continue;
-    }
-    if (token.kind === "punct" && OPENERS.has(token.text)) {
-      depth += 1;
-      sawExtendsAtDepth[depth] = false;
-      extendsAngleDepth[depth] = 0;
-      continue;
-    }
-    if (token.kind === "punct" && CLOSERS.has(token.text)) {
-      while (
-        ternaryStack.length > 0 &&
-        /** @type {{ depth: number }} */ (ternaryStack.at(-1)).depth >= depth
-      ) {
-        ternaryStack.pop();
-      }
-      depth = Math.max(0, depth - 1);
-      continue;
-    }
+    if (opening) extendsAngleDepth[++depth] = undefined;
+    if (closing || opening) continue;
+    const angleDepth = extendsAngleDepth[depth];
     if (isId(token, "extends")) {
       const previous = tokens[index - 1];
       if (
         !isPunct(previous, ".") &&
         !isPunct(previous, "?.") &&
-        sawExtendsAtDepth[depth] !== true
+        angleDepth === undefined
       ) {
-        sawExtendsAtDepth[depth] = true;
         extendsAngleDepth[depth] = 0;
       }
       continue;
     }
-    if (sawExtendsAtDepth[depth] === true) {
+    if (angleDepth !== undefined) {
       if (isPunct(token, "<")) {
-        extendsAngleDepth[depth] = (extendsAngleDepth[depth] ?? 0) + 1;
+        extendsAngleDepth[depth] = angleDepth + 1;
         continue;
       }
-      if (isPunct(token, ">") && (extendsAngleDepth[depth] ?? 0) > 0) {
-        extendsAngleDepth[depth] = (extendsAngleDepth[depth] ?? 0) - 1;
+      if (isPunct(token, ">") && angleDepth > 0) {
+        extendsAngleDepth[depth] = angleDepth - 1;
         continue;
       }
-      if (isPunct(token, ",") && (extendsAngleDepth[depth] ?? 0) === 0) {
-        sawExtendsAtDepth[depth] = false;
+      if (isPunct(token, ",") && angleDepth === 0) {
+        extendsAngleDepth[depth] = undefined;
         continue;
       }
     }
     if (isPunct(token, "?")) {
-      const next = tokens[index + 1];
-      const isOptionalMarker =
-        isPunct(next, ":") ||
-        isPunct(next, ",") ||
-        isPunct(next, ")") ||
-        isPunct(next, "=");
-      const isConditionalType = sawExtendsAtDepth[depth] === true;
-      sawExtendsAtDepth[depth] = false;
-      extendsAngleDepth[depth] = 0;
-      if (!isOptionalMarker && !isConditionalType) {
+      const optional = isOptionalMarker(tokens[index + 1]);
+      const isConditionalType = angleDepth !== undefined;
+      extendsAngleDepth[depth] = undefined;
+      if (!optional && !isConditionalType) {
         ternaryStack.push({ qIndex: index, depth });
       }
       continue;
     }
     if (isPunct(token, ":")) {
-      sawExtendsAtDepth[depth] = false;
-      extendsAngleDepth[depth] = 0;
+      extendsAngleDepth[depth] = undefined;
       const open = ternaryStack.at(-1);
       if (
         open !== undefined &&
@@ -472,8 +396,7 @@ export const adhocCompletenessTernaryCount = (content) => {
       continue;
     }
     if (token.kind === "punct" && EXTENDS_BOUNDARIES.has(token.text)) {
-      sawExtendsAtDepth[depth] = false;
-      extendsAngleDepth[depth] = 0;
+      extendsAngleDepth[depth] = undefined;
     }
   }
   return count;

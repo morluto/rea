@@ -16,6 +16,7 @@ import {
 import type { BridgeMaxReplyBytes } from "../config/bridgeMaxReplyBytes.js";
 import type { BridgeMaxRequestBytes } from "../config/bridgeMaxRequestBytes.js";
 import type { JsonValue } from "../domain/jsonValue.js";
+import type { ProviderRequestCallerState } from "../domain/providerOperationHealth.js";
 import type { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import { err, type Result } from "../domain/result.js";
 
@@ -40,11 +41,27 @@ interface HopperRequestQueueOptions {
   readonly replyLimit?: BridgeMaxReplyBytes;
 }
 
+/**
+ * How far one request got toward Hopper. Only this queue moves it forward:
+ * `queued` never left REA, `sent` reached Hopper's serial bridge, and
+ * `replied` means Hopper answered.
+ */
+type HopperWireStage = "queued" | "sent" | "replied";
+
+/**
+ * Why the caller stopped waiting before Hopper answered. `settled` means the
+ * caller received Hopper's reply or a transport failure.
+ */
+type HopperCallerState = "waiting" | "settled" | HopperAbandonment["kind"];
+type HopperAbandonment =
+  | { readonly kind: "cancelled" }
+  | { readonly kind: "timed_out"; readonly timeoutMs: number };
+
 export interface HopperRequestActivity {
   readonly requestId: number;
   readonly operation: string;
   readonly elapsedMs: number;
-  readonly callerState: "waiting" | "cancelled";
+  readonly callerState: ProviderRequestCallerState;
   readonly queuedRequests: number;
 }
 
@@ -69,9 +86,8 @@ interface QueuedRequest {
   readonly progress: ProgressReporter | undefined;
   readonly resolve: (result: HopperRequestResult) => void;
   readonly onAbort: (() => void) | undefined;
-  callerState: "waiting" | "cancelled";
-  callerSettled: boolean;
-  transmitted: boolean;
+  callerState: HopperCallerState;
+  stage: HopperWireStage;
   startedAt: number | undefined;
   heartbeat: NodeJS.Timeout | undefined;
   deadline: NodeJS.Timeout | undefined;
@@ -109,22 +125,12 @@ export class HopperRequestQueue {
           ),
         ),
       );
-    if (timeoutMs === 0)
-      return Promise.resolve(
-        err(
-          new HopperTimeoutError(
-            0,
-            method,
-            id,
-            "not_started",
-            hopperOperationStage(method),
-          ),
-        ),
-      );
     return new Promise((resolve) => {
       let entry: QueuedRequest;
       const onAbort =
-        options.signal === undefined ? undefined : () => this.#cancel(entry);
+        options.signal === undefined
+          ? undefined
+          : () => this.#abandon(entry, { kind: "cancelled" });
       entry = {
         id,
         method,
@@ -136,8 +142,7 @@ export class HopperRequestQueue {
         resolve,
         onAbort,
         callerState: "waiting",
-        callerSettled: false,
-        transmitted: false,
+        stage: "queued",
         startedAt: undefined,
         heartbeat: undefined,
         deadline: undefined,
@@ -150,7 +155,7 @@ export class HopperRequestQueue {
         options.signal?.addEventListener("abort", onAbort, { once: true });
       if (timeoutMs !== undefined)
         entry.deadline = setTimeout(
-          () => this.#cancel(entry, this.#timeoutError(entry, timeoutMs)),
+          () => this.#abandon(entry, { kind: "timed_out", timeoutMs }),
           timeoutMs,
         );
       if (this.#active !== undefined || this.#queue.length > 1)
@@ -167,13 +172,13 @@ export class HopperRequestQueue {
     const entry = this.#active;
     if (entry === undefined || entry.id !== id) return false;
     this.#expireIfElapsed(entry);
+    entry.stage = "replied";
     this.#releaseWire(entry);
-    if (!entry.callerSettled)
-      this.#settleCaller(
-        entry,
-        result.ok ? result : err(withRequestContext(result.error, entry)),
-        "waiting",
-      );
+    this.#settleCaller(
+      entry,
+      result.ok ? result : err(withRequestContext(result.error, entry)),
+      "settled",
+    );
     this.#active = undefined;
     this.#drain();
     return true;
@@ -183,7 +188,7 @@ export class HopperRequestQueue {
   acceptEvent(event: HopperBridgeEvent): boolean {
     const entry = this.#active;
     if (entry === undefined || entry.id !== event.id) return false;
-    if (event.event.type === "progress" && !entry.callerSettled) {
+    if (event.event.type === "progress" && entry.callerState === "waiting") {
       if (event.event.terminal === true && entry.heartbeat !== undefined) {
         clearInterval(entry.heartbeat);
         entry.heartbeat = undefined;
@@ -207,7 +212,7 @@ export class HopperRequestQueue {
    */
   failActive(error: HopperRequestFailure): boolean {
     const active = this.#active;
-    if (active === undefined || !active.transmitted) return false;
+    if (active === undefined || active.stage !== "sent") return false;
     return this.accept(active.id, err(error));
   }
 
@@ -217,25 +222,30 @@ export class HopperRequestQueue {
     this.#active = undefined;
     if (active !== undefined) {
       this.#releaseWire(active);
-      if (!active.callerSettled)
-        this.#settleCaller(
-          active,
-          err(withRequestContext(error, active)),
-          "waiting",
-        );
+      this.#settleCaller(
+        active,
+        err(withRequestContext(error, active)),
+        "settled",
+      );
     }
     for (const entry of this.#queue.splice(0))
       this.#settleCaller(
         entry,
         err(withRequestContext(error, entry)),
-        "waiting",
+        "settled",
       );
   }
 
   /** Snapshot the one request still occupying Hopper's serial Python thread. */
   activity(): HopperRequestActivity | null {
     const active = this.#active;
-    if (active === undefined || active.startedAt === undefined) return null;
+    if (
+      active === undefined ||
+      active.startedAt === undefined ||
+      // The caller settles and the wire releases in one synchronous step.
+      active.callerState === "settled"
+    )
+      return null;
     return {
       requestId: active.id,
       operation: active.method,
@@ -263,11 +273,7 @@ export class HopperRequestQueue {
       return;
     }
     if (entry.signal?.aborted === true) {
-      this.#settleCaller(
-        entry,
-        err(hopperCancelledBySignal(entry.signal)),
-        "cancelled",
-      );
+      this.#abandon(entry, { kind: "cancelled" });
       this.#drain();
       return;
     }
@@ -277,7 +283,7 @@ export class HopperRequestQueue {
     this.#expireIfElapsed(entry);
     // A progress observer may cancel or tear down synchronously before send.
     // No native work exists yet, so it is safe to release this reserved slot.
-    if (this.#active !== entry || entry.callerSettled) {
+    if (this.#active !== entry || entry.callerState !== "waiting") {
       if (this.#active === entry) {
         this.#active = undefined;
         this.#releaseWire(entry);
@@ -286,7 +292,8 @@ export class HopperRequestQueue {
       return;
     }
     entry.heartbeat = setInterval(() => {
-      if (entry.callerSettled || entry.startedAt === undefined) return;
+      if (entry.callerState !== "waiting" || entry.startedAt === undefined)
+        return;
       const elapsed = Math.round(performance.now() - entry.startedAt);
       this.#report(
         entry,
@@ -294,7 +301,7 @@ export class HopperRequestQueue {
       );
     }, 1_000);
     try {
-      entry.transmitted = true;
+      entry.stage = "sent";
       this.send(
         {
           id: entry.id,
@@ -324,52 +331,55 @@ export class HopperRequestQueue {
     }
   }
 
-  #timeoutError(entry: QueuedRequest, timeoutMs: number): HopperTimeoutError {
-    return new HopperTimeoutError(
-      timeoutMs,
-      entry.method,
-      entry.id,
-      entry.transmitted ? "busy" : "not_started",
-      hopperOperationStage(entry.method),
-    );
-  }
-
   #expireIfElapsed(entry: QueuedRequest): boolean {
     if (
       entry.deadlineAt !== undefined &&
       entry.timeoutMs !== undefined &&
       performance.now() >= entry.deadlineAt
     )
-      this.#settleCaller(
-        entry,
-        err(this.#timeoutError(entry, entry.timeoutMs)),
-        "cancelled",
-      );
-    return entry.callerSettled;
+      this.#abandon(entry, { kind: "timed_out", timeoutMs: entry.timeoutMs });
+    return entry.callerState !== "waiting";
   }
 
-  #cancel(
-    entry: QueuedRequest,
-    error: HopperError = hopperCancelledBySignal(entry.signal),
-  ): void {
-    if (entry.callerSettled) return;
-    if (this.#active === entry) {
-      this.#settleCaller(entry, err(error), "cancelled");
-      return;
+  /**
+   * Settle a caller that stops waiting before Hopper answers. The stage the
+   * request reached decides the outcome for cancellation and deadline alike:
+   * a queued request never reached Hopper, while a sent one keeps the wire
+   * until Hopper replies and its effect is unknown.
+   */
+  #abandon(entry: QueuedRequest, reason: HopperAbandonment): void {
+    if (entry.callerState !== "waiting") return;
+    const requestSent = entry.stage === "sent";
+    if (this.#active !== entry) {
+      const index = this.#queue.indexOf(entry);
+      if (index >= 0) this.#queue.splice(index, 1);
     }
-    const index = this.#queue.indexOf(entry);
-    if (index < 0) return;
-    this.#queue.splice(index, 1);
-    this.#settleCaller(entry, err(error), "cancelled");
+    let error: HopperError;
+    switch (reason.kind) {
+      case "cancelled":
+        error = hopperCancelledBySignal(entry.signal, requestSent);
+        break;
+      case "timed_out":
+        error = new HopperTimeoutError(
+          reason.timeoutMs,
+          entry.method,
+          entry.id,
+          requestSent ? "busy" : "not_started",
+          hopperOperationStage(entry.method),
+        );
+        break;
+      default:
+        error = reason satisfies never;
+    }
+    this.#settleCaller(entry, err(error), reason.kind);
   }
 
   #settleCaller(
     entry: QueuedRequest,
     result: HopperRequestResult,
-    callerState: QueuedRequest["callerState"],
+    callerState: Exclude<HopperCallerState, "waiting">,
   ): void {
-    if (entry.callerSettled) return;
-    entry.callerSettled = true;
+    if (entry.callerState !== "waiting") return;
     entry.callerState = callerState;
     if (entry.deadline !== undefined) clearTimeout(entry.deadline);
     entry.deadline = undefined;

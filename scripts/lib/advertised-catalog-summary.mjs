@@ -94,19 +94,18 @@ export const describeSummaryChanges = (recorded, current) => {
   const lines = [];
   const before = patternSites(recorded);
   const after = patternSites(current);
+  const appendPatternChange = (pattern, present, absent, verb) => {
+    const sites = [...present].filter((site) => !absent.has(site)).sort();
+    if (sites.length > 0)
+      lines.push(
+        `${String(sites.length)} tool schemas ${verb} pattern /${pattern}/: ${names(sites)}`,
+      );
+  };
   for (const pattern of new Set([...before.keys(), ...after.keys()])) {
     const was = before.get(pattern) ?? new Set();
     const is = after.get(pattern) ?? new Set();
-    const gained = [...is].filter((site) => !was.has(site)).sort();
-    const lost = [...was].filter((site) => !is.has(site)).sort();
-    if (gained.length > 0)
-      lines.push(
-        `${String(gained.length)} tool schemas gained pattern /${pattern}/: ${names(gained)}`,
-      );
-    if (lost.length > 0)
-      lines.push(
-        `${String(lost.length)} tool schemas lost pattern /${pattern}/: ${names(lost)}`,
-      );
+    appendPatternChange(pattern, is, was, "gained");
+    appendPatternChange(pattern, was, is, "lost");
   }
   const changed = new Map();
   for (const tool of new Set([

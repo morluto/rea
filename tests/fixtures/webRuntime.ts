@@ -1,5 +1,7 @@
 import { startFakeCdpBrowser, type FakeOptions } from "./fakeCdpBrowser.js";
 import type { FakeCdpCommand } from "./fakeCdpBrowserTypes.js";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 export const runtimeSourceA = "// 🔥\r\nfunction selected(){ return 'A'; }";
 export const runtimeSourceB = "function untouched(){ return 'B'; }";
@@ -216,3 +218,22 @@ export const startNegativeColumnBrowser = () =>
           }
         : undefined,
   });
+
+/** Replay the partial Electron script event observed in both adapter suites. */
+export const partialElectronScriptOptions = (root: string): FakeOptions => ({
+  electronFileUrl: `${pathToFileURL(join(root, "index.html")).href}?next=%2Fsettings#%5Csettings`,
+  commandEvents: ({ method }) =>
+    method === "Debugger.enable"
+      ? [
+          {
+            method: "Debugger.scriptParsed",
+            sessionId: "session-1",
+            params: {
+              scriptId: "partial-script",
+              url: pathToFileURL(join(root, "app.js")).href,
+              executionContextId: 1,
+            },
+          },
+        ]
+      : undefined,
+});

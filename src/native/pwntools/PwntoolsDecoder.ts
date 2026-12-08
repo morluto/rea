@@ -1,4 +1,5 @@
 import { finalizedResult, runOwned } from "../../providers/runOwned.js";
+import { toolSetupRemediation } from "../../domain/toolSetupRemediation.js";
 import {
   capturedProviderOutput,
   providerResultDiagnostics,
@@ -588,6 +589,7 @@ export class PwntoolsDecoder<
             reply.reported_limits ?? null,
             {
               capturedOutput,
+              measuredExhaustion: true,
               remediationAction: `Review reported limits and available host memory; allocation failure alone does not prove exhaustion. ${pwntoolsBudgetRecovery(producerLimits)}`,
             },
           );

@@ -146,9 +146,10 @@ export const bindBrowserObservationTools = (
       run: (input, options) => discoverWebMcpTools(browser, input, options),
     },
     compare_web_captures: {
-      admission: "sdk",
-      ...optional,
-      run: (input) => compareWebCaptureEvidence(browser, input),
+      // The comparison admits the raw request once: inline captures parse as
+      // the comparison input, and retained references resolve first.
+      admission: "application",
+      run: (input) => compareWebCaptureEvidence(input, retention.evidenceById),
     },
     capture_web_screenshot: {
       admission: "sdk",
@@ -157,8 +158,7 @@ export const bindBrowserObservationTools = (
     },
     compare_web_screenshots: {
       admission: "sdk",
-      ...optional,
-      run: (input) => compareWebScreenshotEvidence(browser, input),
+      run: (input) => compareWebScreenshotEvidence(input),
     },
   };
 };
