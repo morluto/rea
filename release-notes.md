@@ -1254,6 +1254,7 @@
 * reuse canonical ordering for ledger unknowns ([#17657](https://github.com/morluto/rea/issues/17657)) ([85e419a](https://github.com/morluto/rea/commit/85e419a68eaf53570cbb22c596ce8b636570720e))
 * reuse complete report summary construction ([#17866](https://github.com/morluto/rea/issues/17866)) ([87b8402](https://github.com/morluto/rea/commit/87b8402710272d974be8ef072ab1b452b3e340ac))
 * reuse complete summaries in two retained views ([#17867](https://github.com/morluto/rea/issues/17867)) ([902bb1e](https://github.com/morluto/rea/commit/902bb1eb0bc305a229de5917a596d8e2824978d3))
+* reuse count and grouping helpers in trace comparison ([#18157](https://github.com/morluto/rea/issues/18157)) ([9c5b447](https://github.com/morluto/rea/commit/9c5b4473c5dc95110113a081b0e9f45f5bd13a22))
 * reuse description sample byte bound ([#17698](https://github.com/morluto/rea/issues/17698)) ([fe675dd](https://github.com/morluto/rea/commit/fe675dd3a2931a9e32334b4b11fbcb363e08d755))
 * reuse desktop selected path membership ([#17890](https://github.com/morluto/rea/issues/17890)) ([ae6d3c0](https://github.com/morluto/rea/commit/ae6d3c00e6e4201359a92e141520dd379e42b40a))
 * reuse doctor host platform probes ([#17974](https://github.com/morluto/rea/issues/17974)) ([f6afa36](https://github.com/morluto/rea/commit/f6afa366329da7b0b3a59af8f0c467ace6cb3238))
