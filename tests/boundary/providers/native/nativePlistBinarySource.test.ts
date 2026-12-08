@@ -256,8 +256,7 @@ it("refuses plutil's JSON conversion beyond the max_decode_bytes budget", async 
 it("refuses plutil's XML conversion beyond the max_decode_bytes budget", async () => {
   const { root, path } = await utf32PlistPath();
   // An unsafe integral literal asks the XML conversion for number types.
-  const converted =
-    "<plist><dict>".padEnd(2048, " ") + "</dict></plist>";
+  const converted = "<plist><dict>".padEnd(2048, " ") + "</dict></plist>";
   const convertedBytes = Buffer.byteLength(converted);
   const runner = new ConvertRunner({
     json: '{"n": 9007199254740993}',
@@ -288,7 +287,10 @@ it("names the fixed binary plist nesting allowance instead of host memory", asyn
     limit: MAX_JSON_DEPTH - 3,
     unit: "levels",
   };
-  const limits = { boundary: "plist-nesting-depth", maximum: MAX_JSON_DEPTH - 3 };
+  const limits = {
+    boundary: "plist-nesting-depth",
+    maximum: MAX_JSON_DEPTH - 3,
+  };
   const { root, path } = await binaryPath();
   await writeFile(path, buildBinary(nested(MAX_JSON_DEPTH - 1)));
   const runner = new BinaryNativeRunner({

@@ -26,9 +26,8 @@ export const NATIVE_PLIST_BUDGETS = {
     unit: "bytes",
   },
 } as const satisfies Record<string, ParameterBudget>;
-export type NativePlistBudget = keyof typeof NATIVE_PLIST_BUDGETS;
+type NativePlistBudget = keyof typeof NATIVE_PLIST_BUDGETS;
 
 /** The per-call budget that stopped a plist inspection. */
-export const nativePlistBudgetLimit = parameterBudgetLimitFor(
-  NATIVE_PLIST_BUDGETS,
-);
+export const nativePlistBudgetLimit =
+  parameterBudgetLimitFor(NATIVE_PLIST_BUDGETS);

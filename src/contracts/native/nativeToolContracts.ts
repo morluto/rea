@@ -182,9 +182,7 @@ export const NATIVE_MACOS_TOOL_CONTRACTS = [
       ).describe("Maximum plist bytes to read (default 64 MiB)"),
       max_decode_bytes: parameterBudgetSchema(
         NATIVE_PLIST_BUDGETS.max_decode_bytes,
-      ).describe(
-        "Maximum decoded plist representation bytes (default 64 MiB)",
-      ),
+      ).describe("Maximum decoded plist representation bytes (default 64 MiB)"),
       native_command_timeout_ms: nativeCommandTimeoutField,
     }),
   ),
