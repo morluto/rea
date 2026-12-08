@@ -196,6 +196,7 @@
 * **firmware:** keep literal-pool constants that competing SVD peripherals cover ([505fc0c](https://github.com/morluto/rea/commit/505fc0cdb79b89bc0fb179d399b49ee5e5adbac8))
 * **firmware:** name a phandle two nodes declare instead of resolving it silently ([#14119](https://github.com/morluto/rea/issues/14119)) ([bbc3699](https://github.com/morluto/rea/commit/bbc369979b3126e8ee311460fe1a92879055b0cf))
 * **firmware:** recheck decoded member source on completion ([#15211](https://github.com/morluto/rea/issues/15211)) ([78c6d4c](https://github.com/morluto/rea/commit/78c6d4c5a862c8cad8fd74cb74d5bf10bb522731))
+* **firmware:** stop classifying arm64 SRAM globals as MMIO ([#16918](https://github.com/morluto/rea/issues/16918)) ([44c8b35](https://github.com/morluto/rea/commit/44c8b358d396e90c47bf6133ddd932badd412549)), refs [#16909](https://github.com/morluto/rea/issues/16909)
 * **fit:** account for legacy external devicetree alignment ([68a7ab7](https://github.com/morluto/rea/commit/68a7ab70cfe2cde8470906dfb9d542172e99756a))
 * **fit:** report bytes after the image data as unknown coverage ([c75b676](https://github.com/morluto/rea/commit/c75b6766376fd3adbc5bc72785e7801c2407c5e8)), refs [#16230](https://github.com/morluto/rea/issues/16230)
 * **fit:** require exact external image padding ([46e92e2](https://github.com/morluto/rea/commit/46e92e2b64b4c7e870d51056b9e7e5fecf734f54))
