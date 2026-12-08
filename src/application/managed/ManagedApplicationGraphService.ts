@@ -22,6 +22,7 @@ import {
 } from "../../domain/managed/managedApplicationGraph.js";
 import { ok, type Result } from "../../domain/result.js";
 import { MANAGED_WORKFLOW_PROVIDER } from "../../domain/investigationProviders.js";
+import { managedInferenceObservation } from "./ManagedWorkflowEvidence.js";
 
 const OPERATION = "project_managed_application_graph" as const;
 
@@ -103,13 +104,7 @@ const createManagedApplicationGraphEvidence = (
         managed_native_boundaries_evidence_id:
           input.boundaries?.evidence.evidence_id ?? null,
       },
-      result,
-      rawResult: null,
-      confidence: "inferred",
-      authority: "analyst-inference",
-      environment: null,
-      limitations: result.limitations,
-      evidenceLinks: result.evidence_links,
+      ...managedInferenceObservation(result),
     },
     { immutable: true },
   );
