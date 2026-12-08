@@ -1543,6 +1543,7 @@
 * share retained native summary projection ([#18198](https://github.com/morluto/rea/issues/18198)) ([e4e0914](https://github.com/morluto/rea/commit/e4e0914802d8ecd013af43a2d3fb0f8eec91865c))
 * share retained source-map grouping keys ([#17741](https://github.com/morluto/rea/issues/17741)) ([70581c4](https://github.com/morluto/rea/commit/70581c41e6e0f0a9e00f293b302b8e75a237f244))
 * share retained summary view admission and parsing ([#18056](https://github.com/morluto/rea/issues/18056)) ([dfb49c0](https://github.com/morluto/rea/commit/dfb49c0897719bc8cd555151a13fb1271ab6fd2a))
+* share retained trace summary projection ([#18199](https://github.com/morluto/rea/issues/18199)) ([29b93d8](https://github.com/morluto/rea/commit/29b93d80cf30c416011ba8acf266e1d4ab38603f))
 * share retained UTF-16 text copying ([#17939](https://github.com/morluto/rea/issues/17939)) ([be94147](https://github.com/morluto/rea/commit/be94147d447693ddc3d8d3d65bb397057609efe1))
 * share RISC-V load preparation checks ([#18048](https://github.com/morluto/rea/issues/18048)) ([af8c039](https://github.com/morluto/rea/commit/af8c03905589ad7feff1a6e1f36be6ce0cafaaba))
 * share runtime mapping path classification ([#17991](https://github.com/morluto/rea/issues/17991)) ([e34ec50](https://github.com/morluto/rea/commit/e34ec50ec5c86f681cf6f86c1c12494c82a6c8d3))
