@@ -13,6 +13,10 @@ import type {
   TruncatedExtent,
 } from "./targetFailure.js";
 
+export const matchesMagic = (prefix: Uint8Array, magic: Uint8Array): boolean =>
+  prefix.length >= magic.length &&
+  magic.every((byte, index) => prefix[index] === byte);
+
 /** Return whether the leading bytes begin with the 4-byte ELF magic (`\x7fELF`). */
 export const hasElfMagic = (bytes: Uint8Array): boolean =>
   bytes.length >= 4 &&
@@ -69,6 +73,18 @@ export class BinaryFormatFailure extends ParseFailureError<FormatTargetFailureKi
     return this.failure.kind === "unsupported" && this.failure.undecodedContent;
   }
 }
+
+/** Reject a malformed native structure without more specific source facts. */
+export function rejectMalformedBinary(message: string): never {
+  throw new BinaryFormatFailure("malformed", message);
+}
+
+/** Convert a native field only when the host can represent it exactly. */
+export const exactBinaryNumber = (value: bigint, label: string): number => {
+  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
+    rejectMalformedBinary(`${label} exceeds exact host precision`);
+  return Number(value);
+};
 
 /** A missing file span is a candidate miss; conflicting owners are malformed. */
 export class BinaryMappingFailure extends BinaryFormatFailure {
@@ -253,6 +269,24 @@ export type ImageSection = {
     }
 );
 
+/**
+ * Whether a section declares that it holds machine instructions: ELF
+ * SHF_EXECINSTR, PE IMAGE_SCN_CNT_CODE or IMAGE_SCN_MEM_EXECUTE, or a Mach-O
+ * S_ATTR_PURE_INSTRUCTIONS or S_ATTR_SOME_INSTRUCTIONS attribute.
+ */
+export const imageSectionHoldsInstructions = (
+  section: ImageSection,
+): boolean => {
+  switch (section.format) {
+    case "elf":
+      return (section.flags & 0x4n) !== 0n;
+    case "pe":
+      return (section.characteristics & 0x20000020) !== 0;
+    case "macho":
+      return (section.flags & 0x80000400) !== 0;
+  }
+};
+
 /** Declared PT_DYNAMIC location, before consumer-specific admission. */
 export interface ElfDynamicSegment {
   readonly offset: bigint;
@@ -380,14 +414,23 @@ export const readInt64At = (
   bytes: Uint8Array,
   offset: number,
   little: boolean,
-): bigint => {
-  const lo = readUint32At(bytes, little ? offset : offset + 4, little);
-  const hi = readInt32At(bytes, little ? offset + 4 : offset, little);
-  return (BigInt(hi) << 32n) | BigInt(lo);
-};
+): bigint => BigInt.asIntN(64, readUint64At(bytes, offset, little));
 
 /** Reader that checks every structural range before decoding numeric fields. */
 export class BinaryReader {
+  /** Wrap exactly this byte span without copying. */
+  static fromView(
+    bytes: Uint8Array,
+    little: boolean,
+    format: string,
+  ): BinaryReader {
+    return new BinaryReader(
+      Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+      little,
+      format,
+    );
+  }
+
   constructor(
     readonly bytes: Buffer,
     readonly little: boolean,

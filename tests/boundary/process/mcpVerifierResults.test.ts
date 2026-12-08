@@ -350,19 +350,21 @@ it("decodes Ghidra verifier replies by operation and propagates call failures", 
   const evidence = ghidraEvidence();
   let response: unknown;
   const callTool = vi.fn(async () => response);
-  const options = { timeout: 240_000 };
+  const options = { timeout: 240_000, signal: new AbortController().signal };
   const operations = createGhidraVerifierMcpOperations(
     { connect: vi.fn(), callTool },
     options,
   );
   const decode = vi.fn(requireMcpAnalysisEvidenceOrSessionResult);
-  const call = operations.decodedCall(decode);
+  const beforeCall = vi.fn();
+  const call = operations.decodedCall(decode, beforeCall);
   response = { ...textReply(evidence), structuredContent: evidence };
   await expect(call("address_name")).resolves.toEqual(evidence);
   expect(callTool).toHaveBeenCalledWith(
     { name: "address_name", arguments: {} },
     options,
   );
+  expect(beforeCall).toHaveBeenCalledBefore(callTool);
   expect(decode).toHaveBeenCalledWith(response, "address_name");
   const args = { address: "0x401000" };
   await expect(
@@ -396,6 +398,15 @@ it("decodes Ghidra verifier replies by operation and propagates call failures", 
   callTool.mockRejectedValueOnce(failure);
   decode.mockClear();
   await expect(call("address_name")).rejects.toBe(failure);
+  expect(decode).not.toHaveBeenCalled();
+
+  const interrupted = new Error("verifier interrupted");
+  beforeCall.mockImplementationOnce(() => {
+    throw interrupted;
+  });
+  callTool.mockClear();
+  await expect(call("address_name")).rejects.toBe(interrupted);
+  expect(callTool).not.toHaveBeenCalled();
   expect(decode).not.toHaveBeenCalled();
 });
 

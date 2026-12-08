@@ -31,7 +31,7 @@ import {
 import {
   analysisViewCoverageSchema,
   boundedViewLimitations,
-  pageViewCoverage,
+  selectedViewPage,
 } from "./analysisViewCoverage.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import { pickFields, selectViewRows, filterSet } from "./selectViewRows.js";
@@ -185,25 +185,15 @@ const candidateIndices = <Row extends object>(
     index = built;
     indexes.set(key, index);
   }
-  return collectCandidateIndices(index, filter);
-};
-
-const collectCandidateIndices = (
-  indexMap: ReadonlyMap<string, readonly number[]>,
-  filter: ReadonlySet<string>,
-): readonly number[] => {
-  if (filter.size === 1) {
-    const only = filter.values().next().value;
-    const list = only === undefined ? undefined : indexMap.get(only);
-    return list ?? [];
+  if (filter.size === 1) return index.get(filter.values().next().value!) ?? [];
+  // A row belongs to one bucket for this field, and the filter keys are unique.
+  const indices: number[] = [];
+  for (const value of filter) {
+    const positions = index.get(value);
+    if (positions !== undefined)
+      for (const position of positions) indices.push(position);
   }
-  const seen = new Set<number>();
-  for (const key of filter) {
-    const list = indexMap.get(key);
-    if (list === undefined) continue;
-    for (let i = 0; i < list.length; i += 1) seen.add(list[i]!);
-  }
-  return [...seen].sort((left, right) => left - right);
+  return indices.sort((left, right) => left - right);
 };
 
 const selectIndexedRows = <
@@ -232,14 +222,13 @@ const selectIndexedRows = <
       return value !== null && allowed.has(value);
     });
   const candidates = candidateIndices(report, rows, key, filter);
-  if (candidates === undefined)
-    return selectViewRows(rows, view, matches, project);
   // Exact index hits already supply the total unless another filter applies.
   return selectViewRows(
-    candidates,
+    rows,
     view,
-    filters.length > 1 ? (index) => matches(rows[index]!) : undefined,
-    (index) => project(rows[index]!),
+    candidates === undefined || filters.length > 1 ? matches : undefined,
+    project,
+    candidates,
   );
 };
 
@@ -418,13 +407,6 @@ export const projectPlaywrightTraceView = (
     },
   );
   if (!fitted.ok) return fitted;
-  return ok({
-    ...page,
-    items: selected.rows.slice(0, fitted.value.rows.length),
-    coverage: pageViewCoverage(
-      view.offset,
-      fitted.value.rows.length,
-      selected.total,
-    ),
-  });
+  selected.rows.length = fitted.value.rows.length;
+  return ok({ ...page, ...selectedViewPage(view.offset, selected) });
 };

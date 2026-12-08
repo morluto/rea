@@ -1,9 +1,11 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import { erlangBeamSchema, type ErlangBeam } from "../erlang/beam.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
+  completeDelivery,
+  summaryDelivery,
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
@@ -11,12 +13,15 @@ import {
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
-  boundedViewLimitations,
-  completeWithinViewCoverage,
+  artifactReportContext,
   selectedViewPage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
-import { filterSet, selectViewRows } from "./selectViewRows.js";
+import {
+  filterSet,
+  pickSourceOrderedFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 
 const atom = erlangBeamSchema.shape.atoms.unwrap().element;
 const exported = erlangBeamSchema.shape.exports.unwrap().element;
@@ -89,14 +94,10 @@ export const erlangBeamSummarySchema = erlangBeamSchema
     }),
     limitation_count: count,
   });
-export const erlangBeamCompleteDeliveryShape = {
-  detail: z.literal("complete").optional().default("complete"),
-  view: z.never().exactOptional(),
-};
-export const erlangBeamSummaryDeliveryShape = {
-  detail: z.literal("summary"),
-  view: erlangBeamViewRequestSchema.exactOptional(),
-};
+export const erlangBeamCompleteDeliveryShape = completeDelivery();
+export const erlangBeamSummaryDeliveryShape = summaryDelivery(
+  erlangBeamViewRequestSchema,
+);
 const readReport = createAnalysisViewResultReader(erlangBeamSchema);
 type Table = "atoms" | "exports" | "imports" | "lambdas" | "chunks";
 type Row = NonNullable<ErlangBeam[Table]>[number];
@@ -110,14 +111,8 @@ const selectRows = (source: readonly Row[], view: BeamView) => {
     view.collection === "imports" ? view.modules : undefined,
   );
   const fields = filterSet<string>(view.fields);
-  const project = (row: Row, source_index: number) => ({
-    ...Object.fromEntries(
-      Object.entries(row).filter(
-        ([key]) => fields === undefined || fields.has(key),
-      ),
-    ),
-    source_index,
-  });
+  const project = (row: Row, source_index: number): { source_index: number } =>
+    Object.assign(pickSourceOrderedFields(row, fields), { source_index });
   const matches =
     names === undefined && modules === undefined
       ? undefined
@@ -162,27 +157,16 @@ export const projectErlangBeamView = (
     limitation_count: limitations.length,
   };
   const shared = {
-    ...viewParentIdentity(parent, "inspect_erlang_beam"),
-    artifact: {
-      path: identity.artifact.path,
-      sha256: identity.artifact.sha256,
-    },
-    limitations: boundedViewLimitations(parent, limitations),
-    unknowns: (["atoms", "exports", "imports", "lambdas"] as const)
-      .filter((key) => summary.counts[key] === null)
+    ...artifactReportContext(parent, "inspect_erlang_beam", parsed.value),
+    unknowns: Object.entries(summary.counts)
+      .filter(([, count]) => count === null)
       .map(
-        (key) =>
+        ([key]) =>
           `No ${key} table was decoded; runtime absence is not established.`,
       ),
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      summary,
-      coverage: completeWithinViewCoverage(chunks.length),
-    });
+    return completeSummaryView(shared, view, summary, summary.counts.chunks);
   const rows = parsed.value[view.collection];
   const { items, coverage } =
     rows === null

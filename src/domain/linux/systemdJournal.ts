@@ -153,8 +153,8 @@ const unsupported = (message: string): RegionDecodeFailure => ({
 });
 
 /** A 16-byte hexadecimal spelling of a 128-bit id; zeros stay distinguishable from all-ones. */
-const formatId128 = (bytes: Uint8Array): string =>
-  Buffer.from(bytes).toString("hex");
+const readId128 = (bytes: Uint8Array, offset: number): string =>
+  Buffer.from(bytes.subarray(offset, offset + 16)).toString("hex");
 
 const flagNames = (
   raw: number,
@@ -194,6 +194,13 @@ export const hasSystemdJournalHeader = (prefix: Uint8Array): boolean =>
  * `Number.MAX_SAFE_INTEGER` cannot be held exactly, so the ceiling is reported
  * and the field name is recorded rather than claiming an exact source value.
  */
+const journalFields = (bytes: Uint8Array, length = bytes.byteLength) =>
+  new BinaryReader(
+    Buffer.from(bytes.buffer, bytes.byteOffset, length),
+    true,
+    "systemd-journal",
+  );
+
 const readUint64 = (
   view: BinaryReader,
   offset: number,
@@ -225,35 +232,28 @@ const readFlagFacts = (view: BinaryReader) => {
 };
 
 const readIdFacts = (bytes: Uint8Array, compatibleFlags: number) => ({
-  file_id: formatId128(bytes.subarray(HEADER.fileId, HEADER.fileId + 16)),
-  machine_id: formatId128(
-    bytes.subarray(HEADER.machineId, HEADER.machineId + 16),
-  ),
+  file_id: readId128(bytes, HEADER.fileId),
+  machine_id: readId128(bytes, HEADER.machineId),
   // Bytes 56-71 are the legacy boot id unless `tail-entry-boot-id` is set.
   // Both readings keep the source value; only which name it carries changes.
   tail_entry_boot_id:
     (compatibleFlags & COMPATIBLE_TAIL_ENTRY_BOOT_ID) !== 0
-      ? formatId128(
-          bytes.subarray(HEADER.tailEntryBootId, HEADER.tailEntryBootId + 16),
-        )
+      ? readId128(bytes, HEADER.tailEntryBootId)
       : null,
   boot_id:
     (compatibleFlags & COMPATIBLE_TAIL_ENTRY_BOOT_ID) !== 0
       ? null
-      : formatId128(
-          bytes.subarray(HEADER.tailEntryBootId, HEADER.tailEntryBootId + 16),
-        ),
-  seqnum_id: formatId128(bytes.subarray(HEADER.seqnumId, HEADER.seqnumId + 16)),
+      : readId128(bytes, HEADER.tailEntryBootId),
+  seqnum_id: readId128(bytes, HEADER.seqnumId),
 });
 
 /** Facts for a header too short to anchor its object area; only what was read holds. */
 const unanchoredHeader = (
   view: BinaryReader,
-  bytes: Uint8Array,
   declaredHeaderSize: number,
 ): JournalHeaderFacts => ({
   ...readFlagFacts(view),
-  ...readIdFacts(bytes, view.u32(HEADER.compatibleFlags)),
+  ...readIdFacts(view.bytes, view.u32(HEADER.compatibleFlags)),
   // The state byte sits inside the probe, so it is observed even here.
   state: readState(view),
   header_size: declaredHeaderSize,
@@ -289,7 +289,6 @@ const unanchoredHeader = (
 /** Every header field inside `declaredHeaderSize`; later fields stay absent. */
 const readHeaderFacts = (
   view: BinaryReader,
-  bytes: Uint8Array,
   declaredHeaderSize: number,
 ): JournalHeaderFacts => {
   const overflowed: string[] = [];
@@ -303,7 +302,7 @@ const readHeaderFacts = (
   const flags = readFlagFacts(view);
   return {
     ...flags,
-    ...readIdFacts(bytes, flags.compatible_flags),
+    ...readIdFacts(view.bytes, flags.compatible_flags),
     state: readState(view),
     header_size: declaredHeaderSize,
     arena_size: u64(HEADER.arenaSize, "arena_size"),
@@ -486,14 +485,9 @@ class JournalScanner {
 
   /** Decide how much of the header this file declares, or stop the walk. */
   #resolveHeaderTarget(): void {
-    const view = new BinaryReader(
-      Buffer.from(
-        this.#headerBytes.buffer,
-        this.#headerBytes.byteOffset,
-        JOURNAL_HEADER_SIZE_PROBE_BYTES,
-      ),
-      true,
-      "systemd-journal",
+    const view = journalFields(
+      this.#headerBytes,
+      JOURNAL_HEADER_SIZE_PROBE_BYTES,
     );
     const declared = view.word(HEADER.headerSize, 64);
     if (!isUsableHeaderSize(declared, this.#fileBytes)) {
@@ -502,7 +496,6 @@ class JournalScanner {
       );
       this.#header = unanchoredHeader(
         view,
-        this.#headerBytes,
         declared > BigInt(Number.MAX_SAFE_INTEGER)
           ? Number.MAX_SAFE_INTEGER
           : Number(declared),
@@ -514,34 +507,9 @@ class JournalScanner {
   }
 
   #finishHeader(): void {
-    const declared = readUint64(
-      new BinaryReader(
-        Buffer.from(
-          this.#headerBytes.buffer,
-          this.#headerBytes.byteOffset,
-          this.#headerBytes.byteLength,
-        ),
-        true,
-        "systemd-journal",
-      ),
-      HEADER.headerSize,
-      "header_size",
-      [],
-    );
-    const view = new BinaryReader(
-      Buffer.from(
-        this.#headerBytes.buffer,
-        this.#headerBytes.byteOffset,
-        this.#headerTarget,
-      ),
-      true,
-      "systemd-journal",
-    );
-    const header = readHeaderFacts(
-      view,
-      this.#headerBytes.subarray(0, this.#headerTarget),
-      declared,
-    );
+    const view = journalFields(this.#headerBytes, this.#headerTarget);
+    const declared = readUint64(view, HEADER.headerSize, "header_size", []);
+    const header = readHeaderFacts(view, declared);
     this.#header = header;
     // Zero is a known arena size (an empty arena), not an absent one, so every
     // read header bounds its objects; an overflowed size is not exact.
@@ -604,15 +572,7 @@ class JournalScanner {
       this.#phase = "closed";
       return;
     }
-    const view = new BinaryReader(
-      Buffer.from(
-        this.#objectHeader.buffer,
-        this.#objectHeader.byteOffset,
-        this.#objectHeader.byteLength,
-      ),
-      true,
-      "systemd-journal",
-    );
+    const view = journalFields(this.#objectHeader);
     const rawType = view.bytes[0]!;
     const flags = view.bytes[1]!;
     /** An object's declared size counts its own 16-byte header. */

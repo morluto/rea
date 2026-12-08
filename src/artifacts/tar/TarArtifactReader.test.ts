@@ -30,8 +30,16 @@ import {
   tarFixture,
   tarHeader,
   tarMembers,
+  writeTarChecksum,
   type TarFixtureMember,
 } from "./tar.fixture.js";
+
+const gnuLongNameMember = (path: string): TarFixtureMember => ({
+  name: "././@LongLink",
+  type: "L",
+  data: `${path}\u0000`,
+  dialect: "gnu",
+});
 
 const write = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-tar-", name, bytes);
@@ -167,12 +175,7 @@ describe.each([
     const members: TarFixtureMember[] = [
       { name: "ignored", data: "pax", pax: { path: "pax/ünïcode.txt" } },
       { name: "short", data: "prefixed", prefix: "deep/prefix" },
-      {
-        name: "././@LongLink",
-        type: "L",
-        data: `${long}\u0000`,
-        dialect: "gnu",
-      },
+      gnuLongNameMember(long),
       { name: long.slice(0, 99), data: "gnu-long", dialect: "gnu" },
     ];
     const result = await read(build(members));
@@ -325,12 +328,7 @@ describe.each([
           pax: { size: "512" },
         },
         { name: "a.txt", data: "a" },
-        {
-          name: "././@LongLink",
-          type: "L",
-          data: `${longDir}\u0000`,
-          dialect: "gnu",
-        },
+        gnuLongNameMember(longDir),
         // A NUL typeflag is a directory only through its resolved name.
         { name: "truncated", type: "\u0000", dialect: "gnu", size: 512 },
         { name: "b.txt", data: "b" },
@@ -537,15 +535,6 @@ describe("tar extraction", () => {
   });
 });
 
-/** Rewrite a header's checksum after editing its fields. */
-const rechecksum = (block: Buffer): Buffer => {
-  block.fill(0x20, 148, 156);
-  let sum = 0;
-  for (const byte of block) sum += byte;
-  block.write(`${sum.toString(8).padStart(6, "0")}\u0000 `, 148, "latin1");
-  return block;
-};
-
 const end = Buffer.alloc(1024);
 
 describe("tar header edge cases", () => {
@@ -559,7 +548,7 @@ describe("tar header edge cases", () => {
     extension[504] = 0;
     const result = await read(
       Buffer.concat([
-        rechecksum(sparse),
+        writeTarChecksum(sparse),
         extension,
         Buffer.alloc(512, 0x73),
         tarMembers([{ name: "after.txt", data: "after" }]),
@@ -577,7 +566,7 @@ describe("tar header edge cases", () => {
     const header = tarHeader({ name: "x" }, 1);
     header[0] = 0x80;
     const result = await read(
-      Buffer.concat([rechecksum(header), Buffer.alloc(512, 0x61), end]),
+      Buffer.concat([writeTarChecksum(header), Buffer.alloc(512, 0x61), end]),
     );
     expect(result.entries[0]?.path).toBe("\u0080");
     expect(result.entries[0]?.limitations).toEqual([
@@ -944,7 +933,7 @@ describe("tar header edge cases", () => {
     const header = tarHeader({ name: "old.txt", dialect: "gnu" }, 1);
     header.fill(0xff, 136, 148);
     const result = await read(
-      Buffer.concat([rechecksum(header), Buffer.alloc(512, 0x61), end]),
+      Buffer.concat([writeTarChecksum(header), Buffer.alloc(512, 0x61), end]),
     );
     expect(result.entries.map((entry) => entry.path)).toEqual(["old.txt"]);
     expect(result.entries[0]?.formatMetadata).toMatchObject({ mtime: -1 });
@@ -1021,7 +1010,7 @@ describe("tar header edge cases", () => {
     const result = await read(
       Buffer.concat([
         tarMembers([{ name: "a.txt", data: "a" }]),
-        rechecksum(big),
+        writeTarChecksum(big),
         end,
       ]),
     );
@@ -1096,19 +1085,9 @@ describe("tar header edge cases", () => {
     const longDir = `${"d/".repeat(60)}dir/`;
     const result = await read(
       tarFixture([
-        {
-          name: "././@LongLink",
-          type: "L",
-          data: `${longDir}\u0000`,
-          dialect: "gnu",
-        },
+        gnuLongNameMember(longDir),
         { name: "./", type: "5", dialect: "gnu" },
-        {
-          name: "././@LongLink",
-          type: "L",
-          data: `${longDir}historic/\u0000`,
-          dialect: "gnu",
-        },
+        gnuLongNameMember(`${longDir}historic/`),
         { name: "truncated", type: "\u0000", dialect: "gnu" },
       ]),
     );

@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
@@ -24,8 +25,7 @@ import {
 } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
-  pageViewCoverage,
+  byteBoundedItemsPage,
 } from "./analysisViewCoverage.js";
 import {
   ownedView,
@@ -275,13 +275,7 @@ export const projectAndroidReferencesView = (
     ],
   };
   if (admitted.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view: admitted,
-      summary: summarize(trace),
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, admitted, summarize(trace));
   const view = admitted;
   const { references, engine: _engine, ...target } = trace;
   const context = {
@@ -305,14 +299,7 @@ export const projectAndroidReferencesView = (
     page: Result<ByteBoundedRows<Row>, AnalysisResourceConstraintError>,
   ) => {
     if (!page.ok) return page;
-    const { rows: items, byte_limited, total } = page.value;
-    return ok({
-      ...context,
-      ...header,
-      items,
-      byte_limited,
-      coverage: pageViewCoverage(view.offset, items.length, total),
-    });
+    return ok(byteBoundedItemsPage({ ...context, ...header }, page.value));
   };
   return view.facet === "top-classes"
     ? finish({ facet: view.facet, view }, topClassesPage(trace, view, owner))

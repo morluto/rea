@@ -1,3 +1,4 @@
+import { addToMapSet } from "./addToMapSet.js";
 import { appendToMapList } from "./appendToMapList.js";
 import { InvalidResidualUnknownGraphError } from "./residualUnknownGraphError.js";
 import { withEvidenceSubjectDeclaration } from "./evidenceSubject.js";
@@ -231,11 +232,7 @@ export const evidenceBundleForTarget = (
       ),
     );
     relationships.set(id, relatedIds);
-    for (const relatedId of relatedIds) {
-      const references = dependents.get(relatedId) ?? new Set<string>();
-      references.add(id);
-      dependents.set(relatedId, references);
-    }
+    for (const relatedId of relatedIds) addToMapSet(dependents, relatedId, id);
   }
   const pending: string[] = [];
   for (const [id, relatedIds] of relationships)

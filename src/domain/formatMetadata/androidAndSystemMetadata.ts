@@ -453,7 +453,9 @@ export type AndroidDtboEntryMetadata = z.infer<
 /** Raw source bytes of an auditd token that is not valid UTF-8. */
 const auditdHex = z.string().regex(/^(?:[0-9a-f]{2})+$/u);
 const auditdTypeCount = z.strictObject({
+  /** UTF-8 label, lossy only when the raw type_hex is present. */
   type: z.string(),
+  /** Original label bytes when they are not valid UTF-8. */
   type_hex: auditdHex.exactOptional(),
   count: offset,
 });
@@ -479,9 +481,12 @@ export const auditdLogMetadataSchema = z.strictObject({
   malformed_lines: z
     .array(
       z.strictObject({
+        /** 1-based source line, as counted by the reader. */
         line: offset,
         reason: z.string(),
+        /** A bounded excerpt of the offending text. */
         excerpt: z.string(),
+        /** Raw excerpt bytes when they are not valid UTF-8. */
         excerpt_hex: auditdHex.exactOptional(),
       }),
     )
@@ -493,8 +498,11 @@ export const auditdLogMetadataSchema = z.strictObject({
   events: z
     .array(
       z.strictObject({
+        /** Join identity: node bytes, with percent signs and bytes outside printable ASCII escaped, then seconds, milliseconds and serial. */
         event_id: z.string(),
+        /** UTF-8 host or null when unqualified. Lossy only when node_hex is present. */
         node: z.string().nullable(),
+        /** Original host bytes when they are not valid UTF-8. */
         node_hex: auditdHex.exactOptional(),
         event_seconds: offset,
         event_millis: offset,
@@ -503,15 +511,20 @@ export const auditdLogMetadataSchema = z.strictObject({
         record_types: z
           .array(auditdTypeCount)
           .max(AUDITD_INLINE_EVENT_TYPE_LIMIT),
+        /** Distinct labels omitted by retention or display caps. Their records still count in record_count. */
         record_types_omitted: offset,
+        /** False when the omitted-label count is a lower bound. */
         record_types_omitted_exact: z.boolean(),
         first_line: offset,
         last_line: offset,
+        /** Record types this event repeats with the same item index. */
         duplicate_record_count: offset,
+        /** A record for this event appeared after a later event started. */
         interleaved: z.boolean(),
       }),
     )
     .max(AUDITD_INLINE_EVENT_LIMIT),
+  /** Events absent from the sample. Count bounds also apply to this difference. */
   omitted_events: offset,
   trailing_bytes: offset,
 });

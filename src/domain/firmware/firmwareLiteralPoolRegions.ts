@@ -6,15 +6,16 @@ import {
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
-  parseXmlDocumentWithinNodeLimit,
   xmlChildrenNamed,
   xmlFirstChildNamed,
   xmlFirstChildTrimmedText,
 } from "../xmlDocument.js";
+import { readSvdDeviceElement } from "./firmwareSvdXml.js";
 import {
   DEFAULT_SVD_XML_NODES,
   formatHexAddress,
   MAX_SVD_XML_NODES,
+  stripSvdLeadingZeros,
   type FirmwareLiteralPoolArchitecture,
   type FirmwareMmioRegionKind,
 } from "./firmwareMmio.js";
@@ -72,32 +73,27 @@ interface RelativeSpanDescriptor {
   readonly stride: number;
 }
 
-type SvdRegItemTemplate =
+type SvdRegItemTemplate = {
+  readonly name: string | null;
+  readonly derivedFrom: string | null;
+  readonly relOffset: number;
+  readonly ownSizeBits: number | null;
+  readonly dimIndex: string | null;
+  readonly expandedFrames: bigint;
+  readonly hasDerivedRef: boolean;
+} & (
   | {
       readonly kind: "register";
-      readonly name: string | null;
-      readonly derivedFrom: string | null;
-      readonly relOffset: number;
-      readonly ownSizeBits: number | null;
       readonly dim: number | null;
       readonly dimIncrement: number | null;
-      readonly dimIndex: string | null;
-      readonly expandedFrames: bigint;
-      readonly hasDerivedRef: boolean;
     }
   | {
       readonly kind: "cluster";
-      readonly name: string | null;
-      readonly derivedFrom: string | null;
-      readonly relOffset: number;
-      readonly ownSizeBits: number | null;
       readonly dim: number;
       readonly dimIncrement: number;
-      readonly dimIndex: string | null;
       readonly children: readonly SvdRegItemTemplate[];
-      readonly expandedFrames: bigint;
-      readonly hasDerivedRef: boolean;
-    };
+    }
+);
 
 interface RawSvdPeripheral {
   readonly name: string;
@@ -112,23 +108,15 @@ interface RawSvdPeripheral {
 const CLASSIFICATION_CACHE_CAPACITY = 65_536;
 const SVD_COOPERATIVE_STEP = 16_384;
 
-const stripLeadingZeros = (digits: string): string => {
-  let idx = 0;
-  while (idx < digits.length - 1 && digits.charCodeAt(idx) === 0x30) {
-    idx += 1;
-  }
-  return digits.slice(idx);
-};
-
 const parseUnsigned32 = (raw: string): number | null => {
   const normalized = raw.trim();
   let parsed = Number.NaN;
   if (/^0x[0-9a-fA-F]+$/u.test(normalized)) {
-    const sig = stripLeadingZeros(normalized.slice(2));
+    const sig = stripSvdLeadingZeros(normalized.slice(2));
     if (sig.length > 8) return null;
     parsed = Number.parseInt(sig, 16);
   } else if (/^[0-9]+$/u.test(normalized)) {
-    const sig = stripLeadingZeros(normalized);
+    const sig = stripSvdLeadingZeros(normalized);
     if (sig.length > 10) return null;
     parsed = Number.parseInt(sig, 10);
   }
@@ -705,20 +693,19 @@ const lookupInRegTree = (
   return dimIndex.get(targetName) ?? null;
 };
 
-interface HopLookupResult {
+interface SvdItemScope {
+  readonly scopeItems: readonly SvdRegItemTemplate[] | null;
+  readonly peripheral: ResolvedPeripheralLayout;
+  readonly defaultBits: number | null;
+}
+
+interface HopLookupResult extends SvdItemScope {
   readonly hit: ScopeLookupHit;
-  readonly nextScopeItems: readonly SvdRegItemTemplate[] | null;
-  readonly nextPeripheral: ResolvedPeripheralLayout;
-  readonly enclosingDefaultBits: number | null;
 }
 
 const lookupSingleDerivedHop = (
   ref: string,
-  state: {
-    readonly scopeItems: readonly SvdRegItemTemplate[] | null;
-    readonly peripheral: ResolvedPeripheralLayout;
-    readonly enclosingDefaultBits: number | null;
-  },
+  state: SvdItemScope,
   ctx: SvdDerivedItemResolverContext,
 ): HopLookupResult | null => {
   if (!ref.includes(".")) {
@@ -727,9 +714,9 @@ const lookupSingleDerivedHop = (
       if (localHit !== null) {
         return {
           hit: localHit,
-          nextScopeItems: state.scopeItems,
-          nextPeripheral: state.peripheral,
-          enclosingDefaultBits: state.enclosingDefaultBits,
+          scopeItems: state.scopeItems,
+          peripheral: state.peripheral,
+          defaultBits: state.defaultBits,
         };
       }
     }
@@ -737,16 +724,16 @@ const lookupSingleDerivedHop = (
     if (rootHit === null) return null;
     return {
       hit: rootHit,
-      nextScopeItems: null,
-      nextPeripheral: state.peripheral,
-      enclosingDefaultBits: state.peripheral.effectiveDefaultBits,
+      scopeItems: null,
+      peripheral: state.peripheral,
+      defaultBits: state.peripheral.effectiveDefaultBits,
     };
   }
 
   const parts = ref.split(".").filter((p) => p.length > 0);
   if (parts.length === 0) return null;
   let curPeripheral = state.peripheral;
-  let curBits = state.enclosingDefaultBits;
+  let curBits = state.defaultBits;
   let curItems: readonly SvdRegItemTemplate[] | null = null;
   let startIdx = 0;
 
@@ -758,9 +745,9 @@ const lookupSingleDerivedHop = (
     if (parts.length === 1) {
       return {
         hit: siblingHit,
-        nextScopeItems: state.scopeItems,
-        nextPeripheral: curPeripheral,
-        enclosingDefaultBits: curBits,
+        scopeItems: state.scopeItems,
+        peripheral: curPeripheral,
+        defaultBits: curBits,
       };
     }
     curBits = siblingHit.item.ownSizeBits ?? curBits;
@@ -772,9 +759,9 @@ const lookupSingleDerivedHop = (
       if (parts.length === 1) {
         return {
           hit: rootFirst,
-          nextScopeItems: null,
-          nextPeripheral: curPeripheral,
-          enclosingDefaultBits: curPeripheral.effectiveDefaultBits,
+          scopeItems: null,
+          peripheral: curPeripheral,
+          defaultBits: curPeripheral.effectiveDefaultBits,
         };
       }
       curBits =
@@ -791,9 +778,9 @@ const lookupSingleDerivedHop = (
       if (parts.length === 2) {
         return {
           hit: secondHit,
-          nextScopeItems: null,
-          nextPeripheral: curPeripheral,
-          enclosingDefaultBits: curBits,
+          scopeItems: null,
+          peripheral: curPeripheral,
+          defaultBits: curBits,
         };
       }
       if (secondHit.item.kind !== "cluster") return null;
@@ -810,9 +797,9 @@ const lookupSingleDerivedHop = (
     if (idx === parts.length - 1) {
       return {
         hit: stepHit,
-        nextScopeItems: curItems,
-        nextPeripheral: curPeripheral,
-        enclosingDefaultBits: curBits,
+        scopeItems: curItems,
+        peripheral: curPeripheral,
+        defaultBits: curBits,
       };
     }
     if (stepHit.item.kind !== "cluster") return null;
@@ -835,11 +822,7 @@ interface ResolvedClusterFacts {
 
 const resolveRegisterItemFacts = (
   item: Extract<SvdRegItemTemplate, { readonly kind: "register" }>,
-  state: {
-    readonly scopeItems: readonly SvdRegItemTemplate[] | null;
-    readonly peripheral: ResolvedPeripheralLayout;
-    readonly defaultBits: number | null;
-  },
+  state: SvdItemScope,
   ctx: SvdDerivedItemResolverContext,
 ): ResolvedRegFacts | null => {
   if (item.derivedFrom === null) {
@@ -854,11 +837,7 @@ const resolveRegisterItemFacts = (
   let resolvedInc: number | null = item.dimIncrement;
   let allowInheritedDim = item.dim === null;
   let curRef: string | null = item.derivedFrom;
-  let curState = {
-    scopeItems: state.scopeItems,
-    peripheral: state.peripheral,
-    enclosingDefaultBits: state.defaultBits,
-  };
+  let curState = state;
   const visited = new Set<SvdRegItemTemplate>([item]);
   let hops = 0;
 
@@ -881,17 +860,12 @@ const resolveRegisterItemFacts = (
       resolvedDim = target.dim;
       resolvedInc ??= target.dimIncrement;
     }
-    curState = {
-      scopeItems: hop.nextScopeItems,
-      peripheral: hop.nextPeripheral,
-      enclosingDefaultBits: hop.enclosingDefaultBits,
-    };
+    curState = hop;
     curRef = target.derivedFrom;
   }
 
   return {
-    bitWidth:
-      resolvedBits ?? curState.enclosingDefaultBits ?? state.defaultBits,
+    bitWidth: resolvedBits ?? curState.defaultBits ?? state.defaultBits,
     dim: resolvedDim,
     dimIncrement: resolvedInc,
   };
@@ -899,11 +873,7 @@ const resolveRegisterItemFacts = (
 
 const resolveClusterItemFacts = (
   item: Extract<SvdRegItemTemplate, { readonly kind: "cluster" }>,
-  state: {
-    readonly scopeItems: readonly SvdRegItemTemplate[] | null;
-    readonly peripheral: ResolvedPeripheralLayout;
-    readonly defaultBits: number | null;
-  },
+  state: SvdItemScope,
   ctx: SvdDerivedItemResolverContext,
 ): ResolvedClusterFacts | null => {
   if (item.derivedFrom === null) {
@@ -917,11 +887,7 @@ const resolveClusterItemFacts = (
   > = [item];
   const visited = new Set<SvdRegItemTemplate>([item]);
   let curRef: string | null = item.derivedFrom;
-  let curState = {
-    scopeItems: state.scopeItems,
-    peripheral: state.peripheral,
-    enclosingDefaultBits: state.defaultBits,
-  };
+  let curState = state;
 
   while (curRef !== null) {
     if (chainNewestFirst.length > MAX_SVD_DERIVED_ITEM_DEPTH) return null;
@@ -931,11 +897,7 @@ const resolveClusterItemFacts = (
     if (visited.has(target)) return null;
     visited.add(target);
     chainNewestFirst.push(target);
-    curState = {
-      scopeItems: hop.nextScopeItems,
-      peripheral: hop.nextPeripheral,
-      enclosingDefaultBits: hop.enclosingDefaultBits,
-    };
+    curState = hop;
     curRef = target.derivedFrom;
   }
 
@@ -967,8 +929,7 @@ const resolveClusterItemFacts = (
   }
 
   return {
-    clusterBits:
-      resolvedBits ?? curState.enclosingDefaultBits ?? state.defaultBits,
+    clusterBits: resolvedBits ?? curState.defaultBits ?? state.defaultBits,
     children: mergedChildren,
   };
 };
@@ -1920,35 +1881,12 @@ export function* parseSvdPeripheralSpansSteps(
   Result<SvdPeripheralProfile, SvdPeripheralParseError>,
   void
 > {
-  const docResult = parseXmlDocumentWithinNodeLimit(svdXml, {
-    maximumNodes: maxSvdNodes,
-    lineEndings: "normalize",
-  });
-  if (!docResult.ok) {
-    const failure = docResult.error;
-    if ("kind" in failure && failure.kind === "node-limit") {
-      return err(
-        decodeLimit(
-          "cmsis-svd",
-          `svd_xml exceeded the ${String(failure.maximum)}-node XML budget`,
-          { name: "max_svd_xml_nodes", maximum: failure.maximum },
-        ),
-      );
-    }
-    return err(failure);
-  }
-
-  const root = docResult.value.documentElement;
-  if (root === null || root.localName !== "device") {
-    return err(
-      malformedInput("cmsis-svd", "CMSIS-SVD root element must be <device>."),
-    );
-  }
-
-  const peripheralsEl = xmlFirstChildNamed(root, "peripherals");
+  const root = readSvdDeviceElement(svdXml, maxSvdNodes, "budget");
+  if (!root.ok) return root;
+  const peripheralsEl = xmlFirstChildNamed(root.value, "peripherals");
   if (peripheralsEl === undefined) return ok(EMPTY_SVD_PERIPHERAL_PROFILE);
 
-  const devSizeText = xmlFirstChildTrimmedText(root, "size");
+  const devSizeText = xmlFirstChildTrimmedText(root.value, "size");
   const deviceDefaultBits =
     devSizeText !== null ? parseUnsigned32(devSizeText) : null;
 

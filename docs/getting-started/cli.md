@@ -274,6 +274,47 @@ names in a Unity `global-metadata.dat`, use
 analysis. See the [managed-code guide](../guides/managed/managed-code-analysis.md)
 for supported deployment forms, selection semantics, and coverage limits.
 
+A managed assembly that embeds resources inventories them as
+`dotnet-assembly` members. A `.resources` file extracted from it, such as a
+WPF assembly's `.g.resources` with its BAML documents, is an artifact too:
+inventory its named resources and extract them.
+
+```bash
+rea extract-artifact /absolute/path/App.exe --output-root /absolute/path/assembly --json
+rea inspect-artifact /absolute/path/App.g.resources --json
+rea extract-artifact /absolute/path/App.g.resources --output-root /absolute/path/resources --json
+```
+
+Serialized objects are listed by type and never deserialized. See
+[.NET resource sets](../guides/managed/dotnet-resources.md).
+
+Decode an extracted `.baml` view's element tree, names, bindings and resource
+references without loading WPF:
+
+```bash
+rea inspect-baml /absolute/path/resources/views/mainwindow.baml --json
+```
+
+See [WPF BAML documents](../guides/managed/baml.md).
+
+Recover the protobuf descriptors a managed assembly embeds, and a
+FileDescriptorSet for decoding captured payloads:
+
+```bash
+rea recover-protobuf-descriptors /absolute/path/App.Client.dll --json
+```
+
+See [protobuf descriptors](../guides/managed/protobuf-descriptors.md).
+
+List a managed assembly's enums, the enum constants its calls pass, and its
+GUID literals:
+
+```bash
+rea inventory-managed-features /absolute/path/App.exe --json
+```
+
+See [feature inventory](../guides/managed/feature-inventory.md).
+
 ## SQLite snapshots
 
 For a local database snapshot, use `rea inspect-sqlite-database PATH --json`.
@@ -350,7 +391,15 @@ rea extract-artifact firmware.bin --json
 
 The inventory lists each segment with its ESP-IDF load classification, the
 checksum and SHA-256 results, the descriptor and any Secure Boot v2 signature
-blocks. See [ESP images](../esp-image.md) for recognition, coverage and refusals.
+blocks. An ESP8266 image shares the ESP32 magic and is never detected; name
+the chip to read its header, segments and checksum:
+
+```sh
+rea inspect-artifact 0x00000.bin --target-format esp8266-image --json
+rea extract-artifact 0x00000.bin --target-format esp8266-image --json
+```
+
+See [ESP images](../esp-image.md) for recognition, coverage and refusals.
 
 Inspect an ESP flash dump, or one read from a flash address other than 0:
 
@@ -529,6 +578,17 @@ rea extract-artifact ./busybox.bflt --json
 See [uClinux bFLT flat executables](../bflt-executables.md) for header facts,
 segments, gzip and gzdata bodies, and the limitations kept beside the facts.
 
+Inventory and extract a Game Boy, Game Boy Color or Game Boy Advance ROM:
+
+```sh
+rea inspect-artifact ./game.gb --detail summary --json
+rea extract-artifact ./game.gba --json
+```
+
+See [Game Boy ROMs](../guides/firmware/game-boy-roms.md) and
+[Game Boy Advance ROMs](../guides/firmware/gba-roms.md) for the header facts,
+checksums, logo match, and the limitations kept beside them.
+
 Inventory and extract a Nintendo DS ROM's CPU binaries, overlays, and files:
 
 ```sh
@@ -558,6 +618,16 @@ rea extract-artifact ./game.z64 --json
 
 See [Nintendo 64 ROMs](../guides/firmware/n64-roms.md) for byte order, the
 cartridge header, the CIC variant, the CRC pair and the fixed 64 MiB ceiling.
+
+Inventory and extract a PlayStation executable (PS-X EXE):
+
+```sh
+rea inspect-artifact ./SLUS_000.01 --detail summary --json
+rea extract-artifact ./SLUS_000.01 --json
+```
+
+See [PlayStation executables](../guides/firmware/psx-exe.md) for the header
+fields, the region marker, and the size check against the declared text.
 
 Inventory and extract a Qualcomm MBN boot image or an ELF image with a hash segment:
 
@@ -635,6 +705,7 @@ Rust or configuring a disassembler:
 
 ```bash
 rea inspect-rust-binary /absolute/path/to/program --json
+rea inspect-uniffi-library /absolute/path/to/engine.dll --json
 ```
 
 The same workflow reports package names, versions, sources, the root package,
@@ -701,6 +772,20 @@ the source file, compilation directory, producer, language, and `dwo_name`.
 only, and a declared section that could not be decoded is partial coverage. Pass `--architecture` for a universal Mach-O. A `.dSYM` bundle is not
 opened; pass the DWARF file inside it. See
 [DWARF compile units](../guides/native/dwarf-units.md).
+
+Identify a Nim, Zig, GHC, OCaml or D toolchain, including in a stripped image:
+
+```bash
+rea identify-native-toolchain /absolute/path/to/program --json
+```
+
+The workflow lists each observed runtime symbol, message, mangled name, path
+and producer marker with its file offset and section, and derives the verdict
+from those markers only. Conflicting, too few or no markers are unknown. A
+version is reported only when a marker states it. `--max-scan-bytes` bounds
+the bytes searched, `--max-version-bytes` bounds the stated versions kept, and
+`coverage` reports what was examined and which limit stopped it. See
+[native toolchain identification](../guides/native/native-toolchain.md).
 
 Inspect ELF separate debug-file linkage without executing the image:
 

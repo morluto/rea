@@ -129,27 +129,12 @@ const parseQuantifier = (
 ): Quantifier => {
   if (start >= end) return { min: 1, max: 1, nextIndex: start };
   const ch = pattern[start];
-  if (ch === "?") {
+  if (ch === "?" || ch === "*" || ch === "+")
     return {
-      min: 0,
-      max: 1,
+      min: ch === "+" ? 1 : 0,
+      max: ch === "?" ? 1 : Infinity,
       nextIndex: consumeLazyModifier(pattern, start + 1, end),
     };
-  }
-  if (ch === "*") {
-    return {
-      min: 0,
-      max: Infinity,
-      nextIndex: consumeLazyModifier(pattern, start + 1, end),
-    };
-  }
-  if (ch === "+") {
-    return {
-      min: 1,
-      max: Infinity,
-      nextIndex: consumeLazyModifier(pattern, start + 1, end),
-    };
-  }
   if (ch === "{") {
     const match = /^\{(\d+)(?:,(\d*))?\}/u.exec(pattern.slice(start, end));
     if (match !== null) {

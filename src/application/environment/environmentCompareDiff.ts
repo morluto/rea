@@ -143,6 +143,12 @@ const generatedPair = (
   );
 };
 
+interface ComparisonPosition {
+  readonly key?: string;
+  readonly own?: boolean;
+  readonly clockKey?: string | undefined;
+}
+
 class Differ {
   readonly #rules: ReadonlyMap<string, FieldRule>;
   readonly #composedRules: readonly Extract<FieldRule, { rule: "composed" }>[];
@@ -220,7 +226,7 @@ class Differ {
   /** Whether a value compares within the call's collection, as an entity's own identity or a create's bare id does; other ids compare by the probe's mapping. */
   #inCollection(
     pointer: string,
-    at: { readonly key?: string; readonly own?: boolean },
+    at: Pick<ComparisonPosition, "key" | "own">,
   ): boolean {
     return (
       (this.entity.identity && pointer === this.entity.at) ||
@@ -232,7 +238,7 @@ class Differ {
   #reassigned(
     value: JsonValue,
     pointer: string,
-    at: { readonly key?: string; readonly own?: boolean },
+    at: Pick<ComparisonPosition, "key" | "own">,
   ): boolean {
     if (typeof value !== "string" && typeof value !== "number") return false;
     if (!this.#inCollection(pointer, at)) return false;
@@ -244,11 +250,7 @@ class Differ {
     live: JsonValue,
     env: JsonValue,
     pointer: string,
-    at: {
-      readonly key?: string;
-      readonly own?: boolean;
-      readonly clockKey?: string | undefined;
-    } = {},
+    at: ComparisonPosition = {},
     generation?: Generation,
   ): void {
     const key = at.clockKey ?? at.key;
@@ -318,11 +320,7 @@ class Differ {
     live: JsonValue[],
     env: JsonValue[],
     pointer: string,
-    at: {
-      readonly key?: string;
-      readonly own?: boolean;
-      readonly clockKey?: string | undefined;
-    },
+    at: ComparisonPosition,
     generation: Generation | undefined,
   ): void {
     const own = pointer === this.entity.at;
@@ -531,12 +529,7 @@ class Differ {
     live: JsonValue,
     env: JsonValue,
     pointer: string,
-    at: {
-      readonly key?: string;
-      readonly own?: boolean;
-      readonly keyed?: boolean;
-      readonly clockKey?: string | undefined;
-    } = {},
+    at: ComparisonPosition & { readonly keyed?: boolean } = {},
     generation?: Generation,
   ): void {
     if (Array.isArray(live) && Array.isArray(env))

@@ -13,6 +13,7 @@ import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import { UEFI_FIRMWARE_LIMITS } from "../domain/uefi/uefiLimits.js";
 import { createDeferred } from "../../tests/fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { expectOk } from "../../tests/support/expectResultValue.js";
 import { createUefiAnalysisService } from "../application/ProviderOperationServices.js";
 import { AMD_ZLIB_HEADER_LENGTH } from "./FfsSections.js";
 import {
@@ -121,19 +122,6 @@ const extractRequest = (
     operation: "extract_uefi_firmware",
     input: { path, output_directory: outputDirectory, ...overrides },
   });
-
-const expectOk = <
-  T extends
-    | { readonly ok: true; readonly value: { readonly result: unknown } }
-    | { readonly ok: false; readonly error: unknown },
->(
-  executed: T,
-): Extract<T, { readonly ok: true }> => {
-  if (!executed.ok) {
-    throw new Error(JSON.stringify(executed.error, null, 2));
-  }
-  return executed as Extract<T, { readonly ok: true }>;
-};
 
 const countPublishedFiles = async (path: string): Promise<number> =>
   (await readdir(path, { recursive: true, withFileTypes: true })).filter(

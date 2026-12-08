@@ -20,6 +20,7 @@ import {
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
   PositionalArtifactReader,
+  positionalRegionEntry,
   type PositionalArtifactEntries,
   type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
@@ -46,11 +47,6 @@ export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgra
   ) {
     super(path, "MQL program", admitted);
     this.#expandedBytes = expandedBytes;
-  }
-
-  formatMetadata(): MqlProgramMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : structuredClone(metadata);
   }
 
   protected override entryEndedEarly(
@@ -117,20 +113,11 @@ export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgra
         "memory",
       );
     return {
-      entries: layout.regions.map((region): PositionalArtifactEntry => ({
-        path: region.path,
-        kind: "file",
-        declaredSize: region.length,
-        compressedSize: null,
-        executable: false,
-        encrypted: false,
-        byteOffset: region.offset,
-        declaredIntegrity: null,
-        unpacked: false,
-        limitations: [OPAQUE_ENTRY],
-        adapterKey: `mql-program:${region.path}`,
-        formatMetadata: region.metadata,
-      })),
+      entries: layout.regions.map((region) =>
+        positionalRegionEntry(region, "mql-program", region.metadata, [
+          OPAQUE_ENTRY,
+        ]),
+      ),
       coverage: {
         status: layout.limitations.length === 0 ? "complete" : "unknown",
         limitations: [...layout.limitations],

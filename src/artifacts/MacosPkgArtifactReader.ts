@@ -8,13 +8,13 @@ import type {
   MacosPkgRefusal,
 } from "../domain/formatMetadata/macosPkgMetadata.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { hasXarMagic } from "../domain/binaryContainer.js";
 import {
   MACOS_PKG_FORMAT,
   MACOS_PKG_MAX_TOC_UNCOMPRESSED_BYTES,
   XAR_HEADER_MIN_BYTES,
   XAR_MAGIC_TEXT,
   XAR_VERSION,
-  hasXarMagic,
   macosPkgCpioBudget,
   macosPkgLimitFailure,
   macosPkgMetadataBudget,
@@ -71,6 +71,7 @@ import {
   parsePackageInfoXml,
 } from "./macosPkg/InstallerXml.js";
 import { parseXarHeader } from "./macosPkg/XarHeader.js";
+import { xarHeapCoverage } from "./macosPkg/XarHeapCoverage.js";
 import {
   heapRangeRefusal,
   parseXarTocXml,
@@ -136,6 +137,7 @@ const emptyMetadata = (): MacosPkgMetadata => ({
     certificates: [],
     verification: "not_verified",
   },
+  stapled_ticket: null,
   archive_kind: "unknown",
   distribution: null,
   packages: [],
@@ -629,6 +631,15 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       }
       chargedXarBytes += charge;
     }
+    const heap = await xarHeapCoverage({
+      handle,
+      fileSize: initial.size,
+      heapOffset: header.heapOffset,
+      toc: toc.value,
+      signal,
+    });
+    metadata.stapled_ticket = heap.stapledTicket;
+    limitations.push(...heap.limitations);
     const skipped = await this.#decodeInstallerDocuments(
       handle,
       metadata,
@@ -636,10 +647,12 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       signal,
     );
     this.#metadata = metadata;
-    // Completeness comes from examined coverage: a budget skip or any refusal
-    // that left content unread (heap range, encoding, decode, cpio, pbzx)
-    // keeps coverage unknown. A version notice still reads every field.
+    // Completeness comes from examined coverage: a budget skip, heap bytes no
+    // TOC range declares, or any refusal that left content unread (heap range,
+    // encoding, decode, cpio, pbzx) keeps coverage unknown. A version notice
+    // still reads every field.
     const unexamined =
+      heap.limitations.length > 0 ||
       this.#refusedContent.size > 0 ||
       skipped.length > 0 ||
       metadata.refusals.some((item) => item.code !== "header-version");
@@ -865,28 +878,11 @@ export class MacosPkgArtifactReader implements ArtifactReader {
           metadataBudget.remainingRecords = Math.max(
             0,
             metadataBudget.remainingRecords -
-              (parsed.value.pkgRefs.length +
+              (parsed.value.pkg_refs.length +
                 parsed.value.choices.length +
-                parsed.value.allowedOsVersions.length),
+                parsed.value.allowed_os_versions.length),
           );
-          metadata.distribution = {
-            title: parsed.value.title,
-            pkg_refs: parsed.value.pkgRefs.map((ref) => ({
-              id: ref.id,
-              version: ref.version,
-              install_kbytes: ref.installKBytes,
-            })),
-            choices: [...parsed.value.choices],
-            allowed_os_versions: parsed.value.allowedOsVersions.map(
-              (range) => ({
-                min: range.min,
-                max: range.max,
-              }),
-            ),
-            installation_check_script_bytes:
-              parsed.value.installationCheckScriptBytes,
-            volume_check_script_bytes: parsed.value.volumeCheckScriptBytes,
-          };
+          metadata.distribution = parsed.value;
         } else
           metadata.refusals.push(
             refusalFromParse(parsed.error, distribution.path),
@@ -919,25 +915,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         0,
         metadataBudget.remainingRecords - (1 + parsed.value.bundles.length),
       );
-      metadata.packages.push({
-        path: pkg.path,
-        identifier: parsed.value.identifier,
-        version: parsed.value.version,
-        install_location: parsed.value.installLocation,
-        auth: parsed.value.auth,
-        postinstall_action: parsed.value.postinstallAction,
-        bundles: parsed.value.bundles.map((bundle) => ({
-          id: bundle.id,
-          path: bundle.path,
-          cf_bundle_identifier: bundle.cfBundleIdentifier,
-          cf_bundle_version: bundle.cfBundleVersion,
-          ...(bundle.cfBundleShortVersion === null
-            ? {}
-            : { cf_bundle_short_version: bundle.cfBundleShortVersion }),
-        })),
-        preinstall: parsed.value.preinstall,
-        postinstall: parsed.value.postinstall,
-      });
+      metadata.packages.push({ path: pkg.path, ...parsed.value });
     }
     metadata.archive_kind =
       metadata.distribution !== null
