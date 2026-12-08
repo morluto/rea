@@ -487,7 +487,8 @@ const tryParseInternedFact = <Fields extends object>(
   return parsed.success ? { ...parsed.data, evidence } : undefined;
 };
 
-const buildSemanticGraphNode = (
+/** Normalize one semantic entity and derive its artifact-version identifier. */
+export const createJavaScriptSemanticGraphNode = (
   input: unknown,
   evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
 ): JavaScriptSemanticGraphNode => {
@@ -519,19 +520,12 @@ const buildSemanticGraphNode = (
   };
 };
 
-/** Normalize one semantic entity and derive its artifact-version identifier. */
-export const createJavaScriptSemanticGraphNode = (
-  input: unknown,
-  evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
-): JavaScriptSemanticGraphNode =>
-  buildSemanticGraphNode(input, evidenceContexts);
-
 /** Normalize and seal one exclusively owned semantic entity. */
 export const createOwnedJavaScriptSemanticGraphNode = (
   input: unknown,
   evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
 ): JavaScriptSemanticGraphNode =>
-  sealSemanticNode(buildSemanticGraphNode(input, evidenceContexts));
+  sealSemanticNode(createJavaScriptSemanticGraphNode(input, evidenceContexts));
 
 /** Bind validated application-node identifiers while preserving node sealing. */
 export const withJavaScriptSemanticNodeApplicationIds = (
@@ -569,7 +563,8 @@ export const withJavaScriptSemanticNodeApplicationIds = (
   });
 };
 
-const buildSemanticGraphRelation = (
+/** Normalize one semantic relationship and derive its exact identifier. */
+export const createJavaScriptSemanticGraphRelation = (
   input: unknown,
   evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
 ): JavaScriptSemanticGraphRelation => {
@@ -601,21 +596,17 @@ const buildSemanticGraphRelation = (
   };
 };
 
-/** Normalize one semantic relationship and derive its exact identifier. */
-export const createJavaScriptSemanticGraphRelation = (
-  input: unknown,
-  evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
-): JavaScriptSemanticGraphRelation =>
-  buildSemanticGraphRelation(input, evidenceContexts);
-
 /** Normalize and seal one exclusively owned semantic relationship. */
 export const createOwnedJavaScriptSemanticGraphRelation = (
   input: unknown,
   evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
 ): JavaScriptSemanticGraphRelation =>
-  sealSemanticRelation(buildSemanticGraphRelation(input, evidenceContexts));
+  sealSemanticRelation(
+    createJavaScriptSemanticGraphRelation(input, evidenceContexts),
+  );
 
-const buildSemanticGraphUnknown = (
+/** Normalize one unresolved semantic frontier and derive its identifier. */
+export const createJavaScriptSemanticGraphUnknown = (
   input: unknown,
   evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
 ): JavaScriptSemanticGraphUnknown => {
@@ -651,19 +642,14 @@ const buildSemanticGraphUnknown = (
   };
 };
 
-/** Normalize one unresolved semantic frontier and derive its identifier. */
-export const createJavaScriptSemanticGraphUnknown = (
-  input: unknown,
-  evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
-): JavaScriptSemanticGraphUnknown =>
-  buildSemanticGraphUnknown(input, evidenceContexts);
-
 /** Normalize and seal one exclusively owned unresolved semantic frontier. */
 export const createOwnedJavaScriptSemanticGraphUnknown = (
   input: unknown,
   evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
 ): JavaScriptSemanticGraphUnknown =>
-  sealSemanticUnknown(buildSemanticGraphUnknown(input, evidenceContexts));
+  sealSemanticUnknown(
+    createJavaScriptSemanticGraphUnknown(input, evidenceContexts),
+  );
 
 const fingerprintComponentsDigest = (
   components: JavaScriptSemanticFingerprint["components"],
@@ -699,7 +685,8 @@ const commitSemanticFingerprint = (
   };
 };
 
-const buildSemanticFingerprint = (
+/** Normalize one function fingerprint and derive its component commitment. */
+export const createJavaScriptSemanticFingerprint = (
   input: unknown,
   evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
 ): JavaScriptSemanticFingerprint => {
@@ -734,19 +721,14 @@ const buildSemanticFingerprint = (
   return commitSemanticFingerprint(semantic);
 };
 
-/** Normalize one function fingerprint and derive its component commitment. */
-export const createJavaScriptSemanticFingerprint = (
-  input: unknown,
-  evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
-): JavaScriptSemanticFingerprint =>
-  buildSemanticFingerprint(input, evidenceContexts);
-
 /** Normalize and seal one exclusively owned function fingerprint. */
 export const createOwnedJavaScriptSemanticFingerprint = (
   input: unknown,
   evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
 ): JavaScriptSemanticFingerprint =>
-  sealSemanticFingerprint(buildSemanticFingerprint(input, evidenceContexts));
+  sealSemanticFingerprint(
+    createJavaScriptSemanticFingerprint(input, evidenceContexts),
+  );
 
 type GraphRecord = z.infer<typeof javaScriptSemanticGraphRecordSchema>;
 
