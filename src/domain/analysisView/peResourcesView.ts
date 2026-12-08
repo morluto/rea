@@ -8,16 +8,7 @@ import {
 import { ok } from "../result.js";
 import { artifactSummaryViewFields } from "./analysisViewBase.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
-import {
-  createAnalysisViewResultReader,
-  type AnalysisViewParent,
-} from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
+import { createSummaryReportProjector } from "./analysisViewParent.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 
 /**
@@ -71,8 +62,6 @@ export const peResourcesSummarySchema = peResourcesSchema
     limitation_count: count,
   });
 
-const readReport = createAnalysisViewResultReader(peResourcesSchema);
-
 const summaryIdentity = (identity: PeResourceIdentity): Identity =>
   identity.kind === "id"
     ? identity
@@ -107,35 +96,28 @@ const countBy = <Key extends "type" | "language">(
 };
 
 /** Summarize retained PE resource facts without reopening the image. */
-export const projectPeResourcesView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<SummaryAnalysisView>(admitted, "summary");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "PE resource Evidence supports the summary view.",
-    );
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  const summary: z.output<typeof peResourcesSummarySchema> = {
-    artifact: report.artifact,
-    format: report.format,
-    machine: report.machine,
-    directory: report.directory,
-    coverage: report.coverage,
-    directory_count: report.directories.length,
-    resource_count: report.resources.length,
-    icon_group_count: report.icon_groups.length,
-    types: countBy(report.resources, "type"),
-    languages: countBy(report.resources, "language"),
-    limitation_count: report.limitations.length,
-  };
-  return ok({
-    ...viewParentIdentity(parent, "inspect_pe_resources"),
-    limitations: boundedViewLimitations(parent, report.limitations),
-    unknowns: [],
-    ...artifactSummaryViewFields(view, summary, report.resources.length),
-  });
-};
+export const projectPeResourcesView = createSummaryReportProjector(
+  peResourcesSchema,
+  "PE resource Evidence supports the summary view.",
+  (parent, view, report) => {
+    const summary: z.output<typeof peResourcesSummarySchema> = {
+      artifact: report.artifact,
+      format: report.format,
+      machine: report.machine,
+      directory: report.directory,
+      coverage: report.coverage,
+      directory_count: report.directories.length,
+      resource_count: report.resources.length,
+      icon_group_count: report.icon_groups.length,
+      types: countBy(report.resources, "type"),
+      languages: countBy(report.resources, "language"),
+      limitation_count: report.limitations.length,
+    };
+    return ok({
+      ...viewParentIdentity(parent, "inspect_pe_resources"),
+      limitations: boundedViewLimitations(parent, report.limitations),
+      unknowns: [],
+      ...artifactSummaryViewFields(view, summary, report.resources.length),
+    });
+  },
+);

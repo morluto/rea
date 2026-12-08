@@ -78,10 +78,14 @@ const align4 = (value) => (value + 3) & ~3;
 /** @param {string} value */
 const cString = (value) => Buffer.from(`${value}\0`, "utf8");
 
-class StringHeap {
+export class StringHeap {
   /** @type {Buffer[]} */
   #chunks = [Buffer.from([0])];
   #size = 1;
+
+  get size() {
+    return this.#size;
+  }
 
   /** @param {string} value */
   add(value) {
@@ -134,7 +138,7 @@ const u32 = (value) => {
 };
 
 /** @param {Buffer} [mvid] */
-const guidHeap = (mvid = DEFAULT_MVID) => {
+export const guidHeap = (mvid = DEFAULT_MVID) => {
   if (mvid.length !== 16)
     throw new RangeError("Managed PE fixture MVID must be 16 bytes");
   return Buffer.from(mvid);
@@ -283,7 +287,7 @@ const fixedStringAttributeBlob = (value) => {
  * @param {number} size
  * @param {string} name
  */
-const metadataStreamHeader = (relativeOffset, size, name) => {
+export const metadataStreamHeader = (relativeOffset, size, name) => {
   const named = cString(name);
   const paddedName = Buffer.alloc(align4(named.length));
   named.copy(paddedName);

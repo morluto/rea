@@ -1,3 +1,4 @@
+import { hexBytes } from "../../kernel/byteToHex.js";
 import type { HexRecordsMetadata } from "../formatMetadata/firmwareMetadata.js";
 import { err, ok, type Result } from "../result.js";
 import {
@@ -423,10 +424,7 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
       start_address_record: startRecord(declaredStart?.record),
       start_segment_cs: this.#startSegment?.value[0] ?? null,
       start_segment_ip: this.#startSegment?.value[1] ?? null,
-      header_hex:
-        header === undefined
-          ? null
-          : [...header].map((byte) => hex(byte, 2)).join(""),
+      header_hex: header === undefined ? null : hexBytes(header),
       header_text:
         header?.every((byte) => byte >= 0x20 && byte <= 0x7e) === true
           ? String.fromCharCode(...header)

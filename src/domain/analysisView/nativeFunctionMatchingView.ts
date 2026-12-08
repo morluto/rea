@@ -1,3 +1,4 @@
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
@@ -11,7 +12,7 @@ import {
 } from "../native/functionMatching.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { filterSet } from "./selectViewRows.js";
+import { filterSet, selectViewRows } from "./selectViewRows.js";
 import {
   ANALYSIS_VIEW_PAGE_ALLOWANCE,
   ANALYSIS_VIEW_PAGE_BYTES,
@@ -21,7 +22,6 @@ import {
 import { VIEW_PROJECTION_BYTES } from "./analysisViewPageBudget.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { err, ok, type Result } from "../result.js";
@@ -214,7 +214,7 @@ const isUnfilteredMatchRequest = (view: MatchRequest): boolean =>
 const selectedItems = (
   entry: Checked,
   view: MatchRequest,
-  indices: readonly number[],
+  indices: readonly number[] | undefined,
 ) => {
   const defaults =
     view.collection === "matches"
@@ -247,39 +247,48 @@ const selectedItems = (
   const columns = (row: Readonly<Record<string, JsonValue>>) =>
     Object.fromEntries([...fields].map((field) => [field, row[field]!]));
   if (view.collection === "matches")
-    return indices.map((index) => {
-      const row = entry.report.matches[index]!,
-        left_count = row.left.length,
-        right_count = row.right.length;
+    return selectViewRows(
+      entry.report.matches,
+      view,
+      undefined,
+      (row) => {
+        const left_count = row.left.length;
+        const right_count = row.right.length;
+        return {
+          ...columns({ ...row, left_count, right_count }),
+          match_id: row.match_id,
+          state: row.state,
+          left_count,
+          right_count,
+        };
+      },
+      indices,
+    );
+  return selectViewRows(
+    functionRows(entry),
+    view,
+    undefined,
+    (row) => {
+      const member = row.member;
       return {
-        ...columns({ ...row, left_count, right_count }),
-        match_id: row.match_id,
-        state: row.state,
-        left_count,
-        right_count,
-      };
-    });
-  const functions = functionRows(entry);
-  return indices.map((index) => {
-    const row = functions[index]!,
-      member = row.member;
-    return {
-      ...columns({
-        ...member,
+        ...columns({
+          ...member,
+          match_id: row.match_id,
+          state: row.state,
+          side: row.side,
+        }),
+        function_id: member.function_id,
         match_id: row.match_id,
         state: row.state,
         side: row.side,
-      }),
-      function_id: member.function_id,
-      match_id: row.match_id,
-      state: row.state,
-      side: row.side,
-      inventory_evidence_id: member.inventory_evidence_id,
-      source_index: member.source_index,
-      address: member.address,
-      evidence_links: member.evidence_links,
-    };
-  });
+        inventory_evidence_id: member.inventory_evidence_id,
+        source_index: member.source_index,
+        address: member.address,
+        evidence_links: member.evidence_links,
+      };
+    },
+    indices,
+  );
 };
 
 /** Query immutable matching facts without copying full alias groups into selected pages. */
@@ -306,13 +315,7 @@ export const projectNativeFunctionMatchingView = (
   } = entry.report;
   const shared = sharedContext(parent, entry.report);
   if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: context,
-      coverage: completeWithinViewCoverage(1),
-    });
+    return completeSummaryView(shared, view, context);
   if (view.collection === "byte-sources") {
     if (entry.report.byte_sources === undefined)
       return invalidAnalysisView(
@@ -403,30 +406,10 @@ export const projectNativeFunctionMatchingView = (
       coverage: pageViewCoverage(view.offset, items.length, total),
     });
   }
-  let total: number;
-  let pageIndices: readonly number[];
-  if (isUnfilteredMatchRequest(view)) {
-    total =
-      view.collection === "matches"
-        ? entry.report.matches.length
-        : functionRows(entry).length;
-    const start = Math.max(0, view.offset);
-    const end = Math.min(total, start + Math.max(0, view.limit));
-    const slice: number[] = [];
-    for (let i = start; i < end; i += 1) slice.push(i);
-    pageIndices = slice;
-  } else {
-    const rows = filterRows(entry, view);
-    total = rows.length;
-    pageIndices = rows.slice(view.offset, view.offset + view.limit);
-  }
-  const items = selectedItems(entry, view, pageIndices);
-  return ok({
-    kind: "function-matches" as const,
+  const selected = selectedItems(
+    entry,
     view,
-    ...shared,
-    ...context,
-    items,
-    coverage: pageViewCoverage(view.offset, items.length, total),
-  });
+    isUnfilteredMatchRequest(view) ? undefined : filterRows(entry, view),
+  );
+  return selectedReportView(shared, view, context, selected);
 };

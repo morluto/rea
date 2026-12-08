@@ -1,3 +1,4 @@
+import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { countValues } from "../valueCounts.js";
@@ -28,10 +29,6 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  completeWithinViewCoverage,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
 import { evidenceFileTarget, evidenceSubjectDisplay } from "../evidence.js";
 
 const page = analysisViewPageFields("interface-builder");
@@ -143,7 +140,7 @@ const summarizeInterfaceBuilder = (
       truncated: graph.truncated,
       limitation_count: limitationCount,
     }),
-    coverage: completeWithinViewCoverage(total),
+    total,
   };
 };
 
@@ -189,55 +186,44 @@ export const projectInterfaceBuilderView = (
         : []),
     ],
   };
-  if (view.kind === "summary")
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      ...summarizeInterfaceBuilder(report, limitations.length),
-    });
-  let selected;
-  if (
-    (view.collection === "nodes" || view.collection === "edges") &&
-    view.document !== undefined
-  ) {
-    const document = view.document;
-    if (!report.documents.some((row) => row.relative_path === document))
-      return invalidAnalysisView(
-        "Select an exact documents[].relative_path from this decoded report.",
-        "document",
-      );
-    const select = <
-      Row extends { readonly evidence: readonly { artifact_path: unknown }[] },
-    >(
-      rows: readonly Row[],
-    ) =>
-      selectViewRows(
-        rows,
-        view,
-        (row) =>
-          row.evidence.some((evidence) => evidence.artifact_path === document),
-        (row) => row,
-      );
-    selected =
-      view.collection === "nodes" ? select(graph.nodes) : select(graph.edges);
-  } else {
-    const rows =
-      view.collection === "documents"
-        ? report.documents
-        : graph[view.collection];
-    selected = {
-      rows: rows.slice(view.offset, view.offset + view.limit),
-      total: rows.length,
-    };
+  if (view.kind === "summary") {
+    const { summary, total } = summarizeInterfaceBuilder(
+      report,
+      limitations.length,
+    );
+    return completeSummaryView(shared, view, summary, total);
   }
-  const { items, coverage } = selectedViewPage(view.offset, selected);
-  return ok({
-    kind: "interface-builder" as const,
+  const document =
+    view.collection === "nodes" || view.collection === "edges"
+      ? view.document
+      : undefined;
+  if (
+    document !== undefined &&
+    !report.documents.some((row) => row.relative_path === document)
+  )
+    return invalidAnalysisView(
+      "Select an exact documents[].relative_path from this decoded report.",
+      "document",
+    );
+  const matches =
+    document === undefined
+      ? undefined
+      : (row: InterfaceBuilderReport["graph"]["nodes" | "edges"][number]) =>
+          row.evidence.some((evidence) => evidence.artifact_path === document);
+  const select = <Row>(rows: readonly Row[], match?: (row: Row) => boolean) =>
+    selectViewRows(rows, view, match, (row) => row);
+  const selected =
+    view.collection === "nodes"
+      ? select(graph.nodes, matches)
+      : view.collection === "edges"
+        ? select(graph.edges, matches)
+        : view.collection === "documents"
+          ? select(report.documents)
+          : select(graph.coverage);
+  return selectedReportView(
+    shared,
     view,
-    items,
-    ...shared,
-    source_truncated: graph.truncated,
-    coverage,
-  });
+    { source_truncated: graph.truncated },
+    selected,
+  );
 };

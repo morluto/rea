@@ -1,3 +1,4 @@
+import { agentBudgetDelivery } from "../../../src/domain/agentResultBudget.js";
 import {
   canonicalInputSchema,
   canonicalOutputSchema,
@@ -22,6 +23,10 @@ import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 import { afterAll, expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 
+import { BinarySession } from "../../../src/application/binary/BinarySession.js";
+import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
+import { SessionProviderRouter } from "../../../src/application/binary/SessionProviderRouter.js";
+import { InvestigationRecords } from "../../../src/application/investigation/InvestigationRecords.js";
 import { BinaryLayoutService } from "../../../src/application/binaryDiagnostics/BinaryLayoutService.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
@@ -337,6 +342,121 @@ it("directs unsupported parent views to the evidence-json view", async () => {
     });
     expect(JSON.parse((view as { text: string }).text)).toEqual(parent);
   }
+});
+
+it("reads all JSON pages from retained Evidence without spending investigation storage", async () => {
+  const parent = createEvidence(
+    {
+      path: "/fixtures/large.bin",
+      format: "raw-binary",
+      sha256: "a".repeat(64),
+    },
+    { id: "fixture", name: "Fixture", version: "1" },
+    {
+      operation: "paging_fixture",
+      parameters: {},
+      result: { text: "x".repeat(512 * 1024) },
+    },
+  );
+  const baseline = new InvestigationRecords();
+  expect(baseline.recordEvidence(parent).ok).toBe(true);
+  const records = new InvestigationRecords({
+    maximumRepresentationBytes:
+      baseline.statistics().retainedRepresentationBytes + 130_000,
+  });
+  const session = new BinarySession(
+    SessionProviderRouter.selectable(new AnalysisProviderRegistry([]), []),
+    records,
+  );
+  const { client } = await createApplicationMcpHarness({
+    session,
+    testDelivery: "budgeted",
+    serverOptions: { environment: {} },
+  });
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  const source = { kind: "retained-evidence", evidence_id: parent.evidence_id };
+  const read = (offset: number, retainPage?: boolean) =>
+    client.callTool({
+      name: "inspect_analysis_view",
+      arguments: {
+        source,
+        view: { kind: "evidence-json", offset },
+        ...(retainPage === undefined ? {} : { retain_page: retainPage }),
+      },
+    });
+  const page = (result: Awaited<ReturnType<typeof read>>) => {
+    expect(
+      result.isError,
+      JSON.stringify(result.content).slice(0, 1000),
+    ).not.toBe(true);
+    const evidence = parseEvidence(result.structuredContent);
+    const view = analysisViewResultSchema.parse(evidence.normalized_result);
+    if (view.kind !== "evidence-json") throw new Error("Expected a JSON page");
+    expect(view.parent_evidence_id).toBe(parent.evidence_id);
+    return { evidence, view };
+  };
+
+  const before = records.statistics();
+  for (const args of [
+    {
+      source: { kind: "inline", evidence: parent },
+      view: { kind: "evidence-json" },
+    },
+    {
+      source: { kind: "evidence-file", path: "/fixtures/unused.json" },
+      view: { kind: "evidence-json" },
+    },
+    { source, view: { kind: "summary" } },
+  ]) {
+    const rejected = await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: { ...args, retain_page: false },
+    });
+    expect(parseMcpToolError(rejected).error).toMatchObject({
+      code: "invalid_request",
+    });
+    expect(records.statistics()).toEqual(before);
+  }
+  const saved = page(await read(0, true));
+  expect(session.evidenceById(saved.evidence.evidence_id)).toBeDefined();
+  const retained = records.statistics();
+  const next = saved.view.coverage.next_offset;
+  if (next === null) throw new Error("Expected more than one JSON page");
+  expect(parseMcpToolError(await read(next)).error.code).toBe(
+    "resource_constraint",
+  );
+
+  const recovery = agentBudgetDelivery({
+    operation: parent.operation,
+    evidenceId: parent.evidence_id,
+    completeBytes: 512 * 1024,
+    budget: { bytes: 128 * 1024, source: "runtime" },
+    recovery: { kind: "session" },
+  }).next;
+  if (recovery === undefined) throw new Error("Expected a recovery call");
+  expect(recovery.arguments.retain_page).toBe(false);
+
+  let offset: number | null = 0;
+  const chunks: string[] = [];
+  do {
+    const { evidence, view } = page(
+      await client.callTool({
+        name: recovery.operation,
+        arguments: {
+          ...recovery.arguments,
+          view: { ...recovery.arguments.view, offset },
+        },
+      }),
+    );
+    if (offset === 0)
+      expect(evidence.evidence_id).toBe(saved.evidence.evidence_id);
+    else expect(session.evidenceById(evidence.evidence_id)).toBeUndefined();
+    chunks.push(view.text);
+    expect(view.coverage.next_offset ?? Infinity).toBeGreaterThan(offset);
+    offset = view.coverage.next_offset;
+  } while (offset !== null);
+  expect(chunks.join("")).toBe(JSON.stringify(parent));
+  expect(records.statistics()).toEqual(retained);
 });
 
 it("advertises typed module references and preserves portable/retained Evidence parity", async () => {

@@ -1,3 +1,4 @@
+import type { SvdIrqLookupEntry } from "./firmwareSvdInterrupts.js";
 import { z } from "zod";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { ARCHITECTURE_VARIANT_NAMES } from "../architectureVariant.js";
@@ -154,6 +155,22 @@ export const vectorEntryNameBasisSchema = z.enum([
   "explicit_profile",
   "observed_slot",
 ]);
+
+/** Project profile names without changing architectural slot identity. */
+export const svdInterruptNameFacts = (svd: SvdIrqLookupEntry | undefined) =>
+  svd !== undefined && svd.primaryName !== null
+    ? {
+        name: svd.primaryName,
+        name_basis: "explicit_profile" as const,
+        peripheral_name: svd.primaryPeripheral,
+        ambiguous_profile_names: [],
+      }
+    : {
+        name: null,
+        name_basis: "observed_slot" as const,
+        peripheral_name: null,
+        ambiguous_profile_names: svd ? [...svd.ambiguousNames] : [],
+      };
 
 export const armVectorEntrySchema = z.strictObject({
   slot_index: z.number().int().min(0),

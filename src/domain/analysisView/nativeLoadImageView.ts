@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { nativeViewParentContext } from "./nativeViewContext.js";
 import {
   filterSet,
@@ -31,7 +32,6 @@ import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
   pageViewCoverage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
@@ -231,25 +231,19 @@ export const projectNativeLoadImageView = (
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      summary: {
-        verification: smallVerification,
-        observation: identity,
-        counts: {
-          source_files: source_files.length,
-          mappings: mappings.length,
-          relocations: relocations.length,
-          entry_points: entry_points.length,
-          entry_context: entry_context.length,
-          metadata_recovery: metadata_recovery?.length ?? null,
-          checks: checks?.length ?? null,
-          sections: sections?.length ?? null,
-        },
+    return completeSummaryView(shared, view, {
+      verification: smallVerification,
+      observation: identity,
+      counts: {
+        source_files: source_files.length,
+        mappings: mappings.length,
+        relocations: relocations.length,
+        entry_points: entry_points.length,
+        entry_context: entry_context.length,
+        metadata_recovery: metadata_recovery?.length ?? null,
+        checks: checks?.length ?? null,
+        sections: sections?.length ?? null,
       },
-      coverage: completeWithinViewCoverage(1),
     });
 
   const selected =

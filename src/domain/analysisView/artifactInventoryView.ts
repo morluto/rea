@@ -1,3 +1,5 @@
+import { pageViewCoverage } from "./analysisViewCoverage.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { appendToMapList } from "../appendToMapList.js";
 import {
@@ -43,10 +45,6 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
 import { analysisViewResultInputError } from "./analysisViewParent.js";
 import { ARTIFACT_INVENTORY_VIEW_CAVEATS } from "./artifactInventoryViewCaveats.js";
 import {
@@ -467,10 +465,10 @@ export const projectArtifactInventoryView = (
       inventory.nodes.length +
       inventory.occurrences.length +
       inventory.edges.length;
-    return ok({
-      kind: "summary" as const,
+    return completeSummaryView(
+      shared,
       view,
-      summary: {
+      {
         ...(inventory.effectiveLimits === undefined
           ? {}
           : { effective_limits: inventory.effectiveLimits }),
@@ -508,9 +506,8 @@ export const projectArtifactInventoryView = (
               },
         limitation_count: limitations.length,
       },
-      coverage: completeWithinViewCoverage(examined),
-      ...shared,
-    });
+      examined,
+    );
   }
   const pageContext = {
     kind: "inventory" as const,

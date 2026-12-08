@@ -42,9 +42,41 @@ export const writeWord = (
   else write32(bytes, offset, Number(value), little);
 };
 
+/** Bind the fixture's buffer, word width and byte order. */
+export const integerWriter = (
+  bytes: Buffer,
+  bits: 32 | 64,
+  little: boolean,
+) => ({
+  u16: (offset: number, value: number) => write16(bytes, offset, value, little),
+  u32: (offset: number, value: number) => write32(bytes, offset, value, little),
+  u64: (offset: number, value: number | bigint) =>
+    write64(bytes, offset, value, little),
+  ptr: (offset: number, value: number | bigint) =>
+    writeWord(bytes, offset, value, bits, little),
+});
+
+export const uint16LE = (value: number): Buffer => {
+  const bytes = Buffer.alloc(2);
+  bytes.writeUInt16LE(value);
+  return bytes;
+};
+
+export const int16LE = (value: number): Buffer => {
+  const bytes = Buffer.alloc(2);
+  bytes.writeInt16LE(value);
+  return bytes;
+};
+
 export const uint32LE = (value: number): Buffer => {
   const bytes = Buffer.alloc(4);
   bytes.writeUInt32LE(value);
+  return bytes;
+};
+
+export const uint32BE = (value: number): Buffer => {
+  const bytes = Buffer.alloc(4);
+  bytes.writeUInt32BE(value);
   return bytes;
 };
 

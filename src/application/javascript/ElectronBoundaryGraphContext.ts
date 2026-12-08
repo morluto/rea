@@ -66,12 +66,17 @@ export const electronFindingEvidence = (
 export const electronFindingSourceNode = (
   context: JavaScriptArtifactGraphContext,
   file: JavaScriptArtifactFile,
-  moduleKey: string | null,
-  runtime?: string,
+  {
+    module_key: moduleKey,
+    module_runtime: runtime,
+  }: {
+    readonly module_key: string | null;
+    readonly module_runtime?: string | null | undefined;
+  },
 ): ApplicationNode | undefined =>
   moduleKey === null
     ? (context.assetNodes.get(file.path) ?? context.fileNodes.get(file.path))
-    : sourceNodeFor(context, file.path, moduleKey, runtime);
+    : sourceNodeFor(context, file.path, moduleKey, runtime ?? undefined);
 
 /** Observation-scoped identity shared safely across different artifact files. */
 export const electronObservationIdentity = (
