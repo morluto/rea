@@ -2435,6 +2435,7 @@
 * share retained Evidence diagnostic schema checks ([#17934](https://github.com/morluto/rea/issues/17934)) ([19cd487](https://github.com/morluto/rea/commit/19cd487cd2d94d82131eafbc2eafdcb2a59284aa))
 * share root gzip firmware fixture reports ([#17946](https://github.com/morluto/rea/issues/17946)) ([e12e560](https://github.com/morluto/rea/commit/e12e56084cad90c97e40cd7eef4f68574dc583e2))
 * share saved Evidence view fixtures ([#17700](https://github.com/morluto/rea/issues/17700)) ([0ec5692](https://github.com/morluto/rea/commit/0ec56920d6c55c08bb5869a9d162e03fbf5c141c))
+* share script and source-map fixture setup ([#18094](https://github.com/morluto/rea/issues/18094)) ([9ea19df](https://github.com/morluto/rea/commit/9ea19df82fb5906b6816056ede06a58df1f25a0c))
 * share source-map limit response fixtures ([#17690](https://github.com/morluto/rea/issues/17690)) ([7d1bc46](https://github.com/morluto/rea/commit/7d1bc460fbc5e187cca705e1aac4d2a8b9c048fd))
 * share SQLite completed-observation expectation ([#17985](https://github.com/morluto/rea/issues/17985)) ([bc77f19](https://github.com/morluto/rea/commit/bc77f194186cf89751420c661be51019817b95a1))
 * share stale Claude package registration fixtures ([#17876](https://github.com/morluto/rea/issues/17876)) ([f8cf809](https://github.com/morluto/rea/commit/f8cf809fe7167936ab94420aa33c56abacb90188))
