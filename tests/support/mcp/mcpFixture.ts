@@ -210,11 +210,14 @@ export const successfulTool = async (
   client: Client,
   name: string,
   arguments_: Record<string, unknown> = {},
+  failureDetails: "content" | "reply" = "content",
 ): Promise<CallToolResult> => {
   const reply = await client.callTool({ name, arguments: arguments_ });
-  expect(reply.isError, `${name}: ${JSON.stringify(reply.content)}`).not.toBe(
-    true,
-  );
+  const message =
+    failureDetails === "reply"
+      ? JSON.stringify(reply)
+      : `${name}: ${JSON.stringify(reply.content)}`;
+  expect(reply.isError, message).not.toBe(true);
   return reply;
 };
 
@@ -222,8 +225,4 @@ export const callStructured = async (
   client: Client,
   name: string,
   args: Record<string, unknown>,
-) => {
-  const reply = await client.callTool({ name, arguments: args });
-  expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-  return reply.structuredContent;
-};
+) => (await successfulTool(client, name, args, "reply")).structuredContent;
